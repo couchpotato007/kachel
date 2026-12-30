@@ -22,3 +22,5 @@ kachel-lock = { path = "../kachel-lock" }
 [dev-dependencies]
 serde_json = "1"
 libc = "0.2"
+# The stand-in of logind for the LockedHint (test (f)): a service on the test's own bus.
+zbus = { version = "6.9", default-features = false, features = ["default-rt", "service"] }

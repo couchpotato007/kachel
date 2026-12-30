@@ -264,6 +264,13 @@ pub fn lock_command(setup: &NestedNiri, program: &str) -> Command {
     );
     let socket = Path::new(&runtime).join(&wayland);
     assert!(socket.starts_with(&setup.dir) && socket.exists(), "the socket of the setup exists: {}", socket.display());
+    // The system bus of the lock is the setup's own, a socket that nothing listens on (scripts/nested-niri.sh): never the
+    // machine's bus under /run/dbus. A test that wants a bus of its own sets the variable after this call.
+    let system = given("DBUS_SYSTEM_BUS_ADDRESS").unwrap_or_default();
+    assert!(
+        system.starts_with("unix:path=") && system.starts_with(&format!("unix:path={}", setup.dir.display())),
+        "the lock has the system bus of the setup, below its directory: {system}"
+    );
     let outer = std::env::var_os("XDG_RUNTIME_DIR")
         .map(|dir| Path::new(&dir).join(std::env::var("WAYLAND_DISPLAY").unwrap_or_default()));
     assert!(outer.as_ref() != Some(&socket), "the lock is not started on the display of the test process");
@@ -376,4 +383,56 @@ pub fn the_output(setup: &NestedNiri) -> String {
     let (name, output) = outputs.as_object().and_then(|map| map.iter().next()).expect("niri has an output");
     assert_eq!(output["logical"]["width"], OUTPUT_SIZE.0, "the output is as wide as the sway output");
     name.clone()
+}
+
+/// A `dbus-daemon` of a test on the socket `dir/bus`: the system bus of a lock, given as `DBUS_SYSTEM_BUS_ADDRESS`. It ends
+/// with the guard. Its configuration is the one of `common/bus.rs`, without the services.
+pub struct SystemBus {
+    pub address: String,
+    child: Child,
+}
+
+impl SystemBus {
+    /// The bus in `dir`, listening when this returns; panics when the daemon does not listen within five seconds.
+    pub fn start(dir: &Path) -> SystemBus {
+        let _ = fs::remove_dir_all(dir);
+        fs::create_dir_all(dir.join("services")).expect("the directory of the bus is created");
+        let socket = dir.join("bus");
+        let address = format!("unix:path={}", socket.display());
+        let config = dir.join("bus.conf");
+        let text = format!(
+            "<!DOCTYPE busconfig PUBLIC \"-//freedesktop//DTD D-BUS Bus Configuration 1.0//EN\"\n \
+             \"http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd\">\n<busconfig>\n  <type>session</type>\n  \
+             <listen>{address}</listen>\n  <servicedir>{}</servicedir>\n  <auth>EXTERNAL</auth>\n  \
+             <policy context=\"default\">\n    \
+             <allow send_destination=\"*\" eavesdrop=\"true\"/>\n    <allow eavesdrop=\"true\"/>\n    \
+             <allow own=\"*\"/>\n  </policy>\n</busconfig>\n",
+            dir.join("services").display()
+        );
+        fs::write(&config, text).expect("the configuration of the bus is written");
+        let child = Command::new("dbus-daemon")
+            .arg("--nofork")
+            .arg(format!("--config-file={}", config.display()))
+            .env_remove("DBUS_SESSION_BUS_ADDRESS")
+            .env_remove("DBUS_SYSTEM_BUS_ADDRESS")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("dbus-daemon starts");
+        let bus = SystemBus { address, child };
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while std::os::unix::net::UnixStream::connect(&socket).is_err() {
+            assert!(Instant::now() < deadline, "the bus of the test does not listen");
+            sleep(Duration::from_millis(50));
+        }
+        bus
+    }
+}
+
+impl Drop for SystemBus {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
 }

@@ -8,6 +8,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Instant;
 
+use kachel_ir::{system_bus_address, LockedHint};
 use kachel_lock::Checker;
 use kachel_sema::{analyze_again, Analysis, Arg, Cache, Overlay, Policy};
 use kachel_ui::Render;
@@ -112,6 +113,9 @@ pub fn lock_on_display(
         if std::env::var_os("KACHEL_LOCK_LOG").is_some_and(|value| value == "1") {
             eprintln!("lock: locked after {} ms", started.elapsed().as_millis());
         }
+        // The LockedHint (ADR 0117, #307): true while the session is locked, false once it is unlocked. Nothing waits for it.
+        let hint = LockedHint::start(system_bus_address());
+        hint.set(true);
         let analysis = analyse_fallback(font_policy(false, false, false), &mut report)?;
         if report.has_errors() {
             print_report(&report, json);
@@ -132,6 +136,11 @@ pub fn lock_on_display(
             lock_make: RefCell::new(Some(Box::new(make))),
         };
         let end = run_shell(Arc::new(lower(&analysis)), &mut std::io::stdout().lock(), &run, render, Backend::Interp);
+        // `RunEnd::Done` is the only end after an unlock: any other end leaves the session locked, and the hint stays true.
+        if matches!(end, RunEnd::Done(..)) {
+            hint.set(false);
+            hint.finish();
+        }
         Ok((report, Some(end)))
     });
     match ended {

@@ -7,12 +7,24 @@
 mod nested;
 
 use std::fs::{self, File};
+use std::future::poll_fn;
 use std::path::Path;
-use std::process::Stdio;
-use std::thread::sleep;
+use std::pin::Pin;
+use std::process::{ExitStatus, Stdio};
+use std::sync::mpsc;
+use std::thread::{self, sleep};
 use std::time::{Duration, Instant};
 
 use nested::*;
+use std::process::Command;
+use zbus::export::futures_core::Stream;
+use zbus::MessageStream;
+
+// The headless sway of the sway test (#307, C): the same module as the sway tests use, included alone (it needs nothing else).
+#[path = "../../kachel-cli/tests/common/sway.rs"]
+mod sway;
+
+use sway::Sway;
 
 /// The lock of the tests: `kachel lock` with the fake checker of `kachel-lock-test`.
 const LOCK: &str = env!("CARGO_BIN_EXE_kachel-lock-test");
@@ -71,8 +83,17 @@ fn red_centre(width: usize, data: &[u8]) -> bool {
 /// `kachel-lock-test` on the setup, with its log of the time to `locked` (`KACHEL_LOCK_LOG=1`) in `dir/lock.err`. The
 /// process ends when the returned guard is dropped.
 fn lock_start(setup: &NestedNiri, dir: &Path) -> Killed {
+    lock_start_on(setup, dir, None)
+}
+
+/// `lock_start`, with `system` as the system bus of the lock when given (a bus of the test; the setup's is a dead socket).
+fn lock_start_on(setup: &NestedNiri, dir: &Path, system: Option<&str>) -> Killed {
     fs::create_dir_all(dir).expect("the directory of the lock is created");
-    let child = lock_command(setup, LOCK)
+    let mut command = lock_command(setup, LOCK);
+    if let Some(system) = system {
+        command.env("DBUS_SYSTEM_BUS_ADDRESS", system);
+    }
+    let child = command
         .env("KACHEL_LOCK_LOG", "1")
         .stdout(Stdio::from(File::create(dir.join("lock.out")).expect("the stdout log is created")))
         .stderr(Stdio::from(File::create(dir.join("lock.err")).expect("the stderr log is created")))
@@ -276,4 +297,313 @@ fn sigterm_to_a_holding_lock_keeps_the_window_hidden_on_a_nested_niri() {
     drop(window);
     drop(setup);
     remove_test_dir(&base);
+}
+
+/// The stand-in of logind on the bus at `address`: it owns `org.freedesktop.login1`, accepts each `SetLockedHint` and sends its
+/// value (`true` or `false`) to the receiver. It is ready when this returns.
+fn start_logind(address: &str) -> mpsc::Receiver<String> {
+    let address = address.to_string();
+    let (calls, received) = mpsc::channel();
+    let (ready, started) = mpsc::channel();
+    thread::spawn(move || {
+        zbus::block_on(async move {
+            let connection =
+                zbus::connection::Builder::address(address.as_str()).build().await.expect("the stand-in connects");
+            connection
+                .call_method(
+                    Some("org.freedesktop.DBus"),
+                    "/org/freedesktop/DBus",
+                    Some("org.freedesktop.DBus"),
+                    "RequestName",
+                    &("org.freedesktop.login1".to_string(), 0u32),
+                )
+                .await
+                .expect("the stand-in owns its name");
+            ready.send(()).expect("the test waits for the stand-in");
+            let mut stream = MessageStream::from(&connection);
+            while let Some(message) = poll_fn(|cx| Pin::new(&mut stream).poll_next(cx)).await {
+                let Ok(message) = message else { return };
+                if message.message_type() != zbus::message::Type::MethodCall {
+                    continue;
+                }
+                let header = message.header();
+                if header.member().map(|m| m.as_str()) != Some("SetLockedHint") {
+                    continue;
+                }
+                let (value,): (bool,) = message.body().deserialize().expect("the argument is read");
+                let _ = calls.send(value.to_string());
+                connection.reply(&header, &()).await.expect("the answer is sent");
+            }
+        });
+    });
+    started.recv_timeout(Duration::from_secs(2)).expect("the stand-in is ready within 2 s");
+    received
+}
+
+/// Waits until the lock process has ended, at most `LIMIT`, and returns its status.
+fn wait_exit(lock: &mut Killed, what: &str) -> ExitStatus {
+    let deadline = Instant::now() + LIMIT;
+    loop {
+        match lock.0.try_wait() {
+            Ok(Some(status)) => return status,
+            Ok(None) => {}
+            Err(why) => panic!("the lock cannot be waited for: {why}"),
+        }
+        assert!(Instant::now() < deadline, "{what}");
+        sleep(Duration::from_millis(50));
+    }
+}
+
+/// The screenshot shows the fallback: no red, and the background at the corner.
+fn fallback_drawn(setup: &NestedNiri, output: &str, file: &Path) {
+    wait_for_picture(setup, output, file, "the fallback is drawn", |width, data| {
+        red_count(data) == 0 && near(pixel(data, width, 5, 5), BACKGROUND)
+    });
+}
+
+/// (f): the LockedHint is `true` while the session holds and `false` once the password has unlocked it; no other value comes.
+#[test]
+fn the_lock_hint_is_true_while_locked_and_false_after_the_unlock_on_a_nested_niri() {
+    if !tools_present() {
+        return;
+    }
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let base = test_dir("lock-hint");
+    let setup = NestedNiri::start(&base);
+    let output = the_output(&setup);
+    let window = start_window(&setup, WINDOW, &base.join("window"));
+    let bus = SystemBus::start(&base.join("bus"));
+    let calls = start_logind(&bus.address);
+    let mut lock = lock_start_on(&setup, &base.join("lock"), Some(&bus.address));
+    locked_after(&base.join("lock/lock.err"));
+    fallback_drawn(&setup, &output, &base.join("probe.ppm"));
+    let locked = calls.recv_timeout(Duration::from_secs(5)).expect("the hint is sent while the session is locked");
+    assert_eq!(locked, "true");
+    assert!(calls.try_recv().is_err(), "no other hint while the session holds");
+
+    unlock(&setup, &mut lock);
+    let unlocked = calls.recv_timeout(Duration::from_secs(2)).expect("the hint is sent after the unlock");
+    assert_eq!(unlocked, "false");
+    let err = fs::read_to_string(base.join("lock/lock.err")).unwrap_or_default();
+    assert!(!err.contains("LockedHint"), "the hint fails silently on a bus that answers: {err}");
+    drop(window);
+    drop(setup);
+    remove_test_dir(&base);
+}
+
+/// (g): while one lock holds, a second `kachel-lock-test` ends with 1 and E0520; the window stays hidden, and the first lock
+/// still takes the password and unlocks.
+#[test]
+fn a_second_lock_is_refused_while_one_holds_on_a_nested_niri() {
+    if !tools_present() {
+        return;
+    }
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let base = test_dir("lock-second");
+    let setup = NestedNiri::start(&base);
+    let output = the_output(&setup);
+    let window = start_window(&setup, WINDOW, &base.join("window"));
+    let mut first = lock_start(&setup, &base.join("first"));
+    locked_after(&base.join("first/lock.err"));
+    fallback_drawn(&setup, &output, &base.join("probe.ppm"));
+
+    let mut second = lock_start(&setup, &base.join("second"));
+    let status = wait_exit(&mut second, "the second lock does not end within 20 s");
+    assert_eq!(status.code(), Some(1), "the second lock ends with 1");
+    let text = [base.join("second/lock.out"), base.join("second/lock.err")]
+        .iter()
+        .map(|file| fs::read_to_string(file).unwrap_or_default())
+        .collect::<String>();
+    assert!(text.contains("error[E0520]"), "the second lock says E0520: {text}");
+    let (width, data) = picture(&setup, &output, &base.join("second.ppm"));
+    assert_eq!(red_count(&data), 0, "the window stays hidden while the first lock holds");
+    assert!(!red_centre(width, &data));
+
+    unlock(&setup, &mut first);
+    wait_for_picture(&setup, &output, &base.join("probe.ppm"), "the window is back after the unlock", red_centre);
+    drop(window);
+    drop(setup);
+    remove_test_dir(&base);
+}
+
+/// (h): a SIGKILL to the lock process leaves the session locked: the window stays hidden; a new lock locks again, takes the
+/// password, exits with 0, and the window is back.
+#[test]
+fn a_killed_lock_keeps_the_window_hidden_and_a_new_lock_unlocks_on_a_nested_niri() {
+    if !tools_present() {
+        return;
+    }
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let base = test_dir("lock-kill");
+    let setup = NestedNiri::start(&base);
+    let output = the_output(&setup);
+    let window = start_window(&setup, WINDOW, &base.join("window"));
+    let mut first = lock_start(&setup, &base.join("first"));
+    locked_after(&base.join("first/lock.err"));
+    fallback_drawn(&setup, &output, &base.join("probe.ppm"));
+    let deadline = Instant::now() + LIMIT;
+    let child = loop {
+        if let Some(child) = child_of(first.0.id()) {
+            break child;
+        }
+        assert!(Instant::now() < deadline, "the lock has no child process under timeout");
+        sleep(Duration::from_millis(50));
+    };
+    // SAFETY: `child` is the lock process that this test started (a child of its `timeout`), and SIGKILL is sent to it alone.
+    unsafe { libc::kill(child as libc::pid_t, libc::SIGKILL) };
+    let status = wait_exit(&mut first, "the killed lock does not end");
+    assert!(!status.success(), "the killed lock ends with a signal: {status}");
+    sleep(Duration::from_secs(1));
+    let (width, data) = picture(&setup, &output, &base.join("after-kill.ppm"));
+    assert_eq!(red_count(&data), 0, "the window stays hidden after the lock is killed");
+    assert!(!red_centre(width, &data));
+
+    let mut second = lock_start(&setup, &base.join("second"));
+    locked_after(&base.join("second/lock.err"));
+    fallback_drawn(&setup, &output, &base.join("probe.ppm"));
+    unlock(&setup, &mut second);
+    wait_for_picture(&setup, &output, &base.join("probe.ppm"), "the window is back after the new unlock", red_centre);
+    drop(window);
+    drop(setup);
+    remove_test_dir(&base);
+}
+
+/// `lock_command` for a headless sway that the test started: the display and runtime directory are those of the sway, the
+/// socket exists below its directory, and it is not the display of the test process. Both buses are dead sockets below the
+/// directory of the sway, so no lock reaches the machine's buses.
+fn lock_command_on_sway(sway: &Sway, program: &str) -> Command {
+    let socket = sway.dir.join(&sway.display);
+    assert!(socket.starts_with(&sway.dir) && socket.exists(), "the socket of the sway exists: {}", socket.display());
+    let outer = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(|dir| Path::new(&dir).join(std::env::var("WAYLAND_DISPLAY").unwrap_or_default()));
+    assert!(outer.as_ref() != Some(&socket), "the lock is not started on the display of the test process");
+    let dead = format!("unix:path={}", sway.dir.join("bus-nothing-listens").display());
+    let mut command = Command::new("timeout");
+    command
+        .arg("20")
+        .arg(program)
+        .env_remove("DISPLAY")
+        .env_remove("SWAYSOCK")
+        .env("XDG_RUNTIME_DIR", &sway.dir)
+        .env("WAYLAND_DISPLAY", &sway.display)
+        .env("DBUS_SYSTEM_BUS_ADDRESS", &dead)
+        .env("DBUS_SESSION_BUS_ADDRESS", &dead);
+    if let Ok(icd) = std::env::var("KACHEL_LAVAPIPE_ICD") {
+        command.env("VK_ICD_FILENAMES", icd);
+    }
+    command
+}
+
+/// `lock_start` on the headless sway, with its log of the time to `locked` in `dir`.
+fn lock_start_on_sway(sway: &Sway, dir: &Path) -> Killed {
+    fs::create_dir_all(dir).expect("the directory of the lock is created");
+    let child = lock_command_on_sway(sway, LOCK)
+        .env("KACHEL_LOCK_LOG", "1")
+        .stdout(Stdio::from(File::create(dir.join("lock.out")).expect("the stdout log is created")))
+        .stderr(Stdio::from(File::create(dir.join("lock.err")).expect("the stderr log is created")))
+        .spawn()
+        .expect("kachel-lock-test starts on the sway");
+    Killed(child)
+}
+
+/// The names of the outputs of the sway.
+fn output_names(sway: &Sway) -> Vec<String> {
+    let text = sway.msg(&["-t", "get_outputs"]);
+    let json: serde_json::Value = serde_json::from_str(&text).expect("swaymsg prints JSON");
+    json.as_array()
+        .expect("the outputs are an array")
+        .iter()
+        .filter_map(|output| output["name"].as_str().map(str::to_string))
+        .collect()
+}
+
+/// Waits until the sway has `count` outputs, at most `LIMIT`.
+fn wait_outputs(sway: &Sway, count: usize) {
+    let deadline = Instant::now() + LIMIT;
+    while output_names(sway).len() != count {
+        assert!(Instant::now() < deadline, "the sway has {count} outputs, not {:?}", output_names(sway));
+        sleep(Duration::from_millis(100));
+    }
+}
+
+/// A screenshot of `output` of the sway as a PPM file: its width and its RGB bytes.
+fn sway_picture(sway: &Sway, output: &str, file: &Path) -> (usize, Vec<u8>) {
+    sway.grim(output, "ppm", file);
+    let bytes = fs::read(file).expect("the screenshot is read");
+    let (width, _, data) = read_ppm(&bytes);
+    (width, data.to_vec())
+}
+
+/// Polls screenshots of `output` of the sway until the fallback is drawn on it, at most `LIMIT`.
+fn wait_sway_fallback(sway: &Sway, output: &str, file: &Path) {
+    let deadline = Instant::now() + LIMIT;
+    loop {
+        let (width, data) = sway_picture(sway, output, file);
+        if red_count(&data) == 0 && near(pixel(&data, width, 5, 5), BACKGROUND) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "the fallback is not drawn on {output} of the sway");
+        sleep(Duration::from_millis(200));
+    }
+}
+
+/// (i) on sway: a lock covers each output, and an output added while the lock holds is covered too (the sway's background is
+/// bright red, so a pixel of it on any later screenshot would show it); unplugging that output keeps the lock running; the
+/// password unlocks with 0.
+#[test]
+fn a_lock_covers_each_output_and_one_added_while_locked_on_sway() {
+    if !["sway", "grim", "timeout", "wtype"].iter().all(|tool| on_path(tool)) {
+        eprintln!("skipped: sway, grim, timeout and wtype are needed; the devshell has them");
+        return;
+    }
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let base = test_dir("lock-sway");
+    let sway = Sway::start_with(&base.join("sway"), "output * bg #ff0000 solid_color\n");
+    sway.msg(&["create_output"]);
+    wait_outputs(&sway, 2);
+    let first = output_names(&sway);
+
+    let mut lock = lock_start_on_sway(&sway, &base.join("lock"));
+    locked_after(&base.join("lock/lock.err"));
+    for name in &first {
+        wait_sway_fallback(&sway, name, &base.join(format!("{name}.ppm")));
+    }
+
+    sway.msg(&["create_output"]);
+    wait_outputs(&sway, 3);
+    let added =
+        output_names(&sway).into_iter().find(|name| !first.contains(name)).expect("the output added while locked");
+    wait_sway_fallback(&sway, &added, &base.join("added.ppm"));
+    for name in output_names(&sway) {
+        wait_sway_fallback(&sway, &name, &base.join(format!("after-{name}.ppm")));
+    }
+
+    sway.msg(&["output", added.as_str(), "unplug"]);
+    wait_outputs(&sway, 2);
+    sleep(Duration::from_secs(1));
+    assert!(matches!(lock.0.try_wait(), Ok(None)), "the lock still runs after the added output is unplugged");
+    for name in output_names(&sway) {
+        wait_sway_fallback(&sway, &name, &base.join(format!("unplugged-{name}.ppm")));
+    }
+
+    type_on_sway(&sway, &[PASSWORD]);
+    type_on_sway(&sway, &["-k", "Return"]);
+    let status = wait_exit(&mut lock, "the lock does not end after the password on sway");
+    assert!(status.success(), "the lock ends with {status} after the password on sway");
+    drop(sway);
+    remove_test_dir(&base);
+}
+
+/// `wtype ARGS` on the display of the sway, within ten seconds. `-s 500` waits 500 ms after the keymap, as the sway tests do.
+fn type_on_sway(sway: &Sway, args: &[&str]) {
+    let status = Command::new("timeout")
+        .arg("10")
+        .arg("wtype")
+        .args(["-s", "500"])
+        .args(args)
+        .env("XDG_RUNTIME_DIR", &sway.dir)
+        .env("WAYLAND_DISPLAY", &sway.display)
+        .status()
+        .expect("wtype runs");
+    assert!(status.success(), "wtype {args:?} failed");
 }

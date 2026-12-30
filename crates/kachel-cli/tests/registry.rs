@@ -52,8 +52,8 @@ const ENVIRONMENT_ONLY: &[(&str, &str)] = &[
     // command can show E0519. Covered by `the_released_lock_on_a_nested_niri_refuses_with_e0519_and_locks_nothing` in
     // `tests/nested_niri.rs` (#307): the released `kachel lock` on the nested niri, without PAM's helper.
     ("E0519", "crates/kachel-cli/src/lock_cmd.rs"),
-    // The compositor has no session lock or another program holds it: only a compositor of the test shows it. Not covered by
-    // a test yet: the nested-niri test of the lock (#307, slice 3) is to show it.
+    // The compositor has no session lock or another program holds it: only a compositor of the test shows it. Covered by
+    // `a_second_lock_is_refused_while_one_holds_on_a_nested_niri` (kachel-lock-test/tests/lock.rs).
     ("E0520", "crates/kachel-wayland/src/lock.rs"),
     // The cross check runs only with `KACHEL_JIT_CROSS_CHECK` and fails only when aarch64 code generation breaks.
     ("W0012", "crates/kachel-jit/src/lower.rs"),
@@ -122,6 +122,8 @@ const CODED_ELSEWHERE: &[(&str, &str)] = &[
     ("crates/kachel-cli/src/lib.rs", "logged_eprintln!(\"{CHANGED_SIGNAL}\")"),
     // The test signal of a display lock (`KACHEL_LOCK_LOG=1`): the time to `locked`, printed to no one but the tests of the lock.
     ("crates/kachel-cli/src/lock_cmd.rs", "eprintln!(\"lock: locked after"),
+    // The test signal of the LockedHint (`KACHEL_LOCK_LOG=1`): a failure of the hint, which changes nothing of the lock.
+    ("crates/kachel-ir/src/dbus/hint.rs", "eprintln!(\"lock: LockedHint"),
 ];
 
 fn rust_sources(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
