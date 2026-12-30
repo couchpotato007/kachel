@@ -10,7 +10,7 @@ use std::future::poll_fn;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::process::{Child, Command, Output, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::thread::{self, sleep};
@@ -69,11 +69,6 @@ fn ids_with(value: &Json, prefix: &str, out: &mut Vec<String>) {
         Json::Array(items) => items.iter().for_each(|child| ids_with(child, prefix, out)),
         _ => {}
     }
-}
-
-/// Whether two colours are the same within three per channel.
-fn near(a: [u8; 3], b: [u8; 3]) -> bool {
-    a.iter().zip(b).all(|(x, y)| (i32::from(*x) - i32::from(y)).abs() <= 3)
 }
 
 /// The colour of the first `Fill` of the node `id` in the inspector (`props.paint`, `#rrggbbaa`), or None.
@@ -141,14 +136,6 @@ fn run_program(setup: &NestedNiri, app: &Path, source: &Path, output: &str) -> (
     (socket, Process(child))
 }
 
-/// The name of the one output of the nested niri, and its logical width.
-fn the_output(setup: &NestedNiri) -> String {
-    let outputs = setup.niri_json(&["outputs"]);
-    let (name, output) = outputs.as_object().and_then(|map| map.iter().next()).expect("niri has an output");
-    assert_eq!(output["logical"]["width"], OUTPUT_SIZE.0, "the output is as wide as the sway output");
-    name.clone()
-}
-
 /// The indices of the workspaces of `output` in `niri msg -j workspaces`, sorted.
 fn niri_indices(setup: &NestedNiri, output: &str) -> Vec<u64> {
     let mut indices: Vec<u64> = setup
@@ -177,25 +164,6 @@ fn focused_workspace(setup: &NestedNiri, output: &str) -> Option<u64> {
     setup.niri_json(&["workspaces"]).as_array()?.iter().find(|ws| ws["output"] == output && ws["is_focused"] == true)?
         ["idx"]
         .as_u64()
-}
-
-/// Types `text` into the focused window with `wtype`, on the nested niri, as fast as `wtype` sends it.
-fn type_text(setup: &NestedNiri, text: &str) {
-    let out: Output = setup.command("wtype").arg(text).output().expect("wtype runs");
-    assert!(out.status.success(), "wtype failed: {}", String::from_utf8_lossy(&out.stderr));
-}
-
-/// `grim` of `output` on the nested niri, as a PPM file.
-fn screenshot(setup: &NestedNiri, output: &str, file: &Path) {
-    let status = setup
-        .command("timeout")
-        .arg("10")
-        .arg("grim")
-        .args(["-o", output, "-t", "ppm"])
-        .arg(file)
-        .status()
-        .expect("grim runs");
-    assert!(status.success(), "grim of {output} failed");
 }
 
 /// A bar with a box that asks for an activation token when it is clicked, and a text that shows the answer: `-` before
@@ -2485,6 +2453,44 @@ fn a_call_moves_a_bar_between_the_edges_on_a_nested_niri() {
     assert!(!red_at(&setup, &output, &shot, x, bottom), "no red at the bottom edge after moving back");
 
     drop(bar);
+    drop(setup);
+    remove_test_dir(&base);
+}
+
+/// The released `kachel lock` on a nested niri, without PAM's helper (`/run/wrappers/bin/unix_chkpwd`): the password cannot be
+/// checked, so nothing is locked. It ends with 1 and E0519, and the window below stays on the screen (#307, ADR 0117).
+#[test]
+fn the_released_lock_on_a_nested_niri_refuses_with_e0519_and_locks_nothing() {
+    if !tools_present() {
+        return;
+    }
+    if Path::new("/run/wrappers/bin/unix_chkpwd").exists() {
+        eprintln!(
+            "skipped: /run/wrappers/bin/unix_chkpwd exists, so the password may be checked and the lock would hold"
+        );
+        return;
+    }
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let base = test_dir("lock-refused");
+    let setup = NestedNiri::start(&base);
+    let output = the_output(&setup);
+    let window = start_window(&setup, KACHEL, &base.join("window"));
+    let before = base.join("before.ppm");
+    screenshot(&setup, &output, &before);
+
+    let out = lock_command(&setup, KACHEL).arg("lock").output().expect("kachel lock runs");
+    assert_eq!(out.status.code(), Some(1), "kachel lock ends with 1: {}", String::from_utf8_lossy(&out.stderr));
+    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(text.contains("error[E0519]"), "kachel lock names E0519: {text}");
+
+    let after = base.join("after.ppm");
+    screenshot(&setup, &output, &after);
+    for shot in [&before, &after] {
+        let bytes = fs::read(shot).expect("the screenshot is read");
+        let (width, _, data) = read_ppm(&bytes);
+        assert!(near(pixel(data, width, OUTPUT_SIZE.0 as usize / 2, OUTPUT_SIZE.1 as usize / 2), [255, 0, 0]));
+    }
+    drop(window);
     drop(setup);
     remove_test_dir(&base);
 }

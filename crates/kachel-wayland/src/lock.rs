@@ -4,7 +4,7 @@
 
 use crate::app::{App, Bar, Keys, Role};
 use crate::{buffer_scale, fatal, BackendError, Client, WaylandBackend};
-use kachel_ui::{SurfaceDesc, SurfaceId};
+use kachel_ui::{BackendEvent, SurfaceDesc, SurfaceId};
 use smithay_client_toolkit::session_lock::{
     SessionLock, SessionLockHandler, SessionLockSurface, SessionLockSurfaceConfigure,
 };
@@ -273,6 +273,8 @@ impl WaylandBackend {
             return Err(format!("there is no lock screen for output `{}`", desc.output));
         };
         let surface = screen.surface.clone();
+        // The compositor gave the keyboard to the lock screen when it locked, and does not say so again.
+        let entered = client.app.entered.as_ref() == Some(screen.surface.wl_surface());
         let configured = screen.size;
         let size = configured.map_or((desc.width, desc.height), |(w, h)| (w as f32, h as f32));
         client.next += 1;
@@ -290,6 +292,10 @@ impl WaylandBackend {
             frame_pending: false,
             closed: false,
         });
+        if entered {
+            client.app.focus = Some(id);
+            client.app.events.push(BackendEvent::Focus(Some(id)));
+        }
         let _ = client.conn.flush();
         Ok(id)
     }

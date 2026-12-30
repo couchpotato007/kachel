@@ -181,6 +181,9 @@ pub(crate) struct App {
     pub(crate) keyboard: Option<wl_keyboard::WlKeyboard>,
     /// The bar that has the keyboard focus: the layer surface the compositor entered last (#116).
     pub(crate) focus: Option<SurfaceId>,
+    /// The surface the compositor entered last with the keyboard, also when it is no bar yet: a lock screen gets the keyboard
+    /// with the lock, before the program that draws it is open (#307). `open_lock` takes the focus from here.
+    pub(crate) entered: Option<wl_surface::WlSurface>,
     /// The modifiers of the keyboard, as the compositor last reported them.
     pub(crate) modifiers: Modifiers,
     /// The key that the keyboard repeats while it is held (#251).
@@ -479,6 +482,7 @@ impl SeatHandler for App {
                 keyboard.release();
             }
             self.focus = None;
+            self.entered = None;
             self.repeat.stop();
         }
     }
@@ -655,6 +659,7 @@ impl KeyboardHandler for App {
         // The keyboard focus goes to the surface the compositor entered, a bar or a panel of the shell; another surface takes
         // none (#125).
         self.focus = self.bar_id(surface);
+        self.entered = Some(surface.clone());
         self.repeat.stop();
         self.events.push(BackendEvent::Focus(self.focus));
     }
@@ -668,6 +673,7 @@ impl KeyboardHandler for App {
         _: u32,
     ) {
         self.focus = None;
+        self.entered = None;
         self.repeat.stop();
         self.events.push(BackendEvent::Focus(None));
     }

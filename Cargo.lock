@@ -1212,6 +1212,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "kachel-lock-test"
+version = "0.1.0"
+dependencies = [
+ "kachel-cli",
+ "kachel-lock",
+ "libc",
+ "serde_json",
+]
+
+[[package]]
 name = "kachel-render"
 version = "0.1.0"
 dependencies = [

@@ -49,7 +49,8 @@ const ENVIRONMENT_ONLY: &[(&str, &str)] = &[
     // A leak of a heap object: no program that is correct shows it (the leak check unit test in leak.rs).
     ("E0026", "crates/kachel-cli/src/leak.rs"),
     // `kachel lock` on a display: `ready()` refuses here, and a run that is not refused locks the session, so no golden of the
-    // command can show E0519. Not covered by a test yet: the nested-niri test of the lock (#307, slice 3) is to show it.
+    // command can show E0519. Covered by `the_released_lock_on_a_nested_niri_refuses_with_e0519_and_locks_nothing` in
+    // `tests/nested_niri.rs` (#307): the released `kachel lock` on the nested niri, without PAM's helper.
     ("E0519", "crates/kachel-cli/src/lock_cmd.rs"),
     // The compositor has no session lock or another program holds it: only a compositor of the test shows it. Not covered by
     // a test yet: the nested-niri test of the lock (#307, slice 3) is to show it.

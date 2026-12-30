@@ -161,11 +161,13 @@ fn apply(layer: &LayerSurface, compositor: &CompositorState, layout: &Layout) {
 /// The longest that a popup that grabs waits for the keyboard focus of its parent: niri gives it within about 10 ms.
 const FOCUS_WAIT: Duration = Duration::from_millis(100);
 
-/// The connection, its event queue and the state of the client.
+/// The state of the client, its event queue and the connection. The order is the order of the drop: the GPU surfaces of the
+/// state go first, since the Vulkan driver still uses the connection for them, and the connection goes last. A backend that is
+/// dropped with open surfaces, as after the unlock (#307), crashed in the driver otherwise.
 struct Client {
-    conn: Connection,
-    queue: EventQueue<App>,
     app: App,
+    queue: EventQueue<App>,
+    conn: Connection,
     next: u64,
 }
 
@@ -313,6 +315,7 @@ impl WaylandBackend {
             pointer: None,
             keyboard: None,
             focus: None,
+            entered: None,
             modifiers: Modifiers::default(),
             repeat: Repeat::default(),
             bars: Vec::new(),

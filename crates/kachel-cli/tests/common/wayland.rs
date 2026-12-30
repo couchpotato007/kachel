@@ -414,27 +414,4 @@ pub fn find_node<'j>(node: &'j Json, kind: &str) -> Option<&'j Json> {
     node["children"].as_array()?.iter().find_map(|child| find_node(child, kind))
 }
 
-/// A PPM (P6) image: its size and its RGB bytes.
-pub fn read_ppm(bytes: &[u8]) -> (usize, usize, &[u8]) {
-    let mut at = 0;
-    let mut fields = Vec::new();
-    while fields.len() < 4 {
-        while bytes[at].is_ascii_whitespace() {
-            at += 1;
-        }
-        let start = at;
-        while !bytes[at].is_ascii_whitespace() {
-            at += 1;
-        }
-        fields.push(String::from_utf8_lossy(&bytes[start..at]).into_owned());
-    }
-    assert_eq!(fields[0], "P6", "grim wrote a PPM");
-    let width = fields[1].parse().expect("a width");
-    let height = fields[2].parse().expect("a height");
-    (width, height, &bytes[at + 1..])
-}
-
-pub fn pixel(data: &[u8], width: usize, x: usize, y: usize) -> [u8; 3] {
-    let i = (y * width + x) * 3;
-    [data[i], data[i + 1], data[i + 2]]
-}
+pub use super::nested::{pixel, read_ppm};

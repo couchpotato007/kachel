@@ -1,0 +1,24 @@
+[package]
+name = "kachel-lock-test"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# The lock of the nested-niri tests (#307): a binary that unlocks with a known password. It is for the tests only and is
+# never packaged. It is a crate of its own, so the released `kachel` has no fake password in it.
+[[bin]]
+name = "kachel-lock-test"
+path = "src/main.rs"
+
+# The whole `kachel`, for the window that the lock must hide (see its file).
+[[bin]]
+name = "kachel-lock-window"
+path = "src/bin/kachel-lock-window.rs"
+
+[dependencies]
+kachel-cli = { path = "../kachel-cli" }
+kachel-lock = { path = "../kachel-lock" }
+
+[dev-dependencies]
+serde_json = "1"
+libc = "0.2"

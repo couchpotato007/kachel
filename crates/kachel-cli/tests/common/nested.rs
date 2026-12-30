@@ -2,10 +2,11 @@
 //! test, the tools that are needed, and `NestedNiri`, which starts the setup and ends it when it is dropped. Shared by
 //! `nested_niri.rs` and `clipboard.rs`.
 
+use std::ffi::OsStr;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, Output, Stdio};
 use std::sync::Mutex;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
@@ -209,4 +210,170 @@ pub fn wl_paste(setup: &NestedNiri, args: &[&str]) -> Vec<u8> {
     let out = setup.command("wl-paste").args(args).output().expect("wl-paste runs");
     assert!(out.status.success(), "wl-paste {args:?} ends with {}", out.status);
     out.stdout
+}
+
+/// A window of the lock tests: a plain red fill (`#ff0000`) over the whole output, with the app id `kachel.test.lock`.
+pub const BRIGHT_WINDOW: &str = r#"import "kachel/shell"
+
+component Host()
+  Column {
+    Window { title = "bright", app_id = "kachel.test.lock", width = 1280px, height = 800px, on_close = fn() end,
+      Box { id = "bright", width = 1280px, height = 800px, paint = [Fill(#ff0000ff)] } },
+  }
+end
+
+pub fn main()
+  shell.window(Host {})
+end
+"#;
+
+/// The child of a test that is killed when it is dropped, so that a failing test leaves no lock or window running.
+pub struct Killed(pub Child);
+
+impl Drop for Killed {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// The command that starts a lock (`kachel lock` or `kachel-lock-test`) on the setup, under `timeout 20`: a lock that holds
+/// against expectation fails the test instead of hanging it. The checks come first: the command has the variables of the setup,
+/// the socket of the setup exists below its directory, and it is not the socket of the test process.
+pub fn lock_command(setup: &NestedNiri, program: &str) -> Command {
+    let mut command = setup.command("timeout");
+    command.arg("20").arg(program);
+    let given = |name: &str| {
+        command
+            .get_envs()
+            .find(|(key, _)| *key == OsStr::new(name))
+            .and_then(|(_, value)| value)
+            .map(|value| value.to_string_lossy().into_owned())
+    };
+    let wayland = setup.var("WAYLAND_DISPLAY").to_string();
+    let runtime = setup.var("XDG_RUNTIME_DIR").to_string();
+    assert_eq!(
+        given("WAYLAND_DISPLAY").as_deref(),
+        Some(wayland.as_str()),
+        "the lock has the WAYLAND_DISPLAY of the setup"
+    );
+    assert_eq!(
+        given("XDG_RUNTIME_DIR").as_deref(),
+        Some(runtime.as_str()),
+        "the lock has the XDG_RUNTIME_DIR of the setup"
+    );
+    let socket = Path::new(&runtime).join(&wayland);
+    assert!(socket.starts_with(&setup.dir) && socket.exists(), "the socket of the setup exists: {}", socket.display());
+    let outer = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(|dir| Path::new(&dir).join(std::env::var("WAYLAND_DISPLAY").unwrap_or_default()));
+    assert!(outer.as_ref() != Some(&socket), "the lock is not started on the display of the test process");
+    command
+}
+
+/// `kachel run` of `BRIGHT_WINDOW` (written to `dir/main.kl`) on the setup, which must be `kachel` itself or a binary of
+/// the same kind. It waits until the window is fullscreen and its centre is red on a screenshot; panics after `READY`.
+pub fn start_window(setup: &NestedNiri, kachel: &str, dir: &Path) -> Killed {
+    fs::create_dir_all(dir).expect("the directory of the window is created");
+    fs::write(dir.join("main.kl"), BRIGHT_WINDOW).expect("the window program is written");
+    let child = setup
+        .command(kachel)
+        .arg("run")
+        .arg("--backend=jit")
+        .arg(dir)
+        .env("VK_ICD_FILENAMES", std::env::var("KACHEL_LAVAPIPE_ICD").expect("KACHEL_LAVAPIPE_ICD is set"))
+        .stdout(Stdio::null())
+        .stderr(fs::File::create(dir.join("kachel.err")).expect("the stderr log is created"))
+        .spawn()
+        .expect("kachel runs");
+    let window = Killed(child);
+    let output = setup
+        .niri_json(&["outputs"])
+        .as_object()
+        .and_then(|map| map.keys().next().cloned())
+        .expect("niri has an output");
+    let probe = dir.join("probe.ppm");
+    let deadline = Instant::now() + READY;
+    let mut fullscreen = false;
+    loop {
+        let shown = setup
+            .niri_json(&["windows"])
+            .as_array()
+            .is_some_and(|ws| ws.iter().any(|w| w["app_id"] == "kachel.test.lock"));
+        if shown && !fullscreen {
+            // Fullscreen, so that the window covers the output: niri would tile it beside the gaps otherwise.
+            setup.niri_action(&["fullscreen-window"]);
+            fullscreen = true;
+        }
+        if shown && fullscreen {
+            screenshot(setup, &output, &probe);
+            let bytes = fs::read(&probe).expect("the screenshot is read");
+            let (width, _, data) = read_ppm(&bytes);
+            if near(pixel(data, width, OUTPUT_SIZE.0 as usize / 2, OUTPUT_SIZE.1 as usize / 2), [255, 0, 0]) {
+                return window;
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the window is not drawn red on the nested niri: {}",
+            tail(&dir.join("kachel.err"))
+        );
+        sleep(Duration::from_millis(200));
+    }
+}
+
+/// Whether two colours are the same within three per channel.
+pub fn near(a: [u8; 3], b: [u8; 3]) -> bool {
+    a.iter().zip(b).all(|(x, y)| (i32::from(*x) - i32::from(y)).abs() <= 3)
+}
+
+/// Types `text` into the focused window with `wtype`, on the nested niri, as fast as `wtype` sends it.
+pub fn type_text(setup: &NestedNiri, text: &str) {
+    let out: Output = setup.command("wtype").arg(text).output().expect("wtype runs");
+    assert!(out.status.success(), "wtype failed: {}", String::from_utf8_lossy(&out.stderr));
+}
+
+/// `grim` of `output` on the nested niri, as a PPM file.
+pub fn screenshot(setup: &NestedNiri, output: &str, file: &Path) {
+    let status = setup
+        .command("timeout")
+        .arg("10")
+        .arg("grim")
+        .args(["-o", output, "-t", "ppm"])
+        .arg(file)
+        .status()
+        .expect("grim runs");
+    assert!(status.success(), "grim of {output} failed");
+}
+
+/// A PPM (P6) image: its size and its RGB bytes.
+pub fn read_ppm(bytes: &[u8]) -> (usize, usize, &[u8]) {
+    let mut at = 0;
+    let mut fields = Vec::new();
+    while fields.len() < 4 {
+        while bytes[at].is_ascii_whitespace() {
+            at += 1;
+        }
+        let start = at;
+        while !bytes[at].is_ascii_whitespace() {
+            at += 1;
+        }
+        fields.push(String::from_utf8_lossy(&bytes[start..at]).into_owned());
+    }
+    assert_eq!(fields[0], "P6", "grim wrote a PPM");
+    let width = fields[1].parse().expect("a width");
+    let height = fields[2].parse().expect("a height");
+    (width, height, &bytes[at + 1..])
+}
+
+pub fn pixel(data: &[u8], width: usize, x: usize, y: usize) -> [u8; 3] {
+    let i = (y * width + x) * 3;
+    [data[i], data[i + 1], data[i + 2]]
+}
+
+/// The name of the one output of the nested niri, and its logical width.
+pub fn the_output(setup: &NestedNiri) -> String {
+    let outputs = setup.niri_json(&["outputs"]);
+    let (name, output) = outputs.as_object().and_then(|map| map.iter().next()).expect("niri has an output");
+    assert_eq!(output["logical"]["width"], OUTPUT_SIZE.0, "the output is as wide as the sway output");
+    name.clone()
 }
