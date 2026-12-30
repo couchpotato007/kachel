@@ -769,3 +769,22 @@ the Remove question, the search with its StopDiscovery, Escape, a device that go
 only while BlueZ has its interface (BlueZ removes it with the connection, and a source would keep the last value); `state` is a keyword
 of the language (a parameter is named otherwise); an assignment is not an arm of a `match`; a search is not kept running (it disturbs
 Bluetooth audio). Not in it: pairing (#305), a second adapter.
+
+Done: #305 (branch `m15-305`): the sample bar pairs a new Bluetooth device. A click on a found device pairs it; the package
+`examples/bar/bluetooth` serves the agent `/org/kachel/bluetooth/agent` on the system bus while the Bluetooth page is shown on an
+open panel (one watch in `main.kl`, so every way out ends it) and registers it with BlueZ (`DisplayYesNo`; no default agent). It
+accepts only the request for the device that the user clicked; a confirmation shows the six-digit code with Confirm and Refuse,
+a passkey or PIN is shown to type, and a PIN or passkey request is refused. `found()` stays listed after the search, until the
+agent closes. The guide is `docs/guides/bluetooth.md` ("Pairing"). Golden cases: `inspect/bar_bluetooth_pair` (the question and
+Return, Confirm, a Tablet refused, a passkey with Cancel, the device's cancel, Escape twice, the panel closed during a question,
+a request while the panel is closed), `run/bar_bluetooth_pairing` with the fake answers of the agent, and `test/bar_bluetooth`.
+Changed: opening the page now registers the agent; `inspect/bar_bluetooth` keeps its expectations (its fake has no AgentManager1,
+so the registration is refused and nothing it checks changes). What the example had to work around, in the example only: a
+property read once in an event handler is still empty, so the name of a pairing is read while it is shown (`pairing()`); the
+registration waits until BlueZ is on the bus (`bluez_up`, and a second register when it comes back); a fake `wait` moves the
+fake clock past the early events of a case, so such a case starts with `clock.advance`. Not in it: a code typed on this machine,
+a second adapter.
+Found along the way and fixed: a state that could hold a function but held none (`Option[fn()]` that is `None`) made every reload of
+a default shell compile before it started, and was lost on the interpreter; the value decides now, not the type (ADR 0110,
+"Reloads (#282)", point 2, amended). The limit of the bench test of the sample bar rose from 4000 to 6500 ms (debug build): the bar grew,
+and beside the other tests it took up to 4.7 s.

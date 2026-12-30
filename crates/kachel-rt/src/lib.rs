@@ -32,7 +32,7 @@ pub use heap::{
 };
 pub use layout::{Decls, Layout, UNBOXED_WORDS};
 pub use owned::{release_pointers, share_words, OutOfBounds, Owned, Step};
-pub use pin::{closure_pin, closure_pinned, for_each_closure};
+pub use pin::{closure_pin, closure_pinned, for_each_closure, holds_closure};
 pub use typeinfo::{
     enum_name, fingerprint, install_enum_types, install_enums, install_option, is_option, reach, type_info,
     type_info_with, EnumDecl, EnumTypes, Reach, TypeInfo,

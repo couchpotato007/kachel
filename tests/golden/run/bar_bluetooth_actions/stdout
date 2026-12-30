@@ -47,6 +47,8 @@ searching true
 found Phone
 found Tablet
 searching false
+found Phone
+found Tablet
 searching true
 found Phone
 found Tablet
@@ -58,3 +60,5 @@ searching true
 found Phone
 found Tablet
 searching false
+found Phone
+found Tablet

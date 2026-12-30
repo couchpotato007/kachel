@@ -1,0 +1,84 @@
+import "bluetooth"
+import "std/option"
+import "std/time"
+
+-- The pairing of #305 with fakes: BlueZ calls the agent of the page (`"call"` events), the device answers its `Pair`. Each
+-- scenario is one `time.after` of `main`. This case checks the outputs of the package (the printed results); the answers
+-- that the agent sends to BlueZ are checked in `inspect/bar_bluetooth_agent`, which reads them from `fake.log`. A double answer
+-- would also be W0023 on stderr, which this case must not print.
+
+fn outcome(r: Result[(), string]): string
+  match r
+    Ok(_) => "ok"
+    Err(text) => "err {text}"
+  end
+end
+
+fn show_pairing()
+  match bluetooth.pairing()
+    Some(p) => print("pairing {p.name} code [{p.code}] asks {p.asks}")
+    None => print("pairing none")
+  end
+end
+
+fn show_problem()
+  match bluetooth.problem()
+    Some(p) => print("problem {p.subject}: {p.text}")
+    None => print("problem none")
+  end
+end
+
+fn show()
+  show_pairing()
+  show_problem()
+end
+
+fn pair(path: string, name: string)
+  bluetooth.pair(path, fn(r) print("pair {name} {outcome(r)}") end)
+end
+
+fn dev(n: string): string
+  "/org/bluez/hci0/dev_{n}"
+end
+
+pub fn main()
+  bluetooth.start()
+  time.after(ms(100), fn() bluetooth.open_agent() end)
+  -- 1. confirm: the code is shown with six digits, the user confirms it, the pairing ends and the device is connected
+  time.after(ms(200), fn() pair(dev("CC"), "Phone") end)
+  time.after(ms(400), fn() show_pairing() end)
+  time.after(ms(600), fn() bluetooth.confirm() end)
+  time.after(ms(700), fn() show() end)
+  time.after(ms(1200), fn() show() end)
+  -- 2. refuse: a question is answered with a refusal, and the refusal is no problem text
+  time.after(ms(1500), fn() pair(dev("GG"), "Tablet") end)
+  time.after(ms(1650), fn() bluetooth.refuse() end)
+  time.after(ms(1700), fn() show() end)
+  time.after(ms(1900), fn() show() end)
+  -- 3. no answer for 30 s: refused, the pairing is cancelled, the problem stays after the device's own cancel
+  time.after(ms(2100), fn() pair(dev("HH"), "Watch") end)
+  time.after(ms(2300), fn() show_pairing() end)
+  -- a request of a device that is not the clicked one is refused and changes nothing
+  time.after(ms(2450), fn() show_pairing() end)
+  time.after(ms(32500), fn() show() end)
+  time.after(ms(34000), fn() show() end)
+  -- 4. a passkey is shown: the first code stays, a repeated display changes nothing
+  time.after(ms(35000), fn() pair(dev("II"), "Headset") end)
+  time.after(ms(35300), fn() show_pairing() end)
+  time.after(ms(35500), fn() show_pairing() end)
+  time.after(ms(37500), fn() show() end)
+  -- 5. a PIN code that cannot be typed here: refused, and the problem is told
+  time.after(ms(38000), fn() pair(dev("FF"), "Pad") end)
+  time.after(ms(39500), fn() show() end)
+  -- 6. the device cancels while its question is open: the question is gone, and its cancel is the problem
+  time.after(ms(40000), fn() pair(dev("EE"), "Mouse") end)
+  time.after(ms(40500), fn() show_pairing() end)
+  time.after(ms(41500), fn() show() end)
+  -- 7. the device goes while its question is open: the pairing goes with it, and its late answer tells no problem
+  time.after(ms(43000), fn() pair(dev("JJ"), "Speaker2") end)
+  time.after(ms(43400), fn() show() end)
+  time.after(ms(44500), fn() show() end)
+  -- 8. the agent is closed: a request of BlueZ is refused and shows nothing
+  time.after(ms(45000), fn() bluetooth.close_agent() end)
+  time.after(ms(45600), fn() show() end)
+end

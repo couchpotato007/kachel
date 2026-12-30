@@ -1053,6 +1053,42 @@ fn a_closure_made_by_compiled_code_is_kept_across_a_reload_of_the_default_shell(
     assert_eq!(shell.call("backend", json!({}))["running"], "jit", "the reload is on the JIT");
 }
 
+/// A bar whose `Desk` can hold a function in a state, as a program does that answers a question later (ADR 0116): the state
+/// is empty until `asked` is true. The text is a count of the same record, which a reload has to keep.
+fn answer_bar(asked: bool, label: &str) -> String {
+    let answer = if asked { "Some(fn(): string \"yes\" end)" } else { "None" };
+    bar(
+        &format!(
+            "type Desk = {{count: int, answer: Option[fn() -> string]}}\n\n\
+             component Bar()\n  state desk: Desk = {{count = 0, answer = {answer}}}\n  \
+             Text {{ text = \"{label} {{desk.count}}\", on_click = fn() desk = {{desk with count = desk.count + 1}} end }}\nend\n"
+        ),
+        "Bar {}",
+    )
+}
+
+/// A state that could hold a function but holds none now is kept by every backend, and the reload of a default shell starts
+/// on the interpreter as any other (#305): the value decides, not the type. With a function in it the reload starts on the JIT.
+#[test]
+fn a_state_without_a_function_in_it_keeps_the_fast_reload() {
+    for (asked, change) in [(false, "done"), (true, "none")] {
+        let dir = scratch(&format!("answer_{asked}"), "default");
+        let shell = Shell::start(&dir, &answer_bar(asked, "one"), "default");
+        shell.wait_for(|| shell.backend_change() == "done", "the first change is applied");
+        shell.call("click", json!({"surface": "bar-HEADLESS-1", "x": 2, "y": 2}));
+        shell.wait_for(|| shell.texts() == vec!["one 1".to_string()], "the click counts");
+        shell.reload_after(&answer_bar(asked, "two"));
+        assert_eq!(shell.texts(), vec!["two 1".to_string()], "the state is kept, with a function in it: {asked}");
+        shell.wait_for(|| shell.backend_change() == change, "the reload takes its way");
+    }
+    let dir = scratch("answer_interp", "interp");
+    let shell = Shell::start(&dir, &answer_bar(false, "one"), "interp");
+    shell.call("click", json!({"surface": "bar-HEADLESS-1", "x": 2, "y": 2}));
+    shell.wait_for(|| shell.texts() == vec!["one 1".to_string()], "the click counts");
+    shell.reload_after(&answer_bar(false, "two"));
+    assert_eq!(shell.texts(), vec!["two 1".to_string()], "the interpreter keeps the state too");
+}
+
 /// The status of a reload of a default shell (ADR 0031, ADR 0110 "Reloads (#282)", point 4): `change` is the state of `backend`,
 /// `ms` is set once the new generation has drawn its first frame, and `compiled` is the count of the change that the reload made.
 #[test]

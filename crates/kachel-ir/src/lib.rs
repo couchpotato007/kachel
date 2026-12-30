@@ -65,7 +65,7 @@ pub use interp::{
     SessionState, ROOT_OWNER,
 };
 pub use json::{decode_props, decode_value, decode_with, to_json_value, DecodeEnums};
-pub use kachel_rt::{fingerprint, reach, Owned, Reach};
+pub use kachel_rt::{fingerprint, holds_closure, reach, Owned, Reach};
 pub use kachel_sema::{Builtin, JsonEnum, JsonSchema, JsonShape, Ty};
 pub use kachel_std::Native;
 pub use kachel_syntax::ast::BinOp;

@@ -176,10 +176,15 @@ Decided by Claude, for review, from the measurement of part A (the switch `KACHE
    and `--backend=interp` reload as before. The plan of a reload is chosen by `reload_plan` (`kachel-cli`) from the carried states.
 2. **A state that the reload keeps and that reaches a closure takes today's way**: the new generation starts on the JIT. The
    interpreter cannot adopt such a state (ADR 0053, point 8), so it would start over. The test is the one `Interp::can_adopt` uses
-   (`reach(ty).closure`), applied to `Carry::states` before the plan is chosen. `examples/bar` carries no such state: every reload of
+   (`holds_closure`), applied to `Carry::states` before the plan is chosen. `examples/bar` carries no such state: every reload of
    it changed (the probe of #282 with three edits, each `done`), so the new way is taken there. The test
    `a_closure_in_state_is_carried_on_the_jit_only` passes unchanged; the new
    `a_closure_made_by_compiled_code_is_kept_across_a_reload_of_the_default_shell` shows the OLD closure after the reload.
+   **Amended in #305** (decided by Claude, for review): the value decides, not its type. The test was `reach(ty).closure`, so a
+   state that can hold a function took the slow way, and lost its value on the interpreter, although it held none. The Bluetooth
+   package of `examples/bar` has such a state (the answer of an open pairing question, `None` nearly always), and with it every
+   reload of the bar compiled before it started. Now only an open question has that cost. Test:
+   `a_state_without_a_function_in_it_keeps_the_fast_reload` (`hot_reload`).
 3. **The cause of the refused change after a reload (point 1)**: `Compiled::closure_table` listed only the closures of the code that
    one compile lowered. A reload compiles only the changed functions, so the closures made by the cached code (a timer's or a
    handler's closure, the `monitors.kl:51` of the example bar) were missing, and the change found "a closure with no compiled
