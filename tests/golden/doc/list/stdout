@@ -5,6 +5,7 @@ kachel/calls          The functions of this shell that other programs can call, 
 kachel/clipboard      The history of the copies of `kachel/clipboard` (ADR 0115, #292), in memory while the shell runs.
 kachel/dbus           Methods of D-Bus services on the session bus and the system bus: the values of D-Bus, and the calls with their answers.
 kachel/icons          Icons by name: the file of an icon at a size, for example `find("firefox", 24, 1.0)`.
+kachel/lock           
 kachel/markup         The plain text of a body or a tooltip with markup: the known tags are removed (`br` is a line break), and the entities are decoded.
 kachel/material       Material 3 color schemes: the colors of a shell for light and for dark, made from one color or a picture.
 kachel/media          The media players of the session, as MPRIS describes them: the players that are listed, their tracks and places, and the actions that go back to them.

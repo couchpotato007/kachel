@@ -655,8 +655,12 @@ fn surface_kind(map: &mut Map<String, Json>, surface: &Shown, all: &[Shown]) {
     let name_of = |id: SurfaceId| all.iter().find(|other| other.id == id).map(|other| other.name.clone());
     match &surface.kind {
         SurfaceKind::Bar => {
-            let background = surface.desc.anchor == kachel_ir::Anchor::All;
-            map.insert("kind".into(), json!(if background { "background" } else { "bar" }));
+            let kind = match surface.desc.anchor {
+                kachel_ir::Anchor::All => "background",
+                kachel_ir::Anchor::Lock => "lock",
+                _ => "bar",
+            };
+            map.insert("kind".into(), json!(kind));
         }
         SurfaceKind::Host => {
             // It is not shown, so it has no size and no frames of its own.

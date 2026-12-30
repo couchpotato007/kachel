@@ -4032,6 +4032,41 @@ history, which stays empty.
 Corrected: run the shell in a session whose compositor offers `ext-data-control-v1` or `wlr-data-control-unstable-v1`.
 ",
     },
+    CodeInfo {
+        code: "E0518",
+        title: "a lock action outside `kachel lock`",
+        explain: "\
+E0518: lock.screen: this program does not run as a lock (use `kachel lock`)
+
+`kachel/lock` (ADR 0117) has two actions that only the session lock of `kachel lock` can run: `screen`, which shows the lock
+screens, and `check`, which checks a password. A program that runs as a shell or with `kachel run` has no lock, so the call
+panics where it is made, with the name of the function that was called. The panic is reported with this code.
+
+Wrong: a shell that calls `lock.check` to test a password.
+
+    import \"kachel/lock\"
+
+    fn main()
+      lock.check(\"secret\", fn(r) print(\"checked\") end)
+    end
+
+Corrected: run the program with `kachel lock`, or leave the check out of a shell that is not a lock.
+",
+    },
+    CodeInfo {
+        code: "W0029",
+        title: "lock.screen has a screen already",
+        explain: "\
+W0029: lock.screen: the lock has a screen already; the second one is not shown
+
+`lock.screen` shows its screens once per run: the first call makes them, one for each output. A second call of `screen` in the same
+run is not shown, and this warning says so. The run goes on and the exit code is not changed.
+
+Wrong: two calls of `lock.screen` in `main`.
+
+Corrected: call `lock.screen` once, in `main`.
+",
+    },
 ];
 
 /// The registry entry for `code`, if the code is defined.

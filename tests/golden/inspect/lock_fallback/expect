@@ -1,0 +1,10 @@
+# One lock screen on each output: `lock-DP-1` and `lock-HDMI-A-1`, each the size of its output (HDMI-A-1 at scale 2).
+step:start . surfaces.lock-DP-1.kind = "lock"
+step:start . surfaces.lock-HDMI-A-1.kind = "lock"
+step:start . surfaces.lock-DP-1.size = {"w": 320, "h": 180}
+step:start . surfaces.lock-HDMI-A-1.size = {"w": 400, "h": 225}
+step:start . surfaces.lock-HDMI-A-1.scale = 2.0
+# The field of each screen is its own, and it is empty at rest.
+step:start_dp #lock-field field.text = ""
+# The field takes the text and shows dots: the typed text is not in the answer (ADR 0119).
+step:typed . text = "••••••••"

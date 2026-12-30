@@ -1,0 +1,9 @@
+# At rest: one lock screen on each output, and each tree holds its own field.
+start: inspect --socket {socket} --json tree
+start_dp: inspect --socket {socket} --json tree surface=lock-DP-1
+# The field has the focus at once: the typed text goes into it, and the secret field shows one dot for each letter.
+typed: inspect --socket {socket} --json type surface=lock-DP-1 text=hunter22
+# Return checks the password: the fake answers after its 200 ms of the fake clock, the answer is granted, and the run ends
+# unlocked with exit code 0.
+submit: inspect --socket {socket} --json key surface=lock-DP-1 key=Return
+settle: advance 200ms

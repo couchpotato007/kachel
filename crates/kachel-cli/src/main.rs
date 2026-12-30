@@ -38,6 +38,7 @@ mod fmt;
 mod guides;
 mod inspect;
 mod leak;
+mod lock_cmd;
 mod lsp;
 mod mcp;
 
@@ -62,6 +63,7 @@ fn dispatch() -> ExitCode {
     match command {
         Command::Check(args) => check(args),
         Command::Run(args) => run_command(args),
+        Command::Lock(args) => lock_cmd::lock_command(args),
         Command::Render(args) => render_command(args),
         Command::Test(args) => test_command(args),
         Command::Annotate(args) => annotate(args),
@@ -269,7 +271,24 @@ fn run_command(args: RunArgs) -> ExitCode {
         json,
         project: path.to_string(),
         reload,
+        lock: false,
     };
+    execute_run(analysis, report, run, backend, snapshot_dir)
+}
+
+/// Runs an analysed program with its options: its fakes, its backend, and the exit code of its end. The end of `kachel run` and
+/// of `kachel lock` (ADR 0117): the program is lowered and run, and the report of its panics is printed.
+fn execute_run(
+    analysis: Analysis,
+    mut report: Report,
+    run: ShellRun,
+    backend: Backend,
+    snapshot_dir: Option<String>,
+) -> ExitCode {
+    let headless = run.headless;
+    let json = run.json;
+    let path_owned = run.project.clone();
+    let path = path_owned.as_str();
     if let Err(diagnostic) = fakes_of(&run) {
         report.diagnostics.push(*diagnostic);
         print_report(&report, json);
@@ -696,6 +715,7 @@ fn shell_side(path: &str, fake_args: &[String], real: &[String], json: bool, bac
         json,
         project: path.to_string(),
         reload: false,
+        lock: false,
     };
     let path = path.to_string();
     on_stack(render_stack(backend), move || {
@@ -806,6 +826,8 @@ struct ShellRun {
     reload: bool,
     /// Whether a generation that the JIT refuses runs on the interpreter with W0011 (no `--backend` was given, ADR 0059).
     fallback: bool,
+    /// The session lock of `kachel lock` (ADR 0117): `--fake lock=FILE` is allowed, and the run must end unlocked.
+    lock: bool,
 }
 
 /// Where a headless run keeps its snapshot (ADR 0030): in a directory, or in memory, which `both` compares before it writes
@@ -829,7 +851,7 @@ impl ShellRun {
 /// The fakes of a run: its clock (ADR 0025) and its fake niri service (ADR 0027). A headless run without niri has one
 /// output of its own (ADR 0030), unless `NIRI_SOCKET` names a real niri.
 fn fakes_of(run: &ShellRun) -> Result<Fakes, Box<Diagnostic>> {
-    let mut fakes = fake_options(&run.fake_args, &run.real, run.fake_log.as_deref(), None)?;
+    let mut fakes = fake_options(&run.fake_args, &run.real, run.fake_log.as_deref(), None, run.lock)?;
     if run.headless && fakes.services.niri.is_none() && std::env::var_os("NIRI_SOCKET").is_none() {
         fakes.services.niri = Some(headless_outputs());
     }
@@ -1451,6 +1473,11 @@ fn run_generation_in<B: SurfaceBackend>(
     if let Err(message) = snapshot {
         return Generation::Done(RunEnd::Snapshot(message));
     }
+    // A lock that was not unlocked is no success (ADR 0117): its run ends without a granted check.
+    if run.lock && !shell.lock_granted() {
+        let message = "`kachel lock` ended without an unlock: no check was granted".to_string();
+        return Generation::Done(RunEnd::Driver(Box::new(driver_error("E0010", message, &run.project))));
+    }
     Generation::Done(RunEnd::Done(panics, shell.refused()))
 }
 
@@ -1538,8 +1565,10 @@ fn fake_options(
     real: &[String],
     log: Option<&str>,
     advance: Option<i64>,
+    lock_allowed: bool,
 ) -> Result<Fakes, Box<Diagnostic>> {
     let mut clock = Clock::Real;
+    let mut lock = None;
     let mut niri = None;
     let mut fs = None;
     let mut dbus = None;
@@ -1599,6 +1628,9 @@ fn fake_options(
                     .map_err(|message| Box::new(driver_error("E0513", message, file)))?;
                 brightness = Some(kachel_ir::brightness::FakeBrightness::new(parsed));
                 brightness_file = Some(file);
+            }
+            "lock" if lock_allowed => {
+                lock = Some(read_fake_lock(file)?);
             }
             "clipboard" => {
                 let text = std::fs::read_to_string(file).map_err(|e| {
@@ -1661,6 +1693,7 @@ fn fake_options(
             && audio.is_none()
             && brightness.is_none()
             && clipboard.is_none()
+            && lock.is_none()
         {
             let message = "`--fake-log` needs `--fake niri=FILE`, `--fake fs=DIR`, `--fake dbus=FILE`, `--fake audio=FILE`, `--fake brightness=FILE` or `--fake clipboard=FILE`"
                 .into();
@@ -1707,8 +1740,43 @@ fn fake_options(
             clipboard: clipboard.map_or(kachel_ir::clipboard::Backend::None, kachel_ir::clipboard::Backend::Fake),
             clipboard_history: Default::default(),
             real_clipboard: false,
+            lock,
         },
     })
+}
+
+/// Reads the fake lock file of `--fake lock=FILE` (ADR 0117): `{"password": "...", "delay_ms": 200}`, the delay optional. Its
+/// text is never in a message, and the password is wiped once the checker has it. A bad file is E0513.
+fn read_fake_lock(file: &str) -> Result<kachel_ir::lock::Fake, Box<Diagnostic>> {
+    #[derive(serde::Deserialize)]
+    struct LockFile {
+        password: String,
+        #[serde(default)]
+        delay_ms: i64,
+    }
+    let text = std::fs::read_to_string(file)
+        .map_err(|e| Box::new(driver_error("E0513", format!("cannot read the fake lock file: {e}"), file)))?;
+    let parsed = serde_json::from_str::<LockFile>(&text);
+    wipe(text);
+    // serde's message can repeat a value of the file, so the message is not given.
+    let file_text = parsed.map_err(|_| {
+        let message =
+            "the fake lock file is `{\"password\": \"...\", \"delay_ms\": 200}` with a password string".to_string();
+        Box::new(driver_error("E0513", message, file))
+    })?;
+    let fake = kachel_ir::lock::Fake::new(&file_text.password, file_text.delay_ms);
+    wipe(file_text.password);
+    Ok(fake)
+}
+
+/// Overwrites the bytes of `text` with zeros before the memory is freed (ADR 0119): a password does not stay where it was read.
+fn wipe(mut text: String) {
+    // SAFETY: zero bytes are valid UTF-8, so the string is valid while it is overwritten.
+    let bytes = unsafe { text.as_mut_vec() };
+    for byte in bytes.iter_mut() {
+        // SAFETY: `byte` is a valid, aligned byte of the vector.
+        unsafe { std::ptr::write_volatile(byte, 0) };
+    }
 }
 
 /// `kachel render PATH --component Name [--backend=jit|interp|both] [--props JSON] [--state PATH.NAME=JSON]... --size WxH
@@ -1850,7 +1918,7 @@ fn component_entries(program: &Program) -> Vec<FnId> {
 
 /// The errors that stop a render before any backend runs: the fake options, the size, the component and the props.
 fn prepare(analysis: &Analysis, program: &Program, request: &RenderRequest) -> Result<(), Box<Diagnostic>> {
-    fake_options(&request.fakes, &request.real, request.fake_log.as_deref(), request.advance)?;
+    fake_options(&request.fakes, &request.real, request.fake_log.as_deref(), request.advance, false)?;
     if request.size.0 == 0 || request.size.1 == 0 {
         let message = format!("`--size` needs two positive numbers, found {}x{}", request.size.0, request.size.1);
         return Err(Box::new(driver_error("E0010", message, &request.path)));
@@ -2003,7 +2071,7 @@ fn render_once(
         Ok(given) => given,
         Err(message) => return RenderOutcome::Driver(vec![driver_error("E0006", message, &request.path)]),
     };
-    let fakes = match fake_options(&request.fakes, &request.real, request.fake_log.as_deref(), request.advance) {
+    let fakes = match fake_options(&request.fakes, &request.real, request.fake_log.as_deref(), request.advance, false) {
         Ok(fakes) => fakes,
         Err(diagnostic) => return RenderOutcome::Driver(vec![*diagnostic]),
     };

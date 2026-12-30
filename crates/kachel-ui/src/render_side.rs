@@ -761,7 +761,11 @@ impl<B: SurfaceBackend> RenderSide<B> {
             return self.open_host(bar, desc);
         }
         let origin = self.origin_of(&desc);
-        let kind = if desc.anchor == Anchor::All { "background" } else { "bar" };
+        let kind = match desc.anchor {
+            Anchor::All => "background",
+            Anchor::Lock => "lock",
+            _ => "bar",
+        };
         let name = format!("{kind}-{}", desc.output);
         // A surface of the last generation on the same output and anchor is reused (ADR 0034): it is shown on the same
         // backend surface, and its frames go on counting.
@@ -1687,7 +1691,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
                         free.h -= open.desc.height;
                     }
                     Anchor::Bottom => free.h -= open.desc.height,
-                    Anchor::All | Anchor::Nowhere => {}
+                    Anchor::All | Anchor::Nowhere | Anchor::Lock => {}
                 },
                 (Some(_), Some(panel)) if panel.exclusive_zone > 0.0 => {
                     let zone = panel.exclusive_zone;

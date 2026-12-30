@@ -36,6 +36,9 @@ const ENVIRONMENT_ONLY: &[(&str, &str)] = &[
     // The compositor offers no data-control protocol and no display can be opened in the golden runs; the nested niri tests of
     // tests/clipboard.rs show the warning (KACHEL_CLIPBOARD_PROTOCOL=none) and are the covering tests.
     ("W0028", "crates/kachel-ir/src/clipboard/service.rs"),
+    // A second `screen` of a lock: only a program of the user runs it twice, and `kachel lock` takes no program before #308. The
+    // unit test `the_second_claim_of_a_run_is_refused` (crates/kachel-ir/src/lock.rs) shows the warning.
+    ("W0029", "crates/kachel-ir/src/services.rs"),
     // A picture of a surface that shows the real clipboard: only a display has one. The nested niri test
     // `the_real_clipboard_content_is_in_no_answer_of_the_inspector_but_call` (tests/clipboard.rs) shows the refusal.
     ("E0050", "crates/kachel-ui/src/inspect.rs"),

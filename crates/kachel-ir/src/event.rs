@@ -205,6 +205,8 @@ pub(crate) enum Action {
     Brightness,
     /// A scripted event of the fake clipboard happens (`events` of its file, ADR 0115): the copy is recorded.
     ClipboardFake { event: crate::clipboard::FakeEvent },
+    /// The answer of a check of `kachel lock` comes (ADR 0117): it is applied, and `callback` runs as a handler with it.
+    LockAnswer { callback: Owned, span: Span },
     /// The preview of a picture of `kachel/clipboard` is made by its thread (ADR 0115). It is not a timer.
     ClipboardPreview { id: u64, preview: crate::clipboard::Preview },
     /// A report of the real clipboard's thread: a copy read from the display, or the reason why nothing is recorded.
@@ -296,6 +298,8 @@ pub(crate) struct Sched {
     pub(crate) brightness: crate::brightness::Service,
     /// The service of `kachel/clipboard` (ADR 0115, #292): its backend, the history, and the cells that show it.
     pub(crate) clipboard: crate::clipboard::Service,
+    /// The service of `kachel lock` (ADR 0117, #307): its checker, the check in progress, and the answers.
+    pub(crate) lock: crate::lock::Service,
     /// The virtual time of a fake clock, in ms; it is the start until the clock moves.
     now: i64,
     /// When the scheduler was made: the origin of `frame_time_ms` on a real clock (ADR 0032).
@@ -545,6 +549,7 @@ impl Sched {
             audio: crate::audio::Service::new(audio_listings, crate::icons::headless()),
             brightness: crate::brightness::Service::new(),
             clipboard: crate::clipboard::Service::new(clipboard_previews, clipboard_reports),
+            lock: crate::lock::Service::default(),
             dbus_ready: false,
             dbus_held: VecDeque::new(),
             reply,
@@ -1109,6 +1114,8 @@ pub struct ServiceFakes {
     pub real_clipboard: bool,
     /// The history that the run before a hot reload had (ADR 0115): the next generation takes it over.
     pub clipboard_history: crate::clipboard::History,
+    /// The checker of `kachel lock` (ADR 0117, #307): `--fake lock=FILE`. None outside the lock.
+    pub lock: Option<crate::lock::Fake>,
 }
 
 impl From<Option<FakeNiri>> for ServiceFakes {
@@ -1241,6 +1248,7 @@ impl<'a> Runtime<'a> {
         };
         sched.clipboard.set_backend(clipboard);
         sched.clipboard.start(uses_clipboard, fakes.clipboard_history);
+        sched.lock.set_fake(fakes.lock);
         for copy in clipboard_entries {
             sched.clipboard.copy(copy);
         }
@@ -1664,6 +1672,7 @@ impl<'a> Runtime<'a> {
                 clipboard,
                 real_clipboard: false,
                 clipboard_history,
+                lock: None,
             },
         )
     }
@@ -1681,6 +1690,11 @@ impl<'a> Runtime<'a> {
             "clipboard" => sched.clipboard.fake_log(),
             _ => None,
         }
+    }
+
+    /// Whether a check of `kachel lock` was granted: the headless run ends with exit code 0 (ADR 0117).
+    pub fn lock_granted(&self) -> bool {
+        self.sched.borrow().lock.is_granted()
     }
 
     /// The answer of `clipboard.history` (ADR 0115, #292): whether the run records, and its entries as the program sees them.
@@ -1865,6 +1879,10 @@ impl<'a> Runtime<'a> {
     fn wait(&mut self) -> bool {
         if !self.sched.borrow().queue.borrow().is_empty() {
             return true;
+        }
+        // A granted lock ends the run once its callback has run (ADR 0117): nothing keeps it alive, not even its screens.
+        if self.sched.borrow().lock.is_granted() {
+            return false;
         }
         let (fake, busy, hold) = {
             let sched = self.sched.borrow();
@@ -2104,6 +2122,13 @@ impl<'a> Runtime<'a> {
                     let changed = self.sched.borrow_mut().brightness.on_wake();
                     if let Some(listing) = changed {
                         self.brightness_answer(listing);
+                    }
+                }
+                Action::LockAnswer { callback, span } => {
+                    let (granted, text) = self.sched.borrow_mut().lock.answer();
+                    let args = vec![crate::words::owned_bool(granted), crate::words::owned_str(&text)];
+                    if let Err(panic) = self.session.call_closure(ROOT_OWNER, &callback, args, span) {
+                        self.sched.borrow_mut().panics.push(panic);
                     }
                 }
                 Action::ClipboardFake { event } => {

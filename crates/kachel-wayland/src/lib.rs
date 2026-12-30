@@ -352,6 +352,10 @@ impl SurfaceBackend for WaylandBackend {
     }
 
     fn open(&mut self, desc: &SurfaceDesc) -> Result<SurfaceId, String> {
+        // The lock screen is built in slice 3 of #307; until then no surface of it is made.
+        if desc.anchor == kachel_ir::Anchor::Lock {
+            return Err("the lock screen is not built on this backend yet".to_string());
+        }
         // Popups are `xdg_popup` surfaces of their parent (#119); bars and panels are layer surfaces (ADR 0073).
         if let Some(popup) = &desc.popup {
             return self.open_popup(desc, popup);

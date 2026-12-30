@@ -14,6 +14,7 @@ mod icons;
 mod interp;
 pub use interp::{shorten_overflow, MAX_DEPTH};
 mod json;
+pub mod lock;
 pub mod log;
 mod lower;
 mod memory;

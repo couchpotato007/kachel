@@ -1,0 +1,18 @@
+-- The lock screen of `kachel lock` (ADR 0117, #307, part 2a): one colour on each output, and in the middle a secret field
+-- that has the focus. Return checks the password with `lock.check`; the field is emptied after each check. The states of
+-- the check and of a refusal come in part 2b.
+
+import "kachel/lock"
+
+component Screen({output})
+  state typed = ""
+  Column { id = "lock-{output}", align = Center, justify = Center,
+    paint = [Fill(#202830)],
+    TextField { id = "lock-field", autofocus = true, secret = true, width = 320px, text = typed,
+      on_change = fn(t) typed = t end,
+      on_submit = fn(t) lock.check(t, fn(r) typed = "" end) end } }
+end
+
+pub fn main()
+  lock.screen(fn(o) Screen {output = o.name} end)
+end
