@@ -1,4 +1,4 @@
-//! The checker: one thread per check, its answer over a channel, and a wake callback that the owner's loop gets.
+//! The checker: one thread per check (none for the fake), its answer over a channel, and a wake callback that the owner's loop gets.
 //!
 //! The thread is started by `check`; a second `check` while one runs is refused with `Busy`. The thread sends its answer and
 //! calls the wake callback; the owner's loop then takes it with `try_answer`, and only that ends the check, so two answers are
@@ -57,7 +57,8 @@ impl Checker {
         Checker::with_backend(Backend::Pam { service: service.to_string(), start: Start::Default }, wake)
     }
 
-    /// A checker that accepts exactly `password` and calls PAM for nothing (the headless lock).
+    /// A checker that accepts exactly `password` and calls PAM for nothing (the headless lock). Its answer
+    /// is there when `check` returns.
     pub fn fake(password: &str, wake: impl Fn() + Send + Sync + 'static) -> Checker {
         Checker::with_backend(Backend::Fake(Arc::new(Secret::new(password.to_string()))), wake)
     }
@@ -79,6 +80,12 @@ impl Checker {
         }
         self.running = true;
         let password = Secret::new(password);
+        // The fake answers before `check` returns, so a headless run is the same every time.
+        if matches!(self.backend, Backend::Fake(_)) {
+            let _ = self.sender.send(run(&self.backend, &password));
+            (self.wake)();
+            return Ok(());
+        }
         let backend = self.backend.clone();
         let sender = self.sender.clone();
         let wake = self.wake.clone();

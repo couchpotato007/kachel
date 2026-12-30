@@ -188,7 +188,8 @@ fn the_wake_callback_runs_when_the_answer_is_there() {
 fn the_fake_accepts_exactly_its_password() {
     let mut checker = Checker::fake("tango-42", || {});
     checker.check("tango-4".to_string()).expect("the check starts");
-    assert_eq!(text_of(&answer_of(&mut checker)), "wrong password");
+    let answer = checker.try_answer().expect("the answer of the fake is there at once");
+    assert_eq!(text_of(&answer), "wrong password");
     checker.check("tango-42".to_string()).expect("the check starts");
     assert!(answer_of(&mut checker).is_ok());
 }
