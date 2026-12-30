@@ -48,7 +48,8 @@ Facts that shape the decision:
    address. A closure whose key the new program compiles to the same code needs no pin, but pinning it is harmless.
 8. **When a closure cannot be carried.** A JIT closure is carried only if its unit was compiled with the globals
    layout of the new generation and its unit has no interpreter call site (ADR 0050). Otherwise the state that holds it
-   is initialised anew, as for a type change.
+   is initialised anew, as for a type change. The value decides, not its type (#305): a state of the type `Option[fn()]` that
+   is `None` reaches no closure and is carried on the interpreter too.
 9. **Subscriptions** end with the old runtime (ADR 0034 decision 4), so they hold no code across a reload.
 
 ## Consequences

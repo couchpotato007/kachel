@@ -1,0 +1,37 @@
+pairing Phone code [123456] asks true
+pairing Phone code [] asks false
+problem none
+pair Phone ok
+pairing none
+problem none
+pairing none
+problem none
+pair Tablet err the device refused the pairing
+pairing none
+problem none
+pairing Watch code [111111] asks true
+pairing Watch code [111111] asks true
+pairing Watch code [] asks false
+problem /org/bluez/hci0/dev_HH: nobody confirmed the code
+pair Watch err the device cancelled the pairing
+pairing none
+problem /org/bluez/hci0/dev_HH: nobody confirmed the code
+pairing Headset code [000042] asks false
+pairing Headset code [000042] asks false
+pair Headset ok
+pairing none
+problem none
+pair Pad err the pairing failed
+pairing none
+problem /org/bluez/hci0/dev_FF: the device wants a code that cannot be typed here
+pairing Mouse code [] asks false
+pair Mouse err the device cancelled the pairing
+pairing none
+problem /org/bluez/hci0/dev_EE: the device cancelled the pairing
+pairing none
+problem none
+pair Speaker2 err the device cancelled the pairing
+pairing none
+problem none
+pairing none
+problem none

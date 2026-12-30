@@ -386,7 +386,7 @@ pub trait Evaluator<'a>: ServiceHost {
     /// Whether this program can adopt `value`, a state that the previous generation kept (ADR 0053, point 8). The
     /// interpreter cannot adopt a value that reaches a closure: its closures name the functions of the old program (point 4).
     fn can_adopt(&self, value: &Owned) -> bool {
-        !crate::reach(value.info().ty()).closure
+        !crate::holds_closure(value)
     }
     /// The globals, in the words of the layout, if this evaluator can be changed in place (ADR 0110, #277); `None` if not.
     fn globals_view(&self) -> Option<&[Option<Owned>]>;

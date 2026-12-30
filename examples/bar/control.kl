@@ -243,6 +243,9 @@ end
 fn control_key(name: string): bool
   if name != "Escape" then
     false
+  elseif control_page == "bluetooth" and option.is_some(bluetooth.pairing()) then
+    bluetooth.refuse()
+    true
   elseif control_ask != "" then
     control_ask = ""
     true
@@ -584,6 +587,28 @@ end
 --- BlueZ is gone or the adapter with it: the page of Bluetooth goes back to the tiles.
 fn bluetooth_presence(present: bool)
   if not present and control_page == "bluetooth" then control_back() end
+end
+
+--- The Bluetooth page is shown on an open panel: the watch in `main.kl` opens or closes the agent with it (#305).
+fn control_bluetooth_shown(): bool
+  control_page == "bluetooth" and option.is_some(control_open_on)
+end
+
+--- The agent of the Bluetooth page: it is open while the page is shown, and closed when the page goes (every way out).
+fn control_bluetooth_agent(shown: bool)
+  if shown then bluetooth.open_agent() else bluetooth.close_agent() end
+end
+
+--- A click on a new device: it is paired (the question of the agent comes on the page, below its row).
+fn bluetooth_pair_pick(d: bluetooth.Device)
+  control_clear_ask()
+  bluetooth_more = ""
+  if not d.known then bluetooth.pair(d.path, bluetooth_answered) end
+end
+
+--- Whether the pairing of ours is the device `path`.
+fn pairing_is(path: string): bool
+  option.unwrap_or(option.map(bluetooth.pairing(), fn(p) p.path == path end), false)
 end
 
 -- The Wi-Fi tile's detail: the network it is connected to, its join, or what keeps it from one (#301).
@@ -1048,13 +1073,60 @@ component BluetoothLine({dev})
   }
 end
 
---- A new device around while the search runs: its name, quiet. It has no click yet (#305 pairs it).
+--- A new device of the search: its name, quiet. A click pairs it (#305): "Pairing" at its right while it is ours, the block of
+--- the pairing below it, and the problem of its last action under that.
 component BluetoothFound({dev})
   derived rid = last_segment(dev.path)
-  Row {
-    id = "bluetooth-found-{rid}", height = pix(26), align = Center, align_self = Stretch, padding_x = 8px,
-    Text { id = "bluetooth-found-name-{rid}", text = dev.name, size = 12px, color = theme.colors.quiet ~ theme.glide,
-      max_width = pix(control_inner_w), min_width = 0px, shrink = 1 },
+  derived mine = pairing_is(dev.path)
+  derived problem = bluetooth_problem_for(dev.path)
+  Column { align_self = Stretch, gap = 2px,
+    Row {
+      id = "bluetooth-found-{rid}", height = pix(26), align = Center, align_self = Stretch, padding_x = 8px, gap = 8px, radius = 4px,
+      focusable = true,
+      hover = { paint = [Fill(color.lighter(theme.colors.button, 0.12))] },
+      focused = { paint = [Border(2px, theme.colors.text)] },
+      on_click = fn() bluetooth_pair_pick(dev) end,
+      Text { id = "bluetooth-found-name-{rid}", text = dev.name, size = 12px, color = theme.colors.quiet ~ theme.glide,
+        max_width = pix(170), min_width = 0px, shrink = 1 },
+      Box { grow = 1, height = pix(1) },
+      if mine then
+        Text { id = "bluetooth-state-{rid}", text = "Pairing", size = 11px, color = theme.colors.quiet ~ theme.glide }
+      end,
+    },
+    if mine then BluetoothPair { dev = dev } end,
+    if problem != "" then
+      Text { id = "bluetooth-problem-{rid}", text = problem, size = 12px, color = theme.colors.urgent ~ theme.glide,
+        max_width = pix(control_inner_w), min_width = 0px, shrink = 1 }
+    end,
+  }
+end
+
+--- The pairing of ours, below its found device: with `asks`, the code that the device shows and Confirm and Refuse; with a code
+--- and no question, the code to type on the device and Cancel; without a code, only Cancel. The code is never cut.
+component BluetoothPair({dev})
+  derived rid = last_segment(dev.path)
+  derived pr = bluetooth.pairing()
+  derived code = option.unwrap_or(option.map(pr, fn(p) p.code end), "")
+  derived asks = option.unwrap_or(option.map(pr, fn(p) p.asks end), false)
+  Column { id = "bluetooth-pair-{rid}", gap = 6px, align_self = Stretch, padding_left = 8px,
+    if asks then
+      Text { id = "bluetooth-pair-text-{rid}", text = "Does the device show this code?", size = 12px,
+        color = theme.colors.text ~ theme.glide }
+    elseif code != "" then
+      Text { id = "bluetooth-pair-text-{rid}", text = "Type this code on the device:", size = 12px,
+        color = theme.colors.text ~ theme.glide }
+    end,
+    if code != "" then
+      Text { id = "bluetooth-pair-code-{rid}", text = code, size = 20px, weight = 700, color = theme.colors.text ~ theme.glide }
+    end,
+    Row { gap = 6px, align = Center,
+      if asks then
+        ControlButton { id = "bluetooth-pair-confirm-{rid}", label = "Confirm", w = 92, asking = false,
+          press = fn() bluetooth.confirm() end }
+      end,
+      ControlButton { id = "bluetooth-pair-refuse-{rid}", label = if asks then "Refuse" else "Cancel" end, w = 92, asking = false,
+        press = fn() bluetooth.refuse() end },
+    },
   }
 end
 

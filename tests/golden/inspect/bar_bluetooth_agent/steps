@@ -1,0 +1,5 @@
+# The agent of the Bluetooth page (#305) on the fake BlueZ (`dbus.json`, `main.kl`): the clock runs through all scenarios, then
+# the log of the calls and of the answers of the agent (`"method"`, in order: the answers are `DbusReply`, a question that is
+# still open is `DbusOpen` until its answer).
+advance: inspect --socket {socket} clock.advance by=160000
+log: inspect --socket {socket} --json fake.log service=dbus match=method

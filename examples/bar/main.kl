@@ -24,6 +24,8 @@ pub fn main()
   -- The Bluetooth follows BlueZ (#304, `bluetooth/bluetooth.kl`); the page of it goes back to the tiles when the adapter goes.
   bluetooth.start()
   shell.on_change(fn() bluetooth.has_adapter() end, fn(present) bluetooth_presence(present) end)
+  -- The agent of the Bluetooth page (#305) is open while the page is shown on the panel: one watch for every way out.
+  shell.on_change(fn() control_bluetooth_shown() end, fn(shown) control_bluetooth_agent(shown) end)
   -- A toast is held while the pointer is on it. The focus moving to another output, or a toast leaving the five, takes it
   -- away without a leave, so the hold is given back here (#269).
   shell.on_change(fn() focused end, fn(o) release_held() end)

@@ -1028,10 +1028,10 @@ fn first_plan(run: &ShellRun, engine: Backend) -> Plan {
 }
 
 /// The plan of a reload (ADR 0110, #282, point 2): a default shell starts the new generation on the interpreter and changes in
-/// place, as the first generation does. A state that the reload keeps and that reaches a closure takes today's way instead,
+/// place, as the first generation does. A state that the reload keeps and that holds a closure now takes today's way instead,
 /// with the JIT from the start: the interpreter cannot adopt such a state (ADR 0053, point 8), so the state would be lost.
 fn reload_plan(program: &Program, carry: &Carry, run: &ShellRun, engine: Backend) -> Plan {
-    let keeps_closure = carry.states.iter().any(|state| kachel_ir::reach(state.value.info().ty()).closure);
+    let keeps_closure = carry.states.iter().any(|state| kachel_ir::holds_closure(&state.value));
     if keeps_closure || !program.is_shell() {
         return Plan::Regular;
     }
