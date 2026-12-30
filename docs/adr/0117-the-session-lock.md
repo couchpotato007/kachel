@@ -125,6 +125,7 @@ Whatever is wrong with the lock program, the built-in fallback takes over and th
   - A panic in a handler or a timer ends nothing.
   - A grant wins over everything: when the content panics during the leaving motion, the session is unlocked at once. A program that hangs
     then is ended by the watchdog, and the fallback asks again.
+  - Found by the tests: a killed lock and its fallback can draw the same picture, so a test must wait for the second lock before it types.
   - Exit codes of the child: 0 unlocked, 1 nothing was locked, 3 locked and ended without an unlock, 4 no display. The parent passes on 0, and 1 of the
     first child. After a failure it tries again, at most once per second, until the display is gone. If another locker took over in the
     meantime, the session is locked once more after that one unlocks: safe, at the price of a second password.

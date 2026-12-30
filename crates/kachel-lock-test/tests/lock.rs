@@ -443,14 +443,20 @@ fn a_killed_lock_keeps_the_window_hidden_and_the_fallback_unlocks_on_a_nested_ni
     fallback_drawn(&setup, &output, &base.join("probe.ppm"));
     let (_, child) = lock_pids(&first);
     signal(child, libc::SIGKILL);
+    // The killed lock and the new one draw the same picture, so the log tells when the new one holds the session, and only a
+    // picture taken after that is its own. A password that is typed earlier reaches nobody.
+    let log = base.join("first/lock.err");
     picture_until(
         &setup,
         &output,
         &base.join("after-kill.ppm"),
-        "the fallback replaces the killed lock",
-        |width, data| red_count(data) == 0 && near(pixel(data, width, 5, 5), BACKGROUND),
+        "a new lock replaces the killed one",
+        |_, data| {
+            red_count(data) == 0 && fs::read_to_string(&log).unwrap_or_default().matches("locked after").count() == 2
+        },
         |_, data| red_count(data) == 0,
     );
+    fallback_drawn(&setup, &output, &base.join("probe.ppm"));
     unlock(&setup, &mut first);
     wait_for_picture(&setup, &output, &base.join("probe.ppm"), "the window is back after the unlock", red_centre);
     let err = fs::read_to_string(base.join("first/lock.err")).unwrap_or_default();
