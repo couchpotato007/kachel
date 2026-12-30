@@ -800,3 +800,10 @@ Found along the way and fixed: a state that could hold a function but held none 
 a default shell compile before it started, and was lost on the interpreter; the value decides now, not the type (ADR 0110,
 "Reloads (#282)", point 2, amended). The limit of the bench test of the sample bar rose from 4000 to 6500 ms (debug build): the bar grew,
 and beside the other tests it took up to 4.7 s.
+
+Done: #307 (branch `m15-307`): `kachel lock` locks the session with a built-in lock screen, and only a password that PAM grants opens
+it. The session is locked before the program is read (22 to 160 ms in the nested niri), a monitor added while locked is covered, a
+killed lock leaves the session locked and a new one takes over, and logind's `LockedHint` follows. The package is `kachel/lock`;
+E0518 to E0520 and W0029 are new. The tests that really lock are in `crates/kachel-lock-test` (never packaged, a known password), only
+on a nested niri and a headless sway; the golden cases are `run/lock*` and `inspect/lock*`. ADR 0117 "Built (#307)", guide
+`docs/guides/lock.md`. Open for the user: the unlock with the real password on the laptop (#314). Next: #308, a program of your own.

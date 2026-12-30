@@ -824,6 +824,14 @@ stale tree is refused (ideas from the rune framework, `.scratch/recherche.md`). 
 - `kachel call` does not load the renderer or start the compiler: its start is the process of the command with the sockets of
   the shell (ADR 0111, "Measured").
 
+### The session lock (ADR 0117)
+- `kachel lock` locks the session with `ext-session-lock-v1`, one surface per output, and shows the built-in fallback. Only a password
+  that PAM grants (service `kachel`, else `login`) unlocks; every other end leaves the session locked. Exit codes: 0 after the unlock, 1
+  otherwise. E0519: the password cannot be checked, nothing is locked; E0520: the compositor does not give the lock.
+- `kachel lock --headless --fake lock=FILE` is the run for tests and agents, with the inspector; a display refuses fakes, the inspector
+  and `--backend` (E0010).
+- `kachel/lock` has `screen(f)` and `check(password, callback)`, only inside `kachel lock` (E0518).
+
 ## 12. Shell domain after M2 (provisional)
 
 - Surfaces: layer-shell (bars, panels, OSD, notifications, desktop widgets, wallpaper), session-lock, popups with

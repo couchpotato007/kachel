@@ -379,4 +379,5 @@ pub fn find_node<'j>(node: &'j Json, kind: &str) -> Option<&'j Json> {
     node["children"].as_array()?.iter().find_map(|child| find_node(child, kind))
 }
 
+#[allow(unused_imports)] // not every test binary with this module reads a picture
 pub use super::nested::{pixel, read_ppm};

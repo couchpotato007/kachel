@@ -60,3 +60,29 @@ everything else, but code can be broken, and a lock that does not start leaves t
   - Only `pam_authenticate` runs, no `pam_acct_mgmt`: an expired account must not shut its user out of a running session.
   - libpam is never closed again, as a module may leave a thread or an exit handler behind.
 - The library of the devshell is `linux-pam` 1.7.3 (`libpam.so.0`, `pam_start_confdir` available in the test build only).
+
+## Built (#307)
+`kachel lock` locks a display and shows the fallback (`crates/kachel-cli/src/fallback.kl`). The parts: `kachel-lock` (PAM and the fake),
+the package `kachel/lock` (`crates/kachel-ir/src/lock.rs`), the protocol (`crates/kachel-wayland/src/lock.rs`), the command
+(`crates/kachel-cli/src/lock_cmd.rs`) and `LockedHint` (`crates/kachel-ir/src/dbus/hint.rs`).
+
+- **The proof:** `kachel_lock::Granted` is made only by a granted check, and `SurfaceBackend::unlock` takes it by value. That is the only
+  place that unlocks.
+- **Tests:** `crates/kachel-lock-test` is a crate of its own that is never packaged. Its binary is the display lock with a known password, so the
+  released `kachel` has none in it. Its tests lock a nested niri, and a headless sway for the monitor that is added while locked.
+- **Measured** in the nested niri (debug build): 22 to 160 ms from the start of the command until `locked`. `KACHEL_LOCK_LOG=1` prints the time.
+- **Found by the tests:** niri gives the keyboard to the lock surface together with `locked`, before the program is open. The surface that was
+  entered is kept, and the lock screen takes the focus when it opens; before that no key reached the field. And the client's state must be
+  dropped before its connection: the Vulkan driver crashed after the unlock.
+- **Not covered by a test:** a compositor without the protocol (both niri and sway have it; only the error is unit tested), PAM with a real password
+  (for the user's acceptance, #314), and a system bus that takes `SetLockedHint` and never answers (the wait is limited to 1 s in the code).
+- **Decided here (proposed, by Claude, for review):**
+  - Order on a display: `ready()`, then the lock, then the program is read. A program that cannot be read leaves the session locked.
+  - The lock on a display runs on the interpreter: it starts at once, and nothing in it needs compiled code.
+  - On a display `--fake`, `--fake-log`, `--inspect-socket` and `--backend` are refused (E0010), and `--backend=both` everywhere.
+  - A headless run that ends without a granted check exits with 1.
+  - "a check is running" is an answer to the program and no refusal of the password.
+  - A panic in the callback of a granted check does not keep the session locked: PAM has decided.
+  - A frame that does not have the size of the last configure is not committed, as the protocol ends the client for it.
+  - `LockedHint` stays true when the lock ends without an unlock, because the session is still locked. A failure of logind is silent.
+  - Keys pressed before the field is there are dropped so far; the program's keys are kept with #308.

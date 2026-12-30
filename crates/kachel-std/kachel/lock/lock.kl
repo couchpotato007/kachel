@@ -1,5 +1,5 @@
--- kachel/lock (ADR 0117, #307): the session lock of `kachel lock`. The `*_raw` functions are native (see the intrinsic table in
--- `kachel-std/src/lib.rs`); the functions here give them their public types. Outside `kachel lock` the actions are E0518.
+--- kachel/lock (ADR 0117, #307): the session lock of `kachel lock`. The `*_raw` functions are native (see the intrinsic table in
+--- `kachel-std/src/lib.rs`); the functions here give them their public types. Outside `kachel lock` the actions are E0518.
 
 import "kachel/niri"
 import "kachel/shell"
