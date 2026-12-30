@@ -19,7 +19,7 @@ use kachel_sema::rename::RenameEdit;
 use kachel_sema::{analyze_again, analyze_std, analyze_with, Analysis, Arg, Overlay, Policy};
 use kachel_ui::{Carry, Check, Headless, NoDisplay, Render, RenderSettings, Shell, SurfaceBackend, SurfaceView};
 use kachel_wayland::{BackendError, WaylandBackend};
-pub use lock_cmd::lock_on_display;
+pub use lock_cmd::{lock_on_display, supervise, ChildMode};
 use serde::Serialize;
 use std::cell::RefCell;
 use std::fs;
@@ -281,6 +281,7 @@ fn run_command(args: RunArgs) -> ExitCode {
         lock_make: None,
         lock_program: false,
         fallback_reason: RefCell::new(None),
+        pulse: None,
     };
     execute_run(analysis, report, run, backend, snapshot_dir)
 }
@@ -744,6 +745,7 @@ fn shell_side(path: &str, fake_args: &[String], real: &[String], json: bool, bac
         lock_make: None,
         lock_program: false,
         fallback_reason: RefCell::new(None),
+        pulse: None,
     };
     let path = path.to_string();
     on_stack(render_stack(backend), move || {
@@ -864,6 +866,8 @@ struct ShellRun {
     lock_program: bool,
     /// The reason of the rescue, once it happened: the generations after it name it in `lock.status`.
     fallback_reason: RefCell<Option<String>>,
+    /// The pulse of a lock program on a display, which its watchdog reads (ADR 0117, #309). None otherwise.
+    pulse: Option<Arc<kachel_ir::pulse::Pulse>>,
 }
 
 /// Where a headless run keeps its snapshot (ADR 0030): in a directory, or in memory, which `both` compares before it writes
@@ -1430,7 +1434,10 @@ fn run_generation_in<B: SurfaceBackend>(
         Err(panic) => return Generation::Done(RunEnd::Panic(panic)),
     };
     if let Some(make) = &run.lock_make {
-        runtime.lock_with(|wake| make(wake));
+        runtime.lock_with(make);
+    }
+    if let Some(pulse) = &run.pulse {
+        runtime.set_pulse(Arc::clone(pulse));
     }
     // A lock program that a rescue replaced names the reason in `lock.status` (ADR 0117, #309).
     if run.lock {

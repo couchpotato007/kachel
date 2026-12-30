@@ -829,6 +829,9 @@ stale tree is refused (ideas from the rune framework, `.scratch/recherche.md`). 
   fallback without a `DIR` or when the program has errors. Keys typed before the first frame are kept for it. Only a password
   that PAM grants (service `kachel`, else `login`) unlocks; every other end leaves the session locked. Exit codes: 0 after the unlock, 1
   otherwise. E0519: the password cannot be checked, nothing is locked; E0520: the compositor does not give the lock.
+- The fallback also takes over when the program panics in `main` or in a component, ends without a screen, shows nothing for 5 s, does not
+  answer for 5 s, when its process dies, and on Ctrl+Alt+Escape. W0030 gives the reason on stderr. A panic in a handler ends nothing. The
+  session stays locked throughout: a parent process starts the lock again.
 - `kachel lock [DIR] --headless --fake lock=FILE` is the run for tests and agents, with the inspector; a display refuses fakes, the inspector
   and `--backend` (E0010).
 - `kachel/lock` has `screen(f)`, `check(password, callback)` and `linger(time)` (the leaving motion, at most 1 s), only inside `kachel lock` (E0518).

@@ -1,0 +1,35 @@
+-- A granted lock whose content panics during its leaving motion (ADR 0117, #309): the lock ends granted, the panic is printed
+-- once, and no W0030 and no error node come of it, because after a grant a panic does not replace the program.
+
+import "kachel/lock"
+
+state typed = ""
+state leaving = false
+
+fn grant()
+  leaving = true
+  lock.linger(500ms)
+end
+
+fn start(t: string)
+  lock.check(t, fn(r)
+    match r
+      Ok(_) => grant()
+      Err(text) => do typed = "" end
+    end
+  end)
+end
+
+component Screen({output})
+  Column { id = "leave-{output}", align = Center, justify = Center, gap = 12px,
+    paint = [Fill(if leaving then #d0a040 else #3b7a57 end)],
+    Text { id = "leave-note", size = 13px, color = #eceff4, text = if leaving then panic("leaving boom") else "" end },
+    TextField { id = "leave-field", autofocus = true, secret = true, color = #eceff4,
+      paint = [Fill(#2e3742)], radius = 6px, padding = 8px, width = 240px, text = typed,
+      on_change = fn(t) if not leaving then typed = t end end,
+      on_submit = fn(t) if not leaving then start(t) end end } }
+end
+
+pub fn main()
+  lock.screen(fn(o) Screen { output = o.name } end)
+end

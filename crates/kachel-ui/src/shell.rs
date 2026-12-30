@@ -657,6 +657,10 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         };
         self.report_content_panics();
         self.rescued = Some(reason.to_string());
+        // The fallback has no watchdog: the switch in place ends it (ADR 0117, #309).
+        if let Some(pulse) = self.tree.runtime().pulse() {
+            pulse.off();
+        }
         self.render.apply(ToRender::Rescued);
         // The fallback is the next generation, as a reload makes one: the render side starts it afresh (ADR 0034).
         self.reload.generation += 1;
@@ -778,7 +782,13 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         match message {
             // A panic of a handler is reported by its transaction; the run goes on.
             ToProgram::Event(event) => drop(self.deliver(event)),
-            ToProgram::Outputs(outputs) => self.tree.runtime().set_outputs(outputs),
+            ToProgram::Outputs(outputs) => {
+                let any = !outputs.is_empty();
+                self.tree.runtime().set_outputs(outputs);
+                if let (true, Some(pulse)) = (any, self.tree.runtime().pulse()) {
+                    pulse.output();
+                }
+            }
             ToProgram::TextureLimit(limit) => self.apply_texture_limit(limit),
             ToProgram::Pictures(wants) => self.tree.need_pictures(&wants),
             ToProgram::Opened => self.first_surface_opened(),
@@ -794,6 +804,9 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             }
             ToProgram::AllShown => self.all_shown = true,
             ToProgram::Presented => {
+                if let Some(pulse) = self.tree.runtime().pulse() {
+                    pulse.shown();
+                }
                 self.release_memory();
                 self.end_reload_time();
             }

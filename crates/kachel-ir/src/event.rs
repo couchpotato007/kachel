@@ -1150,6 +1150,8 @@ pub struct Runtime<'a> {
     keep_changed: bool,
     /// The change that waits for its `ready` (see `set_change`).
     change: Option<PendingChange<'a>>,
+    /// The pulse of a lock program on a display, read by its watchdog (ADR 0117, #309). None elsewhere.
+    pulse: Option<Arc<crate::pulse::Pulse>>,
 }
 
 impl<'a> Runtime<'a> {
@@ -1281,7 +1283,16 @@ impl<'a> Runtime<'a> {
         let state = SessionState::new(Rc::clone(&sched));
         state.install_zone();
         let session = Session::with_evaluator(program, make(state))?;
-        Ok(Runtime { program, session, sched, events, changed: Vec::new(), keep_changed: false, change: None })
+        Ok(Runtime {
+            program,
+            session,
+            sched,
+            events,
+            changed: Vec::new(),
+            keep_changed: false,
+            change: None,
+            pulse: None,
+        })
     }
 
     /// From now on the signals that a flush of the loop changes are kept for `take_changed`. A UI calls it once.
@@ -1518,7 +1529,7 @@ impl<'a> Runtime<'a> {
             if ready {
                 self.iterate();
             } else if busy {
-                self.events.dispatch(None, &mut ()).expect("the event loop dispatches");
+                self.dispatch_blocking();
             } else if !self.sched.borrow_mut().pop_due(target) {
                 break;
             }
@@ -1537,7 +1548,7 @@ impl<'a> Runtime<'a> {
     pub fn wait_colors(&mut self) {
         while self.colors_loading() {
             if self.sched.borrow().queue.borrow().is_empty() {
-                self.events.dispatch(None, &mut ()).expect("the event loop dispatches");
+                self.dispatch_blocking();
             }
             self.iterate();
         }
@@ -1706,6 +1717,28 @@ impl<'a> Runtime<'a> {
     /// The proof of a granted check, given once: the caller unlocks with it (ADR 0117). `lock_granted` stays true.
     pub fn take_lock_granted(&mut self) -> Option<kachel_lock::Granted> {
         self.sched.borrow_mut().lock.take_proof()
+    }
+
+    /// Makes the pulse of this run: the watchdog of a lock program reads it, and the runtime marks its busy and idle times in it
+    /// (ADR 0117, #309).
+    pub fn set_pulse(&mut self, pulse: Arc<crate::pulse::Pulse>) {
+        self.pulse = Some(pulse);
+    }
+
+    /// The pulse of this run, when it is a lock program on a display (ADR 0117, #309).
+    pub fn pulse(&self) -> Option<&Arc<crate::pulse::Pulse>> {
+        self.pulse.as_ref()
+    }
+
+    /// Blocks until an event comes. The program is idle meanwhile: the watchdog does not count the wait (ADR 0117, #309).
+    fn dispatch_blocking(&mut self) {
+        if let Some(pulse) = &self.pulse {
+            pulse.idle();
+        }
+        self.events.dispatch(None, &mut ()).expect("the event loop dispatches");
+        if let Some(pulse) = &self.pulse {
+            pulse.busy();
+        }
     }
 
     /// Makes the checker of `kachel lock` on a display: `make` gets the wake that the checker calls from its thread, and
@@ -1928,7 +1961,7 @@ impl<'a> Runtime<'a> {
         if fake {
             if busy || hold {
                 self.session.flush_output();
-                self.events.dispatch(None, &mut ()).expect("the event loop dispatches");
+                self.dispatch_blocking();
                 return true;
             }
             return self.sched.borrow_mut().advance_fake();
@@ -1937,7 +1970,7 @@ impl<'a> Runtime<'a> {
             return false;
         }
         self.session.flush_output();
-        self.events.dispatch(None, &mut ()).expect("the event loop dispatches");
+        self.dispatch_blocking();
         true
     }
 
