@@ -2388,3 +2388,103 @@ fn the_osd_shows_a_change_of_the_sound_on_a_nested_niri() {
     drop(setup);
     remove_test_dir(&base);
 }
+
+/// A bar of 40 px with one band of a plain colour (`#ff0000`), 200 px wide and 40 px tall, and two offered functions that
+/// move the bar between the edges (`kachel call bar to_bottom`, `to_top`, ADR 0111, ADR 0120). `output` is the output of
+/// the nested niri.
+fn edge_program(output: &str) -> String {
+    format!(
+        r#"import "kachel/calls"
+import "kachel/shell"
+
+component Band()
+  Box {{ id = "band", width = 200px, height = 40px, paint = [Fill(#ff0000ff)] }}
+end
+
+fn to_bottom()
+  shell.move_bar({{output = "{output}", from = Top, to = Bottom}})
+end
+
+fn to_top()
+  shell.move_bar({{output = "{output}", from = Bottom, to = Top}})
+end
+
+pub fn main()
+  calls.offer("bar", "to_bottom", to_bottom)
+  calls.offer("bar", "to_top", to_top)
+  shell.bar({{output = "{output}", anchor = Top, height = 40px}}, Band {{}})
+end
+"#
+    )
+}
+
+/// Whether the screenshot of `output` shows the plain red of the band at the point (`x`, `y`) of the output.
+fn red_at(setup: &NestedNiri, output: &str, shot: &Path, x: f64, y: f64) -> bool {
+    screenshot(setup, output, shot);
+    let bytes = fs::read(shot).expect("the screenshot is read");
+    let (width, _, data) = read_ppm(&bytes);
+    near(pixel(data, width, x as usize, y as usize), [255, 0, 0])
+}
+
+/// Waits until the screenshot of `output` shows the red of the band at (`x`, `y`) (ADR 0120). The bounds of a bar in the
+/// inspector are in the bar's own surface, so the picture is what shows where it is.
+fn wait_for_red_at(setup: &NestedNiri, output: &str, shot: &Path, x: f64, y: f64, what: &str) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !red_at(setup, output, shot, x, y) {
+        assert!(Instant::now() < deadline, "{what} within 10 s");
+        sleep(Duration::from_millis(300));
+    }
+}
+
+/// A bar moved by `kachel call` on a nested niri (ADR 0120): the band is at the top, then `to_bottom` puts it at the bottom
+/// edge, where the screenshot shows the colour and not at the top; `to_top` puts it back at the top. The nested niri and
+/// its outputs are the setup's own: nothing of the session is reached.
+#[test]
+fn a_call_moves_a_bar_between_the_edges_on_a_nested_niri() {
+    if !tools_present() {
+        return;
+    }
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let base = test_dir("move");
+    let setup = NestedNiri::start(&base);
+    let output = the_output(&setup);
+    let app = base.join("app");
+    let source = base.join("source");
+    fs::create_dir_all(&app).expect("the directory of the app is created");
+    fs::create_dir_all(&source).expect("the directory of the program is created");
+    fs::write(source.join("main.kl"), edge_program(&output)).expect("the program is written");
+    let (socket, bar) = run_program(&setup, &app, &source, &output);
+    let height =
+        setup.niri_json(&["outputs"])[output.as_str()]["logical"]["height"].as_f64().expect("the output height");
+    let shot = base.join("shot.ppm");
+    // The band is 200 px wide and 40 px tall at the left edge of the bar (scale 1): its middle is at y 20 of the top edge and
+    // at y height - 20 of the bottom edge.
+    let (x, top, bottom) = (2.0, 20.0, height - 20.0);
+
+    assert!(red_at(&setup, &output, &shot, x, top), "the band is red at the top edge");
+    assert!(!red_at(&setup, &output, &shot, x, bottom), "no red at the bottom edge before the move");
+
+    let out = std::process::Command::new(KACHEL)
+        .args(["call", "--socket"])
+        .arg(&socket)
+        .args(["bar", "to_bottom"])
+        .output()
+        .expect("kachel call runs");
+    assert!(out.status.success(), "kachel call bar to_bottom: {}", String::from_utf8_lossy(&out.stderr));
+    wait_for_red_at(&setup, &output, &shot, x, bottom, "the band is red at the bottom edge");
+    assert!(!red_at(&setup, &output, &shot, x, top), "no red at the top edge after the move");
+
+    let out = std::process::Command::new(KACHEL)
+        .args(["call", "--socket"])
+        .arg(&socket)
+        .args(["bar", "to_top"])
+        .output()
+        .expect("kachel call runs");
+    assert!(out.status.success(), "kachel call bar to_top: {}", String::from_utf8_lossy(&out.stderr));
+    wait_for_red_at(&setup, &output, &shot, x, top, "the band is red at the top edge again");
+    assert!(!red_at(&setup, &output, &shot, x, bottom), "no red at the bottom edge after moving back");
+
+    drop(bar);
+    drop(setup);
+    remove_test_dir(&base);
+}

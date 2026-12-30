@@ -370,6 +370,8 @@ answers and held descriptors in `kachel/dbus` (ADR 0116), `kachel lock` as a pro
 TOML settings are dropped (ADR 0089, "Amended for M15"). Everything automatic (idle stages, lock before a suspend) is off by default. The "Details"
 of ADR 0116 to 0118 are proposed by Claude, for review. Tickets #297 to #314 (M15-01 to M15-18, milestone M15, native
 "blocked by" dependencies), integration branch `m15-complete-shell`, strictly one after another. Next: #297. The validation shell (SPEC 14) comes after M15.
+#306 (sample bar settings), slice 1 is built on `m15-306`: `shell.move_bar` moves a bar to the other edge in place (ADR 0120,
+guide `surfaces.md`, golden `inspect/panels` and `run/move_bar_in_derived`). Slices 2 (the settings package) and 3 (the window) are open.
 
 Done: #297 (branch `m15-297`): `kachel/dbus` serves on the system bus (`serve_on`, `set_property_on`, `emit_on`) and a method
 answers later (`LaterMethod`, `answer`, `later` of `serve_on`). Second answers are W0023, a reload answers the open calls

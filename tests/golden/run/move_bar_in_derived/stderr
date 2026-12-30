@@ -1,0 +1,5 @@
+panic[E0510]: `shell.move_bar` is called in a binding or derived value, computed at 5:1
+  at kachel/shell.move_bar (kachel/shell/shell.kl:24:3)
+  at moved (main.kl:8:3)
+  at <closure> (main.kl:5:16)
+  at peek (main.kl:5:1)

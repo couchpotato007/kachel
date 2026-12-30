@@ -434,6 +434,23 @@ impl SurfaceBackend for WaylandBackend {
         true
     }
 
+    /// A bar moves to another edge (ADR 0120): the layer surface is anchored to the edges that a bar of that edge gets when it
+    /// opens, the size and the exclusive zone stay, and the commit sends it. A bar that is not configured yet is moved as
+    /// well: its first configure comes for the anchor it has then.
+    fn move_bar(&mut self, id: SurfaceId, desc: &SurfaceDesc) -> bool {
+        let client = &mut self.client;
+        let Some(bar) = client.app.bars.iter().find(|bar| bar.id == id) else {
+            return false;
+        };
+        let Role::Layer(layer) = &bar.role else {
+            return false;
+        };
+        layer.set_anchor(layout_of(desc).anchor);
+        layer.commit();
+        let _ = client.conn.flush();
+        true
+    }
+
     fn free_layers(&mut self) {
         kachel_render::free_layers();
     }

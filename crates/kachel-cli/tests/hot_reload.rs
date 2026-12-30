@@ -2431,7 +2431,86 @@ fn a_clipboard_history_and_its_ids_go_on_across_a_reload(backend: &str) {
     shell.wait_for(|| shell.texts()[1].is_empty(), &format!("{backend}: a reload back starts the history empty"));
 }
 
+/// A bar whose edge is the package state `edge` (it starts at `Top`). A click moves the bar to the bottom with
+/// `shell.move_bar` and sets `edge`. `main` opens the bar at `anchor`, which is `edge` or a fixed edge.
+fn edge_bar(anchor: &str) -> String {
+    format!(
+        r#"import "kachel/shell"
+
+state edge = Top
+
+component Bar()
+  Column {{
+    Text {{ text = "bar", on_click = fn()
+      shell.move_bar({{output = "HEADLESS-1", from = Top, to = Bottom}})
+      edge = Bottom
+    end }},
+    Panel {{ position = TopRight, margin = 8px, Text {{ text = "side" }} }},
+  }}
+end
+
+pub fn main()
+  shell.bar({{output = "HEADLESS-1", anchor = {anchor}, height = 30px}}, Bar {{}})
+end
+"#
+    )
+}
+
+/// The names of the bar surfaces of the tree, in order.
+fn bar_names(shell: &Shell) -> Vec<String> {
+    let tree = shell.call("tree", json!({}));
+    tree["surfaces"]
+        .as_object()
+        .expect("the surfaces")
+        .keys()
+        .filter(|name| name.starts_with("bar-"))
+        .cloned()
+        .collect()
+}
+
+/// The y of the TopRight panel of the bar in the tree: 38 (the bar's 30 px and the margin 8) while the bar is at the top, 8
+/// once it is at the bottom, where the panel takes the top edge (ADR 0073, ADR 0120).
+fn bar_y(shell: &Shell) -> f64 {
+    let tree = shell.call("tree", json!({}));
+    tree["surfaces"]["panel-1"]["position"]["y"].as_f64().expect("the panel has a position")
+}
+
+/// A bar moved to the bottom keeps that edge across a reload (ADR 0120): one bar, the same surface, and the package state
+/// `edge` is kept as well.
+fn a_moved_bar_keeps_its_edge_across_a_reload(backend: &str) {
+    let dir = scratch("bar_move_reload", backend);
+    let shell = Shell::start(&dir, &edge_bar("edge"), backend);
+    assert_eq!(bar_names(&shell), vec!["bar-HEADLESS-1".to_string()], "{backend}: one bar at the start");
+    assert_eq!(bar_y(&shell), 38.0, "{backend}: the bar starts at the top");
+    let top = shell.state("main", "edge");
+
+    shell.call("click", json!({"surface": "bar-HEADLESS-1", "x": 2, "y": 2}));
+    shell.wait_for(|| bar_y(&shell) == 8.0, &format!("{backend}: the bar moves to the bottom"));
+    let bottom = shell.state("main", "edge");
+    assert_ne!(bottom, top, "{backend}: the click sets edge");
+
+    shell.reload_after(&edge_bar("edge"));
+    assert_eq!(bar_names(&shell), vec!["bar-HEADLESS-1".to_string()], "{backend}: still one bar, the same surface");
+    assert_eq!(bar_y(&shell), 8.0, "{backend}: the bar is still at the bottom after the reload");
+    assert_eq!(shell.state("main", "edge"), bottom, "{backend}: edge is kept by the reload");
+}
+
+/// A program that opens the bar at Top again after a move: the reload leaves exactly one bar, and it is at the top. The
+/// bar at the bottom is closed, not kept beside it (ADR 0120, ADR 0034).
+fn a_bar_the_program_opens_at_top_after_a_move_is_one_bar_at_top(backend: &str) {
+    let dir = scratch("bar_move_reopen", backend);
+    let shell = Shell::start(&dir, &edge_bar("edge"), backend);
+    shell.call("click", json!({"surface": "bar-HEADLESS-1", "x": 2, "y": 2}));
+    shell.wait_for(|| bar_y(&shell) == 8.0, &format!("{backend}: the bar moves to the bottom"));
+
+    shell.reload_after(&edge_bar("Top"));
+    assert_eq!(bar_names(&shell), vec!["bar-HEADLESS-1".to_string()], "{backend}: exactly one bar after the reload");
+    assert_eq!(bar_y(&shell), 38.0, "{backend}: the bar the program opened is at the top");
+}
+
 on_both_backends!(
+    a_moved_bar_keeps_its_edge_across_a_reload,
+    a_bar_the_program_opens_at_top_after_a_move_is_one_bar_at_top,
     an_edit_of_a_text_shows_in_the_next_tree,
     apps_follow_the_directories_and_keep_the_list_over_a_reload,
     a_change_after_a_reload_runs_the_new_handler_once,

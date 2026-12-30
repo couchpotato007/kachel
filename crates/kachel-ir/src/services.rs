@@ -260,6 +260,16 @@ pub fn shell_op<H: ServiceHost>(
             h.state().sched.borrow_mut().open_surface(&output, anchor, height, root);
             Ok(words::owned_unit())
         }
+        ShellOp::MoveBar => {
+            if let Some(panic) = action_in_computation(caller, "shell.move_bar", span) {
+                return Err(panic);
+            }
+            let to = Anchor::from_tag(args[2].words()[0] as usize);
+            let from = Anchor::from_tag(args[1].words()[0] as usize);
+            let output = text(&args[0]).to_string();
+            h.state().sched.borrow_mut().move_bar(&output, from, to);
+            Ok(words::owned_unit())
+        }
         ShellOp::EachOutput => {
             if let Some(panic) = action_in_computation(caller, "shell.each_output", span) {
                 return Err(panic);

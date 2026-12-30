@@ -456,6 +456,11 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                         self.changes.push(BarChange::Fit { bar, width, height, scale });
                     }
                 }
+                SurfaceEvent::Move { id: bar, anchor } => {
+                    if self.bars.iter().any(|(open, _)| *open == bar) {
+                        self.changes.push(BarChange::Move { bar, anchor });
+                    }
+                }
                 SurfaceEvent::Close(bar) => {
                     if self.remove_bar(bar) {
                         self.changes.push(BarChange::Close(bar));

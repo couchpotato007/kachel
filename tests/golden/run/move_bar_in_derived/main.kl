@@ -1,0 +1,14 @@
+-- A `derived` value cannot move a bar: `shell.move_bar` is an action, and it is refused there at run time (E0510). The trace
+-- names the function and the derived value; no bar is moved.
+import "kachel/shell"
+
+derived peek = moved()
+
+fn moved(): int
+  shell.move_bar({output = "HEADLESS-1", from = Top, to = Bottom})
+  1
+end
+
+pub fn main()
+  print(peek)
+end
