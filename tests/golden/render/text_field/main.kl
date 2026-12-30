@@ -30,6 +30,11 @@ component TextFields()
 
     -- growing in a Row of 300px: the field has 200px and grows into the room that the 40px box and the 8px gap leave,
     -- so it is 252px wide.
+    -- a secret text: the field shows one dot for each of its eight characters, not the text (ADR 0119). Its cursor is
+    -- at byte 0 as before, and the picture holds only the dots.
+    TextField { id = "t_secret", place = TopLeft, x = 230px, y = 10px, width = 150px, text = "hunter22", secret = true,
+      on_change = fn(s) () end, size = 16px, padding = 6px, color = #f8fafcff, paint = [Fill(#1e293bff)] },
+
     Row { id = "t_row", place = TopLeft, x = 10px, y = 205px, width = 300px, gap = 8px,
       TextField { id = "t_grow", grow = 1, text = "", placeholder = "Grow", on_change = fn(s) () end, size = 16px,
         padding = 4px, color = #f8fafcff, paint = [Fill(#1e293bff)] },

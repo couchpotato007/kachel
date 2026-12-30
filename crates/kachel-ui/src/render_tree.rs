@@ -1920,7 +1920,8 @@ mod text_field_state_tests {
 
     /// A `TextField` with the identity `ident` that shows `text` and is 200 px wide (the layout gives it).
     fn text_field(ident: &str, text: &str) -> Node {
-        let kind = Kind::TextField { text: text.to_string(), placeholder: String::new(), autofocus: false };
+        let kind =
+            Kind::TextField { text: text.to_string(), placeholder: String::new(), autofocus: false, secret: false };
         let data = Arc::new(NodeData { kind, look: Look::default(), id: None, handlers: Handlers::default() });
         let mut node = Node::new(Arc::from(ident), data, Vec::new());
         let c = style::Computed { text_size: SIZE, font_weight: 400, ..style::NONE };
@@ -2056,7 +2057,12 @@ mod text_field_state_tests {
             ident: Arc::from("f"),
             birth: Birth::default(),
             data: Some(Arc::new(NodeData {
-                kind: Kind::TextField { text: "abc".into(), placeholder: String::new(), autofocus: false },
+                kind: Kind::TextField {
+                    text: "abc".into(),
+                    placeholder: String::new(),
+                    autofocus: false,
+                    secret: false,
+                },
                 look: Look::default(),
                 id: None,
                 handlers: Handlers::default(),

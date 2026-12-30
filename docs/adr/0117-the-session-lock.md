@@ -33,7 +33,7 @@ everything else, but code can be broken, and a lock that does not start leaves t
 - The lock sets logind's `LockedHint` when the compositor confirms the lock, and takes it back when it unlocks. The shell reads this property to
   know that the session is locked.
 - A second `kachel lock` while one is active ends with an error of its own.
-- `TextField` gets a property for secret text: dots instead of letters, no copy, and no text in any answer of the inspector. The Wi-Fi password
+- `TextField` gets a property for secret text: dots instead of letters, no copy, and no text in any answer of the inspector (ADR 0119). The Wi-Fi password
   uses it too.
 - `libpam` is loaded at the first use, so a shell without a lock does not pay for it.
 - **Headless,** `--fake lock=FILE` names the password that is accepted. `kachel lock` on a display refuses every fake.

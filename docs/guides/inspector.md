@@ -56,6 +56,11 @@ of `examples/bar`: its `cmd` starts the shell, its `steps` file runs one request
   px, and `bar`, the thumb as `{x, y, width, height}` in the coordinates of `painted`, or null when there is no bar (#253).
 - The scene node of a `TextField` has `field`: `text`, `placeholder` (or null), `cursor` (in clusters) and `offset`, the
   place of the text in its box (#254). The focus is `focused` as for any node.
+- A `TextField` with `secret = true` (ADR 0119) shows dots in `field.text` and in `props.text`, one for each character. Its text
+  is `<secret text>` in every other answer: the tree, the errors, the logs, `find`, `clipboard.get`, `state.get` and the snapshots.
+  A `Text` that shows the secret shows `<secret text>` too. `find` matches no node for a part of the secret; the field still
+  matches by its type, its id and its dots. The reply of `type` has the dots.
+  The answer of `call` and a picture of a `Text` with the secret are not changed; the surfaces guide has all limits.
 - A node whose `starting` glide waits for its loading picture (ADR 0091, #224) has `"waits_for_picture": true`; it
   shows its `starting` values until the picture is ready or failed. `wait` does not answer meanwhile.
 - Popups are surfaces (the surfaces guide): `popup-N` with `kind`, `parent`, `position` and `grab` in the tree. A press

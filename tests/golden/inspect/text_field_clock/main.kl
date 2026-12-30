@@ -5,9 +5,12 @@ import "kachel/shell"
 -- not. The hyphen is a word boundary: `one` and `two` are two words.
 component Bar({output})
   state text = ""
+  state secret = ""
   Column { padding = 4px,
     TextField { id = "field", text = text, width = 200px,
       on_change = fn(t) text = t end },
+    -- A secret field (ADR 0119): its text is dots in the tree, and a record of a key that the field takes shows no text.
+    TextField { id = "secret", text = secret, width = 200px, secret = true, on_change = fn(t) secret = t end },
   }
 end
 

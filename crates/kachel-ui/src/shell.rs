@@ -48,6 +48,10 @@ pub struct Shell<'s, 'a, B: SurfaceBackend> {
     generation: u64,
     /// The messages of the render side that wait until the inspector has its reply.
     later: Vec<ToProgram>,
+    /// The secret texts that the answers of the inspector hide, seen since the call that asked (ADR 0119, point 6).
+    pub(crate) secret_seen: Vec<String>,
+    /// The secret texts of the last collection that worked: they stay hidden while the trees cannot be read (ADR 0119).
+    pub(crate) secret_last: Vec<String>,
     /// The open bars: their names and the scopes of their trees.
     bars: Vec<(BarId, usize)>,
     /// The bars opened and closed since the last commit.
@@ -149,6 +153,8 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             render,
             generation: 1,
             later: Vec::new(),
+            secret_seen: Vec::new(),
+            secret_last: Vec::new(),
             bars: Vec::new(),
             changes: Vec::new(),
             handled: 0,
@@ -369,12 +375,17 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     /// of the surface, if it was not drawn yet (ADR 0063). A surface without a list is left out.
     pub fn surfaces(&mut self) -> Result<Vec<SurfaceView>, RenderError> {
         let shown = self.shown(true)?;
+        // The secret texts of every shown tree hide in every scene of the snapshot (ADR 0119, point 6).
+        let mut texts = Vec::new();
+        for surface in &shown {
+            crate::inspect::secret_texts_of(&surface.root, &mut texts);
+        }
         Ok(shown
             .into_iter()
             .filter(|surface| surface.kind != SurfaceKind::Host)
             .filter_map(|mut surface| {
                 let frame = surface.frame.take()?;
-                let scene = self.scene_of(&surface);
+                let scene = crate::inspect::conceal_texts(self.scene_of(&surface), &texts);
                 Some(SurfaceView {
                     name: surface.name.clone(),
                     output: surface.desc.output,

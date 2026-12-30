@@ -7,3 +7,9 @@ step:double_tree #field field.cursor = 7
 # A press 401 ms later places the cursor at the end and selects nothing.
 step:late_tree #field field.selection = null
 step:late_tree #field field.cursor = 7
+# The secret field (ADR 0119): the dots for the eight letters in the tree, and the cursor at the end.
+step:secret_tree #secret field.text = "••••••••"
+step:secret_tree #secret field.cursor = 8
+step:secret_tree #secret props.text = "••••••••"
+# A record of a typed letter in the secret field: it changed, and its picture is not made (png = false).
+step:record_secret . changed = true

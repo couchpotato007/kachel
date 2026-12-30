@@ -626,7 +626,8 @@ ADR 0116 to 0118 and ADR 0089 ("Amended for M15"), with the details in each; spe
 - **D-Bus (ADR 0116).** Objects can be served on the system bus, a served method may answer later, and a program can hold and release a descriptor.
 - **Session lock (ADR 0117).** `kachel lock DIR` locks the session first and then shows the Kachel program in `DIR`; a built-in fallback appears
   when the program fails. Only a successful PAM check unlocks. There is no hot reload and no inspector in a real lock.
-- **Secret text.** A `TextField` can hide its text, on the screen and from the inspector (ADR 0117).
+- **Secret text (ADR 0119).** A `TextField` with `secret = true` shows one dot per character on the screen, and the inspector
+  replaces its text by `<secret text>` in every answer. The last text is kept only while the field is there; a `png` is exempt.
 - **Idle (ADR 0118).** `kachel/idle` has a source that tells whether the user has been idle for a given time.
 - **In `examples/bar`, as Kachel code:** the packages for power, network and Bluetooth, the control center, the settings window with its JSON file, the
   look of the lock screen, the idle stages and the battery warning.

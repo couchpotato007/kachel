@@ -397,7 +397,13 @@ the link, the Wi-Fi networks, the saved VPNs, their actions and the problem of t
 and the network page of the control center. Known networks connect with a click, the "..." line disconnects and forgets, VPNs switch.
 The golden cases are `inspect/bar_network`, `_bare` and `_switch`, the run cases `run/bar_network_*` and `test/bar_network`. Kachel
 gained `text_of` and `bytes_of` in `kachel/dbus` (ADR 0089, "Built (#301)"). A compile that the shell waits for (`turn:N`, `ask`) runs at the shell's priority (ADR 0110). The guide is `docs/guides/network.md`. Not in it: joining
-new networks (#303). Next: #302.
+new networks (#303).
+
+Done: #302 (branch `m15-302`): a `TextField` with `secret = true` shows one dot per character, and the inspector never shows the
+text: it is `<secret text>` in every answer, and `find` finds no part of it (ADR 0119, "Built (#302)"). The golden cases are
+`inspect/text_field` (steps typing, find, Ctrl+C), `inspect/text_field_clock` (record), `inspect/text_field_dbus` (a call to a
+fake D-Bus service, hidden while the field shows the text), `render/text_field` (the dots in the picture) and the `check/` variants
+E0334 (`check/blocks`) and E0301 (`check/element_errors`). The guide is `docs/guides/surfaces.md` and `docs/guides/inspector.md`.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;
