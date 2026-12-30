@@ -1,0 +1,64 @@
+# The Bluetooth page (#304, `control.kl`, `bluetooth/bluetooth.kl`) on the bar's fake BlueZ (see `steps`). The page shows its
+# failures from the package's problem only; a click on a connected device does nothing; Remove asks first; a search is stopped by
+# its Stop, by the panel's close, or by the page's end, one StopDiscovery each; the BlueZ that ends sends the page back to the tiles.
+
+step:tiles #control-bluetooth-title props.text = "Bluetooth"
+step:tiles #control-bluetooth-detail props.text = "Keyboard"
+step:page #control-title props.text = "Bluetooth"
+step:page #bluetooth-battery-dev_AA props.text = "80 %"
+step:page #bluetooth-state-dev_AA props.text = "Connected"
+step:page #bluetooth-search-label props.text = "Search"
+step:page #bluetooth-found-dev_CC . = absent
+
+# A connected device has no call and no line.
+step:kb_log . . = []
+step:kb_tree #bluetooth-line-dev_AA . = absent
+
+# The line: Disconnect and Remove. The first Remove only asks; RemoveDevice is sent by the second, with the path.
+step:line_kb #bluetooth-disconnect-dev_AA-label props.text = "Disconnect"
+step:line_kb #bluetooth-remove-dev_AA-label props.text = "Remove"
+step:ask_tree #bluetooth-remove-dev_AA-label props.text = "Sure?"
+step:ask_log . . = []
+step:sure_log . . = [{"DbusCall": {"bus": "system", "service": "org.bluez", "path": "/org/bluez/hci0", "interface": "org.bluez.Adapter1", "method": "RemoveDevice", "args": [{"Path": "/org/bluez/hci0/dev_AA"}]}}]
+step:sure_tree #bluetooth-line-dev_AA . = absent
+step:kb_gone #bluetooth-row-dev_AA . = absent
+
+# Speaker: Connecting while busy, one Connect in all, Connected when BlueZ says so.
+step:bb_busy #bluetooth-state-dev_BB props.text = "Connecting"
+step:bb_log . . = [{"DbusCall": {"bus": "system", "service": "org.bluez", "path": "/org/bluez/hci0/dev_BB", "interface": "org.bluez.Device1", "method": "Connect", "args": []}}]
+step:bb_done #bluetooth-state-dev_BB props.text = "Connected"
+
+# Mouse: the adapter is off, the text is below its row.
+step:ee_tree #bluetooth-problem-dev_EE props.text = "Bluetooth is off"
+
+# Search: the Phone is found (named, not paired); Stop sends StopDiscovery at once.
+step:found_tree #bluetooth-found-name-dev_CC props.text = "Phone"
+step:found_tree #bluetooth-search-label props.text = "Stop"
+step:stop1_log . . = [{"DbusCall": {"bus": "system", "service": "org.bluez", "path": "/org/bluez/hci0", "interface": "org.bluez.Adapter1", "method": "StopDiscovery", "args": []}}]
+
+# Stop before the answer of StartDiscovery: the answer sends the one StopDiscovery.
+step:stop2_log . . = [{"DbusCall": {"bus": "system", "service": "org.bluez", "path": "/org/bluez/hci0", "interface": "org.bluez.Adapter1", "method": "StartDiscovery", "args": []}}, {"DbusCall": {"bus": "system", "service": "org.bluez", "path": "/org/bluez/hci0", "interface": "org.bluez.Adapter1", "method": "StartDiscovery", "args": []}}]
+step:stop2_stop . . = [{"DbusCall": {"bus": "system", "service": "org.bluez", "path": "/org/bluez/hci0", "interface": "org.bluez.Adapter1", "method": "StopDiscovery", "args": []}}, {"DbusCall": {"bus": "system", "service": "org.bluez", "path": "/org/bluez/hci0", "interface": "org.bluez.Adapter1", "method": "StopDiscovery", "args": []}}]
+
+# Closing the panel during a search sends its StopDiscovery.
+step:close3_log . . = [{"DbusCall": {"bus": "system", "service": "org.bluez", "path": "/org/bluez/hci0", "interface": "org.bluez.Adapter1", "method": "StopDiscovery", "args": []}}, {"DbusCall": {"bus": "system", "service": "org.bluez", "path": "/org/bluez/hci0", "interface": "org.bluez.Adapter1", "method": "StopDiscovery", "args": []}}, {"DbusCall": {"bus": "system", "service": "org.bluez", "path": "/org/bluez/hci0", "interface": "org.bluez.Adapter1", "method": "StopDiscovery", "args": []}}]
+
+# Escape: the open line first, then the page, then the panel.
+step:esc1_tree #bluetooth-line-dev_BB . = absent
+step:esc1_tree #control-title props.text = "Bluetooth"
+step:esc2_tree #control-tiles-page id = "control-tiles-page"
+step:esc3_state . state.control_open_on = null
+
+# Pad: busy while its connect waits; it goes at 20 s; the late answer (at 30 s) shows nothing.
+step:ff_busy #bluetooth-state-dev_FF props.text = "Connecting"
+step:ff_gone #bluetooth-row-dev_FF . = absent
+step:ff_late #bluetooth-problem-dev_FF . = absent
+step:ff_late #bluetooth-problem . = absent
+
+# Its line was open when it went: one Escape leaves the page.
+step:ff_busy #bluetooth-connect-dev_FF-label props.text = "Connect"
+step:gone_esc_tree #control-tiles-page id = "control-tiles-page"
+
+# BlueZ ends: the page goes back to the tiles.
+step:end_tree #control-page-bluetooth . = absent
+step:end_tree #control-tiles-page id = "control-tiles-page"

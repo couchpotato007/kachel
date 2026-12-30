@@ -2,6 +2,7 @@ import "kachel/audio"
 import "kachel/brightness"
 import "kachel/niri"
 import "kachel/notifications"
+import "bluetooth"
 import "network"
 import "power"
 import "std/array"
@@ -61,6 +62,8 @@ state network_join: string = ""
 state network_password: string = ""
 -- The number of the newest join of the page: the answer of an older join (cancelled, or replaced) is ignored (#303).
 state network_join_n: int = 0
+-- The device whose line of buttons ("...") is open on the Bluetooth page ("" for none, #304).
+state bluetooth_more: string = ""
 -- The text below the row `network_note_name` (a join refused here, or a network that is not supported) (#303).
 state network_note_name: string = ""
 state network_note: string = ""
@@ -80,6 +83,8 @@ fn control_close()
   control_ask = ""
   control_problem = ""
   network_more = ""
+  bluetooth_more = ""
+  bluetooth.stop_search()
   network_password_close()
 end
 
@@ -209,6 +214,8 @@ fn control_go(page: string)
   control_ask = ""
   control_problem = ""
   network_more = ""
+  if page != "bluetooth" then bluetooth.stop_search() end
+  bluetooth_more = ""
   control_page = page
   network_password_close()
   if page == "network" then
@@ -244,6 +251,9 @@ fn control_key(name: string): bool
     true
   elseif network_more != "" then
     network_more = ""
+    true
+  elseif array.any(bluetooth.devices(), fn(d) d.path == bluetooth_more end) then
+    bluetooth_more = ""
     true
   elseif control_page != "" then
     control_back()
@@ -470,6 +480,110 @@ component ControlProfileRow({name})
     Text { text = control_profile_words(name), size = 12px, weight = if active then 700 else 400 end,
       color = if active then theme.colors.accent else theme.colors.text end ~ theme.glide },
   }
+end
+
+--- The Bluetooth tile's detail: blocked, off, "On" with no device connected, the name of the one connected, or the count.
+fn bluetooth_detail(): string
+  let c = array.filter(bluetooth.devices(), fn(d) d.connected end)
+  if bluetooth.blocked() then
+    "Blocked"
+  elseif not bluetooth.on() then
+    "Off"
+  elseif len(c) == 0 then
+    "On"
+  elseif len(c) == 1 then
+    c[0].name
+  else
+    "{len(c)} connected"
+  end
+end
+
+--- The problem of the last Bluetooth action for the device `path`; `""` for the adapter (below the heading of the page).
+fn bluetooth_problem_for(path: string): string
+  match bluetooth.problem()
+    Some(p) => if p.subject == path then p.text else "" end
+    None => ""
+  end
+end
+
+--- The last part of a device path (`dev_AA` of `/org/bluez/hci0/dev_AA`): the id of its row.
+fn last_segment(path: string): string
+  let i = last_slash(path, str.len(path) - 1)
+  if i < 0 then path else str.slice(path, i + 1, str.len(path)) end
+end
+
+fn last_slash(path: string, i: int): int
+  if i < 0 then
+    -1
+  elseif str.slice(path, i, i + 1) == "/" then
+    i
+  else
+    last_slash(path, i - 1)
+  end
+end
+
+--- The result of a Bluetooth action: the page shows its failures from `bluetooth.problem()`, so the answer is not read here.
+fn bluetooth_answered(r: Result[(), string])
+  match r
+    Ok(_) => ()
+    Err(_) => ()
+  end
+end
+
+--- Switches the adapter on or off, from its state now; a switch that is blocked does nothing. The tile shows a failure in the
+--- panel (`control_result`), the page below its heading.
+fn bluetooth_toggle(answered: fn(Result[(), string]) -> ())
+  control_clear_ask()
+  bluetooth_more = ""
+  if not bluetooth.blocked() then
+    bluetooth.set_on(not bluetooth.on(), answered)
+  end
+end
+
+--- Starts the search, or stops it when it runs.
+fn bluetooth_search_toggle()
+  control_clear_ask()
+  bluetooth_more = ""
+  if bluetooth.searching() then bluetooth.stop_search() else bluetooth.search() end
+end
+
+--- A click on a device row: a known one that is not connected connects; a connected one does nothing (its line has the
+--- Disconnect), so one careless click cannot cut off a keyboard or a mouse.
+fn bluetooth_pick(d: bluetooth.Device)
+  control_clear_ask()
+  bluetooth_more = ""
+  if d.known and not d.connected and not d.busy then bluetooth.connect(d.path, bluetooth_answered) end
+end
+
+--- The "..." of a device: its line of buttons opens, or closes when it is open.
+fn bluetooth_more_toggle(path: string)
+  control_clear_ask()
+  bluetooth_more = if bluetooth_more == path then "" else path end
+end
+
+--- Remove: the first click asks ("Sure?"), the second removes the device (`RemoveDevice`, with its path).
+fn bluetooth_remove(path: string)
+  if control_question("remove:{path}") then
+    bluetooth_more = ""
+    bluetooth.remove(path, bluetooth_answered)
+  end
+end
+
+fn bluetooth_disconnect(path: string)
+  control_clear_ask()
+  bluetooth_more = ""
+  bluetooth.disconnect(path, bluetooth_answered)
+end
+
+fn bluetooth_connect(path: string)
+  control_clear_ask()
+  bluetooth_more = ""
+  bluetooth.connect(path, bluetooth_answered)
+end
+
+--- BlueZ is gone or the adapter with it: the page of Bluetooth goes back to the tiles.
+fn bluetooth_presence(present: bool)
+  if not present and control_page == "bluetooth" then control_back() end
 end
 
 -- The Wi-Fi tile's detail: the network it is connected to, its join, or what keeps it from one (#301).
@@ -872,6 +986,150 @@ component ControlNetwork({})
   }
 end
 
+--- A known device of the Bluetooth page: its name (cut with an ellipsis), its battery in percent when it reports one, and at its
+--- right "Connected" or "Connecting". A click connects it when it is not connected; the "..." opens its line of buttons; the
+--- problem of its last action is shown below it.
+component BluetoothRow({dev})
+  derived rid = last_segment(dev.path)
+  derived more_open = bluetooth_more == dev.path
+  derived problem = bluetooth_problem_for(dev.path)
+  derived shown = if dev.connected then "Connected" elseif dev.busy then "Connecting" else "" end
+  derived battery = option.unwrap_or(option.map(dev.battery, fn(p) "{p} %" end), "")
+  Column { align_self = Stretch, gap = 2px,
+    Row {
+      id = "bluetooth-row-{rid}", height = pix(26), align = Center, align_self = Stretch, padding_x = 8px, gap = 8px, radius = 4px,
+      focusable = true,
+      hover = { paint = [Fill(color.lighter(theme.colors.button, 0.12))] },
+      focused = { paint = [Border(2px, theme.colors.text)] },
+      on_click = fn() bluetooth_pick(dev) end,
+      Text { id = "bluetooth-name-{rid}", text = dev.name, size = 12px, weight = if dev.connected then 700 else 400 end,
+        color = theme.colors.text ~ theme.glide, max_width = pix(170), min_width = 0px, shrink = 1 },
+      Box { grow = 1, height = pix(1) },
+      if battery != "" then
+        Text { id = "bluetooth-battery-{rid}", text = battery, size = 11px, color = theme.colors.quiet ~ theme.glide }
+      end,
+      if shown != "" then
+        Text { id = "bluetooth-state-{rid}", text = shown, size = 11px,
+          color = if dev.connected then theme.colors.accent else theme.colors.quiet end ~ theme.glide }
+      end,
+      Box {
+        id = "bluetooth-more-{rid}", width = pix(22), height = pix(22), radius = 4px, justify = Center, align = Center,
+        focusable = true,
+        paint = [Fill(theme.colors.button)] ~ theme.glide,
+        hover = { paint = [Fill(color.lighter(theme.colors.button, 0.12))] },
+        focused = { paint = [Border(2px, theme.colors.text)] },
+        on_click = fn() bluetooth_more_toggle(dev.path) end,
+        Text { id = "bluetooth-more-{rid}-label", text = "…", size = 12px, color = theme.colors.text ~ theme.glide },
+      },
+    },
+    if more_open then BluetoothLine { dev = dev } end,
+    if problem != "" then
+      Text { id = "bluetooth-problem-{rid}", text = problem, size = 12px, color = theme.colors.urgent ~ theme.glide,
+        max_width = pix(control_inner_w), min_width = 0px, shrink = 1 }
+    end,
+  }
+end
+
+--- The line below a known device: Disconnect (when it is connected) or Connect, and Remove, which asks first.
+component BluetoothLine({dev})
+  derived rid = last_segment(dev.path)
+  derived asking = control_ask == "remove:{dev.path}"
+  Row {
+    id = "bluetooth-line-{rid}", gap = 6px, align = Center, padding_left = 8px, align_self = Stretch,
+    if dev.connected then
+      ControlButton { id = "bluetooth-disconnect-{rid}", label = "Disconnect", w = 92, asking = false,
+        press = fn() bluetooth_disconnect(dev.path) end }
+    else
+      ControlButton { id = "bluetooth-connect-{rid}", label = "Connect", w = 92, asking = false,
+        press = fn() bluetooth_connect(dev.path) end }
+    end,
+    ControlButton { id = "bluetooth-remove-{rid}", label = if asking then "Sure?" else "Remove" end, w = 74, asking = asking,
+      press = fn() bluetooth_remove(dev.path) end },
+  }
+end
+
+--- A new device around while the search runs: its name, quiet. It has no click yet (#305 pairs it).
+component BluetoothFound({dev})
+  derived rid = last_segment(dev.path)
+  Row {
+    id = "bluetooth-found-{rid}", height = pix(26), align = Center, align_self = Stretch, padding_x = 8px,
+    Text { id = "bluetooth-found-name-{rid}", text = dev.name, size = 12px, color = theme.colors.quiet ~ theme.glide,
+      max_width = pix(control_inner_w), min_width = 0px, shrink = 1 },
+  }
+end
+
+--- The page of Bluetooth (#304): the header with the switch at its right; then the known devices, or the reason there is no
+--- list; then "New devices" with the button of the search, and the devices found, quiet. The problem of the adapter is below
+--- the heading.
+component ControlBluetooth({})
+  derived on = bluetooth.on()
+  derived blocked = bluetooth.blocked()
+  derived devs = bluetooth.devices()
+  derived found = bluetooth.found()
+  derived searching = bluetooth.searching()
+  derived adapter_problem = bluetooth_problem_for("")
+  derived hover_fill = if on then color.lighter(theme.colors.accent, 0.12) else color.lighter(theme.colors.button, 0.12) end
+  Column { id = "control-page-bluetooth", gap = 10px, align_self = Stretch,
+    starting = { opacity = 0.0, translate_x = 24px },
+    exiting = { opacity = 0.0, translate_x = 24px },
+    translate_x = 0px ~ Ease(180ms), opacity = 1.0 ~ Ease(180ms),
+    Row { align_self = Stretch, justify = Between, align = Center,
+      ControlHeader { title = "Bluetooth" },
+      Box {
+        id = "bluetooth-switch", width = pix(44), height = pix(22), radius = 4px, justify = Center, align = Center,
+        focusable = true,
+        paint = [Fill(if on then theme.colors.accent else theme.colors.button end)] ~ theme.glide,
+        hover = { paint = [Fill(hover_fill)] },
+        focused = { paint = [Border(2px, theme.colors.text)] },
+        on_click = fn() bluetooth_toggle(bluetooth_answered) end,
+        Text { id = "bluetooth-switch-label", text = if on then "On" else "Off" end, size = 12px,
+          color = if on then theme.colors.on_accent else theme.colors.text end ~ theme.glide },
+      },
+    },
+    if adapter_problem != "" then
+      Text { id = "bluetooth-problem", text = adapter_problem, size = 12px, color = theme.colors.urgent ~ theme.glide,
+        max_width = pix(control_inner_w), min_width = 0px, shrink = 1 }
+    end,
+    if blocked then
+      Text { id = "bluetooth-blocked", text = "Blocked by a switch", size = 12px, color = theme.colors.text ~ theme.glide }
+    elseif not on then
+      Text { id = "bluetooth-off", text = "Bluetooth is off", size = 12px, color = theme.colors.text ~ theme.glide }
+    elseif len(devs) == 0 then
+      Text { id = "bluetooth-empty", text = "No devices paired", size = 12px, color = theme.colors.text ~ theme.glide }
+    else
+      Scroll {
+        id = "bluetooth-list", max_height = pix(control_list_h), align_self = Stretch,
+        bar_width = 4px ~ theme.glide,
+        bar_color = theme.colors.accent ~ theme.glide,
+        Column { gap = 2px, align_self = Stretch,
+          for d in devs key d.path do
+            BluetoothRow { dev = d },
+          end,
+        },
+      }
+    end,
+    if on and not blocked then
+      Column { id = "bluetooth-new", gap = 4px, align_self = Stretch,
+        Row { align_self = Stretch, justify = Between, align = Center,
+          Text { text = "New devices", size = 12px, weight = 700, color = theme.colors.quiet ~ theme.glide },
+          ControlButton { id = "bluetooth-search", label = if searching then "Stop" else "Search" end, w = 74, asking = false,
+            press = fn() bluetooth_search_toggle() end },
+        },
+        Scroll {
+          id = "bluetooth-found", max_height = pix(control_list_h), align_self = Stretch,
+          bar_width = 4px ~ theme.glide,
+          bar_color = theme.colors.accent ~ theme.glide,
+          Column { gap = 2px, align_self = Stretch,
+            for d in found key d.path do
+              BluetoothFound { dev = d },
+            end,
+          },
+        },
+      }
+    end,
+  }
+end
+
 --- The control center: a `Panel` as the sound panel is, under the top right corner, a keyboard surface of its own (OnDemand).
 --- The card shows the first page (the tiles) or the page of the power profiles, and the last error below it.
 component ControlPanel({close})
@@ -887,6 +1145,9 @@ component ControlPanel({close})
   derived wifi_on = network.wifi_on()
   derived wifi_detail = network_wifi_detail()
   derived cable_detail = network_cable_detail()
+  derived has_bluetooth = bluetooth.has_adapter()
+  derived bt_on = bluetooth.on()
+  derived bt_detail = bluetooth_detail()
   Panel {
     position = TopRight, keyboard = OnDemand, on_dismiss = close, on_key = fn(k) control_key(k.name) end,
     padding_top = 8px, padding_right = 8px, padding_bottom = 40px, padding_left = 24px,
@@ -912,6 +1173,10 @@ component ControlPanel({close})
             if has_wifi then
               ControlTile { id = "control-wifi", title = "Wi-Fi", detail = wifi_detail, on = wifi_on,
                 press = fn() network_toggle_wifi() end, open = Some(fn() control_go("network") end) }
+            end,
+            if has_bluetooth then
+              ControlTile { id = "control-bluetooth", title = "Bluetooth", detail = bt_detail, on = bt_on,
+                press = fn() bluetooth_toggle(control_result) end, open = Some(fn() control_go("bluetooth") end) }
             end,
             if has_nm and not has_wifi then
               ControlTile { id = "control-network", title = "Network", detail = cable_detail, on = false,
@@ -952,6 +1217,9 @@ component ControlPanel({close})
       end,
       if control_page == "network" then
         ControlNetwork {}
+      end,
+      if control_page == "bluetooth" then
+        ControlBluetooth {}
       end,
       if control_problem != "" then
         Text { id = "control-problem", text = control_problem, size = 12px, color = theme.colors.urgent ~ theme.glide,
