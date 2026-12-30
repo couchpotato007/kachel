@@ -2,6 +2,7 @@
 //! The render side keeps it by identity, as it keeps the offset of a `Scroll`; an edit changes it here before the
 //! program has answered (`pending`).
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
@@ -31,6 +32,9 @@ pub(crate) struct Field {
     pub(crate) offset: f32,
     /// An edit was sent and not answered yet: `text` is shown instead of the program's.
     pub(crate) pending: bool,
+    /// The `secret` prop of the node, as `place` took it: the field shows a dot for each cluster of `text` (ADR 0119).
+    /// It is not state: a change of the prop is taken at the next placement.
+    pub(crate) secret: bool,
 }
 
 /// A change the keys make to the text of a field (ADR 0101, points 5 to 7).
@@ -68,7 +72,7 @@ pub(crate) enum FieldEdit {
 impl Field {
     /// The state of a field that shows `text`: the cursor at the start, the text not moved, nothing pending.
     pub(crate) fn of(text: &str) -> Field {
-        Field { text: Arc::from(text), cursor: 0, anchor: 0, offset: 0.0, pending: false }
+        Field { text: Arc::from(text), cursor: 0, anchor: 0, offset: 0.0, pending: false, secret: false }
     }
 
     /// The selected bytes: what lies between the anchor and the cursor; `None` when they are equal.
@@ -154,21 +158,23 @@ impl Field {
             FieldEdit::Backspace { word } => match selection {
                 Some(range) => (range.start, range.end),
                 None => {
-                    let target = if *word { word_left(&text, cursor) } else { prev_boundary(&text, cursor) };
+                    let target =
+                        if *word { word_left(&text, cursor, self.secret) } else { prev_boundary(&text, cursor) };
                     (target, cursor)
                 }
             },
             FieldEdit::Delete { word } => match selection {
                 Some(range) => (range.start, range.end),
                 None => {
-                    let target = if *word { word_right(&text, cursor) } else { next_boundary(&text, cursor) };
+                    let target =
+                        if *word { word_right(&text, cursor, self.secret) } else { next_boundary(&text, cursor) };
                     (cursor, target)
                 }
             },
             FieldEdit::Left { word, select } => {
                 let to = match selection {
                     Some(range) if !word && !select => range.start,
-                    _ if *word => word_left(&text, cursor),
+                    _ if *word => word_left(&text, cursor, self.secret),
                     _ => prev_boundary(&text, cursor),
                 };
                 self.move_cursor(to, *select);
@@ -177,7 +183,7 @@ impl Field {
             FieldEdit::Right { word, select } => {
                 let to = match selection {
                     Some(range) if !word && !select => range.end,
-                    _ if *word => word_right(&text, cursor),
+                    _ if *word => word_right(&text, cursor, self.secret),
                     _ => next_boundary(&text, cursor),
                 };
                 self.move_cursor(to, *select);
@@ -305,6 +311,37 @@ pub(crate) fn clusters_before(text: &str, at: usize) -> usize {
     text.get(..at).map_or(0, |before| before.graphemes(true).count())
 }
 
+/// The character that a secret field shows for each cluster of its text (ADR 0119, point 2).
+pub(crate) const DOT: &str = "\u{2022}";
+
+/// The text a field shows: `text` itself, or one dot for each of its clusters when `secret` (ADR 0119). Layout, paint
+/// and the caret stops all shape this text, and their byte places are the places of this text (`shown_at`).
+pub(crate) fn shown(text: &str, secret: bool) -> Cow<'_, str> {
+    if secret {
+        Cow::Owned(DOT.repeat(clusters_before(text, text.len())))
+    } else {
+        Cow::Borrowed(text)
+    }
+}
+
+/// The byte place in `shown(text, secret)` of the boundary `at` of `text` (ADR 0119).
+pub(crate) fn shown_at(text: &str, secret: bool, at: usize) -> usize {
+    if secret {
+        clusters_before(text, at) * DOT.len()
+    } else {
+        at
+    }
+}
+
+/// The boundary of `text` of the byte place `at` in `shown(text, secret)`: the inverse of `shown_at` (ADR 0119).
+pub(crate) fn real_at(text: &str, secret: bool, at: usize) -> usize {
+    if secret {
+        boundaries(text).get(at / DOT.len()).copied().unwrap_or(text.len())
+    } else {
+        at
+    }
+}
+
 /// The boundary before `at`, which is a boundary of `text`; 0 at the start.
 fn prev_boundary(text: &str, at: usize) -> usize {
     let places = boundaries(text);
@@ -316,13 +353,20 @@ fn next_boundary(text: &str, at: usize) -> usize {
     ceil(text, at + 1)
 }
 
-/// The start of the last word of `text` that starts before `at`, else 0 (Ctrl+Left).
-fn word_left(text: &str, at: usize) -> usize {
+/// The start of the last word of `text` that starts before `at`, else 0 (Ctrl+Left). A secret text is one word (ADR 0119).
+fn word_left(text: &str, at: usize, secret: bool) -> usize {
+    if secret {
+        return 0;
+    }
     text.unicode_word_indices().map(|(start, _)| start).take_while(|&start| start < at).last().unwrap_or(0)
 }
 
-/// The end of the first word of `text` that ends after `at`, else the end of the text (Ctrl+Right).
-fn word_right(text: &str, at: usize) -> usize {
+/// The end of the first word of `text` that ends after `at`, else the end of the text (Ctrl+Right). A secret text is one
+/// word (ADR 0119).
+fn word_right(text: &str, at: usize, secret: bool) -> usize {
+    if secret {
+        return text.len();
+    }
     text.unicode_word_indices().map(|(start, word)| start + word.len()).find(|&end| end > at).unwrap_or(text.len())
 }
 
@@ -341,7 +385,8 @@ pub(crate) fn cursor_at(node: &Node, x: f32, fonts: &mut FontSystem) -> usize {
     let Some(field) = node.field.as_ref().filter(|field| !field.text.is_empty()) else {
         return 0;
     };
-    nearest(&stops_of(node, &field.text, fonts), in_text(node, x))
+    let shown = shown(&field.text, field.secret);
+    real_at(&field.text, field.secret, nearest(&stops_of(node, &shown, fonts), in_text(node, x)))
 }
 
 /// The place in the shown text of `node` under the point `x` on the surface: the box's place, divided by the scale of
@@ -360,7 +405,10 @@ pub(crate) fn segment_at(node: &Node, x: f32, fonts: &mut FontSystem) -> Range<u
     let Some(field) = node.field.as_ref().filter(|field| !field.text.is_empty()) else {
         return 0..0;
     };
-    let stops = stops_of(node, &field.text, fonts);
+    if field.secret {
+        return 0..field.text.len();
+    }
+    let stops = stops_of(node, &shown(&field.text, field.secret), fonts);
     let at = in_text(node, x);
     let Some(index) = stops.windows(2).position(|pair| at < pair[1].1).or(stops.len().checked_sub(2)) else {
         return 0..0;
@@ -391,9 +439,10 @@ fn nearest(stops: &[(usize, f32)], x: f32) -> usize {
 /// side kept for its identity, else a new one. It takes the program's text, and its offset is what `field_offset`
 /// computes for the cursor. The cursor of the field `autofocus`, which takes the focus with this frame, goes to the end.
 pub(crate) fn place(node: &mut Node, fields: &Fields, autofocus: Option<&str>, fonts: &mut FontSystem) {
-    if let Kind::TextField { text, .. } = &node.data.kind {
+    if let Kind::TextField { text, secret, .. } = &node.data.kind {
         let mut field = fields.get(&node.ident).cloned().unwrap_or_else(|| Field::of(text));
         field.follow(text);
+        field.secret = *secret;
         if autofocus == Some(&*node.ident) {
             field.move_to_end();
         }
@@ -413,8 +462,9 @@ fn shifted(node: &Node, mut field: Field, fonts: &mut FontSystem) -> Field {
     let (at, width) = if field.text.is_empty() {
         (0.0, 0.0)
     } else {
-        let stops = stops_of(node, &field.text, fonts);
-        let at = stops.iter().find(|(byte, _)| *byte == field.cursor).or(stops.last()).map_or(0.0, |&(_, x)| x);
+        let stops = stops_of(node, &shown(&field.text, field.secret), fonts);
+        let cursor = shown_at(&field.text, field.secret, field.cursor);
+        let at = stops.iter().find(|(byte, _)| *byte == cursor).or(stops.last()).map_or(0.0, |&(_, x)| x);
         (at, stops.last().map_or(0.0, |&(_, x)| x))
     };
     field.offset = field_offset(field.offset, at, width, visible);
@@ -485,7 +535,10 @@ mod tests {
 
     #[test]
     fn a_new_field_shows_its_text_with_the_cursor_at_the_start() {
-        assert_eq!(Field::of("ab"), Field { text: Arc::from("ab"), cursor: 0, anchor: 0, offset: 0.0, pending: false });
+        assert_eq!(
+            Field::of("ab"),
+            Field { text: Arc::from("ab"), cursor: 0, anchor: 0, offset: 0.0, pending: false, secret: false }
+        );
     }
 
     /// Backspace removes one cluster before the cursor: the family emoji and the `e` with its mark are one step each.
@@ -671,6 +724,104 @@ mod tests {
         field.answer("abc!");
         assert_eq!(&*field.text, "abc!");
         assert_eq!(field.cursor, 4, "the cursor was at the end, and the text appended goes behind it");
+    }
+
+    /// A field of `text` with its cursor at `cursor`, and `secret` set.
+    fn hidden(text: &str, cursor: usize) -> Field {
+        Field { secret: true, ..at(text, cursor) }
+    }
+
+    /// A secret field shows one dot for each cluster of its text, and the dots are what the layout and the paint shape
+    /// (ADR 0119, point 2).
+    #[test]
+    fn a_secret_text_shows_one_dot_per_cluster() {
+        assert_eq!(shown(MIXED, true), DOT.repeat(8), "h, a umlaut, sharp s, space, the family, space, e with mark, x");
+        assert_eq!(shown(MIXED, false), MIXED);
+        assert_eq!(shown("", true), "");
+    }
+
+    /// The places of a secret text and of its dots agree at every cluster boundary (ADR 0119, point 2): the cursor of
+    /// the text is found among the dots, and back.
+    #[test]
+    fn a_place_of_a_secret_text_is_the_place_of_its_dots() {
+        for place in boundaries(MIXED) {
+            assert_eq!(real_at(MIXED, true, shown_at(MIXED, true, place)), place, "the boundary at {place}");
+        }
+        assert_eq!(shown_at(MIXED, true, after("h\u{e4}\u{df} ")), 4 * DOT.len(), "four clusters before the family");
+        assert_eq!(shown_at(MIXED, false, after("e\u{301}")), after("e\u{301}"), "an open text keeps its places");
+    }
+
+    /// A secret text is one word for the word keys (ADR 0119, point 3): Ctrl+Left goes to its start, Ctrl+Right to its
+    /// end, and Ctrl+Backspace and Ctrl+Delete remove up to the cursor and from it.
+    #[test]
+    fn a_secret_text_is_one_word_for_the_word_keys() {
+        let text = "foo  bar-baz, qux";
+        let mut field = hidden(text, 5);
+        field.apply(&FieldEdit::Left { word: true, select: false });
+        assert_eq!(field.cursor, 0);
+        let mut field = hidden(text, 5);
+        field.apply(&FieldEdit::Right { word: true, select: false });
+        assert_eq!(field.cursor, text.len());
+        let mut field = hidden(text, 5);
+        assert!(field.apply(&FieldEdit::Backspace { word: true }));
+        assert_eq!((&*field.text, field.cursor), ("bar-baz, qux", 0));
+        let mut field = hidden(text, 5);
+        assert!(field.apply(&FieldEdit::Delete { word: true }));
+        assert_eq!((&*field.text, field.cursor), ("foo  ", 5));
+    }
+
+    /// A secret prop that is switched on while the field has its text keeps the text and the cursor; only the word keys
+    /// change (ADR 0119, point 8).
+    #[test]
+    fn a_secret_switched_on_while_the_text_is_there_keeps_it() {
+        let mut field = at("foo bar", 7);
+        field.secret = true;
+        assert!(!field.apply(&FieldEdit::Left { word: true, select: false }));
+        assert_eq!((&*field.text, field.cursor), ("foo bar", 0));
+    }
+
+    /// Shift with Right selects over the clusters of a secret text as over any other: the selection is in the places of
+    /// the text, and its ends are the places of the dots (ADR 0119, point 2).
+    #[test]
+    fn a_selection_of_a_secret_text_is_a_range_of_its_clusters() {
+        let mut field = hidden(MIXED, after("h\u{e4}\u{df} "));
+        field.apply(&FieldEdit::Right { word: false, select: true });
+        field.apply(&FieldEdit::Right { word: false, select: true });
+        let range = field.selection().expect("two clusters are selected");
+        assert_eq!(range, after("h\u{e4}\u{df} ")..after("\u{1F467} "), "the family and the space");
+        assert_eq!(shown_at(MIXED, true, range.start), 4 * DOT.len());
+        assert_eq!(shown_at(MIXED, true, range.end), 6 * DOT.len());
+        assert!(!field.pending, "a selection changes no text");
+    }
+
+    /// A double click on a secret text selects all of it, since the text is one word (ADR 0119, point 3).
+    #[test]
+    fn a_double_click_on_a_secret_text_selects_all_of_it() {
+        let mut fonts = kachel_render::font_system();
+        let bounds = Bounds { x: 0.0, y: 0.0, w: 300.0, h: 30.0 };
+        let node = field_node_with("ab cd", 0.0, bounds, bounds, true);
+        assert_eq!(segment_at(&node, 5.0, &mut fonts), 0..5, "on the first dot");
+        assert_eq!(segment_at(&node, 4.0 + 10_000.0, &mut fonts), 0..5, "behind the end");
+    }
+
+    /// A press on a secret text puts the cursor at a cluster boundary of the text, found by the dots' places (ADR 0119,
+    /// point 2): the left half of a dot is the boundary before its cluster, the right half the one after it.
+    #[test]
+    fn a_press_on_a_secret_text_puts_the_cursor_at_a_boundary_of_the_text() {
+        let mut fonts = kachel_render::font_system();
+        let text = "a\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}e\u{301}x";
+        let bounds = Bounds { x: 0.0, y: 0.0, w: 300.0, h: 30.0 };
+        let node = field_node_with(text, 0.0, bounds, bounds, true);
+        let stops = stops_of(&node, &DOT.repeat(4), &mut fonts);
+        let places = boundaries(text);
+        assert_eq!(stops.len(), places.len(), "one dot stop per cluster boundary");
+        for (k, pair) in stops.windows(2).enumerate() {
+            let (x0, x1) = (pair[0].1, pair[1].1);
+            let left = x0 + (x1 - x0) / 4.0;
+            let right = x0 + 3.0 * (x1 - x0) / 4.0;
+            assert_eq!(cursor_at(&node, 4.0 + left, &mut fonts), places[k], "the left half of dot {k}");
+            assert_eq!(cursor_at(&node, 4.0 + right, &mut fonts), places[k + 1], "the right half of dot {k}");
+        }
     }
 
     /// The key press `name` with `text` and the modifiers `mods` (`c` Ctrl, `a` Alt, `s` Shift, `l` Super).
@@ -909,8 +1060,13 @@ mod tests {
     /// A `TextField` node of `text` in the box `painted` (of `bounds` wide), with a left padding of 4 px and the text
     /// offset `offset` (ADR 0101, point 3): the shown text and offset as `place` leaves them.
     fn field_node(text: &str, offset: f32, bounds: Bounds, painted: Bounds) -> Node {
+        field_node_with(text, offset, bounds, painted, false)
+    }
+
+    /// `field_node` with the `secret` prop of the field given (ADR 0119).
+    fn field_node_with(text: &str, offset: f32, bounds: Bounds, painted: Bounds, secret: bool) -> Node {
         let data = Arc::new(NodeData {
-            kind: Kind::TextField { text: text.to_string(), placeholder: String::new(), autofocus: false },
+            kind: Kind::TextField { text: text.to_string(), placeholder: String::new(), autofocus: false, secret },
             look: Look::default(),
             id: None,
             handlers: Handlers::default(),
@@ -920,7 +1076,7 @@ mod tests {
         node.folded = Some(style::Folded { computed: c, inherited: Vec::new(), inherit: style::Inherit::default() });
         node.bounds = bounds;
         node.painted = painted;
-        node.field = Some(Field { text: Arc::from(text), cursor: 0, anchor: 0, offset, pending: false });
+        node.field = Some(Field { text: Arc::from(text), cursor: 0, anchor: 0, offset, pending: false, secret });
         node
     }
 

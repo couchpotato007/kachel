@@ -49,7 +49,7 @@ step:left_before_set . handled_by = "0/0/0/0/0"
 step:before_set #first field.cursor = 1
 # The program sets the text of `first` (`zz` in front): the cursor stays before the text that stood behind it, and
 # `on_change` is not called for it.
-step:click_set . clicked = "0/0/0/0/6"
+step:click_set . clicked = "0/0/0/0/8"
 step:after_set #first field.text = "zzxa"
 step:after_set #first field.cursor = 3
 step:after_set #changes props.text = "changes: 6"
@@ -63,8 +63,8 @@ step:first_clicked_tree #changes props.text = "changes: 7"
 step:click_fixed . clicked = null
 step:type_x . handled_by = "0/0/0/0/1"
 # A click on `opener` shows `late`, a field with `autofocus`: it takes the focus at once, so the next key goes to it.
-step:click_opener . clicked = "0/0/0/0/7"
-step:type_q_late . handled_by = "0/0/0/0/8"
+step:click_opener . clicked = "0/0/0/0/9"
+step:type_q_late . handled_by = "0/0/0/0/10"
 step:late_tree #late field.text = "q"
 # `type` answers the field's text and its cursor in clusters: `q` and `Grüße` make six, and the cursor is at the end.
 step:type_grusse . text = "qGrüße"
@@ -75,21 +75,21 @@ step:type_five . cursor = 7
 step:late_typed_tree #late field.text = "qGrüße5"
 step:late_typed_tree #late field.cursor = 7
 # Shift+Left twice selects `e5`, the last two clusters: the selection runs from cluster 5 to 7, and the cursor is at 5.
-step:shift_left_1 . handled_by = "0/0/0/0/8"
-step:shift_left_2 . handled_by = "0/0/0/0/8"
+step:shift_left_1 . handled_by = "0/0/0/0/10"
+step:shift_left_2 . handled_by = "0/0/0/0/10"
 step:selected_tree #late field.selection.start = 5
 step:selected_tree #late field.selection.end = 7
 step:selected_tree #late field.cursor = 5
 # The letter replaces the selection with one change: `qGrüßz`, the cursor behind the letter, nothing selected.
-step:type_z . handled_by = "0/0/0/0/8"
+step:type_z . handled_by = "0/0/0/0/10"
 step:replaced_tree #late field.text = "qGrüßz"
 step:replaced_tree #late field.cursor = 6
 step:replaced_tree #late field.selection = null
 # Ctrl+A selects all six clusters; BackSpace removes them, and the field is empty.
-step:select_all . handled_by = "0/0/0/0/8"
+step:select_all . handled_by = "0/0/0/0/10"
 step:select_all_tree #late field.selection.start = 0
 step:select_all_tree #late field.selection.end = 6
-step:backspace_all . handled_by = "0/0/0/0/8"
+step:backspace_all . handled_by = "0/0/0/0/10"
 step:empty_tree #late field.text = ""
 step:empty_tree #late field.cursor = 0
 step:empty_tree #late field.selection = null
@@ -115,3 +115,15 @@ step:drag_tree #late field.cursor = 0
 # After the release the move to the right changes nothing.
 step:after_up_tree #late field.cursor = 0
 step:after_up_tree #late field.selection.end = 7
+# A secret field (ADR 0119): `type` answers the dots, one for each letter, and the cursor is at the end. The field's state
+# and its prop are the dots too. The Text that shows the same state shows the marker.
+step:type_secret . text = "••••••••"
+step:type_secret . cursor = 8
+step:secret_tree #secret field.text = "••••••••"
+step:secret_tree #secret field.cursor = 8
+step:secret_tree #secret props.text = "••••••••"
+step:secret_tree #secret_shown props.text = "<secret text>"
+# No node matches a part of the secret: the field's text is dots, and the Text is hidden by the secret guard.
+step:find_secret . matches = []
+# Ctrl+C copies nothing from the secret field: the clipboard holds `one-two`, as it did before the field was typed in.
+step:clipboard_secret . text = "one-two"

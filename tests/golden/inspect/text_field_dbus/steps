@@ -1,0 +1,20 @@
+# A click focuses the secret field, and `type` writes eight letters into it, one key press each.
+click_field: inspect --socket {socket} --json click surface=bar-HEADLESS-1 node=#field
+type_secret: inspect --socket {socket} --json type surface=bar-HEADLESS-1 text=hunter22
+# The click on `send` calls the service with the text, and the answer comes within the second.
+click_send: inspect --socket {socket} --json click surface=bar-HEADLESS-1 node=#send
+advance_1: advance 1s
+shown_log: inspect --socket {socket} --json fake.log service=dbus
+# The field is focused again and emptied: eight Backspace presses.
+refocus: inspect --socket {socket} --json click surface=bar-HEADLESS-1 node=#field
+back_1: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=BackSpace
+back_2: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=BackSpace
+back_3: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=BackSpace
+back_4: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=BackSpace
+back_5: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=BackSpace
+back_6: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=BackSpace
+back_7: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=BackSpace
+back_8: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=BackSpace
+empty_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+advance_2: advance 1s
+empty_log: inspect --socket {socket} --json fake.log service=dbus

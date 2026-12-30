@@ -774,8 +774,12 @@ mod tests {
             Arc::make_mut(&mut row.data).kind = Kind::Row;
             let padding = [3.0, 4.0, 3.0, 4.0];
             let mut field = boxed(Bounds::default(), Computed { text_size: 16.0, padding, ..style::NONE });
-            Arc::make_mut(&mut field.data).kind =
-                Kind::TextField { text: text.to_string(), placeholder: placeholder.to_string(), autofocus: false };
+            Arc::make_mut(&mut field.data).kind = Kind::TextField {
+                text: text.to_string(),
+                placeholder: placeholder.to_string(),
+                autofocus: false,
+                secret: false,
+            };
             field.field = Some(Field::default());
             row.children = vec![field];
             lay_out(
@@ -811,7 +815,7 @@ mod tests {
             let look = Computed { text_size: 16.0, width: own, align_self: Some(Align::Stretch), ..style::NONE };
             let mut field = boxed(Bounds::default(), look);
             Arc::make_mut(&mut field.data).kind =
-                Kind::TextField { text: String::new(), placeholder: String::new(), autofocus: false };
+                Kind::TextField { text: String::new(), placeholder: String::new(), autofocus: false, secret: false };
             field.field = Some(Field::default());
             top.children = vec![field];
             lay_out(
@@ -840,7 +844,7 @@ mod tests {
             let look = Computed { text_size: 16.0, shrink: 1.0, align_self, ..style::NONE };
             let mut field = boxed(Bounds::default(), look);
             Arc::make_mut(&mut field.data).kind =
-                Kind::TextField { text: String::new(), placeholder: String::new(), autofocus: false };
+                Kind::TextField { text: String::new(), placeholder: String::new(), autofocus: false, secret: false };
             field.field = Some(Field::default());
             top.children = vec![field.clone(), field];
             lay_out(

@@ -126,8 +126,8 @@ pub enum Kind {
     /// that its box holds; the offset is kept by the render tree (`Node::scroll`).
     Scroll { horizontal: bool },
     /// `TextField` (ADR 0101, #254): one line of the program's `text`; `placeholder` shows while the text is empty.
-    /// With `autofocus` a new field takes the keyboard focus.
-    TextField { text: String, placeholder: String, autofocus: bool },
+    /// With `autofocus` a new field takes the keyboard focus. With `secret` it shows a dot for each character (ADR 0119).
+    TextField { text: String, placeholder: String, autofocus: bool, secret: bool },
     /// `Popup` (#118): anchored to its parent element, with its children as its content. `offset` is in logical pixels.
     Popup { placement: Placement, align: Align, offset: f32 },
     /// `Panel` (#120): a surface of its own, placed on its output. `margin` is the gap to the anchored edges and
@@ -432,6 +432,7 @@ fn builtin_kind(kind: ElementKind, props: &[(Arc<str>, Owned)]) -> Kind {
             text: text_prop(props, "text"),
             placeholder: text_prop(props, "placeholder"),
             autofocus: bool_prop(props, "autofocus"),
+            secret: bool_prop(props, "secret"),
         },
         ElementKind::Row => Kind::Row,
         ElementKind::Column => Kind::Column,
@@ -541,11 +542,13 @@ pub(crate) fn mark_reduced_motion(scene: &mut Json, reduced: bool) {
 /// The scene JSON of a laid-out tree (ADR 0022): the surface size and scale, and the nodes with their type, bounds and
 /// props (as the std/json mapping writes them).
 pub fn scene(root: &Node, facts: &Facts, width: u32, height: u32, scale: f32) -> Json {
-    json!({
+    let scene = json!({
         "size": {"w": width, "h": height},
         "scale": scale,
         "root": node_json(root, facts),
-    })
+    });
+    // The secret texts of the tree are not written in any scene (ADR 0119, point 6): this covers the out.json of a run.
+    inspect::conceal_secrets(scene, root)
 }
 
 /// The `id` prop of a built-in element (#121): the string the program gave it, or `None` when it has none. A
@@ -628,7 +631,10 @@ pub(crate) fn kind_of(node: &Node) -> (String, bool) {
 pub(crate) fn node_text(node: &Node, facts: &Facts) -> Option<String> {
     let (_, value) = fact_of(node, facts).props.iter().find(|(label, _)| &**label == "text")?;
     match to_json_value(value) {
-        Json::String(text) => Some(text),
+        Json::String(text) => Some(match &node.data.kind {
+            Kind::TextField { secret, .. } => field::shown(&text, *secret).into_owned(),
+            _ => text,
+        }),
         _ => None,
     }
 }
@@ -682,6 +688,12 @@ fn node_json(node: &Node, facts: &Facts) -> Json {
             }) {
                 props.insert(label.to_string(), scene_value(value, &fact.images));
             }
+            // A secret field's `text` prop is shown as dots (ADR 0119, point 5).
+            if let (Kind::TextField { secret: true, .. }, Some(Json::String(text))) =
+                (&node.data.kind, props.get("text").cloned())
+            {
+                props.insert("text".into(), json!(field::shown(&text, true)));
+            }
         }
     }
     let bounds = node.bounds;
@@ -699,8 +711,10 @@ fn node_json(node: &Node, facts: &Facts) -> Json {
         "pressed": node.pressed,
     });
     // The state of a `TextField` (ADR 0101, #254): its text, placeholder, cursor (in clusters) and offset, and its
-    // selection (#255): null, or the start and the end in clusters.
-    if let (Kind::TextField { placeholder, .. }, Some(field)) = (&node.data.kind, &node.field) {
+    // selection (#255): null, or the start and the end in clusters. A secret text is shown as dots (ADR 0119, point 5).
+    if let (Kind::TextField { placeholder, secret, .. }, Some(field)) = (&node.data.kind, &node.field) {
+        // The prop of the node is the newer one: the placed field may still have the secret of the last layout.
+        let shown = field::shown(&field.text, *secret);
         let cursor = field::clusters_before(&field.text, field.cursor);
         let selection = field.selection().map_or(Json::Null, |range| {
             let (start, end) =
@@ -708,7 +722,7 @@ fn node_json(node: &Node, facts: &Facts) -> Json {
             json!({"start": start, "end": end})
         });
         out["field"] = json!({
-            "text": &*field.text, "placeholder": placeholder, "cursor": cursor, "offset": field.offset,
+            "text": &*shown, "placeholder": placeholder, "cursor": cursor, "offset": field.offset,
             "selection": selection,
         });
     }
@@ -1108,6 +1122,8 @@ pub fn render<'a>(
             &Offsets::new(),
             None,
         );
+        // A still picture places its fields too (ADR 0101, point 4), so a secret field paints its dots (ADR 0119).
+        field::place(&mut root, &field::Fields::new(), None, &mut fs);
     }
     panics.splice(0..0, std::mem::take(&mut tree.panics));
     let Some(mut painter) = Painter::new(&mut fs, width, height, scale, background) else {
@@ -1273,7 +1289,12 @@ mod field_state_tests {
         let data = |kind| NodeData { kind, look: Look::default(), id: None, handlers: Handlers::default() };
         let field = Node::new(
             Arc::from("0"),
-            Arc::new(data(Kind::TextField { text: String::new(), placeholder: String::new(), autofocus: false })),
+            Arc::new(data(Kind::TextField {
+                text: String::new(),
+                placeholder: String::new(),
+                autofocus: false,
+                secret: false,
+            })),
             Vec::new(),
         );
         assert_eq!(field.field, Some(Field::of("")));

@@ -726,7 +726,7 @@ end
 | `Row`, `Column` | `gap`, `justify`, `align`, `wrap` | any, in a line |
 | `Box` | as `Row` | any, in a column; `place`, `x` and `y` place one freely |
 | `Scroll` | as `Row`, `horizontal`, `bar_width`, `bar_color` | any, in a column or a row; it shows a part of them (`surfaces` guide) |
-| `TextField` | `text: string` and `on_change: fn(string)` (required), `on_submit`, `placeholder`, `autofocus`, `placeholder_color`, `cursor_color`, `selection_color`; as `Text`, without `on_click`, `on_drag`, `on_right_click`, `on_middle_click` and `on_wheel` | none; one line, `on_change` gives each edit |
+| `TextField` | `text: string` and `on_change: fn(string)` (required), `on_submit`, `placeholder`, `autofocus`, `secret` (ADR 0119), `placeholder_color`, `cursor_color`, `selection_color`; as `Text`, without `on_click`, `on_drag`, `on_right_click`, `on_middle_click` and `on_wheel` | none; one line, `on_change` gives each edit |
 | `Popup`, `Panel`, `Window` | the `surfaces` guide; `Window`: `on_close: fn()` (required), `title`, `app_id` | any, a surface of its own |
 
 Every element takes these optional props (exceptions above): `on_click`, `on_right_click`, `on_middle_click`, `on_wheel`, `on_hover`, `on_drag`, `on_key`, `on_load`, `id`, `focusable` (Tab

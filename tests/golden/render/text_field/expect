@@ -20,3 +20,9 @@ out.json #t_row bounds.w = 300
 out.json #t_grow bounds = {"x": 10, "y": 205, "w": 252, "h": 28}
 # The box beside it is centred on the row's height (the field is 28px high, the box 20px).
 out.json #t_row_box bounds.y = 209
+# A secret text (ADR 0119): 150px wide and one line high, and the field shows one dot for each of its eight characters. The
+# state of the field is the dots too; the cursor is at byte 0, as the cursor of any field is before its first key.
+out.json #t_secret bounds = {"x": 230, "y": 10, "w": 150, "h": 32}
+out.json #t_secret field.text = "••••••••"
+out.json #t_secret props.text = "••••••••"
+out.json #t_secret field.cursor = 0

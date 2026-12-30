@@ -88,3 +88,13 @@ drag_up: inspect --socket {socket} --json pointer surface=bar-HEADLESS-1 action=
 # The release ends the drag: a move to the right after it changes neither the cursor nor the selection.
 after_up: inspect --socket {socket} --json pointer surface=bar-HEADLESS-1 action=move x=5000 y=10
 after_up_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# A secret field (ADR 0119): a click focuses it, and `type` writes eight letters, each one a key press that the field takes.
+click_secret: inspect --socket {socket} --json click surface=bar-HEADLESS-1 node=#secret
+type_secret: inspect --socket {socket} --json type surface=bar-HEADLESS-1 text=hunter22
+secret_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# `find` matches no node for a part of the secret: the field shows dots, and the Text that shows the state is hidden.
+find_secret: inspect --socket {socket} --json find surface=bar-HEADLESS-1 text=hunter
+# Ctrl+A selects the secret and Ctrl+C does not copy it: the clipboard still holds what it held before.
+select_secret: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=a mods=ctrl
+copy_secret: inspect --socket {socket} --json key surface=bar-HEADLESS-1 key=c mods=ctrl
+clipboard_secret: inspect --socket {socket} --json clipboard.get

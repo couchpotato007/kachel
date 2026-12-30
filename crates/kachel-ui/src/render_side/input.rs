@@ -871,6 +871,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
     ) -> InputDone {
         let taken = Some(node.path.clone());
         let bar = self.open[index].bar;
+        let secret = self.open[index].view.field(&ident).is_some_and(|field| field.secret);
         let cut = key == FieldKey::Cut;
         let edit = match key {
             FieldKey::Edit(edit) => edit,
@@ -884,8 +885,11 @@ impl<B: SurfaceBackend> RenderSide<B> {
                 return InputDone { focused, waits: true, taken, ..InputDone::default() };
             }
             // A repeat of Ctrl+C or Ctrl+X does nothing; a Ctrl+C or Ctrl+X without a selection leaves the clipboard
-            // (ADR 0101, #255, point 9).
-            FieldKey::Copy | FieldKey::Cut if repeat => return InputDone { focused, taken, ..InputDone::default() },
+            // (ADR 0101, #255, point 9). A secret field keeps its text off the clipboard: they do nothing there (ADR 0119,
+            // point 4).
+            FieldKey::Copy | FieldKey::Cut if repeat || secret => {
+                return InputDone { focused, taken, ..InputDone::default() }
+            }
             FieldKey::Copy | FieldKey::Cut => {
                 let Some(text) = self.selected_text(index, &ident) else {
                     return InputDone { focused, taken, ..InputDone::default() };

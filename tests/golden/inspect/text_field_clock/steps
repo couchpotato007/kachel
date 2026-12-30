@@ -13,3 +13,9 @@ double_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
 advance_401: inspect --socket {socket} --json clock.advance by=401
 press_late: inspect --socket {socket} --json pointer surface=bar-HEADLESS-1 action=down node=#field
 late_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# A click focuses the secret field, and `type` writes eight letters; the tree holds the dots only (ADR 0119).
+click_secret: inspect --socket {socket} --json click surface=bar-HEADLESS-1 node=#secret
+type_secret: inspect --socket {socket} --json type surface=bar-HEADLESS-1 text=hunter22
+secret_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# A record of a key that the secret field takes: the field changes, and the recording shows the change.
+record_secret: inspect --socket {socket} --json record do=type surface=bar-HEADLESS-1 text=x png=false
