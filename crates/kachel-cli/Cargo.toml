@@ -3,6 +3,10 @@ name = "kachel-cli"
 version = "0.1.0"
 edition = "2021"
 
+[lib]
+name = "kachel_cli"
+path = "src/lib.rs"
+
 [[bin]]
 name = "kachel"
 path = "src/main.rs"

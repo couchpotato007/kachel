@@ -45,7 +45,7 @@ const ENVIRONMENT_ONLY: &[(&str, &str)] = &[
     // inotify cannot watch a directory (watch limit, permissions); git cannot store a mode-000 directory.
     ("W0010", "crates/kachel-ir/src/watch.rs"),
     // A directory that exists but cannot be listed; git cannot store its permissions.
-    ("E0023", "crates/kachel-cli/src/main.rs"),
+    ("E0023", "crates/kachel-cli/src/lib.rs"),
     // A leak of a heap object: no program that is correct shows it (the leak check unit test in leak.rs).
     ("E0026", "crates/kachel-cli/src/leak.rs"),
     // The cross check runs only with `KACHEL_JIT_CROSS_CHECK` and fails only when aarch64 code generation breaks.
@@ -93,14 +93,14 @@ fn registry_check_reports_codes_without_explain_or_golden_test() {
 /// and a snippet of the line. Keep it short: a new message gets its code at the call instead.
 const CODED_ELSEWHERE: &[(&str, &str)] = &[
     // The reports print `"code": ...` (JSON) or `[EXXXX]` (text) themselves.
-    ("crates/kachel-cli/src/main.rs", "report_to_json(&report)"),
-    ("crates/kachel-cli/src/main.rs", "report_to_text(&report)"),
+    ("crates/kachel-cli/src/lib.rs", "report_to_json(&report)"),
+    ("crates/kachel-cli/src/lib.rs", "report_to_text(&report)"),
     ("crates/kachel-ui/src/reload.rs", "report_to_json(&report)"),
     ("crates/kachel-ui/src/reload.rs", "report_to_text(&report)"),
     // A panic prints `panic[CODE]` in its text and JSON form.
-    ("crates/kachel-cli/src/main.rs", "panic_text(panic, json)"),
+    ("crates/kachel-cli/src/lib.rs", "panic_text(panic, json)"),
     // The leak check's message already starts with E0026 (`leak_message`).
-    ("crates/kachel-cli/src/main.rs", "eprintln!(\"{message}\")"),
+    ("crates/kachel-cli/src/lib.rs", "eprintln!(\"{message}\")"),
     // The sink of the run log writes the text its callers give (`stderr_text`); each caller is checked at its own call.
     ("crates/kachel-ir/src/log.rs", "eprint!(\"{text}\")"),
     // The inspector prints the code the server or the client gave (`failure.code`, or the code in `error.data.code`).
@@ -109,10 +109,10 @@ const CODED_ELSEWHERE: &[(&str, &str)] = &[
     // `kachel call` prints the code of its failure, which every constructor of `Failure` gives (`fail`, or the code of the shell).
     ("crates/kachel-cli/src/call.rs", "failure.code"),
     // A report prints the diagnostics that carry their codes: the stderr of a change (`eprint_report`).
-    ("crates/kachel-cli/src/main.rs", "logged_eprintln!(\"{}\", report_to_json(report))"),
-    ("crates/kachel-cli/src/main.rs", "logged_eprint!(\"{}\", report_to_text(report))"),
+    ("crates/kachel-cli/src/lib.rs", "logged_eprintln!(\"{}\", report_to_json(report))"),
+    ("crates/kachel-cli/src/lib.rs", "logged_eprint!(\"{}\", report_to_text(report))"),
     // The test signal of a change (`KACHEL_CHANGE_LOG` is set): not a diagnostic, printed to no one but the tests of the change.
-    ("crates/kachel-cli/src/main.rs", "logged_eprintln!(\"{CHANGED_SIGNAL}\")"),
+    ("crates/kachel-cli/src/lib.rs", "logged_eprintln!(\"{CHANGED_SIGNAL}\")"),
 ];
 
 fn rust_sources(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
