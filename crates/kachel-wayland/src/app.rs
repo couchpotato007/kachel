@@ -103,10 +103,12 @@ pub(crate) enum Keys {
 pub(crate) enum Role {
     Layer(LayerSurface),
     /// The lock surface of an output of the session lock (ADR 0117). The surface belongs to the output's `LockScreen`, so
-    /// closing this bar keeps it on the screen. `scale` is the buffer scale of the frames the GPU draws on it.
+    /// closing this bar keeps it on the screen. `scale` is the buffer scale of the frames the GPU draws on it. `shown` is
+    /// whether the bar has drawn a frame: its nodes take keys only then (#308).
     Lock {
         surface: SessionLockSurface,
         scale: i32,
+        shown: bool,
     },
     /// The popup, whether it holds a grab (its parent is grabbed too, and the seat's serial was there when it opened), and
     /// the surface it is a popup of.
@@ -153,6 +155,37 @@ pub(crate) struct Bar {
     pub(crate) closed: bool,
 }
 
+/// The most keys that a lock screen keeps until its bar shows its first frame (#308).
+pub(crate) const EARLY_KEYS_LIMIT: usize = 256;
+
+/// The keys that came while the keyboard was on a lock screen that no bar drew on yet (#308): name, text and the modifiers of
+/// that moment. The bar of the screen gets them in order, once, after its first frame; keys over the limit are dropped.
+#[derive(Default)]
+pub(crate) struct EarlyKeys {
+    keys: Vec<(String, String, Modifiers)>,
+}
+
+impl EarlyKeys {
+    /// Keeps a key, unless the limit is reached. Whether it was kept.
+    pub(crate) fn keep(&mut self, name: String, text: String, modifiers: Modifiers) -> bool {
+        if self.keys.len() >= EARLY_KEYS_LIMIT {
+            return false;
+        }
+        self.keys.push((name, text, modifiers));
+        true
+    }
+
+    /// The kept keys, in the order they came; none is kept after this.
+    pub(crate) fn take(&mut self) -> Vec<(String, String, Modifiers)> {
+        std::mem::take(&mut self.keys)
+    }
+
+    /// Drops the kept keys: a half password must not reach a later screen.
+    pub(crate) fn clear(&mut self) {
+        self.keys.clear();
+    }
+}
+
 /// The dispatch state of the client.
 pub(crate) struct App {
     pub(crate) registry_state: RegistryState,
@@ -186,6 +219,8 @@ pub(crate) struct App {
     pub(crate) entered: Option<wl_surface::WlSurface>,
     /// The modifiers of the keyboard, as the compositor last reported them.
     pub(crate) modifiers: Modifiers,
+    /// The keys typed while the keyboard is on a lock screen that no bar drew on yet (#308): `lock_shown` gives them to the bar.
+    pub(crate) early: EarlyKeys,
     /// The key that the keyboard repeats while it is held (#251).
     pub(crate) repeat: Repeat,
     pub(crate) bars: Vec<Bar>,
@@ -483,6 +518,7 @@ impl SeatHandler for App {
             }
             self.focus = None;
             self.entered = None;
+            self.early.clear();
             self.repeat.stop();
         }
     }
@@ -621,15 +657,53 @@ impl App {
 
     /// The key event of a press or a repeat on `surface`, with the modifiers the compositor last reported (#251).
     pub(crate) fn key_event(&self, surface: SurfaceId, name: String, text: String, repeat: bool) -> BackendEvent {
+        Self::key_event_with(surface, name, text, self.modifiers, repeat)
+    }
+
+    /// A key event of `surface` with the modifiers `modifiers` (the kept keys of a lock screen have their own, #308).
+    pub(crate) fn key_event_with(
+        surface: SurfaceId,
+        name: String,
+        text: String,
+        modifiers: Modifiers,
+        repeat: bool,
+    ) -> BackendEvent {
         BackendEvent::Key {
             surface,
             name,
             text,
-            ctrl: self.modifiers.ctrl,
-            alt: self.modifiers.alt,
-            shift: self.modifiers.shift,
-            super_: self.modifiers.logo,
+            ctrl: modifiers.ctrl,
+            alt: modifiers.alt,
+            shift: modifiers.shift,
+            super_: modifiers.logo,
             repeat,
+        }
+    }
+
+    /// Whether the keyboard is on a lock screen whose bar is not open or has drawn no frame yet (#308): no node takes the keys,
+    /// so they are kept.
+    fn keyboard_on_unshown_lock(&self) -> bool {
+        let (Some(lock), Some(entered)) = (self.lock.as_ref(), self.entered.as_ref()) else {
+            return false;
+        };
+        let shown = |bar: &Bar| bar.wl_surface() == entered && matches!(bar.role, Role::Lock { shown: true, .. });
+        lock.screens.iter().any(|screen| screen.surface.wl_surface() == entered) && !self.bars.iter().any(shown)
+    }
+
+    /// The bar `id` has drawn a frame. With the first one of a lock screen its field has the focus, so the keys typed before
+    /// come now, in order, with the modifiers of their moment (#308), if the keyboard is on this screen.
+    pub(crate) fn lock_shown(&mut self, id: SurfaceId) {
+        let Some(bar) = self.bars.iter_mut().find(|bar| bar.id == id) else {
+            return;
+        };
+        let Role::Lock { shown, .. } = &mut bar.role else {
+            return;
+        };
+        if std::mem::replace(shown, true) || self.focus != Some(id) {
+            return;
+        }
+        for (name, text, modifiers) in self.early.take() {
+            self.events.push(Self::key_event_with(id, name, text, modifiers, false));
         }
     }
 
@@ -674,6 +748,7 @@ impl KeyboardHandler for App {
     ) {
         self.focus = None;
         self.entered = None;
+        self.early.clear();
         self.repeat.stop();
         self.events.push(BackendEvent::Focus(None));
     }
@@ -688,13 +763,18 @@ impl KeyboardHandler for App {
     ) {
         // The serial of the key is the one a popup grabs with (#119).
         self.input_serial = Some(serial);
+        let name = xkb::keysym_get_name(event.keysym);
+        let text = event.utf8.unwrap_or_default();
+        // A lock screen without a frame of its bar keeps the key for it (#308).
+        if self.keyboard_on_unshown_lock() {
+            self.early.keep(name, text, self.modifiers);
+            return;
+        }
         // The key goes to the focused surface; a key without a focused bar is dropped. It repeats while it is held (#251).
         let Some(surface) = self.focus else {
             return;
         };
         self.input_surface = self.bars.iter().find(|bar| bar.id == surface).map(|bar| bar.wl_surface().clone());
-        let name = xkb::keysym_get_name(event.keysym);
-        let text = event.utf8.unwrap_or_default();
         self.repeat.press(event.raw_code, event.keysym.is_modifier_key(), &name, &text, Instant::now());
         let key = self.key_event(surface, name, text, false);
         self.events.push(key);
@@ -961,11 +1041,12 @@ smithay_client_toolkit::delegate_dispatch2!(App);
 
 #[cfg(test)]
 mod tests {
-    use super::{anchor_rect, button_of, positioner_params, scroll_way, WHEEL_STEP};
+    use super::{anchor_rect, button_of, positioner_params, scroll_way, EarlyKeys, EARLY_KEYS_LIMIT, WHEEL_STEP};
     use kachel_ui::{Align, Bounds, Button, Placement, PopupDesc, SurfaceId};
     use smithay_client_toolkit::reexports::protocols::xdg::shell::client::xdg_positioner::{
         Anchor, ConstraintAdjustment as C, Gravity,
     };
+    use smithay_client_toolkit::seat::keyboard::Modifiers;
     use smithay_client_toolkit::seat::pointer::AxisScroll;
     use wayland_client::protocol::wl_pointer::AxisSource;
 
@@ -1068,5 +1149,38 @@ mod tests {
         assert_eq!(button_of(0x111), Some(Button::Right), "BTN_RIGHT");
         assert_eq!(button_of(0x112), Some(Button::Middle), "BTN_MIDDLE");
         assert_eq!(button_of(0x113), None, "BTN_SIDE is no button of the shell");
+    }
+
+    #[test]
+    fn the_early_keys_are_kept_in_order_and_taken_once() {
+        let mut early = EarlyKeys::default();
+        let modifiers = Modifiers::default();
+        assert!(early.keep("l".to_string(), "l".to_string(), modifiers));
+        assert!(early.keep("Return".to_string(), String::new(), modifiers));
+        let taken = early.take();
+        let names: Vec<&str> = taken.iter().map(|(name, _, _)| name.as_str()).collect();
+        assert_eq!(names, ["l", "Return"]);
+        assert!(early.take().is_empty(), "the keys come once");
+    }
+
+    #[test]
+    fn a_key_over_the_limit_is_dropped_and_the_kept_ones_stay() {
+        let mut early = EarlyKeys::default();
+        let modifiers = Modifiers::default();
+        for _ in 0..EARLY_KEYS_LIMIT {
+            assert!(early.keep("a".to_string(), "a".to_string(), modifiers));
+        }
+        assert!(!early.keep("b".to_string(), "b".to_string(), modifiers));
+        let kept = early.take();
+        assert_eq!(kept.len(), EARLY_KEYS_LIMIT);
+        assert!(kept.iter().all(|(name, _, _)| name == "a"), "the key over the limit is not among them");
+    }
+
+    #[test]
+    fn clear_drops_the_kept_keys_so_that_a_later_screen_gets_none() {
+        let mut early = EarlyKeys::default();
+        early.keep("a".to_string(), "a".to_string(), Modifiers::default());
+        early.clear();
+        assert!(early.take().is_empty());
     }
 }

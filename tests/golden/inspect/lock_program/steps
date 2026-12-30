@@ -17,6 +17,9 @@ refused_dp: inspect --socket {socket} --json tree surface=lock-DP-1
 refused_hdmi: inspect --socket {socket} --json tree surface=lock-HDMI-A-1
 status_refused: inspect --socket {socket} --json lock.status
 log_one: inspect --socket {socket} --json fake.log service=lock
+# The fake clock moves on a full second: the clock shows the new second, before the right password is typed.
+advance_second: advance 1s
+clock_second: inspect --socket {socket} --json tree surface=lock-DP-1
 # The right password: the record of its Return shows the note change while the check runs (its course is the motion of the note).
 type_right: inspect --socket {socket} --json type surface=lock-DP-1 text=hunter22
 record_check: inspect --socket {socket} --json record do=key surface=lock-DP-1 key=Return frames=3 png=false
