@@ -7241,3 +7241,80 @@ fn a_panel_that_grows_keeps_its_name_and_its_hover() {
         );
     });
 }
+
+/// The chord that gives a lock program up (ADR 0117, #309): Ctrl+Alt+Escape, not a repeat, on a lock surface only.
+#[test]
+fn the_rescue_chord_is_ctrl_alt_escape_on_a_lock_surface() {
+    let press = |name: &str, ctrl, alt, shift, logo, repeat| KeyPress {
+        name: name.to_string(),
+        text: String::new(),
+        ctrl,
+        alt,
+        shift,
+        logo,
+        repeat,
+    };
+    let lock = kachel_ir::Anchor::Lock;
+    assert!(is_rescue_chord(lock, &press("Escape", true, true, false, false, false)));
+    assert!(!is_rescue_chord(lock, &press("Escape", true, true, false, false, true)), "a repeat is no chord");
+    assert!(!is_rescue_chord(lock, &press("Escape", true, true, true, false, false)), "Shift is a wrong modifier");
+    assert!(!is_rescue_chord(lock, &press("Escape", true, true, false, true, false)), "Super is a wrong modifier");
+    assert!(!is_rescue_chord(lock, &press("Escape", true, false, false, false, false)), "without Alt it is no chord");
+    assert!(!is_rescue_chord(lock, &press("Return", true, true, false, false, false)), "another key is no chord");
+    let bar = kachel_ir::Anchor::All;
+    assert!(!is_rescue_chord(bar, &press("Escape", true, true, false, false, false)), "no lock surface, no chord");
+}
+
+/// A `Text` with a panicking component, which is not drawn: the panic is the rescue's, so the render side gets no error node
+/// and the rescue program is the next generation (ADR 0117, #309, step 1a).
+#[test]
+fn a_panicking_component_shows_no_error_node_when_a_rescue_is_armed() {
+    const PANICKING: &str = r#"import "kachel/shell"
+
+fn boom(): string
+  panic("boom")
+end
+
+component Bar({output})
+  Text { text = boom() }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+end
+"#;
+    const PLAIN: &str = "pub fn main()\nend\n";
+    fn has_error_node(node: &Node) -> bool {
+        matches!(node.data.kind, Kind::Error { .. }) || node.children.iter().any(has_error_node)
+    }
+    let dir = std::env::temp_dir().join(format!("kachel-rescue-{}", std::process::id()));
+    fs::create_dir_all(&dir).expect("a directory");
+    let file = dir.join("main.kl");
+    let fallback = dir.join("fallback.kl");
+    fs::write(&file, PANICKING).expect("the program is written");
+    fs::write(&fallback, PLAIN).expect("the fallback is written");
+    let analysis = analyze(&[Arg { display: "main.kl".into(), path: file.clone() }]).expect("the program is read");
+    assert!(analysis.diagnostics.is_empty(), "the program checks: {:?}", analysis.diagnostics);
+    let program = lower(&analysis);
+    let main = program.main.expect("a main");
+    let niri = parse_fake_niri(FAKE).expect("the fake file parses");
+    let mut out: Vec<u8> = Vec::new();
+    let clock = Clock::Fake(Fake { start: 0, until: 1_000, zone: None });
+    let fake = Some(FakeNiri { file: niri, log: None, recorded: Vec::new() });
+    let mut runtime = Runtime::with_niri(&program, &mut out, clock, fake).expect("a runtime");
+    let mut shell = Shell::new(&mut runtime, &program, Headless::default());
+    let rescue = fallback.clone();
+    shell.rescue_with(move || {
+        let analysis = analyze(&[Arg { display: "fallback.kl".into(), path: rescue }]).expect("the fallback is read");
+        lower(&analysis)
+    });
+    let panics = shell.run(main).expect("main runs");
+    assert!(panics.is_empty(), "the rescue prints its panics itself, and returns none: {panics:?}");
+    assert!(shell.take_reloaded().is_some(), "the rescue program is the next generation");
+    for surface in &shell.render.open {
+        if let Some(root) = surface.view.root() {
+            assert!(!has_error_node(root), "no error node is presented");
+        }
+    }
+    let _ = fs::remove_dir_all(&dir);
+}

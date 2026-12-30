@@ -1,0 +1,7 @@
+-- A lock program that ends without `lock.screen` (ADR 0117, #309): the built-in fallback takes over and, with no check
+-- granted, the run ends with the error of an unlock that did not come (exit 1). W0030 names the reason.
+
+import "kachel/lock"
+
+pub fn main()
+end

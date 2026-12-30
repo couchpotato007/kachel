@@ -35,12 +35,14 @@ pub struct Fake {
     pub checker: Checker,
     pub delay_ms: i64,
     pub log_file: Option<PathBuf>,
+    /// The log lines of the generations before (a rescue keeps them, ADR 0117, #309); empty for a new fake.
+    pub(crate) log: Vec<String>,
 }
 
 impl Fake {
     /// The fake that accepts exactly `password`, answering after `delay_ms` (none below 0). The caller wipes its own copy.
     pub fn new(password: &str, delay_ms: i64) -> Fake {
-        Fake { checker: Checker::fake(password, || {}), delay_ms: delay_ms.max(0), log_file: None }
+        Fake { checker: Checker::fake(password, || {}), delay_ms: delay_ms.max(0), log_file: None, log: Vec::new() }
     }
 }
 
@@ -73,6 +75,8 @@ pub(crate) struct Service {
     linger_ms: i64,
     /// The linger is over: the run ends (`Action::LockLeave`).
     pub left: bool,
+    /// The reason the built-in fallback replaced the lock program (ADR 0117, #309), None while the program runs.
+    fallback: Option<String>,
 }
 
 impl Service {
@@ -82,7 +86,27 @@ impl Service {
             self.checker = Some(fake.checker);
             self.delay_ms = fake.delay_ms;
             self.log_file = fake.log_file;
+            self.log = fake.log;
         }
+    }
+
+    /// The fake of this lock, for the next generation of a rescued run (ADR 0117, #309): its checker, delay, log file and log
+    /// lines, which leave this service. None outside a headless lock, and for a checker that answers later (a display).
+    pub(crate) fn take_fake(&mut self) -> Option<Fake> {
+        if self.waits {
+            return None;
+        }
+        Some(Fake {
+            checker: self.checker.take()?,
+            delay_ms: self.delay_ms,
+            log_file: self.log_file.take(),
+            log: std::mem::take(&mut self.log),
+        })
+    }
+
+    /// Names the reason the fallback replaced the lock program (`lock.status`), or clears it.
+    pub(crate) fn set_fallback(&mut self, reason: Option<String>) {
+        self.fallback = reason;
     }
 
     /// `lock.linger`: the leaving motion after a grant, clamped (see `linger_of`).
@@ -110,7 +134,7 @@ impl Service {
     pub(crate) fn status(&self) -> Option<Json> {
         self.is_lock()
             .then(|| {
-                json!({"locked": true, "checking": self.checking, "refusals": self.refusals, "last": self.last, "granted": self.granted})
+                json!({"locked": true, "checking": self.checking, "refusals": self.refusals, "last": self.last, "granted": self.granted, "fallback": self.fallback})
             })
     }
 
@@ -254,18 +278,56 @@ mod tests {
         lock.set_fake(Some(Fake::new("hunter22", 200)));
         assert_eq!(
             lock.status(),
-            Some(json!({"locked": true, "checking": false, "refusals": 0, "last": null, "granted": false}))
+            Some(
+                json!({"locked": true, "checking": false, "refusals": 0, "last": null, "granted": false, "fallback": null})
+            )
         );
         lock.start("nope".to_string());
         assert_eq!(
             lock.status(),
-            Some(json!({"locked": true, "checking": true, "refusals": 0, "last": null, "granted": false}))
+            Some(
+                json!({"locked": true, "checking": true, "refusals": 0, "last": null, "granted": false, "fallback": null})
+            )
         );
         lock.answer();
         assert_eq!(
             lock.status(),
-            Some(json!({"locked": true, "checking": false, "refusals": 1, "last": "wrong password", "granted": false}))
+            Some(
+                json!({"locked": true, "checking": false, "refusals": 1, "last": "wrong password", "granted": false, "fallback": null})
+            )
         );
+    }
+
+    /// A rescue (ADR 0117, #309) hands the lock's fake to the next generation with its log: the checker accepts the same
+    /// password there, and the log lines of the first generation are kept. A display lock hands over nothing.
+    #[test]
+    fn the_fake_of_a_lock_moves_to_the_next_generation_with_its_log() {
+        let mut first = Service::default();
+        first.set_fake(Some(Fake::new("hunter22", 0)));
+        assert_eq!(first.start("nope".to_string()), Started::Event(0));
+        first.answer();
+        let fake = first.take_fake().expect("the fake of the lock");
+        let mut next = Service::default();
+        next.set_fake(Some(fake));
+        assert_eq!(next.fake_log(), Some(vec![r#"{"LockChecked":{"granted":false}}"#.to_string()]));
+        assert_eq!(next.start("hunter22".to_string()), Started::Event(0));
+        assert!(next.answer().0, "the same password is accepted in the next generation");
+        let mut display = Service::default();
+        display.set_waiting_checker(Checker::fake("hunter22", || {}));
+        assert!(display.take_fake().is_none(), "a waiting checker of a display is not handed over");
+    }
+
+    /// `lock.status` names the reason of the fallback once a lock program failed (ADR 0117, #309): null before, and in a
+    /// run that is no lock the answer stays an error.
+    #[test]
+    fn the_status_names_the_fallback_reason() {
+        let mut lock = Service::default();
+        lock.set_fake(Some(Fake::new("hunter22", 0)));
+        lock.set_fallback(Some("component Bar panicked".to_string()));
+        assert_eq!(lock.status().expect("a lock")["fallback"], json!("component Bar panicked"));
+        let mut outside = Service::default();
+        outside.set_fallback(Some("main panicked".to_string()));
+        assert_eq!(outside.status(), None);
     }
 
     /// `screen` shows the screens once per run: the second claim is refused (W0029), and a run that is no lock claims nothing.
@@ -362,7 +424,9 @@ mod tests {
         assert_eq!(lock.start("hunter22".to_string()), Started::Busy);
         assert_eq!(
             lock.status(),
-            Some(json!({"locked": true, "checking": false, "refusals": 0, "last": null, "granted": true}))
+            Some(
+                json!({"locked": true, "checking": false, "refusals": 0, "last": null, "granted": true, "fallback": null})
+            )
         );
     }
 }

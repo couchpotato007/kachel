@@ -1,0 +1,6 @@
+panic[E0505]: handler boom
+  at submit (program/main.kl:12:22)
+panic[E0505]: component boom
+  at explode (program/main.kl:22:18)
+  at <closure> (program/main.kl:26:67)
+program:1:1: warning[W0030]: the lock program failed: component Note panicked; the built-in lock screen is shown

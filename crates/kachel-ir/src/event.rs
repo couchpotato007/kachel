@@ -1677,7 +1677,7 @@ impl<'a> Runtime<'a> {
                 clipboard,
                 real_clipboard: false,
                 clipboard_history,
-                lock: None,
+                lock: sched.lock.take_fake(),
             },
         )
     }
@@ -1721,6 +1721,11 @@ impl<'a> Runtime<'a> {
             .expect("the event loop accepts the wake-up of the lock checker");
         let checker = make(Arc::new(move || ping.ping()));
         self.sched.borrow_mut().lock.set_waiting_checker(checker);
+    }
+
+    /// Names the reason the built-in fallback replaced the lock program (ADR 0117, #309), for `lock.status`.
+    pub fn set_lock_fallback(&mut self, reason: Option<String>) {
+        self.sched.borrow_mut().lock.set_fallback(reason);
     }
 
     /// The answer of `lock.status` (ADR 0117, #307): None when the run is no lock, which the inspector refuses.

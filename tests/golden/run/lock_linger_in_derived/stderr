@@ -3,3 +3,4 @@ panic[E0510]: `lock.linger` is called in a binding or derived value, computed at
   at leave (main.kl:8:3)
   at <closure> (main.kl:5:16)
   at peek (main.kl:5:1)
+main.kl:1:1: warning[W0030]: the lock program failed: `main` panicked; the built-in lock screen is shown

@@ -1,0 +1,11 @@
+# The program's own screen at first: its text is there and it has no field (the program has no password field).
+step:start #chord-text props.text = "no field"
+# Ctrl+Alt+Escape: the fallback's field is on the screen at once, and it is empty and focused.
+step:after_chord #lock-field field.text = ""
+step:after_chord #lock-note props.text = ""
+# `lock.status` names the chord as the reason, and the fallback has no check running.
+step:status_fallback . fallback = "Ctrl+Alt+Escape was pressed"
+step:status_fallback . granted = false
+step:status_fallback . checking = false
+# The right password is granted by the fallback's check, and the run ends with exit code 0 (no expectation follows it).
+step:type_right . text = "••••••••"

@@ -280,6 +280,18 @@ pub(crate) struct Open {
     repeating: Option<u64>,
 }
 
+/// Whether `press` is the chord that gives a lock program up (ADR 0117, #309): Ctrl+Alt+Escape without Shift or Super, not a
+/// repeat, on a lock surface. Any other surface, or any other key, is no chord.
+pub(crate) fn is_rescue_chord(anchor: Anchor, press: &KeyPress) -> bool {
+    anchor == Anchor::Lock
+        && press.ctrl
+        && press.alt
+        && !press.shift
+        && !press.logo
+        && !press.repeat
+        && press.name == "Escape"
+}
+
 /// A key that was sent to the program and waits for its answer (#251, #253): the number of its event, and what it does
 /// when no `on_key` takes it.
 pub(crate) struct PendingKey {
@@ -370,6 +382,9 @@ pub struct RenderSide<B: SurfaceBackend> {
     answering: bool,
     /// The program was told that every surface of the generation has shown a frame.
     all_shown: bool,
+    /// The program was replaced by the rescue of a lock program (`ToRender::Rescued`): the next generation's restart drops the
+    /// `TextField` state of the shown trees (ADR 0117, #309).
+    rescued: bool,
     /// The bars that get a frame of their whole tree: the program committed a change of it, or a surface of the bar could
     /// not be shown and its nodes are needed again. A bar whose surface is not ready stays here.
     due: BTreeSet<BarId>,
@@ -441,6 +456,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
             committed: 0,
             answering: false,
             all_shown: false,
+            rescued: false,
             due: BTreeSet::new(),
             moving: BTreeSet::new(),
             kept: HashMap::new(),
@@ -487,7 +503,8 @@ impl<B: SurfaceBackend> RenderSide<B> {
             };
             let time_origin = open.view.time_origin();
             let offsets = open.view.offsets();
-            let fields = open.view.fields();
+            // A rescued program's fields are not the next one's: they take no state, so its autofocus finds them new (#309).
+            let fields = if self.rescued { Fields::new() } else { open.view.fields() };
             CarriedSurface { id: open.id, desc: open.desc, frames: open.frames, time_origin, window, offsets, fields }
         }));
         self.out.retain(ToProgram::outlives_generation);
@@ -499,6 +516,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
         self.moving.clear();
         self.kept.clear();
         self.presented = false;
+        self.rescued = false;
         self.all_shown = false;
         self.popups_opened = 0;
         self.panels_opened = 0;
@@ -551,6 +569,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
     pub(crate) fn apply(&mut self, message: ToRender) {
         match message {
             ToRender::Tick(time) => self.tick = Some(time),
+            ToRender::Rescued => self.rescued = true,
             ToRender::Outputs(outputs) => self.outputs = outputs,
             ToRender::FrameDue => self.move_running(),
             ToRender::Commit(commit) => self.commit(commit),

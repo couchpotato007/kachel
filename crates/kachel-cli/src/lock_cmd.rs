@@ -26,8 +26,18 @@ const FALLBACK: &str = "lock-fallback.kl";
 /// The text of the fallback program, analysed from memory in place of a file.
 const FALLBACK_TEXT: &str = include_str!("fallback.kl");
 
-/// The checker of a display lock, made from the wake of its thread (`Runtime::lock_with`).
-pub(crate) type LockMake = Box<dyn FnOnce(Arc<dyn Fn() + Send + Sync>) -> Checker + Send>;
+/// The checker of a display lock, made from the wake of its thread (`Runtime::lock_with`). Each generation makes its own,
+/// so a rescue (ADR 0117, #309) gets one for the fallback too.
+pub(crate) type LockMake = Box<dyn Fn(Arc<dyn Fn() + Send + Sync>) -> Checker + Send>;
+
+/// The built-in fallback as a program, for the rescue of a failed lock program (ADR 0117, #309). It is checked from the binary's
+/// text, so it has no errors; a failure to analyse it is a bug of kachel and panics.
+pub(crate) fn fallback_program() -> kachel_ir::Program {
+    let mut report = Report { diagnostics: Vec::new(), files_checked: 0 };
+    let analysis = analyse_fallback(font_policy(false, false, false), &mut report).expect("the fallback is read");
+    assert!(!report.has_errors(), "the built-in lock screen checks");
+    lower(&analysis)
+}
 
 /// `kachel lock`: on a display it checks the password first and locks, else it runs the fallback as a headless lock.
 pub(crate) fn lock_command(args: LockArgs) -> ExitCode {
@@ -75,7 +85,9 @@ pub(crate) fn lock_command(args: LockArgs) -> ExitCode {
         reload: false,
         fallback,
         lock: true,
-        lock_make: RefCell::new(None),
+        lock_make: None,
+        lock_program: path.is_some(),
+        fallback_reason: RefCell::new(None),
     };
     if let Err(diagnostic) = fakes_of(&run) {
         report.diagnostics.push(*diagnostic);
@@ -108,7 +120,7 @@ pub(crate) fn lock_command(args: LockArgs) -> ExitCode {
 pub fn lock_on_display(
     json: bool,
     path: Option<String>,
-    make: impl FnOnce(Arc<dyn Fn() + Send + Sync>) -> Checker + Send + 'static,
+    make: impl Fn(Arc<dyn Fn() + Send + Sync>) -> Checker + Send + 'static,
 ) -> ExitCode {
     let started = Instant::now();
     kachel_render::choose_vulkan_drivers();
@@ -124,10 +136,12 @@ pub fn lock_on_display(
         // The LockedHint (ADR 0117, #307): true while the session is locked, false once it is unlocked. Nothing waits for it.
         let hint = LockedHint::start(system_bus_address());
         hint.set(true);
-        let (analysis, project) = match path.as_deref().and_then(|path| display_program(path, &mut report, json)) {
-            Some(analysis) => (analysis, path.clone().unwrap_or_default()),
-            None => (analyse_fallback(font_policy(false, false, false), &mut report)?, FALLBACK.to_string()),
-        };
+        // A program with errors gave way to the fallback here already: the rescue is for a program that runs (#309).
+        let (analysis, project, lock_program) =
+            match path.as_deref().and_then(|path| display_program(path, &mut report, json)) {
+                Some(analysis) => (analysis, path.clone().unwrap_or_default(), true),
+                None => (analyse_fallback(font_policy(false, false, false), &mut report)?, FALLBACK.to_string(), false),
+            };
         if report.has_errors() {
             print_report(&report, json);
             return Err(ExitCode::from(1));
@@ -144,7 +158,9 @@ pub fn lock_on_display(
             reload: false,
             fallback: false,
             lock: true,
-            lock_make: RefCell::new(Some(Box::new(make))),
+            lock_make: Some(Box::new(make)),
+            lock_program,
+            fallback_reason: RefCell::new(None),
         };
         let end = run_shell(Arc::new(lower(&analysis)), &mut std::io::stdout().lock(), &run, render, Backend::Interp);
         // `RunEnd::Done` is the only end after an unlock: any other end leaves the session locked, and the hint stays true.
@@ -232,6 +248,19 @@ fn refused(mut report: Report, json: bool, message: String) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The warning of a rescue names the reason and the fallback, as W0030 says it (ADR 0117, #309).
+    #[test]
+    fn the_rescue_warning_names_the_reason() {
+        let report = crate::rescue_report("Ctrl+Alt+Escape was pressed", "lock");
+        let diagnostic = &report.diagnostics[0];
+        assert_eq!(diagnostic.code, "W0030");
+        assert_eq!(
+            diagnostic.message,
+            "the lock program failed: Ctrl+Alt+Escape was pressed; the built-in lock screen is shown"
+        );
+        assert!(!report.has_errors(), "a warning is no error");
+    }
 
     /// On a display every option of the headless lock is refused (E0010), the first one given by its name; none is no refusal.
     #[test]

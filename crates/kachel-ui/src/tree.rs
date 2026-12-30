@@ -186,6 +186,9 @@ pub struct Tree<'s, 'a> {
     root: Idx,
     /// The panics that replaced a component by an error node, in the order they happened.
     pub panics: Vec<Panic>,
+    /// The name of the component of each panic in `panics` that replaced a component (in the same order; `Element` for an
+    /// element that is no component). The rescue of a lock program names it (ADR 0117, #309).
+    pub panic_components: Vec<String>,
     /// The paths of the pictures whose failure was warned about (W0017): each is warned about once.
     warned: BTreeSet<kachel_image::Key>,
     /// Whether a tree changed since the pictures were last released (#177): a settle walks the elements only then.
@@ -232,6 +235,7 @@ impl<'s, 'a> Tree<'s, 'a> {
             key_context: None,
             root: usize::MAX,
             panics: Vec::new(),
+            panic_components: Vec::new(),
             warned: BTreeSet::new(),
             changed: true,
             has_on_load: false,
@@ -439,6 +443,7 @@ impl<'s, 'a> Tree<'s, 'a> {
             Err(panic) => {
                 self.release_since(mark);
                 self.panics.push(panic.clone());
+                self.panic_components.push(component.name.to_string());
                 let at = format!("{}:{}:{}", panic.file, panic.span.start.line, panic.span.start.col);
                 let error = self.alloc(Entry::Error {
                     component: component.name.to_string(),
@@ -1082,6 +1087,7 @@ impl<'s, 'a> Tree<'s, 'a> {
             return;
         }
         self.panics.push(panic.clone());
+        self.panic_components.push(self.scopes[scope].component.clone());
         let old = self.scopes[scope].root;
         self.destroy(old);
         let data = &mut self.scopes[scope];
@@ -1232,6 +1238,7 @@ impl<'s, 'a> Tree<'s, 'a> {
                         .map_or_else(|| "Element".to_string(), |c| c.name.clone()),
                     _ => "Element".to_string(),
                 };
+                self.panic_components.push(component.clone());
                 let at = format!("{}:{}:{}", panic.file, panic.span.start.line, panic.span.start.col);
                 self.alloc(Entry::Error {
                     component,
