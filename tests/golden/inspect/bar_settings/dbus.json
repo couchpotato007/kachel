@@ -1,30 +1,205 @@
 {
  "services": {
-  "org.freedesktop.UPower": {"bus": "system", "objects": {"/org/freedesktop/UPower/devices/DisplayDevice": {"org.freedesktop.UPower.Device": {"properties": {"IsPresent": {"Bool": true}, "Percentage": {"Double": 84.0}, "State": {"UInt32": 2}, "TimeToFull": {"Int64": 0}, "TimeToEmpty": {"Int64": 7500}}}}, "/org/freedesktop/UPower": {"org.freedesktop.UPower": {"properties": {}}}}},
-  "org.freedesktop.UPower.PowerProfiles": {"bus": "system", "objects": {"/org/freedesktop/UPower/PowerProfiles": {"org.freedesktop.UPower.PowerProfiles": {"properties": {"ActiveProfile": {"Str": "balanced"}, "Profiles": {"Array": ["a{sv}", [{"Dict": ["s", "v", [[{"Str": "Profile"}, {"Variant": {"Str": "balanced"}}]]]}, {"Dict": ["s", "v", [[{"Str": "Profile"}, {"Variant": {"Str": "power-saver"}}]]]}]]}}}, "org.freedesktop.DBus.Properties": {"methods": {"Set": {"answer": []}}}}}},
-  "org.freedesktop.login1": {"bus": "system", "objects": {"/org/freedesktop/login1": {"org.freedesktop.login1.Manager": {"methods": {"Suspend": {"answer": []}, "Reboot": {"answer": []}, "PowerOff": {"answer": []}}}}}}
+  "org.freedesktop.UPower": {
+   "bus": "system",
+   "objects": {
+    "/org/freedesktop/UPower/devices/DisplayDevice": {
+     "org.freedesktop.UPower.Device": {
+      "properties": {
+       "IsPresent": {
+        "Bool": true
+       },
+       "Percentage": {
+        "Double": 84.0
+       },
+       "State": {
+        "UInt32": 2
+       },
+       "TimeToFull": {
+        "Int64": 0
+       },
+       "TimeToEmpty": {
+        "Int64": 7500
+       }
+      }
+     }
+    },
+    "/org/freedesktop/UPower": {
+     "org.freedesktop.UPower": {
+      "properties": {}
+     }
+    }
+   }
+  },
+  "org.freedesktop.UPower.PowerProfiles": {
+   "bus": "system",
+   "objects": {
+    "/org/freedesktop/UPower/PowerProfiles": {
+     "org.freedesktop.UPower.PowerProfiles": {
+      "properties": {
+       "ActiveProfile": {
+        "Str": "balanced"
+       },
+       "Profiles": {
+        "Array": [
+         "a{sv}",
+         [
+          {
+           "Dict": [
+            "s",
+            "v",
+            [
+             [
+              {
+               "Str": "Profile"
+              },
+              {
+               "Variant": {
+                "Str": "balanced"
+               }
+              }
+             ]
+            ]
+           ]
+          },
+          {
+           "Dict": [
+            "s",
+            "v",
+            [
+             [
+              {
+               "Str": "Profile"
+              },
+              {
+               "Variant": {
+                "Str": "power-saver"
+               }
+              }
+             ]
+            ]
+           ]
+          }
+         ]
+        ]
+       }
+      }
+     },
+     "org.freedesktop.DBus.Properties": {
+      "methods": {
+       "Set": {
+        "answer": []
+       }
+      }
+     }
+    }
+   }
+  },
+  "org.freedesktop.login1": {
+   "bus": "system",
+   "objects": {
+    "/org/freedesktop/login1": {
+     "org.freedesktop.login1.Manager": {
+      "methods": {
+       "Suspend": {
+        "answer": []
+       },
+       "Reboot": {
+        "answer": []
+       },
+       "PowerOff": {
+        "answer": []
+       }
+      }
+     }
+    }
+   }
+  }
  },
  "events": [
-  {"after_ms": 1000, "set": {"service": "org.freedesktop.UPower", "path": "/org/freedesktop/UPower/devices/DisplayDevice", "interface": "org.freedesktop.UPower.Device", "name": "TimeToFull", "value": {"Int64": 1800}}},
-  {"after_ms": 1000, "set": {"service": "org.freedesktop.UPower", "path": "/org/freedesktop/UPower/devices/DisplayDevice", "interface": "org.freedesktop.UPower.Device", "name": "State", "value": {"UInt32": 1}}},
-  {"after_ms": 2000, "set": {"service": "org.freedesktop.UPower", "path": "/org/freedesktop/UPower/devices/DisplayDevice", "interface": "org.freedesktop.UPower.Device", "name": "TimeToFull", "value": {"Int64": 0}}},
-  {"after_ms": 2000, "set": {"service": "org.freedesktop.UPower", "path": "/org/freedesktop/UPower/devices/DisplayDevice", "interface": "org.freedesktop.UPower.Device", "name": "Percentage", "value": {"Double": 100.0}}},
-  {"after_ms": 2000, "set": {"service": "org.freedesktop.UPower", "path": "/org/freedesktop/UPower/devices/DisplayDevice", "interface": "org.freedesktop.UPower.Device", "name": "State", "value": {"UInt32": 4}}},
-  {"after_ms": 3000, "set": {"service": "org.freedesktop.UPower", "path": "/org/freedesktop/UPower/devices/DisplayDevice", "interface": "org.freedesktop.UPower.Device", "name": "TimeToEmpty", "value": {"Int64": 1500}}},
-  {"after_ms": 3000, "set": {"service": "org.freedesktop.UPower", "path": "/org/freedesktop/UPower/devices/DisplayDevice", "interface": "org.freedesktop.UPower.Device", "name": "Percentage", "value": {"Double": 20.0}}},
-  {"after_ms": 3000, "set": {"service": "org.freedesktop.UPower", "path": "/org/freedesktop/UPower/devices/DisplayDevice", "interface": "org.freedesktop.UPower.Device", "name": "State", "value": {"UInt32": 2}}},
-  {"after_ms": 3500, "set": {"service": "org.freedesktop.UPower", "path": "/org/freedesktop/UPower/devices/DisplayDevice", "interface": "org.freedesktop.UPower.Device", "name": "Percentage", "value": {"Double": 19.0}}},
-  {"after_ms": 4000, "set": {"service": "org.freedesktop.UPower", "path": "/org/freedesktop/UPower/devices/DisplayDevice", "interface": "org.freedesktop.UPower.Device", "name": "Percentage", "value": {"Double": 10.0}}},
-  {"after_ms": 4500, "set": {"service": "org.freedesktop.UPower", "path": "/org/freedesktop/UPower/devices/DisplayDevice", "interface": "org.freedesktop.UPower.Device", "name": "Percentage", "value": {"Double": 9.0}}},
-  {"after_ms": 5000, "set": {"service": "org.freedesktop.UPower", "path": "/org/freedesktop/UPower/devices/DisplayDevice", "interface": "org.freedesktop.UPower.Device", "name": "TimeToFull", "value": {"Int64": 2700}}},
-  {"after_ms": 5000, "set": {"service": "org.freedesktop.UPower", "path": "/org/freedesktop/UPower/devices/DisplayDevice", "interface": "org.freedesktop.UPower.Device", "name": "Percentage", "value": {"Double": 15.0}}},
-  {"after_ms": 5000, "set": {"service": "org.freedesktop.UPower", "path": "/org/freedesktop/UPower/devices/DisplayDevice", "interface": "org.freedesktop.UPower.Device", "name": "State", "value": {"UInt32": 1}}},
-  {"after_ms": 5500, "set": {"service": "org.freedesktop.UPower", "path": "/org/freedesktop/UPower/devices/DisplayDevice", "interface": "org.freedesktop.UPower.Device", "name": "TimeToEmpty", "value": {"Int64": 1500}}},
-  {"after_ms": 5500, "set": {"service": "org.freedesktop.UPower", "path": "/org/freedesktop/UPower/devices/DisplayDevice", "interface": "org.freedesktop.UPower.Device", "name": "Percentage", "value": {"Double": 20.0}}},
-  {"after_ms": 5500, "set": {"service": "org.freedesktop.UPower", "path": "/org/freedesktop/UPower/devices/DisplayDevice", "interface": "org.freedesktop.UPower.Device", "name": "State", "value": {"UInt32": 2}}},
-  {"after_ms": 6000, "set": {"service": "org.freedesktop.UPower.PowerProfiles", "path": "/org/freedesktop/UPower/PowerProfiles", "interface": "org.freedesktop.UPower.PowerProfiles", "name": "ActiveProfile", "value": {"Str": "power-saver"}}},
-  {"after_ms": 7000, "stop": "org.freedesktop.UPower"},
-  {"after_ms": 8000, "start": "org.freedesktop.UPower"},
-  {"after_ms": 9000, "stop": "org.freedesktop.UPower.PowerProfiles"}
+  {
+   "after_ms": 20000,
+   "call": {
+    "service": "org.freedesktop.Notifications",
+    "path": "/org/freedesktop/Notifications",
+    "interface": "org.freedesktop.Notifications",
+    "method": "Notify",
+    "args": [
+     {
+      "Str": "first"
+     },
+     {
+      "UInt32": 0
+     },
+     {
+      "Str": "mail-unread"
+     },
+     {
+      "Str": "First toast"
+     },
+     {
+      "Str": "Default time"
+     },
+     {
+      "Array": [
+       "s",
+       []
+      ]
+     },
+     {
+      "Dict": [
+       "s",
+       "v",
+       []
+      ]
+     },
+     {
+      "Int32": -1
+     }
+    ]
+   }
+  },
+  {
+   "after_ms": 30000,
+   "call": {
+    "service": "org.freedesktop.Notifications",
+    "path": "/org/freedesktop/Notifications",
+    "interface": "org.freedesktop.Notifications",
+    "method": "Notify",
+    "args": [
+     {
+      "Str": "second"
+     },
+     {
+      "UInt32": 0
+     },
+     {
+      "Str": "mail-unread"
+     },
+     {
+      "Str": "Second toast"
+     },
+     {
+      "Str": "New time"
+     },
+     {
+      "Array": [
+       "s",
+       []
+      ]
+     },
+     {
+      "Dict": [
+       "s",
+       "v",
+       []
+      ]
+     },
+     {
+      "Int32": -1
+     }
+    ]
+   }
+  }
  ]
 }

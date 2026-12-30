@@ -64,5 +64,6 @@ kachel run --headless --fake time=tests/golden/inspect/bar_control/clock.json --
   --fake brightness=tests/golden/inspect/bar_control/brightness.json examples/bar
 ```
 
-Then `kachel call control toggle` opens and closes the panel. The nested niri test
+Then `kachel call control toggle` opens and closes the panel. Its button "Settings", below the session actions, closes the panel
+and opens the settings window (`docs/guides/settings.md`). The nested niri test
 `the_control_center_opens_and_closes_on_a_nested_niri` (`crates/kachel-cli/tests/nested_niri.rs`) does the same on a niri of its own.

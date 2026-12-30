@@ -1207,8 +1207,8 @@ fn a_reload_of_one_file_of_the_example_bar_is_fast(backend: &str) {
     let shell = Shell::start(&dir, EXAMPLE_MAIN, backend);
     assert_eq!(shell.status()["ms"], Json::Null, "no reload has run yet");
 
-    let edited = EXAMPLE_BAR.replace("\"%H:%M\"", "\"%H:%M:%S\"");
-    assert_ne!(edited, EXAMPLE_BAR, "the example shows the minutes");
+    let edited = EXAMPLE_BAR.replace("settings.current().clock, hovering)", "settings.current().clock, true)");
+    assert_ne!(edited, EXAMPLE_BAR, "the clock of the example has its format from the settings");
     fs::write(dir.join("bar.kl"), edited).expect("the edit is written");
     let status = shell.reload();
 
@@ -1256,7 +1256,7 @@ fn a_reload_compiles_only_what_the_edit_changes(backend: &str) {
     let unchanged = status["compiled"].as_u64().unwrap_or_else(|| panic!("the reload has a count: {status}"));
     println!("reload of examples/bar/bar.kl after a comment on jit: {unchanged} instances compiled");
     assert_eq!(unchanged, 0, "no instance changed: {status}");
-    let edited = EXAMPLE_BAR.replace("\"%H:%M\"", "\"%H:%M:%S\"");
+    let edited = EXAMPLE_BAR.replace("settings.current().clock, hovering)", "settings.current().clock, true)");
     fs::write(dir.join("bar.kl"), edited).expect("the edit is written");
     let status = reloaded_status(&shell, backend);
     let small = status["compiled"].as_u64().unwrap_or_else(|| panic!("the reload has a count: {status}"));

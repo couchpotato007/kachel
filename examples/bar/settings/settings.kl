@@ -208,13 +208,24 @@ fn change(next: Settings)
   end
 end
 
---- Starts the settings: reads the file, and follows it. `notify` gets the reason when the file goes from good to broken.
-pub fn start(notify: fn(string) -> ())
+--- Reads the file and follows it from now on, without telling anyone. The program reads the settings before the services that
+--- need them start; `follow` tells of a broken file once the notifications are there (#306).
+pub fn read()
   writing = 0
   take(fs.read(file))
+  shell.on_change(fn() fs.watch(file) end, fn(r) if writing == 0 then take(r) end end)
+end
+
+--- Tells `notify` the reason once when the file is, or goes from good to broken; a further broken edit does not tell again.
+pub fn follow(notify: fn(string) -> ())
   tell(trouble, notify)
   shell.on_change(problem, fn(why) tell(why, notify) end)
-  shell.on_change(fn() fs.watch(file) end, fn(r) if writing == 0 then take(r) end end)
+end
+
+--- Starts the settings: `read` and `follow` at once. `notify` gets the reason when the file goes from good to broken.
+pub fn start(notify: fn(string) -> ())
+  read()
+  follow(notify)
 end
 
 --- Replaces a broken file by the last good values, which are written now.

@@ -27,6 +27,16 @@ pub fn panel_corner(): Position
   if settings.current().bar == "bottom" then BottomRight else TopRight end
 end
 
+--- The padding of a panel on the top side: `near` px at a top bar, `far` px at a bottom bar, where its shadow has the room (#306).
+pub fn panel_pad_top(near: Length, far: Length): Length
+  if settings.current().bar == "bottom" then far else near end
+end
+
+--- The padding of a panel on the bottom side: `near` px at a bottom bar, `far` px at a top bar (#306).
+pub fn panel_pad_bottom(near: Length, far: Length): Length
+  if settings.current().bar == "bottom" then near else far end
+end
+
 --- The offset that a panel starts from and goes back to: 8 px from its edge, above a top bar and below a bottom one.
 pub fn panel_drop(): Length
   if settings.current().bar == "bottom" then 8px else -8px end

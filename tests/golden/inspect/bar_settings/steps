@@ -1,4 +1,117 @@
-# The settings of the file at the start (#306): a 12 h clock, the bar at the bottom, the battery at 84 % with 2:05 left, and the
+# The settings of the file at the start (#306): a 12 h clock, the bar at the top, the battery at 84 % with 2:05 left, and the
 # low level at 90 %, so the battery is low at once: the symbol is urgent and the warning goes out once.
 t0: inspect --socket {socket} --json tree surface=bar-DP-1
 log_warnings: inspect --socket {socket} --json fake.log service=dbus match=Notify
+open_call: call --socket {socket} settings toggle
+a_open: inspect --socket {socket} clock.advance by=300
+win_open: inspect --socket {socket} --json tree surface=window-1
+click_24: inspect --socket {socket} click surface=window-1 node=#settings-clock-24h
+a_24: inspect --socket {socket} clock.advance by=100
+clock_24: inspect --socket {socket} --json tree surface=bar-DP-1
+files_24: inspect --socket {socket} --json fake.log service=fs
+click_12: inspect --socket {socket} click surface=window-1 node=#settings-clock-12h
+a_12: inspect --socket {socket} clock.advance by=100
+clock_12: inspect --socket {socket} --json tree surface=bar-DP-1
+files_12: inspect --socket {socket} --json fake.log service=fs
+bar_bottom: inspect --socket {socket} click surface=window-1 node=#settings-bar-bottom
+a_bottom: inspect --socket {socket} clock.advance by=300
+bar_bottom_tree: inspect --socket {socket} --json tree
+open_control_bottom: inspect --socket {socket} click surface=bar-DP-1 node=#control-button
+a_control_bottom: inspect --socket {socket} clock.advance by=300
+control_bottom: inspect --socket {socket} --json tree surface=panel-1
+close_bottom: inspect --socket {socket} click surface=bar-DP-1 node=#control-button
+a_close_bottom: inspect --socket {socket} clock.advance by=100
+bar_top: inspect --socket {socket} click surface=window-1 node=#settings-bar-top
+a_top: inspect --socket {socket} clock.advance by=300
+open_control_top: inspect --socket {socket} click surface=bar-DP-1 node=#control-button
+a_control_top: inspect --socket {socket} clock.advance by=300
+control_top: inspect --socket {socket} --json tree surface=panel-2
+close_control: inspect --socket {socket} click surface=bar-DP-1 node=#control-button
+a_close_control: inspect --socket {socket} clock.advance by=100
+to_195: inspect --socket {socket} clock.advance by=17200
+toast_none: inspect --socket {socket} --json tree
+to_225: inspect --socket {socket} clock.advance by=3000
+toast_one: inspect --socket {socket} --json tree surface=panel-3
+to_245: inspect --socket {socket} clock.advance by=2000
+toast_more1: inspect --socket {socket} click surface=window-1 node=#settings-toast-more
+toast_more2: inspect --socket {socket} click surface=window-1 node=#settings-toast-more
+toast_more3: inspect --socket {socket} click surface=window-1 node=#settings-toast-more
+toast_more4: inspect --socket {socket} click surface=window-1 node=#settings-toast-more
+toast_changed: inspect --socket {socket} --json tree surface=panel-3
+toast_changed_w: inspect --socket {socket} --json tree surface=window-1
+to_25: inspect --socket {socket} clock.advance by=500
+toast_still: inspect --socket {socket} --json tree surface=panel-3
+to_275: inspect --socket {socket} clock.advance by=2500
+toast_gone: inspect --socket {socket} --json tree
+to_33: inspect --socket {socket} clock.advance by=5500
+toast_second: inspect --socket {socket} --json tree surface=panel-4
+to_39: inspect --socket {socket} clock.advance by=6000
+toast_second_still: inspect --socket {socket} --json tree surface=panel-4
+to_415: inspect --socket {socket} clock.advance by=2500
+toast_second_gone: inspect --socket {socket} --json tree
+low_less1: inspect --socket {socket} click surface=window-1 node=#settings-low-less
+low_less2: inspect --socket {socket} click surface=window-1 node=#settings-low-less
+a_low: inspect --socket {socket} clock.advance by=100
+low_80: inspect --socket {socket} --json tree surface=bar-DP-1
+low_80_w: inspect --socket {socket} --json tree surface=window-1
+low_more1: inspect --socket {socket} click surface=window-1 node=#settings-low-more
+low_more2: inspect --socket {socket} click surface=window-1 node=#settings-low-more
+a_low2: inspect --socket {socket} clock.advance by=100
+low_90: inspect --socket {socket} --json tree surface=bar-DP-1
+low_90_w: inspect --socket {socket} --json tree surface=window-1
+warnings: inspect --socket {socket} --json fake.log service=dbus match=Notify
+low_up1: inspect --socket {socket} click surface=window-1 node=#settings-low-more
+low_up2: inspect --socket {socket} click surface=window-1 node=#settings-low-more
+low_up3: inspect --socket {socket} click surface=window-1 node=#settings-low-more
+a_low_top: inspect --socket {socket} clock.advance by=100
+low_top: inspect --socket {socket} --json tree surface=window-1
+very_up1: inspect --socket {socket} click surface=window-1 node=#settings-very-low-more
+a_very: inspect --socket {socket} clock.advance by=100
+very_10: inspect --socket {socket} --json tree surface=window-1
+very_down1: inspect --socket {socket} click surface=window-1 node=#settings-very-low-less
+very_down2: inspect --socket {socket} click surface=window-1 node=#settings-very-low-less
+very_down3: inspect --socket {socket} click surface=window-1 node=#settings-very-low-less
+very_down4: inspect --socket {socket} click surface=window-1 node=#settings-very-low-less
+a_very_low: inspect --socket {socket} clock.advance by=100
+very_1: inspect --socket {socket} --json tree surface=window-1
+files_limits: inspect --socket {socket} --json fake.log service=fs
+low_back: inspect --socket {socket} click surface=window-1 node=#settings-low-less
+a_low_back: inspect --socket {socket} clock.advance by=100
+very_cap1: inspect --socket {socket} click surface=window-1 node=#settings-very-low-more
+very_cap2: inspect --socket {socket} click surface=window-1 node=#settings-very-low-more
+very_cap3: inspect --socket {socket} click surface=window-1 node=#settings-very-low-more
+very_cap4: inspect --socket {socket} click surface=window-1 node=#settings-very-low-more
+very_cap5: inspect --socket {socket} click surface=window-1 node=#settings-very-low-more
+very_cap6: inspect --socket {socket} click surface=window-1 node=#settings-very-low-more
+very_cap7: inspect --socket {socket} click surface=window-1 node=#settings-very-low-more
+very_cap8: inspect --socket {socket} click surface=window-1 node=#settings-very-low-more
+very_cap9: inspect --socket {socket} click surface=window-1 node=#settings-very-low-more
+very_cap10: inspect --socket {socket} click surface=window-1 node=#settings-very-low-more
+very_cap11: inspect --socket {socket} click surface=window-1 node=#settings-very-low-more
+very_cap12: inspect --socket {socket} click surface=window-1 node=#settings-very-low-more
+very_cap13: inspect --socket {socket} click surface=window-1 node=#settings-very-low-more
+very_cap14: inspect --socket {socket} click surface=window-1 node=#settings-very-low-more
+very_cap15: inspect --socket {socket} click surface=window-1 node=#settings-very-low-more
+very_cap16: inspect --socket {socket} click surface=window-1 node=#settings-very-low-more
+very_cap17: inspect --socket {socket} click surface=window-1 node=#settings-very-low-more
+very_cap18: inspect --socket {socket} click surface=window-1 node=#settings-very-low-more
+very_cap19: inspect --socket {socket} click surface=window-1 node=#settings-very-low-more
+a_very_cap: inspect --socket {socket} clock.advance by=100
+very_cap: inspect --socket {socket} --json tree surface=window-1
+escape: inspect --socket {socket} key surface=window-1 key=Escape
+a_escape: inspect --socket {socket} clock.advance by=100
+escape_tree: inspect --socket {socket} --json tree
+toggle_open: call --socket {socket} settings toggle
+a_toggle_open: inspect --socket {socket} clock.advance by=100
+toggle_open_tree: inspect --socket {socket} --json tree
+toggle_close: call --socket {socket} settings toggle
+a_toggle_close: inspect --socket {socket} clock.advance by=100
+toggle_close_tree: inspect --socket {socket} --json tree
+open_control2: inspect --socket {socket} click surface=bar-DP-1 node=#control-button
+a_control2: inspect --socket {socket} clock.advance by=300
+control_settings: inspect --socket {socket} click surface=panel-5 node=#control-settings
+a_control_settings: inspect --socket {socket} clock.advance by=300
+control_settings_tree: inspect --socket {socket} --json tree
+wallpaper_link: inspect --socket {socket} click surface=window-3 node=#settings-wallpaper
+a_wallpaper: inspect --socket {socket} clock.advance by=300
+wallpaper_tree: inspect --socket {socket} --json tree

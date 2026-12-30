@@ -66,7 +66,7 @@ component Calendar({close})
   -- the card, wide enough for the card's shadow and for its slide.
   Panel {
     position = panel_corner(), keyboard = OnDemand, on_dismiss = close,
-    padding_top = 8px, padding_right = 8px, padding_bottom = 40px, padding_left = 24px,
+    padding_top = panel_pad_top(8px, 40px), padding_right = 8px, padding_bottom = panel_pad_bottom(8px, 40px), padding_left = 24px,
     opacity = 1.0 ~ Ease(200ms), translate_y = 0px ~ Ease(200ms),
     starting = { opacity = 0.0, translate_y = panel_drop() },
     exiting = { opacity = 0.0, translate_y = panel_drop() },

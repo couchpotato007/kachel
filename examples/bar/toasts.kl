@@ -314,7 +314,7 @@ component Toasts({output})
   derived scale = scale_of(output)
   Panel {
     id = "toasts", position = panel_corner(), keyboard = Never,
-    padding_top = 8px, padding_right = 8px, padding_bottom = 24px, padding_left = 24px,
+    padding_top = panel_pad_top(8px, 24px), padding_right = 8px, padding_bottom = panel_pad_bottom(0px, 24px), padding_left = 24px,
     opacity = 1.0 ~ Ease(200ms),
     starting = { opacity = 0.0 },
     exiting = { opacity = 0.0 ~ Ease(200ms) },

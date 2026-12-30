@@ -22,4 +22,5 @@ bluetooth      The example shell `examples/bar` has a Bluetooth tile and a Bluet
 brightness     `kachel/brightness` lists the displays that the kernel lists as a backlight (`/sys/class/backlight`), with their value, and sets their level (ADR 0114, #291).
 clipboard      `kachel/clipboard` keeps the history of what was copied while the shell runs: texts and pictures, newest first, in memory only.
 control        The example shell `examples/bar` has a control center: a click on the button in the bar (before the clock) opens a panel with the battery, the Wi-Fi, the power profile, the sound, the brightness and the session actions (#300, #301).
+settings       The example shell `examples/bar` keeps its settings in a JSON file, `kachel-bar/settings.json` in the configuration directory of the user: the clock (24 h or 12 h), the edge of the bar (top or bottom), the time of a toast, and the two battery levels.
 network        The example shell `examples/bar` has a network button, a Wi-Fi tile and a network page in its control center (#301).

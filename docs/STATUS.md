@@ -371,7 +371,17 @@ TOML settings are dropped (ADR 0089, "Amended for M15"). Everything automatic (i
 of ADR 0116 to 0118 are proposed by Claude, for review. Tickets #297 to #314 (M15-01 to M15-18, milestone M15, native
 "blocked by" dependencies), integration branch `m15-complete-shell`, strictly one after another. Next: #297. The validation shell (SPEC 14) comes after M15.
 #306 (sample bar settings), slice 1 is built on `m15-306`: `shell.move_bar` moves a bar to the other edge in place (ADR 0120,
-guide `surfaces.md`, golden `inspect/panels` and `run/move_bar_in_derived`). Slices 2 (the settings package) and 3 (the window) are open.
+guide `surfaces.md`, golden `inspect/panels` and `run/move_bar_in_derived`). Slice 2 is the settings package
+(`examples/bar/settings/settings.kl`: `kachel-bar/settings.json`, read and followed while the bar runs, the last good values kept,
+a broken file replaced only on request). Slice 3 is the window (`examples/bar/preferences.kl`, opened by `kachel call settings
+toggle` and by the "Settings" button of the control center): the clock, the bar's edge, the toast time and the two battery
+levels; the guide is `docs/guides/settings.md`; golden `inspect/bar_settings` and `inspect/bar_settings_broken`.
+The example had to work around: names of the top-level files are shared by the whole program (a `show` of the window clashed
+with one of the picker), so they are prefixed; a function must not sit in a state (it makes every hot reload slow), so the
+package takes the notice as an argument; the bar's own notifications are not there before `notifications.start`, so the
+notice of a broken file waits for it (`settings.read()`, then `settings.follow(notify)`); a click outside an open panel closes
+it and is consumed, so the bar moves before its panel opens; a toast's column has an 8 px spacer under its card, so a toast at
+the bottom edge has no bottom padding.
 
 Done: #297 (branch `m15-297`): `kachel/dbus` serves on the system bus (`serve_on`, `set_property_on`, `emit_on`) and a method
 answers later (`LaterMethod`, `answer`, `later` of `serve_on`). Second answers are W0023, a reload answers the open calls

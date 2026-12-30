@@ -32,9 +32,12 @@ end
 pub fn main()
   monitors.start()
   -- The settings come first: the services below that need a value read it. A broken file is told here, once.
-  settings.start(fn(reason) print("settings: {reason}") end)
+  settings.read()
   power.set_levels(settings.current().battery_low, settings.current().battery_very_low)
   notifications.start(notification_options())
+  -- A broken file is told once the notifications are there: the bar owns their name, so a call before them is lost.
+  settings.follow(fn(reason) preferences_notify_broken(reason) end)
+  shell.on_change(fn() settings.problem() end, fn(why) preferences_problem_changed(why) end)
   tray.start()
   media.start()
   power.start()
@@ -59,6 +62,8 @@ pub fn main()
   follow_theme()
   -- `kachel call bar date` shows or hides the date on every bar, from a terminal or a key binding of niri (ADR 0111).
   calls.offer("bar", "date", toggle_date)
+  -- `kachel call settings toggle` opens or closes the settings window (#306, `preferences.kl`).
+  calls.offer("settings", "toggle", fn() preferences_toggle() end)
   -- `kachel call launcher toggle` opens the launcher on the focused output (#286).
   read_programs()
   calls.offer("launcher", "toggle", toggle_launcher)
@@ -88,6 +93,7 @@ pub fn main()
   osd_start()
   shell.window(Editor {})
   shell.window(Picker {})
+  shell.window(Preferences {})
   shell.each_output(fn(o)
     if wallpaper.enabled then shell.background({output = o.name}, wallpaper.Wallpaper { output = o.name }) end
     shell.bar({output = o.name, anchor = bar_anchor(), height = 30px}, Bar { output = o.name })
