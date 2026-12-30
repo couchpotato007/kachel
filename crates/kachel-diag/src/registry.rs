@@ -2988,7 +2988,7 @@ E0513: the file of a fake service is not valid
 `--fake niri=FILE` runs the niri service from a JSON file (ADR 0027): `outputs` (by name), `workspaces`, `windows`, and
 `events`, a list of `{\"after_ms\": N, \"event\": ...}`. The shapes are niri's own IPC types. A file that cannot be read,
 is not JSON, or has a field that is not one of these gives this error, with the place of the first problem. The files of
-`--fake dbus=FILE` (`kachel doc guide dbus`), `--fake audio=FILE` (`kachel doc guide audio`), `--fake brightness=FILE` (`kachel doc guide brightness`) and `--fake clipboard=FILE` (`kachel doc guide clipboard`) are checked the same way.
+`--fake dbus=FILE` (`kachel doc guide dbus`), `--fake audio=FILE` (`kachel doc guide audio`), `--fake brightness=FILE` (`kachel doc guide brightness`) `--fake clipboard=FILE` (`kachel doc guide clipboard`) and `--fake lock=FILE` (`kachel doc guide lock`) are checked the same way.
 
 Wrong: the field is called `workspace`, not `workspaces`.
 
@@ -4030,6 +4030,73 @@ Wrong: a compositor that offers no data-control protocol, or a sandbox that hide
 history, which stays empty.
 
 Corrected: run the shell in a session whose compositor offers `ext-data-control-v1` or `wlr-data-control-unstable-v1`.
+",
+    },
+    CodeInfo {
+        code: "E0518",
+        title: "a lock action outside `kachel lock`",
+        explain: "\
+E0518: lock.screen: this program does not run as a lock (use `kachel lock`)
+
+`kachel/lock` (ADR 0117) has two actions that only the session lock of `kachel lock` can run: `screen`, which shows the lock
+screens, and `check`, which checks a password. A program that runs as a shell or with `kachel run` has no lock, so the call
+panics where it is made, with the name of the function that was called. The panic is reported with this code.
+
+Wrong: a shell that calls `lock.check` to test a password.
+
+    import \"kachel/lock\"
+
+    fn main()
+      lock.check(\"secret\", fn(r) print(\"checked\") end)
+    end
+
+Corrected: run the program with `kachel lock`, or leave the check out of a shell that is not a lock.
+",
+    },
+    CodeInfo {
+        code: "E0519",
+        title: "the password cannot be checked here, so nothing is locked",
+        explain: "\
+E0519: the password cannot be checked here, so nothing is locked
+
+`kachel lock` on a display checks the password with PAM before it locks the session (ADR 0117). When PAM cannot check it here,
+the command refuses and locks nothing: the message says why. On NixOS the libpam of Nix needs the helper
+`/run/wrappers/bin/unix_chkpwd`, and PAM needs the service `kachel` or `login`. Outside NixOS the libpam of Nix refuses every
+password. Nothing is checked and nothing is unlocked.
+
+Wrong: `kachel lock` on a NixOS system that has no PAM service for the lock.
+
+Corrected: add `security.pam.services.kachel = {};` to the NixOS configuration, rebuild, and run `kachel lock` again.
+",
+    },
+    CodeInfo {
+        code: "E0520",
+        title: "the compositor does not let this program lock",
+        explain: "\
+E0520: the compositor does not let this program lock
+
+`kachel lock` takes the session with the protocol `ext_session_lock_manager_v1`. The error comes when the compositor has no such
+protocol, or when another program holds the session lock: this program then locked nothing. It also comes when the compositor
+ends the lock while it holds, or when the unlock after a granted check does not reach it: the session may then stay locked. The
+command exits with 1.
+
+Wrong: `kachel lock` under a compositor without the session lock protocol, or while another locker runs.
+
+Corrected: run it under a compositor that has the protocol (niri has it), and when no other locker holds the session.
+",
+    },
+    CodeInfo {
+        code: "W0029",
+        title: "lock.screen has a screen already",
+        explain: "\
+W0029: lock.screen: the lock has a screen already; the second one is not shown
+
+`lock.screen` shows its screens once per run: the first call makes them, one for each output. A second call of `screen` in the same
+run is not shown, and this warning says so. The run goes on and the exit code is not changed.
+
+Wrong: two calls of `lock.screen` in `main`.
+
+Corrected: call `lock.screen` once, in `main`.
 ",
     },
 ];

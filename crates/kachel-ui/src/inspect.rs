@@ -655,8 +655,12 @@ fn surface_kind(map: &mut Map<String, Json>, surface: &Shown, all: &[Shown]) {
     let name_of = |id: SurfaceId| all.iter().find(|other| other.id == id).map(|other| other.name.clone());
     match &surface.kind {
         SurfaceKind::Bar => {
-            let background = surface.desc.anchor == kachel_ir::Anchor::All;
-            map.insert("kind".into(), json!(if background { "background" } else { "bar" }));
+            let kind = match surface.desc.anchor {
+                kachel_ir::Anchor::All => "background",
+                kachel_ir::Anchor::Lock => "lock",
+                _ => "bar",
+            };
+            map.insert("kind".into(), json!(kind));
         }
         SurfaceKind::Host => {
             // It is not shown, so it has no size and no frames of its own.
@@ -1260,6 +1264,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             "clipboard.get" => self.clipboard_get(),
             "clipboard.set" => self.clipboard_set(params),
             "clipboard.history" => Ok(self.tree.runtime().clipboard_history()),
+            "lock.status" => self.lock_status(),
             "pointer" => self.pointer(params),
             "scroll" => self.scroll(params),
             "window" => self.window(params),
@@ -2141,6 +2146,14 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             })
             .collect();
         Ok(json!({"entries": entries, "next": next}))
+    }
+
+    /// `lock.status`: the state of the lock of `kachel lock` (ADR 0117, #307): whether a check runs, the refusals so far and
+    /// the text of the last one. Refused with E0518 in a program that does not run as a lock.
+    fn lock_status(&mut self) -> Result<Json, RpcError> {
+        self.tree.runtime().lock_status().ok_or_else(|| {
+            diagnostic("E0518", "lock.status: this program does not run as a lock (use `kachel lock`)".to_string())
+        })
     }
 
     /// `fake.log {service, match?}`: the actions the fake of the service recorded so far, as an array (ADR 0031). With

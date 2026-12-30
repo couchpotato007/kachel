@@ -1,0 +1,2 @@
+panic[E0518]: lock.check: this program does not run as a lock (use `kachel lock`)
+  at kachel/lock.check (kachel/lock/lock.kl:20:3)

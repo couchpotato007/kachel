@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::os::fd::OwnedFd;
 
 use kachel_ir::Anchor;
+use kachel_lock::Granted;
 use kachel_render::{DrawList, FontSystem, RenderError};
 
 use crate::{Align, Bounds, Keyboard, Placement, Position};
@@ -203,6 +204,14 @@ pub trait SurfaceBackend {
     }
     /// Closes a surface: it is not presented again.
     fn close(&mut self, id: SurfaceId);
+    /// Unlocks the session with the proof of a successful check (ADR 0117). The backend is consumed: a lock backend ends its
+    /// lock here, and every other backend has no lock to end, so the default only drops the proof.
+    fn unlock(self, _granted: Granted) -> Result<(), String>
+    where
+        Self: Sized,
+    {
+        Ok(())
+    }
     /// Frees the textures of the layers that are gone (M7-05): the shell calls it after a frame that draws no layer was
     /// shown, and after a surface closed. A backend that draws no texture does nothing.
     fn free_layers(&mut self) {}

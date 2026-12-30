@@ -362,7 +362,9 @@ fn first_pass_flag(dir: &Path) -> Option<&'static str> {
         return None;
     }
     let shell_run = match words.first() {
-        Some(&"run") => words.iter().any(|word| matches!(*word, "--headless" | "--snapshot" | "--inspect-socket")),
+        Some(&"run" | &"lock") => {
+            words.iter().any(|word| matches!(*word, "--headless" | "--snapshot" | "--inspect-socket"))
+        }
         Some(&"mcp") => words.contains(&"--headless"),
         _ => false,
     };
@@ -745,7 +747,7 @@ fn has_interp_pass(dir: &Path) -> bool {
     };
     // An `mcp --headless` case runs its program in a child shell, so it has the same two backends (ADR 0074).
     let runs_program = match cmd.split_whitespace().next() {
-        Some("run" | "test" | "render") => true,
+        Some("run" | "lock" | "test" | "render") => true,
         Some("mcp") => cmd.split_whitespace().any(|word| word == "--headless") && dir.join("stdin").exists(),
         _ => false,
     };
@@ -877,10 +879,12 @@ fn for_each_case(select: impl Fn(&Path) -> bool, check: impl Fn(&Path, &str) -> 
 
 /// The stepped cases that the third pass does not hold to a change, each with its reason. A stepped case is listed when its
 /// shell has fewer than two turns, so that the change at turn 2 never happens (the answer of `backend` is `none`), or when
-/// it ends before the change (the answer is `ended`). The list is empty: a shell with an inline element counts as a shell
-/// (`Program::is_shell`, ADR 0110), so every stepped case must answer `done`. A listed case that does change is a stale
-/// entry and fails.
-const CHANGE_EXEMPT: [(&str, &str); 0] = [];
+/// it ends before the change (the answer is `ended`). Every other stepped case must answer `done`: a shell with an inline element
+/// counts as a shell (`Program::is_shell`, ADR 0110). A listed case that does change is a stale entry and fails.
+const CHANGE_EXEMPT: [(&str, &str); 1] = [(
+    "inspect/lock_fallback",
+    "its last step is the granted check: the run ends unlocked, so `backend` answers `ended` (ADR 0117)",
+)];
 
 /// The stepped cases of the last run of `golden_cases_with_a_change` whose shell changed (`backend` answered `done`).
 static CHANGED_CASES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);

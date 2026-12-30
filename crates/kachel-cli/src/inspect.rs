@@ -251,6 +251,7 @@ fn show(method: &str, result: &Json, out: Option<&Path>) -> Result<String, Failu
         },
         "clipboard.set" => "set\n".to_string(),
         "clipboard.history" => clipboard_text(result),
+        "lock.status" => lock_text(result),
         "backend" | "backend.change" => backend_text(result),
         "reload" | "reload.status" => reload_text(result),
         "fake.log" => result.as_array().into_iter().flatten().map(|action| format!("{action}\n")).collect(),
@@ -267,8 +268,12 @@ fn show(method: &str, result: &Json, out: Option<&Path>) -> Result<String, Failu
     })
 }
 
-/// The text of `reload.status` (ADR 0031, #282, point 4): the generation, the state of the change, the instances it compiled
-/// (`-` while none is known) and the time of the reload.
+/// `lock.status` as text: whether a check runs, the refusals so far, and the text of the last refusal (`-` before one).
+fn lock_text(result: &Json) -> String {
+    let last = result["last"].as_str().unwrap_or("-");
+    format!("checking {}\nrefusals {}\nlast {last}\n", result["checking"], result["refusals"])
+}
+
 /// `clipboard.history` as text: one line per entry, its id, kind and size, then its text (a text, as a JSON string, so that
 /// a line stays one line) or its size in pixels (a picture). No entries give no line.
 fn clipboard_text(result: &Json) -> String {
@@ -286,6 +291,8 @@ fn clipboard_text(result: &Json) -> String {
         .collect()
 }
 
+/// The text of `reload.status` (ADR 0031, #282, point 4): the generation, the state of the change, the instances it compiled
+/// (`-` while none is known) and the time of the reload.
 fn reload_text(result: &Json) -> String {
     let compiled = match &result["compiled"] {
         Json::Null => "-".to_string(),

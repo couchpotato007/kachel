@@ -2,14 +2,12 @@
 //! #260). Each test binary includes `common`, and not every test uses every item.
 #![allow(dead_code)]
 
-use std::fs::{self, File};
+use std::fs::File;
 use std::io::Write;
 use std::os::fd::{AsFd, FromRawFd};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
-use std::process::{Child, Command};
-use std::thread::sleep;
-use std::time::{Duration, Instant};
+use std::process::Command;
 
 use serde_json::Value as Json;
 use wayland_client::globals::{registry_queue_init, GlobalListContents};
@@ -23,6 +21,8 @@ use wayland_protocols_wlr::virtual_pointer::v1::client::zwlr_virtual_pointer_man
 use wayland_protocols_wlr::virtual_pointer::v1::client::zwlr_virtual_pointer_v1::ZwlrVirtualPointerV1;
 
 use super::lavapipe_icd;
+#[allow(unused_imports)]
+pub use super::sway::{names_in, wait_for, Process, TIMEOUT};
 
 pub const KACHEL: &str = env!("CARGO_BIN_EXE_kachel");
 
@@ -30,41 +30,6 @@ pub const KACHEL: &str = env!("CARGO_BIN_EXE_kachel");
 pub const BTN_LEFT: u32 = 0x110;
 pub const BTN_RIGHT: u32 = 0x111;
 pub const BTN_MIDDLE: u32 = 0x112;
-
-/// The longest a single wait may take.
-pub const TIMEOUT: Duration = Duration::from_secs(20);
-
-/// A child process that is killed when it is dropped, so that a failing test leaves nothing running.
-pub struct Process(pub Child);
-
-impl Drop for Process {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
-
-/// The names in `dir` that start with `prefix`.
-pub fn names_in(dir: &Path, prefix: &str) -> Vec<String> {
-    fs::read_dir(dir)
-        .map(|entries| {
-            entries
-                .filter_map(|e| e.ok())
-                .map(|e| e.file_name().to_string_lossy().into_owned())
-                .filter(|name| name.starts_with(prefix))
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-/// Polls `check` every 100 ms until it holds; panics with `what` after `TIMEOUT`.
-pub fn wait_for(what: &str, mut check: impl FnMut() -> bool) {
-    let deadline = Instant::now() + TIMEOUT;
-    while !check() {
-        assert!(Instant::now() < deadline, "timed out waiting for {what}");
-        sleep(Duration::from_millis(100));
-    }
-}
 
 /// The state of the test's Wayland clients: it sends requests, answers the pings and configures of the toplevels it
 /// opens, and handles no other events.
@@ -414,27 +379,5 @@ pub fn find_node<'j>(node: &'j Json, kind: &str) -> Option<&'j Json> {
     node["children"].as_array()?.iter().find_map(|child| find_node(child, kind))
 }
 
-/// A PPM (P6) image: its size and its RGB bytes.
-pub fn read_ppm(bytes: &[u8]) -> (usize, usize, &[u8]) {
-    let mut at = 0;
-    let mut fields = Vec::new();
-    while fields.len() < 4 {
-        while bytes[at].is_ascii_whitespace() {
-            at += 1;
-        }
-        let start = at;
-        while !bytes[at].is_ascii_whitespace() {
-            at += 1;
-        }
-        fields.push(String::from_utf8_lossy(&bytes[start..at]).into_owned());
-    }
-    assert_eq!(fields[0], "P6", "grim wrote a PPM");
-    let width = fields[1].parse().expect("a width");
-    let height = fields[2].parse().expect("a height");
-    (width, height, &bytes[at + 1..])
-}
-
-pub fn pixel(data: &[u8], width: usize, x: usize, y: usize) -> [u8; 3] {
-    let i = (y * width + x) * 3;
-    [data[i], data[i + 1], data[i + 2]]
-}
+#[allow(unused_imports)] // not every test binary with this module reads a picture
+pub use super::nested::{pixel, read_ppm};

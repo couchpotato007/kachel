@@ -3,6 +3,10 @@ name = "kachel-cli"
 version = "0.1.0"
 edition = "2021"
 
+[lib]
+name = "kachel_cli"
+path = "src/lib.rs"
+
 [[bin]]
 name = "kachel"
 path = "src/main.rs"
@@ -13,6 +17,7 @@ kachel-sema = { path = "../kachel-sema" }
 kachel-std = { path = "../kachel-std" }
 kachel-ir = { path = "../kachel-ir" }
 kachel-jit = { path = "../kachel-jit" }
+kachel-lock = { path = "../kachel-lock" }
 kachel-rt = { path = "../kachel-rt" }
 kachel-render = { path = "../kachel-render" }
 kachel-syntax = { path = "../kachel-syntax" }

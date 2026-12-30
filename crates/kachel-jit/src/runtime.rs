@@ -968,6 +968,7 @@ pub(crate) extern "C" fn kachel_jit_service(ctx: *mut u8, site: u32, args: *cons
             Native::Audio(op) => services::audio_op(&mut host, caller, op, owned, span),
             Native::Brightness(op) => services::brightness_op(&mut host, caller, op, owned, span),
             Native::Clipboard(op) => services::clipboard_op(&mut host, caller, op, owned, span),
+            Native::Lock(op) => services::lock_op(&mut host, caller, op, owned, span),
             other => unreachable!("the JIT calls a service through this helper, not {other:?}"),
         }
     };

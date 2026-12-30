@@ -2,6 +2,7 @@
 //! the pointer (ADR 0032). The handlers only record what happened; the shell applies it between two iterations of the loop
 //! (`BackendEvent`, `SurfaceBackend::take_events`).
 
+use crate::lock::LockState;
 use crate::repeat::Repeat;
 use crate::transfer::Transfers;
 use kachel_ui::{Align, BackendEvent, Button, Paste, Placement, PointerAction, PopupDesc, SurfaceId, Token};
@@ -20,11 +21,13 @@ use smithay_client_toolkit::registry::{ProvidesRegistryState, RegistryState};
 use smithay_client_toolkit::seat::keyboard::{KeyEvent, KeyboardHandler, Keysym, Modifiers, RawModifiers, RepeatInfo};
 use smithay_client_toolkit::seat::pointer::{AxisScroll, PointerEvent, PointerEventKind, PointerHandler};
 use smithay_client_toolkit::seat::{Capability, SeatHandler, SeatState};
+use smithay_client_toolkit::session_lock::{SessionLockState, SessionLockSurface};
 use smithay_client_toolkit::shell::wlr_layer::{LayerShell, LayerShellHandler, LayerSurface, LayerSurfaceConfigure};
 use smithay_client_toolkit::shell::xdg::popup::{Popup, PopupConfigure, PopupHandler};
 use smithay_client_toolkit::shell::xdg::window::{Window, WindowConfigure, WindowHandler};
 use smithay_client_toolkit::shell::xdg::XdgShell;
 use smithay_client_toolkit::shell::WaylandSurface;
+use smithay_client_toolkit::shm::Shm;
 use smithay_client_toolkit::{delegate_registry, registry_handlers};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -99,6 +102,12 @@ pub(crate) enum Keys {
 /// `xdg_popup` of another surface, or an `xdg_toplevel`.
 pub(crate) enum Role {
     Layer(LayerSurface),
+    /// The lock surface of an output of the session lock (ADR 0117). The surface belongs to the output's `LockScreen`, so
+    /// closing this bar keeps it on the screen. `scale` is the buffer scale of the frames the GPU draws on it.
+    Lock {
+        surface: SessionLockSurface,
+        scale: i32,
+    },
     /// The popup, whether it holds a grab (its parent is grabbed too, and the seat's serial was there when it opened), and
     /// the surface it is a popup of.
     Popup {
@@ -150,7 +159,14 @@ pub(crate) struct App {
     pub(crate) output_state: OutputState,
     pub(crate) seat_state: SeatState,
     pub(crate) compositor: CompositorState,
-    pub(crate) layer_shell: LayerShell,
+    /// The layer shell: bars and panels need it. A session lock does not, so it is absent when the backend only locks.
+    pub(crate) layer_shell: Option<LayerShell>,
+    /// The `ext_session_lock_manager_v1` of the compositor, bound only by `connect_lock` (ADR 0117).
+    pub(crate) session_lock_state: Option<SessionLockState>,
+    /// `wl_shm`, bound only by `connect_lock`: the black frames of the lock screens are shm buffers.
+    pub(crate) shm: Option<Shm>,
+    /// The session lock of `connect_lock`, from its start until the backend is dropped or unlocked.
+    pub(crate) lock: Option<LockState>,
     /// The `xdg_wm_base` of the compositor, if it has one, with its decorations: popups (#119) and windows need it.
     pub(crate) xdg_shell: Option<XdgShell>,
     /// The seat, for the grab of a popup (#119).
@@ -165,6 +181,9 @@ pub(crate) struct App {
     pub(crate) keyboard: Option<wl_keyboard::WlKeyboard>,
     /// The bar that has the keyboard focus: the layer surface the compositor entered last (#116).
     pub(crate) focus: Option<SurfaceId>,
+    /// The surface the compositor entered last with the keyboard, also when it is no bar yet: a lock screen gets the keyboard
+    /// with the lock, before the program that draws it is open (#307). `open_lock` takes the focus from here.
+    pub(crate) entered: Option<wl_surface::WlSurface>,
     /// The modifiers of the keyboard, as the compositor last reported them.
     pub(crate) modifiers: Modifiers,
     /// The key that the keyboard repeats while it is held (#251).
@@ -204,6 +223,7 @@ impl Bar {
     pub(crate) fn wl_surface(&self) -> &wl_surface::WlSurface {
         match &self.role {
             Role::Layer(layer) => layer.wl_surface(),
+            Role::Lock { surface, .. } => surface.wl_surface(),
             Role::Popup { popup, .. } => popup.wl_surface(),
             Role::Window { window, .. } => window.wl_surface(),
         }
@@ -363,7 +383,9 @@ impl OutputHandler for App {
         &mut self.output_state
     }
 
-    fn new_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {
+    fn new_output(&mut self, _: &Connection, qh: &QueueHandle<Self>, output: wl_output::WlOutput) {
+        // While the session is locked, the output gets its lock surface before the program hears of it (ADR 0117).
+        self.make_lock_screen(&output, qh);
         self.outputs_changed(None);
     }
 
@@ -372,6 +394,9 @@ impl OutputHandler for App {
     }
 
     fn output_destroyed(&mut self, _: &Connection, _: &QueueHandle<Self>, output: wl_output::WlOutput) {
+        if let Some(lock) = self.lock.as_mut() {
+            lock.screens.retain(|screen| screen.output != output);
+        }
         self.outputs_changed(Some(&output));
     }
 }
@@ -457,6 +482,7 @@ impl SeatHandler for App {
                 keyboard.release();
             }
             self.focus = None;
+            self.entered = None;
             self.repeat.stop();
         }
     }
@@ -633,6 +659,7 @@ impl KeyboardHandler for App {
         // The keyboard focus goes to the surface the compositor entered, a bar or a panel of the shell; another surface takes
         // none (#125).
         self.focus = self.bar_id(surface);
+        self.entered = Some(surface.clone());
         self.repeat.stop();
         self.events.push(BackendEvent::Focus(self.focus));
     }
@@ -646,6 +673,7 @@ impl KeyboardHandler for App {
         _: u32,
     ) {
         self.focus = None;
+        self.entered = None;
         self.repeat.stop();
         self.events.push(BackendEvent::Focus(None));
     }

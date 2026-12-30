@@ -2,6 +2,7 @@
 //! on each of them, and both must give the same result.
 
 /// The sway and nested-niri helpers (ADR 0032, #260).
+pub mod sway;
 pub mod wayland;
 
 /// The private `dbus-daemon` of a test and the helpers beside it (ADR 0102, point 7).

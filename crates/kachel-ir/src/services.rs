@@ -12,6 +12,7 @@ use crate::follow::What;
 use crate::fs::UserDir;
 use crate::icons;
 use crate::interp::{show_nested_of, show_of, word_of, SessionState, ROOT_OWNER};
+use crate::lock::Started;
 use crate::picture::{Outcome, Waiting};
 use crate::shell::{Anchor, Change, Watcher};
 use crate::signal::{self, Host, NodeId};
@@ -20,8 +21,8 @@ use crate::{nodes, proc as process, EnumDef, FnId, Panic, Program, Ty};
 use kachel_diag::Span;
 use kachel_rt::{self as rt, Owned};
 use kachel_std::{
-    AppsOp, AudioOp, BrightnessOp, CallsOp, ClipboardOp, CoverOp, DbusOp, FsOp, IconsOp, NiriOp, PictureOp, ProcOp,
-    ShellOp, TimeOp,
+    AppsOp, AudioOp, BrightnessOp, CallsOp, ClipboardOp, CoverOp, DbusOp, FsOp, IconsOp, LockOp, NiriOp, PictureOp,
+    ProcOp, ShellOp, TimeOp,
 };
 use niri_ipc::{Action as NiriAction, WorkspaceReferenceArg};
 
@@ -1351,6 +1352,63 @@ pub fn clipboard_op<H: ServiceHost>(
         write_clipboard(h);
     }
     Ok(words::owned_unit())
+}
+
+/// The operations of `kachel/lock` (ADR 0117, #307). All are actions: an error inside a binding (E0510). `Claim` and `Check`
+/// are E0518 outside `kachel lock`. A check is answered by its event, after the delay of the fake; while one runs, the
+/// callback gets `(false, "a check is running")` as a handler, later in the same turn.
+pub fn lock_op<H: ServiceHost>(
+    h: &mut H,
+    caller: Caller<'_>,
+    op: LockOp,
+    mut args: Vec<Owned>,
+    span: Span,
+) -> Result<Owned, Panic> {
+    match op {
+        LockOp::Claim | LockOp::Check => {
+            let name = if op == LockOp::Claim { "lock.screen" } else { "lock.check" };
+            if let Some(panic) = action_in_computation(caller, name, span) {
+                return Err(panic);
+            }
+            if !h.state().sched.borrow().lock.is_lock() {
+                let message = format!("{name}: this program does not run as a lock (use `kachel lock`)");
+                return Err(fail(caller, "E0518", &message, span));
+            }
+            if op == LockOp::Claim {
+                let first = h.state().sched.borrow_mut().lock.claim();
+                if !first {
+                    crate::logged_eprintln!(
+                        "warning[W0029]: lock.screen: the lock has a screen already; the second one is not shown"
+                    );
+                }
+                return Ok(words::owned_bool(first));
+            }
+            let callback = args.pop().expect("two arguments");
+            let password = text(&args[0]).to_string();
+            let started = h.state().sched.borrow_mut().lock.start(password);
+            let mut sched = h.state().sched.borrow_mut();
+            match started {
+                Started::Event(delay) => {
+                    sched.schedule(delay, Action::LockAnswer { callback, span });
+                }
+                Started::Waits => sched.lock.keep(callback, span),
+                Started::Busy => {
+                    let args = vec![words::owned_bool(false), words::owned_str("a check is running")];
+                    sched.schedule(0, Action::Reply { callback, args, span, lent: None });
+                }
+            }
+            Ok(words::owned_unit())
+        }
+        LockOp::Open => {
+            if let Some(panic) = action_in_computation(caller, "lock.screen", span) {
+                return Err(panic);
+            }
+            let root = args.pop().expect("two arguments");
+            let output = text(&args[0]).to_string();
+            h.state().sched.borrow_mut().open_surface(&output, Anchor::Lock, 0.0, root);
+            Ok(words::owned_unit())
+        }
+    }
 }
 
 /// The operations of `kachel/apps` (ADR 0112, #285). `List` is a source: the cell of the list is written when a reading

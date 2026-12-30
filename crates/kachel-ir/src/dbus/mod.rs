@@ -5,6 +5,7 @@
 
 pub mod fake;
 pub mod follow;
+pub mod hint;
 pub mod real;
 pub mod serve;
 pub mod state;

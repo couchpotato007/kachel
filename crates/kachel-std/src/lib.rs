@@ -30,6 +30,7 @@ pub enum Native {
     Audio(AudioOp),
     Brightness(BrightnessOp),
     Clipboard(ClipboardOp),
+    Lock(LockOp),
 }
 
 impl Native {
@@ -252,6 +253,18 @@ pub enum ClipboardOp {
     Clear,
     /// `set_limits_raw(entries, total, entry)`: an action that sets the limits and trims the history at once.
     SetLimits,
+}
+
+/// The operations of `kachel/lock` (ADR 0117, #307). `Claim` and `Check` are actions that work only in `kachel lock` (E0518);
+/// `Open` opens the lock surface of an output, from `screen`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum LockOp {
+    /// `claim_raw(): bool`: true for the first call of a run, which may open the screens; a second one gives W0029 and false.
+    Claim,
+    /// `open_raw(output, root)`: opens the lock surface of the output, over everything.
+    Open,
+    /// `check_raw(password, callback)`: checks the password; the callback runs later as a handler with granted and the text.
+    Check,
 }
 
 /// The operations of `std/fs` (ADR 0093). The Kachel functions of the package give them their public types.
@@ -565,6 +578,7 @@ pub const PACKAGES: &[StdPackage] = &[
     StdPackage { path: "kachel/niri", files: &[("niri.kl", include_str!("../kachel/niri/niri.kl"))] },
     StdPackage { path: "kachel/material", files: &[("material.kl", include_str!("../kachel/material/material.kl"))] },
     StdPackage { path: "kachel/shell", files: &[("shell.kl", include_str!("../kachel/shell/shell.kl"))] },
+    StdPackage { path: "kachel/lock", files: &[("lock.kl", include_str!("../kachel/lock/lock.kl"))] },
     StdPackage { path: "kachel/dbus", files: &[("dbus.kl", include_str!("../kachel/dbus/dbus.kl"))] },
     StdPackage { path: "kachel/icons", files: &[("icons.kl", include_str!("../kachel/icons/icons.kl"))] },
     StdPackage { path: "kachel/apps", files: &[("apps.kl", include_str!("../kachel/apps/apps.kl"))] },
@@ -747,6 +761,30 @@ pub const INTRINSICS: &[Intrinsic] = &[
         native: Native::Clipboard(ClipboardOp::SetLimits),
         public: false,
         doc: "The action of `set_limits`: the limits of entries, of the bytes in all, and of one entry; a negative number counts as zero. The history is trimmed at once. Not allowed in a binding or `derived` value (E0510).",
+    },
+    Intrinsic {
+        package: "kachel/lock",
+        name: "claim_raw",
+        signature: "fn() -> bool",
+        native: Native::Lock(LockOp::Claim),
+        public: false,
+        doc: "The action of `screen`: true once per run, the first time; the second call gives W0029 and false. Outside `kachel lock` it is E0518. Not allowed in a binding or `derived` value (E0510).",
+    },
+    Intrinsic {
+        package: "kachel/lock",
+        name: "open_raw",
+        signature: "fn(string, Element) -> ()",
+        native: Native::Lock(LockOp::Open),
+        public: false,
+        doc: "The action of `screen`: opens the lock surface of the output named, over everything, with the root element. Not allowed in a binding or `derived` value (E0510).",
+    },
+    Intrinsic {
+        package: "kachel/lock",
+        name: "check_raw",
+        signature: "fn(string, fn(bool, string) -> ()) -> ()",
+        native: Native::Lock(LockOp::Check),
+        public: false,
+        doc: "The action of `check`: checks the password; the callback runs later as a handler with whether it was granted and the text of the refusal (empty when granted). Outside `kachel lock` it is E0518. Not allowed in a binding or `derived` value (E0510).",
     },
     Intrinsic {
         package: "kachel/brightness",

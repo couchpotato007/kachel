@@ -917,6 +917,11 @@ fn address(slot: usize) -> Result<String, String> {
     address_with(slot, |name| std::env::var(name).ok())
 }
 
+/// The address of the system bus, as `address` gives it: the one the tests set, or the socket of the machine.
+pub fn system_bus_address() -> String {
+    address(1).unwrap_or_default()
+}
+
 /// `address`, with the variables given by `var`.
 fn address_with(slot: usize, var: impl Fn(&str) -> Option<String>) -> Result<String, String> {
     let set = |name: &str| var(name).filter(|value| !value.is_empty());

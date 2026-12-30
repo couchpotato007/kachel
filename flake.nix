@@ -21,7 +21,8 @@
       # The run-time libraries: wgpu dlopens libvulkan, and wayland-sys dlopens libwayland-client at run time. The devshell
       # sets LD_LIBRARY_PATH to this list, and the `kachel` package puts it on the binary's run path (ADR 0065).
       # libpipewire-0.3 is dlopened by `kachel/audio` at its first use (ADR 0113), so it is not a needed library of the binary.
-      runtimeLibraries = pkgs: pkgs.lib.makeLibraryPath [ pkgs.vulkan-loader pkgs.wayland pkgs.libxkbcommon pkgs.pipewire ];
+      # libpam is opened by `kachel-lock` at the first check (ADR 0117); its modules (pam_exec, pam_permit, pam_deny) are the tests' services.
+      runtimeLibraries = pkgs: pkgs.lib.makeLibraryPath [ pkgs.vulkan-loader pkgs.wayland pkgs.libxkbcommon pkgs.pipewire pkgs.linux-pam ];
       # The pinned toolchain, for the devshell and the package.
       toolchain = pkgs: pkgs.rust-bin.stable.latest.default;
       # The `kachel` binary (`nix build .#kachel`). A run path lets it find the run-time libraries outside the devshell,
@@ -121,6 +122,8 @@
             # virtual devices, and wpctl and pw-cat drive them. The library itself is found at run time (runtimeLibraries).
             pkgs.pipewire
             pkgs.wireplumber
+            # libpam of the session lock (ADR 0117, #307): kachel-lock opens libpam.so.0 and the test modules.
+            pkgs.linux-pam
           ];
           # wgpu dlopens libvulkan and libwayland at run time.
           LD_LIBRARY_PATH = runtimeLibraries pkgs;

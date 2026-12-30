@@ -6,6 +6,7 @@ edition = "2021"
 [dependencies]
 calloop = "0.14"
 kachel-diag = { path = "../kachel-diag" }
+kachel-lock = { path = "../kachel-lock" }
 kachel-ir = { path = "../kachel-ir" }
 kachel-image = { path = "../kachel-image" }
 kachel-font = { path = "../kachel-font" }

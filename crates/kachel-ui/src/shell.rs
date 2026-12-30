@@ -261,6 +261,16 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         self.refused
     }
 
+    /// Whether a check of `kachel lock` was granted (ADR 0117): the run then ends unlocked.
+    pub fn lock_granted(&mut self) -> bool {
+        self.tree.runtime().lock_granted()
+    }
+
+    /// The proof of a granted check of `kachel lock`, given once: the unlock takes it (ADR 0117).
+    pub fn take_lock_granted(&mut self) -> Option<kachel_lock::Granted> {
+        self.tree.runtime().take_lock_granted()
+    }
+
     /// The absolute path of the program that runs, which `call.list` names (ADR 0111).
     pub fn set_program(&mut self, path: PathBuf) {
         self.program = Some(path);

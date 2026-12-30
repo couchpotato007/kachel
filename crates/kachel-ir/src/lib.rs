@@ -14,6 +14,7 @@ mod icons;
 mod interp;
 pub use interp::{shorten_overflow, MAX_DEPTH};
 mod json;
+pub mod lock;
 pub mod log;
 mod lower;
 mod memory;
@@ -55,7 +56,9 @@ mod verify_tests;
 use std::sync::Arc;
 
 pub use dbus::fake::{parse_fake_dbus, resolve_fake_dbus_paths, FakeCover, FakeDbus};
+pub use dbus::hint::LockedHint;
 pub use dbus::real::introspect;
+pub use dbus::real::system_bus_address;
 pub use event::{parse_fake_time, run_program, Clock, DetachedSession, Fake, PendingChange, Runtime, ServiceFakes};
 pub use fs::FakeFs;
 pub use hash::hash_function;
