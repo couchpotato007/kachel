@@ -1096,8 +1096,12 @@ fn set_change(
             }
             let Some(wake) = wake.borrow_mut().take() else { return };
             let cache = home.borrow_mut().take().unwrap_or_default();
-            *pending.borrow_mut() =
-                Some(kachel_jit::pending::Pending::start(Arc::clone(&program), entries.clone(), cache, wake));
+            // `turn:N` and `ask` wait for the compile, so it runs at the priority of the shell.
+            let compile = match at {
+                ChangeAt::Ready => kachel_jit::pending::Pending::start,
+                ChangeAt::Turn(_) | ChangeAt::Ask => kachel_jit::pending::Pending::start_awaited,
+            };
+            *pending.borrow_mut() = Some(compile(Arc::clone(&program), entries.clone(), cache, wake));
             started.update(|state| state.change = "compiling");
         })
     };

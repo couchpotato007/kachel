@@ -65,6 +65,7 @@ fn a_compile_cancelled_before_it_runs_gives_cancelled_and_the_cache_back() {
         Box::new(|| {}),
         Arc::new(AtomicBool::new(true)),
         crate::PROGRAM_STACK,
+        false,
     );
     let mut finished = pending.take();
     assert_eq!(outcome_name(&finished.outcome), "cancelled");
@@ -114,17 +115,28 @@ fn ready_is_true_once_the_wake_has_run_and_the_result_is_taken() {
     let _ = pending.take();
 }
 
+/// The nice value of the calling thread.
+fn own_nice() -> i64 {
+    let stat = std::fs::read_to_string("/proc/thread-self/stat").expect("the thread's stat");
+    let after = stat.rsplit(')').next().expect("the fields after the name");
+    after.split_whitespace().nth(16).expect("the nice field").parse().expect("a number")
+}
+
+/// The wake runs on the compile thread, so it tells the priority of the compile: nice 10 beside a shell that goes on, and
+/// the caller's own when the caller waits for the result.
 #[test]
-fn the_compile_thread_runs_at_nice_10() {
-    let nice = std::thread::spawn(|| {
-        crate::pending::lower_priority();
-        let stat = std::fs::read_to_string("/proc/thread-self/stat").expect("the thread's stat");
-        let after = stat.rsplit(')').next().expect("the fields after the name");
-        after.split_whitespace().nth(16).expect("the nice field").parse::<i64>().expect("a number")
-    })
-    .join()
-    .expect("the thread finishes");
-    assert_eq!(nice, 10);
+fn the_compile_thread_runs_at_nice_10_unless_it_is_awaited() {
+    for (start, expected) in [
+        (Pending::start as fn(_, _, _, _) -> Pending, 10),
+        (Pending::start_awaited as fn(_, _, _, _) -> Pending, own_nice()),
+    ] {
+        let program = Arc::new(compile("change-nice", SOURCE));
+        let entries = vec![index(&program, "make_adder")];
+        let (send, receive) = std::sync::mpsc::channel();
+        let wake: Box<dyn Fn() + Send> = Box::new(move || send.send(own_nice()).expect("the test waits"));
+        let _ = start(program, entries, JitCache::default(), wake).take();
+        assert_eq!(receive.recv().expect("the wake ran"), expected);
+    }
 }
 
 #[test]
@@ -151,8 +163,15 @@ fn a_thread_that_cannot_start_gives_an_error_result_at_once() {
     let program = Arc::new(compile("change-nostart", SOURCE));
     let entries = vec![index(&program, "make_adder")];
     // A stack that no mapping can hold: the thread cannot start.
-    let pending =
-        spawn(program, entries, JitCache::default(), Box::new(|| {}), Arc::new(AtomicBool::new(false)), usize::MAX / 2);
+    let pending = spawn(
+        program,
+        entries,
+        JitCache::default(),
+        Box::new(|| {}),
+        Arc::new(AtomicBool::new(false)),
+        usize::MAX / 2,
+        false,
+    );
     assert!(pending.ready(), "a thread that did not start is ready at once");
     match pending.take().outcome {
         Outcome::Failed(JitError::Panic(panic)) => assert_eq!(panic.code, "E0026", "{}", panic.message),
