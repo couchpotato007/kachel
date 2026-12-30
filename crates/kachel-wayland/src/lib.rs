@@ -6,6 +6,7 @@
 //! provides it, as Mesa's Wayland WSI does).
 
 mod app;
+mod lock;
 mod repeat;
 mod transfer;
 
@@ -22,6 +23,8 @@ use kachel_ui::{
     BackendEvent, Display, Keyboard, Paste, PopupDesc, Position, SurfaceBackend, SurfaceDesc, SurfaceId, Token,
     WindowDesc,
 };
+use lock::frame_fits;
+pub use lock::LockError;
 use niri_ipc::Output;
 use repeat::Repeat;
 use smithay_client_toolkit::activation::ActivationState;
@@ -33,6 +36,7 @@ use smithay_client_toolkit::registry::RegistryState;
 use smithay_client_toolkit::registry::SimpleGlobal;
 use smithay_client_toolkit::seat::keyboard::Modifiers;
 use smithay_client_toolkit::seat::SeatState;
+use smithay_client_toolkit::session_lock::SessionLockState;
 use smithay_client_toolkit::shell::wlr_layer::{
     Anchor as EdgeAnchor, KeyboardInteractivity, Layer, LayerShell, LayerSurface,
 };
@@ -40,6 +44,7 @@ use smithay_client_toolkit::shell::xdg::popup::Popup;
 use smithay_client_toolkit::shell::xdg::window::{Window, WindowDecorations};
 use smithay_client_toolkit::shell::xdg::{XdgPositioner, XdgShell, XdgSurface};
 use smithay_client_toolkit::shell::WaylandSurface;
+use smithay_client_toolkit::shm::Shm;
 use transfer::Transfers;
 use wayland_client::globals::registry_queue_init;
 use wayland_client::protocol::wl_surface;
@@ -254,21 +259,42 @@ impl WaylandBackend {
     /// Connects to the display named by `$WAYLAND_DISPLAY` and binds the globals the backend needs: the compositor, the
     /// layer shell, the seats and the outputs. The outputs are known when this returns.
     pub fn connect() -> Result<WaylandBackend, BackendError> {
-        let conn = Connection::connect_to_env().map_err(|e| match e {
-            // wayland-client loads libwayland-client.so when it connects (wayland-sys, feature `dlopen`).
-            wayland_client::ConnectError::NoWaylandLib => BackendError::Library(
-                "libwayland-client.so cannot be loaded, so the bars cannot open on the display: run inside `nix develop` \
-                 or use the `kachel` package (`nix build .#kachel`)"
-                    .to_string(),
-            ),
-            e => BackendError::Display(format!("there is no Wayland display: {e}")),
+        WaylandBackend::connect_display(false).map_err(LockError::into_backend)
+    }
+
+    /// The connection of `connect` (`locking` false) and of `connect_lock` (`locking` true). A lock binds the session lock
+    /// and `wl_shm` instead of needing the layer shell, which is then optional (ADR 0117). A display without the session
+    /// lock protocol is `Unsupported`. The outputs are known when this returns.
+    pub(crate) fn connect_display(locking: bool) -> Result<WaylandBackend, LockError> {
+        let conn = Connection::connect_to_env().map_err(|e| {
+            LockError::Backend(match e {
+                // wayland-client loads libwayland-client.so when it connects (wayland-sys, feature `dlopen`).
+                wayland_client::ConnectError::NoWaylandLib => BackendError::Library(
+                    "libwayland-client.so cannot be loaded, so the bars cannot open on the display: run inside `nix develop` \
+                     or use the `kachel` package (`nix build .#kachel`)"
+                        .to_string(),
+                ),
+                e => BackendError::Display(format!("there is no Wayland display: {e}")),
+            })
         })?;
         let (globals, mut queue) = registry_queue_init::<App>(&conn)
-            .map_err(|e| BackendError::Display(format!("the Wayland display failed: {e}")))?;
+            .map_err(|e| LockError::Backend(BackendError::Display(format!("the Wayland display failed: {e}"))))?;
         let qh = queue.handle();
-        let missing = |what: &str| BackendError::Display(format!("the Wayland display has no {what}"));
+        let missing =
+            |what: &str| LockError::Backend(BackendError::Display(format!("the Wayland display has no {what}")));
+        if locking {
+            let names: Vec<String> =
+                globals.contents().clone_list().into_iter().map(|global| global.interface).collect();
+            if !lock::has_global(&names, "ext_session_lock_manager_v1") {
+                return Err(LockError::Unsupported);
+            }
+        }
         let compositor = CompositorState::bind(&globals, &qh).map_err(|_| missing("wl_compositor"))?;
-        let layer_shell = LayerShell::bind(&globals, &qh).map_err(|_| missing("layer shell (zwlr_layer_shell_v1)"))?;
+        let layer_shell = if locking {
+            LayerShell::bind(&globals, &qh).ok()
+        } else {
+            Some(LayerShell::bind(&globals, &qh).map_err(|_| missing("layer shell (zwlr_layer_shell_v1)"))?)
+        };
         let transfers = Transfers::new(conn.as_fd());
         let mut app = App {
             registry_state: RegistryState::new(&globals),
@@ -276,6 +302,9 @@ impl WaylandBackend {
             seat_state: SeatState::new(&globals, &qh),
             compositor,
             layer_shell,
+            session_lock_state: locking.then(|| SessionLockState::new(&globals, &qh)),
+            shm: if locking { Shm::bind(&globals, &qh).ok() } else { None },
+            lock: None,
             xdg_shell: XdgShell::bind(&globals, &qh).ok(),
             seat: None,
             input_serial: None,
@@ -300,7 +329,9 @@ impl WaylandBackend {
         };
         // The first roundtrip gets the outputs and seats; the second gets the names and sizes that xdg-output sends after them.
         for _ in 0..2 {
-            queue.roundtrip(&mut app).map_err(|e| BackendError::Display(format!("the Wayland display failed: {e}")))?;
+            queue
+                .roundtrip(&mut app)
+                .map_err(|e| LockError::Backend(BackendError::Display(format!("the Wayland display failed: {e}"))))?;
         }
         app.events.clear();
         Ok(WaylandBackend { client: Client { conn, queue, app, next: 0 } })
@@ -352,9 +383,9 @@ impl SurfaceBackend for WaylandBackend {
     }
 
     fn open(&mut self, desc: &SurfaceDesc) -> Result<SurfaceId, String> {
-        // The lock screen is built in slice 3 of #307; until then no surface of it is made.
+        // The lock screen is the lock surface of its output, which `connect_lock` made (ADR 0117).
         if desc.anchor == kachel_ir::Anchor::Lock {
-            return Err("the lock screen is not built on this backend yet".to_string());
+            return self.open_lock(desc);
         }
         // Popups are `xdg_popup` surfaces of their parent (#119); bars and panels are layer surfaces (ADR 0073).
         if let Some(popup) = &desc.popup {
@@ -368,6 +399,9 @@ impl SurfaceBackend for WaylandBackend {
             return Err(format!("there is no output `{}` on the Wayland display", desc.output));
         };
         let qh = client.queue.handle();
+        let Some(layer_shell) = client.app.layer_shell.as_ref() else {
+            return Err("the compositor has no layer shell: bars cannot open".to_string());
+        };
         let surface = client.app.compositor.create_surface(&qh);
         surface.set_buffer_scale(buffer_scale(desc.scale));
         let (layer, namespace) = if desc.anchor == Anchor::All && desc.panel.is_none() {
@@ -375,7 +409,7 @@ impl SurfaceBackend for WaylandBackend {
         } else {
             (Layer::Top, NAMESPACE)
         };
-        let layer = client.app.layer_shell.create_layer_surface(&qh, surface, layer, Some(namespace), Some(&output));
+        let layer = layer_shell.create_layer_surface(&qh, surface, layer, Some(namespace), Some(&output));
         apply(&layer, &client.app.compositor, &layout_of(desc));
         // The first commit has no buffer: the compositor answers with the configure that allows the first frame.
         layer.commit();
@@ -410,6 +444,11 @@ impl SurfaceBackend for WaylandBackend {
         if let (Role::Window { window, .. }, Some(shown)) = (&bar.role, &desc.window) {
             describe(window, shown);
             bar.wl_surface().set_buffer_scale(buffer_scale(desc.scale));
+            return true;
+        }
+        // A lock surface keeps the size of its output; the scale goes with the next frame, as for the bars.
+        if let Role::Lock { scale, .. } = &mut bar.role {
+            *scale = buffer_scale(desc.scale);
             return true;
         }
         // A bar or a background follows its output: the compositor gives its size with a configure. The scale is sent
@@ -466,7 +505,15 @@ impl SurfaceBackend for WaylandBackend {
             bar.gpu = None;
         }
         let lender = client.app.bars.iter().find(|bar| bar.id == id).and_then(Bar::grab_parent);
+        // A lock surface stays on the screen while the session is locked: its black frame comes back (ADR 0117).
+        let lock_surface = client.app.bars.iter().find(|bar| bar.id == id).and_then(|bar| match &bar.role {
+            Role::Lock { surface, .. } => Some(surface.wl_surface().clone()),
+            _ => None,
+        });
         client.app.bars.retain(|bar| bar.id != id);
+        if let Some(surface) = lock_surface {
+            client.app.black_again(&surface);
+        }
         if let Some(lender) = lender {
             client.end_loan(lender);
         }
@@ -536,6 +583,17 @@ impl WaylandBackend {
         let wl: wl_surface::WlSurface = bar.wl_surface().clone();
         let window = wl.id().as_ptr().cast::<c_void>();
         let (width, height) = (list.width, list.height);
+        // A lock surface: its frame must have the configured size times its scale, or the compositor ends the client. A frame
+        // that does not fit waits (the damage stays) for the configure that comes.
+        let lock_scale = match &bar.role {
+            Role::Lock { scale, .. } => Some(*scale),
+            _ => None,
+        };
+        if let Some(scale) = lock_scale {
+            if !frame_fits((width, height), (bar.size.0 as u32, bar.size.1 as u32), scale) {
+                return Ok(false);
+            }
+        }
         let presented = with_gpu(
             || Gpu::for_wayland_display(display),
             |gpu| {
@@ -567,6 +625,10 @@ impl WaylandBackend {
                 gpu.render_into(list, fonts, &view, slot.format)?;
                 drop(view);
                 wl.damage_buffer(0, 0, width as i32, height as i32);
+                // The scale goes with the frame that has it (ADR 0032): the black frame of a lock surface is at scale 1.
+                if let Some(scale) = lock_scale {
+                    wl.set_buffer_scale(scale);
+                }
                 wl.frame(&qh, FrameCallbackData(wl.clone()));
                 gpu.present(texture);
                 Ok(true)
@@ -639,6 +701,7 @@ impl WaylandBackend {
         let parent_grabbed = match &parent.role {
             Role::Layer(_) | Role::Window { .. } => true,
             Role::Popup { grabbed, .. } => *grabbed,
+            Role::Lock { .. } => return Err("the lock screen has no popups".to_string()),
         };
         let surface = app.compositor.create_surface(&qh);
         surface.set_buffer_scale(buffer_scale(desc.scale));
@@ -659,6 +722,7 @@ impl WaylandBackend {
                 Popup::from_surface(Some(outer.xdg_surface()), &positioner, &qh, surface, &wm5)
                     .map_err(|e| format!("the popup cannot be made: {e}"))?
             }
+            Role::Lock { .. } => return Err("the lock screen has no popups".to_string()),
         };
         let mut grabbed = false;
         if popup.grab && parent_grabbed {

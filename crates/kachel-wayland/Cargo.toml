@@ -6,6 +6,8 @@ edition = "2021"
 [dependencies]
 calloop = "0.14.5"
 kachel-ir = { path = "../kachel-ir" }
+# The proof that the session may be unlocked (`Granted`, ADR 0117): only the check makes it.
+kachel-lock = { path = "../kachel-lock" }
 kachel-render = { path = "../kachel-render" }
 kachel-ui = { path = "../kachel-ui" }
 niri-ipc = "26.4.0"

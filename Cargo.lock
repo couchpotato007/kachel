@@ -1300,6 +1300,7 @@ version = "0.1.0"
 dependencies = [
  "calloop",
  "kachel-ir",
+ "kachel-lock",
  "kachel-render",
  "kachel-ui",
  "niri-ipc",
