@@ -30,3 +30,14 @@ through_toggle: inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/
 through_off_tree: inspect --socket {socket} --json tree
 through_again: inspect --socket {socket} click surface=panel-20 x=10 y=10
 through_done: inspect --socket {socket} --json tree
+# `shell.move_bar` (ADR 0120): `move` moves the bar to the bottom in place; the bar's surface stays, and the state of
+# the bar is kept: a click on `count` still counts. The TopRight panels are placed again at their margin, from the top.
+move_click: inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/21/0
+move_tree: inspect --socket {socket} --json tree
+move_count: inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/17/0
+move_count_tree: inspect --socket {socket} --json tree
+# `nothing` moves the bar to the edge it is on: nothing changes.
+nothing_click: inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/21/1
+nothing_tree: inspect --socket {socket} --json tree
+move_back: inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/21/0
+move_back_tree: inspect --socket {socket} --json tree

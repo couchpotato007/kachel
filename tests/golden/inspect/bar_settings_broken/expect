@@ -1,0 +1,31 @@
+# The mistake is told once, as a notification of the settings: its title and the reason of the file.
+step:start . [0].DbusCall.args[3].Str = "Settings not used"
+step:start . [0].DbusCall.args[4].Str = "clock must be \"24h\" or \"12h\", not \"13h\""
+step:start . [1].DbusCall = absent
+step:start . [2] = absent
+# The bar keeps its defaults: the 24 h clock.
+step:t0 #clock props.text = "10:00"
+# The window shows the reason, and "Replace the file" is there with no question.
+step:win #settings-problem children[0].props.text = "clock must be \"24h\" or \"12h\", not \"13h\""
+step:win #settings-replace children[0].props.text = "Replace the file"
+# While broken, the controls do nothing: no write, and the clock stays.
+step:files_try . [0] = absent
+step:clock_try #clock props.text = "10:00"
+step:win_try #settings-problem children[0].props.text = "clock must be \"24h\" or \"12h\", not \"13h\""
+# The first click asks; still nothing is written.
+step:win_ask #settings-replace children[0].props.text = "Sure?"
+step:files_ask . [0] = absent
+# The second click writes the defaults ("{}" with nothing changed), and the note goes.
+step:files_replace . [0].WriteFile.path = "/home/user/.config/kachel-bar/settings.json"
+step:files_replace . [0].WriteFile.text = "{}\n"
+step:win_good #settings-problem . = absent
+step:win_good #settings-replace . = absent
+# The window works again: a click on 12 h shows on the bar, and the file gets it.
+step:clock_12 #clock props.text = "10:00 AM"
+step:files_12 . [1].WriteFile.text = "{\n  \"clock\": \"12h\"\n}\n"
+# The controls are quiet while the file is broken, and not afterwards.
+step:win_try #settings-rows props.opacity = 0.4
+step:win_good #settings-rows props.opacity = 1.0
+# The reason of a refused write is shown above the rows (the refusal itself is in `run/bar_settings_refused`; here the state is set).
+step:win_good #settings-write-problem . = absent
+step:win_refused #settings-write-problem children[0].props.text = "refused"

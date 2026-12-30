@@ -4,7 +4,9 @@ component Bar({output})
   Text { text = output }
 end
 
--- The output DP-9 is not listed by the fake niri file, so no bar is opened (W0007).
+-- The output DP-9 is not listed by the fake niri file, so no bar is opened (W0007). `shell.move_bar` on DP-9 gives W0007 too,
+-- and moves nothing.
 pub fn main()
   shell.bar({output = "DP-9", anchor = Top, height = 30px}, Bar {output = "DP-9"})
+  shell.move_bar({output = "DP-9", from = Top, to = Bottom})
 end

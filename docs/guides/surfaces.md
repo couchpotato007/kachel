@@ -18,6 +18,14 @@ Bars on the outputs of a shell, and the `--headless` mode that renders them offs
   machine's GPU unless a `VK_*` driver variable is set (ADR 0066).
 - A surface is rendered only when a binding in its tree changed or it opens: an idle shell renders nothing.
 
+## Moving a bar: `shell.move_bar`
+
+`shell.move_bar({output = o, from = Top, to = Bottom})` (ADR 0120) moves the bars of `o` that are anchored to `from` to the
+other edge, in place: the bar keeps its surface, its tree, its `state`s, its hover and its open popups and panels. The panels
+of the output are placed again in the free area that the bar leaves. Nothing happens for `from` equal to `to` or for an output
+without such a bar; an unknown output gives W0007. Call it in a handler, such as `on_click`, not in a binding (E0510). A settings
+window that moves the bar calls it for each output; a bar that `shell.bar` opened later keeps the anchor it was opened with.
+
 ## Reacting to a change: `shell.on_change`
 
 An element shows a changed value by itself. When something is to be *done* at a change (write a file, call an action, set a

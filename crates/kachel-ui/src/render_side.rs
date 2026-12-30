@@ -584,6 +584,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
                     let scale = self.backend.render_scale(scale);
                     self.fit_bar(bar, (width, height), scale);
                 }
+                BarChange::Move { bar, anchor } => self.move_bar(bar, anchor),
                 BarChange::Close(bar) => self.close_bar(bar),
             }
         }
@@ -731,6 +732,23 @@ impl<B: SurfaceBackend> RenderSide<B> {
         let origin = self.origin_of(&desc);
         // A backend that cannot do it keeps the surface as it is.
         if !self.backend.resize(self.open[at].id, &desc) {
+            return;
+        }
+        let open = &mut self.open[at];
+        (open.desc, open.origin, open.must_present) = (desc, origin, true);
+        self.moving.insert(bar);
+    }
+
+    /// `shell.move_bar` (ADR 0120): the bar is anchored to `anchor` in place, with its surface, its name and its tree kept. Its
+    /// origin is the new edge, and it is drawn again with the free area of its output, which its panels and popups are placed
+    /// in. A backend that cannot move it keeps it where it is.
+    fn move_bar(&mut self, bar: BarId, anchor: Anchor) {
+        let Some(at) = self.open.iter().position(|open| open.bar == bar && open.kind == SurfaceKind::Bar) else {
+            return;
+        };
+        let desc = SurfaceDesc { anchor, ..self.open[at].desc.clone() };
+        let origin = self.origin_of(&desc);
+        if !self.backend.move_bar(self.open[at].id, &desc) {
             return;
         }
         let open = &mut self.open[at];

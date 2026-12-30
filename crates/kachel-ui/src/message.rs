@@ -71,6 +71,11 @@ pub(crate) enum BarChange {
         height: f32,
         scale: f32,
     },
+    /// `shell.move_bar`: the bar is anchored to `anchor` in place (ADR 0120).
+    Move {
+        bar: BarId,
+        anchor: Anchor,
+    },
     Close(BarId),
 }
 

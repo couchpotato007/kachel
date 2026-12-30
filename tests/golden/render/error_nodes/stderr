@@ -8,7 +8,7 @@ panic[E0510]: `time.after` is called in a binding or derived value, computed at 
   at <closure> (main.kl:31:17)
   at Timed (main.kl:31:3)
 panic[E0510]: `shell.activation_token` is called in a binding or derived value, computed at 72:3
-  at kachel/shell.activation_token (kachel/shell/shell.kl:62:3)
+  at kachel/shell.activation_token (kachel/shell/shell.kl:70:3)
   at asks (main.kl:67:3)
   at <closure> (main.kl:72:17)
   at Asks (main.kl:72:3)

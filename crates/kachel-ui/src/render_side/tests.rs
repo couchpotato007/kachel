@@ -2691,6 +2691,98 @@ fn a_fit_puts_a_bottom_bar_at_the_bottom_edge_of_its_new_size() {
     });
 }
 
+const TOP_BAR_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  Row { padding = 4px, Text { text = "bar" } }
+end
+
+pub fn main()
+  shell.each_output(fn(o)
+    shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name})
+  end)
+end
+"#;
+
+/// A move of a bar changes its edge in place (ADR 0120): it keeps its surface, its name and its tree, its description has
+/// the new anchor, and it sits at the new edge. Moving it back puts it at the top again.
+#[test]
+fn a_move_puts_a_bar_at_its_new_edge_in_place() {
+    with_source(TOP_BAR_PROGRAM, |shell| {
+        let (bar, id, name) = (shell.render.open[0].bar, shell.render.open[0].id, shell.render.open[0].name.clone());
+        assert_eq!(shell.render.open[0].origin, (0.0, 0.0));
+        let commit = Commit {
+            generation: shell.render.generation,
+            number: shell.render.committed + 1,
+            bars: vec![BarChange::Move { bar, anchor: Anchor::Bottom }],
+            ..Default::default()
+        };
+        shell.render.commit(commit);
+        let open = &shell.render.open[0];
+        assert_eq!(open.id, id, "the bar keeps its surface");
+        assert_eq!(open.name, name, "the bar keeps its name");
+        assert_eq!(open.desc.anchor, Anchor::Bottom, "the description has the new anchor");
+        assert_eq!((open.desc.width, open.desc.height), (1920.0, 30.0), "the size stays");
+        assert_eq!(open.origin, (0.0, 1080.0 - 30.0), "the bar sits at the bottom edge");
+        assert!(open.view.root().is_some(), "the nodes of the bar are kept");
+        shell.frame();
+        let commit = Commit {
+            generation: shell.render.generation,
+            number: shell.render.committed + 1,
+            bars: vec![BarChange::Move { bar, anchor: Anchor::Top }],
+            ..Default::default()
+        };
+        shell.render.commit(commit);
+        assert_eq!(shell.render.open[0].origin, (0.0, 0.0), "moved back, the bar is at the top again");
+        assert_eq!(shell.render.open[0].desc.anchor, Anchor::Top);
+    });
+}
+
+const POPUP_BAR_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  Box { padding = 4px, Text { text = "bar" }, Popup { placement = Below, Text { text = "menu", padding = 8px } } }
+end
+
+pub fn main()
+  shell.each_output(fn(o)
+    shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name})
+  end)
+end
+"#;
+
+/// A popup of a bar that moves to the bottom edge is placed again in the moved bar's free area: below the box it no longer
+/// fits on the output, so it flips above it (ADR 0120).
+#[test]
+fn a_move_places_the_popup_of_the_bar_again() {
+    with_source(POPUP_BAR_PROGRAM, |shell| {
+        let bar = shell.render.open[0].bar;
+        let popup_y = |shell: &Shell<'_, '_, Headless>| {
+            shell
+                .render
+                .open
+                .iter()
+                .find_map(|open| match open.kind {
+                    SurfaceKind::Popup { position: (_, y), .. } => Some(y),
+                    _ => None,
+                })
+                .expect("the popup is open")
+        };
+        let below = popup_y(shell);
+        assert!(below > 0.0, "below the box at the top: {below}");
+        let commit = Commit {
+            generation: shell.render.generation,
+            number: shell.render.committed + 1,
+            bars: vec![BarChange::Move { bar, anchor: Anchor::Bottom }],
+            ..Default::default()
+        };
+        shell.render.commit(commit);
+        shell.frame();
+        let above = popup_y(shell);
+        assert!(above < 0.0, "above the box at the bottom edge: {above}");
+    });
+}
+
 /// A hot reload reuses the background of its output for the new background, and the bar for the new bar, and never the
 /// bar for the background (ADR 0034, ADR 0091).
 #[test]

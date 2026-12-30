@@ -218,6 +218,11 @@ pub trait SurfaceBackend {
     fn resize(&mut self, _id: SurfaceId, _desc: &SurfaceDesc) -> bool {
         false
     }
+    /// Moves an open bar to the anchor of `desc` in place (ADR 0120): its surface, its size and its contents stay. False when
+    /// it cannot; the bar then stays where it is.
+    fn move_bar(&mut self, _id: SurfaceId, _desc: &SurfaceDesc) -> bool {
+        false
+    }
     /// The scale the open window `id` is drawn at, once the compositor told one: a window can be on another output than its bar
     /// (ADR 0099). None: the scale it was opened with.
     fn window_scale(&self, _id: SurfaceId) -> Option<f32> {
@@ -360,6 +365,11 @@ impl SurfaceBackend for Headless {
     fn resize_window(&mut self, id: SurfaceId, size: (f32, f32)) -> bool {
         self.sizes.insert(id, size);
         true
+    }
+
+    fn move_bar(&mut self, id: SurfaceId, desc: &SurfaceDesc) -> bool {
+        // The anchor is not a size: the surface keeps the size it has (ADR 0120).
+        self.sizes.contains_key(&id) && desc.is_bar()
     }
 
     fn close(&mut self, id: SurfaceId) {

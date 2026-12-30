@@ -14,6 +14,7 @@ component Bar({output})
   state shown = false
   state through = true
   state through_taps = 0
+  state at_bottom = false
   Column { padding = 4px,
     -- Positions, one panel each, all open at once.
     Text { text = "bar" },
@@ -95,6 +96,15 @@ component Bar({output})
     -- not count; the toggle in the top line sets `through` to false, and then the same click counts.
     Panel { position = TopLeft, id = "through", click_through = through,
       Box { id = "through-box", width = 40px, height = 20px, on_click = fn() through_taps = through_taps + 1 end },
+    },
+    -- `shell.move_bar` (ADR 0120): `move` moves the bar to the bottom edge and back, in place: the surface and `counts` stay,
+    -- and the TopRight panels are placed again. `nothing` moves the bar from its edge to the same edge: nothing happens.
+    Row { padding = 4px,
+      Text { id = "move", text = "move", on_click = fn()
+        if at_bottom then shell.move_bar({output = output, from = Bottom, to = Top}) else shell.move_bar({output = output, from = Top, to = Bottom}) end
+        at_bottom = not at_bottom
+      end },
+      Text { id = "nothing", text = "nothing", on_click = fn() shell.move_bar({output = output, from = Top, to = Top}) end },
     },
   }
 end

@@ -1,0 +1,41 @@
+start: 24h top toast 5 low 20 very 10
+  problem none
+  write 
+start file: cannot read /home/user/.config/kachel-bar/settings.json: there is no such file
+set: 12h top toast 9 low 20 very 10
+  problem none
+  write 
+set file: {
+  "clock": "12h",
+  "toast_seconds": 9
+}
+
+limits: 12h bottom toast 9 low 11 very 10
+  problem none
+  write 
+limits file: {
+  "clock": "12h",
+  "bar": "bottom",
+  "toast_seconds": 9,
+  "battery_low": 11
+}
+
+by hand: 24h top toast 5 low 20 very 10
+  problem none
+  write 
+notify: $: invalid JSON at line 1 column 9: EOF while parsing a value
+broken: 24h top toast 5 low 20 very 10
+  problem $: invalid JSON at line 1 column 9: EOF while parsing a value
+  write 
+broken setter: 24h top toast 5 low 20 very 10
+  problem $: invalid JSON at line 1 column 14: EOF while parsing a string
+  write 
+broken setter file: { "bar": "left
+replaced: 24h top toast 5 low 20 very 10
+  problem none
+  write 
+replaced file: {}
+
+good again: 24h top toast 9 low 20 very 10
+  problem none
+  write 

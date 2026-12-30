@@ -275,6 +275,8 @@ pub enum FsOp {
 pub enum ShellOp {
     /// `bar_raw(output, anchor, height, root)`: opens a bar on the output with the root element; `anchor` is its tag.
     Bar,
+    /// `move_bar_raw(output, from, to)`: moves the bars of the output at the edge `from` to the edge `to`, in place (ADR 0120).
+    MoveBar,
     /// `each_output_raw(callback)`: calls the callback for every output, and again when one appears.
     EachOutput,
     /// `on_change_raw(read, f)`: calls `f` as a handler with each new value of `read()`.
@@ -1105,6 +1107,14 @@ pub const INTRINSICS: &[Intrinsic] = &[
         native: Native::Shell(ShellOp::Bar),
         public: false,
         doc: "The action of `bar`, `background` and `window`: opens a surface on the output named, anchored to the edge (0 top, 1 bottom, 2 all edges: a background, 3 no surface: the windows of the element), with the height of a bar and the root element. A surface of an unknown output is not opened (W0007). Not allowed in a binding or `derived` value (E0510).",
+    },
+    Intrinsic {
+        package: "kachel/shell",
+        name: "move_bar_raw",
+        signature: "fn(string, int, int) -> ()",
+        native: Native::Shell(ShellOp::MoveBar),
+        public: false,
+        doc: "The action of `move_bar`: moves the bars of the output that are anchored to the edge `from` (0 top, 1 bottom) to the edge `to`, in place: they keep their surface, their tree and their state. An output that is not known gives W0007. Not allowed in a binding or `derived` value (E0510).",
     },
     Intrinsic {
         package: "kachel/shell",

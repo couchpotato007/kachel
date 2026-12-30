@@ -185,11 +185,11 @@ component SoundPanel({close})
   -- arrows reach its sliders without a click into it. It is a clear margin around the card, wide enough for the card's shadow
   -- and its slide; it stays one surface while PipeWire goes and comes (it is resized in place).
   Panel {
-    position = TopRight, keyboard = OnDemand, on_dismiss = close,
-    padding_top = 8px, padding_right = 8px, padding_bottom = 40px, padding_left = 24px,
+    position = panel_corner(), keyboard = OnDemand, on_dismiss = close,
+    padding_top = panel_pad_top(8px, 40px), padding_right = 8px, padding_bottom = panel_pad_bottom(8px, 40px), padding_left = 24px,
     opacity = 1.0 ~ Ease(200ms), translate_y = 0px ~ Ease(200ms),
-    starting = { opacity = 0.0, translate_y = -8px },
-    exiting = { opacity = 0.0, translate_y = -8px },
+    starting = { opacity = 0.0, translate_y = panel_drop() },
+    exiting = { opacity = 0.0, translate_y = panel_drop() },
     Column {
       id = "sound-panel", width = pix(sound_panel_w), padding = 12px, gap = 8px, radius = 8px,
       paint = [

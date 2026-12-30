@@ -421,6 +421,12 @@ component ControlSession({id, name, label, w})
     press = fn() control_session(name) end }
 end
 
+--- The button "Settings": the control center closes, and the settings window opens (#306, `preferences.kl`).
+fn control_settings()
+  control_close()
+  preferences_show()
+end
+
 --- The sound of the default output: a heading, and its slider with the mute; without an output, the reason in its place.
 component ControlSound({})
   derived out = audio.output()
@@ -1221,11 +1227,11 @@ component ControlPanel({close})
   derived bt_on = bluetooth.on()
   derived bt_detail = bluetooth_detail()
   Panel {
-    position = TopRight, keyboard = OnDemand, on_dismiss = close, on_key = fn(k) control_key(k.name) end,
-    padding_top = 8px, padding_right = 8px, padding_bottom = 40px, padding_left = 24px,
+    position = panel_corner(), keyboard = OnDemand, on_dismiss = close, on_key = fn(k) control_key(k.name) end,
+    padding_top = panel_pad_top(8px, 40px), padding_right = 8px, padding_bottom = panel_pad_bottom(8px, 40px), padding_left = 24px,
     opacity = 1.0 ~ Ease(200ms), translate_y = 0px ~ Ease(200ms),
-    starting = { opacity = 0.0, translate_y = -8px },
-    exiting = { opacity = 0.0, translate_y = -8px },
+    starting = { opacity = 0.0, translate_y = panel_drop() },
+    exiting = { opacity = 0.0, translate_y = panel_drop() },
     Column {
       id = "control", width = pix(control_w), padding = 12px, gap = 10px, radius = 8px,
       paint = [
@@ -1267,6 +1273,9 @@ component ControlPanel({close})
             ControlSession { id = "control-restart", name = "restart", label = "Restart", w = 74 },
             ControlSession { id = "control-power-off", name = "power_off", label = "Power off", w = 75 },
           },
+          -- The settings window (#306) is one row below the session buttons, over the full width. It closes this panel.
+          ControlButton { id = "control-settings", label = "Settings", w = 316, asking = false,
+            press = fn() control_settings() end },
         },
       end,
       if control_page == "power" then
