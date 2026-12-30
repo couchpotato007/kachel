@@ -1,0 +1,14 @@
+# The page opens with Cafe connected: its row says so, and Home is saved and not connected (nothing at its right).
+step:open_tree #network-state-Cafe props.text = "Connected"
+step:open_tree #network-state-Home . = absent
+step:before_log . [0] = absent
+# Still Cafe while the switch has not begun (the device is at 100 with Cafe's connection).
+step:mid_tree #network-state-Cafe props.text = "Connected"
+# Home's row connects it, once: one ActivateConnection, for the saved connection of Home (Settings/1).
+step:after_log . [0].DbusCall.args[0].Path = "/org/freedesktop/NetworkManager/Settings/1"
+step:after_log . [1] = absent
+# After the switch: Home is connected, Cafe is not, and no problem text is shown (30 with reason 60 is no failure).
+step:done_tree #network-state-Home props.text = "Connected"
+step:done_tree #network-state-Cafe . = absent
+step:done_tree #network-problem . = absent
+step:done_tree #network-orphan . = absent

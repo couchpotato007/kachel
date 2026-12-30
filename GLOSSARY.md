@@ -10,8 +10,8 @@
 - **Backlight**: the light of a built-in display panel, which the kernel lists in `/sys/class/backlight`, with its level and maximum. `kachel/brightness` sets it through logind. Not an *external monitor* brightness (DDC/CI), which the package does not reach.
 - **Binding**: a property expression in an element that reads state, a derived value or a source; re-evaluated when
   a dependency changes. Only this meaning: the connection to a system component is a *service*, not a binding.
-- **Bytes**: the opaque type of a payload that is an array of bytes from a service (`ay` on the bus), with its length and no text
-  reading: not `Array[int]` and not a string. Only services make one; `Regex` is the same kind of type.
+- **Bytes**: the opaque type of a payload that is an array of bytes (`ay` on the bus), with its length, and its text when it is UTF-8
+  (`dbus.text_of`): not `Array[int]` and not a string. Services make one, and `dbus.bytes_of` makes one from a text; `Regex` is the same kind of type.
 - **Clipboard history**: the texts and pictures that were on the clipboard, kept in memory while the shell runs (ADR 0115); `kachel/clipboard`
   lists and changes it. Not the *clipboard*, which is the one current content.
 - **Component**: a named, reusable piece of UI that takes props and produces an element tree, with its own scope.

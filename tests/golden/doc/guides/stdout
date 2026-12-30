@@ -20,4 +20,5 @@ apps           `kachel/apps` lists the programs that are installed, from their d
 audio          `kachel/audio` lists the outputs and the microphones of PipeWire, their defaults and volumes, and the streams of the applications (ADR 0113, #287), and sets their volumes, mutes and defaults (#288).
 brightness     `kachel/brightness` lists the displays that the kernel lists as a backlight (`/sys/class/backlight`), with their value, and sets their level (ADR 0114, #291).
 clipboard      `kachel/clipboard` keeps the history of what was copied while the shell runs: texts and pictures, newest first, in memory only.
-control        The example shell `examples/bar` has a control center: a click on the button in the bar (before the clock) opens a panel with the battery, the power profile, the sound, the brightness and the session actions (#300).
+control        The example shell `examples/bar` has a control center: a click on the button in the bar (before the clock) opens a panel with the battery, the Wi-Fi, the power profile, the sound, the brightness and the session actions (#300, #301).
+network        The example shell `examples/bar` has a network button, a Wi-Fi tile and a network page in its control center (#301).

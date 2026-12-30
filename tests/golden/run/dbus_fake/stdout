@@ -1,3 +1,6 @@
+text some [héllo🙂]
+text some []
+length 6
 sent
 kinds 1: Bool(true)
 kinds 2: Byte(7)
@@ -37,6 +40,7 @@ arguments 15: Dict("s", "v", [(Str("title"), Variant(Str("song")))])
 arguments 16: Struct([Int32(1), Str("x")])
 arguments 17: Variant(Int64(9))
 arguments 18: Fd(2)
+answer text none
 record 3 count 2 array 2 3
 match 3
 fail org.example.Error.Busy: try later

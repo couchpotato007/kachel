@@ -83,3 +83,22 @@ Points 2 to 4 stay as they are.
   `on_key` handles Escape, which also works without a focused node.
 - Finding: a panel opened by `kachel call control toggle` or by a click has no focused node at first; the first Tab
   reaches the first tile (golden `inspect/bar_control`, nested niri test).
+
+## Built (#301)
+- The network is the package `examples/bar/network` (NetworkManager over `kachel/dbus`), the bar's button `examples/bar/network.kl`,
+  and the Wi-Fi tile and the network page in `control.kl`. Nothing was added to Kachel for it except the two functions of
+  `kachel/dbus` below. Its guide is `docs/guides/network.md`; cases: `inspect/bar_network`, `_bare`, `_switch`, the run cases
+  `run/bar_network_*` and `test/bar_network`.
+- What the example had to work around:
+  - The saved connections give their values only by the method `GetSettings`, not as properties, so each one is read by a call.
+  - `shell.on_change` tells only the changes after its registration: `start` reads the saved connections once, then follows them.
+  - The `Id` of an active connection is not always the SSID ("Home 1" for "Home"): the joining network is found by the saved
+    connection of its active connection.
+  - An SSID is bytes (`ay`), not text: `kachel/dbus` gained `text_of` (the text when the bytes are UTF-8, else `None`) and
+    `bytes_of` (the bytes of a text). That is the one change to Kachel for #301, decided by Claude, for review.
+  - NetworkManager's device states carry the outcome: 120 is a failure with its reason, 110 to 30 (reason 60) to 40 to 100 is a switch
+    between two networks and no failure; a VPN ended by the user (reason 2) is no failure either.
+- Decided by Claude, for review: an unknown network is not connected (#303 does that); an enterprise network
+  that is not saved is shown but not supported; a problem whose row is gone is shown at the end of the page; the page scans every 15 s while it is open; the
+  Wi-Fi tile shows the network it is connected to, and a machine without Wi-Fi shows the cable in its place.
+- Not done: no pulsing of the bars while joining (they are unlit), no VPN passwords, no hidden or non-UTF-8 names in the list.

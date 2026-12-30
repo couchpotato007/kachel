@@ -63,6 +63,18 @@ The control center of M15 is Kachel code over `kachel/dbus` (ADR 0089, "Amended 
   the call that answered it.
 - Holding does not keep the run alive: a run with a held descriptor and no timer ends as before.
 
+## Built (#301)
+- Decided by Claude, for review. The language cannot reach the bytes of a `Bytes` value: `bytes_len` was its only read. A
+  Wi-Fi name is `ay` (`Ssid`), so it could not be read or sent as text. Two public functions of `kachel/dbus` are added:
+  `text_of(b: Bytes): Option[string]`, the text when the bytes are valid UTF-8 (the empty text too), else `None` (no lossy
+  form), and `bytes_of(text: string): Bytes`, the UTF-8 bytes of a text, to send as `ay`.
+- Both are pure: they are allowed in a binding and a `derived` value. The natives are the private `text_ok_raw`, `text_raw`
+  and `bytes_raw` (the `Option` is built in `dbus.kl`), with the same memory rules as `bytes_len` and as the text of a
+  string argument.
+- No `bytes` module: nothing else needs one yet. The test is `tests/golden/run/dbus_fake` (text, empty, UTF-8 and an
+  invalid answer), `a_text_and_its_bytes_leave_no_object_alive_on_either_backend` (the leak check), and
+  `bytes_of_sends_the_utf8_bytes_of_the_text_as_an_argument` (the fake log holds the UTF-8 of `ñ`).
+
 ## Alternatives
 - **`bluetoothctl` and `systemd-inhibit` as processes:** a pairing dialogue over the text of a CLI tool is fragile, and `std/proc` cannot end
   a process, so the delay could not be released.

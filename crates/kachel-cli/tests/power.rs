@@ -31,8 +31,8 @@ pub fn main()
 end
 "#;
 
-/// The program of the control center's two clicks on "Log out" (#300): the first one asks, the second one acts.
-const PROGRAM_TWICE: &str = r#"import "power"
+/// The program of the session button "Log out" of the control center after its question (#300).
+const PROGRAM_SESSION: &str = r#"import "power"
 
 fn show(r: Result[(), string])
   match r
@@ -42,9 +42,7 @@ fn show(r: Result[(), string])
 end
 
 pub fn main()
-  let ask = power.session_click("", "log_out", show)
-  print("asked {ask}")
-  power.session_click(ask, "log_out", show)
+  power.run_session("log_out", show)
 end
 "#;
 
@@ -102,15 +100,15 @@ fn log_out_runs_niri_msg_quit_with_skip_confirmation_and_answers_ok() {
     );
 }
 
-/// The first click on "Log out" only asks: niri is not run. The second click runs it once, and its answer comes.
+/// What the control center calls after the second click on "Log out" runs niri once, and its answer comes.
 #[test]
-fn the_second_click_on_log_out_runs_niri_once() {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("power_twice_{}", std::process::id()));
+fn the_session_button_log_out_runs_niri_once() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("power_session_{}", std::process::id()));
     let script = format!("#!/bin/sh\necho run >> '{}'\nexit 0\n", dir.join("bin/runs.txt").display());
-    let (dir, bin) = setup_program("twice", &script, PROGRAM_TWICE);
+    let (dir, bin) = setup_program("session", &script, PROGRAM_SESSION);
     let (out, code) = run(&dir, &bin);
     assert_eq!(code, 0, "the run ends normally: {out}");
-    assert_eq!(out, "asked log_out\nanswer ok\n", "the first click asks, the second one answers");
+    assert_eq!(out, "answer ok\n", "the action answers");
     assert_eq!(fs::read_to_string(bin.join("runs.txt")).expect("niri was run").lines().count(), 1, "niri runs once");
 }
 

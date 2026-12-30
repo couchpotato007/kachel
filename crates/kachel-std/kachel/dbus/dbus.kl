@@ -146,6 +146,17 @@ pub fn as_bytes(value: Value): Option[Bytes]
   end
 end
 
+--- The text of the bytes `b` when they are valid UTF-8 (the empty text too), else `None`. No lossy form: a name that is not
+--- UTF-8 is `None`.
+pub fn text_of(b: Bytes): Option[string]
+  if text_ok_raw(b) then Some(text_raw(b)) else None end
+end
+
+--- The UTF-8 bytes of a text, as a `Bytes` value: what a text sent as `ay` (a Wi-Fi name, for one) is.
+pub fn bytes_of(text: string): Bytes
+  bytes_raw(text)
+end
+
 --- A source of a property: the value, or `None` while it is not read yet, the service is not on the bus, or it has no such
 --- property. The source follows the service: when the service goes the value is `None`, and when it returns it is read
 --- again. Reading it does not start a service, and it may be read in a binding or a `derived` value.

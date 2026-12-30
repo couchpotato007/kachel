@@ -1,0 +1,91 @@
+import "network"
+import "std/color"
+import "std/math"
+import "std/option"
+import "theme"
+
+-- The network button of the example bar (#301, `network/network.kl`): between the sound and the battery, in the row only while
+-- NetworkManager is on the system bus. Its symbol shows the link: the Wi-Fi bars (filled up to the bars of the network, the rest
+-- faint), a plug for a cable, the empty bars with a slash when offline, and the empty bars while Wi-Fi is joining a network. A
+-- click opens the control center on this output with its page "network"; a second click closes it.
+
+-- The symbol is 14 x 14 px; its shapes are on whole pixels, so they stay sharp at every scale.
+
+--- The box of a rectangle `hx` by `hy` half-sizes around `(cx, cy)`, as the coverage of the pixel at `q` (the distance of its
+--- centre from the middle of the symbol, 0.5 px wide edges).
+fn box_cover(q: Vec2, cx: float, cy: float, hx: float, hy: float): float
+  math.clamp(0.5 - max(math.fabs(q.x - cx) - hx, math.fabs(q.y - cy) - hy), 0.0, 1.0)
+end
+
+--- The symbol of the link: the four Wi-Fi bars (`bars` of them filled, the rest at 30 %), or a plug (`cable` above 0.5), with a
+--- slash over it when `slash` is above 0.5.
+fn network_shape(input, p: {color: Vec4, bars: float, cable: float, slash: float}): Vec4
+  let q = input.pos - input.size / 2.0
+  -- The four bars: 2 px wide, 1 px apart, rising 3, 6, 9 and 12 px above the bottom edge (13 px).
+  let a1 = if p.bars >= 1.0 then 1.0 else 0.3 end
+  let a2 = if p.bars >= 2.0 then 1.0 else 0.3 end
+  let a3 = if p.bars >= 3.0 then 1.0 else 0.3 end
+  let a4 = if p.bars >= 4.0 then 1.0 else 0.3 end
+  let wifi = max(max(box_cover(q, -5.0, 4.5, 1.0, 1.5) * a1, box_cover(q, -2.0, 3.0, 1.0, 3.0) * a2),
+    max(box_cover(q, 1.0, 1.5, 1.0, 4.5) * a3, box_cover(q, 4.0, 0.0, 1.0, 6.0) * a4))
+  -- The plug: two prongs of 1 px and a body of 10 x 7 px.
+  let plug = max(max(box_cover(q, -2.5, -4.5, 0.5, 1.5), box_cover(q, 2.5, -4.5, 0.5, 1.5)), box_cover(q, 0.0, 0.5, 5.0, 3.5))
+  let icon = if p.cable > 0.5 then plug else wifi end
+  let slash = math.clamp(1.25 - math.fabs(q.x - q.y) / 1.41421, 0.0, 1.0) * p.slash
+  p.color * math.clamp(max(icon, slash), 0.0, 1.0)
+end
+
+--- The Wi-Fi bars of a link: the bars of the network it is connected to, none for the others.
+fn net_bars(l: network.Link): int
+  match l
+    network.Wifi(w) => w.bars
+    _ => 0
+  end
+end
+
+--- Whether the link is a cable.
+fn net_cable(l: network.Link): bool
+  match l
+    network.Cable => true
+    _ => false
+  end
+end
+
+--- Whether the link is offline, which the symbol shows with a slash.
+fn net_offline(l: network.Link): bool
+  match l
+    network.Offline => true
+    _ => false
+  end
+end
+
+--- Whether the symbol is quiet: offline, or joining a network (no bars are lit then).
+fn net_quiet(l: network.Link): bool
+  match l
+    network.Wifi(_) => false
+    network.Cable => false
+    _ => true
+  end
+end
+
+--- The network button: its symbol, with the look of the other buttons of the bar. It is in the bar only while the link is known.
+component Net({output})
+  derived link = option.unwrap_or(network.link(), network.Offline)
+  derived bars = net_bars(link)
+  derived cable = net_cable(link)
+  derived slash = net_offline(link)
+  derived quiet = net_quiet(link)
+  Box {
+    id = "network-button", padding_x = 6px, height = 22px, radius = 4px, justify = Center, align = Center,
+    paint = [Fill(theme.colors.button)] ~ theme.glide,
+    hover = { paint = [Fill(color.lighter(theme.colors.button, 0.12))] },
+    on_click = fn()
+      if control_shown_on(output) and control_page == "network" then control_close() else control_open_page(output, "network") end
+    end,
+    Box {
+      id = "network-symbol", width = pix(14), height = pix(14),
+      paint = [Shader(network_shape, {color = if quiet then theme.colors.quiet else theme.colors.text end,
+        bars = float(bars), cable = if cable then 1.0 else 0.0 end, slash = if slash then 1.0 else 0.0 end})] ~ theme.glide,
+    },
+  }
+end

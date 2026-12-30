@@ -5,6 +5,7 @@ import "std/color"
 import "std/math"
 import "std/option"
 import "std/time"
+import "network"
 import "power"
 import "theme"
 
@@ -245,6 +246,8 @@ component Bar({output})
   -- The media of the current player sits left of the tray, and is in the row only while a player plays (#273).
   derived media_on = has_media()
   derived battery_on = option.is_some(power.battery())
+  -- The network button is in the row only while NetworkManager is on the bus (#301, `network.kl`).
+  derived net_on = option.is_some(network.link())
   Row {
     padding = 4px, justify = Between, align = Center,
     paint = [Gradient(ToRight, [theme.colors.ground, theme.colors.ground_end]),
@@ -258,6 +261,7 @@ component Bar({output})
       if media_on then Media { output = output } end,
       if tray_on then Tray { output = output } end,
       Sound { output = output },
+      if net_on then Net { output = output } end,
       if battery_on then Battery { output = output } end,
       Bell { output = output },
       Control { output = output },

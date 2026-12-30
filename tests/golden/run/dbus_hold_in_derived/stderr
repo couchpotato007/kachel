@@ -1,4 +1,4 @@
 panic[E0510]: `dbus.hold` is called in a binding or derived value, computed at 4:1
-  at kachel/dbus.hold (kachel/dbus/dbus.kl:214:3)
+  at kachel/dbus.hold (kachel/dbus/dbus.kl:225:3)
   at <closure> (main.kl:4:16)
   at kept (main.kl:4:1)

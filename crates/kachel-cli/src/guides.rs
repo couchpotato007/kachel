@@ -27,4 +27,5 @@ pub const GUIDES: &[(&str, &str)] = &[
     ("brightness", include_str!("../../../docs/guides/brightness.md")),
     ("clipboard", include_str!("../../../docs/guides/clipboard.md")),
     ("control", include_str!("../../../docs/guides/control.md")),
+    ("network", include_str!("../../../docs/guides/network.md")),
 ];

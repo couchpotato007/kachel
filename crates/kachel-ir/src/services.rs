@@ -459,6 +459,17 @@ pub fn dbus_op<H: ServiceHost>(
             let len = unsafe { rt::bytes_get(args[0].words()[0]) }.len();
             Ok(Owned::new(vec![len as u64], rt::type_info(&Ty::Int)))
         }
+        DbusOp::TextOk => {
+            // SAFETY: the word is the argument of type `Bytes`, a live object while `args` lives.
+            let payload = unsafe { rt::bytes_get(args[0].words()[0]) };
+            Ok(words::owned_bool(std::str::from_utf8(payload).is_ok()))
+        }
+        DbusOp::Text => {
+            // SAFETY: the word is the argument of type `Bytes`, a live object while `args` lives.
+            let payload = unsafe { rt::bytes_get(args[0].words()[0]) };
+            Ok(words::owned_str(std::str::from_utf8(payload).unwrap_or("")))
+        }
+        DbusOp::BytesOf => Ok(Owned::new(vec![rt::bytes_new(text(&args[0]).as_bytes())], rt::type_info(&Ty::Bytes))),
         DbusOp::Property => {
             let cell = match open_source(h, caller, &args, span) {
                 Some(cell) => cell,

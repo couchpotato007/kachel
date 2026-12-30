@@ -164,3 +164,100 @@ end
         assert!(lines[1].starts_with("{\"DbusCall\":"), "{backend}: the call second: {}", lines[1]);
     }
 }
+
+/// `bytes_of` (#301): a text sent as `ay` goes out as its UTF-8 bytes. `ñ` is C3 B1, which the log writes in base64.
+#[test]
+fn bytes_of_sends_the_utf8_bytes_of_the_text_as_an_argument() {
+    let program = r#"import "kachel/dbus"
+
+pub fn main()
+  dbus.call({bus = dbus.Session, service = "org.example.A", path = "/org/example/A", interface = "org.example.Iface"},
+    "Echo", [dbus.Bytes(dbus.bytes_of("ñ"))], fn(r) print("answered") end)
+end
+"#;
+    for backend in PROGRAM_BACKENDS {
+        let dir = scratch("bytes_of", backend, &[("main.kl", program), ("fake.json", FAKE)]);
+        let log = dir.join("actions.jsonl");
+        let _ = fs::remove_file(&log);
+        let output = common::kachel()
+            .args(["run"])
+            .with_backend(backend)
+            .args(["--fake", "dbus=fake.json", "--fake-log", "actions.jsonl", "main.kl"])
+            .current_dir(&dir)
+            .output()
+            .expect("kachel runs");
+        assert!(output.status.success(), "{backend}: the run succeeds: {}", String::from_utf8_lossy(&output.stderr));
+        assert_eq!(String::from_utf8_lossy(&output.stdout), "answered\n", "{backend}");
+        let recorded = fs::read_to_string(&log).expect("the log exists");
+        assert!(
+            recorded.contains("\"args\":[{\"Bytes\":\"w7E=\"}]"),
+            "{backend}: the UTF-8 bytes are sent: {recorded}"
+        );
+    }
+}
+
+/// The calls that the network package sends (#301), read from the fake's log of its golden case: the case runs as it is,
+/// and its log goes to a file of the test directory, so that the case directory keeps no log to append to.
+fn network_calls(case: &str, backend: &str) -> String {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden/run").join(case);
+    let log = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("{case}_{backend}.log"));
+    let _ = fs::remove_file(&log);
+    let output = common::kachel()
+        .args(["run"])
+        .with_backend(backend)
+        .args(["--fake", "time=clock.json", "--fake", "dbus=dbus.json", "--fake-log"])
+        .arg(&log)
+        .arg("main.kl")
+        .current_dir(&dir)
+        .output()
+        .expect("kachel runs");
+    assert!(output.status.success(), "{case} {backend}: the run succeeds: {}", String::from_utf8_lossy(&output.stderr));
+    fs::read_to_string(&log).expect("the log exists")
+}
+
+/// The lines of the log that call `method`.
+fn calls_of<'a>(log: &'a str, method: &str) -> Vec<&'a str> {
+    let wanted = format!("\"method\":\"{method}\"");
+    log.lines().filter(|line| line.contains(&wanted)).collect()
+}
+
+/// The actions of the Wi-Fi and VPN package (#301, points 11): each one is a call with its argument, in the order of the case.
+#[test]
+fn the_network_actions_send_their_calls() {
+    for backend in PROGRAM_BACKENDS {
+        let log = network_calls("bar_network_actions", backend);
+        let set = calls_of(&log, "Set");
+        assert_eq!(set.len(), 1, "{backend}: one Set");
+        assert!(set[0].contains("\"Bool\":false"), "{backend}: WirelessEnabled goes off: {}", set[0]);
+        assert_eq!(calls_of(&log, "Disconnect").len(), 1, "{backend}: one Disconnect");
+        let deletes = calls_of(&log, "Delete");
+        assert_eq!(deletes.len(), 2, "{backend}: forget deletes both saved Home connections");
+        assert!(deletes[0].contains("/Settings/1\"") && deletes[1].contains("/Settings/3\""), "{backend}: {deletes:?}");
+        assert_eq!(calls_of(&log, "RequestScan").len(), 1, "{backend}: one scan");
+        let activate = calls_of(&log, "ActivateConnection");
+        assert_eq!(activate.len(), 1, "{backend}: one activation");
+        assert!(activate[0].contains("/Settings/2\""), "{backend}: the VPN is activated: {}", activate[0]);
+        let deactivate = calls_of(&log, "DeactivateConnection");
+        assert_eq!(deactivate.len(), 1, "{backend}: one deactivation");
+        assert!(deactivate[0].contains("/ActiveConnection/2\""), "{backend}: {}", deactivate[0]);
+        assert_eq!(calls_of(&log, "GetSettings").len(), 4, "{backend}: three at the start, one after Updated");
+    }
+}
+
+/// The failures of the package (#301): a refused Delete stops the forget, a refused scan is ignored, and the last call of a
+/// VPN and of Wi-Fi are the ones of the case.
+#[test]
+fn the_network_failures_send_their_calls_and_stop_at_a_refusal() {
+    for backend in PROGRAM_BACKENDS {
+        let log = network_calls("bar_network_failures", backend);
+        let deletes = calls_of(&log, "Delete");
+        assert_eq!(deletes.len(), 1, "{backend}: the refused first Delete stops the forget");
+        assert!(deletes[0].contains("/Settings/1\""), "{backend}: {}", deletes[0]);
+        assert_eq!(calls_of(&log, "RequestScan").len(), 1, "{backend}: the refused scan is one call");
+        assert_eq!(calls_of(&log, "ActivateConnection").len(), 7, "{backend}: two VPN and five Wi-Fi activations");
+        let deactivate = calls_of(&log, "DeactivateConnection");
+        assert_eq!(deactivate.len(), 1, "{backend}: one deactivation");
+        assert!(deactivate[0].contains("/ActiveConnection/4\""), "{backend}: {}", deactivate[0]);
+        assert_eq!(calls_of(&log, "GetSettings").len(), 3, "{backend}: three at the start");
+    }
+}

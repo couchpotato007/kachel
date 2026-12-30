@@ -36,10 +36,23 @@ fn use_bytes(b: Bytes, target: dbus.Target)
   dbus.call(target, "Kinds", [dbus.Bytes(b)], fn(r) show("bytes argument", r) end)
 end
 
+-- The text of bytes, as a word: `some` with the text, or `none` for bytes that are not UTF-8.
+fn shown(text: Option[string]): string
+  match text
+    Some(s) => "some [{s}]"
+    None => "none"
+  end
+end
+
+fn answer_bytes(b: Bytes, target: dbus.Target)
+  print("answer text {shown(dbus.text_of(b))}")
+  use_bytes(b, target)
+end
+
 fn bytes_answer(target: dbus.Target, result: Result[[dbus.Value], dbus.Error])
   match result
     Ok(values) => match dbus.as_bytes(values[0])
-      Some(b) => use_bytes(b, target)
+      Some(b) => answer_bytes(b, target)
       None => print("no bytes")
     end
     Err(error) => print("bytes {error.name}")
@@ -48,6 +61,11 @@ end
 
 pub fn main()
   let target = {bus = dbus.Session, service = "org.example.A", path = "/org/example/A", interface = "org.example.Iface"}
+  -- Text and bytes (#301): the UTF-8 of a text comes back as the same text, the empty text too; `bytes_of` has the
+  -- length of the UTF-8, not of the characters.
+  print("text {shown(dbus.text_of(dbus.bytes_of("héllo🙂")))}")
+  print("text {shown(dbus.text_of(dbus.bytes_of("")))}")
+  print("length {dbus.bytes_len(dbus.bytes_of("é🙂"))}")
   -- Every kind as an answer, and the empty containers keep their signatures.
   dbus.call(target, "Kinds", [], fn(r) show("kinds", r) end)
   dbus.call(target, "Empty", [], fn(r) show("empty", r) end)
