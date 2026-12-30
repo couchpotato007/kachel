@@ -1,0 +1,7 @@
+import "kachel/lock"
+
+-- A program with an error does not run as a lock: `kachel lock --headless PATH` prints the diagnostic and exits with 1.
+-- The linger takes a duration, not an int (E0003 names the mismatch).
+pub fn main()
+  lock.linger(5)
+end

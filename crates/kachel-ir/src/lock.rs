@@ -21,6 +21,14 @@ pub(crate) enum Started {
     Busy,
 }
 
+/// The longest leaving motion of a granted run (`lock.linger`), in ms.
+pub(crate) const LINGER_MAX_MS: i64 = 1000;
+
+/// The linger that `lock.linger` asks for, clamped to 0..=1000 ms.
+pub(crate) fn linger_of(ms: i64) -> i64 {
+    ms.clamp(0, LINGER_MAX_MS)
+}
+
 /// The fake of `--fake lock=FILE`: the checker that accepts the password of the file, the delay of a check in ms, and the
 /// `--fake-log` file that each line of the log goes to too.
 pub struct Fake {
@@ -53,7 +61,7 @@ pub(crate) struct Service {
     /// The refusals so far; the text of the last one.
     pub refusals: u64,
     pub last: Option<String>,
-    /// The check was granted; the run ends after its callback.
+    /// The check was granted: the run ends after the linger (`lock.linger`, `Action::LockLeave`).
     pub granted: bool,
     /// The proof of the granted check, until `take_proof` gives it to the render thread (ADR 0117).
     proof: Option<Granted>,
@@ -61,6 +69,10 @@ pub(crate) struct Service {
     waits: bool,
     /// The callback and span of a check that waits, until its answer comes to `poll`.
     waiting: Option<(Owned, Span)>,
+    /// The leaving motion after a grant, in ms (`lock.linger`); 0 when the program does not ask for one.
+    linger_ms: i64,
+    /// The linger is over: the run ends (`Action::LockLeave`).
+    pub left: bool,
 }
 
 impl Service {
@@ -71,6 +83,16 @@ impl Service {
             self.delay_ms = fake.delay_ms;
             self.log_file = fake.log_file;
         }
+    }
+
+    /// `lock.linger`: the leaving motion after a grant, clamped (see `linger_of`).
+    pub(crate) fn set_linger(&mut self, ms: i64) {
+        self.linger_ms = linger_of(ms);
+    }
+
+    /// The leaving motion after a grant, in ms.
+    pub(crate) fn linger_ms(&self) -> i64 {
+        self.linger_ms
     }
 
     /// Sets a checker whose answer comes later, from its own thread (`Runtime::lock_with`). Its wake calls `poll`.
@@ -87,7 +109,9 @@ impl Service {
     /// The answer of `lock.status`: None outside `kachel lock` (an error answer).
     pub(crate) fn status(&self) -> Option<Json> {
         self.is_lock()
-            .then(|| json!({"locked": true, "checking": self.checking, "refusals": self.refusals, "last": self.last}))
+            .then(|| {
+                json!({"locked": true, "checking": self.checking, "refusals": self.refusals, "last": self.last, "granted": self.granted})
+            })
     }
 
     /// Appends the line of an answer to the log, and to the `--fake-log` file when there is one.
@@ -113,7 +137,7 @@ impl Service {
     /// Otherwise the answer is taken at once and kept for its event, which comes after the delay. `Busy` while the event
     /// of an earlier check is still to come.
     pub(crate) fn start(&mut self, password: String) -> Started {
-        if self.checking {
+        if self.checking || self.granted {
             return Started::Busy;
         }
         let Some(checker) = self.checker.as_mut() else {
@@ -228,13 +252,19 @@ mod tests {
         let mut lock = Service::default();
         assert_eq!(lock.status(), None);
         lock.set_fake(Some(Fake::new("hunter22", 200)));
-        assert_eq!(lock.status(), Some(json!({"locked": true, "checking": false, "refusals": 0, "last": null})));
+        assert_eq!(
+            lock.status(),
+            Some(json!({"locked": true, "checking": false, "refusals": 0, "last": null, "granted": false}))
+        );
         lock.start("nope".to_string());
-        assert_eq!(lock.status(), Some(json!({"locked": true, "checking": true, "refusals": 0, "last": null})));
+        assert_eq!(
+            lock.status(),
+            Some(json!({"locked": true, "checking": true, "refusals": 0, "last": null, "granted": false}))
+        );
         lock.answer();
         assert_eq!(
             lock.status(),
-            Some(json!({"locked": true, "checking": false, "refusals": 1, "last": "wrong password"}))
+            Some(json!({"locked": true, "checking": false, "refusals": 1, "last": "wrong password", "granted": false}))
         );
     }
 
@@ -308,5 +338,31 @@ mod tests {
         assert!(lock.poll().is_none(), "no check, no answer");
         assert_eq!(lock.start("lock-test-7".to_string()), Started::Waits);
         assert!(lock.poll().is_none(), "the callback is not kept yet");
+    }
+
+    /// `lock.linger`: the leaving motion lasts at most 1 s, and nothing below 0.
+    #[test]
+    fn the_linger_is_clamped_to_one_second_and_nothing_below_zero() {
+        assert_eq!(super::linger_of(-5), 0);
+        assert_eq!(super::linger_of(300), 300);
+        assert_eq!(super::linger_of(5000), 1000);
+        let mut lock = Service::default();
+        assert_eq!(lock.linger_ms(), 0, "without `lock.linger` the session opens at once");
+        lock.set_linger(5000);
+        assert_eq!(lock.linger_ms(), 1000);
+    }
+
+    /// After a grant a further check is Busy, and the status says granted: the run is leaving.
+    #[test]
+    fn a_check_after_the_grant_is_busy_and_the_status_says_granted() {
+        let mut lock = Service::default();
+        lock.set_fake(Some(Fake::new("hunter22", 0)));
+        assert_eq!(lock.start("hunter22".to_string()), Started::Event(0));
+        assert_eq!(lock.answer(), (true, String::new()));
+        assert_eq!(lock.start("hunter22".to_string()), Started::Busy);
+        assert_eq!(
+            lock.status(),
+            Some(json!({"locked": true, "checking": false, "refusals": 0, "last": null, "granted": true}))
+        );
     }
 }

@@ -1,0 +1,67 @@
+-- The lock screen of a program that is a directory (ADR 0117, #307): a module, a picture, the time, a niri source and a
+-- glide. Return checks the password. A granted check leaves: the screens fade out over 300 ms, `lock.linger(300ms)` keeps
+-- them for that long, and the run ends after it.
+
+import "kachel/lock"
+import "kachel/niri"
+import "std/time"
+
+import "widgets"
+
+state typed = ""
+state checking = false
+state leaving = false
+state refusal = ""
+
+-- The leaving motion of a granted check: the screens fade, and the run ends after the linger.
+fn grant()
+  leaving = true
+  lock.linger(300ms)
+end
+
+-- Starts a check of `t`. A refusal is shown below the field; a grant leaves.
+fn start(t: string)
+  checking = true
+  refusal = ""
+  lock.check(t, fn(r)
+    checking = false
+    typed = ""
+    match r
+      Ok(_) => grant()
+      Err(text) => do refusal = text end
+    end
+  end)
+end
+
+-- Return in the field checks the password, unless a check runs or the lock leaves.
+fn submit(t: string)
+  if not checking and not leaving then
+    start(t)
+  end
+end
+
+-- The field's text. No text comes in while a check runs or the lock leaves.
+fn edit(t: string)
+  if not checking and not leaving then
+    typed = t
+  end
+end
+
+component Screen({output, wide})
+  Column { id = "lock-{output}", align = Center, justify = Center, gap = 12px,
+    paint = [Fill(#202830)], opacity = if leaving then 0.0 else 1.0 end ~ Ease(300ms),
+    widgets.Wall {},
+    Text { id = "lock-clock", size = 13px, color = #d8dee9, text = time.format(time.now(1s), "%H:%M:%S") },
+    Text { id = "lock-niri", size = 13px, color = #d8dee9, text = "{output} of {len(niri.outputs)}" },
+    TextField { id = "lock-field", autofocus = true, secret = true, color = #eceff4,
+      paint = [Fill(#2e3742)], radius = 6px, padding = 8px,
+      width = if wide then 320px else 240px end, text = typed,
+      on_change = fn(t) edit(t) end,
+      on_submit = fn(t) submit(t) end },
+    Text { id = "lock-note", size = 13px, color = #d8dee9,
+      text = if checking then "Checking..." elseif leaving then "Welcome" else refusal end } }
+end
+
+pub fn main()
+  lock.screen(fn(o) Screen { output = o.name, wide = o.width >= 360 } end)
+end

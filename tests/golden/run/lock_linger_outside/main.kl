@@ -1,0 +1,7 @@
+import "kachel/lock"
+
+-- `lock.linger` is an action of the session lock: outside `kachel lock` it is a panic (E0518), so a shell that asks for a
+-- leaving motion by mistake stops where the call is made.
+pub fn main()
+  lock.linger(300ms)
+end

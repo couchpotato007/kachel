@@ -1354,8 +1354,8 @@ pub fn clipboard_op<H: ServiceHost>(
     Ok(words::owned_unit())
 }
 
-/// The operations of `kachel/lock` (ADR 0117, #307). All are actions: an error inside a binding (E0510). `Claim` and `Check`
-/// are E0518 outside `kachel lock`. A check is answered by its event, after the delay of the fake; while one runs, the
+/// The operations of `kachel/lock` (ADR 0117, #307). All are actions: an error inside a binding (E0510). `Claim`, `Check` and
+/// `Linger` are E0518 outside `kachel lock`. A check is answered by its event, after the delay of the fake; while one runs, the
 /// callback gets `(false, "a check is running")` as a handler, later in the same turn.
 pub fn lock_op<H: ServiceHost>(
     h: &mut H,
@@ -1365,6 +1365,18 @@ pub fn lock_op<H: ServiceHost>(
     span: Span,
 ) -> Result<Owned, Panic> {
     match op {
+        LockOp::Linger => {
+            if let Some(panic) = action_in_computation(caller, "lock.linger", span) {
+                return Err(panic);
+            }
+            if !h.state().sched.borrow().lock.is_lock() {
+                let message = "lock.linger: this program does not run as a lock (use `kachel lock`)";
+                return Err(fail(caller, "E0518", message, span));
+            }
+            let ms = args[0].words()[0] as i64;
+            h.state().sched.borrow_mut().lock.set_linger(ms);
+            Ok(words::owned_unit())
+        }
         LockOp::Claim | LockOp::Check => {
             let name = if op == LockOp::Claim { "lock.screen" } else { "lock.check" };
             if let Some(panic) = action_in_computation(caller, name, span) {

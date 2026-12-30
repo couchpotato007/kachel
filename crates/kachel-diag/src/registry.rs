@@ -4038,9 +4038,10 @@ Corrected: run the shell in a session whose compositor offers `ext-data-control-
         explain: "\
 E0518: lock.screen: this program does not run as a lock (use `kachel lock`)
 
-`kachel/lock` (ADR 0117) has two actions that only the session lock of `kachel lock` can run: `screen`, which shows the lock
-screens, and `check`, which checks a password. A program that runs as a shell or with `kachel run` has no lock, so the call
-panics where it is made, with the name of the function that was called. The panic is reported with this code.
+`kachel/lock` (ADR 0117) has three actions that only the session lock of `kachel lock` can run: `screen`, which shows the lock
+screens, `check`, which checks a password, and `linger`, which keeps the screens for a leaving motion after a grant. A program
+that runs as a shell or with `kachel run` has no lock, so the call panics where it is made, with the name of the function that
+was called. The panic is reported with this code.
 
 Wrong: a shell that calls `lock.check` to test a password.
 
@@ -4050,7 +4051,7 @@ Wrong: a shell that calls `lock.check` to test a password.
       lock.check(\"secret\", fn(r) print(\"checked\") end)
     end
 
-Corrected: run the program with `kachel lock`, or leave the check out of a shell that is not a lock.
+Corrected: run the program with `kachel lock`, or leave the check (or the linger) out of a shell that is not a lock.
 ",
     },
     CodeInfo {

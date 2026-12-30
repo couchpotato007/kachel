@@ -207,6 +207,8 @@ pub(crate) enum Action {
     ClipboardFake { event: crate::clipboard::FakeEvent },
     /// The answer of a check of `kachel lock` comes (ADR 0117): it is applied, and `callback` runs as a handler with it.
     LockAnswer { callback: Owned, span: Span },
+    /// The leaving motion of a granted check is over: the run ends (`lock.linger`, ADR 0117).
+    LockLeave,
     /// The checker of `kachel lock` woke the loop: a waiting check may have its answer now (ADR 0117). It is not a timer.
     LockWake,
     /// The preview of a picture of `kachel/clipboard` is made by its thread (ADR 0115). It is not a timer.
@@ -1906,12 +1908,13 @@ impl<'a> Runtime<'a> {
     /// What the program printed is handed on before the loop waits: a run that waits for its sources may end by a signal,
     /// and a reader of its output sees each line when it is printed.
     fn wait(&mut self) -> bool {
+        // A granted lock ends the run once its leaving motion is over (ADR 0117): nothing keeps it alive, not even its
+        // screens. It is checked before the queue, so a program that always has an event cannot keep the lock.
+        if self.sched.borrow().lock.left {
+            return false;
+        }
         if !self.sched.borrow().queue.borrow().is_empty() {
             return true;
-        }
-        // A granted lock ends the run once its callback has run (ADR 0117): nothing keeps it alive, not even its screens.
-        if self.sched.borrow().lock.is_granted() {
-            return false;
         }
         let (fake, busy, hold) = {
             let sched = self.sched.borrow();
@@ -2165,6 +2168,15 @@ impl<'a> Runtime<'a> {
                     if let Err(panic) = self.session.call_closure(ROOT_OWNER, &callback, args, span) {
                         self.sched.borrow_mut().panics.push(panic);
                     }
+                    // A grant leaves after the linger, also when the callback panicked (`lock.linger`, ADR 0117).
+                    if granted {
+                        let mut sched = self.sched.borrow_mut();
+                        let linger = sched.lock.linger_ms();
+                        sched.schedule(linger, Action::LockLeave);
+                    }
+                }
+                Action::LockLeave => {
+                    self.sched.borrow_mut().lock.left = true;
                 }
                 Action::ClipboardFake { event } => {
                     let changed = self.sched.borrow_mut().clipboard.copy(event.copy);

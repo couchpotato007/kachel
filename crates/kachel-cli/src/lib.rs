@@ -120,6 +120,14 @@ fn analyse(paths: &[&str], report: &mut Report, fonts: Policy) -> Result<Analysi
     }
 }
 
+/// The analysis of the program at `path` as `kachel run` and `kachel lock DIR` take it: the checker's diagnostics, the
+/// shader step and the count of files (ADR 0083). Its errors are in `report`; an I/O error ends the command.
+pub(crate) fn analyse_program(path: &str, report: &mut Report, fonts: Policy) -> Result<Analysis, ExitCode> {
+    let mut analysis = analyse(&[path], report, fonts)?;
+    finish_report(&mut analysis, report);
+    Ok(analysis)
+}
+
 /// The diagnostics of an analysis as every command reports them: the checker's, then the refusals of its shaders. The
 /// language server (#203) gives the same report as `kachel check`.
 pub(crate) fn finish_report(analysis: &mut Analysis, report: &mut Report) {
@@ -231,14 +239,11 @@ fn run_command(args: RunArgs) -> ExitCode {
     }
 
     let mut report = Report { diagnostics: Vec::new(), files_checked: 0 };
-    let mut analysis =
-        match analyse(&[path], &mut report, font_policy(headless, snapshot.is_some(), !fake_args.is_empty())) {
+    let analysis =
+        match analyse_program(path, &mut report, font_policy(headless, snapshot.is_some(), !fake_args.is_empty())) {
             Ok(analysis) => analysis,
             Err(code) => return code,
         };
-    report.diagnostics.extend(std::mem::take(&mut analysis.diagnostics));
-    shader_step(&mut analysis, &mut report);
-    report.files_checked = analysis.files_checked;
     if report.has_errors() {
         print_report(&report, json);
         return ExitCode::from(1);

@@ -13,6 +13,13 @@ pub fn screen(f: fn(niri.Output) -> Element): ()
   end
 end
 
+--- An action: the lock screens stay for `d` after a granted check, for a leaving motion. At most 1 s, and nothing below 0.
+--- Without it the session opens as soon as the callback of the check has run. It can be called in `main` or in the callback.
+--- Outside `kachel lock` it is a panic (E0518). Not allowed in a binding or `derived` value (E0510).
+pub fn linger(d: Duration): ()
+  linger_raw(d)
+end
+
 --- An action: checks the password. The callback runs once, later, as a handler: `Ok(())` for the right one (the session opens
 --- after it), `Err(text)` for a refusal. A check while one runs answers `Err("a check is running")`. Outside `kachel lock` it is
 --- a panic (E0518). Not allowed in a binding or `derived` value (E0510).

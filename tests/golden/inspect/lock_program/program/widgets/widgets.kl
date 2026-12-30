@@ -1,0 +1,6 @@
+-- The parts of the lock screen, in a module of its own (ADR 0117, #307): `kachel lock DIR` takes a directory as its program.
+
+--- The picture of the lock screen: `wall.png` next to this file, at 80 x 45 px.
+pub component Wall()
+  Box { id = "lock-wall", width = 80px, height = 45px, paint = [Image("wall.png")] }
+end

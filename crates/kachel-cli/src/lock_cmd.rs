@@ -16,9 +16,9 @@ use kachel_wayland::{BackendError, LockError, WaylandBackend};
 
 use crate::cli::LockArgs;
 use crate::{
-    default_backend, driver_error, end_run, execute_run, fakes_of, finish_report, font_policy, inspect_socket_of,
-    lower, on_stack, print_report, render_settings, render_stack, run_shell, Backend, Report, RunEnd, ShellRun,
-    Snapshot,
+    analyse_program, default_backend, driver_error, end_run, execute_run, fakes_of, finish_report, font_policy,
+    inspect_socket_of, lower, on_stack, print_report, render_settings, render_stack, run_shell, Backend, Report,
+    RunEnd, ShellRun, Snapshot,
 };
 
 /// The name of the fallback program: its overlay and its diagnostics name it.
@@ -31,7 +31,7 @@ pub(crate) type LockMake = Box<dyn FnOnce(Arc<dyn Fn() + Send + Sync>) -> Checke
 
 /// `kachel lock`: on a display it checks the password first and locks, else it runs the fallback as a headless lock.
 pub(crate) fn lock_command(args: LockArgs) -> ExitCode {
-    let LockArgs { json, backend, headless, fake, fake_log, inspect_socket } = args;
+    let LockArgs { json, backend, headless, fake, fake_log, inspect_socket, path } = args;
     let mut report = Report { diagnostics: Vec::new(), files_checked: 0 };
     if !headless {
         if let Some(message) = display_refusal(&fake, fake_log.is_some(), inspect_socket.is_some(), backend.is_some()) {
@@ -44,7 +44,7 @@ pub(crate) fn lock_command(args: LockArgs) -> ExitCode {
             print_report(&report, json);
             return ExitCode::from(1);
         }
-        return lock_on_display(json, |wake| Checker::new(move || wake()));
+        return lock_on_display(json, path, |wake| Checker::new(move || wake()));
     }
     if !fake.iter().any(|fake| fake.starts_with("lock=")) {
         return refused(report, json, "`kachel lock --headless` needs `--fake lock=FILE`".to_string());
@@ -71,7 +71,7 @@ pub(crate) fn lock_command(args: LockArgs) -> ExitCode {
         snapshot: Snapshot::None,
         inspect,
         json,
-        project: FALLBACK.to_string(),
+        project: path.clone().unwrap_or_else(|| FALLBACK.to_string()),
         reload: false,
         fallback,
         lock: true,
@@ -82,7 +82,12 @@ pub(crate) fn lock_command(args: LockArgs) -> ExitCode {
         print_report(&report, json);
         return ExitCode::from(1);
     }
-    let analysis = match analyse_fallback(fonts, &mut report) {
+    // The program is the one of the path, analysed as `kachel run` analyses it; without a path it is the fallback.
+    let analysis = match &path {
+        Some(path) => analyse_program(path, &mut report, fonts),
+        None => analyse_fallback(fonts, &mut report),
+    };
+    let analysis = match analysis {
         Ok(analysis) => analysis,
         Err(code) => return code,
     };
@@ -93,13 +98,16 @@ pub(crate) fn lock_command(args: LockArgs) -> ExitCode {
     execute_run(analysis, report, run, backend, None)
 }
 
-/// `kachel lock` on a display (ADR 0117): the session is locked by `connect_lock` on the render thread, then the fallback runs
-/// on the lock with the checker that `make` gives (`Checker::new` for the command; a fake in the tests of the lock). A granted
-/// check unlocks the session at once, and nothing else unlocks it. `KACHEL_LOCK_LOG=1` prints the time to `locked` on stderr.
+/// `kachel lock` on a display (ADR 0117): the session is locked by `connect_lock` on the render thread, then the program of
+/// `path` (or the fallback without one) runs on the lock with the checker that `make` gives (`Checker::new` for the command; a
+/// fake in the tests of the lock). A granted check unlocks the session at once, and nothing else unlocks it.
+/// `KACHEL_LOCK_LOG=1` prints the time to `locked` on stderr.
 ///
-/// The session is locked first, before the program is read: whatever fails after that leaves it locked.
+/// The session is locked first, before the program is read: whatever fails after that leaves it locked. A program with errors,
+/// or one that does not exist, is reported and the fallback runs instead, so that the session never stays without a screen.
 pub fn lock_on_display(
     json: bool,
+    path: Option<String>,
     make: impl FnOnce(Arc<dyn Fn() + Send + Sync>) -> Checker + Send + 'static,
 ) -> ExitCode {
     let started = Instant::now();
@@ -108,7 +116,7 @@ pub fn lock_on_display(
         let mut report = Report { diagnostics: Vec::new(), files_checked: 0 };
         let render = match Render::thread(render_settings(), WaylandBackend::connect_lock) {
             Ok(render) => render,
-            Err(error) => return Ok((report, Some(lock_error_end(error)))),
+            Err(error) => return Ok((report, Some(lock_error_end(error)), FALLBACK.to_string())),
         };
         if std::env::var_os("KACHEL_LOCK_LOG").is_some_and(|value| value == "1") {
             eprintln!("lock: locked after {} ms", started.elapsed().as_millis());
@@ -116,7 +124,10 @@ pub fn lock_on_display(
         // The LockedHint (ADR 0117, #307): true while the session is locked, false once it is unlocked. Nothing waits for it.
         let hint = LockedHint::start(system_bus_address());
         hint.set(true);
-        let analysis = analyse_fallback(font_policy(false, false, false), &mut report)?;
+        let (analysis, project) = match path.as_deref().and_then(|path| display_program(path, &mut report, json)) {
+            Some(analysis) => (analysis, path.clone().unwrap_or_default()),
+            None => (analyse_fallback(font_policy(false, false, false), &mut report)?, FALLBACK.to_string()),
+        };
         if report.has_errors() {
             print_report(&report, json);
             return Err(ExitCode::from(1));
@@ -129,7 +140,7 @@ pub fn lock_on_display(
             snapshot: Snapshot::None,
             inspect: None,
             json,
-            project: FALLBACK.to_string(),
+            project: project.clone(),
             reload: false,
             fallback: false,
             lock: true,
@@ -141,12 +152,26 @@ pub fn lock_on_display(
             hint.set(false);
             hint.finish();
         }
-        Ok((report, Some(end)))
+        Ok((report, Some(end), project))
     });
     match ended {
-        Ok((report, outcome)) => end_run(outcome, report, json, FALLBACK, None),
+        Ok((report, outcome, project)) => end_run(outcome, report, json, &project, None),
         Err(code) => code,
     }
+}
+
+/// The program of a display lock at `path`, analysed as `kachel run` analyses it, with its warnings in `report`. None when it
+/// has errors or cannot be read: its report is printed then, and the fallback runs instead (ADR 0117).
+fn display_program(path: &str, report: &mut Report, json: bool) -> Option<Analysis> {
+    let mut program = Report { diagnostics: Vec::new(), files_checked: 0 };
+    let analysis = analyse_program(path, &mut program, font_policy(false, false, false)).ok()?;
+    if program.has_errors() {
+        print_report(&program, json);
+        return None;
+    }
+    report.diagnostics.extend(program.diagnostics);
+    report.files_checked = program.files_checked;
+    Some(analysis)
 }
 
 /// Analyses the fallback program from its text in the binary. Its errors are in `report`; a failure to analyse ends the command.

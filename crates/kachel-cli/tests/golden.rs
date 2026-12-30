@@ -881,10 +881,16 @@ fn for_each_case(select: impl Fn(&Path) -> bool, check: impl Fn(&Path, &str) -> 
 /// shell has fewer than two turns, so that the change at turn 2 never happens (the answer of `backend` is `none`), or when
 /// it ends before the change (the answer is `ended`). Every other stepped case must answer `done`: a shell with an inline element
 /// counts as a shell (`Program::is_shell`, ADR 0110). A listed case that does change is a stale entry and fails.
-const CHANGE_EXEMPT: [(&str, &str); 1] = [(
-    "inspect/lock_fallback",
-    "its last step is the granted check: the run ends unlocked, so `backend` answers `ended` (ADR 0117)",
-)];
+const CHANGE_EXEMPT: [(&str, &str); 2] = [
+    (
+        "inspect/lock_fallback",
+        "its last step is the granted check: the run ends unlocked, so `backend` answers `ended` (ADR 0117)",
+    ),
+    (
+        "inspect/lock_program",
+        "its last step is the granted check and its leaving motion: the run ends unlocked, so `backend` answers `ended` (ADR 0117)",
+    ),
+];
 
 /// The stepped cases of the last run of `golden_cases_with_a_change` whose shell changed (`backend` answered `done`).
 static CHANGED_CASES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);

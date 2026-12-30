@@ -1,0 +1,32 @@
+# At rest: one lock screen on each output, each with the picture, the clock and a niri text of its own (ADR 0117, #307).
+start: inspect --socket {socket} --json tree
+start_dp: inspect --socket {socket} --json tree surface=lock-DP-1
+start_hdmi: inspect --socket {socket} --json tree surface=lock-HDMI-A-1
+# The field has the focus at once: the typed text goes into it, and the secret field shows one dot for each letter.
+typed: inspect --socket {socket} --json type surface=lock-DP-1 text=nope
+typed_hdmi: inspect --socket {socket} --json tree surface=lock-HDMI-A-1
+# Return checks the password: `Checking...` shows at once.
+submit_wrong: inspect --socket {socket} --json key surface=lock-DP-1 key=Return
+checking_dp: inspect --socket {socket} --json tree surface=lock-DP-1
+checking_hdmi: inspect --socket {socket} --json tree surface=lock-HDMI-A-1
+state_wrong: inspect --socket {socket} --json state.get path=main
+status_checking: inspect --socket {socket} --json lock.status
+# At 200 ms the fake checker refuses the password: the refusal is the note, and the field is empty.
+advance_wrong: advance 200ms
+refused_dp: inspect --socket {socket} --json tree surface=lock-DP-1
+refused_hdmi: inspect --socket {socket} --json tree surface=lock-HDMI-A-1
+status_refused: inspect --socket {socket} --json lock.status
+log_one: inspect --socket {socket} --json fake.log service=lock
+# The right password: the record of its Return shows the note change while the check runs (its course is the motion of the note).
+type_right: inspect --socket {socket} --json type surface=lock-DP-1 text=hunter22
+record_check: inspect --socket {socket} --json record do=key surface=lock-DP-1 key=Return frames=3 png=false
+state_checking: inspect --socket {socket} --json state.get path=main
+# At 200 ms the check is granted: the callback starts the leaving motion with `lock.linger(300ms)`, and the run goes on.
+advance_grant: advance 200ms
+status_granted: inspect --socket {socket} --json lock.status
+# 100 ms into the leaving motion: the run still answers, the screens fade (the glide is between 1.0 and 0.0), the note says Welcome.
+advance_leave: advance 100ms
+status_leaving: inspect --socket {socket} --json lock.status
+leaving_dp: inspect --socket {socket} --json tree surface=lock-DP-1
+# 300 ms after the grant the linger is over and the run ends with exit code 0 (no expectation follows it).
+settle: advance 200ms
