@@ -1688,6 +1688,7 @@ impl<'a> Runtime<'a> {
             "audio" => sched.audio.fake_log(),
             "brightness" => sched.brightness.fake_log(),
             "clipboard" => sched.clipboard.fake_log(),
+            "lock" => sched.lock.fake_log(),
             _ => None,
         }
     }
@@ -1695,6 +1696,11 @@ impl<'a> Runtime<'a> {
     /// Whether a check of `kachel lock` was granted: the headless run ends with exit code 0 (ADR 0117).
     pub fn lock_granted(&self) -> bool {
         self.sched.borrow().lock.is_granted()
+    }
+
+    /// The answer of `lock.status` (ADR 0117, #307): None when the run is no lock, which the inspector refuses.
+    pub fn lock_status(&self) -> Option<serde_json::Value> {
+        self.sched.borrow().lock.status()
     }
 
     /// The answer of `clipboard.history` (ADR 0115, #292): whether the run records, and its entries as the program sees them.

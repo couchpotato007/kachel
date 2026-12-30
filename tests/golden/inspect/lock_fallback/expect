@@ -7,4 +7,39 @@ step:start . surfaces.lock-HDMI-A-1.scale = 2.0
 # The field of each screen is its own, and it is empty at rest.
 step:start_dp #lock-field field.text = ""
 # The field takes the text and shows dots: the typed text is not in the answer (ADR 0119).
-step:typed . text = "••••••••"
+step:typed . text = "••••"
+# The field is package state: the other screen shows the same dots.
+step:typed_hdmi #lock-field field.text = "••••"
+# While the check runs the note says so, and the field takes no input: the `x` is ignored.
+step:checking_dp #lock-note props.text = "Checking..."
+step:typed_checking . text = "••••"
+step:checking_hdmi #lock-note props.text = "Checking..."
+# The password in the state is hidden while the check runs, and the state is emptied with the answer.
+step:state_checking . state.typed = "<secret text>"
+step:state_refused . state.typed = ""
+# The status while the check runs: `checking` is true, and no refusal is counted yet.
+step:status_checking . checking = true
+step:status_checking . refusals = 0
+step:status_checking . last = null
+step:still_checking #lock-note props.text = "Checking..."
+# The refusal is the note; the field is empty and the other screen shows the same.
+step:refused_dp #lock-note props.text = "wrong password"
+step:refused_dp #lock-field field.text = ""
+step:refused_hdmi #lock-note props.text = "wrong password"
+step:refused_hdmi #lock-field field.text = ""
+# The status after the refusal: one refusal, its text as `last`; the log has the answer, as a line that holds no text.
+step:status_refused . checking = false
+step:status_refused . refusals = 1
+step:status_refused . last = "wrong password"
+step:log_one . . = [{"LockChecked":{"granted":false}}]
+# The first empty Return asks for a second one, and no check runs.
+step:asked_dp #lock-note props.text = "Press Return again to try without a password"
+# The second one checks the empty password: `Checking...`, then the refusal again.
+step:checking_empty #lock-note props.text = "Checking..."
+step:refused_empty #lock-note props.text = "wrong password"
+step:refused_empty #lock-field field.text = ""
+# The empty password is refused too: two refusals, and the log has two lines; the password is in none of them.
+step:status_empty . refusals = 2
+step:log_two . . = [{"LockChecked":{"granted":false}},{"LockChecked":{"granted":false}}]
+# The right password ends the run (`submit`) with exit code 0: no expectation follows it.
+step:type_right . text = "••••••••"

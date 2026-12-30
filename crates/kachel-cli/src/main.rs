@@ -1699,6 +1699,9 @@ fn fake_options(
                 .into();
             return Err(Box::new(driver_error("E0010", message, log)));
         }
+        if let Some(fake) = &mut lock {
+            fake.log_file = Some(PathBuf::from(log));
+        }
         if let Some(fake) = &mut niri {
             fake.log = Some(PathBuf::from(log));
         }

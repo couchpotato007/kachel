@@ -2,8 +2,36 @@
 start: inspect --socket {socket} --json tree
 start_dp: inspect --socket {socket} --json tree surface=lock-DP-1
 # The field has the focus at once: the typed text goes into it, and the secret field shows one dot for each letter.
-typed: inspect --socket {socket} --json type surface=lock-DP-1 text=hunter22
-# Return checks the password: the fake answers after its 200 ms of the fake clock, the answer is granted, and the run ends
-# unlocked with exit code 0.
+typed: inspect --socket {socket} --json type surface=lock-DP-1 text=nope
+typed_hdmi: inspect --socket {socket} --json tree surface=lock-HDMI-A-1
+# Return checks the password: `Checking...` shows at once, and the field takes no input while the check runs.
+submit_wrong: inspect --socket {socket} --json key surface=lock-DP-1 key=Return
+checking_dp: inspect --socket {socket} --json tree surface=lock-DP-1
+typed_checking: inspect --socket {socket} --json type surface=lock-DP-1 text=x
+checking_hdmi: inspect --socket {socket} --json tree surface=lock-HDMI-A-1
+# The state of the program holds the typed password now: the inspector does not show it (ADR 0119).
+state_checking: inspect --socket {socket} --json state.get path=main
+status_checking: inspect --socket {socket} --json lock.status
+# Before the 200 ms of the fake checker the check is still running; at 200 ms the refusal comes and the field is empty.
+advance_100: advance 100ms
+still_checking: inspect --socket {socket} --json tree surface=lock-DP-1
+advance_100b: advance 100ms
+refused_dp: inspect --socket {socket} --json tree surface=lock-DP-1
+refused_hdmi: inspect --socket {socket} --json tree surface=lock-HDMI-A-1
+state_refused: inspect --socket {socket} --json state.get path=main
+status_refused: inspect --socket {socket} --json lock.status
+log_one: inspect --socket {socket} --json fake.log service=lock
+# An empty Return asks for a second one: no check runs, and the note says so.
+empty_once: inspect --socket {socket} --json key surface=lock-DP-1 key=Return
+asked_dp: inspect --socket {socket} --json tree surface=lock-DP-1
+# A second Return on the still empty field checks the empty password; its refusal comes after 200 ms.
+empty_twice: inspect --socket {socket} --json key surface=lock-DP-1 key=Return
+checking_empty: inspect --socket {socket} --json tree surface=lock-DP-1
+advance_200_empty: advance 200ms
+refused_empty: inspect --socket {socket} --json tree surface=lock-DP-1
+status_empty: inspect --socket {socket} --json lock.status
+log_two: inspect --socket {socket} --json fake.log service=lock
+# The right password ends the run after its check: exit code 0.
+type_right: inspect --socket {socket} --json type surface=lock-DP-1 text=hunter22
 submit: inspect --socket {socket} --json key surface=lock-DP-1 key=Return
 settle: advance 200ms

@@ -2,18 +2,23 @@
 //! progress and its answer, and whether the run has been granted. The password is never kept here: a check hands it to
 //! the checker, and only the answer stays until its event.
 
-use kachel_lock::{Checker, Granted, Refused};
+use std::path::PathBuf;
 
-/// The fake of `--fake lock=FILE`: the checker that accepts the password of the file, and the delay of a check in ms.
+use kachel_lock::{Checker, Granted, Refused};
+use serde_json::{json, Value as Json};
+
+/// The fake of `--fake lock=FILE`: the checker that accepts the password of the file, the delay of a check in ms, and the
+/// `--fake-log` file that each line of the log goes to too.
 pub struct Fake {
     pub checker: Checker,
     pub delay_ms: i64,
+    pub log_file: Option<PathBuf>,
 }
 
 impl Fake {
     /// The fake that accepts exactly `password`, answering after `delay_ms` (none below 0). The caller wipes its own copy.
     pub fn new(password: &str, delay_ms: i64) -> Fake {
-        Fake { checker: Checker::fake(password, || {}), delay_ms: delay_ms.max(0) }
+        Fake { checker: Checker::fake(password, || {}), delay_ms: delay_ms.max(0), log_file: None }
     }
 }
 
@@ -22,6 +27,9 @@ impl Fake {
 pub(crate) struct Service {
     checker: Option<Checker>,
     delay_ms: i64,
+    /// The log of the fake: one line per answer, `{"LockChecked":{"granted":...}}`. It never holds a password or a text.
+    log: Vec<String>,
+    log_file: Option<PathBuf>,
     /// `screen` was called: a second call gives W0029.
     claimed: bool,
     /// A check was asked and its event has not come yet.
@@ -41,7 +49,28 @@ impl Service {
         if let Some(fake) = fake {
             self.checker = Some(fake.checker);
             self.delay_ms = fake.delay_ms;
+            self.log_file = fake.log_file;
         }
+    }
+
+    /// `fake.log service=lock`: None outside `kachel lock`.
+    pub(crate) fn fake_log(&self) -> Option<Vec<String>> {
+        self.is_lock().then(|| self.log.clone())
+    }
+
+    /// The answer of `lock.status`: None outside `kachel lock` (an error answer).
+    pub(crate) fn status(&self) -> Option<Json> {
+        self.is_lock()
+            .then(|| json!({"locked": true, "checking": self.checking, "refusals": self.refusals, "last": self.last}))
+    }
+
+    /// Appends the line of an answer to the log, and to the `--fake-log` file when there is one.
+    fn record(&mut self, granted: bool) {
+        let line = format!(r#"{{"LockChecked":{{"granted":{granted}}}}}"#);
+        if let Some(path) = &self.log_file {
+            crate::fs::append_log(path, &line);
+        }
+        self.log.push(line);
     }
 
     /// Whether the run is a lock at all (`kachel lock`).
@@ -75,12 +104,14 @@ impl Service {
         match self.pending.take() {
             Some(Ok(granted)) => {
                 self.granted = Some(granted);
+                self.record(true);
                 (true, String::new())
             }
             Some(Err(refused)) => {
                 let text = refused.text().to_string();
                 self.refusals += 1;
                 self.last = Some(text.clone());
+                self.record(false);
                 (false, text)
             }
             None => (false, String::new()),
@@ -95,7 +126,44 @@ impl Service {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::{Fake, Service};
+
+    /// `fake.log service=lock`: one line per answer, the granted flag only; no password and no text of a refusal.
+    #[test]
+    fn the_log_has_one_line_per_answer_and_no_password() {
+        let mut lock = Service::default();
+        assert_eq!(lock.fake_log(), None, "no log outside a lock");
+        lock.set_fake(Some(Fake::new("hunter22", 0)));
+        assert_eq!(lock.fake_log(), Some(Vec::new()));
+        assert_eq!(lock.start("nope".to_string()), Some(0));
+        lock.answer();
+        assert_eq!(lock.start("hunter22".to_string()), Some(0));
+        lock.answer();
+        let log = lock.fake_log().expect("a log");
+        assert_eq!(
+            log,
+            vec![r#"{"LockChecked":{"granted":false}}"#.to_string(), r#"{"LockChecked":{"granted":true}}"#.to_string()]
+        );
+        assert!(log.iter().all(|line| !line.contains("hunter22") && !line.contains("nope")));
+    }
+
+    /// `lock.status`: an error outside a lock (None); in a lock the flags and the refusals, `last` null before the first one.
+    #[test]
+    fn the_status_counts_the_refusals_and_is_none_outside_a_lock() {
+        let mut lock = Service::default();
+        assert_eq!(lock.status(), None);
+        lock.set_fake(Some(Fake::new("hunter22", 200)));
+        assert_eq!(lock.status(), Some(json!({"locked": true, "checking": false, "refusals": 0, "last": null})));
+        lock.start("nope".to_string());
+        assert_eq!(lock.status(), Some(json!({"locked": true, "checking": true, "refusals": 0, "last": null})));
+        lock.answer();
+        assert_eq!(
+            lock.status(),
+            Some(json!({"locked": true, "checking": false, "refusals": 1, "last": "wrong password"}))
+        );
+    }
 
     /// `screen` shows the screens once per run: the second claim is refused (W0029), and a run that is no lock claims nothing.
     #[test]

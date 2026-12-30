@@ -1,18 +1,62 @@
--- The lock screen of `kachel lock` (ADR 0117, #307, part 2a): one colour on each output, and in the middle a secret field
--- that has the focus. Return checks the password with `lock.check`; the field is emptied after each check. The states of
--- the check and of a refusal come in part 2b.
+-- The lock screen of `kachel lock` (ADR 0117, #307): one colour on each output, and in the middle a secret field that has
+-- the focus. Return checks the password with `lock.check`. The states are package state, so every output shows the same:
+-- `Checking...` while a check runs (the field takes no input then), the refusal below the field, which is emptied and
+-- focused again. An empty Return only asks for a second Return, which then checks the empty password.
 
 import "kachel/lock"
 
-component Screen({output})
-  state typed = ""
-  Column { id = "lock-{output}", align = Center, justify = Center,
+state typed = ""
+state checking = false
+state asked = false
+state refusal = ""
+
+-- Starts a check of `t`. The callback empties the field and shows the refusal; a granted check ends the run after it.
+fn start(t: string)
+  checking = true
+  asked = false
+  refusal = ""
+  lock.check(t, fn(r)
+    checking = false
+    typed = ""
+    match r
+      Ok(_) => ()
+      Err(text) => do refusal = text end
+    end
+  end)
+end
+
+-- Return in the field: an empty field first asks for a second Return; otherwise the check runs.
+fn submit(t: string)
+  if not checking then
+    if t == "" and not asked then
+      asked = true
+      refusal = ""
+    else
+      start(t)
+    end
+  end
+end
+
+-- The field's text. Typing lifts the question of an empty Return; no text comes in while a check runs.
+fn edit(t: string)
+  if not checking then
+    typed = t
+    asked = false
+  end
+end
+
+component Screen({output, wide})
+  Column { id = "lock-{output}", align = Center, justify = Center, gap = 12px,
     paint = [Fill(#202830)],
-    TextField { id = "lock-field", autofocus = true, secret = true, width = 320px, text = typed,
-      on_change = fn(t) typed = t end,
-      on_submit = fn(t) lock.check(t, fn(r) typed = "" end) end } }
+    TextField { id = "lock-field", autofocus = true, secret = true, color = #eceff4,
+      paint = [Fill(#2e3742)], radius = 6px, padding = 8px,
+      width = if wide then 320px else 240px end, text = typed,
+      on_change = fn(t) edit(t) end,
+      on_submit = fn(t) submit(t) end },
+    Text { id = "lock-note", size = 13px, color = #d8dee9,
+      text = if checking then "Checking..." elseif asked then "Press Return again to try without a password" else refusal end } }
 end
 
 pub fn main()
-  lock.screen(fn(o) Screen {output = o.name} end)
+  lock.screen(fn(o) Screen { output = o.name, wide = o.width >= 360 } end)
 end

@@ -241,7 +241,7 @@ fn clipboard_props() -> Json {
 
 fn fake_log_props() -> Json {
     json!({
-        "service": prop("string", "The service of the fake: `niri`, `fs`, `dbus`, `audio`, `brightness` or `clipboard`."),
+        "service": prop("string", "The service of the fake: `niri`, `fs`, `dbus`, `audio`, `brightness`, `clipboard` or `lock`."),
         "match": prop("string", "Only the entries whose JSON line contains this text (case-sensitive); all when absent."),
     })
 }
@@ -338,6 +338,14 @@ const TOOLS: &[Tool] = &[
         required: &[],
     },
     Tool {
+        method: "lock.status",
+        description: "The state of the lock of `kachel lock`: `locked` is true, `checking` whether a check runs, `refusals` the \
+                      refusals so far and `last` the text of the last one (null before the first). E0518 in a program that \
+                      does not run as a lock.",
+        properties: no_props,
+        required: &[],
+    },
+    Tool {
         method: "window",
         description: "Does to a `Window` what the compositor does: asks it to close, or resizes it. `asked` is false for a window that is closing already. `resize` works headless only (E0042).",
         properties: window_props,
@@ -387,7 +395,7 @@ const TOOLS: &[Tool] = &[
     },
     Tool {
         method: "fake.log",
-        description: "The actions that the fake of `service` (`niri`, `fs`, `dbus`, `audio`, `brightness` or `clipboard`) recorded so far, or with `match` those containing its text. E0010 when the run has no fake of that service.",
+        description: "The actions that the fake of `service` (`niri`, `fs`, `dbus`, `audio`, `brightness`, `clipboard` or `lock`) recorded so far, or with `match` those containing its text. E0010 when the run has no fake of that service.",
         properties: fake_log_props,
         required: &["service"],
     },
