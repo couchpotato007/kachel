@@ -24,6 +24,7 @@ pub const GUIDES: &[(&str, &str)] = &[
     ("fuzzy", include_str!("../../../docs/guides/fuzzy.md")),
     ("apps", include_str!("../../../docs/guides/apps.md")),
     ("audio", include_str!("../../../docs/guides/audio.md")),
+    ("bluetooth", include_str!("../../../docs/guides/bluetooth.md")),
     ("brightness", include_str!("../../../docs/guides/brightness.md")),
     ("clipboard", include_str!("../../../docs/guides/clipboard.md")),
     ("control", include_str!("../../../docs/guides/control.md")),

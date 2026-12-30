@@ -1,0 +1,592 @@
+import "kachel/dbus"
+import "kachel/shell"
+import "std/array"
+import "std/option"
+import "std/str"
+import "std/time"
+
+-- The Bluetooth of BlueZ (#304): the adapter, its devices, their connect, disconnect and remove, and the search for new
+-- devices. The values are read from the system bus; the pure rules are the functions the tests below check, and they run in
+-- the golden cases `run/bar_bluetooth_*` (with fakes) and in `test/bar_bluetooth`.
+
+--- A device of the adapter: its object path, its name (its alias), its icon, whether it is paired (`known`), connected, busy
+--- with an action of ours, and its battery in percent when it reports one.
+pub type Device = {path: string, name: string, icon: string, known: bool, connected: bool, busy: bool, battery: Option[int]}
+
+--- The failure of the last action: the device it is about (`""` for the adapter) and the text for the user.
+pub type Problem = {subject: string, text: string}
+
+--- An object that BlueZ has, with its interfaces.
+type Obj = {path: string, ifaces: [string]}
+
+--- A device that one of our actions works on, until its answer or until it goes: its path and the token of the action.
+type Busy = {path: string, token: int}
+
+-- The pure rules.
+
+--- Whether a text tells of a device that does not answer: a page timeout, a host that is down, or a local abort.
+fn unreachable(message: string): bool
+  option.is_some(str.find(message, "page-timeout")) or option.is_some(str.find(message, "Host is down"))
+    or option.is_some(str.find(message, "abort-by-local"))
+end
+
+--- The text of a failed action, `""` when its wish is fulfilled: already connected for "connect", not connected for
+--- "disconnect", gone for "remove". `what` names the action: "connect", "disconnect" or "remove"; the other names are problems.
+fn action_text(e: dbus.Error, what: string): string
+  if fulfilled(e.name, what) then
+    ""
+  elseif e.name == "org.bluez.Error.NotReady" then
+    "Bluetooth is off"
+  elseif e.name == "org.freedesktop.DBus.Error.NoReply" or unreachable(e.message) then
+    "not in range or switched off"
+  else
+    "could not {what}"
+  end
+end
+
+fn fulfilled(name: string, what: string): bool
+  (what == "connect" and name == "org.bluez.Error.AlreadyConnected")
+    or (what == "disconnect" and name == "org.bluez.Error.NotConnected")
+    or (what == "remove" and name == "org.bluez.Error.DoesNotExist")
+end
+
+--- Whether the power state of the adapter says that a switch or the radio kill switch blocks it.
+fn blocked_state(power: string): bool
+  power == "off-blocked"
+end
+
+fn ahead(a: Device, b: Device): bool
+  if a.connected != b.connected then
+    a.connected
+  elseif str.lower(a.name) != str.lower(b.name) then
+    str.lower(a.name) < str.lower(b.name)
+  else
+    a.path < b.path
+  end
+end
+
+fn insert_at(xs: [Device], d: Device, i: int): [Device]
+  if i >= len(xs) then
+    array.concat(xs, [d])
+  elseif ahead(d, xs[i]) then
+    array.insert(xs, i, d)
+  else
+    insert_at(xs, d, i + 1)
+  end
+end
+
+--- Connected first, then by name without case, then by path.
+fn sort_devices(xs: [Device]): [Device]
+  array.fold(xs, [], fn(acc, d) insert_at(acc, d, 0) end)
+end
+
+--- The adapter of a list of objects: the first by path, `None` without one.
+fn adapter_of(objs: [Obj]): Option[string]
+  let paths = array.map(array.filter(objs, fn(o) array.contains(o.ifaces, "org.bluez.Adapter1") end), fn(o) o.path end)
+  array.min(paths)
+end
+
+--- The objects under the adapter at `adapter`, a device or another object: those whose path starts with its path and a slash.
+fn under(objs: [Obj], adapter: string): [Obj]
+  array.filter(objs, fn(o) str.starts_with(o.path, adapter .. "/") end)
+end
+
+--- The interfaces that are left after some of them were removed.
+fn left_ifaces(current: [string], removed: [string]): [string]
+  array.filter(current, fn(n) not array.contains(removed, n) end)
+end
+
+state objects: [Obj] = []
+state epoch: int = 0
+state counter: int = 0
+state busy: [Busy] = []
+state issue: Option[Problem] = None
+state wanted: bool = false
+state discovery: int = 0
+state discovery_id: int = 0
+state search_id: int = 0
+
+-- The services. The values are properties of BlueZ, read as sources; the state keeps only the objects and our actions.
+
+fn adapter_at(path: string): dbus.Target
+  { bus = dbus.System, service = "org.bluez", path = path, interface = "org.bluez.Adapter1" }
+end
+
+fn adapter_props(path: string): dbus.Target
+  { bus = dbus.System, service = "org.bluez", path = path, interface = "org.freedesktop.DBus.Properties" }
+end
+
+fn device_at(path: string): dbus.Target
+  { bus = dbus.System, service = "org.bluez", path = path, interface = "org.bluez.Device1" }
+end
+
+fn battery_at(path: string): dbus.Target
+  { bus = dbus.System, service = "org.bluez", path = path, interface = "org.bluez.Battery1" }
+end
+
+fn text_prop(t: dbus.Target, name: string): string
+  option.unwrap_or(option.and_then(dbus.property(t, name), dbus.as_string), "")
+end
+
+fn bool_prop(t: dbus.Target, name: string): bool
+  option.unwrap_or(option.and_then(dbus.property(t, name), dbus.as_bool), false)
+end
+
+fn has_path(path: string): bool
+  array.any(objects, fn(o) o.path == path end)
+end
+
+fn ifaces_at(path: string): [string]
+  array.fold(objects, [], fn(acc, o) if o.path == path then o.ifaces else acc end end)
+end
+
+--- The adapter: the first by path, None without BlueZ or without an adapter.
+fn adapter(): Option[string]
+  adapter_of(objects)
+end
+
+pub fn has_adapter(): bool
+  option.is_some(adapter())
+end
+
+--- Whether the adapter is on.
+pub fn on(): bool
+  match adapter()
+    Some(a) => bool_prop(adapter_at(a), "Powered")
+    None => false
+  end
+end
+
+--- Whether a switch or the radio kill switch blocks the adapter.
+pub fn blocked(): bool
+  match adapter()
+    Some(a) => blocked_state(text_prop(adapter_at(a), "PowerState"))
+    None => false
+  end
+end
+
+fn row(path: string, known: bool): Device
+  { path = path, name = text_prop(device_at(path), "Alias"), icon = text_prop(device_at(path), "Icon"), known = known,
+    connected = bool_prop(device_at(path), "Connected"), busy = is_busy(path),
+    battery = battery_of(path) }
+end
+
+--- The battery in percent: only while BlueZ has the battery interface of the device (it goes with the connection).
+fn battery_of(path: string): Option[int]
+  if array.contains(ifaces_at(path), "org.bluez.Battery1") then
+    option.and_then(dbus.property(battery_at(path), "Percentage"), dbus.as_int)
+  else
+    None
+  end
+end
+
+fn device_paths(): [string]
+  match adapter()
+    Some(a) => array.map(array.filter(under(objects, a), fn(o) array.contains(o.ifaces, "org.bluez.Device1") end),
+      fn(o) o.path end)
+    None => []
+  end
+end
+
+--- The known devices of the adapter (paired), connected first, then by name.
+pub fn devices(): [Device]
+  sort_devices(array.map(array.filter(device_paths(), fn(p) bool_prop(device_at(p), "Paired") end),
+    fn(p) row(p, true) end))
+end
+
+--- The new devices around while a search runs: not paired, and with a name (a device without one is not listed).
+pub fn found(): [Device]
+  if not wanted then
+    []
+  else
+    sort_devices(array.map(array.filter(device_paths(), fn(p) not bool_prop(device_at(p), "Paired")
+        and option.is_some(dbus.property(device_at(p), "Name")) end), fn(p) row(p, false) end))
+  end
+end
+
+--- Whether our search runs (the user wants it).
+pub fn searching(): bool
+  wanted
+end
+
+--- The failure of the last action, until the next action.
+pub fn problem(): Option[Problem]
+  issue
+end
+
+fn is_busy(path: string): bool
+  array.any(busy, fn(b) b.path == path end)
+end
+
+--- Drops what belongs to objects that are gone: their busy marks and their problem.
+fn prune()
+  busy = array.filter(busy, fn(b) has_path(b.path) end)
+  match issue
+    Some(p) => if p.subject != "" and not has_path(p.subject) then issue = None end
+    None => ()
+  end
+end
+
+-- Following BlueZ: its objects, from GetManagedObjects and the two signals.
+
+fn names_in(v: dbus.Value): [string]
+  match dbus.unwrap(v)
+    dbus.Dict(_, _, entries) => array.fold(entries, [], fn(acc, e) key_name(acc, e) end)
+    _ => []
+  end
+end
+
+fn key_name(acc: [string], e: (dbus.Value, dbus.Value)): [string]
+  let (k, v) = e
+  match dbus.as_string(k)
+    Some(s) => array.concat(acc, [s])
+    None => acc
+  end
+end
+
+fn object_entry(acc: [Obj], e: (dbus.Value, dbus.Value)): [Obj]
+  let (k, v) = e
+  match dbus.as_string(k)
+    Some(path) => array.concat(acc, [{path = path, ifaces = names_in(v)}])
+    None => acc
+  end
+end
+
+--- The objects of a GetManagedObjects answer: `a{oa{sa{sv}}}`.
+fn objects_in(values: [dbus.Value]): [Obj]
+  if len(values) == 0 then
+    []
+  else
+    match dbus.unwrap(values[0])
+      dbus.Dict(_, _, entries) => array.fold(entries, [], fn(acc, e) object_entry(acc, e) end)
+      _ => []
+    end
+  end
+end
+
+fn add_object(path: string, names: [string])
+  let kept = array.filter(objects, fn(o) o.path != path end)
+  objects = array.concat(kept, [{path = path, ifaces = array.concat(ifaces_at(path), names)}])
+  prune()
+end
+
+fn remove_ifaces(path: string, names: [string])
+  let left = left_ifaces(ifaces_at(path), names)
+  let kept = array.filter(objects, fn(o) o.path != path end)
+  if len(left) > 0 then
+    objects = array.concat(kept, [{path = path, ifaces = left}])
+  else
+    objects = kept
+  end
+  prune()
+end
+
+fn interfaces_added(sig: dbus.Signal)
+  if len(sig.args) >= 2 then
+    match dbus.as_string(sig.args[0])
+      Some(path) => add_object(path, names_in(sig.args[1]))
+      None => ()
+    end
+  end
+end
+
+fn interfaces_removed(sig: dbus.Signal)
+  if len(sig.args) >= 2 then
+    match dbus.as_string(sig.args[0])
+      Some(path) => remove_ifaces(path, option.unwrap_or(dbus.as_list(sig.args[1], dbus.as_string), []))
+      None => ()
+    end
+  end
+end
+
+fn managed(res: Result[[dbus.Value], dbus.Error], mine: int)
+  match res
+    Ok(values) => if mine == epoch then objects = objects_in(values) prune() end
+    Err(_) => ()
+  end
+end
+
+fn fetch_objects()
+  epoch = epoch + 1
+  let mine = epoch
+  dbus.call({bus = dbus.System, service = "org.bluez", path = "/", interface = "org.freedesktop.DBus.ObjectManager"},
+    "GetManagedObjects", [], fn(res) managed(res, mine) end)
+end
+
+--- BlueZ is gone: nothing is kept, no action is ours any more, and a late answer is ignored.
+fn gone()
+  epoch = epoch + 1
+  objects = []
+  busy = []
+  issue = None
+  end_search_quietly()
+end
+
+fn bluez_up(): bool
+  array.contains(dbus.names(dbus.System), "org.bluez")
+end
+
+fn bluez_changed(up: bool)
+  if up then fetch_objects() else gone() end
+end
+
+-- Our actions. Each is one call; its answer comes to its callback once.
+
+fn begin_action()
+  issue = None
+end
+
+--- A new token for an action of ours.
+fn fresh(): int
+  counter = counter + 1
+  counter
+end
+
+fn start_work(path: string): int
+  let t = fresh()
+  busy = array.concat(busy, [{path = path, token = t}])
+  t
+end
+
+fn is_mine(path: string, t: int): bool
+  array.any(busy, fn(b) b.path == path and b.token == t end)
+end
+
+fn release_work(path: string, t: int)
+  busy = array.filter(busy, fn(b) not (b.path == path and b.token == t) end)
+end
+
+fn answer_text(res: Result[[dbus.Value], dbus.Error], what: string): string
+  match res
+    Ok(_) => ""
+    Err(e) => action_text(e, what)
+  end
+end
+
+--- The answer of an action on a device. The callback runs once; the busy mark and the problem only if the device still
+--- is ours to tell (it did not go while the action ran).
+fn device_answered(res: Result[[dbus.Value], dbus.Error], path: string, t: int, what: string, callback: fn(Result[(), string]) -> ())
+  let text = answer_text(res, what)
+  if is_mine(path, t) then
+    release_work(path, t)
+    if text != "" then issue = Some({subject = path, text = text}) end
+  end
+  if text == "" then callback(Ok(())) else callback(Err(text)) end
+end
+
+fn busy_check(path: string, callback: fn(Result[(), string]) -> ()): bool
+  if is_busy(path) then
+    callback(Err("busy"))
+    false
+  else
+    true
+  end
+end
+
+--- Switches the adapter on or off. The callback runs once.
+pub fn set_on(on: bool, callback: fn(Result[(), string]) -> ()): ()
+  begin_action()
+  match adapter()
+    Some(a) => dbus.call(adapter_props(a), "Set", [dbus.Str("org.bluez.Adapter1"), dbus.Str("Powered"), dbus.Variant(dbus.Bool(on))],
+      fn(res) powered_answered(res, on, callback) end)
+    None => callback(Err("no Bluetooth adapter"))
+  end
+end
+
+fn powered_answered(res: Result[[dbus.Value], dbus.Error], on: bool, callback: fn(Result[(), string]) -> ())
+  match res
+    Ok(_) => callback(Ok(()))
+    Err(_) => failed_power(on, callback)
+  end
+end
+
+fn failed_power(on: bool, callback: fn(Result[(), string]) -> ())
+  let text = if blocked() and on then "blocked by a switch or rfkill"
+  elseif on then "could not switch on" else "could not switch off" end
+  issue = Some({subject = "", text = text})
+  callback(Err(text))
+end
+
+--- Connects a known device. Connecting may take long: 30 s. The callback runs once.
+pub fn connect(path: string, callback: fn(Result[(), string]) -> ()): ()
+  if busy_check(path, callback) then
+    begin_action()
+    let t = start_work(path)
+    dbus.call_within(device_at(path), "Connect", [], 30s, fn(res) device_answered(res, path, t, "connect", callback) end)
+  end
+end
+
+--- Disconnects a device. The callback runs once.
+pub fn disconnect(path: string, callback: fn(Result[(), string]) -> ()): ()
+  if busy_check(path, callback) then
+    begin_action()
+    let t = start_work(path)
+    dbus.call(device_at(path), "Disconnect", [], fn(res) device_answered(res, path, t, "disconnect", callback) end)
+  end
+end
+
+--- Removes a device (forgets its pairing). The callback runs once.
+pub fn remove(path: string, callback: fn(Result[(), string]) -> ()): ()
+  if busy_check(path, callback) then
+    begin_action()
+    match adapter()
+      Some(a) => remove_at(a, path, callback)
+      None => callback(Err("no Bluetooth adapter"))
+    end
+  end
+end
+
+fn remove_at(a: string, path: string, callback: fn(Result[(), string]) -> ())
+  let t = start_work(path)
+  dbus.call(adapter_at(a), "RemoveDevice", [dbus.Path(path)], fn(res) device_answered(res, path, t, "remove", callback) end)
+end
+
+-- The search: a discovery of ours, ended by `stop_search`, by its 30 s, by the end of the adapter, or by the end of the page.
+-- It is not kept running: a discovery disturbs Bluetooth audio (docs/guides/bluetooth.md).
+
+--- Starts the search for new devices. It runs at most 30 s; the adapter must be on.
+pub fn search()
+  if has_adapter() and on() and not wanted then
+    issue = None
+    wanted = true
+    search_id = search_id + 1
+    let id = search_id
+    time.after(30s, fn() search_timed_out(id) end)
+    if discovery == 0 then start_discovery() end
+  end
+end
+
+fn search_timed_out(id: int)
+  if id == search_id then stop_search() end
+end
+
+--- Ends the search. A discovery of ours is stopped; one whose answer is still due is stopped when it comes.
+pub fn stop_search()
+  wanted = false
+  if discovery == 2 then send_stop() end
+end
+
+fn start_discovery()
+  discovery = 1
+  discovery_id = discovery_id + 1
+  let mine = discovery_id
+  match adapter()
+    Some(a) => dbus.call(adapter_at(a), "StartDiscovery", [], fn(res) discovery_answered(res, mine) end)
+    None => end_search_quietly()
+  end
+end
+
+fn discovery_answered(res: Result[[dbus.Value], dbus.Error], mine: int)
+  if mine == discovery_id then
+    match res
+      Ok(_) => discovery_running()
+      Err(_) => discovery_failed()
+    end
+  end
+end
+
+fn discovery_running()
+  if wanted then
+    discovery = 2
+  else
+    discovery = 0
+    send_stop()
+  end
+end
+
+fn discovery_failed()
+  discovery = 0
+  wanted = false
+  issue = Some({subject = "", text = "could not search"})
+end
+
+fn send_stop()
+  discovery = 0
+  match adapter()
+    Some(a) => dbus.call(adapter_at(a), "StopDiscovery", [], fn(res) ignored(res) end)
+    None => ()
+  end
+end
+
+fn ignored(res: Result[[dbus.Value], dbus.Error])
+  match res
+    Ok(_) => ()
+    Err(_) => ()
+  end
+end
+
+--- The end of the search when the adapter goes: BlueZ ends its discovery itself, so nothing is sent.
+fn end_search_quietly()
+  wanted = false
+  discovery = 0
+  discovery_id = discovery_id + 1
+end
+
+--- Follows BlueZ and the adapter. Call it in `main`.
+pub fn start()
+  dbus.on_signal({bus = dbus.System, service = "org.bluez", path = "", interface = "org.freedesktop.DBus.ObjectManager",
+    name = "InterfacesAdded"}, fn(sig) interfaces_added(sig) end)
+  dbus.on_signal({bus = dbus.System, service = "org.bluez", path = "", interface = "org.freedesktop.DBus.ObjectManager",
+    name = "InterfacesRemoved"}, fn(sig) interfaces_removed(sig) end)
+  -- `on_change` tells only the changes after its registration, so the state is read once first.
+  if bluez_up() then fetch_objects() end
+  shell.on_change(fn() bluez_up() end, fn(up) bluez_changed(up) end)
+  shell.on_change(fn() has_adapter() and on() end, fn(up) if not up then end_search_quietly() end end)
+end
+
+-- The tests of the rules.
+
+test "a failed action says why: a fulfilled wish is no problem, a radio that is off, an unreachable device, the rest"
+  assert(action_text({name = "org.bluez.Error.AlreadyConnected", message = ""}, "connect") == "")
+  assert(action_text({name = "org.bluez.Error.NotConnected", message = ""}, "disconnect") == "")
+  assert(action_text({name = "org.bluez.Error.DoesNotExist", message = ""}, "remove") == "")
+  -- a name is fulfilled only for its own action: the others are problems
+  assert(action_text({name = "org.bluez.Error.DoesNotExist", message = ""}, "connect") == "could not connect")
+  assert(action_text({name = "org.bluez.Error.AlreadyConnected", message = ""}, "disconnect") == "could not disconnect")
+  assert(action_text({name = "org.bluez.Error.NotConnected", message = ""}, "remove") == "could not remove")
+  assert(action_text({name = "org.bluez.Error.NotReady", message = "Resource Not Ready"}, "connect") == "Bluetooth is off")
+  assert(action_text({name = "org.freedesktop.DBus.Error.NoReply", message = ""}, "connect") == "not in range or switched off")
+  assert(action_text({name = "org.bluez.Error.Failed", message = "Connection Attempt Failed: page-timeout"}, "connect")
+      == "not in range or switched off")
+  assert(action_text({name = "org.bluez.Error.Failed", message = "Host is down"}, "connect") == "not in range or switched off")
+  assert(action_text({name = "org.bluez.Error.Failed", message = "abort-by-local"}, "connect") == "not in range or switched off")
+  assert(action_text({name = "org.bluez.Error.Failed", message = "Input/output error"}, "connect") == "could not connect")
+  assert(action_text({name = "org.bluez.Error.Failed", message = "x"}, "remove") == "could not remove")
+end
+
+test "the power state off-blocked is the radio kill switch or a switch, and nothing else is blocked"
+  assert(blocked_state("off-blocked"))
+  assert(not blocked_state("off"))
+  assert(not blocked_state("on"))
+  assert(not blocked_state(""))
+end
+
+test "the devices are sorted: connected first, then by name without case, then by path"
+  let a = {path = "/x/dev_1", name = "beta", icon = "", known = true, connected = false, busy = false, battery = None}
+  let b = {path = "/x/dev_2", name = "Alpha", icon = "", known = true, connected = false, busy = false, battery = None}
+  let c = {path = "/x/dev_3", name = "gamma", icon = "", known = true, connected = true, busy = false, battery = None}
+  let sorted = sort_devices([a, b, c])
+  assert(sorted[0].path == "/x/dev_3")
+  assert(sorted[1].name == "Alpha")
+  assert(sorted[2].name == "beta")
+end
+
+test "the adapter is the first one by path; none without an adapter, and a device belongs to the adapter under its path"
+  let objs = [{path = "/org/bluez/hci1/dev_AA", ifaces = ["org.bluez.Device1"]},
+    {path = "/org/bluez/hci1", ifaces = ["org.bluez.Adapter1"]},
+    {path = "/org/bluez/hci0", ifaces = ["org.bluez.Adapter1"]},
+    {path = "/org/bluez/hci0/dev_BB", ifaces = ["org.bluez.Device1"]},
+    {path = "/org/bluez/hci00", ifaces = ["org.bluez.Device1"]}]
+  assert(option.unwrap_or(adapter_of(objs), "") == "/org/bluez/hci0")
+  assert(option.is_none(adapter_of([{path = "/org/bluez/hci0/dev_BB", ifaces = ["org.bluez.Device1"]}])))
+  let mine = under(objs, "/org/bluez/hci0")
+  assert(len(mine) == 1)
+  assert(mine[0].path == "/org/bluez/hci0/dev_BB")
+end
+
+test "removed interfaces leave the others, in their order"
+  let left = left_ifaces(["org.bluez.Device1", "org.bluez.Battery1", "org.freedesktop.DBus.Properties"], ["org.bluez.Battery1"])
+  assert(len(left) == 2)
+  assert(left[0] == "org.bluez.Device1")
+  assert(left[1] == "org.freedesktop.DBus.Properties")
+end

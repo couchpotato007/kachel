@@ -4,6 +4,7 @@ import "kachel/shell"
 import "kachel/media"
 import "kachel/tray"
 import "monitors"
+import "bluetooth"
 import "network"
 import "power"
 import "std/option"
@@ -20,6 +21,9 @@ pub fn main()
   -- The networks follow NetworkManager (#301, `network/network.kl`); the page of them goes back to the tiles when it goes.
   network.start()
   shell.on_change(fn() option.is_some(network.link()) end, fn(present) network_presence(present) end)
+  -- The Bluetooth follows BlueZ (#304, `bluetooth/bluetooth.kl`); the page of it goes back to the tiles when the adapter goes.
+  bluetooth.start()
+  shell.on_change(fn() bluetooth.has_adapter() end, fn(present) bluetooth_presence(present) end)
   -- A toast is held while the pointer is on it. The focus moving to another output, or a toast leaving the five, takes it
   -- away without a leave, so the hold is given back here (#269).
   shell.on_change(fn() focused end, fn(o) release_held() end)

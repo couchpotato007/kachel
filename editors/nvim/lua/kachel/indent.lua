@@ -157,7 +157,7 @@ function M.indent()
   local indent = 0
   if #stack > 0 then
     local top = vim.fn.indent(stack[#stack] + 1)
-    local word = line:match('^%s*(%a+)')
+    local word = line:match('^%s*([%w_]+)')
     local closes = word == 'end' or word == 'else' or word == 'elseif' or line:match('^%s*[%)%]}]') ~= nil
     indent = closes and top or top + 2
   end

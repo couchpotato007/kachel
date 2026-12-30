@@ -1,0 +1,65 @@
+import "bluetooth"
+import "std/option"
+import "std/time"
+
+-- The list of the Bluetooth package (#304): the adapter's switch, the battery that comes and goes, a device that goes, and
+-- BlueZ that ends and returns. Each scenario is one `time.after` of `main`, in the order of the clock.
+
+fn battery_text(d: bluetooth.Device): string
+  match d.battery
+    Some(p) => "{p} %"
+    None => "none"
+  end
+end
+
+fn device_text(d: bluetooth.Device): string
+  let link = if d.connected then "connected" else "idle" end
+  "{d.name} {link} battery {battery_text(d)}"
+end
+
+fn show_devices(xs: [bluetooth.Device], i: int)
+  if i < len(xs) then
+    print("device {device_text(xs[i])}")
+    show_devices(xs, i + 1)
+  end
+end
+
+fn outcome(r: Result[(), string]): string
+  match r
+    Ok(_) => "ok"
+    Err(text) => "err {text}"
+  end
+end
+
+fn problem_text(p: Option[bluetooth.Problem]): string
+  match p
+    Some(problem) => "problem {problem.subject}: {problem.text}"
+    None => "problem none"
+  end
+end
+
+fn show()
+  print("adapter {bluetooth.has_adapter()} on {bluetooth.on()} blocked {bluetooth.blocked()}")
+  show_devices(bluetooth.devices(), 0)
+  print(problem_text(bluetooth.problem()))
+end
+
+pub fn main()
+  bluetooth.start()
+  -- the list: connected first, then by name; the device without a name is not listed (it is not found either)
+  time.after(ms(100), fn() show() end)
+  -- the adapter is switched off (the fake changes its state at 350 ms) and on again (at 820 ms)
+  time.after(ms(300), fn() bluetooth.set_on(false, fn(r) print("off {outcome(r)}") end) end)
+  time.after(ms(400), fn() show() end)
+  time.after(ms(600), fn() show() end)
+  time.after(ms(800), fn() bluetooth.set_on(true, fn(r) print("on {outcome(r)}") end) end)
+  time.after(ms(900), fn() show() end)
+  -- the battery goes with the BlueZ interface at 500 ms and comes back at 2000 ms
+  time.after(ms(1000), fn() show() end)
+  time.after(ms(2100), fn() show() end)
+  -- a device that goes (at 2200 ms) leaves the list
+  time.after(ms(2300), fn() show() end)
+  -- BlueZ ends (2400 ms) and returns (3000 ms): no adapter in between, the list again after it
+  time.after(ms(2500), fn() show() end)
+  time.after(ms(3100), fn() show() end)
+end

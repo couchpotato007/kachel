@@ -759,3 +759,13 @@ or WEP network says why. The password is one state of `control.kl`, emptied at e
 `run/bar_network_join_refused`, `inspect/bar_network_join` (its `fake.log` shows the arguments of the call, password included,
 since the fake log is test data: ADR 0119 limits), and `test/bar_network` (14 rules). Not in it: nm-applet and other agents,
 enterprise and WEP networks, hidden networks.
+
+Done: #304 (branch `m15-304`): the sample bar has Bluetooth. The package `examples/bar/bluetooth` follows BlueZ on the system bus
+(`GetManagedObjects` and the two signals; nothing is read without it): the adapter's switch, the known devices with their battery,
+connect, disconnect and remove, and a search of ours that ends by Stop, by 30 s, by the panel or by the adapter. The Bluetooth tile
+and page are in `control.kl`. Golden cases: `run/bar_bluetooth_values`, `_actions`, `_absent`, `inspect/bar_bluetooth` (the page,
+the Remove question, the search with its StopDiscovery, Escape, a device that goes while busy, BlueZ that ends), and `test/bar_bluetooth`
+(5 rules). The guide is `docs/guides/bluetooth.md`. What the example had to work around, in the example only: the battery is read
+only while BlueZ has its interface (BlueZ removes it with the connection, and a source would keep the last value); `state` is a keyword
+of the language (a parameter is named otherwise); an assignment is not an arm of a `match`; a search is not kept running (it disturbs
+Bluetooth audio). Not in it: pairing (#305), a second adapter.

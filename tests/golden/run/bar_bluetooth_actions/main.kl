@@ -1,0 +1,106 @@
+import "bluetooth"
+import "std/option"
+import "std/time"
+
+-- The actions of the Bluetooth package (#304): connect, disconnect and remove with their failures, a device that is busy and
+-- a device that goes while it is busy, and the search with its 30 s and its end. Each scenario is one `time.after` of `main`.
+
+fn device_text(d: bluetooth.Device): string
+  let link = if d.connected then "connected" else "idle" end
+  let work = if d.busy then "busy" else "free" end
+  "{d.name} {link} {work}"
+end
+
+fn show_devices(xs: [bluetooth.Device], i: int)
+  if i < len(xs) then
+    print("device {device_text(xs[i])}")
+    show_devices(xs, i + 1)
+  end
+end
+
+fn show_found(xs: [bluetooth.Device], i: int)
+  if i < len(xs) then
+    print("found {xs[i].name}")
+    show_found(xs, i + 1)
+  end
+end
+
+fn outcome(r: Result[(), string]): string
+  match r
+    Ok(_) => "ok"
+    Err(text) => "err {text}"
+  end
+end
+
+fn problem_text(p: Option[bluetooth.Problem]): string
+  match p
+    Some(problem) => "problem {problem.subject}: {problem.text}"
+    None => "problem none"
+  end
+end
+
+fn show()
+  show_devices(bluetooth.devices(), 0)
+  print(problem_text(bluetooth.problem()))
+end
+
+fn show_search()
+  print("searching {bluetooth.searching()}")
+  show_found(bluetooth.found(), 0)
+end
+
+fn connect(path: string, name: string)
+  bluetooth.connect(path, fn(r) print("connect {name} {outcome(r)}") end)
+end
+
+fn disconnect(path: string, name: string)
+  bluetooth.disconnect(path, fn(r) print("disconnect {name} {outcome(r)}") end)
+end
+
+fn remove(path: string, name: string)
+  bluetooth.remove(path, fn(r) print("remove {name} {outcome(r)}") end)
+end
+
+fn dev(n: string): string
+  "/org/bluez/hci0/dev_{n}"
+end
+
+pub fn main()
+  bluetooth.start()
+  -- a connect that is answered (200 ms), and a second one at once: the device is busy, so it is refused
+  time.after(ms(100), fn() connect(dev("BB"), "Speaker") end)
+  time.after(ms(150), fn() show() end)
+  time.after(ms(160), fn() connect(dev("BB"), "Speaker") end)
+  -- a disconnect that fails (its text, not BlueZ's), and a connect that says the adapter is off
+  time.after(ms(500), fn() disconnect(dev("AA"), "Keyboard") end)
+  time.after(ms(600), fn() show() end)
+  time.after(ms(700), fn() connect(dev("EE"), "Mouse") end)
+  time.after(ms(800), fn() show() end)
+  -- a remove: the answer comes at once, the list loses the device when BlueZ says so (1100 ms)
+  time.after(ms(900), fn() remove(dev("BB"), "Speaker") end)
+  time.after(ms(1000), fn() show() end)
+  time.after(ms(1200), fn() show() end)
+  -- a connect that does not answer: busy until the 30 s limit (31.5 s); the device goes at 2 s, while it is busy
+  time.after(ms(1500), fn() connect(dev("FF"), "Pad") end)
+  time.after(ms(1600), fn() show() end)
+  time.after(ms(2100), fn() show() end)
+  -- the search: found devices (a device with a name, not paired), a new one comes, the end by stop, and the 30 s
+  -- a problem stays until the next action; a search starts a new one and clears it
+  time.after(ms(2150), fn() disconnect(dev("AA"), "Keyboard") end)
+  time.after(ms(2200), fn() show() end)
+  time.after(ms(2250), fn() bluetooth.search() end)
+  time.after(ms(2300), fn() show() end)
+  time.after(ms(2350), fn() bluetooth.stop_search() end)
+  time.after(ms(6000), fn() bluetooth.search() end)
+  time.after(ms(6100), fn() show_search() end)
+  time.after(ms(6400), fn() show_search() end)
+  time.after(ms(7000), fn() bluetooth.stop_search() end)
+  time.after(ms(7100), fn() show_search() end)
+  -- a search again, which ends by its own 30 s (the first one's 30 s, at 36 s, does nothing now)
+  time.after(ms(8000), fn() bluetooth.search() end)
+  time.after(ms(9000), fn() bluetooth.search() end)
+  time.after(ms(9100), fn() show_search() end)
+  time.after(ms(36500), fn() show_search() end)
+  time.after(ms(38500), fn() show_search() end)
+  time.after(ms(31600), fn() show() end)
+end

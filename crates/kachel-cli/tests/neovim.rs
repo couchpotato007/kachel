@@ -254,6 +254,8 @@ local cases = {
   { { 'fn f()', '  let x = 1' }, 'ox\27' },
   { { 'fn f()', '  let x = 1 -- this and' }, 'ox\27' },
   { { 'fn f()', '  let x = -- the value' }, 'ox\27' },
+  -- A name that starts with a closing word is a name.
+  { { 'fn f()', '  let x = 1' }, 'oend_search()\27==' },
 }
 out.indent = {}
 for i, c in ipairs(cases) do
@@ -269,9 +271,9 @@ end
     );
     assert_eq!(
         value["indent"],
-        serde_json::json!(["  x", "  x", "    x", "    x", "    x", "  else", "  end", "  x", "  x", "    x"]),
+        serde_json::json!(["  x", "  x", "    x", "    x", "    x", "  else", "  end", "  x", "  x", "    x", "  end_search()"]),
         "the new lines after `fn a()`, `Row {{`, `on_click = fn()`, `array.map(xs, fn(x)`, `let y =`, `if a then` with \
-         `else` and `end`, in an unfinished file, and after a comment at the end of a line:\n{}",
+         `else` and `end`, in an unfinished file, after a comment at the end of a line, and of a name that starts with `end`:\n{}",
         show(&value, "indent")
     );
 }
