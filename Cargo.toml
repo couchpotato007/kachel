@@ -16,6 +16,7 @@ members = [
     "crates/kachel-image",
     "crates/kachel-font",
     "crates/kachel-cover",
+    "crates/kachel-lock",
 ]
 
 [workspace.dependencies]

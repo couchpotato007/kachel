@@ -1202,6 +1202,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "kachel-lock"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "libloading",
+]
+
+[[package]]
 name = "kachel-render"
 version = "0.1.0"
 dependencies = [

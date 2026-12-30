@@ -43,3 +43,20 @@ everything else, but code can be broken, and a lock that does not start leaves t
 - **Part of the running shell:** shares its state and theme, but every fault of the shell becomes a fault of the lock.
 - **An `unlock()` for the program:** simpler, and one wrong branch opens the session.
 - **swaylock:** no look of its own; it stays possible for anyone who prefers it.
+
+## Found on the machine (#307, slice 1)
+- The `pam_unix.so` of the libpam of Nix refers to the helper `/run/wrappers/bin/unix_chkpwd` (checked with `grep -a` on the
+  library, as `strings` is not in the container). Inside the devshell that path does not exist, so only the test services work here.
+- `pam_exec.so` turns a failing script into `PAM_SYSTEM_ERR`, not `PAM_AUTH_ERR`. The test service therefore goes on to `pam_deny`
+  (`[success=1 default=ignore]`) to get the refusal that `pam_unix` gives.
+- With Debian's libpam a check runs as an ordinary user, through the setuid helper `unix_chkpwd`. A wrong password took 1.7 and
+  3.4 s (the delay after a failure), so a check has a thread of its own.
+- `pam_start` with a service that has no file does not fail: PAM takes the service `other`. So `kachel`, else `login` is decided by
+  looking for the file.
+- **Decided here (proposed, by Claude, for review):**
+  - `kachel_lock::ready()` runs before the session is locked, and `kachel lock` does not lock when it fails: the libpam of Nix outside
+    NixOS finds no helper and refuses the right password too, and without a service file `other` refuses everything. A lock that
+    nobody can open is worse than an error that names the reason.
+  - Only `pam_authenticate` runs, no `pam_acct_mgmt`: an expired account must not shut its user out of a running session.
+  - libpam is never closed again, as a module may leave a thread or an exit handler behind.
+- The library of the devshell is `linux-pam` 1.7.3 (`libpam.so.0`, `pam_start_confdir` available in the test build only).
