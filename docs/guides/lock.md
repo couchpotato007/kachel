@@ -1,18 +1,22 @@
 # The session lock
 
 `kachel lock` locks the session: every monitor shows the lock screen, and only the password of the user opens the session again
-(ADR 0117). The screen is the built-in fallback, one colour with one password field in the middle.
+(ADR 0117). With a directory it shows the Kachel program in it; without one it shows the built-in fallback, one colour with one
+password field in the middle.
 
     kachel lock
+    kachel lock ~/.config/kachel/lock
 
-Return checks the password. While the check runs the field takes no input; a wrong password is reported below the field, which
+In the fallback Return checks the password. While the check runs the field takes no input; a wrong password is reported below the field, which
 is empty again for the next try. An empty Return asks for a second one before it checks. After the right password the session is
 open and the command ends with 0.
 
 ## What you can rely on
 
-- The session is locked first, with a black screen, and the lock screen is loaded after that. Keys that are pressed before the
-  field is there are lost.
+- The session is locked first, with a black screen, and the lock screen is loaded after that. The keys that are pressed meanwhile
+  (at most 256) are kept, and the field with `autofocus` gets them with the first frame, Return included.
+- A program with an error (a missing file, a type error) does not keep you out: the errors are printed, and the fallback is
+  shown instead.
 - A monitor that is plugged in while the session is locked gets a lock screen too.
 - Only a check that PAM grants opens the session. A crash, `kill` or an error of the lock leaves it locked: the compositor keeps
   the lock. A new `kachel lock` then takes over and asks for the password again.
@@ -41,19 +45,71 @@ A shell starts it with `niri.spawn`, not with `std/proc`: a process of `std/proc
 
 ## The package `kachel/lock`
 
-The fallback is a Kachel program, and `kachel/lock` gives such a program its two actions:
+`kachel/lock` gives a lock program its three actions. The fallback is such a program too:
 
 - `lock.screen(f)` shows the element that `f` gives for each output, over everything. It is called once per run; a second call
   gives the warning W0029 and shows nothing.
 - `lock.check(password, callback)` checks the password and calls the callback later, with `Ok(())` for the right one and
   `Err(text)` for a refusal. One check runs at a time: another one meanwhile answers `Err("a check is running")`.
+- `lock.linger(time)` keeps the lock screen for `time` after a granted check, at most one second, so that a leaving motion is
+  seen. It is called in the callback of the check.
 
-After a granted check the callback runs, and then the session is unlocked. There is no other way to unlock it. Outside `kachel
-lock` both actions stop the program with E0518. A display shows only the fallback so far; a program of your own comes with #308.
+After a granted check the callback runs, and then the session is unlocked, at once or after the linger. There is no other way to
+unlock it. Outside `kachel lock` the actions stop the program with E0518.
+
+A whole program, `main.kl` in the directory. Text, pictures, shaders, motion, time and the services work as in a shell; popups,
+panels and windows are not shown on a lock screen:
+
+```kachel check
+import "kachel/lock"
+
+import "std/time"
+
+state typed = ""
+state checking = false
+state leaving = false
+state refusal = ""
+
+fn submit(t: string)
+  if not checking and not leaving then
+    checking = true
+    refusal = ""
+    lock.check(t, fn(r)
+      checking = false
+      typed = ""
+      match r
+        Ok(_) => do
+          leaving = true
+          lock.linger(300ms)
+        end
+        Err(text) => do refusal = text end
+      end
+    end)
+  end
+end
+
+component Screen({output})
+  Column { id = "lock-{output}", align = Center, justify = Center, gap = 12px,
+    paint = [Fill(#202830)], opacity = if leaving then 0.0 else 1.0 end ~ Ease(300ms),
+    Text { size = 40px, color = #d8dee9, text = time.format(time.now(1s), "%H:%M") },
+    TextField { autofocus = true, secret = true, color = #eceff4, paint = [Fill(#2e3742)], radius = 6px, padding = 8px,
+      width = 240px, text = typed,
+      on_change = fn(t) typed = t end,
+      on_submit = fn(t) submit(t) end },
+    Text { size = 13px, color = #d8dee9, text = if checking then "Checking..." else refusal end } }
+end
+
+pub fn main()
+  lock.screen(fn(o) Screen { output = o.name } end)
+end
+```
+
+Give the field `secret = true`: without it the password is readable on the screen. The motion fades to black, not to the windows:
+the compositor shows them only after the unlock.
 
 ## Without a display
 
-`kachel lock --headless --fake lock=FILE` runs the same screen without a compositor, for tests and agents. The file names the
+`kachel lock [DIR] --headless --fake lock=FILE` runs the same screen without a compositor, for tests and agents. The file names the
 password that is accepted, and the time of a check on the fake clock (optional):
 
     {"password": "...", "delay_ms": 200}

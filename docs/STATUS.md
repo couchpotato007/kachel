@@ -806,4 +806,8 @@ it. The session is locked before the program is read (22 to 160 ms in the nested
 killed lock leaves the session locked and a new one takes over, and logind's `LockedHint` follows. The package is `kachel/lock`;
 E0518 to E0520 and W0029 are new. The tests that really lock are in `crates/kachel-lock-test` (never packaged, a known password), only
 on a nested niri and a headless sway; the golden cases are `run/lock*` and `inspect/lock*`. ADR 0117 "Built (#307)", guide
-`docs/guides/lock.md`. Open for the user: the unlock with the real password on the laptop (#314). Next: #308, a program of your own.
+`docs/guides/lock.md`. Open for the user: the unlock with the real password on the laptop (#314). 
+Done: #308 (branch `m15-308`): `kachel lock DIR` shows a Kachel program as the lock screen, with everything a shell has but popups, panels
+and windows. `lock.linger(time)` keeps the screen for a leaving motion after a granted check (at most 1 s), keys typed before the first
+frame reach the field, and a program with errors shows the fallback. ADR 0117 "Built (#308)", guide `docs/guides/lock.md` with a whole
+program; golden `inspect/lock_program` and `run/lock_*`. Next: #309, the lock screen that locks also when its program is broken.
