@@ -31,15 +31,37 @@ pub fn main()
 end
 "#;
 
+/// The program of the control center's two clicks on "Log out" (#300): the first one asks, the second one acts.
+const PROGRAM_TWICE: &str = r#"import "power"
+
+fn show(r: Result[(), string])
+  match r
+    Ok(_) => print("answer ok")
+    Err(reason) => print("answer {reason}")
+  end
+end
+
+pub fn main()
+  let ask = power.session_click("", "log_out", show)
+  print("asked {ask}")
+  power.session_click(ask, "log_out", show)
+end
+"#;
+
 /// A directory of the test with the program, the package, and a directory `bin` with a script `niri`.
 fn setup(name: &str, script: &str) -> (PathBuf, PathBuf) {
+    setup_program(name, script, PROGRAM)
+}
+
+/// As `setup`, with the program `program` as `main.kl`.
+fn setup_program(name: &str, script: &str, program: &str) -> (PathBuf, PathBuf) {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("power_{name}_{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     let bin = dir.join("bin");
     fs::create_dir_all(&bin).expect("the bin directory");
     fs::create_dir_all(dir.join("power")).expect("the package directory");
     fs::write(dir.join("power/power.kl"), POWER).expect("the package is written");
-    fs::write(dir.join("main.kl"), PROGRAM).expect("the program is written");
+    fs::write(dir.join("main.kl"), program).expect("the program is written");
     let niri = bin.join("niri");
     fs::write(&niri, script).expect("the script is written");
     fs::set_permissions(&niri, fs::Permissions::from_mode(0o755)).expect("the script is executable");
@@ -78,6 +100,18 @@ fn log_out_runs_niri_msg_quit_with_skip_confirmation_and_answers_ok() {
         "msg\naction\nquit\n--skip-confirmation\n",
         "the arguments of niri are the quit action, without the confirmation"
     );
+}
+
+/// The first click on "Log out" only asks: niri is not run. The second click runs it once, and its answer comes.
+#[test]
+fn the_second_click_on_log_out_runs_niri_once() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("power_twice_{}", std::process::id()));
+    let script = format!("#!/bin/sh\necho run >> '{}'\nexit 0\n", dir.join("bin/runs.txt").display());
+    let (dir, bin) = setup_program("twice", &script, PROGRAM_TWICE);
+    let (out, code) = run(&dir, &bin);
+    assert_eq!(code, 0, "the run ends normally: {out}");
+    assert_eq!(out, "asked log_out\nanswer ok\n", "the first click asks, the second one answers");
+    assert_eq!(fs::read_to_string(bin.join("runs.txt")).expect("niri was run").lines().count(), 1, "niri runs once");
 }
 
 #[test]

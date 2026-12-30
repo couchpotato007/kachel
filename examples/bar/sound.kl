@@ -42,14 +42,14 @@ fn sound_step(v: float, up: bool): float
   end
 end
 
---- The place on the line of `x` px, as a volume: held within 0.0 to 1.0.
-fn sound_at(x: Length): float
-  math.clamp(float(x) / float(sound_line_w), 0.0, 1.0)
+--- The place on a line `line_w` px long of `x` px, as a volume: held within 0.0 to 1.0.
+fn sound_at(x: Length, line_w: int): float
+  math.clamp(float(x) / float(line_w), 0.0, 1.0)
 end
 
---- The width of the filled part of the line, in px: the volume held to the line.
-fn sound_fill_px(v: float): int
-  int(math.clamp(v, 0.0, 1.0) * float(sound_line_w) + 0.5)
+--- The width of the filled part of a line `line_w` px long, in px: the volume held to the line.
+fn sound_fill_px(v: float, line_w: int): int
+  int(math.clamp(v, 0.0, 1.0) * float(line_w) + 0.5)
 end
 
 --- Writes the error of an action to `sound_problem`; a success empties it.
@@ -140,89 +140,20 @@ fn sound_flip_mute(id: int)
   end
 end
 
+--- A step of the device or stream `id` from its volume now (up for `true`); nothing when it is gone.
+fn sound_step_now(id: int, up: bool)
+  match sound_now(id)
+    Some(d) => sound_result(audio.set_volume(id, sound_step(d.volume, up)))
+    None => ()
+  end
+end
+
 --- A middle click: the mute of the default output flips; the volume stays.
 fn sound_toggle_mute()
   match audio.output()
     Some(d) => sound_result(audio.set_muted(d.id, not d.muted))
     None => ()
   end
-end
-
---- One slider of a device or a stream: a mute button, the line, and the percentage. It keeps the place of a drag while the
---- pointer holds it; the device is the id it is keyed by, so a drag that began on another device sets nothing new.
-component SoundSlider({part, id, volume, muted})
-  state held: Option[float] = None
-  derived shown = option.unwrap_or(held, volume)
-  derived pct = sound_percent(shown)
-  derived fill = if muted then color.opacity(theme.colors.text, 0.4) elseif shown > 1.0 then theme.colors.urgent else theme.colors.accent end
-  Row {
-    id = "sound-slider-{part}", gap = 8px, align = Center,
-    Box {
-      id = "sound-mute-{part}", width = pix(24), height = pix(sound_row_h), radius = 4px, justify = Center, align = Center,
-      paint = [Fill(theme.colors.button), Shader(sound_shape, {color = theme.colors.text,
-        waves = sound_waves(pct), crossed = if muted or pct == 0 then 1.0 else 0.0 end})] ~ theme.glide,
-      hover = { paint = [Fill(color.lighter(theme.colors.button, 0.12)),
-        Shader(sound_shape, {color = theme.colors.text, waves = sound_waves(pct), crossed = if muted or pct == 0 then 1.0 else 0.0 end})] },
-      focused = { paint = [Fill(theme.colors.button), Shader(sound_shape, {color = theme.colors.text,
-        waves = sound_waves(pct), crossed = if muted or pct == 0 then 1.0 else 0.0 end}), Border(2px, theme.colors.text)] ~ theme.glide },
-      on_click = fn() sound_flip_mute(id) end,
-    },
-    Box {
-      id = "sound-line-{part}", width = pix(sound_line_w), height = pix(sound_hit_h), justify = Center,
-      focusable = true,
-      focused = { paint = [Border(2px, theme.colors.text)] },
-      on_drag = fn(d)
-        if d.phase == DragCancel then
-          held = None
-        elseif d.phase == DragEnd then
-          sound_result(audio.set_volume(id, sound_at(d.x + d.dx)))
-          held = None
-        else
-          let at = sound_at(d.x + d.dx)
-          held = Some(at)
-          sound_result(audio.set_volume(id, at))
-        end
-      end,
-      on_wheel = fn(w)
-        match sound_now(id)
-          Some(d) => if w.dy < 0px then sound_result(audio.set_volume(id, sound_step(d.volume, true)))
-          elseif w.dy > 0px then sound_result(audio.set_volume(id, sound_step(d.volume, false)))
-          else () end
-          None => ()
-        end
-      end,
-      on_key = fn(k)
-        let hit = k.name == "Left" or k.name == "Down" or k.name == "Right" or k.name == "Up" or k.name == "Home" or k.name == "End" or k.name == "m"
-        match sound_now(id)
-          Some(d) => if k.name == "Left" or k.name == "Down" then
-            sound_result(audio.set_volume(id, sound_step(d.volume, false)))
-          elseif k.name == "Right" or k.name == "Up" then
-            sound_result(audio.set_volume(id, sound_step(d.volume, true)))
-          elseif k.name == "Home" then
-            sound_result(audio.set_volume(id, 0.0))
-          elseif k.name == "End" then
-            sound_result(audio.set_volume(id, 1.0))
-          elseif k.name == "m" then
-            sound_flip_mute(id)
-          else () end
-          None => ()
-        end
-        hit
-      end,
-      Box {
-        width = pix(sound_line_w), height = pix(sound_track_h), radius = 2px,
-        paint = [Fill(theme.colors.button)] ~ theme.glide,
-        Box {
-          id = "sound-fill-{part}", width = pix(sound_fill_px(shown)), height = pix(sound_track_h), radius = 2px,
-          paint = [Fill(fill)] ~ theme.glide,
-        },
-      },
-    },
-    Text {
-      id = "sound-value-{part}", text = "{pct}%", size = 12px,
-      min_width = pix(40), max_width = pix(40), color = theme.colors.text ~ theme.glide, opacity = if muted then 0.5 else 1.0 end,
-    },
-  }
 end
 
 --- A heading of a section of the panel.
@@ -272,7 +203,10 @@ component SoundPanel({close})
         Column { gap = 4px, align_self = Stretch,
           SoundHeading { text = "Output" },
           for d in array.filter(outs, fn(x) x.default end) key d.id do
-            SoundSlider { part = "output", id = d.id, volume = d.volume, muted = d.muted },
+            Slider { prefix = "sound", part = "output", volume = d.volume, muted = d.muted, symbol = "mute", line_w = sound_line_w,
+              on_set = fn(v) sound_result(audio.set_volume(d.id, v)) end,
+              on_step = fn(up) sound_step_now(d.id, up) end,
+              on_mute = fn() sound_flip_mute(d.id) end },
           end,
           if len(outs) == 0 then
             Text { id = "sound-no-output", text = "No output", size = 12px, color = theme.colors.quiet ~ theme.glide }
@@ -284,7 +218,10 @@ component SoundPanel({close})
         Column { gap = 4px, align_self = Stretch,
           SoundHeading { text = "Microphone" },
           for d in array.filter(mics, fn(x) x.default end) key d.id do
-            SoundSlider { part = "microphone", id = d.id, volume = d.volume, muted = d.muted },
+            Slider { prefix = "sound", part = "microphone", volume = d.volume, muted = d.muted, symbol = "mute", line_w = sound_line_w,
+              on_set = fn(v) sound_result(audio.set_volume(d.id, v)) end,
+              on_step = fn(up) sound_step_now(d.id, up) end,
+              on_mute = fn() sound_flip_mute(d.id) end },
           end,
           if len(mics) == 0 then
             Text { id = "sound-no-microphone", text = "No microphone", size = 12px, color = theme.colors.quiet ~ theme.glide }
@@ -305,7 +242,10 @@ component SoundPanel({close})
                   Column { gap = 2px, align_self = Stretch,
                     Text { id = "sound-stream-{s.id}", text = sound_name(s), size = 12px, color = theme.colors.text ~ theme.glide,
                       max_width = pix(sound_panel_w - 24), min_width = 0px, shrink = 1 },
-                    SoundSlider { part = "stream-{s.id}", id = s.id, volume = s.volume, muted = s.muted },
+                    Slider { prefix = "sound", part = "stream-{s.id}", volume = s.volume, muted = s.muted, symbol = "mute", line_w = sound_line_w,
+                      on_set = fn(v) sound_result(audio.set_volume(s.id, v)) end,
+                      on_step = fn(up) sound_step_now(s.id, up) end,
+                      on_mute = fn() sound_flip_mute(s.id) end },
                   },
                 end,
               },

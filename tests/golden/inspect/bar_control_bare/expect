@@ -1,0 +1,10 @@
+# No battery row and no brightness row: the card's children are the tiles, the sound and the session row
+# (the fourth child, index 3, is not there, so no empty column takes a gap).
+step:opened #control-battery . = absent
+step:opened #control-brightness-line . = absent
+step:opened #control children[3] = absent
+# The sound says that PipeWire is not there, in the place of its slider.
+step:opened #control-sound-away props.text = "PipeWire is not connected"
+# The power tile: no profile is known, so it says so and is not lit.
+step:opened #control-power-detail props.text = "Unknown"
+step:opened #control-power props.paint[0].Fill = "#313244ff"

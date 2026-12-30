@@ -382,3 +382,39 @@ test "the battery is low at or below 20 % only while it discharges"
   assert(not is_low({percent = 21, charge = Discharging, left = None}))
   assert(not is_low({percent = 10, charge = Charging, left = None}))
 end
+
+--- The state of the battery in one word: "charging", "discharging", "full" or "waiting" (on the mains, not charging).
+pub fn state_word(b: Battery): string
+  match b.charge
+    Charging => "charging"
+    Discharging => "discharging"
+    Full => "full"
+    Waiting => "waiting"
+  end
+end
+
+--- Runs the action of a session button: `restart` or `power_off`, else `log_out`. Its answer goes to `callback`.
+fn run_session(name: string, callback: fn(Result[(), string]) -> ())
+  if name == "restart" then
+    restart(callback)
+  elseif name == "power_off" then
+    power_off(callback)
+  else
+    log_out(callback)
+  end
+end
+
+--- A click on a session button of the control center (#300): "suspend" acts at once, the others ask first. The second click on
+--- the one that asks acts, and a click on another one asks for its own. `ask` is the button that waits for its second click ("" for
+--- none); the result is the question that waits now. An answer of an action goes to `callback`.
+pub fn session_click(ask: string, name: string, callback: fn(Result[(), string]) -> ()): string
+  if name == "suspend" then
+    suspend(callback)
+    ""
+  elseif ask == name then
+    run_session(name, callback)
+    ""
+  else
+    name
+  end
+end

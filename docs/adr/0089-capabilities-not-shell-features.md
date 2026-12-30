@@ -70,3 +70,16 @@ Points 2 to 4 stay as they are.
   - The fake D-Bus applies each `set` of a property as a change of its own, where a service announces several at once. Its file has the
     property that decides (the state of the battery) last.
 - Decided by Claude, for review: the warnings come at 20 % and 10 %, and the calls `kachel call power ...` act without a question.
+
+## Built (#300)
+- The control center is program code in `examples/bar/control.kl` and `slider.kl`. Nothing was added to Kachel. Its guide is
+  `docs/guides/control.md`; cases: `inspect/bar_control`, `_bare`, `_refused`, the Rust test in `crates/kachel-cli/tests/power.rs`
+  (the second click of "Log out" with a stand-in `niri`), and the nested niri test `the_control_center_opens_and_closes_on_a_nested_niri`.
+- Decided by Claude, for review: a session action that ends the session (Log out, Restart, Power off) asks first, with a question
+  that is taken back after 4 s; Suspend acts at once. Escape takes back a question, then the page, then closes the panel.
+  The brightness never goes to 0 (1 % is the floor, as `kachel call brightness` keeps it).
+- Worked around: a component takes no children, so a tile gets its action and its page as function properties (`open` is an
+  `Option` of a function) and each page is written out in `ControlPanel`; a program cannot set the focus, so the panel's own
+  `on_key` handles Escape, which also works without a focused node.
+- Finding: a panel opened by `kachel call control toggle` or by a click has no focused node at first; the first Tab
+  reaches the first tile (golden `inspect/bar_control`, nested niri test).

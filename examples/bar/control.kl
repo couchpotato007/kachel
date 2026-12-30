@@ -1,0 +1,477 @@
+import "kachel/audio"
+import "kachel/brightness"
+import "kachel/niri"
+import "kachel/notifications"
+import "power"
+import "std/array"
+import "std/color"
+import "std/math"
+import "std/option"
+import "std/time"
+import "theme"
+
+-- The control center of the example bar (#300): one panel for the switches of the machine, opened by a button between the
+-- bell and the clock, by a click on the battery, or by `kachel call control toggle`. Its first page holds the battery, two
+-- tiles (do not disturb and the power profile), the sliders of the sound and the brightness, and the session buttons. The
+-- power tile opens the page of the power profiles. A session button with a question asks for its second click; the question
+-- goes away after 4 s. The panel reads everything from its sources, so a change made by another program shows at once.
+
+-- The width of the card, and of its inner row (the card's padding of 12 px on each side).
+let control_w = 340
+let control_inner_w = 316
+-- A tile is 154 px wide, two in a row with a gap of 8 px; its part that opens a page is 28 px of it.
+let control_tile_w = 154
+let control_tile_h = 44
+let control_open_w = 28
+-- The line of a slider: the inner width less the mute or the sun (24 px), its gap (8 px), the gap to the percentage (8 px) and
+-- the percentage (40 px).
+let control_line_w = 236
+let control_session_h = 28
+-- The list of the profiles scrolls above this height.
+let control_list_h = 320
+
+-- The time a question waits for its second click.
+let control_ask_hold = 4000ms
+
+-- The output whose control center is open (None when none is): one panel at a time, as the sound panel is.
+state control_open_on: Option[string] = None
+-- The page of the panel: "" for the tiles, "power" for the list of the power profiles.
+state control_page: string = ""
+-- The session button that waits for its second click ("" for none).
+state control_ask: string = ""
+-- The number of the newest question: a timer clears a question only when it is still the newest one.
+state control_n: int = 0
+-- What the panel shows of an error of its last action (empty when there is none).
+state control_problem: string = ""
+
+--- The control center is closed, and everything it keeps (its page, its question, its error) is reset.
+fn control_close()
+  control_open_on = None
+  control_page = ""
+  control_ask = ""
+  control_problem = ""
+end
+
+--- Opens the control center on `output`. The history, the sound panel, the launcher and the clipboard history close: one
+--- panel at a time (the bar watches them, `main.kl`).
+fn control_open(output: string)
+  if output != "" then
+    close_history()
+    sound_open_on = None
+    sound_problem = ""
+    launching = None
+    clip_open = None
+    control_page = ""
+    control_ask = ""
+    control_problem = ""
+    control_open_on = Some(output)
+  end
+end
+
+--- The sound panel, the history, the launcher or the clipboard history is open: the control center closes. Run when one of
+--- them changes; the control center's own opening clears all four, so it does not close itself.
+fn control_close_for_other()
+  if option.is_some(sound_open_on) or option.is_some(history_on) or option.is_some(launching) or option.is_some(clip_open) then
+    control_close()
+  end
+end
+
+--- Whether the control center is open on `output`.
+fn control_shown_on(output: string): bool
+  option.unwrap_or(option.map(control_open_on, fn(o) o == output end), false)
+end
+
+--- `kachel call control toggle`: opens the control center on the focused output, or closes it when it is open.
+pub fn control_toggle()
+  match control_open_on
+    Some(_) => control_close()
+    None => control_open(option.unwrap_or(option.or_else(focused_output(), fn() option.map(array.first(niri.outputs), fn(o) o.name end) end), ""))
+  end
+end
+
+-- The symbol of the button: two horizontal sliders, each a bar with a knob, in the 14 px box. The bars are 2 px high and the
+-- knobs 4 px wide, all edges on whole pixels, so the strokes stay sharp at every scale.
+fn control_shape(input, p: {color: Vec4}): Vec4
+  let q = input.pos - input.size / 2.0
+  let bar1 = max(max(-6.0 - q.x, q.x - 6.0), max(-4.0 - q.y, q.y + 2.0))
+  let knob1 = max(max(-5.0 - q.x, q.x + 2.0), max(-5.0 - q.y, q.y + 1.0))
+  let bar2 = max(max(-6.0 - q.x, q.x - 6.0), max(2.0 - q.y, q.y - 4.0))
+  let knob2 = max(max(1.0 - q.x, q.x - 4.0), max(1.0 - q.y, q.y - 5.0))
+  let d = min(min(bar1, knob1), min(bar2, knob2))
+  p.color * math.clamp(0.5 - d, 0.0, 1.0)
+end
+
+--- Shows the error of an action in the panel.
+fn control_show(reason: string)
+  control_problem = reason
+end
+
+--- The answer of a set of the sound or the brightness: a refusal is shown in the panel, a success empties it.
+fn control_result(r: Result[(), string])
+  control_problem = match r
+    Ok(_) => ""
+    Err(reason) => reason
+  end
+end
+
+--- A click on a session button (`suspend`, `log_out`, `restart`, `power_off`): the question of the power package. The question
+--- that waits is kept, and a question clears after `control_ask_hold` unless a later one replaced it.
+fn control_session(name: string)
+  control_problem = ""
+  control_ask = power.session_click(control_ask, name, control_answered)
+  if control_ask != "" then
+    control_n = control_n + 1
+    let n = control_n
+    time.after(control_ask_hold, fn()
+      if control_n == n then control_ask = "" end
+    end)
+  end
+end
+
+--- The answer of a session action: the panel closes on success. A refusal is shown in the panel, or printed when the panel
+--- is closed by now, as the power package prints it.
+fn control_answered(r: Result[(), string])
+  match r
+    Ok(_) => control_close()
+    Err(reason) => if option.is_some(control_open_on) then control_show(reason) else print("power: {reason}") end
+  end
+end
+
+--- A question goes away, on a click on another tile or session button, and on a page change.
+fn control_clear_ask()
+  control_ask = ""
+end
+
+--- Shows the page `page` ("" for the tiles, "power" for the profiles). A change of page takes the question away.
+fn control_go(page: string)
+  control_ask = ""
+  control_problem = ""
+  control_page = page
+end
+
+--- The back button and Escape: the page goes back to the tiles.
+fn control_back()
+  control_go("")
+end
+
+--- The keys of the panel: Escape takes a waiting question away, else a page goes back, else the panel closes (`on_dismiss`).
+--- The answer says whether the key was used.
+fn control_key(name: string): bool
+  if name != "Escape" then
+    false
+  elseif control_ask != "" then
+    control_ask = ""
+    true
+  elseif control_page != "" then
+    control_back()
+    true
+  else
+    false
+  end
+end
+
+--- The power profiles are gone: the page of them goes back to the tiles.
+fn control_profiles_changed(n: int)
+  if n == 0 and control_page == "power" then control_back() end
+end
+
+--- Sets the power profile `name`; a refusal is shown in the panel.
+fn control_set_profile(name: string)
+  control_problem = ""
+  power.set_profile(name, control_result)
+end
+
+--- The power profile as the tile and the list name it: the words of the profile, and its name as it is when it is unknown.
+fn control_profile_words(name: string): string
+  match name
+    "power-saver" => "Power saver"
+    "balanced" => "Balanced"
+    "performance" => "Performance"
+    _ => name
+  end
+end
+
+--- The battery as its detail line: the time left when UPower knows it, and the state in words.
+fn control_battery_detail(b: power.Battery): string
+  let t = battery_left(b)
+  match power.state_word(b)
+    "charging" => if t != "" then "Charging, {t} to full" else "Charging" end
+    "discharging" => if t != "" then "{t} left" else "On battery" end
+    "full" => "Full"
+    _ => "Plugged in"
+  end
+end
+
+--- Sets the volume of the device `id`, and the answer of the set.
+fn control_set_volume(id: int, v: float)
+  control_result(audio.set_volume(id, v))
+end
+
+--- One step of the volume of the device `id`, from its volume now (up for `true`).
+fn control_step_volume(id: int, up: bool)
+  match sound_now(id)
+    Some(d) => control_result(audio.set_volume(id, sound_step(d.volume, up)))
+    None => ()
+  end
+end
+
+--- Flips the mute of the device `id`, from its state now.
+fn control_mute(id: int)
+  match sound_now(id)
+    Some(d) => control_result(audio.set_muted(id, not d.muted))
+    None => ()
+  end
+end
+
+--- Sets the backlight `name` (of `levels` levels) to `v`, held to its floor: a drag to the left end sets the floor, not 0.
+fn control_set_brightness(name: string, levels: int, v: float)
+  brightness.set(name, max(v, bri_floor(levels)), control_result)
+end
+
+--- One step of the backlight of the first display, 5 % up or down, as the keys of the brightness call take it.
+fn control_step_brightness(up: bool)
+  match brightness.display()
+    Some(d) => bri_move(d, if up then 5 else -5 end, control_result)
+    None => ()
+  end
+end
+
+--- The battery as a row of the first page: the symbol, the percentage and the detail.
+component ControlBattery({})
+  derived b = power.battery()
+  derived pct = option.unwrap_or(option.map(b, fn(x) x.percent end), 0)
+  derived fill = option.unwrap_or(option.map(b, fn(x) float(x.percent) / 100.0 end), 0.0)
+  derived charging = option.unwrap_or(option.map(b, fn(x) power.is_charging(x) end), false)
+  derived urgent = option.unwrap_or(option.map(b, fn(x) power.is_low(x) end), false)
+  derived detail = option.unwrap_or(option.map(b, control_battery_detail), "")
+  Row {
+    id = "control-battery", gap = 8px, align = Center,
+    Box {
+      id = "control-battery-symbol", width = pix(battery_width_px), height = pix(battery_height_px),
+      paint = [Shader(battery_shape, {color = if urgent then theme.colors.urgent else theme.colors.text end,
+        fill = fill, bolt = if charging then 1.0 else 0.0 end})] ~ theme.glide,
+    },
+    Text { id = "control-battery-label", text = "{pct}%", size = 12px, min_width = pix(34),
+      color = theme.colors.text ~ theme.glide },
+    Text { id = "control-battery-detail", text = detail, size = 12px, color = theme.colors.quiet ~ theme.glide },
+  }
+end
+
+--- A tile: a part that presses (`id`, lit with the accent when `on`), and with `open` a part at its right that opens a page.
+--- Both parts are stops of the Tab order and have a hover look of their own.
+component ControlTile({id, title, detail, on, press, open})
+  derived has_open = option.is_some(open)
+  derived fill = if on then theme.colors.accent else theme.colors.button end
+  derived hover_fill = if on then color.lighter(theme.colors.accent, 0.12) else color.lighter(theme.colors.button, 0.12) end
+  derived fg = if on then theme.colors.on_accent else theme.colors.text end
+  derived fg_quiet = if on then theme.colors.on_accent else theme.colors.quiet end
+  Row {
+    height = pix(control_tile_h), gap = 2px,
+    Box {
+      id = id, width = pix(if has_open then control_tile_w - control_open_w - 2 else control_tile_w end), height = pix(control_tile_h),
+      padding_x = 10px, justify = Center, radius = 6px, focusable = true,
+      paint = [Fill(fill)] ~ theme.glide,
+      hover = { paint = [Fill(hover_fill)] },
+      focused = { paint = [Border(2px, theme.colors.text)] },
+      on_click = fn()
+        control_clear_ask()
+        press()
+      end,
+      Text { id = "{id}-title", text = title, size = 12px, weight = 700, color = fg ~ theme.glide },
+      Text { id = "{id}-detail", text = detail, size = 11px, color = fg_quiet ~ theme.glide },
+    },
+    if has_open then
+      Box {
+        id = "{id}-open", width = pix(control_open_w), height = pix(control_tile_h), justify = Center, align = Center,
+        radius = 6px, focusable = true,
+        paint = [Fill(fill)] ~ theme.glide,
+        hover = { paint = [Fill(hover_fill)] },
+        focused = { paint = [Border(2px, theme.colors.text)] },
+        on_click = fn()
+          control_clear_ask()
+          match open
+            Some(f) => f()
+            None => ()
+          end
+        end,
+        Text { id = "{id}-arrow", text = "›", size = 16px, color = fg ~ theme.glide },
+      }
+    end,
+  }
+end
+
+--- A session button `w` px wide: its label, or "Sure?" while it waits for its second click. The four of a row share the inner
+--- width: 74, 75, 74 and 75 px with gaps of 6 px make the 316 px of it.
+component ControlSession({id, name, label, w})
+  derived asking = control_ask == name
+  derived fill = if asking then theme.colors.urgent else theme.colors.button end
+  derived hover_fill = if asking then color.lighter(theme.colors.urgent, 0.12) else color.lighter(theme.colors.button, 0.12) end
+  Box {
+    id = id, width = pix(w), height = pix(control_session_h), radius = 4px, justify = Center, align = Center,
+    focusable = true,
+    paint = [Fill(fill)] ~ theme.glide,
+    hover = { paint = [Fill(hover_fill)] },
+    focused = { paint = [Border(2px, theme.colors.text)] },
+    on_click = fn() control_session(name) end,
+    Text { id = "{id}-label", text = if asking then "Sure?" else label end, size = 12px,
+      color = if asking then theme.colors.on_accent else theme.colors.text end ~ theme.glide },
+  }
+end
+
+--- The sound of the default output: a heading, and its slider with the mute; without an output, the reason in its place.
+component ControlSound({})
+  derived out = audio.output()
+  derived sid = option.unwrap_or(option.map(out, fn(d) d.id end), 0)
+  derived vol = option.unwrap_or(option.map(out, fn(d) d.volume end), 0.0)
+  derived muted = option.unwrap_or(option.map(out, fn(d) d.muted end), false)
+  Column { gap = 4px,
+    Text { text = "Sound", size = 12px, weight = 700, color = theme.colors.quiet ~ theme.glide },
+    if option.is_some(out) then
+      Slider { prefix = "control", part = "sound", volume = vol, muted = muted, symbol = "mute", line_w = control_line_w,
+        on_set = fn(v) control_set_volume(sid, v) end,
+        on_step = fn(up) control_step_volume(sid, up) end,
+        on_mute = fn() control_mute(sid) end }
+    else
+      Text { id = "control-sound-away", text = sound_missing("output"), size = 12px, color = theme.colors.text ~ theme.glide }
+    end,
+  }
+end
+
+--- The brightness of the first display: a heading, and its slider with the sun.
+component ControlBrightness({})
+  derived d = brightness.display()
+  derived name = option.unwrap_or(option.map(d, fn(x) x.name end), "")
+  derived levels = option.unwrap_or(option.map(d, fn(x) x.levels end), 1)
+  derived val = option.unwrap_or(option.map(d, fn(x) x.value end), 0.0)
+  Column { gap = 4px,
+    Text { text = "Brightness", size = 12px, weight = 700, color = theme.colors.quiet ~ theme.glide },
+    Slider { prefix = "control", part = "brightness", volume = val, muted = false, symbol = "sun", line_w = control_line_w,
+      on_set = fn(v) control_set_brightness(name, levels, v) end,
+      on_step = fn(up) control_step_brightness(up) end,
+      on_mute = fn()() end },
+  }
+end
+
+--- The header of a page: the back button "‹" and the title.
+component ControlHeader({title})
+  Row { gap = 8px, align = Center,
+    Box {
+      id = "control-back", width = pix(24), height = pix(22), radius = 4px, justify = Center, align = Center,
+      focusable = true,
+      paint = [Fill(theme.colors.button)] ~ theme.glide,
+      hover = { paint = [Fill(color.lighter(theme.colors.button, 0.12))] },
+      focused = { paint = [Border(2px, theme.colors.text)] },
+      on_click = fn() control_back() end,
+      Text { text = "‹", size = 14px, color = theme.colors.text ~ theme.glide },
+    },
+    Text { id = "control-title", text = title, size = 13px, weight = 700, color = theme.colors.text ~ theme.glide },
+  }
+end
+
+--- A profile of the list: its words, bold and accent when it is the active one. A click makes it the active one.
+component ControlProfileRow({name})
+  derived active = option.unwrap_or(option.map(power.profile(), fn(p) p == name end), false)
+  Row {
+    id = "control-profile-{name}", height = pix(26), align = Center, align_self = Stretch, padding_x = 8px, radius = 4px,
+    focusable = true,
+    hover = { paint = [Fill(color.lighter(theme.colors.button, 0.12))] },
+    focused = { paint = [Border(2px, theme.colors.text)] },
+    on_click = fn() control_set_profile(name) end,
+    Text { text = control_profile_words(name), size = 12px, weight = if active then 700 else 400 end,
+      color = if active then theme.colors.accent else theme.colors.text end ~ theme.glide },
+  }
+end
+
+--- The control center: a `Panel` as the sound panel is, under the top right corner, a keyboard surface of its own (OnDemand).
+--- The card shows the first page (the tiles) or the page of the power profiles, and the last error below it.
+component ControlPanel({close})
+  derived profile_name = power.profile()
+  derived profile_words = option.unwrap_or(option.map(profile_name, control_profile_words), "Unknown")
+  derived lit = option.unwrap_or(option.map(profile_name, fn(p) p != "balanced" end), false)
+  derived has_power = len(power.profiles()) > 0
+  derived dnd = notifications.do_not_disturb()
+  derived has_battery = option.is_some(power.battery())
+  derived has_brightness = option.is_some(brightness.display())
+  Panel {
+    position = TopRight, keyboard = OnDemand, on_dismiss = close, on_key = fn(k) control_key(k.name) end,
+    padding_top = 8px, padding_right = 8px, padding_bottom = 40px, padding_left = 24px,
+    opacity = 1.0 ~ Ease(200ms), translate_y = 0px ~ Ease(200ms),
+    starting = { opacity = 0.0, translate_y = -8px },
+    exiting = { opacity = 0.0, translate_y = -8px },
+    Column {
+      id = "control", width = pix(control_w), padding = 12px, gap = 10px, radius = 8px,
+      paint = [
+        Shadow({x = 0px, y = 8px, blur = 10px, spread = -6px, color = #0000001a}),
+        Shadow({x = 0px, y = 20px, blur = 25px, spread = -5px, color = #0000001a}),
+        Gradient(Down, [theme.colors.card, theme.colors.card_end]),
+      ] ~ theme.glide,
+      if control_page == "" then
+        Column { id = "control-tiles-page", gap = 10px, align_self = Stretch,
+          starting = { opacity = 0.0, translate_x = -24px },
+          exiting = { opacity = 0.0, translate_x = -24px },
+          translate_x = 0px ~ Ease(180ms), opacity = 1.0 ~ Ease(180ms),
+          if has_battery then ControlBattery {} end,
+          Row { id = "control-tiles", wrap = true, gap = 8px,
+            ControlTile { id = "control-dnd", title = "Do not disturb", detail = if dnd then "On" else "Off" end, on = dnd,
+              press = fn() notifications.set_do_not_disturb(not notifications.do_not_disturb()) end, open = None },
+            if has_power then
+              ControlTile { id = "control-power", title = "Power", detail = profile_words, on = lit,
+                press = fn() control_go("power") end, open = Some(fn() control_go("power") end) }
+            end,
+          },
+          ControlSound {},
+          if has_brightness then ControlBrightness {} end,
+          Row { id = "control-session", gap = 6px, align_self = Stretch,
+            ControlSession { id = "control-suspend", name = "suspend", label = "Suspend", w = 74 },
+            ControlSession { id = "control-log-out", name = "log_out", label = "Log out", w = 75 },
+            ControlSession { id = "control-restart", name = "restart", label = "Restart", w = 74 },
+            ControlSession { id = "control-power-off", name = "power_off", label = "Power off", w = 75 },
+          },
+        },
+      end,
+      if control_page == "power" then
+        Column { id = "control-page-power", gap = 10px, align_self = Stretch,
+          starting = { opacity = 0.0, translate_x = 24px },
+          exiting = { opacity = 0.0, translate_x = 24px },
+          translate_x = 0px ~ Ease(180ms), opacity = 1.0 ~ Ease(180ms),
+          ControlHeader { title = "Power" },
+          Scroll {
+            id = "control-profiles", max_height = pix(control_list_h), align_self = Stretch,
+            bar_width = 4px ~ theme.glide,
+            bar_color = theme.colors.accent ~ theme.glide,
+            Column { gap = 2px, align_self = Stretch,
+              for name in power.profiles() key name do
+                ControlProfileRow { name = name },
+              end,
+            },
+          },
+        },
+      end,
+      if control_problem != "" then
+        Text { id = "control-problem", text = control_problem, size = 12px, color = theme.colors.urgent ~ theme.glide,
+          max_width = pix(control_inner_w), min_width = 0px, shrink = 1 }
+      end,
+    },
+  }
+end
+
+--- The button between the bell and the clock: the symbol, with the look of the other buttons of the bar. A click opens the
+--- control center on this output, or closes it when it is open.
+component Control({output})
+  derived open = control_shown_on(output)
+  Box {
+    id = "control-button", padding_x = 6px, height = 22px, radius = 4px, justify = Center, align = Center,
+    paint = [Fill(theme.colors.button)] ~ theme.glide,
+    hover = { paint = [Fill(color.lighter(theme.colors.button, 0.12))] },
+    on_click = fn()
+      if open then control_close() else control_open(output) end
+    end,
+    Box {
+      id = "control-symbol", width = pix(14), height = pix(14),
+      paint = [Shader(control_shape, {color = theme.colors.text})] ~ theme.glide,
+    },
+    if open then
+      ControlPanel { close = fn() control_close() end }
+    end,
+  }
+end

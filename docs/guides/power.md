@@ -51,7 +51,7 @@ with a stand-in `niri` on `PATH`, not by a golden case, since a real `niri msg` 
 
 ## Not there
 
-- A click on the battery opens nothing yet: the control center comes with its own ticket. Locking the screen is a ticket of its own.
+- A click on the battery opens the control center (`docs/guides/control.md`). Locking the screen is a ticket of its own.
 - The time left is shown as hours and minutes only; the bar does not show the time of a full battery.
 - A run with the fake D-Bus shows no toast for a warning, since the fake does not deliver a call of the shell to its own object. On
   a real bus it arrives (`crates/kachel-cli/tests/power.rs`).

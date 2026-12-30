@@ -7,10 +7,15 @@ import "std/math"
 -- 100 %. A display below the floor goes up normally, and a step down leaves it. The OSD of `osd.kl` shows the new value; this file
 -- only sets it.
 
+--- The lowest value a step or a set keeps: one level of the display or 1 %, whichever is higher. Below it a display is set to it.
+pub fn bri_floor(levels: int): float
+  max(0.01, 1.0 / float(levels))
+end
+
 --- The value of a level step, as the call moves it: `n` percent or one level of the display, whichever is larger. A `0` does nothing.
 fn bri_target(value: float, levels: int, n: int): float
   let level = 1.0 / float(levels)
-  let floor = max(0.01, level)
+  let floor = bri_floor(levels)
   let step = max(math.fabs(float(n)) / 100.0, level)
   if n > 0 then
     min(value + step, 1.0)
@@ -38,7 +43,7 @@ end
 --- Without a display the answer is an error. The answer does not wait for logind, so a refusal goes to the program log.
 fn brightness_change(n: int): Result[string, string]
   match brightness.display()
-    Some(d) => bri_move(d, n)
+    Some(d) => bri_moved(d, n)
     None => Err("no backlight")
   end
 end
@@ -52,10 +57,16 @@ fn bri_answered(r: Result[(), string])
 end
 
 --- Sets the display one step: a set only when the target differs from the value, so a call that moves nothing sends nothing.
-fn bri_move(d: brightness.Display, n: int): Result[string, string]
+--- The answer of the set goes to `callback`: the call keeps `bri_answered`, the control center shows its refusal.
+fn bri_move(d: brightness.Display, n: int, callback: fn(Result[(), string]) -> ())
   let target = bri_target(d.value, d.levels, n)
   if target != d.value then
-    brightness.set(d.name, target, bri_answered)
+    brightness.set(d.name, target, callback)
   end
+end
+
+--- `kachel call brightness change N` on the display `d`: the step, and the answer, the value after the call in percent.
+fn bri_moved(d: brightness.Display, n: int): Result[string, string]
+  bri_move(d, n, bri_answered)
   Ok("{bri_percent(bri_now(d.name))}%")
 end
