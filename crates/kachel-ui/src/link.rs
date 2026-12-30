@@ -52,6 +52,12 @@ fn side<B: SurfaceBackend>(backend: B, settings: &RenderSettings) -> RenderSide<
 }
 
 impl<B: SurfaceBackend> Render<B> {
+    /// Whether the display of a render thread had outputs when it was connected (ADR 0117, #309). The outputs of the connection
+    /// are not sent again unless they change, so a program that shows nothing would never learn them: its watchdog reads this.
+    pub fn has_outputs(&self) -> bool {
+        matches!(&self.0, Place::Thread(link) if !link.outputs.is_empty())
+    }
+
     /// Unlocks the session with `granted` and ends the render side (ADR 0117). On a render thread the thread gives its display
     /// to the unlock and ends; a thread that is gone gives an Err, not a hang.
     pub fn unlock(self, granted: Granted) -> Result<(), String> {

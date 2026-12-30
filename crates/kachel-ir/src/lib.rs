@@ -25,6 +25,7 @@ mod niri_socket;
 pub mod nodes;
 mod picture;
 mod proc;
+pub mod pulse;
 pub mod services;
 mod shell;
 pub mod signal;

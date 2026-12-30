@@ -17,9 +17,11 @@ open and the command ends with 0.
   (at most 256) are kept, and the field with `autofocus` gets them with the first frame, Return included.
 - A program with an error (a missing file, a type error) does not keep you out: the errors are printed, and the fallback is
   shown instead.
+- A program that fails while it runs gives way to the fallback too, and the session is never open in between; see
+  "When the program fails".
 - A monitor that is plugged in while the session is locked gets a lock screen too.
 - Only a check that PAM grants opens the session. A crash, `kill` or an error of the lock leaves it locked: the compositor keeps
-  the lock. A new `kachel lock` then takes over and asks for the password again.
+  the lock, and the parent process of `kachel lock` starts the fallback about a second later.
 - There is no inspector, no hot reload and no fake on a display, so nothing can read the password or accept another one. The
   password is in no output and no log.
 - A second `kachel lock` while one holds ends with E0520 and changes nothing. So does a compositor without the protocol
@@ -35,7 +37,8 @@ The PAM service is `kachel`; without a file for it, `login` is used. On NixOS ad
 When the password could not be checked, `kachel lock` ends with E0519 and **does not lock**: a session that nobody can open is
 worse. So run it once by hand before you rely on it, also before a suspend.
 
-In the configuration of niri a key starts it. `allow-when-locked` lets the same key start it again when the lock was killed:
+In the configuration of niri a key starts it. `allow-when-locked` lets the same key start it again when both of its processes
+were killed:
 
     binds {
         Mod+Alt+L allow-when-locked=true { spawn "kachel" "lock"; }
@@ -107,6 +110,20 @@ end
 Give the field `secret = true`: without it the password is readable on the screen. The motion fades to black, not to the windows:
 the compositor shows them only after the unlock.
 
+## When the program fails
+
+**Ctrl+Alt+Escape** replaces the program by the fallback: for a program that has no password field, or one that you cannot use.
+The program cannot take this key chord. The fallback also takes over by itself when
+
+- the program has errors, or `main` or a component panics;
+- the program ends without a lock screen;
+- it shows nothing for 5 s, or does not answer for 5 s (a handler that loops);
+- its process crashes or is killed.
+
+A panic in a handler or a timer does not end the program: it is printed, and the lock screen stays. The fallback starts empty: it
+gets no state of the program, and a check that was running is dropped, so type the password again. The reason is on stderr as the
+warning W0030, never on the screen; `lock.status` has it as `fallback`.
+
 ## Without a display
 
 `kachel lock [DIR] --headless --fake lock=FILE` runs the same screen without a compositor, for tests and agents. The file names the
@@ -116,4 +133,4 @@ password that is accepted, and the time of a check on the fake clock (optional):
 
 A file that cannot be read or has another shape is E0513; the message does not repeat the file. The inspector works here and
 shows a secret field without its text (`kachel doc guide inspector`). The run ends with 0 after a granted check, and with 1 when it
-ends without one. On a display the options `--fake`, `--fake-log`, `--inspect-socket` and `--backend` are refused with E0010.
+ends without one. A panic or the key chord brings the fallback here too; the two limits of 5 s are only for a display. There the options `--fake`, `--fake-log`, `--inspect-socket` and `--backend` are refused with E0010.

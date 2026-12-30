@@ -426,10 +426,10 @@ fn a_second_lock_is_refused_while_one_holds_on_a_nested_niri() {
     remove_test_dir(&base);
 }
 
-/// (h): a SIGKILL to the lock process leaves the session locked: the window stays hidden; a new lock locks again, takes the
-/// password, exits with 0, and the window is back.
+/// (h): a SIGKILL to the child that holds the lock leaves the session locked: the parent starts the fallback in its place, the
+/// window stays hidden, the password unlocks it, and the exit is 0 (ADR 0117, #309).
 #[test]
-fn a_killed_lock_keeps_the_window_hidden_and_a_new_lock_unlocks_on_a_nested_niri() {
+fn a_killed_lock_keeps_the_window_hidden_and_the_fallback_unlocks_on_a_nested_niri() {
     if !tools_present() {
         return;
     }
@@ -441,28 +441,26 @@ fn a_killed_lock_keeps_the_window_hidden_and_a_new_lock_unlocks_on_a_nested_niri
     let mut first = lock_start(&setup, &base.join("first"));
     locked_after(&base.join("first/lock.err"));
     fallback_drawn(&setup, &output, &base.join("probe.ppm"));
-    let deadline = Instant::now() + LIMIT;
-    let child = loop {
-        if let Some(child) = child_of(first.0.id()) {
-            break child;
-        }
-        assert!(Instant::now() < deadline, "the lock has no child process under timeout");
-        sleep(Duration::from_millis(50));
-    };
-    // SAFETY: `child` is the lock process that this test started (a child of its `timeout`), and SIGKILL is sent to it alone.
-    unsafe { libc::kill(child as libc::pid_t, libc::SIGKILL) };
-    let status = wait_exit(&mut first, "the killed lock does not end");
-    assert!(!status.success(), "the killed lock ends with a signal: {status}");
-    sleep(Duration::from_secs(1));
-    let (width, data) = picture(&setup, &output, &base.join("after-kill.ppm"));
-    assert_eq!(red_count(&data), 0, "the window stays hidden after the lock is killed");
-    assert!(!red_centre(width, &data));
-
-    let mut second = lock_start(&setup, &base.join("second"));
-    locked_after(&base.join("second/lock.err"));
+    let (_, child) = lock_pids(&first);
+    signal(child, libc::SIGKILL);
+    // The killed lock and the new one draw the same picture, so the log tells when the new one holds the session, and only a
+    // picture taken after that is its own. A password that is typed earlier reaches nobody.
+    let log = base.join("first/lock.err");
+    picture_until(
+        &setup,
+        &output,
+        &base.join("after-kill.ppm"),
+        "a new lock replaces the killed one",
+        |_, data| {
+            red_count(data) == 0 && fs::read_to_string(&log).unwrap_or_default().matches("locked after").count() == 2
+        },
+        |_, data| red_count(data) == 0,
+    );
     fallback_drawn(&setup, &output, &base.join("probe.ppm"));
-    unlock(&setup, &mut second);
-    wait_for_picture(&setup, &output, &base.join("probe.ppm"), "the window is back after the new unlock", red_centre);
+    unlock(&setup, &mut first);
+    wait_for_picture(&setup, &output, &base.join("probe.ppm"), "the window is back after the unlock", red_centre);
+    let err = fs::read_to_string(base.join("first/lock.err")).unwrap_or_default();
+    assert!(err.contains("the process ended by signal 9"), "the warning names the signal: {err}");
     drop(window);
     drop(setup);
     remove_test_dir(&base);
@@ -744,6 +742,278 @@ fn a_program_with_a_type_error_shows_the_fallback_and_the_password_unlocks_on_a_
     );
     unlock(&setup, &mut lock);
     wait_for_picture(&setup, &output, &base.join("probe.ppm"), "the window is back after the unlock", red_centre);
+    drop(window);
+    drop(setup);
+    remove_test_dir(&base);
+}
+
+/// Sends `sig` to `pid`: a lock process that the test started, found below its own `timeout` (`lock_pids`).
+fn signal(pid: u32, sig: libc::c_int) {
+    // SAFETY: `pid` is a lock process that this test started, found below its own `timeout`, and nothing else is signalled.
+    let rc = unsafe { libc::kill(pid as libc::pid_t, sig) };
+    assert_eq!(rc, 0, "the signal reaches the lock process {pid}");
+}
+
+/// The parent and the child of a lock that the test started: the parent is the process under its `timeout`, the child holds
+/// the session (ADR 0117, #309). Both are polled until they exist.
+fn lock_pids(lock: &Killed) -> (u32, u32) {
+    let deadline = Instant::now() + LIMIT;
+    loop {
+        if let Some(parent) = child_of(lock.0.id()) {
+            if let Some(child) = child_of(parent) {
+                return (parent, child);
+            }
+        }
+        assert!(Instant::now() < deadline, "the lock has no parent and child under its timeout");
+        sleep(Duration::from_millis(50));
+    }
+}
+
+/// Whether the process `pid` runs: a zombie, or a process that is gone, does not.
+fn alive(pid: u32) -> bool {
+    fs::read_to_string(format!("/proc/{pid}/stat"))
+        .ok()
+        .and_then(|stat| stat.rsplit(')').next().map(|rest| !rest.trim_start().starts_with('Z')))
+        .unwrap_or(false)
+}
+
+/// Screenshots of `output` until `done` holds for one; every screenshot before it must satisfy `allowed`. Returns how many
+/// screenshots were taken. Panics after `LIMIT`, or at the first screenshot that is not `allowed`.
+fn picture_until(
+    setup: &NestedNiri,
+    output: &str,
+    file: &Path,
+    what: &str,
+    done: impl Fn(usize, &[u8]) -> bool,
+    allowed: impl Fn(usize, &[u8]) -> bool,
+) -> usize {
+    let deadline = Instant::now() + LIMIT;
+    let mut taken = 0;
+    loop {
+        let (width, data) = picture(setup, output, file);
+        taken += 1;
+        if done(width, &data) {
+            return taken;
+        }
+        assert!(allowed(width, &data), "a screenshot {taken} while {what} shows the window or nothing");
+        assert!(Instant::now() < deadline, "{what} on the nested niri");
+    }
+}
+
+/// The window is shown and nothing else: the centre is red and no other picture is drawn over it.
+fn window_back(setup: &NestedNiri, output: &str, file: &Path) {
+    wait_for_picture(setup, output, file, "the window is back", red_centre);
+}
+
+/// (C1): SIGKILL to the child that holds a program lock: the parent starts the built-in fallback in its place, no screenshot in
+/// between shows the window, the password unlocks, the exit is 0, and the warning names the signal (ADR 0117, #309).
+#[test]
+fn a_killed_program_lock_is_replaced_by_the_fallback_and_the_password_unlocks_on_a_nested_niri() {
+    if !tools_present() {
+        return;
+    }
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let base = test_dir("lock-kprog");
+    let setup = NestedNiri::start(&base);
+    let output = the_output(&setup);
+    let window = start_window(&setup, WINDOW, &base.join("window"));
+    let mut lock = lock_start_program(&setup, &base.join("lock"), "shown");
+    locked_after(&base.join("lock/lock.err"));
+    wait_for_picture(&setup, &output, &base.join("shown.ppm"), "the program's colour is drawn", |width, data| {
+        near(pixel(data, width, 5, 5), PROGRAM_GREEN) && red_count(data) == 0
+    });
+    let (parent, child) = lock_pids(&lock);
+    let killed = Instant::now();
+    signal(child, libc::SIGKILL);
+    let taken = picture_until(
+        &setup,
+        &output,
+        &base.join("frame.ppm"),
+        "the fallback replaces the killed program",
+        |width, data| red_count(data) == 0 && near(pixel(data, width, 5, 5), BACKGROUND),
+        |_, data| red_count(data) == 0,
+    );
+    println!("lock: kill to fallback {} ms, {taken} screenshots (C1)", killed.elapsed().as_millis());
+    let (parent_after, child_after) = lock_pids(&lock);
+    assert_eq!(parent_after, parent, "the parent is the same process");
+    assert_ne!(child_after, child, "the child is a new process");
+    unlock(&setup, &mut lock);
+    window_back(&setup, &output, &base.join("probe.ppm"));
+    let err = fs::read_to_string(base.join("lock/lock.err")).unwrap_or_default();
+    assert!(err.contains("W0030") && err.contains("signal 9"), "the warning names the signal: {err}");
+    drop(window);
+    drop(setup);
+    remove_test_dir(&base);
+}
+
+/// (C2): SIGKILL to the parent alone: the child goes on locking, the window stays hidden, and the password unlocks it with
+/// the exit of the child (ADR 0117, #309).
+#[test]
+fn a_killed_parent_leaves_the_child_locking_and_the_password_unlocks_on_a_nested_niri() {
+    if !tools_present() {
+        return;
+    }
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let base = test_dir("lock-ppid");
+    let setup = NestedNiri::start(&base);
+    let output = the_output(&setup);
+    let window = start_window(&setup, WINDOW, &base.join("window"));
+    let lock = lock_start_program(&setup, &base.join("lock"), "shown");
+    locked_after(&base.join("lock/lock.err"));
+    wait_for_picture(&setup, &output, &base.join("shown.ppm"), "the program's colour is drawn", |width, data| {
+        near(pixel(data, width, 5, 5), PROGRAM_GREEN) && red_count(data) == 0
+    });
+    let (parent, child) = lock_pids(&lock);
+    signal(parent, libc::SIGKILL);
+    sleep(Duration::from_secs(2));
+    assert!(alive(child), "the child goes on after its parent is killed");
+    let (width, data) = picture(&setup, &output, &base.join("after-parent.ppm"));
+    assert_eq!(red_count(&data), 0, "the window stays hidden while the child locks");
+    assert!(!red_centre(width, &data));
+    type_text(&setup, PASSWORD);
+    let status = setup.command("wtype").args(["-k", "Return"]).status().expect("wtype runs");
+    assert!(status.success(), "wtype -k Return ends with {status}");
+    let deadline = Instant::now() + LIMIT;
+    while alive(child) {
+        assert!(Instant::now() < deadline, "the child does not end after the password");
+        sleep(Duration::from_millis(50));
+    }
+    window_back(&setup, &output, &base.join("probe.ppm"));
+    drop(lock);
+    drop(window);
+    drop(setup);
+    remove_test_dir(&base);
+}
+
+/// (C3): a handler that never returns: after Return the watchdog ends the child within 5 to 12 s, the fallback is drawn, the
+/// password unlocks it, and the warning names the reason (ADR 0117, #309).
+#[test]
+fn a_hanging_handler_is_ended_by_the_watchdog_and_the_password_unlocks_on_a_nested_niri() {
+    if !tools_present() {
+        return;
+    }
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let base = test_dir("lock-hang");
+    let setup = NestedNiri::start(&base);
+    let output = the_output(&setup);
+    let window = start_window(&setup, WINDOW, &base.join("window"));
+    let mut lock = lock_start_program(&setup, &base.join("lock"), "hang");
+    locked_after(&base.join("lock/lock.err"));
+    wait_for_picture(&setup, &output, &base.join("hang.ppm"), "the program's colour is drawn", |width, data| {
+        near(pixel(data, width, 5, 5), PROGRAM_GREEN) && red_count(data) == 0
+    });
+    type_text(&setup, WRONG);
+    let sent = Instant::now();
+    let status = setup.command("wtype").args(["-k", "Return"]).status().expect("wtype runs");
+    assert!(status.success(), "wtype -k Return ends with {status}");
+    picture_until(
+        &setup,
+        &output,
+        &base.join("hang-frame.ppm"),
+        "the watchdog ends the hanging handler",
+        |width, data| red_count(data) == 0 && near(pixel(data, width, 5, 5), BACKGROUND),
+        |_, data| red_count(data) == 0,
+    );
+    let ms = sent.elapsed().as_millis();
+    println!("lock: hang to fallback {ms} ms (C3)");
+    assert!((5000..=12000).contains(&ms), "the fallback comes {ms} ms after the Return, not 5 to 12 s");
+    unlock(&setup, &mut lock);
+    window_back(&setup, &output, &base.join("probe.ppm"));
+    let err = fs::read_to_string(base.join("lock/lock.err")).unwrap_or_default();
+    assert!(err.contains("it did not answer for 5 s"), "the warning names the reason: {err}");
+    drop(window);
+    drop(setup);
+    remove_test_dir(&base);
+}
+
+/// (C4): a program that never opens its screen and stays alive: the outputs are there and nothing is shown, so the watchdog
+/// ends it and the fallback is drawn; the password unlocks it (ADR 0117, #309).
+#[test]
+fn a_program_that_shows_nothing_is_ended_by_the_watchdog_on_a_nested_niri() {
+    if !tools_present() {
+        return;
+    }
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let base = test_dir("lock-silent");
+    let setup = NestedNiri::start(&base);
+    let output = the_output(&setup);
+    let window = start_window(&setup, WINDOW, &base.join("window"));
+    let mut lock = lock_start_program(&setup, &base.join("lock"), "silent");
+    locked_after(&base.join("lock/lock.err"));
+    wait_for_picture(&setup, &output, &base.join("probe.ppm"), "the fallback is drawn", |width, data| {
+        red_count(data) == 0 && near(pixel(data, width, 5, 5), BACKGROUND)
+    });
+    unlock(&setup, &mut lock);
+    window_back(&setup, &output, &base.join("probe.ppm"));
+    let err = fs::read_to_string(base.join("lock/lock.err")).unwrap_or_default();
+    assert!(err.contains("it showed nothing for 5 s"), "the warning names the reason: {err}");
+    drop(window);
+    drop(setup);
+    remove_test_dir(&base);
+}
+
+/// (C5): a content panic and the chord on the real lock. The panic of the content switches to the fallback in place: the child
+/// keeps its pid, and no screenshot in between is black or shows the window. The chord Ctrl+Alt+Escape does the same on another
+/// program lock (ADR 0117, #309).
+#[test]
+fn a_content_panic_and_the_chord_switch_in_place_on_a_nested_niri() {
+    if !tools_present() {
+        return;
+    }
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let base = test_dir("lock-panic");
+    let setup = NestedNiri::start(&base);
+    let output = the_output(&setup);
+    let window = start_window(&setup, WINDOW, &base.join("window"));
+
+    let mut panicking = lock_start_program(&setup, &base.join("panic"), "content_panic");
+    locked_after(&base.join("panic/lock.err"));
+    wait_for_picture(&setup, &output, &base.join("panic-shown.ppm"), "the program's colour is drawn", |width, data| {
+        near(pixel(data, width, 5, 5), PROGRAM_GREEN) && red_count(data) == 0
+    });
+    let (_, child) = lock_pids(&panicking);
+    type_text(&setup, "boom");
+    picture_until(
+        &setup,
+        &output,
+        &base.join("panic-frame.ppm"),
+        "the content panics",
+        |width, data| red_count(data) == 0 && near(pixel(data, width, 5, 5), BACKGROUND),
+        |_, data| red_count(data) == 0 && !all_black(data),
+    );
+    let (_, child_after) = lock_pids(&panicking);
+    assert_eq!(child_after, child, "the panic switches in place: the child keeps its pid");
+    unlock(&setup, &mut panicking);
+    window_back(&setup, &output, &base.join("probe.ppm"));
+    let err = fs::read_to_string(base.join("panic/lock.err")).unwrap_or_default();
+    assert!(err.contains("panicked"), "the warning names the panic: {err}");
+
+    let mut chord = lock_start_program(&setup, &base.join("chord"), "shown");
+    locked_after(&base.join("chord/lock.err"));
+    wait_for_picture(&setup, &output, &base.join("chord-shown.ppm"), "the program's colour is drawn", |width, data| {
+        near(pixel(data, width, 5, 5), PROGRAM_GREEN) && red_count(data) == 0
+    });
+    let (_, child) = lock_pids(&chord);
+    let status = setup
+        .command("wtype")
+        .args(["-M", "ctrl", "-M", "alt", "-k", "Escape", "-m", "alt", "-m", "ctrl"])
+        .status()
+        .expect("wtype runs");
+    assert!(status.success(), "the chord is typed: {status}");
+    picture_until(
+        &setup,
+        &output,
+        &base.join("chord-frame.ppm"),
+        "the chord switches to the fallback",
+        |width, data| red_count(data) == 0 && near(pixel(data, width, 5, 5), BACKGROUND),
+        |_, data| red_count(data) == 0 && !all_black(data),
+    );
+    let (_, child_after) = lock_pids(&chord);
+    assert_eq!(child_after, child, "the chord switches in place: the child keeps its pid");
+    unlock(&setup, &mut chord);
+    window_back(&setup, &output, &base.join("probe.ppm"));
+    let err = fs::read_to_string(base.join("chord/lock.err")).unwrap_or_default();
+    assert!(err.contains("Ctrl+Alt+Escape was pressed"), "the warning names the chord: {err}");
     drop(window);
     drop(setup);
     remove_test_dir(&base);

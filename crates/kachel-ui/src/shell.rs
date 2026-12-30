@@ -105,6 +105,13 @@ pub struct Shell<'s, 'a, B: SurfaceBackend> {
     pub(crate) revision: u64,
     /// The hash of the tree structure the revision was last synced with. `None` before the first request.
     pub(crate) revision_seen: Option<u64>,
+    /// The program that replaces a failed lock program (ADR 0117, #309), made when the rescue happens. Set by `rescue_with`
+    /// for the first generation of a lock program with a DIR; None otherwise, and after the rescue.
+    rescue: Option<Box<dyn FnOnce() -> Program>>,
+    /// The reason of the rescue, once it happened: the driver prints W0030 with it and `lock.status` names it.
+    rescued: Option<String>,
+    /// A check was granted and then the content panicked: nothing is committed any more and the run ends (ADR 0117, #309).
+    ending: bool,
 }
 
 /// A function that is given the panics of the handlers.
@@ -180,6 +187,9 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             revision: 1,
             revision_seen: None,
             engine: Engine::default(),
+            rescue: None,
+            rescued: None,
+            ending: false,
         }
     }
 
@@ -199,6 +209,17 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         self.reload.watch = Some(project);
         self.reload.json = json;
         self.reload.check = Some(check);
+    }
+
+    /// Makes the lock program of this shell rescuable (ADR 0117, #309): when it fails, `make` gives the built-in fallback, which
+    /// replaces the program in place (`take_reloaded`). Called only for a lock with a DIR, in its first generation.
+    pub fn rescue_with(&mut self, make: impl FnOnce() -> Program + 'static) {
+        self.rescue = Some(Box::new(make));
+    }
+
+    /// The reason of the rescue, once the lock program was replaced by the fallback (ADR 0117, #309).
+    pub fn rescued(&self) -> Option<&str> {
+        self.rescued.as_deref()
     }
 
     /// The program of a successful reload, if one ran. The driver runs it in the next generation (ADR 0034).
@@ -306,7 +327,15 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     /// (`render_error`).
     pub fn run(&mut self, main: FnId) -> Result<Vec<Panic>, Panic> {
         self.render.attach(self.tree.runtime());
-        self.tree.runtime().start_main(main)?;
+        if let Err(panic) = self.tree.runtime().start_main(main) {
+            // A panic of `main` is printed at once; a lock program with a rescue gives way to the fallback instead (ADR 0117, #309).
+            if self.rescue.is_none() {
+                return Err(panic);
+            }
+            self.report(&panic);
+            self.rescue("`main` panicked");
+            return Ok(Vec::new());
+        }
         // A reload gives the memory back after its first frame only: before it, the user waits (ADR 0097).
         if self.reload.started.is_none() {
             self.release_memory();
@@ -318,13 +347,17 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         }
         loop {
             self.handle_input();
+            if self.ends() {
+                break;
+            }
             self.apply_surface_events();
             self.apply_file_events();
             self.tree.settle();
             self.frame();
             // A frame the GPU cannot draw ends the run with its error: the GPU is one per process, so no surface could
-            // draw either, and a bar that stays open would show nothing (ADR 0063 amendment).
-            if self.render_error.is_some() {
+            // draw either, and a bar that stays open would show nothing (ADR 0063 amendment). A rescue or a grant that
+            // ended the content ends it too (ADR 0117, #309).
+            if self.render_error.is_some() || self.ends() {
                 break;
             }
             // The first frames of a resumed generation are there: what waited for them is answered before the loop sleeps,
@@ -339,6 +372,10 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                 continue;
             }
             if !self.tree.runtime().step() {
+                // A lock program that ends without its lock screen gives way to the fallback (ADR 0117, #309).
+                if self.render_error.is_none() && self.bars.is_empty() && !self.lock_granted() {
+                    self.rescue("it ended without a lock screen");
+                }
                 break;
             }
             self.await_pictures();
@@ -347,6 +384,12 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             if self.reload.run_due() || self.reload.reloaded.is_some() {
                 break;
             }
+        }
+        // The content of a replaced or ended program is not the run's any more: its panics were printed when they happened, so
+        // a panic that its tree raises before the loop ends is dropped here, not printed a second time (ADR 0117, #309).
+        if self.ends() {
+            self.tree.panics.clear();
+            self.tree.panic_components.clear();
         }
         let mut panics = self.tree.runtime().take_panics();
         panics.splice(0..0, std::mem::take(&mut self.tree.panics));
@@ -362,6 +405,9 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             return;
         }
         loop {
+            if self.ends() {
+                break;
+            }
             let changed = std::mem::take(&mut self.pictures_changed);
             let colors = self.tree.runtime().colors_loading();
             if !changed && !colors && !self.tree.images_loading() {
@@ -564,6 +610,64 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         self.tree.runtime().watch_extra(&dirs);
     }
 
+    /// Whether the run ends here: the program was replaced by the rescue, or the content ended after a grant (ADR 0117, #309).
+    fn ends(&self) -> bool {
+        self.rescued.is_some() || self.ending
+    }
+
+    /// Prints the panics of the content that the tree holds, each once, and takes them (ADR 0117, #309): they are not returned
+    /// for the end of the run any more.
+    fn report_content_panics(&mut self) {
+        let panics = std::mem::take(&mut self.tree.panics);
+        let components = std::mem::take(&mut self.tree.panic_components);
+        // The tree can record one failure twice in a settle (the same component, the same panic at the same place): it is
+        // printed once. Two failures that differ in any of these are two prints.
+        let same = |at: usize| {
+            at > 0
+                && components[at] == components[at - 1]
+                && panics[at].code == panics[at - 1].code
+                && panics[at].message == panics[at - 1].message
+                && panics[at].file == panics[at - 1].file
+                && panics[at].span == panics[at - 1].span
+        };
+        for (at, panic) in panics.iter().enumerate() {
+            if !same(at) {
+                self.report(panic);
+            }
+        }
+    }
+
+    /// Called when the tree holds a component panic. After a grant the run ends (the panics are reported), else the rescue
+    /// happens when the shell has one. True when nothing may be committed.
+    fn content_failed(&mut self) -> bool {
+        if self.lock_granted() {
+            self.report_content_panics();
+            self.ending = true;
+            return true;
+        }
+        let component = self.tree.panic_components.first().cloned().unwrap_or_else(|| "Element".to_string());
+        self.rescue(&format!("component {component} panicked"))
+    }
+
+    /// Replaces the lock program by its fallback, once (ADR 0117, #309): the content panics are printed, the maker's program
+    /// is the next generation, and the loop ends. False without a maker, which is every run that is no lock with a DIR.
+    fn rescue(&mut self, reason: &str) -> bool {
+        let Some(make) = self.rescue.take() else {
+            return false;
+        };
+        self.report_content_panics();
+        self.rescued = Some(reason.to_string());
+        // The fallback has no watchdog: the switch in place ends it (ADR 0117, #309).
+        if let Some(pulse) = self.tree.runtime().pulse() {
+            pulse.off();
+        }
+        self.render.apply(ToRender::Rescued);
+        // The fallback is the next generation, as a reload makes one: the render side starts it afresh (ADR 0034).
+        self.reload.generation += 1;
+        self.reload.reloaded = Some(make());
+        true
+    }
+
     fn release_memory(&mut self) {
         if let Some(release) = self.release_memory.as_mut() {
             release();
@@ -614,6 +718,14 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     /// Tells the render side what changed since the last commit: the time and the outputs, the bars, and the trees with
     /// damage.
     fn commit(&mut self) {
+        // Nothing reaches the render side once the program is replaced or ended, and no error node is ever sent: a component
+        // that panicked gives the lock program up before its tree is shown (ADR 0117, #309).
+        if self.ends() {
+            return;
+        }
+        if !self.tree.panics.is_empty() && self.content_failed() {
+            return;
+        }
         let runtime = self.tree.runtime();
         if runtime.is_fake() {
             let now = runtime.frame_time_ms();
@@ -670,7 +782,13 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         match message {
             // A panic of a handler is reported by its transaction; the run goes on.
             ToProgram::Event(event) => drop(self.deliver(event)),
-            ToProgram::Outputs(outputs) => self.tree.runtime().set_outputs(outputs),
+            ToProgram::Outputs(outputs) => {
+                let any = !outputs.is_empty();
+                self.tree.runtime().set_outputs(outputs);
+                if let (true, Some(pulse)) = (any, self.tree.runtime().pulse()) {
+                    pulse.output();
+                }
+            }
             ToProgram::TextureLimit(limit) => self.apply_texture_limit(limit),
             ToProgram::Pictures(wants) => self.tree.need_pictures(&wants),
             ToProgram::Opened => self.first_surface_opened(),
@@ -686,10 +804,18 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             }
             ToProgram::AllShown => self.all_shown = true,
             ToProgram::Presented => {
+                if let Some(pulse) = self.tree.runtime().pulse() {
+                    pulse.shown();
+                }
                 self.release_memory();
                 self.end_reload_time();
             }
             ToProgram::Failed(error) => self.render_error = Some(error),
+            ToProgram::Rescue => {
+                if !self.lock_granted() {
+                    self.rescue("Ctrl+Alt+Escape was pressed");
+                }
+            }
             ToProgram::NextFrame => {
                 let due = Rc::clone(&self.frame_due);
                 self.tree.runtime().request_frame(FRAME_MS, Rc::new(move || due.set(true)));

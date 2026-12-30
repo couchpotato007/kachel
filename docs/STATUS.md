@@ -810,4 +810,10 @@ on a nested niri and a headless sway; the golden cases are `run/lock*` and `insp
 Done: #308 (branch `m15-308`): `kachel lock DIR` shows a Kachel program as the lock screen, with everything a shell has but popups, panels
 and windows. `lock.linger(time)` keeps the screen for a leaving motion after a granted check (at most 1 s), keys typed before the first
 frame reach the field, and a program with errors shows the fallback. ADR 0117 "Built (#308)", guide `docs/guides/lock.md` with a whole
-program; golden `inspect/lock_program` and `run/lock_*`. Next: #309, the lock screen that locks also when its program is broken.
+program; golden `inspect/lock_program` and `run/lock_*`.
+
+Done: #309 (branch `m15-309`): a lock program that fails gives way to the built-in lock screen, and the session is never open in between.
+A panic, a program without a screen and Ctrl+Alt+Escape switch in place; a crash or a program that hangs or shows nothing for 5 s
+gets a new process from a small parent process. W0030 names the reason on stderr. ADR 0117 "Built (#309)", guide `docs/guides/lock.md`
+("When the program fails"); golden `inspect/lock_rescue_*`, `inspect/lock_leaving_panic`, `run/lock_rescue_*`. Next: #310, the lock
+screen of the bar.

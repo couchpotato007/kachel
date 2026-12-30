@@ -1,0 +1,19 @@
+# At rest the program's own screen is shown: its blue colour, and its field is empty.
+step:start_dp #rescue-DP-1 props.paint[0].Fill = "#1d4ed8ff"
+step:start_dp #rescue-field field.text = ""
+# A handler panic does not end the program: the screen is still there and the field keeps the text `bad` (the panic is printed once).
+step:after_handler #rescue-DP-1 props.paint[0].Fill = "#1d4ed8ff"
+step:after_handler #rescue-field field.text = "bad"
+# The state change that makes the note break: the fallback is the tree, its field is empty and focused, and its own note is there.
+step:after_crash #lock-field field.text = ""
+step:after_crash #lock-note props.text = ""
+# `lock.status` names the reason: the component `Note` panicked, and nothing is checking or granted yet.
+step:status_fallback . fallback = "component Note panicked"
+step:status_fallback . granted = false
+step:status_fallback . checking = false
+# The state of the program is the fallback's: the old `typed` value (`badcrash`) is not carried over, so `typed` is empty.
+step:state_fallback . state.typed = ""
+# The wrong password is refused by the fallback's check, and the note says so.
+step:refused #lock-note props.text = "wrong password"
+step:refused #lock-field field.text = ""
+step:log_one . . = [{"LockChecked":{"granted":false}}]

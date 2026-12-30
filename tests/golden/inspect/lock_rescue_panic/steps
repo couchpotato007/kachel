@@ -1,0 +1,22 @@
+# At rest the program shows its own screen: its blue colour, and the field with the stored text.
+start: inspect --socket {socket} --json tree
+start_dp: inspect --socket {socket} --json tree surface=lock-DP-1
+# `bad` and Return: the handler panics; the program still shows its screen, the field keeps the text.
+type_bad: inspect --socket {socket} --json type surface=lock-DP-1 text=bad
+# The handler panic is the answer of the key: the step fails on purpose (the panic is printed once).
+submit_bad: ! inspect --socket {socket} --json key surface=lock-DP-1 key=Return
+after_handler: inspect --socket {socket} --json tree surface=lock-DP-1
+# `crash` after `bad` makes the note break: the fallback takes over in place.
+type_crash: inspect --socket {socket} --json type surface=lock-DP-1 text=crash
+after_crash: inspect --socket {socket} --json tree surface=lock-DP-1
+status_fallback: inspect --socket {socket} --json lock.status
+state_fallback: inspect --socket {socket} --json state.get path=main
+# The wrong password is refused by the fallback's check, then the right one is granted and the run ends.
+type_wrong: inspect --socket {socket} --json type surface=lock-DP-1 text=nope
+submit_wrong: inspect --socket {socket} --json key surface=lock-DP-1 key=Return
+advance_wrong: advance 200ms
+refused: inspect --socket {socket} --json tree surface=lock-DP-1
+log_one: inspect --socket {socket} --json fake.log service=lock
+type_right: inspect --socket {socket} --json type surface=lock-DP-1 text=hunter22
+submit_right: inspect --socket {socket} --json key surface=lock-DP-1 key=Return
+settle: advance 200ms

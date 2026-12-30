@@ -4100,6 +4100,28 @@ Wrong: two calls of `lock.screen` in `main`.
 Corrected: call `lock.screen` once, in `main`.
 ",
     },
+    CodeInfo {
+        code: "W0030",
+        title: "the lock program failed; the built-in lock screen is shown",
+        explain: "\
+W0030: the lock program failed; the built-in lock screen is shown
+
+`kachel lock DIR` runs the program of DIR on the locked session. When that program fails while it runs, the built-in lock screen
+(one colour and one password field) takes over in place: the session stays locked, the render side is the same, and the password
+is checked as before. The warning gives the reason, and the exit code is that of the built-in screen's run.
+The reason is one of: a component panicked, `main` panicked, the program ended without a lock screen, or Ctrl+Alt+Escape was
+pressed. `lock.status` names the same reason in its field `fallback`.
+
+On a display there are three more: the program did not answer for 5 s, it showed nothing for 5 s, or its process ended (by a
+signal or with a code). Then a new process shows the built-in lock screen; the session stays locked in between.
+
+Wrong: a component whose content panics on a state change, a `main` that panics, or a program that ends without a grant
+(`lock.screen` never shown). A program that has no field to type a password into can be left with Ctrl+Alt+Escape.
+
+Corrected: fix the component or `main` that panicked, and make sure the program shows its password field; the fallback is the
+last resort, not the design.
+",
+    },
 ];
 
 /// The registry entry for `code`, if the code is defined.

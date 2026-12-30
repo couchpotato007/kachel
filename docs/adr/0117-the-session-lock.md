@@ -24,7 +24,7 @@ everything else, but code can be broken, and a lock that does not start leaves t
 - The package is `kachel/lock`: one function gives the content for each output, and one checks a password with a callback. The callback gets the
   refusal as text. Checks run on a thread of their own, one at a time.
 - After a success the program may show its leaving motion, for at most 1 s; then the session is unlocked.
-- **When the fallback takes over:** a check error, a panic while the content is built, no first frame within 2 s, a handler that is busy for 5 s,
+- **When the fallback takes over:** a check error, a panic while the content is built, no first frame within 5 s (first planned: 2 s; see "Built (#309)"), a handler that is busy for 5 s,
   or a fixed key chord. The chord is for a program that runs but has no way to enter a password.
 - **A crash of the process:** a small parent process starts the lock again with the fallback. The compositor keeps the session locked meanwhile.
 - A monitor that is plugged in while locked gets a surface too.
@@ -104,3 +104,29 @@ the package `kachel/lock` (`crates/kachel-ir/src/lock.rs`), the protocol (`crate
     reach another field.
   - A program that cannot be read or has errors shows the fallback already now (point 2). The other cases of the fallback come with #309.
   - The errors of the program are printed as `kachel run` prints them, and the exit code is that of the lock: 0 after the unlock.
+
+## Built (#309)
+Whatever is wrong with the lock program, the built-in fallback takes over and the password opens the session. There are two ways:
+
+- **In place**, in the same process: a panic of `main` or of a component, a program that ends without a screen, and the key chord. The shell
+  takes the fallback as a reload takes a new program (`Shell::rescue`), so the lock and its surfaces stay. One gate, at the start of
+  `Shell::commit`, keeps an error node (with a component name and code) from ever reaching the screen.
+- **With a new process**: `kachel lock` is a parent that only starts a child and waits (`supervise` in `lock_cmd.rs`). The child locks and runs
+  the program. A thread cannot stop a program that hangs, so a watchdog thread ends the child, and the parent starts one with the fallback.
+
+- **Tests:** golden `inspect/lock_rescue_panic`, `inspect/lock_rescue_chord`, `inspect/lock_leaving_panic`, `run/lock_rescue_*`; in the nested niri
+  (`crates/kachel-lock-test`) a killed child, a killed parent, a handler that hangs, a program that shows nothing, a content panic and the chord.
+  Measured there: 1.3 s from the kill to the fallback, 5.9 s from the Return of a hanging handler to it. No picture in between shows the window.
+- **Decided here (proposed, by Claude, for review):**
+  - Both limits are 5 s, on a monotonic clock, and nothing changes them. 2 s for the first frame would end a good program on a slow cold start;
+    the chord is there meanwhile. The fallback has no watchdog.
+  - The chord is Ctrl+Alt+Escape. The render side takes it before the program sees any key.
+  - The fallback gets no state of the program: a state of the same name (`typed`, `checking`) would be a wrong value in it.
+  - A panic in a handler or a timer ends nothing.
+  - A grant wins over everything: when the content panics during the leaving motion, the session is unlocked at once. A program that hangs
+    then is ended by the watchdog, and the fallback asks again.
+  - Found by the tests: a killed lock and its fallback can draw the same picture, so a test must wait for the second lock before it types.
+  - Exit codes of the child: 0 unlocked, 1 nothing was locked, 3 locked and ended without an unlock, 4 no display. The parent passes on 0, and 1 of the
+    first child. After a failure it tries again, at most once per second, until the display is gone. If another locker took over in the
+    meantime, the session is locked once more after that one unlocks: safe, at the price of a second password.
+  - The parent and the child do not end each other. When the parent is killed, the child keeps the lock and can still be unlocked.

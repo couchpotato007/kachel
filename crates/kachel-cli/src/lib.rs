@@ -19,7 +19,7 @@ use kachel_sema::rename::RenameEdit;
 use kachel_sema::{analyze_again, analyze_std, analyze_with, Analysis, Arg, Overlay, Policy};
 use kachel_ui::{Carry, Check, Headless, NoDisplay, Render, RenderSettings, Shell, SurfaceBackend, SurfaceView};
 use kachel_wayland::{BackendError, WaylandBackend};
-pub use lock_cmd::lock_on_display;
+pub use lock_cmd::{lock_on_display, supervise, ChildMode};
 use serde::Serialize;
 use std::cell::RefCell;
 use std::fs;
@@ -278,7 +278,10 @@ fn run_command(args: RunArgs) -> ExitCode {
         project: path.to_string(),
         reload,
         lock: false,
-        lock_make: RefCell::new(None),
+        lock_make: None,
+        lock_program: false,
+        fallback_reason: RefCell::new(None),
+        pulse: None,
     };
     execute_run(analysis, report, run, backend, snapshot_dir)
 }
@@ -739,7 +742,10 @@ fn shell_side(path: &str, fake_args: &[String], real: &[String], json: bool, bac
         project: path.to_string(),
         reload: false,
         lock: false,
-        lock_make: RefCell::new(None),
+        lock_make: None,
+        lock_program: false,
+        fallback_reason: RefCell::new(None),
+        pulse: None,
     };
     let path = path.to_string();
     on_stack(render_stack(backend), move || {
@@ -854,8 +860,14 @@ struct ShellRun {
     fallback: bool,
     /// The session lock of `kachel lock` (ADR 0117): `--fake lock=FILE` is allowed, and the run must end unlocked.
     lock: bool,
-    /// The checker of a display lock, made by `lock_on_display` from the wake of its thread: the first generation takes it.
-    lock_make: RefCell<Option<lock_cmd::LockMake>>,
+    /// The checker of a display lock, made by `lock_on_display` from the wake of its thread: each generation makes its own.
+    lock_make: Option<lock_cmd::LockMake>,
+    /// A lock run with a DIR: its first generation may be replaced by the built-in fallback (ADR 0117, #309).
+    lock_program: bool,
+    /// The reason of the rescue, once it happened: the generations after it name it in `lock.status`.
+    fallback_reason: RefCell<Option<String>>,
+    /// The pulse of a lock program on a display, which its watchdog reads (ADR 0117, #309). None otherwise.
+    pulse: Option<Arc<kachel_ir::pulse::Pulse>>,
 }
 
 /// Where a headless run keeps its snapshot (ADR 0030): in a directory, or in memory, which `both` compares before it writes
@@ -1015,7 +1027,13 @@ fn run_shell<B: SurfaceBackend>(
                 panics.extend(done);
                 refused += count;
                 replaced = Some(std::mem::replace(&mut program, next));
-                plan = reload_plan(&program, &next_carry, run, engine);
+                // The built-in fallback is compiled up front and changes nothing in place: a rescue is no reload that changes to
+                // compiled code (#309). Its closures would be refused by a change (W0025).
+                plan = if run.fallback_reason.borrow().is_some() {
+                    Plan::Regular
+                } else {
+                    reload_plan(&program, &next_carry, run, engine)
+                };
                 render = next_render;
                 carry = Some(*next_carry);
                 fakes = *next_fakes;
@@ -1295,6 +1313,21 @@ fn first_diagnostic(report: &Report) -> serde_json::Value {
         .unwrap_or(serde_json::Value::Null)
 }
 
+/// The W0030 of a lock program that the built-in fallback replaced (ADR 0117, #309): a warning with the reason.
+pub(crate) fn rescue_report(reason: &str, project: &str) -> Report {
+    let diagnostic = Diagnostic {
+        code: "W0030".into(),
+        severity: Severity::Warning,
+        message: format!("the lock program failed: {reason}; the built-in lock screen is shown"),
+        file: project.into(),
+        span: span_of("", 0..0),
+        labels: vec![],
+        notes: vec![],
+        fixes: vec![],
+    };
+    Report { diagnostics: vec![diagnostic], files_checked: 0 }
+}
+
 /// Prints a report on stderr, as JSON with `json` and as text otherwise.
 fn eprint_report(report: &Report, json: bool) {
     if json {
@@ -1359,6 +1392,7 @@ fn run_generation_in<B: SurfaceBackend>(
     // A generation the JIT refuses runs on the interpreter when the run may fall back (ADR 0059, point 2). The next generation
     // decides again, so a reload that removes the construct goes back to the JIT.
     let mut compiled_count = None;
+    let first = carry.is_none();
     let mut garbage: (Option<Arc<Program>>, Option<kachel_ir::MonoProgram>) = (replaced, None);
     let compiled = match engine {
         Backend::Jit if matches!(plan, Plan::Regular) => {
@@ -1399,8 +1433,15 @@ fn run_generation_in<B: SurfaceBackend>(
         Ok(runtime) => runtime,
         Err(panic) => return Generation::Done(RunEnd::Panic(panic)),
     };
-    if let Some(make) = run.lock_make.borrow_mut().take() {
+    if let Some(make) = &run.lock_make {
         runtime.lock_with(make);
+    }
+    if let Some(pulse) = &run.pulse {
+        runtime.set_pulse(Arc::clone(pulse));
+    }
+    // A lock program that a rescue replaced names the reason in `lock.status` (ADR 0117, #309).
+    if run.lock {
+        runtime.set_lock_fallback(run.fallback_reason.borrow().clone());
     }
     // The engine that `backend` reports (ADR 0110): the engine of the code, and the change of this generation.
     let engine = kachel_ui::Engine::new(
@@ -1423,6 +1464,10 @@ fn run_generation_in<B: SurfaceBackend>(
     }
     let mut shell = Shell::on(&mut runtime, program, render);
     shell.set_engine(engine.clone());
+    // A lock program with a DIR is replaced by the built-in fallback when it fails (ADR 0117, #309); the first generation only.
+    if first && run.lock_program {
+        shell.rescue_with(lock_cmd::fallback_program);
+    }
     if let Some((start, ChangeAt::Ready)) = change_start {
         // The compile starts with the first call of the hook, once `main` has started (ADR 0058): a headless shell reports no
         // presented frame, so a start after the first frame would never come there. A turn starts it itself (`set_change`).
@@ -1487,8 +1532,16 @@ fn run_generation_in<B: SurfaceBackend>(
     }
     if let Some(next) = shell.take_reloaded() {
         let refused = shell.refused();
-        let (render, carry) = shell.into_parts();
+        let rescued = shell.rescued().map(str::to_string);
+        let (render, mut carry) = shell.into_parts();
         let (clock, services) = runtime.take_fakes();
+        if let Some(reason) = rescued {
+            // The fallback starts with no states and no pictures of the lock program: a name of the program means nothing to it (#309).
+            carry.states.clear();
+            carry.pictures.clear();
+            eprint_report(&rescue_report(&reason, &run.project), run.json);
+            *run.fallback_reason.borrow_mut() = Some(reason);
+        }
         return Generation::Reloaded {
             program: Arc::new(next),
             render,

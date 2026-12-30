@@ -5,7 +5,7 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use super::{DefaultKey, FieldPress, Open, PendingKey, RenderSide, SurfaceKind};
+use super::{is_rescue_chord, DefaultKey, FieldPress, Open, PendingKey, RenderSide, SurfaceKind};
 use crate::backend::{Button, Paste, PointerAction, SurfaceBackend, SurfaceId};
 use crate::field::{self, field_key, one_line, FieldEdit, FieldKey};
 use crate::message::{Action, BarId, DragPhase, Event, Input, InputDone, KeyPress, NodeRef, Point, ToProgram};
@@ -756,6 +756,11 @@ impl<B: SurfaceBackend> RenderSide<B> {
     /// End scrolls the `Scroll` that takes it when no `on_key` does (#253). When the program has to say whether it took
     /// the key, the press is sent and waits, and the keys behind it wait too.
     pub(super) fn key(&mut self, index: usize, press: KeyPress) -> Result<InputDone, String> {
+        // The chord of a lock program (#309) is the shell's, and the program does not get the key.
+        if is_rescue_chord(self.open[index].desc.anchor, &press) {
+            self.out.push(ToProgram::Rescue);
+            return Ok(InputDone { focused: self.focused_path(index), ..InputDone::default() });
+        }
         // A repeat is dropped while the program has not answered an earlier repeat or a key: a busy handler gets no
         // flood afterwards. A press is never dropped; it waits behind a pending key.
         // A paste that the backend answers later holds the keys of the surface the same way (ADR 0101, #255, point 10).

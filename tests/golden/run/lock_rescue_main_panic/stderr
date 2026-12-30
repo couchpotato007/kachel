@@ -1,0 +1,3 @@
+panic[E0505]: main boom
+  at main (main.kl:7:3)
+main.kl:1:1: warning[W0030]: the lock program failed: `main` panicked; the built-in lock screen is shown

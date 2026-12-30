@@ -22,6 +22,9 @@ pub(crate) type BarId = u64;
 pub(crate) enum ToRender {
     /// The time of a fake clock, in ms. On a real clock the render side has its own.
     Tick(i64),
+    /// The program was replaced by the rescue of a lock program (ADR 0117, #309): the `TextField`s of the shown trees are not the
+    /// next program's, so they take no state and the autofocus of the next program's field counts as new.
+    Rescued,
     /// The logical sizes of the outputs, by name, when they changed.
     Outputs(BTreeMap<String, (f32, f32)>),
     /// The frame that the render side asked for (`ToProgram::NextFrame`) is due.
@@ -110,6 +113,9 @@ pub(crate) enum ToProgram {
     /// The largest side of a texture the device draws, sent once when its GPU exists (M7-12): a computed picture over
     /// it fails.
     TextureLimit(u32),
+    /// The chord that gives a lock program up (Ctrl+Alt+Escape on a lock surface, ADR 0117, #309): the program does not get
+    /// the key. The shell replaces the program with the built-in fallback, if it has one.
+    Rescue,
 }
 
 impl ToProgram {
