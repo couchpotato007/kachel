@@ -386,6 +386,12 @@ the power profiles, logind, and `log_out` through `niri msg action quit`). It wa
 are pure `test`s, the golden cases are `inspect/bar_power` and `test/bar_power`, and `log_out` is a Rust test with a stand-in
 `niri`. The guide is `docs/guides/power.md`.
 
+Done: #300 (branch `m15-300`): the sample bar has a control center (`examples/bar/control.kl`, `slider.kl`): a click on its
+button opens the battery, two tiles (Do not disturb, Power with the profiles page), the sound and brightness sliders, and the
+session actions with a second click for the three that end the session. Escape and Tab work in the panel. The golden cases
+are `inspect/bar_control`, `_bare` and `_refused`, the Rust test `the_second_click_on_log_out_runs_niri_once`, and the nested
+niri test `the_control_center_opens_and_closes_on_a_nested_niri`. The guide is `docs/guides/control.md` (ADR 0089, "Built (#300)").
+
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;
 M3 works on the integration branch `m3-speed`, based on `main`): units and colors, `std/json` with `serde`, `std/re`, components and

@@ -42,6 +42,12 @@ pub fn main()
   calls.offer("power", "restart", power_restart)
   calls.offer("power", "power_off", power_off)
   calls.offer("power", "log_out", power_log_out)
+  -- `kachel call control toggle` opens the control center on the focused output (#300, `control.kl`).
+  calls.offer("control", "toggle", control_toggle)
+  -- Another panel of the bar opens: the control center closes (#300). It is watched here, so no opener of the others changes.
+  shell.on_change(fn()[sound_open_on, history_on, launching, clip_open] end, fn(v) control_close_for_other() end)
+  -- The power profiles leave the bar: the page of them goes back to the tiles of the control center (#300).
+  shell.on_change(fn() len(power.profiles()) end, fn(n) control_profiles_changed(n) end)
   -- The OSD follows the volume and the microphone, whoever changes them (#290, `osd.kl`).
   osd_start()
   shell.window(Editor {})

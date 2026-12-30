@@ -6,7 +6,7 @@ import "theme"
 
 -- The battery of the sample bar (#299, `power/power.kl`): a symbol with the charge, the percentage and, when UPower knows it,
 -- the time left. It is in the row only while there is a battery. At or below `power.low` while discharging the symbol is
--- urgent. A click has no action yet: the control center comes with its own ticket.
+-- urgent. A click opens the control center of its output (`control.kl`), and the battery has the hover look of a button.
 
 -- The battery symbol is 20 x 14 px: a body of 18 x 10 px with an outline of 1 px, and the terminal at its right end. The edges are
 -- on whole pixels, so they are sharp.
@@ -35,25 +35,32 @@ fn battery_left(b: power.Battery): string
   option.unwrap_or(option.map(b.left, fn(d) power.hm(d) end), "")
 end
 
-component Battery({})
+component Battery({output})
   derived b = power.battery()
   derived shown_pct = option.unwrap_or(option.map(b, fn(x) x.percent end), 0)
   derived fill = option.unwrap_or(option.map(b, fn(x) float(x.percent) / 100.0 end), 0.0)
   derived charging = option.unwrap_or(option.map(b, fn(x) power.is_charging(x) end), false)
   derived urgent = option.unwrap_or(option.map(b, fn(x) power.is_low(x) end), false)
   derived left = option.unwrap_or(option.map(b, battery_left), "")
-  Row {
-    id = "battery", gap = 6px, align = Center,
-    Box {
-      id = "battery-symbol", width = pix(battery_width_px), height = pix(battery_height_px),
-      paint = [Shader(battery_shape, {color = if urgent then theme.colors.urgent else theme.colors.text end,
-        fill = fill, bolt = if charging then 1.0 else 0.0 end})] ~ theme.glide,
-    },
-    Text { id = "battery-label", text = "{shown_pct}%", size = 12px, min_width = pix(34),
-      color = theme.colors.text ~ theme.glide },
-    if left != "" then
-      Text { id = "battery-left", text = left, size = 12px, color = theme.colors.quiet ~ theme.glide }
+  Box {
+    id = "battery-button", height = pix(22), radius = 4px, justify = Center, align = Center,
+    hover = { paint = [Fill(color.lighter(theme.colors.button, 0.12))] },
+    on_click = fn()
+      if control_shown_on(output) then control_close() else control_open(output) end
     end,
+    Row {
+      id = "battery", gap = 6px, align = Center,
+      Box {
+        id = "battery-symbol", width = pix(battery_width_px), height = pix(battery_height_px),
+        paint = [Shader(battery_shape, {color = if urgent then theme.colors.urgent else theme.colors.text end,
+          fill = fill, bolt = if charging then 1.0 else 0.0 end})] ~ theme.glide,
+      },
+      Text { id = "battery-label", text = "{shown_pct}%", size = 12px, min_width = pix(34),
+        color = theme.colors.text ~ theme.glide },
+      if left != "" then
+        Text { id = "battery-left", text = left, size = 12px, color = theme.colors.quiet ~ theme.glide }
+      end,
+    },
   }
 end
 

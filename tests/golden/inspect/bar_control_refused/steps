@@ -1,0 +1,21 @@
+# The control center (#300) where logind has no reboot: a refused action shows its text in the panel, and the panel stays open.
+ready: inspect --socket {socket} --json wait
+open_call: call --socket {socket} control toggle
+a_open: inspect --socket {socket} clock.advance by=300
+# A drag on the brightness line (at y 166 to 182 here, the sound line is a text): the backlight refuses (its fake says why), and the panel shows the reason.
+bri_down: inspect --socket {socket} pointer surface=panel-1 x=162 y=174 action=down
+bri_move: inspect --socket {socket} pointer surface=panel-1 x=186 y=174 action=move
+bri_up: inspect --socket {socket} pointer surface=panel-1 x=186 y=174 action=up
+a_bri: inspect --socket {socket} clock.advance by=300
+bri_refused: inspect --socket {socket} --json tree surface=panel-1
+restart_ask: inspect --socket {socket} click surface=panel-1 node=#control-restart
+restart_act: inspect --socket {socket} click surface=panel-1 node=#control-restart
+a_refused: inspect --socket {socket} clock.advance by=300
+refused: inspect --socket {socket} --json tree surface=panel-1
+# A refusal that comes when the panel is closed again (logind answers after 1 s) is a line of the program's output.
+late_ask: inspect --socket {socket} click surface=panel-1 node=#control-power-off
+late_act: inspect --socket {socket} click surface=panel-1 node=#control-power-off
+late_close: call --socket {socket} control toggle
+a_late: inspect --socket {socket} clock.advance by=1500
+late_closed: inspect --socket {socket} --json tree
+late_logs: inspect --socket {socket} --json logs

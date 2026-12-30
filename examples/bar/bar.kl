@@ -258,8 +258,9 @@ component Bar({output})
       if media_on then Media { output = output } end,
       if tray_on then Tray { output = output } end,
       Sound { output = output },
-      if battery_on then Battery {} end,
+      if battery_on then Battery { output = output } end,
       Bell { output = output },
+      Control { output = output },
       Clock {},
     },
     -- The toasts of the notifications, on the focused output only (#269); none without a notification.

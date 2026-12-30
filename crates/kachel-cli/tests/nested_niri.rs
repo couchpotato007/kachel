@@ -2148,6 +2148,81 @@ fn the_sample_bar_sets_the_volume_on_a_nested_niri() {
     wait_for_text(&socket, "sound-label", |text| text == "130%");
 }
 
+/// The surface of the control center, when one is open: the panel that has the node `control`.
+fn control_surface(socket: &Path) -> Option<String> {
+    let tree = try_surfaces(socket)?;
+    let map = tree.as_object()?;
+    map.keys()
+        .find(|name| {
+            (name.starts_with("panel-") || name.starts_with("popup-"))
+                && find_id(&tree[name.as_str()], "control").is_some()
+        })
+        .cloned()
+}
+
+/// The control center on a nested niri (#300): a click on its button opens it, Tab reaches its first tile and Return
+/// presses the tile, Escape closes it, a second click opens it again, and `kachel call control toggle` closes it. The
+/// session buttons are not pressed here: a press of one of them would reboot, power off or log out the session.
+#[test]
+fn the_control_center_opens_and_closes_on_a_nested_niri() {
+    if !tools_present() {
+        return;
+    }
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let base = test_dir("control");
+    let setup = NestedNiri::start(&base);
+    let output = the_output(&setup);
+    let app = base.join("app");
+    fs::create_dir_all(&app).expect("the directory of the app is created");
+    let (socket, _bar) = run_bar(&setup, &app, &output);
+    let mut pointer = VirtualPointer::connect(&setup.runtime_dir(), setup.var("WAYLAND_DISPLAY"));
+
+    // A click on the button opens the panel, and Tab reaches the tile "Do not disturb" (no focus when it opens).
+    click_node(&mut pointer, &socket, "control-button");
+    wait_for("the control center to open", || control_surface(&socket).is_some());
+    for _ in 0..8 {
+        if focused_in_control(&socket).as_deref() == Some("control-dnd") {
+            break;
+        }
+        press_key(&setup, "Tab");
+        sleep(Duration::from_millis(300));
+    }
+    assert_eq!(
+        focused_in_control(&socket).as_deref(),
+        Some("control-dnd"),
+        "Tab reaches the first tile of the control center without a click into it"
+    );
+
+    // Return presses the tile: "Do not disturb" is on, and the panel stays open.
+    press_key(&setup, "Return");
+    wait_for_text(&socket, "control-dnd-detail", |text| text == "On");
+    assert!(control_surface(&socket).is_some(), "the control center stays open after a tile is pressed");
+
+    // Escape closes the panel.
+    press_key(&setup, "Escape");
+    wait_for("Escape to close the control center", || control_surface(&socket).is_none());
+
+    // The button opens it again; `kachel call control toggle` closes it.
+    click_node(&mut pointer, &socket, "control-button");
+    wait_for("the control center to open again", || control_surface(&socket).is_some());
+    let toggle = setup
+        .command(KACHEL)
+        .args(["call", "--socket"])
+        .arg(&socket)
+        .args(["control", "toggle"])
+        .status()
+        .expect("kachel call runs");
+    assert!(toggle.success(), "kachel call control toggle answers");
+    wait_for("the call to close the control center", || control_surface(&socket).is_none());
+}
+
+/// The id of the focused node of the control center, when one is open and something in it has the focus.
+fn focused_in_control(socket: &Path) -> Option<String> {
+    let tree = try_surfaces(socket)?;
+    let name = control_surface(socket)?;
+    focused_node_id(&tree[name.as_str()])
+}
+
 /// A program for the click-through test (ADR 0114): a panel over the whole output counts the clicks in its area, and a
 /// panel in its middle lets the pointer through (`click_through`), so a click there reaches the count.
 const CLICK_THROUGH_BAR: &str = r#"import "kachel/shell"
