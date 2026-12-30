@@ -1,0 +1,23 @@
+import "kachel/lock"
+
+-- A lock program that is busy for about 2 s before it opens its screen (ADR 0117, #308). The keys typed meanwhile reach the
+-- field of the screen with its first frame, in the order typed, Return included: the check grants and the lock ends with 0. The loop is
+-- about 2 s in the tests: a program with a screen runs its loop interpreted (measured: 2e7 iterations take 12 s).
+state typed = ""
+
+component Screen({output})
+  Column { id = "lock-{output}", align = Center, justify = Center, paint = [Fill(#202830)],
+    TextField { id = "lock-field", autofocus = true, secret = true, color = #eceff4,
+      paint = [Fill(#2e3742)], radius = 6px, padding = 8px, width = 240px, text = typed,
+      on_change = fn(t) typed = t end,
+      on_submit = fn(t) lock.check(t, fn(r) end) end } }
+end
+
+pub fn main()
+  var n = 0
+  for i in range(1, 3000000) do
+    n = n + i
+  end
+  print(n)
+  lock.screen(fn(o) Screen { output = o.name } end)
+end

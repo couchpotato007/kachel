@@ -255,7 +255,7 @@ pub enum ClipboardOp {
     SetLimits,
 }
 
-/// The operations of `kachel/lock` (ADR 0117, #307). `Claim` and `Check` are actions that work only in `kachel lock` (E0518);
+/// The operations of `kachel/lock` (ADR 0117, #307). `Claim`, `Check` and `Linger` are actions that work only in `kachel lock` (E0518);
 /// `Open` opens the lock surface of an output, from `screen`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum LockOp {
@@ -265,6 +265,8 @@ pub enum LockOp {
     Open,
     /// `check_raw(password, callback)`: checks the password; the callback runs later as a handler with granted and the text.
     Check,
+    /// `linger_raw(d)`: the leaving motion after a grant, in ms (clamped to 1 s); outside `kachel lock` E0518.
+    Linger,
 }
 
 /// The operations of `std/fs` (ADR 0093). The Kachel functions of the package give them their public types.
@@ -777,6 +779,14 @@ pub const INTRINSICS: &[Intrinsic] = &[
         native: Native::Lock(LockOp::Open),
         public: false,
         doc: "The action of `screen`: opens the lock surface of the output named, over everything, with the root element. Not allowed in a binding or `derived` value (E0510).",
+    },
+    Intrinsic {
+        package: "kachel/lock",
+        name: "linger_raw",
+        signature: "fn(Duration) -> ()",
+        native: Native::Lock(LockOp::Linger),
+        public: false,
+        doc: "The action of `linger`: the screens stay for the duration after a granted check; at most 1 s, nothing below 0. Outside `kachel lock` it is E0518. Not allowed in a binding or `derived` value (E0510).",
     },
     Intrinsic {
         package: "kachel/lock",

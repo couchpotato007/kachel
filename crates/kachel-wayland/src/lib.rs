@@ -16,7 +16,7 @@ use std::io;
 use std::os::fd::{AsFd, OwnedFd};
 use std::time::{Duration, Instant};
 
-use app::{anchor_rect, positioner_params, App, Bar, GpuSurface, Keys, Role};
+use app::{anchor_rect, positioner_params, App, Bar, EarlyKeys, GpuSurface, Keys, Role};
 use kachel_ir::Anchor;
 use kachel_lock::Granted;
 use kachel_render::{with_gpu, DrawList, FontSystem, Gpu, RenderError};
@@ -317,6 +317,7 @@ impl WaylandBackend {
             focus: None,
             entered: None,
             modifiers: Modifiers::default(),
+            early: EarlyKeys::default(),
             repeat: Repeat::default(),
             bars: Vec::new(),
             events: Vec::new(),
@@ -365,7 +366,10 @@ impl Display for WaylandBackend {
 
     fn wake(&self) -> Option<std::time::Instant> {
         // The earlier of the key repeat and the deadline of a transfer. A wake for a transfer does not repeat early:
-        // `due` waits for the repeat's own time.
+        // `due` waits for the repeat's own time. Events that a present added (`lock_shown`) are due at once.
+        if !self.client.app.events.is_empty() {
+            return Some(std::time::Instant::now());
+        }
         match (self.client.app.repeat.wake(), self.client.app.transfers.wake()) {
             (Some(repeat), Some(transfer)) => Some(repeat.min(transfer)),
             (repeat, transfer) => repeat.or(transfer),
@@ -651,6 +655,7 @@ impl WaylandBackend {
         )?;
         if presented {
             bar.frame_pending = true;
+            client.app.lock_shown(id);
         }
         let _ = conn.flush();
         Ok(presented)

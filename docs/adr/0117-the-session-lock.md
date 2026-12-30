@@ -85,4 +85,22 @@ the package `kachel/lock` (`crates/kachel-ir/src/lock.rs`), the protocol (`crate
   - A panic in the callback of a granted check does not keep the session locked: PAM has decided.
   - A frame that does not have the size of the last configure is not committed, as the protocol ends the client for it.
   - `LockedHint` stays true when the lock ends without an unlock, because the session is still locked. A failure of logind is silent.
-  - Keys pressed before the field is there are dropped so far; the program's keys are kept with #308.
+  - Keys pressed before the field is there were dropped; #308 keeps them.
+
+## Built (#308)
+`kachel lock DIR` shows a program (`display_program` in `crates/kachel-cli/src/lock_cmd.rs`), checked by the same code as
+`kachel run` (`analyse_program`).
+
+- **Tests:** the program on a real lock is in `crates/kachel-lock-test` (`tests/programs/`): its colour, a refusal and the leaving colour are seen
+  in the nested niri, a type error shows the fallback, and keys typed while the program is still busy unlock. The states are in the golden case
+  `inspect/lock_program`.
+- **Found by the tests:** a node takes keys only from the first frame on. Keys that were given to the program when its screen opened
+  were lost, so they wait for the first frame that is presented.
+- **Decided here (proposed, by Claude, for review):**
+  - The program asks for its leaving motion with `lock.linger(time)`. Kachel does not look for running motion by itself: a clock or a
+    shader that never settles would always cost the whole second. The time is limited to 1 s.
+  - During the linger further checks are refused as busy, and the unlock cannot be taken back.
+  - The keys before the first frame are kept, at most 256. They are dropped when the keyboard leaves the screen: half a password must not
+    reach another field.
+  - A program that cannot be read or has errors shows the fallback already now (point 2). The other cases of the fallback come with #309.
+  - The errors of the program are printed as `kachel run` prints them, and the exit code is that of the lock: 0 after the unlock.

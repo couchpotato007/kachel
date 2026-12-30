@@ -607,3 +607,144 @@ fn type_on_sway(sway: &Sway, args: &[&str]) {
         .expect("wtype runs");
     assert!(status.success(), "wtype {args:?} failed");
 }
+
+/// The colours of the programs of `tests/programs`: the background of `shown` at rest, after a refusal, and while a granted
+/// check leaves.
+const PROGRAM_GREEN: [u8; 3] = [0x3b, 0x7a, 0x57];
+const PROGRAM_PURPLE: [u8; 3] = [0x7a, 0x3b, 0x9a];
+const PROGRAM_AMBER: [u8; 3] = [0xd0, 0xa0, 0x40];
+
+/// The directory of the lock program `name` in `tests/programs`: `kachel-lock-test DIR` takes it as its program.
+fn program(name: &str) -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/programs").join(name)
+}
+
+/// `lock_start` with the program `name` of `tests/programs` as the lock screen (`kachel lock DIR`). The start goes through
+/// `lock_command`, as every start of this file does.
+fn lock_start_program(setup: &NestedNiri, dir: &Path, name: &str) -> Killed {
+    fs::create_dir_all(dir).expect("the directory of the lock is created");
+    let child = lock_command(setup, LOCK)
+        .arg(program(name))
+        .env("KACHEL_LOCK_LOG", "1")
+        .stdout(Stdio::from(File::create(dir.join("lock.out")).expect("the stdout log is created")))
+        .stderr(Stdio::from(File::create(dir.join("lock.err")).expect("the stderr log is created")))
+        .spawn()
+        .expect("kachel-lock-test starts with its program");
+    Killed(child)
+}
+
+/// Whether every pixel of the picture is black.
+fn all_black(data: &[u8]) -> bool {
+    data.as_chunks::<3>().0.iter().all(|p| *p == [0, 0, 0])
+}
+
+/// (1) Keys typed before the lock screen opens reach its field: the program is busy for about 2 s before `lock.screen`, the
+/// output is black meanwhile (no window, no fallback), the password and Return typed in that time grant the check, and the
+/// lock ends with 0 and the window is back.
+#[test]
+fn keys_typed_before_the_lock_screen_opens_reach_its_field_on_a_nested_niri() {
+    if !tools_present() {
+        return;
+    }
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let base = test_dir("lock-early");
+    let setup = NestedNiri::start(&base);
+    let output = the_output(&setup);
+    let window = start_window(&setup, WINDOW, &base.join("window"));
+    let mut lock = lock_start_program(&setup, &base.join("lock"), "early_keys");
+    let ms = locked_after(&base.join("lock/lock.err"));
+    let (_, data) = picture(&setup, &output, &base.join("early.ppm"));
+    assert!(all_black(&data), "the output is black after {ms} ms, before the lock screen opens");
+    type_text(&setup, PASSWORD);
+    let status = setup.command("wtype").args(["-k", "Return"]).status().expect("wtype runs");
+    assert!(status.success(), "wtype -k Return ends with {status}");
+    let (_, data) = picture(&setup, &output, &base.join("typed.ppm"));
+    assert!(all_black(&data), "the output is still black after the typing: the program still runs");
+    let status = wait_exit(&mut lock, "the lock does not end after the keys typed before its screen");
+    assert!(status.success(), "the lock ends with {status} after the keys typed before its screen");
+    wait_for_picture(&setup, &output, &base.join("probe.ppm"), "the window is back after the unlock", red_centre);
+    println!("lock: early keys: locked after {ms} ms (1)");
+    drop(lock);
+    drop(window);
+    drop(setup);
+    remove_test_dir(&base);
+}
+
+/// (2) The program is shown: its colour is on the screen, not the fallback's; a wrong password shows its refusal in a
+/// second colour and the lock runs on; the right one leaves with `lock.linger(500ms)`: the leaving colour is seen, the window
+/// is hidden during it, and the exit comes 400 to 1500 ms after the Return that granted the check.
+#[test]
+fn the_program_is_shown_and_its_refusal_and_leaving_are_drawn_on_a_nested_niri() {
+    if !tools_present() {
+        return;
+    }
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let base = test_dir("lock-shown");
+    let setup = NestedNiri::start(&base);
+    let output = the_output(&setup);
+    let window = start_window(&setup, WINDOW, &base.join("window"));
+    let mut lock = lock_start_program(&setup, &base.join("lock"), "shown");
+    locked_after(&base.join("lock/lock.err"));
+    wait_for_picture(&setup, &output, &base.join("shown.ppm"), "the program's colour is drawn", |width, data| {
+        near(pixel(data, width, 5, 5), PROGRAM_GREEN) && red_count(data) == 0
+    });
+
+    type_text(&setup, WRONG);
+    let status = setup.command("wtype").args(["-k", "Return"]).status().expect("wtype runs");
+    assert!(status.success(), "wtype -k Return ends with {status}");
+    wait_for_picture(&setup, &output, &base.join("refused.ppm"), "the refusal colour is drawn", |width, data| {
+        near(pixel(data, width, 5, 5), PROGRAM_PURPLE)
+    });
+    assert!(matches!(lock.0.try_wait(), Ok(None)), "the lock still runs after a wrong password");
+
+    type_text(&setup, PASSWORD);
+    let sent = Instant::now();
+    let status = setup.command("wtype").args(["-k", "Return"]).status().expect("wtype runs");
+    assert!(status.success(), "wtype -k Return ends with {status}");
+    wait_for_picture(&setup, &output, &base.join("leaving.ppm"), "the leaving colour is drawn", |width, data| {
+        near(pixel(data, width, 5, 5), PROGRAM_AMBER) && red_count(data) == 0
+    });
+    let status = wait_exit(&mut lock, "the lock does not end after the linger");
+    let exited = sent.elapsed().as_millis();
+    assert!(status.success(), "the lock ends with {status} after the password");
+    println!("lock: the program's leaving ends {exited} ms after the Return (2)");
+    assert!((400..=1500).contains(&exited), "the lock ends {exited} ms after the Return, not 400 to 1500");
+    for file in ["lock.out", "lock.err"] {
+        let text = fs::read(base.join("lock").join(file)).expect("the log of the lock is read");
+        let text = String::from_utf8_lossy(&text);
+        assert!(!text.contains(PASSWORD) && !text.contains(WRONG), "{file} of the lock holds no password");
+    }
+    wait_for_picture(&setup, &output, &base.join("probe.ppm"), "the window is back after the linger", red_centre);
+    drop(window);
+    drop(setup);
+    remove_test_dir(&base);
+}
+
+/// (3) A program with a type error: the fallback is drawn, the diagnostic is on stdout, and the right password unlocks.
+#[test]
+fn a_program_with_a_type_error_shows_the_fallback_and_the_password_unlocks_on_a_nested_niri() {
+    if !tools_present() {
+        return;
+    }
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let base = test_dir("lock-type-error");
+    let setup = NestedNiri::start(&base);
+    let output = the_output(&setup);
+    let window = start_window(&setup, WINDOW, &base.join("window"));
+    let mut lock = lock_start_program(&setup, &base.join("lock"), "type_error");
+    wait_for_picture(&setup, &output, &base.join("probe.ppm"), "the fallback is drawn", |width, data| {
+        red_count(data) == 0 && near(pixel(data, width, 5, 5), BACKGROUND)
+    });
+    // The diagnostic of a program is printed on stdout, as `kachel lock` prints every report (`lock_program_error`).
+    let out = fs::read_to_string(base.join("lock/lock.out")).expect("the stdout log of the lock is read");
+    assert!(
+        out.contains("error[E"),
+        "the diagnostic of the program is on stdout: {}",
+        tail(&base.join("lock/lock.out"))
+    );
+    unlock(&setup, &mut lock);
+    wait_for_picture(&setup, &output, &base.join("probe.ppm"), "the window is back after the unlock", red_centre);
+    drop(window);
+    drop(setup);
+    remove_test_dir(&base);
+}

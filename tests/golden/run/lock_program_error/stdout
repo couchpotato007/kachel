@@ -1,0 +1,1 @@
+main.kl:6:15: error[E0301]: expected Duration, found int

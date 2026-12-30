@@ -86,6 +86,9 @@ pub struct LockArgs {
     /// Serves the inspector on this socket.
     #[arg(long, value_name = "PATH", value_hint = ValueHint::FilePath)]
     pub inspect_socket: Option<String>,
+    /// The program that shows the lock screen: a directory or a file, as `kachel run` takes it. Without it the built-in fallback is shown.
+    #[arg(value_name = "PATH", value_hint = ValueHint::AnyPath)]
+    pub path: Option<String>,
 }
 
 #[derive(clap::Args)]

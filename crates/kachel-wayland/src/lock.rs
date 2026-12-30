@@ -282,7 +282,7 @@ impl WaylandBackend {
         client.app.bars.push(Bar {
             gpu: None,
             id,
-            role: Role::Lock { surface, scale: buffer_scale(desc.scale) },
+            role: Role::Lock { surface, scale: buffer_scale(desc.scale), shown: false },
             keys: Keys::Other,
             size,
             margin: 0.0,

@@ -1,0 +1,5 @@
+panic[E0510]: `lock.linger` is called in a binding or derived value, computed at 5:1
+  at kachel/lock.linger (kachel/lock/lock.kl:20:3)
+  at leave (main.kl:8:3)
+  at <closure> (main.kl:5:16)
+  at peek (main.kl:5:1)
