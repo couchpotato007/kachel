@@ -393,28 +393,14 @@ pub fn state_word(b: Battery): string
   end
 end
 
---- Runs the action of a session button: `restart` or `power_off`, else `log_out`. Its answer goes to `callback`.
-fn run_session(name: string, callback: fn(Result[(), string]) -> ())
+--- Runs the action of a session button: `restart` or `power_off`, else `log_out`. Its answer goes to `callback`. The control
+--- center asks first (`control.kl`).
+pub fn run_session(name: string, callback: fn(Result[(), string]) -> ())
   if name == "restart" then
     restart(callback)
   elseif name == "power_off" then
     power_off(callback)
   else
     log_out(callback)
-  end
-end
-
---- A click on a session button of the control center (#300): "suspend" acts at once, the others ask first. The second click on
---- the one that asks acts, and a click on another one asks for its own. `ask` is the button that waits for its second click ("" for
---- none); the result is the question that waits now. An answer of an action goes to `callback`.
-pub fn session_click(ask: string, name: string, callback: fn(Result[(), string]) -> ()): string
-  if name == "suspend" then
-    suspend(callback)
-    ""
-  elseif ask == name then
-    run_session(name, callback)
-    ""
-  else
-    name
   end
 end

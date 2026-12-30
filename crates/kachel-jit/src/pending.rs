@@ -94,7 +94,8 @@ impl Drop for Done {
 }
 
 /// `start` with the cancel flag and the stack size given: a flag that is set already cancels the compile before its first
-/// function. A thread that cannot start gives an `Outcome::Failed` result, and `ready` is true at once.
+/// function. A thread that cannot start gives an `Outcome::Failed` result, and `ready` is true at once. `awaited`: the caller
+/// waits for the result, so the thread keeps the priority of the caller.
 pub(crate) fn spawn(
     program: Arc<Program>,
     entries: Vec<FnId>,
@@ -102,6 +103,7 @@ pub(crate) fn spawn(
     wake: Box<dyn Fn() + Send>,
     cancel: Arc<AtomicBool>,
     stack: usize,
+    awaited: bool,
 ) -> Pending {
     let flag = Arc::clone(&cancel);
     let done = Arc::new(AtomicBool::new(false));
@@ -111,7 +113,9 @@ pub(crate) fn spawn(
         let guard = Done(thread_done);
         let mut cache = work.into_inner();
         CANCEL.with(|c| *c.borrow_mut() = Some(Arc::clone(&flag)));
-        lower_priority();
+        if !awaited {
+            lower_priority();
+        }
         let outcome = match catch_unwind(AssertUnwindSafe(|| compile_here(&program, &entries, &mut cache))) {
             Ok(outcome) => outcome,
             Err(payload) => {
@@ -203,6 +207,27 @@ impl Pending {
     ///
     /// A shared cache is refused at once (`Outcome::Failed`, E0026, in every build), and it comes back with the result.
     pub fn start(program: Arc<Program>, entries: Vec<FnId>, cache: JitCache, wake: Box<dyn Fn() + Send>) -> Pending {
+        Pending::start_with(program, entries, cache, wake, false)
+    }
+
+    /// `start` for a caller that waits for the result: the thread keeps the caller's priority. At nice 10 the caller would
+    /// wait ten times as long beside busy processes (the first answer of the sample bar took 60 s beside five of them).
+    pub fn start_awaited(
+        program: Arc<Program>,
+        entries: Vec<FnId>,
+        cache: JitCache,
+        wake: Box<dyn Fn() + Send>,
+    ) -> Pending {
+        Pending::start_with(program, entries, cache, wake, true)
+    }
+
+    fn start_with(
+        program: Arc<Program>,
+        entries: Vec<FnId>,
+        cache: JitCache,
+        wake: Box<dyn Fn() + Send>,
+        awaited: bool,
+    ) -> Pending {
         if !cache.is_unshared() {
             let text = "a shared cache may not go to a compile on a thread".to_string();
             let finished = Finished { outcome: Outcome::Failed(internal_error(text)), cache, live: 0 };
@@ -212,7 +237,7 @@ impl Pending {
                 done: Arc::new(AtomicBool::new(true)),
             };
         }
-        spawn(program, entries, cache, wake, Arc::new(AtomicBool::new(false)), crate::PROGRAM_STACK)
+        spawn(program, entries, cache, wake, Arc::new(AtomicBool::new(false)), crate::PROGRAM_STACK, awaited)
     }
 
     /// Whether the compile is over: its result can be taken without waiting. The wake runs after this is set.

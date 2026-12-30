@@ -1,0 +1,15 @@
+# NetworkManager with a cable and no Wi-Fi adapter (#301): no Wi-Fi tile, a tile "Network" that says Cable and
+# opens the page, and a page without a switch that says there is no Wi-Fi adapter. No scan is ever asked.
+ready: inspect --socket {socket} --json wait
+# The control center is opened by `kachel call control toggle`.
+open: call --socket {socket} control toggle
+a_open: inspect --socket {socket} clock.advance by=300
+tiles: inspect --socket {socket} --json tree surface=panel-1
+bar: inspect --socket {socket} --json tree surface=bar-DP-1
+open_page: inspect --socket {socket} click surface=panel-1 node=#control-network
+a_page: inspect --socket {socket} clock.advance by=300
+page: inspect --socket {socket} --json tree surface=panel-1
+no_scan: inspect --socket {socket} --json fake.log service=dbus match=RequestScan
+esc: inspect --socket {socket} key surface=panel-1 key=Escape
+a_esc: inspect --socket {socket} clock.advance by=300
+back_tiles: inspect --socket {socket} --json tree surface=panel-1

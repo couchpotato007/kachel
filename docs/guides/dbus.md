@@ -51,8 +51,27 @@ Some(4)
 ```
 
 An integer must fit its D-Bus type: `Byte 256` is `InvalidArgs` and nothing is sent. An incoming `UInt64` above the largest
-`int` is the largest `int`. An array of bytes from a service is `Bytes`, which only services make; `dbus.bytes_len` gives
-its length.
+`int` is the largest `int`. An array of bytes (`ay`) is `Bytes`: a service makes it, or `dbus.bytes_of` makes it from a text.
+`dbus.bytes_len` gives its length, and `dbus.text_of` gives its text when the bytes are UTF-8 (`None` when they are not, such
+as a Wi-Fi name that is not UTF-8: no lossy form).
+
+```kachel run
+import "kachel/dbus"
+
+pub fn main()
+  let name = dbus.bytes_of("Café")
+  print(dbus.bytes_len(name))
+  match dbus.text_of(name)
+    Some(s) => print(s)
+    None => print("not text")
+  end
+end
+```
+
+```output
+5
+Café
+```
 
 ## Errors
 

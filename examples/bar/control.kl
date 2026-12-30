@@ -2,6 +2,7 @@ import "kachel/audio"
 import "kachel/brightness"
 import "kachel/niri"
 import "kachel/notifications"
+import "network"
 import "power"
 import "std/array"
 import "std/color"
@@ -11,10 +12,12 @@ import "std/time"
 import "theme"
 
 -- The control center of the example bar (#300): one panel for the switches of the machine, opened by a button between the
--- bell and the clock, by a click on the battery, or by `kachel call control toggle`. Its first page holds the battery, two
--- tiles (do not disturb and the power profile), the sliders of the sound and the brightness, and the session buttons. The
--- power tile opens the page of the power profiles. A session button with a question asks for its second click; the question
--- goes away after 4 s. The panel reads everything from its sources, so a change made by another program shows at once.
+-- bell and the clock, by a click on the battery, by the network button, or by `kachel call control toggle`. Its first page
+-- holds the battery, the tiles (do not disturb, the Wi-Fi or the network, and the power profile), the sliders of the sound and
+-- the brightness, and the session buttons. The power tile opens the page of the power profiles, the Wi-Fi tile the page of the
+-- networks (#301, `network/network.kl`). A session button with a question asks for its second click; the question goes away
+-- after 4 s, as the forget button's does. The panel reads everything from its sources, so a change made by another program
+-- shows at once.
 
 -- The width of the card, and of its inner row (the card's padding of 12 px on each side).
 let control_w = 340
@@ -33,6 +36,9 @@ let control_list_h = 320
 -- The time a question waits for its second click.
 let control_ask_hold = 4000ms
 
+-- The networks are scanned at once when the page opens, and then every 15 s while it is open (#301).
+let network_scan_every = 15000ms
+
 -- The output whose control center is open (None when none is): one panel at a time, as the sound panel is.
 state control_open_on: Option[string] = None
 -- The page of the panel: "" for the tiles, "power" for the list of the power profiles.
@@ -43,6 +49,10 @@ state control_ask: string = ""
 state control_n: int = 0
 -- What the panel shows of an error of its last action (empty when there is none).
 state control_problem: string = ""
+-- The network whose line of buttons is open ("" for none, #301).
+state network_more: string = ""
+-- The number of the newest opening of the network page: a scan loop of an older opening stops (#301).
+state network_scan_n: int = 0
 
 --- The control center is closed, and everything it keeps (its page, its question, its error) is reset.
 fn control_close()
@@ -50,6 +60,7 @@ fn control_close()
   control_page = ""
   control_ask = ""
   control_problem = ""
+  network_more = ""
 end
 
 --- Opens the control center on `output`. The history, the sound panel, the launcher and the clipboard history close: one
@@ -61,10 +72,16 @@ fn control_open(output: string)
     sound_problem = ""
     launching = None
     clip_open = None
-    control_page = ""
-    control_ask = ""
-    control_problem = ""
     control_open_on = Some(output)
+    control_go("")
+  end
+end
+
+--- Opens the control center on `output` at its page `page` (the network button opens "network", #301).
+fn control_open_page(output: string, page: string)
+  if output != "" then
+    control_open(output)
+    control_go(page)
   end
 end
 
@@ -87,6 +104,14 @@ pub fn control_toggle()
     Some(_) => control_close()
     None => control_open(option.unwrap_or(option.or_else(focused_output(), fn() option.map(array.first(niri.outputs), fn(o) o.name end) end), ""))
   end
+end
+
+-- The symbol of a lock in the 10 x 12 px box: a body, and a shackle above it.
+fn lock_shape(input, p: {color: Vec4}): Vec4
+  let q = input.pos - input.size / 2.0
+  let body = box_cover(q, 0.0, 2.5, 5.0, 3.5)
+  let shackle = max(box_cover(q, 0.0, -5.0, 3.0, 1.0), max(box_cover(q, -2.5, -3.5, 0.5, 2.5), box_cover(q, 2.5, -3.5, 0.5, 2.5)))
+  p.color * max(body, shackle)
 end
 
 -- The symbol of the button: two horizontal sliders, each a bar with a knob, in the 14 px box. The bars are 2 px high and the
@@ -114,17 +139,33 @@ fn control_result(r: Result[(), string])
   end
 end
 
---- A click on a session button (`suspend`, `log_out`, `restart`, `power_off`): the question of the power package. The question
---- that waits is kept, and a question clears after `control_ask_hold` unless a later one replaced it.
-fn control_session(name: string)
-  control_problem = ""
-  control_ask = power.session_click(control_ask, name, control_answered)
-  if control_ask != "" then
+--- One way to ask twice (#300, #301): the first call with `key` asks, and keeps the question for `control_ask_hold`; a call with the
+--- same key while it waits is the second one, which takes the question away and answers `true`. A question clears after the hold
+--- unless a later one replaced it.
+fn control_question(what: string): bool
+  if control_ask == what then
+    control_ask = ""
+    true
+  else
+    control_ask = what
     control_n = control_n + 1
     let n = control_n
     time.after(control_ask_hold, fn()
       if control_n == n then control_ask = "" end
     end)
+    false
+  end
+end
+
+--- A click on a session button (`suspend`, `log_out`, `restart`, `power_off`): "suspend" acts at once, the others ask first.
+--- Their answer goes to `control_answered`.
+fn control_session(name: string)
+  control_problem = ""
+  if name == "suspend" then
+    control_ask = ""
+    power.suspend(control_answered)
+  elseif control_question(name) then
+    power.run_session(name, control_answered)
   end
 end
 
@@ -142,11 +183,26 @@ fn control_clear_ask()
   control_ask = ""
 end
 
---- Shows the page `page` ("" for the tiles, "power" for the profiles). A change of page takes the question away.
+--- Shows the page `page` ("" for the tiles, "power" for the profiles, "network" for the networks). A change of page takes the
+--- question and the open line of a network away. The page of the networks scans at once, and then every 15 s while it is shown.
 fn control_go(page: string)
   control_ask = ""
   control_problem = ""
+  network_more = ""
   control_page = page
+  if page == "network" then
+    network_scan_n = network_scan_n + 1
+    network_scan_tick(network_scan_n)
+  end
+end
+
+--- One scan of the network page, and the next one in 15 s. A loop stops when the page is shown no more, or when a newer opening
+--- of it has started.
+fn network_scan_tick(n: int)
+  if control_page == "network" and network_scan_n == n then
+    network.scan()
+    time.after(network_scan_every, fn() network_scan_tick(n) end)
+  end
 end
 
 --- The back button and Escape: the page goes back to the tiles.
@@ -154,13 +210,16 @@ fn control_back()
   control_go("")
 end
 
---- The keys of the panel: Escape takes a waiting question away, else a page goes back, else the panel closes (`on_dismiss`).
---- The answer says whether the key was used.
+--- The keys of the panel: Escape takes a waiting question away, then an open line of a network, then a page goes back to the
+--- tiles, else the panel closes (`on_dismiss`). The answer says whether the key was used.
 fn control_key(name: string): bool
   if name != "Escape" then
     false
   elseif control_ask != "" then
     control_ask = ""
+    true
+  elseif network_more != "" then
+    network_more = ""
     true
   elseif control_page != "" then
     control_back()
@@ -300,10 +359,10 @@ component ControlTile({id, title, detail, on, press, open})
   }
 end
 
---- A session button `w` px wide: its label, or "Sure?" while it waits for its second click. The four of a row share the inner
---- width: 74, 75, 74 and 75 px with gaps of 6 px make the 316 px of it.
-component ControlSession({id, name, label, w})
-  derived asking = control_ask == name
+--- A button of a row `w` px wide, `h` px high: its label, lit as the urgent colour while `asking` (it waits for its second click).
+--- The four session buttons of a row share the inner width: 74, 75, 74 and 75 px with gaps of 6 px make the 316 px of it. A
+--- button of a network line (#301) is the same.
+component ControlButton({id, label, w, asking, press})
   derived fill = if asking then theme.colors.urgent else theme.colors.button end
   derived hover_fill = if asking then color.lighter(theme.colors.urgent, 0.12) else color.lighter(theme.colors.button, 0.12) end
   Box {
@@ -312,10 +371,17 @@ component ControlSession({id, name, label, w})
     paint = [Fill(fill)] ~ theme.glide,
     hover = { paint = [Fill(hover_fill)] },
     focused = { paint = [Border(2px, theme.colors.text)] },
-    on_click = fn() control_session(name) end,
-    Text { id = "{id}-label", text = if asking then "Sure?" else label end, size = 12px,
+    on_click = fn() press() end,
+    Text { id = "{id}-label", text = label, size = 12px,
       color = if asking then theme.colors.on_accent else theme.colors.text end ~ theme.glide },
   }
+end
+
+--- A session button `w` px wide: its label, or "Sure?" while it waits for its second click.
+component ControlSession({id, name, label, w})
+  derived asking = control_ask == name
+  ControlButton { id = id, label = if asking then "Sure?" else label end, w = w, asking = asking,
+    press = fn() control_session(name) end }
 end
 
 --- The sound of the default output: a heading, and its slider with the mute; without an output, the reason in its place.
@@ -382,6 +448,269 @@ component ControlProfileRow({name})
   }
 end
 
+-- The Wi-Fi tile's detail: the network it is connected to, its join, or what keeps it from one (#301).
+fn network_wifi_detail(): string
+  if network.wifi_blocked() then
+    "Blocked by a switch"
+  elseif not network.wifi_on() then
+    "Off"
+  else
+    match network.link()
+      Some(network.Joining(name)) => "Joining {name}"
+      Some(network.Wifi(w)) => w.name
+      _ => "Not connected"
+    end
+  end
+end
+
+--- The tile of a machine without a Wi-Fi adapter: the cable, when it is connected.
+fn network_cable_detail(): string
+  match network.link()
+    Some(network.Cable) => "Cable"
+    _ => "Not connected"
+  end
+end
+
+--- Switches Wi-Fi on or off, from its state now; a switch that is blocked does nothing. A refusal is shown in the panel.
+fn network_toggle_wifi()
+  control_clear_ask()
+  control_problem = ""
+  if not network.wifi_blocked() then
+    network.set_wifi(not network.wifi_on(), control_result)
+  end
+end
+
+--- A click on a network row: a known network that is not connected is connected; the others do nothing (a new one is #303).
+fn network_pick(n: network.Network)
+  control_clear_ask()
+  control_problem = ""
+  if n.known and not n.connected and not n.joining then
+    network.connect(n.name, control_result)
+  end
+end
+
+--- The "..." of a known network: its line of buttons opens, or closes when it is open.
+fn network_more_toggle(name: string)
+  control_clear_ask()
+  network_more = if network_more == name then "" else name end
+end
+
+--- Disconnects the Wi-Fi network; the line of buttons closes.
+fn network_disconnect()
+  network_more = ""
+  control_clear_ask()
+  control_problem = ""
+  network.disconnect(control_result)
+end
+
+--- Forgets a known network: the first click asks, the second deletes its saved connections.
+fn network_forget(name: string)
+  control_problem = ""
+  if control_question("forget:{name}") then
+    network_more = ""
+    network.forget(name, control_result)
+  end
+end
+
+--- Switches a saved VPN: a joining or an on one goes off, an off one goes on.
+fn network_set_vpn(v: network.Vpn)
+  control_clear_ask()
+  control_problem = ""
+  network.set_vpn(v.id, not (v.on or v.joining), control_result)
+end
+
+--- The problem of the last network action, when it belongs to the name `name` (a network or a VPN); else "".
+fn network_problem_text(name: string): string
+  match network.problem()
+    Some(p) => if p.subject == name then p.text else "" end
+    None => ""
+  end
+end
+
+--- Whether a network or a VPN of the lists has the name `name`.
+fn network_listed(name: string, nets: [network.Network], vpns: [network.Vpn]): bool
+  array.fold(nets, false, fn(acc, n) acc or n.name == name end)
+    or array.fold(vpns, false, fn(acc, v) acc or v.name == name end)
+end
+
+--- The problem of the last network action when its row is gone (out of range, or no longer saved): "{name}: {text}", else "".
+fn network_orphan(nets: [network.Network], vpns: [network.Vpn]): string
+  match network.problem()
+    Some(p) => if network_listed(p.subject, nets, vpns) then "" else "{p.subject}: {p.text}" end
+    None => ""
+  end
+end
+
+--- The page of the networks lost its NetworkManager: it goes back to the tiles.
+fn network_presence(present: bool)
+  if not present and control_page == "network" then
+    control_go("")
+  end
+end
+
+--- The bars of a network row: four Wi-Fi bars, `bars` of them filled.
+component NetworkBars({id, bars, quiet})
+  Box {
+    id = id, width = pix(14), height = pix(14),
+    paint = [Shader(network_shape, {color = if quiet then theme.colors.quiet else theme.colors.text end,
+      bars = float(bars), cable = 0.0, slash = 0.0})] ~ theme.glide,
+  }
+end
+
+--- The lock of a secured network: a small padlock, 10 x 12 px.
+component NetworkLock({id})
+  Box {
+    id = id, width = pix(10), height = pix(12),
+    paint = [Shader(lock_shape, {color = theme.colors.quiet})] ~ theme.glide,
+  }
+end
+
+--- The line below a known network: Disconnect (when it is connected) and Forget, which asks first.
+component NetworkLine({net})
+  derived asking = control_ask == "forget:{net.name}"
+  Row {
+    id = "network-line-{net.name}", gap = 6px, align = Center, padding_left = 8px, align_self = Stretch,
+    if net.connected then
+      ControlButton { id = "network-disconnect-{net.name}", label = "Disconnect", w = 92, asking = false,
+        press = fn() network_disconnect() end }
+    end,
+    ControlButton { id = "network-forget-{net.name}", label = if asking then "Sure?" else "Forget" end, w = 74, asking = asking,
+      press = fn() network_forget(net.name) end },
+  }
+end
+
+--- A network of the list: its bars, its name (cut with an ellipsis), a lock when it is secured, and at its right what it is:
+--- "Connected", "Joining", or "Not supported" for an enterprise network that is not saved. A known network has a "..."
+--- part that opens its line of buttons; the problem of the last action is shown below it. An unknown network is quiet.
+component NetworkRow({net})
+  derived more_open = network_more == net.name
+  derived problem = network_problem_text(net.name)
+  derived shown = if net.connected then "Connected" elseif net.joining then "Joining" elseif net.enterprise and not net.known then "Not supported" else "" end
+  Column { align_self = Stretch, gap = 2px,
+    Row {
+      id = "network-row-{net.name}", height = pix(26), align = Center, align_self = Stretch, padding_x = 8px, gap = 8px, radius = 4px,
+      focusable = true,
+      hover = { paint = [Fill(color.lighter(theme.colors.button, 0.12))] },
+      focused = { paint = [Border(2px, theme.colors.text)] },
+      on_click = fn() network_pick(net) end,
+      NetworkBars { id = "network-bars-{net.name}", bars = net.bars, quiet = not net.known },
+      Text { id = "network-name-{net.name}", text = net.name, size = 12px, weight = if net.connected then 700 else 400 end,
+        color = if net.known then theme.colors.text else theme.colors.quiet end ~ theme.glide,
+        max_width = pix(170), min_width = 0px, shrink = 1 },
+      if net.secured then NetworkLock { id = "network-lock-{net.name}" } end,
+      Box { grow = 1, height = pix(1) },
+      if shown != "" then
+        Text { id = "network-state-{net.name}", text = shown, size = 11px,
+          color = if net.connected then theme.colors.accent else theme.colors.quiet end ~ theme.glide }
+      end,
+      if net.known then
+        Box {
+          id = "network-more-{net.name}", width = pix(22), height = pix(22), radius = 4px, justify = Center, align = Center,
+          focusable = true,
+          paint = [Fill(theme.colors.button)] ~ theme.glide,
+          hover = { paint = [Fill(color.lighter(theme.colors.button, 0.12))] },
+          focused = { paint = [Border(2px, theme.colors.text)] },
+          on_click = fn() network_more_toggle(net.name) end,
+          Text { id = "network-more-{net.name}-label", text = "…", size = 12px, color = theme.colors.text ~ theme.glide },
+        }
+      end,
+    },
+    if more_open then NetworkLine { net = net } end,
+    if problem != "" then
+      Text { id = "network-problem", text = problem, size = 12px, color = theme.colors.urgent ~ theme.glide,
+        max_width = pix(control_inner_w), min_width = 0px, shrink = 1 }
+    end,
+  }
+end
+
+--- A saved VPN: its name, and at its right "On", "Joining" or "Off". A click switches it; the problem of its last action is below.
+component VpnRow({vpn})
+  derived problem = network_problem_text(vpn.name)
+  derived shown = if vpn.on then "On" elseif vpn.joining then "Joining" else "Off" end
+  Column { align_self = Stretch, gap = 2px,
+    Row {
+      id = "vpn-row-{vpn.name}", height = pix(26), align = Center, align_self = Stretch, padding_x = 8px, gap = 8px, radius = 4px,
+      focusable = true,
+      hover = { paint = [Fill(color.lighter(theme.colors.button, 0.12))] },
+      focused = { paint = [Border(2px, theme.colors.text)] },
+      on_click = fn() network_set_vpn(vpn) end,
+      Text { text = vpn.name, size = 12px, weight = if vpn.on then 700 else 400 end, color = theme.colors.text ~ theme.glide,
+        max_width = pix(200), min_width = 0px, shrink = 1 },
+      Box { grow = 1, height = pix(1) },
+      Text { id = "vpn-state-{vpn.name}", text = shown, size = 11px,
+        color = if vpn.on then theme.colors.accent else theme.colors.quiet end ~ theme.glide },
+    },
+    if problem != "" then
+      Text { id = "network-problem", text = problem, size = 12px, color = theme.colors.urgent ~ theme.glide,
+        max_width = pix(control_inner_w), min_width = 0px, shrink = 1 }
+    end,
+  }
+end
+
+--- The page of the networks (#301): the header with the Wi-Fi switch at its right, then the list of the networks, or the reason
+--- there is none, and the VPNs when there are any.
+component ControlNetwork({})
+  derived has_wifi = network.has_wifi()
+  derived blocked = network.wifi_blocked()
+  derived wifi_on = network.wifi_on()
+  derived nets = network.networks()
+  derived vpns = network.vpns()
+  derived hover_fill = if wifi_on then color.lighter(theme.colors.accent, 0.12) else color.lighter(theme.colors.button, 0.12) end
+  derived orphan = network_orphan(nets, vpns)
+  Column { id = "control-page-network", gap = 10px, align_self = Stretch,
+    starting = { opacity = 0.0, translate_x = 24px },
+    exiting = { opacity = 0.0, translate_x = 24px },
+    translate_x = 0px ~ Ease(180ms), opacity = 1.0 ~ Ease(180ms),
+    Row { align_self = Stretch, justify = Between, align = Center,
+      ControlHeader { title = "Network" },
+      if has_wifi then
+        Box {
+          id = "network-switch", width = pix(44), height = pix(22), radius = 4px, justify = Center, align = Center,
+          focusable = true,
+          paint = [Fill(if wifi_on then theme.colors.accent else theme.colors.button end)] ~ theme.glide,
+          hover = { paint = [Fill(hover_fill)] },
+          focused = { paint = [Border(2px, theme.colors.text)] },
+          on_click = fn() network_toggle_wifi() end,
+          Text { id = "network-switch-label", text = if wifi_on then "On" else "Off" end, size = 12px,
+            color = if wifi_on then theme.colors.on_accent else theme.colors.text end ~ theme.glide },
+        }
+      end,
+    },
+    if not has_wifi then
+      Text { id = "network-none", text = "No Wi-Fi adapter", size = 12px, color = theme.colors.text ~ theme.glide }
+    elseif blocked then
+      Text { id = "network-blocked", text = "Blocked by a switch", size = 12px, color = theme.colors.text ~ theme.glide }
+    elseif not wifi_on then
+      Text { id = "network-off", text = "Wi-Fi is off", size = 12px, color = theme.colors.text ~ theme.glide }
+    elseif len(nets) == 0 then
+      Text { id = "network-empty", text = "No networks found", size = 12px, color = theme.colors.text ~ theme.glide }
+    else
+      Scroll {
+        id = "network-list", max_height = pix(control_list_h), align_self = Stretch,
+        bar_width = 4px ~ theme.glide,
+        bar_color = theme.colors.accent ~ theme.glide,
+        Column { gap = 2px, align_self = Stretch,
+          for n in nets key n.name do
+            NetworkRow { net = n },
+          end,
+        },
+      }
+    end,
+    if len(vpns) > 0 then
+      Column { id = "network-vpns", gap = 4px, align_self = Stretch,
+        Text { text = "VPN", size = 12px, weight = 700, color = theme.colors.quiet ~ theme.glide },
+        for v in vpns key v.id do
+          VpnRow { vpn = v },
+        end,
+      }
+    end,
+    if orphan != "" then
+      Text { id = "network-orphan", text = orphan, size = 12px, color = theme.colors.urgent ~ theme.glide,
+        max_width = pix(control_inner_w), min_width = 0px, shrink = 1 }
+    end,
+  }
+end
+
 --- The control center: a `Panel` as the sound panel is, under the top right corner, a keyboard surface of its own (OnDemand).
 --- The card shows the first page (the tiles) or the page of the power profiles, and the last error below it.
 component ControlPanel({close})
@@ -392,6 +721,11 @@ component ControlPanel({close})
   derived dnd = notifications.do_not_disturb()
   derived has_battery = option.is_some(power.battery())
   derived has_brightness = option.is_some(brightness.display())
+  derived has_nm = option.is_some(network.link())
+  derived has_wifi = network.has_wifi()
+  derived wifi_on = network.wifi_on()
+  derived wifi_detail = network_wifi_detail()
+  derived cable_detail = network_cable_detail()
   Panel {
     position = TopRight, keyboard = OnDemand, on_dismiss = close, on_key = fn(k) control_key(k.name) end,
     padding_top = 8px, padding_right = 8px, padding_bottom = 40px, padding_left = 24px,
@@ -414,6 +748,14 @@ component ControlPanel({close})
           Row { id = "control-tiles", wrap = true, gap = 8px,
             ControlTile { id = "control-dnd", title = "Do not disturb", detail = if dnd then "On" else "Off" end, on = dnd,
               press = fn() notifications.set_do_not_disturb(not notifications.do_not_disturb()) end, open = None },
+            if has_wifi then
+              ControlTile { id = "control-wifi", title = "Wi-Fi", detail = wifi_detail, on = wifi_on,
+                press = fn() network_toggle_wifi() end, open = Some(fn() control_go("network") end) }
+            end,
+            if has_nm and not has_wifi then
+              ControlTile { id = "control-network", title = "Network", detail = cable_detail, on = false,
+                press = fn() control_go("network") end, open = Some(fn() control_go("network") end) }
+            end,
             if has_power then
               ControlTile { id = "control-power", title = "Power", detail = profile_words, on = lit,
                 press = fn() control_go("power") end, open = Some(fn() control_go("power") end) }
@@ -446,6 +788,9 @@ component ControlPanel({close})
             },
           },
         },
+      end,
+      if control_page == "network" then
+        ControlNetwork {}
       end,
       if control_problem != "" then
         Text { id = "control-problem", text = control_problem, size = 12px, color = theme.colors.urgent ~ theme.glide,

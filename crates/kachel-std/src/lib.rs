@@ -132,6 +132,12 @@ pub enum DbusOp {
     Call,
     /// `bytes_len(b: Bytes): int`: the number of bytes of the payload.
     BytesLen,
+    /// `text_ok_raw(b: Bytes): bool`: whether the payload is valid UTF-8 (#301).
+    TextOk,
+    /// `text_raw(b: Bytes): string`: the text of the payload, empty when it is not UTF-8; `text_of` asks `text_ok_raw` first.
+    Text,
+    /// `bytes_raw(text: string): Bytes`: the UTF-8 bytes of the text (#301).
+    BytesOf,
     /// `property_raw(bus, service, path, interface, name): [a]`: a source, with the value of the property as zero or one
     /// element (#263).
     Property,
@@ -931,6 +937,30 @@ pub const INTRINSICS: &[Intrinsic] = &[
         native: Native::Dbus(DbusOp::BytesLen),
         public: true,
         doc: "The number of bytes of a `Bytes` value.",
+    },
+    Intrinsic {
+        package: "kachel/dbus",
+        name: "text_ok_raw",
+        signature: "fn(Bytes) -> bool",
+        native: Native::Dbus(DbusOp::TextOk),
+        public: false,
+        doc: "Whether the payload of a `Bytes` value is valid UTF-8 (`text_of`).",
+    },
+    Intrinsic {
+        package: "kachel/dbus",
+        name: "text_raw",
+        signature: "fn(Bytes) -> string",
+        native: Native::Dbus(DbusOp::Text),
+        public: false,
+        doc: "The text of a `Bytes` value that is UTF-8; empty otherwise (`text_of`).",
+    },
+    Intrinsic {
+        package: "kachel/dbus",
+        name: "bytes_raw",
+        signature: "fn(string) -> Bytes",
+        native: Native::Dbus(DbusOp::BytesOf),
+        public: false,
+        doc: "The UTF-8 bytes of a text, as a `Bytes` value (`bytes_of`).",
     },
     Intrinsic {
         package: "std/color",

@@ -389,8 +389,15 @@ are pure `test`s, the golden cases are `inspect/bar_power` and `test/bar_power`,
 Done: #300 (branch `m15-300`): the sample bar has a control center (`examples/bar/control.kl`, `slider.kl`): a click on its
 button opens the battery, two tiles (Do not disturb, Power with the profiles page), the sound and brightness sliders, and the
 session actions with a second click for the three that end the session. Escape and Tab work in the panel. The golden cases
-are `inspect/bar_control`, `_bare` and `_refused`, the Rust test `the_second_click_on_log_out_runs_niri_once`, and the nested
+are `inspect/bar_control`, `_bare` and `_refused`, the Rust test `the_session_button_log_out_runs_niri_once`, and the nested
 niri test `the_control_center_opens_and_closes_on_a_nested_niri`. The guide is `docs/guides/control.md` (ADR 0089, "Built (#300)").
+
+Done: #301 (branch `m15-301`): the sample bar has the network: the package `examples/bar/network` (NetworkManager on the system bus:
+the link, the Wi-Fi networks, the saved VPNs, their actions and the problem of the last one), the bar's network button, the Wi-Fi tile
+and the network page of the control center. Known networks connect with a click, the "..." line disconnects and forgets, VPNs switch.
+The golden cases are `inspect/bar_network`, `_bare` and `_switch`, the run cases `run/bar_network_*` and `test/bar_network`. Kachel
+gained `text_of` and `bytes_of` in `kachel/dbus` (ADR 0089, "Built (#301)"). A compile that the shell waits for (`turn:N`, `ask`) runs at the shell's priority (ADR 0110). The guide is `docs/guides/network.md`. Not in it: joining
+new networks (#303). Next: #302.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;

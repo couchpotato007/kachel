@@ -91,8 +91,10 @@ Not tested by the prototype: a reload into compiled code after the change, `fs.w
   `main` or an initializer reaches (calls, function values, lambdas and interpreted calls are followed). A plain script is no shell.
   Tests: `shell_tests.rs`.
 - **The compile** runs on its own thread (`kachel-jit`, `pending.rs`) with the shared `Arc<Program>`, and hands its result over by
-  ending. It runs at nice 10 (`the_compile_thread_runs_at_nice_10`). A reload cancels it between two functions and drops the result
-  (`a_reload_during_the_compile_goes_on_without_error`). Point 5 holds: a new generation never gets an old result.
+  ending. It runs at nice 10, but at the shell's own priority when the shell waits for it (`turn:N`, `ask`): beside busy
+  processes the wait was ten times as long (#301). Test: `the_compile_thread_runs_at_nice_10_unless_it_is_awaited`. A reload
+  cancels it between two functions and drops the result (`a_reload_during_the_compile_goes_on_without_error`). Point 5
+  holds: a new generation never gets an old result.
 - **The change** (`kachel-cli`, `first_plan` and `set_change`): only the first generation of a shell without `--backend` changes. A
   reload keeps today's way until #282, as point 7 says. Every live closure, global and component instance is matched first; one
   without a counterpart leaves the generation on the interpreter (point 4).

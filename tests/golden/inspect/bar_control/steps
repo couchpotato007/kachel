@@ -60,7 +60,8 @@ power_list: inspect --socket {socket} --json tree surface=panel-1
 # A click on "balanced" makes it the active profile: the service is asked once, and the list stays.
 choose: inspect --socket {socket} click surface=panel-1 node=#control-profile-balanced
 a_choose: inspect --socket {socket} clock.advance by=100
-choose_log: inspect --socket {socket} --json fake.log service=dbus match=Set
+# The log is matched on `Variant`: the watches of NetworkManager's settings (#301) have `Set` in their interface name.
+choose_log: inspect --socket {socket} --json fake.log service=dbus match=Variant
 choose_tree: inspect --socket {socket} --json tree surface=panel-1
 # The back button goes back to the tiles.
 back_click: inspect --socket {socket} click surface=panel-1 node=#control-back

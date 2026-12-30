@@ -174,3 +174,27 @@ fn a_brightness_listing_and_its_sets_leave_no_object_alive_on_either_backend() {
         );
     }
 }
+
+/// The same check for `kachel/dbus` `text_of` and `bytes_of` (#301): each makes a `Bytes` or a string that must be freed.
+#[test]
+fn a_text_and_its_bytes_leave_no_object_alive_on_either_backend() {
+    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("leak_check_text");
+    fs::create_dir_all(&dir).expect("the test directory can be created");
+    let program = "import \"kachel/dbus\"\n\npub fn main()\n  let b = dbus.bytes_of(\"héllo\")\n  match dbus.text_of(b)\n    Some(s) => print(s)\n    None => print(\"none\")\n  end\n  print(dbus.bytes_len(dbus.bytes_of(\"\")))\nend\n";
+    fs::write(dir.join("main.kl"), program).expect("the program can be written");
+
+    for backend in ["--backend=interp", "--backend=jit"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_kachel"))
+            .env("VK_ICD_FILENAMES", common::lavapipe_icd())
+            .args(["run", backend, "main.kl"])
+            .env("KACHEL_LEAK_CHECK", "1")
+            .env_remove("NIRI_SOCKET")
+            .env_remove("WAYLAND_DISPLAY")
+            .current_dir(&dir)
+            .output()
+            .expect("kachel runs");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{backend}: kachel failed: {stderr}");
+        assert_eq!(String::from_utf8_lossy(&output.stdout), "héllo\n0\n", "{backend}");
+    }
+}
