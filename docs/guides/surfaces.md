@@ -260,6 +260,8 @@ end
   - A changed text (reversed, encoded, split) is not recognised, and of a text under 4 characters only an equal one is.
   - The answer of `call` is what the program returns; it is not changed. The output of the program is not changed either.
   - A `Text` that shows the secret has it on the screen and in a picture. The number of characters is always visible.
+  - The bar's password line of a new network (`examples/bar/control.kl`, #303) is an example: one state holds the password while
+    the line is open, and it is emptied when the join gets it, at Cancel, at Escape, and when the page or the panel closes.
 - A field is one line of its font plus its padding, also in a column that is too low for it (a `height` or `min_height`
   of its own changes that). It is 200 px wide when nothing else gives a width (`width`, or `align_self = Stretch` in a
   column). A longer text is cut at the padding, with no ellipsis; the field moves the text so that the cursor stays in

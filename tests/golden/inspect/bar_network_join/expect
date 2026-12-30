@@ -1,0 +1,59 @@
+# The password line of a new network (#303, `control.kl`, `network/network.kl`). The dots of the field are the only text
+# on the screen; the password is in the fake log's argument of the call, since no field and no state holds it (ADR 0119, limits).
+
+# The line of Neighbour: Connect and Cancel, and the password is typed as dots.
+step:line1 #network-join-connect-label props.text = "Connect"
+step:line1 #network-join-cancel-label props.text = "Cancel"
+step:type1 . text = "•••••••••"
+
+# The wrong password: the line opens again (through the problem: the state of the line stays empty), empty, with the problem in
+# red below the row; the call carried the typed one.
+step:bad_tree #network-problem props.text = "wrong password"
+step:bad_tree #network-join-connect-label props.text = "Connect"
+step:bad_tree #network-state-Neighbour . = absent
+step:bad_log . . = [{"DbusCall": {"bus": "system", "service": "org.freedesktop.NetworkManager", "path": "/org/freedesktop/NetworkManager", "interface": "org.freedesktop.NetworkManager", "method": "AddAndActivateConnection", "args": [{"Dict": ["s", "a{sv}", [[{"Str": "802-11-wireless-security"}, {"Dict": ["s", "v", [[{"Str": "key-mgmt"}, {"Variant": {"Str": "wpa-psk"}}], [{"Str": "psk"}, {"Variant": {"Str": "password1"}}]]]}]]]}, {"Path": "/org/freedesktop/NetworkManager/Devices/1"}, {"Path": "/org/freedesktop/NetworkManager/AccessPoints/6"}]}}]
+step:bad_del . . = [{"DbusCall": {"bus": "system", "service": "org.freedesktop.NetworkManager", "path": "/org/freedesktop/NetworkManager/Settings/9", "interface": "org.freedesktop.NetworkManager.Settings.Connection", "method": "Delete", "args": []}}]
+step:bad_state . state.network_password = ""
+step:bad_state . state.network_join = ""
+
+# One line at a time: Cabin's is open when Neighbour's join fails, so Neighbour shows its problem without a line.
+step:race_tree #network-join-Cabin id = "network-join-Cabin"
+step:race_tree #network-join-Neighbour . = absent
+step:race_tree #network-problem props.text = "wrong password"
+
+# Escape on the tiles closes the panel, although the problem of the password is still there.
+step:back_state . state.control_open_on = null
+
+# Escape closes the line and takes the problem away; the panel stays open.
+step:esc_tree #network-join-connect-label . = absent
+step:esc_tree #network-problem . = absent
+step:esc_tree #control-title props.text = "Network"
+step:esc_state . state.network_join = ""
+step:esc_state . state.network_password = ""
+
+# The right password: the row shows Connected, the line is gone, and the state holds no password any more.
+step:type2 . text = "••••••••••"
+step:good_tree #network-state-Neighbour props.text = "Connected"
+step:good_tree #network-join-connect-label . = absent
+step:good_tree #network-problem . = absent
+step:good_log . . = [{"DbusCall": {"bus": "system", "service": "org.freedesktop.NetworkManager", "path": "/org/freedesktop/NetworkManager", "interface": "org.freedesktop.NetworkManager", "method": "AddAndActivateConnection", "args": [{"Dict": ["s", "a{sv}", [[{"Str": "802-11-wireless-security"}, {"Dict": ["s", "v", [[{"Str": "key-mgmt"}, {"Variant": {"Str": "wpa-psk"}}], [{"Str": "psk"}, {"Variant": {"Str": "password1"}}]]]}]]]}, {"Path": "/org/freedesktop/NetworkManager/Devices/1"}, {"Path": "/org/freedesktop/NetworkManager/AccessPoints/6"}]}}, {"DbusCall": {"bus": "system", "service": "org.freedesktop.NetworkManager", "path": "/org/freedesktop/NetworkManager", "interface": "org.freedesktop.NetworkManager", "method": "AddAndActivateConnection", "args": [{"Dict": ["s", "a{sv}", [[{"Str": "802-11-wireless-security"}, {"Dict": ["s", "v", [[{"Str": "key-mgmt"}, {"Variant": {"Str": "wpa-psk"}}], [{"Str": "psk"}, {"Variant": {"Str": "correctpw1"}}]]]}]]]}, {"Path": "/org/freedesktop/NetworkManager/Devices/1"}, {"Path": "/org/freedesktop/NetworkManager/AccessPoints/6"}]}}]
+step:good_state . state.network_password = ""
+step:good_state . state.network_join = ""
+
+# Cancel: the line closes, the password goes, and no call is made for Cabin (the log has the two calls of Neighbour).
+step:cancel_tree #network-join-connect-label . = absent
+step:cancel_state . state.network_password = ""
+step:cancel_state . state.network_join = ""
+step:cancel_log . . = [{"DbusCall": {"bus": "system", "service": "org.freedesktop.NetworkManager", "path": "/org/freedesktop/NetworkManager", "interface": "org.freedesktop.NetworkManager", "method": "AddAndActivateConnection", "args": [{"Dict": ["s", "a{sv}", [[{"Str": "802-11-wireless-security"}, {"Dict": ["s", "v", [[{"Str": "key-mgmt"}, {"Variant": {"Str": "wpa-psk"}}], [{"Str": "psk"}, {"Variant": {"Str": "password1"}}]]]}]]]}, {"Path": "/org/freedesktop/NetworkManager/Devices/1"}, {"Path": "/org/freedesktop/NetworkManager/AccessPoints/6"}]}}, {"DbusCall": {"bus": "system", "service": "org.freedesktop.NetworkManager", "path": "/org/freedesktop/NetworkManager", "interface": "org.freedesktop.NetworkManager", "method": "AddAndActivateConnection", "args": [{"Dict": ["s", "a{sv}", [[{"Str": "802-11-wireless-security"}, {"Dict": ["s", "v", [[{"Str": "key-mgmt"}, {"Variant": {"Str": "wpa-psk"}}], [{"Str": "psk"}, {"Variant": {"Str": "correctpw1"}}]]]}]]]}, {"Path": "/org/freedesktop/NetworkManager/Devices/1"}, {"Path": "/org/freedesktop/NetworkManager/AccessPoints/6"}]}}]
+
+# Office: enterprise, not joined: the text below its row, and no line.
+step:office_tree #network-problem props.text = "needs a user name, which is not supported"
+step:office_tree #network-join-connect-label . = absent
+
+# The cancelled join of Cabin: its call was made, its late answer deleted its connection, and no problem is shown in the panel.
+step:stale_tree #control-problem . = absent
+step:stale_tree #network-joining-cancel-label . = absent
+step:stale_add . . = [{"DbusCall": {"bus": "system", "service": "org.freedesktop.NetworkManager", "path": "/org/freedesktop/NetworkManager", "interface": "org.freedesktop.NetworkManager", "method": "AddAndActivateConnection", "args": [{"Dict": ["s", "a{sv}", [[{"Str": "802-11-wireless-security"}, {"Dict": ["s", "v", [[{"Str": "key-mgmt"}, {"Variant": {"Str": "wpa-psk"}}], [{"Str": "psk"}, {"Variant": {"Str": "password1"}}]]]}]]]}, {"Path": "/org/freedesktop/NetworkManager/Devices/1"}, {"Path": "/org/freedesktop/NetworkManager/AccessPoints/6"}]}}, {"DbusCall": {"bus": "system", "service": "org.freedesktop.NetworkManager", "path": "/org/freedesktop/NetworkManager", "interface": "org.freedesktop.NetworkManager", "method": "AddAndActivateConnection", "args": [{"Dict": ["s", "a{sv}", [[{"Str": "802-11-wireless-security"}, {"Dict": ["s", "v", [[{"Str": "key-mgmt"}, {"Variant": {"Str": "wpa-psk"}}], [{"Str": "psk"}, {"Variant": {"Str": "correctpw1"}}]]]}]]]}, {"Path": "/org/freedesktop/NetworkManager/Devices/1"}, {"Path": "/org/freedesktop/NetworkManager/AccessPoints/6"}]}}, {"DbusCall": {"bus": "system", "service": "org.freedesktop.NetworkManager", "path": "/org/freedesktop/NetworkManager", "interface": "org.freedesktop.NetworkManager", "method": "AddAndActivateConnection", "args": [{"Dict": ["s", "a{sv}", [[{"Str": "802-11-wireless-security"}, {"Dict": ["s", "v", [[{"Str": "key-mgmt"}, {"Variant": {"Str": "wpa-psk"}}], [{"Str": "psk"}, {"Variant": {"Str": "cabinpw1"}}]]]}]]]}, {"Path": "/org/freedesktop/NetworkManager/Devices/1"}, {"Path": "/org/freedesktop/NetworkManager/AccessPoints/7"}]}}]
+step:stale_del . . = [{"DbusCall": {"bus": "system", "service": "org.freedesktop.NetworkManager", "path": "/org/freedesktop/NetworkManager/Settings/9", "interface": "org.freedesktop.NetworkManager.Settings.Connection", "method": "Delete", "args": []}}, {"DbusCall": {"bus": "system", "service": "org.freedesktop.NetworkManager", "path": "/org/freedesktop/NetworkManager/Settings/9", "interface": "org.freedesktop.NetworkManager.Settings.Connection", "method": "Delete", "args": []}}]
+step:stale_state . state.network_password = ""
+step:stale_state . state.network_join = ""

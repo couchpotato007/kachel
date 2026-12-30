@@ -749,3 +749,13 @@ the old M4 is split into M4 "Styles and GPU" and M5 "Motion and panels"; later m
 
 ## Open questions
 See `docs/SPEC.md` section 14.
+
+Done: #303 (branch `m15-303`): joining a new network. `network.join(name, password, cb)` and `cancel_join()` in
+`examples/bar/network`: the key management from the access point's flags, the password checked before the call (its minimum
+and 64 characters), a connection that stays only once it connected, a cancel or a failure that undoes it, and the state 30 of an
+older connection that does not end the join. The network page: a click on a new open network joins it at once, a secured one
+opens its password line (a secret field, Connect, Cancel); a wrong password opens it again, empty, with the text below; an enterprise
+or WEP network says why. The password is one state of `control.kl`, emptied at every end. Golden cases: `run/bar_network_join`,
+`run/bar_network_join_refused`, `inspect/bar_network_join` (its `fake.log` shows the arguments of the call, password included,
+since the fake log is test data: ADR 0119 limits), and `test/bar_network` (14 rules). Not in it: nm-applet and other agents,
+enterprise and WEP networks, hidden networks.

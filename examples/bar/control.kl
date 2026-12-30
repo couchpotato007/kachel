@@ -8,6 +8,7 @@ import "std/array"
 import "std/color"
 import "std/math"
 import "std/option"
+import "std/str"
 import "std/time"
 import "theme"
 
@@ -53,6 +54,24 @@ state control_problem: string = ""
 state network_more: string = ""
 -- The number of the newest opening of the network page: a scan loop of an older opening stops (#301).
 state network_scan_n: int = 0
+-- The network whose password line is open ("" for none, #303). The line also opens again after a failure with a password.
+state network_join: string = ""
+-- The password that is typed, as ONE state: it is emptied when it is handed to `join`, at Cancel, when another line opens,
+-- when the page or the panel closes, and at Escape (#303). Never printed.
+state network_password: string = ""
+-- The number of the newest join of the page: the answer of an older join (cancelled, or replaced) is ignored (#303).
+state network_join_n: int = 0
+-- The text below the row `network_note_name` (a join refused here, or a network that is not supported) (#303).
+state network_note_name: string = ""
+state network_note: string = ""
+
+--- The password line of a network closes, and the password goes with it (#303).
+fn network_password_close()
+  network_join = ""
+  network_password = ""
+  network_note_name = ""
+  network_note = ""
+end
 
 --- The control center is closed, and everything it keeps (its page, its question, its error) is reset.
 fn control_close()
@@ -61,6 +80,7 @@ fn control_close()
   control_ask = ""
   control_problem = ""
   network_more = ""
+  network_password_close()
 end
 
 --- Opens the control center on `output`. The history, the sound panel, the launcher and the clipboard history close: one
@@ -190,6 +210,7 @@ fn control_go(page: string)
   control_problem = ""
   network_more = ""
   control_page = page
+  network_password_close()
   if page == "network" then
     network_scan_n = network_scan_n + 1
     network_scan_tick(network_scan_n)
@@ -217,6 +238,9 @@ fn control_key(name: string): bool
     false
   elseif control_ask != "" then
     control_ask = ""
+    true
+  elseif network_join != "" or (control_page == "network" and network_password_problem_any()) then
+    network_line_close()
     true
   elseif network_more != "" then
     network_more = ""
@@ -480,19 +504,120 @@ fn network_toggle_wifi()
   end
 end
 
---- A click on a network row: a known network that is not connected is connected; the others do nothing (a new one is #303).
+--- The text of a network the package does not join, for a click on its row (#303).
+fn unsupported_text(n: network.Network): string
+  if n.enterprise then "needs a user name, which is not supported" else "its encryption is too old" end
+end
+
+--- A click on a network row (#303): a known network that is not connected is connected; a new network that is open is
+--- joined at once; a new one with a password opens its password line; one that is not supported says why below its row.
 fn network_pick(n: network.Network)
   control_clear_ask()
   control_problem = ""
+  network_password_close()
+  if network_password_problem_any() then network.cancel_join() end
   if n.known and not n.connected and not n.joining then
     network.connect(n.name, control_result)
+  elseif not n.known and not n.joining and not n.connected then
+    network_more = ""
+    if not n.supported then
+      network_note_name = n.name
+      network_note = unsupported_text(n)
+    elseif n.min_password == 0 then
+      network_start_join(n.name, "")
+    else
+      network_join = n.name
+    end
   end
 end
 
 --- The "..." of a known network: its line of buttons opens, or closes when it is open.
 fn network_more_toggle(name: string)
   control_clear_ask()
+  network_password_close()
+  if network_password_problem_any() then network.cancel_join() end
   network_more = if network_more == name then "" else name end
+end
+
+--- Whether the failure of the last action is one with a password: its line opens again (#303).
+fn network_password_problem_any(): bool
+  match network.problem()
+    Some(p) => p.password
+    None => false
+  end
+end
+
+--- Whether the password line of `name` is open: by a click, or because its last join failed with the password. Only one line
+--- is open: the one of a click goes before the one of a failure.
+fn join_open(name: string): bool
+  if network_join != "" then
+    network_join == name
+  else
+    match network.problem()
+      Some(p) => p.password and p.subject == name
+      None => false
+    end
+  end
+end
+
+--- Whether our join of `name` is running (from its call to its end).
+fn network_joining_is(name: string): bool
+  option.unwrap_or(option.map(network.joining(), fn(j) j == name end), false)
+end
+
+--- A password, or none, is a text about the password (its line opens again when it is refused here).
+fn about_password(text: string): bool
+  option.is_some(str.find(text, "password"))
+end
+
+--- Starts a join of `name` with the password (`""` for an open network). The answer of this join is the one that counts
+--- when no newer join or cancel came meanwhile.
+fn network_start_join(name: string, password: string)
+  network_join_n = network_join_n + 1
+  let n = network_join_n
+  network_password_close()
+  network.join(name, password, fn(r) network_joined(n, name, r) end)
+end
+
+--- The answer of a join: a password failure opens the line again, below its text; another refusal goes to the panel. A
+--- join that was cancelled or replaced is ignored, even when its answer ("join cancelled") comes late.
+fn network_joined(n: int, name: string, r: Result[(), string])
+  if n == network_join_n then
+    match r
+      Ok(_) => ()
+      Err(text) => if about_password(text) then
+        network_join = name
+        network_note_name = name
+        network_note = text
+      else
+        control_result(r)
+      end
+    end
+  end
+end
+
+--- Whether the typed password has the length that the network takes: Connect is quiet until then.
+fn network_password_fits(net: network.Network): bool
+  let n = str.len(network_password)
+  n >= net.min_password and n <= 64
+end
+
+--- Connect: the password is handed to `join` when it has the length the network takes; else nothing happens.
+fn network_join_connect(net: network.Network)
+  if network_password_fits(net) then network_start_join(net.name, network_password) end
+end
+
+--- Closes the password line, for its Cancel and Escape: the one of a click, else the one of a failure with its problem. A
+--- join of another network that runs goes on.
+fn network_line_close()
+  if network_join == "" and network_password_problem_any() then network.cancel_join() end
+  network_password_close()
+end
+
+--- Cancel of a running join: it is undone and its answer is ignored. The password line of another network stays.
+fn network_join_cancel()
+  network_join_n = network_join_n + 1
+  network.cancel_join()
 end
 
 --- Disconnects the Wi-Fi network; the line of buttons closes.
@@ -565,6 +690,38 @@ component NetworkLock({id})
   }
 end
 
+--- The password line of a new network: a secret field (dots on the screen), Connect and Cancel. Return in the field is Connect.
+component JoinLine({net})
+  Row {
+    id = "network-join-{net.name}", gap = 6px, align = Center, padding_left = 8px, align_self = Stretch,
+    TextField {
+      id = "network-password", text = network_password, placeholder = "Password", secret = true, autofocus = true,
+      grow = 1, height = pix(control_session_h), padding_x = 6px, padding_y = 6px, radius = 4px, size = 12px,
+      color = theme.colors.text, cursor_color = theme.colors.accent,
+      selection_color = color.opacity(theme.colors.accent, 0.35),
+      paint = [Fill(theme.colors.button)] ~ theme.glide,
+      focused = { paint = [Fill(color.lighter(theme.colors.button, 0.12)), Border(1px, theme.colors.accent)] },
+      on_change = fn(t) network_password = t end,
+      on_submit = fn(t) network_join_connect(net) end,
+    },
+    Box { opacity = if network_password_fits(net) then 1.0 else 0.5 end ~ theme.glide,
+      ControlButton { id = "network-join-connect", label = "Connect", w = 74, asking = false,
+        press = fn() network_join_connect(net) end },
+    },
+    ControlButton { id = "network-join-cancel", label = "Cancel", w = 74, asking = false,
+      press = fn() network_line_close() end },
+  }
+end
+
+--- The line below a joining network: Cancel.
+component JoiningLine({net})
+  Row {
+    id = "network-joining-{net.name}", gap = 6px, align = Center, padding_left = 8px, align_self = Stretch,
+    ControlButton { id = "network-joining-cancel", label = "Cancel", w = 74, asking = false,
+      press = fn() network_join_cancel() end },
+  }
+end
+
 --- The line below a known network: Disconnect (when it is connected) and Forget, which asks first.
 component NetworkLine({net})
   derived asking = control_ask == "forget:{net.name}"
@@ -584,8 +741,10 @@ end
 --- part that opens its line of buttons; the problem of the last action is shown below it. An unknown network is quiet.
 component NetworkRow({net})
   derived more_open = network_more == net.name
-  derived problem = network_problem_text(net.name)
-  derived shown = if net.connected then "Connected" elseif net.joining then "Joining" elseif net.enterprise and not net.known then "Not supported" else "" end
+  derived joining_here = network_joining_is(net.name)
+  derived line_open = not net.known and not net.connected and join_open(net.name)
+  derived problem = if network_note_name == net.name and network_note != "" then network_note else network_problem_text(net.name) end
+  derived shown = if net.connected then "Connected" elseif net.joining or joining_here then "Joining" elseif not net.supported and not net.known then "Not supported" else "" end
   Column { align_self = Stretch, gap = 2px,
     Row {
       id = "network-row-{net.name}", height = pix(26), align = Center, align_self = Stretch, padding_x = 8px, gap = 8px, radius = 4px,
@@ -616,6 +775,8 @@ component NetworkRow({net})
       end,
     },
     if more_open then NetworkLine { net = net } end,
+    if joining_here then JoiningLine { net = net } end,
+    if line_open and not joining_here then JoinLine { net = net } end,
     if problem != "" then
       Text { id = "network-problem", text = problem, size = 12px, color = theme.colors.urgent ~ theme.glide,
         max_width = pix(control_inner_w), min_width = 0px, shrink = 1 }
