@@ -1,0 +1,7 @@
+{
+  "clock": "12h",
+  "bar": "bottom",
+  "toast_seconds": 9,
+  "battery_low": 90,
+  "battery_very_low": 5
+}

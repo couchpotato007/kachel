@@ -7,11 +7,29 @@ import "std/option"
 import "std/time"
 import "network"
 import "power"
+import "settings"
 import "theme"
 
 -- The file of the icon `firefox` at 22 px, or "" when the theme has none.
 fn firefox_file(): string
   option.unwrap_or(icons.find("firefox", 22, 1.0), "")
+end
+
+-- The edge of the bars is the setting `bar` (#306, `settings/settings.kl`). The panels sit in the corner of the same edge, and
+-- their motion comes from that edge.
+--- The edge that the bars are anchored to.
+pub fn bar_anchor(): Anchor
+  if settings.current().bar == "bottom" then Bottom else Top end
+end
+
+--- The corner of the panels: the one of the bar's edge, at the right.
+pub fn panel_corner(): Position
+  if settings.current().bar == "bottom" then BottomRight else TopRight end
+end
+
+--- The offset that a panel starts from and goes back to: 8 px from its edge, above a top bar and below a bottom one.
+pub fn panel_drop(): Length
+  if settings.current().bar == "bottom" then 8px else -8px end
 end
 
 -- The button of one workspace: a click focuses it. The focused one is painted in the accent color with a small shadow, and it
@@ -185,7 +203,7 @@ end
 -- same (#115). While the pointer is over the clock it shows the seconds too (#117). The row sits on a faint pill
 -- (`pill.png`, M7-10): a picture in nine slices of 5 px, so its corners keep their round shape while it grows with the
 -- date beside the time.
-component Clock({format = "%H:%M"})
+component Clock()
   state show_date = false
   state hovering = false
   Row {
@@ -203,7 +221,7 @@ component Clock({format = "%H:%M"})
     on_hover = fn(h) hovering = h end,
     if show_date or date_pinned then Date {} end,
     Text {
-      id = "clock", text = time.format(time.now(1s), if hovering then "%H:%M:%S" else format end), color = theme.colors.text ~ theme.glide,
+      id = "clock", text = time.format(time.now(1s), settings.time_format(settings.current().clock, hovering)), color = theme.colors.text ~ theme.glide,
       font = "Kachel Mono",
       on_click = fn() show_date = not show_date end,
     },

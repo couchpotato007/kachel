@@ -1,0 +1,322 @@
+import "kachel/shell"
+import "std/array"
+import "std/fs"
+import "std/json"
+import "std/option"
+import "std/str"
+
+-- The settings of the sample bar (#306): a JSON file in the configuration directory of the user. The file holds only what the
+-- user changed; a missing entry has its default. The pure rules are here, and their tests run in the golden case
+-- `test/bar_settings`.
+
+--- The settings in use: the clock format, the edge of the bar, the time of a toast, and the two battery levels in per cent.
+pub type Settings = {clock: string, bar: string, toast_seconds: int, battery_low: int, battery_very_low: int}
+
+--- The defaults: a 24 hour clock, the bar at the top, toasts for 5 s, the low battery at 20 % and the very low one at 10 %.
+pub fn defaults(): Settings
+  { clock = "24h", bar = "top", toast_seconds = 5, battery_low = 20, battery_very_low = 10 }
+end
+
+-- The fields of the file, each optional: a field that is missing or null has its default.
+type Raw = {clock: Option[string], bar: Option[string], toast_seconds: Option[int], battery_low: Option[int],
+  battery_very_low: Option[int]}
+
+-- The text of the file: a JSON object with one field per line, indented by two spaces, in the order of the fields. A field
+-- that has its default is left out, so the file holds only what the user changed.
+pub fn text_of(s: Settings): string
+  let d = defaults()
+  let lines = array.filter([
+    field_line("clock", s.clock != d.clock, json_string(s.clock)),
+    field_line("bar", s.bar != d.bar, json_string(s.bar)),
+    field_line("toast_seconds", s.toast_seconds != d.toast_seconds, "{s.toast_seconds}"),
+    field_line("battery_low", s.battery_low != d.battery_low, "{s.battery_low}"),
+    field_line("battery_very_low", s.battery_very_low != d.battery_very_low, "{s.battery_very_low}"),
+  ], fn(line) line != "" end)
+  if len(lines) == 0 then "\{}\n" else "\{\n{joined(lines)}\n}\n" end
+end
+
+fn joined(lines: [string]): string
+  array.fold(lines, "", fn(acc, line) if acc == "" then line else "{acc},\n{line}" end end)
+end
+
+fn field_line(name: string, changed: bool, value: string): string
+  if changed then "  \"{name}\": {value}" else "" end
+end
+
+fn json_string(text: string): string
+  "\"{text}\""
+end
+
+--- The settings of the text of the file, with the defaults for what is missing. An error names the first field that is
+--- wrong, what is allowed, or the place of a JSON error. An unknown field is ignored.
+pub fn read_settings(text: string): Result[Settings, string]
+  let raw: Result[Raw, string] = json.decode(text)
+  match raw
+    Err(why) => Err(why)
+    Ok(r) => checked(r)
+  end
+end
+
+fn checked(r: Raw): Result[Settings, string]
+  let d = defaults()
+  let clock = option.unwrap_or(r.clock, d.clock)
+  let bar = option.unwrap_or(r.bar, d.bar)
+  let toast = option.unwrap_or(r.toast_seconds, d.toast_seconds)
+  let low = option.unwrap_or(r.battery_low, d.battery_low)
+  let very = option.unwrap_or(r.battery_very_low, d.battery_very_low)
+  if clock != "24h" and clock != "12h" then
+    Err("clock must be \"24h\" or \"12h\", not \"{clock}\"")
+  elseif bar != "top" and bar != "bottom" then
+    Err("bar must be \"top\" or \"bottom\", not \"{bar}\"")
+  elseif toast < 1 or toast > 60 then
+    Err("toast_seconds must be from 1 to 60, not {toast}")
+  elseif low < 2 or low > 95 then
+    Err("battery_low must be from 2 to 95, not {low}")
+  elseif very < 1 or very > 94 then
+    Err("battery_very_low must be from 1 to 94, not {very}")
+  elseif very >= low then
+    Err("battery_very_low must be below battery_low, which is {low} here")
+  else
+    Ok({clock = clock, bar = bar, toast_seconds = toast, battery_low = low, battery_very_low = very})
+  end
+end
+
+--- The format of the clock: 24 hours or 12 hours with AM and PM; with seconds while the pointer is on it.
+pub fn time_format(clock: string, seconds: bool): string
+  if clock == "12h" then
+    if seconds then "%I:%M:%S %p" else "%I:%M %p" end
+  else
+    if seconds then "%H:%M:%S" else "%H:%M" end
+  end
+end
+
+--- The low level a setter gives: from 2 to 95, and above the very low one.
+pub fn low_level(n: int, very: int): int
+  max_int(clamp(n, 2, 95), very + 1)
+end
+
+--- The very low level a setter gives: from 1 to 94, and below the low one.
+pub fn very_low_level(n: int, low: int): int
+  min_int(clamp(n, 1, 94), low - 1)
+end
+
+fn clamp(n: int, lo: int, hi: int): int
+  max_int(lo, min_int(hi, n))
+end
+
+fn max_int(a: int, b: int): int
+  if a > b then a else b end
+end
+
+fn min_int(a: int, b: int): int
+  if a < b then a else b end
+end
+
+--- The file of the settings: `kachel-bar/settings.json` in the configuration directory of the user.
+pub let file = "{fs.config_dir()}/kachel-bar/settings.json"
+
+-- The values in use are the last good ones. `trouble` is why the file is not used (None when it is good or missing);
+-- `told` is whether the program was told of it, so that it hears once when the file goes from good to broken (also across a
+-- hot reload; the function itself is in no state, since a state that holds one makes every reload slow). `writing` counts the writes under way: the watch is ignored
+-- meanwhile, so that our own write does not read back as an edit by hand.
+state now: Settings = defaults()
+state trouble: Option[string] = None
+state write_trouble: string = ""
+state writing: int = 0
+state told: bool = false
+
+--- The settings in use: the last good ones, the defaults while the file is missing.
+pub fn current(): Settings
+  now
+end
+
+--- Why the file is not used, or None when it is good or missing.
+pub fn problem(): Option[string]
+  trouble
+end
+
+--- Why the last write failed, or "" when it did not.
+pub fn write_problem(): string
+  write_trouble
+end
+
+-- `fs.read` puts "cannot read PATH: " before the reason. A file that is not there has the reason "there is no such file"
+-- (`reason` in `crates/kachel-ir/src/fs.rs`); a file that cannot be read for any other reason is a problem like a broken one.
+fn is_missing(why: string): bool
+  why == "cannot read {file}: there is no such file"
+end
+
+-- The only place that follows the file: its text, or its missing or unreadable state.
+fn take(r: Result[string, string])
+  match r
+    Ok(text) => taken(text)
+    Err(why) => if is_missing(why) then missing() else trouble = Some(why) end
+  end
+end
+
+fn missing()
+  now = defaults()
+  trouble = None
+end
+
+fn taken(text: string)
+  match read_settings(text)
+    Ok(s) => do
+      now = s
+      trouble = None
+    end
+    Err(why) => do
+      trouble = Some(why)
+    end
+  end
+end
+
+-- Tells the program when the file goes from good to broken; a further broken edit does not tell it again.
+fn tell(why: Option[string], notify: fn(string) -> ())
+  match why
+    Some(reason) => if not told then
+      told = true
+      notify(reason)
+    end
+    None => do
+      told = false
+    end
+  end
+end
+
+-- The answer of a write: the writes under way go down, and the file is read once the last one is done.
+fn answered(r: Result[(), string])
+  writing = max_int(writing - 1, 0)
+  match r
+    Ok(_) => if writing == 0 then take(fs.read(file)) end
+    Err(why) => do
+      write_trouble = why
+    end
+  end
+end
+
+-- What a setter does: nothing while the file is broken; else the new values are kept and written.
+fn change(next: Settings)
+  match trouble
+    Some(_) => ()
+    None => do
+      now = next
+      write_trouble = ""
+      writing = writing + 1
+      fs.write(file, text_of(next), fn(r) answered(r) end)
+    end
+  end
+end
+
+--- Starts the settings: reads the file, and follows it. `notify` gets the reason when the file goes from good to broken.
+pub fn start(notify: fn(string) -> ())
+  writing = 0
+  take(fs.read(file))
+  tell(trouble, notify)
+  shell.on_change(problem, fn(why) tell(why, notify) end)
+  shell.on_change(fn() fs.watch(file) end, fn(r) if writing == 0 then take(r) end end)
+end
+
+--- Replaces a broken file by the last good values, which are written now.
+pub fn replace_broken()
+  match trouble
+    Some(_) => do
+      trouble = None
+      change(now)
+    end
+    None => ()
+  end
+end
+
+--- Sets the clock to "24h" or "12h"; another word does nothing.
+pub fn set_clock(v: string)
+  if v == "24h" or v == "12h" then change({now with clock = v}) end
+end
+
+--- Sets the edge of the bar to "top" or "bottom"; another word does nothing.
+pub fn set_bar(v: string)
+  if v == "top" or v == "bottom" then change({now with bar = v}) end
+end
+
+--- Sets the time of a toast in seconds, from 1 to 60.
+pub fn set_toast_seconds(n: int)
+  change({now with toast_seconds = clamp(n, 1, 60)})
+end
+
+--- Sets the low battery level in per cent, from 2 to 95 and above the very low one.
+pub fn set_battery_low(n: int)
+  change({now with battery_low = low_level(n, now.battery_very_low)})
+end
+
+--- Sets the very low battery level in per cent, from 1 to 94 and below the low one.
+pub fn set_battery_very_low(n: int)
+  change({now with battery_very_low = very_low_level(n, now.battery_low)})
+end
+
+test "an empty object is the defaults"
+  assert(read_settings("\{}") == Ok(defaults()))
+end
+
+test "a partial file keeps the other defaults"
+  assert(read_settings("\{\"clock\": \"12h\", \"toast_seconds\": 9}") == Ok({defaults() with clock = "12h", toast_seconds = 9}))
+end
+
+test "an unknown field is ignored"
+  assert(read_settings("\{\"theme\": 3}") == Ok(defaults()))
+end
+
+test "a value out of range names its field"
+  assert(str.contains(read_error("\{\"toast_seconds\": 61}"), "toast_seconds"))
+  assert(str.contains(read_error("\{\"battery_low\": 96}"), "battery_low"))
+end
+
+test "a word that is not allowed names its field and the words"
+  let why = read_error("\{\"bar\": \"left\"}")
+  assert(str.contains(why, "bar must be"))
+  assert(str.contains(why, "left"))
+end
+
+test "very low must be below low, after the defaults too"
+  assert(str.contains(read_error("\{\"battery_low\": 10}"), "below battery_low"))
+  assert(str.contains(read_error("\{\"battery_very_low\": 25}"), "below battery_low"))
+end
+
+test "a JSON error gives its place"
+  assert(str.contains(read_error("\{"), "column"))
+end
+
+test "the text of the defaults is an empty object, and a change is one line"
+  assert(text_of(defaults()) == "\{}\n")
+  assert(text_of({defaults() with clock = "12h"}) == "\{\n  \"clock\": \"12h\"\n}\n")
+end
+
+test "the text lists the changed fields in order, one per line"
+  let s = {defaults() with bar = "bottom", battery_low = 30, battery_very_low = 5}
+  assert(text_of(s) == "\{\n  \"bar\": \"bottom\",\n  \"battery_low\": 30,\n  \"battery_very_low\": 5\n}\n")
+  assert(read_settings(text_of(s)) == Ok(s))
+end
+
+test "the clock formats: 24 h and 12 h, with seconds while hovering"
+  assert(time_format("24h", false) == "%H:%M")
+  assert(time_format("12h", false) == "%I:%M %p")
+  assert(time_format("12h", true) == "%I:%M:%S %p")
+end
+
+test "a low level stays from 2 to 95 and above the very low one"
+  assert(low_level(5, 10) == 11)
+  assert(low_level(200, 10) == 95)
+  assert(low_level(0, 10) == 11)
+end
+
+test "a very low level stays from 1 to 94 and below the low one"
+  assert(very_low_level(15, 10) == 9)
+  assert(very_low_level(0, 10) == 1)
+  assert(very_low_level(99, 20) == 19)
+end
+
+fn read_error(text: string): string
+  match read_settings(text)
+    Err(why) => why
+    Ok(_) => ""
+  end
+end

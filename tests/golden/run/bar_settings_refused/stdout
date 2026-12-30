@@ -1,0 +1,13 @@
+start: 24h top toast 5 low 20 very 10
+  problem none
+  write 
+refused: 12h top toast 5 low 20 very 10
+  problem none
+  write 
+refused file: cannot read /home/user/.config/kachel-bar/settings.json: there is no such file
+refused again: 12h top toast 7 low 20 very 10
+  problem none
+  write 
+settled: 12h top toast 7 low 20 very 10
+  problem none
+  write cannot write /home/user/.config/kachel-bar/settings.json: it is a directory

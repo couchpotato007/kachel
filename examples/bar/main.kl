@@ -2,22 +2,47 @@ import "kachel/calls"
 import "kachel/notifications"
 import "kachel/shell"
 import "kachel/media"
+import "kachel/niri"
 import "kachel/tray"
 import "monitors"
 import "bluetooth"
 import "network"
 import "power"
+import "settings"
 import "std/option"
 import "std/array"
+import "std/time"
 import "wallpaper"
 
--- One bar per output, at the top edge, with the wallpaper behind it (`wallpaper.enabled`, ADR 0091).
+-- The options of the notifications: the time of a toast is the setting `toast_seconds` (#306).
+fn notification_options()
+  {notifications.defaults() with time = ms(settings.current().toast_seconds * 1000)}
+end
+
+-- The edge of a bar that is moved: the opposite edge is where it comes from (`shell.move_bar`, #306).
+fn opposite(edge: Anchor): Anchor
+  match edge
+    Top => Bottom
+    Bottom => Top
+  end
+end
+
+-- One bar per output, at the edge of the setting `bar` (`settings/settings.kl`, #306), with the wallpaper behind it
+-- (`wallpaper.enabled`, ADR 0091).
 pub fn main()
   monitors.start()
-  notifications.start(notifications.defaults())
+  -- The settings come first: the services below that need a value read it. A broken file is told here, once.
+  settings.start(fn(reason) print("settings: {reason}") end)
+  power.set_levels(settings.current().battery_low, settings.current().battery_very_low)
+  notifications.start(notification_options())
   tray.start()
   media.start()
   power.start()
+  -- A new toast time is for the toasts that come; the ones on the screen keep their end.
+  shell.on_change(fn() settings.current().toast_seconds end, fn(_) notifications.start(notification_options()) end)
+  shell.on_change(fn() settings.current().bar end, fn(_) move_bars(bar_anchor()) end)
+  shell.on_change(fn()[settings.current().battery_low, settings.current().battery_very_low] end,
+    fn(l) power.set_levels(l[0], l[1]) end)
   -- The networks follow NetworkManager (#301, `network/network.kl`); the page of them goes back to the tiles when it goes.
   network.start()
   shell.on_change(fn() option.is_some(network.link()) end, fn(present) network_presence(present) end)
@@ -65,6 +90,13 @@ pub fn main()
   shell.window(Picker {})
   shell.each_output(fn(o)
     if wallpaper.enabled then shell.background({output = o.name}, wallpaper.Wallpaper { output = o.name }) end
-    shell.bar({output = o.name, anchor = Top, height = 30px}, Bar { output = o.name })
+    shell.bar({output = o.name, anchor = bar_anchor(), height = 30px}, Bar { output = o.name })
   end)
+end
+
+-- Every bar moves to `to` on its output, from the opposite edge; its state is kept (`shell.move_bar`).
+fn move_bars(to: Anchor)
+  for o in niri.outputs do
+    shell.move_bar({output = o.name, from = opposite(to), to = to})
+  end
 end

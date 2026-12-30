@@ -1,0 +1,11 @@
+# The file sets a 12 h clock: 10:00 UTC (the fake clock) is "10:00 AM", and the clock is the one of the bar (`#clock`).
+step:t0 #clock props.text = "10:00 AM"
+# The battery: 84 % with 2:05 left, as in `bar_power`. The low level is 90 %, so the battery is low at once: the symbol is
+# urgent (the red of the theme), not the text color.
+step:t0 #battery-label props.text = "84%"
+step:t0 #battery-left props.text = "2:05"
+step:t0 #battery-symbol props.paint[0].Shader.params.color = "#f38ba8ff"
+# The low warning is sent once, with the reading (`battery_low` of the file takes effect at the start).
+step:log_warnings . [0].DbusCall.args[3].Str = "Battery low"
+step:log_warnings . [0].DbusCall.args[4].Str = "84% left, 2:05 h"
+step:log_warnings . [1] = absent

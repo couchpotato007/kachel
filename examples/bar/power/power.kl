@@ -10,8 +10,8 @@ import "std/str"
 
 --- The warning levels: a percentage at or below `low` warns once, and at or below `very_low` once more. The level stays until
 --- the battery charges or is full (so a service that ends and returns does not warn again).
-pub let low = 20
-pub let very_low = 10
+pub state low = 20
+pub state very_low = 10
 
 --- What the battery does: charging, discharging, full, or waiting (UPower's pending states, or a state it does not know).
 pub enum Charge
@@ -73,22 +73,27 @@ end
 
 --- Whether the battery is at or below `low` and discharging: the bar shows the symbol as urgent.
 pub fn is_low(b: Battery): bool
-  b.percent <= low and is_discharging(b.charge)
+  is_low_at(b, low)
+end
+
+--- Whether the battery is at or below the level `at_low` and discharging.
+fn is_low_at(b: Battery, at_low: int): bool
+  b.percent <= at_low and is_discharging(b.charge)
 end
 
 --- The warning that is due for the battery now, and the warning state after it. No battery changes nothing; charging or full
 --- resets the state; discharging warns once at `low` and once at `very_low`, and from a level above `low` straight to `very_low`
 --- only the very low one is given.
-fn due(warned: Warned, b: Option[Battery]): (Warned, Option[Warned])
+fn due(warned: Warned, b: Option[Battery], at_low: int, at_very: int): (Warned, Option[Warned])
   match b
     None => (warned, None)
     Some(bat) => if is_charging_or_full(bat.charge) then
       (Nothing, None)
     elseif not is_discharging(bat.charge) then
       (warned, None)
-    elseif bat.percent <= very_low and not is_very_low(warned) then
+    elseif bat.percent <= at_very and not is_very_low(warned) then
       (VeryLow, Some(VeryLow))
-    elseif bat.percent <= low and is_nothing(warned) then
+    elseif bat.percent <= at_low and is_nothing(warned) then
       (Low, Some(Low))
     else
       (warned, None)
@@ -112,63 +117,70 @@ fn shown(s: Option[Warned]): string
 end
 
 test "crossing 20 warns once, and 19 and 18 do not"
-  let (w1, s1) = due(Nothing, bat(21, Discharging))
+  let (w1, s1) = due(Nothing, bat(21, Discharging), 20, 10)
   assert(shown(s1) == "")
-  let (w2, s2) = due(w1, bat(20, Discharging))
+  let (w2, s2) = due(w1, bat(20, Discharging), 20, 10)
   assert(shown(s2) == "low")
-  let (w3, s3) = due(w2, bat(19, Discharging))
+  let (w3, s3) = due(w2, bat(19, Discharging), 20, 10)
   assert(shown(s3) == "")
-  let (w4, s4) = due(w3, bat(18, Discharging))
+  let (w4, s4) = due(w3, bat(18, Discharging), 20, 10)
   assert(shown(s4) == "")
 end
 
 test "crossing 10 warns once more"
-  let (w1, s1) = due(Low, bat(11, Discharging))
+  let (w1, s1) = due(Low, bat(11, Discharging), 20, 10)
   assert(shown(s1) == "")
-  let (w2, s2) = due(w1, bat(10, Discharging))
+  let (w2, s2) = due(w1, bat(10, Discharging), 20, 10)
   assert(shown(s2) == "very low")
-  let (w3, s3) = due(w2, bat(9, Discharging))
+  let (w3, s3) = due(w2, bat(9, Discharging), 20, 10)
   assert(shown(s3) == "")
 end
 
 test "from 25 straight to 8 gives only the very low warning"
-  let (w1, s1) = due(Nothing, bat(25, Discharging))
+  let (w1, s1) = due(Nothing, bat(25, Discharging), 20, 10)
   assert(shown(s1) == "")
-  let (w2, s2) = due(w1, bat(8, Discharging))
+  let (w2, s2) = due(w1, bat(8, Discharging), 20, 10)
   assert(shown(s2) == "very low")
-  let (w3, s3) = due(w2, bat(7, Discharging))
+  let (w3, s3) = due(w2, bat(7, Discharging), 20, 10)
   assert(shown(s3) == "")
 end
 
 test "rising from 9 to 12 while discharging gives nothing, and the level stays"
-  let (w1, s1) = due(VeryLow, bat(12, Discharging))
+  let (w1, s1) = due(VeryLow, bat(12, Discharging), 20, 10)
   assert(shown(s1) == "")
-  let (w2, s2) = due(w1, bat(9, Discharging))
+  let (w2, s2) = due(w1, bat(9, Discharging), 20, 10)
   assert(shown(s2) == "")
 end
 
 test "charging or full resets, so the next discharge warns again"
-  let (w1, s1) = due(Low, bat(15, Charging))
+  let (w1, s1) = due(Low, bat(15, Charging), 20, 10)
   assert(shown(s1) == "")
-  let (w2, s2) = due(w1, bat(19, Discharging))
+  let (w2, s2) = due(w1, bat(19, Discharging), 20, 10)
   assert(shown(s2) == "low")
-  let (w3, s3) = due(VeryLow, bat(100, Full))
+  let (w3, s3) = due(VeryLow, bat(100, Full), 20, 10)
   assert(shown(s3) == "")
-  let (w4, s4) = due(w3, bat(19, Discharging))
+  let (w4, s4) = due(w3, bat(19, Discharging), 20, 10)
   assert(shown(s4) == "low")
 end
 
 test "a start at 8 % while discharging warns once"
-  let (w1, s1) = due(Nothing, bat(8, Discharging))
+  let (w1, s1) = due(Nothing, bat(8, Discharging), 20, 10)
   assert(shown(s1) == "very low")
-  let (w2, s2) = due(w1, bat(8, Discharging))
+  let (w2, s2) = due(w1, bat(8, Discharging), 20, 10)
+  assert(shown(s2) == "")
+end
+
+test "a level raised above the reading warns at once"
+  let (w1, s1) = due(Nothing, bat(25, Discharging), 30, 10)
+  assert(shown(s1) == "low")
+  let (w2, s2) = due(Nothing, bat(25, Discharging), 20, 10)
   assert(shown(s2) == "")
 end
 
 test "no battery does nothing and keeps the level"
-  let (w1, s1) = due(Low, None)
+  let (w1, s1) = due(Low, None, 20, 10)
   assert(shown(s1) == "")
-  let (w2, s2) = due(w1, bat(18, Discharging))
+  let (w2, s2) = due(w1, bat(18, Discharging), 20, 10)
   assert(shown(s2) == "")
 end
 
@@ -352,7 +364,7 @@ state warned: Warned = Nothing
 
 --- One reading of the battery: the rules decide, and a due warning is sent.
 fn follow(b: Option[Battery])
-  let (next, due_now) = due(warned, b)
+  let (next, due_now) = due(warned, b, low, very_low)
   warned = next
   match due_now
     Some(w) => match b
@@ -361,6 +373,13 @@ fn follow(b: Option[Battery])
     end
     None => ()
   end
+end
+
+--- Sets the warning levels in per cent, and applies them to the reading now: a level above the reading warns at once.
+pub fn set_levels(l: int, v: int)
+  low = l
+  very_low = v
+  follow(battery())
 end
 
 --- Starts the services (a ping each) and follows the battery for the warnings. Call it in `main`.

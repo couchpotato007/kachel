@@ -1221,11 +1221,11 @@ component ControlPanel({close})
   derived bt_on = bluetooth.on()
   derived bt_detail = bluetooth_detail()
   Panel {
-    position = TopRight, keyboard = OnDemand, on_dismiss = close, on_key = fn(k) control_key(k.name) end,
+    position = panel_corner(), keyboard = OnDemand, on_dismiss = close, on_key = fn(k) control_key(k.name) end,
     padding_top = 8px, padding_right = 8px, padding_bottom = 40px, padding_left = 24px,
     opacity = 1.0 ~ Ease(200ms), translate_y = 0px ~ Ease(200ms),
-    starting = { opacity = 0.0, translate_y = -8px },
-    exiting = { opacity = 0.0, translate_y = -8px },
+    starting = { opacity = 0.0, translate_y = panel_drop() },
+    exiting = { opacity = 0.0, translate_y = panel_drop() },
     Column {
       id = "control", width = pix(control_w), padding = 12px, gap = 10px, radius = 8px,
       paint = [

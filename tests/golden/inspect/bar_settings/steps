@@ -1,0 +1,4 @@
+# The settings of the file at the start (#306): a 12 h clock, the bar at the bottom, the battery at 84 % with 2:05 left, and the
+# low level at 90 %, so the battery is low at once: the symbol is urgent and the warning goes out once.
+t0: inspect --socket {socket} --json tree surface=bar-DP-1
+log_warnings: inspect --socket {socket} --json fake.log service=dbus match=Notify
