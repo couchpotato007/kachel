@@ -872,4 +872,9 @@ Integration branch `m16-system-services`, one ticket after another.
   the block is a wish that outlives logind, and `start` forgets the old run's (ADR 0121 "Built (#319)"). The bar's settings "Closing the lid" and "Power key" (`system`,
   `nothing`, `lock`, `suspend`) and `kachel call power key`; a closing acts once while the block is held. The guide `docs/guides/power.md` has the lines for niri. Golden `run/power_switches*`, `inspect/bar_power_switches*`; dbus tests
   `a_take_holds_the_lid_block_under_logind_name_and_a_give_back_closes_it`, `a_block_ends_when_the_process_is_killed`, `a_reload_takes_the_block_anew_and_the_old_one_is_closed`.
-- Next: #320.
+- Done: #320 (branch `m16-320`): `kachel/bluetooth` is built in (ADR 0121, "Built (#320)"): every adapter with its devices, actions on a device or an adapter,
+  search per adapter, pairing with a code (`pairing`, `pair`, `confirm`, `refuse`; 30 s for an answer), the kind `Canceled` for a refused pairing, and a reload that ends
+  the old searches and pairing in BlueZ. The sample bar uses it, lists two adapters on its Bluetooth page, and its package `examples/bar/bluetooth` is gone. The guide
+  is `docs/guides/bluetooth.md`. Golden `run/bluetooth_*` (fakes, both backends), `inspect/bar_bluetooth*`, `inspect/bar_bluetooth_adapters`, `test/bar_theme`;
+  `crates/kachel-cli/tests/bluetooth.rs` on a private bus, with `a_reload_*`. Not checked on real hardware: two adapters, a real pairing and a real search.
+- Next: #321.

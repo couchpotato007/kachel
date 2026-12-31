@@ -19,7 +19,7 @@ editor         The Neovim plugin of Kachel: highlighting, indentation, folds and
 fuzzy          `search` finds the entries of any list that match a query, best match first (ADR 0112, #284).
 apps           `kachel/apps` lists the programs that are installed, from their desktop files, and starts them (ADR 0112, #285).
 audio          `kachel/audio` lists the outputs and the microphones of PipeWire, their defaults and volumes, and the streams of the applications (ADR 0113, #287), and sets their volumes, mutes and defaults (#288).
-bluetooth      The example shell `examples/bar` has a Bluetooth tile and a Bluetooth page in its control center (#304), where a new device is paired too (#305).
+bluetooth      `kachel/bluetooth` gives the Bluetooth adapters of the computer, their devices, the actions on them, the search for new devices, and the pairing of one.
 brightness     `kachel/brightness` lists the displays that the kernel lists as a backlight (`/sys/class/backlight`), with their value, and sets their level (ADR 0114, #291).
 idle           `kachel/idle` tells whether the user has done nothing for a time (ADR 0118, #311).
 clipboard      `kachel/clipboard` keeps the history of what was copied while the shell runs: texts and pictures, newest first, in memory only.

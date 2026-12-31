@@ -93,6 +93,18 @@ NetworkManager.
 - The bar's settings `lid` and `power_key` (`"system"`, `"nothing"`, `"lock"`, `"suspend"`): `system` gives the switch back, the other words take it. A closed lid acts once
   per closing, and only while the block is held; the start and logind's return are not a closing.
 
+## Built (#320)
+- **The agent is registered only while a pairing runs.** `pair` serves the agent object `/org/kachel/bluetooth/agent` and calls `RegisterAgent` (`DisplayYesNo`); the pairing's end
+  calls `UnregisterAgent`. Opening the Bluetooth page registers nothing, and the watch of the bar that did it is gone.
+- **Reload, first rule: the clean-up in `start` does not wait for the bus names.** After a reload `dbus.names` is still empty, so `start` ends the old pairing (`CancelPairing`,
+  `UnregisterAgent`) and the old searches (`StopDiscovery`) without the test "BlueZ is on the bus". The state that notes them is the condition: `gone` clears both when BlueZ goes.
+- **Reload, second rule: a state that `start` needs holds no function (ADR 0053).** The searches and the pairing are kept in states whose types hold no callback (`Search`, `Pend`);
+  the callbacks live in `works` and `waiting`, which `start` only clears. A reload keeps the notes, and the open actions lose their callbacks.
+- **`Canceled` is a kind.** The user refused the pairing (`refuse`): the callback gets `Canceled` with "the pairing was refused", which a program shows as nothing. Any other reason of
+  ours to end a pairing is `PairingFailed`.
+- **The bar's page has one line per adapter.** The chosen adapter is named by its id in `search`, `stop_search` and `set_on`; a device shows the name of its adapter. With one adapter the
+  page looks as before.
+
 ## Alternatives
 - **In Rust:** faster to start and hidden from the reader. Nothing in these services needs it, and a user could no longer read and copy them.
 - **Leaving them in the example:** each shell copies about 2700 lines and fixes the same faults again.
