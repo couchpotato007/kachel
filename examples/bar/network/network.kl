@@ -221,13 +221,22 @@ fn min_error(min: int, password: string): string
   end
 end
 
+--- Whether `s` has only hexadecimal digits: a WPA-PSK of 64 characters is the key itself, a passphrase has at most 63.
+fn is_hex(s: string): bool
+  array.all(str.chars(s), fn(c) str.contains("0123456789abcdefABCDEF", c) end)
+end
+
 --- Why a join with this password is not sent: `""` when it can be. An unsupported network gives its text.
 fn password_error(k: Key, password: string): string
   match k
     Unsupported(text) => text
     Open => none_error(password)
     Owe => none_error(password)
-    Psk => min_error(min_password_of(k), password)
+    Psk => if str.len(password) == 64 and not is_hex(password) then
+      "the password is longer than 63 characters"
+    else
+      min_error(min_password_of(k), password)
+    end
     Sae => min_error(min_password_of(k), password)
   end
 end
@@ -1152,9 +1161,11 @@ test "the minimum password is 8 for WPA-PSK, 1 for SAE and 0 without one; enterp
   assert(not supported_of(key_of(1, 0, 0)))
 end
 
-test "a password is checked before a join: at least the minimum, at most 64 characters, none for a network without one"
+test "a password is checked before a join: at least the minimum, at most 63 characters or a key of 64 hex digits, none for a network without one"
   assert(password_error(key_of(1, 0, 0x100), "1234567") == "the password needs at least 8 characters")
   assert(password_error(key_of(1, 0, 0x100), "12345678") == "")
+  assert(password_error(key_of(1, 0, 0x100), "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz") == "")
+  assert(password_error(key_of(1, 0, 0x100), "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz") == "the password is longer than 63 characters")
   assert(password_error(key_of(1, 0, 0x100), "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") == "")
   assert(password_error(key_of(1, 0, 0x100), "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") == "the password is longer than 64 characters")
   assert(password_error(key_of(1, 0, 0x400), "") == "the password is missing")

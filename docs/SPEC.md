@@ -902,5 +902,9 @@ example code (ADR 0089, "Amended for M15"). The validation shell (section 14) co
   (ADR 0019), in particular arithmetic with units (`2px * 3px` is allowed, `width * 2` is not; a `scale(l, f)`
   built-in or "unit times float" are candidates); single-line strings (whether multi-line raw strings are needed for
   help texts, templates and commands); and whether isolated parts are needed.
+  - What it would copy from `examples/bar` (looked at in #314): `network` (about 1200 lines), `bluetooth` (1100), `power` (430) and `settings` (530)
+    use only `kachel/*` and `std/*`, so a second shell takes them unchanged, but for the path of the settings file and their own fields. More than
+    3000 lines that every shell needs are a sign that they belong into `kachel/*`; the settings (reading, checking, writing, a broken file) are the
+    clearest case, since only their fields differ. `control.kl` and `preferences.kl` are the look of the bar and need its `theme`: not to copy.
 - Rasterizer, text and layout libraries (spike at the start of M2).
 - Exact APIs of built-in services and elements (M2 tickets).

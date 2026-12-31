@@ -152,3 +152,12 @@ The sample bar has a lock program (`examples/bar/lock`) and a package `session` 
   - A function of the bar cannot be called `lock` next to the package `lock`; it is `lock_session`.
 - Found by the tests: a lock that niri starts has the environment of niri, not that of the shell. Without a usable GPU driver there, program
   and fallback both fail; the session stays locked, and the parent tries again every second.
+
+## Reviewed at the end of M15 (#314)
+- **A check has a limit of 60 s** (proposed, by Claude, for review). A PAM module that never returns kept the lock at "Checking..." for ever; the
+  watchdog does not count a waiting check, and the fallback has no way out of it. The check is now refused at its limit, a new one can start, and the
+  late answer of the old one is dropped, a grant too. 60 s is longer than the modules that wait for the user on purpose (a finger: 30 s).
+- **The lock ended by the compositor after `locked`** (`finished`) stays as it is: E0520 and exit code 1, no fallback. The protocol sends it when the
+  compositor has its own way to unlock, so a fallback would lock a session again that was just opened.
+- **What is typed is ordinary memory** of the lock process until it ends; only the copy of the checker is wiped. It reaches no log and no answer.
+- **`kachel-lock-test` opens a real session with a known password.** It is `publish = false`, not packaged, and says so in its first lines.

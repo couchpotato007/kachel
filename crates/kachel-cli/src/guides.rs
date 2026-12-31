@@ -6,6 +6,7 @@
 pub const GUIDES: &[(&str, &str)] = &[
     ("styles", include_str!("../../../docs/guides/styles.md")),
     ("theming", include_str!("../../../docs/guides/theming.md")),
+    ("widgets", include_str!("../../../docs/guides/widgets.md")),
     ("monitors", include_str!("../../../docs/guides/monitors.md")),
     ("power", include_str!("../../../docs/guides/power.md")),
     ("motion", include_str!("../../../docs/guides/motion.md")),

@@ -51,7 +51,7 @@ fn refused(e: dbus.Error)
   if e.name == "org.freedesktop.login1.OperationInProgress" or e.name == "org.freedesktop.DBus.Error.ServiceUnknown" then
     print("sleep: no delay before a suspend: {e.message}")
   else
-    session.notify("The session will not be locked before a suspend", e.message, "dialog-warning", 2)
+    session.notify("The computer may sleep before it is locked", e.message, "dialog-warning", 2)
   end
 end
 
@@ -66,9 +66,10 @@ fn let_go()
   end
 end
 
---- A suspend is announced: with the delay held, the session is locked now, or it is released at once when it is locked already.
+--- A suspend is announced: the session is locked now, or the delay is released at once when it is locked already. Without a delay
+--- (its answer is under way, or logind refused it) the lock is started all the same: it may still come in time.
 fn announced()
-  if option.is_some(held) then
+  if settings.current().lock_before_suspend then
     if session.locked() == Some(true) then
       let_go()
     else

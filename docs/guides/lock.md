@@ -24,6 +24,8 @@ open and the command ends with 0.
   the lock, and the parent process of `kachel lock` starts the fallback about a second later.
 - There is no inspector, no hot reload and no fake on a display, so nothing can read the password or accept another one. The
   password is in no output and no log.
+- A password check that gives no answer in 60 s is refused, and you can type again. The time is for PAM modules that wait for a
+  network or a device.
 - A second `kachel lock` while one holds ends with E0520 and changes nothing. So does a compositor without the protocol
   `ext_session_lock_manager_v1`; niri has it.
 - logind's `LockedHint` is true while the session is locked and false after the unlock. Without logind the lock works the same.
@@ -75,8 +77,8 @@ default. Two limits:
 
 - logind waits for a limited time, 5 s by default (`InhibitDelayMaxSec` in `logind.conf`). A lock that is slower is overtaken; the bar
   tells it after waking.
-- It needs the running shell. A hot reload closes the delay, and the new run takes one at once; a suspend in just that moment does
-  not wait for the lock.
+- It needs the running shell. A hot reload closes the delay, and the new run takes one at once. A suspend in just that moment, or while
+  logind refuses the delay, starts the lock but does not wait for it.
 
 ## The package `kachel/lock`
 

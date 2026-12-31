@@ -151,7 +151,6 @@ pub fn dump_low(mono: &MonoProgram) -> Vec<LowInstance> {
         .collect()
 }
 
-/// A compiled program: the initializers and every function reached from them and from the entries of the mono program.
 /// What a closure entry of a compilation is: a lambda or a function item of a mono instance (by its function and type
 /// arguments), or a built-in used as a value with the type it is used at, as text.
 #[derive(Clone, Debug, PartialEq)]
@@ -171,6 +170,50 @@ pub struct ClosureEntry {
     pub env: Vec<kachel_rt::Part>,
 }
 
+impl ClosureEntry {
+    /// Whether both entries are of the same code: the same built-in at the same type, or the same instance by its content
+    /// (the function word), as a lambda or as a function item. The number of a function is not compared: it is of one
+    /// program, and the cache keeps the entries of several.
+    fn same_code(&self, other: &ClosureEntry) -> bool {
+        match (&self.key, &other.key) {
+            (EntryKey::Builtin(a), EntryKey::Builtin(b)) => a == b,
+            (EntryKey::Instance { lambda: a, .. }, EntryKey::Instance { lambda: b, .. }) => {
+                a == b && self.function_word == other.function_word
+            }
+            _ => false,
+        }
+    }
+}
+
+/// The closure entries of the cache that `mono` has, named by its functions and type arguments (#314). A cached entry may
+/// come from the compilation of an earlier program, in which a function had another number: a reload that adds a function
+/// or a package moves the numbers. The function word is made of the content, so it finds the instances of this program;
+/// instances with the same content share an entry's code and each gets its own entry.
+fn closures_of_program(
+    cached: &[(Weak<CodeUnit>, ClosureEntry)],
+    mono: &MonoProgram,
+    keys: &[u64],
+) -> Vec<ClosureEntry> {
+    let mut instances: HashMap<u64, Vec<usize>> = HashMap::new();
+    for (i, key) in keys.iter().enumerate() {
+        instances.entry(closure_word(*key)).or_default().push(i);
+    }
+    let mut table = Vec::new();
+    for (_, entry) in cached {
+        let EntryKey::Instance { lambda, .. } = entry.key else {
+            table.push(entry.clone());
+            continue;
+        };
+        for instance in instances.get(&entry.function_word).into_iter().flatten().filter_map(|&i| mono.instances.get(i))
+        {
+            let key = EntryKey::Instance { function: instance.function, type_args: instance.type_args.clone(), lambda };
+            table.push(ClosureEntry { key, ..entry.clone() });
+        }
+    }
+    table
+}
+
+/// A compiled program: the initializers and every function reached from them and from the entries of the mono program.
 pub struct Compiled {
     /// The closure entries of this compilation, if it asked for them (`compile_session_with_table`); empty otherwise.
     closure_table: Vec<ClosureEntry>,
@@ -308,16 +351,19 @@ impl Compiled {
             cache.code.insert(key, CachedFn { addr, signature, unit: Arc::clone(&unit), borrowed });
         }
         // The closure entries of the code the cache keeps (ADR 0110, #282, point 1): a compile whose code comes from the cache
-        // still lists the closures of that code. An entry lives with its unit, and a new entry replaces the old one of its key.
+        // still lists the closures of that code. An entry lives with its unit, and a new entry replaces the old one of its code. Code that
+        // this program does not have is not in the cache any more, so its entries go too.
+        let words: std::collections::HashSet<u64> = product.keys.iter().map(|key| closure_word(*key)).collect();
         let live: std::collections::HashSet<*const CodeUnit> =
             cache.code.values().map(|c| Arc::as_ptr(&c.unit)).collect();
         cache.closures.retain(|(owner, entry)| {
             owner.upgrade().is_some_and(|u| live.contains(&Arc::as_ptr(&u)))
-                && !fresh.iter().any(|f| f.key == entry.key)
+                && (matches!(entry.key, EntryKey::Builtin(_)) || words.contains(&entry.function_word))
+                && !fresh.iter().any(|f| f.same_code(entry))
         });
         let owner = Arc::downgrade(&unit);
         cache.closures.extend(fresh.into_iter().map(|entry| (owner.clone(), entry)));
-        let closure_table = if table { cache.closures.iter().map(|(_, e)| e.clone()).collect() } else { Vec::new() };
+        let closure_table = if table { closures_of_program(&cache.closures, mono, &product.keys) } else { Vec::new() };
         {
             let mut units = cache.units.borrow_mut();
             units.retain(|weak| weak.strong_count() > 0);

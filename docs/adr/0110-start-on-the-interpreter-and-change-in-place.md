@@ -193,6 +193,12 @@ Decided by Claude, for review, from the measurement of part A (the switch `KACHE
    loosened. Tests: `a_compile_with_cached_code_lists_the_closures_of_that_code` (`kachel-jit`, red before the fix), and
    `the_change_is_applied_after_each_of_three_reloads_with_a_small_edit` (`shell_change`, red without the fix: "the change is
    applied after reload 1 within 10 s").
+   **Amended in #314:** the kept entries named their functions by the numbers of the program that made them. A reload that adds a
+   function or a package moves the numbers, and the change was refused again ("a closure with no compiled entry", or "a closure
+   whose environment differs", when the old number was another function's). The entries are now found by the content of the
+   instance (its function word) and named by the numbers of the program that is compiled. Tests:
+   `the_entry_of_a_cached_closure_names_its_function_in_the_new_program` (`kachel-jit`) and
+   `the_change_is_applied_after_a_reload_that_adds_a_function` (`shell_change`), both red before.
 4. **`reload.status`** (ADR 0031): `ms` ends at the first frame of the new generation (`ToProgram::Presented`, once per generation);
    a shell without a bar ends it at the start, as before. `change` is the state of `backend`. `compiled` is null before the first
    reload and while a compile runs; after a reload that changed it is the number of instances its compile made.
@@ -266,3 +272,31 @@ The three shells rested side by side for the memory and the CPU; the times were 
 The start is 2.7 times as fast although the bar does more. The goal of a reload under 100 ms is not met by the bar of M14 (140 to 148 ms);
 it grew with the bar: the same binary needs 97 to 120 ms for the bar of M13. The 18 MB more at rest also come with the new bar, not with
 the runtime; which part of the bar needs them was not looked at.
+
+## Measured in #314
+The end of M15 against the end of M14 (c2c58bdd), release builds, the same way as in #294 and on the same server, but with other load on
+it (load average about 3): the times of M14 are higher than in #294, so compare the columns, not the sections. The bar of M15 has the
+control centre, Wi-Fi, Bluetooth, power, session, settings, monitors, wallpaper, lock and idle: 11,607 lines instead of 5,888. Medians with
+ranges; raw data and scripts in `.agent-notes/measured-314/`.
+
+| | M14, own bar | M15, bar of M14 | M15, own bar |
+|---|---|---|---|
+| first frame, nested niri, 10 runs, ms | 628 (609 to 888) | 626 (557 to 1251) | 795 (745 to 858) |
+| reload of a bar line to the first frame, headless, 10 reloads, ms | 176 (168 to 194) | 177 (170 to 196) | 257 (237 to 331) |
+| reload of a theme line to the first frame, ms | 197 (190 to 205) | 188 (185 to 195) | 264 (254 to 274) |
+| reload of a bar line to the compiled code, ms | 328 (313 to 368) | 327 (308 to 343) | 466 (447 to 642) |
+| VmRSS at rest, 3 runs, MB | 160 (156 to 160) | 127 (124 to 137) | 147 (144 to 149) |
+| RssAnon at rest, MB | 112 (112 to 113) | 77 (76 to 85) | 97 (96 to 97) |
+| CPU in 30 s at rest, ms | 10 (0 to 10) | 10 (0 to 10) | 0 (0 to 10) |
+
+The stripped binary grows from 42.4 MB to 43.2 MB.
+
+**Memory: the goal of M15 (at most 5 MB more at rest) is met: 15 MB less.** The first measurement missed it by far (150 MB of RssAnon). A
+heap profile showed why: a run kept the result of the checker, the syntax trees and the types, until its end, although only the lowering
+reads it; that was more than half of the live heap and grew with every line of the bar. It is now freed after the first presented frame
+(`StartupData` in `kachel-cli`), so that it does not delay the frame. This also explains the 18 MB that #294 left open. What is left grows
+with the program: 20 MB between the two bars. After the first reload the checked packages are kept on purpose (ADR 0097): 178 MB of VmRSS
+after eleven reloads of the bar of M15, 163 MB for M14.
+
+**Time: the start and the reload grew with the bar, not with the runtime.** The same binary is as fast as M14 with the bar of M14. The goal of
+a reload under 100 ms is still not met.

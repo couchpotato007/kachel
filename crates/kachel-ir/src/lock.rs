@@ -1,6 +1,7 @@
 //! The session lock of `kachel lock` in the runtime (ADR 0117, #307, part 2a): the checker of the run, the check in
-//! progress and its answer, and whether the run has been granted. The password is never kept here: a check hands it to
-//! the checker, and only the answer stays until its event.
+//! progress and its answer, and whether the run has been granted. The password is not kept here: a check hands it to
+//! the checker, which wipes its copy, and only the answer stays until its event. The strings of the program that shows the lock
+//! screen (what is typed so far) are ordinary memory of the process, which is not wiped.
 
 use std::path::PathBuf;
 
