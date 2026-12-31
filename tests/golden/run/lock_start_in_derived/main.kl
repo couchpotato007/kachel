@@ -1,0 +1,14 @@
+import "kachel/lock"
+
+-- A `derived` value cannot start a lock: `lock.start` is an action, and it is refused there at run time (E0510), as
+-- `lock.linger` is. The trace names the function and the derived value; nothing is started.
+derived peek = start_later()
+
+fn start_later(): int
+  lock.start("bar/lock")
+  1
+end
+
+pub fn main()
+  print(peek)
+end

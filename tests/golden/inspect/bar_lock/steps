@@ -1,0 +1,20 @@
+start: inspect --socket {socket} --json tree
+start_dp: inspect --socket {socket} --json tree surface=lock-DP-1
+start_hdmi: inspect --socket {socket} --json tree surface=lock-HDMI-A-1
+state_start: inspect --socket {socket} --json state.get path=main
+theme_state: inspect --socket {socket} --json state.get path=theme
+wallpaper_state: inspect --socket {socket} --json state.get path=wallpaper
+typed: inspect --socket {socket} --json type surface=lock-DP-1 text=wrong
+submit_wrong: inspect --socket {socket} --json key surface=lock-DP-1 key=Return
+advance_wrong: advance 200ms
+refused_dp: inspect --socket {socket} --json tree surface=lock-DP-1
+refused_hdmi: inspect --socket {socket} --json tree surface=lock-HDMI-A-1
+status_refused: inspect --socket {socket} --json lock.status
+log_one: inspect --socket {socket} --json fake.log service=lock
+typed_right: inspect --socket {socket} --json type surface=lock-DP-1 text=lock-test-7
+field_right_hdmi: inspect --socket {socket} --json tree surface=lock-HDMI-A-1
+submit_right: inspect --socket {socket} --json key surface=lock-DP-1 key=Return
+advance_grant: advance 200ms
+status_granted: inspect --socket {socket} --json lock.status
+leaving_dp: inspect --socket {socket} --json tree surface=lock-DP-1
+settle: advance 300ms

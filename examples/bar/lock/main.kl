@@ -1,0 +1,96 @@
+import "kachel/lock"
+import "std/time"
+import "theme"
+
+import "wallpaper"
+
+-- The lock screen of the sample bar (#310): the remembered wallpaper of the bar under a veil, a large clock and the date, and
+-- a card with the password field. `kachel lock examples/bar/lock` shows it; the bar starts it through `lock.start` (the
+-- session package). The theme and the wallpaper are the ones the bar remembers; nothing is written to a file here.
+
+--- The password as it is typed. It is kept in this state only while the field shows it; a check takes it and clears it.
+state typed = ""
+--- A check is running: the field takes no input, and the note says so.
+state checking = false
+--- A granted check: the screens fade out and the lock opens after the linger.
+state leaving = false
+--- The refusal of the last check, "" for none. The note shows it in the urgent colour until the next try.
+state refusal = ""
+--- The sideways offset of the card: a refusal moves it left and right once, then it rests at 0.
+state shake = 0px
+
+--- Moves the card once: a short sequence of offsets, each one a step of the motion.
+fn shake_card()
+  shake = -10px
+  time.after(70ms, fn() shake = 10px end)
+  time.after(140ms, fn() shake = -6px end)
+  time.after(210ms, fn() shake = 0px end)
+end
+
+--- Checks the password. A check while one runs, or after a grant, is not started; the answer clears the field.
+fn submit(password: string)
+  if not checking and not leaving and password != "" then
+    checking = true
+    refusal = ""
+    lock.check(password, fn(answer)
+      checking = false
+      typed = ""
+      match answer
+        Ok(_) => do
+          leaving = true
+          lock.linger(300ms)
+        end
+        Err(text) => do
+          refusal = text
+          shake_card()
+        end
+      end
+    end)
+  end
+end
+
+--- The password field takes the text while no check runs; the text is not shown anywhere else.
+fn type_text(t: string)
+  if not checking and not leaving then
+    typed = t
+  end
+end
+
+--- The screen of one output: the wallpaper under a veil, the clock, the date and the card with the field.
+component Screen({output = ""})
+  Column { id = "lock-screen-{output}", align = Center, justify = Center, gap = 28px,
+    -- The gradient of the theme is behind the picture, for a picture that is gone; the veil keeps the light text readable on
+    -- any picture and on a light theme.
+    paint = if wallpaper.current == "" then
+      [Gradient(Down, [theme.colors.ground, theme.colors.button]), Fill(#0b0f14a0)]
+    else
+      [Gradient(Down, [theme.colors.ground, theme.colors.button]), Image(wallpaper.current, {fit = Cover}), Fill(#0b0f14a0)]
+    end,
+    opacity = if leaving then 0.0 else 1.0 end ~ Ease(300ms),
+    Column { gap = 2px, align = Center,
+      starting = { opacity = 0.0, translate_y = 16px },
+      translate_y = 0px ~ Ease(400ms), opacity = 1.0 ~ Ease(400ms),
+      Text { id = "lock-clock", size = 96px, color = #eceff4, text = time.format(time.now(1s), "%H:%M") },
+      Text { id = "lock-date", size = 16px, color = #d8dee9, text = time.format(time.now(1s), "%A, %d %B %Y") },
+    },
+    Column { id = "lock-card", gap = 8px, align = Center, padding = 22px, radius = 16px,
+      paint = [Fill(theme.colors.card), Border(1px, theme.colors.button)],
+      translate_x = shake ~ Ease(70ms),
+      starting = { opacity = 0.0, translate_y = 16px },
+      translate_y = 0px ~ Ease(400ms), opacity = 1.0 ~ Ease(400ms),
+      TextField { id = "lock-field", autofocus = true, secret = true, width = 260px, radius = 8px, padding = 8px,
+        color = theme.colors.text, paint = [Fill(theme.colors.button)], text = typed,
+        on_change = fn(t) type_text(t) end,
+        on_submit = fn(t) submit(t) end },
+      Box { height = 18px, align = Center,
+        Text { id = "lock-note", size = 13px,
+          color = if refusal == "" then theme.colors.quiet else theme.colors.urgent end,
+          text = if checking then "Checking..." else refusal end },
+      },
+    },
+  }
+end
+
+pub fn main()
+  lock.screen(fn(o) Screen { output = o.name } end)
+end

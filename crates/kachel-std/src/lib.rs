@@ -267,6 +267,8 @@ pub enum LockOp {
     Check,
     /// `linger_raw(d)`: the leaving motion after a grant, in ms (clamped to 1 s); outside `kachel lock` E0518.
     Linger,
+    /// `start_argv_raw(program): [string]`: the argv that starts `kachel lock` for the program (ADR 0117, #310), an action.
+    StartArgv,
 }
 
 /// The operations of `std/fs` (ADR 0093). The Kachel functions of the package give them their public types.
@@ -787,6 +789,14 @@ pub const INTRINSICS: &[Intrinsic] = &[
         native: Native::Lock(LockOp::Linger),
         public: false,
         doc: "The action of `linger`: the screens stay for the duration after a granted check; at most 1 s, nothing below 0. Outside `kachel lock` it is E0518. Not allowed in a binding or `derived` value (E0510).",
+    },
+    Intrinsic {
+        package: "kachel/lock",
+        name: "start_argv_raw",
+        signature: "fn(string) -> [string]",
+        native: Native::Lock(LockOp::StartArgv),
+        public: false,
+        doc: "The action of `start`: the argv of `kachel lock` for the program (a directory, or empty for the built-in screen), as the compositor starts it. Not allowed in a binding or `derived` value (E0510).",
     },
     Intrinsic {
         package: "kachel/lock",

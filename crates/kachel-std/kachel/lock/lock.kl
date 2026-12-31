@@ -1,5 +1,5 @@
 --- kachel/lock (ADR 0117, #307): the session lock of `kachel lock`. The `*_raw` functions are native (see the intrinsic table in
---- `kachel-std/src/lib.rs`); the functions here give them their public types. Outside `kachel lock` the actions are E0518.
+--- `kachel-std/src/lib.rs`); the functions here give them their public types. `start` is for a shell; the others are E0518 outside `kachel lock`.
 
 import "kachel/niri"
 import "kachel/shell"
@@ -27,4 +27,11 @@ pub fn check(password: string, callback: fn(Result[(), string]) -> ()): ()
   check_raw(password, fn(granted, text)
     callback(if granted then Ok(()) else Err(text) end)
   end)
+end
+
+--- An action: starts `kachel lock PROGRAM` through the compositor, so the lock outlives the shell (ADR 0117, #310). The
+--- program is a directory of a lock program: a relative path is below the project, `~/` is the home directory. `""` starts the
+--- built-in lock screen. Not allowed in a binding or `derived` value (E0510).
+pub fn start(program: string): ()
+  niri.spawn(start_argv_raw(program))
 end

@@ -777,7 +777,11 @@ fn copy_sample_bar(dir: &std::path::Path) {
         for entry in fs::read_dir(from).expect("the sample bar is read") {
             let entry = entry.expect("an entry of the sample bar");
             let target = to.join(entry.file_name());
-            if entry.file_type().expect("the type of an entry").is_dir() {
+            // The links of the lock program (`lock/theme` and the like) are kept as links (#310).
+            if entry.file_type().expect("the type of an entry").is_symlink() {
+                std::os::unix::fs::symlink(fs::read_link(entry.path()).expect("the link is read"), &target)
+                    .expect("the link is made");
+            } else if entry.file_type().expect("the type of an entry").is_dir() {
                 copy(&entry.path(), &target);
             } else {
                 fs::copy(entry.path(), &target).expect("the file is copied");

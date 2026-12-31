@@ -881,7 +881,7 @@ fn for_each_case(select: impl Fn(&Path) -> bool, check: impl Fn(&Path, &str) -> 
 /// shell has fewer than two turns, so that the change at turn 2 never happens (the answer of `backend` is `none`), or when
 /// it ends before the change (the answer is `ended`). Every other stepped case must answer `done`: a shell with an inline element
 /// counts as a shell (`Program::is_shell`, ADR 0110). A listed case that does change is a stale entry and fails.
-const CHANGE_EXEMPT: [(&str, &str); 5] = [
+const CHANGE_EXEMPT: [(&str, &str); 6] = [
     (
         "inspect/lock_rescue_chord",
         "the chord rescues the lock program, and the built-in fallback runs compiled up front without a change in place (#309): \
@@ -898,6 +898,10 @@ const CHANGE_EXEMPT: [(&str, &str); 5] = [
     (
         "inspect/lock_program",
         "its last step is the granted check and its leaving motion: the run ends unlocked, so `backend` answers `ended` (ADR 0117)",
+    ),
+    (
+        "inspect/bar_lock",
+        "its last step is the granted check and the leaving motion of the sample bar's lock program: the run ends unlocked, so `backend` answers `ended` (#310)",
     ),
     (
         "inspect/lock_leaving_panic",

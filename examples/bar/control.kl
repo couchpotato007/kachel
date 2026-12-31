@@ -5,6 +5,7 @@ import "kachel/notifications"
 import "bluetooth"
 import "network"
 import "power"
+import "session"
 import "std/array"
 import "std/color"
 import "std/math"
@@ -419,6 +420,12 @@ component ControlSession({id, name, label, w})
   derived asking = control_ask == name
   ControlButton { id = id, label = if asking then "Sure?" else label end, w = w, asking = asking,
     press = fn() control_session(name) end }
+end
+
+--- The button "Lock": the control center closes, and the session is locked at once, without a question (#310).
+fn control_lock()
+  control_close()
+  session.lock_session()
 end
 
 --- The button "Settings": the control center closes, and the settings window opens (#306, `preferences.kl`).
@@ -1273,9 +1280,14 @@ component ControlPanel({close})
             ControlSession { id = "control-restart", name = "restart", label = "Restart", w = 74 },
             ControlSession { id = "control-power-off", name = "power_off", label = "Power off", w = 75 },
           },
-          -- The settings window (#306) is one row below the session buttons, over the full width. It closes this panel.
-          ControlButton { id = "control-settings", label = "Settings", w = 316, asking = false,
-            press = fn() control_settings() end },
+          -- The row under the session buttons (#310): "Lock" locks the session at once and closes this panel; "Settings" opens
+          -- the settings window (#306, `preferences.kl`) and closes it too. The two share the 316 px with a gap of 6 px.
+          Row { id = "control-buttons", gap = 6px, align_self = Stretch,
+            ControlButton { id = "control-lock", label = "Lock", w = 155, asking = false,
+              press = fn() control_lock() end },
+            ControlButton { id = "control-settings", label = "Settings", w = 155, asking = false,
+              press = fn() control_settings() end },
+          },
         },
       end,
       if control_page == "power" then

@@ -130,3 +130,25 @@ Whatever is wrong with the lock program, the built-in fallback takes over and th
     first child. After a failure it tries again, at most once per second, until the display is gone. If another locker took over in the
     meantime, the session is locked once more after that one unlocks: safe, at the price of a second password.
   - The parent and the child do not end each other. When the parent is killed, the child keeps the lock and can still be unlocked.
+
+## Built (#310)
+The sample bar has a lock program (`examples/bar/lock`) and a package `session` that starts it.
+
+- **Tests:** golden `inspect/bar_lock` (the screen), `inspect/bar_session` (call, signal, warning), `inspect/bar_control` (the button),
+  `inspect/lock_start`, `run/lock_start_in_derived`; in the nested niri the bar locks by the call, is killed, and the password unlocks; then
+  the same by the `Lock` signal. Measured there: 180 to 250 ms from the call to `LockedHint`.
+- **Decided here (proposed, by Claude, for review):**
+  - `lock.start(program)` is an action of the package, not a recipe with `niri.spawn`: the recipe needs the absolute path of the program and
+    of the binary, and niri has neither the directory nor always the `PATH` of the shell. It starts the running executable; after an update
+    in place the file of the same name, else the word `kachel`.
+  - The bar locks at once and without a question, and never asks `LockedHint` first. 5 s later it warns when the hint is not true; without
+    a session in logind it cannot know, and is silent.
+  - `Unlock` of logind is ignored.
+  - The session is that of `GetSession("auto")`: logind sends its signals from the real path, not from `/session/auto`.
+  - The lock screen does not follow the clock format of the bar, and an empty Return does nothing in it.
+- **What the example had to work around:**
+  - Imports start at the project root, and the lock program is a project of its own, so `lock/` has symlinks to the packages `theme`,
+    `wallpaper` and `catppuccin` of the bar. A copy of the bar must keep them.
+  - A function of the bar cannot be called `lock` next to the package `lock`; it is `lock_session`.
+- Found by the tests: a lock that niri starts has the environment of niri, not that of the shell. Without a usable GPU driver there, program
+  and fallback both fail; the session stays locked, and the parent tries again every second.

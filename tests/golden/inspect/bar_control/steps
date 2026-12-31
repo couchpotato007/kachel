@@ -136,3 +136,11 @@ esc_page_tree: inspect --socket {socket} --json tree surface=panel-5
 esc_tiles: inspect --socket {socket} key surface=panel-5 key=Escape
 a_esc_tiles: inspect --socket {socket} clock.advance by=300
 esc_tiles_closed: inspect --socket {socket} --json tree
+# "Lock" (#310): the panel opens again from the battery; "Lock" starts the session lock at once and closes the panel.
+open_again: inspect --socket {socket} click surface=bar-DP-1 node=#battery-button
+a_open_again: inspect --socket {socket} clock.advance by=300
+opened_again: inspect --socket {socket} --json tree surface=panel-6
+lock_click: inspect --socket {socket} click surface=panel-6 node=#control-lock
+a_lock: inspect --socket {socket} clock.advance by=300
+lock_closed: inspect --socket {socket} --json tree
+lock_log: inspect --socket {socket} --json fake.log service=niri match=lock

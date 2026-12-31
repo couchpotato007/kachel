@@ -111,3 +111,12 @@ step:enter_tree #control-dnd-detail props.text = "On"
 step:esc_page_tree #control-battery-label props.text = "61%"
 step:esc_page_tree #control-profile-balanced . = absent
 step:esc_tiles_closed #control . = absent
+# "Lock" and "Settings" are two buttons of 155 px with a gap of 6 px under the session buttons (316 px in all, #310): Lock at the
+# left edge of the row (where the first session button starts), Settings after it.
+step:opened_again #control-lock bounds.x = 36
+step:opened_again #control-lock bounds.w = 155
+step:opened_again #control-settings bounds.x = 197
+step:opened_again #control-settings bounds.w = 155
+# The click on "Lock" starts `kachel lock -- lock` through the compositor (the argv as given in a headless run) and closes the panel.
+step:lock_log . . = [{"Spawn":{"command":["kachel","lock","--","lock"]}}]
+step:lock_closed . surfaces.panel-6 = absent

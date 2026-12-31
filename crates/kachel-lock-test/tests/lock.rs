@@ -1018,3 +1018,286 @@ fn a_content_panic_and_the_chord_switch_in_place_on_a_nested_niri() {
     drop(setup);
     remove_test_dir(&base);
 }
+
+/// The path of the session that the stand-in of logind names (`GetSession`), and the bar's copy in the test directory.
+const SESSION: &str = "/org/freedesktop/login1/session/_32";
+/// The sample bar, which the test runs as a copy (its `lock/` has the lock program; the symlinks of the copy are kept).
+const BAR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/bar");
+
+/// What the bar's session package (#310) sees of the stand-in of logind: the times it asked for the session, and each value
+/// of `SetLockedHint` (the lock sends them). The stand-in owns `org.freedesktop.login1` on the test's bus.
+struct Session {
+    asked: mpsc::Receiver<()>,
+    hints: mpsc::Receiver<bool>,
+}
+
+/// The stand-in of logind on the bus at `address` for the bar's session: `GetSession` answers `SESSION`, the property
+/// `LockedHint` is the last hint, and the method `TestLock` (called by the test) sends the `Lock` signal of the session from
+/// the owner of the name, as logind does. It is ready when this returns.
+fn start_session(address: &str) -> Session {
+    let address = address.to_string();
+    let (asked_tx, asked) = mpsc::channel();
+    let (hints_tx, hints) = mpsc::channel();
+    let (ready, started) = mpsc::channel();
+    thread::spawn(move || {
+        zbus::block_on(async move {
+            let connection =
+                zbus::connection::Builder::address(address.as_str()).build().await.expect("the stand-in connects");
+            connection
+                .call_method(
+                    Some("org.freedesktop.DBus"),
+                    "/org/freedesktop/DBus",
+                    Some("org.freedesktop.DBus"),
+                    "RequestName",
+                    &("org.freedesktop.login1".to_string(), 0u32),
+                )
+                .await
+                .expect("the stand-in owns its name");
+            ready.send(()).expect("the test waits for the stand-in");
+            let mut locked = false;
+            let mut stream = MessageStream::from(&connection);
+            while let Some(message) = poll_fn(|cx| Pin::new(&mut stream).poll_next(cx)).await {
+                let Ok(message) = message else { return };
+                if message.message_type() != zbus::message::Type::MethodCall {
+                    continue;
+                }
+                let header = message.header();
+                let member = header.member().map(|m| m.as_str().to_string()).unwrap_or_default();
+                match member.as_str() {
+                    "GetSession" => {
+                        asked_tx.send(()).expect("the test listens");
+                        let path = zbus::ObjectPath::try_from(SESSION).expect("the path is valid");
+                        connection.reply(&header, &path).await.expect("the answer is sent");
+                    }
+                    "TestLock" => {
+                        connection
+                            .emit_signal(None::<()>, SESSION, "org.freedesktop.login1.Session", "Lock", &())
+                            .await
+                            .expect("the signal is sent");
+                        connection.reply(&header, &()).await.expect("the answer is sent");
+                    }
+                    "Get" => {
+                        // The property `LockedHint` of the session is the only one that is read here.
+                        connection
+                            .reply(&header, &zbus::zvariant::Value::from(locked))
+                            .await
+                            .expect("the answer is sent");
+                    }
+                    "SetLockedHint" => {
+                        let (value,): (bool,) = message.body().deserialize().expect("the argument is read");
+                        locked = value;
+                        hints_tx.send(value).expect("the test listens");
+                        connection.reply(&header, &()).await.expect("the answer is sent");
+                    }
+                    _ => {}
+                }
+            }
+        });
+    });
+    started.recv_timeout(Duration::from_secs(2)).expect("the stand-in is ready within 2 s");
+    Session { asked, hints }
+}
+
+/// Calls `TestLock` of the stand-in on the bus at `address`: the stand-in sends the `Lock` signal of the session.
+fn send_lock_signal(address: &str) {
+    let address = address.to_string();
+    zbus::block_on(async move {
+        let connection =
+            zbus::connection::Builder::address(address.as_str()).build().await.expect("the test connects to the bus");
+        connection
+            .call_method(
+                Some("org.freedesktop.login1"),
+                "/org/freedesktop/login1",
+                Some("org.freedesktop.login1.Manager"),
+                "TestLock",
+                &(),
+            )
+            .await
+            .expect("the stand-in sends the signal");
+    });
+}
+
+/// The pid of the niri of the setup: the process `niri` whose environment has the runtime directory of the setup.
+fn niri_pid(setup: &NestedNiri) -> u32 {
+    let run = format!("XDG_RUNTIME_DIR={}", setup.dir.join("run").display());
+    for entry in fs::read_dir("/proc").expect("/proc is read") {
+        let Ok(entry) = entry else { continue };
+        let Ok(pid) = entry.file_name().to_string_lossy().parse::<u32>() else { continue };
+        let comm = fs::read_to_string(entry.path().join("comm")).unwrap_or_default();
+        if comm.trim() != "niri" {
+            continue;
+        }
+        let environ = fs::read(entry.path().join("environ")).unwrap_or_default();
+        if environ.split(|byte| *byte == 0).any(|var| var == run.as_bytes()) {
+            return pid;
+        }
+    }
+    panic!("the niri of the setup is not running");
+}
+
+/// The variables of niri's environment: both buses are the test's, and the runtime and the XDG directories are below the test
+/// directory, so a lock that niri starts reads the bus of the test and writes nothing outside it (#310).
+fn assert_niri_environment(setup: &NestedNiri, base: &Path, system: &str) {
+    let pid = niri_pid(setup);
+    let environ = fs::read(format!("/proc/{pid}/environ")).expect("the environment of niri is read");
+    let vars: Vec<String> = environ.split(|byte| *byte == 0).map(|v| String::from_utf8_lossy(v).into_owned()).collect();
+    let value = |name: &str| {
+        vars.iter()
+            .find_map(|var| var.strip_prefix(&format!("{name}=")))
+            .unwrap_or_else(|| panic!("niri has no {name}"))
+            .to_string()
+    };
+    assert_eq!(value("DBUS_SYSTEM_BUS_ADDRESS"), system, "niri gets the bus of the test");
+    let below = |path: &str| path.starts_with(&base.display().to_string());
+    assert!(
+        below(&value("DBUS_SESSION_BUS_ADDRESS").trim_start_matches("unix:path=")),
+        "the session bus is below the test"
+    );
+    assert!(below(&value("XDG_RUNTIME_DIR")), "the runtime directory is below the test");
+    assert!(below(&value("XDG_STATE_HOME")), "the state directory is below the test");
+    assert!(below(&value("XDG_CONFIG_HOME")), "the config directory is below the test");
+    assert!(below(&value("HOME")), "the home directory is below the test");
+}
+
+/// Starts the bar copy in `bar` on the setup: `kachel-lock-test run` with its inspector on `socket`, and the system bus of the
+/// test. The process is killed by its guard.
+fn start_bar(setup: &NestedNiri, system: &str, bar: &Path, socket: &Path, dir: &Path) -> Killed {
+    fs::create_dir_all(dir).expect("the directory of the bar's log is created");
+    let child = lock_command_for_run(setup)
+        .arg("run")
+        .arg("--inspect-socket")
+        .arg(socket)
+        .arg("bar")
+        .current_dir(bar.parent().expect("the bar is in the test directory"))
+        .env("DBUS_SYSTEM_BUS_ADDRESS", system)
+        .stdout(Stdio::from(File::create(dir.join("bar.out")).expect("the log is created")))
+        .stderr(Stdio::from(File::create(dir.join("bar.err")).expect("the log is created")))
+        .spawn()
+        .expect("the bar starts");
+    Killed(child)
+}
+
+/// The command of `kachel-lock-test` on the setup, for its ordinary command line (`run`, `inspect`, `call`).
+fn lock_command_for_run(setup: &NestedNiri) -> Command {
+    setup.command(LOCK)
+}
+
+/// Waits until the inspector of the bar answers `wait` (the shell is idle), at most `LIMIT`.
+fn wait_for_bar(setup: &NestedNiri, socket: &Path) {
+    let deadline = Instant::now() + LIMIT;
+    loop {
+        if socket.exists() {
+            let status = lock_command_for_run(setup)
+                .args(["inspect", "--socket"])
+                .arg(socket)
+                .args(["--json", "wait"])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+            if status.is_ok_and(|s| s.success()) {
+                return;
+            }
+        }
+        assert!(Instant::now() < deadline, "the bar's inspector does not answer within {LIMIT:?}");
+        sleep(Duration::from_millis(200));
+    }
+}
+
+/// Copies the sample bar to `to` with `cp -a`, so that the symlinks of its `lock/` are kept.
+fn copy_bar(to: &Path) {
+    let _ = fs::remove_dir_all(to);
+    let status = Command::new("cp").arg("-a").arg(BAR).arg(to).status().expect("cp runs");
+    assert!(status.success(), "the copy of the bar ends with {status}");
+    let link = fs::read_link(to.join("lock/theme")).expect("the lock program keeps its theme link");
+    assert_eq!(link, Path::new("../theme"), "the link is relative in the copy");
+}
+
+/// (h): the bar's session (#310) on a nested niri. `call session lock` locks the session through `lock.start`; the bar is
+/// killed while the lock holds, and the lock stays; the password unlocks, and the window comes back. A `Lock` signal of the
+/// session (the stand-in of logind) locks the same way, after the bar is started again.
+#[test]
+fn the_bar_session_locks_by_call_and_by_signal_and_the_lock_outlives_the_bar_on_a_nested_niri() {
+    if !tools_present() {
+        return;
+    }
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let base = test_dir("bar-session");
+    // The setup is the test directory (its socket paths are short), so the bus is started after it: its address is known now.
+    let address = format!("unix:path={}", base.join("sysbus/bus").display());
+    let setup = NestedNiri::start_on_system_bus(&base, &address);
+    let bus = SystemBus::start(&base.join("sysbus"));
+    assert_eq!(bus.address, address, "the bus listens where niri was told");
+    assert_niri_environment(&setup, &base, &bus.address);
+    let output = the_output(&setup);
+    let window = start_window(&setup, WINDOW, &base.join("window"));
+    let session = start_session(&bus.address);
+    let bar = base.join("bar");
+    copy_bar(&bar);
+    let probe = base.join("probe.ppm");
+
+    // Round 1: the call. The bar asks logind for its session; `call session lock` locks, and the hint says so.
+    let socket = base.join("bar-1.sock");
+    let mut shell = start_bar(&setup, &bus.address, &bar, &socket, &base.join("bar-1"));
+    session.asked.recv_timeout(LIMIT).expect("the bar asks logind for its session");
+    wait_for_bar(&setup, &socket);
+    let started = Instant::now();
+    let answer = lock_command_for_run(&setup)
+        .args(["call", "--socket"])
+        .arg(&socket)
+        .args(["session", "lock"])
+        .output()
+        .expect("kachel-lock-test call runs");
+    assert!(answer.status.success(), "the call of session lock ends with {}", answer.status);
+    let locked = session.hints.recv_timeout(LIMIT).expect("the hint says locked after the call");
+    assert!(locked, "the first hint of the call is `true`");
+    println!("bar-session: locked {} ms after the call", started.elapsed().as_millis());
+    wait_for_picture(&setup, &output, &probe, "the bar's lock is drawn", |width, data| {
+        red_count(data) == 0 && !near(pixel(data, width, 5, 5), BACKGROUND)
+    });
+
+    // The bar is killed (SIGKILL): the lock is still there, and no hint is sent.
+    shell.0.kill().expect("the bar is killed");
+    let _ = shell.0.wait();
+    sleep(Duration::from_secs(1));
+    let (width, data) = picture(&setup, &output, &probe);
+    assert_eq!(red_count(&data), 0, "the window stays hidden after the bar is killed");
+    assert!(!near(pixel(&data, width, 5, 5), BACKGROUND), "the bar's lock screen stays after the bar is killed");
+    if let Ok(value) = session.hints.try_recv() {
+        panic!("a hint {value} arrived after the locked one, while the bar was killed");
+    }
+
+    // The password unlocks: the hint is false, and the window is back.
+    type_text(&setup, PASSWORD);
+    let status = setup.command("wtype").args(["-k", "Return"]).status().expect("wtype runs");
+    assert!(status.success(), "wtype -k Return ends with {status}");
+    let unlocked = session.hints.recv_timeout(Duration::from_secs(5)).expect("the hint is false after the unlock");
+    assert!(!unlocked, "the second hint is `false`");
+    wait_for_picture(&setup, &output, &probe, "the window is back after the unlock", |width, data| {
+        red_centre(width, data)
+    });
+
+    // Round 2: the signal. The bar starts again; the `Lock` of the session locks, and the password unlocks again.
+    let socket = base.join("bar-2.sock");
+    let shell = start_bar(&setup, &bus.address, &bar, &socket, &base.join("bar-2"));
+    session.asked.recv_timeout(LIMIT).expect("the second bar asks logind for its session");
+    wait_for_bar(&setup, &socket);
+    send_lock_signal(&bus.address);
+    let locked = session.hints.recv_timeout(LIMIT).expect("the hint says locked after the signal");
+    assert!(locked, "the hint of the signal is `true`");
+    wait_for_picture(&setup, &output, &probe, "the bar's lock is drawn after the signal", |width, data| {
+        red_count(data) == 0 && !near(pixel(data, width, 5, 5), BACKGROUND)
+    });
+    type_text(&setup, PASSWORD);
+    let status = setup.command("wtype").args(["-k", "Return"]).status().expect("wtype runs");
+    assert!(status.success(), "wtype -k Return ends with {status}");
+    let unlocked =
+        session.hints.recv_timeout(Duration::from_secs(5)).expect("the hint is false after the second unlock");
+    assert!(!unlocked, "the hint after the second unlock is `false`");
+    wait_for_picture(&setup, &output, &probe, "the window is back after the second unlock", |width, data| {
+        red_centre(width, data)
+    });
+    drop(shell);
+    drop(window);
+    drop(setup);
+    remove_test_dir(&base);
+}

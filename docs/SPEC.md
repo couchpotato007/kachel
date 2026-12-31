@@ -834,7 +834,8 @@ stale tree is refused (ideas from the rune framework, `.scratch/recherche.md`). 
   session stays locked throughout: a parent process starts the lock again.
 - `kachel lock [DIR] --headless --fake lock=FILE` is the run for tests and agents, with the inspector; a display refuses fakes, the inspector
   and `--backend` (E0010).
-- `kachel/lock` has `screen(f)`, `check(password, callback)` and `linger(time)` (the leaving motion, at most 1 s), only inside `kachel lock` (E0518).
+- `kachel/lock` has `screen(f)`, `check(password, callback)` and `linger(time)` (the leaving motion, at most 1 s), only inside `kachel lock` (E0518);
+  `start(program)` is for a shell: niri starts `kachel lock PROGRAM`, so the lock outlives the shell.
 
 ## 12. Shell domain after M2 (provisional)
 
