@@ -1,0 +1,59 @@
+# The bar holds a delay of logind while `lock_before_suspend` is on (#313, ADR 0118, `examples/bar/sleep/sleep.kl`). The fake clock
+# counts from the start of the run. The fake logind sends each signal and each LockedHint change at its time (`dbus.json`):
+# 1 s PrepareForSleep(true), 3 s LockedHint true, 5 s PrepareForSleep(false), 7 s true, 9 s false, 11 s LockedHint false, 13 s true,
+# 15 s false, 17 s true, 19 s false, 23 s true. The steps read between the events (the fake clock of the run is about half a second
+# ahead of the steps' own count, so each step lies at least 0.9 s from an event). A fake log entry is what niri or logind got;
+# `DbusHoldFd` is a held descriptor, `DbusReleaseFd` a released one, and a log of `Inhibit` has the call and its descriptor.
+
+# 1. The start: one Inhibit with exactly these four arguments, and the descriptor is held once.
+step:start . [0].DbusCall.bus = "system"
+step:start . [0].DbusCall.service = "org.freedesktop.login1"
+step:start . [0].DbusCall.path = "/org/freedesktop/login1"
+step:start . [0].DbusCall.interface = "org.freedesktop.login1.Manager"
+step:start . [0].DbusCall.method = "Inhibit"
+step:start . [0].DbusCall.args[0].Str = "sleep"
+step:start . [0].DbusCall.args[1].Str = "Kachel"
+step:start . [0].DbusCall.args[2].Str = "Locks the session before the computer sleeps"
+step:start . [0].DbusCall.args[3].Str = "delay"
+step:start . [1].DbusHoldFd.method = "Inhibit"
+step:start . [2] = absent
+step:held_1 . [0].DbusHoldFd.method = "Inhibit"
+step:held_1 . [1] = absent
+# 2. PrepareForSleep(true) at 1 s: the lock is spawned once, and the delay stays held until the session is locked. Nothing is released.
+step:lock_once . . = [{"Spawn":{"command":["kachel","lock","--","lock"]}}]
+step:release_0 . . = []
+# 3. LockedHint true at 3 s: the delay is released once; the lock is not spawned again.
+step:release_locked . [0].DbusReleaseFd.method = "Inhibit"
+step:release_locked . [1] = absent
+step:lock_still . . = [{"Spawn":{"command":["kachel","lock","--","lock"]}}]
+# 4. PrepareForSleep(false) at 5 s: the delay is taken again, held once more, and no notification comes.
+step:held_2 . [1].DbusHoldFd.method = "Inhibit"
+step:held_2 . [2] = absent
+# 5. PrepareForSleep(true) at 7 s while the session is locked: the delay is released at once, and no lock is spawned.
+step:release_2 . [1].DbusReleaseFd.method = "Inhibit"
+step:release_2 . [2] = absent
+step:lock_locked . . = [{"Spawn":{"command":["kachel","lock","--","lock"]}}]
+# 6. PrepareForSleep(false) at 9 s: taken again (the third hold).
+step:held_3 . [2].DbusHoldFd.method = "Inhibit"
+step:held_3 . [3] = absent
+# 7. Too slow: LockedHint is false at 11 s; PrepareForSleep(true) at 13 s spawns the lock, and nothing is released.
+step:lock_slow . . = [{"Spawn":{"command":["kachel","lock","--","lock"]}},{"Spawn":{"command":["kachel","lock","--","lock"]}}]
+# PrepareForSleep(false) at 15 s: the lock did not come in time, so the computer tells it once; the delay stays held, no second Inhibit.
+step:notify_slow . [0].DbusCall.args[3].Str = "The computer slept before it was locked"
+step:notify_slow . [0].DbusCall.args[4].Str = "The lock screen took longer than the system waits"
+step:notify_slow . [1] = absent
+step:held_slow . [3] = absent
+step:release_slow . [2] = absent
+
+# 8. The setting is switched off in the settings window: the held delay is released at once.
+step:release_off . [2].DbusReleaseFd.method = "Inhibit"
+step:release_off . [3] = absent
+# The announced suspends at 17 s and the wake-up at 19 s do nothing while the setting is off: no lock, and no delay is taken.
+step:lock_off . . = [{"Spawn":{"command":["kachel","lock","--","lock"]}},{"Spawn":{"command":["kachel","lock","--","lock"]}}]
+step:held_off . [3] = absent
+# 9. Switched on again: the delay is taken once more.
+step:held_on . [3].DbusHoldFd.method = "Inhibit"
+step:held_on . [4] = absent
+
+# 10. "Keep awake" on (`kachel call session keep_awake`): a suspend announced at 23 s still locks the session.
+step:lock_keep . . = [{"Spawn":{"command":["kachel","lock","--","lock"]}},{"Spawn":{"command":["kachel","lock","--","lock"]}},{"Spawn":{"command":["kachel","lock","--","lock"]}}]

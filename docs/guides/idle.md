@@ -56,7 +56,8 @@ end
 The sample bar has the whole of it (`examples/bar/stages/stages.kl`): three stages with times of their own on battery and on mains, all
 off until the user turns them on in the settings, and "Keep awake", which pauses them: a tile of the control center, a cup in the bar
 while it is on, and `kachel call session keep_awake`. A rule that chooses between two times reads both sources before it chooses, so
-both counts run and a change of the power supply acts at once.
+both counts run and a change of the power supply acts at once. To lock before every suspend, not only after idleness, see
+`kachel doc guide lock`, "Before a suspend".
 
 ## The fake
 

@@ -64,6 +64,20 @@ The sample bar (`examples/bar/session/session.kl`, lock screen in `examples/bar/
 
 When the session is not locked 5 s after the start, the bar shows an urgent notification.
 
+## Before a suspend
+
+A shell can lock the session before the computer sleeps, also when the lid is closed (ADR 0118). It holds a *delay* of logind: a
+descriptor that `Inhibit` answers (`kachel doc guide dbus`). At the signal `PrepareForSleep(true)` it starts the lock, and when
+`LockedHint` is true it releases the delay, and the computer sleeps. After waking, `PrepareForSleep(false)`, it takes a new one.
+
+The sample bar has this as a package (`examples/bar/sleep/sleep.kl`), switched on by "Lock on suspend" in its settings; it is off by
+default. Two limits:
+
+- logind waits for a limited time, 5 s by default (`InhibitDelayMaxSec` in `logind.conf`). A lock that is slower is overtaken; the bar
+  tells it after waking.
+- It needs the running shell. A hot reload closes the delay, and the new run takes one at once; a suspend in just that moment does
+  not wait for the lock.
+
 ## The package `kachel/lock`
 
 `kachel/lock` gives a lock program three actions (and a shell `start`, see above). The fallback is such a program too:

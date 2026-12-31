@@ -1,0 +1,134 @@
+import "kachel/dbus"
+import "kachel/lock"
+import "kachel/shell"
+import "std/array"
+import "std/option"
+
+import "session"
+
+import "settings"
+
+-- Locks the session before the computer sleeps (#313, ADR 0118): while the setting `lock_before_suspend` is on, the bar holds a
+-- delay of logind (ADR 0116). Before a suspend, or a lid that closes, logind tells `PrepareForSleep(true)`; the bar starts the
+-- lock and releases the delay when `LockedHint` says the session is locked (ADR 0117). logind waits for a delay only for a short
+-- time (5 s by default), so a lock that is slower is overtaken by the suspend: the delay stays held, and the bar tells that the
+-- computer slept before it was locked. After the wake-up (`PrepareForSleep(false)`) the delay is taken again. The closed lid is
+-- covered too, since logind announces the sleep for it the same way. "Keep awake" is not read here: a suspend of the idle stages
+-- (`stages/stages.kl`) goes through this lock as any other suspend, since the stages suspend through logind as well.
+
+--- The delay of logind that the bar holds, or None when it holds none (no setting, or a suspend is under way).
+state held: Option[dbus.Value] = None
+--- A suspend was announced and the session is not locked yet.
+state waiting = false
+
+--- Asks logind for a delay before a suspend. The answer holds it only when the setting is on and no delay is held yet: a
+--- switch that went off or on again while the answer was under way does not take a second one. A refused answer is told:
+--- an answer that comes too late for a suspend (`OperationInProgress`) and a logind that is not there are one line in the log,
+--- since `take` comes again at the next wake-up or when logind appears.
+fn take()
+  if settings.current().lock_before_suspend and option.is_none(held) then
+    dbus.call(session.manager(), "Inhibit",
+      [dbus.Str("sleep"), dbus.Str("Kachel"), dbus.Str("Locks the session before the computer sleeps"), dbus.Str("delay")],
+      fn(res) inhibited(res) end)
+  end
+end
+
+--- The answer of `Inhibit`: the descriptor is held, when it is still wanted; the other descriptors close with the callback.
+fn inhibited(res: Result[[dbus.Value], dbus.Error])
+  match res
+    Ok(values) => if len(values) > 0 then keep(values[0]) end
+    Err(e) => refused(e)
+  end
+end
+
+fn keep(v: dbus.Value)
+  if settings.current().lock_before_suspend and option.is_none(held) then
+    if dbus.hold(v) then held = Some(v) end
+  end
+end
+
+fn refused(e: dbus.Error)
+  if e.name == "org.freedesktop.login1.OperationInProgress" or e.name == "org.freedesktop.DBus.Error.ServiceUnknown" then
+    print("sleep: no delay before a suspend: {e.message}")
+  else
+    session.notify("The session will not be locked before a suspend", e.message, "dialog-warning", 2)
+  end
+end
+
+--- Releases the delay when one is held.
+fn let_go()
+  match held
+    Some(v) => do
+      dbus.release(v)
+      held = None
+    end
+    None => ()
+  end
+end
+
+--- A suspend is announced: with the delay held, the session is locked now, or it is released at once when it is locked already.
+fn announced()
+  if option.is_some(held) then
+    if session.locked() == Some(true) then
+      let_go()
+    else
+      waiting = true
+      lock.start("lock")
+    end
+  end
+end
+
+--- The computer wakes up: a lock that did not come in time is told; the delay is taken again.
+fn woke()
+  if waiting then
+    waiting = false
+    if session.locked() != Some(true) then
+      session.notify("The computer slept before it was locked", "The lock screen took longer than the system waits", "dialog-warning", 2)
+    end
+  end
+  take()
+end
+
+fn sleeping(signal: dbus.Signal)
+  if len(signal.args) > 0 then
+    match dbus.as_bool(signal.args[0])
+      Some(true) => announced()
+      Some(false) => woke()
+      None => ()
+    end
+  end
+end
+
+--- The session is locked: a suspend that waited for the lock goes on, and the delay is released.
+fn locked_now()
+  if waiting then
+    waiting = false
+    let_go()
+  end
+end
+
+--- The setting is switched: on takes a delay, off releases it, and a suspend that is announced then does nothing.
+fn switched(on: bool)
+  if on then
+    take()
+  else
+    let_go()
+    waiting = false
+  end
+end
+
+--- Follows the setting and logind: the delay is held while the setting is on, and taken again when logind appears on the system
+--- bus. A hot reload closed the held descriptor, so `held` is None at the start; `waiting` stays. Call it in `main`, after `stages.start`.
+pub fn start()
+  held = None
+  -- The signals are followed before the first delay is asked for: an answer that comes at once has the signals of the sleep
+  -- behind it, and a suspend that is announced after the answer is seen.
+  dbus.on_signal({bus = dbus.System, service = "org.freedesktop.login1", path = "/org/freedesktop/login1",
+    interface = "org.freedesktop.login1.Manager", name = "PrepareForSleep"},
+    fn(signal) sleeping(signal) end)
+  shell.on_change(fn() session.locked() == Some(true) end, fn(locked) if locked then locked_now() end end)
+  shell.on_change(fn() settings.current().lock_before_suspend end, fn(on) switched(on) end)
+  shell.on_change(fn() array.contains(dbus.names(dbus.System), "org.freedesktop.login1") end,
+    fn(present) if present then take() end end)
+  take()
+end

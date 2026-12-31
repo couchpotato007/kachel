@@ -104,6 +104,13 @@
        "Suspend": {
         "answer": []
        },
+       "Inhibit": {
+        "answer": [
+         {
+          "Fd": 0
+         }
+        ]
+       },
        "Reboot": {
         "answer": []
        },

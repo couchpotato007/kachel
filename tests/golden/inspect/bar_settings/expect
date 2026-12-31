@@ -9,6 +9,8 @@ step:t0 #battery-symbol props.paint[0].Shader.params.color = "#f38ba8ff"
 step:log_warnings . [0].DbusCall.args[3].Str = "Battery low"
 step:log_warnings . [0].DbusCall.args[4].Str = "84% left, 2:05 h"
 step:log_warnings . [1] = absent
+# With the default the bar holds no delay of logind before a suspend (#313): no Inhibit is called.
+step:log_inhibit . . = []
 
 # The window (#306): `kachel call settings toggle` opens one window, 360 x 300 logical px, titled Settings, with the app id of
 # the settings. Its rows show the file: 90 %, 5 % and 5 s (the toast default).
@@ -83,6 +85,12 @@ step:stage_tree #settings-battery-suspend-less props.opacity = 0.4
 step:stage_tree #settings-mains-screens props.text = "15 min"
 step:stage_tree #settings-mains-screens-less props.opacity = 1.0
 step:files_stage . [36].WriteFile.text = "{\n  \"clock\": \"12h\",\n  \"toast_seconds\": 9,\n  \"battery_low\": 90,\n  \"battery_very_low\": 89,\n  \"battery_suspend_minutes\": 20,\n  \"mains_screens_off\": true\n}\n"
+# The switch "Lock on suspend" in the settings window (#313): it goes on, the file gets the switch, and the bar takes the delay of
+# logind: one Inhibit, and its descriptor is held.
+step:files_lock . [37].WriteFile.text = "{\n  \"clock\": \"12h\",\n  \"toast_seconds\": 9,\n  \"battery_low\": 90,\n  \"battery_very_low\": 89,\n  \"battery_suspend_minutes\": 20,\n  \"mains_screens_off\": true,\n  \"lock_before_suspend\": true\n}\n"
+step:inhibit_on . [0].DbusCall.method = "Inhibit"
+step:inhibit_on . [1].DbusHoldFd.method = "Inhibit"
+step:inhibit_on . [2] = absent
 # Escape closes the window; the call opens a window, the same call closes it.
 step:escape_tree . surfaces.window-1 = absent
 step:toggle_open_tree . surfaces.window-2.root.props.app_id = "kachel.settings"

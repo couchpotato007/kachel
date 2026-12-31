@@ -13,12 +13,15 @@ use std::os::fd::{AsRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::Stdio;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use common::bus::{line_starting, run_streaming, run_streaming_mode, run_streaming_on, wait_until, PrivateBus};
+use common::bus::{
+    line_starting, run_streaming, run_streaming_mode, run_streaming_on, wait_until, PrivateBus, Running,
+};
 use common::{WithBackend, NO_BUS};
 use zbus::export::futures_core::Stream;
 use zbus::wire::{Array, Dict, Signature, Structure, Variant};
@@ -2974,4 +2977,387 @@ end
     assert_ne!(flags & 0o2000000, 0, "the held descriptor has O_CLOEXEC: flags {flags:o}");
     assert_eq!(line_within(&lines, "end", Duration::from_secs(10)), "end");
     assert!(child.wait().expect("kachel ends").success());
+}
+
+// The lock before a suspend (#313, ADR 0118, `examples/bar/sleep/sleep.kl`) on a private bus. The program is the real packages
+// `sleep`, `session` and `settings` of `examples/bar`, copied in by `include_str!` (never a second version). The logind of the
+// test answers `Inhibit` with a pipe, `GetSession`, `Properties.Get` of `LockedHint`, and it sends the signals of logind from
+// its own connection, which owns the name. `kachel lock` must not run: the fake niri logs the spawn, the directory of the
+// program holds a stub `kachel` that is the only thing on PATH, and NIRI_SOCKET is removed.
+
+const LOGIND_MANAGER: &str = "/org/freedesktop/login1";
+const LOGIND_SESSION: &str = "/org/freedesktop/login1/session/_32";
+
+/// The packages of the program, as `examples/bar` has them.
+const SLEEP_PACKAGE: &str = include_str!("../../../examples/bar/sleep/sleep.kl");
+const SESSION_PACKAGE: &str = include_str!("../../../examples/bar/session/session.kl");
+const SETTINGS_PACKAGE: &str = include_str!("../../../examples/bar/settings/settings.kl");
+
+/// The outputs of the fake niri: a bar is shown on each of them.
+const SLEEP_NIRI: &str = r#"{"outputs": {"DP-1": {"name": "DP-1", "make": "Acme", "model": "One", "modes": [], "current_mode": null, "is_custom_mode": false, "vrr_supported": false, "vrr_enabled": false, "logical": {"x": 0, "y": 0, "width": 1920, "height": 1080, "scale": 1.0, "transform": "Normal"}}}, "workspaces": [], "windows": [], "events": []}"#;
+
+/// The program with its edition: a reload is an edit of the file, and the edition says which run printed a line.
+fn sleep_main(edition: u32) -> String {
+    format!(
+        r#"import "kachel/shell"
+import "session"
+import "settings"
+import "sleep"
+
+component Bar()
+  Text {{ text = "bar" }}
+end
+
+pub fn main()
+  print("started {edition}")
+  settings.read()
+  session.start()
+  sleep.start()
+  shell.each_output(fn(o) shell.bar({{output = o.name, anchor = Top, height = 40px}}, Bar {{}}) end)
+end
+"#
+    )
+}
+
+/// A directory for a program of the sleep tests, with the packages, the setting on, the fake niri and the stub `kachel`.
+fn sleep_program(name: &str) -> PathBuf {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("dbus_sleep_{name}_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    for sub in ["sleep", "session", "settings", "config/kachel-bar", "stub"] {
+        fs::create_dir_all(dir.join(sub)).expect("the directory is made");
+    }
+    fs::write(dir.join("sleep/sleep.kl"), SLEEP_PACKAGE).expect("the package is written");
+    fs::write(dir.join("session/session.kl"), SESSION_PACKAGE).expect("the package is written");
+    fs::write(dir.join("settings/settings.kl"), SETTINGS_PACKAGE).expect("the package is written");
+    fs::write(dir.join("config/kachel-bar/settings.json"), "{\n  \"lock_before_suspend\": true\n}\n")
+        .expect("the setting is written");
+    fs::write(dir.join("niri.json"), SLEEP_NIRI).expect("the fake niri is written");
+    // A `kachel` on PATH that writes its arguments to a file: a spawn that gets past the fake would show there.
+    let stub = dir.join("stub/kachel");
+    fs::write(&stub, format!("#!/bin/sh\necho \"$@\" >> {}\n", dir.join("stub-ran.txt").display())).expect("the stub");
+    fs::set_permissions(&stub, <fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o755))
+        .expect("the stub is executable");
+    write_sleep_main(&dir, 1);
+    dir
+}
+
+/// Writes the program of edition `edition`: an edit of the file that the run reloads.
+fn write_sleep_main(dir: &Path, edition: u32) {
+    fs::write(dir.join("main.kl"), sleep_main(edition)).expect("the program is written");
+}
+
+/// Runs the program of `dir` on `bus` (the session and the system bus of the test), with the fake niri and its log.
+fn run_sleep(dir: &Path, bus: &str) -> (Running, mpsc::Receiver<String>) {
+    let errors = fs::File::create(dir.join("stderr.txt")).expect("the stderr file is made");
+    let mut child = common::kachel()
+        .args([
+            "run",
+            "--real",
+            "dbus",
+            "--headless",
+            "--fake",
+            "niri=niri.json",
+            "--fake-log",
+            "actions.jsonl",
+            "main.kl",
+        ])
+        .env("DBUS_SESSION_BUS_ADDRESS", bus)
+        .env("DBUS_SYSTEM_BUS_ADDRESS", bus)
+        .env("XDG_CONFIG_HOME", dir.join("config"))
+        .env("PATH", dir.join("stub"))
+        .current_dir(dir)
+        .stdout(std::process::Stdio::piped())
+        .stderr(errors)
+        .spawn()
+        .expect("kachel runs");
+    let stdout = child.stdout.take().expect("the stdout is piped");
+    let (lines_tx, lines) = mpsc::channel();
+    thread::spawn(move || {
+        for line in std::io::BufRead::lines(std::io::BufReader::new(stdout)).map_while(Result::ok) {
+            if lines_tx.send(line).is_err() {
+                return;
+            }
+        }
+    });
+    (Running(child), lines)
+}
+
+/// The lines of the fake niri log that start with `prefix`.
+fn niri_lines(dir: &Path, prefix: &str) -> Vec<String> {
+    fs::read_to_string(dir.join("actions.jsonl"))
+        .unwrap_or_default()
+        .lines()
+        .filter(|line| line.starts_with(prefix))
+        .map(str::to_string)
+        .collect()
+}
+
+/// Waits, for at most 5 s on the real clock, until `condition` holds; `what` names the thing waited for.
+fn within_5s(what: &str, condition: impl Fn() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !condition() {
+        assert!(Instant::now() < deadline, "{what} did not happen within 5 s");
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Serves logind on `bus` for the sleep tests: the Manager (`GetSession`, `Inhibit`) and the session's `LockedHint` (read
+/// through `Properties.Get`). `Inhibit` answers the write end of a pipe, whose read end goes to `readers`; while `refuse` is
+/// set it answers `OperationInProgress`. The connection of the service comes back, so that the test sends the signals of
+/// logind from the connection that owns the name. Ready when this returns.
+fn start_sleep_logind(
+    bus: &PrivateBus,
+    readers: mpsc::Sender<fs::File>,
+    locked: Arc<AtomicBool>,
+    refuse: Arc<AtomicBool>,
+) -> Connection {
+    let address = bus.address.clone();
+    let (ready, started) = mpsc::channel();
+    thread::spawn(move || {
+        zbus::block_on(async move {
+            let connection =
+                zbus::connection::Builder::address(address.as_str()).build().await.expect("logind connects");
+            let owned: (String, u32) = ("org.freedesktop.login1".to_string(), 0);
+            connection
+                .call_method(
+                    Some("org.freedesktop.DBus"),
+                    "/org/freedesktop/DBus",
+                    Some("org.freedesktop.DBus"),
+                    "RequestName",
+                    &owned,
+                )
+                .await
+                .expect("logind owns its name");
+            ready.send(connection.clone()).expect("the test waits for logind");
+            let mut stream = MessageStream::from(&connection);
+            while let Some(message) = poll_fn(|cx| Pin::new(&mut stream).poll_next(cx)).await {
+                let Ok(message) = message else { return };
+                if message.message_type() != zbus::message::Type::MethodCall {
+                    continue;
+                }
+                let header = message.header();
+                let interface = header.interface().map(|i| i.to_string()).unwrap_or_default();
+                let member = header.member().map(|m| m.to_string()).unwrap_or_default();
+                match (interface.as_str(), member.as_str()) {
+                    ("org.freedesktop.login1.Manager", "GetSession") => {
+                        let path = zbus::ObjectPath::try_from(LOGIND_SESSION).expect("a path");
+                        connection.reply(&header, &path).await.expect("the session is answered");
+                    }
+                    ("org.freedesktop.login1.Manager", "Inhibit") if refuse.load(Ordering::SeqCst) => {
+                        connection
+                            .reply_error(&header, "org.freedesktop.login1.OperationInProgress", &"a suspend is running")
+                            .await
+                            .expect("the error is sent");
+                    }
+                    ("org.freedesktop.login1.Manager", "Inhibit") => {
+                        let (read, write) = std::io::pipe().expect("the pipe is made");
+                        readers.send(fs::File::from(OwnedFd::from(read))).expect("the test takes the read end");
+                        connection
+                            .reply(&header, &zbus::wire::Fd::from(OwnedFd::from(write)))
+                            .await
+                            .expect("the descriptor is sent");
+                    }
+                    ("org.freedesktop.DBus.Properties", "Get") => {
+                        let (_, name): (String, String) = message.body().deserialize().expect("Get takes (s, s)");
+                        if name == "LockedHint" {
+                            let value = zbus::Variant::from(locked.load(Ordering::SeqCst));
+                            connection.reply(&header, &value).await.expect("LockedHint is answered");
+                        } else {
+                            connection
+                                .reply_error(&header, "org.freedesktop.DBus.Error.UnknownProperty", &"no such property")
+                                .await
+                                .expect("the error is sent");
+                        }
+                    }
+                    _ => {
+                        connection
+                            .reply_error(&header, "org.freedesktop.DBus.Error.UnknownMethod", &"no such method")
+                            .await
+                            .expect("the error is sent");
+                    }
+                }
+            }
+        });
+    });
+    started.recv_timeout(Duration::from_secs(2)).expect("logind is ready within 2 s")
+}
+
+/// Sends `PrepareForSleep(going)` of logind from its connection.
+fn prepare_for_sleep(logind: &Connection, going: bool) {
+    zbus::block_on(logind.emit_signal(
+        None::<&str>,
+        LOGIND_MANAGER,
+        "org.freedesktop.login1.Manager",
+        "PrepareForSleep",
+        &(going,),
+    ))
+    .expect("the signal is sent");
+}
+
+/// Sends the change of `LockedHint` of the session as `PropertiesChanged`, with its new value.
+fn locked_hint_changed(logind: &Connection, locked: bool) {
+    let changed: std::collections::HashMap<&str, zbus::Variant> =
+        std::collections::HashMap::from([("LockedHint", zbus::Variant::from(locked))]);
+    zbus::block_on(logind.emit_signal(
+        None::<&str>,
+        LOGIND_SESSION,
+        "org.freedesktop.DBus.Properties",
+        "PropertiesChanged",
+        &("org.freedesktop.login1.Session", changed, Vec::<&str>::new()),
+    ))
+    .expect("the change is sent");
+}
+
+/// Serves `org.freedesktop.Notifications` on `bus`: each summary and body of a notification goes to the returned channel,
+/// and the program's notifications are answered. Ready when this returns.
+fn start_notifications(bus: &PrivateBus) -> mpsc::Receiver<(String, String)> {
+    let address = bus.address.clone();
+    let (sent, notes) = mpsc::channel();
+    let (ready, started) = mpsc::channel();
+    thread::spawn(move || {
+        zbus::block_on(async move {
+            let connection =
+                zbus::connection::Builder::address(address.as_str()).build().await.expect("the notifications connect");
+            let owned: (String, u32) = ("org.freedesktop.Notifications".to_string(), 0);
+            connection
+                .call_method(
+                    Some("org.freedesktop.DBus"),
+                    "/org/freedesktop/DBus",
+                    Some("org.freedesktop.DBus"),
+                    "RequestName",
+                    &owned,
+                )
+                .await
+                .expect("the notifications own their name");
+            ready.send(()).expect("the test waits for the notifications");
+            let mut stream = MessageStream::from(&connection);
+            while let Some(message) = poll_fn(|cx| Pin::new(&mut stream).poll_next(cx)).await {
+                let Ok(message) = message else { return };
+                if message.message_type() != zbus::message::Type::MethodCall {
+                    continue;
+                }
+                let header = message.header();
+                if header.member().map(|m| m.to_string()).as_deref() != Some("Notify") {
+                    continue;
+                }
+                type Notify = (
+                    String,
+                    u32,
+                    String,
+                    String,
+                    String,
+                    Vec<String>,
+                    std::collections::HashMap<String, zbus::OwnedVariant>,
+                    i32,
+                );
+                let (_, _, _, summary, body, _, _, _): Notify =
+                    message.body().deserialize().expect("Notify has its eight arguments");
+                sent.send((summary, body)).expect("the test takes the notification");
+                connection.reply(&header, &1u32).await.expect("the notification is answered");
+            }
+        });
+    });
+    started.recv_timeout(Duration::from_secs(2)).expect("the notifications are ready within 2 s");
+    notes
+}
+
+/// The order of a suspend (#313): the Inhibit, the lock on `PrepareForSleep(true)`, the release when the session is locked, and
+/// the delay taken again after the wake-up.
+#[test]
+fn a_suspend_locks_the_session_first_and_the_delay_is_taken_again_after_the_wake_up() {
+    let bus = PrivateBus::start();
+    let (readers, taken) = mpsc::channel();
+    let locked = Arc::new(AtomicBool::new(false));
+    let logind = start_sleep_logind(&bus, readers, locked.clone(), Arc::new(AtomicBool::new(false)));
+    let _notes = start_notifications(&bus);
+    let dir = sleep_program("order");
+    let (mut child, lines) = run_sleep(&dir, &bus.address);
+    let first = taken.recv_timeout(Duration::from_secs(5)).expect("logind got the first Inhibit");
+    let first_eof = eof_of(first);
+    assert_eq!(line_within(&lines, "started 1", Duration::from_secs(5)), "started 1");
+    // Asleep: the lock is spawned, and the delay is still held (its pipe has no end of file).
+    prepare_for_sleep(&logind, true);
+    within_5s("the lock is spawned", || !niri_lines(&dir, "{\"Spawn\"").is_empty());
+    assert!(first_eof.try_recv().is_err(), "the delay is held until the session is locked");
+    assert_eq!(niri_lines(&dir, "{\"Spawn\"").len(), 1, "one lock");
+    assert!(niri_lines(&dir, "{\"Spawn\"")[0].contains("\"kachel\",\"lock\""), "the spawn is `kachel lock`");
+    // The session is locked: the delay is released, and the pipe ends.
+    locked.store(true, Ordering::SeqCst);
+    locked_hint_changed(&logind, true);
+    first_eof.recv_timeout(Duration::from_secs(5)).expect("the lock releases the delay");
+    // The wake-up takes the delay again, and no second lock is spawned.
+    prepare_for_sleep(&logind, false);
+    let second = taken.recv_timeout(Duration::from_secs(5)).expect("logind got the second Inhibit after the wake-up");
+    let _second_eof = eof_of(second);
+    assert_eq!(niri_lines(&dir, "{\"Spawn\"").len(), 1, "still one lock");
+    assert!(!dir.join("stub-ran.txt").exists(), "the stub `kachel` never ran");
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// An edit of the program reloads it: the delay of the old run ends (its pipe gets its end of file), and the new run takes
+/// a delay of its own at once (#313, ADR 0116: a reload closes the held descriptors).
+#[test]
+fn an_edit_that_reloads_the_program_closes_the_delay_and_the_new_run_takes_one() {
+    let bus = PrivateBus::start();
+    let (readers, taken) = mpsc::channel();
+    let _logind = start_sleep_logind(&bus, readers, Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+    let dir = sleep_program("reload");
+    let (mut child, lines) = run_sleep(&dir, &bus.address);
+    let first = taken.recv_timeout(Duration::from_secs(5)).expect("logind got the first Inhibit");
+    let first_eof = eof_of(first);
+    assert_eq!(line_within(&lines, "started 1", Duration::from_secs(5)), "started 1");
+    // The watch of the project starts with the first frame: the edit comes after it (as the other reload tests do).
+    thread::sleep(Duration::from_millis(500));
+    write_sleep_main(&dir, 2);
+    first_eof.recv_timeout(Duration::from_secs(5)).expect("the reload closes the delay of the old run");
+    assert_eq!(line_within(&lines, "started 2", Duration::from_secs(5)), "started 2");
+    let _second = taken.recv_timeout(Duration::from_secs(5)).expect("the new run takes a delay of its own");
+    assert_eq!(niri_lines(&dir, "{\"Spawn\"").len(), 0, "no suspend is announced, so no lock");
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// A reload between the announcement and the wake-up: the new run's Inhibit is refused with `OperationInProgress` (a suspend is
+/// running). That is one line of the log, and no notification. After the wake-up the delay is taken again, and no notification
+/// tells the refusal.
+#[test]
+fn a_reload_during_a_suspend_is_refused_once_quietly_and_takes_the_delay_after_the_wake_up() {
+    let bus = PrivateBus::start();
+    let (readers, taken) = mpsc::channel();
+    let locked = Arc::new(AtomicBool::new(false));
+    let refuse = Arc::new(AtomicBool::new(false));
+    let logind = start_sleep_logind(&bus, readers, locked.clone(), refuse.clone());
+    let notes = start_notifications(&bus);
+    let dir = sleep_program("refused");
+    let (mut child, lines) = run_sleep(&dir, &bus.address);
+    let first = taken.recv_timeout(Duration::from_secs(5)).expect("logind got the first Inhibit");
+    let first_eof = eof_of(first);
+    assert_eq!(line_within(&lines, "started 1", Duration::from_secs(5)), "started 1");
+    prepare_for_sleep(&logind, true);
+    within_5s("the lock is spawned", || !niri_lines(&dir, "{\"Spawn\"").is_empty());
+    // The suspend is running: the next Inhibit is refused, and the edit reloads the program.
+    refuse.store(true, Ordering::SeqCst);
+    thread::sleep(Duration::from_millis(500));
+    write_sleep_main(&dir, 2);
+    first_eof.recv_timeout(Duration::from_secs(5)).expect("the reload closes the delay of the old run");
+    assert_eq!(line_within(&lines, "started 2", Duration::from_secs(5)), "started 2");
+    assert!(
+        line_within(&lines, "sleep: no delay before a suspend", Duration::from_secs(5))
+            .contains("a suspend is running"),
+        "the refusal is one line of the log"
+    );
+    // The session is locked before the wake-up, and the wake-up takes the delay again.
+    refuse.store(false, Ordering::SeqCst);
+    locked.store(true, Ordering::SeqCst);
+    locked_hint_changed(&logind, true);
+    prepare_for_sleep(&logind, false);
+    let _second = taken.recv_timeout(Duration::from_secs(5)).expect("the wake-up takes the delay again");
+    // Nothing was notified: a notification would have come on the bus before the Inhibit of the wake-up.
+    assert!(
+        notes.recv_timeout(Duration::from_millis(300)).is_err(),
+        "no notification tells the refusal or the wake-up"
+    );
+    let _ = child.kill();
+    let _ = child.wait();
 }

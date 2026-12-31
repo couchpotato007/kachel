@@ -826,4 +826,8 @@ reload keeps the watches (guide `idle`).
 Done: #312 (branch `m15-312`): the sample bar locks, switches the screens off and suspends after times without input, on battery and on
 mains, all off until the user turns them on in the settings window. "Keep awake" pauses them (tile of the control center, cup in the
 bar, `kachel call session keep_awake`). `niri.power_off_monitors()` is new. ADR 0118 "Built (#312)", guide `docs/guides/idle.md`;
-golden `inspect/bar_idle`. Next: #313, the lock before a suspend.
+golden `inspect/bar_idle`.
+Done: #313 (branch `m15-313`): the sample bar locks the session before a suspend, also for the closed lid, when "Lock on suspend" is on in
+the settings (off by default). It holds a delay of logind and releases it when the session is locked; a lock that was too slow is told
+after waking. ADR 0118 "Built (#313)", guide `docs/guides/lock.md` ("Before a suspend"); golden `inspect/bar_sleep`, three tests on a private
+bus in `tests/dbus.rs`. Next: #314, review, measurements and the user's acceptance.

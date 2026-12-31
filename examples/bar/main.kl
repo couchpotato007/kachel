@@ -10,6 +10,7 @@ import "network"
 import "power"
 import "session"
 import "settings"
+import "sleep"
 import "stages"
 import "std/option"
 import "std/array"
@@ -47,6 +48,8 @@ pub fn main()
   session.start()
   -- The stages of idleness (#312, `stages/stages.kl`): lock, screens off and suspend after their times, when the user turns them on.
   stages.start(power_answered)
+  -- The session locks before a suspend (#313, `sleep/sleep.kl`): a delay of logind, held while the setting is on.
+  sleep.start()
   -- A new toast time is for the toasts that come; the ones on the screen keep their end.
   shell.on_change(fn() settings.current().toast_seconds end, fn(_) notifications.start(notification_options()) end)
   shell.on_change(fn() settings.current().bar end, fn(_) move_bars(bar_anchor()) end)
