@@ -842,7 +842,7 @@ Found there and fixed (branch `m15-unlock-red`): the screen flashed red on each 
 
 ## M16 to M18 planned
 Settled with the user in a grilling session (2026-12-31); ADR 0121 to 0123, SPEC 10.15 and 13. Spec issues: M16 #316 (tickets #317 to #333), M17
-#334, M18 #335 (tickets later).
+#334, M18 #335. The specs of M17 and M18 are drafts: the user reviews them in a grilling session after M16, and the tickets come after that.
 - **M16 "System services":** network, Bluetooth and power are built in with all their system settings; cards and profiles in `kachel/audio`.
 - **M17 "System capabilities":** `kachel/system`, `kachel/nightlight`, `kachel/polkit`, `kachel/settings`, `std/http`, DDC/CI, time and language.
 - **M18 "Validation shell":** `prompt/`, written from the documentation alone. Scope and look:
