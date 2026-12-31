@@ -1839,7 +1839,7 @@ fn kachel_audio_on_the_private_pipewire_shows_its_devices_and_a_volume_set_from_
 }
 
 /// A bar of `kachel/audio` sets (#288): a click on `set` sets the volume of the default output to 0.45, and `result` shows
-/// what the set answered.
+/// what the set answered. `present` tells when PipeWire has named a default output, so that the click has one to set.
 const AUDIO_SET_BAR: &str = r#"import "kachel/shell"
 import "kachel/audio"
 
@@ -1863,6 +1863,7 @@ component Panel()
       Text { id = "set_label", text = "set" },
     },
     Text { id = "result", text = last },
+    Text { id = "present", text = match audio.output() Some(_) => "yes" None => "no" end },
   }
 end
 "#;
@@ -1879,7 +1880,7 @@ fn kachel_audio_sets_a_volume_that_wpctl_reads_on_the_private_pipewire() {
     let setup = PrivatePipewire::start(&dir);
     let app = audio_app(&dir, AUDIO_SET_BAR);
     let (socket, _run) = setup.run(&app, &["--real", "audio"]);
-    wait_for_text(&socket, "result", |text| text == "-");
+    wait_for_text(&socket, "present", |text| text == "yes");
 
     let click = Command::new(KACHEL)
         .arg("inspect")

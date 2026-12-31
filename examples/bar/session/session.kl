@@ -14,8 +14,8 @@ import "std/time"
 --- The object path of the user's session, as logind names it; empty until it is found (or when there is no logind).
 state path = ""
 
---- The service and the interfaces of logind, on the system bus.
-fn manager(): dbus.Target
+--- The service and the interfaces of logind, on the system bus (`sleep/sleep.kl` asks for the delay of a suspend there).
+pub fn manager(): dbus.Target
   { bus = dbus.System, service = "org.freedesktop.login1", path = "/org/freedesktop/login1", interface = "org.freedesktop.login1.Manager" }
 end
 
@@ -52,8 +52,8 @@ pub fn locked(): Option[bool]
   end
 end
 
---- Shows a notification of the session bus; a failed call is one line in the program log.
-fn notify(title: string, text: string, icon: string, urgency: int)
+--- Shows a notification of the session bus; a failed call is one line in the program log. `sleep/sleep.kl` tells urgent ones too.
+pub fn notify(title: string, text: string, icon: string, urgency: int)
   dbus.call({bus = dbus.Session, service = "org.freedesktop.Notifications", path = "/org/freedesktop/Notifications",
     interface = "org.freedesktop.Notifications"},
     "Notify", [dbus.Str("Session"), dbus.UInt32(0), dbus.Str(icon), dbus.Str(title), dbus.Str(text), dbus.Array("s", []),

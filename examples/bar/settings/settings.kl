@@ -22,11 +22,11 @@ pub enum Which
   MainsSuspend
 end
 
---- The settings in use: the clock format, the edge of the bar, the time of a toast, the two battery levels in per cent, and
---- the six stages of idleness.
+--- The settings in use: the clock format, the edge of the bar, the time of a toast, the two battery levels in per cent, the six
+--- stages of idleness, and whether the session is locked before a suspend (#313, ADR 0118).
 pub type Settings = {clock: string, bar: string, toast_seconds: int, battery_low: int, battery_very_low: int,
   battery_lock: Stage, battery_screens: Stage, battery_suspend: Stage, mains_lock: Stage, mains_screens: Stage,
-  mains_suspend: Stage}
+  mains_suspend: Stage, lock_before_suspend: bool}
 
 --- The defaults: a 24 hour clock, the bar at the top, toasts for 5 s, the low battery at 20 % and the very low one at 10 %.
 --- The stages are all off; on battery the lock comes after 5 min, the screens after 6 and the suspend after 15; on mains
@@ -35,7 +35,8 @@ pub fn defaults(): Settings
   { clock = "24h", bar = "top", toast_seconds = 5, battery_low = 20, battery_very_low = 10,
     battery_lock = {on = false, minutes = 5}, battery_screens = {on = false, minutes = 6},
     battery_suspend = {on = false, minutes = 15}, mains_lock = {on = false, minutes = 10},
-    mains_screens = {on = false, minutes = 15}, mains_suspend = {on = false, minutes = 30} }
+    mains_screens = {on = false, minutes = 15}, mains_suspend = {on = false, minutes = 30},
+    lock_before_suspend = false }
 end
 
 -- The fields of the file, each optional: a field that is missing or null has its default.
@@ -44,7 +45,7 @@ type Raw = {clock: Option[string], bar: Option[string], toast_seconds: Option[in
   battery_screens_off: Option[bool], battery_screens_off_minutes: Option[int], battery_suspend: Option[bool],
   battery_suspend_minutes: Option[int], mains_lock: Option[bool], mains_lock_minutes: Option[int],
   mains_screens_off: Option[bool], mains_screens_off_minutes: Option[int], mains_suspend: Option[bool],
-  mains_suspend_minutes: Option[int]}
+  mains_suspend_minutes: Option[int], lock_before_suspend: Option[bool]}
 
 -- The text of the file: a JSON object with one field per line, indented by two spaces, in the order of the fields. A field
 -- that has its default is left out, so the file holds only what the user changed.
@@ -64,6 +65,7 @@ pub fn text_of(s: Settings): string
     stage_lines("mains_lock", s.mains_lock, d.mains_lock),
     stage_lines("mains_screens_off", s.mains_screens, d.mains_screens),
     stage_lines("mains_suspend", s.mains_suspend, d.mains_suspend),
+    [field_line("lock_before_suspend", s.lock_before_suspend != d.lock_before_suspend, bool_text(s.lock_before_suspend))],
   ]
   let all = array.fold(stages, base, fn(acc, l) array.concat(acc, l) end)
   let lines = array.filter(all, fn(line) line != "" end)
@@ -137,7 +139,8 @@ fn checked(r: Raw): Result[Settings, string]
       battery_suspend = stage_of(r.battery_suspend, r.battery_suspend_minutes, d.battery_suspend),
       mains_lock = stage_of(r.mains_lock, r.mains_lock_minutes, d.mains_lock),
       mains_screens = stage_of(r.mains_screens_off, r.mains_screens_off_minutes, d.mains_screens),
-      mains_suspend = stage_of(r.mains_suspend, r.mains_suspend_minutes, d.mains_suspend)})
+      mains_suspend = stage_of(r.mains_suspend, r.mains_suspend_minutes, d.mains_suspend),
+      lock_before_suspend = option.unwrap_or(r.lock_before_suspend, d.lock_before_suspend)})
   end
 end
 
@@ -386,6 +389,11 @@ pub fn set_bar(v: string)
   if v == "top" or v == "bottom" then change({now with bar = v}) end
 end
 
+--- Sets whether the session is locked before a suspend (`kachel` holds the delay of logind while it is on).
+pub fn set_lock_before_suspend(on: bool)
+  change({now with lock_before_suspend = on})
+end
+
 --- Sets the time of a toast in seconds, from 1 to 60.
 pub fn set_toast_seconds(n: int)
   change({now with toast_seconds = clamp(n, 1, 60)})
@@ -503,6 +511,17 @@ test "the steps of a time: one minute up to 10, then 5 up to 60, then 15 up to 2
   assert(next_minutes(60, false) == 55)
   assert(next_minutes(1, false) == 1)
   assert(next_minutes(240, false) == 225)
+end
+
+test "lock before suspend is off by default"
+  assert(defaults().lock_before_suspend == false)
+end
+
+test "lock before suspend is written only when it is on, and read back"
+  let s = {defaults() with lock_before_suspend = true}
+  assert(text_of(s) == "\{\n  \"lock_before_suspend\": true\n}\n")
+  assert(read_settings(text_of(s)) == Ok(s))
+  assert(read_settings("\{\"lock_before_suspend\": true}") == Ok(s))
 end
 
 test "a stage is set by its name, on and minutes, and the minutes stay from 1 to 240"
