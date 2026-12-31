@@ -836,4 +836,6 @@ Built: #314 (branch `m15-314`), the end of M15. Review findings fixed: a change 
 the delay (golden `inspect/bar_sleep_refused`); a Wi-Fi key of 64 characters must be hexadecimal. A run frees what the checker found after
 its first frame: the bar at rest needs 15 MB less than at the end of M14 (goal: at most 5 MB more). Start and reload grew with the bar
 (795 ms and 257 ms on the loaded server; the runtime alone is as fast as M14): ADR 0110 "Measured in #314". New guide
-`docs/guides/widgets.md` (a foreign widget as a package). Next: the user's walk-through on the laptop and the acceptance of the look.
+`docs/guides/widgets.md` (a foreign widget as a package). The user went through the list on the laptop and accepted M15.
+Found there and fixed (branch `m15-unlock-red`): the screen flashed red on each unlock. A lock surface is now drawn on opaque black (ADR 0117,
+"A lock screen is on opaque black"). Next: the user merges the pull request of M15 to `main`.
