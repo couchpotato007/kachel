@@ -1,0 +1,96 @@
+import "kachel/bluetooth"
+import "std/time"
+
+-- The actions of `kachel/bluetooth` (ADR 0121, #320): connect, disconnect and remove with their failures, a device that is busy
+-- and a device that goes while it is busy (its callback runs at once, once), and the switch of the adapter: its switch, the
+-- radio kill switch that blocks it (from 3050 ms to 3200 ms), an unknown adapter and an unknown device, which are refused
+-- without a call. The search is not in this case. Each scenario is one `time.after` of `main`.
+
+fn device_text(d: bluetooth.Device): string
+  let link = if d.connected then "connected" else "idle" end
+  let work = if d.busy then "busy" else "free" end
+  "{d.name} {link} {work}"
+end
+
+fn show_devices(xs: [bluetooth.Device], i: int)
+  if i < len(xs) then
+    print("device {device_text(xs[i])}")
+    show_devices(xs, i + 1)
+  end
+end
+
+fn kind_text(k: bluetooth.Kind): string
+  match k
+    bluetooth.Missing => "Missing"
+    bluetooth.NotAllowed => "NotAllowed"
+    bluetooth.TimedOut => "TimedOut"
+    bluetooth.Refused => "Refused"
+    bluetooth.Blocked => "Blocked"
+    bluetooth.Busy => "Busy"
+    bluetooth.Unreachable => "Unreachable"
+    bluetooth.PairingFailed => "PairingFailed"
+  end
+end
+
+fn outcome(r: Result[(), bluetooth.Problem]): string
+  match r
+    Ok(_) => "ok"
+    Err(p) => "err {kind_text(p.kind)} {p.text}"
+  end
+end
+
+fn show()
+  show_devices(bluetooth.devices(), 0)
+end
+
+fn connect(path: string, name: string)
+  bluetooth.connect(path, fn(r) print("connect {name} {outcome(r)}") end)
+end
+
+fn disconnect(path: string, name: string)
+  bluetooth.disconnect(path, fn(r) print("disconnect {name} {outcome(r)}") end)
+end
+
+fn remove(path: string, name: string)
+  bluetooth.remove(path, fn(r) print("remove {name} {outcome(r)}") end)
+end
+
+fn set_on(adapter: string, on: bool)
+  bluetooth.set_on(adapter, on, fn(r) print("set_on {on} {outcome(r)}") end)
+end
+
+fn dev(n: string): string
+  "/org/bluez/hci0/dev_{n}"
+end
+
+pub fn main()
+  bluetooth.start()
+  -- a connect that is answered (200 ms), and a second one at once: the device is busy, so it is refused without a call
+  time.after(ms(100), fn() connect(dev("BB"), "Speaker") end)
+  time.after(ms(150), fn() show() end)
+  time.after(ms(160), fn() connect(dev("BB"), "Speaker") end)
+  -- a disconnect that fails (its text, not BlueZ's), and a connect that says the adapter is off
+  time.after(ms(500), fn() disconnect(dev("AA"), "Keyboard") end)
+  time.after(ms(600), fn() show() end)
+  time.after(ms(700), fn() connect(dev("EE"), "Mouse") end)
+  time.after(ms(800), fn() show() end)
+  -- a remove: the answer comes at once, the list loses the device when BlueZ says so (1100 ms)
+  time.after(ms(900), fn() remove(dev("BB"), "Speaker") end)
+  time.after(ms(1000), fn() show() end)
+  time.after(ms(1200), fn() show() end)
+  -- a connect that does not answer: busy; the device goes at 2 s, while it is busy, and its callback runs then, once
+  time.after(ms(1500), fn() connect(dev("FF"), "Pad") end)
+  time.after(ms(1600), fn() show() end)
+  time.after(ms(2100), fn() show() end)
+  time.after(ms(2150), fn() disconnect(dev("AA"), "Keyboard") end)
+  time.after(ms(2200), fn() show() end)
+  -- the adapter's switch: off, then on while the radio kill switch blocks it (refused without a call), an unknown adapter
+  -- and an unknown device, and on again when the block is gone
+  time.after(ms(3000), fn() set_on("", false) end)
+  time.after(ms(3100), fn() set_on("", true) end)
+  time.after(ms(3150), fn() set_on("/org/bluez/hci9", true) end)
+  time.after(ms(3200), fn() disconnect("/org/bluez/hci0/dev_ZZ", "ZZ") end)
+  time.after(ms(3250), fn() set_on("", true) end)
+  -- the connect of the Pad answers at its 30 s limit (31.5 s): that answer comes after its callback and calls nothing
+  time.after(ms(31600), fn() show() end)
+end

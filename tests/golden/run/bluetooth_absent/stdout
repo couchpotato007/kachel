@@ -1,3 +1,5 @@
 before start false adapters 0 devices 0
 available false adapter true adapters 0
 devices 0 found 0
+set_on true err Missing no Bluetooth adapter
+connect err Missing no Bluetooth adapter

@@ -1,0 +1,20 @@
+search hci0 ok
+search hci1 ok
+set_on hci1 false ok
+adapter /org/bluez/hci0 searching false
+found Phone on /org/bluez/hci0
+search hci0 ok
+adapter /org/bluez/hci0 searching true
+found Phone on /org/bluez/hci0
+adapter /org/bluez/hci0 searching true
+adapter /org/bluez/hci1 searching false
+found Phone on /org/bluez/hci0
+search hci1 ok
+adapter /org/bluez/hci0 searching true
+adapter /org/bluez/hci1 searching true
+found Phone on /org/bluez/hci0
+found Watch on /org/bluez/hci1
+search hci1 err Unreachable no such adapter
+adapter /org/bluez/hci0 searching true
+adapter /org/bluez/hci1 searching false
+found Phone on /org/bluez/hci0

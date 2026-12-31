@@ -1,0 +1,54 @@
+search ok
+searching true
+found Phone
+search ok
+searching true
+found Phone
+searching true
+found Phone
+found Tablet
+searching false
+found Phone
+found Tablet
+search ok
+search ok
+searching true
+found Phone
+found Tablet
+searching true
+found Phone
+found Tablet
+searching false
+found Phone
+found Tablet
+search err Refused Bluetooth is off
+search err Blocked blocked by a switch or rfkill
+searching false
+found Phone
+found Tablet
+search err Refused no such adapter
+search A ok
+search B ok
+searching false
+found Phone
+found Tablet
+search D ok
+search E ok
+searching true
+found Phone
+found Tablet
+searching true
+found Phone
+found Tablet
+searching false
+found Phone
+found Tablet
+searching true
+found Phone
+found Tablet
+search F ok
+searching true
+search G ok
+searching true
+found Phone
+found Tablet

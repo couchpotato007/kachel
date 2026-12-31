@@ -6,6 +6,7 @@ import "kachel/shell"
 import "std/array"
 import "std/option"
 import "std/str"
+import "std/time"
 
 --- A device of an adapter: its object path (`id`), the path of its adapter, its name (its alias), its icon, whether it is paired
 --- (`known`), connected, busy with an action of ours, and its battery in percent when it reports one.
@@ -19,8 +20,14 @@ pub type Adapter = {id: string, name: string, on: bool, blocked: bool, searching
 --- An object that BlueZ has, with its interfaces.
 type Obj = {path: string, ifaces: [string]}
 
---- A device that one of our actions works on, until its answer or until it goes: its path and the token of the action.
-type Busy = {path: string, token: int}
+--- An action of ours that is open: its token, the device or adapter it works on (`path`), the adapter it belongs to, its
+--- name (`connect`, `disconnect`, `remove`, `switch on`, `switch off`) and its callback, which runs once.
+type Work = {token: int, path: string, adapter: string, what: string, callback: fn(Result[(), Problem]) -> ()}
+
+--- A search of ours on an adapter: its id (the StartDiscovery of it), its limit (the id of its 30 s), whether BlueZ answered
+--- StartDiscovery (`running`), whether the user still wants it (`wanted`), and the callbacks of `search` that wait for the
+--- answer: each runs once, with the answer.
+type Search = {adapter: string, id: int, limit: int, running: bool, wanted: bool, callbacks: [fn(Result[(), Problem]) -> ()]}
 
 --- Why an action failed: `Missing` (BlueZ is not on the system bus, or `start` was not called), `NotAllowed` (the system or its
 --- permissions refuse), `TimedOut` (the answer did not come in time), `Refused` (any other answer), `Blocked` (a switch or the
@@ -40,11 +47,121 @@ end
 --- A failed action: its kind, and its text as one line, fit to show.
 pub type Problem = {kind: Kind, text: string}
 
+--- The name of a kind, for the tests of the package (a program matches on the kind itself).
+fn kind_name(k: Kind): string
+  match k
+    Missing => "Missing"
+    NotAllowed => "NotAllowed"
+    TimedOut => "TimedOut"
+    Refused => "Refused"
+    Blocked => "Blocked"
+    Busy => "Busy"
+    Unreachable => "Unreachable"
+    PairingFailed => "PairingFailed"
+  end
+end
+
+fn problem(kind: Kind, text: string): Problem
+  { kind = kind, text = text }
+end
+
+fn missing_problem(): Problem
+  problem(Missing, "no Bluetooth adapter")
+end
+
+fn blocked_problem(): Problem
+  problem(Blocked, "blocked by a switch or rfkill")
+end
+
+fn busy_problem(): Problem
+  problem(Busy, "busy")
+end
+
+fn unreachable_problem(): Problem
+  problem(Unreachable, "not in range or switched off")
+end
+
+--- The kind of a failed call of BlueZ, by its error (its text is `action_text`): an adapter that is off is Refused, a device
+--- that does not answer is Unreachable, a BlueZ busy with another action is Busy, and the rest is the kind of `kachel/dbus`.
+fn kind_of(e: dbus.Error): Kind
+  if e.name == "org.bluez.Error.NotReady" then
+    Refused
+  elseif e.name == "org.freedesktop.DBus.Error.NoReply" or unreachable(e.message) then
+    Unreachable
+  elseif e.name == "org.bluez.Error.InProgress" then
+    Busy
+  else
+    match dbus.failure(e)
+      dbus.Missing => Missing
+      dbus.NotAllowed => NotAllowed
+      dbus.TimedOut => TimedOut
+      dbus.Refused => Refused
+    end
+  end
+end
+
+fn result_kind(r: Result[(), Problem]): string
+  match r
+    Ok(_) => "ok"
+    Err(p) => kind_name(p.kind)
+  end
+end
+
+--- The answer of a call of BlueZ: `Ok` when it succeeded or its wish is fulfilled (`fulfilled`), else the problem of the error.
+fn answer(res: Result[[dbus.Value], dbus.Error], what: string): Result[(), Problem]
+  match res
+    Ok(_) => Ok(())
+    Err(e) => if fulfilled(e.name, what) then Ok(()) else Err(problem(kind_of(e), action_text(e, what))) end
+  end
+end
+
+--- The problem of a failed switch of an adapter: "could not switch on" or "could not switch off". No reply is TimedOut, and
+--- the other errors have their kind. A radio that blocks the switch on (its error, or its state now) is `Blocked`.
+fn switch_problem(e: dbus.Error, on: bool, blocked_now: bool): Problem
+  if on and (e.name == "org.bluez.Error.Blocked" or blocked_now) then
+    blocked_problem()
+  else
+    let what = if on then "switch on" else "switch off" end
+    let kind = if e.name == "org.freedesktop.DBus.Error.NoReply" then TimedOut else kind_of(e) end
+    problem(kind, "could not {what}")
+  end
+end
+
+fn switch_answer(res: Result[[dbus.Value], dbus.Error], on: bool, a: string): Result[(), Problem]
+  match res
+    Ok(_) => Ok(())
+    Err(e) => Err(switch_problem(e, on, blocked_state(text_prop(adapter_at(a), "PowerState"))))
+  end
+end
+
+--- The problem of a failed start of a search: "could not search", with the kind of its error.
+fn search_problem(e: dbus.Error): Problem
+  problem(kind_of(e), "could not search")
+end
+
+--- The answer of an action whose device, adapter or BlueZ went: `remove` is a success, the others are `Missing` when BlueZ
+--- went and `Unreachable` when the device or its adapter did.
+fn gone_result(what: string, bluez: bool): Result[(), Problem]
+  if what == "remove" then
+    Ok(())
+  elseif bluez then
+    Err(missing_problem())
+  elseif what == "connect" or what == "disconnect" then
+    Err(unreachable_problem())
+  else
+    Err(problem(Unreachable, "no such adapter"))
+  end
+end
+
 state objects: [Obj] = []
 state epoch: int = 0
-state busy: [Busy] = []
+state works: [Work] = []
+state counter: int = 0
 state started: bool = false
-state listing: bool = false
+--- The adapters whose found devices are listed (a search of them was started, and `clear_found` was not called since).
+state listing: [string] = []
+state searches: [Search] = []
+state search_n: int = 0
 
 -- The services. The values are properties of BlueZ, read as sources; the state keeps only the objects and our actions.
 
@@ -76,8 +193,9 @@ fn ifaces_at(path: string): [string]
   array.fold(objects, [], fn(acc, o) if o.path == path then o.ifaces else acc end end)
 end
 
+--- Whether an action of ours works on the device at `path`.
 fn is_busy(path: string): bool
-  array.any(busy, fn(b) b.path == path end)
+  array.any(works, fn(w) w.path == path end)
 end
 
 --- The paths of the adapters, sorted.
@@ -87,7 +205,7 @@ end
 
 fn adapter_row(path: string): Adapter
   { id = path, name = text_prop(adapter_at(path), "Alias"), on = bool_prop(adapter_at(path), "Powered"),
-    blocked = blocked_state(text_prop(adapter_at(path), "PowerState")), searching = false }
+    blocked = blocked_state(text_prop(adapter_at(path), "PowerState")), searching = searching_at(path) }
 end
 
 --- The adapters that BlueZ has, sorted by their path; empty without BlueZ and before `start`.
@@ -148,19 +266,329 @@ end
 --- The new devices found by the searches, of all adapters, sorted as `devices`. The list stays after a search until
 --- `clear_found` or the next search of that adapter.
 pub fn found(): [Device]
-  if started and listing then
-    sort_devices(array.fold(adapter_paths(), [], fn(acc, a) array.concat(acc, new_of(a)) end))
+  if started then
+    sort_devices(array.fold(listing, [], fn(acc, a) array.concat(acc, new_of(a)) end))
   else [] end
 end
 
 --- Drops the list of the found devices.
 pub fn clear_found()
-  listing = false
+  listing = []
 end
 
 --- Whether BlueZ is on the system bus; false before `start`. Without it every list is empty and nothing is printed.
 pub fn available(): bool
   if started then bluez_up() else false end
+end
+
+-- Our actions. Each is one call of BlueZ, or a refusal without a call; its answer comes to its callback once.
+
+fn adapter_props(path: string): dbus.Target
+  { bus = dbus.System, service = "org.bluez", path = path, interface = "org.freedesktop.DBus.Properties" }
+end
+
+fn fresh(): int
+  counter = counter + 1
+  counter
+end
+
+--- Opens an action of ours and returns its token.
+fn open_work(path: string, adapter: string, what: string, callback: fn(Result[(), Problem]) -> ()): int
+  let t = fresh()
+  works = array.concat(works, [{token = t, path = path, adapter = adapter, what = what, callback = callback}])
+  t
+end
+
+--- The answer of an action of ours comes to its callback once. An action that is no longer open (its device, adapter or BlueZ
+--- went, or a reload) gets none.
+fn finish(token: int, res: Result[(), Problem])
+  match array.find(works, fn(w) w.token == token end)
+    Some(w) => finish_work(w, token, res)
+    None => ()
+  end
+end
+
+fn finish_work(w: Work, token: int, res: Result[(), Problem])
+  works = array.filter(works, fn(x) x.token != token end)
+  let cb = w.callback
+  cb(res)
+end
+
+--- The adapter that an id names: "" is the first one; None when there is no such adapter.
+fn resolve_adapter(id: string): Option[string]
+  if id == "" then
+    array.first(adapter_paths())
+  elseif array.contains(adapter_paths(), id) then
+    Some(id)
+  else
+    None
+  end
+end
+
+--- The adapter that a device is under, "" when there is none.
+fn owner(path: string): string
+  option.unwrap_or(array.find(adapter_paths(), fn(a) str.starts_with(path, a .. "/") end), "")
+end
+
+--- Whether BlueZ has a device at `path`, under an adapter.
+fn has_device(path: string): bool
+  owner(path) != "" and array.any(objects, fn(o) o.path == path and array.contains(o.ifaces, "org.bluez.Device1") end)
+end
+
+--- Switches an adapter on or off; "" is the first one. A radio kill switch that blocks switching on is `Blocked`, and nothing
+--- is sent. The callback runs once.
+pub fn set_on(adapter: string, on: bool, callback: fn(Result[(), Problem]) -> ()): ()
+  if not available() then
+    callback(Err(missing_problem()))
+  else
+    match resolve_adapter(adapter)
+      Some(a) => set_powered(a, on, callback)
+      None => callback(Err(problem(Refused, "no such adapter")))
+    end
+  end
+end
+
+fn set_powered(a: string, on: bool, callback: fn(Result[(), Problem]) -> ())
+  if on and blocked_state(text_prop(adapter_at(a), "PowerState")) then
+    callback(Err(blocked_problem()))
+  else
+    let what = if on then "switch on" else "switch off" end
+    let t = open_work(a, a, what, callback)
+    dbus.call(adapter_props(a), "Set", [dbus.Str("org.bluez.Adapter1"), dbus.Str("Powered"), dbus.Variant(dbus.Bool(on))],
+      fn(res) finish(t, switch_answer(res, on, a)) end)
+  end
+end
+
+--- Connects a known device, by its id. Connecting may take long: 30 s. The callback runs once.
+pub fn connect(path: string, callback: fn(Result[(), Problem]) -> ()): ()
+  if not available() then
+    callback(Err(missing_problem()))
+  elseif not has_device(path) then
+    callback(Err(problem(Refused, "no such device")))
+  elseif is_busy(path) then
+    callback(Err(busy_problem()))
+  else
+    let t = open_work(path, owner(path), "connect", callback)
+    dbus.call_within(device_at(path), "Connect", [], 30s, fn(res) finish(t, answer(res, "connect")) end)
+  end
+end
+
+--- Disconnects a device, by its id. The callback runs once.
+pub fn disconnect(path: string, callback: fn(Result[(), Problem]) -> ()): ()
+  if not available() then
+    callback(Err(missing_problem()))
+  elseif not has_device(path) then
+    callback(Err(problem(Refused, "no such device")))
+  elseif is_busy(path) then
+    callback(Err(busy_problem()))
+  else
+    let t = open_work(path, owner(path), "disconnect", callback)
+    dbus.call(device_at(path), "Disconnect", [], fn(res) finish(t, answer(res, "disconnect")) end)
+  end
+end
+
+--- Removes a device, by its id (it forgets the pairing). The callback runs once.
+pub fn remove(path: string, callback: fn(Result[(), Problem]) -> ()): ()
+  if not available() then
+    callback(Err(missing_problem()))
+  elseif not has_device(path) then
+    callback(Err(problem(Refused, "no such device")))
+  elseif is_busy(path) then
+    callback(Err(busy_problem()))
+  else
+    let a = owner(path)
+    let t = open_work(path, a, "remove", callback)
+    dbus.call(adapter_at(a), "RemoveDevice", [dbus.Path(path)], fn(res) finish(t, answer(res, "remove")) end)
+  end
+end
+
+--- Whether a search of ours is wanted on the adapter at `a`: from the call of `search` on, also before BlueZ answers.
+fn searching_at(a: string): bool
+  array.any(searches, fn(s) s.adapter == a and s.wanted end)
+end
+
+fn search_at(a: string, id: int): Option[Search]
+  array.find(searches, fn(s) s.adapter == a and s.id == id end)
+end
+
+--- The search of an adapter that is still open (its answer is due, or it runs), if there is one.
+fn open_search(a: string): Option[Search]
+  array.find(searches, fn(s) s.adapter == a end)
+end
+
+fn replace_search(s: Search)
+  let rest = array.filter(searches, fn(x) not (x.adapter == s.adapter and x.id == s.id) end)
+  searches = array.concat(rest, [s])
+end
+
+fn drop_search(a: string, id: int)
+  searches = array.filter(searches, fn(x) not (x.adapter == a and x.id == id) end)
+end
+
+fn send_stop(a: string)
+  dbus.call(adapter_at(a), "StopDiscovery", [], fn(res) ignored(res) end)
+end
+
+fn ignored(res: Result[[dbus.Value], dbus.Error])
+  match res
+    Ok(_) => ()
+    Err(_) => ()
+  end
+end
+
+--- Runs every callback of a search once with the same answer.
+fn call_all(cbs: [fn(Result[(), Problem]) -> ()], i: int, res: Result[(), Problem])
+  if i < len(cbs) then
+    let cb = cbs[i]
+    cb(res)
+    call_all(cbs, i + 1, res)
+  end
+end
+
+--- Starts a search for new devices on an adapter (`""` is the first one). Its callback runs once, with the answer: Ok when the
+--- search began (BlueZ answered StartDiscovery), else the problem. A search that runs already is Ok at once (no call, its 30 s
+--- limit stays); a search that is stopped but whose StartDiscovery is unanswered is wanted again (no second call, a new 30 s
+--- limit), and its callback waits for the answer. A search adds its adapter to the found list, which `clear_found` empties.
+pub fn search(adapter: string, callback: fn(Result[(), Problem]) -> ()): ()
+  if not available() then
+    callback(Err(missing_problem()))
+  else
+    match resolve_adapter(adapter)
+      Some(a) => begin_search(a, callback)
+      None => callback(Err(problem(Refused, "no such adapter")))
+    end
+  end
+end
+
+fn begin_search(a: string, callback: fn(Result[(), Problem]) -> ())
+  if blocked_state(text_prop(adapter_at(a), "PowerState")) then
+    callback(Err(blocked_problem()))
+  elseif not bool_prop(adapter_at(a), "Powered") then
+    callback(Err(problem(Refused, "Bluetooth is off")))
+  else
+    if not array.contains(listing, a) then listing = array.concat(listing, [a]) end
+    match open_search(a)
+      Some(s) => join_search(s, callback)
+      None => start_search(a, callback)
+    end
+  end
+end
+
+--- A search of the adapter is open: a running one answers at once; an unanswered one takes the callback, and is wanted again.
+fn join_search(s: Search, callback: fn(Result[(), Problem]) -> ())
+  if s.running then
+    callback(Ok(()))
+  elseif s.wanted then
+    replace_search({adapter = s.adapter, id = s.id, limit = s.limit, running = false, wanted = true,
+      callbacks = array.concat(s.callbacks, [callback])})
+  else
+    search_wanted_again(s, callback)
+  end
+end
+
+fn search_wanted_again(s: Search, callback: fn(Result[(), Problem]) -> ())
+  search_n = search_n + 1
+  let limit = search_n
+  replace_search({adapter = s.adapter, id = s.id, limit = limit, running = false, wanted = true,
+    callbacks = array.concat(s.callbacks, [callback])})
+  time.after(30s, fn() search_timed_out(s.adapter, limit) end)
+end
+
+fn start_search(a: string, callback: fn(Result[(), Problem]) -> ())
+  search_n = search_n + 1
+  let id = search_n
+  searches = array.concat(searches, [{adapter = a, id = id, limit = id, running = false, wanted = true, callbacks = [callback]}])
+  time.after(30s, fn() search_timed_out(a, id) end)
+  dbus.call(adapter_at(a), "StartDiscovery", [], fn(res) search_answered(a, id, res) end)
+end
+
+fn search_answered(a: string, id: int, res: Result[[dbus.Value], dbus.Error])
+  match search_at(a, id)
+    Some(s) => search_result(s, res)
+    None => ()
+  end
+end
+
+fn search_result(s: Search, res: Result[[dbus.Value], dbus.Error])
+  match res
+    Ok(_) => search_began(s)
+    Err(e) => search_failed(s, e)
+  end
+end
+
+--- BlueZ started the discovery. If the user stopped it meanwhile, it is stopped now; every callback says that it began.
+fn search_began(s: Search)
+  if s.wanted then
+    replace_search({adapter = s.adapter, id = s.id, limit = s.limit, running = true, wanted = true, callbacks = []})
+  else
+    drop_search(s.adapter, s.id)
+    send_stop(s.adapter)
+  end
+  call_all(s.callbacks, 0, Ok(()))
+end
+
+fn search_failed(s: Search, e: dbus.Error)
+  drop_search(s.adapter, s.id)
+  call_all(s.callbacks, 0, Err(search_problem(e)))
+end
+
+--- Ends a search: a running one is stopped now; one whose answer is due is stopped when it comes.
+fn end_search(s: Search)
+  if s.running then
+    drop_search(s.adapter, s.id)
+    send_stop(s.adapter)
+  else
+    replace_search({adapter = s.adapter, id = s.id, limit = s.limit, running = false, wanted = false, callbacks = s.callbacks})
+  end
+end
+
+--- Ends the search of an adapter (`""` is the first one). Without a search it does nothing.
+pub fn stop_search(adapter: string): ()
+  if started then
+    match resolve_adapter(adapter)
+      Some(a) => stop_at(a)
+      None => ()
+    end
+  end
+end
+
+fn stop_at(a: string)
+  match array.find(searches, fn(s) s.adapter == a and s.wanted end)
+    Some(s) => end_search(s)
+    None => ()
+  end
+end
+
+--- The 30 s limit of a search ends it, unless the limit is an older one (the search was started again since).
+fn search_timed_out(a: string, limit: int)
+  match array.find(searches, fn(s) s.adapter == a and s.limit == limit and s.wanted end)
+    Some(s) => end_search(s)
+    None => ()
+  end
+end
+
+--- A search whose adapter went, or BlueZ: it ends. A search that has no answer yet gets its problem, once for each callback:
+--- "no such adapter", or "no Bluetooth adapter" when BlueZ went. A running one needs no callback: BlueZ ends its discovery.
+fn search_gone(ss: [Search], i: int, bluez: bool)
+  if i < len(ss) then
+    if not ss[i].running then
+      if bluez then
+        call_all(ss[i].callbacks, 0, Err(missing_problem()))
+      else
+        call_all(ss[i].callbacks, 0, Err(problem(Unreachable, "no such adapter")))
+      end
+    end
+    search_gone(ss, i + 1, bluez)
+  end
+end
+
+--- At a start, BlueZ is on the bus: the searches of the old run whose discovery is running or unanswered are stopped (BlueZ
+--- handles the calls in order, so the StopDiscovery follows the StartDiscovery). Their callbacks are dropped with the old run.
+fn stop_all(ss: [Search], i: int)
+  if i < len(ss) then
+    send_stop(ss[i].adapter)
+    stop_all(ss, i + 1)
+  end
 end
 
 -- Following BlueZ: its objects, from GetManagedObjects and the two signals.
@@ -217,9 +645,28 @@ fn remove_ifaces(path: string, names: [string])
   prune()
 end
 
---- Drops what belongs to objects that are gone: their busy marks.
+--- An action whose device or adapter is gone: its callback runs now, once (`remove` is a success, the others a problem).
+fn dead(w: Work): bool
+  not has_path(w.path) or not has_path(w.adapter)
+end
+
+fn run_gone(ws: [Work], i: int, bluez: bool)
+  if i < len(ws) then
+    let cb = ws[i].callback
+    cb(gone_result(ws[i].what, bluez))
+    run_gone(ws, i + 1, bluez)
+  end
+end
+
+--- Ends the actions whose device or adapter is gone, each with its callback once.
 fn prune()
-  busy = array.filter(busy, fn(b) has_path(b.path) end)
+  let gone_now = array.filter(works, fn(w) dead(w) end)
+  works = array.filter(works, fn(w) not dead(w) end)
+  run_gone(gone_now, 0, false)
+  let dead_s = array.filter(searches, fn(x) not has_path(x.adapter) end)
+  searches = array.filter(searches, fn(x) has_path(x.adapter) end)
+  search_gone(dead_s, 0, false)
+  listing = array.filter(listing, fn(a) has_path(a) end)
 end
 
 fn interfaces_added(sig: dbus.Signal)
@@ -258,8 +705,13 @@ end
 fn gone()
   epoch = epoch + 1
   objects = []
-  busy = []
-  listing = false
+  let open = works
+  works = []
+  let ss = searches
+  searches = []
+  listing = []
+  run_gone(open, 0, true)
+  search_gone(ss, 0, true)
 end
 
 fn bluez_up(): bool
@@ -270,10 +722,15 @@ fn bluez_changed(up: bool)
   if up then fetch_objects() else gone() end
 end
 
---- Follows BlueZ and its adapters. Call it once in `main`. A reload runs `main` again: the state of the package is kept,
---- but the handlers of the old run are not (ADR 0090, point 4), so `start` sets every handler and reads again on each call.
+--- Follows BlueZ and its adapters. Call it once, in `main`. A reload runs `main` again: the state of the package is kept, but
+--- the handlers of the old run are not (ADR 0090, point 4), so `start` sets them again and reads again. It drops the actions
+--- that are open, without their callbacks, because a reload leaves no answer for them, and ends the searches of the old run.
 pub fn start()
   started = true
+  works = []
+  if bluez_up() then stop_all(searches, 0) end
+  searches = []
+  listing = []
   dbus.on_signal({bus = dbus.System, service = "org.bluez", path = "", interface = "org.freedesktop.DBus.ObjectManager",
     name = "InterfacesAdded"}, fn(sig) interfaces_added(sig) end)
   dbus.on_signal({bus = dbus.System, service = "org.bluez", path = "", interface = "org.freedesktop.DBus.ObjectManager",
@@ -440,4 +897,81 @@ test "removed interfaces leave the others, in their order"
   assert(len(left) == 2)
   assert(left[0] == "org.bluez.Device1")
   assert(left[1] == "org.freedesktop.DBus.Properties")
+end
+
+test "a D-Bus error of a missing service is Missing, and an unknown name of BlueZ is Refused"
+  assert(kind_name(kind_of({name = "org.freedesktop.DBus.Error.ServiceUnknown", message = ""})) == "Missing")
+  assert(kind_name(kind_of({name = "org.bluez.Error.Failed", message = "x"})) == "Refused")
+end
+
+test "a D-Bus error that the system refuses is NotAllowed"
+  assert(kind_name(kind_of({name = "org.freedesktop.DBus.Error.AccessDenied", message = ""})) == "NotAllowed")
+end
+
+test "a D-Bus error of a timeout is TimedOut"
+  assert(kind_name(kind_of({name = "org.freedesktop.DBus.Error.Timeout", message = ""})) == "TimedOut")
+end
+
+test "a radio that is off (NotReady) is Refused, with the text of today"
+  assert(kind_name(kind_of({name = "org.bluez.Error.NotReady", message = "Resource Not Ready"})) == "Refused")
+  assert(action_text({name = "org.bluez.Error.NotReady", message = "Resource Not Ready"}, "connect") == "Bluetooth is off")
+end
+
+test "BlueZ busy with another action (InProgress) is Busy"
+  assert(kind_name(kind_of({name = "org.bluez.Error.InProgress", message = ""})) == "Busy")
+end
+
+test "a device that does not answer is Unreachable: no reply, a page timeout, a host that is down"
+  assert(kind_name(kind_of({name = "org.freedesktop.DBus.Error.NoReply", message = ""})) == "Unreachable")
+  assert(kind_name(kind_of({name = "org.bluez.Error.Failed", message = "Connection Attempt Failed: page-timeout"})) == "Unreachable")
+  assert(kind_name(kind_of({name = "org.bluez.Error.Failed", message = "Host is down"})) == "Unreachable")
+end
+
+test "the package's own problems: Missing and Blocked have their kinds and the texts of today"
+  assert(kind_name(missing_problem().kind) == "Missing")
+  assert(missing_problem().text == "no Bluetooth adapter")
+  assert(kind_name(blocked_problem().kind) == "Blocked")
+  assert(blocked_problem().text == "blocked by a switch or rfkill")
+end
+
+test "a fulfilled wish is Ok; a failure is its kind with its text; a refused id is Refused without a call"
+  assert(result_kind(answer(Err({name = "org.bluez.Error.AlreadyConnected", message = ""}), "connect")) == "ok")
+  assert(result_kind(answer(Err({name = "org.bluez.Error.Failed", message = "Input/output error"}), "connect")) == "Refused")
+  assert(result_kind(answer(Ok([]), "connect")) == "ok")
+end
+
+test "when the device, its adapter or BlueZ goes, remove is Ok, and the others are Missing when BlueZ went, else Unreachable"
+  assert(result_kind(gone_result("remove", true)) == "ok")
+  assert(result_kind(gone_result("remove", false)) == "ok")
+  assert(result_kind(gone_result("connect", true)) == "Missing")
+  assert(result_kind(gone_result("connect", false)) == "Unreachable")
+  assert(result_kind(gone_result("set on", false)) == "Unreachable")
+end
+
+test "a failed switch says could not switch on or off; no reply is TimedOut; a blocked radio is Blocked when switching on"
+  let no_reply = {name = "org.freedesktop.DBus.Error.NoReply", message = ""}
+  assert(kind_name(switch_problem(no_reply, true, false).kind) == "TimedOut")
+  assert(switch_problem(no_reply, true, false).text == "could not switch on")
+  assert(kind_name(switch_problem({name = "org.bluez.Error.Failed", message = "x"}, false, false).kind) == "Refused")
+  assert(switch_problem({name = "org.bluez.Error.Failed", message = "x"}, false, false).text == "could not switch off")
+  assert(kind_name(switch_problem({name = "org.bluez.Error.Blocked", message = ""}, true, false).kind) == "Blocked")
+  assert(switch_problem({name = "org.bluez.Error.Blocked", message = ""}, true, false).text == "blocked by a switch or rfkill")
+  assert(kind_name(switch_problem({name = "org.bluez.Error.Failed", message = "x"}, true, true).kind) == "Blocked")
+  assert(kind_name(switch_problem({name = "org.bluez.Error.Failed", message = "x"}, false, true).kind) == "Refused")
+end
+
+test "an adapter that goes during a switch or a search is Unreachable with the text no such adapter"
+  match gone_result("switch on", false)
+    Err(p) => assert(p.text == "no such adapter")
+    Ok(_) => assert(false)
+  end
+  match gone_result("search", false)
+    Err(p) => assert(p.text == "no such adapter")
+    Ok(_) => assert(false)
+  end
+end
+
+test "a failed search says could not search, with the kind of its error"
+  assert(search_problem({name = "org.bluez.Error.Failed", message = "x"}).text == "could not search")
+  assert(kind_name(search_problem({name = "org.bluez.Error.InProgress", message = ""}).kind) == "Busy")
 end

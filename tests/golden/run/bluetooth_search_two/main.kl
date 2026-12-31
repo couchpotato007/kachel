@@ -1,0 +1,68 @@
+import "kachel/bluetooth"
+import "std/time"
+
+-- Two adapters with a search each (ADR 0121, #320): hci0 searches from 100 ms and is stopped at 300 ms, hci1 searches from
+-- 120 ms. hci1 goes at 400 ms and comes back at 800 ms; a search on hci1 is not running then. A switch of hci1 is ok (370 ms).
+-- hci1 searches again from 1000 ms, is stopped at 1200 ms, and searches once more at 1500 ms: it goes at 1510 ms, before the
+-- answer of its discovery (1550 ms), and that search ends with a problem once; the late answer changes nothing. hci1 is back
+-- at 1600 ms. The calls BlueZ gets, checked by hand with `--fake-log` (it appends, so it is no artifact of this case):
+-- StartDiscovery hci0 at 100 ms, hci1 at 120 ms, StopDiscovery hci0 at 300 ms, Set Powered hci1 at 350 ms, StartDiscovery hci0
+-- at 600 ms, StartDiscovery hci1 at 1000 ms, StopDiscovery hci1 at 1200 ms, StartDiscovery hci1 at 1500 ms, and StopDiscovery
+-- hci0 at 30.6 s, the 30 s limit of its search from 600 ms (no line of the output).
+
+fn kind_text(k: bluetooth.Kind): string
+  match k
+    bluetooth.Missing => "Missing"
+    bluetooth.NotAllowed => "NotAllowed"
+    bluetooth.TimedOut => "TimedOut"
+    bluetooth.Refused => "Refused"
+    bluetooth.Blocked => "Blocked"
+    bluetooth.Busy => "Busy"
+    bluetooth.Unreachable => "Unreachable"
+    bluetooth.PairingFailed => "PairingFailed"
+  end
+end
+
+fn outcome(r: Result[(), bluetooth.Problem]): string
+  match r
+    Ok(_) => "ok"
+    Err(p) => "err {kind_text(p.kind)} {p.text}"
+  end
+end
+
+fn show_adapters(xs: [bluetooth.Adapter], i: int)
+  if i < len(xs) then
+    print("adapter {xs[i].id} searching {xs[i].searching}")
+    show_adapters(xs, i + 1)
+  end
+end
+
+fn show_found(xs: [bluetooth.Device], i: int)
+  if i < len(xs) then
+    print("found {xs[i].name} on {xs[i].adapter}")
+    show_found(xs, i + 1)
+  end
+end
+
+fn show()
+  show_adapters(bluetooth.adapters(), 0)
+  show_found(bluetooth.found(), 0)
+end
+
+pub fn main()
+  bluetooth.start()
+  time.after(ms(100), fn() bluetooth.search("/org/bluez/hci0", fn(r) print("search hci0 {outcome(r)}") end) end)
+  time.after(ms(120), fn() bluetooth.search("/org/bluez/hci1", fn(r) print("search hci1 {outcome(r)}") end) end)
+  time.after(ms(300), fn() bluetooth.stop_search("/org/bluez/hci0") end)
+  time.after(ms(350), fn() bluetooth.set_on("/org/bluez/hci1", false, fn(r) print("set_on hci1 false {outcome(r)}") end) end)
+  time.after(ms(500), fn() show() end)
+  time.after(ms(600), fn() bluetooth.search("/org/bluez/hci0", fn(r) print("search hci0 {outcome(r)}") end) end)
+  time.after(ms(700), fn() show() end)
+  time.after(ms(900), fn() show() end)
+  time.after(ms(1000), fn() bluetooth.search("/org/bluez/hci1", fn(r) print("search hci1 {outcome(r)}") end) end)
+  time.after(ms(1100), fn() show() end)
+  time.after(ms(1200), fn() bluetooth.stop_search("/org/bluez/hci1") end)
+  time.after(ms(1500), fn() bluetooth.search("/org/bluez/hci1", fn(r) print("search hci1 {outcome(r)}") end) end)
+  time.after(ms(1700), fn() show() end)
+  time.after(ms(1800), fn() bluetooth.stop_search("/org/bluez/hci1") end)
+end
