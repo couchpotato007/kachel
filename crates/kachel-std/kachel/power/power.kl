@@ -524,7 +524,7 @@ fn upower_changed(present: bool)
 end
 
 fn upower_signal(name: string): dbus.SignalMatch
-  {bus = dbus.System, service = "org.freedesktop.UPower", path = "", interface = "org.freedesktop.UPower", name = name}
+  { bus = dbus.System, service = "org.freedesktop.UPower", path = "", interface = "org.freedesktop.UPower", name = name }
 end
 
 --- Sets the charge limit of a battery: on or off, through UPower's `EnableChargeThreshold`. An id that is not a battery with
