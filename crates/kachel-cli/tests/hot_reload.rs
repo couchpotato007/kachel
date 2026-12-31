@@ -1229,8 +1229,9 @@ fn virtual_time_goes_on_across_a_reload(backend: &str) {
     assert_eq!(shell.texts(), vec!["04".to_string()], "the clock goes on after the reload");
 }
 
-/// The reload time of one file of the example bar (ADR 0053, point 2): `reload.status` gives it in ms, and it is under a
-/// second. The number is printed (run with `--nocapture`).
+/// The reload time of one file of the example bar (ADR 0053, point 2, "Amended (#322)"): `reload.status` gives it in ms. The
+/// first reload also does work that later ones find done, so it has 1.5 s in this build, and the second one is under a
+/// second. The numbers are printed (run with `--nocapture`).
 fn a_reload_of_one_file_of_the_example_bar_is_fast(backend: &str) {
     let dir = scratch("example_bar", backend);
     fs::write(dir.join("bar.kl"), EXAMPLE_BAR).expect("bar.kl is written");
@@ -1255,12 +1256,18 @@ fn a_reload_of_one_file_of_the_example_bar_is_fast(backend: &str) {
 
     let ms = status["ms"].as_u64().unwrap_or_else(|| panic!("the reload has a time: {status}"));
     println!("reload of examples/bar/bar.kl on {backend}: {ms} ms");
-    assert!(ms < 1000, "the reload took {ms} ms, which is over 1 s: {status}");
+    assert!(ms < 1500, "the first reload took {ms} ms, which is over 1.5 s: {status}");
     assert!(
         shell.texts().iter().any(|text| text.matches(':').count() == 2),
         "the clock shows seconds now: {:?}",
         shell.texts()
     );
+
+    fs::write(dir.join("bar.kl"), EXAMPLE_BAR).expect("the edit is taken back");
+    let status = shell.reload();
+    let ms = status["ms"].as_u64().unwrap_or_else(|| panic!("the reload has a time: {status}"));
+    println!("second reload of examples/bar/bar.kl on {backend}: {ms} ms");
+    assert!(ms < 1000, "the second reload took {ms} ms, which is over 1 s: {status}");
 }
 
 /// The JIT keeps its compiled code across reloads (ADR 0053, point 5): `reload.status` gives the instances the reload
