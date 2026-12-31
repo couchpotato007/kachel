@@ -2,7 +2,7 @@
 //! `org.bluez` on the private bus. It keeps the agent that the program registers and calls it back under the unique name
 //! that registered it, as BlueZ does, and it records what the agent answers and what the program sends to BlueZ.
 //!
-//! The program is the package `examples/bar/bluetooth`, reached as a symlink in the test's directory. Both bus addresses
+//! The program imports the package `kachel/bluetooth` of the std (#320). Both bus addresses
 //! of the program (session and system) are the address of the private bus (`run_streaming_on(dir, bus, bus, ..)`), so
 //! the program never reaches the bus of the machine.
 
@@ -11,7 +11,7 @@ mod common;
 use std::collections::HashMap;
 use std::fs;
 use std::future::poll_fn;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
@@ -380,29 +380,6 @@ fn owns(client: &Connection, name: &str) -> bool {
     })
 }
 
-/// A directory of a test: the program `main.kl` and the package `bluetooth`, a symlink to `examples/bar/bluetooth`.
-fn scratch(name: &str, program: &str) -> PathBuf {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("bluetooth_{name}_{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).expect("the directory is made");
-    fs::write(dir.join("main.kl"), program).expect("the program is written");
-    let package = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/bar/bluetooth");
-    let package = fs::canonicalize(&package).expect("the package of the bar exists");
-    std::os::unix::fs::symlink(package, dir.join("bluetooth")).expect("the package is linked");
-    dir
-}
-
-/// The private bus with the fake BlueZ on it, a client of that bus, and a directory with `program`.
-fn setup(name: &str, program: &str) -> (PrivateBus, Shared, Connection, PathBuf) {
-    let bus = PrivateBus::start();
-    let shared: Shared = Arc::new(Mutex::new(new_bluez()));
-    serve_bluez(bus.address.clone(), shared.clone());
-    let client = bus_client(&bus.address);
-    wait_until(|| owns(&client, BLUEZ), "the fake BlueZ owns its name");
-    let dir = scratch(name, program);
-    (bus, shared, client, dir)
-}
-
 /// The line that starts with `prefix`, within `within`: the pairing waits for BlueZ's 30 s.
 fn line_within(lines: &mpsc::Receiver<String>, prefix: &str, within: Duration) -> String {
     let deadline = Instant::now() + within;
@@ -440,189 +417,7 @@ fn lines_up_to(lines: &mpsc::Receiver<String>, prefix: &str, end: &str) -> Vec<S
     }
 }
 
-/// The program: `main` opens the agent, pairs the phone at 300 ms and then does what `act` says: `confirm` or `refuse`
-/// the question as soon as it is shown (the code is polled every 20 ms), or nothing (`wait`, the question runs out), or
-/// closes the agent (`close`).
-fn program(act: &str) -> String {
-    let header = r#"import "bluetooth"
-import "kachel/shell"
-import "std/option"
-import "std/time"
-
-fn outcome(r: Result[(), string]): string
-  match r
-    Ok(_) => "ok"
-    Err(text) => "err {text}"
-  end
-end
-
-fn show()
-  match bluetooth.pairing()
-    Some(p) => print("pairing {p.name} code [{p.code}] asks {p.asks}")
-    None => print("pairing none")
-  end
-  match bluetooth.problem()
-    Some(p) => print("problem {p.text}")
-    None => print("problem none")
-  end
-end
-
-fn pair()
-  bluetooth.pair("/org/bluez/hci0/dev_CC", fn(r) print("pair Phone {outcome(r)}") end)
-end
-
--- The name of the device that pairs. It is read from the bus, so it is watched, as a page of the bar would show it.
-fn shown_name(): string
-  match bluetooth.pairing()
-    Some(p) => p.name
-    None => ""
-  end
-end
-
-fn asked(): bool
-  match bluetooth.pairing()
-    Some(p) => p.asks and p.code != "" and p.name != ""
-    None => false
-  end
-end
-
-fn ask_loop(left: int)
-  if asked() then
-    show()
-    ACTION
-  elseif left == 0 then
-    print("no question")
-  else
-    time.after(ms(20), fn() ask_loop(left - 1) end)
-  end
-end
-
-fn close()
-  bluetooth.close_agent()
-  print("closed")
-end
-"#;
-    let main = match act {
-        "confirm" | "refuse" => {
-            r#"
-pub fn main()
-  bluetooth.start()
-  bluetooth.open_agent()
-  shell.on_change(fn() shown_name() end, fn(_) () end)
-  time.after(ms(300), fn() pair() end)
-  time.after(ms(300), fn() ask_loop(500) end)
-end
-"#
-        }
-        "wait" => {
-            r#"
-pub fn main()
-  bluetooth.start()
-  bluetooth.open_agent()
-  shell.on_change(fn() shown_name() end, fn(_) () end)
-  time.after(ms(300), fn() pair() end)
-  time.after(ms(35000), fn() show() end)
-end
-"#
-        }
-        "close" => {
-            r#"
-pub fn main()
-  bluetooth.start()
-  bluetooth.open_agent()
-  shell.on_change(fn() shown_name() end, fn(_) () end)
-  time.after(ms(300), fn() close() end)
-end
-"#
-        }
-        other => panic!("no program `{other}`"),
-    };
-    let action = match act {
-        "confirm" => "bluetooth.confirm()\n    time.after(ms(300), fn() show() end)",
-        "refuse" => "bluetooth.refuse()\n    time.after(ms(300), fn() show() end)",
-        _ => "print(\"no action\")",
-    };
-    format!("{}{main}", header.replace("ACTION", action))
-}
-
-/// Confirmed: the code has six digits with a leading zero, the agent answers Ok, the device is trusted and connected once.
-#[test]
-fn a_confirmed_code_pairs_trusts_and_connects_the_device() {
-    let (bus, shared, _client, dir) = setup("confirmed", &program("confirm"));
-    let (_program, lines) = run_streaming_on(&dir, &bus.address, &bus.address, &["--headless"]);
-    wait_until(|| shared.lock().expect("the state is free").agent.is_some(), "the agent is registered");
-    line(&lines, &format!("pairing Phone code [{CODE}] asks true"));
-    line(&lines, "pair Phone ok");
-    let bluez = shared.lock().expect("the state is free");
-    assert_eq!(bluez.registrations.len(), 1, "the agent is registered once");
-    assert_eq!(bluez.answers, vec!["Ok".to_string()], "the agent answered Ok once");
-    assert_eq!(bluez.trusted, vec![(PHONE.to_string(), true)], "Trusted was set to true");
-    assert_eq!(bluez.connects, vec![PHONE.to_string()], "Connect was called once");
-    assert!(bluez.cancels.is_empty(), "nothing was cancelled");
-}
-
-/// Refused: BlueZ gets `org.bluez.Error.Rejected`, the device is neither trusted nor connected, and the refusal is no
-/// problem text.
-#[test]
-fn a_refused_code_is_rejected_and_neither_trusted_nor_connected() {
-    let (bus, shared, _client, dir) = setup("refused", &program("refuse"));
-    let (_program, lines) = run_streaming_on(&dir, &bus.address, &bus.address, &["--headless"]);
-    wait_until(|| shared.lock().expect("the state is free").agent.is_some(), "the agent is registered");
-    line(&lines, &format!("pairing Phone code [{CODE}] asks true"));
-    line(&lines, "pair Phone err the device refused the pairing");
-    assert_eq!(line(&lines, "problem "), "problem none", "a refusal by the user is no problem text");
-    let bluez = shared.lock().expect("the state is free");
-    assert_eq!(bluez.answers, vec!["org.bluez.Error.Rejected".to_string()], "BlueZ got Rejected");
-    assert!(bluez.trusted.is_empty(), "no Trusted was set");
-    assert!(bluez.connects.is_empty(), "no Connect was called");
-}
-
-/// Unanswered: after 30 s BlueZ gets `org.bluez.Error.Rejected`, the pairing is cancelled once, and the problem is that
-/// nobody confirmed the code.
-#[test]
-fn an_unanswered_code_is_rejected_after_30_seconds_and_cancelled_once() {
-    let (bus, shared, _client, dir) = setup("unanswered", &program("wait"));
-    let (_program, lines) = run_streaming_on(&dir, &bus.address, &bus.address, &["--headless"]);
-    wait_until(|| shared.lock().expect("the state is free").agent.is_some(), "the agent is registered");
-    let problem = line_within(&lines, "problem ", Duration::from_secs(40));
-    assert_eq!(problem, "problem nobody confirmed the code", "the problem is that nobody confirmed the code");
-    let bluez = shared.lock().expect("the state is free");
-    assert_eq!(bluez.answers, vec!["org.bluez.Error.Rejected".to_string()], "BlueZ got Rejected");
-    assert_eq!(bluez.cancels, vec![PHONE.to_string()], "CancelPairing was sent once");
-    assert!(bluez.trusted.is_empty() && bluez.connects.is_empty(), "the device is neither trusted nor connected");
-}
-
-/// After `close_agent`, BlueZ has the agent unregistered, and a question that BlueZ still sends to the old unique name is
-/// answered with `org.bluez.Error.Rejected`.
-#[test]
-fn after_close_the_agent_is_unregistered_and_an_old_question_is_rejected() {
-    let (bus, shared, client, dir) = setup("closed", &program("close"));
-    let (_program, lines) = run_streaming_on(&dir, &bus.address, &bus.address, &["--headless"]);
-    wait_until(|| shared.lock().expect("the state is free").agent.is_some(), "the agent is registered");
-    line(&lines, "closed");
-    wait_until(|| !shared.lock().expect("the state is free").unregistrations.is_empty(), "UnregisterAgent arrives");
-    let old = {
-        let bluez = shared.lock().expect("the state is free");
-        assert!(
-            bluez.unregistrations.iter().all(|u| bluez.registrations.contains(u)),
-            "UnregisterAgent came from a registering connection"
-        );
-        bluez.unregistrations[0].clone()
-    };
-    let agent_path = "/org/kachel/bluetooth/agent";
-    let asked = zbus::block_on(client.call_method(
-        Some(old.as_str()),
-        agent_path,
-        Some(AGENT_IFACE),
-        "RequestConfirmation",
-        &(ObjectPath::try_from(PHONE).expect("a path"), PASSKEY),
-    ));
-    let answer = asked.map(|_| ()).map_err(error_name);
-    assert_eq!(answer, Err("org.bluez.Error.Rejected".to_string()), "a closed agent refuses the question");
-}
-
-// The package `kachel/bluetooth` (#320): the same behaviours for its interface, beside the old tests above. The program
-// imports the package of the std; the directory has no link.
+// The programs import the package `kachel/bluetooth` of the std (#320); the directory has no link.
 
 /// A directory of a test with only `main.kl`.
 fn scratch_plain(name: &str, program: &str) -> PathBuf {
@@ -658,6 +453,7 @@ fn kind_text(k: bluetooth.Kind): string
     bluetooth.Busy => "Busy"
     bluetooth.Unreachable => "Unreachable"
     bluetooth.PairingFailed => "PairingFailed"
+    bluetooth.Canceled => "Canceled"
   end
 end
 
@@ -752,14 +548,14 @@ fn the_package_confirms_a_code_and_pairs_trusts_and_connects_the_device() {
 }
 
 /// Refused (the package): BlueZ gets `org.bluez.Error.Rejected`, the device is neither trusted nor connected, the callback
-/// says PairingFailed with the reason of the user's refusal, and the agent is unregistered once.
+/// says Canceled with the reason of the user's refusal, and the agent is unregistered once.
 #[test]
 fn the_package_refuses_a_code_and_neither_trusts_nor_connects_the_device() {
     let (bus, shared, _client, dir) = setup_new("new_refused", &new_program("refuse"));
     let (_program, lines) = run_streaming_on(&dir, &bus.address, &bus.address, &["--headless"]);
     wait_until(|| shared.lock().expect("the state is free").agent.is_some(), "the agent is registered");
     line(&lines, &format!("pairing Phone code [{CODE}] asks true"));
-    line(&lines, "pair Phone err PairingFailed the pairing was refused");
+    line(&lines, "pair Phone err Canceled the pairing was refused");
     wait_until(|| !shared.lock().expect("the state is free").unregistrations.is_empty(), "UnregisterAgent arrives");
     let bluez = shared.lock().expect("the state is free");
     assert_eq!(bluez.answers, vec!["org.bluez.Error.Rejected".to_string()], "BlueZ got Rejected");
@@ -878,7 +674,7 @@ fn a_late_registration_of_a_pairing_that_ended_is_unregistered_and_no_pair_is_se
 }
 
 /// The user refuses while `Pair` is on its way, and BlueZ pairs the device anyway (the step 4 review, point 4): the pairing
-/// ends with its reason as PairingFailed, the device is neither trusted nor connected, and the agent is unregistered once.
+/// ends as Canceled, the device is neither trusted nor connected, and the agent is unregistered once.
 #[test]
 fn a_pairing_refused_too_late_is_neither_trusted_nor_connected() {
     let (bus, shared, _client, dir) = setup_new("new_refused_late", &new_program("refuse_unasked"));
@@ -886,7 +682,7 @@ fn a_pairing_refused_too_late_is_neither_trusted_nor_connected() {
     let (_program, lines) = run_streaming_on(&dir, &bus.address, &bus.address, &["--headless"]);
     let pairs = lines_up_to(&lines, "pair Phone", "done");
     assert_eq!(pairs.len(), 1, "one callback");
-    assert_eq!(pairs[0], "pair Phone err PairingFailed the pairing was refused", "the pairing fails with its reason");
+    assert_eq!(pairs[0], "pair Phone err Canceled the pairing was refused", "the pairing fails with its reason");
     wait_until(|| !shared.lock().expect("the state is free").unregistrations.is_empty(), "UnregisterAgent arrives");
     let bluez = shared.lock().expect("the state is free");
     assert!(bluez.trusted.is_empty(), "no Trusted was set");
@@ -895,14 +691,14 @@ fn a_pairing_refused_too_late_is_neither_trusted_nor_connected() {
 }
 
 /// The user refuses before BlueZ answers `RegisterAgent` (the step 4 review, point 5): the pairing ends with the reason of the
-/// refusal as PairingFailed when the registration is answered, not "could not pair"; no `Pair` is sent.
+/// refusal as Canceled when the registration is answered, not "could not pair"; no `Pair` is sent.
 #[test]
 fn a_refusal_before_the_registration_is_answered_is_the_reason_of_the_pairing() {
     let (bus, shared, _client, dir) = setup_new("new_refuse_early", &new_program("refuse_early"));
     shared.lock().expect("the state is free").register_delay_ms = 300;
     let (_program, lines) = run_streaming_on(&dir, &bus.address, &bus.address, &["--headless"]);
     let pairs = lines_up_to(&lines, "pair Phone", "done");
-    assert_eq!(pairs, vec!["pair Phone err PairingFailed the pairing was refused".to_string()], "one callback");
+    assert_eq!(pairs, vec!["pair Phone err Canceled the pairing was refused".to_string()], "one callback");
     wait_until(|| !shared.lock().expect("the state is free").unregistrations.is_empty(), "UnregisterAgent arrives");
     let bluez = shared.lock().expect("the state is free");
     assert_eq!(bluez.calls, vec!["RegisterAgent", "CancelPairing", "UnregisterAgent"], "no Pair is sent");

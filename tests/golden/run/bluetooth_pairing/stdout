@@ -4,7 +4,7 @@ pairing Phone code [] asks false
 pair Phone ok
 pairing none
 pairing none
-pair Tablet err PairingFailed the pairing was refused
+pair Tablet err Canceled the pairing was refused
 pairing none
 pairing Watch code [111111] asks true
 pairing Watch code [111111] asks true

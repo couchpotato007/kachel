@@ -1,4 +1,4 @@
-import "bluetooth"
+import "kachel/bluetooth"
 import "kachel/dbus"
 import "kachel/shell"
 import "std/time"
@@ -9,10 +9,10 @@ import "std/time"
 -- typed 40 s; a refused pairing that the device cancels 48 s; AlreadyExists 46 s; no answer for 90 s and a busy pairing 52 s;
 -- the agent closed during a question 143 s; open and closed before the registration is answered 150 s; BlueZ restarts 152 s.
 
-fn outcome(r: Result[(), string]): string
+fn outcome(r: Result[(), bluetooth.Problem]): string
   match r
     Ok(_) => "ok"
-    Err(text) => "err {text}"
+    Err(p) => "err {p.text}"
   end
 end
 
@@ -41,7 +41,6 @@ pub fn main()
   -- a bar keeps the shell running; the scenarios are on the clock
   shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Text { text = "agent" })
   bluetooth.start()
-  time.after(ms(100), fn() bluetooth.open_agent() end)
   -- 1. confirmed
   time.after(ms(1000), fn() pair(dev("CC"), "Phone") end)
   time.after(ms(1500), fn() bluetooth.confirm() end)
@@ -64,27 +63,17 @@ pub fn main()
   time.after(ms(52500), fn() pair(dev("OO"), "Other") end)
   -- 9. the agent closed during a question; a request after it is refused
   time.after(ms(143000), fn() pair(dev("SS"), "Speaker3") end)
-  time.after(ms(143500), fn() bluetooth.close_agent() end)
-  -- 10. opened and closed before BlueZ answers RegisterAgent: one UnregisterAgent, after that answer
-  time.after(ms(150000), fn() bluetooth.open_agent() end)
-  time.after(ms(150010), fn() bluetooth.close_agent() end)
-  -- 11. BlueZ stops and starts with the agent open: the agent registers again
-  time.after(ms(151000), fn() bluetooth.open_agent() end)
-  time.after(ms(155000), fn() bluetooth.close_agent() end)
+  -- (#320) the agent is registered per pairing: the question is refused at once, as the panel closing did before
+  time.after(ms(143500), fn() bluetooth.refuse() end)
+  -- 10. and 11. (opened and closed agents, BlueZ restarts with the agent open) are gone with the open and close of the agent (#320)
   -- 12. the device goes while Trusted is set: no Connect, no busy mark, no problem; the callback runs once
-  time.after(ms(156000), fn() bluetooth.open_agent() end)
   time.after(ms(157000), fn() pair(dev("PP"), "Ghost") end)
   time.after(ms(157800), fn() show() end)
-  time.after(ms(158000), fn() bluetooth.close_agent() end)
 end
 
 fn show()
   match bluetooth.pairing()
     Some(p) => report("pairing {p.name}")
     None => report("pairing none")
-  end
-  match bluetooth.problem()
-    Some(p) => report("problem {p.subject}: {p.text}")
-    None => report("problem none")
   end
 end

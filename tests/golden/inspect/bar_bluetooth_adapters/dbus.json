@@ -58,6 +58,18 @@
                    []
                   ]
                  }
+                ],
+                [
+                 {
+                  "Str": "org.bluez.Battery1"
+                 },
+                 {
+                  "Dict": [
+                   "s",
+                   "v",
+                   []
+                  ]
+                 }
                 ]
                ]
               ]
@@ -162,6 +174,56 @@
                ]
               ]
              }
+            ],
+            [
+             {
+              "Path": "/org/bluez/hci1"
+             },
+             {
+              "Dict": [
+               "s",
+               "a{sv}",
+               [
+                [
+                 {
+                  "Str": "org.bluez.Adapter1"
+                 },
+                 {
+                  "Dict": [
+                   "s",
+                   "v",
+                   []
+                  ]
+                 }
+                ]
+               ]
+              ]
+             }
+            ],
+            [
+             {
+              "Path": "/org/bluez/hci1/dev_HH"
+             },
+             {
+              "Dict": [
+               "s",
+               "a{sv}",
+               [
+                [
+                 {
+                  "Str": "org.bluez.Device1"
+                 },
+                 {
+                  "Dict": [
+                   "s",
+                   "v",
+                   []
+                  ]
+                 }
+                ]
+               ]
+              ]
+             }
             ]
            ]
           ]
@@ -183,6 +245,9 @@
        },
        "Discovering": {
         "Bool": false
+       },
+       "Alias": {
+        "Str": "Laptop"
        }
       },
       "methods": {
@@ -228,10 +293,14 @@
       },
       "methods": {
        "Disconnect": {
-        "error": {
-         "name": "org.bluez.Error.Failed",
-         "message": "Input/output error"
-        }
+        "answer": []
+       }
+      }
+     },
+     "org.bluez.Battery1": {
+      "properties": {
+       "Percentage": {
+        "Byte": 80
        }
       }
      }
@@ -343,26 +412,58 @@
       }
      }
     },
-    "/org/bluez/hci0/dev_GG": {
+    "/org/bluez/hci1": {
+     "org.bluez.Adapter1": {
+      "properties": {
+       "Alias": {
+        "Str": "Desk"
+       },
+       "Powered": {
+        "Bool": true
+       },
+       "PowerState": {
+        "Str": "on"
+       },
+       "Discovering": {
+        "Bool": false
+       }
+      },
+      "methods": {
+       "StartDiscovery": {
+        "answer": [],
+        "after_ms": 50
+       },
+       "StopDiscovery": {
+        "answer": []
+       }
+      }
+     },
+     "org.freedesktop.DBus.Properties": {
+      "methods": {
+       "Set": {
+        "answer": [],
+        "after_ms": 20
+       }
+      }
+     }
+    },
+    "/org/bluez/hci1/dev_HH": {
      "org.bluez.Device1": {
       "properties": {
        "Address": {
-        "Str": "00:11:22:33:44:55"
+        "Str": "00:11:22:33:44:66"
        },
        "Alias": {
-        "Str": "Tablet"
+        "Str": "Headset"
        },
        "Icon": {
-        "Str": "input-keyboard"
+        "Str": "audio-headset"
        },
        "Paired": {
-        "Bool": false
+        "Bool": true
        },
        "Connected": {
         "Bool": false
-       },
-       "Name": {
-        "Str": "Tablet"
        }
       },
       "methods": {}
@@ -371,88 +472,5 @@
    }
   }
  },
- "events": [
-  {
-   "after_ms": 1100,
-   "signal": {
-    "service": "org.bluez",
-    "path": "/",
-    "interface": "org.freedesktop.DBus.ObjectManager",
-    "name": "InterfacesRemoved",
-    "args": [
-     {
-      "Path": "/org/bluez/hci0/dev_BB"
-     },
-     {
-      "Array": [
-       "s",
-       [
-        {
-         "Str": "org.bluez.Device1"
-        }
-       ]
-      ]
-     }
-    ]
-   }
-  },
-  {
-   "after_ms": 2000,
-   "signal": {
-    "service": "org.bluez",
-    "path": "/",
-    "interface": "org.freedesktop.DBus.ObjectManager",
-    "name": "InterfacesRemoved",
-    "args": [
-     {
-      "Path": "/org/bluez/hci0/dev_FF"
-     },
-     {
-      "Array": [
-       "s",
-       [
-        {
-         "Str": "org.bluez.Device1"
-        }
-       ]
-      ]
-     }
-    ]
-   }
-  },
-  {
-   "after_ms": 6300,
-   "signal": {
-    "service": "org.bluez",
-    "path": "/",
-    "interface": "org.freedesktop.DBus.ObjectManager",
-    "name": "InterfacesAdded",
-    "args": [
-     {
-      "Path": "/org/bluez/hci0/dev_GG"
-     },
-     {
-      "Dict": [
-       "s",
-       "a{sv}",
-       [
-        [
-         {
-          "Str": "org.bluez.Device1"
-         },
-         {
-          "Dict": [
-           "s",
-           "v",
-           []
-          ]
-         }
-        ]
-       ]
-      ]
-     }
-    ]
-   }
-  }
- ]
+ "events": []
 }

@@ -30,6 +30,7 @@ fn kind_text(k: bluetooth.Kind): string
     bluetooth.Busy => "Busy"
     bluetooth.Unreachable => "Unreachable"
     bluetooth.PairingFailed => "PairingFailed"
+    bluetooth.Canceled => "Canceled"
   end
 end
 

@@ -1,1 +1,0 @@
-run --fake time=clock.json --fake dbus=dbus.json main.kl

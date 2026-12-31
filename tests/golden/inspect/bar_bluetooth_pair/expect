@@ -1,8 +1,11 @@
 # The pairing of the Bluetooth page (#305): what the user sees and what the agent answers and sends to BlueZ.
 # The replies of the agent (`DbusReply`) are the answers to BlueZ's requests; the calls are the package's calls (`DbusCall`).
 
-# Opening the page registers the agent with BlueZ (`/org/bluez`), once.
-step:reg_log . . = [{"DbusCall":{"bus":"system","service":"org.bluez","path":"/org/bluez","interface":"org.bluez.AgentManager1","method":"RegisterAgent","args":[{"Path":"/org/kachel/bluetooth/agent"},{"Str":"DisplayYesNo"}]}}]
+# Opening the page registers nothing: the agent is registered while a pairing runs (#320).
+step:reg_log . . = []
+
+# The first pairing registers the agent with BlueZ (`/org/bluez`).
+step:reg_a . . = [{"DbusCall":{"bus":"system","service":"org.bluez","path":"/org/bluez","interface":"org.bluez.AgentManager1","method":"RegisterAgent","args":[{"Path":"/org/kachel/bluetooth/agent"},{"Str":"DisplayYesNo"}]}}]
 
 # a: the found Phone is clicked: "Pairing" at its right, the code large, Confirm and Refuse; Confirm is no focus by itself.
 step:found_a #bluetooth-found-name-dev_CC props.text = "Phone"
@@ -59,15 +62,18 @@ step:esc1_log . . = [{"DbusReply":{"bus":"System","sender":":1.100","path":"/org
 step:esc1_tree #control-page-bluetooth id = "control-page-bluetooth"
 step:esc1_tree #bluetooth-pair-dev_JJ . = absent
 step:esc2_tree #control-tiles-page id = "control-tiles-page"
-step:unreg_log . . = [{"DbusCall":{"bus":"system","service":"org.bluez","path":"/org/bluez","interface":"org.bluez.AgentManager1","method":"UnregisterAgent","args":[{"Path":"/org/kachel/bluetooth/agent"}]}}]
+# One UnregisterAgent per ended pairing (#320): Phone, Tablet, Keyboard, Mouse and Pad have ended.
+step:unreg_log . . = [{"DbusCall":{"bus":"system","service":"org.bluez","path":"/org/bluez","interface":"org.bluez.AgentManager1","method":"UnregisterAgent","args":[{"Path":"/org/kachel/bluetooth/agent"}]}},{"DbusCall":{"bus":"system","service":"org.bluez","path":"/org/bluez","interface":"org.bluez.AgentManager1","method":"UnregisterAgent","args":[{"Path":"/org/kachel/bluetooth/agent"}]}},{"DbusCall":{"bus":"system","service":"org.bluez","path":"/org/bluez","interface":"org.bluez.AgentManager1","method":"UnregisterAgent","args":[{"Path":"/org/kachel/bluetooth/agent"}]}},{"DbusCall":{"bus":"system","service":"org.bluez","path":"/org/bluez","interface":"org.bluez.AgentManager1","method":"UnregisterAgent","args":[{"Path":"/org/kachel/bluetooth/agent"}]}},{"DbusCall":{"bus":"system","service":"org.bluez","path":"/org/bluez","interface":"org.bluez.AgentManager1","method":"UnregisterAgent","args":[{"Path":"/org/kachel/bluetooth/agent"}]}}]
 step:cancel_log_f . . = [{"DbusCall":{"bus":"system","service":"org.bluez","path":"/org/bluez/hci0/dev_II","interface":"org.bluez.Device1","method":"CancelPairing","args":[]}}]
 
 # g: the question is open when the panel closes: its answer is Rejected, then CancelPairing and UnregisterAgent.
 step:pair_g #bluetooth-pair-code-dev_KK props.text = "555555"
 step:pair_g #bluetooth-pair-refuse-dev_KK-label props.text = "Refuse"
 step:close_reply . . = [{"DbusReply":{"bus":"System","sender":":1.100","path":"/org/kachel/bluetooth/agent","interface":"org.bluez.Agent1","method":"RequestConfirmation","values":[]}},{"DbusReply":{"bus":"System","sender":":1.100","path":"/org/kachel/bluetooth/agent","interface":"org.bluez.Agent1","method":"RequestConfirmation","error":{"name":"org.bluez.Error.Rejected","message":"not for the device of the user"}}},{"DbusReply":{"bus":"System","sender":":1.100","path":"/org/kachel/bluetooth/agent","interface":"org.bluez.Agent1","method":"DisplayPasskey","values":[]}},{"DbusReply":{"bus":"System","sender":":1.100","path":"/org/kachel/bluetooth/agent","interface":"org.bluez.Agent1","method":"RequestConfirmation","error":{"name":"org.bluez.Error.Rejected","message":"not for the device of the user"}}},{"DbusReply":{"bus":"System","sender":":1.100","path":"/org/kachel/bluetooth/agent","interface":"org.bluez.Agent1","method":"RequestConfirmation","error":{"name":"org.bluez.Error.Rejected","message":"not for the device of the user"}}}]
-step:close_cancel . . = [{"DbusCall":{"bus":"system","service":"org.bluez","path":"/org/bluez/hci0/dev_II","interface":"org.bluez.Device1","method":"CancelPairing","args":[]}},{"DbusCall":{"bus":"system","service":"org.bluez","path":"/org/bluez/hci0/dev_KK","interface":"org.bluez.Device1","method":"CancelPairing","args":[]}}]
-step:close_unreg . . = [{"DbusCall":{"bus":"system","service":"org.bluez","path":"/org/bluez","interface":"org.bluez.AgentManager1","method":"UnregisterAgent","args":[{"Path":"/org/kachel/bluetooth/agent"}]}},{"DbusCall":{"bus":"system","service":"org.bluez","path":"/org/bluez","interface":"org.bluez.AgentManager1","method":"UnregisterAgent","args":[{"Path":"/org/kachel/bluetooth/agent"}]}}]
+# A refused question sends no CancelPairing (#320): BlueZ answers Pair with the refusal; the Speaker's Pair is not
+# answered by the fake, so its pairing stays open here. Only the Keyboard's CancelPairing (its Cancel) is left.
+step:close_cancel . . = [{"DbusCall":{"bus":"system","service":"org.bluez","path":"/org/bluez/hci0/dev_II","interface":"org.bluez.Device1","method":"CancelPairing","args":[]}}]
+step:close_unreg . . = [{"DbusCall":{"bus":"system","service":"org.bluez","path":"/org/bluez","interface":"org.bluez.AgentManager1","method":"UnregisterAgent","args":[{"Path":"/org/kachel/bluetooth/agent"}]}},{"DbusCall":{"bus":"system","service":"org.bluez","path":"/org/bluez","interface":"org.bluez.AgentManager1","method":"UnregisterAgent","args":[{"Path":"/org/kachel/bluetooth/agent"}]}},{"DbusCall":{"bus":"system","service":"org.bluez","path":"/org/bluez","interface":"org.bluez.AgentManager1","method":"UnregisterAgent","args":[{"Path":"/org/kachel/bluetooth/agent"}]}},{"DbusCall":{"bus":"system","service":"org.bluez","path":"/org/bluez","interface":"org.bluez.AgentManager1","method":"UnregisterAgent","args":[{"Path":"/org/kachel/bluetooth/agent"}]}},{"DbusCall":{"bus":"system","service":"org.bluez","path":"/org/bluez","interface":"org.bluez.AgentManager1","method":"UnregisterAgent","args":[{"Path":"/org/kachel/bluetooth/agent"}]}}]
 step:state_g . state.control_open_on = null
 
 # h: a request while the panel is closed is Rejected, and nothing opens.

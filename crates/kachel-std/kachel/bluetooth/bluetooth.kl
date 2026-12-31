@@ -35,7 +35,8 @@ type Waiting = {id: int, callback: fn(Result[(), Problem]) -> ()}
 --- Why an action failed: `Missing` (BlueZ is not on the system bus, or `start` was not called), `NotAllowed` (the system or its
 --- permissions refuse), `TimedOut` (the answer did not come in time), `Refused` (any other answer), `Blocked` (a switch or the
 --- radio kill switch blocks the adapter), `Busy` (BlueZ is busy with another action), `Unreachable` (the device does not
---- answer: out of range, switched off, or a page timeout), `PairingFailed` (the pairing did not succeed).
+--- answer: out of range, switched off, or a page timeout), `PairingFailed` (the pairing did not succeed), `Canceled`
+--- (the user refused the pairing with `refuse`: nothing to show).
 pub enum Kind
   Missing
   NotAllowed
@@ -45,6 +46,7 @@ pub enum Kind
   Busy
   Unreachable
   PairingFailed
+  Canceled
 end
 
 --- A failed action: its kind, and its text as one line, fit to show.
@@ -61,6 +63,7 @@ fn kind_name(k: Kind): string
     Busy => "Busy"
     Unreachable => "Unreachable"
     PairingFailed => "PairingFailed"
+    Canceled => "Canceled"
   end
 end
 
@@ -861,10 +864,20 @@ fn pair_kind(e: dbus.Error): Kind
   end
 end
 
---- The problem of a pairing that ended with BlueZ's error `e`: the reason of the pairing when it has one (ours, PairingFailed),
+--- The reason of a pairing that the user refused.
+fn user_refused(): string
+  "the pairing was refused"
+end
+
+--- The problem of a pairing that ended for a reason of ours: `Canceled` when the user refused it, else PairingFailed.
+fn reason_problem(reason: string): Problem
+  problem(if reason == user_refused() then Canceled else PairingFailed end, reason)
+end
+
+--- The problem of a pairing that ended with BlueZ's error `e`: the reason of the pairing when it has one,
 --- else the text and the kind of the error.
 fn finished_problem(reason: string, e: dbus.Error): Problem
-  if reason != "" then problem(PairingFailed, reason) else problem(pair_kind(e), pair_text(e)) end
+  if reason != "" then reason_problem(reason) else problem(pair_kind(e), pair_text(e)) end
 end
 
 --- The answer of a `Pair` for its callback: Ok on success, else the problem of the pairing.
@@ -885,7 +898,7 @@ fn wanted_from(p: Option[Pend], path: string): bool
 end
 
 --- Whether a pairing that BlueZ paired is too late to keep: the user refused it, or it has a reason of ours (a PIN that cannot
---- be typed, no answer to the question). Such a pairing ends with its reason as PairingFailed; the device stays unconnected.
+--- be typed, no answer to the question). Such a pairing ends with its reason (`reason_problem`); the device stays unconnected.
 fn too_late(p: Pend): bool
   p.refused or p.reason != ""
 end
@@ -1050,7 +1063,7 @@ fn pair_answered(res: Result[[dbus.Value], dbus.Error], path: string, t: int)
       pair_done()
       trust(path, t)
     elseif accepted_pair(res) then
-      end_pairing(t, Err(problem(PairingFailed, pend_of().reason)))
+      end_pairing(t, Err(reason_problem(pend_of().reason)))
     else
       end_pairing(t, pair_answer(res, pend_of().reason))
     end
@@ -1105,7 +1118,7 @@ pub fn refuse()
   if option.is_some(pending) and not pend_of().refused and not pend_of().done then
     let p = pend_of()
     let asked = option.is_some(kept)
-    put_pend(p.code, p.asks, true, "the pairing was refused", p.registered)
+    put_pend(p.code, p.asks, true, user_refused(), p.registered)
     drop_kept()
     if not asked then cancel_pairing(p.path) end
   end
@@ -1480,6 +1493,12 @@ test "a pairing error says why: a refusal or a cancel of the device, a radio tha
   assert(pair_text({name = "org.bluez.Error.Failed", message = "page-timeout"}) == "not in range or switched off")
   assert(pair_text({name = "org.bluez.Error.NotReady", message = ""}) == "Bluetooth is off")
   assert(pair_text({name = "org.bluez.Error.Failed", message = "x"}) == "could not pair")
+end
+
+test "a pairing that the user refused is Canceled, another reason of ours is PairingFailed"
+  let e = {name = "org.bluez.Error.AuthenticationRejected", message = ""}
+  assert(result_kind(pair_answer(Err(e), user_refused())) == "Canceled")
+  assert(result_kind(pair_answer(Err(e), "nobody confirmed the code")) == "PairingFailed")
 end
 
 test "a pairing error has its kind: an authentication error is PairingFailed, a device out of reach Unreachable, the rest as today"
