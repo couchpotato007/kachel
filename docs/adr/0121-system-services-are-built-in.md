@@ -105,6 +105,20 @@ NetworkManager.
 - **The bar's page has one line per adapter.** The chosen adapter is named by its id in `search`, `stop_search` and `set_on`; a device shows the name of its adapter. With one adapter the
   page looks as before.
 
+## Built (#321)
+- **Visibility is two calls of BlueZ, and the timeout is 0 for no limit.** `set_visible` with `Always` or `For(d)` first sets `DiscoverableTimeout` (0 gives no limit, so `Always` is 0),
+  then `Discoverable` true; a failure of the first ends it. `For` rounds up to whole seconds; a time of zero or less is `Refused` with `no time given`, nothing sent. A second
+  visibility of the same adapter while one is open is `Busy`, because a `Hidden` between the two calls would be undone by the second.
+- **A blocked device is listed, unpaired or not.** `devices()` lists the paired devices and the blocked ones, so that a program can unblock an unpaired one; `found()` leaves
+  blocked devices out, and `connect` and `pair` refuse them with `Blocked` (`the device is blocked`) without a call.
+- **`signal` is BlueZ's `RSSI`, and only while a search sees the device.** An invalidated `RSSI` (a `PropertiesChanged` that names it without a value) is no signal.
+- **The limit of a visible computer.** The package registers its agent only while a pairing of its own runs. A pairing that another device starts finds no agent of this program,
+  and BlueZ decides it; the package does not answer it. This is not tested against a real BlueZ.
+- **The bar's detail part (decided by Claude, for review).** One device's detail part is open at a time, below its row; "Details" in the line of buttons opens it. It holds the kind, the
+  address, the battery, Trusted as a switch (a paired device only), and Block or Unblock. It closes when the page is left and when BlueZ forgets the device, by a watch of `main`;
+  a device that comes back does not open it again. A blocked device has no Connect; a device that is not paired has only Unblock. Renaming is not in the bar.
+- **The bar's visibility button (decided by Claude, for review).** It acts on the chosen adapter: "Visible for 3 min" is `For(180s)`, and "Visible" while the adapter is visible hides it.
+
 ## Alternatives
 - **In Rust:** faster to start and hidden from the reader. Nothing in these services needs it, and a user could no longer read and copy them.
 - **Leaving them in the example:** each shell copies about 2700 lines and fixes the same faults again.

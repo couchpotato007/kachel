@@ -877,4 +877,10 @@ Integration branch `m16-system-services`, one ticket after another.
   the old searches and pairing in BlueZ. The sample bar uses it, lists two adapters on its Bluetooth page, and its package `examples/bar/bluetooth` is gone. The guide
   is `docs/guides/bluetooth.md`. Golden `run/bluetooth_*` (fakes, both backends), `inspect/bar_bluetooth*`, `inspect/bar_bluetooth_adapters`, `test/bar_theme`;
   `crates/kachel-cli/tests/bluetooth.rs` on a private bus, with `a_reload_*`. Not checked on real hardware: two adapters, a real pairing and a real search.
-- Next: #321.
+- Done: #321 (branch `m16-321`): `kachel/bluetooth` has the visibility (`set_visible` with `Hidden`, `Always`, `For`), the names (`set_name`, `rename`), trust and block
+  (`set_trusted`, `set_blocked`), the device `kind`, `address`, `trusted`, `blocked`, `signal` (RSSI while a search sees it), and the adapter `visible` (ADR 0121 "Built (#321)").
+  The bar's Bluetooth page has a visibility button per chosen adapter, a detail part per device (one at a time, closed when it goes), the signal of a found device. The guide is
+  `docs/guides/bluetooth.md`. Golden `inspect/bar_bluetooth_settings` (fakes, a device that goes and comes back), `run/bluetooth_settings`; `crates/kachel-cli/tests/bluetooth.rs`
+  for the bus (a rename and a block that BlueZ signals, a refused timeout, an adapter that goes between the two calls). Not checked on real hardware: a visible adapter as other
+  devices see it, a block of a connected device, and a pairing that another device starts.
+- Next: #322.

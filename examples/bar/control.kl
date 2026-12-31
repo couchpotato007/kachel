@@ -75,6 +75,8 @@ state bluetooth_problem_of: string = ""
 state bluetooth_problem_text: string = ""
 -- The adapter that the page acts on (its id, `""` for the first one): a click on its line chooses it (#320).
 state bluetooth_chosen: string = ""
+-- The device whose detail part is open below its row (its id, `""` for none, #321). One at a time; it closes when the page is left or the device goes.
+state bluetooth_detail_of: string = ""
 -- The text below the row `network_note_name` (a join refused here, or a network that is not supported) (#303).
 state network_note_name: string = ""
 state network_note: string = ""
@@ -798,6 +800,7 @@ end
 
 --- The page is left or the panel closed: a search stops, and a pairing of ours is refused (the agent went with the page before).
 fn bluetooth_leave()
+  bluetooth_detail_of = ""
   bluetooth_stop_searches()
   if option.is_some(bluetooth.pairing()) then bluetooth.refuse() end
 end
@@ -807,7 +810,65 @@ end
 fn bluetooth_pick(d: bluetooth.Device)
   control_clear_ask()
   bluetooth_more = ""
-  if d.known and not d.connected and not d.busy then bluetooth_connect(d.id) end
+  if d.known and not d.connected and not d.blocked and not d.busy then bluetooth_connect(d.id) end
+end
+
+--- The visibility button of the chosen adapter: visible for 3 minutes (`For(180s)`), or hidden when it is visible (#321).
+fn bluetooth_visible_press()
+  control_clear_ask()
+  bluetooth_more = ""
+  match bluetooth_chosen_adapter()
+    Some(a) => bluetooth_visibility(a)
+    None => ()
+  end
+end
+
+fn bluetooth_visibility(a: bluetooth.Adapter)
+  bluetooth_begin()
+  if a.visible then
+    bluetooth.set_visible(a.id, bluetooth.Hidden, fn(r) bluetooth_answered(a.id, r) end)
+  else
+    bluetooth.set_visible(a.id, bluetooth.For(180s), fn(r) bluetooth_answered(a.id, r) end)
+  end
+end
+
+--- Whether the chosen adapter is visible to other devices.
+fn bluetooth_visible(): bool
+  option.unwrap_or(option.map(bluetooth_chosen_adapter(), fn(a) a.visible end), false)
+end
+
+--- The detail part of a device opens (one at a time), and its line of buttons closes (#321).
+fn bluetooth_details(path: string)
+  control_clear_ask()
+  bluetooth_more = ""
+  bluetooth_detail_of = path
+end
+
+fn bluetooth_details_close()
+  bluetooth_detail_of = ""
+end
+
+--- Trusts or untrusts a paired device (#321); the problem of it shows under its row.
+fn bluetooth_set_trusted(path: string, on: bool)
+  control_clear_ask()
+  bluetooth_begin()
+  bluetooth.set_trusted(path, on, fn(r) bluetooth_answered(path, r) end)
+end
+
+--- Blocks or unblocks a device (#321); the problem of it shows under its row.
+fn bluetooth_set_blocked(path: string, on: bool)
+  control_clear_ask()
+  bluetooth_begin()
+  bluetooth.set_blocked(path, on, fn(r) bluetooth_answered(path, r) end)
+end
+
+--- Whether the device of the open detail part is still listed (`""`: no part is open). The part closes when it is not.
+fn bluetooth_detail_listed(): bool
+  bluetooth_detail_of == "" or array.any(bluetooth.devices(), fn(d) d.id == bluetooth_detail_of end)
+end
+
+fn bluetooth_detail_check(listed: bool)
+  if not listed then bluetooth_detail_of = "" end
 end
 
 --- The "..." of a device: its line of buttons opens, or closes when it is open.
@@ -1266,7 +1327,8 @@ component BluetoothRow({dev})
   derived rid = last_segment(dev.id)
   derived more_open = bluetooth_more == dev.id
   derived problem = bluetooth_problem_for(dev.id)
-  derived shown = if dev.connected then "Connected" elseif dev.busy then "Connecting" else "" end
+  derived shown = if dev.blocked then "Blocked" elseif dev.connected then "Connected" elseif dev.busy then "Connecting" else "" end
+  derived detail_open = bluetooth_detail_of == dev.id
   derived many = bluetooth_many()
   derived battery = option.unwrap_or(option.map(dev.battery, fn(p) "{p} %" end), "")
   Column { align_self = Stretch, gap = 2px,
@@ -1300,6 +1362,7 @@ component BluetoothRow({dev})
       },
     },
     if more_open then BluetoothLine { dev = dev } end,
+    if detail_open then BluetoothDetail { dev = dev } end,
     if problem != "" then
       Text { id = "bluetooth-problem-{rid}", text = problem, size = 12px, color = theme.colors.urgent ~ theme.glide,
         max_width = pix(control_inner_w), min_width = 0px, shrink = 1 }
@@ -1307,21 +1370,62 @@ component BluetoothRow({dev})
   }
 end
 
---- The line below a known device: Disconnect (when it is connected) or Connect, and Remove, which asks first.
+--- The line below a device: Disconnect (when it is connected) or Connect (not for a blocked one), Remove (for a paired one, which
+--- asks first), and Details, which opens the detail part (#321).
 component BluetoothLine({dev})
   derived rid = last_segment(dev.id)
   derived asking = control_ask == "remove:{dev.id}"
   Row {
     id = "bluetooth-line-{rid}", gap = 6px, align = Center, padding_left = 8px, align_self = Stretch,
-    if dev.connected then
-      ControlButton { id = "bluetooth-disconnect-{rid}", label = "Disconnect", w = 92, asking = false,
-        press = fn() bluetooth_disconnect(dev.id) end }
-    else
-      ControlButton { id = "bluetooth-connect-{rid}", label = "Connect", w = 92, asking = false,
-        press = fn() bluetooth_connect(dev.id) end }
+    if not dev.blocked then
+      if dev.connected then
+        ControlButton { id = "bluetooth-disconnect-{rid}", label = "Disconnect", w = 92, asking = false,
+          press = fn() bluetooth_disconnect(dev.id) end }
+      else
+        ControlButton { id = "bluetooth-connect-{rid}", label = "Connect", w = 92, asking = false,
+          press = fn() bluetooth_connect(dev.id) end }
+      end
     end,
-    ControlButton { id = "bluetooth-remove-{rid}", label = if asking then "Sure?" else "Remove" end, w = 74, asking = asking,
-      press = fn() bluetooth_remove(dev.id) end },
+    if dev.known then
+      ControlButton { id = "bluetooth-remove-{rid}", label = if asking then "Sure?" else "Remove" end, w = 74, asking = asking,
+        press = fn() bluetooth_remove(dev.id) end }
+    end,
+    ControlButton { id = "bluetooth-details-{rid}", label = "Details", w = 74, asking = false,
+      press = fn() bluetooth_details(dev.id) end },
+  }
+end
+
+--- The detail part of a device, below its line (#321): its kind, its address, its battery when BlueZ reports one, Trusted as a
+--- switch (a paired device only), and Block or Unblock. A device that is not paired has only Unblock. Close shuts the part.
+component BluetoothDetail({dev})
+  derived rid = last_segment(dev.id)
+  derived battery = option.unwrap_or(option.map(dev.battery, fn(p) "Battery: {p} %" end), "")
+  Column { id = "bluetooth-detail-{rid}", gap = 6px, align_self = Stretch, padding_left = 8px,
+    Text { id = "bluetooth-kind-{rid}", text = "Kind: {dev.kind}", size = 12px, color = theme.colors.text ~ theme.glide },
+    Text { id = "bluetooth-address-{rid}", text = "Address: {dev.address}", size = 12px, color = theme.colors.text ~ theme.glide },
+    if battery != "" then
+      Text { id = "bluetooth-detail-battery-{rid}", text = battery, size = 12px, color = theme.colors.text ~ theme.glide }
+    end,
+    if dev.known then
+      Row { gap = 6px, align = Center,
+        Text { text = "Trusted", size = 12px, color = theme.colors.text ~ theme.glide },
+        Box {
+          id = "bluetooth-trusted-{rid}", width = pix(44), height = pix(22), radius = 4px, justify = Center, align = Center,
+          focusable = true,
+          paint = [Fill(if dev.trusted then theme.colors.accent else theme.colors.button end)] ~ theme.glide,
+          hover = { paint = [Fill(color.lighter(if dev.trusted then theme.colors.accent else theme.colors.button end, 0.12))] },
+          on_click = fn() bluetooth_set_trusted(dev.id, not dev.trusted) end,
+          Text { id = "bluetooth-trusted-{rid}-label", text = if dev.trusted then "On" else "Off" end, size = 12px,
+            color = if dev.trusted then theme.colors.on_accent else theme.colors.text end ~ theme.glide },
+        },
+      },
+    end,
+    Row { gap = 6px, align = Center,
+      ControlButton { id = "bluetooth-block-{rid}", label = if dev.blocked then "Unblock" else "Block" end, w = 92, asking = false,
+        press = fn() bluetooth_set_blocked(dev.id, not dev.blocked) end },
+      ControlButton { id = "bluetooth-detail-close-{rid}", label = "Close", w = 74, asking = false,
+        press = fn() bluetooth_details_close() end },
+    },
   }
 end
 
@@ -1331,6 +1435,7 @@ component BluetoothFound({dev})
   derived rid = last_segment(dev.id)
   derived mine = pairing_is(dev.id)
   derived problem = bluetooth_problem_for(dev.id)
+  derived signal = option.unwrap_or(option.map(dev.signal, fn(s) "{s} dBm" end), "")
   Column { align_self = Stretch, gap = 2px,
     Row {
       id = "bluetooth-found-{rid}", height = pix(26), align = Center, align_self = Stretch, padding_x = 8px, gap = 8px, radius = 4px,
@@ -1341,6 +1446,9 @@ component BluetoothFound({dev})
       Text { id = "bluetooth-found-name-{rid}", text = dev.name, size = 12px, color = theme.colors.quiet ~ theme.glide,
         max_width = pix(170), min_width = 0px, shrink = 1 },
       Box { grow = 1, height = pix(1) },
+      if signal != "" then
+        Text { id = "bluetooth-signal-{rid}", text = signal, size = 11px, color = theme.colors.quiet ~ theme.glide }
+      end,
       if mine then
         Text { id = "bluetooth-state-{rid}", text = "Pairing", size = 11px, color = theme.colors.quiet ~ theme.glide }
       end,
@@ -1426,6 +1534,8 @@ component ControlBluetooth({})
   derived searching = bluetooth_searching()
   derived adapter_problem = bluetooth_problem_for(bluetooth_adapter_id())
   derived many = bluetooth_many()
+  derived visible = bluetooth_visible()
+  derived cid = last_segment(bluetooth_adapter_id())
   derived hover_fill = if on then color.lighter(theme.colors.accent, 0.12) else color.lighter(theme.colors.button, 0.12) end
   Column { id = "control-page-bluetooth", gap = 10px, align_self = Stretch,
     starting = { opacity = 0.0, translate_x = 24px },
@@ -1450,6 +1560,12 @@ component ControlBluetooth({})
           BluetoothAdapterLine { a = a },
         end,
       }
+    end,
+    if on and not blocked then
+      Row { id = "bluetooth-visibility", align_self = Stretch, gap = 8px, align = Center,
+        ControlButton { id = "bluetooth-visible-{cid}", label = if visible then "Visible" else "Visible for 3 min" end, w = 150,
+          asking = false, press = fn() bluetooth_visible_press() end },
+      },
     end,
     if not many and adapter_problem != "" then
       Text { id = "bluetooth-problem", text = adapter_problem, size = 12px, color = theme.colors.urgent ~ theme.glide,
