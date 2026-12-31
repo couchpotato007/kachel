@@ -898,7 +898,7 @@ In the M14 session (2026-12-27) the start on the interpreter (#277) and `kachel 
 In the M15 session (2026-12-29) plugins and a built-in settings system were dropped, idle joined M15, and the services of the control center became
 example code (ADR 0089, "Amended for M15"). The validation shell (section 14) comes after M15.
 In the M16 session (2026-12-31) the services became built in, and M16 "System services", M17 "System capabilities" and M18 "Validation shell" were
-planned (ADR 0121 to 0123). M17 and M18 get their specs when the milestone before them is done.
+planned (ADR 0121 to 0123). Spec issues: #316, #334 and #335; the tickets of M17 and M18 are cut when the milestone before them is done.
 
 ## 14. Open questions
 - A built-in display that was turned off at the dock stays dark when the dock is taken away while the shell does not run (M11, ADR 0095).
