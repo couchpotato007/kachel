@@ -265,3 +265,59 @@ end
 ```
 
 Without logind nothing is sent for the blockers, and the list stays empty.
+
+## The lid and the power key
+
+logind does what the lid and the power key say unless a program holds a block on the switch: `take(what)` asks logind for
+`Inhibit("handle-lid-switch" | "handle-power-key", "Kachel", why, "block")` and keeps the descriptor, and while the block is held
+logind does nothing for that switch. `give_back(what)` closes the descriptor and logind's rule holds again. A normal user of a
+local session may take both blocks without a question. `taken(what)` tells whether the block is held now, and `take_problem(what)`
+tells why it is not while it is wanted (`Missing` while logind is not on the bus, else the refusal of logind as a text). `Switch`
+is `Lid` or `PowerKey`. `lid_closed()` is logind's `LidClosed`, `None` before `start` and without logind.
+
+```kachel check
+import "kachel/power"
+import "kachel/shell"
+
+fn lid_text(): string
+  match power.lid_closed()
+    Some(true) => "closed"
+    Some(false) => "open"
+    None => "unknown"
+  end
+end
+
+pub fn main()
+  power.start()
+  -- The block holds logind's lid switch: logind does nothing when the lid closes. This program only tells the change.
+  power.take(power.Lid)
+  shell.on_change(power.lid_closed, fn(_) print("the lid is {lid_text()}") end)
+end
+```
+
+This program does not act on the lid at all: it holds the switch and prints when the lid changes. It is a program of the shell,
+so it is checked, not run. The lid's change is the value of `lid_closed`: `shell.on_change` runs its handler on each change, not
+for the value at the start. Only a change from open to closed is a closing (`None` to closed, at the start or when logind comes
+back, is not). A program that acts on a closing takes the block while it wants that rule, and gives it back when it does not.
+
+The block is a wish that outlives logind's presence: when logind goes, the descriptor is released and the switch is not held,
+while the program still wants it, and `take_problem` says `Missing`; when logind comes back, the wanted switch is asked again.
+A hot reload closes the descriptors of the old program, and the new `main` takes its blocks anew: `start` forgets the blocks
+of the old run, so nothing of it is believed to be held. The block ends with the process, also when it is killed, since the
+kernel closes the descriptor; the rule of logind holds again then.
+
+The power key needs niri's configuration as well. niri takes the power key itself and suspends when it is pressed, before its
+binds run. Only when niri leaves the key free, a bind may act on it, and then logind would power the machine off unless a block
+is held. Put this into niri's configuration:
+
+```kdl
+input {
+    disable-power-key-handling
+}
+
+binds {
+    XF86PowerOff allow-when-locked=true { spawn "kachel" "call" "power" "key"; }
+}
+```
+
+Without these lines niri suspends by itself when the key is pressed, and the bind is never reached.

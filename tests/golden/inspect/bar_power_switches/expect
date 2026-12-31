@@ -1,0 +1,55 @@
+# The lid and the power key of the sample bar (#319) on a fake logind: the settings start at "system", so the bar holds no
+# block and logind does nothing for the switches (the fake's `Inhibit` answers a descriptor, and the lid closes by the `set`
+# events of the file).
+# At the start nothing is asked of logind for a block.
+step:log_start . [0] = absent
+# The click on "Suspend" of "Closing the lid" takes the lid switch: `Inhibit` with `handle-lid-switch` and mode `block`, who
+# `Kachel`, and the descriptor is held.
+step:log_inhibit_1 . [0].DbusCall.method = "Inhibit"
+step:log_inhibit_1 . [0].DbusCall.args[0].Str = "handle-lid-switch"
+step:log_inhibit_1 . [0].DbusCall.args[1].Str = "Kachel"
+step:log_inhibit_1 . [0].DbusCall.args[3].Str = "block"
+step:log_inhibit_1 . [1].DbusHoldFd.method = "Inhibit"
+step:log_inhibit_1 . [2] = absent
+# The lid closes at 2 s: one `Suspend` (logind's, with `true`: polkit may ask), and the lid opens at 3 s with nothing.
+step:log_suspend_1 . [0].DbusCall.method = "Suspend"
+step:log_suspend_1 . [0].DbusCall.args[0].Bool = true
+step:log_suspend_1 . [1] = absent
+# The second closing (4 s) is the second suspend, and nothing else.
+step:log_suspend_2 . [1].DbusCall.method = "Suspend"
+step:log_suspend_2 . [2] = absent
+# "System" gives the lid back: the descriptor is released (`DbusReleaseFd`) and logind's rule holds again.
+step:log_release_1 . [0].DbusReleaseFd.method = "Inhibit"
+step:log_release_1 . [1] = absent
+# The lid closes at 6.5 s with the lid on "System": no suspend is sent (the bar holds no block).
+step:log_suspend_3 . [2] = absent
+# "Suspend" again takes the block: a new `Inhibit`, and the lid is closed: nothing is suspended for the state of the lid.
+step:log_inhibit_2 . [3].DbusCall.method = "Inhibit"
+step:log_inhibit_2 . [3].DbusCall.args[0].Str = "handle-lid-switch"
+step:log_inhibit_2 . [4].DbusHoldFd.method = "Inhibit"
+step:log_inhibit_2 . [5] = absent
+# A reload with the lid taken and closed: the old descriptor is released (`DbusReleaseFd`), and the new program takes the block
+# anew (one `Inhibit`, held). The closed lid at the start of the new program is no closing: no suspend.
+step:log_inhibit_3 . [5].DbusReleaseFd.method = "Inhibit"
+step:log_inhibit_3 . [6].DbusCall.method = "Inhibit"
+step:log_inhibit_3 . [6].DbusCall.args[0].Str = "handle-lid-switch"
+step:log_inhibit_3 . [7].DbusHoldFd.method = "Inhibit"
+step:log_inhibit_3 . [8] = absent
+step:log_suspend_4 . [2] = absent
+# The lid opens at 9 s: nothing.
+step:log_suspend_5 . [2] = absent
+# The power key on "Nothing": the bar takes the power key (`handle-power-key`), and `kachel call power key` does nothing.
+step:log_suspend_6 . [2] = absent
+# On "Suspend" the power key is already taken; `kachel call power key` suspends once.
+step:log_suspend_7 . [2].DbusCall.method = "Suspend"
+step:log_suspend_7 . [3] = absent
+# The power key of the taken block is `handle-power-key` with mode `block`; the key's `Inhibit` is the only one of it.
+step:log_inhibit_4 . [8].DbusCall.method = "Inhibit"
+step:log_inhibit_4 . [8].DbusCall.args[0].Str = "handle-power-key"
+step:log_inhibit_4 . [8].DbusCall.args[3].Str = "block"
+step:log_inhibit_4 . [10] = absent
+# "System" for the power key releases its descriptor; `kachel call power key` with "System" does nothing.
+step:log_release_2 . [2].DbusReleaseFd.method = "Inhibit"
+step:log_release_2 . [3] = absent
+step:log_suspend_8 . [2].DbusCall.method = "Suspend"
+step:log_suspend_8 . [3] = absent

@@ -45,6 +45,8 @@ pub fn main()
   tray.start()
   media.start()
   power.start()
+  -- The lid and the power key (#319, `switches.kl`): the settings say whether the bar takes the switches of logind.
+  switches_start()
   warnings.start()
   -- The session follows logind (#310, `session/session.kl`): the lock of the session starts `kachel lock`.
   session.start()
@@ -103,6 +105,8 @@ pub fn main()
   calls.offer("power", "restart", power_restart)
   calls.offer("power", "power_off", power_off)
   calls.offer("power", "log_out", power_log_out)
+  -- `kachel call power key` does what the setting "Power key" says (#319, `switches.kl`).
+  calls.offer("power", "key", press_power_key)
   -- `kachel call control toggle` opens the control center on the focused output (#300, `control.kl`).
   calls.offer("control", "toggle", control_toggle)
   -- Another panel of the bar opens: the control center closes (#300). It is watched here, so no opener of the others changes.

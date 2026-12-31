@@ -145,6 +145,17 @@ fn pref_lock_before_suspend()
   settings.set_lock_before_suspend(not settings.current().lock_before_suspend)
 end
 
+-- The closing of the lid and the power key (#319): a press lifts the question of the replace button, and sets the setting.
+fn pref_lid(v: string)
+  preferences_ask = false
+  settings.set_lid(v)
+end
+
+fn pref_power_key(v: string)
+  preferences_ask = false
+  settings.set_power_key(v)
+end
+
 -- A button of the window: a word in a box of `w` px, which `press` acts on.
 component PrefButton({id, label, w, press, quiet = false})
   Box {
@@ -213,11 +224,40 @@ component PrefStage({id, text, which})
   }
 end
 
+-- What the bar does with the lid or the power key (#319): its name, four choices in a row, the reason why the block is refused
+-- (a text under the choice), and a note (`note`, empty when there is none). `value` is the setting in use.
+component PrefSwitchChoice({id, text, value, press, refusal, note})
+  Column {
+    gap = 6px, align_self = Stretch,
+    Text { text = text, size = 13px, color = theme.colors.text ~ theme.glide },
+    Row {
+      gap = 6px,
+      Choice { id = "settings-{id}-system", label = "System", chosen = value == "system", on_press = fn() press("system") end },
+      Choice { id = "settings-{id}-nothing", label = "Nothing", chosen = value == "nothing", on_press = fn() press("nothing") end },
+      Choice { id = "settings-{id}-lock", label = "Lock", chosen = value == "lock", on_press = fn() press("lock") end },
+      Choice { id = "settings-{id}-suspend", label = "Suspend", chosen = value == "suspend", on_press = fn() press("suspend") end },
+    },
+    if option.is_some(refusal) then
+      Text { id = "settings-{id}-problem", text = option.unwrap_or(refusal, ""), size = 12px, color = theme.colors.urgent ~ theme.glide }
+    end,
+    if note != "" then
+      Column {
+        id = "settings-{id}-note", gap = 2px, align_self = Stretch,
+        for line in lines(note, 46, 3) key line do
+          Text { text = line, size = 11px, color = theme.colors.quiet },
+        end,
+      }
+    end,
+  }
+end
+
 -- The content of the window: the broken note when the file is broken, the rows, and the link to the picker.
 component PrefContent()
   derived problem = settings.problem()
   derived cur = settings.current()
   derived has_battery = option.is_some(power.battery())
+  derived lid_text = lid_refusal()
+  derived key_text = key_refusal()
   Column {
     align_self = Stretch, gap = 12px, padding = 16px,
     if option.is_some(problem) then
@@ -305,6 +345,11 @@ component PrefContent()
           id = "settings-lock-before-suspend", label = "On", chosen = cur.lock_before_suspend,
           on_press = fn() pref_lock_before_suspend() end,
         },
+      },
+      PrefSwitchChoice { id = "lid", text = "Closing the lid", value = cur.lid, press = pref_lid, refusal = lid_text, note = "" },
+      PrefSwitchChoice {
+        id = "power-key", text = "Power key", value = cur.power_key, press = pref_power_key, refusal = key_text,
+        note = if cur.power_key == "system" then "" else "niri needs disable-power-key-handling and a bind to kachel call power key" end,
       },
     },
     Row {

@@ -1,0 +1,45 @@
+ready: inspect --socket {socket} --json wait
+c0: inspect --socket {socket} clock.advance by=1000
+log_start: inspect --socket {socket} --json fake.log service=dbus match=Inhibit
+open: call --socket {socket} settings toggle
+a_open: inspect --socket {socket} clock.advance by=300
+click_suspend: inspect --socket {socket} click surface=window-1 node=#settings-lid-suspend
+a_click: inspect --socket {socket} clock.advance by=300
+log_inhibit_1: inspect --socket {socket} --json fake.log service=dbus match=Inhibit
+c1: inspect --socket {socket} clock.advance by=900
+log_suspend_1: inspect --socket {socket} --json fake.log service=dbus match="method":"Suspend"
+c2: inspect --socket {socket} clock.advance by=1000
+c3: inspect --socket {socket} clock.advance by=1000
+log_suspend_2: inspect --socket {socket} --json fake.log service=dbus match="method":"Suspend"
+c4: inspect --socket {socket} clock.advance by=1000
+click_system: inspect --socket {socket} click surface=window-1 node=#settings-lid-system
+a_system: inspect --socket {socket} clock.advance by=300
+log_release_1: inspect --socket {socket} --json fake.log service=dbus match=DbusReleaseFd
+c5: inspect --socket {socket} clock.advance by=1000
+log_suspend_3: inspect --socket {socket} --json fake.log service=dbus match="method":"Suspend"
+click_suspend_again: inspect --socket {socket} click surface=window-1 node=#settings-lid-suspend
+a_again: inspect --socket {socket} clock.advance by=300
+log_inhibit_2: inspect --socket {socket} --json fake.log service=dbus match=Inhibit
+reload: inspect --socket {socket} --json reload
+a_reload: inspect --socket {socket} clock.advance by=300
+log_inhibit_3: inspect --socket {socket} --json fake.log service=dbus match=Inhibit
+log_suspend_4: inspect --socket {socket} --json fake.log service=dbus match="method":"Suspend"
+c6: inspect --socket {socket} clock.advance by=2600
+log_suspend_5: inspect --socket {socket} --json fake.log service=dbus match="method":"Suspend"
+click_key_nothing: inspect --socket {socket} click surface=window-1 node=#settings-power-key-nothing
+a_key_nothing: inspect --socket {socket} clock.advance by=300
+call_key_nothing: call --socket {socket} power key
+a_call_nothing: inspect --socket {socket} clock.advance by=200
+log_suspend_6: inspect --socket {socket} --json fake.log service=dbus match="method":"Suspend"
+click_key_suspend: inspect --socket {socket} click surface=window-1 node=#settings-power-key-suspend
+a_key_suspend: inspect --socket {socket} clock.advance by=300
+call_key_suspend: call --socket {socket} power key
+a_call_suspend: inspect --socket {socket} clock.advance by=300
+log_suspend_7: inspect --socket {socket} --json fake.log service=dbus match="method":"Suspend"
+log_inhibit_4: inspect --socket {socket} --json fake.log service=dbus match=Inhibit
+click_key_system: inspect --socket {socket} click surface=window-1 node=#settings-power-key-system
+a_key_system: inspect --socket {socket} clock.advance by=300
+log_release_2: inspect --socket {socket} --json fake.log service=dbus match=DbusReleaseFd
+call_key_system: call --socket {socket} power key
+a_call_system: inspect --socket {socket} clock.advance by=300
+log_suspend_8: inspect --socket {socket} --json fake.log service=dbus match="method":"Suspend"

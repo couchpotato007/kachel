@@ -1,0 +1,11 @@
+ready: inspect --socket {socket} --json wait
+c0: inspect --socket {socket} clock.advance by=1000
+open: call --socket {socket} settings toggle
+a_open: inspect --socket {socket} clock.advance by=300
+click_suspend: inspect --socket {socket} click surface=window-1 node=#settings-lid-suspend
+a_click: inspect --socket {socket} clock.advance by=300
+log_inhibit: inspect --socket {socket} --json fake.log service=dbus match=Inhibit
+win: inspect --socket {socket} --json tree surface=window-1
+click_key: inspect --socket {socket} click surface=window-1 node=#settings-power-key-lock
+a_key: inspect --socket {socket} clock.advance by=300
+win_key: inspect --socket {socket} --json tree surface=window-1

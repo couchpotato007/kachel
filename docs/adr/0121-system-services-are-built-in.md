@@ -78,6 +78,21 @@ NetworkManager.
 - logind has no signal for the list of its inhibitors, so `blockers()` is asked every 5 s, and only while `watch_blockers(true)` is on. It is empty while logind is gone.
 - `kachel call` answers at once and logind does not, so the bar shows the blockers on its power page and not as a call.
 
+## Built (#319)
+- **`take` is a wish that outlives logind.** `take(what)` asks logind for `Inhibit("handle-lid-switch" | "handle-power-key", "Kachel", why, "block")` (`man logind.conf`: a block on these makes logind do
+  nothing for the switch; `org.freedesktop.login1.policy` gives an active local user `allow_active` "yes" for both, and `allow_any` "no", so a normal user may take them) and holds the
+  descriptor with `dbus.hold`. A wanted switch stays wanted: when logind goes the descriptor is released and forgotten, `take_problem` says `Missing`, and when logind comes back
+  each wanted switch is asked again, once. An answer that comes after `give_back`, or after a later take, is not held (a generation of the take).
+- **`start` forgets the blocks of the old run** (wanted, descriptor, problem), and it releases nothing: a reload closes the descriptors of the old program (ADR 0116, "a hot reload
+  of the edited source closes the held descriptors"; `examples/bar/sleep/sleep.kl` says the same of its delay), and the new `main` takes them anew.
+- **`lid_closed()` reads `dbus.property`**, a source that follows logind. On a real bus its first value comes after `start`, so a program that acts on a closing remembers the last value and acts only
+  on the change from `Some(false)` to `Some(true)`: None to `Some(true)` is the start or logind's return. `shell.on_change` does not tell the value it starts with.
+- **niri takes the power key itself** (`src/main.rs` and `src/input/mod.rs` of niri, its own block on `handle-power-key` at its start, before the binds). Only with
+  `input { disable-power-key-handling }` the key reaches a bind, such as `XF86PowerOff allow-when-locked=true { spawn "kachel" "call" "power" "key"; }`; without the block
+  logind would power off, so the shell takes the block when it wants the key. The guide (`docs/guides/power.md`) has the lines.
+- The bar's settings `lid` and `power_key` (`"system"`, `"nothing"`, `"lock"`, `"suspend"`): `system` gives the switch back, the other words take it. A closed lid acts once
+  per closing, and only while the block is held; the start and logind's return are not a closing.
+
 ## Alternatives
 - **In Rust:** faster to start and hidden from the reader. Nothing in these services needs it, and a user could no longer read and copy them.
 - **Leaving them in the example:** each shell copies about 2700 lines and fixes the same faults again.

@@ -26,7 +26,7 @@ end
 --- stages of idleness, and whether the session is locked before a suspend (#313, ADR 0118).
 pub type Settings = {clock: string, bar: string, toast_seconds: int, battery_low: int, battery_very_low: int,
   battery_lock: Stage, battery_screens: Stage, battery_suspend: Stage, mains_lock: Stage, mains_screens: Stage,
-  mains_suspend: Stage, lock_before_suspend: bool}
+  mains_suspend: Stage, lock_before_suspend: bool, lid: string, power_key: string}
 
 --- The defaults: a 24 hour clock, the bar at the top, toasts for 5 s, the low battery at 20 % and the very low one at 10 %.
 --- The stages are all off; on battery the lock comes after 5 min, the screens after 6 and the suspend after 15; on mains
@@ -36,7 +36,7 @@ pub fn defaults(): Settings
     battery_lock = {on = false, minutes = 5}, battery_screens = {on = false, minutes = 6},
     battery_suspend = {on = false, minutes = 15}, mains_lock = {on = false, minutes = 10},
     mains_screens = {on = false, minutes = 15}, mains_suspend = {on = false, minutes = 30},
-    lock_before_suspend = false }
+    lock_before_suspend = false, lid = "system", power_key = "system" }
 end
 
 -- The fields of the file, each optional: a field that is missing or null has its default.
@@ -45,7 +45,7 @@ type Raw = {clock: Option[string], bar: Option[string], toast_seconds: Option[in
   battery_screens_off: Option[bool], battery_screens_off_minutes: Option[int], battery_suspend: Option[bool],
   battery_suspend_minutes: Option[int], mains_lock: Option[bool], mains_lock_minutes: Option[int],
   mains_screens_off: Option[bool], mains_screens_off_minutes: Option[int], mains_suspend: Option[bool],
-  mains_suspend_minutes: Option[int], lock_before_suspend: Option[bool]}
+  mains_suspend_minutes: Option[int], lock_before_suspend: Option[bool], lid: Option[string], power_key: Option[string]}
 
 -- The text of the file: a JSON object with one field per line, indented by two spaces, in the order of the fields. A field
 -- that has its default is left out, so the file holds only what the user changed.
@@ -66,6 +66,7 @@ pub fn text_of(s: Settings): string
     stage_lines("mains_screens_off", s.mains_screens, d.mains_screens),
     stage_lines("mains_suspend", s.mains_suspend, d.mains_suspend),
     [field_line("lock_before_suspend", s.lock_before_suspend != d.lock_before_suspend, bool_text(s.lock_before_suspend))],
+    [field_line("lid", s.lid != d.lid, json_string(s.lid)), field_line("power_key", s.power_key != d.power_key, json_string(s.power_key))],
   ]
   let all = array.fold(stages, base, fn(acc, l) array.concat(acc, l) end)
   let lines = array.filter(all, fn(line) line != "" end)
@@ -110,6 +111,8 @@ fn checked(r: Raw): Result[Settings, string]
   let toast = option.unwrap_or(r.toast_seconds, d.toast_seconds)
   let low = option.unwrap_or(r.battery_low, d.battery_low)
   let very = option.unwrap_or(r.battery_very_low, d.battery_very_low)
+  let lid = option.unwrap_or(r.lid, d.lid)
+  let power_key = option.unwrap_or(r.power_key, d.power_key)
   let stage_bad = first_error([
     minutes_error("battery_lock", r.battery_lock_minutes),
     minutes_error("battery_screens_off", r.battery_screens_off_minutes),
@@ -130,6 +133,10 @@ fn checked(r: Raw): Result[Settings, string]
     Err("battery_very_low must be from 1 to 94, not {very}")
   elseif very >= low then
     Err("battery_very_low must be below battery_low, which is {low} here")
+  elseif not is_switch_word(lid) then
+    Err("lid must be \"system\", \"nothing\", \"lock\" or \"suspend\", not \"{lid}\"")
+  elseif not is_switch_word(power_key) then
+    Err("power_key must be \"system\", \"nothing\", \"lock\" or \"suspend\", not \"{power_key}\"")
   elseif stage_bad != "" then
     Err(stage_bad)
   else
@@ -140,7 +147,7 @@ fn checked(r: Raw): Result[Settings, string]
       mains_lock = stage_of(r.mains_lock, r.mains_lock_minutes, d.mains_lock),
       mains_screens = stage_of(r.mains_screens_off, r.mains_screens_off_minutes, d.mains_screens),
       mains_suspend = stage_of(r.mains_suspend, r.mains_suspend_minutes, d.mains_suspend),
-      lock_before_suspend = option.unwrap_or(r.lock_before_suspend, d.lock_before_suspend)})
+      lock_before_suspend = option.unwrap_or(r.lock_before_suspend, d.lock_before_suspend), lid = lid, power_key = power_key})
   end
 end
 
@@ -394,6 +401,21 @@ pub fn set_lock_before_suspend(on: bool)
   change({now with lock_before_suspend = on})
 end
 
+--- What closing the lid does, and what the power key does: "system" (logind's rule, which the bar gives back), "nothing", "lock"
+--- or "suspend" (the bar takes the switch of logind for it). Another word does nothing.
+pub fn set_lid(v: string)
+  if is_switch_word(v) then change({now with lid = v}) end
+end
+
+pub fn set_power_key(v: string)
+  if is_switch_word(v) then change({now with power_key = v}) end
+end
+
+--- Whether a word is one of the four that the lid and the power key take.
+pub fn is_switch_word(v: string): bool
+  v == "system" or v == "nothing" or v == "lock" or v == "suspend"
+end
+
 --- Sets the time of a toast in seconds, from 1 to 60.
 pub fn set_toast_seconds(n: int)
   change({now with toast_seconds = clamp(n, 1, 60)})
@@ -529,4 +551,23 @@ test "a stage is set by its name, on and minutes, and the minutes stay from 1 to
   assert(stage_in(with_stage(defaults(), MainsLock, {on = true, minutes = 7}), MainsLock) == {on = true, minutes = 7})
   assert(clamp(0, 1, 240) == 1)
   assert(clamp(500, 1, 240) == 240)
+end
+
+test "the lid and the power key are system by default, and read the four words"
+  assert(defaults().lid == "system")
+  assert(defaults().power_key == "system")
+  assert(read_settings("\{\"lid\": \"suspend\", \"power_key\": \"lock\"}") == Ok({defaults() with lid = "suspend", power_key = "lock"}))
+end
+
+test "a lid or power key word that is not one of the four names its field and the words"
+  let why = read_error("\{\"lid\": \"hibernate\"}")
+  assert(str.contains(why, "lid must be"))
+  assert(str.contains(why, "suspend"))
+  assert(str.contains(read_error("\{\"power_key\": \"off\"}"), "power_key must be"))
+end
+
+test "the lid and the power key are written only when they are not the default, and read back"
+  let s = {defaults() with lid = "lock", power_key = "suspend"}
+  assert(text_of(s) == "\{\n  \"lid\": \"lock\",\n  \"power_key\": \"suspend\"\n}\n")
+  assert(read_settings(text_of(s)) == Ok(s))
 end
