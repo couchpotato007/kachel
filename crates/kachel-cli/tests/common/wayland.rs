@@ -13,6 +13,9 @@ use serde_json::Value as Json;
 use wayland_client::globals::{registry_queue_init, GlobalListContents};
 use wayland_client::protocol::{wl_buffer, wl_compositor, wl_pointer, wl_registry, wl_shm, wl_shm_pool, wl_surface};
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle};
+use wayland_protocols::wp::idle_inhibit::zv1::client::{
+    zwp_idle_inhibit_manager_v1::ZwpIdleInhibitManagerV1, zwp_idle_inhibitor_v1::ZwpIdleInhibitorV1,
+};
 use wayland_protocols::xdg::activation::v1::client::xdg_activation_v1::XdgActivationV1;
 use wayland_protocols::xdg::shell::client::xdg_surface::XdgSurface;
 use wayland_protocols::xdg::shell::client::xdg_toplevel::XdgToplevel;
@@ -106,6 +109,30 @@ impl Dispatch<XdgToplevel, ()> for Nothing {
         _: &mut Self,
         _: &XdgToplevel,
         _: <XdgToplevel as Proxy>::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<ZwpIdleInhibitManagerV1, ()> for Nothing {
+    fn event(
+        _: &mut Self,
+        _: &ZwpIdleInhibitManagerV1,
+        _: <ZwpIdleInhibitManagerV1 as Proxy>::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<ZwpIdleInhibitorV1, ()> for Nothing {
+    fn event(
+        _: &mut Self,
+        _: &ZwpIdleInhibitorV1,
+        _: <ZwpIdleInhibitorV1 as Proxy>::Event,
         _: &(),
         _: &Connection,
         _: &QueueHandle<Self>,
@@ -264,6 +291,8 @@ pub struct Toplevels {
     shm: wl_shm::WlShm,
     wm_base: XdgWmBase,
     activation: XdgActivationV1,
+    /// The idle inhibitor manager, when the compositor offers it (`zwp_idle_inhibit_manager_v1`).
+    inhibit: Option<ZwpIdleInhibitManagerV1>,
     /// The toplevels in the order they were opened, with the objects that must stay alive for them.
     windows: Vec<Window>,
 }
@@ -288,8 +317,18 @@ impl Toplevels {
         let shm = globals.bind(&qh, 1..=1, ()).expect("the shm global");
         let wm_base = globals.bind(&qh, 1..=6, ()).expect("the xdg shell");
         let activation = globals.bind(&qh, 1..=1, ()).expect("the xdg activation global");
-        let mut toplevels =
-            Toplevels { conn, queue, state: Nothing, compositor, shm, wm_base, activation, windows: Vec::new() };
+        let inhibit = globals.bind(&qh, 1..=1, ()).ok();
+        let mut toplevels = Toplevels {
+            conn,
+            queue,
+            state: Nothing,
+            compositor,
+            shm,
+            wm_base,
+            activation,
+            inhibit,
+            windows: Vec::new(),
+        };
         toplevels.roundtrip();
         toplevels
     }
@@ -325,6 +364,14 @@ impl Toplevels {
     /// (xdg-activation). The request goes out with the next `roundtrip`.
     pub fn activate(&mut self, token: &str, window: usize) {
         self.activation.activate(token.to_string(), &self.windows[window].surface);
+    }
+
+    /// An idle inhibitor on the surface of the toplevel `window` (`zwp_idle_inhibit_manager_v1`): the compositor keeps the session
+    /// awake while the inhibitor lives. It is destroyed with `ZwpIdleInhibitorV1::destroy` and a `roundtrip`.
+    pub fn inhibit_idle(&mut self, window: usize) -> ZwpIdleInhibitorV1 {
+        let qh = self.queue.handle();
+        let manager = self.inhibit.as_ref().expect("the compositor offers the idle inhibitor");
+        manager.create_inhibitor(&self.windows[window].surface, &qh, ())
     }
 
     /// A shm pool with one ARGB buffer of `width` by `height` pixels, filled with one colour.

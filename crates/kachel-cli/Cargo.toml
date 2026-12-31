@@ -42,4 +42,5 @@ wayland-client = "0.31"
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 # The toplevels of the activation test (tests/nested_niri.rs): xdg-shell, and xdg-activation, which is staging
 # (ADR 0103, point 5 and its Details).
-wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+# The idle inhibitor of the idle test (tests/idle.rs, ADR 0118): an unstable protocol, for the tests only.
+wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }

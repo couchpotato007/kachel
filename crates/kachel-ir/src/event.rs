@@ -203,6 +203,12 @@ pub(crate) enum Action {
     BrightnessFake { event: crate::brightness::FakeEvent },
     /// The kernel's socket of `kachel/brightness` has something to read (a backlight event, ADR 0114). It is not a timer.
     Brightness,
+    /// The timer of the idle watch of `ms` (ADR 0118): the user is idle for it when it is due. It is not a source's timer.
+    IdleTimer { ms: u64 },
+    /// A scripted input of the fake idle happens (`input_ms` of its file, #311): every watch is active again.
+    IdleInput,
+    /// A report of the idle thread of a display (ADR 0118): a watch changed, or nothing can be told. It is not a timer.
+    IdleReport { report: crate::idle::Report },
     /// A scripted event of the fake clipboard happens (`events` of its file, ADR 0115): the copy is recorded.
     ClipboardFake { event: crate::clipboard::FakeEvent },
     /// The answer of a check of `kachel lock` comes (ADR 0117): it is applied, and `callback` runs as a handler with it.
@@ -302,6 +308,10 @@ pub(crate) struct Sched {
     pub(crate) brightness: crate::brightness::Service,
     /// The service of `kachel/clipboard` (ADR 0115, #292): its backend, the history, and the cells that show it.
     pub(crate) clipboard: crate::clipboard::Service,
+    /// The service of `kachel/idle` (ADR 0118, #311): its backend and the watches with their cells.
+    pub(crate) idle: crate::idle::Service,
+    /// Whether the carried watches are to be swept after the first iteration of the run (see `idle_sweep`).
+    pub(crate) idle_sweep_pending: bool,
     /// The service of `kachel lock` (ADR 0117, #307): its checker, the check in progress, and the answers.
     pub(crate) lock: crate::lock::Service,
     /// The virtual time of a fake clock, in ms; it is the start until the clock moves.
@@ -430,6 +440,15 @@ impl Sched {
                 }
             })
             .expect("the event loop accepts the channel of the clipboard reports");
+        let (idle_reports, made_idle) = channel::channel::<crate::idle::Report>();
+        let posted = Rc::clone(&queue);
+        handle
+            .insert_source(made_idle, move |event, _, _| {
+                if let channel::Event::Msg(report) = event {
+                    posted.borrow_mut().push_back((None, Action::IdleReport { report }));
+                }
+            })
+            .expect("the event loop accepts the channel of the idle reports");
         let (colors, chosen) = channel::channel::<(u64, PictureOutcome)>();
         let posted = Rc::clone(&queue);
         handle
@@ -553,6 +572,8 @@ impl Sched {
             audio: crate::audio::Service::new(audio_listings, crate::icons::headless()),
             brightness: crate::brightness::Service::new(),
             clipboard: crate::clipboard::Service::new(clipboard_previews, clipboard_reports),
+            idle: crate::idle::Service::with_reports(idle_reports),
+            idle_sweep_pending: false,
             lock: crate::lock::Service::default(),
             dbus_ready: false,
             dbus_held: VecDeque::new(),
@@ -601,6 +622,54 @@ impl Sched {
         let delay = event.after_ms;
         let id = self.schedule(delay, Action::ClipboardFake { event });
         self.scripted_due.insert(id, due);
+    }
+
+    /// Schedules an input of the fake idle at the fake clock's time `due` (see `scripted_due`).
+    pub(crate) fn schedule_idle_input(&mut self, due: i64) {
+        let delay = due - self.now_ms();
+        let id = self.schedule(delay, Action::IdleInput);
+        self.scripted_due.insert(id, due);
+    }
+
+    /// Opens the watch of `ms` for `cell` (ADR 0118). A new watch starts its timer on the fake clock.
+    pub(crate) fn idle_open(&mut self, ms: u64, cell: NodeId) {
+        let now = self.now_ms();
+        if !self.idle.open(ms, cell, now) {
+            return;
+        }
+        if matches!(self.idle.backend(), crate::idle::Backend::Fake(_)) {
+            self.schedule(ms as i64, Action::IdleTimer { ms });
+        } else {
+            self.idle.real_watch(ms);
+        }
+    }
+
+    /// A report of the idle thread: the cells that change, with their values.
+    pub(crate) fn idle_report(&mut self, report: crate::idle::Report) -> Vec<(NodeId, bool)> {
+        self.idle.report(report)
+    }
+
+    /// After the start of a run: the carried watches that nothing read are ended (see `Service::sweep`).
+    pub(crate) fn idle_sweep(&mut self) {
+        let ended = self.idle.sweep();
+        self.cancel_where(|action| matches!(action, Action::IdleTimer { ms } if ended.contains(ms)));
+    }
+
+    /// The timer of the watch of `ms` is due: returns the cells that become idle.
+    pub(crate) fn idle_timer(&mut self, ms: u64) -> Vec<NodeId> {
+        let now = self.now_ms();
+        self.idle.timer(ms, now)
+    }
+
+    /// The fake's input happens: every watch is active again, and its timer starts over. Returns the cells that were idle.
+    pub(crate) fn idle_input(&mut self) -> Vec<NodeId> {
+        let now = self.now_ms();
+        let (cleared, timers) = self.idle.input(now);
+        self.cancel_where(|action| matches!(action, Action::IdleTimer { .. }));
+        for (ms, due) in timers {
+            self.schedule((due - now).max(0), Action::IdleTimer { ms });
+        }
+        cleared
     }
 
     /// Starts `kachel/brightness` at its first use (ADR 0114): the displays are read, and the kernel's socket is watched by the
@@ -983,6 +1052,8 @@ impl Sched {
         self.audio.release(cells);
         self.brightness.release(cells);
         self.clipboard.release(cells);
+        let ended = self.idle.release(cells);
+        self.cancel_where(|action| matches!(action, Action::IdleTimer { ms } if ended.contains(ms)));
         for id in self.dbus_watches.release_cells(cells) {
             self.dbus.unwatch(id);
         }
@@ -1119,6 +1190,12 @@ pub struct ServiceFakes {
     pub real_clipboard: bool,
     /// The history that the run before a hot reload had (ADR 0115): the next generation takes it over.
     pub clipboard_history: crate::clipboard::History,
+    /// The backend of `kachel/idle` (ADR 0118, #311): the fake of `--fake idle=FILE`, or none.
+    pub idle: crate::idle::Backend,
+    /// The watches that the run before a hot reload had: the next run takes them over with their state (ADR 0118).
+    pub idle_watches: Vec<crate::idle::Watch>,
+    /// `--real` idle of a display: the compositor's idle notifications, when no `--fake idle=FILE` answers.
+    pub real_idle: bool,
     /// The checker of `kachel lock` (ADR 0117, #307): `--fake lock=FILE`. None outside the lock.
     pub lock: Option<crate::lock::Fake>,
 }
@@ -1256,6 +1333,27 @@ impl<'a> Runtime<'a> {
         sched.clipboard.set_backend(clipboard);
         sched.clipboard.start(uses_clipboard, fakes.clipboard_history);
         sched.lock.set_fake(fakes.lock);
+        // `kachel/idle` (ADR 0118, #311): the fake's inputs are timers from the start of the run, and the watches of a reload go on.
+        let mut idle = fakes.idle;
+        if matches!(idle, crate::idle::Backend::None) && fakes.real_idle {
+            idle = crate::idle::Backend::Real(crate::idle::Real::new());
+        }
+        let idle_inputs = match &idle {
+            crate::idle::Backend::Fake(fake) => fake.inputs.clone(),
+            crate::idle::Backend::None | crate::idle::Backend::Real(_) => Vec::new(),
+        };
+        sched.idle.set_backend(idle);
+        let start = sched.now_ms();
+        sched.idle_sweep_pending = !fakes.idle_watches.is_empty();
+        sched.idle.start(fakes.idle_watches, start);
+        for ms in idle_inputs {
+            sched.schedule_idle_input(start + ms);
+        }
+        for (ms, due) in sched.idle.timers() {
+            if matches!(sched.idle.backend(), crate::idle::Backend::Fake(_)) {
+                sched.schedule((due - start).max(0), Action::IdleTimer { ms });
+            }
+        }
         for copy in clipboard_entries {
             sched.clipboard.copy(copy);
         }
@@ -1387,6 +1485,10 @@ impl<'a> Runtime<'a> {
             return false;
         }
         self.iterate();
+        let sweep = std::mem::take(&mut self.sched.borrow_mut().idle_sweep_pending);
+        if sweep {
+            self.sched.borrow_mut().idle_sweep();
+        }
         true
     }
 
@@ -1671,6 +1773,22 @@ impl<'a> Runtime<'a> {
             })
             .collect();
         let clipboard = sched.clipboard.carry(clipboard_events);
+        // The fake's inputs that wait go on from the carry, as the clipboard's events do (ADR 0118).
+        let mut idle_waiting: Vec<i64> = sched
+            .scripted_due
+            .iter()
+            .filter(|(id, _)| sched.pending.contains_key(id))
+            .filter(|(id, _)| matches!(sched.pending[id].action, Action::IdleInput))
+            .map(|(_, due)| *due)
+            .collect();
+        idle_waiting.sort();
+        let idle_backend = match sched.idle.take_backend() {
+            crate::idle::Backend::Fake(_) => crate::idle::Backend::Fake(crate::idle::FakeIdle {
+                inputs: idle_waiting.into_iter().map(|due| (due - now).max(0)).collect(),
+            }),
+            other => other,
+        };
+        let idle_watches = sched.idle.carry(now);
         let clipboard_history = sched.clipboard.carried_history();
         (
             clock,
@@ -1688,6 +1806,9 @@ impl<'a> Runtime<'a> {
                 clipboard,
                 real_clipboard: false,
                 clipboard_history,
+                idle: idle_backend,
+                idle_watches,
+                real_idle: false,
                 lock: sched.lock.take_fake(),
             },
         )
@@ -2215,6 +2336,24 @@ impl<'a> Runtime<'a> {
                 }
                 Action::LockLeave => {
                     self.sched.borrow_mut().lock.left = true;
+                }
+                Action::IdleTimer { ms } => {
+                    let cells = self.sched.borrow_mut().idle_timer(ms);
+                    for cell in cells {
+                        self.session.write(cell, crate::words::owned_bool(true));
+                    }
+                }
+                Action::IdleInput => {
+                    let cells = self.sched.borrow_mut().idle_input();
+                    for cell in cells {
+                        self.session.write(cell, crate::words::owned_bool(false));
+                    }
+                }
+                Action::IdleReport { report } => {
+                    let written = self.sched.borrow_mut().idle_report(report);
+                    for (cell, idle) in written {
+                        self.session.write(cell, crate::words::owned_bool(idle));
+                    }
                 }
                 Action::ClipboardFake { event } => {
                     let changed = self.sched.borrow_mut().clipboard.copy(event.copy);

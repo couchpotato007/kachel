@@ -1,0 +1,15 @@
+-- kachel/idle (ADR 0118, #311): a headless run without `--fake idle=FILE` is never idle: the source stays false however long the
+-- clock runs, and it gives no warning.
+import "kachel/shell"
+import "kachel/idle"
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 40px}, Panel {})
+end
+
+component Panel()
+  Column { align = Stretch,
+    -- Without a fake nothing counts: the text stays `active` after five seconds of the fake clock.
+    Text { id = "idle", text = if idle.longer_than(1s) then "idle" else "active" end },
+  }
+end

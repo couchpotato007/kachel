@@ -192,7 +192,7 @@ E0010: there is no fake for the service `pipewire`
 
 `--fake SERVICE=FILE` gives the fake of a built-in service, which runs from a file instead of the real system
 (ADR 0025, ADR 0027). The fakes are `time`, `niri`, `fs` (ADR 0093), where `fs=DIR` names a directory that stands for
-`/`, `dbus` (ADR 0102), `audio` (ADR 0113), `brightness` (ADR 0114), and `clipboard` (ADR 0115). The option must have the form SERVICE=FILE, and `--fake-log` needs
+`/`, `dbus` (ADR 0102), `audio` (ADR 0113), `brightness` (ADR 0114), `clipboard` (ADR 0115), and `idle` (ADR 0118). The option must have the form SERVICE=FILE, and `--fake-log` needs
 `--fake niri=FILE`, `--fake fs=DIR`, `--fake dbus=FILE`, `--fake audio=FILE`, `--fake brightness=FILE` or `--fake clipboard=FILE`. `--real SERVICE` takes `dbus`,
 `audio` or `brightness`, and not together with the fake of the same service.
 
@@ -4030,6 +4030,25 @@ Wrong: a compositor that offers no data-control protocol, or a sandbox that hide
 history, which stays empty.
 
 Corrected: run the shell in a session whose compositor offers `ext-data-control-v1` or `wlr-data-control-unstable-v1`.
+",
+    },
+    CodeInfo {
+        code: "W0031",
+        title: "kachel/idle cannot tell when the user is idle",
+        explain: "\
+W0031: kachel/idle cannot tell when the user is idle: REASON
+
+`kachel/idle` gets the idle state of the user from the compositor (ADR 0118) through `ext-idle-notify-v1`, on the seat of the
+display. When the display cannot be connected, when the compositor offers no `ext-idle-notify-v1`, when the display has no
+`wl_seat`, or when the connection is lost, the warning gives the reason, once for each run. Every `idle.longer_than` source
+then stays false, the run goes on, and the exit code is not changed. A run without a display, with `--headless`, is never idle
+unless it has `--fake idle=FILE`, and it gives no warning.
+
+Wrong: a compositor that does not offer `ext-idle-notify-v1`, or a sandbox that hides the display, and a shell that locks the
+session after a time of idleness: it never locks.
+
+Corrected: run the shell in a session whose compositor offers `ext-idle-notify-v1` (niri and sway do), or lock by a key or
+`loginctl lock-session` instead.
 ",
     },
     CodeInfo {

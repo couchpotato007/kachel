@@ -628,7 +628,8 @@ ADR 0116 to 0118 and ADR 0089 ("Amended for M15"), with the details in each; spe
   when the program fails. Only a successful PAM check unlocks. There is no hot reload and no inspector in a real lock.
 - **Secret text (ADR 0119).** A `TextField` with `secret = true` shows one dot per character on the screen, and the inspector
   replaces its text by `<secret text>` in every answer. The last text is kept only while the field is there; a `png` is exempt.
-- **Idle (ADR 0118).** `kachel/idle` has a source that tells whether the user has been idle for a given time.
+- **Idle (ADR 0118).** `kachel/idle` has one source, `longer_than(time)`: whether the user has been idle for that time (at least 1 s). It respects
+  programs that keep the session awake. `--fake idle=FILE` gives the times of input; a compositor without the protocol is W0031.
 - **In `examples/bar`, as Kachel code:** the packages for power, network and Bluetooth, the control center, the settings window with its JSON file, the
   look of the lock screen, the idle stages and the battery warning.
 

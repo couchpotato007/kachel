@@ -11,6 +11,7 @@ mod follow;
 mod fs;
 mod hash;
 mod icons;
+pub mod idle;
 mod interp;
 pub use interp::{shorten_overflow, MAX_DEPTH};
 mod json;
