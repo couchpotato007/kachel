@@ -1,0 +1,35 @@
+# The settings file is broken from the start (#306): `"clock": "13h"` is not a clock. The bar keeps the defaults (a 24 h clock),
+# tells of the mistake once, and the window shows it. Its controls do nothing while the file is broken; "Replace the file"
+# asks first, and the second click writes the last good values (the defaults, as the file was never good), which lets the
+# window work again. The battery is 84 % and the low level its default (20 %), so there is no battery warning in this case.
+start: inspect --socket {socket} --json fake.log service=dbus match=Notify
+t0: inspect --socket {socket} --json tree surface=bar-DP-1
+open: call --socket {socket} settings toggle
+a_open: inspect --socket {socket} clock.advance by=300
+win: inspect --socket {socket} --json tree surface=window-1
+# While broken, a clock, a toast step and the battery levels do nothing: no write, and the window still shows the note.
+try_clock: inspect --socket {socket} click surface=window-1 node=#settings-clock-12h
+try_toast: inspect --socket {socket} click surface=window-1 node=#settings-toast-more
+try_low: inspect --socket {socket} click surface=window-1 node=#settings-low-less
+a_try: inspect --socket {socket} clock.advance by=100
+win_try: inspect --socket {socket} --json tree surface=window-1
+files_try: inspect --socket {socket} --json fake.log service=fs
+clock_try: inspect --socket {socket} --json tree surface=bar-DP-1
+# The first click on "Replace the file" asks; nothing is written.
+ask: inspect --socket {socket} click surface=window-1 node=#settings-replace
+a_ask: inspect --socket {socket} clock.advance by=100
+win_ask: inspect --socket {socket} --json tree surface=window-1
+files_ask: inspect --socket {socket} --json fake.log service=fs
+# The second click writes the last good values, and the file is good again: the note goes, and the controls work.
+replace: inspect --socket {socket} click surface=window-1 node=#settings-replace
+a_replace: inspect --socket {socket} clock.advance by=100
+files_replace: inspect --socket {socket} --json fake.log service=fs
+win_good: inspect --socket {socket} --json tree surface=window-1
+click_12: inspect --socket {socket} click surface=window-1 node=#settings-clock-12h
+a_12: inspect --socket {socket} clock.advance by=100
+clock_12: inspect --socket {socket} --json tree surface=bar-DP-1
+files_12: inspect --socket {socket} --json fake.log service=fs
+# A write that was refused: the window shows the reason.
+refused: inspect --socket {socket} state.set path=settings name=write_trouble value="refused"
+a_refused: inspect --socket {socket} clock.advance by=100
+win_refused: inspect --socket {socket} --json tree surface=window-1

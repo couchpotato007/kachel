@@ -1,0 +1,60 @@
+# The battery at the start: 84 % discharging with 7500 s left, shown as 2:05 after the label. The symbol is filled to 0.84,
+# without a bolt.
+step:t0 #battery-label props.text = "84%"
+step:t0 #battery-left props.text = "2:05"
+step:t0 #battery-symbol props.paint[0].Shader.params.bolt = 0
+# At 1 s it charges with 1800 s to full: the time left is the time to full (0:30), and the symbol has the bolt.
+step:t1 #battery-label props.text = "84%"
+step:t1 #battery-left props.text = "0:30"
+step:t1 #battery-symbol props.paint[0].Shader.params.bolt = 1
+# Full at 2 s: no time left (UPower's 0 is unknown, and full has none).
+step:t2 #battery-label props.text = "100%"
+step:t2 #battery-left . = absent
+# Discharging from 20 % with 1500 s (0:25): the low warning is due now and sent; the label shows the level.
+step:t3 #battery-label props.text = "20%"
+step:t3 #battery-left props.text = "0:25"
+# 19 % warns nothing more (the level is kept).
+step:t4 #battery-label props.text = "19%"
+# 10 % is very low: its warning is due, once.
+step:t5 #battery-label props.text = "10%"
+# 9 % warns nothing.
+step:t6 #battery-label props.text = "9%"
+# Charging from 15 % with 2700 s to full (0:45): the state is reset.
+step:t7 #battery-label props.text = "15%"
+step:t7 #battery-left props.text = "0:45"
+# Discharging at 20 % again: the low warning comes again, since the battery charged.
+step:t8 #battery-label props.text = "20%"
+# UPower stops at 7 s: the battery goes from the bar.
+step:t10 #battery . = absent
+# UPower starts again at 8 s with the values it kept (20 %, 0:25): no second warning.
+step:t11 #battery-label props.text = "20%"
+step:t11 #battery-left props.text = "0:25"
+# The warnings are calls of the shell to the notification service (the shell serves it in a real run). The low one at 3 s
+# (20 %, 25 min left), the very low one at 4 s (10 %, the same time left), and the low one again at 5.5 s, after the charge.
+step:log_warnings . [0].DbusCall.args[0].Str = "Power"
+step:log_warnings . [0].DbusCall.args[2].Str = "battery-low"
+step:log_warnings . [0].DbusCall.args[3].Str = "Battery low"
+step:log_warnings . [0].DbusCall.args[4].Str = "20% left, 0:25 h"
+step:log_warnings . [1].DbusCall.args[2].Str = "battery-caution"
+step:log_warnings . [1].DbusCall.args[3].Str = "Battery very low"
+step:log_warnings . [1].DbusCall.args[4].Str = "10% left, 0:25 h"
+step:log_warnings . [2].DbusCall.args[3].Str = "Battery low"
+step:log_warnings . [2].DbusCall.args[4].Str = "20% left, 0:25 h"
+step:log_warnings . [3] = absent
+# `kachel call power profile performance` sets the active profile through the properties of the service.
+step:log_profile . [0].DbusCall.service = "org.freedesktop.UPower.PowerProfiles"
+step:log_profile . [0].DbusCall.method = "Set"
+step:log_profile . [0].DbusCall.args[2].Variant.Str = "performance"
+step:log_profile . [1] = absent
+# The session package asks logind for the session once at the start (`GetSession`, #310); the sleep package follows the
+# `PrepareForSleep` signal of logind, so its watch is in the log too (#313, the second line; no delay is taken while the setting
+# is off). Then suspend, restart and power_off are logind's calls with `true` (polkit may ask), and nothing else goes to logind.
+step:log_logind . [0].DbusCall.method = "GetSession"
+step:log_logind . [1].DbusWatch.name = "PrepareForSleep"
+step:log_logind . [2].DbusCall.method = "Suspend"
+step:log_logind . [2].DbusCall.args[0].Bool = true
+step:log_logind . [3].DbusCall.method = "Reboot"
+step:log_logind . [4].DbusCall.method = "PowerOff"
+step:log_logind . [5] = absent
+# With the profiles service stopped, the set is still sent; its error is a line of the program log.
+step:log_stopped . [1].DbusCall.args[2].Variant.Str = "balanced"

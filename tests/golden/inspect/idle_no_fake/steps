@@ -1,0 +1,4 @@
+# The start: no fake, so the source is false.
+start: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+to_5000: advance 5000ms
+after_5000: inspect --socket {socket} --json tree surface=bar-HEADLESS-1

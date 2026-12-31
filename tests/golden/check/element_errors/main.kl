@@ -35,4 +35,6 @@ component BadField()
   TextField { text = "a", placeholder = "b", Text { text = "c" } }
   -- E0306: a press belongs to the cursor (ADR 0101, #254), so a field has no `on_click`
   TextField { text = "a", on_change = fn(s) () end, on_click = fn() () end }
+  -- E0301: `secret` is a bool (ADR 0119): a secret text is a field of its own, not a number
+  TextField { text = "a", on_change = fn(s) () end, secret = 1 }
 end

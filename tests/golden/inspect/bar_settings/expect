@@ -1,0 +1,104 @@
+# The file sets a 12 h clock: 10:00 UTC (the fake clock) is "10:00 AM", and the clock is the one of the bar (`#clock`).
+step:t0 #clock props.text = "10:00 AM"
+# The battery: 84 % with 2:05 left, as in `bar_power`. The low level is 90 %, so the battery is low at once: the symbol is
+# urgent (the red of the theme), not the text color.
+step:t0 #battery-label props.text = "84%"
+step:t0 #battery-left props.text = "2:05"
+step:t0 #battery-symbol props.paint[0].Shader.params.color = "#f38ba8ff"
+# The low warning is sent once, with the reading (`battery_low` of the file takes effect at the start).
+step:log_warnings . [0].DbusCall.args[3].Str = "Battery low"
+step:log_warnings . [0].DbusCall.args[4].Str = "84% left, 2:05 h"
+step:log_warnings . [1] = absent
+# With the default the bar holds no delay of logind before a suspend (#313): no Inhibit is called.
+step:log_inhibit . . = []
+
+# The window (#306): `kachel call settings toggle` opens one window, 360 x 300 logical px, titled Settings, with the app id of
+# the settings. Its rows show the file: 90 %, 5 % and 5 s (the toast default).
+step:win_open . surfaces.window-1.size.w = 360
+step:win_open . surfaces.window-1.size.h = 300
+step:win_open . surfaces.window-1.root.props.title = "Settings"
+step:win_open . surfaces.window-1.root.props.app_id = "kachel.settings"
+step:win_open #settings-low props.text = "90 %"
+step:win_open #settings-very-low props.text = "5 %"
+step:win_open #settings-toast props.text = "5 s"
+# The clock: 24 h shows "10:00" at once; the file gets the text without the clock (24 h is its default, so the field is left out),
+# and 12 h is written back into the file.
+step:clock_24 #clock props.text = "10:00"
+step:files_24 . [0].WriteFile.path = "/home/user/.config/kachel-bar/settings.json"
+step:files_24 . [0].WriteFile.text = "{\n  \"battery_low\": 90,\n  \"battery_very_low\": 5\n}\n"
+step:clock_12 #clock props.text = "10:00 AM"
+step:files_12 . [1].WriteFile.text = "{\n  \"clock\": \"12h\",\n  \"battery_low\": 90,\n  \"battery_very_low\": 5\n}\n"
+# The control row (#310): Lock (x 36) and Settings (x 197) share the row, each 155 px wide.
+# The bar at the bottom: the control center opens on the moved bar, and its panel sits at the bottom edge, 8 px from the bar (the
+# bar is 30 px high at y 1050 of the 1080 px output, so the panel ends at 1050 and its margin of 8 px is the card's bottom).
+step:control_bottom #control-settings bounds.w = 155.0
+step:control_bottom . surfaces.panel-1.position = {"x": 1548, "y": 737}
+step:control_bottom . surfaces.panel-1.size = {"w": 372, "h": 313}
+step:files_limits . [2].WriteFile.text = "{\n  \"clock\": \"12h\",\n  \"bar\": \"bottom\",\n  \"battery_low\": 90,\n  \"battery_very_low\": 5\n}\n"
+# The bar back at the top: the panel opens at the top edge, 8 px from the bar (y 30 under the 30 px bar).
+step:control_top . surfaces.panel-2.position = {"x": 1548, "y": 30}
+step:control_top #control-settings-label props.text = "Settings"
+step:control_top #control-settings bounds.x = 197.0
+step:control_top #control-settings bounds.w = 155.0
+step:control_top #control-settings bounds.y = 233.0
+step:control_top #control-settings bounds.h = 28.0
+# The toasts (#306, toast proof): the first comes at 20 s on the fake clock with 5 s (here it is there at 22.5 s, not before 20 s); its
+# time is set to 9 s after more than half of it, it is still there, and it goes at its old end (gone at 27.5 s). The second comes
+# after the change: there at 33 s and at 39 s (5 s would be gone by 37 s), gone at 41.5 s. The windows are in `steps`.
+step:toast_none . surfaces.panel-3 = absent
+step:toast_one . surfaces.panel-3.position = {"x": 1548, "y": 30}
+step:toast_one #toast-title-1 props.text = "First toast"
+step:toast_changed_w #settings-toast props.text = "9 s"
+step:toast_changed #toast-title-1 props.text = "First toast"
+step:toast_still #toast-title-1 props.text = "First toast"
+step:toast_gone . surfaces.panel-3 = absent
+step:toast_second . surfaces.panel-4.position = {"x": 1548, "y": 30}
+step:toast_second #toast-title-2 props.text = "Second toast"
+step:toast_second_still #toast-title-2 props.text = "Second toast"
+step:toast_second_gone . surfaces.panel-4 = absent
+# The low level: at 80 % the reading of 84 % is above it: the symbol is no longer urgent; at 90 % it is urgent again, and the
+# warning went out once at the start only (the level of the warning stays until the battery charges).
+step:low_80_w #settings-low props.text = "80 %"
+step:low_80 #battery-symbol props.paint[0].Shader.params.color = "#cdd6f4ff"
+step:low_90_w #settings-low props.text = "90 %"
+step:low_90 #battery-symbol props.paint[0].Shader.params.color = "#f38ba8ff"
+step:warnings . [0].DbusCall.args[3].Str = "Battery low"
+step:warnings . [1].DbusCall = absent
+step:warnings . [2].DbusCall = absent
+# The limits: + at 95 % stays at 95 % (and writes nothing); very low goes to 10 % (10 % is the default: the field leaves the file),
+# down to 1 %, where - writes nothing more.
+step:low_top #settings-low props.text = "95 %"
+step:low_top #settings-low-more props.opacity = 0.4
+step:low_top #settings-low-less props.opacity = 1.0
+step:very_10 #settings-very-low props.text = "10 %"
+step:very_1 #settings-very-low props.text = "1 %"
+step:very_1 #settings-very-low-less props.opacity = 0.4
+step:files_limits . [15].WriteFile.text = "{\n  \"clock\": \"12h\",\n  \"toast_seconds\": 9,\n  \"battery_low\": 95,\n  \"battery_very_low\": 1\n}\n"
+step:files_limits . [16] = absent
+# Very low cannot reach low: at 90 % low it stops at 89 %.
+step:very_cap #settings-very-low props.text = "89 %"
+step:very_cap #settings-low props.text = "90 %"
+# The stages (#312): the mains screens are on at their 15 min; the battery suspend is 20 min while it is off. The controls of a
+# stage that is off are quiet (opacity 0.4), those of a stage that is on are not.
+step:stage_tree #settings-battery-suspend props.text = "20 min"
+step:stage_tree #settings-battery-suspend-less props.opacity = 0.4
+step:stage_tree #settings-mains-screens props.text = "15 min"
+step:stage_tree #settings-mains-screens-less props.opacity = 1.0
+step:files_stage . [36].WriteFile.text = "{\n  \"clock\": \"12h\",\n  \"toast_seconds\": 9,\n  \"battery_low\": 90,\n  \"battery_very_low\": 89,\n  \"battery_suspend_minutes\": 20,\n  \"mains_screens_off\": true\n}\n"
+# The switch "Lock on suspend" in the settings window (#313): it goes on, the file gets the switch, and the bar takes the delay of
+# logind: one Inhibit, and its descriptor is held.
+step:files_lock . [37].WriteFile.text = "{\n  \"clock\": \"12h\",\n  \"toast_seconds\": 9,\n  \"battery_low\": 90,\n  \"battery_very_low\": 89,\n  \"battery_suspend_minutes\": 20,\n  \"mains_screens_off\": true,\n  \"lock_before_suspend\": true\n}\n"
+step:inhibit_on . [0].DbusCall.method = "Inhibit"
+step:inhibit_on . [1].DbusHoldFd.method = "Inhibit"
+step:inhibit_on . [2] = absent
+# Escape closes the window; the call opens a window, the same call closes it.
+step:escape_tree . surfaces.window-1 = absent
+step:toggle_open_tree . surfaces.window-2.root.props.app_id = "kachel.settings"
+step:toggle_close_tree . surfaces.window-2 = absent
+# The button of the control center closes the panel and opens the window, as window-3.
+step:control_settings_tree . surfaces.panel-5 = absent
+step:control_settings_tree . surfaces.window-3.root.props.app_id = "kachel.settings"
+# The link to the wallpaper and theme: the settings window goes, and the picker opens (window-4, 704 x 520, as in `bar_picker`).
+step:wallpaper_tree . surfaces.window-3 = absent
+step:wallpaper_tree . surfaces.window-4.root.props.title = "Wallpaper"
+step:wallpaper_tree . surfaces.window-4.size.w = 704

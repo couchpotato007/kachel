@@ -1,0 +1,39 @@
+# The lock program of the sample bar (#310, `examples/bar/lock`) on two outputs, with the remembered theme and wallpaper of the
+# bar (the fake fs), and a fake checker that accepts `lock-test-7` (`lock.json`). The typed text is in no answer: the field
+# shows dots, and the state of the program hides the secret. Nothing is written by the lock (the fake fs has no write here).
+# At rest: one screen per output, each the size of its output (HDMI-A-1 at scale 2), with the clock and the date of the fake clock.
+step:start . surfaces.lock-DP-1.size = {"w": 320, "h": 180}
+step:start . surfaces.lock-HDMI-A-1.size = {"w": 400, "h": 225}
+step:start . surfaces.lock-HDMI-A-1.scale = 2.0
+step:start_dp #lock-clock props.text = "10:00"
+step:start_dp #lock-date props.text = "Saturday, 19 December 2026"
+step:start_hdmi #lock-clock props.text = "10:00"
+# The wallpaper of the bar is the picture under the veil, ready on each screen (a remembered choice, read at the first frame).
+step:start_dp #lock-screen-DP-1 props.paint[1].Image.file = "~/Pictures/Wallpapers/blue.webp"
+step:start_dp #lock-screen-DP-1 props.paint[1].Image.state = "ready"
+step:start_hdmi #lock-screen-HDMI-A-1 props.paint[1].Image.state = "ready"
+# The remembered theme is the one of the bar: not dark, Mocha, with the accent Mauve (`theme.json`).
+step:theme_state . state.dark = false
+step:theme_state . state.flavor = "Mocha"
+step:theme_state . state.accent = "Mauve"
+# The field starts empty, and the typed text is hidden in the state of the program.
+step:state_start . state.typed = ""
+# Typing shows dots only: five letters, five dots, and the answer has no letter of the password.
+step:typed . text = "•••••"
+step:typed . cursor = 5
+# Return checks the wrong password: the fake checker refuses it at 200 ms; the note says so, and the field is empty again.
+step:refused_dp #lock-note props.text = "wrong password"
+step:refused_hdmi #lock-note props.text = "wrong password"
+step:refused_dp #lock-field field.text = ""
+step:status_refused . checking = false
+step:status_refused . refusals = 1
+step:status_refused . last = "wrong password"
+step:status_refused . granted = false
+step:log_one . . = [{"LockChecked":{"granted":false}}]
+# The right password is typed to the field (eleven dots would be the wrong one: the text is the password, nine dots and two more)
+# and checked: granted after 200 ms; the lock screen leaves with its fade, so the root's opacity is 0.0 at once.
+step:typed_right . text = "•••••••••••"
+step:status_granted . granted = true
+step:status_granted . checking = false
+step:leaving_dp #lock-screen-DP-1 props.opacity = 0.0
+# The run ends after the linger (300 ms): no expectation follows it; its exit code is 0.

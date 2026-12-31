@@ -201,3 +201,6 @@ end
 - `fs.write` leaves the old file or the new one, never a part, and makes missing directories.
 - After a change of the record type an old file fails to decode, and the default theme is used.
 - A remembered wallpaper can be gone: its `on_load` gets the `Err`, and the remembered colors stay.
+
+The settings of the bar (the clock, the edge of the bar, the toasts and the battery levels) are a file of the same kind, with
+its own rules for a broken file: see `docs/guides/settings.md`.

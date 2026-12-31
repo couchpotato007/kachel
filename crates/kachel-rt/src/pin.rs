@@ -13,7 +13,8 @@ use std::sync::Mutex;
 use crate::heap::{
     array_words, boxed_words, closure_env, descriptor_of, kind_of, map_entries, variant_payload, ObjKind,
 };
-use crate::typeinfo::TypeInfo;
+use crate::owned::Owned;
+use crate::typeinfo::{reach, TypeInfo};
 
 /// What a pin holds: any value that must live as long as the closure object (the JIT holds its code unit).
 pub type Token = Box<dyn Any + Send>;
@@ -95,6 +96,18 @@ pub unsafe fn for_each_closure(words: &[u64], info: &TypeInfo, mut f: impl FnMut
             }
         }
     }
+}
+
+/// Whether `value` reaches a closure now (ADR 0053, point 8): the value decides, not its type, so an `Option` of a function
+/// that is `None` and an empty array of functions reach none.
+pub fn holds_closure(value: &Owned) -> bool {
+    if !reach(value.info().ty()).closure {
+        return false;
+    }
+    let mut found = false;
+    // SAFETY: an `Owned` holds the live words of a value of its type, so every closure it reaches is live.
+    unsafe { for_each_closure(value.words(), value.info(), |_| found = true) };
+    found
 }
 
 /// Pushes the pointer words among `words` (as `mask` marks them, zero words left out).

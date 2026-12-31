@@ -2691,6 +2691,98 @@ fn a_fit_puts_a_bottom_bar_at_the_bottom_edge_of_its_new_size() {
     });
 }
 
+const TOP_BAR_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  Row { padding = 4px, Text { text = "bar" } }
+end
+
+pub fn main()
+  shell.each_output(fn(o)
+    shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name})
+  end)
+end
+"#;
+
+/// A move of a bar changes its edge in place (ADR 0120): it keeps its surface, its name and its tree, its description has
+/// the new anchor, and it sits at the new edge. Moving it back puts it at the top again.
+#[test]
+fn a_move_puts_a_bar_at_its_new_edge_in_place() {
+    with_source(TOP_BAR_PROGRAM, |shell| {
+        let (bar, id, name) = (shell.render.open[0].bar, shell.render.open[0].id, shell.render.open[0].name.clone());
+        assert_eq!(shell.render.open[0].origin, (0.0, 0.0));
+        let commit = Commit {
+            generation: shell.render.generation,
+            number: shell.render.committed + 1,
+            bars: vec![BarChange::Move { bar, anchor: Anchor::Bottom }],
+            ..Default::default()
+        };
+        shell.render.commit(commit);
+        let open = &shell.render.open[0];
+        assert_eq!(open.id, id, "the bar keeps its surface");
+        assert_eq!(open.name, name, "the bar keeps its name");
+        assert_eq!(open.desc.anchor, Anchor::Bottom, "the description has the new anchor");
+        assert_eq!((open.desc.width, open.desc.height), (1920.0, 30.0), "the size stays");
+        assert_eq!(open.origin, (0.0, 1080.0 - 30.0), "the bar sits at the bottom edge");
+        assert!(open.view.root().is_some(), "the nodes of the bar are kept");
+        shell.frame();
+        let commit = Commit {
+            generation: shell.render.generation,
+            number: shell.render.committed + 1,
+            bars: vec![BarChange::Move { bar, anchor: Anchor::Top }],
+            ..Default::default()
+        };
+        shell.render.commit(commit);
+        assert_eq!(shell.render.open[0].origin, (0.0, 0.0), "moved back, the bar is at the top again");
+        assert_eq!(shell.render.open[0].desc.anchor, Anchor::Top);
+    });
+}
+
+const POPUP_BAR_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  Box { padding = 4px, Text { text = "bar" }, Popup { placement = Below, Text { text = "menu", padding = 8px } } }
+end
+
+pub fn main()
+  shell.each_output(fn(o)
+    shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name})
+  end)
+end
+"#;
+
+/// A popup of a bar that moves to the bottom edge is placed again in the moved bar's free area: below the box it no longer
+/// fits on the output, so it flips above it (ADR 0120).
+#[test]
+fn a_move_places_the_popup_of_the_bar_again() {
+    with_source(POPUP_BAR_PROGRAM, |shell| {
+        let bar = shell.render.open[0].bar;
+        let popup_y = |shell: &Shell<'_, '_, Headless>| {
+            shell
+                .render
+                .open
+                .iter()
+                .find_map(|open| match open.kind {
+                    SurfaceKind::Popup { position: (_, y), .. } => Some(y),
+                    _ => None,
+                })
+                .expect("the popup is open")
+        };
+        let below = popup_y(shell);
+        assert!(below > 0.0, "below the box at the top: {below}");
+        let commit = Commit {
+            generation: shell.render.generation,
+            number: shell.render.committed + 1,
+            bars: vec![BarChange::Move { bar, anchor: Anchor::Bottom }],
+            ..Default::default()
+        };
+        shell.render.commit(commit);
+        shell.frame();
+        let above = popup_y(shell);
+        assert!(above < 0.0, "above the box at the bottom edge: {above}");
+    });
+}
+
 /// A hot reload reuses the background of its output for the new background, and the bar for the new bar, and never the
 /// bar for the background (ADR 0034, ADR 0091).
 #[test]
@@ -6254,6 +6346,336 @@ fn copy_and_cut_without_a_selection_leave_the_clipboard() {
     });
 }
 
+/// `CLIP_PROGRAM` with a secret field (ADR 0119): the same texts and logs, so a change of the text shows in `log`.
+const SECRET_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  state seen = "one two three"
+  state log = ""
+  Column {
+    TextField { id = "field", text = seen, autofocus = true, secret = true,
+      on_change = fn(t)
+        log = "{log}{t}|"
+        seen = t
+      end },
+    Text { text = seen },
+    Text { text = log },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// Ctrl+C and Ctrl+X do nothing in a secret field: the clipboard keeps its text, nothing is cut and no change runs (ADR
+/// 0119, point 2).
+#[test]
+fn copy_and_cut_leave_the_clipboard_and_the_secret_text() {
+    let backend = Clip { inner: with_clipboard("kept"), ..Clip::default() };
+    with_clip(SECRET_PROGRAM, backend, |shell| {
+        turn(shell);
+        clip_key(shell, "Home", "", false, false);
+        for _ in 0..4 {
+            clip_key(shell, "Right", "", false, true);
+        }
+        clip_key(shell, "c", "", true, false);
+        clip_key(shell, "x", "", true, false);
+        turn(shell);
+        turn(shell);
+        assert_eq!(clip_of(shell), Some("kept".to_string()), "the clipboard keeps its text");
+        assert_eq!(clip_texts(shell), ("one two three".to_string(), String::new()), "nothing was cut, no change ran");
+    });
+}
+
+/// Ctrl+V pastes into a secret field as into any other: the clipboard goes in at the cursor, as one change (ADR 0119,
+/// point 4).
+#[test]
+fn paste_inserts_into_a_secret_field() {
+    let backend = Clip { inner: with_clipboard("kept"), ..Clip::default() };
+    with_clip(SECRET_PROGRAM, backend, |shell| {
+        turn(shell);
+        clip_key(shell, "End", "", false, false);
+        clip_key(shell, "v", "", true, false);
+        turn(shell);
+        turn(shell);
+        assert_eq!(clip_texts(shell), ("one two threekept".to_string(), "one two threekept|".to_string()));
+    });
+}
+
+/// What a secret text is replaced by in an answer (ADR 0119).
+const SECRET_MARKER: &str = "<secret text>";
+
+/// The secret of the inspector tests (ADR 0119): 21 characters, in the program once, as the state's first value.
+const INSPECT_SECRET: &str = "correct horse battery";
+
+/// A secret field whose text is the secret, and a `Text` that shows the same text; `on_submit` empties the field.
+const INSPECT_PROGRAM: &str = r#"import "kachel/shell"
+
+component Bar({output})
+  state seen = "correct horse battery"
+  derived shown = "<{seen}>"
+  Column {
+    TextField { id = "field", text = seen, autofocus = true, secret = true,
+      on_change = fn(t) seen = t end,
+      on_submit = fn(t) seen = "" end },
+    Text { text = seen },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+
+/// The answer of `method` on the inspector of the shell, as it is written: the value, or the message and the data of an
+/// error.
+fn answer_of(shell: &mut Shell<'_, '_, Clip>, method: &str, params: serde_json::Value) -> String {
+    match shell.call(method, &params) {
+        Ok(json) => json.to_string(),
+        Err(error) => format!("{} {}", error.message, error.data.map_or(String::new(), |data| data.to_string())),
+    }
+}
+
+/// The text of the bar's painted frame, as drawn: each `Text` command, in order.
+fn painted_texts(shell: &Shell<'_, '_, Clip>) -> Vec<String> {
+    shell.render.open[0]
+        .view
+        .list()
+        .expect("a frame")
+        .commands
+        .iter()
+        .filter_map(|c| match c {
+            Command::Text { text, .. } => Some(text.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The identity of the focused field of the first surface (the render side keys its state by it).
+fn field_ident(shell: &Shell<'_, '_, Clip>) -> String {
+    shell.render.open[0].view.focus().expect("a focused field").to_string()
+}
+
+/// The first surface's name, as the inspector's params name it.
+fn surface_name(shell: &Shell<'_, '_, Clip>) -> String {
+    shell.render.open[0].name.clone()
+}
+
+/// The inspector's tree of a secret field holds no secret: the field shows dots, the `Text` the marker (ADR 0119, points 5
+/// and 6).
+#[test]
+fn the_tree_holds_no_secret_text_and_the_field_shows_dots() {
+    with_clip(INSPECT_PROGRAM, Clip::default(), |shell| {
+        turn(shell);
+        let tree = answer_of(shell, "tree", json!({}));
+        assert!(!tree.contains(INSPECT_SECRET), "the tree has the secret: {tree}");
+        assert!(tree.contains(&crate::field::DOT.repeat(21)), "the field's text is dots");
+        assert!(tree.contains(SECRET_MARKER), "the Text shows the marker");
+    });
+}
+
+/// An error whose message holds the secret is hidden, with the secret marker (ADR 0119, point 6).
+#[test]
+fn an_error_message_holds_no_secret_text() {
+    with_clip(INSPECT_PROGRAM, Clip::default(), |shell| {
+        turn(shell);
+        let error = answer_of(shell, "state.get", json!({"path": INSPECT_SECRET}));
+        assert!(!error.contains(INSPECT_SECRET), "the error has the secret: {error}");
+        assert!(error.starts_with(SECRET_MARKER), "{error}");
+    });
+}
+
+/// `state.get` holds neither the state nor the derived value that contains the secret; after a Return has emptied the field,
+/// nothing is hidden and the empty text is written (ADR 0119, point 6).
+#[test]
+fn state_get_holds_no_secret_in_state_or_derived() {
+    with_clip(INSPECT_PROGRAM, Clip::default(), |shell| {
+        turn(shell);
+        let before = answer_of(shell, "state.get", json!({"path": "Bar"}));
+        assert!(!before.contains(INSPECT_SECRET), "the state has the secret: {before}");
+        assert!(before.contains(&format!(r#""seen":"{SECRET_MARKER}""#)), "{before}");
+        assert!(before.contains(&format!(r#""shown":"{SECRET_MARKER}""#)), "{before}");
+        let surface = surface_name(shell);
+        answer_of(shell, "key", json!({"surface": surface, "key": "Return"}));
+        turn(shell);
+        let after = answer_of(shell, "state.get", json!({"path": "Bar"}));
+        assert!(after.contains(r#""seen":"""#), "the empty text is written: {after}");
+        assert!(after.contains(r#""shown":"<>""#), "nothing is hidden now: {after}");
+    });
+}
+
+/// The snapshot of two surfaces, a bar with the field and a popup with a `Text` of the same state: neither scene holds the
+/// secret, the popup's shows the marker (ADR 0119, point 6, the secret texts of every shown tree).
+#[test]
+fn the_snapshot_of_two_surfaces_holds_no_secret_text() {
+    let program = r#"import "kachel/shell"
+
+component Bar({output})
+  state seen = "correct horse battery"
+  Box {
+    TextField { id = "field", text = seen, autofocus = true, secret = true, on_change = fn(t) seen = t end },
+    Popup { placement = Below, offset = 4px, width = 200px, height = 40px, Text { text = seen } },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+    // The pictures of a snapshot are drawn by wgpu: lavapipe, as in the devshell (ADR 0037), set once per test process.
+    static LAVAPIPE: std::sync::Once = std::sync::Once::new();
+    LAVAPIPE.call_once(|| {
+        if let Ok(icd) = std::env::var("KACHEL_LAVAPIPE_ICD") {
+            std::env::set_var("VK_ICD_FILENAMES", icd);
+        }
+    });
+    with_clip(program, Clip::default(), |shell| {
+        turn(shell);
+        let views = shell.surfaces().expect("the surfaces are drawn");
+        assert!(views.len() >= 2, "a bar and a popup: {}", views.len());
+        for view in &views {
+            let scene = view.scene.to_string();
+            assert!(!scene.contains(INSPECT_SECRET), "{}: {scene}", view.name);
+        }
+        assert!(views.iter().any(|view| view.scene.to_string().contains(SECRET_MARKER)), "the popup shows the marker");
+    });
+}
+
+/// `find` matches the dots of a secret field and never its text (ADR 0119, point 5).
+#[test]
+fn find_matches_the_dots_and_never_the_text() {
+    with_clip(INSPECT_PROGRAM, Clip::default(), |shell| {
+        turn(shell);
+        // A node whose text the secret guard hides never matches, so the plain `Text` (which shows the secret) and the field's
+        // text do not match, and neither does a part of the secret (ADR 0119, points 5 and 6).
+        let by_text = answer_of(shell, "find", json!({"text": INSPECT_SECRET}));
+        assert_eq!(by_text, r#"{"matches":[],"revision":1}"#, "{by_text}");
+        let by_part = answer_of(shell, "find", json!({"text": "corr"}));
+        assert_eq!(by_part, r#"{"matches":[],"revision":1}"#, "a part of the secret is no match: {by_part}");
+        let by_dots = answer_of(shell, "find", json!({"text": crate::field::DOT.repeat(21)}));
+        assert!(by_dots.contains(r#""type":"TextField""#), "the dots are found: {by_dots}");
+        assert!(!by_dots.contains(INSPECT_SECRET), "{by_dots}");
+    });
+}
+
+/// `type` replies with the dots of the field, not its text (ADR 0119, point 5).
+#[test]
+fn type_replies_with_the_dots() {
+    with_clip(INSPECT_PROGRAM, Clip::default(), |shell| {
+        turn(shell);
+        let surface = surface_name(shell);
+        let reply = answer_of(shell, "type", json!({"surface": surface, "text": "x"}));
+        assert!(!reply.contains(INSPECT_SECRET), "the reply has the secret: {reply}");
+        assert!(reply.contains(&crate::field::DOT.repeat(22)), "the reply has the dots: {reply}");
+    });
+}
+
+/// `key` and `click` answer with paths and no text: the secret is in neither answer (ADR 0119, point 6).
+#[test]
+fn key_and_click_answers_hold_no_secret_text() {
+    with_clip(INSPECT_PROGRAM, Clip::default(), |shell| {
+        turn(shell);
+        let surface = surface_name(shell);
+        let key = answer_of(shell, "key", json!({"surface": surface, "key": "End"}));
+        assert!(!key.contains(INSPECT_SECRET), "{key}");
+        let click = answer_of(shell, "click", json!({"surface": surface, "x": 1, "y": 1}));
+        assert!(!click.contains(INSPECT_SECRET), "{click}");
+    });
+}
+
+/// `clipboard.get` of a clipboard that holds the secret gives the marker (ADR 0119, point 6).
+#[test]
+fn clipboard_get_hides_the_secret_on_the_clipboard() {
+    with_clip(INSPECT_PROGRAM, Clip::default(), |shell| {
+        turn(shell);
+        answer_of(shell, "clipboard.set", json!({"text": INSPECT_SECRET}));
+        let got = answer_of(shell, "clipboard.get", json!({}));
+        assert!(!got.contains(INSPECT_SECRET), "{got}");
+        assert_eq!(got, format!(r#"{{"text":"{SECRET_MARKER}"}}"#));
+    });
+}
+
+/// `logs` holds no secret written to the log (ADR 0119, point 6).
+#[test]
+fn logs_hold_no_secret_text() {
+    with_clip(INSPECT_PROGRAM, Clip::default(), |shell| {
+        turn(shell);
+        kachel_ir::log::stderr_text(&format!("typed {INSPECT_SECRET} here"));
+        let logs = answer_of(shell, "logs", json!({}));
+        assert!(!logs.contains(INSPECT_SECRET), "{logs}");
+        assert!(logs.contains(SECRET_MARKER), "the line is there, marked: {logs}");
+    });
+}
+
+/// `record` of a Return that empties the field holds the secret in none of its samples: the text before the call is
+/// hidden too (ADR 0119, point 6, the texts of every sample and of the state before and after the call).
+#[test]
+fn record_of_a_return_that_empties_the_field_holds_no_secret_text() {
+    with_clip(INSPECT_PROGRAM, Clip::default(), |shell| {
+        turn(shell);
+        let surface = surface_name(shell);
+        let params = json!({"do": "key", "surface": surface, "key": "Return", "png": false});
+        let recorded = answer_of(shell, "record", params);
+        assert!(!recorded.contains(INSPECT_SECRET), "the recording has the secret: {recorded}");
+        assert!(recorded.contains("\"changed\":true"), "the field changed: {recorded}");
+    });
+}
+
+/// A program toggles `secret` while the field has its text: the paint shows dots, then the text, then dots again; the
+/// cursor and the text stay; Ctrl+C copies again while `secret` is false (ADR 0119, points 2, 4 and 8).
+#[test]
+fn a_secret_switched_by_the_program_paints_dots_and_back() {
+    let program = r#"import "kachel/shell"
+
+component Bar({output})
+  state seen = "correct horse battery"
+  state hide = true
+  Column {
+    Box {
+      on_key = fn(k)
+        if k.name == "F2" then hide = not hide end
+        false
+      end,
+      TextField { id = "field", text = seen, autofocus = true, secret = hide,
+        on_change = fn(t) seen = t end },
+    },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 60px}, Bar {output = o.name}) end)
+end
+"#;
+    let backend = Clip { inner: with_clipboard("kept"), ..Clip::default() };
+    with_clip(program, backend, |shell| {
+        turn(shell);
+        let dots = crate::field::DOT.repeat(21);
+        assert!(painted_texts(shell).contains(&dots), "dots: {:?}", painted_texts(shell));
+        clip_key(shell, "Home", "", false, false);
+        for _ in 0..4 {
+            clip_key(shell, "Right", "", false, true);
+        }
+        clip_key(shell, "c", "", true, false);
+        assert_eq!(clip_of(shell), Some("kept".to_string()), "no copy of a secret");
+        let ident = field_ident(shell);
+        let cursor = shell.render.open[0].view.field(&ident).expect("the field").cursor;
+        clip_key(shell, "F2", "", false, false);
+        turn(shell);
+        turn(shell);
+        assert!(painted_texts(shell).contains(&INSPECT_SECRET.to_string()), "the text: {:?}", painted_texts(shell));
+        assert!(!painted_texts(shell).contains(&dots), "no dots while shown");
+        clip_key(shell, "c", "", true, false);
+        assert_eq!(clip_of(shell), Some("corr".to_string()), "Ctrl+C works again");
+        clip_key(shell, "F2", "", false, false);
+        turn(shell);
+        turn(shell);
+        assert!(painted_texts(shell).contains(&dots), "dots again: {:?}", painted_texts(shell));
+        let field = shell.render.open[0].view.field(&ident).expect("the field");
+        assert_eq!((&*field.text, field.cursor), (INSPECT_SECRET, cursor), "the text and the cursor stay");
+    });
+}
+
 /// Ctrl+X copies the selection and removes it in one change: one `on_change` with the rest of the text (ADR 0101, #255,
 /// point 3).
 #[test]
@@ -6818,4 +7240,81 @@ fn a_panel_that_grows_keeps_its_name_and_its_hover() {
             "the leave after the resize runs on_hover(false)"
         );
     });
+}
+
+/// The chord that gives a lock program up (ADR 0117, #309): Ctrl+Alt+Escape, not a repeat, on a lock surface only.
+#[test]
+fn the_rescue_chord_is_ctrl_alt_escape_on_a_lock_surface() {
+    let press = |name: &str, ctrl, alt, shift, logo, repeat| KeyPress {
+        name: name.to_string(),
+        text: String::new(),
+        ctrl,
+        alt,
+        shift,
+        logo,
+        repeat,
+    };
+    let lock = kachel_ir::Anchor::Lock;
+    assert!(is_rescue_chord(lock, &press("Escape", true, true, false, false, false)));
+    assert!(!is_rescue_chord(lock, &press("Escape", true, true, false, false, true)), "a repeat is no chord");
+    assert!(!is_rescue_chord(lock, &press("Escape", true, true, true, false, false)), "Shift is a wrong modifier");
+    assert!(!is_rescue_chord(lock, &press("Escape", true, true, false, true, false)), "Super is a wrong modifier");
+    assert!(!is_rescue_chord(lock, &press("Escape", true, false, false, false, false)), "without Alt it is no chord");
+    assert!(!is_rescue_chord(lock, &press("Return", true, true, false, false, false)), "another key is no chord");
+    let bar = kachel_ir::Anchor::All;
+    assert!(!is_rescue_chord(bar, &press("Escape", true, true, false, false, false)), "no lock surface, no chord");
+}
+
+/// A `Text` with a panicking component, which is not drawn: the panic is the rescue's, so the render side gets no error node
+/// and the rescue program is the next generation (ADR 0117, #309, step 1a).
+#[test]
+fn a_panicking_component_shows_no_error_node_when_a_rescue_is_armed() {
+    const PANICKING: &str = r#"import "kachel/shell"
+
+fn boom(): string
+  panic("boom")
+end
+
+component Bar({output})
+  Text { text = boom() }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)
+end
+"#;
+    const PLAIN: &str = "pub fn main()\nend\n";
+    fn has_error_node(node: &Node) -> bool {
+        matches!(node.data.kind, Kind::Error { .. }) || node.children.iter().any(has_error_node)
+    }
+    let dir = std::env::temp_dir().join(format!("kachel-rescue-{}", std::process::id()));
+    fs::create_dir_all(&dir).expect("a directory");
+    let file = dir.join("main.kl");
+    let fallback = dir.join("fallback.kl");
+    fs::write(&file, PANICKING).expect("the program is written");
+    fs::write(&fallback, PLAIN).expect("the fallback is written");
+    let analysis = analyze(&[Arg { display: "main.kl".into(), path: file.clone() }]).expect("the program is read");
+    assert!(analysis.diagnostics.is_empty(), "the program checks: {:?}", analysis.diagnostics);
+    let program = lower(&analysis);
+    let main = program.main.expect("a main");
+    let niri = parse_fake_niri(FAKE).expect("the fake file parses");
+    let mut out: Vec<u8> = Vec::new();
+    let clock = Clock::Fake(Fake { start: 0, until: 1_000, zone: None });
+    let fake = Some(FakeNiri { file: niri, log: None, recorded: Vec::new() });
+    let mut runtime = Runtime::with_niri(&program, &mut out, clock, fake).expect("a runtime");
+    let mut shell = Shell::new(&mut runtime, &program, Headless::default());
+    let rescue = fallback.clone();
+    shell.rescue_with(move || {
+        let analysis = analyze(&[Arg { display: "fallback.kl".into(), path: rescue }]).expect("the fallback is read");
+        lower(&analysis)
+    });
+    let panics = shell.run(main).expect("main runs");
+    assert!(panics.is_empty(), "the rescue prints its panics itself, and returns none: {panics:?}");
+    assert!(shell.take_reloaded().is_some(), "the rescue program is the next generation");
+    for surface in &shell.render.open {
+        if let Some(root) = surface.view.root() {
+            assert!(!has_error_node(root), "no error node is presented");
+        }
+    }
+    let _ = fs::remove_dir_all(&dir);
 }

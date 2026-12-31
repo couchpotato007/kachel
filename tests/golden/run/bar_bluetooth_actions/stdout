@@ -1,0 +1,64 @@
+device Keyboard connected free
+device Mouse idle free
+device Pad idle free
+device Speaker idle busy
+problem none
+connect Speaker err busy
+connect Speaker ok
+disconnect Keyboard err could not disconnect
+device Keyboard connected free
+device Mouse idle free
+device Pad idle free
+device Speaker idle free
+problem /org/bluez/hci0/dev_AA: could not disconnect
+connect Mouse err Bluetooth is off
+device Keyboard connected free
+device Mouse idle free
+device Pad idle free
+device Speaker idle free
+problem /org/bluez/hci0/dev_EE: Bluetooth is off
+remove Speaker ok
+device Keyboard connected free
+device Mouse idle free
+device Pad idle free
+device Speaker idle free
+problem none
+device Keyboard connected free
+device Mouse idle free
+device Pad idle free
+problem none
+device Keyboard connected free
+device Mouse idle free
+device Pad idle busy
+problem none
+device Keyboard connected free
+device Mouse idle free
+problem none
+disconnect Keyboard err could not disconnect
+device Keyboard connected free
+device Mouse idle free
+problem /org/bluez/hci0/dev_AA: could not disconnect
+device Keyboard connected free
+device Mouse idle free
+problem none
+searching true
+found Phone
+searching true
+found Phone
+found Tablet
+searching false
+found Phone
+found Tablet
+searching true
+found Phone
+found Tablet
+connect Pad err not in range or switched off
+device Keyboard connected free
+device Mouse idle free
+problem none
+searching true
+found Phone
+found Tablet
+searching false
+found Phone
+found Tablet

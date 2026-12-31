@@ -1,0 +1,1 @@
+lock --inspect-socket lock.sock

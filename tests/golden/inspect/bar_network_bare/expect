@@ -1,0 +1,23 @@
+# NetworkManager with a cable and no Wi-Fi adapter (#301): no Wi-Fi tile and no switch; the tile "Network" says Cable, is not
+# lit, and opens the page; the page says there is no Wi-Fi adapter, and asks for no scan.
+
+# The button shows the cable, and it is there (NetworkManager is on the bus).
+step:bar #network-symbol props.paint[0].Shader.params.cable = 1
+step:bar #network-symbol props.paint[0].Shader.params.slash = 0
+
+# The tiles: the Wi-Fi tile is not there; the tile "Network" says Cable and is not lit.
+step:tiles #control-wifi . = absent
+step:tiles #control-network-title props.text = "Network"
+step:tiles #control-network-detail props.text = "Cable"
+step:tiles #control-network props.paint[0].Fill = "#313244ff"
+
+# The page: the title, no switch, and the words of the missing adapter.
+step:page #control-title props.text = "Network"
+step:page #network-switch . = absent
+step:page #network-none props.text = "No Wi-Fi adapter"
+step:page #network-row-Wired . = absent
+step:no_scan . [0] = absent
+
+# Escape goes back to the tiles.
+step:back_tiles #control-network-title props.text = "Network"
+step:back_tiles #control-page-network . = absent

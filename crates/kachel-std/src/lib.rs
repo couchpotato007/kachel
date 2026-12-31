@@ -30,6 +30,8 @@ pub enum Native {
     Audio(AudioOp),
     Brightness(BrightnessOp),
     Clipboard(ClipboardOp),
+    Lock(LockOp),
+    Idle(IdleOp),
 }
 
 impl Native {
@@ -63,6 +65,8 @@ pub enum NiriOp {
     ChangeMonitor,
     /// `spawn(command: [string])`: an action that starts the program with its arguments, as a child of niri (ADR 0082).
     Spawn,
+    /// `power_off_monitors()`: an action that switches every monitor off (niri's `PowerOffMonitors {}`, #312, ADR 0118).
+    PowerOffMonitors,
 }
 
 impl NiriOp {
@@ -132,6 +136,12 @@ pub enum DbusOp {
     Call,
     /// `bytes_len(b: Bytes): int`: the number of bytes of the payload.
     BytesLen,
+    /// `text_ok_raw(b: Bytes): bool`: whether the payload is valid UTF-8 (#301).
+    TextOk,
+    /// `text_raw(b: Bytes): string`: the text of the payload, empty when it is not UTF-8; `text_of` asks `text_ok_raw` first.
+    Text,
+    /// `bytes_raw(text: string): Bytes`: the UTF-8 bytes of the text (#301).
+    BytesOf,
     /// `property_raw(bus, service, path, interface, name): [a]`: a source, with the value of the property as zero or one
     /// element (#263).
     Property,
@@ -144,23 +154,33 @@ pub enum DbusOp {
     Own,
     /// `owns_raw(name): bool`: a source, whether this shell owns the name now (#265).
     Owns,
-    /// `serve_raw(path, interface)`: an action that starts the object `path` with the interface `interface`; the
-    /// methods, properties and signals of the interface are added by the next natives, and `serve_end_raw` puts the
-    /// object in place (#265).
+    /// `serve_raw(bus, path, interface)`: an action that starts the object `path` with the interface `interface` on the bus
+    /// `bus` (0 session, 1 system); the methods, properties and signals of the interface are added by the next natives,
+    /// and `serve_end_raw` puts the object in place (#265, #297).
     Serve,
     /// `serve_method_raw(name, take_names, take_signatures, give_names, give_signatures, handler)`: adds a method to the
     /// interface that `serve_raw` started. The handler gets the sender and the arguments, and answers the error name
     /// (empty for none), its message and the values (#265).
     ServeMethod,
+    /// `serve_later_raw(name, take_names, take_signatures, give_names, give_signatures, handler)`: adds a method whose
+    /// handler gets the number of the open call, the sender and the arguments, and answers later with `answer_raw` (#297).
+    ServeLater,
+    /// `answer_raw(id, name, message, values)`: an action that answers the open call `id` of a method served with
+    /// `serve_later_raw`, once (#297).
+    Answer,
+    /// `hold_raw(value)`: holds the descriptor of the value, true when it is held now (ADR 0116).
+    Hold,
+    /// `release_raw(value)`: closes the held descriptor of the value; anything else does nothing (ADR 0116).
+    Release,
     /// `serve_property_raw(name, value)`: adds a property with its value (#265).
     ServeProperty,
     /// `serve_signal_raw(name, arg_names, arg_signatures)`: adds a signal (#265).
     ServeSignal,
     /// `serve_end_raw()`: puts the object that `serve_raw` started in place, or refuses it with a warning (#265).
     ServeEnd,
-    /// `set_property_raw(path, interface, name, value)`: an action that sets a property of a served object (#265).
+    /// `set_property_raw(bus, path, interface, name, value)`: an action that sets a property of a served object (#265, #297).
     SetProperty,
-    /// `emit_raw(path, interface, name, args)`: an action that sends a signal of a served object (#265).
+    /// `emit_raw(bus, path, interface, name, args)`: an action that sends a signal of a served object (#265, #297).
     Emit,
 }
 
@@ -238,6 +258,29 @@ pub enum ClipboardOp {
     SetLimits,
 }
 
+/// The operations of `kachel/idle` (ADR 0118, #311). `LongerThan` is a source: whether the user has been idle for the time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum IdleOp {
+    /// `longer_than_raw(time: Duration): bool`: a source, whether the user has done nothing for `time`.
+    LongerThan,
+}
+
+/// The operations of `kachel/lock` (ADR 0117, #307). `Claim`, `Check` and `Linger` are actions that work only in `kachel lock` (E0518);
+/// `Open` opens the lock surface of an output, from `screen`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum LockOp {
+    /// `claim_raw(): bool`: true for the first call of a run, which may open the screens; a second one gives W0029 and false.
+    Claim,
+    /// `open_raw(output, root)`: opens the lock surface of the output, over everything.
+    Open,
+    /// `check_raw(password, callback)`: checks the password; the callback runs later as a handler with granted and the text.
+    Check,
+    /// `linger_raw(d)`: the leaving motion after a grant, in ms (clamped to 1 s); outside `kachel lock` E0518.
+    Linger,
+    /// `start_argv_raw(program): [string]`: the argv that starts `kachel lock` for the program (ADR 0117, #310), an action.
+    StartArgv,
+}
+
 /// The operations of `std/fs` (ADR 0093). The Kachel functions of the package give them their public types.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FsOp {
@@ -259,6 +302,8 @@ pub enum FsOp {
 pub enum ShellOp {
     /// `bar_raw(output, anchor, height, root)`: opens a bar on the output with the root element; `anchor` is its tag.
     Bar,
+    /// `move_bar_raw(output, from, to)`: moves the bars of the output at the edge `from` to the edge `to`, in place (ADR 0120).
+    MoveBar,
     /// `each_output_raw(callback)`: calls the callback for every output, and again when one appears.
     EachOutput,
     /// `on_change_raw(read, f)`: calls `f` as a handler with each new value of `read()`.
@@ -547,10 +592,12 @@ pub const PACKAGES: &[StdPackage] = &[
     StdPackage { path: "kachel/niri", files: &[("niri.kl", include_str!("../kachel/niri/niri.kl"))] },
     StdPackage { path: "kachel/material", files: &[("material.kl", include_str!("../kachel/material/material.kl"))] },
     StdPackage { path: "kachel/shell", files: &[("shell.kl", include_str!("../kachel/shell/shell.kl"))] },
+    StdPackage { path: "kachel/lock", files: &[("lock.kl", include_str!("../kachel/lock/lock.kl"))] },
     StdPackage { path: "kachel/dbus", files: &[("dbus.kl", include_str!("../kachel/dbus/dbus.kl"))] },
     StdPackage { path: "kachel/icons", files: &[("icons.kl", include_str!("../kachel/icons/icons.kl"))] },
     StdPackage { path: "kachel/apps", files: &[("apps.kl", include_str!("../kachel/apps/apps.kl"))] },
     StdPackage { path: "kachel/audio", files: &[("audio.kl", include_str!("../kachel/audio/audio.kl"))] },
+    StdPackage { path: "kachel/idle", files: &[("idle.kl", include_str!("../kachel/idle/idle.kl"))] },
     StdPackage {
         path: "kachel/clipboard",
         files: &[("clipboard.kl", include_str!("../kachel/clipboard/clipboard.kl"))],
@@ -691,6 +738,14 @@ pub const INTRINSICS: &[Intrinsic] = &[
         doc: "Sends one set to PipeWire: `what` 0 a volume, 1 a mute (`value` 1.0 or 0.0), 2 the default (`value` 0.0); `id` is the device or stream. The result is `\"\"` or the error text; the package checks the action context.",
     },
     Intrinsic {
+        package: "kachel/idle",
+        name: "longer_than_raw",
+        signature: "fn(Duration) -> bool",
+        native: Native::Idle(IdleOp::LongerThan),
+        public: false,
+        doc: "The source of `longer_than`: whether the user has done nothing for the time (ADR 0118). A time under 1 s counts as 1 s.",
+    },
+    Intrinsic {
         package: "kachel/clipboard",
         name: "entries_raw",
         signature: "fn() -> [(int, int, int, string, int, int, bool, Bytes)]",
@@ -729,6 +784,46 @@ pub const INTRINSICS: &[Intrinsic] = &[
         native: Native::Clipboard(ClipboardOp::SetLimits),
         public: false,
         doc: "The action of `set_limits`: the limits of entries, of the bytes in all, and of one entry; a negative number counts as zero. The history is trimmed at once. Not allowed in a binding or `derived` value (E0510).",
+    },
+    Intrinsic {
+        package: "kachel/lock",
+        name: "claim_raw",
+        signature: "fn() -> bool",
+        native: Native::Lock(LockOp::Claim),
+        public: false,
+        doc: "The action of `screen`: true once per run, the first time; the second call gives W0029 and false. Outside `kachel lock` it is E0518. Not allowed in a binding or `derived` value (E0510).",
+    },
+    Intrinsic {
+        package: "kachel/lock",
+        name: "open_raw",
+        signature: "fn(string, Element) -> ()",
+        native: Native::Lock(LockOp::Open),
+        public: false,
+        doc: "The action of `screen`: opens the lock surface of the output named, over everything, with the root element. Not allowed in a binding or `derived` value (E0510).",
+    },
+    Intrinsic {
+        package: "kachel/lock",
+        name: "linger_raw",
+        signature: "fn(Duration) -> ()",
+        native: Native::Lock(LockOp::Linger),
+        public: false,
+        doc: "The action of `linger`: the screens stay for the duration after a granted check; at most 1 s, nothing below 0. Outside `kachel lock` it is E0518. Not allowed in a binding or `derived` value (E0510).",
+    },
+    Intrinsic {
+        package: "kachel/lock",
+        name: "start_argv_raw",
+        signature: "fn(string) -> [string]",
+        native: Native::Lock(LockOp::StartArgv),
+        public: false,
+        doc: "The action of `start`: the argv of `kachel lock` for the program (a directory, or empty for the built-in screen), as the compositor starts it. Not allowed in a binding or `derived` value (E0510).",
+    },
+    Intrinsic {
+        package: "kachel/lock",
+        name: "check_raw",
+        signature: "fn(string, fn(bool, string) -> ()) -> ()",
+        native: Native::Lock(LockOp::Check),
+        public: false,
+        doc: "The action of `check`: checks the password; the callback runs later as a handler with whether it was granted and the text of the refusal (empty when granted). Outside `kachel lock` it is E0518. Not allowed in a binding or `derived` value (E0510).",
     },
     Intrinsic {
         package: "kachel/brightness",
@@ -829,10 +924,10 @@ pub const INTRINSICS: &[Intrinsic] = &[
     Intrinsic {
         package: "kachel/dbus",
         name: "serve_raw",
-        signature: "fn(string, string) -> ()",
+        signature: "fn(int, string, string) -> ()",
         native: Native::Dbus(DbusOp::Serve),
         public: false,
-        doc: "The start of `serve`: the object and its interface. Not allowed in a binding or `derived` value (E0510).",
+        doc: "The start of `serve_on`: the bus (0 session, 1 system), the object and its interface. Not allowed in a binding or `derived` value (E0510).",
     },
     Intrinsic {
         package: "kachel/dbus",
@@ -841,6 +936,38 @@ pub const INTRINSICS: &[Intrinsic] = &[
         native: Native::Dbus(DbusOp::ServeMethod),
         public: false,
         doc: "Adds a method to the interface that `serve_raw` started: the names and signatures of its arguments and of its answer, and the handler.",
+    },
+    Intrinsic {
+        package: "kachel/dbus",
+        name: "serve_later_raw",
+        signature: "fn(string, [string], [string], [string], [string], fn(int, string, [a]) -> ()) -> ()",
+        native: Native::Dbus(DbusOp::ServeLater),
+        public: false,
+        doc: "Adds a method to the interface that `serve_raw` started, whose handler gets the number of the open call, the sender and the arguments, and answers later with `answer_raw`.",
+    },
+    Intrinsic {
+        package: "kachel/dbus",
+        name: "answer_raw",
+        signature: "fn(int, string, string, [a]) -> ()",
+        native: Native::Dbus(DbusOp::Answer),
+        public: false,
+        doc: "The action of `answer`: answers the open call `id` once, with the error name (empty for none), its message and the values. Not allowed in a binding or `derived` value (E0510).",
+    },
+    Intrinsic {
+        package: "kachel/dbus",
+        name: "hold_raw",
+        signature: "fn(a) -> bool",
+        native: Native::Dbus(DbusOp::Hold),
+        public: false,
+        doc: "The action of `hold`: holds the descriptor that the value `dbus.Value` names, and says whether it is held now. Not allowed in a binding or `derived` value (E0510).",
+    },
+    Intrinsic {
+        package: "kachel/dbus",
+        name: "release_raw",
+        signature: "fn(a) -> ()",
+        native: Native::Dbus(DbusOp::Release),
+        public: false,
+        doc: "The action of `release`: closes the held descriptor that the value `dbus.Value` names; anything else does nothing. Not allowed in a binding or `derived` value (E0510).",
     },
     Intrinsic {
         package: "kachel/dbus",
@@ -869,7 +996,7 @@ pub const INTRINSICS: &[Intrinsic] = &[
     Intrinsic {
         package: "kachel/dbus",
         name: "set_property_raw",
-        signature: "fn(string, string, string, a) -> ()",
+        signature: "fn(int, string, string, string, a) -> ()",
         native: Native::Dbus(DbusOp::SetProperty),
         public: false,
         doc: "The action of `set_property`. Not allowed in a binding or `derived` value (E0510).",
@@ -877,7 +1004,7 @@ pub const INTRINSICS: &[Intrinsic] = &[
     Intrinsic {
         package: "kachel/dbus",
         name: "emit_raw",
-        signature: "fn(string, string, string, [a]) -> ()",
+        signature: "fn(int, string, string, string, [a]) -> ()",
         native: Native::Dbus(DbusOp::Emit),
         public: false,
         doc: "The action of `emit`. Not allowed in a binding or `derived` value (E0510).",
@@ -889,6 +1016,30 @@ pub const INTRINSICS: &[Intrinsic] = &[
         native: Native::Dbus(DbusOp::BytesLen),
         public: true,
         doc: "The number of bytes of a `Bytes` value.",
+    },
+    Intrinsic {
+        package: "kachel/dbus",
+        name: "text_ok_raw",
+        signature: "fn(Bytes) -> bool",
+        native: Native::Dbus(DbusOp::TextOk),
+        public: false,
+        doc: "Whether the payload of a `Bytes` value is valid UTF-8 (`text_of`).",
+    },
+    Intrinsic {
+        package: "kachel/dbus",
+        name: "text_raw",
+        signature: "fn(Bytes) -> string",
+        native: Native::Dbus(DbusOp::Text),
+        public: false,
+        doc: "The text of a `Bytes` value that is UTF-8; empty otherwise (`text_of`).",
+    },
+    Intrinsic {
+        package: "kachel/dbus",
+        name: "bytes_raw",
+        signature: "fn(string) -> Bytes",
+        native: Native::Dbus(DbusOp::BytesOf),
+        public: false,
+        doc: "The UTF-8 bytes of a text, as a `Bytes` value (`bytes_of`).",
     },
     Intrinsic {
         package: "std/color",
@@ -1027,12 +1178,28 @@ pub const INTRINSICS: &[Intrinsic] = &[
         doc: "Starts the program of the argv with its arguments, as a child of the compositor, so it outlives the shell (ADR 0082). An empty argv panics (E0512). Not allowed in a binding or `derived` value (E0510).",
     },
     Intrinsic {
+        package: "kachel/niri",
+        name: "power_off_monitors",
+        signature: "fn() -> ()",
+        native: Native::Niri(NiriOp::PowerOffMonitors),
+        public: true,
+        doc: "Switches every monitor off (an action). niri switches them on again at the next input. Not allowed in a binding or `derived` value (E0510).",
+    },
+    Intrinsic {
         package: "kachel/shell",
         name: "bar_raw",
         signature: "fn(string, int, Length, Element) -> ()",
         native: Native::Shell(ShellOp::Bar),
         public: false,
         doc: "The action of `bar`, `background` and `window`: opens a surface on the output named, anchored to the edge (0 top, 1 bottom, 2 all edges: a background, 3 no surface: the windows of the element), with the height of a bar and the root element. A surface of an unknown output is not opened (W0007). Not allowed in a binding or `derived` value (E0510).",
+    },
+    Intrinsic {
+        package: "kachel/shell",
+        name: "move_bar_raw",
+        signature: "fn(string, int, int) -> ()",
+        native: Native::Shell(ShellOp::MoveBar),
+        public: false,
+        doc: "The action of `move_bar`: moves the bars of the output that are anchored to the edge `from` (0 top, 1 bottom) to the edge `to`, in place: they keep their surface, their tree and their state. An output that is not known gives W0007. Not allowed in a binding or `derived` value (E0510).",
     },
     Intrinsic {
         package: "kachel/shell",

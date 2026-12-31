@@ -1,6 +1,6 @@
 # Status
 
-Last update: 2026-12-29
+Last update: 2026-12-31
 
 ## Where we are
 M1 to M6 are done and merged into `main` (M6 "Look and motion", #130, PR #148). The test overhaul (#150, tickets
@@ -285,7 +285,7 @@ under 100 ms) is missed. Fixed: at most 1000 open calls per bus, the icon answer
 in an argument name; the fake bus answers `Get` and `GetAll` from the declared properties. Known gaps, for later tickets: a plain click
 on the progress line of the media card does not seek, a menu of more than 18 rows does not follow the keys, `dbus.on_signal` has no end,
 50 new icon names take 6 to 7 ms in a test build (goal 5 ms).
-M13 is built, reviewed and measured; the user's acceptance on niri is open. Next: M14, see below.
+M13 is built, reviewed, measured and accepted by the user (2026-12-29).
 
 ## M14 specified
 M14 "Launcher and audio" was settled with the user in a grilling session (2026-12-27), spec issue #279. Decisions: the start on the
@@ -361,7 +361,61 @@ mute), cycles of linked directories in `kachel/apps`, W0028 when the clipboard c
 fuzzy search reads at most 1000 characters of a text, dead audio listeners go, launcher actions with the same title. One headless run showed the
 whole bar with the fakes of all services (by hand, not a test). Known gaps: a copy in the moment of a reload can be missing (ADR 0115),
 callbacks of open calls are lost at a source reload, W0028 is printed again at each reload, clippy 1.100 reports about 60 places (not cleaned up).
-M14 is built, reviewed and measured; the user's acceptance of M13 and M14 on niri is open.
+M14 is built, reviewed, measured and accepted by the user (2026-12-29). Next: M15, see below.
+
+## M15 specified
+M15 "Complete shell" was settled with the user in a grilling session (2026-12-29), spec issue #296. Decisions: objects on the system bus, later
+answers and held descriptors in `kachel/dbus` (ADR 0116), `kachel lock` as a process of its own that only PAM opens (ADR 0117), `kachel/idle` (ADR
+0118). Network, Bluetooth, power, the control center and the settings window are Kachel code in `examples/bar`; the plugin system and the
+TOML settings are dropped (ADR 0089, "Amended for M15"). Everything automatic (idle stages, lock before a suspend) is off by default. The "Details"
+of ADR 0116 to 0118 are proposed by Claude, for review. Tickets #297 to #314 (M15-01 to M15-18, milestone M15, native
+"blocked by" dependencies), integration branch `m15-complete-shell`, strictly one after another. Next: #297. The validation shell (SPEC 14) comes after M15.
+#306 (sample bar settings), slice 1 is built on `m15-306`: `shell.move_bar` moves a bar to the other edge in place (ADR 0120,
+guide `surfaces.md`, golden `inspect/panels` and `run/move_bar_in_derived`). Slice 2 is the settings package
+(`examples/bar/settings/settings.kl`: `kachel-bar/settings.json`, read and followed while the bar runs, the last good values kept,
+a broken file replaced only on request). Slice 3 is the window (`examples/bar/preferences.kl`, opened by `kachel call settings
+toggle` and by the "Settings" button of the control center): the clock, the bar's edge, the toast time and the two battery
+levels; the guide is `docs/guides/settings.md`; golden `inspect/bar_settings` and `inspect/bar_settings_broken`.
+The example had to work around: names of the top-level files are shared by the whole program (a `show` of the window clashed
+with one of the picker), so they are prefixed; a function must not sit in a state (it makes every hot reload slow), so the
+package takes the notice as an argument; the bar's own notifications are not there before `notifications.start`, so the
+notice of a broken file waits for it (`settings.read()`, then `settings.follow(notify)`); a click outside an open panel closes
+it and is consumed, so the bar moves before its panel opens; a toast's column has an 8 px spacer under its card, so a toast at
+the bottom edge has no bottom padding.
+
+Done: #297 (branch `m15-297`): `kachel/dbus` serves on the system bus (`serve_on`, `set_property_on`, `emit_on`) and a method
+answers later (`LaterMethod`, `answer`, `later` of `serve_on`). Second answers are W0023, a reload answers the open calls
+with `Failed`, a fake `call` may go to the system bus without a service. The tests run on private buses and in the fake, and
+the golden case `inspect/dbus_serve` covers the system bus, a later answer, a click and a second answer (ADR 0116, "Built (#297)").
+
+Done: #298 (branch `m15-298`): `kachel/dbus` holds a descriptor that a call answered with, and releases it (`hold`, `release`).
+A held descriptor is close-on-exec, a reload or the end of the process closes it, a change to compiled code keeps it. The fake
+gives an `Fd` of its file a fake descriptor and logs `DbusHoldFd` and `DbusReleaseFd`. The tests run a logind of their own on the
+private bus, and the golden case `inspect/dbus_click` holds, releases and logs (ADR 0116, "Built (#298)").
+
+Done: #299 (branch `m15-299`): the sample bar shows the battery (`examples/bar/battery.kl`) and the package `power` (UPower,
+the power profiles, logind, and `log_out` through `niri msg action quit`). It warns of a low battery with notifications; the rules
+are pure `test`s, the golden cases are `inspect/bar_power` and `test/bar_power`, and `log_out` is a Rust test with a stand-in
+`niri`. The guide is `docs/guides/power.md`.
+
+Done: #300 (branch `m15-300`): the sample bar has a control center (`examples/bar/control.kl`, `slider.kl`): a click on its
+button opens the battery, two tiles (Do not disturb, Power with the profiles page), the sound and brightness sliders, and the
+session actions with a second click for the three that end the session. Escape and Tab work in the panel. The golden cases
+are `inspect/bar_control`, `_bare` and `_refused`, the Rust test `the_session_button_log_out_runs_niri_once`, and the nested
+niri test `the_control_center_opens_and_closes_on_a_nested_niri`. The guide is `docs/guides/control.md` (ADR 0089, "Built (#300)").
+
+Done: #301 (branch `m15-301`): the sample bar has the network: the package `examples/bar/network` (NetworkManager on the system bus:
+the link, the Wi-Fi networks, the saved VPNs, their actions and the problem of the last one), the bar's network button, the Wi-Fi tile
+and the network page of the control center. Known networks connect with a click, the "..." line disconnects and forgets, VPNs switch.
+The golden cases are `inspect/bar_network`, `_bare` and `_switch`, the run cases `run/bar_network_*` and `test/bar_network`. Kachel
+gained `text_of` and `bytes_of` in `kachel/dbus` (ADR 0089, "Built (#301)"). A compile that the shell waits for (`turn:N`, `ask`) runs at the shell's priority (ADR 0110). The guide is `docs/guides/network.md`. Not in it: joining
+new networks (#303).
+
+Done: #302 (branch `m15-302`): a `TextField` with `secret = true` shows one dot per character, and the inspector never shows the
+text: it is `<secret text>` in every answer, and `find` finds no part of it (ADR 0119, "Built (#302)"). The golden cases are
+`inspect/text_field` (steps typing, find, Ctrl+C), `inspect/text_field_clock` (record), `inspect/text_field_dbus` (a call to a
+fake D-Bus service, hidden while the field shows the text), `render/text_field` (the dots in the picture) and the `check/` variants
+E0334 (`check/blocks`) and E0301 (`check/element_errors`). The guide is `docs/guides/surfaces.md` and `docs/guides/inspector.md`.
 
 ## M1 and M2 done
 M2 "First bar" (spec issue #16, tickets #17–#32) is done and merged into `main` (PR #33, integration branch `m2-first-bar`;
@@ -707,3 +761,81 @@ the old M4 is split into M4 "Styles and GPU" and M5 "Motion and panels"; later m
 
 ## Open questions
 See `docs/SPEC.md` section 14.
+
+Done: #303 (branch `m15-303`): joining a new network. `network.join(name, password, cb)` and `cancel_join()` in
+`examples/bar/network`: the key management from the access point's flags, the password checked before the call (its minimum
+and 64 characters), a connection that stays only once it connected, a cancel or a failure that undoes it, and the state 30 of an
+older connection that does not end the join. The network page: a click on a new open network joins it at once, a secured one
+opens its password line (a secret field, Connect, Cancel); a wrong password opens it again, empty, with the text below; an enterprise
+or WEP network says why. The password is one state of `control.kl`, emptied at every end. Golden cases: `run/bar_network_join`,
+`run/bar_network_join_refused`, `inspect/bar_network_join` (its `fake.log` shows the arguments of the call, password included,
+since the fake log is test data: ADR 0119 limits), and `test/bar_network` (14 rules). Not in it: nm-applet and other agents,
+enterprise and WEP networks, hidden networks.
+
+Done: #304 (branch `m15-304`): the sample bar has Bluetooth. The package `examples/bar/bluetooth` follows BlueZ on the system bus
+(`GetManagedObjects` and the two signals; nothing is read without it): the adapter's switch, the known devices with their battery,
+connect, disconnect and remove, and a search of ours that ends by Stop, by 30 s, by the panel or by the adapter. The Bluetooth tile
+and page are in `control.kl`. Golden cases: `run/bar_bluetooth_values`, `_actions`, `_absent`, `inspect/bar_bluetooth` (the page,
+the Remove question, the search with its StopDiscovery, Escape, a device that goes while busy, BlueZ that ends), and `test/bar_bluetooth`
+(5 rules). The guide is `docs/guides/bluetooth.md`. What the example had to work around, in the example only: the battery is read
+only while BlueZ has its interface (BlueZ removes it with the connection, and a source would keep the last value); `state` is a keyword
+of the language (a parameter is named otherwise); an assignment is not an arm of a `match`; a search is not kept running (it disturbs
+Bluetooth audio). Not in it: pairing (#305), a second adapter.
+
+Done: #305 (branch `m15-305`): the sample bar pairs a new Bluetooth device. A click on a found device pairs it; the package
+`examples/bar/bluetooth` serves the agent `/org/kachel/bluetooth/agent` on the system bus while the Bluetooth page is shown on an
+open panel (one watch in `main.kl`, so every way out ends it) and registers it with BlueZ (`DisplayYesNo`; no default agent). It
+accepts only the request for the device that the user clicked; a confirmation shows the six-digit code with Confirm and Refuse,
+a passkey or PIN is shown to type, and a PIN or passkey request is refused. `found()` stays listed after the search, until the
+agent closes. The guide is `docs/guides/bluetooth.md` ("Pairing"). Golden cases: `inspect/bar_bluetooth_pair` (the question and
+Return, Confirm, a Tablet refused, a passkey with Cancel, the device's cancel, Escape twice, the panel closed during a question,
+a request while the panel is closed), `run/bar_bluetooth_pairing` with the fake answers of the agent, and `test/bar_bluetooth`.
+Changed: opening the page now registers the agent; `inspect/bar_bluetooth` keeps its expectations (its fake has no AgentManager1,
+so the registration is refused and nothing it checks changes). What the example had to work around, in the example only: a
+property read once in an event handler is still empty, so the name of a pairing is read while it is shown (`pairing()`); the
+registration waits until BlueZ is on the bus (`bluez_up`, and a second register when it comes back); a fake `wait` moves the
+fake clock past the early events of a case, so such a case starts with `clock.advance`. Not in it: a code typed on this machine,
+a second adapter.
+Found along the way and fixed: a state that could hold a function but held none (`Option[fn()]` that is `None`) made every reload of
+a default shell compile before it started, and was lost on the interpreter; the value decides now, not the type (ADR 0110,
+"Reloads (#282)", point 2, amended). The limit of the bench test of the sample bar rose from 4000 to 6500 ms (debug build): the bar grew,
+and beside the other tests it took up to 4.7 s.
+
+Done: #307 (branch `m15-307`): `kachel lock` locks the session with a built-in lock screen, and only a password that PAM grants opens
+it. The session is locked before the program is read (22 to 160 ms in the nested niri), a monitor added while locked is covered, a
+killed lock leaves the session locked and a new one takes over, and logind's `LockedHint` follows. The package is `kachel/lock`;
+E0518 to E0520 and W0029 are new. The tests that really lock are in `crates/kachel-lock-test` (never packaged, a known password), only
+on a nested niri and a headless sway; the golden cases are `run/lock*` and `inspect/lock*`. ADR 0117 "Built (#307)", guide
+`docs/guides/lock.md`. Open for the user: the unlock with the real password on the laptop (#314). 
+Done: #308 (branch `m15-308`): `kachel lock DIR` shows a Kachel program as the lock screen, with everything a shell has but popups, panels
+and windows. `lock.linger(time)` keeps the screen for a leaving motion after a granted check (at most 1 s), keys typed before the first
+frame reach the field, and a program with errors shows the fallback. ADR 0117 "Built (#308)", guide `docs/guides/lock.md` with a whole
+program; golden `inspect/lock_program` and `run/lock_*`.
+
+Done: #309 (branch `m15-309`): a lock program that fails gives way to the built-in lock screen, and the session is never open in between.
+A panic, a program without a screen and Ctrl+Alt+Escape switch in place; a crash or a program that hangs or shows nothing for 5 s
+gets a new process from a small parent process. W0030 names the reason on stderr. ADR 0117 "Built (#309)", guide `docs/guides/lock.md`
+("When the program fails"); golden `inspect/lock_rescue_*`, `inspect/lock_leaving_panic`, `run/lock_rescue_*`.
+
+Done: #310 (branch `m15-310`): the bar has its own lock screen (`examples/bar/lock`: its wallpaper and theme, clock, date, password card)
+and locks by the button "Lock" of the control center, `kachel call session lock` and `loginctl lock-session`. `lock.start(program)` is
+new in `kachel/lock`: niri starts the lock, so it outlives the shell. ADR 0117 "Built (#310)", guide `docs/guides/lock.md` ("Locking
+from a shell"); golden `inspect/bar_lock`, `inspect/bar_session`, `inspect/lock_start`, and a nested niri test that kills the bar while
+locked. Done: #311, `kachel/idle` with the source `longer_than(time)`, `--fake idle=FILE` and W0031; a
+reload keeps the watches (guide `idle`).
+Done: #312 (branch `m15-312`): the sample bar locks, switches the screens off and suspends after times without input, on battery and on
+mains, all off until the user turns them on in the settings window. "Keep awake" pauses them (tile of the control center, cup in the
+bar, `kachel call session keep_awake`). `niri.power_off_monitors()` is new. ADR 0118 "Built (#312)", guide `docs/guides/idle.md`;
+golden `inspect/bar_idle`.
+Done: #313 (branch `m15-313`): the sample bar locks the session before a suspend, also for the closed lid, when "Lock on suspend" is on in
+the settings (off by default). It holds a delay of logind and releases it when the session is locked; a lock that was too slow is told
+after waking. ADR 0118 "Built (#313)", guide `docs/guides/lock.md` ("Before a suspend"); golden `inspect/bar_sleep`, three tests on a private
+bus in `tests/dbus.rs`.
+Built: #314 (branch `m15-314`), the end of M15. Review findings fixed: a change to compiled code was refused for some closures (W0025, ADR
+0110 "Amended in #314"); a password check that hangs ends after 60 s (ADR 0117); the lock before a suspend also starts when logind refuses
+the delay (golden `inspect/bar_sleep_refused`); a Wi-Fi key of 64 characters must be hexadecimal. A run frees what the checker found after
+its first frame: the bar at rest needs 15 MB less than at the end of M14 (goal: at most 5 MB more). Start and reload grew with the bar
+(795 ms and 257 ms on the loaded server; the runtime alone is as fast as M14): ADR 0110 "Measured in #314". New guide
+`docs/guides/widgets.md` (a foreign widget as a package). The user went through the list on the laptop and accepted M15.
+Found there and fixed (branch `m15-unlock-red`): the screen flashed red on each unlock. A lock surface is now drawn on opaque black (ADR 0117,
+"A lock screen is on opaque black"). Next: the user merges the pull request of M15 to `main`.

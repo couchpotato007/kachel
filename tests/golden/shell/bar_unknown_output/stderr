@@ -1,1 +1,2 @@
 warning[W0007]: shell.bar: there is no output `DP-9` (outputs: DP-1, HDMI-A-1); the bar is not opened
+warning[W0007]: shell.move_bar: there is no output `DP-9` (outputs: DP-1, HDMI-A-1); no bar is moved

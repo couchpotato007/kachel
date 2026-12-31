@@ -326,12 +326,12 @@ impl<H: Clone> Served<H> {
 
 /// The error of a call, with no values.
 fn error<H>(name: &str, message: String) -> Route<H> {
-    Route::Answer(Reply { name: name.to_string(), message, values: Vec::new() })
+    Route::Answer(Reply { name: name.to_string(), message, values: Vec::new(), descriptors: Vec::new() })
 }
 
 /// The answer of a call that succeeded, with its values.
 fn answer<H>(values: Vec<Value>) -> Route<H> {
-    Route::Answer(Reply { name: String::new(), message: String::new(), values })
+    Route::Answer(Reply { name: String::new(), message: String::new(), values, descriptors: Vec::new() })
 }
 
 /// The text of a string argument; the signature of the call is checked before, so a string is always there.

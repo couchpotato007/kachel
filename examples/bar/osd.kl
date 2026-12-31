@@ -72,9 +72,9 @@ fn osd_showing(kind: string): bool
   option.unwrap_or(option.map(osd_shown, fn(k) k == kind end), false)
 end
 
---- Whether the audio panel is open on an output that exists.
+--- Whether the audio panel is open on an output that exists, or the control center is open: its sliders show the change.
 fn osd_panel_open(): bool
-  option.unwrap_or(option.map(sound_open_on, fn(o) option.is_some(array.find(niri.monitors, fn(m) m.name == o end)) end), false)
+  option.is_some(control_open_on) or option.unwrap_or(option.map(sound_open_on, fn(o) option.is_some(array.find(niri.monitors, fn(m) m.name == o end)) end), false)
 end
 
 --- Shows `kind`: the counter goes up, and a timer of 1.5 s hides the OSD only when no later change came.

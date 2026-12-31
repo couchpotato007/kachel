@@ -72,6 +72,18 @@ impl Live {
         )
     }
 
+    /// As `start_on_bus`, with the system bus at `system` too: a program that names `dbus.System` reaches that bus (#298).
+    pub fn start_on_buses(dir: &Path, program: &str, change: Option<&str>, session: &str, system: &str) -> Live {
+        fs::write(dir.join("main.kl"), program).expect("the program is written");
+        Live::spawn(
+            dir,
+            change,
+            &["--real", "dbus"],
+            &[("DBUS_SESSION_BUS_ADDRESS", session), ("DBUS_SYSTEM_BUS_ADDRESS", system)],
+            ".",
+        )
+    }
+
     fn spawn(dir: &Path, change: Option<&str>, run_args: &[&str], env: &[(&str, &str)], program: &str) -> Live {
         let socket = dir.join("s.sock");
         let mut command = super::kachel();

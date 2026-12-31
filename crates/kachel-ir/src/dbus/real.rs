@@ -12,10 +12,11 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::future::{poll_fn, Future};
+use std::os::fd::OwnedFd;
 use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
 use std::thread;
 
@@ -31,9 +32,8 @@ use super::serve::Call as Incoming;
 use super::state::{BusState, Step, OPEN_CALLS};
 use super::value::{self, Value};
 use super::watch::{Update, Watch};
-use super::{
-    Backend, Outcome, Reply, Request, DISCONNECTED, INCONSISTENT_MESSAGE, INVALID_ARGS, LIMITS_EXCEEDED, UNKNOWN_OBJECT,
-};
+use super::Descriptor;
+use super::{Backend, Outcome, Reply, Request, DISCONNECTED, INCONSISTENT_MESSAGE, INVALID_ARGS, LIMITS_EXCEEDED};
 
 const BUS: &str = "org.freedesktop.DBus";
 const BUS_PATH: &str = "/org/freedesktop/DBus";
@@ -48,8 +48,10 @@ pub enum News {
         bus: u64,
         message: String,
     },
-    /// A method call of another program, under its token: the loop answers it with `Backend::reply` (#265, part B).
+    /// A method call of another program, under its token of the bus `bus` (0 session, 1 system): the loop answers it with
+    /// `Backend::reply` (#265, part B; #297).
     Called {
+        bus: u64,
         token: u64,
         call: Incoming,
     },
@@ -96,6 +98,7 @@ impl RealBus {
     pub fn new(news: Sender<News>) -> RealBus {
         let generation = GENERATIONS.fetch_add(1, Ordering::Relaxed) + 1;
         push_quiet(0, Command::Attach { generation, news: news.clone() });
+        push_quiet(1, Command::Attach { generation, news: news.clone() });
         RealBus { news, buses: BTreeMap::new(), generation }
     }
 }
@@ -131,18 +134,24 @@ impl Backend for RealBus {
         Vec::new()
     }
 
-    fn reply(&mut self, token: u64, reply: Reply) {
-        push(0, Command::Reply { generation: self.generation, token, reply });
+    fn reply(&mut self, bus: u64, token: u64, reply: Reply) {
+        push(usize::from(bus != 0), Command::Reply { generation: self.generation, token, reply });
     }
 
-    fn emit(&mut self, path: &str, interface: &str, name: &str, args: &[Value]) {
+    fn emit(&mut self, bus: u64, path: &str, interface: &str, name: &str, args: &[Value]) {
         let command = Command::Emit {
             path: path.to_string(),
             interface: interface.to_string(),
             name: name.to_string(),
             args: args.to_vec(),
         };
-        push_quiet(0, command);
+        push_quiet(usize::from(bus != 0), command);
+    }
+
+    fn serve_on(&mut self, bus: u64) {
+        if bus != 0 {
+            push(1, Command::Connect { news: self.news.clone() });
+        }
     }
 
     fn owns_name(&self, name: &str) -> bool {
@@ -151,6 +160,7 @@ impl Backend for RealBus {
 
     fn ready(&mut self) -> Vec<(u64, Update)> {
         push_quiet(0, Command::Ready(self.generation));
+        push_quiet(1, Command::Ready(self.generation));
         Vec::new()
     }
 
@@ -170,6 +180,7 @@ impl Drop for RealBus {
         }
         // The calls that this generation has no answer for are held again by the thread, for the next one.
         push_quiet(0, Command::Detach(self.generation));
+        push_quiet(1, Command::Detach(self.generation));
     }
 }
 
@@ -198,6 +209,10 @@ enum Command {
     Ready(u64),
     /// The generation ends (a hot reload, or the end of the run).
     Detach(u64),
+    /// The connection of the bus is made for its served objects (`serve_on`, #297); a failure is news (W0021).
+    Connect {
+        news: Sender<News>,
+    },
     /// The shell asks for a name (`own`); the news of the generation that asked go with it.
     Own {
         name: String,
@@ -292,7 +307,7 @@ struct Link {
 struct Serve {
     bus: usize,
     follow: Follow,
-    /// The calls and names of the shell, with the generations that they belong to (session bus only).
+    /// The calls and names of the shell, with the generations that they belong to (one state per bus thread, #297).
     state: BusState,
     /// The calls that have no answer yet, by token, with the message to answer and the call as the loop gets it.
     messages: BTreeMap<u64, (Message, Incoming)>,
@@ -450,6 +465,11 @@ impl Serve {
                 self.state.detach(generation);
                 self.generations.remove(&generation);
             }
+            Command::Connect { news } => {
+                if let Err(message) = self.ensure().await {
+                    let _ = news.send(News::Unreachable { bus: self.bus as u64, message });
+                }
+            }
             Command::Own { name, news } => {
                 // Requested at once when there is a connection; else when the connection is made (`ensure`).
                 let steps = self.state.own(&name);
@@ -526,21 +546,12 @@ impl Serve {
         }
     }
 
-    /// A method call of another program. On the system bus, or with a body that cannot be read, it is answered here; on
-    /// the session bus it gets a token and goes to the loop when a generation is ready for it (`state.rs`). A call with
-    /// `NoReplyExpected` gets no answer.
+    /// A method call of another program. A body that cannot be read is answered here; any other call gets a token of its
+    /// bus and goes to the loop when a generation is ready for it (`state.rs`). A call with `NoReplyExpected` gets no
+    /// answer.
     fn incoming(&mut self, message: &Message) {
         let header = message.header();
         let no_reply = header.primary().flags().contains(zbus::message::Flags::NO_REPLY_EXPECTED);
-        if self.bus != 0 {
-            if !no_reply {
-                self.reply_on_link(
-                    message.clone(),
-                    Reply::error(UNKNOWN_OBJECT, "the shell serves the session bus only"),
-                );
-            }
-            return;
-        }
         let values = match values_of(message) {
             Ok(values) => values,
             Err(why) => {
@@ -693,7 +704,7 @@ impl Serve {
                 Step::Give { token, generation } => {
                     let call = self.messages.get(&token).map(|(_, call)| call.clone());
                     if let (Some(call), Some(news)) = (call, self.generations.get(&generation)) {
-                        let _ = news.send(News::Called { token, call });
+                        let _ = news.send(News::Called { bus: self.bus as u64, token, call });
                     }
                 }
                 Step::Request(name) => self.request_name(name),
@@ -887,8 +898,10 @@ async fn perform(connection: &Connection, request: &Request) -> (Reply, bool) {
         send(connection, request, &Args(&request.args)).await
     };
     match sent {
-        Ok(message) => match values_of(&message) {
-            Ok(values) => (Reply { name: String::new(), message: String::new(), values }, false),
+        Ok(message) => match values_and_descriptors(&message, true) {
+            Ok((values, descriptors)) => {
+                (Reply { name: String::new(), message: String::new(), values, descriptors }, false)
+            }
             Err(why) => (Reply::error(INCONSISTENT_MESSAGE, &format!("the answer is not well formed: {why}")), false),
         },
         Err(error) => {
@@ -902,6 +915,11 @@ async fn perform(connection: &Connection, request: &Request) -> (Reply, bool) {
 /// from `DBUS_SYSTEM_BUS_ADDRESS`, else its socket. Nothing is started: there is no autolaunch.
 fn address(slot: usize) -> Result<String, String> {
     address_with(slot, |name| std::env::var(name).ok())
+}
+
+/// The address of the system bus, as `address` gives it: the one the tests set, or the socket of the machine.
+pub fn system_bus_address() -> String {
+    address(1).unwrap_or_default()
 }
 
 /// `address`, with the variables given by `var`.
@@ -932,13 +950,17 @@ fn is_transport(error: &zbus::Error) -> bool {
 fn error_reply(error: zbus::Error) -> Reply {
     use zbus::DBusError as _;
     match error {
-        zbus::Error::MethodError(name, detail, _) => {
-            Reply { name: name.to_string(), message: detail.unwrap_or_default(), values: Vec::new() }
-        }
+        zbus::Error::MethodError(name, detail, _) => Reply {
+            name: name.to_string(),
+            message: detail.unwrap_or_default(),
+            values: Vec::new(),
+            descriptors: Vec::new(),
+        },
         zbus::Error::FDO(error) => Reply {
             name: error.name().to_string(),
             message: error.description().unwrap_or("").to_string(),
             values: Vec::new(),
+            descriptors: Vec::new(),
         },
         other if is_transport(&other) => {
             Reply::error(DISCONNECTED, &format!("the connection to the bus failed: {other}"))
@@ -1040,17 +1062,28 @@ impl Serialize for Wire<'_> {
 /// The values of the reply `message`, read by its signature. A file descriptor that comes in is closed with the
 /// message.
 fn values_of(message: &Message) -> Result<Vec<Value>, String> {
+    Ok(values_and_descriptors(message, false)?.0)
+}
+
+/// The values of the reply `message`, and with `descriptors` the descriptors that it brings: each is a duplicate that the
+/// answer owns, close-on-exec (ADR 0116). Without them, a descriptor is `Fd(0)`.
+fn values_and_descriptors(message: &Message, descriptors: bool) -> Result<(Vec<Value>, Vec<Descriptor>), String> {
     let body = message.body();
     if body.signature() == &Signature::Unit || body.signature().to_string().is_empty() {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), Vec::new()));
     }
     let fields: Structure<'_> = body.deserialize().map_err(|e| e.to_string())?;
-    fields.fields().iter().map(value_of).collect()
+    let mut list = Vec::new();
+    let mut values = Vec::new();
+    for field in fields.fields() {
+        values.push(value_of(field, descriptors.then_some(&mut list))?);
+    }
+    Ok((values, list))
 }
 
 /// The `Value` of a variant that was read from the wire. An unsigned 64-bit integer above the largest `int` is the
 /// largest `int` (ADR 0102); an array of bytes is `Bytes`, never an `Array`.
-fn value_of(variant: &Variant<'_>) -> Result<Value, String> {
+fn value_of(variant: &Variant<'_>, fds: Option<&mut Vec<Descriptor>>) -> Result<Value, String> {
     Ok(match variant {
         Variant::Bool(b) => Value::Bool(*b),
         Variant::U8(n) => Value::Byte(i64::from(*n)),
@@ -1064,21 +1097,36 @@ fn value_of(variant: &Variant<'_>) -> Result<Value, String> {
         Variant::Str(text) => Value::Str(text.to_string()),
         Variant::Signature(signature) => Value::Signature(signature.to_string()),
         Variant::ObjectPath(path) => Value::Path(path.to_string()),
-        Variant::Variant(inner) => Value::Variant(Box::new(value_of(inner)?)),
-        Variant::Array(array) => array_of(array)?,
-        Variant::Dict(dict) => dict_of(dict)?,
+        Variant::Variant(inner) => Value::Variant(Box::new(value_of(inner, fds)?)),
+        Variant::Array(array) => array_of(array, fds)?,
+        Variant::Dict(dict) => dict_of(dict, fds)?,
         Variant::Structure(structure) => {
-            Value::Struct(structure.fields().iter().map(value_of).collect::<Result<_, _>>()?)
+            let mut fields = Vec::new();
+            let mut fds = fds;
+            for field in structure.fields() {
+                fields.push(value_of(field, fds.as_deref_mut())?);
+            }
+            Value::Struct(fields)
         }
-        // The number of the descriptor means nothing in this process (`value.rs`): the program gets `Fd(0)`.
-        Variant::Fd(_) => Value::Fd(0),
+        // The number of the descriptor means nothing in this process (`value.rs`): the program gets the number of the
+        // duplicate that the answer holds, or `Fd(0)` where no answer holds one.
+        Variant::Fd(fd) => match fds {
+            Some(list) => match fd.try_to_owned().ok().and_then(|owned| OwnedFd::try_from(owned).ok()) {
+                Some(owned) => {
+                    list.push(Descriptor::Real(Arc::new(owned)));
+                    Value::Fd(list.len() as i64)
+                }
+                None => Value::Fd(0),
+            },
+            None => Value::Fd(0),
+        },
         #[allow(unreachable_patterns)]
         other => return Err(format!("a value of the wire has no kachel type: {other:?}")),
     })
 }
 
 /// An array as a `Value`: `Bytes` for `ay`, else `Array` with the signature of its elements (kept for an empty one).
-fn array_of(array: &Array<'_>) -> Result<Value, String> {
+fn array_of(array: &Array<'_>, fds: Option<&mut Vec<Descriptor>>) -> Result<Value, String> {
     let element = array.element_signature().to_string();
     if element == "y" {
         let bytes = array
@@ -1091,17 +1139,27 @@ fn array_of(array: &Array<'_>) -> Result<Value, String> {
             .collect::<Result<Vec<u8>, String>>()?;
         return Ok(Value::Bytes(bytes));
     }
-    let items = array.inner().iter().map(value_of).collect::<Result<Vec<_>, _>>()?;
+    let mut items = Vec::new();
+    let mut fds = fds;
+    for item in array.inner() {
+        items.push(value_of(item, fds.as_deref_mut())?);
+    }
     Ok(Value::Array(element, items))
 }
 
 /// A dict as a `Value`: the signatures of its key and value, and its entries in order.
-fn dict_of(dict: &Dict<'_, '_>) -> Result<Value, String> {
+fn dict_of(dict: &Dict<'_, '_>, fds: Option<&mut Vec<Descriptor>>) -> Result<Value, String> {
     let (key, value) = match dict.signature() {
         Signature::Dict { key, value } => (key.to_string(), value.to_string()),
         other => return Err(format!("a dict has the signature {other}")),
     };
-    let entries = dict.iter().map(|(k, v)| Ok((value_of(k)?, value_of(v)?))).collect::<Result<Vec<_>, String>>()?;
+    let mut entries = Vec::new();
+    let mut fds = fds;
+    for (k, v) in dict.iter() {
+        let key = value_of(k, fds.as_deref_mut())?;
+        let item = value_of(v, fds.as_deref_mut())?;
+        entries.push((key, item));
+    }
     Ok(Value::Dict(key, value, entries))
 }
 
@@ -1158,10 +1216,24 @@ mod tests {
     }
 
     #[test]
-    fn a_received_descriptor_is_fd_zero_because_its_number_means_nothing() {
+    fn a_received_descriptor_is_fd_zero_where_no_answer_holds_it() {
         let (end, _other) = std::os::unix::net::UnixStream::pair().unwrap();
         let fd = Variant::Fd(zbus::Fd::from(std::os::fd::OwnedFd::from(end)));
-        assert_eq!(value_of(&fd), Ok(Value::Fd(0)), "the number of the descriptor is not sent to the program");
+        assert_eq!(value_of(&fd, None), Ok(Value::Fd(0)), "the number of the descriptor is not sent to the program");
+    }
+
+    #[test]
+    fn an_answers_descriptor_is_a_close_on_exec_duplicate_with_its_number_in_the_list() {
+        use std::os::fd::AsRawFd;
+        let (end, _other) = std::os::unix::net::UnixStream::pair().unwrap();
+        let raw = end.as_raw_fd();
+        let fd = Variant::Fd(zbus::Fd::from(std::os::fd::OwnedFd::from(end)));
+        let mut list = Vec::new();
+        assert_eq!(value_of(&fd, Some(&mut list)), Ok(Value::Fd(1)), "the value names the first descriptor");
+        let Descriptor::Real(owned) = &list[0] else { panic!("a real descriptor") };
+        assert_ne!(owned.as_raw_fd(), raw, "the answer holds a duplicate, not the descriptor of the message");
+        let flags = unsafe { libc::fcntl(owned.as_raw_fd(), libc::F_GETFD) };
+        assert_ne!(flags & libc::FD_CLOEXEC, 0, "the duplicate is close-on-exec");
     }
 
     #[test]

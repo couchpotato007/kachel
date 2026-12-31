@@ -13,10 +13,10 @@ A notification service and a tray host must also *answer* calls. Finished servic
 2. **Types come from a command.** It turns introspection XML, from a file or from a running bus, into an ordinary `.kl` file that is checked
    in. There is no new kind of import, and `kachel check` does not depend on the running system.
 3. **A served method answers directly:** its handler returns `Ok(value)` or `Err(error)`. There is no later reply. It can be added when a
-   service needs to wait for the user (polkit).
+   service needs to wait for the user (polkit). (Added in M15: ADR 0116.)
 4. **Values of an open type** (`v`, `a{sv}`) are an ordinary recursive enum, `dbus.Value`, with functions that read a key of a map.
    Decoding into a record is not offered: keys such as `xesam:title` are no field names.
-5. **Session bus and system bus** as a client; as a server the session bus only.
+5. **Session bus and system bus** as a client; as a server the session bus only. (M15 serves objects on the system bus too: ADR 0116.)
 6. **A name that is taken is not taken away.** The shell warns, goes on, and takes the name over when it becomes free.
 
 ## Details (proposed by Claude, for review)

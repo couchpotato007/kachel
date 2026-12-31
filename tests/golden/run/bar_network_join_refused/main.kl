@@ -1,0 +1,41 @@
+import "network"
+import "std/option"
+import "std/time"
+
+-- A join that NetworkManager refuses: the answer is an error, nothing is joining, no problem is set.
+
+fn outcome(r: Result[(), string]): string
+  match r
+    Ok(_) => "ok"
+    Err(text) => "err {text}"
+  end
+end
+
+fn joining_text(j: Option[string]): string
+  match j
+    Some(name) => "joining {name}"
+    None => "joining none"
+  end
+end
+
+fn problem_text(p: Option[network.Problem]): string
+  match p
+    Some(problem) => "problem {problem.subject}: {problem.text}"
+    None => "problem none"
+  end
+end
+
+fn join_shop()
+  network.join("Shop", "longpass1", fn(r) print("join Shop {outcome(r)}") end)
+end
+
+fn check_after()
+  print(problem_text(network.problem()))
+  print(joining_text(network.joining()))
+end
+
+pub fn main()
+  network.start()
+  time.after(ms(100), fn() join_shop() end)
+  time.after(ms(200), fn() check_after() end)
+end

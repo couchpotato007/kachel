@@ -1,0 +1,338 @@
+import "kachel/dbus"
+import "kachel/shell"
+import "power"
+import "settings"
+import "std/color"
+import "std/option"
+
+import "theme"
+
+-- The settings window of the sample bar (#306): the clock, the edge of the bar, the time of a toast, the two battery levels and
+-- the stages of idleness (#312, `stages/stages.kl`), as `settings/settings.kl` keeps them in the file. It is open while
+-- `preferences_open`: the call `kachel call settings toggle` and the button "Settings" of the control center open it.
+-- `preferences_ask` is the question "Sure?" of the replace button.
+state preferences_open = false
+state preferences_ask = false
+
+--- Opens the window (the button of the control center). It starts without a question.
+pub fn preferences_show()
+  preferences_open = true
+  preferences_ask = false
+end
+
+--- Opens the window, or closes it when it is open (`kachel call settings toggle`).
+pub fn preferences_toggle()
+  if preferences_open then pref_close() else preferences_show() end
+end
+
+fn pref_close()
+  preferences_open = false
+  preferences_ask = false
+end
+
+--- Tells of a broken file as a notification: the title "Settings not used", and the reason as its text. `main` passes it to
+--- `settings.follow`, once the notifications of the bar are there (the bar owns the name of the notifications).
+pub fn preferences_notify_broken(reason: string)
+  dbus.call({bus = dbus.Session, service = "org.freedesktop.Notifications", path = "/org/freedesktop/Notifications",
+    interface = "org.freedesktop.Notifications"},
+    "Notify", [dbus.Str("Settings"), dbus.UInt32(0), dbus.Str("dialog-warning"), dbus.Str("Settings not used"),
+      dbus.Str(reason), dbus.Array("s", []),
+      dbus.Dict("s", "v", [(dbus.Str("urgency"), dbus.Variant(dbus.Byte(1)))]), dbus.Int32(-1)],
+    fn(res) pref_notify_answered(res) end)
+end
+
+fn pref_notify_answered(res: Result[[dbus.Value], dbus.Error])
+  match res
+    Ok(_) => ()
+    Err(_) => print("settings: the notification of the broken file was refused")
+  end
+end
+
+--- A file that is good again, or missing, lifts the question of the replace button.
+pub fn preferences_problem_changed(why: Option[string])
+  match why
+    Some(_) => ()
+    None => do
+      preferences_ask = false
+    end
+  end
+end
+
+-- The next multiple of 5 above (`up`) or below the level: 11 goes up to 15 and down to 10, 15 goes down to 10.
+fn step5(n: int, up: bool): int
+  if up then (n / 5 + 1) * 5 else ((n + 4) / 5 - 1) * 5 end
+end
+
+-- Every press of a control of the window first lifts the question of the replace button.
+fn pref_clock(v: string)
+  preferences_ask = false
+  settings.set_clock(v)
+end
+
+fn pref_bar(v: string)
+  preferences_ask = false
+  settings.set_bar(v)
+end
+
+-- What a press of - or + gives, or the value itself at a limit: a toast goes by one second, from 1 to 60; a battery level by
+-- steps of 5, as far as the levels allow. A button that would change nothing is quiet, and writes nothing.
+fn next_toast(up: bool): int
+  let n = settings.current().toast_seconds
+  if up and n < 60 then n + 1 elseif not up and n > 1 then n - 1 else n end
+end
+
+fn next_low(up: bool): int
+  let s = settings.current()
+  settings.low_level(step5(s.battery_low, up), s.battery_very_low)
+end
+
+fn next_very(up: bool): int
+  let s = settings.current()
+  settings.very_low_level(step5(s.battery_very_low, up), s.battery_low)
+end
+
+fn pref_toast(up: bool)
+  preferences_ask = false
+  let n = next_toast(up)
+  if n != settings.current().toast_seconds then settings.set_toast_seconds(n) end
+end
+
+fn pref_low(up: bool)
+  preferences_ask = false
+  let n = next_low(up)
+  if n != settings.current().battery_low then settings.set_battery_low(n) end
+end
+
+fn pref_very(up: bool)
+  preferences_ask = false
+  let n = next_very(up)
+  if n != settings.current().battery_very_low then settings.set_battery_very_low(n) end
+end
+
+-- The first press asks "Sure?"; the second replaces the broken file by the last good values.
+fn pref_replace()
+  if preferences_ask then
+    preferences_ask = false
+    settings.replace_broken()
+  else
+    preferences_ask = true
+  end
+end
+
+-- The link to the wallpaper and theme picker: this window goes, and the picker opens.
+fn pref_picker()
+  preferences_ask = false
+  preferences_open = false
+  picking = true
+end
+
+-- The stages of idleness (#312): every press of their controls first lifts the question of the replace button, as the others.
+fn pref_stage_on(w: settings.Which)
+  preferences_ask = false
+  settings.set_stage_on(w, not settings.stage(w).on)
+end
+
+fn pref_stage_minutes(w: settings.Which, up: bool)
+  preferences_ask = false
+  let s = settings.stage(w)
+  let n = settings.next_minutes(s.minutes, up)
+  if n != s.minutes then settings.set_stage_minutes(w, n) end
+end
+
+-- The lock before a suspend (#313): a press lifts the question of the replace button, and switches the setting over.
+fn pref_lock_before_suspend()
+  preferences_ask = false
+  settings.set_lock_before_suspend(not settings.current().lock_before_suspend)
+end
+
+-- A button of the window: a word in a box of `w` px, which `press` acts on.
+component PrefButton({id, label, w, press, quiet = false})
+  Box {
+    id = id, width = w, height = 24px, radius = 6px, justify = Center, align = Center,
+    opacity = if quiet then 0.4 else 1.0 end ~ Ease(150ms),
+    paint = [Fill(theme.colors.button)] ~ theme.glide,
+    hover = { paint = [Fill(color.lighter(theme.colors.button, 0.12))] },
+    focused = { paint = [Border(2px, theme.colors.text)] },
+    on_click = press,
+    Text { text = label, size = 12px, color = theme.colors.text ~ theme.glide },
+  }
+end
+
+-- The name of a row, in a column of its own.
+component PrefLabel({text})
+  Box {
+    width = 128px,
+    Text { text = text, size = 13px, color = theme.colors.text ~ theme.glide },
+  }
+end
+
+-- A value between its buttons: the text in a cell of 56 px, centred. It is quiet (its opacity 0.4) while `quiet`.
+component PrefValue({id, text, quiet = false})
+  Box {
+    width = 56px, justify = Center, align = Center,
+    opacity = if quiet then 0.4 else 1.0 end ~ Ease(150ms),
+    Text { id = id, text = text, size = 13px, color = theme.colors.text ~ theme.glide },
+  }
+end
+
+-- The note of a broken file: its reason, and the button that replaces the file (with its question first).
+component PrefBroken({reason})
+  Column {
+    gap = 6px, align_self = Stretch,
+    Text { text = "The settings file has a mistake:", size = 12px, color = theme.colors.urgent ~ theme.glide },
+    -- A reason may be longer than a line (the place of a JSON error is): it breaks as the text of a toast does.
+    Column {
+      id = "settings-problem",
+      for line in lines(reason, 46, 3) key line do
+        Text { text = line, size = 12px, color = theme.colors.text ~ theme.glide },
+      end,
+    },
+    Row {
+      PrefButton {
+        id = "settings-replace", label = if preferences_ask then "Sure?" else "Replace the file" end, w = 130px,
+        press = pref_replace,
+      },
+    },
+  }
+end
+
+-- A stage of idleness (#312): its name, its switch ("On", lit while on) and its time between two buttons. The time and its
+-- buttons are quiet while the stage is off, and work all the same.
+component PrefStage({id, text, which})
+  derived st = settings.stage(which)
+  Row {
+    gap = 6px, align = Center,
+    PrefLabel { text = text },
+    Choice {
+      id = "settings-{id}-on", label = "On", chosen = st.on,
+      on_press = fn() pref_stage_on(which) end,
+    },
+    PrefButton { id = "settings-{id}-less", label = "-", w = 28px, quiet = not st.on, press = fn() pref_stage_minutes(which, false) end },
+    PrefValue { id = "settings-{id}", text = "{st.minutes} min", quiet = not st.on },
+    PrefButton { id = "settings-{id}-more", label = "+", w = 28px, quiet = not st.on, press = fn() pref_stage_minutes(which, true) end },
+  }
+end
+
+-- The content of the window: the broken note when the file is broken, the rows, and the link to the picker.
+component PrefContent()
+  derived problem = settings.problem()
+  derived cur = settings.current()
+  derived has_battery = option.is_some(power.battery())
+  Column {
+    align_self = Stretch, gap = 12px, padding = 16px,
+    if option.is_some(problem) then
+      PrefBroken { reason = option.unwrap_or(problem, "") }
+    end,
+    -- Above the rows, so that it is seen without scrolling.
+    if settings.write_problem() != "" then
+      Column {
+        id = "settings-write-problem",
+        for line in lines(settings.write_problem(), 46, 3) key line do
+          Text { text = line, size = 12px, color = theme.colors.urgent ~ theme.glide },
+        end,
+      },
+    end,
+    -- The controls do nothing while the file is broken, and look like it.
+    Column {
+      id = "settings-rows", gap = 12px, opacity = if option.is_some(problem) then 0.4 else 1.0 end ~ Ease(150ms),
+      Row {
+        gap = 6px, align = Center,
+        PrefLabel { text = "Clock" },
+        Choice {
+          id = "settings-clock-24h", label = "24 h", chosen = cur.clock == "24h",
+          on_press = fn() pref_clock("24h") end,
+        },
+        Choice {
+          id = "settings-clock-12h", label = "12 h", chosen = cur.clock == "12h",
+          on_press = fn() pref_clock("12h") end,
+        },
+      },
+      Row {
+        gap = 6px, align = Center,
+        PrefLabel { text = "Bar" },
+        Choice {
+          id = "settings-bar-top", label = "Top", chosen = cur.bar == "top",
+          on_press = fn() pref_bar("top") end,
+        },
+        Choice {
+          id = "settings-bar-bottom", label = "Bottom", chosen = cur.bar == "bottom",
+          on_press = fn() pref_bar("bottom") end,
+        },
+      },
+      Row {
+        gap = 6px, align = Center,
+        PrefLabel { text = "Toasts" },
+        PrefButton { id = "settings-toast-less", label = "-", w = 28px, quiet = next_toast(false) == cur.toast_seconds, press = fn() pref_toast(false) end },
+        PrefValue { id = "settings-toast", text = "{cur.toast_seconds} s" },
+        PrefButton { id = "settings-toast-more", label = "+", w = 28px, quiet = next_toast(true) == cur.toast_seconds, press = fn() pref_toast(true) end },
+      },
+      Row {
+        gap = 6px, align = Center,
+        PrefLabel { text = "Low battery" },
+        PrefButton { id = "settings-low-less", label = "-", w = 28px, quiet = next_low(false) == cur.battery_low, press = fn() pref_low(false) end },
+        PrefValue { id = "settings-low", text = "{cur.battery_low} %" },
+        PrefButton { id = "settings-low-more", label = "+", w = 28px, quiet = next_low(true) == cur.battery_low, press = fn() pref_low(true) end },
+      },
+      Row {
+        gap = 6px, align = Center,
+        PrefLabel { text = "Very low battery" },
+        PrefButton { id = "settings-very-low-less", label = "-", w = 28px, quiet = next_very(false) == cur.battery_very_low, press = fn() pref_very(false) end },
+        PrefValue { id = "settings-very-low", text = "{cur.battery_very_low} %" },
+        PrefButton { id = "settings-very-low-more", label = "+", w = 28px, quiet = next_very(true) == cur.battery_very_low, press = fn() pref_very(true) end },
+      },
+      -- The stages of idleness (#312): on battery only while the computer has one; the mains group says "When idle" without it.
+      if has_battery then
+        Column {
+          id = "settings-idle-battery", gap = 6px, align_self = Stretch,
+          Text { text = "When idle, on battery", size = 12px, color = theme.colors.quiet },
+          PrefStage { id = "battery-lock", text = "Lock", which = settings.BatteryLock },
+          PrefStage { id = "battery-screens", text = "Screens off", which = settings.BatteryScreens },
+          PrefStage { id = "battery-suspend", text = "Suspend", which = settings.BatterySuspend },
+        },
+      end,
+      Column {
+        id = "settings-idle-mains", gap = 6px, align_self = Stretch,
+        Text { text = if has_battery then "When idle, on mains" else "When idle" end, size = 12px, color = theme.colors.quiet },
+        PrefStage { id = "mains-lock", text = "Lock", which = settings.MainsLock },
+        PrefStage { id = "mains-screens", text = "Screens off", which = settings.MainsScreens },
+        PrefStage { id = "mains-suspend", text = "Suspend", which = settings.MainsSuspend },
+      },
+      -- The lock before a suspend (#313): the session locks when the computer sleeps, whatever the idle stages say.
+      Row {
+        gap = 6px, align = Center,
+        PrefLabel { text = "Lock on suspend" },
+        Choice {
+          id = "settings-lock-before-suspend", label = "On", chosen = cur.lock_before_suspend,
+          on_press = fn() pref_lock_before_suspend() end,
+        },
+      },
+    },
+    Row {
+      gap = 6px, align = Center,
+      PrefButton { id = "settings-wallpaper", label = "Wallpaper and theme", w = 200px, press = pref_picker },
+    },
+  }
+end
+
+--- The window of the settings (#306). Escape closes it; it is open while `preferences_open`.
+component Preferences()
+  Column {
+    if preferences_open then
+      Window {
+        title = "Settings", app_id = "kachel.settings", width = 360px, height = 300px,
+        min_width = 320px, min_height = 200px,
+        paint = [Gradient(Down, [theme.colors.card, theme.colors.card_end])] ~ theme.glide,
+        on_close = fn() pref_close() end,
+        on_key = fn(k)
+          if k.name == "Escape" then pref_close() end
+          k.name == "Escape"
+        end,
+        -- With the reasons of a broken file and of a refused write the content is higher than the window.
+        Scroll {
+          grow = 1, shrink = 1, min_height = 0px, align_self = Stretch,
+          PrefContent {},
+        },
+      },
+    end,
+  }
+end

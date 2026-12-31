@@ -271,7 +271,7 @@ There are no user-defined type classes, traits, instances or overloads. A type v
 | `ord`  | `int float bool string`; tuples, arrays and enums of `ord` parts (lexicographic, variants in declaration order) | `< <= > >=`, `sort`, `min`, `max` |
 | `hash` | like `eq`, but not `float` | keys of `Map` |
 | `show` | every type (functions show as `<fn>`) | `print`, string interpolation, `show(x)` |
-| `serde` | like `eq`, without functions; `Option` fields are optional (M2) | `json.encode` / `json.decode`, later TOML |
+| `serde` | like `eq`, without functions; `Option` fields are optional (M2) | `json.encode` / `json.decode` |
 
 - Constraints appear in printed types as `where`: `fn(a, a) -> a where num a`.
 - Unifying a constrained variable with a concrete type checks the constraint immediately, e.g.
@@ -368,7 +368,7 @@ tracked as a dependency (section 10). A source is opened inside a component (own
 Through the IPC socket (`$NIRI_SOCKET`, JSON event stream), using the `niri-ipc` crate. M2 needs sources for outputs,
 workspaces, windows and the focused window, and actions to focus a workspace and a window and to start a program
 (`spawn`, ADR 0082). `niri.monitors` lists the connected monitors, also those that are off, and `niri.change_monitor`
-changes one (ADR 0094). The exact API is fixed in the M2 tickets.
+changes one (ADR 0094); `niri.power_off_monitors` switches all of them off until the next input (ADR 0118). The exact API is fixed in the M2 tickets.
 
 ## 10. UI and reactivity (normative for M2)
 
@@ -620,6 +620,19 @@ ADR 0102 to 0106, with the details in each; spec issue #259.
 - **Acceptance.** Tickets are accepted in the container: by goldens with fakes, against a private bus, and in a niri that runs nested in a
   headless sway. The user checks once, at the end, what needs a real GPU and real programs.
 
+### 10.14 The complete shell (normative for M15)
+ADR 0116 to 0118 and ADR 0089 ("Amended for M15"), with the details in each; spec issue #296.
+
+- **D-Bus (ADR 0116).** Objects can be served on the system bus, a served method may answer later, and a program can hold and release a descriptor.
+- **Session lock (ADR 0117).** `kachel lock DIR` locks the session first and then shows the Kachel program in `DIR`; a built-in fallback appears
+  when the program fails. Only a successful PAM check unlocks. There is no hot reload and no inspector in a real lock.
+- **Secret text (ADR 0119).** A `TextField` with `secret = true` shows one dot per character on the screen, and the inspector
+  replaces its text by `<secret text>` in every answer. The last text is kept only while the field is there; a `png` is exempt.
+- **Idle (ADR 0118).** `kachel/idle` has one source, `longer_than(time)`: whether the user has been idle for that time (at least 1 s). It respects
+  programs that keep the session awake. `--fake idle=FILE` gives the times of input; a compositor without the protocol is W0031.
+- **In `examples/bar`, as Kachel code:** the packages for power, network and Bluetooth, the control center, the settings window with its JSON file, the
+  look of the lock screen, the idle stages and the battery warning.
+
 ## 11. Tooling and agent interfaces
 
 ADR 0010. Every command writes JSON to stdout with `--json` and human-readable text otherwise.
@@ -812,6 +825,19 @@ stale tree is refused (ideas from the rune framework, `.scratch/recherche.md`). 
 - `kachel call` does not load the renderer or start the compiler: its start is the process of the command with the sockets of
   the shell (ADR 0111, "Measured").
 
+### The session lock (ADR 0117)
+- `kachel lock [DIR]` locks the session with `ext-session-lock-v1`, one surface per output, and shows the program in `DIR`, or the built-in
+  fallback without a `DIR` or when the program has errors. Keys typed before the first frame are kept for it. Only a password
+  that PAM grants (service `kachel`, else `login`) unlocks; every other end leaves the session locked. Exit codes: 0 after the unlock, 1
+  otherwise. E0519: the password cannot be checked, nothing is locked; E0520: the compositor does not give the lock.
+- The fallback also takes over when the program panics in `main` or in a component, ends without a screen, shows nothing for 5 s, does not
+  answer for 5 s, when its process dies, and on Ctrl+Alt+Escape. W0030 gives the reason on stderr. A panic in a handler ends nothing. The
+  session stays locked throughout: a parent process starts the lock again.
+- `kachel lock [DIR] --headless --fake lock=FILE` is the run for tests and agents, with the inspector; a display refuses fakes, the inspector
+  and `--backend` (E0010).
+- `kachel/lock` has `screen(f)`, `check(password, callback)` and `linger(time)` (the leaving motion, at most 1 s), only inside `kachel lock` (E0518);
+  `start(program)` is for a shell: niri starts `kachel lock PROGRAM`, so the lock outlives the shell.
+
 ## 12. Shell domain after M2 (provisional)
 
 - Surfaces: layer-shell (bars, panels, OSD, notifications, desktop widgets, wallpaper), session-lock, popups with
@@ -819,11 +845,9 @@ stale tree is refused (ideas from the rune framework, `.scratch/recherche.md`). 
 - **Monitor management:** section 10.11.
 - Services: PipeWire, MPRIS, NetworkManager, BlueZ, UPower, logind, PAM, polkit, notifications (server), tray (server),
   clipboard, freedesktop icons and `.desktop` files.
-- Configuration: settings are records with `serde`, stored as TOML, hot reloaded; GUI changes go to a separate
-  overrides file.
+- Configuration: settings are program code, a `serde` record kept as JSON with `std/fs` (ADR 0089, "Amended for M15").
 - Theming: section 10.10. Themes are program code; there are no templates for other programs (ADR 0089).
-- Plugins: Kachel packages loaded at runtime, registering entries of kinds `widget`, `panel`, `launcher_provider`,
-  `service`, `shortcut`, `desktop_widget`.
+- Plugins: none; a foreign widget is an imported package (ADR 0089, "Amended for M15").
 - Look and motion: section 10.7 (ADR 0076, 0077); GPU rendering with wgpu (ADR 0037); custom shaders, images and fonts in M7
   (ADR 0079).
 
@@ -845,7 +869,7 @@ stale tree is refused (ideas from the rune framework, `.scratch/recherche.md`). 
 | M12 | Windows | ordinary windows (ADR 0099), `Scroll` (ADR 0100), `TextField`, focus by Tab and the text clipboard (ADR 0101); in `examples/bar` the monitor editor is a window that outlives an unplugged monitor, and the wallpaper picker is a window with a search field and a scrolling list; with its windows closed the bar costs no more than before |
 | M13 | D-Bus | `kachel/dbus` as client and server with generated types (ADR 0102), notifications (ADR 0103), media players (ADR 0104), the tray with menus (ADR 0105), icon names and pictures from pixels (ADR 0106); in `examples/bar` toasts, a history, the tray and the current title; accepted in the container against a real bus and a nested niri, then once by the user |
 | M14 | Launcher and audio | the first frame of `examples/bar` on the interpreter with the change to the JIT in place (ADR 0110), `kachel call` (ADR 0111), `kachel/apps` and a fuzzy search for any list (ADR 0112), `kachel/audio` over PipeWire (ADR 0113), `kachel/brightness` and an OSD (ADR 0114), `kachel/clipboard` (ADR 0115); in `examples/bar` a launcher opened by a niri key, an audio panel, the OSD and the clipboard history; accepted headless on the server, then once by the user |
-| M15 | Complete shell | lock screen, settings UI, control center (network, bluetooth, power), plugins |
+| M15 | Complete shell | objects on the system bus, later answers and held descriptors in `kachel/dbus` (ADR 0116), `kachel lock` with PAM (ADR 0117), `kachel/idle` (ADR 0118); in `examples/bar` a control center (network, Bluetooth, power), a settings window, a lock screen and idle stages; the session is locked in under 500 ms; the bar at rest needs at most 5 MB more than after M14; accepted headless on the server, then once by the user on their laptop |
 
 The order was reviewed with the user after M2 (2026-12-19); M4 of the first plan was split into M4 and M5. Before M5
 (2026-12-21) `serve`, the LSP and theming from the wallpaper moved out of M5 into a new M6; later milestones moved by one.
@@ -857,6 +881,8 @@ In the M12 session (2026-12-25) "Windows" became M12, and "Daily shell" and "Com
 (ADR 0099, section 14).
 In the M13 session (2026-12-26) "Daily shell" was split into M13 "D-Bus" and M14 "Launcher and audio"; "Complete shell" became M15.
 In the M14 session (2026-12-27) the start on the interpreter (#277) and `kachel call` joined M14.
+In the M15 session (2026-12-29) plugins and a built-in settings system were dropped, idle joined M15, and the services of the control center became
+example code (ADR 0089, "Amended for M15"). The validation shell (section 14) comes after M15.
 
 ## 14. Open questions
 - A built-in display that was turned off at the dock stays dark when the dock is taken away while the shell does not run (M11, ADR 0095).
@@ -876,5 +902,9 @@ In the M14 session (2026-12-27) the start on the interpreter (#277) and `kachel 
   (ADR 0019), in particular arithmetic with units (`2px * 3px` is allowed, `width * 2` is not; a `scale(l, f)`
   built-in or "unit times float" are candidates); single-line strings (whether multi-line raw strings are needed for
   help texts, templates and commands); and whether isolated parts are needed.
+  - What it would copy from `examples/bar` (looked at in #314): `network` (about 1200 lines), `bluetooth` (1100), `power` (430) and `settings` (530)
+    use only `kachel/*` and `std/*`, so a second shell takes them unchanged, but for the path of the settings file and their own fields. More than
+    3000 lines that every shell needs are a sign that they belong into `kachel/*`; the settings (reading, checking, writing, a broken file) are the
+    clearest case, since only their fields differ. `control.kl` and `preferences.kl` are the look of the bar and need its `theme`: not to copy.
 - Rasterizer, text and layout libraries (spike at the start of M2).
 - Exact APIs of built-in services and elements (M2 tickets).

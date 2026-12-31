@@ -1,0 +1,32 @@
+# The start: each text is active, and the source of each names its time (`0s` is shown as it is written).
+step:start #one props.text = "1s active"
+step:start #one bindings.text = ["source idle.longer_than(1s)"]
+step:start #two props.text = "2s active"
+step:start #zero props.text = "0s active"
+step:start #wait props.text = "wait active"
+# At 1500 ms the input at 1000 ms has made every watch false again; the input wins the tie at 1000 ms, so nothing is idle.
+step:after_1500 #one props.text = "1s active"
+step:after_1500 #two props.text = "2s active"
+# The watch of 1 s is idle at 2000 ms, the one of 2 s at 3000 ms.
+step:after_2500 #one props.text = "1s idle"
+step:after_2500 #two props.text = "2s active"
+step:after_2500 #zero props.text = "0s idle"
+# At 3500 ms both are idle: each time has its own watch.
+step:after_3500 #one props.text = "1s idle"
+step:after_3500 #two props.text = "2s idle"
+step:after_3500 #wait props.text = "wait idle"
+# The click sets `wait` to 3 s: the new source opens at 3500 ms, and it is a source of its own with its name.
+step:after_more #wait props.text = "wait active"
+# The text reads the state `wait` too, so its bindings name the state before the source.
+step:after_more #wait bindings.text = ["state Panel.wait", "source idle.longer_than(3s)"]
+# The input at 6000 ms wakes every watch again: all are active, and the 3 s watch counts from there.
+step:after_input #one props.text = "1s active"
+step:after_input #two props.text = "2s active"
+step:after_input #zero props.text = "0s active"
+step:after_input #wait props.text = "wait active"
+# The 1 s watch is idle at 7000 ms, the 2 s watch at 8000 ms, and the 3 s watch at 9000 ms.
+step:after_7500 #one props.text = "1s idle"
+step:after_7500 #two props.text = "2s active"
+step:after_7500 #wait props.text = "wait active"
+step:after_9500 #two props.text = "2s idle"
+step:after_9500 #wait props.text = "wait idle"

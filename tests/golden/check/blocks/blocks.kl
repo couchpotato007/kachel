@@ -77,3 +77,8 @@ component InViewInBlock()
   -- E0334: `in_view` is a prop of the element, and not allowed in `focused`
   Box { focused = { in_view = true } }
 end
+
+component SecretInBlock()
+  -- E0334: `secret` is a prop of the field, and not allowed in `hover` (ADR 0119)
+  TextField { text = "a", on_change = fn(s) () end, hover = { secret = true } }
+end

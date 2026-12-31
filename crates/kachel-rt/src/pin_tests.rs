@@ -6,9 +6,9 @@ use std::sync::Arc;
 use kachel_sema::Ty;
 
 use crate::heap::{release, retain, str_new};
-use crate::pin::{closure_pin, closure_pinned, for_each_closure};
+use crate::pin::{closure_pin, closure_pinned, for_each_closure, holds_closure};
 use crate::typeinfo::type_info;
-use crate::{closure_new, Part};
+use crate::{array_new, closure_new, Owned, Part};
 
 /// A token that records when it is dropped.
 struct Probe(Arc<AtomicBool>);
@@ -83,4 +83,13 @@ fn the_walker_goes_through_strings_and_skips_them() {
     assert_eq!(seen, 0);
     // SAFETY: `s` is ours and released once.
     unsafe { release(s) };
+}
+
+#[test]
+fn a_value_holds_a_closure_by_its_content_and_not_by_its_type() {
+    let info = type_info(&Ty::Array(Box::new(fn_int())));
+    let empty = Owned::new(vec![array_new(fn_int(), vec![true], 0, Vec::new())], info);
+    assert!(!holds_closure(&empty), "an empty array of functions holds none");
+    let full = Owned::new(vec![array_new(fn_int(), vec![true], 1, vec![closure_new(1, Vec::new(), &[])])], info);
+    assert!(holds_closure(&full), "an array with a function in it holds one");
 }

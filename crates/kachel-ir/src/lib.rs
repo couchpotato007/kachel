@@ -11,9 +11,11 @@ mod follow;
 mod fs;
 mod hash;
 mod icons;
+pub mod idle;
 mod interp;
 pub use interp::{shorten_overflow, MAX_DEPTH};
 mod json;
+pub mod lock;
 pub mod log;
 mod lower;
 mod memory;
@@ -24,6 +26,7 @@ mod niri_socket;
 pub mod nodes;
 mod picture;
 mod proc;
+pub mod pulse;
 pub mod services;
 mod shell;
 pub mod signal;
@@ -55,7 +58,9 @@ mod verify_tests;
 use std::sync::Arc;
 
 pub use dbus::fake::{parse_fake_dbus, resolve_fake_dbus_paths, FakeCover, FakeDbus};
+pub use dbus::hint::LockedHint;
 pub use dbus::real::introspect;
+pub use dbus::real::system_bus_address;
 pub use event::{parse_fake_time, run_program, Clock, DetachedSession, Fake, PendingChange, Runtime, ServiceFakes};
 pub use fs::FakeFs;
 pub use hash::hash_function;
@@ -65,7 +70,7 @@ pub use interp::{
     SessionState, ROOT_OWNER,
 };
 pub use json::{decode_props, decode_value, decode_with, to_json_value, DecodeEnums};
-pub use kachel_rt::{fingerprint, reach, Owned, Reach};
+pub use kachel_rt::{fingerprint, holds_closure, reach, Owned, Reach};
 pub use kachel_sema::{Builtin, JsonEnum, JsonSchema, JsonShape, Ty};
 pub use kachel_std::Native;
 pub use kachel_syntax::ast::BinOp;

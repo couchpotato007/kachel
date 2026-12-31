@@ -80,8 +80,8 @@ struct Criteria<'c> {
     kind: Option<&'c str>,
     text: Option<&'c str>,
     id: Option<&'c str>,
-    /// What is hidden while the real clipboard is recorded: a node whose text is hidden never matches (ADR 0115, point 8).
-    hide: Option<&'c Hide>,
+    /// What is hidden: a node whose text is hidden by either guard never matches (ADR 0115, point 8; ADR 0119, point 5).
+    hiding: &'c Hiding,
 }
 
 impl Criteria<'_> {
@@ -90,7 +90,7 @@ impl Criteria<'_> {
         let (kind, _) = kind_of(node);
         let id = node_id(node);
         let text = node_text(node, facts);
-        let hidden = text.as_deref().is_some_and(|t| self.hide.is_some_and(|hide| hide.hides(t)));
+        let hidden = text.as_deref().is_some_and(|t| self.hiding.replacement(t).is_some());
         let matches = !hidden
             && self.kind.is_none_or(|wanted| wanted == kind)
             && self.text.is_none_or(|part| text.as_deref().is_some_and(|t| t.contains(part)))
@@ -351,23 +351,95 @@ const FIXED_KEYS: &[&str] = &[
     "jsonrpc",
 ];
 
-/// Replaces, in an answer, each text that `hide` hides by `<clipboard content>`. `named` is set below the program's own names
+/// What a secret text is replaced by in an answer (ADR 0119).
+pub(crate) const SECRET_CONCEALED: &str = "<secret text>";
+
+/// What an answer hides (ADR 0115, point 8; ADR 0119): the texts of the real clipboard, replaced by `CONCEALED`, and the
+/// secret texts of the shown trees, replaced by `SECRET_CONCEALED`. A text that both hide is written as a secret.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Hiding {
+    clipboard: Hide,
+    secret: Hide,
+}
+
+impl Hiding {
+    pub(crate) fn new(clipboard: Hide, secret: Hide) -> Hiding {
+        Hiding { clipboard, secret }
+    }
+
+    /// Whether nothing is hidden, so that no answer is changed.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.clipboard.is_empty() && self.secret.is_empty()
+    }
+
+    /// What `text` is replaced by, if anything: the secret marker when a secret hides it, else the clipboard marker.
+    fn replacement(&self, text: &str) -> Option<&'static str> {
+        if self.secret.hides(text) {
+            Some(SECRET_CONCEALED)
+        } else {
+            self.clipboard.hides(text).then_some(CONCEALED)
+        }
+    }
+}
+
+/// The secret texts of a tree, in the order of the nodes: the `text` prop of each `TextField` with `secret`, and the text its
+/// render side holds, which an edit may have changed (ADR 0119, point 6). Exiting nodes are in the tree and count too.
+pub(crate) fn secret_texts_of(node: &Node, out: &mut Vec<String>) {
+    if let crate::Kind::TextField { text, secret: true, .. } = &node.data.kind {
+        out.push(text.clone());
+        if let Some(field) = &node.field {
+            out.push(field.text.to_string());
+        }
+    }
+    for child in &node.children {
+        secret_texts_of(child, out);
+    }
+}
+
+/// The scene with the secret texts of its tree replaced (ADR 0119, point 6): the scene of a tree, a headless render's
+/// JSON, and the scene of a surface all go through this.
+pub(crate) fn conceal_secrets(scene: Json, root: &Node) -> Json {
+    let mut texts = Vec::new();
+    secret_texts_of(root, &mut texts);
+    conceal_texts(scene, &texts)
+}
+
+/// The scene with the given secret texts replaced. A snapshot of several surfaces passes the texts of all of them, so that
+/// a scene of one surface hides what another surface shows of the same state (ADR 0119, point 6).
+pub(crate) fn conceal_texts(scene: Json, texts: &[String]) -> Json {
+    if texts.is_empty() {
+        return scene;
+    }
+    conceal(&Hiding::new(Hide::default(), Hide::new(texts.iter().map(String::as_str))), scene, false)
+}
+
+/// Replaces, in an answer, each text that `hiding` hides by its marker. `named` is set below the program's own names
 /// (its state and derived values): there no key is fixed, and the keys are compared too, as those of a map are the program's.
 /// Elsewhere the keys are Kachel's own field names and stay: a copied text with the word `children` must not break the tree.
-pub(crate) fn conceal(hide: &Hide, value: Json, named: bool) -> Json {
+pub(crate) fn conceal(hiding: &Hiding, value: Json, named: bool) -> Json {
     match value {
-        Json::String(text) if hide.hides(&text) => Json::String(CONCEALED.to_string()),
-        Json::Array(items) => Json::Array(items.into_iter().map(|item| conceal(hide, item, named)).collect()),
+        Json::String(text) => match hiding.replacement(&text) {
+            Some(marker) => Json::String(marker.to_string()),
+            None => Json::String(text),
+        },
+        Json::Array(items) => Json::Array(items.into_iter().map(|item| conceal(hiding, item, named)).collect()),
         Json::Object(map) => Json::Object(
             map.into_iter()
                 .map(|(key, item)| {
+                    // A picture is no text to search (ADR 0119, point 6): its base64 holds any four letters.
+                    if key == "png" && item.is_string() {
+                        return (key, item);
+                    }
                     let fixed = !named && FIXED_KEYS.contains(&key.as_str());
                     if fixed && item.is_string() {
                         return (key, item);
                     }
-                    let shown_key = if named && hide.hides(&key) { CONCEALED.to_string() } else { key.clone() };
+                    let shown_key = match hiding.replacement(&key) {
+                        Some(marker) if named => marker.to_string(),
+                        _ => key.clone(),
+                    };
                     let below = named || matches!(key.as_str(), "state" | "derived");
-                    (shown_key, conceal(hide, item, below))
+                    (shown_key, conceal(hiding, item, below))
                 })
                 .collect(),
         ),
@@ -376,15 +448,15 @@ pub(crate) fn conceal(hide: &Hide, value: Json, named: bool) -> Json {
 }
 
 /// An error with its message and its data hidden the same way (ADR 0115, point 8).
-fn conceal_error(hide: &Hide, error: RpcError) -> RpcError {
-    let message = if hide.hides(&error.message) { CONCEALED.to_string() } else { error.message };
-    RpcError { code: error.code, message, data: error.data.map(|data| conceal(hide, data, false)) }
+fn conceal_error(hiding: &Hiding, error: RpcError) -> RpcError {
+    let message = hiding.replacement(&error.message).map_or(error.message, str::to_string);
+    RpcError { code: error.code, message, data: error.data.map(|data| conceal(hiding, data, false)) }
 }
 
 /// Whether the scene of a surface shows content of the real clipboard: a text that `hide` hides, or an image whose
 /// `pixels` key is the key of a preview of an entry (ADR 0115, point 8).
 fn shows_entry(hide: &Hide, keys: &[String], scene: &Json) -> bool {
-    conceal(hide, scene.clone(), false) != *scene || has_image_key(scene, keys)
+    conceal(&Hiding::new(hide.clone(), Hide::default()), scene.clone(), false) != *scene || has_image_key(scene, keys)
 }
 
 fn has_image_key(value: &Json, keys: &[String]) -> bool {
@@ -583,8 +655,12 @@ fn surface_kind(map: &mut Map<String, Json>, surface: &Shown, all: &[Shown]) {
     let name_of = |id: SurfaceId| all.iter().find(|other| other.id == id).map(|other| other.name.clone());
     match &surface.kind {
         SurfaceKind::Bar => {
-            let background = surface.desc.anchor == kachel_ir::Anchor::All;
-            map.insert("kind".into(), json!(if background { "background" } else { "bar" }));
+            let kind = match surface.desc.anchor {
+                kachel_ir::Anchor::All => "background",
+                kachel_ir::Anchor::Lock => "lock",
+                _ => "bar",
+            };
+            map.insert("kind".into(), json!(kind));
         }
         SurfaceKind::Host => {
             // It is not shown, so it has no size and no frames of its own.
@@ -1127,15 +1203,52 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     /// Every method's answer and error go through the hiding of the real clipboard (ADR 0115, point 8). The answer of `call`
     /// is not changed: the program gave it out itself. Its errors are hidden.
     pub(crate) fn call(&mut self, method: &str, params: &Json) -> Result<Json, RpcError> {
+        // The secret texts before and after the call count: an edit may empty the field the call found (ADR 0119). The
+        // samples of a `record` are added while it runs.
+        let mark = self.secret_seen.len();
+        let before = self.secret_texts();
+        self.secret_seen.extend(before);
         let answer = self.answer(method, params);
-        let Some((hide, _)) = self.tree.runtime().clipboard_guard() else {
+        let after = self.secret_texts();
+        self.secret_seen.extend(after);
+        let hiding = self.hiding(mark);
+        self.secret_seen.truncate(mark);
+        if hiding.is_empty() {
             return answer;
-        };
+        }
         match answer {
             Ok(json) if method == "call" => Ok(json),
-            Ok(json) => Ok(conceal(&hide, json, false)),
-            Err(error) => Err(conceal_error(&hide, error)),
+            Ok(json) => Ok(conceal(&hiding, json, false)),
+            Err(error) => Err(conceal_error(&hiding, error)),
         }
+    }
+
+    /// What is hidden in the trees as they are now: the clipboard guard's texts and the secret texts of the shown trees.
+    fn current_hiding(&mut self) -> Hiding {
+        let clipboard = self.tree.runtime().clipboard_guard().map(|(hide, _)| hide).unwrap_or_default();
+        let secret = self.secret_texts();
+        Hiding::new(clipboard, Hide::new(secret.iter().map(String::as_str)))
+    }
+
+    /// What the answers hide now: the clipboard guard's texts, and the secret texts seen since `mark` (ADR 0119).
+    fn hiding(&mut self, mark: usize) -> Hiding {
+        let clipboard = self.tree.runtime().clipboard_guard().map(|(hide, _)| hide).unwrap_or_default();
+        Hiding::new(clipboard, Hide::new(self.secret_seen[mark..].iter().map(String::as_str)))
+    }
+
+    /// The secret texts of the shown trees (ADR 0119, point 6). It reads the trees only: nothing is settled or advanced.
+    fn secret_texts(&mut self) -> Vec<String> {
+        // While the trees cannot be read, the texts of the last collection that worked stay hidden: a render error must not
+        // give a secret away (ADR 0119, point 6).
+        let Ok(shown) = self.shown(false) else {
+            return self.secret_last.clone();
+        };
+        let mut texts = Vec::new();
+        for surface in &shown {
+            secret_texts_of(&surface.root, &mut texts);
+        }
+        self.secret_last = texts.clone();
+        texts
     }
 
     fn answer(&mut self, method: &str, params: &Json) -> Result<Json, RpcError> {
@@ -1151,6 +1264,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             "clipboard.get" => self.clipboard_get(),
             "clipboard.set" => self.clipboard_set(params),
             "clipboard.history" => Ok(self.tree.runtime().clipboard_history()),
+            "lock.status" => self.lock_status(),
             "pointer" => self.pointer(params),
             "scroll" => self.scroll(params),
             "window" => self.window(params),
@@ -1312,8 +1426,8 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
                 return Err(invalid(format!("no open surface `{only}`")));
             }
         }
-        let hide = self.tree.runtime().clipboard_guard().map(|(hide, _)| hide);
-        let criteria = Criteria { kind, text, id, hide: hide.as_ref() };
+        let hiding = self.current_hiding();
+        let criteria = Criteria { kind, text, id, hiding: &hiding };
         let mut matches = Vec::new();
         for surface in shown.iter().filter(|surface| only.is_none_or(|only| only == surface.name)) {
             criteria.search(&surface.root, self.facts_of(surface.bar), "0", &surface.name, &mut matches);
@@ -1895,6 +2009,9 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
 
     /// The surfaces shown at the fake time `time` (ms since the action), as their draw lists (ADR 0085).
     fn sample(&mut self, time: i64) -> Result<Sample, RpcError> {
+        // The texts of every sample are hidden in the answer of `record` (ADR 0119, point 6).
+        let texts = self.secret_texts();
+        self.secret_seen.extend(texts);
         let Answer::Lists(surfaces) = self.ask(Question::Lists) else {
             unreachable!("the question asks for the lists");
         };
@@ -2031,6 +2148,14 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         Ok(json!({"entries": entries, "next": next}))
     }
 
+    /// `lock.status`: the state of the lock of `kachel lock` (ADR 0117, #307): whether a check runs, the refusals so far and
+    /// the text of the last one. Refused with E0518 in a program that does not run as a lock.
+    fn lock_status(&mut self) -> Result<Json, RpcError> {
+        self.tree.runtime().lock_status().ok_or_else(|| {
+            diagnostic("E0518", "lock.status: this program does not run as a lock (use `kachel lock`)".to_string())
+        })
+    }
+
     /// `fake.log {service, match?}`: the actions the fake of the service recorded so far, as an array (ADR 0031). With
     /// `match`, only the entries whose JSON line contains that text (case-sensitive), in their order.
     fn fake_log(&mut self, params: &Json) -> Result<Json, RpcError> {
@@ -2062,10 +2187,88 @@ mod conceal_tests {
         Hide::new(["the secret word"])
     }
 
+    /// The guard of the clipboard alone: what the answers hide when no secret is shown.
+    fn clipboard(hide: Hide) -> Hiding {
+        Hiding::new(hide, Hide::default())
+    }
+
+    /// A secret of a shown tree (ADR 0119), 21 characters, which occurs in no other text of these tests.
+    const SECRET: &str = "correct horse battery";
+
+    /// The guard of the secret alone.
+    fn secret() -> Hiding {
+        Hiding::new(Hide::default(), Hide::new([SECRET]))
+    }
+
+    /// The whole answer as it is written, which the tests search.
+    fn written(value: &Json) -> String {
+        value.to_string()
+    }
+
+    /// A secret text in an answer is replaced by the secret marker, in values and in the names of the state (ADR 0119,
+    /// point 6); the answer holds no part of it that is 4 characters or more.
+    #[test]
+    fn a_secret_text_is_replaced_by_the_secret_marker() {
+        let answer = json!({"state": {"seen": SECRET}, "text": "a key: correct horse battery", "kind": "Text"});
+        let shown = conceal(&secret(), answer, false);
+        assert_eq!(shown, json!({"state": {"seen": SECRET_CONCEALED}, "text": SECRET_CONCEALED, "kind": "Text"}));
+        assert!(!written(&shown).contains("horse"), "{shown}");
+    }
+
+    /// Where both guards hide a text, the secret marker is written (ADR 0119, point 6); a text of the clipboard alone keeps
+    /// the clipboard marker.
+    #[test]
+    fn the_secret_marker_wins_over_the_clipboard_marker() {
+        let both = Hiding::new(Hide::new([SECRET]), Hide::new([SECRET]));
+        assert_eq!(conceal(&both, json!({"text": SECRET}), false), json!({"text": SECRET_CONCEALED}));
+        let clip = Hiding::new(hide(), Hide::new([SECRET]));
+        assert_eq!(conceal(&clip, json!({"text": "the secret word"}), false), json!({"text": CONCEALED}));
+    }
+
+    /// A picture is searched for no text: its base64 holds any four letters, and Kachel refuses a picture of content that
+    /// the clipboard guard hides (E0050), so `png` is kept by both guards (ADR 0119, point 6).
+    #[test]
+    fn a_picture_is_replaced_by_neither_guard() {
+        let png = base64(&(0..64u8).collect::<Vec<u8>>());
+        let inside = &png[8..16];
+        assert!(png.contains(inside));
+        let secret_inside = Hiding::new(Hide::default(), Hide::new([inside]));
+        assert_eq!(conceal(&secret_inside, json!({"png": png, "w": 1}), false), json!({"png": png, "w": 1}));
+        let clip_inside = Hiding::new(Hide::new([inside]), Hide::default());
+        assert_eq!(conceal(&clip_inside, json!({"png": png}), false), json!({"png": png}));
+    }
+
+    /// The names of an answer stay when the secret is a name of Kachel's: node types, kinds and paths are fixed words, so a
+    /// secret `Text state` does not hide them (ADR 0119, point 2).
+    #[test]
+    fn the_names_of_an_answer_stay_when_the_secret_is_one() {
+        let hiding = Hiding::new(Hide::default(), Hide::new(["Text state"]));
+        let node = json!({"type": "TextField", "kind": "TextField", "path": "0/0", "props": {"text": "Text state"}});
+        let shown = conceal(&hiding, json!({"root": node}), false);
+        assert_eq!(shown["root"]["type"], "TextField");
+        assert_eq!(shown["root"]["kind"], "TextField");
+        assert_eq!(shown["root"]["path"], "0/0");
+        assert_eq!(shown["root"]["props"]["text"], SECRET_CONCEALED);
+    }
+
+    /// An error with the secret in its message is hidden with the secret marker, its data too (ADR 0119, point 6).
+    #[test]
+    fn an_error_with_a_secret_is_hidden_with_the_secret_marker() {
+        let error = RpcError {
+            code: -1,
+            message: format!("no state at `{SECRET}`"),
+            data: Some(json!({"code": "E0001", "text": SECRET})),
+        };
+        let shown = conceal_error(&secret(), error);
+        assert_eq!(shown.message, SECRET_CONCEALED);
+        assert_eq!(shown.data, Some(json!({"code": "E0001", "text": SECRET_CONCEALED})));
+    }
+
     /// A text that is part of the entry is replaced; a key of the program's is replaced as well (ADR 0115, point 8).
     #[test]
     fn a_hidden_text_and_a_hidden_key_of_the_program_are_replaced() {
-        let shown = conceal(&hide(), json!({"text": "secret word", "state": {"m": {"secret word": 1}}}), false);
+        let shown =
+            conceal(&clipboard(hide()), json!({"text": "secret word", "state": {"m": {"secret word": 1}}}), false);
         assert_eq!(shown, json!({"text": CONCEALED, "state": {"m": {CONCEALED: 1}}}));
     }
 
@@ -2074,7 +2277,7 @@ mod conceal_tests {
     fn the_field_names_of_an_answer_stay() {
         let hide = Hide::new(["children bounds text"]);
         let scene = json!({"bounds": {"x": 1}, "children": [{"text": "other"}]});
-        assert_eq!(conceal(&hide, scene.clone(), false), scene);
+        assert_eq!(conceal(&clipboard(hide.clone()), scene.clone(), false), scene);
         assert!(!shows_entry(&hide, &[], &scene));
     }
 
@@ -2082,7 +2285,7 @@ mod conceal_tests {
     #[test]
     fn a_fixed_key_keeps_its_string() {
         let hide = Hide::new(["window"]);
-        let shown = conceal(&hide, json!({"kind": "window", "text": "window"}), false);
+        let shown = conceal(&clipboard(hide), json!({"kind": "window", "text": "window"}), false);
         assert_eq!(shown, json!({"kind": "window", "text": CONCEALED}));
     }
 
@@ -2091,7 +2294,7 @@ mod conceal_tests {
     fn the_program_names_of_a_state_are_compared() {
         let hide = Hide::new(["window"]);
         let value = json!({"state": {"kind": "window", "x": {"kind": "window"}}});
-        let shown = conceal(&hide, value, false);
+        let shown = conceal(&clipboard(hide), value, false);
         assert_eq!(shown, json!({"state": {"kind": CONCEALED, "x": {"kind": CONCEALED}}}));
     }
 
@@ -2103,7 +2306,7 @@ mod conceal_tests {
             message: "the secret word".into(),
             data: Some(json!({"code": "E0001", "text": "secret word"})),
         };
-        let shown = conceal_error(&hide(), error);
+        let shown = conceal_error(&clipboard(hide()), error);
         assert_eq!(shown.message, CONCEALED);
         assert_eq!(shown.data, Some(json!({"code": "E0001", "text": CONCEALED})));
     }

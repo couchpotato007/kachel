@@ -18,6 +18,8 @@ pub enum Anchor {
     All,
     /// The element of `shell.window` (ADR 0099): it has no surface of its own and is on no output, but its windows have one.
     Nowhere,
+    /// The lock screen of `kachel lock` (ADR 0117): it covers its output, has the keyboard and is drawn above all others.
+    Lock,
 }
 
 impl Anchor {
@@ -28,6 +30,7 @@ impl Anchor {
             0 => Anchor::Top,
             1 => Anchor::Bottom,
             2 => Anchor::All,
+            4 => Anchor::Lock,
             _ => Anchor::Nowhere,
         }
     }
@@ -38,6 +41,7 @@ impl Anchor {
             Anchor::Top | Anchor::Bottom => ("shell.bar", "bar"),
             Anchor::All => ("shell.background", "background"),
             Anchor::Nowhere => ("shell.window", "window"),
+            Anchor::Lock => ("lock.screen", "lock screen"),
         }
     }
 }
@@ -60,7 +64,17 @@ pub struct SurfaceRequest {
 #[derive(Debug, Clone, PartialEq)]
 pub enum SurfaceEvent {
     Open(SurfaceRequest),
-    Fit { id: u64, width: f64, height: f64, scale: f64 },
+    Fit {
+        id: u64,
+        width: f64,
+        height: f64,
+        scale: f64,
+    },
+    /// A bar that `shell.move_bar` anchored to another edge: it keeps its surface (ADR 0120).
+    Move {
+        id: u64,
+        anchor: Anchor,
+    },
     Close(u64),
 }
 
@@ -162,7 +176,8 @@ impl Sched {
             );
             return false;
         }
-        let height = if matches!(anchor, Anchor::All | Anchor::Nowhere) { output_height } else { height };
+        let height =
+            if matches!(anchor, Anchor::All | Anchor::Nowhere | Anchor::Lock) { output_height } else { height };
         if anchor == Anchor::All && self.surfaces.open.iter().any(|o| o.anchor == anchor && o.output == output) {
             crate::logged_eprintln!(
                 "warning[W0020]: shell.background: the output `{output}` has a background already; the second one is not opened"
@@ -193,11 +208,31 @@ impl Sched {
             let Some((width, output_height, scale)) = self.niri.output_geometry(&surface.output) else {
                 continue;
             };
-            let height = if surface.anchor == Anchor::All { output_height } else { surface.size.1 };
+            let height =
+                if matches!(surface.anchor, Anchor::All | Anchor::Lock) { output_height } else { surface.size.1 };
             if surface.size != (width, height, scale) {
                 surface.size = (width, height, scale);
                 self.surfaces.events.push(SurfaceEvent::Fit { id: surface.id, width, height, scale });
             }
+        }
+    }
+
+    /// `shell.move_bar` (ADR 0120): the bars of `output` anchored to `from` are anchored to `to` from now on, in place. An output
+    /// that niri does not list gives W0007 and nothing moves. The same edge, or no bar at `from`, moves nothing and says nothing.
+    pub(crate) fn move_bar(&mut self, output: &str, from: Anchor, to: Anchor) {
+        if self.niri.output_geometry(output).is_none() {
+            let known = self.niri.output_names().join(", ");
+            crate::logged_eprintln!(
+                "warning[W0007]: shell.move_bar: there is no output `{output}` (outputs: {known}); no bar is moved"
+            );
+            return;
+        }
+        if from == to {
+            return;
+        }
+        for surface in self.surfaces.open.iter_mut().filter(|s| s.output == output && s.anchor == from) {
+            surface.anchor = to;
+            self.surfaces.events.push(SurfaceEvent::Move { id: surface.id, anchor: to });
         }
     }
 

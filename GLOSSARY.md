@@ -10,18 +10,22 @@
 - **Backlight**: the light of a built-in display panel, which the kernel lists in `/sys/class/backlight`, with its level and maximum. `kachel/brightness` sets it through logind. Not an *external monitor* brightness (DDC/CI), which the package does not reach.
 - **Binding**: a property expression in an element that reads state, a derived value or a source; re-evaluated when
   a dependency changes. Only this meaning: the connection to a system component is a *service*, not a binding.
-- **Bytes**: the opaque type of a payload that is an array of bytes from a service (`ay` on the bus), with its length and no text
-  reading: not `Array[int]` and not a string. Only services make one; `Regex` is the same kind of type.
+- **Bytes**: the opaque type of a payload that is an array of bytes (`ay` on the bus), with its length, and its text when it is UTF-8
+  (`dbus.text_of`): not `Array[int]` and not a string. Services make one, and `dbus.bytes_of` makes one from a text; `Regex` is the same kind of type.
 - **Clipboard history**: the texts and pictures that were on the clipboard, kept in memory while the shell runs (ADR 0115); `kachel/clipboard`
   lists and changes it. Not the *clipboard*, which is the one current content.
 - **Component**: a named, reusable piece of UI that takes props and produces an element tree, with its own scope.
 - **Computed values**: the values an element shows after its properties, its active modifiers, its inherited values and its
   running motions are combined; what layout and paint read, and what the scene JSON shows under `computed`.
 - **Constraint**: one of the built-in, closed set `num eq ord hash show serde` on a type variable. Not user-extensible.
+- **Control center**: the panel of a shell for the switches and levels of the machine: network, Bluetooth, power, sound and brightness. Not the
+  *settings*, which are about the shell itself.
 - **Cover**: the picture of a media track, which its player names by an `https` address (`mpris:artUrl`); it is loaded into a cache and
   shown in the media card (ADR 0104). Not an *icon*, which is a name in a theme.
 - **D-Bus**: the message bus of the desktop. The *session bus* is the one of the user's session, the *system bus* the one of the
-  machine; a program is a client of both and a server on the session bus only (ADR 0102).
+  machine; a program is a client of both and serves objects on both, on the system bus without a name (ADR 0102, ADR 0116).
+- **Held descriptor**: a file descriptor that a call's answer brought (logind's `Inhibit` gives one). A program holds it with `dbus.hold`
+  and closes it with `dbus.release`; it cannot read, write or send it (ADR 0116).
 - **Derived value**: a named value computed from state and sources, recomputed when they change.
 - **Do not disturb**: the switch that sends new notifications to the history only; critical ones still show a toast (ADR 0103).
 - **Effect**: a shader set with the property `effect`, which changes the painted picture of an element together with its children. Not a
@@ -33,6 +37,7 @@
   (Wayland or headless).
 - **Facts**: what the program side keeps of each node beside the render tree: its values, bindings and handlers. The inspector
   reads the program's side of a node from them.
+- **Fallback lock**: the plain password screen that Kachel brings and shows when the program of a *session lock* cannot be loaded or fails.
 - **Film strip**: one picture with the frames of a recorded animation side by side, each with its time. Not "snapshot", which is one
   frame.
 - **Font fallback**: taking the characters that the chosen font does not have from a system font. Not the bundled font that stands in
@@ -45,6 +50,7 @@
   and offscreen surfaces; everything an agent needs works this way.
 - **Icon theme**: the set of icon files by name and size that the freedesktop rules search, chosen by the user's GTK settings, else `hicolor`
   (ADR 0106). Not the *theme* of the shell, which is the colors.
+- **Idle**: the user has given no input for a certain time and no program keeps the session awake. Not a shell *at rest*, which draws nothing.
 - **Inherited value**: a text value (color, size, weight, `font`) that an element takes from its parent because it does not set
   it itself. Listed as `inherited` in the scene JSON.
 - **Modifier**: a block of properties that replace an element's own values while a condition of the element holds: an
@@ -107,6 +113,9 @@
 - **Service**: the connection to one system component (niri, PipeWire, NetworkManager, MPRIS, a CLI tool, ...). It
   offers sources and actions; some services also act as a server (notification daemon, tray host). Built in, or written
   in the language (for example as a wrapper around a CLI tool).
+- **Session lock**: the state in which the compositor shows only the surfaces of the locking program until the password is right. The *lock screen* is
+  what that program shows.
+- **Settings**: the choices of a user about their shell, kept by the program in a file of its own. Not a *theme*, and not the state of the machine.
 - **Shell call**: running a function that a running shell offers, by `kachel call TARGET FUNCTION` (ADR 0111). Not a D-Bus call.
 - **Shader**: a program for the GPU that gives the color of each pixel of an element, used as a paint or as an effect; written as a
   shader function or as a WGSL file.

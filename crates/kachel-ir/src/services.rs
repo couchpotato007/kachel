@@ -12,6 +12,7 @@ use crate::follow::What;
 use crate::fs::UserDir;
 use crate::icons;
 use crate::interp::{show_nested_of, show_of, word_of, SessionState, ROOT_OWNER};
+use crate::lock::Started;
 use crate::picture::{Outcome, Waiting};
 use crate::shell::{Anchor, Change, Watcher};
 use crate::signal::{self, Host, NodeId};
@@ -20,8 +21,8 @@ use crate::{nodes, proc as process, EnumDef, FnId, Panic, Program, Ty};
 use kachel_diag::Span;
 use kachel_rt::{self as rt, Owned};
 use kachel_std::{
-    AppsOp, AudioOp, BrightnessOp, CallsOp, ClipboardOp, CoverOp, DbusOp, FsOp, IconsOp, NiriOp, PictureOp, ProcOp,
-    ShellOp, TimeOp,
+    AppsOp, AudioOp, BrightnessOp, CallsOp, ClipboardOp, CoverOp, DbusOp, FsOp, IconsOp, IdleOp, LockOp, NiriOp,
+    PictureOp, ProcOp, ShellOp, TimeOp,
 };
 use niri_ipc::{Action as NiriAction, WorkspaceReferenceArg};
 
@@ -198,6 +199,7 @@ pub fn niri_native<H: ServiceHost>(
         NiriOp::FocusWorkspace => "niri.focus_workspace",
         NiriOp::Spawn => "niri.spawn",
         NiriOp::ChangeMonitor => "niri.change_monitor",
+        NiriOp::PowerOffMonitors => "niri.power_off_monitors",
         _ => "niri.focus_window",
     };
     if let Some(panic) = action_in_computation(caller, name, span) {
@@ -207,6 +209,13 @@ pub fn niri_native<H: ServiceHost>(
         let callback = args.pop().expect("three arguments");
         let changes = crate::niri_change::changes(&args[1]);
         h.state().sched.borrow_mut().change_monitor(text(&args[0]), changes, callback, span);
+        return Ok(words::owned_unit());
+    }
+    if let NiriOp::PowerOffMonitors = op {
+        let events = h.state().sched.borrow_mut().niri_act(NiriAction::PowerOffMonitors {});
+        for event in events {
+            h.state().sched.borrow_mut().schedule(0, Action::Niri(event));
+        }
         return Ok(words::owned_unit());
     }
     if let NiriOp::Spawn = op {
@@ -258,6 +267,16 @@ pub fn shell_op<H: ServiceHost>(
             let height = f64::from_bits(args.pop().expect("three arguments").words()[0]);
             let output = text(&args[0]).to_string();
             h.state().sched.borrow_mut().open_surface(&output, anchor, height, root);
+            Ok(words::owned_unit())
+        }
+        ShellOp::MoveBar => {
+            if let Some(panic) = action_in_computation(caller, "shell.move_bar", span) {
+                return Err(panic);
+            }
+            let to = Anchor::from_tag(args[2].words()[0] as usize);
+            let from = Anchor::from_tag(args[1].words()[0] as usize);
+            let output = text(&args[0]).to_string();
+            h.state().sched.borrow_mut().move_bar(&output, from, to);
             Ok(words::owned_unit())
         }
         ShellOp::EachOutput => {
@@ -459,6 +478,17 @@ pub fn dbus_op<H: ServiceHost>(
             let len = unsafe { rt::bytes_get(args[0].words()[0]) }.len();
             Ok(Owned::new(vec![len as u64], rt::type_info(&Ty::Int)))
         }
+        DbusOp::TextOk => {
+            // SAFETY: the word is the argument of type `Bytes`, a live object while `args` lives.
+            let payload = unsafe { rt::bytes_get(args[0].words()[0]) };
+            Ok(words::owned_bool(std::str::from_utf8(payload).is_ok()))
+        }
+        DbusOp::Text => {
+            // SAFETY: the word is the argument of type `Bytes`, a live object while `args` lives.
+            let payload = unsafe { rt::bytes_get(args[0].words()[0]) };
+            Ok(words::owned_str(std::str::from_utf8(payload).unwrap_or("")))
+        }
+        DbusOp::BytesOf => Ok(Owned::new(vec![rt::bytes_new(text(&args[0]).as_bytes())], rt::type_info(&Ty::Bytes))),
         DbusOp::Property => {
             let cell = match open_source(h, caller, &args, span) {
                 Some(cell) => cell,
@@ -542,12 +572,13 @@ pub fn dbus_op<H: ServiceHost>(
                 return Err(panic);
             }
             let interface = dbus::serve::Interface {
-                name: text(&args[1]).to_string(),
+                name: text(&args[2]).to_string(),
                 methods: Vec::new(),
                 properties: Vec::new(),
                 signals: Vec::new(),
             };
-            let draft = DbusDraft { path: text(&args[0]).to_string(), interface, error: None };
+            let bus = args[0].words()[0];
+            let draft = DbusDraft { bus, path: text(&args[1]).to_string(), interface, error: None };
             h.state().sched.borrow_mut().dbus_draft = Some(draft);
             Ok(words::owned_unit())
         }
@@ -557,11 +588,58 @@ pub fn dbus_op<H: ServiceHost>(
             let takes = strings(&args[1]).into_iter().zip(strings(&args[2])).collect();
             let gives = strings(&args[3]).into_iter().zip(strings(&args[4])).collect();
             let def = dbus_value_def(caller).clone();
-            let method =
-                dbus::serve::Method { name, takes, gives, handler: DbusHandler { callback: handler, span, def } };
+            let method = dbus::serve::Method {
+                name,
+                takes,
+                gives,
+                handler: DbusHandler { callback: handler, span, def, later: false },
+            };
             if let Some(draft) = h.state().sched.borrow_mut().dbus_draft.as_mut() {
                 draft.interface.methods.push(method);
             }
+            Ok(words::owned_unit())
+        }
+        DbusOp::ServeLater => {
+            let handler = args.pop().expect("six arguments");
+            let name = text(&args[0]).to_string();
+            let takes = strings(&args[1]).into_iter().zip(strings(&args[2])).collect();
+            let gives = strings(&args[3]).into_iter().zip(strings(&args[4])).collect();
+            let def = dbus_value_def(caller).clone();
+            let method = dbus::serve::Method {
+                name,
+                takes,
+                gives,
+                handler: DbusHandler { callback: handler, span, def, later: true },
+            };
+            if let Some(draft) = h.state().sched.borrow_mut().dbus_draft.as_mut() {
+                draft.interface.methods.push(method);
+            }
+            Ok(words::owned_unit())
+        }
+        DbusOp::Answer => {
+            if let Some(panic) = action_in_computation(caller, "dbus.answer", span) {
+                return Err(panic);
+            }
+            let id = args[0].words()[0];
+            let (name, message) = (text(&args[1]).to_string(), text(&args[2]).to_string());
+            let mut sched = h.state().sched.borrow_mut();
+            crate::event::answer_open(&mut sched, id, &name, &message, &args[3]);
+            Ok(words::owned_unit())
+        }
+        DbusOp::Hold => {
+            if let Some(panic) = action_in_computation(caller, "dbus.hold", span) {
+                return Err(panic);
+            }
+            let number = descriptor_number(caller, &args[0]);
+            let held = h.state().sched.borrow_mut().hold_descriptor(number);
+            Ok(words::owned_bool(held))
+        }
+        DbusOp::Release => {
+            if let Some(panic) = action_in_computation(caller, "dbus.release", span) {
+                return Err(panic);
+            }
+            let number = descriptor_number(caller, &args[0]);
+            h.state().sched.borrow_mut().release_descriptor(number);
             Ok(words::owned_unit())
         }
         DbusOp::ServeProperty => {
@@ -591,12 +669,18 @@ pub fn dbus_op<H: ServiceHost>(
             let Some(draft) = sched.dbus_draft.take() else {
                 return Ok(words::owned_unit());
             };
+            let bus = draft.bus;
             if !sched.dbus.connected() {
-                sched.dbus.warn_no_bus(0);
+                sched.dbus.warn_no_bus(bus);
             } else {
                 let (path, interface) = (draft.path.clone(), draft.interface.name.clone());
-                match draft.error.map_or_else(|| sched.served.serve(&draft.path, draft.interface), Err) {
-                    Ok(()) => sched.dbus.record_line(&dbus::fake::serve_line(&path, &interface)),
+                let served =
+                    draft.error.map_or_else(|| sched.served[bus as usize].serve(&draft.path, draft.interface), Err);
+                match served {
+                    Ok(()) => {
+                        sched.dbus.record_line(&dbus::fake::serve_line_on(bus, &path, &interface));
+                        sched.dbus.serve_on(bus);
+                    }
                     Err(why) => {
                         crate::logged_eprintln!("warning[W0021]: dbus: the object `{path}` is not served: {why}")
                     }
@@ -608,9 +692,10 @@ pub fn dbus_op<H: ServiceHost>(
             if let Some(panic) = action_in_computation(caller, "dbus.set_property", span) {
                 return Err(panic);
             }
-            let (path, interface, name) = (text(&args[0]), text(&args[1]), text(&args[2]));
+            let bus = args[0].words()[0];
+            let (path, interface, name) = (text(&args[1]), text(&args[2]), text(&args[3]));
             let def = dbus_value_def(caller).clone();
-            let value = match dbus::value::read(&args[3], &def) {
+            let value = match dbus::value::read(&args[4], &def) {
                 Ok(value) => value,
                 Err(why) => {
                     warn_not_sent(path, interface, name, &why);
@@ -618,14 +703,14 @@ pub fn dbus_op<H: ServiceHost>(
                 }
             };
             let mut sched = h.state().sched.borrow_mut();
-            match sched.served.set_property(path, interface, name, value.clone()) {
+            match sched.served[bus as usize].set_property(path, interface, name, value.clone()) {
                 Ok(dbus::serve::Change::Same) => {}
                 Ok(dbus::serve::Change::Changed) => {
                     let entries = vec![(Value::Str(name.to_string()), Value::Variant(Box::new(value)))];
                     let changed = Value::Dict("s".to_string(), "v".to_string(), entries);
                     let invalidated = Value::Array("s".to_string(), Vec::new());
                     let args = [Value::Str(interface.to_string()), changed, invalidated];
-                    sched.dbus.emit(path, dbus::serve::PROPERTIES, "PropertiesChanged", &args);
+                    sched.dbus.emit(bus, path, dbus::serve::PROPERTIES, "PropertiesChanged", &args);
                 }
                 Err(why) => warn_not_sent(path, interface, name, &why),
             }
@@ -635,9 +720,10 @@ pub fn dbus_op<H: ServiceHost>(
             if let Some(panic) = action_in_computation(caller, "dbus.emit", span) {
                 return Err(panic);
             }
-            let (path, interface, name) = (text(&args[0]), text(&args[1]), text(&args[2]));
+            let bus = args[0].words()[0];
+            let (path, interface, name) = (text(&args[1]), text(&args[2]), text(&args[3]));
             let def = dbus_value_def(caller).clone();
-            let values = match dbus::value::read_array(&args[3], &def) {
+            let values = match dbus::value::read_array(&args[4], &def) {
                 Ok(values) => values,
                 Err(why) => {
                     warn_not_sent(path, interface, name, &why);
@@ -645,8 +731,8 @@ pub fn dbus_op<H: ServiceHost>(
                 }
             };
             let mut sched = h.state().sched.borrow_mut();
-            match sched.served.check_emit(path, interface, name, &values) {
-                Ok(()) => sched.dbus.emit(path, interface, name, &values),
+            match sched.served[bus as usize].check_emit(path, interface, name, &values) {
+                Ok(()) => sched.dbus.emit(bus, path, interface, name, &values),
                 Err(why) => warn_not_sent(path, interface, name, &why),
             }
             Ok(words::owned_unit())
@@ -674,14 +760,15 @@ pub fn dbus_op<H: ServiceHost>(
                     Err(why) => Some(why.clone()),
                 }
             };
+            let head = dbus::Request { bus, service, path, interface, method, args: Vec::new() };
             if let Some(why) = refused {
-                let id = sched.dbus.open(callback, span, def);
+                let id = sched.dbus.open(callback, span, def, head);
                 sched.dbus_answer(id, dbus::Reply::error(dbus::INVALID_ARGS, &why));
                 return Ok(words::owned_unit());
             }
             let args = parsed.unwrap_or_default();
-            let request = dbus::Request { bus, service, path, interface, method, args };
-            let id = sched.dbus.open(callback, span, def);
+            let request = dbus::Request { args, ..head };
+            let id = sched.dbus.open(callback, span, def, request.clone());
             sched.schedule(limit, Action::DbusLimit { id });
             match sched.dbus.send(id, &request) {
                 dbus::Outcome::Now(reply) => sched.dbus_answer(id, reply),
@@ -707,6 +794,22 @@ fn warn_not_sent(path: &str, interface: &str, member: &str, why: &str) {
 }
 
 /// The declaration of `dbus.Value`, which the values of `kachel/dbus` have (the package is imported when a service is used).
+/// The number of the descriptor that the value `owned` of `dbus.Value` holds, unwrapping variants (ADR 0116). A value
+/// that is no descriptor, or cannot be read, is 0, which no descriptor has.
+fn descriptor_number(caller: Caller<'_>, owned: &Owned) -> u64 {
+    let mut value = match dbus::value::read(owned, dbus_value_def(caller)) {
+        Ok(value) => value,
+        Err(_) => return 0,
+    };
+    while let dbus::value::Value::Variant(inner) = value {
+        value = *inner;
+    }
+    match value {
+        dbus::value::Value::Fd(number) => u64::try_from(number).unwrap_or(0),
+        _ => 0,
+    }
+}
+
 fn dbus_value_def(caller: Caller<'_>) -> &EnumDef {
     caller
         .program
@@ -1205,6 +1308,34 @@ pub fn write_clipboard<H: ServiceHost>(h: &mut H) {
     }
 }
 
+/// The operations of `kachel/idle` (ADR 0118, #311). `LongerThan` is a source: its cell is opened once for each owner, call
+/// site and time, and a new time opens a source of its own. Its name is `source idle.longer_than(TIME)`.
+pub fn idle_op<H: ServiceHost>(
+    h: &mut H,
+    caller: Caller<'_>,
+    op: IdleOp,
+    args: Vec<Owned>,
+    span: Span,
+) -> Result<Owned, Panic> {
+    match op {
+        IdleOp::LongerThan => {
+            let cell = match open_source(h, caller, &args, span) {
+                Some(cell) => cell,
+                None => {
+                    let ms = crate::idle::watch_ms(args[0].words()[0] as i64);
+                    let value = h.state().sched.borrow().idle.value_of(ms);
+                    let cell = h.state().signals.clone().cell(words::owned_bool(value));
+                    h.state().sched.borrow_mut().idle_open(ms, cell);
+                    let name = format!("source idle.longer_than({})", show_of(&args[0]));
+                    record_source(h, caller, args, span, name, cell);
+                    cell
+                }
+            };
+            read_source(h, cell)
+        }
+    }
+}
+
 /// The operations of `kachel/clipboard` (ADR 0115, #292). `Entries` is a source: the cell of the history is written when it
 /// changes, and its first value is the history as it is now. The actions check the action context (E0510) and then change
 /// the history only; a change is written to the cells at once, so a reading later in the handler sees it.
@@ -1257,6 +1388,91 @@ pub fn clipboard_op<H: ServiceHost>(
         write_clipboard(h);
     }
     Ok(words::owned_unit())
+}
+
+/// The operations of `kachel/lock` (ADR 0117, #307). All are actions: an error inside a binding (E0510). `Claim`, `Check` and
+/// `Linger` are E0518 outside `kachel lock`. A check is answered by its event, after the delay of the fake; while one runs, the
+/// callback gets `(false, "a check is running")` as a handler, later in the same turn.
+pub fn lock_op<H: ServiceHost>(
+    h: &mut H,
+    caller: Caller<'_>,
+    op: LockOp,
+    mut args: Vec<Owned>,
+    span: Span,
+) -> Result<Owned, Panic> {
+    match op {
+        LockOp::StartArgv => {
+            if let Some(panic) = action_in_computation(caller, "lock.start", span) {
+                return Err(panic);
+            }
+            let program = text(&args[0]).to_string();
+            // The compositor starts the lock in another directory, so a relative root (`kachel run bar`) becomes absolute here.
+            let mut places = caller_places(h, caller);
+            places.root = std::path::absolute(&places.root).unwrap_or(places.root);
+            let exists = |path: &std::path::Path| path.exists();
+            let argv =
+                crate::lock::start_argv(&program, &places, std::env::current_exe().ok(), &exists, icons::headless());
+            let strs_ty = Ty::Array(Box::new(Ty::Str));
+            let items: Vec<Vec<u64>> = argv.iter().map(|s| vec![rt::str_new(s)]).collect();
+            let info = rt::type_info(&strs_ty);
+            Ok(Owned::new(rt::build::array(info, items), info))
+        }
+        LockOp::Linger => {
+            if let Some(panic) = action_in_computation(caller, "lock.linger", span) {
+                return Err(panic);
+            }
+            if !h.state().sched.borrow().lock.is_lock() {
+                let message = "lock.linger: this program does not run as a lock (use `kachel lock`)";
+                return Err(fail(caller, "E0518", message, span));
+            }
+            let ms = args[0].words()[0] as i64;
+            h.state().sched.borrow_mut().lock.set_linger(ms);
+            Ok(words::owned_unit())
+        }
+        LockOp::Claim | LockOp::Check => {
+            let name = if op == LockOp::Claim { "lock.screen" } else { "lock.check" };
+            if let Some(panic) = action_in_computation(caller, name, span) {
+                return Err(panic);
+            }
+            if !h.state().sched.borrow().lock.is_lock() {
+                let message = format!("{name}: this program does not run as a lock (use `kachel lock`)");
+                return Err(fail(caller, "E0518", &message, span));
+            }
+            if op == LockOp::Claim {
+                let first = h.state().sched.borrow_mut().lock.claim();
+                if !first {
+                    crate::logged_eprintln!(
+                        "warning[W0029]: lock.screen: the lock has a screen already; the second one is not shown"
+                    );
+                }
+                return Ok(words::owned_bool(first));
+            }
+            let callback = args.pop().expect("two arguments");
+            let password = text(&args[0]).to_string();
+            let started = h.state().sched.borrow_mut().lock.start(password);
+            let mut sched = h.state().sched.borrow_mut();
+            match started {
+                Started::Event(delay) => {
+                    sched.schedule(delay, Action::LockAnswer { callback, span });
+                }
+                Started::Waits => sched.lock.keep(callback, span),
+                Started::Busy => {
+                    let args = vec![words::owned_bool(false), words::owned_str("a check is running")];
+                    sched.schedule(0, Action::Reply { callback, args, span, lent: None });
+                }
+            }
+            Ok(words::owned_unit())
+        }
+        LockOp::Open => {
+            if let Some(panic) = action_in_computation(caller, "lock.screen", span) {
+                return Err(panic);
+            }
+            let root = args.pop().expect("two arguments");
+            let output = text(&args[0]).to_string();
+            h.state().sched.borrow_mut().open_surface(&output, Anchor::Lock, 0.0, root);
+            Ok(words::owned_unit())
+        }
+    }
 }
 
 /// The operations of `kachel/apps` (ADR 0112, #285). `List` is a source: the cell of the list is written when a reading
@@ -1448,7 +1664,11 @@ fn niri_source_name(op: NiriOp) -> &'static str {
         NiriOp::Workspaces => "workspaces",
         NiriOp::Windows => "windows",
         NiriOp::FocusedWindow => "focused_window",
-        NiriOp::FocusWorkspace | NiriOp::FocusWindow | NiriOp::ChangeMonitor | NiriOp::Spawn => {
+        NiriOp::FocusWorkspace
+        | NiriOp::FocusWindow
+        | NiriOp::ChangeMonitor
+        | NiriOp::Spawn
+        | NiriOp::PowerOffMonitors => {
             unreachable!("an action is not a source")
         }
     }

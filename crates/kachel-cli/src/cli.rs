@@ -58,6 +58,40 @@ pub enum Command {
     Dbus(DbusArgs),
     /// Prints the shell completions of `kachel` for bash, zsh or fish.
     Completions(CompletionsArgs),
+    /// Runs the session lock (ADR 0117, #307). Until the display lock is built only `--headless` with `--fake lock=FILE` runs.
+    Lock(LockArgs),
+}
+
+/// `kachel lock [--headless] [--json] [--backend B] [--fake SERVICE=FILE]... [--fake-log FILE] [--inspect-socket PATH]`: the
+/// session lock. It has no program: the lock screen is the fallback of the binary. Headless, `--fake lock=FILE` gives the password;
+/// on a display the password is checked by PAM, and a refused lock (E0519, E0520) locks nothing.
+#[derive(clap::Args)]
+#[command(args_override_self = true)]
+pub struct LockArgs {
+    /// Prints the diagnostics as JSON.
+    #[arg(long)]
+    pub json: bool,
+    /// The execution backend: the JIT by default, or the interpreter.
+    #[arg(long, value_enum)]
+    pub backend: Option<Backend>,
+    /// Runs the lock offscreen, with no display and no PAM: it needs `--fake lock=FILE`. Without it the session of the display is locked.
+    #[arg(long)]
+    pub headless: bool,
+    /// Answers the service SERVICE with the fake of FILE (repeatable): `lock` is the accepted password, `niri` the outputs.
+    #[arg(long = "fake", value_name = "SERVICE=FILE")]
+    pub fake: Vec<String>,
+    /// Writes the calls of the fakes to FILE.
+    #[arg(long, value_name = "FILE", value_hint = ValueHint::FilePath)]
+    pub fake_log: Option<String>,
+    /// Serves the inspector on this socket.
+    #[arg(long, value_name = "PATH", value_hint = ValueHint::FilePath)]
+    pub inspect_socket: Option<String>,
+    /// Internal: the child of the lock on a display, started by its parent (ADR 0117, #309). Not in the help.
+    #[arg(long, hide = true, value_name = "MODE", value_parser = ["program", "fallback"])]
+    pub child: Option<String>,
+    /// The program that shows the lock screen: a directory or a file, as `kachel run` takes it. Without it the built-in fallback is shown.
+    #[arg(value_name = "PATH", value_hint = ValueHint::AnyPath)]
+    pub path: Option<String>,
 }
 
 #[derive(clap::Args)]

@@ -192,7 +192,7 @@ E0010: there is no fake for the service `pipewire`
 
 `--fake SERVICE=FILE` gives the fake of a built-in service, which runs from a file instead of the real system
 (ADR 0025, ADR 0027). The fakes are `time`, `niri`, `fs` (ADR 0093), where `fs=DIR` names a directory that stands for
-`/`, `dbus` (ADR 0102), `audio` (ADR 0113), `brightness` (ADR 0114), and `clipboard` (ADR 0115). The option must have the form SERVICE=FILE, and `--fake-log` needs
+`/`, `dbus` (ADR 0102), `audio` (ADR 0113), `brightness` (ADR 0114), `clipboard` (ADR 0115), and `idle` (ADR 0118). The option must have the form SERVICE=FILE, and `--fake-log` needs
 `--fake niri=FILE`, `--fake fs=DIR`, `--fake dbus=FILE`, `--fake audio=FILE`, `--fake brightness=FILE` or `--fake clipboard=FILE`. `--real SERVICE` takes `dbus`,
 `audio` or `brightness`, and not together with the fake of the same service.
 
@@ -2988,7 +2988,7 @@ E0513: the file of a fake service is not valid
 `--fake niri=FILE` runs the niri service from a JSON file (ADR 0027): `outputs` (by name), `workspaces`, `windows`, and
 `events`, a list of `{\"after_ms\": N, \"event\": ...}`. The shapes are niri's own IPC types. A file that cannot be read,
 is not JSON, or has a field that is not one of these gives this error, with the place of the first problem. The files of
-`--fake dbus=FILE` (`kachel doc guide dbus`), `--fake audio=FILE` (`kachel doc guide audio`), `--fake brightness=FILE` (`kachel doc guide brightness`) and `--fake clipboard=FILE` (`kachel doc guide clipboard`) are checked the same way.
+`--fake dbus=FILE` (`kachel doc guide dbus`), `--fake audio=FILE` (`kachel doc guide audio`), `--fake brightness=FILE` (`kachel doc guide brightness`) `--fake clipboard=FILE` (`kachel doc guide clipboard`) and `--fake lock=FILE` (`kachel doc guide lock`) are checked the same way.
 
 Wrong: the field is called `workspace`, not `workspaces`.
 
@@ -3921,6 +3921,9 @@ value have another type, and an `emit` or a `set_property` at an object that is 
 the interface, the member and why. The caller of a call whose answer does not fit gets
 `org.freedesktop.DBus.Error.InconsistentMessage`. The run goes on, and the exit code is not changed.
 
+A method that answers later (`serve_on` with `later`) answers once. A second `answer` of the same call is ignored, and the
+warning says `a second answer of a call is ignored`: the first answer was sent, and nothing else is sent for the call.
+
 Wrong: an `emit` with an argument of another type than the signal declares.
 
     dbus.emit(\"/org/example/Notes\", \"org.example.Notes\", \"Changed\", [dbus.Int32(1)])
@@ -4027,6 +4030,115 @@ Wrong: a compositor that offers no data-control protocol, or a sandbox that hide
 history, which stays empty.
 
 Corrected: run the shell in a session whose compositor offers `ext-data-control-v1` or `wlr-data-control-unstable-v1`.
+",
+    },
+    CodeInfo {
+        code: "W0031",
+        title: "kachel/idle cannot tell when the user is idle",
+        explain: "\
+W0031: kachel/idle cannot tell when the user is idle: REASON
+
+`kachel/idle` gets the idle state of the user from the compositor (ADR 0118) through `ext-idle-notify-v1`, on the seat of the
+display. When the display cannot be connected, when the compositor offers no `ext-idle-notify-v1`, when the display has no
+`wl_seat`, or when the connection is lost, the warning gives the reason, once for each run. Every `idle.longer_than` source
+then stays false, the run goes on, and the exit code is not changed. A run without a display, with `--headless`, is never idle
+unless it has `--fake idle=FILE`, and it gives no warning.
+
+Wrong: a compositor that does not offer `ext-idle-notify-v1`, or a sandbox that hides the display, and a shell that locks the
+session after a time of idleness: it never locks.
+
+Corrected: run the shell in a session whose compositor offers `ext-idle-notify-v1` (niri and sway do), or lock by a key or
+`loginctl lock-session` instead.
+",
+    },
+    CodeInfo {
+        code: "E0518",
+        title: "a lock action outside `kachel lock`",
+        explain: "\
+E0518: lock.screen: this program does not run as a lock (use `kachel lock`)
+
+`kachel/lock` (ADR 0117) has three actions that only the session lock of `kachel lock` can run: `screen`, which shows the lock
+screens, `check`, which checks a password, and `linger`, which keeps the screens for a leaving motion after a grant. A program
+that runs as a shell or with `kachel run` has no lock, so the call panics where it is made, with the name of the function that
+was called. The panic is reported with this code.
+
+Wrong: a shell that calls `lock.check` to test a password.
+
+    import \"kachel/lock\"
+
+    fn main()
+      lock.check(\"secret\", fn(r) print(\"checked\") end)
+    end
+
+Corrected: run the program with `kachel lock`, or leave the check (or the linger) out of a shell that is not a lock.
+",
+    },
+    CodeInfo {
+        code: "E0519",
+        title: "the password cannot be checked here, so nothing is locked",
+        explain: "\
+E0519: the password cannot be checked here, so nothing is locked
+
+`kachel lock` on a display checks the password with PAM before it locks the session (ADR 0117). When PAM cannot check it here,
+the command refuses and locks nothing: the message says why. On NixOS the libpam of Nix needs the helper
+`/run/wrappers/bin/unix_chkpwd`, and PAM needs the service `kachel` or `login`. Outside NixOS the libpam of Nix refuses every
+password. Nothing is checked and nothing is unlocked.
+
+Wrong: `kachel lock` on a NixOS system that has no PAM service for the lock.
+
+Corrected: add `security.pam.services.kachel = {};` to the NixOS configuration, rebuild, and run `kachel lock` again.
+",
+    },
+    CodeInfo {
+        code: "E0520",
+        title: "the compositor does not let this program lock",
+        explain: "\
+E0520: the compositor does not let this program lock
+
+`kachel lock` takes the session with the protocol `ext_session_lock_manager_v1`. The error comes when the compositor has no such
+protocol, or when another program holds the session lock: this program then locked nothing. It also comes when the compositor
+ends the lock while it holds, or when the unlock after a granted check does not reach it: the session may then stay locked. The
+command exits with 1.
+
+Wrong: `kachel lock` under a compositor without the session lock protocol, or while another locker runs.
+
+Corrected: run it under a compositor that has the protocol (niri has it), and when no other locker holds the session.
+",
+    },
+    CodeInfo {
+        code: "W0029",
+        title: "lock.screen has a screen already",
+        explain: "\
+W0029: lock.screen: the lock has a screen already; the second one is not shown
+
+`lock.screen` shows its screens once per run: the first call makes them, one for each output. A second call of `screen` in the same
+run is not shown, and this warning says so. The run goes on and the exit code is not changed.
+
+Wrong: two calls of `lock.screen` in `main`.
+
+Corrected: call `lock.screen` once, in `main`.
+",
+    },
+    CodeInfo {
+        code: "W0030",
+        title: "the lock program failed; the built-in lock screen is shown",
+        explain: "\
+W0030: the lock program failed; the built-in lock screen is shown
+
+`kachel lock DIR` runs the program of DIR on the locked session. When that program fails while it runs, the built-in lock screen
+(one colour and one password field) takes over in place: the session stays locked, the render side is the same, and the password
+is checked as before. The warning gives the reason, and the exit code is that of the built-in screen's run.
+The reason is one of: a component panicked, `main` panicked, the program ended without a lock screen, or Ctrl+Alt+Escape was
+pressed. `lock.status` names the same reason in its field `fallback`.
+
+On a display there are three more: the program did not answer for 5 s, it showed nothing for 5 s, or its process ended (by a
+signal or with a code). Then a new process shows the built-in lock screen; the session stays locked in between.
+
+Wrong: a component whose content panics on a state change, a `main` that panics, or a program that ends without a grant
+(`lock.screen` never shown). A program that has no field to type a password into can be left with Ctrl+Alt+Escape.
+
+Corrected: fix the component or `main` that panicked, and make sure the program shows its password field; the fallback is the
+last resort, not the design.
 ",
     },
 ];

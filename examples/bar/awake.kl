@@ -1,0 +1,30 @@
+import "stages"
+import "std/color"
+import "theme"
+
+-- The button of "Keep awake" (#312, `stages/stages.kl`): a cup in the bar, while "Keep awake" is on. A click switches it off.
+-- It has the look of the other buttons of the bar, as the control button does (`control.kl`).
+
+-- The symbol of the cup in the 14 x 14 px box: a body, a handle on its right and two short lines of steam above, all on whole
+-- pixels. The handle is a ring: its outer box, less its inner one.
+fn awake_shape(input, p: {color: Vec4}): Vec4
+  let q = input.pos - input.size / 2.0
+  let body = box_cover(q, -1.0, 1.0, 4.0, 3.0)
+  let handle = box_cover(q, 4.0, 0.0, 3.0, 2.0) * (1.0 - box_cover(q, 4.0, 0.0, 2.0, 1.0))
+  let steam = max(box_cover(q, -2.0, -5.0, 1.0, 2.0), box_cover(q, 1.0, -5.0, 1.0, 2.0))
+  p.color * max(max(body, handle), steam)
+end
+
+--- The button of "Keep awake" in the bar: it is in the row only while "Keep awake" is on. A click switches it off.
+component Awake()
+  Box {
+    id = "awake-button", padding_x = 6px, height = 22px, radius = 4px, justify = Center, align = Center,
+    paint = [Fill(theme.colors.button)] ~ theme.glide,
+    hover = { paint = [Fill(color.lighter(theme.colors.button, 0.12))] },
+    on_click = fn() stages.set_keep_awake(false) end,
+    Box {
+      id = "awake-symbol", width = pix(14), height = pix(14),
+      paint = [Shader(awake_shape, {color = theme.colors.text})] ~ theme.glide,
+    },
+  }
+end

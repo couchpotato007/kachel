@@ -1,0 +1,12 @@
+import "std/time"
+import "kachel/lock"
+
+-- `lock.linger(5s)` after a granted check: the screens stay for 1 s at most (`lock.linger`, ADR 0117). The run ends at 1000 ms
+-- of the fake clock, so the print at 900 ms runs and the one at 1100 ms never does.
+pub fn main()
+  lock.check("hunter22", fn(r)
+    lock.linger(5s)
+  end)
+  time.after(900ms, fn() print("at 900 ms") end)
+  time.after(1100ms, fn() print("at 1100 ms") end)
+end

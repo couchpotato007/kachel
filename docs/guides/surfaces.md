@@ -18,6 +18,14 @@ Bars on the outputs of a shell, and the `--headless` mode that renders them offs
   machine's GPU unless a `VK_*` driver variable is set (ADR 0066).
 - A surface is rendered only when a binding in its tree changed or it opens: an idle shell renders nothing.
 
+## Moving a bar: `shell.move_bar`
+
+`shell.move_bar({output = o, from = Top, to = Bottom})` (ADR 0120) moves the bars of `o` that are anchored to `from` to the
+other edge, in place: the bar keeps its surface, its tree, its `state`s, its hover and its open popups and panels. The panels
+of the output are placed again in the free area that the bar leaves. Nothing happens for `from` equal to `to` or for an output
+without such a bar; an unknown output gives W0007. Call it in a handler, such as `on_click`, not in a binding (E0510). A settings
+window that moves the bar calls it for each output; a bar that `shell.bar` opened later keeps the anchor it was opened with.
+
 ## Reacting to a change: `shell.on_change`
 
 An element shows a changed value by itself. When something is to be *done* at a change (write a file, call an action, set a
@@ -250,6 +258,18 @@ end
 - `placeholder` shows while the text is empty, in `placeholder_color` (default: `color` at half its alpha). `cursor_color` is the
   colour of the cursor (default: `color`). The cursor is a 1 px line; it does not blink, and it shows only while the field has
   the focus. `focused = { ... }` gives the look while the focus shows, as for other elements.
+- `secret = true` hides the text (ADR 0119): the field shows one dot for each character, and the caret and the selection are
+  placed among the dots. A word move covers the whole text. Ctrl+C and Ctrl+X do nothing in it; a paste still works. `on_change`
+  still gets the text, since the program owns it. The inspector shows the dots, and
+  `<secret text>` wherever else an answer would hold the text. The limits:
+  - With `secret = false`, as a button "show password" sets it, the text is shown and copied as in any field.
+  - The text is hidden while a secret field holds it. When the field is gone or empty, a state, a log line or a fake log that
+    still has the text shows it. So empty the state as soon as the text is used, and never `print` the text.
+  - A changed text (reversed, encoded, split) is not recognised, and of a text under 4 characters only an equal one is.
+  - The answer of `call` is what the program returns; it is not changed. The output of the program is not changed either.
+  - A `Text` that shows the secret has it on the screen and in a picture. The number of characters is always visible.
+  - The bar's password line of a new network (`examples/bar/control.kl`, #303) is an example: one state holds the password while
+    the line is open, and it is emptied when the join gets it, at Cancel, at Escape, and when the page or the panel closes.
 - A field is one line of its font plus its padding, also in a column that is too low for it (a `height` or `min_height`
   of its own changes that). It is 200 px wide when nothing else gives a width (`width`, or `align_self = Stretch` in a
   column). A longer text is cut at the padding, with no ellipsis; the field moves the text so that the cursor stays in

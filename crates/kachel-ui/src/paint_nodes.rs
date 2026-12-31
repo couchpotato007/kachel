@@ -1,6 +1,7 @@
 //! Paints a render tree on a surface (SPEC 10.5, ADR 0033): every node draws its paint stack, its box and its text.
 
 use super::*;
+use crate::field::{shown, shown_at};
 use crate::raster::Rasters;
 
 /// Paints the tree in order (SPEC 10.5): every built-in element paints its paint stack (`paint`), with corners of its
@@ -116,7 +117,9 @@ fn paint_field(node: &Node, painter: &mut Painter, c: &Computed, opacity: f32, p
     let b = node.painted;
     let s = node.paint_scale;
     let field = node.field.clone().unwrap_or_default();
-    let text: &str = &field.text;
+    // A secret field shows a dot for each cluster (ADR 0119): the caret and the selection are placed among the dots.
+    let shown = shown(&field.text, field.secret);
+    let text: &str = &shown;
     let (x, y) = (b.x + c.padding[3] * s, b.y + c.padding[0] * s);
     let w = (b.w - (c.padding[1] + c.padding[3]) * s).max(0.0);
     let h = (b.h - (c.padding[0] + c.padding[2]) * s).max(0.0);
@@ -131,8 +134,8 @@ fn paint_field(node: &Node, painter: &mut Painter, c: &Computed, opacity: f32, p
         stops.iter().find(|(at, _)| *at == byte).or(stops.last()).map_or(0.0, |&(_, at)| at)
     };
     if let (true, Some(range)) = (node.focused, field.selection()) {
-        let from = x + place(range.start) - field.offset * s;
-        let to = x + place(range.end) - field.offset * s;
+        let from = x + place(shown_at(&field.text, field.secret, range.start)) - field.offset * s;
+        let to = x + place(shown_at(&field.text, field.secret, range.end)) - field.offset * s;
         let color = c.selection_color.unwrap_or_else(|| {
             let [r, g, bl, a] = c.color;
             [r, g, bl, (f32::from(a) * SELECTION_ALPHA).round() as u8]
@@ -150,7 +153,7 @@ fn paint_field(node: &Node, painter: &mut Painter, c: &Computed, opacity: f32, p
         painter.text_in(face, system, text, x - shift, y, size, c.font_weight, scaled(c.color, opacity), None);
     }
     if node.focused {
-        let at = place(field.cursor);
+        let at = place(shown_at(&field.text, field.secret, field.cursor));
         let cursor_x = (x + at - field.offset * s).min(x + w - s);
         let color = c.cursor_color.unwrap_or(c.color);
         painter.rect(cursor_x, y, s, kachel_render::line_height(size), 0.0, scaled(color, opacity));
@@ -569,7 +572,12 @@ mod tests {
     fn a_focused_text_field_draws_its_caret_at_the_cursor() {
         let field = |focused: bool| {
             let data = Arc::new(NodeData {
-                kind: Kind::TextField { text: "ab".into(), placeholder: String::new(), autofocus: false },
+                kind: Kind::TextField {
+                    text: "ab".into(),
+                    placeholder: String::new(),
+                    autofocus: false,
+                    secret: false,
+                },
                 look: Look::default(),
                 id: None,
                 handlers: Handlers::default(),
@@ -579,7 +587,8 @@ mod tests {
             node.painted = node.bounds;
             let computed = Computed { text_size: 16.0, padding: [5.0; 4], color: RED, ..style::NONE };
             node.folded = Some(style::Folded { computed, inherited: Vec::new(), inherit: style::Inherit::default() });
-            node.field = Some(Field { text: "ab".into(), cursor: 2, anchor: 2, offset: 0.0, pending: false });
+            node.field =
+                Some(Field { text: "ab".into(), cursor: 2, anchor: 2, offset: 0.0, pending: false, secret: false });
             node.focused = focused;
             node
         };
@@ -602,7 +611,7 @@ mod tests {
     #[test]
     fn a_text_field_paints_the_text_its_state_shows() {
         let data = Arc::new(NodeData {
-            kind: Kind::TextField { text: "ab".into(), placeholder: String::new(), autofocus: false },
+            kind: Kind::TextField { text: "ab".into(), placeholder: String::new(), autofocus: false, secret: false },
             look: Look::default(),
             id: None,
             handlers: Handlers::default(),
@@ -612,7 +621,8 @@ mod tests {
         node.painted = node.bounds;
         let computed = Computed { text_size: 16.0, padding: [5.0; 4], color: RED, ..style::NONE };
         node.folded = Some(style::Folded { computed, inherited: Vec::new(), inherit: style::Inherit::default() });
-        node.field = Some(Field { text: "abc".into(), cursor: 3, anchor: 3, offset: 0.0, pending: true });
+        node.field =
+            Some(Field { text: "abc".into(), cursor: 3, anchor: 3, offset: 0.0, pending: true, secret: false });
         node.focused = true;
         let carets: Vec<[f32; 4]> = painted(&node)
             .commands
@@ -626,6 +636,45 @@ mod tests {
         assert_eq!(carets, vec![[15.0 + width, 25.0, 1.0, 20.0]], "the caret is at the end of the shown text");
     }
 
+    /// A secret `TextField` paints one dot for each character of its text and not the text; its caret is at the place of
+    /// the cursor among the dots (ADR 0119, point 2).
+    #[test]
+    fn a_secret_text_field_paints_dots_and_its_caret_among_them() {
+        let data = Arc::new(NodeData {
+            kind: Kind::TextField { text: "abc".into(), placeholder: String::new(), autofocus: false, secret: true },
+            look: Look::default(),
+            id: None,
+            handlers: Handlers::default(),
+        });
+        let mut node = Node::new(Arc::from("0"), data, Vec::new());
+        node.bounds = Bounds { x: 10.0, y: 20.0, w: 200.0, h: 30.0 };
+        node.painted = node.bounds;
+        let computed = Computed { text_size: 16.0, padding: [5.0; 4], color: RED, ..style::NONE };
+        node.folded = Some(style::Folded { computed, inherited: Vec::new(), inherit: style::Inherit::default() });
+        node.field =
+            Some(Field { text: "abc".into(), cursor: 2, anchor: 2, offset: 0.0, pending: false, secret: true });
+        node.focused = true;
+        let commands = painted(&node).commands;
+        let texts: Vec<String> = commands
+            .iter()
+            .filter_map(|c| match c {
+                Command::Text { text, .. } => Some(text.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(texts, vec![crate::field::DOT.repeat(3)], "three dots, not the text");
+        let carets: Vec<[f32; 4]> = commands
+            .iter()
+            .filter_map(|c| match c {
+                Command::Rect { rect, color, .. } if rect[2] == 1.0 && *color == RED => Some(*rect),
+                _ => None,
+            })
+            .collect();
+        let width =
+            kachel_render::text_size(&mut kachel_render::font_system(), &crate::field::DOT.repeat(2), 16.0, 400).0;
+        assert_eq!(carets, vec![[15.0 + width, 25.0, 1.0, 20.0]], "behind two of the dots");
+    }
+
     /// A selection of a focused `TextField` is a rectangle behind the text, from the place of its start to the place of
     /// its end, in the text colour at 30 % of its alpha; `selection_color` replaces that colour, and without the focus
     /// there is none (ADR 0101, #255, point 7).
@@ -633,7 +682,12 @@ mod tests {
     fn a_selection_paints_a_rectangle_behind_the_text() {
         let field = |focused: bool, selection_color: Option<[u8; 4]>| {
             let data = Arc::new(NodeData {
-                kind: Kind::TextField { text: "abc".into(), placeholder: String::new(), autofocus: false },
+                kind: Kind::TextField {
+                    text: "abc".into(),
+                    placeholder: String::new(),
+                    autofocus: false,
+                    secret: false,
+                },
                 look: Look::default(),
                 id: None,
                 handlers: Handlers::default(),
@@ -643,7 +697,8 @@ mod tests {
             node.painted = node.bounds;
             let computed = Computed { text_size: 16.0, padding: [5.0; 4], color: RED, selection_color, ..style::NONE };
             node.folded = Some(style::Folded { computed, inherited: Vec::new(), inherit: style::Inherit::default() });
-            node.field = Some(Field { text: "abc".into(), cursor: 2, anchor: 0, offset: 0.0, pending: false });
+            node.field =
+                Some(Field { text: "abc".into(), cursor: 2, anchor: 0, offset: 0.0, pending: false, secret: false });
             node.focused = focused;
             node
         };

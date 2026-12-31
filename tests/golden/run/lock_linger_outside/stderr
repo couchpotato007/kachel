@@ -1,0 +1,2 @@
+panic[E0518]: lock.linger: this program does not run as a lock (use `kachel lock`)
+  at kachel/lock.linger (kachel/lock/lock.kl:20:3)

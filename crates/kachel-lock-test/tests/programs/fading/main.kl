@@ -1,0 +1,30 @@
+import "kachel/lock"
+
+-- A lock program whose whole screen fades out while a granted check leaves (ADR 0117): what is seen through it is black.
+state typed = ""
+state leaving = false
+
+fn grant()
+  leaving = true
+  lock.linger(1s)
+end
+
+fn start(t: string)
+  lock.check(t, fn(r)
+    match r
+      Ok(_) => grant()
+      Err(_) => do typed = "" end
+    end
+  end)
+end
+
+component Screen({output})
+  Column { id = "lock-{output}", align = Center, justify = Center, paint = [Fill(#3b7a57)],
+    opacity = if leaving then 0.0 else 1.0 end ~ Ease(100ms),
+    TextField { id = "lock-field", autofocus = true, secret = true, color = #eceff4, width = 240px, text = typed,
+      on_change = fn(t) typed = t end, on_submit = fn(t) start(t) end } }
+end
+
+pub fn main()
+  lock.screen(fn(o) Screen { output = o.name } end)
+end

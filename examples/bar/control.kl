@@ -1,0 +1,1349 @@
+import "kachel/audio"
+import "kachel/brightness"
+import "kachel/niri"
+import "kachel/notifications"
+import "bluetooth"
+import "network"
+import "power"
+import "session"
+import "stages"
+import "std/array"
+import "std/color"
+import "std/math"
+import "std/option"
+import "std/str"
+import "std/time"
+import "theme"
+
+-- The control center of the example bar (#300): one panel for the switches of the machine, opened by a button between the
+-- bell and the clock, by a click on the battery, by the network button, or by `kachel call control toggle`. Its first page
+-- holds the battery, the tiles (do not disturb, "Keep awake", the Wi-Fi or the network, Bluetooth and the power profile), the
+-- sliders of the sound and the brightness, and the session buttons. The power tile opens the page of the power profiles, the
+-- Wi-Fi tile the page of the networks (#301, `network/network.kl`). A session button with a question asks for its second
+-- click; the question goes away after 4 s, as the forget button's does. The panel reads everything from its sources, so a
+-- change made by another program shows at once.
+
+-- The width of the card, and of its inner row (the card's padding of 12 px on each side).
+let control_w = 340
+let control_inner_w = 316
+-- A tile is 154 px wide, two in a row with a gap of 8 px; its part that opens a page is 28 px of it.
+let control_tile_w = 154
+let control_tile_h = 44
+let control_open_w = 28
+-- The line of a slider: the inner width less the mute or the sun (24 px), its gap (8 px), the gap to the percentage (8 px) and
+-- the percentage (40 px).
+let control_line_w = 236
+let control_session_h = 28
+-- The list of the profiles scrolls above this height.
+let control_list_h = 320
+
+-- The time a question waits for its second click.
+let control_ask_hold = 4000ms
+
+-- The networks are scanned at once when the page opens, and then every 15 s while it is open (#301).
+let network_scan_every = 15000ms
+
+-- The output whose control center is open (None when none is): one panel at a time, as the sound panel is.
+state control_open_on: Option[string] = None
+-- The page of the panel: "" for the tiles, "power" for the list of the power profiles.
+state control_page: string = ""
+-- The session button that waits for its second click ("" for none).
+state control_ask: string = ""
+-- The number of the newest question: a timer clears a question only when it is still the newest one.
+state control_n: int = 0
+-- What the panel shows of an error of its last action (empty when there is none).
+state control_problem: string = ""
+-- The network whose line of buttons is open ("" for none, #301).
+state network_more: string = ""
+-- The number of the newest opening of the network page: a scan loop of an older opening stops (#301).
+state network_scan_n: int = 0
+-- The network whose password line is open ("" for none, #303). The line also opens again after a failure with a password.
+state network_join: string = ""
+-- The password that is typed, as ONE state: it is emptied when it is handed to `join`, at Cancel, when another line opens,
+-- when the page or the panel closes, and at Escape (#303). Never printed.
+state network_password: string = ""
+-- The number of the newest join of the page: the answer of an older join (cancelled, or replaced) is ignored (#303).
+state network_join_n: int = 0
+-- The device whose line of buttons ("...") is open on the Bluetooth page ("" for none, #304).
+state bluetooth_more: string = ""
+-- The text below the row `network_note_name` (a join refused here, or a network that is not supported) (#303).
+state network_note_name: string = ""
+state network_note: string = ""
+
+--- The password line of a network closes, and the password goes with it (#303).
+fn network_password_close()
+  network_join = ""
+  network_password = ""
+  network_note_name = ""
+  network_note = ""
+end
+
+--- The control center is closed, and everything it keeps (its page, its question, its error) is reset.
+fn control_close()
+  control_open_on = None
+  control_page = ""
+  control_ask = ""
+  control_problem = ""
+  network_more = ""
+  bluetooth_more = ""
+  bluetooth.stop_search()
+  network_password_close()
+end
+
+--- Opens the control center on `output`. The history, the sound panel, the launcher and the clipboard history close: one
+--- panel at a time (the bar watches them, `main.kl`).
+fn control_open(output: string)
+  if output != "" then
+    close_history()
+    sound_open_on = None
+    sound_problem = ""
+    launching = None
+    clip_open = None
+    control_open_on = Some(output)
+    control_go("")
+  end
+end
+
+--- Opens the control center on `output` at its page `page` (the network button opens "network", #301).
+fn control_open_page(output: string, page: string)
+  if output != "" then
+    control_open(output)
+    control_go(page)
+  end
+end
+
+--- The sound panel, the history, the launcher or the clipboard history is open: the control center closes. Run when one of
+--- them changes; the control center's own opening clears all four, so it does not close itself.
+fn control_close_for_other()
+  if option.is_some(sound_open_on) or option.is_some(history_on) or option.is_some(launching) or option.is_some(clip_open) then
+    control_close()
+  end
+end
+
+--- Whether the control center is open on `output`.
+fn control_shown_on(output: string): bool
+  option.unwrap_or(option.map(control_open_on, fn(o) o == output end), false)
+end
+
+--- `kachel call control toggle`: opens the control center on the focused output, or closes it when it is open.
+pub fn control_toggle()
+  match control_open_on
+    Some(_) => control_close()
+    None => control_open(option.unwrap_or(option.or_else(focused_output(), fn() option.map(array.first(niri.outputs), fn(o) o.name end) end), ""))
+  end
+end
+
+-- The symbol of a lock in the 10 x 12 px box: a body, and a shackle above it.
+fn lock_shape(input, p: {color: Vec4}): Vec4
+  let q = input.pos - input.size / 2.0
+  let body = box_cover(q, 0.0, 2.5, 5.0, 3.5)
+  let shackle = max(box_cover(q, 0.0, -5.0, 3.0, 1.0), max(box_cover(q, -2.5, -3.5, 0.5, 2.5), box_cover(q, 2.5, -3.5, 0.5, 2.5)))
+  p.color * max(body, shackle)
+end
+
+-- The symbol of the button: two horizontal sliders, each a bar with a knob, in the 14 px box. The bars are 2 px high and the
+-- knobs 4 px wide, all edges on whole pixels, so the strokes stay sharp at every scale.
+fn control_shape(input, p: {color: Vec4}): Vec4
+  let q = input.pos - input.size / 2.0
+  let bar1 = max(max(-6.0 - q.x, q.x - 6.0), max(-4.0 - q.y, q.y + 2.0))
+  let knob1 = max(max(-5.0 - q.x, q.x + 2.0), max(-5.0 - q.y, q.y + 1.0))
+  let bar2 = max(max(-6.0 - q.x, q.x - 6.0), max(2.0 - q.y, q.y - 4.0))
+  let knob2 = max(max(1.0 - q.x, q.x - 4.0), max(1.0 - q.y, q.y - 5.0))
+  let d = min(min(bar1, knob1), min(bar2, knob2))
+  p.color * math.clamp(0.5 - d, 0.0, 1.0)
+end
+
+--- Shows the error of an action in the panel.
+fn control_show(reason: string)
+  control_problem = reason
+end
+
+--- The answer of a set of the sound or the brightness: a refusal is shown in the panel, a success empties it.
+fn control_result(r: Result[(), string])
+  control_problem = match r
+    Ok(_) => ""
+    Err(reason) => reason
+  end
+end
+
+--- One way to ask twice (#300, #301): the first call with `key` asks, and keeps the question for `control_ask_hold`; a call with the
+--- same key while it waits is the second one, which takes the question away and answers `true`. A question clears after the hold
+--- unless a later one replaced it.
+fn control_question(what: string): bool
+  if control_ask == what then
+    control_ask = ""
+    true
+  else
+    control_ask = what
+    control_n = control_n + 1
+    let n = control_n
+    time.after(control_ask_hold, fn()
+      if control_n == n then control_ask = "" end
+    end)
+    false
+  end
+end
+
+--- A click on a session button (`suspend`, `log_out`, `restart`, `power_off`): "suspend" acts at once, the others ask first.
+--- Their answer goes to `control_answered`.
+fn control_session(name: string)
+  control_problem = ""
+  if name == "suspend" then
+    control_ask = ""
+    power.suspend(control_answered)
+  elseif control_question(name) then
+    power.run_session(name, control_answered)
+  end
+end
+
+--- The answer of a session action: the panel closes on success. A refusal is shown in the panel, or printed when the panel
+--- is closed by now, as the power package prints it.
+fn control_answered(r: Result[(), string])
+  match r
+    Ok(_) => control_close()
+    Err(reason) => if option.is_some(control_open_on) then control_show(reason) else print("power: {reason}") end
+  end
+end
+
+--- A question goes away, on a click on another tile or session button, and on a page change.
+fn control_clear_ask()
+  control_ask = ""
+end
+
+--- Shows the page `page` ("" for the tiles, "power" for the profiles, "network" for the networks). A change of page takes the
+--- question and the open line of a network away. The page of the networks scans at once, and then every 15 s while it is shown.
+fn control_go(page: string)
+  control_ask = ""
+  control_problem = ""
+  network_more = ""
+  if page != "bluetooth" then bluetooth.stop_search() end
+  bluetooth_more = ""
+  control_page = page
+  network_password_close()
+  if page == "network" then
+    network_scan_n = network_scan_n + 1
+    network_scan_tick(network_scan_n)
+  end
+end
+
+--- One scan of the network page, and the next one in 15 s. A loop stops when the page is shown no more, or when a newer opening
+--- of it has started.
+fn network_scan_tick(n: int)
+  if control_page == "network" and network_scan_n == n then
+    network.scan()
+    time.after(network_scan_every, fn() network_scan_tick(n) end)
+  end
+end
+
+--- The back button and Escape: the page goes back to the tiles.
+fn control_back()
+  control_go("")
+end
+
+--- The keys of the panel: Escape takes a waiting question away, then an open line of a network, then a page goes back to the
+--- tiles, else the panel closes (`on_dismiss`). The answer says whether the key was used.
+fn control_key(name: string): bool
+  if name != "Escape" then
+    false
+  elseif control_page == "bluetooth" and option.is_some(bluetooth.pairing()) then
+    bluetooth.refuse()
+    true
+  elseif control_ask != "" then
+    control_ask = ""
+    true
+  elseif network_join != "" or (control_page == "network" and network_password_problem_any()) then
+    network_line_close()
+    true
+  elseif network_more != "" then
+    network_more = ""
+    true
+  elseif array.any(bluetooth.devices(), fn(d) d.path == bluetooth_more end) then
+    bluetooth_more = ""
+    true
+  elseif control_page != "" then
+    control_back()
+    true
+  else
+    false
+  end
+end
+
+--- The power profiles are gone: the page of them goes back to the tiles.
+fn control_profiles_changed(n: int)
+  if n == 0 and control_page == "power" then control_back() end
+end
+
+--- Sets the power profile `name`; a refusal is shown in the panel.
+fn control_set_profile(name: string)
+  control_problem = ""
+  power.set_profile(name, control_result)
+end
+
+--- The power profile as the tile and the list name it: the words of the profile, and its name as it is when it is unknown.
+fn control_profile_words(name: string): string
+  match name
+    "power-saver" => "Power saver"
+    "balanced" => "Balanced"
+    "performance" => "Performance"
+    _ => name
+  end
+end
+
+--- The battery as its detail line: the time left when UPower knows it, and the state in words.
+fn control_battery_detail(b: power.Battery): string
+  let t = battery_left(b)
+  match power.state_word(b)
+    "charging" => if t != "" then "Charging, {t} to full" else "Charging" end
+    "discharging" => if t != "" then "{t} left" else "On battery" end
+    "full" => "Full"
+    _ => "Plugged in"
+  end
+end
+
+--- Sets the volume of the device `id`, and the answer of the set.
+fn control_set_volume(id: int, v: float)
+  control_result(audio.set_volume(id, v))
+end
+
+--- One step of the volume of the device `id`, from its volume now (up for `true`).
+fn control_step_volume(id: int, up: bool)
+  match sound_now(id)
+    Some(d) => control_result(audio.set_volume(id, sound_step(d.volume, up)))
+    None => ()
+  end
+end
+
+--- Flips the mute of the device `id`, from its state now.
+fn control_mute(id: int)
+  match sound_now(id)
+    Some(d) => control_result(audio.set_muted(id, not d.muted))
+    None => ()
+  end
+end
+
+--- Sets the backlight `name` (of `levels` levels) to `v`, held to its floor: a drag to the left end sets the floor, not 0.
+fn control_set_brightness(name: string, levels: int, v: float)
+  brightness.set(name, max(v, bri_floor(levels)), control_result)
+end
+
+--- One step of the backlight of the first display, 5 % up or down, as the keys of the brightness call take it.
+fn control_step_brightness(up: bool)
+  match brightness.display()
+    Some(d) => bri_move(d, if up then 5 else -5 end, control_result)
+    None => ()
+  end
+end
+
+--- The battery as a row of the first page: the symbol, the percentage and the detail.
+component ControlBattery({})
+  derived b = power.battery()
+  derived pct = option.unwrap_or(option.map(b, fn(x) x.percent end), 0)
+  derived fill = option.unwrap_or(option.map(b, fn(x) float(x.percent) / 100.0 end), 0.0)
+  derived charging = option.unwrap_or(option.map(b, fn(x) power.is_charging(x) end), false)
+  derived urgent = option.unwrap_or(option.map(b, fn(x) power.is_low(x) end), false)
+  derived detail = option.unwrap_or(option.map(b, control_battery_detail), "")
+  Row {
+    id = "control-battery", gap = 8px, align = Center,
+    Box {
+      id = "control-battery-symbol", width = pix(battery_width_px), height = pix(battery_height_px),
+      paint = [Shader(battery_shape, {color = if urgent then theme.colors.urgent else theme.colors.text end,
+        fill = fill, bolt = if charging then 1.0 else 0.0 end})] ~ theme.glide,
+    },
+    Text { id = "control-battery-label", text = "{pct}%", size = 12px, min_width = pix(34),
+      color = theme.colors.text ~ theme.glide },
+    Text { id = "control-battery-detail", text = detail, size = 12px, color = theme.colors.quiet ~ theme.glide },
+  }
+end
+
+--- A tile: a part that presses (`id`, lit with the accent when `on`), and with `open` a part at its right that opens a page.
+--- Both parts are stops of the Tab order and have a hover look of their own.
+component ControlTile({id, title, detail, on, press, open})
+  derived has_open = option.is_some(open)
+  derived fill = if on then theme.colors.accent else theme.colors.button end
+  derived hover_fill = if on then color.lighter(theme.colors.accent, 0.12) else color.lighter(theme.colors.button, 0.12) end
+  derived fg = if on then theme.colors.on_accent else theme.colors.text end
+  derived fg_quiet = if on then theme.colors.on_accent else theme.colors.quiet end
+  Row {
+    height = pix(control_tile_h), gap = 2px,
+    Box {
+      id = id, width = pix(if has_open then control_tile_w - control_open_w - 2 else control_tile_w end), height = pix(control_tile_h),
+      padding_x = 10px, justify = Center, radius = 6px, focusable = true,
+      paint = [Fill(fill)] ~ theme.glide,
+      hover = { paint = [Fill(hover_fill)] },
+      focused = { paint = [Border(2px, theme.colors.text)] },
+      on_click = fn()
+        control_clear_ask()
+        press()
+      end,
+      Text { id = "{id}-title", text = title, size = 12px, weight = 700, color = fg ~ theme.glide },
+      Text { id = "{id}-detail", text = detail, size = 11px, color = fg_quiet ~ theme.glide },
+    },
+    if has_open then
+      Box {
+        id = "{id}-open", width = pix(control_open_w), height = pix(control_tile_h), justify = Center, align = Center,
+        radius = 6px, focusable = true,
+        paint = [Fill(fill)] ~ theme.glide,
+        hover = { paint = [Fill(hover_fill)] },
+        focused = { paint = [Border(2px, theme.colors.text)] },
+        on_click = fn()
+          control_clear_ask()
+          match open
+            Some(f) => f()
+            None => ()
+          end
+        end,
+        Text { id = "{id}-arrow", text = "›", size = 16px, color = fg ~ theme.glide },
+      }
+    end,
+  }
+end
+
+--- A button of a row `w` px wide, `h` px high: its label, lit as the urgent colour while `asking` (it waits for its second click).
+--- The four session buttons of a row share the inner width: 74, 75, 74 and 75 px with gaps of 6 px make the 316 px of it. A
+--- button of a network line (#301) is the same.
+component ControlButton({id, label, w, asking, press})
+  derived fill = if asking then theme.colors.urgent else theme.colors.button end
+  derived hover_fill = if asking then color.lighter(theme.colors.urgent, 0.12) else color.lighter(theme.colors.button, 0.12) end
+  Box {
+    id = id, width = pix(w), height = pix(control_session_h), radius = 4px, justify = Center, align = Center,
+    focusable = true,
+    paint = [Fill(fill)] ~ theme.glide,
+    hover = { paint = [Fill(hover_fill)] },
+    focused = { paint = [Border(2px, theme.colors.text)] },
+    on_click = fn() press() end,
+    Text { id = "{id}-label", text = label, size = 12px,
+      color = if asking then theme.colors.on_accent else theme.colors.text end ~ theme.glide },
+  }
+end
+
+--- A session button `w` px wide: its label, or "Sure?" while it waits for its second click.
+component ControlSession({id, name, label, w})
+  derived asking = control_ask == name
+  ControlButton { id = id, label = if asking then "Sure?" else label end, w = w, asking = asking,
+    press = fn() control_session(name) end }
+end
+
+--- The button "Lock": the control center closes, and the session is locked at once, without a question (#310).
+fn control_lock()
+  control_close()
+  session.lock_session()
+end
+
+--- The button "Settings": the control center closes, and the settings window opens (#306, `preferences.kl`).
+fn control_settings()
+  control_close()
+  preferences_show()
+end
+
+--- The sound of the default output: a heading, and its slider with the mute; without an output, the reason in its place.
+component ControlSound({})
+  derived out = audio.output()
+  derived sid = option.unwrap_or(option.map(out, fn(d) d.id end), 0)
+  derived vol = option.unwrap_or(option.map(out, fn(d) d.volume end), 0.0)
+  derived muted = option.unwrap_or(option.map(out, fn(d) d.muted end), false)
+  Column { gap = 4px,
+    Text { text = "Sound", size = 12px, weight = 700, color = theme.colors.quiet ~ theme.glide },
+    if option.is_some(out) then
+      Slider { prefix = "control", part = "sound", volume = vol, muted = muted, symbol = "mute", line_w = control_line_w,
+        on_set = fn(v) control_set_volume(sid, v) end,
+        on_step = fn(up) control_step_volume(sid, up) end,
+        on_mute = fn() control_mute(sid) end }
+    else
+      Text { id = "control-sound-away", text = sound_missing("output"), size = 12px, color = theme.colors.text ~ theme.glide }
+    end,
+  }
+end
+
+--- The brightness of the first display: a heading, and its slider with the sun.
+component ControlBrightness({})
+  derived d = brightness.display()
+  derived name = option.unwrap_or(option.map(d, fn(x) x.name end), "")
+  derived levels = option.unwrap_or(option.map(d, fn(x) x.levels end), 1)
+  derived val = option.unwrap_or(option.map(d, fn(x) x.value end), 0.0)
+  Column { gap = 4px,
+    Text { text = "Brightness", size = 12px, weight = 700, color = theme.colors.quiet ~ theme.glide },
+    Slider { prefix = "control", part = "brightness", volume = val, muted = false, symbol = "sun", line_w = control_line_w,
+      on_set = fn(v) control_set_brightness(name, levels, v) end,
+      on_step = fn(up) control_step_brightness(up) end,
+      on_mute = fn()() end },
+  }
+end
+
+--- The header of a page: the back button "‹" and the title.
+component ControlHeader({title})
+  Row { gap = 8px, align = Center,
+    Box {
+      id = "control-back", width = pix(24), height = pix(22), radius = 4px, justify = Center, align = Center,
+      focusable = true,
+      paint = [Fill(theme.colors.button)] ~ theme.glide,
+      hover = { paint = [Fill(color.lighter(theme.colors.button, 0.12))] },
+      focused = { paint = [Border(2px, theme.colors.text)] },
+      on_click = fn() control_back() end,
+      Text { text = "‹", size = 14px, color = theme.colors.text ~ theme.glide },
+    },
+    Text { id = "control-title", text = title, size = 13px, weight = 700, color = theme.colors.text ~ theme.glide },
+  }
+end
+
+--- A profile of the list: its words, bold and accent when it is the active one. A click makes it the active one.
+component ControlProfileRow({name})
+  derived active = option.unwrap_or(option.map(power.profile(), fn(p) p == name end), false)
+  Row {
+    id = "control-profile-{name}", height = pix(26), align = Center, align_self = Stretch, padding_x = 8px, radius = 4px,
+    focusable = true,
+    hover = { paint = [Fill(color.lighter(theme.colors.button, 0.12))] },
+    focused = { paint = [Border(2px, theme.colors.text)] },
+    on_click = fn() control_set_profile(name) end,
+    Text { text = control_profile_words(name), size = 12px, weight = if active then 700 else 400 end,
+      color = if active then theme.colors.accent else theme.colors.text end ~ theme.glide },
+  }
+end
+
+--- The Bluetooth tile's detail: blocked, off, "On" with no device connected, the name of the one connected, or the count.
+fn bluetooth_detail(): string
+  let c = array.filter(bluetooth.devices(), fn(d) d.connected end)
+  if bluetooth.blocked() then
+    "Blocked"
+  elseif not bluetooth.on() then
+    "Off"
+  elseif len(c) == 0 then
+    "On"
+  elseif len(c) == 1 then
+    c[0].name
+  else
+    "{len(c)} connected"
+  end
+end
+
+--- The problem of the last Bluetooth action for the device `path`; `""` for the adapter (below the heading of the page).
+fn bluetooth_problem_for(path: string): string
+  match bluetooth.problem()
+    Some(p) => if p.subject == path then p.text else "" end
+    None => ""
+  end
+end
+
+--- The last part of a device path (`dev_AA` of `/org/bluez/hci0/dev_AA`): the id of its row.
+fn last_segment(path: string): string
+  let i = last_slash(path, str.len(path) - 1)
+  if i < 0 then path else str.slice(path, i + 1, str.len(path)) end
+end
+
+fn last_slash(path: string, i: int): int
+  if i < 0 then
+    -1
+  elseif str.slice(path, i, i + 1) == "/" then
+    i
+  else
+    last_slash(path, i - 1)
+  end
+end
+
+--- The result of a Bluetooth action: the page shows its failures from `bluetooth.problem()`, so the answer is not read here.
+fn bluetooth_answered(r: Result[(), string])
+  match r
+    Ok(_) => ()
+    Err(_) => ()
+  end
+end
+
+--- Switches the adapter on or off, from its state now; a switch that is blocked does nothing. The tile shows a failure in the
+--- panel (`control_result`), the page below its heading.
+fn bluetooth_toggle(answered: fn(Result[(), string]) -> ())
+  control_clear_ask()
+  bluetooth_more = ""
+  if not bluetooth.blocked() then
+    bluetooth.set_on(not bluetooth.on(), answered)
+  end
+end
+
+--- Starts the search, or stops it when it runs.
+fn bluetooth_search_toggle()
+  control_clear_ask()
+  bluetooth_more = ""
+  if bluetooth.searching() then bluetooth.stop_search() else bluetooth.search() end
+end
+
+--- A click on a device row: a known one that is not connected connects; a connected one does nothing (its line has the
+--- Disconnect), so one careless click cannot cut off a keyboard or a mouse.
+fn bluetooth_pick(d: bluetooth.Device)
+  control_clear_ask()
+  bluetooth_more = ""
+  if d.known and not d.connected and not d.busy then bluetooth.connect(d.path, bluetooth_answered) end
+end
+
+--- The "..." of a device: its line of buttons opens, or closes when it is open.
+fn bluetooth_more_toggle(path: string)
+  control_clear_ask()
+  bluetooth_more = if bluetooth_more == path then "" else path end
+end
+
+--- Remove: the first click asks ("Sure?"), the second removes the device (`RemoveDevice`, with its path).
+fn bluetooth_remove(path: string)
+  if control_question("remove:{path}") then
+    bluetooth_more = ""
+    bluetooth.remove(path, bluetooth_answered)
+  end
+end
+
+fn bluetooth_disconnect(path: string)
+  control_clear_ask()
+  bluetooth_more = ""
+  bluetooth.disconnect(path, bluetooth_answered)
+end
+
+fn bluetooth_connect(path: string)
+  control_clear_ask()
+  bluetooth_more = ""
+  bluetooth.connect(path, bluetooth_answered)
+end
+
+--- BlueZ is gone or the adapter with it: the page of Bluetooth goes back to the tiles.
+fn bluetooth_presence(present: bool)
+  if not present and control_page == "bluetooth" then control_back() end
+end
+
+--- The Bluetooth page is shown on an open panel: the watch in `main.kl` opens or closes the agent with it (#305).
+fn control_bluetooth_shown(): bool
+  control_page == "bluetooth" and option.is_some(control_open_on)
+end
+
+--- The agent of the Bluetooth page: it is open while the page is shown, and closed when the page goes (every way out).
+fn control_bluetooth_agent(shown: bool)
+  if shown then bluetooth.open_agent() else bluetooth.close_agent() end
+end
+
+--- A click on a new device: it is paired (the question of the agent comes on the page, below its row).
+fn bluetooth_pair_pick(d: bluetooth.Device)
+  control_clear_ask()
+  bluetooth_more = ""
+  if not d.known then bluetooth.pair(d.path, bluetooth_answered) end
+end
+
+--- Whether the pairing of ours is the device `path`.
+fn pairing_is(path: string): bool
+  option.unwrap_or(option.map(bluetooth.pairing(), fn(p) p.path == path end), false)
+end
+
+-- The Wi-Fi tile's detail: the network it is connected to, its join, or what keeps it from one (#301).
+fn network_wifi_detail(): string
+  if network.wifi_blocked() then
+    "Blocked by a switch"
+  elseif not network.wifi_on() then
+    "Off"
+  else
+    match network.link()
+      Some(network.Joining(name)) => "Joining {name}"
+      Some(network.Wifi(w)) => w.name
+      _ => "Not connected"
+    end
+  end
+end
+
+--- The tile of a machine without a Wi-Fi adapter: the cable, when it is connected.
+fn network_cable_detail(): string
+  match network.link()
+    Some(network.Cable) => "Cable"
+    _ => "Not connected"
+  end
+end
+
+--- Switches Wi-Fi on or off, from its state now; a switch that is blocked does nothing. A refusal is shown in the panel.
+fn network_toggle_wifi()
+  control_clear_ask()
+  control_problem = ""
+  if not network.wifi_blocked() then
+    network.set_wifi(not network.wifi_on(), control_result)
+  end
+end
+
+--- The text of a network the package does not join, for a click on its row (#303).
+fn unsupported_text(n: network.Network): string
+  if n.enterprise then "needs a user name, which is not supported" else "its encryption is too old" end
+end
+
+--- A click on a network row (#303): a known network that is not connected is connected; a new network that is open is
+--- joined at once; a new one with a password opens its password line; one that is not supported says why below its row.
+fn network_pick(n: network.Network)
+  control_clear_ask()
+  control_problem = ""
+  network_password_close()
+  if network_password_problem_any() then network.cancel_join() end
+  if n.known and not n.connected and not n.joining then
+    network.connect(n.name, control_result)
+  elseif not n.known and not n.joining and not n.connected then
+    network_more = ""
+    if not n.supported then
+      network_note_name = n.name
+      network_note = unsupported_text(n)
+    elseif n.min_password == 0 then
+      network_start_join(n.name, "")
+    else
+      network_join = n.name
+    end
+  end
+end
+
+--- The "..." of a known network: its line of buttons opens, or closes when it is open.
+fn network_more_toggle(name: string)
+  control_clear_ask()
+  network_password_close()
+  if network_password_problem_any() then network.cancel_join() end
+  network_more = if network_more == name then "" else name end
+end
+
+--- Whether the failure of the last action is one with a password: its line opens again (#303).
+fn network_password_problem_any(): bool
+  match network.problem()
+    Some(p) => p.password
+    None => false
+  end
+end
+
+--- Whether the password line of `name` is open: by a click, or because its last join failed with the password. Only one line
+--- is open: the one of a click goes before the one of a failure.
+fn join_open(name: string): bool
+  if network_join != "" then
+    network_join == name
+  else
+    match network.problem()
+      Some(p) => p.password and p.subject == name
+      None => false
+    end
+  end
+end
+
+--- Whether our join of `name` is running (from its call to its end).
+fn network_joining_is(name: string): bool
+  option.unwrap_or(option.map(network.joining(), fn(j) j == name end), false)
+end
+
+--- A password, or none, is a text about the password (its line opens again when it is refused here).
+fn about_password(text: string): bool
+  option.is_some(str.find(text, "password"))
+end
+
+--- Starts a join of `name` with the password (`""` for an open network). The answer of this join is the one that counts
+--- when no newer join or cancel came meanwhile.
+fn network_start_join(name: string, password: string)
+  network_join_n = network_join_n + 1
+  let n = network_join_n
+  network_password_close()
+  network.join(name, password, fn(r) network_joined(n, name, r) end)
+end
+
+--- The answer of a join: a password failure opens the line again, below its text; another refusal goes to the panel. A
+--- join that was cancelled or replaced is ignored, even when its answer ("join cancelled") comes late.
+fn network_joined(n: int, name: string, r: Result[(), string])
+  if n == network_join_n then
+    match r
+      Ok(_) => ()
+      Err(text) => if about_password(text) then
+        network_join = name
+        network_note_name = name
+        network_note = text
+      else
+        control_result(r)
+      end
+    end
+  end
+end
+
+--- Whether the typed password has the length that the network takes: Connect is quiet until then.
+fn network_password_fits(net: network.Network): bool
+  let n = str.len(network_password)
+  n >= net.min_password and n <= 64
+end
+
+--- Connect: the password is handed to `join` when it has the length the network takes; else nothing happens.
+fn network_join_connect(net: network.Network)
+  if network_password_fits(net) then network_start_join(net.name, network_password) end
+end
+
+--- Closes the password line, for its Cancel and Escape: the one of a click, else the one of a failure with its problem. A
+--- join of another network that runs goes on.
+fn network_line_close()
+  if network_join == "" and network_password_problem_any() then network.cancel_join() end
+  network_password_close()
+end
+
+--- Cancel of a running join: it is undone and its answer is ignored. The password line of another network stays.
+fn network_join_cancel()
+  network_join_n = network_join_n + 1
+  network.cancel_join()
+end
+
+--- Disconnects the Wi-Fi network; the line of buttons closes.
+fn network_disconnect()
+  network_more = ""
+  control_clear_ask()
+  control_problem = ""
+  network.disconnect(control_result)
+end
+
+--- Forgets a known network: the first click asks, the second deletes its saved connections.
+fn network_forget(name: string)
+  control_problem = ""
+  if control_question("forget:{name}") then
+    network_more = ""
+    network.forget(name, control_result)
+  end
+end
+
+--- Switches a saved VPN: a joining or an on one goes off, an off one goes on.
+fn network_set_vpn(v: network.Vpn)
+  control_clear_ask()
+  control_problem = ""
+  network.set_vpn(v.id, not (v.on or v.joining), control_result)
+end
+
+--- The problem of the last network action, when it belongs to the name `name` (a network or a VPN); else "".
+fn network_problem_text(name: string): string
+  match network.problem()
+    Some(p) => if p.subject == name then p.text else "" end
+    None => ""
+  end
+end
+
+--- Whether a network or a VPN of the lists has the name `name`.
+fn network_listed(name: string, nets: [network.Network], vpns: [network.Vpn]): bool
+  array.fold(nets, false, fn(acc, n) acc or n.name == name end)
+    or array.fold(vpns, false, fn(acc, v) acc or v.name == name end)
+end
+
+--- The problem of the last network action when its row is gone (out of range, or no longer saved): "{name}: {text}", else "".
+fn network_orphan(nets: [network.Network], vpns: [network.Vpn]): string
+  match network.problem()
+    Some(p) => if network_listed(p.subject, nets, vpns) then "" else "{p.subject}: {p.text}" end
+    None => ""
+  end
+end
+
+--- The page of the networks lost its NetworkManager: it goes back to the tiles.
+fn network_presence(present: bool)
+  if not present and control_page == "network" then
+    control_go("")
+  end
+end
+
+--- The bars of a network row: four Wi-Fi bars, `bars` of them filled.
+component NetworkBars({id, bars, quiet})
+  Box {
+    id = id, width = pix(14), height = pix(14),
+    paint = [Shader(network_shape, {color = if quiet then theme.colors.quiet else theme.colors.text end,
+      bars = float(bars), cable = 0.0, slash = 0.0})] ~ theme.glide,
+  }
+end
+
+--- The lock of a secured network: a small padlock, 10 x 12 px.
+component NetworkLock({id})
+  Box {
+    id = id, width = pix(10), height = pix(12),
+    paint = [Shader(lock_shape, {color = theme.colors.quiet})] ~ theme.glide,
+  }
+end
+
+--- The password line of a new network: a secret field (dots on the screen), Connect and Cancel. Return in the field is Connect.
+component JoinLine({net})
+  Row {
+    id = "network-join-{net.name}", gap = 6px, align = Center, padding_left = 8px, align_self = Stretch,
+    TextField {
+      id = "network-password", text = network_password, placeholder = "Password", secret = true, autofocus = true,
+      grow = 1, height = pix(control_session_h), padding_x = 6px, padding_y = 6px, radius = 4px, size = 12px,
+      color = theme.colors.text, cursor_color = theme.colors.accent,
+      selection_color = color.opacity(theme.colors.accent, 0.35),
+      paint = [Fill(theme.colors.button)] ~ theme.glide,
+      focused = { paint = [Fill(color.lighter(theme.colors.button, 0.12)), Border(1px, theme.colors.accent)] },
+      on_change = fn(t) network_password = t end,
+      on_submit = fn(t) network_join_connect(net) end,
+    },
+    Box { opacity = if network_password_fits(net) then 1.0 else 0.5 end ~ theme.glide,
+      ControlButton { id = "network-join-connect", label = "Connect", w = 74, asking = false,
+        press = fn() network_join_connect(net) end },
+    },
+    ControlButton { id = "network-join-cancel", label = "Cancel", w = 74, asking = false,
+      press = fn() network_line_close() end },
+  }
+end
+
+--- The line below a joining network: Cancel.
+component JoiningLine({net})
+  Row {
+    id = "network-joining-{net.name}", gap = 6px, align = Center, padding_left = 8px, align_self = Stretch,
+    ControlButton { id = "network-joining-cancel", label = "Cancel", w = 74, asking = false,
+      press = fn() network_join_cancel() end },
+  }
+end
+
+--- The line below a known network: Disconnect (when it is connected) and Forget, which asks first.
+component NetworkLine({net})
+  derived asking = control_ask == "forget:{net.name}"
+  Row {
+    id = "network-line-{net.name}", gap = 6px, align = Center, padding_left = 8px, align_self = Stretch,
+    if net.connected then
+      ControlButton { id = "network-disconnect-{net.name}", label = "Disconnect", w = 92, asking = false,
+        press = fn() network_disconnect() end }
+    end,
+    ControlButton { id = "network-forget-{net.name}", label = if asking then "Sure?" else "Forget" end, w = 74, asking = asking,
+      press = fn() network_forget(net.name) end },
+  }
+end
+
+--- A network of the list: its bars, its name (cut with an ellipsis), a lock when it is secured, and at its right what it is:
+--- "Connected", "Joining", or "Not supported" for an enterprise network that is not saved. A known network has a "..."
+--- part that opens its line of buttons; the problem of the last action is shown below it. An unknown network is quiet.
+component NetworkRow({net})
+  derived more_open = network_more == net.name
+  derived joining_here = network_joining_is(net.name)
+  derived line_open = not net.known and not net.connected and join_open(net.name)
+  derived problem = if network_note_name == net.name and network_note != "" then network_note else network_problem_text(net.name) end
+  derived shown = if net.connected then "Connected" elseif net.joining or joining_here then "Joining" elseif not net.supported and not net.known then "Not supported" else "" end
+  Column { align_self = Stretch, gap = 2px,
+    Row {
+      id = "network-row-{net.name}", height = pix(26), align = Center, align_self = Stretch, padding_x = 8px, gap = 8px, radius = 4px,
+      focusable = true,
+      hover = { paint = [Fill(color.lighter(theme.colors.button, 0.12))] },
+      focused = { paint = [Border(2px, theme.colors.text)] },
+      on_click = fn() network_pick(net) end,
+      NetworkBars { id = "network-bars-{net.name}", bars = net.bars, quiet = not net.known },
+      Text { id = "network-name-{net.name}", text = net.name, size = 12px, weight = if net.connected then 700 else 400 end,
+        color = if net.known then theme.colors.text else theme.colors.quiet end ~ theme.glide,
+        max_width = pix(170), min_width = 0px, shrink = 1 },
+      if net.secured then NetworkLock { id = "network-lock-{net.name}" } end,
+      Box { grow = 1, height = pix(1) },
+      if shown != "" then
+        Text { id = "network-state-{net.name}", text = shown, size = 11px,
+          color = if net.connected then theme.colors.accent else theme.colors.quiet end ~ theme.glide }
+      end,
+      if net.known then
+        Box {
+          id = "network-more-{net.name}", width = pix(22), height = pix(22), radius = 4px, justify = Center, align = Center,
+          focusable = true,
+          paint = [Fill(theme.colors.button)] ~ theme.glide,
+          hover = { paint = [Fill(color.lighter(theme.colors.button, 0.12))] },
+          focused = { paint = [Border(2px, theme.colors.text)] },
+          on_click = fn() network_more_toggle(net.name) end,
+          Text { id = "network-more-{net.name}-label", text = "…", size = 12px, color = theme.colors.text ~ theme.glide },
+        }
+      end,
+    },
+    if more_open then NetworkLine { net = net } end,
+    if joining_here then JoiningLine { net = net } end,
+    if line_open and not joining_here then JoinLine { net = net } end,
+    if problem != "" then
+      Text { id = "network-problem", text = problem, size = 12px, color = theme.colors.urgent ~ theme.glide,
+        max_width = pix(control_inner_w), min_width = 0px, shrink = 1 }
+    end,
+  }
+end
+
+--- A saved VPN: its name, and at its right "On", "Joining" or "Off". A click switches it; the problem of its last action is below.
+component VpnRow({vpn})
+  derived problem = network_problem_text(vpn.name)
+  derived shown = if vpn.on then "On" elseif vpn.joining then "Joining" else "Off" end
+  Column { align_self = Stretch, gap = 2px,
+    Row {
+      id = "vpn-row-{vpn.name}", height = pix(26), align = Center, align_self = Stretch, padding_x = 8px, gap = 8px, radius = 4px,
+      focusable = true,
+      hover = { paint = [Fill(color.lighter(theme.colors.button, 0.12))] },
+      focused = { paint = [Border(2px, theme.colors.text)] },
+      on_click = fn() network_set_vpn(vpn) end,
+      Text { text = vpn.name, size = 12px, weight = if vpn.on then 700 else 400 end, color = theme.colors.text ~ theme.glide,
+        max_width = pix(200), min_width = 0px, shrink = 1 },
+      Box { grow = 1, height = pix(1) },
+      Text { id = "vpn-state-{vpn.name}", text = shown, size = 11px,
+        color = if vpn.on then theme.colors.accent else theme.colors.quiet end ~ theme.glide },
+    },
+    if problem != "" then
+      Text { id = "network-problem", text = problem, size = 12px, color = theme.colors.urgent ~ theme.glide,
+        max_width = pix(control_inner_w), min_width = 0px, shrink = 1 }
+    end,
+  }
+end
+
+--- The page of the networks (#301): the header with the Wi-Fi switch at its right, then the list of the networks, or the reason
+--- there is none, and the VPNs when there are any.
+component ControlNetwork({})
+  derived has_wifi = network.has_wifi()
+  derived blocked = network.wifi_blocked()
+  derived wifi_on = network.wifi_on()
+  derived nets = network.networks()
+  derived vpns = network.vpns()
+  derived hover_fill = if wifi_on then color.lighter(theme.colors.accent, 0.12) else color.lighter(theme.colors.button, 0.12) end
+  derived orphan = network_orphan(nets, vpns)
+  Column { id = "control-page-network", gap = 10px, align_self = Stretch,
+    starting = { opacity = 0.0, translate_x = 24px },
+    exiting = { opacity = 0.0, translate_x = 24px },
+    translate_x = 0px ~ Ease(180ms), opacity = 1.0 ~ Ease(180ms),
+    Row { align_self = Stretch, justify = Between, align = Center,
+      ControlHeader { title = "Network" },
+      if has_wifi then
+        Box {
+          id = "network-switch", width = pix(44), height = pix(22), radius = 4px, justify = Center, align = Center,
+          focusable = true,
+          paint = [Fill(if wifi_on then theme.colors.accent else theme.colors.button end)] ~ theme.glide,
+          hover = { paint = [Fill(hover_fill)] },
+          focused = { paint = [Border(2px, theme.colors.text)] },
+          on_click = fn() network_toggle_wifi() end,
+          Text { id = "network-switch-label", text = if wifi_on then "On" else "Off" end, size = 12px,
+            color = if wifi_on then theme.colors.on_accent else theme.colors.text end ~ theme.glide },
+        }
+      end,
+    },
+    if not has_wifi then
+      Text { id = "network-none", text = "No Wi-Fi adapter", size = 12px, color = theme.colors.text ~ theme.glide }
+    elseif blocked then
+      Text { id = "network-blocked", text = "Blocked by a switch", size = 12px, color = theme.colors.text ~ theme.glide }
+    elseif not wifi_on then
+      Text { id = "network-off", text = "Wi-Fi is off", size = 12px, color = theme.colors.text ~ theme.glide }
+    elseif len(nets) == 0 then
+      Text { id = "network-empty", text = "No networks found", size = 12px, color = theme.colors.text ~ theme.glide }
+    else
+      Scroll {
+        id = "network-list", max_height = pix(control_list_h), align_self = Stretch,
+        bar_width = 4px ~ theme.glide,
+        bar_color = theme.colors.accent ~ theme.glide,
+        Column { gap = 2px, align_self = Stretch,
+          for n in nets key n.name do
+            NetworkRow { net = n },
+          end,
+        },
+      }
+    end,
+    if len(vpns) > 0 then
+      Column { id = "network-vpns", gap = 4px, align_self = Stretch,
+        Text { text = "VPN", size = 12px, weight = 700, color = theme.colors.quiet ~ theme.glide },
+        for v in vpns key v.id do
+          VpnRow { vpn = v },
+        end,
+      }
+    end,
+    if orphan != "" then
+      Text { id = "network-orphan", text = orphan, size = 12px, color = theme.colors.urgent ~ theme.glide,
+        max_width = pix(control_inner_w), min_width = 0px, shrink = 1 }
+    end,
+  }
+end
+
+--- A known device of the Bluetooth page: its name (cut with an ellipsis), its battery in percent when it reports one, and at its
+--- right "Connected" or "Connecting". A click connects it when it is not connected; the "..." opens its line of buttons; the
+--- problem of its last action is shown below it.
+component BluetoothRow({dev})
+  derived rid = last_segment(dev.path)
+  derived more_open = bluetooth_more == dev.path
+  derived problem = bluetooth_problem_for(dev.path)
+  derived shown = if dev.connected then "Connected" elseif dev.busy then "Connecting" else "" end
+  derived battery = option.unwrap_or(option.map(dev.battery, fn(p) "{p} %" end), "")
+  Column { align_self = Stretch, gap = 2px,
+    Row {
+      id = "bluetooth-row-{rid}", height = pix(26), align = Center, align_self = Stretch, padding_x = 8px, gap = 8px, radius = 4px,
+      focusable = true,
+      hover = { paint = [Fill(color.lighter(theme.colors.button, 0.12))] },
+      focused = { paint = [Border(2px, theme.colors.text)] },
+      on_click = fn() bluetooth_pick(dev) end,
+      Text { id = "bluetooth-name-{rid}", text = dev.name, size = 12px, weight = if dev.connected then 700 else 400 end,
+        color = theme.colors.text ~ theme.glide, max_width = pix(170), min_width = 0px, shrink = 1 },
+      Box { grow = 1, height = pix(1) },
+      if battery != "" then
+        Text { id = "bluetooth-battery-{rid}", text = battery, size = 11px, color = theme.colors.quiet ~ theme.glide }
+      end,
+      if shown != "" then
+        Text { id = "bluetooth-state-{rid}", text = shown, size = 11px,
+          color = if dev.connected then theme.colors.accent else theme.colors.quiet end ~ theme.glide }
+      end,
+      Box {
+        id = "bluetooth-more-{rid}", width = pix(22), height = pix(22), radius = 4px, justify = Center, align = Center,
+        focusable = true,
+        paint = [Fill(theme.colors.button)] ~ theme.glide,
+        hover = { paint = [Fill(color.lighter(theme.colors.button, 0.12))] },
+        focused = { paint = [Border(2px, theme.colors.text)] },
+        on_click = fn() bluetooth_more_toggle(dev.path) end,
+        Text { id = "bluetooth-more-{rid}-label", text = "…", size = 12px, color = theme.colors.text ~ theme.glide },
+      },
+    },
+    if more_open then BluetoothLine { dev = dev } end,
+    if problem != "" then
+      Text { id = "bluetooth-problem-{rid}", text = problem, size = 12px, color = theme.colors.urgent ~ theme.glide,
+        max_width = pix(control_inner_w), min_width = 0px, shrink = 1 }
+    end,
+  }
+end
+
+--- The line below a known device: Disconnect (when it is connected) or Connect, and Remove, which asks first.
+component BluetoothLine({dev})
+  derived rid = last_segment(dev.path)
+  derived asking = control_ask == "remove:{dev.path}"
+  Row {
+    id = "bluetooth-line-{rid}", gap = 6px, align = Center, padding_left = 8px, align_self = Stretch,
+    if dev.connected then
+      ControlButton { id = "bluetooth-disconnect-{rid}", label = "Disconnect", w = 92, asking = false,
+        press = fn() bluetooth_disconnect(dev.path) end }
+    else
+      ControlButton { id = "bluetooth-connect-{rid}", label = "Connect", w = 92, asking = false,
+        press = fn() bluetooth_connect(dev.path) end }
+    end,
+    ControlButton { id = "bluetooth-remove-{rid}", label = if asking then "Sure?" else "Remove" end, w = 74, asking = asking,
+      press = fn() bluetooth_remove(dev.path) end },
+  }
+end
+
+--- A new device of the search: its name, quiet. A click pairs it (#305): "Pairing" at its right while it is ours, the block of
+--- the pairing below it, and the problem of its last action under that.
+component BluetoothFound({dev})
+  derived rid = last_segment(dev.path)
+  derived mine = pairing_is(dev.path)
+  derived problem = bluetooth_problem_for(dev.path)
+  Column { align_self = Stretch, gap = 2px,
+    Row {
+      id = "bluetooth-found-{rid}", height = pix(26), align = Center, align_self = Stretch, padding_x = 8px, gap = 8px, radius = 4px,
+      focusable = true,
+      hover = { paint = [Fill(color.lighter(theme.colors.button, 0.12))] },
+      focused = { paint = [Border(2px, theme.colors.text)] },
+      on_click = fn() bluetooth_pair_pick(dev) end,
+      Text { id = "bluetooth-found-name-{rid}", text = dev.name, size = 12px, color = theme.colors.quiet ~ theme.glide,
+        max_width = pix(170), min_width = 0px, shrink = 1 },
+      Box { grow = 1, height = pix(1) },
+      if mine then
+        Text { id = "bluetooth-state-{rid}", text = "Pairing", size = 11px, color = theme.colors.quiet ~ theme.glide }
+      end,
+    },
+    if mine then BluetoothPair { dev = dev } end,
+    if problem != "" then
+      Text { id = "bluetooth-problem-{rid}", text = problem, size = 12px, color = theme.colors.urgent ~ theme.glide,
+        max_width = pix(control_inner_w), min_width = 0px, shrink = 1 }
+    end,
+  }
+end
+
+--- The pairing of ours, below its found device: with `asks`, the code that the device shows and Confirm and Refuse; with a code
+--- and no question, the code to type on the device and Cancel; without a code, only Cancel. The code is never cut.
+component BluetoothPair({dev})
+  derived rid = last_segment(dev.path)
+  derived pr = bluetooth.pairing()
+  derived code = option.unwrap_or(option.map(pr, fn(p) p.code end), "")
+  derived asks = option.unwrap_or(option.map(pr, fn(p) p.asks end), false)
+  Column { id = "bluetooth-pair-{rid}", gap = 6px, align_self = Stretch, padding_left = 8px,
+    if asks then
+      Text { id = "bluetooth-pair-text-{rid}", text = "Does the device show this code?", size = 12px,
+        color = theme.colors.text ~ theme.glide }
+    elseif code != "" then
+      Text { id = "bluetooth-pair-text-{rid}", text = "Type this code on the device:", size = 12px,
+        color = theme.colors.text ~ theme.glide }
+    end,
+    if code != "" then
+      Text { id = "bluetooth-pair-code-{rid}", text = code, size = 20px, weight = 700, color = theme.colors.text ~ theme.glide }
+    end,
+    Row { gap = 6px, align = Center,
+      if asks then
+        ControlButton { id = "bluetooth-pair-confirm-{rid}", label = "Confirm", w = 92, asking = false,
+          press = fn() bluetooth.confirm() end }
+      end,
+      ControlButton { id = "bluetooth-pair-refuse-{rid}", label = if asks then "Refuse" else "Cancel" end, w = 92, asking = false,
+        press = fn() bluetooth.refuse() end },
+    },
+  }
+end
+
+--- The page of Bluetooth (#304): the header with the switch at its right; then the known devices, or the reason there is no
+--- list; then "New devices" with the button of the search, and the devices found, quiet. The problem of the adapter is below
+--- the heading.
+component ControlBluetooth({})
+  derived on = bluetooth.on()
+  derived blocked = bluetooth.blocked()
+  derived devs = bluetooth.devices()
+  derived found = bluetooth.found()
+  derived searching = bluetooth.searching()
+  derived adapter_problem = bluetooth_problem_for("")
+  derived hover_fill = if on then color.lighter(theme.colors.accent, 0.12) else color.lighter(theme.colors.button, 0.12) end
+  Column { id = "control-page-bluetooth", gap = 10px, align_self = Stretch,
+    starting = { opacity = 0.0, translate_x = 24px },
+    exiting = { opacity = 0.0, translate_x = 24px },
+    translate_x = 0px ~ Ease(180ms), opacity = 1.0 ~ Ease(180ms),
+    Row { align_self = Stretch, justify = Between, align = Center,
+      ControlHeader { title = "Bluetooth" },
+      Box {
+        id = "bluetooth-switch", width = pix(44), height = pix(22), radius = 4px, justify = Center, align = Center,
+        focusable = true,
+        paint = [Fill(if on then theme.colors.accent else theme.colors.button end)] ~ theme.glide,
+        hover = { paint = [Fill(hover_fill)] },
+        focused = { paint = [Border(2px, theme.colors.text)] },
+        on_click = fn() bluetooth_toggle(bluetooth_answered) end,
+        Text { id = "bluetooth-switch-label", text = if on then "On" else "Off" end, size = 12px,
+          color = if on then theme.colors.on_accent else theme.colors.text end ~ theme.glide },
+      },
+    },
+    if adapter_problem != "" then
+      Text { id = "bluetooth-problem", text = adapter_problem, size = 12px, color = theme.colors.urgent ~ theme.glide,
+        max_width = pix(control_inner_w), min_width = 0px, shrink = 1 }
+    end,
+    if blocked then
+      Text { id = "bluetooth-blocked", text = "Blocked by a switch", size = 12px, color = theme.colors.text ~ theme.glide }
+    elseif not on then
+      Text { id = "bluetooth-off", text = "Bluetooth is off", size = 12px, color = theme.colors.text ~ theme.glide }
+    elseif len(devs) == 0 then
+      Text { id = "bluetooth-empty", text = "No devices paired", size = 12px, color = theme.colors.text ~ theme.glide }
+    else
+      Scroll {
+        id = "bluetooth-list", max_height = pix(control_list_h), align_self = Stretch,
+        bar_width = 4px ~ theme.glide,
+        bar_color = theme.colors.accent ~ theme.glide,
+        Column { gap = 2px, align_self = Stretch,
+          for d in devs key d.path do
+            BluetoothRow { dev = d },
+          end,
+        },
+      }
+    end,
+    if on and not blocked then
+      Column { id = "bluetooth-new", gap = 4px, align_self = Stretch,
+        Row { align_self = Stretch, justify = Between, align = Center,
+          Text { text = "New devices", size = 12px, weight = 700, color = theme.colors.quiet ~ theme.glide },
+          ControlButton { id = "bluetooth-search", label = if searching then "Stop" else "Search" end, w = 74, asking = false,
+            press = fn() bluetooth_search_toggle() end },
+        },
+        Scroll {
+          id = "bluetooth-found", max_height = pix(control_list_h), align_self = Stretch,
+          bar_width = 4px ~ theme.glide,
+          bar_color = theme.colors.accent ~ theme.glide,
+          Column { gap = 2px, align_self = Stretch,
+            for d in found key d.path do
+              BluetoothFound { dev = d },
+            end,
+          },
+        },
+      }
+    end,
+  }
+end
+
+--- The control center: a `Panel` as the sound panel is, under the top right corner, a keyboard surface of its own (OnDemand).
+--- The card shows the first page (the tiles) or the page of the power profiles, and the last error below it.
+component ControlPanel({close})
+  derived profile_name = power.profile()
+  derived profile_words = option.unwrap_or(option.map(profile_name, control_profile_words), "Unknown")
+  derived lit = option.unwrap_or(option.map(profile_name, fn(p) p != "balanced" end), false)
+  derived has_power = len(power.profiles()) > 0
+  derived dnd = notifications.do_not_disturb()
+  derived awake = stages.keep_awake()
+  derived has_battery = option.is_some(power.battery())
+  derived has_brightness = option.is_some(brightness.display())
+  derived has_nm = option.is_some(network.link())
+  derived has_wifi = network.has_wifi()
+  derived wifi_on = network.wifi_on()
+  derived wifi_detail = network_wifi_detail()
+  derived cable_detail = network_cable_detail()
+  derived has_bluetooth = bluetooth.has_adapter()
+  derived bt_on = bluetooth.on()
+  derived bt_detail = bluetooth_detail()
+  Panel {
+    position = panel_corner(), keyboard = OnDemand, on_dismiss = close, on_key = fn(k) control_key(k.name) end,
+    padding_top = panel_pad_top(8px, 40px), padding_right = 8px, padding_bottom = panel_pad_bottom(8px, 40px), padding_left = 24px,
+    opacity = 1.0 ~ Ease(200ms), translate_y = 0px ~ Ease(200ms),
+    starting = { opacity = 0.0, translate_y = panel_drop() },
+    exiting = { opacity = 0.0, translate_y = panel_drop() },
+    Column {
+      id = "control", width = pix(control_w), padding = 12px, gap = 10px, radius = 8px,
+      paint = [
+        Shadow({x = 0px, y = 8px, blur = 10px, spread = -6px, color = #0000001a}),
+        Shadow({x = 0px, y = 20px, blur = 25px, spread = -5px, color = #0000001a}),
+        Gradient(Down, [theme.colors.card, theme.colors.card_end]),
+      ] ~ theme.glide,
+      if control_page == "" then
+        Column { id = "control-tiles-page", gap = 10px, align_self = Stretch,
+          starting = { opacity = 0.0, translate_x = -24px },
+          exiting = { opacity = 0.0, translate_x = -24px },
+          translate_x = 0px ~ Ease(180ms), opacity = 1.0 ~ Ease(180ms),
+          if has_battery then ControlBattery {} end,
+          Row { id = "control-tiles", wrap = true, gap = 8px,
+            ControlTile { id = "control-dnd", title = "Do not disturb", detail = if dnd then "On" else "Off" end, on = dnd,
+              press = fn() notifications.set_do_not_disturb(not notifications.do_not_disturb()) end, open = None },
+            -- "Keep awake" (#312, `stages/stages.kl`): lit while on; the stages of idleness wait while it is.
+            ControlTile { id = "control-awake", title = "Keep awake", detail = if awake then "On" else "Off" end, on = awake,
+              press = fn() stages.set_keep_awake(not stages.keep_awake()) end, open = None },
+            if has_wifi then
+              ControlTile { id = "control-wifi", title = "Wi-Fi", detail = wifi_detail, on = wifi_on,
+                press = fn() network_toggle_wifi() end, open = Some(fn() control_go("network") end) }
+            end,
+            if has_bluetooth then
+              ControlTile { id = "control-bluetooth", title = "Bluetooth", detail = bt_detail, on = bt_on,
+                press = fn() bluetooth_toggle(control_result) end, open = Some(fn() control_go("bluetooth") end) }
+            end,
+            if has_nm and not has_wifi then
+              ControlTile { id = "control-network", title = "Network", detail = cable_detail, on = false,
+                press = fn() control_go("network") end, open = Some(fn() control_go("network") end) }
+            end,
+            if has_power then
+              ControlTile { id = "control-power", title = "Power", detail = profile_words, on = lit,
+                press = fn() control_go("power") end, open = Some(fn() control_go("power") end) }
+            end,
+          },
+          ControlSound {},
+          if has_brightness then ControlBrightness {} end,
+          Row { id = "control-session", gap = 6px, align_self = Stretch,
+            ControlSession { id = "control-suspend", name = "suspend", label = "Suspend", w = 74 },
+            ControlSession { id = "control-log-out", name = "log_out", label = "Log out", w = 75 },
+            ControlSession { id = "control-restart", name = "restart", label = "Restart", w = 74 },
+            ControlSession { id = "control-power-off", name = "power_off", label = "Power off", w = 75 },
+          },
+          -- The row under the session buttons (#310): "Lock" locks the session at once and closes this panel; "Settings" opens
+          -- the settings window (#306, `preferences.kl`) and closes it too. The two share the 316 px with a gap of 6 px.
+          Row { id = "control-buttons", gap = 6px, align_self = Stretch,
+            ControlButton { id = "control-lock", label = "Lock", w = 155, asking = false,
+              press = fn() control_lock() end },
+            ControlButton { id = "control-settings", label = "Settings", w = 155, asking = false,
+              press = fn() control_settings() end },
+          },
+        },
+      end,
+      if control_page == "power" then
+        Column { id = "control-page-power", gap = 10px, align_self = Stretch,
+          starting = { opacity = 0.0, translate_x = 24px },
+          exiting = { opacity = 0.0, translate_x = 24px },
+          translate_x = 0px ~ Ease(180ms), opacity = 1.0 ~ Ease(180ms),
+          ControlHeader { title = "Power" },
+          Scroll {
+            id = "control-profiles", max_height = pix(control_list_h), align_self = Stretch,
+            bar_width = 4px ~ theme.glide,
+            bar_color = theme.colors.accent ~ theme.glide,
+            Column { gap = 2px, align_self = Stretch,
+              for name in power.profiles() key name do
+                ControlProfileRow { name = name },
+              end,
+            },
+          },
+        },
+      end,
+      if control_page == "network" then
+        ControlNetwork {}
+      end,
+      if control_page == "bluetooth" then
+        ControlBluetooth {}
+      end,
+      if control_problem != "" then
+        Text { id = "control-problem", text = control_problem, size = 12px, color = theme.colors.urgent ~ theme.glide,
+          max_width = pix(control_inner_w), min_width = 0px, shrink = 1 }
+      end,
+    },
+  }
+end
+
+--- The button between the bell and the clock: the symbol, with the look of the other buttons of the bar. A click opens the
+--- control center on this output, or closes it when it is open.
+component Control({output})
+  derived open = control_shown_on(output)
+  Box {
+    id = "control-button", padding_x = 6px, height = 22px, radius = 4px, justify = Center, align = Center,
+    paint = [Fill(theme.colors.button)] ~ theme.glide,
+    hover = { paint = [Fill(color.lighter(theme.colors.button, 0.12))] },
+    on_click = fn()
+      if open then control_close() else control_open(output) end
+    end,
+    Box {
+      id = "control-symbol", width = pix(14), height = pix(14),
+      paint = [Shader(control_shape, {color = theme.colors.text})] ~ theme.glide,
+    },
+    if open then
+      ControlPanel { close = fn() control_close() end }
+    end,
+  }
+end

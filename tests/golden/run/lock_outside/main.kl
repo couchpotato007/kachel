@@ -1,0 +1,7 @@
+import "kachel/lock"
+
+-- `lock.check` is an action of the session lock: outside `kachel lock` it is a panic (E0518), so a shell that checks a
+-- password by mistake stops where the call is made.
+pub fn main()
+  lock.check("hunter22", fn(r) print("checked") end)
+end

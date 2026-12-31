@@ -71,3 +71,13 @@ step:through_tree . surfaces.bar-HEADLESS-1.root.state.through_taps = 0
 # The toggle sets `through` to false: the panel is an ordinary panel now, and the same click counts once.
 step:through_off_tree . surfaces.panel-20.click_through = false
 step:through_done . surfaces.bar-HEADLESS-1.root.state.through_taps = 1
+
+# `shell.move_bar` (ADR 0120): the bar moves to the bottom edge in place (`move`). The TopRight panels are placed again: the
+# bar no longer takes the top of the output, so panel-3 (margin 8) is at y 8. Its state is kept: `counts` is still 1, and a
+# click on `count` counts again. `nothing` moves the bar from Top to Top: nothing changes, and panel-3 stays at y 8.
+step:move_tree . surfaces.panel-3.position = {"x": 1901, "y": 8}
+step:move_tree . surfaces.bar-HEADLESS-1.root.state.counts = 1
+step:move_count_tree . surfaces.bar-HEADLESS-1.root.state.counts = 2
+step:nothing_tree . surfaces.panel-3.position = {"x": 1901, "y": 8}
+# Moved back (`move` again, from Bottom to Top): the TopRight panel is under the bar at its top again.
+step:move_back_tree . surfaces.panel-3.position = {"x": 1901, "y": 68}

@@ -33,18 +33,31 @@ fn every_registered_code_has_explain_text_and_a_golden_test() {
 const ENVIRONMENT_ONLY: &[(&str, &str)] = &[
     // The kernel's uevent socket cannot be opened (a container that forbids it); the sandbox of the tests has it, so no golden shows it.
     ("W0027", "crates/kachel-ir/src/brightness/service.rs"),
+    // The compositor offers no idle protocol: a golden run has no display, so only the nested niri test `tests/idle.rs` shows the
+    // warning (KACHEL_IDLE_PROTOCOL=none).
+    ("W0031", "crates/kachel-ir/src/idle/service.rs"),
     // The compositor offers no data-control protocol and no display can be opened in the golden runs; the nested niri tests of
     // tests/clipboard.rs show the warning (KACHEL_CLIPBOARD_PROTOCOL=none) and are the covering tests.
     ("W0028", "crates/kachel-ir/src/clipboard/service.rs"),
+    // A second `screen` of a lock: only a program of the user runs it twice, and `kachel lock` takes no program before #308. The
+    // unit test `the_second_claim_of_a_run_is_refused` (crates/kachel-ir/src/lock.rs) shows the warning.
+    ("W0029", "crates/kachel-ir/src/services.rs"),
     // A picture of a surface that shows the real clipboard: only a display has one. The nested niri test
     // `the_real_clipboard_content_is_in_no_answer_of_the_inspector_but_call` (tests/clipboard.rs) shows the refusal.
     ("E0050", "crates/kachel-ui/src/inspect.rs"),
     // inotify cannot watch a directory (watch limit, permissions); git cannot store a mode-000 directory.
     ("W0010", "crates/kachel-ir/src/watch.rs"),
     // A directory that exists but cannot be listed; git cannot store its permissions.
-    ("E0023", "crates/kachel-cli/src/main.rs"),
+    ("E0023", "crates/kachel-cli/src/lib.rs"),
     // A leak of a heap object: no program that is correct shows it (the leak check unit test in leak.rs).
     ("E0026", "crates/kachel-cli/src/leak.rs"),
+    // `kachel lock` on a display: `ready()` refuses here, and a run that is not refused locks the session, so no golden of the
+    // command can show E0519. Covered by `the_released_lock_on_a_nested_niri_refuses_with_e0519_and_locks_nothing` in
+    // `tests/nested_niri.rs` (#307): the released `kachel lock` on the nested niri, without PAM's helper.
+    ("E0519", "crates/kachel-cli/src/lock_cmd.rs"),
+    // The compositor has no session lock or another program holds it: only a compositor of the test shows it. Covered by
+    // `a_second_lock_is_refused_while_one_holds_on_a_nested_niri` (kachel-lock-test/tests/lock.rs).
+    ("E0520", "crates/kachel-wayland/src/lock.rs"),
     // The cross check runs only with `KACHEL_JIT_CROSS_CHECK` and fails only when aarch64 code generation breaks.
     ("W0012", "crates/kachel-jit/src/lower.rs"),
     // The library is missing: no checked-in golden can show it (the devshell has PipeWire). The covering test is
@@ -90,14 +103,14 @@ fn registry_check_reports_codes_without_explain_or_golden_test() {
 /// and a snippet of the line. Keep it short: a new message gets its code at the call instead.
 const CODED_ELSEWHERE: &[(&str, &str)] = &[
     // The reports print `"code": ...` (JSON) or `[EXXXX]` (text) themselves.
-    ("crates/kachel-cli/src/main.rs", "report_to_json(&report)"),
-    ("crates/kachel-cli/src/main.rs", "report_to_text(&report)"),
+    ("crates/kachel-cli/src/lib.rs", "report_to_json(&report)"),
+    ("crates/kachel-cli/src/lib.rs", "report_to_text(&report)"),
     ("crates/kachel-ui/src/reload.rs", "report_to_json(&report)"),
     ("crates/kachel-ui/src/reload.rs", "report_to_text(&report)"),
     // A panic prints `panic[CODE]` in its text and JSON form.
-    ("crates/kachel-cli/src/main.rs", "panic_text(panic, json)"),
+    ("crates/kachel-cli/src/lib.rs", "panic_text(panic, json)"),
     // The leak check's message already starts with E0026 (`leak_message`).
-    ("crates/kachel-cli/src/main.rs", "eprintln!(\"{message}\")"),
+    ("crates/kachel-cli/src/lib.rs", "eprintln!(\"{message}\")"),
     // The sink of the run log writes the text its callers give (`stderr_text`); each caller is checked at its own call.
     ("crates/kachel-ir/src/log.rs", "eprint!(\"{text}\")"),
     // The inspector prints the code the server or the client gave (`failure.code`, or the code in `error.data.code`).
@@ -106,10 +119,14 @@ const CODED_ELSEWHERE: &[(&str, &str)] = &[
     // `kachel call` prints the code of its failure, which every constructor of `Failure` gives (`fail`, or the code of the shell).
     ("crates/kachel-cli/src/call.rs", "failure.code"),
     // A report prints the diagnostics that carry their codes: the stderr of a change (`eprint_report`).
-    ("crates/kachel-cli/src/main.rs", "logged_eprintln!(\"{}\", report_to_json(report))"),
-    ("crates/kachel-cli/src/main.rs", "logged_eprint!(\"{}\", report_to_text(report))"),
+    ("crates/kachel-cli/src/lib.rs", "logged_eprintln!(\"{}\", report_to_json(report))"),
+    ("crates/kachel-cli/src/lib.rs", "logged_eprint!(\"{}\", report_to_text(report))"),
     // The test signal of a change (`KACHEL_CHANGE_LOG` is set): not a diagnostic, printed to no one but the tests of the change.
-    ("crates/kachel-cli/src/main.rs", "logged_eprintln!(\"{CHANGED_SIGNAL}\")"),
+    ("crates/kachel-cli/src/lib.rs", "logged_eprintln!(\"{CHANGED_SIGNAL}\")"),
+    // The test signal of a display lock (`KACHEL_LOCK_LOG=1`): the time to `locked`, printed to no one but the tests of the lock.
+    ("crates/kachel-cli/src/lock_cmd.rs", "eprintln!(\"lock: locked after"),
+    // The test signal of the LockedHint (`KACHEL_LOCK_LOG=1`): a failure of the hint, which changes nothing of the lock.
+    ("crates/kachel-ir/src/dbus/hint.rs", "eprintln!(\"lock: LockedHint"),
 ];
 
 fn rust_sources(dir: &Path, out: &mut Vec<std::path::PathBuf>) {

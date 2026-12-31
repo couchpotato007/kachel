@@ -4571,6 +4571,8 @@ fn is_service(native: Native) -> bool {
         | Native::Audio(_)
         | Native::Brightness(_)
         | Native::Clipboard(_)
+        | Native::Idle(_)
+        | Native::Lock(_)
         | Native::Icons(_) => true,
         _ => false,
     }

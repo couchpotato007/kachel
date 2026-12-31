@@ -43,3 +43,6 @@ blocks.kl:73:21: error[E0306]: `Box` has no prop `no_such_prop`
 blocks.kl:78:21: error[E0334]: `in_view` cannot change in a modifier
   label at 78:21: not allowed in `focused`
   note: a modifier block holds look and layout properties; handlers, `id`, `text`, `place`, `style` and other modifiers are not allowed
+blocks.kl:83:63: error[E0334]: `secret` cannot change in a modifier
+  label at 83:63: not allowed in `hover`
+  note: a modifier block holds look and layout properties; handlers, `id`, `text`, `place`, `style` and other modifiers are not allowed

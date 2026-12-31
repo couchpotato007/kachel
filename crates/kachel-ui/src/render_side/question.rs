@@ -10,6 +10,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use super::input::path_in;
 use super::{frame_of, RenderSide, SurfaceKind};
 use crate::backend::SurfaceBackend;
+use crate::field;
 use crate::message::{Answer, AskError, FocusedField, Listed, Question, Shown};
 use crate::{kind_of, node_id, Node};
 
@@ -63,7 +64,9 @@ impl<B: SurfaceBackend> RenderSide<B> {
             return Ok(None);
         };
         let cursor = field.text.get(..field.cursor).map_or(0, |before| before.graphemes(true).count());
-        Ok(Some(FocusedField { ident: Arc::clone(ident), text: field.text.to_string(), cursor }))
+        // A secret field's text is its dots, as the tree has them (ADR 0119, point 5).
+        let text = field::shown(&field.text, field.secret).into_owned();
+        Ok(Some(FocusedField { ident: Arc::clone(ident), text, cursor }))
     }
 
     /// The clipboard of the run, after `set` replaced it when given; None where the backend keeps none (ADR 0101, #255,

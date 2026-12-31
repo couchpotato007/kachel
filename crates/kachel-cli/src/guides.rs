@@ -6,7 +6,9 @@
 pub const GUIDES: &[(&str, &str)] = &[
     ("styles", include_str!("../../../docs/guides/styles.md")),
     ("theming", include_str!("../../../docs/guides/theming.md")),
+    ("widgets", include_str!("../../../docs/guides/widgets.md")),
     ("monitors", include_str!("../../../docs/guides/monitors.md")),
+    ("power", include_str!("../../../docs/guides/power.md")),
     ("motion", include_str!("../../../docs/guides/motion.md")),
     ("surfaces", include_str!("../../../docs/guides/surfaces.md")),
     ("services", include_str!("../../../docs/guides/services.md")),
@@ -23,6 +25,12 @@ pub const GUIDES: &[(&str, &str)] = &[
     ("fuzzy", include_str!("../../../docs/guides/fuzzy.md")),
     ("apps", include_str!("../../../docs/guides/apps.md")),
     ("audio", include_str!("../../../docs/guides/audio.md")),
+    ("bluetooth", include_str!("../../../docs/guides/bluetooth.md")),
     ("brightness", include_str!("../../../docs/guides/brightness.md")),
+    ("idle", include_str!("../../../docs/guides/idle.md")),
     ("clipboard", include_str!("../../../docs/guides/clipboard.md")),
+    ("lock", include_str!("../../../docs/guides/lock.md")),
+    ("control", include_str!("../../../docs/guides/control.md")),
+    ("settings", include_str!("../../../docs/guides/settings.md")),
+    ("network", include_str!("../../../docs/guides/network.md")),
 ];

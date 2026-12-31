@@ -7,6 +7,9 @@ value have another type, and an `emit` or a `set_property` at an object that is 
 the interface, the member and why. The caller of a call whose answer does not fit gets
 `org.freedesktop.DBus.Error.InconsistentMessage`. The run goes on, and the exit code is not changed.
 
+A method that answers later (`serve_on` with `later`) answers once. A second `answer` of the same call is ignored, and the
+warning says `a second answer of a call is ignored`: the first answer was sent, and nothing else is sent for the call.
+
 Wrong: an `emit` with an argument of another type than the signal declares.
 
     dbus.emit("/org/example/Notes", "org.example.Notes", "Changed", [dbus.Int32(1)])

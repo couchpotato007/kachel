@@ -280,6 +280,18 @@ pub(crate) struct Open {
     repeating: Option<u64>,
 }
 
+/// Whether `press` is the chord that gives a lock program up (ADR 0117, #309): Ctrl+Alt+Escape without Shift or Super, not a
+/// repeat, on a lock surface. Any other surface, or any other key, is no chord.
+pub(crate) fn is_rescue_chord(anchor: Anchor, press: &KeyPress) -> bool {
+    anchor == Anchor::Lock
+        && press.ctrl
+        && press.alt
+        && !press.shift
+        && !press.logo
+        && !press.repeat
+        && press.name == "Escape"
+}
+
 /// A key that was sent to the program and waits for its answer (#251, #253): the number of its event, and what it does
 /// when no `on_key` takes it.
 pub(crate) struct PendingKey {
@@ -370,6 +382,9 @@ pub struct RenderSide<B: SurfaceBackend> {
     answering: bool,
     /// The program was told that every surface of the generation has shown a frame.
     all_shown: bool,
+    /// The program was replaced by the rescue of a lock program (`ToRender::Rescued`): the next generation's restart drops the
+    /// `TextField` state of the shown trees (ADR 0117, #309).
+    rescued: bool,
     /// The bars that get a frame of their whole tree: the program committed a change of it, or a surface of the bar could
     /// not be shown and its nodes are needed again. A bar whose surface is not ready stays here.
     due: BTreeSet<BarId>,
@@ -441,6 +456,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
             committed: 0,
             answering: false,
             all_shown: false,
+            rescued: false,
             due: BTreeSet::new(),
             moving: BTreeSet::new(),
             kept: HashMap::new(),
@@ -487,7 +503,8 @@ impl<B: SurfaceBackend> RenderSide<B> {
             };
             let time_origin = open.view.time_origin();
             let offsets = open.view.offsets();
-            let fields = open.view.fields();
+            // A rescued program's fields are not the next one's: they take no state, so its autofocus finds them new (#309).
+            let fields = if self.rescued { Fields::new() } else { open.view.fields() };
             CarriedSurface { id: open.id, desc: open.desc, frames: open.frames, time_origin, window, offsets, fields }
         }));
         self.out.retain(ToProgram::outlives_generation);
@@ -499,6 +516,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
         self.moving.clear();
         self.kept.clear();
         self.presented = false;
+        self.rescued = false;
         self.all_shown = false;
         self.popups_opened = 0;
         self.panels_opened = 0;
@@ -530,6 +548,11 @@ impl<B: SurfaceBackend> RenderSide<B> {
         &mut self.backend
     }
 
+    /// The backend, which the render side gives up (the unlock of `kachel lock` takes it).
+    pub(crate) fn into_backend(self) -> B {
+        self.backend
+    }
+
     /// The messages for the program side since the last call, in order.
     pub(crate) fn take(&mut self) -> Vec<ToProgram> {
         // The texture size is told once, when the device's GPU exists (M7-12).
@@ -546,6 +569,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
     pub(crate) fn apply(&mut self, message: ToRender) {
         match message {
             ToRender::Tick(time) => self.tick = Some(time),
+            ToRender::Rescued => self.rescued = true,
             ToRender::Outputs(outputs) => self.outputs = outputs,
             ToRender::FrameDue => self.move_running(),
             ToRender::Commit(commit) => self.commit(commit),
@@ -584,6 +608,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
                     let scale = self.backend.render_scale(scale);
                     self.fit_bar(bar, (width, height), scale);
                 }
+                BarChange::Move { bar, anchor } => self.move_bar(bar, anchor),
                 BarChange::Close(bar) => self.close_bar(bar),
             }
         }
@@ -738,12 +763,33 @@ impl<B: SurfaceBackend> RenderSide<B> {
         self.moving.insert(bar);
     }
 
+    /// `shell.move_bar` (ADR 0120): the bar is anchored to `anchor` in place, with its surface, its name and its tree kept. Its
+    /// origin is the new edge, and it is drawn again with the free area of its output, which its panels and popups are placed
+    /// in. A backend that cannot move it keeps it where it is.
+    fn move_bar(&mut self, bar: BarId, anchor: Anchor) {
+        let Some(at) = self.open.iter().position(|open| open.bar == bar && open.kind == SurfaceKind::Bar) else {
+            return;
+        };
+        let desc = SurfaceDesc { anchor, ..self.open[at].desc.clone() };
+        let origin = self.origin_of(&desc);
+        if !self.backend.move_bar(self.open[at].id, &desc) {
+            return;
+        }
+        let open = &mut self.open[at];
+        (open.desc, open.origin, open.must_present) = (desc, origin, true);
+        self.moving.insert(bar);
+    }
+
     fn open_bar(&mut self, bar: BarId, desc: SurfaceDesc) {
         if desc.anchor == Anchor::Nowhere {
             return self.open_host(bar, desc);
         }
         let origin = self.origin_of(&desc);
-        let kind = if desc.anchor == Anchor::All { "background" } else { "bar" };
+        let kind = match desc.anchor {
+            Anchor::All => "background",
+            Anchor::Lock => "lock",
+            _ => "bar",
+        };
         let name = format!("{kind}-{}", desc.output);
         // A surface of the last generation on the same output and anchor is reused (ADR 0034): it is shown on the same
         // backend surface, and its frames go on counting.
@@ -1485,9 +1531,10 @@ impl<B: SurfaceBackend> RenderSide<B> {
         RenderTree::new(self.reduced_motion).with_worker(self.backend.rasters_on_worker())
     }
 
-    /// What the bar or background at `at` is drawn on.
+    /// What the bar, background or lock screen at `at` is drawn on. A lock screen is on opaque black: a compositor may draw a
+    /// colour of its own behind it (niri a red), which a screen that fades out would show.
     fn ground(&self, at: usize) -> [u8; 4] {
-        if self.open[at].is_background() {
+        if self.open[at].is_background() || self.open[at].desc.anchor == Anchor::Lock {
             BACKGROUND
         } else {
             self.backend.bar_ground()
@@ -1669,7 +1716,7 @@ impl<B: SurfaceBackend> RenderSide<B> {
                         free.h -= open.desc.height;
                     }
                     Anchor::Bottom => free.h -= open.desc.height,
-                    Anchor::All | Anchor::Nowhere => {}
+                    Anchor::All | Anchor::Nowhere | Anchor::Lock => {}
                 },
                 (Some(_), Some(panel)) if panel.exclusive_zone > 0.0 => {
                     let zone = panel.exclusive_zone;

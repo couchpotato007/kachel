@@ -37,7 +37,11 @@ fn copy_sources(from: &Path, to: &Path) {
     for entry in fs::read_dir(from).expect("the example bar is readable") {
         let path = entry.expect("an entry of the directory").path();
         let target = to.join(path.file_name().expect("the entry has a name"));
-        if path.is_dir() {
+        // The links of the lock program (`lock/theme` and the like) are kept as links (#310).
+        if path.is_symlink() {
+            std::os::unix::fs::symlink(fs::read_link(&path).expect("the link is read"), &target)
+                .expect("the link is made");
+        } else if path.is_dir() {
             copy_sources(&path, &target);
         } else if path.extension().is_some_and(|ext| ext == "kl") {
             fs::copy(&path, &target).expect("the source file is copied");
@@ -806,6 +810,43 @@ fn a_clipboard_is_kept_across_a_reload(backend: &str) {
     assert_eq!(after, json!({"text": "kept"}), "{backend}: the clipboard is still there after the reload");
 }
 
+/// A watch of `kachel/idle` is kept across a reload (ADR 0118, #311): a source of the same time in the new version starts
+/// with the value of the watch, so a text that was idle is still idle after the reload.
+fn an_idle_watch_is_kept_across_a_reload(backend: &str) {
+    let dir = scratch("idle_reload", backend);
+    fs::write(dir.join("idle.json"), r#"{"input_ms": []}"#).expect("the fake idle is written");
+    let program = |version: u32| {
+        format!(
+            r#"import "kachel/shell"
+import "kachel/idle"
+
+pub fn main()
+  shell.bar({{output = "HEADLESS-1", anchor = Top, height = 40px}}, Bar {{}})
+end
+
+fn word(now_idle: bool): string
+  if now_idle then "idle" else "active" end
+end
+
+component Bar()
+  Column {{ align = Stretch,
+    Text {{ id = "idle", text = "2s {{word(idle.longer_than(2s))}}" }},
+  }}
+end
+
+-- version {version}
+"#
+        )
+    };
+    let text = |shell: &Shell| shell.call("tree", json!({})).to_string();
+    let shell = Shell::start_with(&dir, &program(1), backend, &["--fake", "idle=idle.json"]);
+    shell.call("clock.advance", json!({"by": 2500}));
+    assert!(text(&shell).contains("2s idle"), "{backend}: the watch of 2 s is idle at 2500 ms");
+
+    shell.reload_after(&program(2));
+    assert!(text(&shell).contains("2s idle"), "{backend}: the watch is still idle after the reload");
+}
+
 /// Windows of a bar (`bar_body`) and of `shell.window` (`host_body`), in the column of a component each.
 fn windows_shell(bar_body: &str, host_body: &str) -> String {
     let body = format!(
@@ -1053,6 +1094,42 @@ fn a_closure_made_by_compiled_code_is_kept_across_a_reload_of_the_default_shell(
     assert_eq!(shell.call("backend", json!({}))["running"], "jit", "the reload is on the JIT");
 }
 
+/// A bar whose `Desk` can hold a function in a state, as a program does that answers a question later (ADR 0116): the state
+/// is empty until `asked` is true. The text is a count of the same record, which a reload has to keep.
+fn answer_bar(asked: bool, label: &str) -> String {
+    let answer = if asked { "Some(fn(): string \"yes\" end)" } else { "None" };
+    bar(
+        &format!(
+            "type Desk = {{count: int, answer: Option[fn() -> string]}}\n\n\
+             component Bar()\n  state desk: Desk = {{count = 0, answer = {answer}}}\n  \
+             Text {{ text = \"{label} {{desk.count}}\", on_click = fn() desk = {{desk with count = desk.count + 1}} end }}\nend\n"
+        ),
+        "Bar {}",
+    )
+}
+
+/// A state that could hold a function but holds none now is kept by every backend, and the reload of a default shell starts
+/// on the interpreter as any other (#305): the value decides, not the type. With a function in it the reload starts on the JIT.
+#[test]
+fn a_state_without_a_function_in_it_keeps_the_fast_reload() {
+    for (asked, change) in [(false, "done"), (true, "none")] {
+        let dir = scratch(&format!("answer_{asked}"), "default");
+        let shell = Shell::start(&dir, &answer_bar(asked, "one"), "default");
+        shell.wait_for(|| shell.backend_change() == "done", "the first change is applied");
+        shell.call("click", json!({"surface": "bar-HEADLESS-1", "x": 2, "y": 2}));
+        shell.wait_for(|| shell.texts() == vec!["one 1".to_string()], "the click counts");
+        shell.reload_after(&answer_bar(asked, "two"));
+        assert_eq!(shell.texts(), vec!["two 1".to_string()], "the state is kept, with a function in it: {asked}");
+        shell.wait_for(|| shell.backend_change() == change, "the reload takes its way");
+    }
+    let dir = scratch("answer_interp", "interp");
+    let shell = Shell::start(&dir, &answer_bar(false, "one"), "interp");
+    shell.call("click", json!({"surface": "bar-HEADLESS-1", "x": 2, "y": 2}));
+    shell.wait_for(|| shell.texts() == vec!["one 1".to_string()], "the click counts");
+    shell.reload_after(&answer_bar(false, "two"));
+    assert_eq!(shell.texts(), vec!["two 1".to_string()], "the interpreter keeps the state too");
+}
+
 /// The status of a reload of a default shell (ADR 0031, ADR 0110 "Reloads (#282)", point 4): `change` is the state of `backend`,
 /// `ms` is set once the new generation has drawn its first frame, and `compiled` is the count of the change that the reload made.
 #[test]
@@ -1171,8 +1248,8 @@ fn a_reload_of_one_file_of_the_example_bar_is_fast(backend: &str) {
     let shell = Shell::start(&dir, EXAMPLE_MAIN, backend);
     assert_eq!(shell.status()["ms"], Json::Null, "no reload has run yet");
 
-    let edited = EXAMPLE_BAR.replace("\"%H:%M\"", "\"%H:%M:%S\"");
-    assert_ne!(edited, EXAMPLE_BAR, "the example shows the minutes");
+    let edited = EXAMPLE_BAR.replace("settings.current().clock, hovering)", "settings.current().clock, true)");
+    assert_ne!(edited, EXAMPLE_BAR, "the clock of the example has its format from the settings");
     fs::write(dir.join("bar.kl"), edited).expect("the edit is written");
     let status = shell.reload();
 
@@ -1220,7 +1297,7 @@ fn a_reload_compiles_only_what_the_edit_changes(backend: &str) {
     let unchanged = status["compiled"].as_u64().unwrap_or_else(|| panic!("the reload has a count: {status}"));
     println!("reload of examples/bar/bar.kl after a comment on jit: {unchanged} instances compiled");
     assert_eq!(unchanged, 0, "no instance changed: {status}");
-    let edited = EXAMPLE_BAR.replace("\"%H:%M\"", "\"%H:%M:%S\"");
+    let edited = EXAMPLE_BAR.replace("settings.current().clock, hovering)", "settings.current().clock, true)");
     fs::write(dir.join("bar.kl"), edited).expect("the edit is written");
     let status = reloaded_status(&shell, backend);
     let small = status["compiled"].as_u64().unwrap_or_else(|| panic!("the reload has a count: {status}"));
@@ -2395,7 +2472,86 @@ fn a_clipboard_history_and_its_ids_go_on_across_a_reload(backend: &str) {
     shell.wait_for(|| shell.texts()[1].is_empty(), &format!("{backend}: a reload back starts the history empty"));
 }
 
+/// A bar whose edge is the package state `edge` (it starts at `Top`). A click moves the bar to the bottom with
+/// `shell.move_bar` and sets `edge`. `main` opens the bar at `anchor`, which is `edge` or a fixed edge.
+fn edge_bar(anchor: &str) -> String {
+    format!(
+        r#"import "kachel/shell"
+
+state edge = Top
+
+component Bar()
+  Column {{
+    Text {{ text = "bar", on_click = fn()
+      shell.move_bar({{output = "HEADLESS-1", from = Top, to = Bottom}})
+      edge = Bottom
+    end }},
+    Panel {{ position = TopRight, margin = 8px, Text {{ text = "side" }} }},
+  }}
+end
+
+pub fn main()
+  shell.bar({{output = "HEADLESS-1", anchor = {anchor}, height = 30px}}, Bar {{}})
+end
+"#
+    )
+}
+
+/// The names of the bar surfaces of the tree, in order.
+fn bar_names(shell: &Shell) -> Vec<String> {
+    let tree = shell.call("tree", json!({}));
+    tree["surfaces"]
+        .as_object()
+        .expect("the surfaces")
+        .keys()
+        .filter(|name| name.starts_with("bar-"))
+        .cloned()
+        .collect()
+}
+
+/// The y of the TopRight panel of the bar in the tree: 38 (the bar's 30 px and the margin 8) while the bar is at the top, 8
+/// once it is at the bottom, where the panel takes the top edge (ADR 0073, ADR 0120).
+fn bar_y(shell: &Shell) -> f64 {
+    let tree = shell.call("tree", json!({}));
+    tree["surfaces"]["panel-1"]["position"]["y"].as_f64().expect("the panel has a position")
+}
+
+/// A bar moved to the bottom keeps that edge across a reload (ADR 0120): one bar, the same surface, and the package state
+/// `edge` is kept as well.
+fn a_moved_bar_keeps_its_edge_across_a_reload(backend: &str) {
+    let dir = scratch("bar_move_reload", backend);
+    let shell = Shell::start(&dir, &edge_bar("edge"), backend);
+    assert_eq!(bar_names(&shell), vec!["bar-HEADLESS-1".to_string()], "{backend}: one bar at the start");
+    assert_eq!(bar_y(&shell), 38.0, "{backend}: the bar starts at the top");
+    let top = shell.state("main", "edge");
+
+    shell.call("click", json!({"surface": "bar-HEADLESS-1", "x": 2, "y": 2}));
+    shell.wait_for(|| bar_y(&shell) == 8.0, &format!("{backend}: the bar moves to the bottom"));
+    let bottom = shell.state("main", "edge");
+    assert_ne!(bottom, top, "{backend}: the click sets edge");
+
+    shell.reload_after(&edge_bar("edge"));
+    assert_eq!(bar_names(&shell), vec!["bar-HEADLESS-1".to_string()], "{backend}: still one bar, the same surface");
+    assert_eq!(bar_y(&shell), 8.0, "{backend}: the bar is still at the bottom after the reload");
+    assert_eq!(shell.state("main", "edge"), bottom, "{backend}: edge is kept by the reload");
+}
+
+/// A program that opens the bar at Top again after a move: the reload leaves exactly one bar, and it is at the top. The
+/// bar at the bottom is closed, not kept beside it (ADR 0120, ADR 0034).
+fn a_bar_the_program_opens_at_top_after_a_move_is_one_bar_at_top(backend: &str) {
+    let dir = scratch("bar_move_reopen", backend);
+    let shell = Shell::start(&dir, &edge_bar("edge"), backend);
+    shell.call("click", json!({"surface": "bar-HEADLESS-1", "x": 2, "y": 2}));
+    shell.wait_for(|| bar_y(&shell) == 8.0, &format!("{backend}: the bar moves to the bottom"));
+
+    shell.reload_after(&edge_bar("Top"));
+    assert_eq!(bar_names(&shell), vec!["bar-HEADLESS-1".to_string()], "{backend}: exactly one bar after the reload");
+    assert_eq!(bar_y(&shell), 38.0, "{backend}: the bar the program opened is at the top");
+}
+
 on_both_backends!(
+    a_moved_bar_keeps_its_edge_across_a_reload,
+    a_bar_the_program_opens_at_top_after_a_move_is_one_bar_at_top,
     an_edit_of_a_text_shows_in_the_next_tree,
     apps_follow_the_directories_and_keep_the_list_over_a_reload,
     a_change_after_a_reload_runs_the_new_handler_once,
@@ -2416,6 +2572,7 @@ on_both_backends!(
     a_text_field_keeps_its_cursor_across_a_reload,
     an_autofocus_field_takes_the_first_key_and_keeps_its_cursor_across_a_reload,
     a_clipboard_is_kept_across_a_reload,
+    an_idle_watch_is_kept_across_a_reload,
     a_window_keeps_its_surface_its_size_and_its_state_across_a_reload,
     a_state_survives_an_edit_elsewhere,
     a_component_below_a_component_body_if_keeps_its_state_across_an_edit,

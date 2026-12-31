@@ -2,7 +2,7 @@
 //! compile on a thread.
 
 use crate::session_tests::{compile, index};
-use crate::{Compiled, EntryKey, JitCache};
+use crate::{ClosureEntry, Compiled, EntryKey, JitCache};
 use kachel_ir::monomorphize;
 
 const SOURCE: &str = "\
@@ -65,6 +65,7 @@ fn a_compile_cancelled_before_it_runs_gives_cancelled_and_the_cache_back() {
         Box::new(|| {}),
         Arc::new(AtomicBool::new(true)),
         crate::PROGRAM_STACK,
+        false,
     );
     let mut finished = pending.take();
     assert_eq!(outcome_name(&finished.outcome), "cancelled");
@@ -114,17 +115,28 @@ fn ready_is_true_once_the_wake_has_run_and_the_result_is_taken() {
     let _ = pending.take();
 }
 
+/// The nice value of the calling thread.
+fn own_nice() -> i64 {
+    let stat = std::fs::read_to_string("/proc/thread-self/stat").expect("the thread's stat");
+    let after = stat.rsplit(')').next().expect("the fields after the name");
+    after.split_whitespace().nth(16).expect("the nice field").parse().expect("a number")
+}
+
+/// The wake runs on the compile thread, so it tells the priority of the compile: nice 10 beside a shell that goes on, and
+/// the caller's own when the caller waits for the result.
 #[test]
-fn the_compile_thread_runs_at_nice_10() {
-    let nice = std::thread::spawn(|| {
-        crate::pending::lower_priority();
-        let stat = std::fs::read_to_string("/proc/thread-self/stat").expect("the thread's stat");
-        let after = stat.rsplit(')').next().expect("the fields after the name");
-        after.split_whitespace().nth(16).expect("the nice field").parse::<i64>().expect("a number")
-    })
-    .join()
-    .expect("the thread finishes");
-    assert_eq!(nice, 10);
+fn the_compile_thread_runs_at_nice_10_unless_it_is_awaited() {
+    for (start, expected) in [
+        (Pending::start as fn(_, _, _, _) -> Pending, 10),
+        (Pending::start_awaited as fn(_, _, _, _) -> Pending, own_nice()),
+    ] {
+        let program = Arc::new(compile("change-nice", SOURCE));
+        let entries = vec![index(&program, "make_adder")];
+        let (send, receive) = std::sync::mpsc::channel();
+        let wake: Box<dyn Fn() + Send> = Box::new(move || send.send(own_nice()).expect("the test waits"));
+        let _ = start(program, entries, JitCache::default(), wake).take();
+        assert_eq!(receive.recv().expect("the wake ran"), expected);
+    }
 }
 
 #[test]
@@ -151,8 +163,15 @@ fn a_thread_that_cannot_start_gives_an_error_result_at_once() {
     let program = Arc::new(compile("change-nostart", SOURCE));
     let entries = vec![index(&program, "make_adder")];
     // A stack that no mapping can hold: the thread cannot start.
-    let pending =
-        spawn(program, entries, JitCache::default(), Box::new(|| {}), Arc::new(AtomicBool::new(false)), usize::MAX / 2);
+    let pending = spawn(
+        program,
+        entries,
+        JitCache::default(),
+        Box::new(|| {}),
+        Arc::new(AtomicBool::new(false)),
+        usize::MAX / 2,
+        false,
+    );
     assert!(pending.ready(), "a thread that did not start is ready at once");
     match pending.take().outcome {
         Outcome::Failed(JitError::Panic(panic)) => assert_eq!(panic.code, "E0026", "{}", panic.message),
@@ -648,6 +667,36 @@ fn a_compile_with_cached_code_lists_the_closures_of_that_code() {
         again.closure_table().iter().filter(|e| matches!(e.key, EntryKey::Instance { lambda: true, .. })).collect();
     assert_eq!(lambdas.len(), 1, "the lambda of make_adder has its entry although its code is cached");
     assert_eq!(lambdas[0].env.len(), 1, "the entry has the environment of the lambda: n");
+}
+
+/// A new function in the program moves the numbers of the functions behind it, and the lambdas are behind all of them. The
+/// entry of a cached lambda names the lambda by its number in the program that is compiled now (#314): an old number would
+/// name nothing, or another function whose closures would then get the wrong code.
+#[test]
+fn the_entry_of_a_cached_closure_names_its_function_in_the_new_program() {
+    let old = compile("change-cached-shift-old", SOURCE);
+    let new = compile("change-cached-shift-new", &format!("{SOURCE}\nfn one_more(): int\n  1\nend\n"));
+    let lambda_of = |table: &[ClosureEntry]| {
+        let found: Vec<_> = table
+            .iter()
+            .filter_map(|e| match e.key {
+                EntryKey::Instance { function, lambda: true, .. } => Some(function),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(found.len(), 1, "one lambda, the one of make_adder");
+        found[0]
+    };
+    let mut cache = JitCache::default();
+    let mono = monomorphize(&old, &[index(&old, "make_adder")]);
+    let first = Compiled::compile_session_with_table(&mono, &mut cache).expect("the old program compiles");
+    let mono = monomorphize(&new, &[index(&new, "make_adder")]);
+    let cached = Compiled::compile_session_with_table(&mono, &mut cache).expect("the new program compiles");
+    assert_eq!(cached.compiled_instances(), 0, "all code comes from the cache");
+    let fresh =
+        Compiled::compile_session_with_table(&mono, &mut JitCache::default()).expect("it compiles without the cache");
+    assert_ne!(lambda_of(first.closure_table()), lambda_of(fresh.closure_table()), "the new function moves the lambda");
+    assert_eq!(lambda_of(cached.closure_table()), lambda_of(fresh.closure_table()), "the entry has the new number");
 }
 
 /// The offers of `kachel/calls` (ADR 0111, #283) in `main`: every kind of parameter and result, and a panic.

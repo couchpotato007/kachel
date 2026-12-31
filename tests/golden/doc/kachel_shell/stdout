@@ -9,6 +9,12 @@ fn bar(opts: Options, root: Element): ()
   that is not known gives a warning (W0007) and no bar. Its root is built in a scope of its own. A height below 1px gives
   W0009 and no bar. Not allowed in a binding or `derived` value (E0510).
 
+fn move_bar(opts: {output: string, from: Anchor, to: Anchor}): ()
+  An action: moves the bars of `output` at the edge `from` to the edge `to`. A bar keeps its surface, its state, its hover and its
+  open popups and panels: nothing is closed and opened again. The free area of the output changes with it, so the panels
+  are placed again. No bar at `from`, or `from` equal to `to`, does nothing. An output that is not known gives W0007.
+  Not allowed in a binding or `derived` value (E0510).
+
 fn background(opts: {output: string}, root: Element): ()
   An action: opens a background on the output with the root element. It covers the whole output, behind the windows and the
   bars, reserves no space and takes no keyboard. An output that is not known gives a warning (W0007), a second background

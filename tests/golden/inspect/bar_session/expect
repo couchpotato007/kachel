@@ -1,0 +1,20 @@
+# The session of the bar (#310, `session/session.kl`) against a fake logind that starts late, with the fake clock moved by
+# the steps. The lock is `kachel lock -- lock` in a headless run: the argv as given (ADR 0117). Notifications are calls of the
+# shell to its own service, so they are read in the fake log (as `bar_power` does).
+# Without logind a lock is started and nothing is known: no notification after 5 s.
+step:notify_a . . = []
+# logind starts at 6 s: the session is asked for first (`GetSession("auto")`), then the watch of `Lock` follows.
+step:logind_log . [0].DbusCall.method = "GetSession"
+step:logind_log . [0].DbusCall.service = "org.freedesktop.login1"
+# The spawns: the first lock (no logind), the `Lock` of the own session (6.2 s) and the call at 6.4 s. The `Lock` of another
+# session and the `Unlock` start nothing.
+step:niri_b . . = [{"Spawn":{"command":["kachel","lock","--","lock"]}},{"Spawn":{"command":["kachel","lock","--","lock"]}}]
+# The `Lock` of the own session and the call at 6.4 s each check the hint 5 s later (11.2 s and 11.4 s): the hint is false,
+# so both warn, urgently. The two warnings are the two checks.
+step:notify_c . [0].DbusCall.args[3].Str = "The session is not locked"
+step:notify_c . [0].DbusCall.args[2].Str = "dialog-warning"
+step:notify_c . [1].DbusCall.args[3].Str = "The session is not locked"
+step:notify_c . [2] = absent
+# The hint is true from 12 s; the call at 12.5 s checks it at 17.5 s: no third warning.
+step:notify_e . [2] = absent
+step:niri_end . . = [{"Spawn":{"command":["kachel","lock","--","lock"]}},{"Spawn":{"command":["kachel","lock","--","lock"]}},{"Spawn":{"command":["kachel","lock","--","lock"]}},{"Spawn":{"command":["kachel","lock","--","lock"]}}]

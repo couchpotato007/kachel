@@ -1,0 +1,41 @@
+import "kachel/lock"
+
+-- A lock program with its own colours and a picture (ADR 0117, #308). The background is green at rest, purple after a
+-- refusal, and amber while a granted check leaves: `lock.linger(500ms)` keeps the screen that long, its picture glides out.
+state typed = ""
+state checking = false
+state leaving = false
+state refusal = ""
+
+fn grant()
+  leaving = true
+  lock.linger(500ms)
+end
+
+fn start(t: string)
+  checking = true
+  refusal = ""
+  lock.check(t, fn(r)
+    checking = false
+    typed = ""
+    match r
+      Ok(_) => grant()
+      Err(text) => do refusal = text end
+    end
+  end)
+end
+
+component Screen({output})
+  Column { id = "lock-{output}", align = Center, justify = Center, gap = 12px,
+    paint = [Fill(if leaving then #d0a040 elseif refusal != "" then #7a3b9a else #3b7a57 end)],
+    Box { id = "lock-wall", width = 80px, height = 45px,
+      paint = [Image("wall.png")], opacity = if leaving then 0.0 else 1.0 end ~ Ease(300ms) },
+    TextField { id = "lock-field", autofocus = true, secret = true, color = #eceff4,
+      paint = [Fill(#2e3742)], radius = 6px, padding = 8px, width = 240px, text = typed,
+      on_change = fn(t) if not checking and not leaving then typed = t end end,
+      on_submit = fn(t) if not checking and not leaving then start(t) end end } }
+end
+
+pub fn main()
+  lock.screen(fn(o) Screen { output = o.name } end)
+end

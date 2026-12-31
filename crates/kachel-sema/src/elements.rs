@@ -133,12 +133,13 @@ static TEXT_PROPS: [PropSpec; 54] = [
 /// The props of `TextField` (ADR 0101, #254), in declaration order: its own props first, then exactly the props of
 /// `Text` except `text`, `on_click` and `on_drag` (a press belongs to the cursor, and to the selection in #255). A unit
 /// test keeps the rest equal to `TEXT_PROPS`.
-static TEXT_FIELD_PROPS: [PropSpec; 56] = [
+static TEXT_FIELD_PROPS: [PropSpec; 57] = [
     PropSpec { name: "text", ty: PropTy::Str, fill: PropFill::Required },
     PropSpec { name: "on_change", ty: PropTy::TextHandler, fill: PropFill::Required },
     PropSpec { name: "on_submit", ty: PropTy::TextHandler, fill: PropFill::Optional },
     PropSpec { name: "placeholder", ty: PropTy::Str, fill: PropFill::Optional },
     PropSpec { name: "autofocus", ty: PropTy::Bool, fill: PropFill::Optional },
+    PropSpec { name: "secret", ty: PropTy::Bool, fill: PropFill::Optional },
     PropSpec { name: "placeholder_color", ty: PropTy::Color, fill: PropFill::Optional },
     PropSpec { name: "cursor_color", ty: PropTy::Color, fill: PropFill::Optional },
     PropSpec { name: "selection_color", ty: PropTy::Color, fill: PropFill::Optional },
@@ -218,6 +219,7 @@ pub const NOT_IN_BLOCK: &[&str] = &[
     "on_submit",
     "placeholder",
     "autofocus",
+    "secret",
     "on_dismiss",
     "on_close",
     "id",
@@ -619,7 +621,7 @@ mod tests {
     #[test]
     fn text_field_takes_the_props_of_text_but_no_press() {
         let field = element_props(ElementRef::TextField);
-        let own: Vec<(&str, PropTy, PropFill)> = field[..8].iter().map(|s| (s.name, s.ty, s.fill)).collect();
+        let own: Vec<(&str, PropTy, PropFill)> = field[..9].iter().map(|s| (s.name, s.ty, s.fill)).collect();
         assert_eq!(
             own,
             vec![
@@ -628,6 +630,7 @@ mod tests {
                 ("on_submit", PropTy::TextHandler, PropFill::Optional),
                 ("placeholder", PropTy::Str, PropFill::Optional),
                 ("autofocus", PropTy::Bool, PropFill::Optional),
+                ("secret", PropTy::Bool, PropFill::Optional),
                 ("placeholder_color", PropTy::Color, PropFill::Optional),
                 ("cursor_color", PropTy::Color, PropFill::Optional),
                 ("selection_color", PropTy::Color, PropFill::Optional),
@@ -640,10 +643,20 @@ mod tests {
             })
             .copied()
             .collect();
-        assert_eq!(&field[8..], &rest[..]);
+        assert_eq!(&field[9..], &rest[..]);
         assert!(field
             .iter()
             .all(|s| !matches!(s.name, "on_click" | "on_drag" | "on_right_click" | "on_middle_click" | "on_wheel")));
+    }
+
+    /// A secret field is a property of the field itself: it may change while the field is there, so a modifier block
+    /// may not hold it (E0334), like `autofocus` (ADR 0119).
+    #[test]
+    fn secret_is_a_field_prop_that_a_modifier_block_may_not_hold() {
+        let field = element_props(ElementRef::TextField);
+        let secret = field.iter().find(|s| s.name == "secret").expect("TextField has `secret`");
+        assert_eq!((secret.ty, secret.fill), (PropTy::Bool, PropFill::Optional));
+        assert!(NOT_IN_BLOCK.contains(&"secret"));
     }
 
     #[test]

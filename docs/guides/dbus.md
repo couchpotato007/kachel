@@ -26,11 +26,11 @@ A call is an action: it cannot be made in a binding or in a `derived` value (E05
 
 ## Values
 
-`dbus.Value` is the D-Bus type of an argument or an answer, as a recursive enum: `Bool`, `Byte`, `Int16`, `UInt16`, `Int32`,
-`UInt32`, `Int64`, `UInt64`, `Double`, `Str`, `Path`, `Signature`, `Array(signature, values)`, `Bytes`, `Dict(key, value,
-entries)`, `Struct(values)`, `Variant(value)` and `Fd`. The signature of an empty array or dict is given, because it cannot be
-read from its elements. `Value` has no `==`: read it with `get`, `unwrap` and the `as_*` functions, which look through
-`Variant`s.
+`dbus.Value` is the D-Bus type of an argument or an answer, as a recursive enum: `Bool`, `Byte`, `Int16`, `UInt16`,
+`Int32`, `UInt32`, `Int64`, `UInt64`, `Double`, `Str`, `Path`, `Signature`, `Array(signature, values)`, `Bytes`,
+`Dict(key, value, entries)`, `Struct(values)`, `Variant(value)` and `Fd`, the descriptor of an answer (see Holding a
+descriptor). The signature of an empty array or dict is given, because it cannot be read from its elements. `Value` has
+no `==`: read it with `get`, `unwrap` and the `as_*` functions, which look through `Variant`s.
 
 ```kachel run
 import "kachel/dbus"
@@ -51,8 +51,27 @@ Some(4)
 ```
 
 An integer must fit its D-Bus type: `Byte 256` is `InvalidArgs` and nothing is sent. An incoming `UInt64` above the largest
-`int` is the largest `int`. An array of bytes from a service is `Bytes`, which only services make; `dbus.bytes_len` gives
-its length.
+`int` is the largest `int`. An array of bytes (`ay`) is `Bytes`: a service makes it, or `dbus.bytes_of` makes it from a text.
+`dbus.bytes_len` gives its length, and `dbus.text_of` gives its text when the bytes are UTF-8 (`None` when they are not, such
+as a Wi-Fi name that is not UTF-8: no lossy form).
+
+```kachel run
+import "kachel/dbus"
+
+pub fn main()
+  let name = dbus.bytes_of("Café")
+  print(dbus.bytes_len(name))
+  match dbus.text_of(name)
+    Some(s) => print(s)
+    None => print("not text")
+  end
+end
+```
+
+```output
+5
+Café
+```
 
 ## Errors
 
@@ -216,19 +235,103 @@ the program waits in the same way: give the second run a name of its own, or wai
 
 Without any code of the program, the shell answers `org.freedesktop.DBus.Introspectable.Introspect` (the XML of the
 served interfaces and of the standard ones, and of the objects below the path's parents),
-`org.freedesktop.DBus.Peer.Ping` and `GetMachineId`, and `org.freedesktop.DBus.Properties` `Get` and `GetAll`. Serving
-works on the session bus only.
+`org.freedesktop.DBus.Peer.Ping` and `GetMachineId`, and `org.freedesktop.DBus.Properties` `Get` and `GetAll`. These
+answers are the same on the system bus for an object served there.
+
+### On the system bus
+
+`dbus.serve_on(bus, path, interface, later)` serves the object on `dbus.Session` or on `dbus.System` (`dbus.serve` is
+`serve_on(dbus.Session, path, interface, [])`). `dbus.set_property_on` and `dbus.emit_on` take the bus too. An object on the
+system bus has no name: the shell does not own a name there, so no policy of the system is needed. Other programs reach the
+object by the unique name of the shell, such as `:1.42`. The other program learns that name from the sender of the call with
+which the shell registers the object, as with a `Register` call of a service, and then calls back the object by that name. Who may call the object is
+decided by the policy of the system bus. The connection to the system bus is made when the object is served. A system bus that
+cannot be reached is W0021, once for the run; the object stays served, and its calls come once a call or a watch makes
+the connection.
+
+A lost connection gives the shell a new unique name, and the old one is gone. The shell makes its connection again at its
+next call or watch on the system bus, not at the object's own request. The
+service must register the object again when it comes back.
+
+### Answering later
+
+A method that is listed in `later` of `serve_on` answers when its handler says so, not when the handler returns. The handler
+gets the call and `answer`, a function that answers the call once, with `Ok(values)` or `Err({name, message})`. It may call
+`answer` at once, or keep `answer` in a `state` and call it later, from a click or a timer:
+
+```kachel check
+import "kachel/dbus"
+import "std/time"
+
+-- Asks before it answers: the answer is kept, and a timer sends it 200 ms later.
+fn confirm(call: dbus.Call, answer: fn(Result[[dbus.Value], dbus.Error]) -> ()): ()
+  print("asked by {call.sender}")
+  time.after(200ms, fn() answer(Ok([dbus.Bool(true)])) end)
+end
+
+-- Answers at once.
+fn ping(call: dbus.Call, answer: fn(Result[[dbus.Value], dbus.Error]) -> ()): ()
+  answer(Ok([dbus.Bool(false)]))
+end
+
+pub fn main()
+  dbus.own("org.example.Agent")
+  dbus.serve_on(dbus.Session, "/org/example/Agent", {name = "org.example.Agent", methods = [], properties = [], signals = []},
+    [{name = "Confirm", takes = [], gives = [("ok", "b")], handle = confirm},
+     {name = "Ping", takes = [], gives = [("ok", "b")], handle = ping}])
+end
+```
+
+The example runs with the fake D-Bus. Its file has two calls: `Confirm`, which is answered 200 ms after it is made, and
+`Ping`, which is answered at once. The log has one line for each thing the shell sends, in order:
+
+```json
+{"services": {},
+ "events": [
+  {"after_ms": 100, "call": {"service": "org.example.Agent", "path": "/org/example/Agent", "interface": "org.example.Agent", "method": "Confirm"}},
+  {"after_ms": 150, "call": {"service": "org.example.Agent", "path": "/org/example/Agent", "interface": "org.example.Agent", "method": "Ping"}}
+ ]}
+```
+
+```sh
+kachel run agent.kl --fake time=clock.json --fake dbus=dbus.json --fake-log log.txt
+```
+
+```text
+{"DbusOwn":{"name":"org.example.Agent","state":"owned"}}
+{"DbusServe":{"path":"/org/example/Agent","interface":"org.example.Agent"}}
+{"DbusOpen":{"sender":":1.100","path":"/org/example/Agent","interface":"org.example.Agent","method":"Confirm"}}
+{"DbusReply":{"sender":":1.100","path":"/org/example/Agent","interface":"org.example.Agent","method":"Ping","values":[{"Bool":false}]}}
+{"DbusReply":{"sender":":1.100","path":"/org/example/Agent","interface":"org.example.Agent","method":"Confirm","values":[{"Bool":true}]}}
+```
+
+`DbusOpen` is written when the handler of a later method returns without having answered: the call waits. The answer
+that comes later is an ordinary `DbusReply`. The rules are these:
+
+- A second answer of a call is ignored, with W0023 (`a second answer of a call is ignored`); the first one was sent.
+- When a handler panics before it answers, its caller gets `org.freedesktop.DBus.Error.Failed`, as any panicking handler does. A panic
+  after the answer changes nothing.
+- A call that is never answered stays open. A bus holds at most 1000 open calls: a call over that limit gets
+  `org.freedesktop.DBus.Error.LimitsExceeded`.
+- A caller that has gone gets nothing: the answer is sent and the bus drops it. The run goes on without a warning.
+- A reload of the edited source answers each open call with `org.freedesktop.DBus.Error.Failed` and the message `the shell
+  was reloaded before it answered`, before the new program starts. The new program does not get that call. A change to
+  compiled code (ADR 0110) keeps the open calls, and an `answer` kept in a `state` goes on working.
 
 On a hot reload the names that the new program owns again are kept, and the others are released. A call that arrives
-during the reload is held and answered once, by the new program. The callbacks of calls that are still open at a hot reload of an
-edited source belong to the old program and are not called; a change to compiled code (ADR 0110) keeps them. The fake logs the names with `DbusOwn` (`owned` or
-`waiting`, again when a name is handed over), each served interface with `DbusServe` (once it is accepted), each answer
-with `DbusReply` (its sender, path, interface, method, and its values or its `error`), each signal and property change
-with `DbusEmit` (`PropertiesChanged` too), and each name that is released with `DbusRelease`.
+during the reload is held and answered once, by the new program. The callbacks of calls that are still open at a hot
+reload of an edited source belong to the old program and are not called; a change to compiled code (ADR 0110) keeps
+them. The fake logs the names with `DbusOwn` (`owned` or `waiting`, again when a name is handed over), each served
+interface with `DbusServe` (once it is accepted), each answer with `DbusReply` (its sender, path, interface, method, and
+its values or its `error`), each signal and property change with `DbusEmit` (`PropertiesChanged` too), and each name
+that is released with `DbusRelease`. A descriptor that a program holds is logged as `DbusHoldFd` and `DbusReleaseFd`
+too, with the call that answered it (see Holding a descriptor).
 
 The fake's `"call"` event is a call of another program to the shell: `{"after_ms": N, "call": {service, path, method,
 ...}}`, with `interface` and `args` optional and `sender` `:1.100` by default. The shell answers it when it owns
-`service`, and otherwise with `org.freedesktop.DBus.Error.ServiceUnknown`.
+`service`, and otherwise with `org.freedesktop.DBus.Error.ServiceUnknown`. With `"bus": "system"` the call names no
+`service` and reaches the object that the shell serves on the system bus; a `service` given there is `ServiceUnknown`.
+The log lines of the system bus start with `"bus":"System"`, and the lines of the session bus are the same as before.
 
 ## Serving an interface from its description (`kachel dbus --serve`)
 
@@ -274,6 +377,77 @@ end
 A caller of `Add` gets the sum; a caller of `Reset` gets `org.example.Counter.Locked`. The standard errors
 (`UnknownMethod`, `InvalidArgs`, `PropertyReadOnly` and the others above) are answered by the shell, and a handler that
 panics gives `Failed`.
+
+## Holding a descriptor
+
+An answer may carry a file descriptor: logind's `Inhibit` answers one, and the delay lasts as long as the program holds it. The
+program cannot read, write or send the descriptor. The answer gives it an `Fd` value, whose number means nothing to the program,
+and the program can hold the descriptor or release it:
+
+- `dbus.hold(value)` is an action, in a callback or in a function that a callback calls. It holds the descriptor that the value
+  names, also inside `Variant`s, and returns true when it is held now. It returns false for any other value, for a descriptor
+  that is closed already, and for `Fd(0)`, which properties, signals and the calls of other programs carry. Holding twice holds
+  it once.
+- `dbus.release(value)` is an action that closes a held descriptor. For any other value nothing happens, so a second release
+  does nothing.
+
+A descriptor that is not held is closed when its callback has ended, also when the callback panics. A held one stays open after
+the callback, until it is released, until a hot reload of the edited source closes it, or until the process ends. A change to
+compiled code (ADR 0110) keeps it. The shell holds a duplicate that is close-on-exec, so a child of `std/proc` does not inherit
+it, and a release ends a delay that the child would otherwise keep.
+
+```kachel check
+import "kachel/dbus"
+import "std/time"
+
+-- Asks logind to delay a suspend. logind answers with a descriptor: the callback holds it, so the delay lasts until
+-- `release` closes it, here 5 s later.
+state inhibitor = dbus.Fd(0)
+
+fn first(r: Result[[dbus.Value], dbus.Error]): dbus.Value
+  match r
+    Ok(values) => if len(values) > 0 then values[0] else dbus.Fd(0) end
+    Err(error) => dbus.Fd(0)
+  end
+end
+
+fn release(): ()
+  dbus.release(inhibitor)
+  print("released")
+end
+
+pub fn main()
+  dbus.call({bus = dbus.System, service = "org.freedesktop.login1", path = "/org/freedesktop/login1", interface = "org.freedesktop.login1.Manager"},
+    "Inhibit", [dbus.Str("sleep"), dbus.Str("kachel"), dbus.Str("holding"), dbus.Str("delay")],
+    fn(r)
+      inhibitor = first(r)
+      if dbus.hold(inhibitor) then print("delay held") else print("no descriptor") end
+    end)
+  time.after(5000ms, fn() release() end)
+end
+```
+
+The example runs with the fake D-Bus. Its file has one service on the system bus, whose `Inhibit` answers a descriptor (`Fd(0)`, the
+number in the file means nothing): `{"bus": "system", "objects": {"/org/freedesktop/login1": {"org.freedesktop.login1.Manager":
+{"methods": {"Inhibit": {"answer": [{"Fd": 0}]}}}}}}`. Run with the clock of the run and the log:
+
+```sh
+kachel run inhibit.kl --fake time=clock.json --fake dbus=dbus.json --fake-log log.txt
+```
+
+```text
+delay held
+released
+```
+
+The log has the call, the hold and the release, in order. `DbusHoldFd` and `DbusReleaseFd` name the call that answered the
+descriptor, with its bus, service, path, interface and method, as `DbusCall` does without its arguments:
+
+```text
+{"DbusCall":{"bus":"system","service":"org.freedesktop.login1","path":"/org/freedesktop/login1","interface":"org.freedesktop.login1.Manager","method":"Inhibit","args":[{"Str":"sleep"},{"Str":"kachel"},{"Str":"holding"},{"Str":"delay"}]}}
+{"DbusHoldFd":{"bus":"system","service":"org.freedesktop.login1","path":"/org/freedesktop/login1","interface":"org.freedesktop.login1.Manager","method":"Inhibit"}}
+{"DbusReleaseFd":{"bus":"system","service":"org.freedesktop.login1","path":"/org/freedesktop/login1","interface":"org.freedesktop.login1.Manager","method":"Inhibit"}}
+```
 
 ## Fakes and the real bus
 

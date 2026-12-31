@@ -1094,6 +1094,7 @@ dependencies = [
  "kachel-diag",
  "kachel-ir",
  "kachel-jit",
+ "kachel-lock",
  "kachel-render",
  "kachel-rt",
  "kachel-sema",
@@ -1165,6 +1166,7 @@ dependencies = [
  "kachel-diag",
  "kachel-font",
  "kachel-image",
+ "kachel-lock",
  "kachel-rt",
  "kachel-sema",
  "kachel-shader",
@@ -1199,6 +1201,25 @@ dependencies = [
  "kachel-std",
  "kachel-ui",
  "libc",
+]
+
+[[package]]
+name = "kachel-lock"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "libloading",
+]
+
+[[package]]
+name = "kachel-lock-test"
+version = "0.1.0"
+dependencies = [
+ "kachel-cli",
+ "kachel-lock",
+ "libc",
+ "serde_json",
+ "zbus",
 ]
 
 [[package]]
@@ -1273,6 +1294,7 @@ dependencies = [
  "kachel-font",
  "kachel-image",
  "kachel-ir",
+ "kachel-lock",
  "kachel-render",
  "kachel-rt",
  "kachel-sema",
@@ -1291,6 +1313,7 @@ version = "0.1.0"
 dependencies = [
  "calloop",
  "kachel-ir",
+ "kachel-lock",
  "kachel-render",
  "kachel-ui",
  "niri-ipc",

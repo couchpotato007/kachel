@@ -1,0 +1,1192 @@
+import "kachel/dbus"
+import "std/array"
+import "std/option"
+import "std/str"
+import "kachel/shell"
+
+-- The network of NetworkManager (#301): the link, the Wi-Fi networks and the VPNs, their actions, and the problem of
+-- the last action. The values are read from the system bus; the pure rules are the functions the tests below check, and they
+-- run in the golden case `test/bar_network`.
+
+--- A Wi-Fi network of the link: its name and its bars.
+pub type WifiLink = {name: string, bars: int}
+
+--- The link of the machine: a cable, a Wi-Fi network, a Wi-Fi that is joining (its network name), or none.
+pub enum Link
+  Cable
+  Wifi(WifiLink)
+  Joining(string)
+  Offline
+end
+
+--- A Wi-Fi network around: its bars, whether it is secured, enterprise, saved, connected, and joining; whether this package
+--- can join it, and the shortest password it takes (0 for none).
+pub type Network = {name: string, bars: int, secured: bool, enterprise: bool, known: bool, connected: bool, joining: bool,
+  supported: bool, min_password: int}
+
+--- A saved VPN: the settings path (its id), its name, whether it is on, and whether it is joining.
+pub type Vpn = {id: string, name: string, on: bool, joining: bool}
+
+--- The last action that failed after NetworkManager had accepted it, the text for the user, and whether the password was
+--- what was wrong (the line for the password opens again).
+pub type Problem = {subject: string, text: string, password: bool}
+
+--- An access point, read: its name (never empty), strength and the three flag words.
+type Ap = {name: string, strength: int, flags: int, wpa: int, rsn: int}
+
+--- A saved connection: its settings path, its kind ("wifi", "vpn", or "" until its settings are read or for another type),
+--- its name, and its timestamp (the newer one of two with one name is used).
+type Saved = {path: string, kind: string, name: string, stamp: int}
+
+--- An action of ours that NetworkManager accepted and that has not finished: its subject, whether it is a VPN, the active
+--- connection path, and the device path (`/` for a VPN). A join also has `fresh`, the settings path of its new connection
+--- (`""` for others), whether it has a password, and `seen`: a state from 40 to 100 came while it runs (a state 30 before
+--- that is the end of an older connection, not of this join).
+type Running = {subject: string, vpn: bool, active: string, device: string, fresh: string, password: bool, seen: bool}
+
+--- An access point with its settings path.
+type ApAt = {path: string, ap: Ap}
+
+state saved: [Saved] = []
+state running: Option[Running] = None
+state issue: Option[Problem] = None
+state attempt: int = 0
+state joining_name: Option[string] = None
+
+-- The pure rules.
+
+fn has_bit(n: int, bit: int): bool
+  (n / bit) % 2 == 1
+end
+
+--- The bars of a strength: 1 to 24 one bar, 25 to 49 two, 50 to 74 three, 75 and more four; 0 gives one.
+fn bars_of(strength: int): int
+  if strength >= 75 then
+    4
+  elseif strength >= 50 then
+    3
+  elseif strength >= 25 then
+    2
+  else
+    1
+  end
+end
+
+--- OWE (opportunistic encryption) has its RSN bits and no other key management: it is not secured.
+fn owe_of(rsn: int): bool
+  (has_bit(rsn, 0x800) or has_bit(rsn, 0x1000)) and not (has_bit(rsn, 0x100) or has_bit(rsn, 0x200) or has_bit(rsn, 0x400))
+end
+
+--- Secured: the privacy flag, or WPA or RSN flags, and not OWE.
+fn secured_of(flags: int, wpa: int, rsn: int): bool
+  if owe_of(rsn) then
+    false
+  else
+    has_bit(flags, 1) or wpa != 0 or rsn != 0
+  end
+end
+
+--- Enterprise (802.1X): the bit 0x200 of WPA or RSN.
+fn enterprise_of(wpa: int, rsn: int): bool
+  has_bit(wpa, 0x200) or has_bit(rsn, 0x200)
+end
+
+fn index_named(xs: [Ap], name: string, i: int): int
+  if i >= len(xs) then
+    -1
+  elseif xs[i].name == name then
+    i
+  else
+    index_named(xs, name, i + 1)
+  end
+end
+
+fn add_ap(acc: [Ap], ap: Ap): [Ap]
+  let i = index_named(acc, ap.name, 0)
+  if i < 0 then
+    array.concat(acc, [ap])
+  elseif ap.strength > acc[i].strength then
+    array.set(acc, i, ap)
+  else
+    acc
+  end
+end
+
+--- Each name once: the strongest access point with that name gives the strength and the lock.
+fn strongest(xs: [Ap]): [Ap]
+  array.fold(xs, [], add_ap)
+end
+
+--- Connected or joining first, then the known ones, then by bars (most first), then by name.
+fn ahead(a: Network, b: Network): bool
+  let live_a = a.connected or a.joining
+  let live_b = b.connected or b.joining
+  if live_a != live_b then
+    live_a
+  elseif a.known != b.known then
+    a.known
+  elseif a.bars != b.bars then
+    a.bars > b.bars
+  else
+    a.name < b.name
+  end
+end
+
+fn insert_at(xs: [Network], n: Network, i: int): [Network]
+  if i >= len(xs) then
+    array.concat(xs, [n])
+  elseif ahead(n, xs[i]) then
+    array.insert(xs, i, n)
+  else
+    insert_at(xs, n, i + 1)
+  end
+end
+
+fn sort_networks(xs: [Network]): [Network]
+  array.fold(xs, [], fn(acc, n) insert_at(acc, n, 0) end)
+end
+
+--- What a device says when it fails (its reason): 7 the password, 53 out of range, else could not connect.
+fn device_text(reason: int): string
+  if reason == 7 then
+    "the password is missing or wrong"
+  elseif reason == 53 then
+    "the network is not in range"
+  else
+    "could not connect"
+  end
+end
+
+--- What an active connection (a VPN) says when it fails: reason 9 or 10 needs a password, else could not connect.
+fn active_text(reason: int): string
+  if reason == 9 or reason == 10 then
+    "needs a password, which cannot be asked for here"
+  else
+    "could not connect"
+  end
+end
+
+--- The key of a network: WPA-PSK (bit 0x100 of WPA or RSN) first, then SAE (0x400 of RSN). Without those, enterprise and WEP
+--- (the privacy flag without WPA or RSN) are not supported; OWE (0x800 of RSN) needs no password; the rest is open.
+fn key_of(flags: int, wpa: int, rsn: int): Key
+  if has_bit(wpa, 0x100) or has_bit(rsn, 0x100) then
+    Psk
+  elseif has_bit(rsn, 0x400) then
+    Sae
+  elseif enterprise_of(wpa, rsn) then
+    Unsupported("needs a user name, which is not supported")
+  elseif has_bit(rsn, 0x800) then
+    Owe
+  elseif has_bit(flags, 1) and wpa == 0 and rsn == 0 then
+    Unsupported("its encryption is too old")
+  else
+    Open
+  end
+end
+
+fn supported_of(k: Key): bool
+  match k
+    Unsupported(_) => false
+    Open => true
+    Owe => true
+    Psk => true
+    Sae => true
+  end
+end
+
+--- The shortest password a key takes: 8 for WPA-PSK, 1 for SAE, none otherwise.
+fn min_password_of(k: Key): int
+  match k
+    Psk => 8
+    Sae => 1
+    Open => 0
+    Owe => 0
+    Unsupported(_) => 0
+  end
+end
+
+fn none_error(password: string): string
+  if password == "" then "" else "this network takes no password" end
+end
+
+fn min_error(min: int, password: string): string
+  if str.len(password) > 64 then
+    "the password is longer than 64 characters"
+  elseif password == "" and min == 1 then
+    "the password is missing"
+  elseif str.len(password) < min then
+    "the password needs at least {min} characters"
+  else
+    ""
+  end
+end
+
+--- Whether `s` has only hexadecimal digits: a WPA-PSK of 64 characters is the key itself, a passphrase has at most 63.
+fn is_hex(s: string): bool
+  array.all(str.chars(s), fn(c) str.contains("0123456789abcdefABCDEF", c) end)
+end
+
+--- Why a join with this password is not sent: `""` when it can be. An unsupported network gives its text.
+fn password_error(k: Key, password: string): string
+  match k
+    Unsupported(text) => text
+    Open => none_error(password)
+    Owe => none_error(password)
+    Psk => if str.len(password) == 64 and not is_hex(password) then
+      "the password is longer than 63 characters"
+    else
+      min_error(min_password_of(k), password)
+    end
+    Sae => min_error(min_password_of(k), password)
+  end
+end
+
+--- The text of a join's failure that is about the password (reason 7, 8 or 11).
+fn join_text(reason: int): string
+  if reason == 7 then "wrong password" else "no answer; check the password" end
+end
+
+--- What a state of the device means while our join runs: 100 is up (the connection stays), a failure with a password
+--- (reason 7, 8 or 11) is a wrong password, a state 30 ends the join only once the new connection was seen (before that
+--- it is the removal of an older one), the rest is as for any Wi-Fi action.
+fn join_step(code: int, reason: int, with_password: bool, seen: bool): Step
+  if code == 120 and with_password and (reason == 7 or reason == 8 or reason == 11) then
+    WrongPassword(join_text(reason))
+  elseif code == 100 then
+    Up
+  elseif code == 30 and not seen then
+    Ignore
+  else
+    device_step(code, reason)
+  end
+end
+
+--- The key management of a network, from the flags of its strongest access point: WPA-PSK, SAE, OWE (no password), open, or a
+--- network this package does not join, with the text why.
+enum Key
+  Open
+  Owe
+  Psk
+  Sae
+  Unsupported(string)
+end
+
+--- What a step of an action means: `Ignore` (not the end), `Done` (the end, no problem), `Up` (a join connected: the end,
+--- and the connection stays), `Failed` with the text, or `WrongPassword` with the text (a join with a password failed).
+enum Step
+  Ignore
+  Done
+  Up
+  Failed(string)
+  WrongPassword(string)
+end
+
+--- A state of a device while our Wi-Fi action runs: 120 failed with its reason; 100, 20 and less (not negative: a missing
+--- argument), and 30 with another reason than 60 (a switch from one network to another goes 100, 110, 30 with 60, ...) are the end.
+fn device_step(code: int, reason: int): Step
+  if code == 120 then
+    Failed(device_text(reason))
+  elseif code == 100 or (code >= 0 and code <= 20) then
+    Done
+  elseif code == 30 and reason != 60 then
+    Done
+  else
+    Ignore
+  end
+end
+
+--- A state of a VPN while our action runs: 2 is the end; 4 with reason 2 (the user, elsewhere) is the end without a text;
+--- any other 4 fails with its text.
+fn active_step(code: int, reason: int): Step
+  if code == 2 then
+    Done
+  elseif code == 4 and reason == 2 then
+    Done
+  elseif code == 4 then
+    Failed(active_text(reason))
+  else
+    Ignore
+  end
+end
+
+-- The services. Each read is a property of NetworkManager; the actions are calls, and their answers come to a callback.
+
+fn nm(): dbus.Target
+  { bus = dbus.System, service = "org.freedesktop.NetworkManager", path = "/org/freedesktop/NetworkManager",
+    interface = "org.freedesktop.NetworkManager" }
+end
+
+fn nm_props(): dbus.Target
+  { bus = dbus.System, service = "org.freedesktop.NetworkManager", path = "/org/freedesktop/NetworkManager",
+    interface = "org.freedesktop.DBus.Properties" }
+end
+
+fn settings_at(): dbus.Target
+  { bus = dbus.System, service = "org.freedesktop.NetworkManager", path = "/org/freedesktop/NetworkManager/Settings",
+    interface = "org.freedesktop.NetworkManager.Settings" }
+end
+
+fn dev_at(path: string): dbus.Target
+  { bus = dbus.System, service = "org.freedesktop.NetworkManager", path = path, interface = "org.freedesktop.NetworkManager.Device" }
+end
+
+fn wifi_at(path: string): dbus.Target
+  { bus = dbus.System, service = "org.freedesktop.NetworkManager", path = path,
+    interface = "org.freedesktop.NetworkManager.Device.Wireless" }
+end
+
+fn ap_at(path: string): dbus.Target
+  { bus = dbus.System, service = "org.freedesktop.NetworkManager", path = path,
+    interface = "org.freedesktop.NetworkManager.AccessPoint" }
+end
+
+fn conn_at(path: string): dbus.Target
+  { bus = dbus.System, service = "org.freedesktop.NetworkManager", path = path,
+    interface = "org.freedesktop.NetworkManager.Settings.Connection" }
+end
+
+fn active_at(path: string): dbus.Target
+  { bus = dbus.System, service = "org.freedesktop.NetworkManager", path = path,
+    interface = "org.freedesktop.NetworkManager.Connection.Active" }
+end
+
+--- A path that names an object: NetworkManager writes `/` for none.
+fn real(path: string): bool
+  path != "" and path != "/"
+end
+
+fn paths_of(t: dbus.Target, name: string): [string]
+  match dbus.property(t, name)
+    Some(v) => option.unwrap_or(dbus.as_list(v, dbus.as_string), [])
+    None => []
+  end
+end
+
+fn text_prop(t: dbus.Target, name: string): string
+  option.unwrap_or(option.and_then(dbus.property(t, name), dbus.as_string), "")
+end
+
+fn int_prop(t: dbus.Target, name: string): int
+  option.unwrap_or(option.and_then(dbus.property(t, name), dbus.as_int), -1)
+end
+
+fn bool_prop(t: dbus.Target, name: string): bool
+  option.unwrap_or(option.and_then(dbus.property(t, name), dbus.as_bool), false)
+end
+
+--- Whether NetworkManager is on the system bus (its device list is there).
+fn present(): bool
+  option.is_some(dbus.property(nm(), "Devices"))
+end
+
+--- The name of an access point, when its SSID is UTF-8 text; None for a hidden one, and for bytes that are not UTF-8.
+fn ssid_of(path: string): Option[string]
+  option.and_then(option.and_then(dbus.property(ap_at(path), "Ssid"), dbus.as_bytes), dbus.text_of)
+end
+
+--- An access point with its name and its strength and flags. None while a property is missing, or for a hidden one.
+fn ap_of(path: string): Option[Ap]
+  let name = option.unwrap_or(ssid_of(path), "")
+  let strength = int_prop(ap_at(path), "Strength")
+  let flags = int_prop(ap_at(path), "Flags")
+  let wpa = int_prop(ap_at(path), "WpaFlags")
+  let rsn = int_prop(ap_at(path), "RsnFlags")
+  if name == "" or strength < 0 or flags < 0 or wpa < 0 or rsn < 0 then
+    None
+  else
+    Some({name = name, strength = strength, flags = flags, wpa = wpa, rsn = rsn})
+  end
+end
+
+fn wifi_device(): Option[string]
+  array.find(paths_of(nm(), "Devices"), fn(p) int_prop(dev_at(p), "DeviceType") == 2 end)
+end
+
+pub fn wifi_on(): bool
+  bool_prop(nm(), "WirelessEnabled")
+end
+
+fn keep_ap(acc: [Ap], o: Option[Ap]): [Ap]
+  match o
+    Some(a) => array.concat(acc, [a])
+    None => acc
+  end
+end
+
+fn aps_of(dev: string): [Ap]
+  array.fold(paths_of(wifi_at(dev), "AccessPoints"), [], fn(acc, p) keep_ap(acc, ap_of(p)) end)
+end
+
+fn active_ap(dev: string): string
+  text_prop(wifi_at(dev), "ActiveAccessPoint")
+end
+
+fn device_state(dev: string): int
+  int_prop(dev_at(dev), "State")
+end
+
+fn joining_now(dev: string): bool
+  let s = device_state(dev)
+  s >= 40 and s <= 90
+end
+
+--- The saved name of a settings path (the SSID of a Wi-Fi connection), else the connection's Id when it is not saved.
+fn conn_name(conn: string, id: string): string
+  match array.find(saved, fn(s) s.path == conn end)
+    Some(s) => if s.name == "" then id else s.name end
+    None => id
+  end
+end
+
+--- The network name of a device's active connection, `""` for none.
+fn active_name(dev: string): string
+  let active_path = text_prop(dev_at(dev), "ActiveConnection")
+  if real(active_path) then conn_name(text_prop(active_at(active_path), "Connection"), text_prop(active_at(active_path), "Id")) else "" end
+end
+
+--- The access point of a connected device, if it is connected to one.
+fn connected_ap(dev: string): Option[Ap]
+  let p = active_ap(dev)
+  if device_state(dev) == 100 and real(p) then ap_of(p) else None end
+end
+
+--- The name of the connected or joining network of a device, `""` for none.
+fn live_name(dev: string): string
+  if device_state(dev) == 100 then
+    option.unwrap_or(option.map(connected_ap(dev), fn(a) a.name end), active_name(dev))
+  elseif joining_now(dev) then
+    active_name(dev)
+  else
+    ""
+  end
+end
+
+--- Whether a saved Wi-Fi connection has this name. A network that our join is making is not known until the join connects.
+fn known_wifi(name: string): bool
+  if joining_is(name) then
+    false
+  else
+    array.any(saved, fn(s) s.kind == "wifi" and s.name == name end)
+  end
+end
+
+fn joining_is(name: string): bool
+  match joining_name
+    Some(n) => n == name
+    None => false
+  end
+end
+
+fn network_of(a: Ap, dev: string): Network
+  let live = live_name(dev)
+  let joining = joining_now(dev)
+  let scheme = key_of(a.flags, a.wpa, a.rsn)
+  {name = a.name, bars = bars_of(a.strength), secured = secured_of(a.flags, a.wpa, a.rsn),
+    enterprise = enterprise_of(a.wpa, a.rsn), known = known_wifi(a.name), connected = a.name == live and not joining,
+    joining = a.name == live and joining, supported = supported_of(scheme), min_password = min_password_of(scheme)}
+end
+
+--- The link of the machine, or None without NetworkManager. A VPN as the primary connection does not hide the cable.
+pub fn link(): Option[Link]
+  if not present() then
+    None
+  elseif text_prop(nm(), "PrimaryConnectionType") == "802-3-ethernet" then
+    Some(Cable)
+  else
+    match wifi_device()
+      Some(dev) => if device_state(dev) == 100 or joining_now(dev) then Some(wifi_link(dev)) else Some(wired_or_offline()) end
+      None => Some(wired_or_offline())
+    end
+  end
+end
+
+--- A cable when a wired device is connected, else offline.
+fn wired_or_offline(): Link
+  if array.any(paths_of(nm(), "Devices"), fn(p) int_prop(dev_at(p), "DeviceType") == 1 and device_state(p) == 100 end) then
+    Cable
+  else
+    Offline
+  end
+end
+
+--- The Wi-Fi link of a device that is joining or connected. Roaming (the access point is not read yet) keeps the name, with one bar.
+fn wifi_link(dev: string): Link
+  if joining_now(dev) then
+    Joining(active_name(dev))
+  else
+    match connected_ap(dev)
+      Some(a) => Wifi({name = a.name, bars = bars_of(a.strength)})
+      None => roaming_link(dev)
+    end
+  end
+end
+
+fn roaming_link(dev: string): Link
+  let name = active_name(dev)
+  if name == "" then Offline else Wifi({name = name, bars = 1}) end
+end
+
+pub fn has_wifi(): bool
+  option.is_some(wifi_device())
+end
+
+pub fn wifi_blocked(): bool
+  option.is_some(dbus.property(nm(), "WirelessHardwareEnabled")) and not bool_prop(nm(), "WirelessHardwareEnabled")
+end
+
+--- The Wi-Fi networks around, each name once, sorted; none while Wi-Fi is off.
+pub fn networks(): [Network]
+  match wifi_device()
+    Some(dev) => if wifi_on() then sort_networks(array.map(strongest(aps_of(dev)), fn(a) network_of(a, dev) end)) else [] end
+    None => []
+  end
+end
+
+--- The VPNs that are saved, with whether each is on.
+pub fn vpns(): [Vpn]
+  array.map(array.filter(saved, fn(s) s.kind == "vpn" end), vpn_of)
+end
+
+--- A saved VPN: on when its active connection is activated (state 2), joining when it is activating (state 1).
+fn vpn_of(s: Saved): Vpn
+  let st = option.unwrap_or(option.map(active_of(s.path), fn(p) int_prop(active_at(p), "State") end), -1)
+  {id = s.path, name = s.name, on = st == 2, joining = st == 1}
+end
+
+--- The active connection of a saved connection, if it is active.
+fn active_of(conn: string): Option[string]
+  array.find(paths_of(nm(), "ActiveConnections"), fn(a) text_prop(active_at(a), "Connection") == conn end)
+end
+
+--- The problem of the last action, until the next action.
+pub fn problem(): Option[Problem]
+  issue
+end
+
+--- The network our join is making, from the call to its end (connected, failed or cancelled); `None` otherwise.
+pub fn joining(): Option[string]
+  joining_name
+end
+
+fn refused(e: dbus.Error, what: string): string
+  if e.message == "" then "{what} refused: {e.name}" else "{what} refused: {e.message}" end
+end
+
+fn answered(res: Result[[dbus.Value], dbus.Error], what: string, callback: fn(Result[(), string]) -> ()): ()
+  match res
+    Ok(_) => callback(Ok(()))
+    Err(e) => callback(Err(refused(e, what)))
+  end
+end
+
+fn scanned(res: Result[[dbus.Value], dbus.Error]): ()
+  match res
+    Ok(_) => ()
+    Err(_) => ()
+  end
+end
+
+--- Asks for a new scan; a refusal (too early, say) is ignored.
+pub fn scan(): ()
+  match wifi_device()
+    Some(dev) => dbus.call(wifi_at(dev), "RequestScan", [dbus.Dict("s", "v", [])], fn(res) scanned(res) end)
+    None => ()
+  end
+end
+
+--- Switches Wi-Fi on or off; the callback runs once.
+pub fn set_wifi(on: bool, callback: fn(Result[(), string]) -> ()): ()
+  begin_action()
+  dbus.call(nm_props(), "Set", [dbus.Str("org.freedesktop.NetworkManager"), dbus.Str("WirelessEnabled"), dbus.Variant(dbus.Bool(on))],
+    fn(res) answered(res, "Wi-Fi", callback) end)
+end
+
+fn ignored(res: Result[[dbus.Value], dbus.Error]): ()
+  match res
+    Ok(_) => ()
+    Err(_) => ()
+  end
+end
+
+--- Deletes a connection of ours that is not kept: a join that is undone. A `""` path is none.
+fn discard(path: string)
+  if path != "" then
+    dbus.call(conn_at(path), "Delete", [], fn(res) ignored(res) end)
+  end
+end
+
+--- Starts an action of ours. The join that is still ours (if any) is undone, its problem and its running action go, and
+--- the counter moves on, so that a late answer of an earlier join sees it.
+fn begin_action()
+  attempt = attempt + 1
+  match running
+    Some(r) => discard(r.fresh)
+    None => ()
+  end
+  running = None
+  issue = None
+  joining_name = None
+end
+
+fn answer_path(values: [dbus.Value]): string
+  if len(values) == 0 then "" else option.unwrap_or(dbus.as_string(values[0]), "") end
+end
+
+fn nth_path(values: [dbus.Value], i: int): string
+  if len(values) > i then option.unwrap_or(dbus.as_string(values[i]), "") else "" end
+end
+
+--- The settings of a wireless connection with a key management (and a password for WPA-PSK and SAE).
+fn psk_settings(mgmt: string, password: string): dbus.Value
+  dbus.Dict("s", "a\{sv}", [(dbus.Str("802-11-wireless-security"), dbus.Dict("s", "v",
+    [(dbus.Str("key-mgmt"), dbus.Variant(dbus.Str(mgmt))), (dbus.Str("psk"), dbus.Variant(dbus.Str(password)))]))])
+end
+
+fn owe_settings(): dbus.Value
+  dbus.Dict("s", "a\{sv}", [(dbus.Str("802-11-wireless-security"), dbus.Dict("s", "v",
+    [(dbus.Str("key-mgmt"), dbus.Variant(dbus.Str("owe")))]))])
+end
+
+fn no_settings(): dbus.Value
+  dbus.Dict("s", "a\{sv}", [])
+end
+
+--- The security settings that a join sends: nothing else, NetworkManager fills in the rest from the access point.
+fn security(k: Key, password: string): dbus.Value
+  match k
+    Psk => psk_settings("wpa-psk", password)
+    Sae => psk_settings("sae", password)
+    Owe => owe_settings()
+    Open => no_settings()
+    Unsupported(_) => no_settings()
+  end
+end
+
+--- The strongest access point with this name: its path and its access point.
+fn stronger_than(best: Option[ApAt], p: string, a: Ap): Option[ApAt]
+  match best
+    Some(b) => if a.strength > b.ap.strength then Some({path = p, ap = a}) else best end
+    None => Some({path = p, ap = a})
+  end
+end
+
+fn stronger(best: Option[ApAt], p: string, name: string): Option[ApAt]
+  match ap_of(p)
+    Some(a) => if a.name == name then stronger_than(best, p, a) else best end
+    None => best
+  end
+end
+
+fn strongest_ap(dev: string, name: string): Option[ApAt]
+  array.fold(paths_of(wifi_at(dev), "AccessPoints"), None, fn(best, p) stronger(best, p, name) end)
+end
+
+fn join_started(values: [dbus.Value], dev: string, name: string, with_password: bool, callback: fn(Result[(), string]) -> ()): ()
+  running = Some({subject = name, vpn = false, active = nth_path(values, 1), device = dev, fresh = answer_path(values),
+    password = with_password, seen = false})
+  callback(Ok(()))
+end
+
+fn join_refused(e: dbus.Error, callback: fn(Result[(), string]) -> ()): ()
+  joining_name = None
+  callback(Err(refused(e, "join")))
+end
+
+--- The answer of AddAndActivateConnection. An answer that came after a cancel (or another action) undoes its connection.
+fn joined(res: Result[[dbus.Value], dbus.Error], mine: int, dev: string, name: string, with_password: bool,
+  callback: fn(Result[(), string]) -> ()): ()
+  if mine != attempt then
+    match res
+      Ok(values) => discard(answer_path(values))
+      Err(_) => ()
+    end
+    callback(Err("join cancelled"))
+  else
+    match res
+      Ok(values) => join_started(values, dev, name, with_password, callback)
+      Err(e) => join_refused(e, callback)
+    end
+  end
+end
+
+fn joining_with(dev: string, name: string, found: ApAt, password: string, callback: fn(Result[(), string]) -> ()): ()
+  let scheme = key_of(found.ap.flags, found.ap.wpa, found.ap.rsn)
+  let bad = password_error(scheme, password)
+  if bad != "" then
+    callback(Err(bad))
+  else
+    joining_name = Some(name)
+    let mine = attempt
+    dbus.call(nm(), "AddAndActivateConnection", [security(scheme, password), dbus.Path(dev), dbus.Path(found.path)],
+      fn(res) joined(res, mine, dev, name, password != "", callback) end)
+  end
+end
+
+--- Joins a Wi-Fi network that is not saved yet, with its password ("" for an open one). The connection stays saved only
+--- once the network has connected; a failure, a cancel or another action of ours undoes it. The callback runs once.
+pub fn join(name: string, password: string, callback: fn(Result[(), string]) -> ()): ()
+  begin_action()
+  match wifi_device()
+    Some(dev) => match strongest_ap(dev, name)
+      Some(found) => joining_with(dev, name, found, password, callback)
+      None => callback(Err("no network named {name} around"))
+    end
+    None => callback(Err("no Wi-Fi adapter"))
+  end
+end
+
+--- Cancels our join: a connection not yet connected is deleted, also when its answer comes later.
+pub fn cancel_join(): ()
+  begin_action()
+end
+
+fn started(active: string, subject: string, vpn: bool, device: string, callback: fn(Result[(), string]) -> ()): ()
+  running = Some({subject = subject, vpn = vpn, active = active, device = device, fresh = "", password = false, seen = false})
+  callback(Ok(()))
+end
+
+fn activated(res: Result[[dbus.Value], dbus.Error], subject: string, vpn: bool, device: string,
+  callback: fn(Result[(), string]) -> ()): ()
+  match res
+    Ok(values) => started(answer_path(values), subject, vpn, device, callback)
+    Err(e) => callback(Err(refused(e, "connection")))
+  end
+end
+
+fn activate(conn: string, device: string, subject: string, vpn: bool, callback: fn(Result[(), string]) -> ()): ()
+  issue = None
+  running = None
+  dbus.call(nm(), "ActivateConnection", [dbus.Path(conn), dbus.Path(device), dbus.Path("/")],
+    fn(res) activated(res, subject, vpn, device, callback) end)
+end
+
+fn pick_newer(best: Option[Saved], s: Saved, kind: string, name: string): Option[Saved]
+  if s.kind != kind or s.name != name then
+    best
+  else
+    match best
+      Some(b) => if s.stamp > b.stamp then Some(s) else best end
+      None => Some(s)
+    end
+  end
+end
+
+--- The saved Wi-Fi connection of a name that is the newest one (two with one name: the higher timestamp).
+fn wifi_path(name: string): Option[string]
+  match array.fold(saved, None, fn(best, s) pick_newer(best, s, "wifi", name) end)
+    Some(s) => Some(s.path)
+    None => None
+  end
+end
+
+--- Connects to a known Wi-Fi network, by its saved connection; the callback runs once.
+pub fn connect(name: string, callback: fn(Result[(), string]) -> ()): ()
+  begin_action()
+  match wifi_path(name)
+    Some(path) => match wifi_device()
+      Some(dev) => activate(path, dev, name, false, callback)
+      None => callback(Err("no Wi-Fi adapter"))
+    end
+    None => callback(Err("no saved network named {name}"))
+  end
+end
+
+--- Disconnects the Wi-Fi device. Our own disconnect is no problem.
+pub fn disconnect(callback: fn(Result[(), string]) -> ()): ()
+  begin_action()
+  match wifi_device()
+    Some(dev) => dbus.call(dev_at(dev), "Disconnect", [], fn(res) answered(res, "Wi-Fi", callback) end)
+    None => callback(Err("no Wi-Fi adapter"))
+  end
+end
+
+fn named_paths(name: string): [string]
+  array.map(array.filter(saved, fn(s) s.kind == "wifi" and s.name == name end), fn(s) s.path end)
+end
+
+fn deleted(res: Result[[dbus.Value], dbus.Error], paths: [string], i: int, callback: fn(Result[(), string]) -> ()): ()
+  match res
+    Ok(_) => delete_all(paths, i + 1, callback)
+    Err(e) => callback(Err(refused(e, "forget")))
+  end
+end
+
+--- Deletes the saved connections one after the other; the callback runs once, with the first refusal.
+fn delete_all(paths: [string], i: int, callback: fn(Result[(), string]) -> ()): ()
+  if i >= len(paths) then
+    callback(Ok(()))
+  else
+    dbus.call(conn_at(paths[i]), "Delete", [], fn(res) deleted(res, paths, i, callback) end)
+  end
+end
+
+--- Forgets a Wi-Fi network: every saved connection of that name is deleted.
+pub fn forget(name: string, callback: fn(Result[(), string]) -> ()): ()
+  begin_action()
+  delete_all(named_paths(name), 0, callback)
+end
+
+fn saved_name(id: string): string
+  match array.find(saved, fn(s) s.path == id end)
+    Some(s) => s.name
+    None => ""
+  end
+end
+
+fn deactivate_vpn(id: string, callback: fn(Result[(), string]) -> ()): ()
+  match active_of(id)
+    Some(a) => deactivate_answered(a, callback)
+    None => callback(Ok(()))
+  end
+end
+
+fn deactivate_answered(a: string, callback: fn(Result[(), string]) -> ()): ()
+  running = None
+  dbus.call(nm(), "DeactivateConnection", [dbus.Path(a)], fn(res) answered(res, "VPN", callback) end)
+end
+
+--- Switches a saved VPN on or off by its settings path; the callback runs once.
+pub fn set_vpn(id: string, on: bool, callback: fn(Result[(), string]) -> ()): ()
+  begin_action()
+  if on then
+    activate(id, "/", saved_name(id), true, callback)
+  else
+    deactivate_vpn(id, callback)
+  end
+end
+
+-- The caches: the saved connections are read when NetworkManager says so, and each one's settings once per change.
+
+fn known_path(p: string): bool
+  array.any(saved, fn(s) s.path == p end)
+end
+
+fn text_at(v: Option[dbus.Value], field: string): string
+  match v
+    Some(x) => option.unwrap_or(option.and_then(dbus.get(x, field), dbus.as_string), "")
+    None => ""
+  end
+end
+
+fn int_at(v: Option[dbus.Value], field: string): int
+  match v
+    Some(x) => option.unwrap_or(option.and_then(dbus.get(x, field), dbus.as_int), 0)
+    None => 0
+  end
+end
+
+fn bytes_text_at(v: Option[dbus.Value], field: string): Option[string]
+  match v
+    Some(x) => option.and_then(option.and_then(dbus.get(x, field), dbus.as_bytes), dbus.text_of)
+    None => None
+  end
+end
+
+--- A saved connection from its settings: the Wi-Fi name is the SSID, the VPN name is the id; other types are kind "".
+fn parse_settings(path: string, value: dbus.Value): Saved
+  let conn = dbus.get(value, "connection")
+  let kind = text_at(conn, "type")
+  let stamp = int_at(conn, "timestamp")
+  if kind == "802-11-wireless" then
+    let ssid = option.unwrap_or(bytes_text_at(dbus.get(value, "802-11-wireless"), "ssid"), "")
+    if ssid == "" then {path = path, kind = "", name = "", stamp = 0} else {path = path, kind = "wifi", name = ssid, stamp = stamp} end
+  elseif kind == "vpn" or kind == "wireguard" then
+    {path = path, kind = "vpn", name = text_at(conn, "id"), stamp = stamp}
+  else
+    {path = path, kind = "", name = "", stamp = 0}
+  end
+end
+
+fn store_settings(path: string, value: dbus.Value)
+  if known_path(path) then
+    let s = parse_settings(path, value)
+    saved = array.map(saved, fn(x) if x.path == path then s else x end end)
+  end
+end
+
+fn settings_answered(res: Result[[dbus.Value], dbus.Error], path: string)
+  match res
+    Ok(values) => if len(values) > 0 then store_settings(path, values[0]) end
+    Err(_) => ()
+  end
+end
+
+fn fetch(path: string)
+  dbus.call(conn_at(path), "GetSettings", [], fn(res) settings_answered(res, path) end)
+end
+
+fn add_missing(paths: [string], i: int)
+  if i < len(paths) then
+    if not known_path(paths[i]) then
+      saved = array.concat(saved, [{path = paths[i], kind = "", name = "", stamp = 0}])
+      fetch(paths[i])
+    end
+    add_missing(paths, i + 1)
+  end
+end
+
+--- The saved connections, as NetworkManager lists them. Without NetworkManager (it went away) nothing is kept: no saved
+--- connection, no running action and no problem.
+fn refresh_saved(paths: [string])
+  if not present() then
+    saved = []
+    running = None
+    issue = None
+    joining_name = None
+  else
+    saved = array.filter(saved, fn(s) array.contains(paths, s.path) end)
+    add_missing(paths, 0)
+  end
+end
+
+fn connections(): [string]
+  paths_of(settings_at(), "Connections")
+end
+
+fn arg_int(args: [dbus.Value], i: int): int
+  if i < len(args) then option.unwrap_or(dbus.as_int(args[i]), -1) else -1 end
+end
+
+fn device_step_for(r: Running, code: int, reason: int): Step
+  if r.fresh == "" then device_step(code, reason) else join_step(code, reason, r.password, r.seen) end
+end
+
+fn with_seen(r: Running, seen: bool): Running
+  { subject = r.subject, vpn = r.vpn, active = r.active, device = r.device, fresh = r.fresh, password = r.password, seen = seen }
+end
+
+--- Settles our Wi-Fi action by the device's states (only for a Wi-Fi action: a VPN has no device). A state from 40 to 100
+--- marks the new connection as seen first.
+fn device_changed(path: string, args: [dbus.Value])
+  match running
+    Some(r) => if r.device == path and not r.vpn then device_settled(r, arg_int(args, 0), arg_int(args, 2)) end
+    None => ()
+  end
+end
+
+fn device_settled(r: Running, code: int, reason: int)
+  let seen = r.seen or (code >= 40 and code <= 100)
+  let now = with_seen(r, seen)
+  running = Some(now)
+  settle(now, device_step_for(now, code, reason))
+end
+
+--- Settles our VPN action by its active connection's states. A Wi-Fi action is settled by its device only.
+fn active_changed(path: string, args: [dbus.Value])
+  match running
+    Some(r) => if r.active == path and r.vpn then settle(r, active_step(arg_int(args, 0), arg_int(args, 1))) end
+    None => ()
+  end
+end
+
+fn settle(r: Running, step: Step)
+  match step
+    Ignore => ()
+    Done => finished(r)
+    Up => kept()
+    Failed(text) => failed(r, text, false)
+    WrongPassword(text) => failed(r, text, true)
+  end
+end
+
+--- The end of an action that is not kept: a join that is not connected is undone.
+fn finished(r: Running)
+  discard(r.fresh)
+  running = None
+  joining_name = None
+end
+
+fn kept()
+  running = None
+  joining_name = None
+end
+
+fn failed(r: Running, text: string, password: bool)
+  discard(r.fresh)
+  issue = Some({subject = r.subject, text = text, password = password})
+  running = None
+  joining_name = None
+end
+
+--- A saved connection's settings changed: read them again.
+fn updated(sig: dbus.Signal)
+  if known_path(sig.path) then fetch(sig.path) end
+end
+
+--- Follows NetworkManager: the saved connections (the list of the source, also at the start), their updates, and the states of
+--- our actions. Call it in `main`.
+pub fn start()
+  dbus.on_signal({bus = dbus.System, service = "org.freedesktop.NetworkManager", path = "", interface = "org.freedesktop.NetworkManager.Settings.Connection", name = "Updated"},
+    fn(sig) updated(sig) end)
+  dbus.on_signal({bus = dbus.System, service = "org.freedesktop.NetworkManager", path = "", interface = "org.freedesktop.NetworkManager.Device", name = "StateChanged"},
+    fn(sig) device_changed(sig.path, sig.args) end)
+  dbus.on_signal({bus = dbus.System, service = "org.freedesktop.NetworkManager", path = "", interface = "org.freedesktop.NetworkManager.Connection.Active", name = "StateChanged"},
+    fn(sig) active_changed(sig.path, sig.args) end)
+  -- `on_change` tells only the changes after its registration, so the list is read once first (as `power.kl` does).
+  refresh_saved(connections())
+  shell.on_change(connections, refresh_saved)
+end
+
+-- The tests of the rules.
+
+fn step_text(s: Step): string
+  match s
+    Ignore => "ignored"
+    Done => "done"
+    Up => "up"
+    Failed(text) => "failed: {text}"
+    WrongPassword(text) => "password: {text}"
+  end
+end
+
+fn key_text(k: Key): string
+  match k
+    Open => "open"
+    Owe => "owe"
+    Psk => "wpa-psk"
+    Sae => "sae"
+    Unsupported(text) => "unsupported: {text}"
+  end
+end
+
+test "the bars follow the strength: 1 to 24 one bar, 25 to 49 two, 50 to 74 three, 75 and more four, and 0 gives one"
+  assert(bars_of(0) == 1)
+  assert(bars_of(24) == 1)
+  assert(bars_of(25) == 2)
+  assert(bars_of(49) == 2)
+  assert(bars_of(50) == 3)
+  assert(bars_of(74) == 3)
+  assert(bars_of(75) == 4)
+  assert(bars_of(100) == 4)
+end
+
+test "an open network is not secured, a privacy flag or a key management is"
+  assert(not secured_of(0, 0, 0))
+  assert(secured_of(1, 0, 0))
+  assert(secured_of(0, 0x100, 0))
+  assert(secured_of(0, 0, 0x400))
+end
+
+test "OWE is not secured: its RSN bits without another key management"
+  assert(not secured_of(1, 0, 0x800))
+  assert(not secured_of(1, 0, 0x1000))
+  assert(secured_of(1, 0, 0x800 + 0x100))
+end
+
+test "enterprise is the bit 0x200 of WPA or RSN"
+  assert(enterprise_of(0x200, 0))
+  assert(enterprise_of(0, 0x200))
+  assert(not enterprise_of(0, 0x100))
+end
+
+test "a name that two access points share is listed once, with the strongest one"
+  let aps = [{name = "Home", strength = 40, flags = 1, wpa = 0, rsn = 0x100},
+    {name = "Home", strength = 70, flags = 0, wpa = 0, rsn = 0},
+    {name = "Cafe", strength = 55, flags = 0, wpa = 0, rsn = 0}]
+  let merged = strongest(aps)
+  assert(len(merged) == 2)
+  assert(merged[0].name == "Home")
+  assert(merged[0].strength == 70)
+  assert(merged[0].flags == 0)
+  assert(merged[1].name == "Cafe")
+end
+
+test "the networks are sorted: connected or joining first, then known, then bars, then name"
+  let plain = {name = "b", bars = 2, secured = false, enterprise = false, known = false, connected = false, joining = false, supported = true, min_password = 0}
+  let all = [plain, {name = "a", bars = 2, secured = false, enterprise = false, known = false, connected = false, joining = false, supported = true, min_password = 0},
+    {name = "z", bars = 4, secured = false, enterprise = false, known = false, connected = false, joining = false, supported = true, min_password = 0},
+    {name = "k", bars = 1, secured = false, enterprise = false, known = true, connected = false, joining = false, supported = true, min_password = 0},
+    {name = "j", bars = 1, secured = false, enterprise = false, known = false, connected = false, joining = true, supported = true, min_password = 0}]
+  let sorted = sort_networks(all)
+  assert(sorted[0].name == "j")
+  assert(sorted[1].name == "k")
+  assert(sorted[2].name == "z")
+  assert(sorted[3].name == "a")
+  assert(sorted[4].name == "b")
+end
+
+test "a failed device says why: the password (7), out of range (53), else could not connect"
+  assert(device_text(7) == "the password is missing or wrong")
+  assert(device_text(53) == "the network is not in range")
+  assert(device_text(1) == "could not connect")
+end
+
+test "a VPN that fails with reason 9 or 10 needs a password, any other reason could not connect"
+  assert(active_text(9) == "needs a password, which cannot be asked for here")
+  assert(active_text(10) == "needs a password, which cannot be asked for here")
+  assert(active_text(1) == "could not connect")
+end
+
+test "a device state: 120 fails with its reason, 100, 20 and less, and 30 with another reason than 60 are done, the rest is ignored"
+  assert(step_text(device_step(120, 7)) == "failed: the password is missing or wrong")
+  assert(step_text(device_step(120, 53)) == "failed: the network is not in range")
+  assert(step_text(device_step(100, 0)) == "done")
+  assert(step_text(device_step(20, 0)) == "done")
+  assert(step_text(device_step(30, 7)) == "done")
+  assert(step_text(device_step(30, 60)) == "ignored")
+  assert(step_text(device_step(110, 0)) == "ignored")
+  assert(step_text(device_step(40, 0)) == "ignored")
+  assert(step_text(device_step(-1, 0)) == "ignored")
+end
+
+test "a VPN state: 2 is done, 4 with reason 2 is done without a text, 4 otherwise fails, the rest is ignored"
+  assert(step_text(active_step(2, 0)) == "done")
+  assert(step_text(active_step(4, 2)) == "done")
+  assert(step_text(active_step(4, 9)) == "failed: needs a password, which cannot be asked for here")
+  assert(step_text(active_step(4, 1)) == "failed: could not connect")
+  assert(step_text(active_step(1, 0)) == "ignored")
+end
+
+test "the key management follows the flags of the access point: PSK first, then SAE, then enterprise and OWE, and WEP is not supported"
+  assert(key_text(key_of(0, 0, 0)) == "open")
+  assert(key_text(key_of(1, 0, 0x100)) == "wpa-psk")
+  assert(key_text(key_of(1, 0x100, 0)) == "wpa-psk")
+  assert(key_text(key_of(0, 0, 0x500)) == "wpa-psk")
+  assert(key_text(key_of(1, 0, 0x400)) == "sae")
+  assert(key_text(key_of(1, 0, 0x800)) == "owe")
+  assert(key_text(key_of(1, 0, 0x1000)) == "open")
+  assert(key_text(key_of(1, 0x100, 0x200)) == "wpa-psk")
+  assert(key_text(key_of(0, 0x200, 0)) == "unsupported: needs a user name, which is not supported")
+  assert(key_text(key_of(1, 0, 0)) == "unsupported: its encryption is too old")
+end
+
+test "the minimum password is 8 for WPA-PSK, 1 for SAE and 0 without one; enterprise and WEP networks are not supported"
+  assert(min_password_of(key_of(1, 0, 0x100)) == 8)
+  assert(min_password_of(key_of(1, 0, 0x400)) == 1)
+  assert(min_password_of(key_of(0, 0, 0)) == 0)
+  assert(min_password_of(key_of(1, 0, 0x800)) == 0)
+  assert(supported_of(key_of(1, 0, 0x100)))
+  assert(supported_of(key_of(0, 0, 0)))
+  assert(not supported_of(key_of(0, 0x200, 0)))
+  assert(not supported_of(key_of(1, 0, 0)))
+end
+
+test "a password is checked before a join: at least the minimum, at most 63 characters or a key of 64 hex digits, none for a network without one"
+  assert(password_error(key_of(1, 0, 0x100), "1234567") == "the password needs at least 8 characters")
+  assert(password_error(key_of(1, 0, 0x100), "12345678") == "")
+  assert(password_error(key_of(1, 0, 0x100), "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz") == "")
+  assert(password_error(key_of(1, 0, 0x100), "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz") == "the password is longer than 63 characters")
+  assert(password_error(key_of(1, 0, 0x100), "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") == "")
+  assert(password_error(key_of(1, 0, 0x100), "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") == "the password is longer than 64 characters")
+  assert(password_error(key_of(1, 0, 0x400), "") == "the password is missing")
+  assert(password_error(key_of(1, 0, 0x400), "x") == "")
+  assert(password_error(key_of(0, 0, 0), "") == "")
+  assert(password_error(key_of(0, 0, 0), "x") == "this network takes no password")
+  assert(password_error(key_of(1, 0, 0x800), "x") == "this network takes no password")
+  assert(password_error(key_of(0, 0x200, 0), "x") == "needs a user name, which is not supported")
+end
+
+test "a join's device states: 100 is up; 30 ends it only after the new connection was seen (40 to 100), 20 and less always; a wrong password is named"
+  assert(step_text(join_step(100, 0, true, true)) == "up")
+  assert(step_text(join_step(30, 7, true, true)) == "done")
+  assert(step_text(join_step(30, 38, true, true)) == "done")
+  assert(step_text(join_step(30, 38, true, false)) == "ignored")
+  assert(step_text(join_step(30, 60, true, true)) == "ignored")
+  assert(step_text(join_step(20, 0, false, false)) == "done")
+  assert(step_text(join_step(40, 0, true, false)) == "ignored")
+  assert(step_text(join_step(120, 7, true, false)) == "password: wrong password")
+  assert(step_text(join_step(120, 8, true, true)) == "password: no answer; check the password")
+  assert(step_text(join_step(120, 11, true, true)) == "password: no answer; check the password")
+  assert(step_text(join_step(120, 53, true, true)) == "failed: the network is not in range")
+  assert(step_text(join_step(120, 7, false, true)) == "failed: the password is missing or wrong")
+end

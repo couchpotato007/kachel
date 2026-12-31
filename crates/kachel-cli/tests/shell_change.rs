@@ -734,6 +734,21 @@ fn the_change_is_applied_after_each_of_three_reloads_with_a_small_edit() {
     }
 }
 
+/// A reload that adds a function moves the numbers of the functions behind it. The closures of the cached code are still
+/// found, so the change is applied, and the timer's closure still runs its own code (#314).
+#[test]
+fn the_change_is_applied_after_a_reload_that_adds_a_function() {
+    let dir = scratch("reload_adds", TICKER);
+    let live = Live::start(&dir, TICKER, None);
+    live.wait_for(|| live.change() == "done", "the shell changed to compiled code");
+    for n in 1..=3 {
+        let more: String = (1..=n).map(|i| format!("\nfn more_{i}(): int\n  {i}\nend\n")).collect();
+        live.reload_after(&format!("{TICKER}{more}"));
+        live.wait_for(|| ["done", "refused", "failed"].contains(&live.change().as_str()), "the change ends");
+        assert_eq!(live.change(), "done", "the change after {n} new functions: {}", live.stderr());
+    }
+}
+
 /// (3, #282): several saves in a row, before the compile of the change is asked for, show the newest program on the
 /// interpreter; the change then runs the newest program, and it compiles only what the saves changed, as the cache of the
 /// first compile is still there (ADR 0110, ADR 0053 point 5).

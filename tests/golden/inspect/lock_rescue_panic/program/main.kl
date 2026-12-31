@@ -1,0 +1,38 @@
+-- A lock program that fails (ADR 0117, #309): a handler that panics is printed and the program goes on showing its screen;
+-- then a state change makes a component panic, and the built-in fallback replaces the program in place. The fallback keeps
+-- no state of this program, so `typed` is empty there, and the wrong and then the right password end the run with exit 0.
+
+import "kachel/lock"
+
+state typed = ""
+state broken = false
+
+-- Return with the text `bad` panics: a handler panic, which the program survives.
+fn submit(t: string)
+  if t == "bad" then panic("handler boom") end
+end
+
+-- The text is kept in `typed`; `badcrash` makes the note break (a state change that a component panics on).
+fn edit(t: string)
+  typed = t
+  broken = (t == "badcrash")
+end
+
+fn explode(): string
+  if broken then panic("component boom") else "ok" end
+end
+
+component Note()
+  Text { id = "rescue-note", size = 13px, color = #d8dee9, text = explode() }
+end
+
+component Screen({output})
+  Column { id = "rescue-{output}", align = Center, justify = Center, gap = 12px, paint = [Fill(#1d4ed8)],
+    TextField { id = "rescue-field", autofocus = true, color = #eceff4, paint = [Fill(#2e3742)], width = 240px,
+      text = typed, on_change = fn(t) edit(t) end, on_submit = fn(t) submit(t) end },
+    Note {} }
+end
+
+pub fn main()
+  lock.screen(fn(o) Screen { output = o.name } end)
+end

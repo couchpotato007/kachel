@@ -10,7 +10,7 @@ use std::future::poll_fn;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::process::{Child, Command, Output, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::thread::{self, sleep};
@@ -36,7 +36,11 @@ fn copy_dir(from: &Path, to: &Path) {
     for entry in fs::read_dir(from).expect("the directory is read") {
         let entry = entry.expect("the entry is read");
         let target = to.join(entry.file_name());
-        if entry.file_type().expect("the type is read").is_dir() {
+        // The links of the sample bar's lock program are kept as links (#310).
+        if entry.file_type().expect("the type is read").is_symlink() {
+            std::os::unix::fs::symlink(fs::read_link(entry.path()).expect("the link is read"), &target)
+                .expect("the link is made");
+        } else if entry.file_type().expect("the type is read").is_dir() {
             copy_dir(&entry.path(), &target);
         } else {
             fs::copy(entry.path(), &target).expect("the file is copied");
@@ -69,11 +73,6 @@ fn ids_with(value: &Json, prefix: &str, out: &mut Vec<String>) {
         Json::Array(items) => items.iter().for_each(|child| ids_with(child, prefix, out)),
         _ => {}
     }
-}
-
-/// Whether two colours are the same within three per channel.
-fn near(a: [u8; 3], b: [u8; 3]) -> bool {
-    a.iter().zip(b).all(|(x, y)| (i32::from(*x) - i32::from(y)).abs() <= 3)
 }
 
 /// The colour of the first `Fill` of the node `id` in the inspector (`props.paint`, `#rrggbbaa`), or None.
@@ -141,14 +140,6 @@ fn run_program(setup: &NestedNiri, app: &Path, source: &Path, output: &str) -> (
     (socket, Process(child))
 }
 
-/// The name of the one output of the nested niri, and its logical width.
-fn the_output(setup: &NestedNiri) -> String {
-    let outputs = setup.niri_json(&["outputs"]);
-    let (name, output) = outputs.as_object().and_then(|map| map.iter().next()).expect("niri has an output");
-    assert_eq!(output["logical"]["width"], OUTPUT_SIZE.0, "the output is as wide as the sway output");
-    name.clone()
-}
-
 /// The indices of the workspaces of `output` in `niri msg -j workspaces`, sorted.
 fn niri_indices(setup: &NestedNiri, output: &str) -> Vec<u64> {
     let mut indices: Vec<u64> = setup
@@ -177,25 +168,6 @@ fn focused_workspace(setup: &NestedNiri, output: &str) -> Option<u64> {
     setup.niri_json(&["workspaces"]).as_array()?.iter().find(|ws| ws["output"] == output && ws["is_focused"] == true)?
         ["idx"]
         .as_u64()
-}
-
-/// Types `text` into the focused window with `wtype`, on the nested niri, as fast as `wtype` sends it.
-fn type_text(setup: &NestedNiri, text: &str) {
-    let out: Output = setup.command("wtype").arg(text).output().expect("wtype runs");
-    assert!(out.status.success(), "wtype failed: {}", String::from_utf8_lossy(&out.stderr));
-}
-
-/// `grim` of `output` on the nested niri, as a PPM file.
-fn screenshot(setup: &NestedNiri, output: &str, file: &Path) {
-    let status = setup
-        .command("timeout")
-        .arg("10")
-        .arg("grim")
-        .args(["-o", output, "-t", "ppm"])
-        .arg(file)
-        .status()
-        .expect("grim runs");
-    assert!(status.success(), "grim of {output} failed");
 }
 
 /// A bar with a box that asks for an activation token when it is clicked, and a text that shows the answer: `-` before
@@ -1867,7 +1839,7 @@ fn kachel_audio_on_the_private_pipewire_shows_its_devices_and_a_volume_set_from_
 }
 
 /// A bar of `kachel/audio` sets (#288): a click on `set` sets the volume of the default output to 0.45, and `result` shows
-/// what the set answered.
+/// what the set answered. `present` tells when PipeWire has named a default output, so that the click has one to set.
 const AUDIO_SET_BAR: &str = r#"import "kachel/shell"
 import "kachel/audio"
 
@@ -1891,6 +1863,7 @@ component Panel()
       Text { id = "set_label", text = "set" },
     },
     Text { id = "result", text = last },
+    Text { id = "present", text = match audio.output() Some(_) => "yes" None => "no" end },
   }
 end
 "#;
@@ -1907,7 +1880,7 @@ fn kachel_audio_sets_a_volume_that_wpctl_reads_on_the_private_pipewire() {
     let setup = PrivatePipewire::start(&dir);
     let app = audio_app(&dir, AUDIO_SET_BAR);
     let (socket, _run) = setup.run(&app, &["--real", "audio"]);
-    wait_for_text(&socket, "result", |text| text == "-");
+    wait_for_text(&socket, "present", |text| text == "yes");
 
     let click = Command::new(KACHEL)
         .arg("inspect")
@@ -2148,6 +2121,81 @@ fn the_sample_bar_sets_the_volume_on_a_nested_niri() {
     wait_for_text(&socket, "sound-label", |text| text == "130%");
 }
 
+/// The surface of the control center, when one is open: the panel that has the node `control`.
+fn control_surface(socket: &Path) -> Option<String> {
+    let tree = try_surfaces(socket)?;
+    let map = tree.as_object()?;
+    map.keys()
+        .find(|name| {
+            (name.starts_with("panel-") || name.starts_with("popup-"))
+                && find_id(&tree[name.as_str()], "control").is_some()
+        })
+        .cloned()
+}
+
+/// The control center on a nested niri (#300): a click on its button opens it, Tab reaches its first tile and Return
+/// presses the tile, Escape closes it, a second click opens it again, and `kachel call control toggle` closes it. The
+/// session buttons are not pressed here: a press of one of them would reboot, power off or log out the session.
+#[test]
+fn the_control_center_opens_and_closes_on_a_nested_niri() {
+    if !tools_present() {
+        return;
+    }
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let base = test_dir("control");
+    let setup = NestedNiri::start(&base);
+    let output = the_output(&setup);
+    let app = base.join("app");
+    fs::create_dir_all(&app).expect("the directory of the app is created");
+    let (socket, _bar) = run_bar(&setup, &app, &output);
+    let mut pointer = VirtualPointer::connect(&setup.runtime_dir(), setup.var("WAYLAND_DISPLAY"));
+
+    // A click on the button opens the panel, and Tab reaches the tile "Do not disturb" (no focus when it opens).
+    click_node(&mut pointer, &socket, "control-button");
+    wait_for("the control center to open", || control_surface(&socket).is_some());
+    for _ in 0..8 {
+        if focused_in_control(&socket).as_deref() == Some("control-dnd") {
+            break;
+        }
+        press_key(&setup, "Tab");
+        sleep(Duration::from_millis(300));
+    }
+    assert_eq!(
+        focused_in_control(&socket).as_deref(),
+        Some("control-dnd"),
+        "Tab reaches the first tile of the control center without a click into it"
+    );
+
+    // Return presses the tile: "Do not disturb" is on, and the panel stays open.
+    press_key(&setup, "Return");
+    wait_for_text(&socket, "control-dnd-detail", |text| text == "On");
+    assert!(control_surface(&socket).is_some(), "the control center stays open after a tile is pressed");
+
+    // Escape closes the panel.
+    press_key(&setup, "Escape");
+    wait_for("Escape to close the control center", || control_surface(&socket).is_none());
+
+    // The button opens it again; `kachel call control toggle` closes it.
+    click_node(&mut pointer, &socket, "control-button");
+    wait_for("the control center to open again", || control_surface(&socket).is_some());
+    let toggle = setup
+        .command(KACHEL)
+        .args(["call", "--socket"])
+        .arg(&socket)
+        .args(["control", "toggle"])
+        .status()
+        .expect("kachel call runs");
+    assert!(toggle.success(), "kachel call control toggle answers");
+    wait_for("the call to close the control center", || control_surface(&socket).is_none());
+}
+
+/// The id of the focused node of the control center, when one is open and something in it has the focus.
+fn focused_in_control(socket: &Path) -> Option<String> {
+    let tree = try_surfaces(socket)?;
+    let name = control_surface(socket)?;
+    focused_node_id(&tree[name.as_str()])
+}
+
 /// A program for the click-through test (ADR 0114): a panel over the whole output counts the clicks in its area, and a
 /// panel in its middle lets the pointer through (`click_through`), so a click there reaches the count.
 const CLICK_THROUGH_BAR: &str = r#"import "kachel/shell"
@@ -2310,6 +2358,144 @@ fn the_osd_shows_a_change_of_the_sound_on_a_nested_niri() {
     });
 
     drop(_bar);
+    drop(setup);
+    remove_test_dir(&base);
+}
+
+/// A bar of 40 px with one band of a plain colour (`#ff0000`), 200 px wide and 40 px tall, and two offered functions that
+/// move the bar between the edges (`kachel call bar to_bottom`, `to_top`, ADR 0111, ADR 0120). `output` is the output of
+/// the nested niri.
+fn edge_program(output: &str) -> String {
+    format!(
+        r#"import "kachel/calls"
+import "kachel/shell"
+
+component Band()
+  Box {{ id = "band", width = 200px, height = 40px, paint = [Fill(#ff0000ff)] }}
+end
+
+fn to_bottom()
+  shell.move_bar({{output = "{output}", from = Top, to = Bottom}})
+end
+
+fn to_top()
+  shell.move_bar({{output = "{output}", from = Bottom, to = Top}})
+end
+
+pub fn main()
+  calls.offer("bar", "to_bottom", to_bottom)
+  calls.offer("bar", "to_top", to_top)
+  shell.bar({{output = "{output}", anchor = Top, height = 40px}}, Band {{}})
+end
+"#
+    )
+}
+
+/// Whether the screenshot of `output` shows the plain red of the band at the point (`x`, `y`) of the output.
+fn red_at(setup: &NestedNiri, output: &str, shot: &Path, x: f64, y: f64) -> bool {
+    screenshot(setup, output, shot);
+    let bytes = fs::read(shot).expect("the screenshot is read");
+    let (width, _, data) = read_ppm(&bytes);
+    near(pixel(data, width, x as usize, y as usize), [255, 0, 0])
+}
+
+/// Waits until the screenshot of `output` shows the red of the band at (`x`, `y`) (ADR 0120). The bounds of a bar in the
+/// inspector are in the bar's own surface, so the picture is what shows where it is.
+fn wait_for_red_at(setup: &NestedNiri, output: &str, shot: &Path, x: f64, y: f64, what: &str) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !red_at(setup, output, shot, x, y) {
+        assert!(Instant::now() < deadline, "{what} within 10 s");
+        sleep(Duration::from_millis(300));
+    }
+}
+
+/// A bar moved by `kachel call` on a nested niri (ADR 0120): the band is at the top, then `to_bottom` puts it at the bottom
+/// edge, where the screenshot shows the colour and not at the top; `to_top` puts it back at the top. The nested niri and
+/// its outputs are the setup's own: nothing of the session is reached.
+#[test]
+fn a_call_moves_a_bar_between_the_edges_on_a_nested_niri() {
+    if !tools_present() {
+        return;
+    }
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let base = test_dir("move");
+    let setup = NestedNiri::start(&base);
+    let output = the_output(&setup);
+    let app = base.join("app");
+    let source = base.join("source");
+    fs::create_dir_all(&app).expect("the directory of the app is created");
+    fs::create_dir_all(&source).expect("the directory of the program is created");
+    fs::write(source.join("main.kl"), edge_program(&output)).expect("the program is written");
+    let (socket, bar) = run_program(&setup, &app, &source, &output);
+    let height =
+        setup.niri_json(&["outputs"])[output.as_str()]["logical"]["height"].as_f64().expect("the output height");
+    let shot = base.join("shot.ppm");
+    // The band is 200 px wide and 40 px tall at the left edge of the bar (scale 1): its middle is at y 20 of the top edge and
+    // at y height - 20 of the bottom edge.
+    let (x, top, bottom) = (2.0, 20.0, height - 20.0);
+
+    assert!(red_at(&setup, &output, &shot, x, top), "the band is red at the top edge");
+    assert!(!red_at(&setup, &output, &shot, x, bottom), "no red at the bottom edge before the move");
+
+    let out = std::process::Command::new(KACHEL)
+        .args(["call", "--socket"])
+        .arg(&socket)
+        .args(["bar", "to_bottom"])
+        .output()
+        .expect("kachel call runs");
+    assert!(out.status.success(), "kachel call bar to_bottom: {}", String::from_utf8_lossy(&out.stderr));
+    wait_for_red_at(&setup, &output, &shot, x, bottom, "the band is red at the bottom edge");
+    assert!(!red_at(&setup, &output, &shot, x, top), "no red at the top edge after the move");
+
+    let out = std::process::Command::new(KACHEL)
+        .args(["call", "--socket"])
+        .arg(&socket)
+        .args(["bar", "to_top"])
+        .output()
+        .expect("kachel call runs");
+    assert!(out.status.success(), "kachel call bar to_top: {}", String::from_utf8_lossy(&out.stderr));
+    wait_for_red_at(&setup, &output, &shot, x, top, "the band is red at the top edge again");
+    assert!(!red_at(&setup, &output, &shot, x, bottom), "no red at the bottom edge after moving back");
+
+    drop(bar);
+    drop(setup);
+    remove_test_dir(&base);
+}
+
+/// The released `kachel lock` on a nested niri, without PAM's helper (`/run/wrappers/bin/unix_chkpwd`): the password cannot be
+/// checked, so nothing is locked. It ends with 1 and E0519, and the window below stays on the screen (#307, ADR 0117).
+#[test]
+fn the_released_lock_on_a_nested_niri_refuses_with_e0519_and_locks_nothing() {
+    if !tools_present() {
+        return;
+    }
+    if Path::new("/run/wrappers/bin/unix_chkpwd").exists() {
+        eprintln!(
+            "skipped: /run/wrappers/bin/unix_chkpwd exists, so the password may be checked and the lock would hold"
+        );
+        return;
+    }
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let base = test_dir("lock-refused");
+    let setup = NestedNiri::start(&base);
+    let output = the_output(&setup);
+    let window = start_window(&setup, KACHEL, &base.join("window"));
+    let before = base.join("before.ppm");
+    screenshot(&setup, &output, &before);
+
+    let out = lock_command(&setup, KACHEL).arg("lock").output().expect("kachel lock runs");
+    assert_eq!(out.status.code(), Some(1), "kachel lock ends with 1: {}", String::from_utf8_lossy(&out.stderr));
+    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(text.contains("error[E0519]"), "kachel lock names E0519: {text}");
+
+    let after = base.join("after.ppm");
+    screenshot(&setup, &output, &after);
+    for shot in [&before, &after] {
+        let bytes = fs::read(shot).expect("the screenshot is read");
+        let (width, _, data) = read_ppm(&bytes);
+        assert!(near(pixel(data, width, OUTPUT_SIZE.0 as usize / 2, OUTPUT_SIZE.1 as usize / 2), [255, 0, 0]));
+    }
+    drop(window);
     drop(setup);
     remove_test_dir(&base);
 }

@@ -3,6 +3,10 @@ name = "kachel-cli"
 version = "0.1.0"
 edition = "2021"
 
+[lib]
+name = "kachel_cli"
+path = "src/lib.rs"
+
 [[bin]]
 name = "kachel"
 path = "src/main.rs"
@@ -13,6 +17,7 @@ kachel-sema = { path = "../kachel-sema" }
 kachel-std = { path = "../kachel-std" }
 kachel-ir = { path = "../kachel-ir" }
 kachel-jit = { path = "../kachel-jit" }
+kachel-lock = { path = "../kachel-lock" }
 kachel-rt = { path = "../kachel-rt" }
 kachel-render = { path = "../kachel-render" }
 kachel-syntax = { path = "../kachel-syntax" }
@@ -37,4 +42,5 @@ wayland-client = "0.31"
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 # The toplevels of the activation test (tests/nested_niri.rs): xdg-shell, and xdg-activation, which is staging
 # (ADR 0103, point 5 and its Details).
-wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+# The idle inhibitor of the idle test (tests/idle.rs, ADR 0118): an unstable protocol, for the tests only.
+wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }

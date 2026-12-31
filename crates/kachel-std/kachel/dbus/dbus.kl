@@ -51,7 +51,7 @@ end
 
 --- As `call`, with the limit `limit` instead of 10 s.
 pub fn call_within(target: Target, method: string, args: [Value], limit: Duration,
-                   callback: fn(Result[[Value], Error]) -> ()): ()
+  callback: fn(Result[[Value], Error]) -> ()): ()
   let answer = fn(name: string, message: string, values: [Value])
     callback(if name == "" then Ok(values) else Err({name, message}) end)
   end
@@ -146,6 +146,17 @@ pub fn as_bytes(value: Value): Option[Bytes]
   end
 end
 
+--- The text of the bytes `b` when they are valid UTF-8 (the empty text too), else `None`. No lossy form: a name that is not
+--- UTF-8 is `None`.
+pub fn text_of(b: Bytes): Option[string]
+  if text_ok_raw(b) then Some(text_raw(b)) else None end
+end
+
+--- The UTF-8 bytes of a text, as a `Bytes` value: what a text sent as `ay` (a Wi-Fi name, for one) is.
+pub fn bytes_of(text: string): Bytes
+  bytes_raw(text)
+end
+
 --- A source of a property: the value, or `None` while it is not read yet, the service is not on the bus, or it has no such
 --- property. The source follows the service: when the service goes the value is `None`, and when it returns it is read
 --- again. Reading it does not start a service, and it may be read in a binding or a `derived` value.
@@ -203,6 +214,23 @@ pub fn as_fields(value: Value): Option[[Value]]
   end
 end
 
+--- Holds the descriptor of the value `value`, a `Fd` also inside `Variant`s (ADR 0116): a call answered with a descriptor
+--- gives one, and the callback of the call may hold it. A held descriptor stays open after the callback has ended, until
+--- `release` closes it, or the program is reloaded, or it ends. A descriptor that is not held is closed when the callback
+--- has ended, also after a panic. The program cannot read, write or send a descriptor; the number of a `Fd` means nothing
+--- to the program. Returns true when the descriptor is held now: false for any other value, for a descriptor that is
+--- closed already, and for `Fd(0)`, which properties, signals and the calls of other programs carry. Holding it twice
+--- holds it once. Not allowed in a binding or `derived` value (E0510).
+pub fn hold(value: Value): bool
+  hold_raw(value)
+end
+
+--- Closes the descriptor of the value `value` if it is held; for any other value nothing happens. Not allowed in a
+--- binding or `derived` value (E0510).
+pub fn release(value: Value): ()
+  release_raw(value)
+end
+
 --- Serving: the shell answers the calls of other programs on the session bus, as an object with interfaces (ADR 0102,
 --- #265). A call goes to a handler of the program, which runs in the order the calls arrive.
 
@@ -214,7 +242,13 @@ pub type Call = {sender: string, args: [Value]}
 --- of the answer (`gives`), and the handler. The handler gets the call, and returns the values of the answer or an
 --- `Error`; it runs as a handler of the program, so it may write state and make actions.
 pub type Method = {name: string, takes: [(string, string)], gives: [(string, string)],
-                   handle: fn(Call) -> Result[[Value], Error]}
+  handle: fn(Call) -> Result[[Value], Error]}
+
+--- A method of a served interface that answers later (#297): the same as `Method`, but the handler gets the call and the
+--- function `answer`, which it may call at once or keep in a `state` and call later, from a click or a timer. `answer`
+--- counts once: a second answer is ignored with a warning (W0023). A caller that has gone gets nothing.
+pub type LaterMethod = {name: string, takes: [(string, string)], gives: [(string, string)],
+  handle: fn(Call, fn(Result[[Value], Error]) -> ()) -> ()}
 
 --- A property of a served interface: its name and its value. Its D-Bus type is the one of the value. Other programs
 --- read it and cannot set it (`PropertyReadOnly`); the program sets it with `set_property`.
@@ -239,15 +273,28 @@ pub fn owns(name: string): bool
   owns_raw(name)
 end
 
---- An action: serves `interface` at the object `path`, so that other programs can call its methods, read its properties
---- and receive its signals. A served interface of the same name at the path is replaced. The object is refused with a
---- warning (W0021) when a name, the path or a type is not valid, or when there is no bus; then what was served before
---- stays. Call it in main, as `own`. Not allowed in a binding or `derived` value (E0510).
+--- An action: serves `interface` at the object `path` on the session bus, so that other programs can call its methods,
+--- read its properties and receive its signals. A served interface of the same name at the path is replaced. The object
+--- is refused with a warning (W0021) when a name, the path or a type is not valid, or when there is no bus; then what was
+--- served before stays. Call it in main, as `own`. Not allowed in a binding or `derived` value (E0510).
 pub fn serve(path: string, interface: Interface): ()
-  serve_raw(path, interface.name)
+  serve_on(Session, path, interface, [])
+end
+
+--- An action: serves `interface` at the object `path` on the bus `bus` (#297), as `serve` does for the session bus. The
+--- system bus has no name of its own here: the object is reached by the unique name of the shell, which another program
+--- learns from the sender of the call that registers it, and the policy of the system bus decides who may call. `later`
+--- holds the methods of the interface that answer later; a name in both `interface.methods` and `later` is refused
+--- (W0021), as two methods with one name are. Not allowed in a binding or `derived` value (E0510).
+pub fn serve_on(bus: Bus, path: string, interface: Interface, later: [LaterMethod]): ()
+  serve_raw(bus_tag(bus), path, interface.name)
   for m in interface.methods do
     serve_method_raw(m.name, names_of(m.takes, 0, []), sigs_of(m.takes, 0, []), names_of(m.gives, 0, []),
-                     sigs_of(m.gives, 0, []), method_handler(m.handle))
+      sigs_of(m.gives, 0, []), method_handler(m.handle))
+  end
+  for l in later do
+    serve_later_raw(l.name, names_of(l.takes, 0, []), sigs_of(l.takes, 0, []), names_of(l.gives, 0, []),
+      sigs_of(l.gives, 0, []), later_handler(l.handle))
   end
   for p in interface.properties do
     serve_property_raw(p.name, p.value)
@@ -258,18 +305,42 @@ pub fn serve(path: string, interface: Interface): ()
   serve_end_raw()
 end
 
---- An action: sets the property `name` of the served interface `interface` at `path` to `value`, which has the D-Bus
---- type of the property. An equal value changes nothing; a new one is kept, and `PropertiesChanged` is sent. Not
---- allowed in a binding or `derived` value (E0510).
+--- An action: sets the property `name` of the served interface `interface` at `path` on the session bus to `value`, which
+--- has the D-Bus type of the property. An equal value changes nothing; a new one is kept, and `PropertiesChanged` is sent.
+--- Not allowed in a binding or `derived` value (E0510).
 pub fn set_property(path: string, interface: string, name: string, value: Value): ()
-  set_property_raw(path, interface, name, value)
+  set_property_on(Session, path, interface, name, value)
 end
 
---- An action: sends the signal `name` of the served interface `interface` at `path`, with the arguments `args`. The
---- signal must be declared by the interface, and the arguments must have its D-Bus types. Not allowed in a binding or
---- `derived` value (E0510).
+--- An action: as `set_property`, for the bus `bus` (#297).
+pub fn set_property_on(bus: Bus, path: string, interface: string, name: string, value: Value): ()
+  set_property_raw(bus_tag(bus), path, interface, name, value)
+end
+
+--- An action: sends the signal `name` of the served interface `interface` at `path` on the session bus, with the arguments
+--- `args`. The signal must be declared by the interface, and the arguments must have its D-Bus types. Not allowed in a
+--- binding or `derived` value (E0510).
 pub fn emit(path: string, interface: string, name: string, args: [Value]): ()
-  emit_raw(path, interface, name, args)
+  emit_on(Session, path, interface, name, args)
+end
+
+--- An action: as `emit`, for the bus `bus` (#297).
+pub fn emit_on(bus: Bus, path: string, interface: string, name: string, args: [Value]): ()
+  emit_raw(bus_tag(bus), path, interface, name, args)
+end
+
+--- The handler that `serve_later_raw` calls: the open call's number, the sender and the arguments go to the method with
+--- `answer`, which answers the call `id` once: an error with no name is `Failed`.
+fn later_handler(handle: fn(Call, fn(Result[[Value], Error]) -> ()) -> ()): fn(int, string, [Value]) -> ()
+  fn(id, sender, args)
+    let answer = fn(result: Result[[Value], Error])
+      match result
+        Ok(values) => answer_raw(id, "", "", values)
+        Err(e) => answer_raw(id, if e.name == "" then "org.freedesktop.DBus.Error.Failed" else e.name end, e.message, [])
+      end
+    end
+    handle({sender, args}, answer)
+  end
 end
 
 --- The names of a list of (name, type) pairs, from `i` on, appended to `acc`.

@@ -8,16 +8,20 @@ mod common;
 
 use std::fs;
 use std::future::poll_fn;
-use std::io::Write;
+use std::io::{Read, Write};
+use std::os::fd::{AsRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::Stdio;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use common::bus::{line_starting, run_streaming, run_streaming_mode, wait_until, PrivateBus};
+use common::bus::{
+    line_starting, run_streaming, run_streaming_mode, run_streaming_on, wait_until, PrivateBus, Running,
+};
 use common::{WithBackend, NO_BUS};
 use zbus::export::futures_core::Stream;
 use zbus::wire::{Array, Dict, Signature, Structure, Variant};
@@ -567,27 +571,20 @@ end
     );
     let dir = scratch("descriptor", &program);
     let (mut child, lines) = run_streaming(&dir, &bus.address, &[]);
-    let fd = line_starting(&lines, "fd ");
-    let number = fd.trim_start_matches("fd ");
+    let _ = line_starting(&lines, "fd ");
     // The program is still running. The bus thread closes the descriptor when its message is dropped, and that can be
     // after the callback has printed the number: the message is also in the unfiltered stream of the connection (zbus's
     // reader broadcasts every reply to it, `socket_reader.rs`), which the thread drops when it next polls the stream.
     // So the file is waited for, bounded; a descriptor that stays open is failed with the descriptors of the process.
+    // The number the program is given means nothing in the process (ADR 0116), so the descriptors are looked for by
+    // their file, in all of `/proc/PID/fd`.
     let deadline = Instant::now() + Duration::from_secs(5);
-    let open_file = || {
-        fs::read_link(format!("/proc/{}/fd/{number}", child.id())).map(|p| p.display().to_string()).unwrap_or_default()
-    };
-    while open_file().contains("kd-fd-") && Instant::now() < deadline {
+    let open_files = || descriptors_to(child.id(), "kd-fd-");
+    while !open_files().is_empty() && Instant::now() < deadline {
         thread::sleep(Duration::from_millis(10));
     }
-    let open_now = open_file();
-    let descriptors: Vec<String> = fs::read_dir(format!("/proc/{}/fd", child.id()))
-        .map(|dir| dir.flatten().map(|e| format!("{:?}", fs::read_link(e.path()).ok())).collect())
-        .unwrap_or_default();
-    assert!(
-        !open_now.contains("kd-fd-"),
-        "the descriptor {number} is still open after 5 s: {open_now}; all: {descriptors:?}"
-    );
+    let open_now = open_files();
+    assert!(open_now.is_empty(), "the descriptor is still open after 5 s: {open_now:?}");
     assert_eq!(line_starting(&lines, "end"), "end");
     let status = child.wait().expect("kachel ends");
     assert!(status.success());
@@ -2114,4 +2111,1253 @@ fn an_open_call_answered_after_the_change_runs_its_callback_once() {
     thread::sleep(Duration::from_millis(300));
     let answers: Vec<String> = live.lines().into_iter().filter(|l| l.starts_with("answer")).collect();
     assert_eq!(answers, vec!["answer ok".to_string()], "the callback runs once, with the answer");
+}
+
+// Serving on the system bus, and methods that answer later (#297).
+
+/// The name and the path of the registrar of the test on the system bus, and the agent's interface it calls back.
+const REGISTRAR: &str = "org.example.Reg";
+const AGENT_IFACE: &str = "org.example.Agent";
+
+/// The program of the system-bus test: it serves the agent on the system bus, with no name of its own, and gives its path to
+/// the registrar. `Confirm` answers 300 ms later, by `time.after`; `Quick` answers at once.
+const AGENT: &str = r#"import "kachel/dbus"
+import "std/time"
+
+fn confirm(call: dbus.Call, answer: fn(Result[[dbus.Value], dbus.Error]) -> ()): ()
+  time.after(300ms, fn() answer(Ok([dbus.Str("confirmed")])) end)
+end
+
+fn quick(call: dbus.Call, answer: fn(Result[[dbus.Value], dbus.Error]) -> ()): ()
+  answer(Ok([dbus.Str("quick")]))
+end
+
+pub fn main()
+  dbus.serve_on(dbus.System, "/org/example/Agent", {name = "org.example.Agent", methods = [], properties = [], signals = []},
+    [{name = "Confirm", takes = [("what", "s")], gives = [("answer", "s")], handle = confirm},
+     {name = "Quick", takes = [], gives = [("answer", "s")], handle = quick}])
+  dbus.call({bus = dbus.System, service = "org.example.Reg", path = "/org/example/Reg", interface = "org.example.Reg"},
+    "Register", [dbus.Str("/org/example/Agent")], fn(r) print("registered") end)
+end
+"#;
+
+/// The text of a reply of the registrar's call: its string, or the name of its error.
+fn reply_text(reply: zbus::Result<zbus::Message>) -> String {
+    match reply {
+        Ok(message) => message.body().deserialize::<String>().unwrap_or_else(|why| format!("unreadable {why}")),
+        Err(error) => error_name(error),
+    }
+}
+
+/// The registrar of the test on `address`: it owns `org.example.Reg`. On `Register` it calls the sender back at the path it
+/// gave, `Confirm` and `Quick` at once, and sends each answer on `results` as it comes.
+fn start_registrar(address: String, results: mpsc::Sender<(&'static str, String)>) {
+    let (ready, started) = mpsc::channel();
+    thread::spawn(move || {
+        zbus::block_on(async move {
+            let connection =
+                zbus::connection::Builder::address(address.as_str()).build().await.expect("the registrar connects");
+            connection
+                .call_method(
+                    Some("org.freedesktop.DBus"),
+                    "/org/freedesktop/DBus",
+                    Some("org.freedesktop.DBus"),
+                    "RequestName",
+                    &(REGISTRAR, 0u32),
+                )
+                .await
+                .expect("the registrar owns its name");
+            let mut stream = MessageStream::from(&connection);
+            ready.send(()).expect("the test waits for the registrar");
+            loop {
+                let Some(Ok(message)) = poll_fn(|cx| Pin::new(&mut stream).poll_next(cx)).await else {
+                    break;
+                };
+                if message.header().member().is_none_or(|member| member.as_str() != "Register") {
+                    continue;
+                }
+                let path: String = message.body().deserialize().expect("the path is a string");
+                let sender = message.header().sender().expect("the call has a sender").to_string();
+                connection.reply(&message.header(), &()).await.expect("Register is answered");
+                let (calling, results_later) = (connection.clone(), results.clone());
+                let (sender_later, path_later) = (sender.clone(), path.clone());
+                thread::spawn(move || {
+                    zbus::block_on(async move {
+                        let reply = calling
+                            .call_method(
+                                Some(sender_later.as_str()),
+                                path_later.as_str(),
+                                Some(AGENT_IFACE),
+                                "Confirm",
+                                &("x",),
+                            )
+                            .await;
+                        let _ = results_later.send(("confirm", reply_text(reply)));
+                    })
+                });
+                let quick =
+                    connection.call_method(Some(sender.as_str()), path.as_str(), Some(AGENT_IFACE), "Quick", &()).await;
+                let _ = results.send(("quick", reply_text(quick)));
+            }
+        });
+    });
+    started.recv_timeout(Duration::from_secs(2)).expect("the registrar is ready within 2 s");
+}
+
+/// A program serves an object on the system bus without a name, the caller learns its unique name from the
+/// call that registers it, and a method that answers later by `time.after` answers after a call that is answered at once.
+#[test]
+fn a_later_answer_on_the_system_bus_reaches_its_caller_after_an_answer_at_once() {
+    let system = PrivateBus::start();
+    let (results_tx, results) = mpsc::channel();
+    start_registrar(system.address.clone(), results_tx);
+    let dir = scratch("system_later", AGENT);
+    let (mut child, _lines) = run_streaming_on(&dir, NO_BUS, &system.address, &[]);
+    let first = results.recv_timeout(Duration::from_secs(10)).expect("the registrar hears the quick answer");
+    let second = results.recv_timeout(Duration::from_secs(10)).expect("the registrar hears the later answer");
+    let _ = child.kill();
+    let _ = child.wait();
+    assert_eq!(first, ("quick", "quick".to_string()), "the call answered at once comes first");
+    assert_eq!(second, ("confirm", "confirmed".to_string()), "the call answered later comes with its answer");
+}
+
+/// The program of the reload test: it serves `Wait` on the session bus, which answers after 5 s. Its edition is in its first line.
+fn late_program(edition: u32) -> String {
+    format!(
+        r#"-- edition {edition}
+import "kachel/dbus"
+import "kachel/shell"
+import "std/time"
+
+fn later(call: dbus.Call, answer: fn(Result[[dbus.Value], dbus.Error]) -> ()): ()
+  time.after(5s, fn() answer(Ok([dbus.Str("late")])) end)
+end
+
+component Bar()
+  Text {{ text = "bar" }}
+end
+
+pub fn main()
+  print("edition {edition}")
+  dbus.own("org.example.Late")
+  dbus.serve_on(dbus.Session, "/org/example/Late", {{name = "org.example.Late", methods = [], properties = [], signals = []}},
+    [{{name = "Wait", takes = [], gives = [("answer", "s")], handle = later}}])
+  shell.bar({{output = "HEADLESS-1", anchor = Top, height = 40px}}, Bar {{}})
+end
+"#
+    )
+}
+
+/// A call that a method answers later has open at a reload of the edited source is answered with an error, once; the
+/// new program does not see the call (#297, point 5).
+#[test]
+fn a_later_call_open_at_a_reload_is_answered_with_an_error_and_the_new_program_does_not_get_it() {
+    let bus = PrivateBus::start();
+    let client = bus_client(&bus.address);
+    let dir = scratch("later_reload", &late_program(1));
+    let (mut child, lines) = run_streaming(&dir, &bus.address, &["--headless"]);
+    wait_until(|| owner_of(&client, "org.example.Late").is_some(), "the program owns its name");
+    let caller = bus_client(&bus.address);
+    let asked = thread::spawn(move || {
+        zbus::block_on(caller.call_method(
+            Some("org.example.Late"),
+            "/org/example/Late",
+            Some("org.example.Late"),
+            "Wait",
+            &(),
+        ))
+        .map(|_| ())
+        .map_err(error_name)
+    });
+    thread::sleep(Duration::from_millis(500));
+    fs::write(dir.join("main.kl"), late_program(2)).expect("the edit is written");
+    line_starting(&lines, "edition 2");
+    let answer = asked.join().expect("the caller returns");
+    let _ = child.kill();
+    let _ = child.wait();
+    assert_eq!(answer, Err("org.freedesktop.DBus.Error.Failed".to_string()), "the open call gets the reload's error");
+    assert!(!lines.try_iter().any(|line| line == "late"), "the old handler does not answer after the reload");
+}
+
+/// Sends `member` of `path` on `service` from `client`, and collects the replies to that call: the first one within 10 s,
+/// then every one that comes within `window` after it. An answer is `Ok` with its text, an error is `Err` with its text.
+fn replies_to(
+    client: &Connection,
+    service: &str,
+    path: &str,
+    interface: &str,
+    member: &str,
+    window: Duration,
+) -> Vec<Result<String, String>> {
+    let mut stream = MessageStream::from(client);
+    // A thread polls the stream once, which makes it active, and then hands each message over: the call is sent after that.
+    let (ready, started) = mpsc::channel();
+    let (handed, messages) = mpsc::channel();
+    thread::spawn(move || {
+        zbus::block_on(async move {
+            poll_fn(|cx| {
+                let _ = Pin::new(&mut stream).poll_next(cx);
+                std::task::Poll::Ready(())
+            })
+            .await;
+            let _ = ready.send(());
+            loop {
+                match poll_fn(|cx| Pin::new(&mut stream).poll_next(cx)).await {
+                    Some(Ok(message)) => {
+                        if handed.send(message).is_err() {
+                            return;
+                        }
+                    }
+                    _ => return,
+                }
+            }
+        });
+    });
+    started.recv_timeout(Duration::from_secs(10)).expect("the stream is active within 10 s");
+    let call = zbus::Message::method_call(path, member)
+        .destination(service)
+        .interface(interface)
+        .build(&())
+        .expect("the call is built");
+    let serial = call.primary_header().serial_num();
+    zbus::block_on(client.send(&call)).expect("the call is sent");
+    let mut replies = Vec::new();
+    loop {
+        let timeout = if replies.is_empty() { Duration::from_secs(10) } else { window };
+        let Ok(message) = messages.recv_timeout(timeout) else { break };
+        if message.header().reply_serial() != Some(serial) {
+            continue;
+        }
+        let text: String = message.body().deserialize().unwrap_or_default();
+        replies.push(if message.message_type() == zbus::message::Type::Error { Err(text) } else { Ok(text) });
+    }
+    assert!(!replies.is_empty(), "the call {member} got no reply within 10 s");
+    replies
+}
+
+/// The program of the later-answer tests on the session bus: `Twice` answers twice at once, `Once` answers once at once, and
+/// `Hold` answers 300 ms later from `time.after`, after it has printed `held`.
+const LATER_SERVED: &str = "org.example.Later";
+const LATER_PATH: &str = "/org/example/Later";
+
+fn twice_program() -> String {
+    format!(
+        r#"import "kachel/dbus"
+import "kachel/shell"
+
+fn twice(call: dbus.Call, answer: fn(Result[[dbus.Value], dbus.Error]) -> ()): ()
+  answer(Ok([dbus.Str("first")]))
+  answer(Ok([dbus.Str("second")]))
+end
+
+fn once(call: dbus.Call, answer: fn(Result[[dbus.Value], dbus.Error]) -> ()): ()
+  answer(Ok([dbus.Str("once")]))
+end
+
+component Bar()
+  Text {{ text = "bar" }}
+end
+
+pub fn main()
+  dbus.own("{LATER_SERVED}")
+  dbus.serve_on(dbus.Session, "{LATER_PATH}", {{name = "{LATER_SERVED}", methods = [], properties = [], signals = []}},
+    [{{name = "Twice", takes = [], gives = [("answer", "s")], handle = twice}},
+     {{name = "Once", takes = [], gives = [("answer", "s")], handle = once}}])
+  shell.bar({{output = "HEADLESS-1", anchor = Top, height = 40px}}, Bar {{}})
+end
+"#
+    )
+}
+
+/// A method answered twice gives its caller one reply, the second answer is ignored with one warning, and the run goes on.
+#[test]
+fn a_second_answer_is_ignored_with_one_warning_and_the_run_goes_on() {
+    let bus = PrivateBus::start();
+    let client = bus_client(&bus.address);
+    let dir = scratch("second_answer", &twice_program());
+    let (_program, _lines) = run_streaming(&dir, &bus.address, &["--headless"]);
+    wait_until(|| owner_of(&client, LATER_SERVED).is_some(), "the program owns its name");
+    let twice = replies_to(&client, LATER_SERVED, LATER_PATH, LATER_SERVED, "Twice", Duration::from_millis(500));
+    assert_eq!(twice, vec![Ok("first".to_string())], "the caller gets the first answer and no second reply");
+    let once = replies_to(&client, LATER_SERVED, LATER_PATH, LATER_SERVED, "Once", Duration::from_millis(100));
+    assert_eq!(once, vec![Ok("once".to_string())], "the run goes on: the next call is answered");
+    let stderr = fs::read_to_string(dir.join("stderr.txt")).unwrap_or_default();
+    let warnings: Vec<&str> = stderr.lines().filter(|line| line.contains("W0023")).collect();
+    assert_eq!(warnings.len(), 1, "one warning for the second answer: {stderr}");
+    assert!(warnings[0].contains("a second answer of a call is ignored"), "the warning names it: {stderr}");
+}
+
+/// The program of the caller test: `Hold` prints `held`, and answers 300 ms later, printing `answered` after the answer is sent.
+fn hold_program() -> String {
+    format!(
+        r#"import "kachel/dbus"
+import "kachel/shell"
+import "std/time"
+
+fn hold(call: dbus.Call, answer: fn(Result[[dbus.Value], dbus.Error]) -> ()): ()
+  print("held")
+  time.after(300ms, fn()
+    answer(Ok([dbus.Str("late")]))
+    print("answered")
+  end)
+end
+
+fn once(call: dbus.Call, answer: fn(Result[[dbus.Value], dbus.Error]) -> ()): ()
+  answer(Ok([dbus.Str("once")]))
+end
+
+component Bar()
+  Text {{ text = "bar" }}
+end
+
+pub fn main()
+  dbus.own("{LATER_SERVED}")
+  dbus.serve_on(dbus.Session, "{LATER_PATH}", {{name = "{LATER_SERVED}", methods = [], properties = [], signals = []}},
+    [{{name = "Hold", takes = [], gives = [("answer", "s")], handle = hold}},
+     {{name = "Once", takes = [], gives = [("answer", "s")], handle = once}}])
+  shell.bar({{output = "HEADLESS-1", anchor = Top, height = 40px}}, Bar {{}})
+end
+"#
+    )
+}
+
+/// The caller of a method that answers later disconnects before the answer. The answer is sent to nobody: no warning,
+/// the run goes on, and the next call of another client is answered.
+#[test]
+fn a_caller_that_is_gone_before_the_answer_gives_no_warning_and_the_next_call_is_answered() {
+    let bus = PrivateBus::start();
+    let client = bus_client(&bus.address);
+    let dir = scratch("caller_gone", &hold_program());
+    let (_program, lines) = run_streaming(&dir, &bus.address, &["--headless"]);
+    wait_until(|| owner_of(&client, LATER_SERVED).is_some(), "the program owns its name");
+    let caller = bus_client(&bus.address);
+    let call = zbus::Message::method_call(LATER_PATH, "Hold")
+        .destination(LATER_SERVED)
+        .interface(LATER_SERVED)
+        .build(&())
+        .expect("the call is built");
+    zbus::block_on(caller.send(&call)).expect("the call is sent");
+    line_starting(&lines, "held");
+    drop(caller);
+    line_starting(&lines, "answered");
+    let once = replies_to(&client, LATER_SERVED, LATER_PATH, LATER_SERVED, "Once", Duration::from_millis(100));
+    assert_eq!(once, vec![Ok("once".to_string())], "the next call of another client is answered");
+    let stderr = fs::read_to_string(dir.join("stderr.txt")).unwrap_or_default();
+    assert!(!stderr.contains("W0023"), "no warning for an answer to a caller that is gone: {stderr}");
+}
+
+/// The program of the kept-answer test: `Hold` keeps its answer in a `state`, and `Release` answers it later. The change to compiled code
+/// (ADR 0110) keeps the state and the open call.
+const KEPT_PROGRAM: &str = r#"import "kachel/dbus"
+import "kachel/shell"
+
+fn nothing(r: Result[[dbus.Value], dbus.Error]): ()
+end
+
+state pending = nothing
+
+fn hold(call: dbus.Call, answer: fn(Result[[dbus.Value], dbus.Error]) -> ()): ()
+  print("held")
+  pending = answer
+end
+
+fn release(call: dbus.Call): Result[[dbus.Value], dbus.Error]
+  pending(Ok([dbus.Str("released")]))
+  Ok([])
+end
+
+component Bar()
+  Text { text = "bar" }
+end
+
+pub fn main()
+  dbus.own("org.example.Later")
+  dbus.serve_on(dbus.Session, "/org/example/Later", {name = "org.example.Later", methods = [], properties = [], signals = []},
+    [{name = "Hold", takes = [], gives = [("answer", "s")], handle = hold}])
+  dbus.serve("/org/example/Later/Release", {name = "org.example.Later.Release", methods = [
+    {name = "Release", takes = [], gives = [], handle = release}], properties = [], signals = []})
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 40px}, Bar {})
+end
+"#;
+
+/// A call that a method keeps open in a `state` is answered once after a change to compiled code (ADR 0110).
+#[test]
+fn an_answer_kept_in_a_state_survives_the_change_to_compiled_code_and_is_sent_once() {
+    let bus = PrivateBus::start();
+    let client = bus_client(&bus.address);
+    let dir = scratch("kept_state", KEPT_PROGRAM);
+    let live = common::live::Live::start_on_bus(&dir, KEPT_PROGRAM, Some("ask"), &bus.address);
+    wait_until(|| owner_of(&client, LATER_SERVED).is_some(), "the program owns its name");
+    let caller = bus_client(&bus.address);
+    let asked = thread::spawn(move || {
+        replies_to(&caller, LATER_SERVED, LATER_PATH, LATER_SERVED, "Hold", Duration::from_millis(500))
+    });
+    live.wait_for(|| live.lines().iter().any(|l| l == "held"), "the handler keeps the call");
+    live.change_now();
+    assert!(!asked.is_finished(), "the call is open after the change");
+    zbus::block_on(client.call_method(
+        Some(LATER_SERVED),
+        "/org/example/Later/Release",
+        Some("org.example.Later.Release"),
+        "Release",
+        &(),
+    ))
+    .expect("Release is answered");
+    let replies = asked.join().expect("the caller returns");
+    assert_eq!(replies, vec![Ok("released".to_string())], "the caller gets the kept answer once");
+}
+
+/// The program of the lost-connection test: it serves `Agent` on the system bus, registers it with the registrar, and registers it again 3 s
+/// later, when the system bus has been ended and started again at the same address (the test does that in between).
+const AGENT_AGAIN: &str = r#"import "kachel/dbus"
+import "std/time"
+
+fn quick(call: dbus.Call, answer: fn(Result[[dbus.Value], dbus.Error]) -> ()): ()
+  answer(Ok([dbus.Str("quick")]))
+end
+
+fn register(): ()
+  dbus.call({bus = dbus.System, service = "org.example.Reg", path = "/org/example/Reg", interface = "org.example.Reg"},
+    "Register", [dbus.Str("/org/example/Agent")], fn(r) print("registered") end)
+end
+
+pub fn main()
+  dbus.serve_on(dbus.System, "/org/example/Agent", {name = "org.example.Agent", methods = [], properties = [], signals = []},
+    [{name = "Quick", takes = [], gives = [("answer", "s")], handle = quick}])
+  register()
+  time.after(3s, fn() register() end)
+end
+"#;
+
+/// The system bus ends and starts again at its address. A call that the program makes on it after that reaches the
+/// registrar of the new bus, and the registrar calls the object back under the program's new unique name.
+#[test]
+fn a_call_on_the_system_bus_after_a_lost_connection_reaches_the_new_bus() {
+    let mut system = PrivateBus::start();
+    let (results_tx, results) = mpsc::channel();
+    start_registrar(system.address.clone(), results_tx.clone());
+    let dir = scratch("system_lost", AGENT_AGAIN);
+    let (mut child, _lines) = run_streaming_on(&dir, NO_BUS, &system.address, &[]);
+    let first = next_quick(&results, Duration::from_secs(10));
+    assert_eq!(first, "quick", "the first registration is answered");
+    system.stop();
+    system.restart();
+    start_registrar(system.address.clone(), results_tx);
+    let second = next_quick(&results, Duration::from_secs(15));
+    let _ = child.kill();
+    let _ = child.wait();
+    assert_eq!(second, "quick", "the call after the lost connection is answered on the new bus");
+}
+
+/// The text of the next answer of `Quick` that the registrar hears within `within`. The registrar also calls `Confirm`,
+/// which the program of the lost-connection test does not serve: its error is skipped.
+fn next_quick(results: &mpsc::Receiver<(&'static str, String)>, within: Duration) -> String {
+    let deadline = Instant::now() + within;
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let (tag, text) = results.recv_timeout(left).expect("the registrar hears the answer within the time");
+        if tag == "quick" {
+            return text;
+        }
+    }
+}
+
+// Holding a descriptor (ADR 0116, #298). The logind of the test is a service on the private bus, which the
+// program reaches as the system bus. Its `Inhibit` answers the write end of a pipe and gives the read end to the test: a
+// program that holds the descriptor keeps the pipe open, and the test sees EOF on the read end only when every write end
+// is closed.
+
+/// The object of the logind mock: the system bus of the test is the private bus.
+const LOGIND: &str = r#"{bus = dbus.System, service = "org.freedesktop.login1", path = "/org/freedesktop/login1", interface = "org.freedesktop.login1.Manager"}"#;
+
+/// The helpers of the programs of the hold tests: `inhibit` calls logind's `Inhibit` (a pipe comes back), and `said`
+/// prints whether the first value of the answer is held.
+const HOLD_PRELUDE: &str = r#"import "kachel/dbus"
+import "std/time"
+
+fn inhibit(callback: fn(Result[[dbus.Value], dbus.Error]) -> ()): ()
+  dbus.call(LOGIND, "Inhibit", [dbus.Str("sleep"), dbus.Str("kachel"), dbus.Str("test"), dbus.Str("delay")], callback)
+end
+
+fn values_or_none(r: Result[[dbus.Value], dbus.Error]): [dbus.Value]
+  match r
+    Ok(values) => values
+    Err(e) => []
+  end
+end
+
+fn said(values: [dbus.Value]): ()
+  if dbus.hold(values[0]) then print("held") else print("not held") end
+end
+"#;
+
+/// A program of the hold tests: the helpers, then `body`.
+fn hold_test_program(body: &str) -> String {
+    format!("{}{body}", HOLD_PRELUDE.replace("LOGIND", LOGIND))
+}
+
+/// Serves `org.freedesktop.login1` on `bus`. Each `Inhibit` answers the write end of a new pipe, and sends the read end to
+/// `readers`; any other method is refused. Ready when this returns.
+fn start_logind(bus: &PrivateBus, readers: mpsc::Sender<fs::File>) {
+    let address = bus.address.clone();
+    let (ready, started) = mpsc::channel();
+    thread::spawn(move || {
+        zbus::block_on(async move {
+            let connection =
+                zbus::connection::Builder::address(address.as_str()).build().await.expect("logind connects");
+            let owned: (String, u32) = ("org.freedesktop.login1".to_string(), 0);
+            connection
+                .call_method(
+                    Some("org.freedesktop.DBus"),
+                    "/org/freedesktop/DBus",
+                    Some("org.freedesktop.DBus"),
+                    "RequestName",
+                    &owned,
+                )
+                .await
+                .expect("logind owns its name");
+            ready.send(()).expect("the test waits for logind");
+            let mut stream = MessageStream::from(&connection);
+            while let Some(message) = poll_fn(|cx| Pin::new(&mut stream).poll_next(cx)).await {
+                let Ok(message) = message else { return };
+                if message.message_type() != zbus::message::Type::MethodCall {
+                    continue;
+                }
+                let header = message.header();
+                if header.member().map(|m| m.to_string()).as_deref() != Some("Inhibit") {
+                    connection
+                        .reply_error(&header, "org.freedesktop.DBus.Error.UnknownMethod", &"no such method")
+                        .await
+                        .expect("the error is sent");
+                    continue;
+                }
+                let (read, write) = std::io::pipe().expect("the pipe is made");
+                readers.send(fs::File::from(OwnedFd::from(read))).expect("the test takes the read end");
+                connection
+                    .reply(&header, &zbus::wire::Fd::from(OwnedFd::from(write)))
+                    .await
+                    .expect("the descriptor is sent");
+            }
+        });
+    });
+    started.recv_timeout(Duration::from_secs(2)).expect("logind is ready within 2 s");
+}
+
+/// Reads `file` to its end on a thread, and reports the end: EOF comes when every write end of the pipe is closed.
+fn eof_of(file: fs::File) -> mpsc::Receiver<()> {
+    let (done, eof) = mpsc::channel();
+    thread::spawn(move || {
+        let mut file = file;
+        let _ = file.read_to_end(&mut Vec::new());
+        let _ = done.send(());
+    });
+    eof
+}
+
+/// The line that starts with `prefix`, within `within`: for a program that waits for its timers.
+fn line_within(lines: &mpsc::Receiver<String>, prefix: &str, within: Duration) -> String {
+    let deadline = Instant::now() + within;
+    let mut seen = Vec::new();
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let Ok(line) = lines.recv_timeout(left) else {
+            panic!("no line `{prefix}` within {within:?}; the lines were {seen:?}");
+        };
+        if line.starts_with(prefix) {
+            return line;
+        }
+        seen.push(line);
+    }
+}
+
+/// The links of the descriptors of the process `pid` that contain `needle` (a file's path, or `pipe:[INODE]`).
+fn descriptors_to(pid: u32, needle: &str) -> Vec<String> {
+    fs::read_dir(format!("/proc/{pid}/fd"))
+        .map(|dir| {
+            dir.flatten()
+                .filter_map(|entry| fs::read_link(entry.path()).ok())
+                .map(|link| link.display().to_string())
+                .filter(|link| link.contains(needle))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The numbers of the descriptors of the process `pid` whose link is `link` exactly.
+fn fd_numbers_to(pid: u32, link: &str) -> Vec<String> {
+    fs::read_dir(format!("/proc/{pid}/fd"))
+        .map(|dir| {
+            dir.flatten()
+                .filter(|entry| fs::read_link(entry.path()).map(|l| l.display().to_string() == link).unwrap_or(false))
+                .map(|entry| entry.file_name().to_string_lossy().to_string())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Holds the descriptor after its callback has ended: no EOF while it is held, and `release` gives EOF while the program runs.
+#[test]
+fn a_held_descriptor_stays_open_after_its_callback_and_a_release_closes_it() {
+    let bus = PrivateBus::start();
+    let (readers, taken) = mpsc::channel();
+    start_logind(&bus, readers);
+    let program = hold_test_program(
+        r#"state kept: [dbus.Value] = []
+
+fn release_kept(): ()
+  dbus.release(kept[0])
+  print("released")
+end
+
+pub fn main()
+  inhibit(fn(r)
+    kept = values_or_none(r)
+    said(kept)
+  end)
+  time.after(500ms, fn() release_kept() end)
+  time.after(8000ms, fn() print("end") end)
+end
+"#,
+    );
+    let dir = scratch("hold_held", &program);
+    let (mut child, lines) = run_streaming_on(&dir, NO_BUS, &bus.address, &[]);
+    let reader = taken.recv_timeout(Duration::from_secs(5)).expect("logind got the call");
+    let eof = eof_of(reader);
+    assert_eq!(line_within(&lines, "held", Duration::from_secs(5)), "held");
+    assert!(eof.recv_timeout(Duration::from_millis(300)).is_err(), "no EOF while the descriptor is held");
+    assert_eq!(line_within(&lines, "released", Duration::from_secs(5)), "released");
+    eof.recv_timeout(Duration::from_secs(5)).expect("the release closes the descriptor");
+    assert!(child.try_wait().expect("the child is checked").is_none(), "the program still runs at the EOF");
+    assert_eq!(line_within(&lines, "end", Duration::from_secs(10)), "end");
+    assert!(child.wait().expect("kachel ends").success());
+}
+
+/// A descriptor that the callback does not hold is closed when the callback has ended.
+#[test]
+fn a_descriptor_that_is_not_held_is_closed_when_its_callback_has_ended() {
+    let bus = PrivateBus::start();
+    let (readers, taken) = mpsc::channel();
+    start_logind(&bus, readers);
+    let program = hold_test_program(
+        r#"pub fn main()
+  inhibit(fn(r) print("answered") end)
+  time.after(3000ms, fn() print("end") end)
+end
+"#,
+    );
+    let dir = scratch("hold_not_held", &program);
+    let (mut child, lines) = run_streaming_on(&dir, NO_BUS, &bus.address, &[]);
+    let reader = taken.recv_timeout(Duration::from_secs(5)).expect("logind got the call");
+    let eof = eof_of(reader);
+    assert_eq!(line_within(&lines, "answered", Duration::from_secs(5)), "answered");
+    eof.recv_timeout(Duration::from_secs(2)).expect("the callback's end closes the descriptor");
+    assert!(child.try_wait().expect("the child is checked").is_none(), "the program still runs at the EOF");
+    assert_eq!(line_within(&lines, "end", Duration::from_secs(10)), "end");
+    assert!(child.wait().expect("kachel ends").success());
+}
+
+/// A second release does nothing, and it does not close another held descriptor of the process.
+#[test]
+fn a_second_release_does_nothing_and_closes_no_other_descriptor() {
+    let bus = PrivateBus::start();
+    let (readers, taken) = mpsc::channel();
+    start_logind(&bus, readers);
+    let program = hold_test_program(
+        r#"state one: [dbus.Value] = []
+state two: [dbus.Value] = []
+
+fn release_one(): ()
+  dbus.release(one[0])
+  dbus.release(one[0])
+  print("released one")
+end
+
+fn release_two(): ()
+  dbus.release(two[0])
+  print("released two")
+end
+
+pub fn main()
+  inhibit(fn(r)
+    one = values_or_none(r)
+    said(one)
+  end)
+  inhibit(fn(r)
+    two = values_or_none(r)
+    said(two)
+  end)
+  time.after(500ms, fn() release_one() end)
+  time.after(2500ms, fn() release_two() end)
+  time.after(6000ms, fn() print("end") end)
+end
+"#,
+    );
+    let dir = scratch("hold_twice", &program);
+    let (mut child, lines) = run_streaming_on(&dir, NO_BUS, &bus.address, &[]);
+    let first = eof_of(taken.recv_timeout(Duration::from_secs(5)).expect("the first call"));
+    let second = eof_of(taken.recv_timeout(Duration::from_secs(5)).expect("the second call"));
+    assert_eq!(line_within(&lines, "held", Duration::from_secs(5)), "held");
+    assert_eq!(line_within(&lines, "held", Duration::from_secs(5)), "held");
+    assert_eq!(line_within(&lines, "released one", Duration::from_secs(5)), "released one");
+    first.recv_timeout(Duration::from_secs(5)).expect("the release closes the first descriptor");
+    assert!(second.recv_timeout(Duration::from_millis(800)).is_err(), "the second release is not the other's");
+    assert_eq!(line_within(&lines, "released two", Duration::from_secs(5)), "released two");
+    second.recv_timeout(Duration::from_secs(5)).expect("the release closes the second descriptor");
+    assert_eq!(line_within(&lines, "end", Duration::from_secs(10)), "end");
+    assert!(child.wait().expect("kachel ends").success());
+}
+
+/// A hot reload of the edited source closes the held descriptor; the new program runs on, and a release of the old `Fd`
+/// kept in a state does nothing (the table of the generation is gone).
+#[test]
+fn a_hot_reload_closes_the_held_descriptors_and_a_stale_release_does_nothing() {
+    let bus = PrivateBus::start();
+    let (readers, taken) = mpsc::channel();
+    start_logind(&bus, readers);
+    // The reload runs from a surface on: the bar of the program is what the shell watches (ADR 0034).
+    let bar = r#"component Bar()
+  Text { text = "bar" }
+end
+"#;
+    let shell = r#"import "kachel/shell"
+"#;
+    let first_body = r#"state kept: [dbus.Value] = []
+
+BAR
+pub fn main()
+  inhibit(fn(r)
+    kept = values_or_none(r)
+    said(kept)
+  end)
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 40px}, Bar {})
+  time.after(20000ms, fn() print("end") end)
+end
+"#
+    .replace("BAR", bar);
+    let second_body = r#"state kept: [dbus.Value] = []
+
+fn stale(): ()
+  if dbus.hold(kept[0]) then print("held after reload") else print("stale") end
+  dbus.release(kept[0])
+  print("released after reload")
+end
+
+BAR
+pub fn main()
+  time.after(300ms, fn() stale() end)
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 40px}, Bar {})
+  time.after(1500ms, fn() print("end") end)
+end
+"#
+    .replace("BAR", bar);
+    let first = format!("{shell}{}{first_body}", hold_test_program(""));
+    let second = format!("{shell}{}{second_body}", hold_test_program(""));
+    let dir = scratch("hold_reload", &first);
+    let (mut child, lines) = run_streaming_on(&dir, NO_BUS, &bus.address, &["--headless"]);
+    let reader = taken.recv_timeout(Duration::from_secs(5)).expect("logind got the call");
+    let eof = eof_of(reader);
+    assert_eq!(line_within(&lines, "held", Duration::from_secs(5)), "held");
+    // The watch of the project starts with the first frame: the edit comes after it (as the reload test does).
+    thread::sleep(Duration::from_millis(500));
+    fs::write(dir.join("main.kl"), second).expect("the edit is written");
+    assert_eq!(line_within(&lines, "stale", Duration::from_secs(5)), "stale");
+    eof.recv_timeout(Duration::from_secs(5)).expect("the reload closes the held descriptor");
+    assert_eq!(line_within(&lines, "released after reload", Duration::from_secs(5)), "released after reload");
+    assert_eq!(line_within(&lines, "end", Duration::from_secs(10)), "end");
+    // The shell with its bar runs on after its timers; the test ends it, as the reload test does.
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// A change to compiled code keeps the held descriptor; a release afterwards closes it (ADR 0110).
+#[test]
+fn a_change_to_compiled_code_keeps_a_held_descriptor_and_a_release_afterwards_closes_it() {
+    let bus = PrivateBus::start();
+    let (readers, taken) = mpsc::channel();
+    start_logind(&bus, readers);
+    let program = format!(
+        "import \"kachel/shell\"\n{}{}",
+        HOLD_PRELUDE.replace("LOGIND", LOGIND),
+        r#"state kept: [dbus.Value] = []
+
+fn release_kept(): ()
+  dbus.release(kept[0])
+  print("released")
+end
+
+component Bar()
+  Box {
+    id = "release", width = 100px, height = 40px, paint = [Fill(#334155ff)],
+    on_click = fn() release_kept() end,
+    Text { id = "release_label", text = "release" },
+  }
+end
+
+pub fn main()
+  inhibit(fn(r)
+    kept = values_or_none(r)
+    said(kept)
+  end)
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 40px}, Bar {})
+end
+"#
+    );
+    let dir = scratch("hold_change", &program);
+    let live = common::live::Live::start_on_buses(&dir, &program, Some("ask"), NO_BUS, &bus.address);
+    let reader = taken.recv_timeout(Duration::from_secs(5)).expect("logind got the call");
+    let eof = eof_of(reader);
+    live.wait_for(|| live.lines().iter().any(|l| l == "held"), "the callback holds the descriptor");
+    live.change_now();
+    assert!(eof.recv_timeout(Duration::from_millis(500)).is_err(), "the change to compiled code keeps the descriptor");
+    live.click("release");
+    eof.recv_timeout(Duration::from_secs(5)).expect("the release afterwards closes the descriptor");
+}
+
+/// A held descriptor ends with the process: the program's end closes it (ADR 0116).
+#[test]
+fn the_end_of_the_process_closes_a_held_descriptor() {
+    let bus = PrivateBus::start();
+    let (readers, taken) = mpsc::channel();
+    start_logind(&bus, readers);
+    let program = hold_test_program(
+        r#"state kept: [dbus.Value] = []
+
+pub fn main()
+  inhibit(fn(r)
+    kept = values_or_none(r)
+    said(kept)
+  end)
+  time.after(1000ms, fn() print("end") end)
+end
+"#,
+    );
+    let dir = scratch("hold_end", &program);
+    let (mut child, lines) = run_streaming_on(&dir, NO_BUS, &bus.address, &[]);
+    let eof = eof_of(taken.recv_timeout(Duration::from_secs(5)).expect("logind got the call"));
+    assert_eq!(line_within(&lines, "held", Duration::from_secs(5)), "held");
+    assert_eq!(line_within(&lines, "end", Duration::from_secs(10)), "end");
+    assert!(child.wait().expect("kachel ends").success());
+    eof.recv_timeout(Duration::from_secs(5)).expect("the end of the process closes the descriptor");
+}
+
+/// A held descriptor is close-on-exec, so that a child of `std/proc` does not inherit it (ADR 0116).
+#[test]
+fn a_held_descriptor_is_close_on_exec() {
+    let bus = PrivateBus::start();
+    let (readers, taken) = mpsc::channel();
+    start_logind(&bus, readers);
+    let program = hold_test_program(
+        r#"state kept: [dbus.Value] = []
+
+pub fn main()
+  inhibit(fn(r)
+    kept = values_or_none(r)
+    said(kept)
+  end)
+  time.after(3000ms, fn() print("end") end)
+end
+"#,
+    );
+    let dir = scratch("hold_cloexec", &program);
+    let (mut child, lines) = run_streaming_on(&dir, NO_BUS, &bus.address, &[]);
+    let reader = taken.recv_timeout(Duration::from_secs(5)).expect("logind got the call");
+    let link = fs::read_link(format!("/proc/self/fd/{}", reader.as_raw_fd()))
+        .expect("the read end's link")
+        .display()
+        .to_string();
+    assert_eq!(line_within(&lines, "held", Duration::from_secs(5)), "held");
+    let numbers = fd_numbers_to(child.id(), &link);
+    assert_eq!(numbers.len(), 1, "the held descriptor is in the process: {numbers:?}");
+    let info = fs::read_to_string(format!("/proc/{}/fdinfo/{}", child.id(), numbers[0])).expect("the fdinfo is read");
+    let flags = info
+        .lines()
+        .find_map(|line| line.strip_prefix("flags:"))
+        .and_then(|octal| u32::from_str_radix(octal.trim(), 8).ok())
+        .expect("the flags are read");
+    assert_ne!(flags & 0o2000000, 0, "the held descriptor has O_CLOEXEC: flags {flags:o}");
+    assert_eq!(line_within(&lines, "end", Duration::from_secs(10)), "end");
+    assert!(child.wait().expect("kachel ends").success());
+}
+
+// The lock before a suspend (#313, ADR 0118, `examples/bar/sleep/sleep.kl`) on a private bus. The program is the real packages
+// `sleep`, `session` and `settings` of `examples/bar`, copied in by `include_str!` (never a second version). The logind of the
+// test answers `Inhibit` with a pipe, `GetSession`, `Properties.Get` of `LockedHint`, and it sends the signals of logind from
+// its own connection, which owns the name. `kachel lock` must not run: the fake niri logs the spawn, the directory of the
+// program holds a stub `kachel` that is the only thing on PATH, and NIRI_SOCKET is removed.
+
+const LOGIND_MANAGER: &str = "/org/freedesktop/login1";
+const LOGIND_SESSION: &str = "/org/freedesktop/login1/session/_32";
+
+/// The packages of the program, as `examples/bar` has them.
+const SLEEP_PACKAGE: &str = include_str!("../../../examples/bar/sleep/sleep.kl");
+const SESSION_PACKAGE: &str = include_str!("../../../examples/bar/session/session.kl");
+const SETTINGS_PACKAGE: &str = include_str!("../../../examples/bar/settings/settings.kl");
+
+/// The outputs of the fake niri: a bar is shown on each of them.
+const SLEEP_NIRI: &str = r#"{"outputs": {"DP-1": {"name": "DP-1", "make": "Acme", "model": "One", "modes": [], "current_mode": null, "is_custom_mode": false, "vrr_supported": false, "vrr_enabled": false, "logical": {"x": 0, "y": 0, "width": 1920, "height": 1080, "scale": 1.0, "transform": "Normal"}}}, "workspaces": [], "windows": [], "events": []}"#;
+
+/// The program with its edition: a reload is an edit of the file, and the edition says which run printed a line.
+fn sleep_main(edition: u32) -> String {
+    format!(
+        r#"import "kachel/shell"
+import "session"
+import "settings"
+import "sleep"
+
+component Bar()
+  Text {{ text = "bar" }}
+end
+
+pub fn main()
+  print("started {edition}")
+  settings.read()
+  session.start()
+  sleep.start()
+  shell.each_output(fn(o) shell.bar({{output = o.name, anchor = Top, height = 40px}}, Bar {{}}) end)
+end
+"#
+    )
+}
+
+/// A directory for a program of the sleep tests, with the packages, the setting on, the fake niri and the stub `kachel`.
+fn sleep_program(name: &str) -> PathBuf {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("dbus_sleep_{name}_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    for sub in ["sleep", "session", "settings", "config/kachel-bar", "stub"] {
+        fs::create_dir_all(dir.join(sub)).expect("the directory is made");
+    }
+    fs::write(dir.join("sleep/sleep.kl"), SLEEP_PACKAGE).expect("the package is written");
+    fs::write(dir.join("session/session.kl"), SESSION_PACKAGE).expect("the package is written");
+    fs::write(dir.join("settings/settings.kl"), SETTINGS_PACKAGE).expect("the package is written");
+    fs::write(dir.join("config/kachel-bar/settings.json"), "{\n  \"lock_before_suspend\": true\n}\n")
+        .expect("the setting is written");
+    fs::write(dir.join("niri.json"), SLEEP_NIRI).expect("the fake niri is written");
+    // A `kachel` on PATH that writes its arguments to a file: a spawn that gets past the fake would show there.
+    let stub = dir.join("stub/kachel");
+    fs::write(&stub, format!("#!/bin/sh\necho \"$@\" >> {}\n", dir.join("stub-ran.txt").display())).expect("the stub");
+    fs::set_permissions(&stub, <fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o755))
+        .expect("the stub is executable");
+    write_sleep_main(&dir, 1);
+    dir
+}
+
+/// Writes the program of edition `edition`: an edit of the file that the run reloads.
+fn write_sleep_main(dir: &Path, edition: u32) {
+    fs::write(dir.join("main.kl"), sleep_main(edition)).expect("the program is written");
+}
+
+/// Runs the program of `dir` on `bus` (the session and the system bus of the test), with the fake niri and its log.
+fn run_sleep(dir: &Path, bus: &str) -> (Running, mpsc::Receiver<String>) {
+    let errors = fs::File::create(dir.join("stderr.txt")).expect("the stderr file is made");
+    let mut child = common::kachel()
+        .args([
+            "run",
+            "--real",
+            "dbus",
+            "--headless",
+            "--fake",
+            "niri=niri.json",
+            "--fake-log",
+            "actions.jsonl",
+            "main.kl",
+        ])
+        .env("DBUS_SESSION_BUS_ADDRESS", bus)
+        .env("DBUS_SYSTEM_BUS_ADDRESS", bus)
+        .env("XDG_CONFIG_HOME", dir.join("config"))
+        .env("PATH", dir.join("stub"))
+        .current_dir(dir)
+        .stdout(std::process::Stdio::piped())
+        .stderr(errors)
+        .spawn()
+        .expect("kachel runs");
+    let stdout = child.stdout.take().expect("the stdout is piped");
+    let (lines_tx, lines) = mpsc::channel();
+    thread::spawn(move || {
+        for line in std::io::BufRead::lines(std::io::BufReader::new(stdout)).map_while(Result::ok) {
+            if lines_tx.send(line).is_err() {
+                return;
+            }
+        }
+    });
+    (Running(child), lines)
+}
+
+/// The lines of the fake niri log that start with `prefix`.
+fn niri_lines(dir: &Path, prefix: &str) -> Vec<String> {
+    fs::read_to_string(dir.join("actions.jsonl"))
+        .unwrap_or_default()
+        .lines()
+        .filter(|line| line.starts_with(prefix))
+        .map(str::to_string)
+        .collect()
+}
+
+/// Waits, for at most 5 s on the real clock, until `condition` holds; `what` names the thing waited for.
+fn within_5s(what: &str, condition: impl Fn() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !condition() {
+        assert!(Instant::now() < deadline, "{what} did not happen within 5 s");
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Serves logind on `bus` for the sleep tests: the Manager (`GetSession`, `Inhibit`) and the session's `LockedHint` (read
+/// through `Properties.Get`). `Inhibit` answers the write end of a pipe, whose read end goes to `readers`; while `refuse` is
+/// set it answers `OperationInProgress`. The connection of the service comes back, so that the test sends the signals of
+/// logind from the connection that owns the name. Ready when this returns.
+fn start_sleep_logind(
+    bus: &PrivateBus,
+    readers: mpsc::Sender<fs::File>,
+    locked: Arc<AtomicBool>,
+    refuse: Arc<AtomicBool>,
+) -> Connection {
+    let address = bus.address.clone();
+    let (ready, started) = mpsc::channel();
+    thread::spawn(move || {
+        zbus::block_on(async move {
+            let connection =
+                zbus::connection::Builder::address(address.as_str()).build().await.expect("logind connects");
+            let owned: (String, u32) = ("org.freedesktop.login1".to_string(), 0);
+            connection
+                .call_method(
+                    Some("org.freedesktop.DBus"),
+                    "/org/freedesktop/DBus",
+                    Some("org.freedesktop.DBus"),
+                    "RequestName",
+                    &owned,
+                )
+                .await
+                .expect("logind owns its name");
+            ready.send(connection.clone()).expect("the test waits for logind");
+            let mut stream = MessageStream::from(&connection);
+            while let Some(message) = poll_fn(|cx| Pin::new(&mut stream).poll_next(cx)).await {
+                let Ok(message) = message else { return };
+                if message.message_type() != zbus::message::Type::MethodCall {
+                    continue;
+                }
+                let header = message.header();
+                let interface = header.interface().map(|i| i.to_string()).unwrap_or_default();
+                let member = header.member().map(|m| m.to_string()).unwrap_or_default();
+                match (interface.as_str(), member.as_str()) {
+                    ("org.freedesktop.login1.Manager", "GetSession") => {
+                        let path = zbus::ObjectPath::try_from(LOGIND_SESSION).expect("a path");
+                        connection.reply(&header, &path).await.expect("the session is answered");
+                    }
+                    ("org.freedesktop.login1.Manager", "Inhibit") if refuse.load(Ordering::SeqCst) => {
+                        connection
+                            .reply_error(&header, "org.freedesktop.login1.OperationInProgress", &"a suspend is running")
+                            .await
+                            .expect("the error is sent");
+                    }
+                    ("org.freedesktop.login1.Manager", "Inhibit") => {
+                        let (read, write) = std::io::pipe().expect("the pipe is made");
+                        readers.send(fs::File::from(OwnedFd::from(read))).expect("the test takes the read end");
+                        connection
+                            .reply(&header, &zbus::wire::Fd::from(OwnedFd::from(write)))
+                            .await
+                            .expect("the descriptor is sent");
+                    }
+                    ("org.freedesktop.DBus.Properties", "Get") => {
+                        let (_, name): (String, String) = message.body().deserialize().expect("Get takes (s, s)");
+                        if name == "LockedHint" {
+                            let value = zbus::Variant::from(locked.load(Ordering::SeqCst));
+                            connection.reply(&header, &value).await.expect("LockedHint is answered");
+                        } else {
+                            connection
+                                .reply_error(&header, "org.freedesktop.DBus.Error.UnknownProperty", &"no such property")
+                                .await
+                                .expect("the error is sent");
+                        }
+                    }
+                    _ => {
+                        connection
+                            .reply_error(&header, "org.freedesktop.DBus.Error.UnknownMethod", &"no such method")
+                            .await
+                            .expect("the error is sent");
+                    }
+                }
+            }
+        });
+    });
+    started.recv_timeout(Duration::from_secs(2)).expect("logind is ready within 2 s")
+}
+
+/// Sends `PrepareForSleep(going)` of logind from its connection.
+fn prepare_for_sleep(logind: &Connection, going: bool) {
+    zbus::block_on(logind.emit_signal(
+        None::<&str>,
+        LOGIND_MANAGER,
+        "org.freedesktop.login1.Manager",
+        "PrepareForSleep",
+        &(going,),
+    ))
+    .expect("the signal is sent");
+}
+
+/// Sends the change of `LockedHint` of the session as `PropertiesChanged`, with its new value.
+fn locked_hint_changed(logind: &Connection, locked: bool) {
+    let changed: std::collections::HashMap<&str, zbus::Variant> =
+        std::collections::HashMap::from([("LockedHint", zbus::Variant::from(locked))]);
+    zbus::block_on(logind.emit_signal(
+        None::<&str>,
+        LOGIND_SESSION,
+        "org.freedesktop.DBus.Properties",
+        "PropertiesChanged",
+        &("org.freedesktop.login1.Session", changed, Vec::<&str>::new()),
+    ))
+    .expect("the change is sent");
+}
+
+/// Serves `org.freedesktop.Notifications` on `bus`: each summary and body of a notification goes to the returned channel,
+/// and the program's notifications are answered. Ready when this returns.
+fn start_notifications(bus: &PrivateBus) -> mpsc::Receiver<(String, String)> {
+    let address = bus.address.clone();
+    let (sent, notes) = mpsc::channel();
+    let (ready, started) = mpsc::channel();
+    thread::spawn(move || {
+        zbus::block_on(async move {
+            let connection =
+                zbus::connection::Builder::address(address.as_str()).build().await.expect("the notifications connect");
+            let owned: (String, u32) = ("org.freedesktop.Notifications".to_string(), 0);
+            connection
+                .call_method(
+                    Some("org.freedesktop.DBus"),
+                    "/org/freedesktop/DBus",
+                    Some("org.freedesktop.DBus"),
+                    "RequestName",
+                    &owned,
+                )
+                .await
+                .expect("the notifications own their name");
+            ready.send(()).expect("the test waits for the notifications");
+            let mut stream = MessageStream::from(&connection);
+            while let Some(message) = poll_fn(|cx| Pin::new(&mut stream).poll_next(cx)).await {
+                let Ok(message) = message else { return };
+                if message.message_type() != zbus::message::Type::MethodCall {
+                    continue;
+                }
+                let header = message.header();
+                if header.member().map(|m| m.to_string()).as_deref() != Some("Notify") {
+                    continue;
+                }
+                type Notify = (
+                    String,
+                    u32,
+                    String,
+                    String,
+                    String,
+                    Vec<String>,
+                    std::collections::HashMap<String, zbus::OwnedVariant>,
+                    i32,
+                );
+                let (_, _, _, summary, body, _, _, _): Notify =
+                    message.body().deserialize().expect("Notify has its eight arguments");
+                sent.send((summary, body)).expect("the test takes the notification");
+                connection.reply(&header, &1u32).await.expect("the notification is answered");
+            }
+        });
+    });
+    started.recv_timeout(Duration::from_secs(2)).expect("the notifications are ready within 2 s");
+    notes
+}
+
+/// The order of a suspend (#313): the Inhibit, the lock on `PrepareForSleep(true)`, the release when the session is locked, and
+/// the delay taken again after the wake-up.
+#[test]
+fn a_suspend_locks_the_session_first_and_the_delay_is_taken_again_after_the_wake_up() {
+    let bus = PrivateBus::start();
+    let (readers, taken) = mpsc::channel();
+    let locked = Arc::new(AtomicBool::new(false));
+    let logind = start_sleep_logind(&bus, readers, locked.clone(), Arc::new(AtomicBool::new(false)));
+    let _notes = start_notifications(&bus);
+    let dir = sleep_program("order");
+    let (mut child, lines) = run_sleep(&dir, &bus.address);
+    let first = taken.recv_timeout(Duration::from_secs(5)).expect("logind got the first Inhibit");
+    let first_eof = eof_of(first);
+    assert_eq!(line_within(&lines, "started 1", Duration::from_secs(5)), "started 1");
+    // Asleep: the lock is spawned, and the delay is still held (its pipe has no end of file).
+    prepare_for_sleep(&logind, true);
+    within_5s("the lock is spawned", || !niri_lines(&dir, "{\"Spawn\"").is_empty());
+    assert!(first_eof.try_recv().is_err(), "the delay is held until the session is locked");
+    assert_eq!(niri_lines(&dir, "{\"Spawn\"").len(), 1, "one lock");
+    assert!(niri_lines(&dir, "{\"Spawn\"")[0].contains("\"kachel\",\"lock\""), "the spawn is `kachel lock`");
+    // The session is locked: the delay is released, and the pipe ends.
+    locked.store(true, Ordering::SeqCst);
+    locked_hint_changed(&logind, true);
+    first_eof.recv_timeout(Duration::from_secs(5)).expect("the lock releases the delay");
+    // The wake-up takes the delay again, and no second lock is spawned.
+    prepare_for_sleep(&logind, false);
+    let second = taken.recv_timeout(Duration::from_secs(5)).expect("logind got the second Inhibit after the wake-up");
+    let _second_eof = eof_of(second);
+    assert_eq!(niri_lines(&dir, "{\"Spawn\"").len(), 1, "still one lock");
+    assert!(!dir.join("stub-ran.txt").exists(), "the stub `kachel` never ran");
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// An edit of the program reloads it: the delay of the old run ends (its pipe gets its end of file), and the new run takes
+/// a delay of its own at once (#313, ADR 0116: a reload closes the held descriptors).
+#[test]
+fn an_edit_that_reloads_the_program_closes_the_delay_and_the_new_run_takes_one() {
+    let bus = PrivateBus::start();
+    let (readers, taken) = mpsc::channel();
+    let _logind = start_sleep_logind(&bus, readers, Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+    let dir = sleep_program("reload");
+    let (mut child, lines) = run_sleep(&dir, &bus.address);
+    let first = taken.recv_timeout(Duration::from_secs(5)).expect("logind got the first Inhibit");
+    let first_eof = eof_of(first);
+    assert_eq!(line_within(&lines, "started 1", Duration::from_secs(5)), "started 1");
+    // The watch of the project starts with the first frame: the edit comes after it (as the other reload tests do).
+    thread::sleep(Duration::from_millis(500));
+    write_sleep_main(&dir, 2);
+    first_eof.recv_timeout(Duration::from_secs(5)).expect("the reload closes the delay of the old run");
+    assert_eq!(line_within(&lines, "started 2", Duration::from_secs(5)), "started 2");
+    let _second = taken.recv_timeout(Duration::from_secs(5)).expect("the new run takes a delay of its own");
+    assert_eq!(niri_lines(&dir, "{\"Spawn\"").len(), 0, "no suspend is announced, so no lock");
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// A reload between the announcement and the wake-up: the new run's Inhibit is refused with `OperationInProgress` (a suspend is
+/// running). That is one line of the log, and no notification. After the wake-up the delay is taken again, and no notification
+/// tells the refusal.
+#[test]
+fn a_reload_during_a_suspend_is_refused_once_quietly_and_takes_the_delay_after_the_wake_up() {
+    let bus = PrivateBus::start();
+    let (readers, taken) = mpsc::channel();
+    let locked = Arc::new(AtomicBool::new(false));
+    let refuse = Arc::new(AtomicBool::new(false));
+    let logind = start_sleep_logind(&bus, readers, locked.clone(), refuse.clone());
+    let notes = start_notifications(&bus);
+    let dir = sleep_program("refused");
+    let (mut child, lines) = run_sleep(&dir, &bus.address);
+    let first = taken.recv_timeout(Duration::from_secs(5)).expect("logind got the first Inhibit");
+    let first_eof = eof_of(first);
+    assert_eq!(line_within(&lines, "started 1", Duration::from_secs(5)), "started 1");
+    prepare_for_sleep(&logind, true);
+    within_5s("the lock is spawned", || !niri_lines(&dir, "{\"Spawn\"").is_empty());
+    // The suspend is running: the next Inhibit is refused, and the edit reloads the program.
+    refuse.store(true, Ordering::SeqCst);
+    thread::sleep(Duration::from_millis(500));
+    write_sleep_main(&dir, 2);
+    first_eof.recv_timeout(Duration::from_secs(5)).expect("the reload closes the delay of the old run");
+    assert_eq!(line_within(&lines, "started 2", Duration::from_secs(5)), "started 2");
+    assert!(
+        line_within(&lines, "sleep: no delay before a suspend", Duration::from_secs(5))
+            .contains("a suspend is running"),
+        "the refusal is one line of the log"
+    );
+    // The session is locked before the wake-up, and the wake-up takes the delay again.
+    refuse.store(false, Ordering::SeqCst);
+    locked.store(true, Ordering::SeqCst);
+    locked_hint_changed(&logind, true);
+    prepare_for_sleep(&logind, false);
+    let _second = taken.recv_timeout(Duration::from_secs(5)).expect("the wake-up takes the delay again");
+    // Nothing was notified: a notification would have come on the bus before the Inhibit of the wake-up.
+    assert!(
+        notes.recv_timeout(Duration::from_millis(300)).is_err(),
+        "no notification tells the refusal or the wake-up"
+    );
+    let _ = child.kill();
+    let _ = child.wait();
 }

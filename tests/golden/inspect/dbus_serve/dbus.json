@@ -21,5 +21,8 @@
   {"after_ms": 1200, "call": {"service": "org.example.Notes", "path": "/org/example/Notes", "interface": "org.example.Notes", "method": "Relay"}},
   {"after_ms": 1210, "call": {"service": "org.example.Notes", "path": "/org/example/Notes", "interface": "org.example.Notes", "method": "Status"}},
   {"after_ms": 1250, "stop": "org.example.Taken"},
-  {"after_ms": 1300, "call": {"service": "org.example.Notes", "path": "/org/example/Notes", "interface": "org.example.Notes", "method": "Status"}}
+  {"after_ms": 1300, "call": {"service": "org.example.Notes", "path": "/org/example/Notes", "interface": "org.example.Notes", "method": "Status"}},
+  {"after_ms": 1500, "call": {"bus": "system", "path": "/org/example/Sys", "interface": "org.example.Sys", "method": "Wait"}},
+  {"after_ms": 1600, "call": {"bus": "system", "path": "/org/example/Sys", "interface": "org.example.Sys", "method": "Twice"}},
+  {"after_ms": 1700, "call": {"bus": "system", "path": "/org/example/Sys", "interface": "org.example.Sys", "method": "Hold"}}
  ]}

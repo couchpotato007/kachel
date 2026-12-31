@@ -1,0 +1,20 @@
+-- kachel/lock start (#310, ADR 0117): `lock.start(program)` starts `kachel lock -- PROGRAM` through `niri.spawn`, so the lock
+-- outlives the shell. In a headless run the argv is the program as given; `""` starts the built-in lock screen (no directory).
+-- The spawns are in the fake log of niri, in order: the one at the start, and the one of the click.
+import "kachel/shell"
+import "kachel/lock"
+
+pub fn main()
+  lock.start("bar/lock")
+  lock.start("")
+  shell.bar({output = "DP-1", anchor = Top, height = 200px}, Panel {})
+end
+
+component Panel()
+  state last = "-"
+  Column { gap = 2px,
+    -- A click on the text starts a lock program with a directory below the project (no run of the lock here, only the spawn).
+    Text { id = "start", text = "start", on_click = fn() lock.start("lock/main") end },
+    Text { id = "last", text = "last {last}" },
+  }
+end

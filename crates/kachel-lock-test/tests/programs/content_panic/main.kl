@@ -1,0 +1,18 @@
+import "kachel/lock"
+
+-- A lock program whose content panics once the password field holds `boom` (ADR 0117, #309): the panic is a rescue, the
+-- built-in lock screen takes over in place, and the process keeps the session locked (the same pid).
+state typed = ""
+
+component Screen({output})
+  Column { id = "lock-{output}", align = Center, justify = Center, paint = [Fill(#3b7a57)],
+    Text { id = "lock-panic", text = if typed == "boom" then panic("the content panics") else "" end, color = #eceff4 },
+    TextField { id = "lock-field", autofocus = true, secret = true, color = #eceff4,
+      paint = [Fill(#2e3742)], radius = 6px, padding = 8px, width = 240px, text = typed,
+      on_change = fn(t) typed = t end,
+      on_submit = fn(t) end } }
+end
+
+pub fn main()
+  lock.screen(fn(o) Screen { output = o.name } end)
+end
