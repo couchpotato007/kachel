@@ -1,0 +1,15 @@
+import "kachel/bluetooth"
+import "std/option"
+import "std/time"
+
+-- BlueZ is not on the system bus: the package is silent, reads nothing and starts nothing (ADR 0121, #320). Before `start`
+-- nothing is read, so `available` is false and the lists are empty; after it the same holds, and no adapter is listed.
+
+pub fn main()
+  print("before start {bluetooth.available()} adapters {len(bluetooth.adapters())} devices {len(bluetooth.devices())}")
+  bluetooth.start()
+  time.after(ms(100), fn()
+    print("available {bluetooth.available()} adapter {option.is_none(bluetooth.adapter())} adapters {len(bluetooth.adapters())}")
+    print("devices {len(bluetooth.devices())} found {len(bluetooth.found())}")
+  end)
+end

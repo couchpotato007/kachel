@@ -1,0 +1,23 @@
+adapter /org/bluez/hci0 Laptop on true blocked false searching false
+device Keyboard on /org/bluez/hci0 connected battery 80 %
+device Speaker on /org/bluez/hci0 idle battery none
+adapter /org/bluez/hci0 Laptop on false blocked false searching false
+device Keyboard on /org/bluez/hci0 connected battery 80 %
+device Speaker on /org/bluez/hci0 idle battery none
+adapter /org/bluez/hci0 Laptop on false blocked false searching false
+device Keyboard on /org/bluez/hci0 connected battery none
+device Speaker on /org/bluez/hci0 idle battery none
+adapter /org/bluez/hci0 Laptop on true blocked false searching false
+device Keyboard on /org/bluez/hci0 connected battery none
+device Speaker on /org/bluez/hci0 idle battery none
+adapter /org/bluez/hci0 Laptop on true blocked false searching false
+device Keyboard on /org/bluez/hci0 connected battery none
+device Speaker on /org/bluez/hci0 idle battery none
+adapter /org/bluez/hci0 Laptop on true blocked false searching false
+device Keyboard on /org/bluez/hci0 connected battery 80 %
+device Speaker on /org/bluez/hci0 idle battery none
+adapter /org/bluez/hci0 Laptop on true blocked false searching false
+device Keyboard on /org/bluez/hci0 connected battery 80 %
+adapter /org/bluez/hci0 Laptop on true blocked false searching false
+device Keyboard on /org/bluez/hci0 connected battery 80 %
+device Speaker on /org/bluez/hci0 idle battery none
