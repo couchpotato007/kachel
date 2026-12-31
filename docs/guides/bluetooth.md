@@ -75,7 +75,8 @@ empty, `adapter()` is `None`, and nothing is printed.
 - `set_visible(adapter, how, callback)`, `set_name(adapter, name, callback)`, `rename(path, name, callback)`,
   `set_trusted(path, on, callback)` and `set_blocked(path, on, callback)` change the visibility, the names, the trust and the block;
   see the section below.
-- `pairing()`, `pair(path, callback)`, `confirm()` and `refuse()` pair a device; see "Pairing with a code".
+- `pairing()`, `pair(path, callback)`, `confirm()`, `enter(code)` and `refuse()` pair a device; see "Pairing with a code".
+  `allow_pairing(on, callback)` and `pairing_allowed()` let other devices pair with this computer; see "Pairings from outside".
 
 An adapter is named by its `id`. `""` names the first adapter. A device is named by its `id` (its object path).
 
@@ -92,11 +93,11 @@ A `Problem` is `{kind: Kind, text: string}`. The `text` is one line, fit to show
 | `Missing` | BlueZ is not on the system bus, or `start` was not called | `no Bluetooth adapter` |
 | `NotAllowed` | the system or its permissions refuse | `could not connect` |
 | `TimedOut` | the answer did not come in time | `could not switch on` |
-| `Refused` | any other answer of BlueZ, a name that is not there, or a visibility without a time | `Bluetooth is off`, `no such adapter`, `no such device`, `no time given` |
+| `Refused` | any other answer of BlueZ, a name that is not there, a visibility without a time, a code that is not valid or nothing to type, or allowing that failed | `Bluetooth is off`, `no such adapter`, `no such device`, `no time given`, `a PIN has 1 to 16 characters`, `a passkey is up to 6 digits`, `nothing to type`, `could not allow pairings` |
 | `Blocked` | a switch or the radio kill switch holds the adapter, or the device is blocked (`connect` and `pair` refuse it) | `blocked by a switch or rfkill`, `the device is blocked` |
 | `Busy` | BlueZ is busy with another action, the device is busy, a pairing runs, or a visibility of the same adapter is open | `busy` |
 | `Unreachable` | the device does not answer (out of range, switched off, page timeout), or its adapter went during the action | `not in range or switched off`, `no such adapter` |
-| `PairingFailed` | the pairing did not succeed | `the pairing failed`, `the device refused the pairing`, `the device did not answer`, `nobody confirmed the code` |
+| `PairingFailed` | the pairing did not succeed | `the pairing failed`, `the device refused the pairing`, `the device did not answer`, `nobody confirmed the code`, `nobody typed the code` |
 | `Canceled` | the user refused the pairing with `refuse` | `the pairing was refused` |
 
 `Canceled` is a choice of the user, not a failure. A program shows nothing for it, as the program above does.
@@ -162,9 +163,8 @@ during one of these actions ends it as the other actions do (`Unreachable`, or `
 `signal` is BlueZ's `RSSI`. BlueZ gives it only while a search sees the device, so a device that no search sees has `signal` `None`, and the
 value is gone again when BlueZ invalidates it.
 
-**Limit:** a visible computer is seen by other devices, but a pairing that the other device starts is not answered by this package. Its agent
-is registered with BlueZ only while a pairing of its own runs (see "Pairing with a code"), so BlueZ has no agent of this program for such a
-pairing and decides it itself. That is not tested against a real BlueZ here.
+**Limit:** a pairing that another device starts is answered only while `allow_pairing(true, …)` runs (see "Pairings from outside"),
+and it is tested with fakes only.
 
 ## Search
 
@@ -182,23 +182,30 @@ discovery disturbs a pairing). The package does not keep a search running for yo
 until the pairing ends. The callback runs once: `Ok(())` when the device is paired, trusted and connected, else the problem.
 A device that stays paired when its connect fails is reported with the connect's problem.
 
-While a pairing runs, `pairing()` tells the question of the device, if there is one:
-`Some(Pairing)` with `{id, name, code, asks}`. `code` is the six-digit number that BlueZ shows, or `""` while there is none.
-`asks` is `true` when the user must confirm the number on both sides (`confirm`, `refuse`). When it is `false`, the number is
-to be typed on the device, and the question is shown only. `pairing()` is `None` once the user has refused the pairing, or
-once BlueZ has paired the device and its connect runs.
+While a pairing runs, `pairing()` tells the question of the device, if there is one: `Some(Pairing)` with `{id, name, code, asks, outside}`.
+`code` is the six-digit number that BlueZ shows, or `""` while there is none. `asks` is a `Question`:
 
-- `confirm()` answers the question with yes, and BlueZ goes on with the pairing.
-- `refuse()` answers the question with no. If no question is open, the device is told to cancel the pairing. The callback
-  then gets `Err` with `Canceled`.
-- A question that nobody answers in 30 s is refused. The pairing is cancelled, and the callback gets `PairingFailed` with
-  `nobody confirmed the code`.
-- A PIN or a passkey that the device wants the user to type is not asked by the package: a request for it is refused, and
-  the pairing fails with `the device wants a code that cannot be typed here`.
+- `Nothing`: nothing to answer. The user waits, or types `code` on the device.
+- `ConfirmCode`: the user compares `code` with the device, and answers `confirm` or `refuse`.
+- `Allow`: a yes or no without a code: `confirm` or `refuse`.
+- `TypePin` and `TypePasskey`: the user types the code that the device asks for, and gives it to `enter`.
+
+`outside` is `false` for a pairing of ours (see "Pairings from outside" for the other case). `pairing()` is `None` once the user
+has refused the pairing, or once BlueZ has paired the device and its connect runs.
+
+- `confirm()` answers `ConfirmCode` and `Allow` with yes. With a question that is typed it does nothing.
+- `enter(code)` answers `TypePin` and `TypePasskey`. A PIN is 1 to 16 characters; a passkey is up to 6 digits, and `000042` is 42.
+  A code that is not valid is `Refused`, nothing is sent, and the question stays open. A valid code is sent once, and the question
+  is gone. Without a question to type, `enter` is `Refused` with `nothing to type`.
+- `refuse()` refuses any question. If no question is open, the device is told to cancel the pairing. The callback then gets `Err`
+  with `Canceled`.
+- A question that nobody answers is refused: after 30 s, or 55 s for a code that is typed. The pairing is cancelled, and the
+  callback gets `PairingFailed` with `nobody confirmed the code` or `nobody typed the code`.
+- A cancel by the device (BlueZ's `Cancel`) closes the question.
 - One pairing runs at a time. A second `pair`, while one runs, gets `Busy` and nothing is sent.
-- The package registers its agent with BlueZ only while a pairing runs, as `DisplayYesNo`, at the object path
-  `/org/kachel/bluetooth/agent`. It unregisters the agent when the pairing ends. A request of BlueZ for another device than
-  the one of the pairing is refused.
+- The package registers its agent with BlueZ only while a pairing runs or pairings from outside are allowed, as `KeyboardDisplay`,
+  at the object path `/org/kachel/bluetooth/agent`. It unregisters the agent when neither is the case any more. While a pairing
+  runs, a request of BlueZ for another device is refused.
 
 ```kachel check
 import "kachel/bluetooth"
@@ -237,6 +244,124 @@ The limit of a refusal: a refusal that comes before BlueZ answers `Pair` does no
 the device stays paired but is neither trusted nor connected, and the callback says `Canceled`. `remove(path, callback)` takes
 such a device away. A refusal that comes after BlueZ has answered `Pair` with success is too late: the device is trusted and
 connected, and `refuse` does nothing.
+
+A pairing code is not secret text: it stands on the other device, the user compares or types it there, and it is good once. A PIN
+is counted in characters (1 to 16), while BlueZ counts bytes. A paired device whose `Trusted` is off gets no service by itself:
+nothing in the package connects it, and `set_trusted` gives the trust.
+
+## Pairings from outside
+
+A device that is not ours can start a pairing with this computer, when the computer allows it. `allow_pairing(on, callback)` allows
+it, and `pairing_allowed()` tells whether it is allowed. Allowing is off at the start. `on` makes the agent of the package the default
+agent of BlueZ; the callback runs once, with `Ok(())` when BlueZ accepted it, else `Refused` with `could not allow pairings`. Without
+BlueZ `on` is `Missing`, and a second `on` while one is open is `Busy`. `off` ends the allowing at once, and always works. `set_visible`
+and `allow_pairing` are independent: a program that lets devices find it usually uses both.
+
+While allowing is on, a request of BlueZ for a device that is not ours opens a pairing whose `outside` is `true`. Its question is
+`pairing()`: `ConfirmCode` for a code, `Allow` for a yes or no, `TypePin` or `TypePasskey` for a code to type. A request is refused
+without a question, and BlueZ gets `org.bluez.Error.Rejected`, when allowing is off, when a pairing of ours runs, or when the device
+is blocked. A second request of the same device is part of the same pairing.
+
+A pairing from outside ends when:
+
+- the user refuses it (`refuse`), or `allow_pairing(false, …)` is called before the user has said yes;
+- BlueZ cancels it (`Cancel`);
+- BlueZ has paired the device, and the user had said yes or typed the code: then the device is trusted (`Trusted`), and it is not
+  connected. A code that was shown and not refused counts as a yes;
+- the device, its adapter or BlueZ goes;
+- the time of its question runs out (30 s, or 55 s for a typed code), or 60 s pass after its last request.
+
+A yes or a typed code does not end the pairing at once: the question is gone (`pairing()` is `None`), and the pairing goes on until
+BlueZ pairs the device or cancels it. The device is trusted only then, and not after a refusal.
+
+When BlueZ goes, a pairing from outside ends, but `pairing_allowed()` stays `true`: the agent is registered again when BlueZ comes
+back. A reload and a failed allowing end the allowing, so a program allows again after a reload.
+
+This program is visible and allows pairings for three minutes. It answers nothing by itself: the user decides in a panel.
+
+```kachel check
+import "kachel/bluetooth"
+import "kachel/shell"
+import "std/option"
+
+import "std/time"
+
+state typed: string = ""
+state problem: string = ""
+
+fn told(r: Result[(), bluetooth.Problem])
+  match r
+    Ok(_) => print("done")
+    Err(p) => print(p.text)
+  end
+end
+
+fn show(text: string)
+  problem = text
+end
+
+fn write(text: string)
+  typed = text
+end
+
+fn send()
+  match bluetooth.enter(typed)
+    Ok(_) => show("")
+    Err(p) => show(p.text)
+  end
+end
+
+fn waits(): bool
+  option.is_some(bluetooth.pairing())
+end
+
+fn clear()
+  typed = ""
+  problem = ""
+end
+
+component Root()
+  derived pairing = bluetooth.pairing()
+  derived asks = option.unwrap_or(option.map(pairing, fn(p) p.asks end), bluetooth.Nothing)
+  derived name = option.unwrap_or(option.map(pairing, fn(p) p.name end), "")
+  derived code = option.unwrap_or(option.map(pairing, fn(p) p.code end), "")
+  Row {
+    Text { text = "Bluetooth" },
+    if option.is_some(pairing) then
+      Panel { position = TopRight, margin = 8px, keyboard = OnDemand, padding = 12px, paint = [Fill(#334155)],
+        Column { gap = 8px,
+          Text { text = "{name} wants to pair {code}" },
+          if asks == bluetooth.TypePin or asks == bluetooth.TypePasskey then
+            TextField { text = typed, autofocus = true, width = 120px, on_change = write, on_submit = fn(t) send() end }
+          end,
+          if asks == bluetooth.ConfirmCode or asks == bluetooth.Allow then
+            Text { text = "Yes", on_click = fn() bluetooth.confirm() end }
+          end,
+          Text { text = "No", on_click = fn() bluetooth.refuse() end },
+          Text { text = problem },
+        },
+      }
+    end,
+  }
+end
+
+fn open_up()
+  bluetooth.allow_pairing(true, told)
+  bluetooth.set_visible("", bluetooth.For(180s), told)
+end
+
+pub fn main()
+  bluetooth.start()
+  time.after(1s, open_up)
+  time.after(181s, fn() bluetooth.allow_pairing(false, told) end)
+  shell.on_change(waits, fn(w) clear() end)
+  shell.bar({output = "eDP-1", anchor = Top, height = 32px}, Root {})
+end
+```
+
+A page of a program allows pairings only while the page is open and the adapter is visible, and it turns the allowing off when either
+stops. Never call `confirm` without asking the user: whoever is near could pair with the computer. The same panel also shows the
+question of a pairing of ours.
 
 ## Two adapters
 
@@ -278,6 +403,7 @@ end
 A hot reload runs `main` again. `start` sets the handlers again and reads again, and it ends what the old run still had open:
 
 - the actions that are open lose their callbacks: a reload gives no answer to them;
+- a pairing from outside that is open is refused, and the allowing is off: a program allows again after a reload;
 - a search of the old run is stopped in BlueZ (`StopDiscovery`);
 - a pairing of the old run is cancelled in BlueZ (`CancelPairing`), and its agent is unregistered.
 
@@ -408,5 +534,5 @@ The tests run on fakes of BlueZ and on a private bus, never on a real adapter. N
   name, its switch, a radio kill switch that holds one of them) is not seen;
 - the radio kill switch and a switch that blocks an adapter on a real laptop;
 - the visibility of a real adapter: how long BlueZ keeps `Discoverable` with a timeout, and what another device sees;
-- a pairing that another device starts while this computer is visible (see the limit above);
+- a pairing that another device starts, and the time of its question, against a real device (see "Pairings from outside");
 - a block of a connected device on a real device: that it disconnects, and the rename of a real device.

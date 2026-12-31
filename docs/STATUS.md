@@ -883,4 +883,9 @@ Integration branch `m16-system-services`, one ticket after another.
   `docs/guides/bluetooth.md`. Golden `inspect/bar_bluetooth_settings` (fakes, a device that goes and comes back), `run/bluetooth_settings`; `crates/kachel-cli/tests/bluetooth.rs`
   for the bus (a rename and a block that BlueZ signals, a refused timeout, an adapter that goes between the two calls). Not checked on real hardware: a visible adapter as other
   devices see it, a block of a connected device, and a pairing that another device starts.
-- Next: #322.
+- Done: #322 (branch `m16-322`): `kachel/bluetooth` types the code of a device that asks for a PIN or a passkey (`enter`, `Question`), and takes a pairing that
+  another device starts while the program allows it (`allow_pairing`, `pairing_allowed`; off at the start). The sample bar allows it while its Bluetooth page is open and
+  the chosen adapter is visible; the question is at the top of the page (ADR 0121 "Built (#322)"). The guide is `docs/guides/bluetooth.md`. Golden
+  `inspect/bar_bluetooth_outside` and `inspect/bar_bluetooth_typed` (fakes), `run/bluetooth_pairing` (a PIN), `crates/kachel-cli/tests/bluetooth.rs` on a private bus
+  (typing, outside answers, the ends of a pairing from outside, reloads). Not checked on real hardware: a pairing that a real device starts, and a PIN of a real device.
+- Next: #323.

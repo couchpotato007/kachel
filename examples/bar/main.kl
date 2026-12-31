@@ -71,6 +71,12 @@ pub fn main()
   shell.on_change(fn() bluetooth_present() end, fn(present) bluetooth_presence(present) end)
   -- The detail part of a Bluetooth device closes when the device goes (#321).
   shell.on_change(fn() bluetooth_detail_listed() end, fn(listed) bluetooth_detail_check(listed) end)
+  -- Pairings from outside are allowed while the page is open and the adapter is visible (#322); a change of the wish calls the
+  -- package, and the start does it once, for a page that is open at a reload.
+  shell.on_change(fn() bluetooth_wants_allow() end, fn(on) bluetooth_allow_sync(on) end)
+  bluetooth_allow_sync(bluetooth_wants_allow())
+  -- A new pairing (or none) empties the typed code of the question (#322).
+  shell.on_change(fn() bluetooth_pairing_id() end, fn(id) bluetooth_pairing_changed() end)
   -- A toast is held while the pointer is on it. The focus moving to another output, or a toast leaving the five, takes it
   -- away without a leave, so the hold is given back here (#269).
   shell.on_change(fn() focused end, fn(o) release_held() end)

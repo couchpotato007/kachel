@@ -77,6 +77,10 @@ state bluetooth_problem_text: string = ""
 state bluetooth_chosen: string = ""
 -- The device whose detail part is open below its row (its id, `""` for none, #321). One at a time; it closes when the page is left or the device goes.
 state bluetooth_detail_of: string = ""
+-- The code that the user types for a question of the agent (a PIN or a passkey, #322), and the text that `enter` refused.
+-- Emptied when the pairing ends. A pairing code is not a secret: the user compares it with the device.
+state bluetooth_typed: string = ""
+state bluetooth_type_problem: string = ""
 -- The text below the row `network_note_name` (a join refused here, or a network that is not supported) (#303).
 state network_note_name: string = ""
 state network_note: string = ""
@@ -915,9 +919,87 @@ fn bluetooth_pair_pick(d: bluetooth.Device)
   end
 end
 
---- Whether the pairing of ours is the device `path`.
+--- Whether the pairing of ours is the device `path` (a pairing from outside is not ours: its question is at the top, #322).
 fn pairing_is(path: string): bool
-  option.unwrap_or(option.map(bluetooth.pairing(), fn(p) p.id == path end), false)
+  option.unwrap_or(option.map(bluetooth.pairing(), fn(p) p.id == path and not p.outside end), false)
+end
+
+--- Whether a pairing that another device started is shown (#322).
+fn bluetooth_outside_shown(): bool
+  option.unwrap_or(option.map(bluetooth.pairing(), fn(p) p.outside end), false)
+end
+
+--- Whether the pairing asks for a code that the user types (a PIN or a passkey, #322).
+fn bluetooth_types_question(q: bluetooth.Question): bool
+  q == bluetooth.TypePin or q == bluetooth.TypePasskey
+end
+
+--- What the field of a typed code says, for the question `q`.
+fn bluetooth_type_hint(q: bluetooth.Question): string
+  if q == bluetooth.TypePin then "Type the PIN that the device asks for:" else "Type the passkey that the device asks for:" end
+end
+
+--- The name of a device that asks: its name, else its address, else "A device".
+fn bluetooth_who(p: bluetooth.Pairing): string
+  if p.name != "" then p.name else bluetooth_address_of(p.id) end
+end
+
+fn bluetooth_address_of(path: string): string
+  let mine = array.filter(bluetooth.devices(), fn(d) d.id == path end)
+  if len(mine) > 0 then mine[0].address else "A device" end
+end
+
+--- The id of the pairing that is shown ("" for none): a change of it empties the typed code (#322).
+fn bluetooth_pairing_id(): string
+  option.unwrap_or(option.map(bluetooth.pairing(), fn(p) p.id end), "")
+end
+
+fn bluetooth_pairing_changed()
+  bluetooth_typed = ""
+  bluetooth_type_problem = ""
+end
+
+--- Whether pairings from outside are wanted: the Bluetooth page is open, and the chosen adapter is visible or a pairing from
+--- outside is shown (so that the end of the three minutes does not cut off its question, #322).
+fn bluetooth_wants_allow(): bool
+  control_page == "bluetooth" and (bluetooth_visible() or bluetooth_outside_shown())
+end
+
+--- Allows or refuses pairings from outside when the wish changes, and once after a start (#322). The package answers once.
+fn bluetooth_allow_sync(on: bool)
+  if on != bluetooth.pairing_allowed() then
+    bluetooth.allow_pairing(on, fn(r) bluetooth_allow_answered(r) end)
+  end
+end
+
+fn bluetooth_allow_answered(r: Result[(), bluetooth.Problem])
+  match r
+    Ok(_) => ()
+    Err(p) => bluetooth_allow_failed(p.text)
+  end
+end
+
+--- A failure of the allowing is shown below the chosen adapter while the page still wants it; one that comes when the page
+--- was left is no news.
+fn bluetooth_allow_failed(text: string)
+  if bluetooth_wants_allow() then bluetooth_failed(bluetooth_adapter_id(), text) end
+end
+
+--- Sends the typed code to `enter`: a refusal stays below the field, and the text stays with it (#322).
+fn bluetooth_enter()
+  match bluetooth.enter(bluetooth_typed)
+    Ok(_) => bluetooth_entered()
+    Err(p) => bluetooth_type_failed(p.text)
+  end
+end
+
+fn bluetooth_entered()
+  bluetooth_typed = ""
+  bluetooth_type_problem = ""
+end
+
+fn bluetooth_type_failed(text: string)
+  bluetooth_type_problem = text
 end
 
 -- The Wi-Fi tile's detail: the network it is connected to, its join, or what keeps it from one (#301).
@@ -1461,6 +1543,67 @@ component BluetoothFound({dev})
   }
 end
 
+--- The field of a code that the user types (#322): not a secret (the user compares it with the device). Return and Pair send
+--- it to `enter`; a refusal stays below the field, with the text.
+component TypeLine({input_id, pair_id, problem_id, hint})
+  Column { gap = 6px, align_self = Stretch,
+    Text { text = hint, size = 12px, color = theme.colors.text ~ theme.glide },
+    Row { gap = 6px, align = Center, align_self = Stretch,
+      TextField {
+        id = input_id, text = bluetooth_typed, placeholder = "Code", autofocus = true,
+        grow = 1, height = pix(control_session_h), padding_x = 6px, padding_y = 6px, radius = 4px, size = 12px,
+        color = theme.colors.text, cursor_color = theme.colors.accent,
+        selection_color = color.opacity(theme.colors.accent, 0.35),
+        paint = [Fill(theme.colors.button)] ~ theme.glide,
+        focused = { paint = [Fill(color.lighter(theme.colors.button, 0.12)), Border(1px, theme.colors.accent)] },
+        on_change = fn(t) bluetooth_typed = t end,
+        on_submit = fn(t) bluetooth_enter() end,
+      },
+      ControlButton { id = pair_id, label = "Pair", w = 74, asking = false, press = fn() bluetooth_enter() end },
+    },
+    if bluetooth_type_problem != "" then
+      Text { id = problem_id, text = bluetooth_type_problem, size = 12px, color = theme.colors.urgent ~ theme.glide,
+        max_width = pix(control_inner_w), min_width = 0px, shrink = 1 }
+    end,
+  }
+end
+
+--- The question of a pairing that another device started (#322), at the top of the page: its name, and what it asks. With a
+--- code the code is large (Confirm, or Refuse when it asks no more); a PIN or a passkey has the field (`TypeLine`); Refuse
+--- is always there. After the yes the question is gone, while BlueZ goes on with the pairing.
+component BluetoothOutside({})
+  derived pr = bluetooth.pairing()
+  derived who = option.unwrap_or(option.map(pr, fn(p) bluetooth_who(p) end), "")
+  derived asks = option.unwrap_or(option.map(pr, fn(p) p.asks end), bluetooth.Nothing)
+  derived code = option.unwrap_or(option.map(pr, fn(p) p.code end), "")
+  derived types = bluetooth_types_question(asks)
+  Column { id = "bluetooth-outside", gap = 6px, align_self = Stretch,
+    Text { id = "bluetooth-outside-text", text = "{who} wants to pair", size = 12px, weight = 700,
+      color = theme.colors.text ~ theme.glide, max_width = pix(control_inner_w), min_width = 0px, shrink = 1 },
+    if asks == bluetooth.ConfirmCode then
+      Text { id = "bluetooth-outside-ask", text = "Does the device show this code?", size = 12px,
+        color = theme.colors.text ~ theme.glide }
+    elseif code != "" then
+      Text { id = "bluetooth-outside-hint", text = "Type this code on the device:", size = 12px,
+        color = theme.colors.text ~ theme.glide }
+    end,
+    if code != "" then
+      Text { id = "bluetooth-outside-code", text = code, size = 20px, weight = 700, color = theme.colors.text ~ theme.glide }
+    end,
+    if types then
+      TypeLine { input_id = "bluetooth-outside-input", pair_id = "bluetooth-outside-yes", problem_id = "bluetooth-outside-problem",
+        hint = bluetooth_type_hint(asks) }
+    end,
+    Row { gap = 6px, align = Center,
+      if asks == bluetooth.ConfirmCode or asks == bluetooth.Allow then
+        ControlButton { id = "bluetooth-outside-yes", label = if asks == bluetooth.Allow then "Allow" else "Confirm" end, w = 92,
+          asking = false, press = fn() bluetooth.confirm() end }
+      end,
+      ControlButton { id = "bluetooth-outside-no", label = "Refuse", w = 92, asking = false, press = fn() bluetooth.refuse() end },
+    },
+  }
+end
+
 --- The pairing of ours, below its found device: with `asks`, the code that the device shows and Confirm and Refuse; with a code
 --- and no question, the code to type on the device and Cancel; without a code, only Cancel. The code is never cut.
 component BluetoothPair({dev})
@@ -1468,7 +1611,12 @@ component BluetoothPair({dev})
   derived pr = bluetooth.pairing()
   derived code = option.unwrap_or(option.map(pr, fn(p) p.code end), "")
   derived asks = option.unwrap_or(option.map(pr, fn(p) p.asks == bluetooth.ConfirmCode end), false)
+  derived types = bluetooth_types_question(option.unwrap_or(option.map(pr, fn(p) p.asks end), bluetooth.Nothing))
   Column { id = "bluetooth-pair-{rid}", gap = 6px, align_self = Stretch, padding_left = 8px,
+    if types then
+      TypeLine { input_id = "bluetooth-pair-input-{rid}", pair_id = "bluetooth-pair-enter-{rid}",
+        problem_id = "bluetooth-pair-problem-{rid}", hint = bluetooth_type_hint(option.unwrap_or(option.map(pr, fn(p) p.asks end), bluetooth.Nothing)) }
+    end,
     if asks then
       Text { id = "bluetooth-pair-text-{rid}", text = "Does the device show this code?", size = 12px,
         color = theme.colors.text ~ theme.glide }
@@ -1484,7 +1632,7 @@ component BluetoothPair({dev})
         ControlButton { id = "bluetooth-pair-confirm-{rid}", label = "Confirm", w = 92, asking = false,
           press = fn() bluetooth.confirm() end }
       end,
-      ControlButton { id = "bluetooth-pair-refuse-{rid}", label = if asks then "Refuse" else "Cancel" end, w = 92, asking = false,
+      ControlButton { id = "bluetooth-pair-refuse-{rid}", label = if asks or types then "Refuse" else "Cancel" end, w = 92, asking = false,
         press = fn() bluetooth.refuse() end },
     },
   }
@@ -1535,6 +1683,7 @@ component ControlBluetooth({})
   derived adapter_problem = bluetooth_problem_for(bluetooth_adapter_id())
   derived many = bluetooth_many()
   derived visible = bluetooth_visible()
+  derived outside = bluetooth_outside_shown()
   derived cid = last_segment(bluetooth_adapter_id())
   derived hover_fill = if on then color.lighter(theme.colors.accent, 0.12) else color.lighter(theme.colors.button, 0.12) end
   Column { id = "control-page-bluetooth", gap = 10px, align_self = Stretch,
@@ -1567,6 +1716,7 @@ component ControlBluetooth({})
           asking = false, press = fn() bluetooth_visible_press() end },
       },
     end,
+    if outside then BluetoothOutside {} end,
     if not many and adapter_problem != "" then
       Text { id = "bluetooth-problem", text = adapter_problem, size = 12px, color = theme.colors.urgent ~ theme.glide,
         max_width = pix(control_inner_w), min_width = 0px, shrink = 1 }

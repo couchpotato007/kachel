@@ -119,6 +119,20 @@ NetworkManager.
   a device that comes back does not open it again. A blocked device has no Connect; a device that is not paired has only Unblock. Renaming is not in the bar.
 - **The bar's visibility button (decided by Claude, for review).** It acts on the chosen adapter: "Visible for 3 min" is `For(180s)`, and "Visible" while the adapter is visible hides it.
 
+## Built (#322)
+- **`Question` says what the user does.** A pairing's `asks` is `Nothing`, `ConfirmCode`, `Allow`, `TypePin` or `TypePasskey` (was a bool). A typed code goes to `enter`, which checks it
+  (a PIN of 1 to 16 characters, a passkey of up to six digits) before anything is sent; an invalid one is refused and the question stays open.
+- **Pairings from outside are off by default.** `allow_pairing` makes the agent the default agent of BlueZ, and only while it is on is a request of a device that is not ours asked; else it
+  is refused without a question. A second device while a pairing of ours runs is refused.
+- **One owner of the agent's registration.** The agent is registered while the allowing is on or a pairing of ours runs, and unregistered when the last need ends, so each
+  registration has one `UnregisterAgent`. A reload ends the allowing and what is open; a failed allowing ends the allowing.
+- **Services only after the yes, trust after `Paired`.** A pairing from outside is trusted only when BlueZ has paired the device and the user said yes, typed a code, or a code was
+  shown and not refused. A question ends after 30 s (55 s for a typed code), a pairing after 60 s without a request; BlueZ's `Cancel` and the end of the device end it too.
+- **A pairing code is not a secret (decided by Claude, for review).** It stands on the other device, the user compares or types it there, and it is good once. So the
+  field of the bar is not `secret`, and the inspector shows the code that is typed. A program that wants it hidden sets `secret = true` on its field (ADR 0119).
+- **The bar decides in one place (decided by Claude, for review).** The allowing is wanted while the Bluetooth page is open and the chosen adapter is visible, or a pairing from outside
+  is shown; a change of that value calls `allow_pairing`, once more at a start. A program that lets devices find it uses `set_visible` and `allow_pairing` both.
+
 ## Alternatives
 - **In Rust:** faster to start and hidden from the reader. Nothing in these services needs it, and a user could no longer read and copy them.
 - **Leaving them in the example:** each shell copies about 2700 lines and fixes the same faults again.

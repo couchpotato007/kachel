@@ -1181,7 +1181,7 @@ fn pair_answer(res: Result[[dbus.Value], dbus.Error], reason: string): Result[()
 end
 
 --- Whether a request for the device `path` is for the pairing that the user started: its device, and neither refused nor
---- ended by a reason of ours (a PIN that cannot be typed, or no answer to the question).
+--- ended by a reason of ours (no answer to the question).
 fn wanted_from(p: Option[Pend], path: string): bool
   match p
     Some(q) => q.path == path and not q.refused and q.reason == ""
@@ -1189,8 +1189,8 @@ fn wanted_from(p: Option[Pend], path: string): bool
   end
 end
 
---- Whether a pairing that BlueZ paired is too late to keep: the user refused it, or it has a reason of ours (a PIN that cannot
---- be typed, no answer to the question). Such a pairing ends with its reason (`reason_problem`); the device stays unconnected.
+--- Whether a pairing that BlueZ paired is too late to keep: the user refused it, or it has a reason of ours (no answer to the
+--- question). Such a pairing ends with its reason (`reason_problem`); the device stays unconnected.
 fn too_late(p: Pend): bool
   p.refused or p.reason != ""
 end
