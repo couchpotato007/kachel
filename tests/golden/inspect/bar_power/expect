@@ -46,11 +46,13 @@ step:log_profile . [0].DbusCall.service = "org.freedesktop.UPower.PowerProfiles"
 step:log_profile . [0].DbusCall.method = "Set"
 step:log_profile . [0].DbusCall.args[2].Variant.Str = "performance"
 step:log_profile . [1] = absent
-# suspend, restart and power_off are logind's calls with `true` (polkit may ask), and nothing else goes to logind.
-step:log_logind . [0].DbusCall.method = "Suspend"
-step:log_logind . [0].DbusCall.args[0].Bool = true
-step:log_logind . [1].DbusCall.method = "Reboot"
-step:log_logind . [2].DbusCall.method = "PowerOff"
-step:log_logind . [3] = absent
+# The session package asks logind for the session once at the start (`GetSession`, #310); then suspend, restart and power_off are
+# logind's calls with `true` (polkit may ask), and nothing else goes to logind.
+step:log_logind . [0].DbusCall.method = "GetSession"
+step:log_logind . [1].DbusCall.method = "Suspend"
+step:log_logind . [1].DbusCall.args[0].Bool = true
+step:log_logind . [2].DbusCall.method = "Reboot"
+step:log_logind . [3].DbusCall.method = "PowerOff"
+step:log_logind . [4] = absent
 # With the profiles service stopped, the set is still sent; its error is a line of the program log.
 step:log_stopped . [1].DbusCall.args[2].Variant.Str = "balanced"

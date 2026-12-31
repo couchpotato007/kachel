@@ -815,5 +815,10 @@ program; golden `inspect/lock_program` and `run/lock_*`.
 Done: #309 (branch `m15-309`): a lock program that fails gives way to the built-in lock screen, and the session is never open in between.
 A panic, a program without a screen and Ctrl+Alt+Escape switch in place; a crash or a program that hangs or shows nothing for 5 s
 gets a new process from a small parent process. W0030 names the reason on stderr. ADR 0117 "Built (#309)", guide `docs/guides/lock.md`
-("When the program fails"); golden `inspect/lock_rescue_*`, `inspect/lock_leaving_panic`, `run/lock_rescue_*`. Next: #310, the lock
-screen of the bar.
+("When the program fails"); golden `inspect/lock_rescue_*`, `inspect/lock_leaving_panic`, `run/lock_rescue_*`.
+
+Done: #310 (branch `m15-310`): the bar has its own lock screen (`examples/bar/lock`: its wallpaper and theme, clock, date, password card)
+and locks by the button "Lock" of the control center, `kachel call session lock` and `loginctl lock-session`. `lock.start(program)` is
+new in `kachel/lock`: niri starts the lock, so it outlives the shell. ADR 0117 "Built (#310)", guide `docs/guides/lock.md` ("Locking
+from a shell"); golden `inspect/bar_lock`, `inspect/bar_session`, `inspect/lock_start`, and a nested niri test that kills the bar while
+locked. Next: #311, `kachel/idle`.

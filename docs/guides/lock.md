@@ -44,11 +44,29 @@ were killed:
         Mod+Alt+L allow-when-locked=true { spawn "kachel" "lock"; }
     }
 
-A shell starts it with `niri.spawn`, not with `std/proc`: a process of `std/proc` ends with the shell.
+With `spawn "kachel" "lock" "/home/me/bar/lock"` the key shows a lock program. The key works also while no shell runs.
+
+## Locking from a shell
+
+`lock.start(program)` of `kachel/lock` starts the lock from a shell. niri starts the process, so the lock stays when the shell is
+reloaded, crashes or ends; a process of `std/proc` ends with the shell. The program is a directory, relative to the project or
+with `~/`; `""` is the fallback. It is the same `kachel` that runs the shell. The action does not wait and reports nothing: read
+`LockedHint` of logind to know that the session is locked. Do not ask it before you lock: a second lock is refused
+harmlessly (E0520), and a stale answer would leave the session open.
+
+The sample bar (`examples/bar/session/session.kl`, lock screen in `examples/bar/lock`) locks in four ways:
+
+- the button "Lock" of its control center;
+- `kachel call session lock`, for a script or a key;
+- `loginctl lock-session`: it follows the `Lock` signal of the user's session, whose path logind gives for `GetSession("auto")`,
+  also when the shell is a user service. `Unlock` is ignored: only the password opens the session;
+- the key of niri above, which needs no shell and is the safest one.
+
+When the session is not locked 5 s after the start, the bar shows an urgent notification.
 
 ## The package `kachel/lock`
 
-`kachel/lock` gives a lock program its three actions. The fallback is such a program too:
+`kachel/lock` gives a lock program three actions (and a shell `start`, see above). The fallback is such a program too:
 
 - `lock.screen(f)` shows the element that `f` gives for each output, over everything. It is called once per run; a second call
   gives the warning W0029 and shows nothing.
@@ -58,7 +76,7 @@ A shell starts it with `niri.spawn`, not with `std/proc`: a process of `std/proc
   seen. It is called in the callback of the check.
 
 After a granted check the callback runs, and then the session is unlocked, at once or after the linger. There is no other way to
-unlock it. Outside `kachel lock` the actions stop the program with E0518.
+unlock it. Outside `kachel lock` these three actions stop the program with E0518.
 
 A whole program, `main.kl` in the directory. Text, pictures, shaders, motion, time and the services work as in a shell; popups,
 panels and windows are not shown on a lock screen:

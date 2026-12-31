@@ -87,6 +87,23 @@ impl NestedNiri {
 
     /// `try_start`, with the audio of the setup when `audio` is set.
     pub fn try_start_with(dir: &Path, config: Option<&Path>, audio: bool) -> Result<NestedNiri, String> {
+        NestedNiri::try_start_on(dir, config, audio, None)
+    }
+
+    /// The setup in `dir` whose niri has `system` as its system bus (`DBUS_SYSTEM_BUS_ADDRESS`): the children of niri, such as
+    /// a lock that niri starts, inherit it (#310). Panics when the setup does not start.
+    pub fn start_on_system_bus(dir: &Path, system: &str) -> NestedNiri {
+        NestedNiri::try_start_on(dir, None, false, Some(system))
+            .unwrap_or_else(|why| panic!("the setup on the system bus does not start: {why}"))
+    }
+
+    /// `try_start_with`, and the system bus of the niri when `system` is given (the script takes it from its environment).
+    fn try_start_on(
+        dir: &Path,
+        config: Option<&Path>,
+        audio: bool,
+        system: Option<&str>,
+    ) -> Result<NestedNiri, String> {
         let _ = fs::remove_dir_all(dir);
         fs::create_dir_all(dir).expect("the directory of the setup is created");
         let err = dir.with_extension("err");
@@ -96,6 +113,13 @@ impl NestedNiri {
             command.arg("--audio");
         }
         command.arg(dir).env_remove("NESTED_NIRI_CONFIG").stdin(Stdio::null());
+        if let Some(system) = system {
+            command.env("DBUS_SYSTEM_BUS_ADDRESS", system);
+            // A lock that niri starts draws with the software driver of the tests, as the programs that a test starts do.
+            if let Ok(icd) = std::env::var("KACHEL_LAVAPIPE_ICD") {
+                command.env("VK_ICD_FILENAMES", icd);
+            }
+        }
         if let Some(config) = config {
             command.env("NESTED_NIRI_CONFIG", config);
         }

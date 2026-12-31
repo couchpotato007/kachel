@@ -36,7 +36,11 @@ fn copy_dir(from: &Path, to: &Path) {
     for entry in fs::read_dir(from).expect("the directory is read") {
         let entry = entry.expect("the entry is read");
         let target = to.join(entry.file_name());
-        if entry.file_type().expect("the type is read").is_dir() {
+        // The links of the sample bar's lock program are kept as links (#310).
+        if entry.file_type().expect("the type is read").is_symlink() {
+            std::os::unix::fs::symlink(fs::read_link(entry.path()).expect("the link is read"), &target)
+                .expect("the link is made");
+        } else if entry.file_type().expect("the type is read").is_dir() {
             copy_dir(&entry.path(), &target);
         } else {
             fs::copy(entry.path(), &target).expect("the file is copied");

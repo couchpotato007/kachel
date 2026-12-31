@@ -37,7 +37,11 @@ fn copy_sources(from: &Path, to: &Path) {
     for entry in fs::read_dir(from).expect("the example bar is readable") {
         let path = entry.expect("an entry of the directory").path();
         let target = to.join(path.file_name().expect("the entry has a name"));
-        if path.is_dir() {
+        // The links of the lock program (`lock/theme` and the like) are kept as links (#310).
+        if path.is_symlink() {
+            std::os::unix::fs::symlink(fs::read_link(&path).expect("the link is read"), &target)
+                .expect("the link is made");
+        } else if path.is_dir() {
             copy_sources(&path, &target);
         } else if path.extension().is_some_and(|ext| ext == "kl") {
             fs::copy(&path, &target).expect("the source file is copied");

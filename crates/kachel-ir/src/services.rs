@@ -1365,6 +1365,22 @@ pub fn lock_op<H: ServiceHost>(
     span: Span,
 ) -> Result<Owned, Panic> {
     match op {
+        LockOp::StartArgv => {
+            if let Some(panic) = action_in_computation(caller, "lock.start", span) {
+                return Err(panic);
+            }
+            let program = text(&args[0]).to_string();
+            // The compositor starts the lock in another directory, so a relative root (`kachel run bar`) becomes absolute here.
+            let mut places = caller_places(h, caller);
+            places.root = std::path::absolute(&places.root).unwrap_or(places.root);
+            let exists = |path: &std::path::Path| path.exists();
+            let argv =
+                crate::lock::start_argv(&program, &places, std::env::current_exe().ok(), &exists, icons::headless());
+            let strs_ty = Ty::Array(Box::new(Ty::Str));
+            let items: Vec<Vec<u64>> = argv.iter().map(|s| vec![rt::str_new(s)]).collect();
+            let info = rt::type_info(&strs_ty);
+            Ok(Owned::new(rt::build::array(info, items), info))
+        }
         LockOp::Linger => {
             if let Some(panic) = action_in_computation(caller, "lock.linger", span) {
                 return Err(panic);

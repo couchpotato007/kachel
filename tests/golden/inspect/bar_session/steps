@@ -1,0 +1,14 @@
+spawn_a: inspect --socket {socket} call target=session name=lock args=[]
+advance_a: inspect --socket {socket} clock.advance by=5100
+notify_a: inspect --socket {socket} --json fake.log service=dbus match=Notify
+advance_b: inspect --socket {socket} clock.advance by=1300
+logind_log: inspect --socket {socket} --json fake.log service=dbus match=login1
+niri_b: inspect --socket {socket} --json fake.log service=niri
+spawn_c: inspect --socket {socket} call target=session name=lock args=[]
+advance_c: inspect --socket {socket} clock.advance by=5100
+notify_c: inspect --socket {socket} --json fake.log service=dbus match=Notify
+advance_d: inspect --socket {socket} clock.advance by=1000
+spawn_d: inspect --socket {socket} call target=session name=lock args=[]
+advance_e: inspect --socket {socket} clock.advance by=5100
+notify_e: inspect --socket {socket} --json fake.log service=dbus match=Notify
+niri_end: inspect --socket {socket} --json fake.log service=niri

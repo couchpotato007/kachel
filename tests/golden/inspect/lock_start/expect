@@ -1,0 +1,4 @@
+# The starts at the start of the shell: `kachel lock -- bar/lock` and the built-in screen, as the headless argv (ADR 0117, #310).
+step:log . . = [{"Spawn":{"command":["kachel","lock","--","bar/lock"]}},{"Spawn":{"command":["kachel","lock"]}}]
+# The click starts the lock program of its directory, as given too: one more spawn after the two of the start.
+step:log_after . . = [{"Spawn":{"command":["kachel","lock","--","bar/lock"]}},{"Spawn":{"command":["kachel","lock"]}},{"Spawn":{"command":["kachel","lock","--","lock/main"]}}]

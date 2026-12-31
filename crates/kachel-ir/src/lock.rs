@@ -430,3 +430,102 @@ mod tests {
         );
     }
 }
+
+/// The argv that `lock.start` gives `niri.spawn` (ADR 0117, #310): `kachel lock -- DIR` of the program, started by the
+/// compositor. `exe` is the running executable; when that file is gone (Linux appends ` (deleted)` after a rebuild) the
+/// path without the suffix is used if it exists, else the word `kachel`. A relative program is below the project root,
+/// `~/` is the home directory. Empty `program` starts the built-in lock screen (no directory). In a headless run the argv
+/// is `kachel lock -- PROGRAM` as given, so the golden cases are the same on every machine.
+pub(crate) fn start_argv(
+    program: &str,
+    places: &kachel_image::Places,
+    exe: Option<PathBuf>,
+    exists: &dyn Fn(&std::path::Path) -> bool,
+    headless: bool,
+) -> Vec<String> {
+    if headless {
+        let mut argv = vec!["kachel".to_string(), "lock".to_string()];
+        if !program.is_empty() {
+            argv.extend(["--".to_string(), program.to_string()]);
+        }
+        return argv;
+    }
+    let exe = match exe {
+        Some(exe) if exists(&exe) => exe.to_string_lossy().into_owned(),
+        Some(exe) => {
+            let text = exe.to_string_lossy().into_owned();
+            match text.strip_suffix(" (deleted)") {
+                Some(path) if exists(std::path::Path::new(path)) => path.to_string(),
+                _ => "kachel".to_string(),
+            }
+        }
+        None => "kachel".to_string(),
+    };
+    let mut argv = vec![exe, "lock".to_string()];
+    if !program.is_empty() {
+        argv.extend(["--".to_string(), places.file(program).to_string_lossy().into_owned()]);
+    }
+    argv
+}
+
+#[cfg(test)]
+mod start_argv_tests {
+    use super::start_argv;
+    use kachel_image::Places;
+    use std::path::{Path, PathBuf};
+
+    fn places() -> Places {
+        Places { root: "/proj".into(), home: "/home/u".into(), disk: None }
+    }
+
+    fn only(paths: &'static [&'static str]) -> impl Fn(&Path) -> bool {
+        move |p: &Path| paths.iter().any(|known| Path::new(known) == p)
+    }
+
+    /// The running executable is used while it exists.
+    #[test]
+    fn the_running_executable_is_used_when_it_exists() {
+        let argv = start_argv("", &places(), Some(PathBuf::from("/x/kachel")), &only(&["/x/kachel"]), false);
+        assert_eq!(argv, ["/x/kachel", "lock"]);
+    }
+
+    /// After a rebuild the executable is gone, and the name ends in ` (deleted)`: the path without it, if it exists.
+    #[test]
+    fn a_deleted_executable_gives_its_path_without_the_suffix() {
+        let exe = PathBuf::from("/x/kachel (deleted)");
+        let argv = start_argv("", &places(), Some(exe.clone()), &only(&["/x/kachel"]), false);
+        assert_eq!(argv, ["/x/kachel", "lock"]);
+        let argv = start_argv("", &places(), Some(exe), &only(&[]), false);
+        assert_eq!(argv, ["kachel", "lock"], "neither exists: the word kachel");
+    }
+
+    /// Without a known executable the word `kachel` is used.
+    #[test]
+    fn no_executable_gives_the_word_kachel() {
+        assert_eq!(start_argv("", &places(), None, &only(&[]), false), ["kachel", "lock"]);
+    }
+
+    /// A relative program is below the project root.
+    #[test]
+    fn a_relative_program_is_below_the_project_root() {
+        let argv = start_argv("bar/lock", &places(), Some("/x/kachel".into()), &only(&["/x/kachel"]), false);
+        assert_eq!(argv, ["/x/kachel", "lock", "--", "/proj/bar/lock"]);
+    }
+
+    /// `~/` is the home directory, and an absolute program stays as it is.
+    #[test]
+    fn a_tilde_program_is_below_the_home_directory_and_an_absolute_one_stays() {
+        let argv = start_argv("~/lock", &places(), Some("/x/kachel".into()), &only(&["/x/kachel"]), false);
+        assert_eq!(argv, ["/x/kachel", "lock", "--", "/home/u/lock"]);
+        let argv = start_argv("/srv/lock", &places(), Some("/x/kachel".into()), &only(&["/x/kachel"]), false);
+        assert_eq!(argv, ["/x/kachel", "lock", "--", "/srv/lock"]);
+    }
+
+    /// In a headless run the argv is `kachel lock -- PROGRAM` as given, and empty means the built-in screen.
+    #[test]
+    fn a_headless_run_gives_the_program_as_given() {
+        let argv = start_argv("bar/lock", &places(), Some("/x/kachel".into()), &only(&["/x/kachel"]), true);
+        assert_eq!(argv, ["kachel", "lock", "--", "bar/lock"]);
+        assert_eq!(start_argv("", &places(), None, &only(&[]), true), ["kachel", "lock"]);
+    }
+}
