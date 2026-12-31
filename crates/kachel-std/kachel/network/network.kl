@@ -1,0 +1,877 @@
+--- The network of NetworkManager (ADR 0121): every adapter with its state, the link of the machine, the Wi-Fi networks around
+--- each adapter, the saved VPNs, and the details of a connected adapter. The values are read from the system bus as sources;
+--- the state keeps only the saved connections, and `start` follows NetworkManager.
+
+import "kachel/dbus"
+import "kachel/shell"
+import "std/array"
+import "std/option"
+import "std/str"
+
+--- The status of an adapter: `Unmanaged` (NetworkManager does not manage it), `Unavailable` (no cable, or the radio is off),
+--- `Idle` (not connected, or disconnecting, or failed), `Connecting` (it is joining a network), `Connected`.
+pub enum AdapterStatus
+  Unmanaged
+  Unavailable
+  Idle
+  Connecting
+  Connected
+end
+
+--- An adapter: its object path (`id`), its name (its interface, such as `wlan0`), whether it is Wi-Fi, its status, and the
+--- connection it has: a network's name or the name of the connection, `""` for none.
+pub type Adapter = {id: string, name: string, wifi: bool, status: AdapterStatus, connection: string}
+
+--- The details of a connected adapter: its addresses (IPv4 first, then IPv6, as `192.168.1.5/24`), its gateways, its DNS
+--- servers, its speed in Mbit/s, its signal in percent and its band (Wi-Fi only), and its hardware address.
+pub type Details = {addresses: [string], gateways: [string], dns: [string], speed: Option[int], signal: Option[int],
+  band: Option[string], hardware: string}
+
+--- A Wi-Fi network of the link: its name and its bars.
+pub type WifiLink = {name: string, bars: int}
+
+--- The link of the machine: a cable, a Wi-Fi network, a Wi-Fi that is joining (its network name), or none.
+pub enum Link
+  Cable
+  Wifi(WifiLink)
+  Joining(string)
+  Offline
+end
+
+--- A Wi-Fi network around: its bars, whether it is secured, enterprise, saved, connected, and joining; whether this package
+--- can join it, and the shortest password it takes (0 for none).
+pub type Network = {name: string, bars: int, secured: bool, enterprise: bool, known: bool, connected: bool, joining: bool,
+  supported: bool, min_password: int}
+
+--- A saved VPN: the settings path (its id), its name, whether it is on, and whether it is joining.
+pub type Vpn = {id: string, name: string, on: bool, joining: bool}
+
+--- The key management of a network, from the flags of its strongest access point: WPA-PSK, SAE, OWE (no password), open, or a
+--- network this package does not join, with the text why.
+enum Key
+  Open
+  Owe
+  Psk
+  Sae
+  Unsupported(string)
+end
+
+--- An access point, read: its name (never empty), strength and the three flag words.
+type Ap = {name: string, strength: int, flags: int, wpa: int, rsn: int}
+
+--- A saved connection: its settings path, its kind ("wifi", "vpn", or "" until its settings are read or for another type),
+--- its name, and its timestamp (the newer one of two with one name is used).
+type Saved = {path: string, kind: string, name: string, stamp: int}
+
+--- An access point with its settings path.
+type ApAt = {path: string, ap: Ap}
+
+state saved: [Saved] = []
+state started: bool = false
+
+-- The pure rules.
+
+fn has_bit(n: int, bit: int): bool
+  (n / bit) % 2 == 1
+end
+
+--- The status of an adapter from the number of NetworkManager: 10 is unmanaged, 0 and 20 unavailable, 30, 110 and 120 idle,
+--- 40 to 90 connecting, 100 connected. Any other number is unavailable.
+fn adapter_status(code: int): AdapterStatus
+  if code == 10 then
+    Unmanaged
+  elseif code == 30 or code == 110 or code == 120 then
+    Idle
+  elseif code >= 40 and code <= 90 then
+    Connecting
+  elseif code == 100 then
+    Connected
+  else
+    Unavailable
+  end
+end
+
+--- The band of a frequency in MHz: 2.4 GHz under 3000, 5 GHz under 5925, 6 GHz from there on; none for 0 (or a value that is
+--- not read).
+fn band_of(freq: int): Option[string]
+  if freq <= 0 then
+    None
+  elseif freq < 3000 then
+    Some("2.4 GHz")
+  elseif freq < 5925 then
+    Some("5 GHz")
+  else
+    Some("6 GHz")
+  end
+end
+
+--- A speed in Mbit/s: 0 (or a value that is not read) is none.
+fn speed_of(mbit: int): Option[int]
+  if mbit > 0 then Some(mbit) else None end
+end
+
+--- The bars of a strength: 1 to 24 one bar, 25 to 49 two, 50 to 74 three, 75 and more four; 0 gives one.
+fn bars_of(strength: int): int
+  if strength >= 75 then
+    4
+  elseif strength >= 50 then
+    3
+  elseif strength >= 25 then
+    2
+  else
+    1
+  end
+end
+
+--- OWE (opportunistic encryption) has its RSN bits and no other key management: it is not secured.
+fn owe_of(rsn: int): bool
+  (has_bit(rsn, 0x800) or has_bit(rsn, 0x1000)) and not (has_bit(rsn, 0x100) or has_bit(rsn, 0x200) or has_bit(rsn, 0x400))
+end
+
+--- Secured: the privacy flag, or WPA or RSN flags, and not OWE.
+fn secured_of(flags: int, wpa: int, rsn: int): bool
+  if owe_of(rsn) then
+    false
+  else
+    has_bit(flags, 1) or wpa != 0 or rsn != 0
+  end
+end
+
+--- Enterprise (802.1X): the bit 0x200 of WPA or RSN.
+fn enterprise_of(wpa: int, rsn: int): bool
+  has_bit(wpa, 0x200) or has_bit(rsn, 0x200)
+end
+
+fn index_named(xs: [Ap], name: string, i: int): int
+  if i >= len(xs) then
+    -1
+  elseif xs[i].name == name then
+    i
+  else
+    index_named(xs, name, i + 1)
+  end
+end
+
+fn add_ap(acc: [Ap], ap: Ap): [Ap]
+  let i = index_named(acc, ap.name, 0)
+  if i < 0 then
+    array.concat(acc, [ap])
+  elseif ap.strength > acc[i].strength then
+    array.set(acc, i, ap)
+  else
+    acc
+  end
+end
+
+--- Each name once: the strongest access point with that name gives the strength and the lock.
+fn strongest(xs: [Ap]): [Ap]
+  array.fold(xs, [], add_ap)
+end
+
+--- Connected or joining first, then the known ones, then by bars (most first), then by name.
+fn ahead(a: Network, b: Network): bool
+  let live_a = a.connected or a.joining
+  let live_b = b.connected or b.joining
+  if live_a != live_b then
+    live_a
+  elseif a.known != b.known then
+    a.known
+  elseif a.bars != b.bars then
+    a.bars > b.bars
+  else
+    a.name < b.name
+  end
+end
+
+fn insert_at(xs: [Network], n: Network, i: int): [Network]
+  if i >= len(xs) then
+    array.concat(xs, [n])
+  elseif ahead(n, xs[i]) then
+    array.insert(xs, i, n)
+  else
+    insert_at(xs, n, i + 1)
+  end
+end
+
+fn sort_networks(xs: [Network]): [Network]
+  array.fold(xs, [], fn(acc, n) insert_at(acc, n, 0) end)
+end
+
+--- The key of a network: WPA-PSK (bit 0x100 of WPA or RSN) first, then SAE (0x400 of RSN). Without those, enterprise and WEP
+--- (the privacy flag without WPA or RSN) are not supported; OWE (0x800 of RSN) needs no password; the rest is open.
+fn key_of(flags: int, wpa: int, rsn: int): Key
+  if has_bit(wpa, 0x100) or has_bit(rsn, 0x100) then
+    Psk
+  elseif has_bit(rsn, 0x400) then
+    Sae
+  elseif enterprise_of(wpa, rsn) then
+    Unsupported("needs a user name, which is not supported")
+  elseif has_bit(rsn, 0x800) then
+    Owe
+  elseif has_bit(flags, 1) and wpa == 0 and rsn == 0 then
+    Unsupported("its encryption is too old")
+  else
+    Open
+  end
+end
+
+fn supported_of(k: Key): bool
+  match k
+    Unsupported(_) => false
+    Open => true
+    Owe => true
+    Psk => true
+    Sae => true
+  end
+end
+
+--- The shortest password a key takes: 8 for WPA-PSK, 1 for SAE, none otherwise.
+fn min_password_of(k: Key): int
+  match k
+    Psk => 8
+    Sae => 1
+    Open => 0
+    Owe => 0
+    Unsupported(_) => 0
+  end
+end
+
+fn key_text(k: Key): string
+  match k
+    Open => "open"
+    Owe => "owe"
+    Psk => "wpa-psk"
+    Sae => "sae"
+    Unsupported(text) => "unsupported: {text}"
+  end
+end
+
+-- The services. Each read is a property of NetworkManager; nothing is read before `start`.
+
+fn nm(): dbus.Target
+  { bus = dbus.System, service = "org.freedesktop.NetworkManager", path = "/org/freedesktop/NetworkManager",
+    interface = "org.freedesktop.NetworkManager" }
+end
+
+fn settings_at(): dbus.Target
+  { bus = dbus.System, service = "org.freedesktop.NetworkManager", path = "/org/freedesktop/NetworkManager/Settings",
+    interface = "org.freedesktop.NetworkManager.Settings" }
+end
+
+fn dev_at(path: string): dbus.Target
+  { bus = dbus.System, service = "org.freedesktop.NetworkManager", path = path, interface = "org.freedesktop.NetworkManager.Device" }
+end
+
+fn wired_at(path: string): dbus.Target
+  { bus = dbus.System, service = "org.freedesktop.NetworkManager", path = path,
+    interface = "org.freedesktop.NetworkManager.Device.Wired" }
+end
+
+fn wifi_at(path: string): dbus.Target
+  { bus = dbus.System, service = "org.freedesktop.NetworkManager", path = path,
+    interface = "org.freedesktop.NetworkManager.Device.Wireless" }
+end
+
+fn ap_at(path: string): dbus.Target
+  { bus = dbus.System, service = "org.freedesktop.NetworkManager", path = path,
+    interface = "org.freedesktop.NetworkManager.AccessPoint" }
+end
+
+fn conn_at(path: string): dbus.Target
+  { bus = dbus.System, service = "org.freedesktop.NetworkManager", path = path,
+    interface = "org.freedesktop.NetworkManager.Settings.Connection" }
+end
+
+fn active_at(path: string): dbus.Target
+  { bus = dbus.System, service = "org.freedesktop.NetworkManager", path = path,
+    interface = "org.freedesktop.NetworkManager.Connection.Active" }
+end
+
+fn ip4_at(path: string): dbus.Target
+  { bus = dbus.System, service = "org.freedesktop.NetworkManager", path = path,
+    interface = "org.freedesktop.NetworkManager.IP4Config" }
+end
+
+fn ip6_at(path: string): dbus.Target
+  { bus = dbus.System, service = "org.freedesktop.NetworkManager", path = path,
+    interface = "org.freedesktop.NetworkManager.IP6Config" }
+end
+
+--- A path that names an object: NetworkManager writes `/` for none.
+fn real(path: string): bool
+  path != "" and path != "/"
+end
+
+fn paths_of(t: dbus.Target, name: string): [string]
+  match dbus.property(t, name)
+    Some(v) => option.unwrap_or(dbus.as_list(v, dbus.as_string), [])
+    None => []
+  end
+end
+
+fn text_prop(t: dbus.Target, name: string): string
+  option.unwrap_or(option.and_then(dbus.property(t, name), dbus.as_string), "")
+end
+
+fn int_prop(t: dbus.Target, name: string): int
+  option.unwrap_or(option.and_then(dbus.property(t, name), dbus.as_int), -1)
+end
+
+fn bool_prop(t: dbus.Target, name: string): bool
+  option.unwrap_or(option.and_then(dbus.property(t, name), dbus.as_bool), false)
+end
+
+--- Whether NetworkManager is on the system bus (its device list is there).
+fn present(): bool
+  option.is_some(dbus.property(nm(), "Devices"))
+end
+
+--- Whether the package is started and NetworkManager is on the system bus. Without it every list is empty, every value is
+--- none or false, and nothing is read or printed. False before `start`.
+pub fn available(): bool
+  if started then present() else false end
+end
+
+--- The name of an access point, when its SSID is UTF-8 text; None for a hidden one, and for bytes that are not UTF-8.
+fn ssid_of(path: string): Option[string]
+  option.and_then(option.and_then(dbus.property(ap_at(path), "Ssid"), dbus.as_bytes), dbus.text_of)
+end
+
+--- An access point with its name and its strength and flags. None while a property is missing, or for a hidden one.
+fn ap_of(path: string): Option[Ap]
+  let name = option.unwrap_or(ssid_of(path), "")
+  let strength = int_prop(ap_at(path), "Strength")
+  let flags = int_prop(ap_at(path), "Flags")
+  let wpa = int_prop(ap_at(path), "WpaFlags")
+  let rsn = int_prop(ap_at(path), "RsnFlags")
+  if name == "" or strength < 0 or flags < 0 or wpa < 0 or rsn < 0 then
+    None
+  else
+    Some({name = name, strength = strength, flags = flags, wpa = wpa, rsn = rsn})
+  end
+end
+
+fn device_type(dev: string): int
+  int_prop(dev_at(dev), "DeviceType")
+end
+
+fn is_wifi(dev: string): bool
+  device_type(dev) == 2
+end
+
+fn is_wired(dev: string): bool
+  device_type(dev) == 1
+end
+
+--- The wired and the Wi-Fi adapters are the devices that the package lists.
+fn is_adapter(dev: string): bool
+  is_wifi(dev) or is_wired(dev)
+end
+
+--- The first Wi-Fi adapter in NetworkManager's list.
+fn wifi_device(): Option[string]
+  array.find(paths_of(nm(), "Devices"), fn(p) is_wifi(p) end)
+end
+
+--- Whether Wi-Fi is switched on (the radio is not blocked by a switch: see `wifi_blocked`).
+pub fn wifi_on(): bool
+  available() and bool_prop(nm(), "WirelessEnabled")
+end
+
+fn keep_ap(acc: [Ap], o: Option[Ap]): [Ap]
+  match o
+    Some(a) => array.concat(acc, [a])
+    None => acc
+  end
+end
+
+fn aps_of(dev: string): [Ap]
+  array.fold(paths_of(wifi_at(dev), "AccessPoints"), [], fn(acc, p) keep_ap(acc, ap_of(p)) end)
+end
+
+fn active_ap(dev: string): string
+  text_prop(wifi_at(dev), "ActiveAccessPoint")
+end
+
+fn device_state(dev: string): int
+  int_prop(dev_at(dev), "State")
+end
+
+fn joining_now(dev: string): bool
+  let s = device_state(dev)
+  s >= 40 and s <= 90
+end
+
+--- The saved name of a settings path (the SSID of a Wi-Fi connection), else the connection's Id when it is not saved.
+fn conn_name(conn: string, id: string): string
+  match array.find(saved, fn(s) s.path == conn end)
+    Some(s) => if s.name == "" then id else s.name end
+    None => id
+  end
+end
+
+--- The name of the active connection of a device, `""` for none.
+fn active_name(dev: string): string
+  let active_path = text_prop(dev_at(dev), "ActiveConnection")
+  if real(active_path) then conn_name(text_prop(active_at(active_path), "Connection"), text_prop(active_at(active_path), "Id")) else "" end
+end
+
+--- The access point of a connected Wi-Fi device, if it is connected to one.
+fn connected_ap(dev: string): Option[Ap]
+  let p = active_ap(dev)
+  if is_wifi(dev) and device_state(dev) == 100 and real(p) then ap_of(p) else None end
+end
+
+--- The name of the connected or joining network of a device, `""` for none.
+fn live_name(dev: string): string
+  if device_state(dev) == 100 then
+    option.unwrap_or(option.map(connected_ap(dev), fn(a) a.name end), active_name(dev))
+  elseif joining_now(dev) then
+    active_name(dev)
+  else
+    ""
+  end
+end
+
+--- Whether a saved Wi-Fi connection has this name.
+fn known_wifi(name: string): bool
+  array.any(saved, fn(s) s.kind == "wifi" and s.name == name end)
+end
+
+fn network_of(a: Ap, dev: string): Network
+  let live = live_name(dev)
+  let joining = joining_now(dev)
+  let scheme = key_of(a.flags, a.wpa, a.rsn)
+  {name = a.name, bars = bars_of(a.strength), secured = secured_of(a.flags, a.wpa, a.rsn),
+    enterprise = enterprise_of(a.wpa, a.rsn), known = known_wifi(a.name), connected = a.name == live and not joining,
+    joining = a.name == live and joining, supported = supported_of(scheme), min_password = min_password_of(scheme)}
+end
+
+--- The Wi-Fi networks around one Wi-Fi adapter, each name once, sorted; none while Wi-Fi is off, and none for an adapter
+--- that is not a Wi-Fi adapter. `adapter` is the adapter's id (its object path).
+pub fn networks_on(adapter: string): [Network]
+  if wifi_on() and is_wifi(adapter) then
+    sort_networks(array.map(strongest(aps_of(adapter)), fn(a) network_of(a, adapter) end))
+  else
+    []
+  end
+end
+
+--- The Wi-Fi networks around the first Wi-Fi adapter; none while Wi-Fi is off or there is no Wi-Fi adapter.
+pub fn networks(): [Network]
+  match wifi_device()
+    Some(dev) => networks_on(dev)
+    None => []
+  end
+end
+
+--- Whether there is a Wi-Fi adapter.
+pub fn has_wifi(): bool
+  available() and option.is_some(wifi_device())
+end
+
+--- Whether the radio kill switch or a hardware switch blocks Wi-Fi.
+pub fn wifi_blocked(): bool
+  available() and option.is_some(dbus.property(nm(), "WirelessHardwareEnabled")) and not bool_prop(nm(), "WirelessHardwareEnabled")
+end
+
+fn wifi_link(dev: string): Link
+  match connected_ap(dev)
+    Some(a) => Wifi({name = a.name, bars = bars_of(a.strength)})
+    None => Wifi({name = active_name(dev), bars = 1})
+  end
+end
+
+--- The link when none of the primary connection is a cable: the first connected Wi-Fi adapter, else the first joining one,
+--- else a connected cable, else offline.
+fn link_of(devs: [string]): Link
+  let up = array.find(devs, fn(p) is_wifi(p) and device_state(p) == 100 end)
+  let joining = array.find(devs, fn(p) is_wifi(p) and joining_now(p) end)
+  if option.is_some(up) then
+    wifi_link(option.unwrap_or(up, ""))
+  elseif option.is_some(joining) then
+    Joining(active_name(option.unwrap_or(joining, "")))
+  elseif array.any(devs, fn(p) is_wired(p) and device_state(p) == 100 end) then
+    Cable
+  else
+    Offline
+  end
+end
+
+--- The link of the machine: a cable when the primary connection is wired, else the Wi-Fi link (see `link_of`). None while the
+--- package is not `available`. A VPN as the primary connection does not hide the cable.
+pub fn link(): Option[Link]
+  if not available() then
+    None
+  elseif text_prop(nm(), "PrimaryConnectionType") == "802-3-ethernet" then
+    Some(Cable)
+  else
+    Some(link_of(paths_of(nm(), "Devices")))
+  end
+end
+
+fn adapter_row(dev: string): Adapter
+  { id = dev, name = text_prop(dev_at(dev), "Interface"), wifi = is_wifi(dev), status = adapter_status(device_state(dev)),
+    connection = active_name(dev) }
+end
+
+--- The wired and the Wi-Fi adapters, in NetworkManager's order; empty while the package is not `available`.
+pub fn adapters(): [Adapter]
+  if available() then
+    array.map(array.filter(paths_of(nm(), "Devices"), fn(p) is_adapter(p) end), fn(p) adapter_row(p) end)
+  else
+    []
+  end
+end
+
+--- The VPNs that are saved, with whether each is on.
+pub fn vpns(): [Vpn]
+  if available() then array.map(array.filter(saved, fn(s) s.kind == "vpn" end), vpn_of) else [] end
+end
+
+--- A saved VPN: on when its active connection is activated (state 2), joining when it is activating (state 1).
+fn vpn_of(s: Saved): Vpn
+  let st = option.unwrap_or(option.map(active_of(s.path), fn(p) int_prop(active_at(p), "State") end), -1)
+  {id = s.path, name = s.name, on = st == 2, joining = st == 1}
+end
+
+--- The active connection of a saved connection, if it is active.
+fn active_of(conn: string): Option[string]
+  array.find(paths_of(nm(), "ActiveConnections"), fn(a) text_prop(active_at(a), "Connection") == conn end)
+end
+
+fn config_at(path: string, v6: bool): dbus.Target
+  if v6 then ip6_at(path) else ip4_at(path) end
+end
+
+--- The text of an address of a settings entry (`address` and `prefix`): `address/prefix`, or the address when there is no prefix.
+fn cidr_of(item: dbus.Value): Option[string]
+  let address = option.unwrap_or(option.and_then(dbus.get(item, "address"), dbus.as_string), "")
+  let prefix = option.unwrap_or(option.and_then(dbus.get(item, "prefix"), dbus.as_int), -1)
+  if address == "" then
+    None
+  elseif prefix < 0 then
+    Some(address)
+  else
+    Some("{address}/{prefix}")
+  end
+end
+
+fn field_text(item: dbus.Value, field: string): Option[string]
+  option.and_then(dbus.get(item, field), dbus.as_string)
+end
+
+fn keep_text(acc: [string], o: Option[string]): [string]
+  match o
+    Some(t) => array.concat(acc, [t])
+    None => acc
+  end
+end
+
+--- The `address/prefix` texts of an `AddressData` property (`aa{sv}`).
+fn cidrs(t: dbus.Target): [string]
+  match dbus.property(t, "AddressData")
+    Some(v) => option.unwrap_or(dbus.as_list(v, cidr_of), [])
+    None => []
+  end
+end
+
+fn gateways(t: dbus.Target): [string]
+  let g = text_prop(t, "Gateway")
+  if g == "" then [] else [g] end
+end
+
+--- The IPv4 name servers (`NameserverData`, `aa{sv}`).
+fn nameservers4(t: dbus.Target): [string]
+  match dbus.property(t, "NameserverData")
+    Some(v) => option.unwrap_or(dbus.as_list(v, fn(item) field_text(item, "address") end), [])
+    None => []
+  end
+end
+
+fn address_texts(bs: [Bytes]): [string]
+  array.fold(bs, [], fn(acc, b) keep_text(acc, dbus.address_text(b)) end)
+end
+
+--- The IPv6 name servers (`Nameservers`, `aay`: 16 bytes each).
+fn nameservers6(t: dbus.Target): [string]
+  match dbus.property(t, "Nameservers")
+    Some(v) => option.unwrap_or(option.map(dbus.as_list(v, dbus.as_bytes), address_texts), [])
+    None => []
+  end
+end
+
+--- The addresses, the gateways and the name servers of a configuration object; `/` is none.
+fn cidrs_at(path: string, v6: bool): [string]
+  if real(path) then cidrs(config_at(path, v6)) else [] end
+end
+
+fn gateways_at(path: string, v6: bool): [string]
+  if real(path) then gateways(config_at(path, v6)) else [] end
+end
+
+fn dns_at(path: string, v6: bool): [string]
+  if not real(path) then
+    []
+  elseif v6 then
+    nameservers6(ip6_at(path))
+  else
+    nameservers4(ip4_at(path))
+  end
+end
+
+--- The signal of an access point (its strength in percent), and its band; none without an access point.
+fn signal_of(ap: string): Option[int]
+  if real(ap) then option.map(ap_of(ap), fn(a) a.strength end) else None end
+end
+
+fn band_at(ap: string): Option[string]
+  if real(ap) then band_of(int_prop(ap_at(ap), "Frequency")) else None end
+end
+
+fn speed_at(dev: string): Option[int]
+  if is_wifi(dev) then speed_of(int_prop(wifi_at(dev), "Bitrate") / 1000) else speed_of(int_prop(wired_at(dev), "Speed")) end
+end
+
+--- The details of an adapter that is connected: its addresses, gateways and DNS servers (IPv4, then IPv6), its speed, signal,
+--- band and hardware address.
+fn details_of(dev: string): Details
+  let ip4 = text_prop(dev_at(dev), "Ip4Config")
+  let ip6 = text_prop(dev_at(dev), "Ip6Config")
+  let ap = if is_wifi(dev) then active_ap(dev) else "" end
+  {addresses = array.concat(cidrs_at(ip4, false), cidrs_at(ip6, true)),
+    gateways = array.concat(gateways_at(ip4, false), gateways_at(ip6, true)),
+    dns = array.concat(dns_at(ip4, false), dns_at(ip6, true)), speed = speed_at(dev), signal = signal_of(ap),
+    band = band_at(ap), hardware = text_prop(dev_at(dev), "HwAddress")}
+end
+
+--- The details of an adapter, while it is connected; None for an idle or an unknown adapter, and while the package is not
+--- `available`.
+pub fn details(adapter: string): Option[Details]
+  if available() and is_adapter(adapter) and device_state(adapter) == 100 then
+    Some(details_of(adapter))
+  else
+    None
+  end
+end
+
+-- The saved connections: they are read when NetworkManager says so, and each one's settings once per change.
+
+fn known_path(p: string): bool
+  array.any(saved, fn(s) s.path == p end)
+end
+
+fn text_at(v: Option[dbus.Value], field: string): string
+  match v
+    Some(x) => option.unwrap_or(option.and_then(dbus.get(x, field), dbus.as_string), "")
+    None => ""
+  end
+end
+
+fn int_at(v: Option[dbus.Value], field: string): int
+  match v
+    Some(x) => option.unwrap_or(option.and_then(dbus.get(x, field), dbus.as_int), 0)
+    None => 0
+  end
+end
+
+fn bytes_text_at(v: Option[dbus.Value], field: string): Option[string]
+  match v
+    Some(x) => option.and_then(option.and_then(dbus.get(x, field), dbus.as_bytes), dbus.text_of)
+    None => None
+  end
+end
+
+--- A saved connection from its settings: the Wi-Fi name is the SSID, the VPN name is the id; other types are kind "".
+fn parse_settings(path: string, value: dbus.Value): Saved
+  let conn = dbus.get(value, "connection")
+  let kind = text_at(conn, "type")
+  let stamp = int_at(conn, "timestamp")
+  if kind == "802-11-wireless" then
+    let ssid = option.unwrap_or(bytes_text_at(dbus.get(value, "802-11-wireless"), "ssid"), "")
+    if ssid == "" then {path = path, kind = "", name = "", stamp = 0} else {path = path, kind = "wifi", name = ssid, stamp = stamp} end
+  elseif kind == "vpn" or kind == "wireguard" then
+    {path = path, kind = "vpn", name = text_at(conn, "id"), stamp = stamp}
+  else
+    {path = path, kind = "", name = "", stamp = 0}
+  end
+end
+
+fn store_settings(path: string, value: dbus.Value)
+  if known_path(path) then
+    let s = parse_settings(path, value)
+    saved = array.map(saved, fn(x) if x.path == path then s else x end end)
+  end
+end
+
+fn settings_answered(res: Result[[dbus.Value], dbus.Error], path: string)
+  match res
+    Ok(values) => if len(values) > 0 then store_settings(path, values[0]) end
+    Err(_) => ()
+  end
+end
+
+fn fetch(path: string)
+  dbus.call(conn_at(path), "GetSettings", [], fn(res) settings_answered(res, path) end)
+end
+
+fn add_missing(paths: [string], i: int)
+  if i < len(paths) then
+    if not known_path(paths[i]) then
+      saved = array.concat(saved, [{path = paths[i], kind = "", name = "", stamp = 0}])
+      fetch(paths[i])
+    end
+    add_missing(paths, i + 1)
+  end
+end
+
+--- The saved connections, as NetworkManager lists them. Without NetworkManager nothing is kept: no saved connection.
+fn refresh_saved(paths: [string])
+  if not present() then
+    saved = []
+  else
+    saved = array.filter(saved, fn(s) array.contains(paths, s.path) end)
+    add_missing(paths, 0)
+  end
+end
+
+fn connections(): [string]
+  paths_of(settings_at(), "Connections")
+end
+
+--- A saved connection's settings changed: read them again.
+fn updated(sig: dbus.Signal)
+  if known_path(sig.path) then fetch(sig.path) end
+end
+
+--- Follows NetworkManager: the saved connections (the list of the source, also at the start) and their updates. Call it once in
+--- `main`; a reload runs it again, and it sets its handlers and reads again. Before it nothing is read.
+pub fn start(): ()
+  started = true
+  dbus.on_signal({bus = dbus.System, service = "org.freedesktop.NetworkManager", path = "", interface = "org.freedesktop.NetworkManager.Settings.Connection", name = "Updated"},
+    fn(sig) updated(sig) end)
+  -- `on_change` tells only the changes after its registration, so the list is read once first (as `power.kl` does).
+  refresh_saved(connections())
+  shell.on_change(connections, refresh_saved)
+end
+
+-- The tests of the rules.
+
+test "the bars follow the strength: 1 to 24 one bar, 25 to 49 two, 50 to 74 three, 75 and more four, and 0 gives one"
+  assert(bars_of(0) == 1)
+  assert(bars_of(24) == 1)
+  assert(bars_of(25) == 2)
+  assert(bars_of(49) == 2)
+  assert(bars_of(50) == 3)
+  assert(bars_of(74) == 3)
+  assert(bars_of(75) == 4)
+  assert(bars_of(100) == 4)
+end
+
+test "an open network is not secured, a privacy flag or a key management is"
+  assert(not secured_of(0, 0, 0))
+  assert(secured_of(1, 0, 0))
+  assert(secured_of(0, 0x100, 0))
+  assert(secured_of(0, 0, 0x400))
+end
+
+test "OWE is not secured: its RSN bits without another key management"
+  assert(not secured_of(1, 0, 0x800))
+  assert(not secured_of(1, 0, 0x1000))
+  assert(secured_of(1, 0, 0x800 + 0x100))
+end
+
+test "enterprise is the bit 0x200 of WPA or RSN"
+  assert(enterprise_of(0x200, 0))
+  assert(enterprise_of(0, 0x200))
+  assert(not enterprise_of(0, 0x100))
+end
+
+test "a name that two access points share is listed once, with the strongest one"
+  let aps = [{name = "Home", strength = 40, flags = 1, wpa = 0, rsn = 0x100},
+    {name = "Home", strength = 70, flags = 0, wpa = 0, rsn = 0},
+    {name = "Cafe", strength = 55, flags = 0, wpa = 0, rsn = 0}]
+  let merged = strongest(aps)
+  assert(len(merged) == 2)
+  assert(merged[0].name == "Home")
+  assert(merged[0].strength == 70)
+  assert(merged[0].flags == 0)
+  assert(merged[1].name == "Cafe")
+end
+
+test "the networks are sorted: connected or joining first, then known, then bars, then name"
+  let plain = {name = "b", bars = 2, secured = false, enterprise = false, known = false, connected = false, joining = false, supported = true, min_password = 0}
+  let all = [plain, {name = "a", bars = 2, secured = false, enterprise = false, known = false, connected = false, joining = false, supported = true, min_password = 0},
+    {name = "z", bars = 4, secured = false, enterprise = false, known = false, connected = false, joining = false, supported = true, min_password = 0},
+    {name = "k", bars = 1, secured = false, enterprise = false, known = true, connected = false, joining = false, supported = true, min_password = 0},
+    {name = "j", bars = 1, secured = false, enterprise = false, known = false, connected = false, joining = true, supported = true, min_password = 0}]
+  let sorted = sort_networks(all)
+  assert(sorted[0].name == "j")
+  assert(sorted[1].name == "k")
+  assert(sorted[2].name == "z")
+  assert(sorted[3].name == "a")
+  assert(sorted[4].name == "b")
+end
+
+test "the key management follows the flags of the access point: PSK first, then SAE, then enterprise and OWE, and WEP is not supported"
+  assert(key_text(key_of(0, 0, 0)) == "open")
+  assert(key_text(key_of(1, 0, 0x100)) == "wpa-psk")
+  assert(key_text(key_of(1, 0x100, 0)) == "wpa-psk")
+  assert(key_text(key_of(0, 0, 0x500)) == "wpa-psk")
+  assert(key_text(key_of(1, 0, 0x400)) == "sae")
+  assert(key_text(key_of(1, 0, 0x800)) == "owe")
+  assert(key_text(key_of(1, 0, 0x1000)) == "open")
+  assert(key_text(key_of(1, 0x100, 0x200)) == "wpa-psk")
+  assert(key_text(key_of(0, 0x200, 0)) == "unsupported: needs a user name, which is not supported")
+  assert(key_text(key_of(1, 0, 0)) == "unsupported: its encryption is too old")
+end
+
+test "the minimum password is 8 for WPA-PSK, 1 for SAE and 0 without one; enterprise and WEP networks are not supported"
+  assert(min_password_of(key_of(1, 0, 0x100)) == 8)
+  assert(min_password_of(key_of(1, 0, 0x400)) == 1)
+  assert(min_password_of(key_of(0, 0, 0)) == 0)
+  assert(min_password_of(key_of(1, 0, 0x800)) == 0)
+  assert(supported_of(key_of(1, 0, 0x100)))
+  assert(supported_of(key_of(0, 0, 0)))
+  assert(not supported_of(key_of(0, 0x200, 0)))
+  assert(not supported_of(key_of(1, 0, 0)))
+end
+
+test "a state number of an adapter: 10 unmanaged, 30, 110 and 120 idle, 40 to 90 connecting, 100 connected, every other one unavailable"
+  assert(adapter_status(10) == Unmanaged)
+  assert(adapter_status(0) == Unavailable)
+  assert(adapter_status(20) == Unavailable)
+  assert(adapter_status(29) == Unavailable)
+  assert(adapter_status(30) == Idle)
+  assert(adapter_status(31) == Unavailable)
+  assert(adapter_status(110) == Idle)
+  assert(adapter_status(120) == Idle)
+  assert(adapter_status(121) == Unavailable)
+  assert(adapter_status(39) == Unavailable)
+  assert(adapter_status(40) == Connecting)
+  assert(adapter_status(90) == Connecting)
+  assert(adapter_status(91) == Unavailable)
+  assert(adapter_status(99) == Unavailable)
+  assert(adapter_status(100) == Connected)
+  assert(adapter_status(101) == Unavailable)
+  assert(adapter_status(-1) == Unavailable)
+end
+
+test "the band of a frequency: 2.4 GHz under 3000 MHz, 5 GHz under 5925, 6 GHz from there; 0 and a value not read are none"
+  assert(band_of(2412) == Some("2.4 GHz"))
+  assert(band_of(2999) == Some("2.4 GHz"))
+  assert(band_of(3000) == Some("5 GHz"))
+  assert(band_of(5180) == Some("5 GHz"))
+  assert(band_of(5924) == Some("5 GHz"))
+  assert(band_of(5925) == Some("6 GHz"))
+  assert(band_of(5975) == Some("6 GHz"))
+  assert(band_of(0) == None)
+  assert(band_of(-1) == None)
+end
+
+test "a speed in Mbit/s is Some above 0; 0 and a value not read are none"
+  assert(speed_of(1) == Some(1))
+  assert(speed_of(1000) == Some(1000))
+  assert(speed_of(0) == None)
+  assert(speed_of(-1) == None)
+end

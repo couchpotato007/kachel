@@ -76,6 +76,11 @@ pub fn main()
   print("text {shown(dbus.text_of(dbus.bytes_of("héllo🙂")))}")
   print("text {shown(dbus.text_of(dbus.bytes_of("")))}")
   print("length {dbus.bytes_len(dbus.bytes_of("é🙂"))}")
+  -- An address in bytes (#323): 4 bytes are IPv4, 16 bytes IPv6, and any other length is None.
+  assert(dbus.address_text(dbus.bytes_of("\u{1}\u{2}\u{3}\u{4}")) == Some("1.2.3.4"))
+  assert(dbus.address_text(dbus.bytes_of("\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{1}")) == Some("::1"))
+  assert(dbus.address_text(dbus.bytes_of("\u{1}\u{2}\u{3}\u{4}\u{5}")) == None)
+  assert(dbus.address_text(dbus.bytes_of("")) == None)
   -- The kind of an error by its name (ADR 0121): the names of the bus, of a service, of Kachel's own limit and of a policy.
   show_kind("org.freedesktop.DBus.Error.ServiceUnknown")
   show_kind("org.freedesktop.DBus.Error.NameHasNoOwner")

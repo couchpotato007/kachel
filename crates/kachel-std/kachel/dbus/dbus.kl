@@ -413,3 +413,9 @@ fn method_handler(handle: fn(Call) -> Result[[Value], Error]): fn(string, [Value
     end
   end
 end
+
+--- The text of an address in `Bytes`: 4 bytes are an IPv4 address (`192.168.1.5`), 16 bytes an IPv6 address (`::1`), written as
+--- Rust writes them. Any other length is `None`. NetworkManager sends its addresses like this.
+pub fn address_text(b: Bytes): Option[string]
+  if address_ok_raw(b) then Some(address_raw(b)) else None end
+end

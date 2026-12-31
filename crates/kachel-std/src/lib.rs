@@ -142,6 +142,11 @@ pub enum DbusOp {
     Text,
     /// `bytes_raw(text: string): Bytes`: the UTF-8 bytes of the text (#301).
     BytesOf,
+    /// `address_ok_raw(b: Bytes): bool`: whether the payload has the length of an address, 4 (IPv4) or 16 (IPv6) bytes.
+    AddressOk,
+    /// `address_raw(b: Bytes): string`: the text of an address of 4 or 16 bytes, empty for any other length; `address_text`
+    /// asks `address_ok_raw` first.
+    Address,
     /// `property_raw(bus, service, path, interface, name): [a]`: a source, with the value of the property as zero or one
     /// element (#263).
     Property,
@@ -599,6 +604,7 @@ pub const PACKAGES: &[StdPackage] = &[
         path: "kachel/bluetooth",
         files: &[("bluetooth.kl", include_str!("../kachel/bluetooth/bluetooth.kl"))],
     },
+    StdPackage { path: "kachel/network", files: &[("network.kl", include_str!("../kachel/network/network.kl"))] },
     StdPackage { path: "kachel/icons", files: &[("icons.kl", include_str!("../kachel/icons/icons.kl"))] },
     StdPackage { path: "kachel/apps", files: &[("apps.kl", include_str!("../kachel/apps/apps.kl"))] },
     StdPackage { path: "kachel/audio", files: &[("audio.kl", include_str!("../kachel/audio/audio.kl"))] },
@@ -1045,6 +1051,22 @@ pub const INTRINSICS: &[Intrinsic] = &[
         native: Native::Dbus(DbusOp::BytesOf),
         public: false,
         doc: "The UTF-8 bytes of a text, as a `Bytes` value (`bytes_of`).",
+    },
+    Intrinsic {
+        package: "kachel/dbus",
+        name: "address_ok_raw",
+        signature: "fn(Bytes) -> bool",
+        native: Native::Dbus(DbusOp::AddressOk),
+        public: false,
+        doc: "Whether the payload of a `Bytes` value is an address: 4 or 16 bytes (`address_text`).",
+    },
+    Intrinsic {
+        package: "kachel/dbus",
+        name: "address_raw",
+        signature: "fn(Bytes) -> string",
+        native: Native::Dbus(DbusOp::Address),
+        public: false,
+        doc: "The text of an address of 4 or 16 bytes; empty for any other length (`address_text`).",
     },
     Intrinsic {
         package: "std/color",
