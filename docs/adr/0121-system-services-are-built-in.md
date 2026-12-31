@@ -34,6 +34,25 @@ NetworkManager.
 - logind reads its handling of the lid and the power key from a file. A program that wants its own holds logind's block for that key
   (ADR 0116) and acts itself. When the shell ends, the block ends and logind's own rule holds again.
 
+### The pattern of a service (#317)
+`kachel/power`, `kachel/bluetooth` and `kachel/network` look the same from outside:
+- `start()` is called once in `main`; a second call does nothing. Before it the package reads and sends nothing.
+- `available(): bool` tells whether the service is on the bus. Without it every list is empty, every value is `None` or `false`, and nothing is
+  printed.
+- What the service knows is a function without side effects, which a binding follows (`battery()`, `devices()`). An item of a list has its identity as
+  a field, and an action takes that identity.
+- An action has its callback last, `fn(Result[(), Problem]) -> ()`, and runs it exactly once, also when the service is not there or goes.
+- `Problem` is `{kind: Kind, text: string}`. `Kind` is an enum of the package, for the program to match; `text` is one line, fit to show. Every package has
+  `Missing` (no such service), `NotAllowed` (the system or its permissions refuse), `TimedOut` and `Refused` (any other answer), and adds its own.
+- `kachel/dbus` sorts an error once for all of them: `dbus.failure(error)` gives the enum `Failure` with these four.
+- What ends later than its action, such as a connection that fails after it was accepted, is a field or a source of the package, not a second call
+  of the callback.
+- A question to the user (secret, code) is a source that is `Some` while it is open, with functions to answer and to refuse it.
+- Words, warnings, formats of a time and thresholds are program code.
+
+`kachel/power` after #317: `battery()`, `on_battery()`, `profiles()`, `profile()`, `set_profile(name, callback)`, the enum `Step` (`Suspend`, `Hibernate`, `Restart`,
+`PowerOff`) with `can(step)` and `run(step, callback)`. Logging out ends niri and not the machine, so it stays in the program.
+
 ## Alternatives
 - **In Rust:** faster to start and hidden from the reader. Nothing in these services needs it, and a user could no longer read and copy them.
 - **Leaving them in the example:** each shell copies about 2700 lines and fixes the same faults again.
