@@ -1,0 +1,15 @@
+adapter wlan0 idle connection []
+adapter wlan1 idle connection []
+wlan0 joining Shop
+wlan1 joining Cafe
+wlan0 join Shop err Canceled []
+wlan0 disconnect ok
+wlan1 join Cafe ok
+wlan0 joining none
+wlan1 joining none
+wlan0 join again ok
+wlan0 joining Shop
+issue Shop /org/freedesktop/NetworkManager/Devices/1 Password [wrong password]
+wlan1 connect err NotFound [no saved network named Cafe]
+issue Shop /org/freedesktop/NetworkManager/Devices/1 Password [wrong password]
+done

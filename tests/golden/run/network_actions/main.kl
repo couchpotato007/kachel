@@ -1,0 +1,112 @@
+-- The actions of `kachel/network` on a fake NetworkManager (`dbus.json`, `clock.json` with its times): the checks before a call
+-- (not available, a password that does not fit, a network that cannot be joined, no such network, adapter, saved connection or
+-- VPN), a join that connects, a join that is cancelled before its answer, a join that fails with a wrong password (its issue,
+-- which the next action on the adapter clears), disconnect, forget and the Wi-Fi switch. Each step is a `time.after` of `main`.
+import "kachel/network"
+import "std/option"
+import "std/time"
+
+fn kind_text(k: network.Kind): string
+  match k
+    network.Missing => "Missing"
+    network.NotAllowed => "NotAllowed"
+    network.TimedOut => "TimedOut"
+    network.Refused => "Refused"
+    network.NoAdapter => "NoAdapter"
+    network.NotFound => "NotFound"
+    network.Password => "Password"
+    network.Unsupported => "Unsupported"
+    network.Canceled => "Canceled"
+  end
+end
+
+fn outcome(r: Result[(), network.Problem]): string
+  match r
+    Ok(_) => "ok"
+    Err(p) => "err {kind_text(p.kind)} [{p.text}]"
+  end
+end
+
+fn issue_text(i: Option[network.Issue]): string
+  match i
+    Some(x) => "issue {x.subject} {x.adapter} {kind_text(x.problem.kind)} [{x.problem.text}]"
+    None => "issue none"
+  end
+end
+
+fn joining_text(j: Option[string]): string
+  match j
+    Some(name) => "joining {name}"
+    None => "joining none"
+  end
+end
+
+-- The checks before a call: each one is answered at once, with no call sent.
+fn checks()
+  network.join("Shop", "short", fn(r) print("short Shop {outcome(r)}") end)
+  network.join("Office", "password1", fn(r) print("enterprise Office {outcome(r)}") end)
+  network.join("Old", "password1", fn(r) print("old Old {outcome(r)}") end)
+  network.join("Nope", "password1", fn(r) print("unknown Nope {outcome(r)}") end)
+  network.join_on("/org/freedesktop/NetworkManager/Devices/2", "Shop", "password1", fn(r) print("wired Shop {outcome(r)}") end)
+  network.connect("Unknown", fn(r) print("connect Unknown {outcome(r)}") end)
+  network.forget("Unknown", fn(r) print("forget Unknown {outcome(r)}") end)
+  network.disconnect_on("/nope", fn(r) print("disconnect /nope {outcome(r)}") end)
+  network.set_vpn("/org/freedesktop/NetworkManager/Settings/77", true, fn(r) print("vpn Settings/77 {outcome(r)}") end)
+end
+
+-- A join that connects: its device is seen at 40, and it is kept at 100 (the events of dbus.json, at 300 and 400 ms).
+fn first_join()
+  network.join("Shop", "password1", fn(r) print("first Shop {outcome(r)}") end)
+  time.after(20ms, fn() print(joining_text(network.joining())) end)
+end
+
+fn after_first()
+  print(joining_text(network.joining()))
+  print(issue_text(network.issue()))
+end
+
+-- A join that is cancelled before its answer (the answer comes at 50 ms, the cancel at 20 ms): the callback is `Canceled` at once.
+fn cancelled_join()
+  network.join("Shop", "password1", fn(r) print("second Shop {outcome(r)}") end)
+  time.after(20ms, fn() network.cancel_join() end)
+  time.after(100ms, fn() print(joining_text(network.joining())) end)
+end
+
+-- A join with a wrong password: its device fails with reason 7 at 800 ms, and the issue names the adapter.
+fn wrong_password()
+  network.join("Shop", "password2", fn(r) print("third Shop {outcome(r)}") end)
+  time.after(60ms, fn() print(joining_text(network.joining())) end)
+end
+
+fn show_issue()
+  print(issue_text(network.issue()))
+end
+
+fn disconnect_now()
+  network.disconnect(fn(r) print("disconnect {outcome(r)}") end)
+  time.after(50ms, fn() print(issue_text(network.issue())) end)
+end
+
+fn forget_now()
+  network.forget("Home", fn(r) print("forget Home {outcome(r)}") end)
+end
+
+fn wifi_off()
+  network.set_wifi(false, fn(r) print("wifi off {outcome(r)}") end)
+end
+
+pub fn main()
+  network.join("Shop", "password1", fn(r) print("before start Shop {outcome(r)}") end)
+  print("before start available {network.available()}")
+  network.start()
+  time.after(100ms, fn() checks() end)
+  time.after(200ms, fn() first_join() end)
+  time.after(450ms, fn() after_first() end)
+  time.after(500ms, fn() cancelled_join() end)
+  time.after(700ms, fn() wrong_password() end)
+  time.after(850ms, fn() show_issue() end)
+  time.after(900ms, fn() disconnect_now() end)
+  time.after(1000ms, fn() forget_now() end)
+  time.after(1100ms, fn() wifi_off() end)
+  time.after(1200ms, fn() print("done") end)
+end

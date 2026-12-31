@@ -2703,7 +2703,156 @@ fn a_reload_keeps_the_bluetooth_package_working(backend: &str) {
     );
 }
 
+/// A bar of a program that uses `kachel/network` (#323): a click joins `Shop` on the first Wi-Fi adapter and writes the answer
+/// (its clicks, and `ok` or `err`); `main` starts the package, as a page does.
+const NETWORK_BAR: &str = r#"import "kachel/network"
+import "kachel/shell"
+
+fn text_of(r: Result[(), network.Problem]): string
+  match r
+    Ok(_) => "ok"
+    Err(_) => "err"
+  end
+end
+
+component Bar()
+  state clicks = 0
+  state answer = "none"
+  Box {
+    id = "join", width = 300px, height = 30px,
+    on_click = fn()
+      clicks = clicks + 1
+      network.join("Shop", "password1", fn(r) answer = "{clicks} {text_of(r)}" end)
+    end,
+    Text { text = answer },
+  }
+end
+
+pub fn main()
+  network.start()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Bar {})
+end
+"#;
+
+/// The fake NetworkManager of `NETWORK_BAR`: one Wi-Fi adapter with `Shop` (WPA-PSK) around. A join is answered after 50 ms
+/// with the connection `Settings/5`; the adapter is connecting at 150 ms (state 40) and connected at 400 ms (state 100).
+const NETWORK_DBUS: &str = r#"{
+ "services": {
+  "org.freedesktop.NetworkManager": {"bus": "system", "objects": {
+   "/org/freedesktop/NetworkManager": {"org.freedesktop.NetworkManager": {"properties": {"WirelessEnabled": {"Bool": true}, "WirelessHardwareEnabled": {"Bool": true}, "Devices": {"Array": ["o", [{"Path": "/org/freedesktop/NetworkManager/Devices/1"}]]}, "ActiveConnections": {"Array": ["o", []]}, "PrimaryConnectionType": {"Str": ""}}, "methods": {"AddAndActivateConnection": {"answer": [{"Path": "/org/freedesktop/NetworkManager/Settings/5"}, {"Path": "/org/freedesktop/NetworkManager/ActiveConnection/5"}], "after_ms": 50}}}},
+   "/org/freedesktop/NetworkManager/Devices/1": {"org.freedesktop.NetworkManager.Device": {"properties": {"DeviceType": {"UInt32": 2}, "State": {"UInt32": 30}, "ActiveConnection": {"Path": "/"}}, "methods": {"Disconnect": {"answer": []}}}, "org.freedesktop.NetworkManager.Device.Wireless": {"properties": {"AccessPoints": {"Array": ["o", [{"Path": "/org/freedesktop/NetworkManager/AccessPoints/1"}]]}, "ActiveAccessPoint": {"Path": "/"}}}},
+   "/org/freedesktop/NetworkManager/AccessPoints/1": {"org.freedesktop.NetworkManager.AccessPoint": {"properties": {"Ssid": {"Bytes": "U2hvcA=="}, "Strength": {"Byte": 60}, "Flags": {"UInt32": 1}, "WpaFlags": {"UInt32": 0}, "RsnFlags": {"UInt32": 256}}}},
+   "/org/freedesktop/NetworkManager/Settings": {"org.freedesktop.NetworkManager.Settings": {"properties": {"Connections": {"Array": ["o", []]}}}},
+   "/org/freedesktop/NetworkManager/Settings/5": {"org.freedesktop.NetworkManager.Settings.Connection": {"methods": {"Delete": {"answer": []}}}}
+  }}
+ },
+ "events": [
+  {"after_ms": 150, "set": {"service": "org.freedesktop.NetworkManager", "path": "/org/freedesktop/NetworkManager/Devices/1", "interface": "org.freedesktop.NetworkManager.Device", "name": "State", "value": {"UInt32": 40}}},
+  {"after_ms": 150, "signal": {"service": "org.freedesktop.NetworkManager", "path": "/org/freedesktop/NetworkManager/Devices/1", "interface": "org.freedesktop.NetworkManager.Device", "name": "StateChanged", "args": [{"UInt32": 40}, {"UInt32": 30}, {"UInt32": 0}]}},
+  {"after_ms": 400, "set": {"service": "org.freedesktop.NetworkManager", "path": "/org/freedesktop/NetworkManager/Devices/1", "interface": "org.freedesktop.NetworkManager.Device", "name": "State", "value": {"UInt32": 100}}},
+  {"after_ms": 400, "signal": {"service": "org.freedesktop.NetworkManager", "path": "/org/freedesktop/NetworkManager/Devices/1", "interface": "org.freedesktop.NetworkManager.Device", "name": "StateChanged", "args": [{"UInt32": 100}, {"UInt32": 40}, {"UInt32": 0}]}}
+ ]
+}
+"#;
+
+/// The lines of the fake log of `kachel/network` that delete a connection (`Delete` sent to NetworkManager).
+fn network_deletes(dir: &Path) -> Vec<String> {
+    fs::read_to_string(dir.join("network.log"))
+        .unwrap_or_default()
+        .lines()
+        .filter(|line| line.contains("\"method\":\"Delete\""))
+        .map(str::to_string)
+        .collect()
+}
+
+/// A reload of a program that uses `kachel/network` (#323) starts the package again (ADR 0090, point 4 keeps its state but not
+/// the handlers). A join that is open at the reload (answered, its adapter connecting) is undone by the new `start`: NetworkManager
+/// receives `Delete` of its connection. A join that is connected at the reload is kept, and nothing is deleted.
+fn a_reload_keeps_the_network_package_working(backend: &str) {
+    let dir = scratch("network_reload", backend);
+    fs::write(dir.join("dbus.json"), NETWORK_DBUS).expect("the fake D-Bus is written");
+    let shell =
+        Shell::start_with(&dir, NETWORK_BAR, backend, &["--fake", "dbus=dbus.json", "--fake-log", "network.log"]);
+    shell.call("clock.advance", json!({"by": 50}));
+    click_id(&shell, "bar-HEADLESS-1", "join");
+    shell.call("clock.advance", json!({"by": 60}));
+    assert_eq!(shell.texts(), vec!["1 ok".to_string()], "{backend}: the join is answered");
+
+    shell.call("clock.advance", json!({"by": 90}));
+    shell.reload_after(&format!("-- edited\n{NETWORK_BAR}"));
+    shell.call("clock.advance", json!({"by": 10}));
+    let deletes = network_deletes(&dir);
+    assert_eq!(deletes.len(), 1, "{backend}: the open join is undone once: {deletes:?}");
+    assert!(
+        deletes[0].contains("/org/freedesktop/NetworkManager/Settings/5"),
+        "{backend}: the connection of the join: {deletes:?}"
+    );
+
+    click_id(&shell, "bar-HEADLESS-1", "join");
+    shell.call("clock.advance", json!({"by": 60}));
+    assert_eq!(shell.texts(), vec!["2 ok".to_string()], "{backend}: a join after the reload is answered");
+    shell.call("clock.advance", json!({"by": 180}));
+
+    shell.reload_after(&format!("-- edited again\n{NETWORK_BAR}"));
+    shell.call("clock.advance", json!({"by": 10}));
+    assert_eq!(
+        network_deletes(&dir).len(),
+        1,
+        "{backend}: the connected join is kept: nothing is deleted at the second reload"
+    );
+}
+
+/// A bar whose join writes the answer into a program `state`, which a reload keeps (ADR 0053): a callback of the old program
+/// that runs after the reload would show in the bar.
+const NETWORK_LATE_BAR: &str = r#"import "kachel/network"
+import "kachel/shell"
+
+state last = "none"
+
+fn text_of(r: Result[(), network.Problem]): string
+  match r
+    Ok(_) => "ok"
+    Err(_) => "err"
+  end
+end
+
+component Bar()
+  Box {
+    id = "join", width = 300px, height = 30px,
+    on_click = fn()
+      network.join("Shop", "password1", fn(r) last = text_of(r) end)
+    end,
+    Text { text = last },
+  }
+end
+
+pub fn main()
+  network.start()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Bar {})
+end
+"#;
+
+/// A reload while a join is open (#323, F5): the new `start` drops the open calls without running their callbacks, so the
+/// old callback writes nothing into the bar. The fake NetworkManager of `NETWORK_BAR` answers after 300 ms here: a reload
+/// advances the clock by 100 ms, so an answer of 50 ms would come during the reload.
+fn a_reload_drops_the_callback_of_an_open_join(backend: &str) {
+    let dir = scratch("network_reload_open", backend);
+    let slow = NETWORK_DBUS.replace("\"after_ms\": 50}", "\"after_ms\": 300}");
+    assert_ne!(slow, NETWORK_DBUS, "the answer of AddAndActivateConnection is slowed");
+    fs::write(dir.join("dbus.json"), slow).expect("the fake D-Bus is written");
+    let shell =
+        Shell::start_with(&dir, NETWORK_LATE_BAR, backend, &["--fake", "dbus=dbus.json", "--fake-log", "network.log"]);
+    shell.call("clock.advance", json!({"by": 50}));
+    click_id(&shell, "bar-HEADLESS-1", "join");
+    shell.call("clock.advance", json!({"by": 10}));
+    shell.reload_after(&format!("-- edited\n{NETWORK_LATE_BAR}"));
+    shell.call("clock.advance", json!({"by": 300}));
+    assert_eq!(shell.texts(), vec!["none".to_string()], "{backend}: the old callback writes nothing");
+}
+
 on_both_backends!(
+    a_reload_drops_the_callback_of_an_open_join,
+    a_reload_keeps_the_network_package_working,
     a_reload_keeps_the_bluetooth_package_working,
     a_moved_bar_keeps_its_edge_across_a_reload,
     a_bar_the_program_opens_at_top_after_a_move_is_one_bar_at_top,
