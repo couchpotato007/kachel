@@ -1,0 +1,3 @@
+# Without `--fake idle=FILE` the source is never idle, not even after five seconds of the fake clock.
+step:start #idle props.text = "active"
+step:after_5000 #idle props.text = "active"

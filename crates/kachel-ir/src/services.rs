@@ -21,8 +21,8 @@ use crate::{nodes, proc as process, EnumDef, FnId, Panic, Program, Ty};
 use kachel_diag::Span;
 use kachel_rt::{self as rt, Owned};
 use kachel_std::{
-    AppsOp, AudioOp, BrightnessOp, CallsOp, ClipboardOp, CoverOp, DbusOp, FsOp, IconsOp, LockOp, NiriOp, PictureOp,
-    ProcOp, ShellOp, TimeOp,
+    AppsOp, AudioOp, BrightnessOp, CallsOp, ClipboardOp, CoverOp, DbusOp, FsOp, IconsOp, IdleOp, LockOp, NiriOp,
+    PictureOp, ProcOp, ShellOp, TimeOp,
 };
 use niri_ipc::{Action as NiriAction, WorkspaceReferenceArg};
 
@@ -1297,6 +1297,34 @@ pub fn write_clipboard<H: ServiceHost>(h: &mut H) {
             clipboard_value(&sched.clipboard.entries())
         };
         h.state().signals.clone().write(cell, value);
+    }
+}
+
+/// The operations of `kachel/idle` (ADR 0118, #311). `LongerThan` is a source: its cell is opened once for each owner, call
+/// site and time, and a new time opens a source of its own. Its name is `source idle.longer_than(TIME)`.
+pub fn idle_op<H: ServiceHost>(
+    h: &mut H,
+    caller: Caller<'_>,
+    op: IdleOp,
+    args: Vec<Owned>,
+    span: Span,
+) -> Result<Owned, Panic> {
+    match op {
+        IdleOp::LongerThan => {
+            let cell = match open_source(h, caller, &args, span) {
+                Some(cell) => cell,
+                None => {
+                    let ms = crate::idle::watch_ms(args[0].words()[0] as i64);
+                    let value = h.state().sched.borrow().idle.value_of(ms);
+                    let cell = h.state().signals.clone().cell(words::owned_bool(value));
+                    h.state().sched.borrow_mut().idle_open(ms, cell);
+                    let name = format!("source idle.longer_than({})", show_of(&args[0]));
+                    record_source(h, caller, args, span, name, cell);
+                    cell
+                }
+            };
+            read_source(h, cell)
+        }
     }
 }
 

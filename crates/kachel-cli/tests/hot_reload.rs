@@ -810,6 +810,43 @@ fn a_clipboard_is_kept_across_a_reload(backend: &str) {
     assert_eq!(after, json!({"text": "kept"}), "{backend}: the clipboard is still there after the reload");
 }
 
+/// A watch of `kachel/idle` is kept across a reload (ADR 0118, #311): a source of the same time in the new version starts
+/// with the value of the watch, so a text that was idle is still idle after the reload.
+fn an_idle_watch_is_kept_across_a_reload(backend: &str) {
+    let dir = scratch("idle_reload", backend);
+    fs::write(dir.join("idle.json"), r#"{"input_ms": []}"#).expect("the fake idle is written");
+    let program = |version: u32| {
+        format!(
+            r#"import "kachel/shell"
+import "kachel/idle"
+
+pub fn main()
+  shell.bar({{output = "HEADLESS-1", anchor = Top, height = 40px}}, Bar {{}})
+end
+
+fn word(now_idle: bool): string
+  if now_idle then "idle" else "active" end
+end
+
+component Bar()
+  Column {{ align = Stretch,
+    Text {{ id = "idle", text = "2s {{word(idle.longer_than(2s))}}" }},
+  }}
+end
+
+-- version {version}
+"#
+        )
+    };
+    let text = |shell: &Shell| shell.call("tree", json!({})).to_string();
+    let shell = Shell::start_with(&dir, &program(1), backend, &["--fake", "idle=idle.json"]);
+    shell.call("clock.advance", json!({"by": 2500}));
+    assert!(text(&shell).contains("2s idle"), "{backend}: the watch of 2 s is idle at 2500 ms");
+
+    shell.reload_after(&program(2));
+    assert!(text(&shell).contains("2s idle"), "{backend}: the watch is still idle after the reload");
+}
+
 /// Windows of a bar (`bar_body`) and of `shell.window` (`host_body`), in the column of a component each.
 fn windows_shell(bar_body: &str, host_body: &str) -> String {
     let body = format!(
@@ -2535,6 +2572,7 @@ on_both_backends!(
     a_text_field_keeps_its_cursor_across_a_reload,
     an_autofocus_field_takes_the_first_key_and_keeps_its_cursor_across_a_reload,
     a_clipboard_is_kept_across_a_reload,
+    an_idle_watch_is_kept_across_a_reload,
     a_window_keeps_its_surface_its_size_and_its_state_across_a_reload,
     a_state_survives_an_edit_elsewhere,
     a_component_below_a_component_body_if_keeps_its_state_across_an_edit,

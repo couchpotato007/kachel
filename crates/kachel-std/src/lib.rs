@@ -31,6 +31,7 @@ pub enum Native {
     Brightness(BrightnessOp),
     Clipboard(ClipboardOp),
     Lock(LockOp),
+    Idle(IdleOp),
 }
 
 impl Native {
@@ -253,6 +254,13 @@ pub enum ClipboardOp {
     Clear,
     /// `set_limits_raw(entries, total, entry)`: an action that sets the limits and trims the history at once.
     SetLimits,
+}
+
+/// The operations of `kachel/idle` (ADR 0118, #311). `LongerThan` is a source: whether the user has been idle for the time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum IdleOp {
+    /// `longer_than_raw(time: Duration): bool`: a source, whether the user has done nothing for `time`.
+    LongerThan,
 }
 
 /// The operations of `kachel/lock` (ADR 0117, #307). `Claim`, `Check` and `Linger` are actions that work only in `kachel lock` (E0518);
@@ -587,6 +595,7 @@ pub const PACKAGES: &[StdPackage] = &[
     StdPackage { path: "kachel/icons", files: &[("icons.kl", include_str!("../kachel/icons/icons.kl"))] },
     StdPackage { path: "kachel/apps", files: &[("apps.kl", include_str!("../kachel/apps/apps.kl"))] },
     StdPackage { path: "kachel/audio", files: &[("audio.kl", include_str!("../kachel/audio/audio.kl"))] },
+    StdPackage { path: "kachel/idle", files: &[("idle.kl", include_str!("../kachel/idle/idle.kl"))] },
     StdPackage {
         path: "kachel/clipboard",
         files: &[("clipboard.kl", include_str!("../kachel/clipboard/clipboard.kl"))],
@@ -725,6 +734,14 @@ pub const INTRINSICS: &[Intrinsic] = &[
         native: Native::Audio(AudioOp::Set),
         public: false,
         doc: "Sends one set to PipeWire: `what` 0 a volume, 1 a mute (`value` 1.0 or 0.0), 2 the default (`value` 0.0); `id` is the device or stream. The result is `\"\"` or the error text; the package checks the action context.",
+    },
+    Intrinsic {
+        package: "kachel/idle",
+        name: "longer_than_raw",
+        signature: "fn(Duration) -> bool",
+        native: Native::Idle(IdleOp::LongerThan),
+        public: false,
+        doc: "The source of `longer_than`: whether the user has done nothing for the time (ADR 0118). A time under 1 s counts as 1 s.",
     },
     Intrinsic {
         package: "kachel/clipboard",

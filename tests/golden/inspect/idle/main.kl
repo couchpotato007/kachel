@@ -1,0 +1,41 @@
+-- kachel/idle (ADR 0118, #311): the source `idle.longer_than` in a headless run with `--fake idle=idle.json`. Each text shows
+-- whether the user has been idle for its time. The fake's input at 1000 ms and at 6000 ms make every watch false again.
+import "kachel/shell"
+import "kachel/idle"
+
+-- The word of a source's value: `idle` or `active`.
+fn word(now_idle: bool): string
+  if now_idle then "idle" else "active" end
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 240px}, Panel {})
+end
+
+component Panel()
+  state wait = 1s
+  Column { align = Stretch, gap = 0px,
+    -- Two times at once: each has its own source, and the two are watched together.
+    Row { height = 40px,
+      Text { id = "one", text = "1s {word(idle.longer_than(1s))}" },
+    },
+    Row { height = 40px,
+      Text { id = "two", text = "2s {word(idle.longer_than(2s))}" },
+    },
+    -- 0 s counts as 1 s: the same watch as `one`.
+    Row { height = 40px,
+      Text { id = "zero", text = "0s {word(idle.longer_than(0s))}" },
+    },
+    -- A time in a state: when it changes, the source opens with the new time.
+    Row { height = 40px,
+      Text { id = "wait", text = "wait {word(idle.longer_than(wait))}" },
+    },
+    Row { height = 40px,
+      Box {
+        id = "more", width = 300px, height = 40px, padding = 8px, paint = [Fill(#334155ff)],
+        on_click = fn() wait = 3s end,
+        Text { id = "more_label", text = "more" },
+      },
+    },
+  }
+end

@@ -903,6 +903,7 @@ fn fakes_of(run: &ShellRun) -> Result<Fakes, Box<Diagnostic>> {
         fakes.services.real_audio = true;
         fakes.services.real_brightness = true;
         fakes.services.real_clipboard = true;
+        fakes.services.real_idle = true;
     }
     Ok(fakes)
 }
@@ -1678,6 +1679,7 @@ fn fake_options(
     let mut brightness = None;
     let mut brightness_file = None;
     let mut clipboard = None;
+    let mut idle = None;
     for fake in fakes {
         let Some((service, file)) = fake.split_once('=') else {
             return Err(Box::new(driver_error("E0010", format!("`--fake` takes SERVICE=FILE, found `{fake}`"), fake)));
@@ -1731,6 +1733,14 @@ fn fake_options(
             }
             "lock" if lock_allowed => {
                 lock = Some(read_fake_lock(file)?);
+            }
+            "idle" => {
+                let text = std::fs::read_to_string(file).map_err(|e| {
+                    Box::new(driver_error("E0513", format!("cannot read the fake idle file: {e}"), file))
+                })?;
+                let parsed = kachel_ir::idle::parse_fake_idle(&text)
+                    .map_err(|message| Box::new(driver_error("E0513", message, file)))?;
+                idle = Some(parsed);
             }
             "clipboard" => {
                 let text = std::fs::read_to_string(file).map_err(|e| {
@@ -1843,6 +1853,9 @@ fn fake_options(
             clipboard: clipboard.map_or(kachel_ir::clipboard::Backend::None, kachel_ir::clipboard::Backend::Fake),
             clipboard_history: Default::default(),
             real_clipboard: false,
+            idle: idle.map_or(kachel_ir::idle::Backend::None, kachel_ir::idle::Backend::Fake),
+            idle_watches: Vec::new(),
+            real_idle: false,
             lock,
         },
     })

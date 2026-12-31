@@ -821,4 +821,5 @@ Done: #310 (branch `m15-310`): the bar has its own lock screen (`examples/bar/lo
 and locks by the button "Lock" of the control center, `kachel call session lock` and `loginctl lock-session`. `lock.start(program)` is
 new in `kachel/lock`: niri starts the lock, so it outlives the shell. ADR 0117 "Built (#310)", guide `docs/guides/lock.md` ("Locking
 from a shell"); golden `inspect/bar_lock`, `inspect/bar_session`, `inspect/lock_start`, and a nested niri test that kills the bar while
-locked. Next: #311, `kachel/idle`.
+locked. Done: #311, `kachel/idle` with the source `longer_than(time)`, `--fake idle=FILE` and W0031; a
+reload keeps the watches (guide `idle`). Next: #312, the idle stages and "Keep awake" of the bar.
