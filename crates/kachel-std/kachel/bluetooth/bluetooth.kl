@@ -919,7 +919,7 @@ end
 
 --- Ends the actions whose device or adapter is gone, each with its callback once.
 fn prune()
-  if pend_dead() then release_pending() end
+  if pend_dead() or outside_dead() then release_pending() end
   let gone_now = array.filter(works, fn(w) dead(w) end)
   works = array.filter(works, fn(w) not dead(w) end)
   run_gone(gone_now, 0, false)
@@ -967,6 +967,10 @@ fn gone()
   objects = []
   pending = None
   kept = None
+  agent_reg = 0
+  reg_id = reg_id + 1
+  allow_gen = allow_gen + 1
+  finish_allow(Err(missing_problem()))
   let open = works
   works = []
   let ss = searches
@@ -981,7 +985,12 @@ fn bluez_up(): bool
 end
 
 fn bluez_changed(up: bool)
-  if up then fetch_objects() else gone() end
+  if up then
+    fetch_objects()
+    sync_agent()
+  else
+    gone()
+  end
 end
 
 --- The pairing of the old run: its device is cancelled and the agent unregistered, also when BlueZ had not answered the
@@ -989,7 +998,6 @@ end
 fn end_old_pairing()
   if option.is_some(pending) then
     cancel_pairing(pend_of().path)
-    unregister_agent()
   end
 end
 
@@ -1003,9 +1011,13 @@ pub fn start()
   -- Not behind `bluez_up`: a reload runs `main` before the names of the bus are read. A pairing or a search that is still
   -- noted says that BlueZ was there, because `gone` clears both.
   end_old_pairing()
+  allowed = false
+  allow_cb = None
   stop_all(searches, 0)
   pending = None
   kept = None
+  -- Before the check of BlueZ: its names are still empty after a reload, and `gone` would forget the registration unanswered.
+  end_registration()
   searches = []
   waiting = []
   listing = []
@@ -1016,6 +1028,33 @@ pub fn start()
   -- `on_change` tells only the changes after its registration, so the state is read once first.
   if bluez_up() then fetch_objects() else gone() end
   shell.on_change(fn() bluez_up() end, fn(up) bluez_changed(up) end)
+  shell.on_change(fn() paired_from_outside() end, fn(paid) outside_paired(paid) end)
+  shell.on_change(fn() device_states() end, fn(s) watched(s) end)
+end
+
+--- What `start` reads while pairings are allowed: `Blocked`, `Paired` and `Alias` of every device. A property is read once it is
+--- asked for, and its value comes later: a request from outside must find its device read. "" while not allowed.
+fn device_states(): string
+  if allowed then
+    str.join(array.map(all_device_paths(), fn(p) device_state(p) end), ";")
+  else
+    ""
+  end
+end
+
+fn all_device_paths(): [string]
+  array.fold(adapter_paths(), [], fn(acc, a) array.concat(acc, device_paths(a)) end)
+end
+
+fn device_state(p: string): string
+  let blocked = bool_prop(device_at(p), "Blocked")
+  let paired = bool_prop(device_at(p), "Paired")
+  let alias = text_prop(device_at(p), "Alias")
+  "{p} {blocked} {paired} {alias}"
+end
+
+--- Reads the watched state; the value itself is not needed.
+fn watched(s: string)
 end
 
 -- The pairing. One at a time over all adapters. Its callback is an open action (`works`), so the device is busy meanwhile;
@@ -1035,9 +1074,12 @@ end
 
 --- The pairing of ours: its device (`path`), the token of its callback, the code that BlueZ shows (`code`, "" when none),
 --- what the user is asked (`asks`), whether the user refused it, the reason it fails when that is ours
---- (`reason`, "" when none), whether our agent is registered (`registered`) and whether BlueZ has paired the device (`done`:
---- the pairing waits for its connect, and nothing of the user changes it).
-type Pend = {path: string, token: int, code: string, asks: Question, refused: bool, reason: string, registered: bool, done: bool}
+--- (`reason`, "" when none), whether its `Pair` went out (`sent`) and whether BlueZ has paired the device (`done`:
+--- the pairing waits for its connect, and nothing of the user changes it). `outside` is a pairing that another device started:
+--- it has no `Pair`, and `ok` says that the user said yes or typed a code (`asks` is then `Nothing`). `known` says that BlueZ
+--- had the device as paired when the pairing from outside opened: then only the user's yes ends it, not `Paired` alone.
+type Pend = {path: string, token: int, code: string, asks: Question, refused: bool, reason: string, sent: bool, done: bool,
+  outside: bool, ok: bool, known: bool}
 
 --- A pairing that the user can see: its device (`id`), its name, the code of BlueZ, what the user is asked (`asks`) and whether
 --- another device started it (`outside`; false for a pairing of ours, see `pair`).
@@ -1046,6 +1088,12 @@ pub type Pairing = {id: string, name: string, code: string, asks: Question, outs
 state pending: Option[Pend] = None
 state kept: Option[fn(Result[[dbus.Value], dbus.Error]) -> ()] = None
 state ask_id: int = 0
+state outside_id: int = 0
+state allowed: bool = false
+state agent_reg: int = 0
+state reg_id: int = 0
+state allow_gen: int = 0
+state allow_cb: Option[fn(Result[(), Problem]) -> ()] = None
 
 fn agent_path(): string
   "/org/kachel/bluetooth/agent"
@@ -1164,14 +1212,14 @@ fn unanswered(res: Result[[dbus.Value], dbus.Error]): bool
 end
 
 fn empty_pend(): Pend
-  { path = "", token = 0, code = "", asks = Nothing, refused = false, reason = "", registered = false, done = false }
+  { path = "", token = 0, code = "", asks = Nothing, refused = false, reason = "", sent = false, done = false, outside = false, ok = false, known = false }
 end
 
 --- Marks the pairing as paired by BlueZ: it waits for the connect; the agent stays registered until then.
 fn pair_done()
   let p = pend_of()
   pending = Some({path = p.path, token = p.token, code = p.code, asks = p.asks, refused = p.refused, reason = p.reason,
-    registered = p.registered, done = true})
+    sent = p.sent, done = true, outside = p.outside, ok = p.ok, known = p.known})
 end
 
 --- The pairing, or an empty one that nothing reads while there is none.
@@ -1180,11 +1228,11 @@ fn pend_of(): Pend
 end
 
 --- Sets the state of the pairing that runs; nothing when there is none.
-fn put_pend(code: string, asks: Question, refused: bool, reason: string, registered: bool)
+fn put_pend(code: string, asks: Question, refused: bool, reason: string)
   if option.is_some(pending) then
     let p = pend_of()
     pending = Some({path = p.path, token = p.token, code = code, asks = asks, refused = refused, reason = reason,
-      registered = registered, done = p.done})
+      sent = p.sent, done = p.done, outside = p.outside, ok = p.ok, known = p.known})
   end
 end
 
@@ -1225,14 +1273,24 @@ fn unregister_agent()
   dbus.call(manager(), "UnregisterAgent", [dbus.Path(agent_path())], fn(res) ignored(res) end)
 end
 
+--- A reload drops the registration of the old run, sent or not: its answer would go to the old run, which is gone, so
+--- the agent is unregistered now (BlueZ handles the calls in order, so a registration in flight is undone too).
+fn end_registration()
+  if agent_reg != 0 then
+    agent_reg = 0
+    reg_id = reg_id + 1
+    unregister_agent()
+  end
+end
+
 --- The pairing of a device, or None: the pairing of the user, while it is not refused.
 pub fn pairing(): Option[Pairing]
   match pending
     Some(p) =>
-      if p.refused or p.done then
+      if p.refused or p.done or (p.outside and p.ok) then
         None
       else
-        Some({id = p.path, name = text_prop(device_at(p.path), "Alias"), code = p.code, asks = p.asks, outside = false})
+        Some({id = p.path, name = text_prop(device_at(p.path), "Alias"), code = p.code, asks = p.asks, outside = p.outside})
       end
     None => None
   end
@@ -1263,41 +1321,197 @@ fn begin_pair(path: string, a: string, callback: fn(Result[(), Problem]) -> ())
   else
     stop_at(a)
     let t = open_work(path, a, "pair", callback)
-    pending = Some({path = path, token = t, code = "", asks = Nothing, refused = false, reason = "", registered = false,
-      done = false})
-    dbus.serve_on(dbus.System, agent_path(), agent_interface(), agent_later())
-    dbus.call(manager(), "RegisterAgent", [dbus.Path(agent_path()), dbus.Str("KeyboardDisplay")],
-      fn(res) agent_answered(res, t) end)
+    pending = Some({path = path, token = t, code = "", asks = Nothing, refused = false, reason = "", sent = false,
+      done = false, outside = false, ok = false, known = false})
+    sync_agent()
+    if agent_reg == 2 then send_pair() end
   end
 end
 
---- BlueZ answered the registration of our agent: `Pair` goes out after it. A refused registration ends the pairing (without
---- an `UnregisterAgent`, the agent is not ours). A refusal of the user that came meanwhile ends it before `Pair`. An accepted
---- registration of a pairing that ended meanwhile (its device went first) is unregistered at once, when no other pairing runs;
---- while a newer pairing runs, that one unregisters at its end.
-fn agent_answered(res: Result[[dbus.Value], dbus.Error], t: int)
-  if pend_token_is(t) then
-    if accepted_pair(res) then registered_agent(t) else refused_agent(res, t) end
-  elseif accepted_pair(res) and option.is_none(pending) then
+fn outside_pend(path: string): Pend
+  { path = path, token = fresh(), code = "", asks = Nothing, refused = false, reason = "", sent = false, done = false, outside = true,
+    ok = false, known = bool_prop(device_at(path), "Paired") }
+end
+
+--- Whether the pairing that runs was started from outside.
+fn outside_now(): bool
+  match pending
+    Some(p) => p.outside
+    None => false
+  end
+end
+
+--- Whether a request for the device `path` is accepted: the pairing of ours with it, or, from outside, while pairings are
+--- allowed and the device is not blocked and no other pairing runs (or the pairing from outside with it runs).
+fn accepts(path: string): bool
+  match pending
+    Some(p) => if p.outside then p.path == path and not device_blocked(path) else wanted_from(pending, path) end
+    None => allowed and not device_blocked(path)
+  end
+end
+
+--- Whether a request is for the pairing of ours with `path`, and not one from outside.
+fn ours_wanted(path: string): bool
+  not outside_now() and wanted_from(pending, path)
+end
+
+--- A request from outside opens its pairing (when none runs) and gives it a time: 60 s after the last request, the pairing
+--- ends (`quiet`). Each request of the pairing from outside is part of it.
+fn start_outside(path: string)
+  if option.is_none(pending) then
+    pending = Some(outside_pend(path))
+  end
+  if outside_now() then
+    outside_id = outside_id + 1
+    let id = outside_id
+    time.after(60s, fn() quiet(id) end)
+  end
+end
+
+fn quiet(id: int)
+  if outside_now() and id == outside_id then refuse_outside() end
+end
+
+--- The user refuses the pairing from outside (or its time runs out): a question that is open is answered with a refusal;
+--- otherwise the device is told to cancel. Nothing else of ours is left.
+fn refuse_outside()
+  let p = pend_of()
+  let asked = option.is_some(kept)
+  release_pending()
+  if not asked then cancel_pairing(p.path) end
+end
+
+--- Sets the question that is open (`asks`, `code`); a new question is not answered yet (`ok` is false).
+fn put_question(code: string, asks: Question)
+  let p = pend_of()
+  pending = Some({path = p.path, token = p.token, code = code, asks = asks, refused = p.refused, reason = p.reason,
+    sent = p.sent, done = p.done, outside = p.outside, ok = false, known = p.known})
+end
+
+--- Marks the user's yes or code of the pairing (`ok`), so that it is no longer shown.
+fn put_ok()
+  let p = pend_of()
+  pending = Some({path = p.path, token = p.token, code = p.code, asks = p.asks, refused = p.refused, reason = p.reason,
+    sent = p.sent, done = p.done, outside = p.outside, ok = true, known = p.known})
+end
+
+--- Whether the pairing from outside is gone with its device or its adapter.
+fn outside_dead(): bool
+  match pending
+    Some(p) => p.outside and (not has_path(p.path) or owner(p.path) == "")
+    None => false
+  end
+end
+
+--- Whether BlueZ has paired the device of the pairing from outside. It is a source: `start` watches it.
+fn paired_from_outside(): bool
+  match pending
+    Some(p) => p.outside and bool_prop(device_at(p.path), "Paired") and (not p.known or p.ok)
+    None => false
+  end
+end
+
+--- BlueZ paired the device of the pairing from outside: it is trusted when the user said yes or typed a code, or a code was
+--- shown and not refused; it is not connected. Then the pairing is over.
+fn outside_paired(paid: bool)
+  if paid and outside_now() then finish_outside() end
+end
+
+--- The yes of the user (or a code shown and not refused) ends the pairing once BlueZ has paired the device: `ok` is set, and
+--- `Trusted` is sent. The pairing is released when that answer comes, if it still runs, so `AuthorizeService` meanwhile gets its yes.
+fn finish_outside()
+  let p = pend_of()
+  if not p.refused and (p.ok or (p.code != "" and p.asks == Nothing)) then
+    put_ok()
+    trust_only(p.path, p.token)
+  else
+    release_pending()
+  end
+end
+
+fn trust_only(path: string, t: int)
+  dbus.call(properties_at(path), "Set", [dbus.Str("org.bluez.Device1"), dbus.Str("Trusted"), dbus.Variant(dbus.Bool(true))],
+    fn(res) trusted_outside(res, t) end)
+end
+
+fn trusted_outside(res: Result[[dbus.Value], dbus.Error], t: int)
+  ignored(res)
+  if pend_token_is(t) then release_pending() end
+end
+
+--- The agent is registered with BlueZ while something needs it: while the pairing is allowed (`allow_pairing`), or a pairing
+--- runs. It is registered when the need comes and unregistered when the last need goes. `agent_reg` is 0 (none), 1 (the
+--- `RegisterAgent` is sent, its answer waits) or 2 (BlueZ has the agent). So each registration has exactly one `UnregisterAgent`.
+fn agent_needed(): bool
+  allowed or option.is_some(pending)
+end
+
+--- Brings the registration in line with the need: registers when it is needed and not registered, unregisters when it is
+--- registered and no longer needed. A registration in flight is left to its answer, which does the rest.
+fn sync_agent()
+  if agent_needed() then
+    if agent_reg == 0 then register_agent() end
+  elseif agent_reg == 2 then
+    agent_reg = 0
     unregister_agent()
   end
 end
 
-fn refused_agent(res: Result[[dbus.Value], dbus.Error], t: int)
-  match res
-    Ok(_) => ()
-    Err(e) => end_pairing(t, Err(problem(PairingFailed, pair_text(e))))
+fn register_agent()
+  agent_reg = 1
+  reg_id = reg_id + 1
+  let id = reg_id
+  dbus.serve_on(dbus.System, agent_path(), agent_interface(), agent_later())
+  dbus.call(manager(), "RegisterAgent", [dbus.Path(agent_path()), dbus.Str("KeyboardDisplay")],
+    fn(res) agent_answered(id, res) end)
+end
+
+--- BlueZ answered the registration. An accepted one (`AlreadyExists` too) is ours: our pairing goes out its `Pair` now, and
+--- an allowing asks BlueZ for the default agent. A refused one is not retried: it ends our pairing (PairingFailed) and
+--- the allowing (an error), and it leaves no `UnregisterAgent`, as the agent is not ours.
+--- BlueZ answered the registration `id`. An answer to a registration that is no longer the current one (BlueZ went away, or
+--- a reload) changes nothing.
+fn agent_answered(id: int, res: Result[[dbus.Value], dbus.Error])
+  if id == reg_id then registered(res) end
+end
+
+fn registered(res: Result[[dbus.Value], dbus.Error])
+  if accepted_pair(res) then
+    agent_reg = 2
+    if option.is_some(pending) and not pend_of().sent and not outside_now() then send_pair() end
+    if allowed then request_default() end
+    sync_agent()
+  else
+    agent_reg = 0
+    allowed = false
+    refused_agent(res)
+    finish_allow(Err(problem(Refused, "could not allow pairings")))
+    sync_agent()
   end
 end
 
-fn registered_agent(t: int)
-  put_pend(pend_of().code, pend_of().asks, pend_of().refused, pend_of().reason, true)
-  if pend_of().refused then
-    end_pairing(t, pair_answer(Err(rejected()), pend_of().reason))
-  else
-    let path = pend_of().path
-    dbus.call_within(device_at(path), "Pair", [], 90s, fn(res) pair_answered(res, path, t) end)
+fn refused_agent(res: Result[[dbus.Value], dbus.Error])
+  match res
+    Ok(_) => ()
+    Err(e) => if option.is_some(pending) then end_pairing(pend_of().token, Err(problem(PairingFailed, pair_text(e)))) end
   end
+end
+
+--- Sends the `Pair` of our pairing, once. A refusal of the user that came meanwhile ends it before `Pair`, with its reason.
+fn send_pair()
+  let p = pend_of()
+  if p.refused then
+    end_pairing(p.token, pair_answer(Err(rejected()), p.reason))
+  else
+    put_sent()
+    dbus.call_within(device_at(p.path), "Pair", [], 90s, fn(res) pair_answered(res, p.path, p.token) end)
+  end
+end
+
+fn put_sent()
+  let p = pend_of()
+  pending = Some({path = p.path, token = p.token, code = p.code, asks = p.asks, refused = p.refused, reason = p.reason,
+    sent = true, done = p.done, outside = p.outside, ok = p.ok, known = p.known})
 end
 
 --- The answer of `Pair`. A success trusts and connects the device, and its callback waits for the connect; the agent is
@@ -1324,10 +1538,9 @@ end
 
 --- The pairing is no longer ours: the question is refused, and the agent is unregistered when we registered it.
 fn release_pending()
-  let p = pend_of()
   pending = None
   drop_kept()
-  if p.registered then unregister_agent() end
+  if agent_reg == 2 then sync_agent() end
 end
 
 --- Marks the paired device as trusted, then connects it as `connect` does. The device stays paired when the connect fails.
@@ -1344,6 +1557,70 @@ fn trusted(res: Result[[dbus.Value], dbus.Error], path: string, t: int)
   else
     end_pairing(t, Err(unreachable_problem()))
   end
+end
+
+--- Lets other devices pair with this computer: `on` makes the agent of the package the default one of BlueZ, so that a
+--- pairing that another device starts comes here; `off` ends that, and a pairing of ours keeps the agent until it ends. A
+--- program that lets devices find it usually uses this and `set_visible` (#322). The callback runs once. Without BlueZ `on`
+--- is `Missing`; `off` always works. A second `on` while one is open is `Busy`.
+pub fn allow_pairing(on: bool, callback: fn(Result[(), Problem]) -> ()): ()
+  if not on then
+    stop_allowing()
+    callback(Ok(()))
+  elseif not available() then
+    callback(Err(missing_problem()))
+  elseif option.is_some(allow_cb) then
+    callback(Err(busy_problem()))
+  else
+    allowed = true
+    allow_gen = allow_gen + 1
+    allow_cb = Some(callback)
+    sync_agent()
+    if agent_reg == 2 then request_default() end
+  end
+end
+
+--- Ends the allowing, also while BlueZ is away: it must not come back with BlueZ.
+fn stop_allowing()
+  allowed = false
+  finish_allow(Err(problem(Refused, "could not allow pairings")))
+  if outside_now() and not pend_of().ok then refuse_outside() end
+  sync_agent()
+end
+
+--- Whether pairings from outside are allowed. A reload and a failed allowing end it; when BlueZ goes away the wish stays, and
+--- the agent is registered again when it comes back.
+pub fn pairing_allowed(): bool
+  allowed
+end
+
+fn request_default()
+  let n = allow_gen
+  dbus.call(manager(), "RequestDefaultAgent", [dbus.Path(agent_path())], fn(res) default_answered(n, res) end)
+end
+
+--- BlueZ answered the default agent of the allowing `n`: it is done when accepted and still wanted. An answer of an earlier
+--- allowing changes nothing. A refusal ends the allowing, and the agent unless a pairing of ours needs it.
+fn default_answered(n: int, res: Result[[dbus.Value], dbus.Error])
+  if n == allow_gen then
+    if accepted_pair(res) and allowed then
+      finish_allow(Ok(()))
+    else
+      allowed = false
+      sync_agent()
+      finish_allow(Err(problem(Refused, "could not allow pairings")))
+    end
+  end
+end
+
+--- Runs the callback of an open allowing once with `res`; nothing when none is open.
+fn finish_allow(res: Result[(), Problem])
+  let cb = option.unwrap_or(allow_cb, allow_ignored)
+  allow_cb = None
+  cb(res)
+end
+
+fn allow_ignored(res: Result[(), Problem])
 end
 
 --- Whether a question is answered by `confirm`: the code to compare, or yes or no without a code.
@@ -1363,7 +1640,8 @@ pub fn confirm()
     let answer = kept_answer()
     kept = None
     let p = pend_of()
-    put_pend("", Nothing, p.refused, p.reason, p.registered)
+    put_pend("", Nothing, p.refused, p.reason)
+    put_ok()
     answer(Ok([]))
   end
 end
@@ -1390,7 +1668,8 @@ fn typed(problem_text: string, value: dbus.Value): Result[(), Problem]
     let answer = kept_answer()
     kept = None
     let p = pend_of()
-    put_pend("", Nothing, p.refused, p.reason, p.registered)
+    put_pend("", Nothing, p.refused, p.reason)
+    put_ok()
     answer(Ok([value]))
     Ok(())
   end
@@ -1400,10 +1679,12 @@ end
 --- the device is told to cancel. The reason of the pairing is `the pairing was refused`; the callback runs once, when BlueZ
 --- answers `Pair`.
 pub fn refuse()
-  if option.is_some(pending) and not pend_of().refused and not pend_of().done then
+  if outside_now() then
+    refuse_outside()
+  elseif option.is_some(pending) and not pend_of().refused and not pend_of().done then
     let p = pend_of()
     let asked = option.is_some(kept)
-    put_pend(p.code, p.asks, true, user_refused(), p.registered)
+    put_pend(p.code, p.asks, true, user_refused())
     drop_kept()
     if not asked then cancel_pairing(p.path) end
   end
@@ -1413,11 +1694,15 @@ end
 --- refused, the pairing is cancelled, and the reason is kept for its callback.
 fn nobody(id: int)
   if option.is_some(kept) and option.is_some(pending) and id == ask_id then
-    let p = pend_of()
-    drop_kept()
-    put_pend("", Nothing, p.refused, no_answer(p.asks), p.registered)
-    cancel_pairing(p.path)
+    if outside_now() then refuse_outside() else nobody_of_ours() end
   end
+end
+
+fn nobody_of_ours()
+  let p = pend_of()
+  drop_kept()
+  put_pend("", Nothing, p.refused, no_answer(p.asks))
+  cancel_pairing(p.path)
 end
 
 --- The reason of a question that nobody answered.
@@ -1430,7 +1715,7 @@ fn question_gone()
   if option.is_some(kept) then
     drop_kept()
     let p = pend_of()
-    put_pend("", Nothing, p.refused, p.reason, p.registered)
+    put_pend("", Nothing, p.refused, p.reason)
   end
 end
 
@@ -1460,7 +1745,9 @@ fn agent_release(c: dbus.Call): Result[[dbus.Value], dbus.Error]
 end
 
 fn display_pin(c: dbus.Call): Result[[dbus.Value], dbus.Error]
-  if wanted_from(pending, arg_text(c, 0)) then
+  let path = arg_text(c, 0)
+  if accepts(path) then
+    start_outside(path)
     show_code(arg_text(c, 1))
     Ok([])
   else
@@ -1469,7 +1756,9 @@ fn display_pin(c: dbus.Call): Result[[dbus.Value], dbus.Error]
 end
 
 fn display_passkey(c: dbus.Call): Result[[dbus.Value], dbus.Error]
-  if wanted_from(pending, arg_text(c, 0)) then
+  let path = arg_text(c, 0)
+  if accepts(path) then
+    start_outside(path)
     show_code(six(arg_int(c, 1)))
     Ok([])
   else
@@ -1482,37 +1771,43 @@ end
 fn show_code(code: string)
   let p = pend_of()
   if option.is_some(pending) and p.code == "" then
-    put_pend(code, p.asks, p.refused, p.reason, p.registered)
+    put_pend(code, p.asks, p.refused, p.reason)
   end
 end
 
 fn agent_cancel(c: dbus.Call): Result[[dbus.Value], dbus.Error]
-  question_gone()
+  if outside_now() then release_pending() else question_gone() end
   Ok([])
 end
 
 fn request_confirmation(c: dbus.Call, answer: fn(Result[[dbus.Value], dbus.Error]) -> ())
-  if option.is_some(kept) or pend_of().done or not wanted_from(pending, arg_text(c, 0)) then
+  let path = arg_text(c, 0)
+  if option.is_some(kept) or pend_of().done or not accepts(path) then
     answer(Err(rejected()))
   else
+    start_outside(path)
     ask(ConfirmCode, six(arg_int(c, 1)), answer, 30s)
   end
 end
 
 --- BlueZ asks for a PIN of the device of the user: the answer waits for the user, who types it (`enter`), for 55 s.
 fn request_pin(c: dbus.Call, answer: fn(Result[[dbus.Value], dbus.Error]) -> ())
-  if option.is_some(kept) or pend_of().done or not wanted_from(pending, arg_text(c, 0)) then
+  let path = arg_text(c, 0)
+  if option.is_some(kept) or pend_of().done or not accepts(path) then
     answer(Err(rejected()))
   else
+    start_outside(path)
     ask(TypePin, "", answer, 55s)
   end
 end
 
 --- BlueZ asks for a passkey of the device of the user: the answer waits for the user, who types it (`enter`), for 55 s.
 fn request_passkey(c: dbus.Call, answer: fn(Result[[dbus.Value], dbus.Error]) -> ())
-  if option.is_some(kept) or pend_of().done or not wanted_from(pending, arg_text(c, 0)) then
+  let path = arg_text(c, 0)
+  if option.is_some(kept) or pend_of().done or not accepts(path) then
     answer(Err(rejected()))
   else
+    start_outside(path)
     ask(TypePasskey, "", answer, 55s)
   end
 end
@@ -1522,22 +1817,35 @@ fn ask(q: Question, code: string, answer: fn(Result[[dbus.Value], dbus.Error]) -
   ask_id = ask_id + 1
   let id = ask_id
   kept = Some(answer)
-  let p = pend_of()
-  put_pend(code, q, p.refused, p.reason, p.registered)
+  put_question(code, q)
   time.after(wait, fn() nobody(id) end)
 end
 
 fn request_authorization(c: dbus.Call, answer: fn(Result[[dbus.Value], dbus.Error]) -> ())
-  if wanted_from(pending, arg_text(c, 0)) then
+  let path = arg_text(c, 0)
+  if ours_wanted(path) then
     answer(Ok([]))
-  else
+  elseif option.is_some(kept) or not accepts(path) then
     answer(Err(rejected()))
+  else
+    start_outside(path)
+    ask(Allow, "", answer, 30s)
   end
 end
 
+--- Whether the user said yes to the pairing from outside with `path`: BlueZ may then give the service to the device.
+fn outside_yes(path: string): bool
+  match pending
+    Some(p) => p.outside and p.ok and p.path == path
+    None => false
+  end
+end
+
+--- BlueZ asks whether a device may use a service. Yes for our pairing with it, for the pairing from outside that the user
+--- said yes to, and for a paired device with an open action of ours (our connect). Any other device gets no.
 fn authorize_service(c: dbus.Call, answer: fn(Result[[dbus.Value], dbus.Error]) -> ())
   let path = arg_text(c, 0)
-  if wanted_from(pending, path) or bool_prop(device_at(path), "Paired") then
+  if ours_wanted(path) or outside_yes(path) or (is_busy(path) and bool_prop(device_at(path), "Paired")) then
     answer(Ok([]))
   else
     answer(Err(rejected()))
@@ -1837,27 +2145,27 @@ end
 
 test "a request is for the pairing of the user: its device, only while it is not refused and no reason ends it"
   let p = Some({path = "/org/bluez/hci0/dev_AA", token = 1, code = "", asks = Nothing, refused = false, reason = "",
-    registered = true, done = false})
+    sent = true, done = false, outside = false, ok = false, known = false})
   assert(wanted_from(p, "/org/bluez/hci0/dev_AA"))
   assert(not wanted_from(p, "/org/bluez/hci0/dev_BB"))
   assert(not wanted_from(None, "/org/bluez/hci0/dev_AA"))
   let refused = Some({path = "/org/bluez/hci0/dev_AA", token = 1, code = "", asks = Nothing, refused = true, reason = "",
-    registered = true, done = false})
+    sent = true, done = false, outside = false, ok = false, known = false})
   assert(not wanted_from(refused, "/org/bluez/hci0/dev_AA"))
   let failed = Some({path = "/org/bluez/hci0/dev_AA", token = 1, code = "", asks = Nothing, refused = false,
-    reason = "nobody confirmed the code", registered = true, done = false})
+    reason = "nobody confirmed the code", sent = true, done = false, outside = false, ok = false, known = false})
   assert(not wanted_from(failed, "/org/bluez/hci0/dev_AA"))
 end
 
 test "a pairing that the user refused, or that has a reason of ours, is too late to keep when BlueZ pairs the device anyway"
   assert(not too_late({path = "/org/bluez/hci0/dev_AA", token = 1, code = "", asks = Nothing, refused = false, reason = "",
-    registered = true, done = false}))
+    sent = true, done = false, outside = false, ok = false, known = false}))
   assert(too_late({path = "/org/bluez/hci0/dev_AA", token = 1, code = "", asks = Nothing, refused = true, reason = "",
-    registered = true, done = false}))
+    sent = true, done = false, outside = false, ok = false, known = false}))
   assert(too_late({path = "/org/bluez/hci0/dev_AA", token = 1, code = "", asks = Nothing, refused = false,
-    reason = "nobody confirmed the code", registered = true, done = false}))
+    reason = "nobody confirmed the code", sent = true, done = false, outside = false, ok = false, known = false}))
   assert(too_late({path = "/org/bluez/hci0/dev_AA", token = 1, code = "", asks = Nothing, refused = false,
-    reason = "nobody typed the code", registered = true, done = false}))
+    reason = "nobody typed the code", sent = true, done = false, outside = false, ok = false, known = false}))
 end
 
 test "AlreadyExists of Pair is a paired device; another refusal is not, and no answer is cancelled"

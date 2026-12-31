@@ -636,6 +636,9 @@
        },
        "UnregisterAgent": {
         "answer": []
+       },
+       "RequestDefaultAgent": {
+        "answer": []
        }
       }
      }
@@ -1004,6 +1007,98 @@
   {
    "after_ms": 51800,
    "stop": "org.bluez"
+  },
+  {
+   "after_ms": 52000,
+   "start": "org.bluez"
+  },
+  {
+   "after_ms": 52500,
+   "call": {
+    "bus": "system",
+    "path": "/org/kachel/bluetooth/agent",
+    "interface": "org.bluez.Agent1",
+    "method": "RequestConfirmation",
+    "args": [
+     {
+      "Path": "/org/bluez/hci0/dev_GG"
+     },
+     {
+      "UInt32": 654321
+     }
+    ]
+   }
+  },
+  {
+   "after_ms": 54000,
+   "call": {
+    "bus": "system",
+    "path": "/org/kachel/bluetooth/agent",
+    "interface": "org.bluez.Agent1",
+    "method": "RequestConfirmation",
+    "args": [
+     {
+      "Path": "/org/bluez/hci0/dev_CC"
+     },
+     {
+      "UInt32": 246810
+     }
+    ]
+   }
+  },
+  {
+   "after_ms": 55000,
+   "call": {
+    "bus": "system",
+    "path": "/org/kachel/bluetooth/agent",
+    "interface": "org.bluez.Agent1",
+    "method": "Cancel",
+    "args": []
+   }
+  },
+  {
+   "after_ms": 56000,
+   "call": {
+    "bus": "system",
+    "path": "/org/kachel/bluetooth/agent",
+    "interface": "org.bluez.Agent1",
+    "method": "DisplayPasskey",
+    "args": [
+     {
+      "Path": "/org/bluez/hci0/dev_HH"
+     },
+     {
+      "UInt32": 42
+     },
+     {
+      "UInt16": 0
+     }
+    ]
+   }
+  },
+  {
+   "after_ms": 58000,
+   "call": {
+    "bus": "system",
+    "path": "/org/kachel/bluetooth/agent",
+    "interface": "org.bluez.Agent1",
+    "method": "Cancel",
+    "args": []
+   }
+  },
+  {
+   "after_ms": 59000,
+   "call": {
+    "bus": "system",
+    "path": "/org/kachel/bluetooth/agent",
+    "interface": "org.bluez.Agent1",
+    "method": "RequestAuthorization",
+    "args": [
+     {
+      "Path": "/org/bluez/hci0/dev_HH"
+     }
+    ]
+   }
   }
  ]
 }

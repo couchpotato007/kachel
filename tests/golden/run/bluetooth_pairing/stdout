@@ -34,3 +34,11 @@ pairing none
 pairing Lamp code [123123] asks ConfirmCode
 pair Lamp err Missing no Bluetooth adapter
 pairing none
+allow ok
+pairing Phone code [246810] asks ConfirmCode
+pairing none
+pairing none
+pairing Watch code [000042] asks Nothing
+stop ok
+pairing none
+pairing none

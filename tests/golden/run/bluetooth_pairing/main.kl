@@ -6,7 +6,7 @@ import "std/time"
 -- printed. The scenarios: a confirmation, a refusal, a question without an answer, a request of another device (refused), a
 -- passkey, a PIN that the user types (an invalid one is refused), a cancel by the device, a device that goes during its question (its callback runs at
 -- once, Unreachable), a request after the pairing (refused), a second `pair` while one runs (Busy, no call), a pairing on the
--- second adapter (hci1), and BlueZ that goes during a question (Missing, once).
+-- second adapter (hci1), and BlueZ that goes during a question (Missing, once), and requests from outside (#322, scenario 11).
 
 fn kind_text(k: bluetooth.Kind): string
   match k
@@ -102,4 +102,17 @@ pub fn main()
   time.after(ms(51000), fn() pair(dev("LL"), "Lamp") end)
   time.after(ms(51500), fn() show() end)
   time.after(ms(52000), fn() show() end)
+  -- 11. from outside (#322): a request while pairings are not allowed is refused silently; allowed, a device's confirmation is
+  -- shown and yes is sent; BlueZ's cancel ends that pairing; a passkey shown from outside is shown with no question; allowing
+  -- switched off; BlueZ's cancel ends it; a request after it is refused silently. (The trust after `Paired` is a test on the
+  -- private bus: this fake does not change the properties that it signals.)
+  time.after(ms(53000), fn() bluetooth.allow_pairing(true, fn(r) print("allow {outcome(r)}") end) end)
+  time.after(ms(54200), fn() show() end)
+  time.after(ms(54500), fn() bluetooth.confirm() end)
+  time.after(ms(54600), fn() show() end)
+  time.after(ms(55200), fn() show() end)
+  time.after(ms(56200), fn() show() end)
+  time.after(ms(57000), fn() bluetooth.allow_pairing(false, fn(r) print("stop {outcome(r)}") end) end)
+  time.after(ms(58200), fn() show() end)
+  time.after(ms(59500), fn() show() end)
 end

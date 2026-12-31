@@ -72,6 +72,13 @@ struct Bluez {
     registrations: Vec<String>,
     /// The unique name of the caller of each `UnregisterAgent`, in order.
     unregistrations: Vec<String>,
+    /// The unique name of the fake BlueZ on the bus: a test calls it when BlueZ has given up its well-known name (#322).
+    own_name: Option<String>,
+    /// The unique name of the caller of each `RequestDefaultAgent` (#322: a pairing from outside needs the default agent).
+    defaults: Vec<String>,
+    /// What the agent answers to each request that BlueZ makes on its own for a device that is not ours (`FromOutside`), in
+    /// order: the method and the answer, `Ok`, the error name, or the code that the agent got (#322).
+    outside_answers: Vec<String>,
     /// The answer of the agent to each `RequestConfirmation`: `Ok`, or the name of the error it returned.
     answers: Vec<String>,
     /// The devices of each `CancelPairing`, in order.
@@ -80,6 +87,14 @@ struct Bluez {
     register_delay_ms: u64,
     /// Set by a test: `RegisterAgent` first says that the phone is gone (`InterfacesRemoved`), before its answer.
     register_vanish: bool,
+    /// Set by a test: `RegisterAgent` is refused with an error (#322, run b, point 4).
+    fail_register: bool,
+    /// Set by a test: `RequestDefaultAgent` is refused with an error (#322, run b, point 4).
+    fail_default: bool,
+    /// Set by a test: `RequestDefaultAgent` waits this long before BlueZ answers it (0: at once).
+    default_delay_ms: u64,
+    /// Set by a test: `RegisterAgent` is answered after this many ms, on a thread of its own: the fake goes on meanwhile.
+    register_later_ms: u64,
     /// Set by a test: `Pair` asks the agent for this: `RequestConfirmation` (the default), `RequestPinCode` or
     /// `RequestPasskey` (#322).
     ask_with: String,
@@ -243,6 +258,7 @@ fn serve_bluez(address: String, shared: Shared) {
                 )
                 .await
                 .expect("BlueZ owns its name");
+            shared.lock().expect("the state is free").own_name = connection.unique_name().map(|n| n.to_string());
             ready.send(()).expect("the test waits for BlueZ");
             let mut stream = MessageStream::from(&connection);
             while let Some(Ok(message)) = poll_fn(|cx| Pin::new(&mut stream).poll_next(cx)).await {
@@ -271,20 +287,34 @@ async fn handle(connection: &Connection, shared: &Shared, message: zbus::Message
         ("org.bluez.AgentManager1", "RegisterAgent") => {
             let (agent_path, capability): (OwnedObjectPath, String) =
                 message.body().deserialize().expect("RegisterAgent takes (o, s)");
-            let (delay, vanish) = {
+            let (delay, vanish, later, fail) = {
                 let mut bluez = shared.lock().expect("the state is free");
                 bluez.agent = Some((sender.clone(), agent_path.to_string(), capability));
                 bluez.registrations.push(sender);
                 bluez.calls.push("RegisterAgent".into());
-                (bluez.register_delay_ms, bluez.register_vanish)
+                (bluez.register_delay_ms, bluez.register_vanish, bluez.register_later_ms, bluez.fail_register)
             };
             if vanish {
                 emit_removed(connection, PHONE).await;
             }
-            if delay > 0 {
-                thread::sleep(Duration::from_millis(delay));
+            if fail {
+                connection
+                    .reply_error(&header, "org.bluez.Error.Failed", &"refused by the test")
+                    .await
+                    .expect("the error is sent");
+            } else if later > 0 {
+                let (connection, owned) = (connection.clone(), message.clone());
+                thread::spawn(move || {
+                    thread::sleep(Duration::from_millis(later));
+                    let header = owned.header();
+                    zbus::block_on(connection.reply(&header, &())).expect("RegisterAgent is answered");
+                });
+            } else {
+                if delay > 0 {
+                    thread::sleep(Duration::from_millis(delay));
+                }
+                connection.reply(&header, &()).await.expect("RegisterAgent is answered");
             }
-            connection.reply(&header, &()).await.expect("RegisterAgent is answered");
         }
         ("org.kachel.Test", "Vanish") => {
             // The test takes the phone away from BlueZ, as BlueZ does when the device goes.
@@ -298,6 +328,29 @@ async fn handle(connection: &Connection, shared: &Shared, message: zbus::Message
                 message.body().deserialize().expect("Change takes (s, s, v)");
             connection.reply(&header, &()).await.expect("Change is answered");
             apply_property(connection, shared, &path, &iface, &name, prop_of(value)).await;
+        }
+        ("org.kachel.Test", "FromOutside") => {
+            // BlueZ calls the agent on its own, for a device that is not ours (#322): the method and the device.
+            let (method, device): (String, OwnedObjectPath) =
+                message.body().deserialize().expect("FromOutside takes (s, o)");
+            connection.reply(&header, &()).await.expect("FromOutside is answered");
+            let agent = shared.lock().expect("the state is free").agent.clone();
+            match agent {
+                Some((unique, agent_path, _capability)) => {
+                    let (connection, shared) = (connection.clone(), shared.clone());
+                    thread::spawn(move || {
+                        zbus::block_on(answer_outside(
+                            &connection,
+                            &shared,
+                            unique,
+                            agent_path,
+                            method,
+                            device.to_string(),
+                        ))
+                    });
+                }
+                None => shared.lock().expect("the state is free").outside_answers.push(format!("{method} no agent")),
+            }
         }
         ("org.kachel.Test", "CancelAgent") => {
             // BlueZ cancels the pairing at the agent: its `Cancel` is sent to the agent that is registered (#322).
@@ -327,6 +380,34 @@ async fn handle(connection: &Connection, shared: &Shared, message: zbus::Message
             }
             connection.reply(&header, &()).await.expect("DisplayPasskeyAgent is answered");
         }
+        ("org.kachel.Test", "Leave") => {
+            // BlueZ goes away from the bus: it gives up its name (#322, the BlueZ-away tests).
+            connection
+                .call_method(
+                    Some("org.freedesktop.DBus"),
+                    "/org/freedesktop/DBus",
+                    Some("org.freedesktop.DBus"),
+                    "ReleaseName",
+                    &(BLUEZ,),
+                )
+                .await
+                .expect("the name is released");
+            connection.reply(&header, &()).await.expect("Leave is answered");
+        }
+        ("org.kachel.Test", "Return") => {
+            // BlueZ comes back on the bus with its name.
+            connection
+                .call_method(
+                    Some("org.freedesktop.DBus"),
+                    "/org/freedesktop/DBus",
+                    Some("org.freedesktop.DBus"),
+                    "RequestName",
+                    &(BLUEZ, 0u32),
+                )
+                .await
+                .expect("the name is requested");
+            connection.reply(&header, &()).await.expect("Return is answered");
+        }
         ("org.kachel.Test", "Gone") => {
             // BlueZ takes the adapter away: its interface is removed, as BlueZ does when an adapter goes (#321).
             emit_removed_iface(connection, &path, "org.bluez.Adapter1").await;
@@ -337,6 +418,25 @@ async fn handle(connection: &Connection, shared: &Shared, message: zbus::Message
             let (iface, name): (String, String) = message.body().deserialize().expect("Invalidate takes (s, s)");
             connection.reply(&header, &()).await.expect("Invalidate is answered");
             apply_property(connection, shared, &path, &iface, &name, Prop::Absent).await;
+        }
+        ("org.bluez.AgentManager1", "RequestDefaultAgent") => {
+            let (fail, delay) = {
+                let mut bluez = shared.lock().expect("the state is free");
+                bluez.defaults.push(sender);
+                bluez.calls.push("RequestDefaultAgent".into());
+                (bluez.fail_default, bluez.default_delay_ms)
+            };
+            if fail {
+                connection
+                    .reply_error(&header, "org.bluez.Error.Failed", &"refused by the test")
+                    .await
+                    .expect("the error is sent");
+            } else {
+                if delay > 0 {
+                    thread::sleep(Duration::from_millis(delay));
+                }
+                connection.reply(&header, &()).await.expect("RequestDefaultAgent is answered");
+            }
         }
         ("org.bluez.AgentManager1", "UnregisterAgent") => {
             {
@@ -494,6 +594,69 @@ async fn emit_removed_iface(connection: &Connection, path: &str, iface: &str) {
         .emit_signal(None::<&str>, "/", "org.freedesktop.DBus.ObjectManager", "InterfacesRemoved", &body)
         .await
         .expect("the signal is sent");
+}
+
+/// Calls the agent of the package for `device` as BlueZ does for a device that is not ours (#322), and records the answer.
+/// A code that the user types is answered later, so this runs on a thread of its own.
+async fn answer_outside(
+    connection: &Connection,
+    shared: &Shared,
+    unique: String,
+    agent_path: String,
+    method: String,
+    device: String,
+) {
+    let device_path = ObjectPath::try_from(device.as_str()).expect("a path");
+    let (to, at) = (unique.as_str(), agent_path.as_str());
+    let answer: Result<String, zbus::Error> = match method.as_str() {
+        "RequestPinCode" => connection
+            .call_method(Some(to), at, Some(AGENT_IFACE), "RequestPinCode", &(device_path,))
+            .await
+            .map(|reply| {
+                let pin: String = reply.body().deserialize().expect("RequestPinCode gives a string");
+                shared.lock().expect("the state is free").typed.push(format!("pin {pin}"));
+                format!("pin {pin}")
+            }),
+        "RequestPasskey" => connection
+            .call_method(Some(to), at, Some(AGENT_IFACE), "RequestPasskey", &(device_path,))
+            .await
+            .map(|reply| {
+                let passkey: u32 = reply.body().deserialize().expect("RequestPasskey gives a u32");
+                shared.lock().expect("the state is free").typed.push(format!("passkey {passkey}"));
+                format!("passkey {passkey}")
+            }),
+        "RequestConfirmation" => connection
+            .call_method(Some(to), at, Some(AGENT_IFACE), "RequestConfirmation", &(device_path, PASSKEY))
+            .await
+            .map(|_| "Ok".to_string()),
+        "RequestAuthorization" => connection
+            .call_method(Some(to), at, Some(AGENT_IFACE), "RequestAuthorization", &(device_path,))
+            .await
+            .map(|_| "Ok".to_string()),
+        "DisplayPasskey" => connection
+            .call_method(Some(to), at, Some(AGENT_IFACE), "DisplayPasskey", &(device_path, 42u32, 0u16))
+            .await
+            .map(|_| "shown".to_string()),
+        "AuthorizeService" => connection
+            .call_method(
+                Some(to),
+                at,
+                Some(AGENT_IFACE),
+                "AuthorizeService",
+                &(device_path, "0000111e-0000-1000-8000-00805f9b34fb"),
+            )
+            .await
+            .map(|_| "Ok".to_string()),
+        "Cancel" => {
+            connection.call_method(Some(to), at, Some(AGENT_IFACE), "Cancel", &()).await.map(|_| "Ok".to_string())
+        }
+        other => panic!("no request `{other}` from outside"),
+    };
+    let text = match answer {
+        Ok(text) => text,
+        Err(error) => error_name(error),
+    };
+    shared.lock().expect("the state is free").outside_answers.push(format!("{method} {text}"));
 }
 
 /// `Pair` of the fake device: the agent of the caller is asked for the passkey, and the answer decides. Ok pairs the
@@ -1579,4 +1742,935 @@ end
     .expect("Change is answered");
     line(&lines, "device Mobile blocked true");
     assert!(shared.lock().expect("the state is free").sets.is_empty(), "no Set of the program");
+}
+
+/// A program of the package with no question of its own (`ACTION` is `print`): `main` is `body`, given as its statements.
+fn main_program(body: &str) -> String {
+    format!("{}\npub fn main()\n{body}end\n", NEW_HEADER.replace("ACTION", "print(\"no action\")"))
+}
+
+/// Allowing a pairing from outside (#322, run b): the agent is registered, asked to be the default one, and unregistered
+/// once when the allowing is switched off again.
+#[test]
+fn allowing_registers_the_default_agent_and_switching_it_off_unregisters_once() {
+    let body = "  bluetooth.start()\n  print(\"before {bluetooth.pairing_allowed()}\")\n  \
+        time.after(ms(300), fn() bluetooth.allow_pairing(true, fn(r) print(\"allow {outcome(r)}\") end) end)\n  \
+        time.after(ms(400), fn() print(\"allowed {bluetooth.pairing_allowed()}\") end)\n  \
+        time.after(ms(600), fn() bluetooth.allow_pairing(false, fn(r) print(\"stop {outcome(r)}\") end) end)\n  \
+        time.after(ms(900), fn() print(\"done\") end)\n";
+    let (bus, shared, _client, dir) = setup_new("allow_on_off", &main_program(body));
+    let (_program, lines) = run_streaming_on(&dir, &bus.address, &bus.address, &["--headless"]);
+    line(&lines, "before false");
+    line(&lines, "allow ok");
+    line(&lines, "allowed true");
+    line(&lines, "stop ok");
+    line(&lines, "done");
+    wait_until(|| !shared.lock().expect("the state is free").unregistrations.is_empty(), "UnregisterAgent arrives");
+    let bluez = shared.lock().expect("the state is free");
+    assert_eq!(bluez.registrations.len(), 1, "the agent is registered once");
+    assert_eq!(bluez.defaults.len(), 1, "the agent is asked to be the default one once");
+    assert_eq!(bluez.unregistrations.len(), 1, "UnregisterAgent is sent once");
+    assert!(bluez.agent.is_none(), "BlueZ has no agent any more");
+}
+
+/// Without BlueZ, allowing a pairing is `Missing`, and nothing is registered.
+#[test]
+fn allowing_without_bluez_is_missing() {
+    let body = "  bluetooth.start()\n  bluetooth.allow_pairing(true, fn(r) print(\"allow {outcome(r)}\") end)\n  \
+        print(\"allowed {bluetooth.pairing_allowed()}\")\n";
+    let dir = scratch_plain("allow_missing", &main_program(body));
+    let bus = PrivateBus::start();
+    let (_program, lines) = run_streaming_on(&dir, &bus.address, &bus.address, &["--headless"]);
+    line(&lines, "allow err Missing no Bluetooth adapter");
+    line(&lines, "allowed false");
+}
+
+/// A pairing of ours while the pairing is allowed uses the agent that is registered: no second RegisterAgent, the pairing
+/// goes straight to Pair, and the one UnregisterAgent comes when the allowing is switched off.
+#[test]
+fn a_pairing_with_the_agent_registered_goes_straight_to_pair_and_one_unregister_follows_the_allowing() {
+    let body = "  bluetooth.start()\n  time.after(ms(300), fn() bluetooth.allow_pairing(true, fn(r) print(\"allow {outcome(r)}\") end) end)\n  \
+        time.after(ms(600), fn() pair() end)\n  time.after(ms(1000), fn() bluetooth.confirm() end)\n  \
+        time.after(ms(1500), fn() bluetooth.allow_pairing(false, fn(r) print(\"stop {outcome(r)}\") end) end)\n  \
+        time.after(ms(1900), fn() print(\"done\") end)\n";
+    let (bus, shared, _client, dir) = setup_new("allow_pair_direct", &main_program(body));
+    let (_program, lines) = run_streaming_on(&dir, &bus.address, &bus.address, &["--headless"]);
+    line(&lines, "allow ok");
+    line(&lines, "pair Phone ok");
+    line(&lines, "stop ok");
+    line(&lines, "done");
+    let bluez = shared.lock().expect("the state is free");
+    assert_eq!(bluez.registrations.len(), 1, "the agent is registered once");
+    assert_eq!(bluez.calls.iter().filter(|c| c.as_str() == "Pair").count(), 1, "Pair is sent once");
+    assert_eq!(bluez.unregistrations.len(), 1, "UnregisterAgent is sent once");
+    assert_eq!(bluez.calls.last().map(String::as_str), Some("UnregisterAgent"), "the unregister comes last");
+}
+
+/// Both orders of "our pairing ends" and "not allowed any more" leave exactly one UnregisterAgent. Pairing first: the
+/// pairing ends while allowed, and the switching off unregisters. Allowing first: the switching off comes while the
+/// pairing runs, and the pairing's end unregisters.
+#[test]
+fn our_pairing_and_the_allowing_end_in_either_order_and_leave_one_unregister() {
+    let pairing_first = "  bluetooth.start()\n  time.after(ms(300), fn() bluetooth.allow_pairing(true, fn(r) print(\"allow {outcome(r)}\") end) end)\n  \
+        time.after(ms(600), fn() pair() end)\n  time.after(ms(1000), fn() bluetooth.confirm() end)\n  \
+        time.after(ms(1500), fn() bluetooth.allow_pairing(false, fn(r) print(\"stop {outcome(r)}\") end) end)\n  \
+        time.after(ms(1900), fn() print(\"done\") end)\n";
+    let allowing_first = "  bluetooth.start()\n  time.after(ms(300), fn() bluetooth.allow_pairing(true, fn(r) print(\"allow {outcome(r)}\") end) end)\n  \
+        time.after(ms(600), fn() pair() end)\n  time.after(ms(800), fn() bluetooth.allow_pairing(false, fn(r) print(\"stop {outcome(r)}\") end) end)\n  \
+        time.after(ms(1000), fn() bluetooth.confirm() end)\n  time.after(ms(1900), fn() print(\"done\") end)\n";
+    let (bus, shared, _client, dir) = setup_new("order_pairing_first", &main_program(pairing_first));
+    let (_program, lines) = run_streaming_on(&dir, &bus.address, &bus.address, &["--headless"]);
+    line(&lines, "pair Phone ok");
+    line(&lines, "stop ok");
+    line(&lines, "done");
+    {
+        let bluez = shared.lock().expect("the state is free");
+        assert_eq!(bluez.unregistrations.len(), 1, "one UnregisterAgent when the pairing ended first");
+        assert_eq!(bluez.calls.last().map(String::as_str), Some("UnregisterAgent"), "the unregister comes last");
+    }
+    drop(_program);
+
+    let (bus, shared, _client, dir) = setup_new("order_allowing_first", &main_program(allowing_first));
+    let (_program, lines) = run_streaming_on(&dir, &bus.address, &bus.address, &["--headless"]);
+    line(&lines, "allow ok");
+    line(&lines, "stop ok");
+    line(&lines, "pair Phone ok");
+    line(&lines, "done");
+    let bluez = shared.lock().expect("the state is free");
+    assert_eq!(bluez.unregistrations.len(), 1, "one UnregisterAgent when the allowing ended first");
+    assert_eq!(bluez.calls.iter().filter(|c| c.as_str() == "Pair").count(), 1, "Pair is sent once");
+}
+
+// The requests from outside (#322, run b): BlueZ calls the agent for a device that is not ours, and the package answers
+// by the question of the user, or silently (not allowed, a pairing of ours runs, a blocked device).
+
+/// The helpers of the programs of the requests from outside: `describe` shows the pairing, `watch` prints each change and
+/// calls `respond`, and `try_type` tries a code of the user.
+const OUTSIDE_HELPERS: &str = r#"
+fn describe(): string
+  match bluetooth.pairing()
+    Some(p) => if p.name == "" then "wait" else "{p.name} [{p.code}] {question(p.asks)} outside {p.outside}" end
+    None => "none"
+  end
+end
+
+fn allow_when_ready()
+  if bluetooth.available() then
+    bluetooth.allow_pairing(true, fn(r) print("allow {outcome(r)}") end)
+  else
+    time.after(ms(20), fn() allow_when_ready() end)
+  end
+end
+
+fn try_type(code: string)
+  print("typed {outcome(bluetooth.enter(code))}")
+end
+
+fn watch(last: string)
+  let now = describe()
+  if now != last and now != "wait" then
+    print("state {now}")
+    respond()
+  end
+  time.after(ms(20), fn() watch(now) end)
+end
+"#;
+
+/// A program of the requests from outside: `main` allows pairings at 300 ms when `allow` is set, runs `extra` (statements of
+/// `main`), and watches; `respond` is the body of the function that the user's answers come from, on each change.
+fn outside_program(allow: bool, respond: &str, extra: &str) -> String {
+    // The allowing waits until BlueZ's objects are read: `available` is false before that (a fake clock does not move it).
+    let allowing = if allow { "  allow_when_ready()\n" } else { "" };
+    format!(
+        "{}{OUTSIDE_HELPERS}\nfn respond()\n  {respond}\nend\n\npub fn main()\n  bluetooth.start()\n  shell.bar({{output = \"HEADLESS-1\", anchor = Top, height = 30px}}, Bar {{}})\n{allowing}{extra}  watch(\"\")\nend\n{BAR_OF_TYPING}",
+        NEW_HEADER.replace("ACTION", "print(\"no action\")")
+    )
+}
+
+/// Makes BlueZ call the agent for `device` with `method`, as a device that is not ours does (#322).
+fn from_outside(client: &Connection, method: &str, device: &str) {
+    zbus::block_on(client.call_method(
+        Some(BLUEZ),
+        "/",
+        Some("org.kachel.Test"),
+        "FromOutside",
+        &(method, ObjectPath::try_from(device).expect("a path")),
+    ))
+    .expect("FromOutside is answered");
+}
+
+/// Waits until the agent has answered `count` requests from outside.
+fn wait_outside(shared: &Shared, count: usize) {
+    wait_until(
+        || shared.lock().expect("the state is free").outside_answers.len() >= count,
+        "the agent answers the request from outside",
+    );
+}
+
+/// The user says yes to a request from outside that asks for a code to compare: the agent answers Ok once, and the pairing
+/// from outside waits for BlueZ's `Paired`, with nothing trusted yet.
+#[test]
+fn an_outside_confirmation_is_shown_and_its_yes_is_answered_once() {
+    let program = outside_program(true, "bluetooth.confirm()", "");
+    let (bus, shared, client, dir) = setup_new("outside_confirm", &program);
+    let (_program, lines) = run_streaming_on(&dir, &bus.address, &bus.address, &["--headless"]);
+    line(&lines, "allow ok");
+    from_outside(&client, "RequestConfirmation", PHONE);
+    line(&lines, "state Phone [004217] ConfirmCode outside true");
+    line(&lines, "state none");
+    wait_outside(&shared, 1);
+    let bluez = shared.lock().expect("the state is free");
+    assert_eq!(bluez.outside_answers, vec!["RequestConfirmation Ok".to_string()], "the agent answered Ok once");
+    assert!(bluez.trusted.is_empty() && bluez.connects.is_empty(), "nothing is trusted or connected before Paired");
+}
+
+/// The user refuses a request from outside for a yes or no: the agent gets `Rejected`, and the question is gone.
+#[test]
+fn an_outside_authorization_is_yes_or_no_and_a_refusal_is_rejected() {
+    let program = outside_program(true, "bluetooth.refuse()", "");
+    let (bus, shared, client, dir) = setup_new("outside_authorize", &program);
+    let (_program, lines) = run_streaming_on(&dir, &bus.address, &bus.address, &["--headless"]);
+    line(&lines, "allow ok");
+    from_outside(&client, "RequestAuthorization", PHONE);
+    line(&lines, "state Phone [] Allow outside true");
+    line(&lines, "state none");
+    wait_outside(&shared, 1);
+    let bluez = shared.lock().expect("the state is free");
+    assert_eq!(
+        bluez.outside_answers,
+        vec!["RequestAuthorization org.bluez.Error.Rejected".to_string()],
+        "the refusal is Rejected"
+    );
+}
+
+/// A PIN that the device asks for is typed by the user: an invalid one is refused and sends nothing, and the valid one is
+/// sent once, as the answer of the request.
+#[test]
+fn an_outside_pin_is_typed_and_only_a_valid_one_is_sent() {
+    let program = outside_program(true, "try_type(\"\")\n  try_type(\"1234\")", "");
+    let (bus, shared, client, dir) = setup_new("outside_pin", &program);
+    let (_program, lines) = run_streaming_on(&dir, &bus.address, &bus.address, &["--headless"]);
+    line(&lines, "allow ok");
+    from_outside(&client, "RequestPinCode", PHONE);
+    line(&lines, "state Phone [] TypePin outside true");
+    line(&lines, "typed err Refused a PIN has 1 to 16 characters");
+    line(&lines, "typed ok");
+    wait_outside(&shared, 1);
+    let bluez = shared.lock().expect("the state is free");
+    assert_eq!(bluez.typed, vec!["pin 1234".to_string()], "only the valid PIN was sent");
+    assert_eq!(bluez.outside_answers, vec!["RequestPinCode pin 1234".to_string()], "the PIN is the answer");
+}
+
+/// A passkey that the device asks for is typed by the user: seven digits are refused, and 42 is sent as 42.
+#[test]
+fn an_outside_passkey_is_typed_and_only_a_valid_one_is_sent() {
+    let program = outside_program(true, "try_type(\"1234567\")\n  try_type(\"42\")", "");
+    let (bus, shared, client, dir) = setup_new("outside_passkey", &program);
+    let (_program, lines) = run_streaming_on(&dir, &bus.address, &bus.address, &["--headless"]);
+    line(&lines, "allow ok");
+    from_outside(&client, "RequestPasskey", PHONE);
+    line(&lines, "state Phone [] TypePasskey outside true");
+    line(&lines, "typed err Refused a passkey is up to 6 digits");
+    line(&lines, "typed ok");
+    wait_outside(&shared, 1);
+    let bluez = shared.lock().expect("the state is free");
+    assert_eq!(bluez.typed, vec!["passkey 42".to_string()], "only the valid passkey was sent");
+    assert_eq!(bluez.outside_answers, vec!["RequestPasskey passkey 42".to_string()], "the passkey is the answer");
+}
+
+/// A code that the device shows is shown with no question; the device cancels, and the pairing is gone.
+#[test]
+fn an_outside_display_is_shown_and_a_cancel_by_the_device_ends_it() {
+    let program = outside_program(true, "print(\"no action\")", "");
+    let (bus, shared, client, dir) = setup_new("outside_display", &program);
+    let (_program, lines) = run_streaming_on(&dir, &bus.address, &bus.address, &["--headless"]);
+    line(&lines, "allow ok");
+    from_outside(&client, "DisplayPasskey", PHONE);
+    line(&lines, "state Phone [000042] Nothing outside true");
+    wait_outside(&shared, 1);
+    from_outside(&client, "Cancel", PHONE);
+    line(&lines, "state none");
+    wait_outside(&shared, 2);
+    let bluez = shared.lock().expect("the state is free");
+    assert_eq!(bluez.outside_answers, vec!["DisplayPasskey shown".to_string(), "Cancel Ok".to_string()]);
+}
+
+/// Pairings from outside are not allowed: while a pairing of ours runs (the agent is registered for it), a request from
+/// another device is refused silently. Without a pairing of ours the agent is not registered, so BlueZ does not call it.
+#[test]
+fn a_request_from_outside_is_refused_silently_while_pairings_are_not_allowed() {
+    let program = outside_program(false, "print(\"no action\")", "  time.after(ms(500), fn() pair() end)\n");
+    let (bus, shared, client, dir) = setup_new("outside_not_allowed", &program);
+    let (_program, lines) = run_streaming_on(&dir, &bus.address, &bus.address, &["--headless"]);
+    line(&lines, "state Phone [004217] ConfirmCode outside false");
+    from_outside(&client, "RequestConfirmation", &format!("{ADAPTER}/dev_GG"));
+    wait_outside(&shared, 1);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(lines.try_iter().all(|l| !l.starts_with("state Tablet")), "no question is shown");
+    let bluez = shared.lock().expect("the state is free");
+    assert_eq!(bluez.outside_answers, vec!["RequestConfirmation org.bluez.Error.Rejected".to_string()]);
+}
+
+/// A blocked device is refused silently, even while pairings are allowed.
+#[test]
+fn a_request_from_a_blocked_device_is_refused_silently() {
+    // The program reads the devices first: a property is read once it is asked for, and its value comes later.
+    let program = outside_program(
+        true,
+        "print(\"no action\")",
+        "  time.after(ms(100), fn() print(\"devices {len(bluetooth.devices())}\") end)\n",
+    );
+    let (bus, shared, client, dir) = setup_new("outside_blocked", &program);
+    let (_program, lines) = run_streaming_on(&dir, &bus.address, &bus.address, &["--headless"]);
+    line(&lines, "allow ok");
+    let tablet = format!("{ADAPTER}/dev_GG");
+    zbus::block_on(client.call_method(
+        Some(BLUEZ),
+        tablet.as_str(),
+        Some("org.kachel.Test"),
+        "Change",
+        &("org.bluez.Device1", "Blocked", Value::from(true)),
+    ))
+    .expect("Change is answered");
+    std::thread::sleep(Duration::from_millis(300));
+    from_outside(&client, "RequestConfirmation", &tablet);
+    wait_outside(&shared, 1);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(lines.try_iter().all(|l| !l.starts_with("state Tablet")), "no question is shown for the blocked device");
+    let bluez = shared.lock().expect("the state is free");
+    assert_eq!(bluez.outside_answers, vec!["RequestConfirmation org.bluez.Error.Rejected".to_string()]);
+}
+
+/// While a pairing of ours with the phone runs, a request from another device is refused silently; the pairing of ours
+/// keeps its own question.
+#[test]
+fn a_request_from_another_device_is_refused_while_a_pairing_of_ours_runs() {
+    let program = outside_program(true, "print(\"no action\")", "  time.after(ms(500), fn() pair() end)\n");
+    let (bus, shared, client, dir) = setup_new("outside_busy", &program);
+    let (_program, lines) = run_streaming_on(&dir, &bus.address, &bus.address, &["--headless"]);
+    line(&lines, "allow ok");
+    line(&lines, "state Phone [004217] ConfirmCode outside false");
+    from_outside(&client, "RequestConfirmation", &format!("{ADAPTER}/dev_GG"));
+    wait_outside(&shared, 1);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(lines.try_iter().all(|l| !l.starts_with("state Tablet")), "no question is shown for the other device");
+    let bluez = shared.lock().expect("the state is free");
+    assert_eq!(bluez.outside_answers, vec!["RequestConfirmation org.bluez.Error.Rejected".to_string()]);
+}
+
+// The ends of a pairing from outside (#322, run b, point 3), and BlueZ away and back (point 4).
+
+/// Sets a property of the fake BlueZ on `path`, as BlueZ changes it by itself: the program hears `PropertiesChanged`.
+fn change(client: &Connection, path: &str, iface: &str, name: &str, value: Value<'static>) {
+    zbus::block_on(client.call_method(Some(BLUEZ), path, Some("org.kachel.Test"), "Change", &(iface, name, value)))
+        .expect("Change is answered");
+}
+
+/// The last line of the program that starts with `state `, or "" when there is none yet.
+fn last_state(lines: &[String]) -> String {
+    lines.iter().rev().find(|l| l.starts_with("state ")).cloned().unwrap_or_default()
+}
+
+/// A device that BlueZ paired after the user said yes is trusted and not connected; the pairing ends with the trust.
+#[test]
+fn an_outside_pairing_that_bluez_pairs_after_a_yes_is_trusted_and_not_connected() {
+    let program = outside_program(true, "bluetooth.confirm()", "");
+    let (bus, shared, client, dir) = setup_new("outside_paired_yes", &program);
+    let (_program, lines) = run_streaming_on(&dir, &bus.address, &bus.address, &["--headless"]);
+    line(&lines, "allow ok");
+    from_outside(&client, "RequestConfirmation", PHONE);
+    line(&lines, "state none");
+    change(&client, PHONE, "org.bluez.Device1", "Paired", Value::from(true));
+    wait_until(|| !shared.lock().expect("the state is free").trusted.is_empty(), "Trusted is set");
+    let bluez = shared.lock().expect("the state is free");
+    assert_eq!(bluez.trusted, vec![(PHONE.to_string(), true)], "Trusted was set once, to true");
+    assert!(bluez.connects.is_empty(), "no Connect for a pairing from outside");
+    assert!(bluez.cancels.is_empty(), "nothing is cancelled");
+}
+
+/// A refused pairing from outside is not trusted, even when BlueZ pairs the device afterwards.
+#[test]
+fn an_outside_pairing_that_is_refused_is_not_trusted_when_bluez_pairs_later() {
+    let program = outside_program(true, "bluetooth.refuse()", "");
+    let (bus, shared, client, dir) = setup_new("outside_paired_refused", &program);
+    let (_program, lines) = run_streaming_on(&dir, &bus.address, &bus.address, &["--headless"]);
+    line(&lines, "allow ok");
+    from_outside(&client, "RequestConfirmation", PHONE);
+    line(&lines, "state none");
+    change(&client, PHONE, "org.bluez.Device1", "Paired", Value::from(true));
+    std::thread::sleep(Duration::from_millis(300));
+    let bluez = shared.lock().expect("the state is free");
+    assert!(bluez.trusted.is_empty(), "no Trusted after a refusal");
+    assert_eq!(bluez.outside_answers, vec!["RequestConfirmation org.bluez.Error.Rejected".to_string()]);
+}
+
+/// A question that is still open when BlueZ pairs the device is not a yes: nothing is trusted, and the question is refused.
+#[test]
+fn an_open_question_is_not_trusted_when_bluez_pairs_the_device() {
+    let program = outside_program(true, "print(\"no action\")", "");
+    let (bus, shared, client, dir) = setup_new("outside_paired_open", &program);
+    let (_program, lines) = run_streaming_on(&dir, &bus.address, &bus.address, &["--headless"]);
+    line(&lines, "allow ok");
+    from_outside(&client, "RequestConfirmation", PHONE);
+    line(&lines, "state Phone [004217] ConfirmCode outside true");
+    change(&client, PHONE, "org.bluez.Device1", "Paired", Value::from(true));
+    line(&lines, "state none");
+    wait_outside(&shared, 1);
+    let bluez = shared.lock().expect("the state is free");
+    assert!(bluez.trusted.is_empty(), "no Trusted without a yes");
+    assert_eq!(bluez.outside_answers, vec!["RequestConfirmation org.bluez.Error.Rejected".to_string()]);
+}
+
+/// A code that the device shows and that BlueZ pairs is trusted, as the user did not refuse it.
+#[test]
+fn a_shown_code_that_bluez_pairs_is_trusted() {
+    let program = outside_program(true, "print(\"no action\")", "");
+    let (bus, shared, client, dir) = setup_new("outside_paired_shown", &program);
+    let (_program, lines) = run_streaming_on(&dir, &bus.address, &bus.address, &["--headless"]);
+    line(&lines, "allow ok");
+    from_outside(&client, "DisplayPasskey", PHONE);
+    line(&lines, "state Phone [000042] Nothing outside true");
+    change(&client, PHONE, "org.bluez.Device1", "Paired", Value::from(true));
+    line(&lines, "state none");
+    wait_until(|| !shared.lock().expect("the state is free").trusted.is_empty(), "Trusted is set");
+    assert_eq!(shared.lock().expect("the state is free").trusted, vec![(PHONE.to_string(), true)]);
+}
+
+/// The device goes while its question is open: the question is refused, and nothing is cancelled (the device is gone).
+#[test]
+fn a_device_that_goes_ends_its_pairing_from_outside_without_a_cancel() {
+    let program = outside_program(true, "print(\"no action\")", "");
+    let (bus, shared, client, dir) = setup_new("outside_device_gone", &program);
+    let (_program, lines) = run_streaming_on(&dir, &bus.address, &bus.address, &["--headless"]);
+    line(&lines, "allow ok");
+    from_outside(&client, "RequestConfirmation", PHONE);
+    line(&lines, "state Phone [004217] ConfirmCode outside true");
+    zbus::block_on(client.call_method(
+        Some(BLUEZ),
+        "/",
+        Some("org.kachel.Test"),
+        "Vanish",
+        &(ObjectPath::try_from(PHONE).expect("a path"),),
+    ))
+    .expect("Vanish is answered");
+    line(&lines, "state none");
+    wait_outside(&shared, 1);
+    let bluez = shared.lock().expect("the state is free");
+    assert!(bluez.cancels.is_empty(), "no CancelPairing for a device that is gone");
+    assert_eq!(bluez.outside_answers, vec!["RequestConfirmation org.bluez.Error.Rejected".to_string()]);
+}
+
+/// The adapter goes while a pairing from outside runs: the pairing ends, with nothing sent to the gone adapter.
+#[test]
+fn an_adapter_that_goes_ends_a_pairing_from_outside() {
+    let program = outside_program(true, "print(\"no action\")", "");
+    let (bus, shared, client, dir) = setup_new("outside_adapter_gone", &program);
+    let (_program, lines) = run_streaming_on(&dir, &bus.address, &bus.address, &["--headless"]);
+    line(&lines, "allow ok");
+    from_outside(&client, "DisplayPasskey", PHONE);
+    line(&lines, "state Phone [000042] Nothing outside true");
+    zbus::block_on(client.call_method(Some(BLUEZ), ADAPTER, Some("org.kachel.Test"), "Gone", &()))
+        .expect("Gone is answered");
+    line(&lines, "state none");
+    wait_outside(&shared, 1);
+}
+
+/// BlueZ goes away: the pairing from outside ends. When BlueZ comes back, the package registers its agent again, as its
+/// permission to pair still stands, and a request from outside is answered again.
+#[test]
+fn bluez_away_ends_a_pairing_from_outside_and_back_registers_the_agent_again() {
+    let program = outside_program(true, "print(\"no action\")", "");
+    let (bus, shared, client, dir) = setup_new("outside_bluez_away", &program);
+    let (_program, lines) = run_streaming_on(&dir, &bus.address, &bus.address, &["--headless"]);
+    line(&lines, "allow ok");
+    from_outside(&client, "RequestConfirmation", PHONE);
+    line(&lines, "state Phone [004217] ConfirmCode outside true");
+    zbus::block_on(client.call_method(Some(BLUEZ), "/", Some("org.kachel.Test"), "Leave", &()))
+        .expect("Leave is answered");
+    // BlueZ is the caller of the question: with BlueZ gone nobody is left to answer it, so none is sent.
+    line(&lines, "state none");
+    let own = shared.lock().expect("the state is free").own_name.clone().expect("BlueZ has a unique name");
+    zbus::block_on(client.call_method(Some(own.as_str()), "/", Some("org.kachel.Test"), "Return", &()))
+        .expect("Return is answered");
+    wait_until(|| shared.lock().expect("the state is free").registrations.len() == 2, "the agent is registered again");
+    from_outside(&client, "RequestConfirmation", PHONE);
+    line(&lines, "state Phone [004217] ConfirmCode outside true");
+    wait_until(|| shared.lock().expect("the state is free").defaults.len() == 2, "the default agent is asked again");
+}
+
+/// A question from outside runs out after 30 s: the pairing ends with the refusal of the question.
+#[test]
+fn a_question_from_outside_runs_out_after_30_seconds() {
+    let program = outside_program(true, "print(\"no action\")", "");
+    let (bus, shared, client, dir) = setup_new("outside_30s", &program);
+    let live = common::live::Live::start_on_buses_fake_clock(&dir, &program, &bus.address, &bus.address);
+    advance_until(&live, || live.lines().iter().any(|l| l == "allow ok"), "pairings are allowed");
+    from_outside(&client, "RequestConfirmation", PHONE);
+    advance_until(
+        &live,
+        || last_state(&live.lines()) == "state Phone [004217] ConfirmCode outside true",
+        "the question",
+    );
+    for _ in 0..28 {
+        live.call("clock.advance", json!({"by": 1000}));
+    }
+    live.call("clock.advance", json!({"by": 1000}));
+    assert_eq!(last_state(&live.lines()), "state Phone [004217] ConfirmCode outside true", "open at 29 s");
+    advance_until(&live, || last_state(&live.lines()) == "state none", "the question is gone at 30 s");
+    wait_outside(&shared, 1);
+    assert_eq!(
+        shared.lock().expect("the state is free").outside_answers,
+        vec!["RequestConfirmation org.bluez.Error.Rejected".to_string()]
+    );
+}
+
+/// An old timer does not end a newer question: the first question is answered at 1 s; the second is asked at 10 s and runs
+/// until 40 s, and the timer of the first (at 30 s) does not end it.
+#[test]
+fn an_old_timer_of_an_answered_question_does_not_end_a_newer_question() {
+    let program =
+        outside_program(true, "print(\"no action\")", "  time.after(ms(1000), fn() bluetooth.confirm() end)\n");
+    let (bus, shared, client, dir) = setup_new("outside_old_timer", &program);
+    let live = common::live::Live::start_on_buses_fake_clock(&dir, &program, &bus.address, &bus.address);
+    advance_until(&live, || live.lines().iter().any(|l| l == "allow ok"), "pairings are allowed");
+    from_outside(&client, "RequestConfirmation", PHONE);
+    advance_until(
+        &live,
+        || live.lines().iter().any(|l| l == "state Phone [004217] ConfirmCode outside true"),
+        "the first question",
+    );
+    advance_until(&live, || last_state(&live.lines()) == "state none", "the first question is answered at 1 s");
+    for _ in 0..9 {
+        live.call("clock.advance", json!({"by": 1000}));
+    }
+    from_outside(&client, "RequestConfirmation", PHONE);
+    advance_until(
+        &live,
+        || last_state(&live.lines()) == "state Phone [004217] ConfirmCode outside true",
+        "the second question",
+    );
+    for _ in 0..25 {
+        live.call("clock.advance", json!({"by": 1000}));
+    }
+    assert_eq!(
+        last_state(&live.lines()),
+        "state Phone [004217] ConfirmCode outside true",
+        "the second is open at 35 s"
+    );
+    advance_until(&live, || last_state(&live.lines()) == "state none", "the second runs out at 40 s");
+    wait_outside(&shared, 2);
+    assert_eq!(
+        shared.lock().expect("the state is free").outside_answers,
+        vec!["RequestConfirmation Ok".to_string(), "RequestConfirmation org.bluez.Error.Rejected".to_string()]
+    );
+}
+
+/// A pairing from outside ends 60 s after its last request: a second request of the same device at 30 s keeps it open at
+/// 70 s, and it ends at 90 s.
+#[test]
+fn a_pairing_from_outside_ends_60_seconds_after_its_last_request() {
+    let program = outside_program(true, "print(\"no action\")", "");
+    let (bus, shared, client, dir) = setup_new("outside_60s", &program);
+    let live = common::live::Live::start_on_buses_fake_clock(&dir, &program, &bus.address, &bus.address);
+    advance_until(&live, || live.lines().iter().any(|l| l == "allow ok"), "pairings are allowed");
+    from_outside(&client, "DisplayPasskey", PHONE);
+    advance_until(
+        &live,
+        || last_state(&live.lines()) == "state Phone [000042] Nothing outside true",
+        "the code is shown",
+    );
+    for _ in 0..30 {
+        live.call("clock.advance", json!({"by": 1000}));
+    }
+    from_outside(&client, "DisplayPasskey", PHONE);
+    wait_outside(&shared, 2);
+    for _ in 0..40 {
+        live.call("clock.advance", json!({"by": 1000}));
+    }
+    assert_eq!(last_state(&live.lines()), "state Phone [000042] Nothing outside true", "open at 70 s");
+    for _ in 0..21 {
+        live.call("clock.advance", json!({"by": 1000}));
+    }
+    advance_until(&live, || last_state(&live.lines()) == "state none", "the pairing ends at 90 s");
+}
+
+/// A reload while a question from outside is open (#322, point 4): the question ends, BlueZ is told to cancel the device,
+/// the agent is unregistered once, and the reloaded run is not allowed to pair from outside until its `main` says so.
+#[test]
+fn a_reload_ends_an_open_question_from_outside_and_forgets_the_allowing() {
+    let first = "  bluetooth.allow_pairing(true, fn(r) print(\"allowing\") end)\n";
+    let (bus, shared, client, dir) = setup_new("reload_outside_question", &reload_program(first));
+    let live = common::live::Live::start_on_buses_fake_clock(&dir, &reload_program(first), &bus.address, &bus.address);
+    advance_until(&live, || live.lines().iter().any(|l| l == "allowing"), "pairings are allowed");
+    from_outside(&client, "RequestConfirmation", PHONE);
+    std::thread::sleep(Duration::from_millis(300));
+    live.reload_after(&format!(
+        "-- edited\n{}",
+        reload_program("  print(\"allowed {bluetooth.pairing_allowed()}\")\n  show()\n")
+    ));
+    advance_until(&live, || live.lines().iter().any(|l| l == "allowed false"), "the reloaded run is not allowed");
+    advance_until(&live, || live.lines().iter().any(|l| l == "pairing none"), "the reloaded run has no question");
+    advance_until(
+        &live,
+        || !shared.lock().expect("the state is free").unregistrations.is_empty(),
+        "UnregisterAgent arrives",
+    );
+    let bluez = shared.lock().expect("the state is free");
+    assert_eq!(bluez.unregistrations.len(), 1, "UnregisterAgent was sent once by the reload");
+    assert_eq!(bluez.cancels, vec![PHONE.to_string()], "CancelPairing for the device of the open question");
+}
+
+/// A reload forgets the allowing: the reloaded `main` sees `pairing_allowed` false, and it allows again, which registers the
+/// agent again (the old one is unregistered by the reload).
+#[test]
+fn a_reload_forgets_the_allowing_and_the_new_main_allows_again() {
+    let first = "  bluetooth.allow_pairing(true, fn(r) print(\"allowing\") end)\n";
+    let (bus, shared, _client, dir) = setup_new("reload_allowing", &reload_program(first));
+    let live = common::live::Live::start_on_buses_fake_clock(&dir, &reload_program(first), &bus.address, &bus.address);
+    advance_until(&live, || live.lines().iter().any(|l| l == "allowing"), "pairings are allowed");
+    live.reload_after(&format!(
+        "-- edited\n{}",
+        reload_program(
+            "  print(\"allowed {bluetooth.pairing_allowed()}\")\n  bluetooth.allow_pairing(true, fn(r) print(\"again\") end)\n"
+        )
+    ));
+    advance_until(&live, || live.lines().iter().any(|l| l == "again"), "the new main allows again");
+    let lines = live.lines();
+    assert!(lines.iter().any(|l| l == "allowed false"), "the reloaded run starts not allowed: {lines:?}");
+    let bluez = shared.lock().expect("the state is free");
+    assert_eq!(bluez.registrations.len(), 2, "the agent is registered again by the new allowing");
+    assert_eq!(bluez.unregistrations.len(), 1, "the reload unregisters the old agent once");
+    assert_eq!(bluez.defaults.len(), 2, "the default agent is asked again");
+}
+
+// The corrections of run b (#322, work order wo-322b). Each test names its point of the order.
+
+const TABLET_PATH: &str = "/org/bluez/hci0/dev_GG";
+
+/// Point 1: an open question from outside is no yes for `AuthorizeService`.
+#[test]
+fn an_open_question_from_outside_is_not_a_yes_for_authorize_service() {
+    let program = outside_program(true, "print(\"no action\")", "");
+    let (bus, shared, client, dir) = setup_new("wo_b_open_authorize", &program);
+    let (_program, lines) = run_streaming_on(&dir, &bus.address, &bus.address, &["--headless"]);
+    line(&lines, "allow ok");
+    from_outside(&client, "RequestConfirmation", PHONE);
+    line(&lines, "state Phone [004217] ConfirmCode outside true");
+    from_outside(&client, "AuthorizeService", PHONE);
+    wait_outside(&shared, 1);
+    let bluez = shared.lock().expect("the state is free");
+    assert_eq!(
+        bluez.outside_answers,
+        vec!["AuthorizeService org.bluez.Error.Rejected".to_string()],
+        "the open question is no yes"
+    );
+}
+
+/// Point 1: after the user's yes, `AuthorizeService` for the same device is Ok.
+#[test]
+fn authorize_service_after_the_yes_is_ok() {
+    let program = outside_program(true, "bluetooth.confirm()", "");
+    let (bus, shared, client, dir) = setup_new("wo_b_yes_authorize", &program);
+    let (_program, lines) = run_streaming_on(&dir, &bus.address, &bus.address, &["--headless"]);
+    line(&lines, "allow ok");
+    from_outside(&client, "RequestConfirmation", PHONE);
+    line(&lines, "state Phone [004217] ConfirmCode outside true");
+    line(&lines, "state none");
+    from_outside(&client, "AuthorizeService", PHONE);
+    wait_outside(&shared, 2);
+    let bluez = shared.lock().expect("the state is free");
+    assert_eq!(
+        bluez.outside_answers,
+        vec!["RequestConfirmation Ok".to_string(), "AuthorizeService Ok".to_string()],
+        "the yes lets the service in"
+    );
+}
+
+/// Point 1: a paired device without an action of ours gets no silent yes, also while pairings are allowed.
+#[test]
+fn a_paired_device_without_an_action_is_not_authorized_while_allowed() {
+    // The program reads the devices once BlueZ's objects are there: a property is read once it is asked for, and its value
+    // comes later. The request comes after that read, so the paired state is known to the package.
+    let program = outside_program(
+        true,
+        "print(\"no action\")",
+        "  time.after(ms(1000), fn() print(\"devices {len(bluetooth.devices())}\") end)\n",
+    );
+    let (bus, shared, client, dir) = setup_new("wo_b_paired_authorize", &program);
+    shared.lock().expect("the state is free").devices.get_mut(PHONE).expect("the phone").paired = true;
+    let (_program, lines) = run_streaming_on(&dir, &bus.address, &bus.address, &["--headless"]);
+    line(&lines, "allow ok");
+    line(&lines, "devices");
+    std::thread::sleep(Duration::from_millis(300));
+    from_outside(&client, "AuthorizeService", PHONE);
+    wait_outside(&shared, 1);
+    let bluez = shared.lock().expect("the state is free");
+    assert_eq!(bluez.outside_answers, vec!["AuthorizeService org.bluez.Error.Rejected".to_string()]);
+}
+
+/// Point 2: a refusal of a pairing from outside ends it at once: another device can be paired.
+#[test]
+fn a_refused_pairing_from_outside_is_over_and_another_pair_is_not_busy() {
+    let program = outside_program(
+        true,
+        "bluetooth.refuse()",
+        "  time.after(ms(1500), fn() bluetooth.pair(\"/org/bluez/hci0/dev_GG\", fn(r) print(\"tablet {outcome(r)}\") end) end)\n",
+    );
+    let (bus, _shared, client, dir) = setup_new("wo_b_refused_then_pair", &program);
+    let (_program, lines) = run_streaming_on(&dir, &bus.address, &bus.address, &["--headless"]);
+    line(&lines, "allow ok");
+    from_outside(&client, "RequestConfirmation", PHONE);
+    line(&lines, "state Phone [004217] ConfirmCode outside true");
+    line(&lines, "state none");
+    let next = line(&lines, "tablet");
+    assert_ne!(next, "tablet err Busy busy", "the refused pairing from outside must not keep the device busy");
+}
+
+/// Point 2: after a refusal, a new request of the same device shows its question again.
+#[test]
+fn a_new_request_of_the_same_device_after_a_refusal_shows_its_question() {
+    let program = outside_program(true, "bluetooth.refuse()", "");
+    let (bus, shared, client, dir) = setup_new("wo_b_refused_again", &program);
+    let (_program, lines) = run_streaming_on(&dir, &bus.address, &bus.address, &["--headless"]);
+    line(&lines, "allow ok");
+    from_outside(&client, "RequestConfirmation", PHONE);
+    line(&lines, "state Phone [004217] ConfirmCode outside true");
+    line(&lines, "state none");
+    from_outside(&client, "RequestConfirmation", PHONE);
+    line(&lines, "state Phone [004217] ConfirmCode outside true");
+    wait_outside(&shared, 2);
+    let bluez = shared.lock().expect("the state is free");
+    assert_eq!(bluez.outside_answers.len(), 2, "each request is answered once");
+}
+
+/// Point 3: allowing is switched off before the user said yes: the question from outside is refused at once, and the
+/// agent is unregistered once.
+#[test]
+fn allowing_off_before_the_yes_refuses_the_question_from_outside_at_once() {
+    let program = outside_program(true, "bluetooth.allow_pairing(false, fn(r) print(\"stop {outcome(r)}\") end)", "");
+    let (bus, shared, client, dir) = setup_new("wo_b_off_before_yes", &program);
+    let (_program, lines) = run_streaming_on(&dir, &bus.address, &bus.address, &["--headless"]);
+    line(&lines, "allow ok");
+    from_outside(&client, "RequestConfirmation", PHONE);
+    line(&lines, "state Phone [004217] ConfirmCode outside true");
+    line(&lines, "stop ok");
+    line(&lines, "state none");
+    wait_until(|| !shared.lock().expect("the state is free").unregistrations.is_empty(), "UnregisterAgent arrives");
+    wait_outside(&shared, 1);
+    let bluez = shared.lock().expect("the state is free");
+    assert_eq!(bluez.outside_answers, vec!["RequestConfirmation org.bluez.Error.Rejected".to_string()]);
+    assert_eq!(bluez.unregistrations.len(), 1, "one UnregisterAgent");
+    assert!(bluez.cancels.is_empty(), "the question was answered, so the device is not cancelled");
+}
+
+/// Point 3: allowing is switched off after the user said yes: the pairing runs to its end, and the agent stays until then.
+#[test]
+fn allowing_off_after_the_yes_keeps_the_agent_until_the_pairing_ends() {
+    let respond = "bluetooth.confirm()\n  bluetooth.allow_pairing(false, fn(r) print(\"stop {outcome(r)}\") end)";
+    let program = outside_program(true, respond, "");
+    let (bus, shared, client, dir) = setup_new("wo_b_off_after_yes", &program);
+    let (_program, lines) = run_streaming_on(&dir, &bus.address, &bus.address, &["--headless"]);
+    line(&lines, "allow ok");
+    from_outside(&client, "RequestConfirmation", PHONE);
+    line(&lines, "state Phone [004217] ConfirmCode outside true");
+    line(&lines, "stop ok");
+    line(&lines, "state none");
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        shared.lock().expect("the state is free").unregistrations.is_empty(),
+        "the agent stays while the pairing runs"
+    );
+    change(&client, PHONE, D1, "Paired", Value::from(true));
+    wait_until(|| !shared.lock().expect("the state is free").trusted.is_empty(), "Trusted is set");
+    wait_until(|| shared.lock().expect("the state is free").unregistrations.len() == 1, "one UnregisterAgent");
+    let bluez = shared.lock().expect("the state is free");
+    assert_eq!(bluez.trusted, vec![(PHONE.to_string(), true)]);
+    assert_eq!(bluez.registrations.len(), 1, "the agent is registered once");
+}
+
+/// Point 4: BlueZ refuses the registration of the allowing: the allowing is off, and the callback says so.
+#[test]
+fn a_refused_registration_leaves_the_allowing_off() {
+    let body = "  bluetooth.start()\n  time.after(ms(300), fn() bluetooth.allow_pairing(true, fn(r) print(\"allow {outcome(r)}\") end) end)\n  \
+        time.after(ms(900), fn() print(\"allowed {bluetooth.pairing_allowed()}\") end)\n";
+    let (bus, shared, _client, dir) = setup_new("wo_b_refused_register", &main_program(body));
+    shared.lock().expect("the state is free").fail_register = true;
+    let (_program, lines) = run_streaming_on(&dir, &bus.address, &bus.address, &["--headless"]);
+    line(&lines, "allow err Refused could not allow pairings");
+    line(&lines, "allowed false");
+}
+
+/// Point 4: BlueZ refuses the default agent: the allowing is off, and the agent that is not needed any more is unregistered.
+#[test]
+fn a_refused_default_agent_leaves_the_allowing_off_and_unregisters() {
+    let body = "  bluetooth.start()\n  time.after(ms(300), fn() bluetooth.allow_pairing(true, fn(r) print(\"allow {outcome(r)}\") end) end)\n  \
+        time.after(ms(900), fn() print(\"allowed {bluetooth.pairing_allowed()}\") end)\n";
+    let (bus, shared, _client, dir) = setup_new("wo_b_refused_default", &main_program(body));
+    shared.lock().expect("the state is free").fail_default = true;
+    let (_program, lines) = run_streaming_on(&dir, &bus.address, &bus.address, &["--headless"]);
+    line(&lines, "allow err Refused could not allow pairings");
+    line(&lines, "allowed false");
+    wait_until(|| !shared.lock().expect("the state is free").unregistrations.is_empty(), "UnregisterAgent arrives");
+    assert_eq!(shared.lock().expect("the state is free").unregistrations.len(), 1);
+}
+
+/// Point 5: BlueZ goes while the registration is open and comes back: the late answer of the first registration changes
+/// nothing, the agent is registered again, and the allowing stands.
+#[test]
+fn bluez_away_while_the_registration_is_open_and_back_registers_again_once() {
+    let body = "  bluetooth.start()\n  time.after(ms(300), fn() bluetooth.allow_pairing(true, fn(r) print(\"allow {outcome(r)}\") end) end)\n  \
+        time.after(ms(2600), fn() print(\"allowed {bluetooth.pairing_allowed()}\") end)\n";
+    let (bus, shared, client, dir) = setup_new("wo_b_registration_away", &main_program(body));
+    shared.lock().expect("the state is free").register_later_ms = 1000;
+    let (_program, lines) = run_streaming_on(&dir, &bus.address, &bus.address, &["--headless"]);
+    wait_until(|| shared.lock().expect("the state is free").registrations.len() == 1, "the registration is sent");
+    zbus::block_on(client.call_method(Some(BLUEZ), "/", Some("org.kachel.Test"), "Leave", &()))
+        .expect("Leave is answered");
+    line(&lines, "allow err Missing no Bluetooth adapter");
+    let own = shared.lock().expect("the state is free").own_name.clone().expect("BlueZ has a unique name");
+    zbus::block_on(client.call_method(Some(own.as_str()), "/", Some("org.kachel.Test"), "Return", &()))
+        .expect("Return is answered");
+    wait_until(|| shared.lock().expect("the state is free").defaults.len() == 1, "the default agent is asked");
+    std::thread::sleep(Duration::from_millis(500));
+    let bluez = shared.lock().expect("the state is free");
+    assert_eq!(bluez.registrations.len(), 2, "the agent is registered again");
+    assert_eq!(bluez.defaults.len(), 1, "the late answer of the first registration asks for nothing");
+    drop(bluez);
+    line(&lines, "allowed true");
+}
+
+/// Pairings that the user stops allowing while BlueZ is away stay forbidden when BlueZ comes back.
+#[test]
+fn allowing_off_while_bluez_is_away_does_not_come_back_with_bluez() {
+    let body = "  bluetooth.start()\n  time.after(ms(300), fn() bluetooth.allow_pairing(true, fn(r) print(\"allow {outcome(r)}\") end) end)\n  \
+        time.after(ms(2000), fn() bluetooth.allow_pairing(false, fn(r) print(\"off {outcome(r)}\") end) end)\n";
+    let (bus, shared, client, dir) = setup_new("outside_off_away", &main_program(body));
+    let (_program, lines) = run_streaming_on(&dir, &bus.address, &bus.address, &["--headless"]);
+    line(&lines, "allow ok");
+    zbus::block_on(client.call_method(Some(BLUEZ), "/", Some("org.kachel.Test"), "Leave", &()))
+        .expect("Leave is answered");
+    line(&lines, "off ok");
+    let own = shared.lock().expect("the state is free").own_name.clone().expect("BlueZ has a unique name");
+    zbus::block_on(client.call_method(Some(own.as_str()), "/", Some("org.kachel.Test"), "Return", &()))
+        .expect("Return is answered");
+    std::thread::sleep(Duration::from_millis(700));
+    assert_eq!(shared.lock().expect("the state is free").registrations.len(), 1, "no new registration");
+}
+
+/// Point 6: a registration answered during a pairing from outside sends no `Pair` for that device.
+#[test]
+fn a_registration_answered_during_a_pairing_from_outside_sends_no_pair() {
+    let program = outside_program(true, "print(\"no action\")", "");
+    let (bus, shared, client, dir) = setup_new("wo_b_no_pair_from_outside", &program);
+    shared.lock().expect("the state is free").register_later_ms = 1000;
+    let (_program, lines) = run_streaming_on(&dir, &bus.address, &bus.address, &["--headless"]);
+    wait_until(|| shared.lock().expect("the state is free").registrations.len() == 1, "the registration is sent");
+    zbus::block_on(client.call_method(Some(BLUEZ), "/", Some("org.kachel.Test"), "Leave", &()))
+        .expect("Leave is answered");
+    let own = shared.lock().expect("the state is free").own_name.clone().expect("BlueZ has a unique name");
+    zbus::block_on(client.call_method(Some(own.as_str()), "/", Some("org.kachel.Test"), "Return", &()))
+        .expect("Return is answered");
+    from_outside(&client, "RequestConfirmation", PHONE);
+    line(&lines, "state Phone [004217] ConfirmCode outside true");
+    std::thread::sleep(Duration::from_millis(1500));
+    let bluez = shared.lock().expect("the state is free");
+    assert!(!bluez.calls.iter().any(|c| c == "Pair"), "no Pair for a device that is not ours: {:?}", bluez.calls);
+}
+
+/// Point 5 (on, off, on): the answer of the first default-agent request does not finish the second allowing.
+#[test]
+fn on_off_on_finishes_the_second_allowing_only_with_its_own_answer() {
+    let body = "  bluetooth.start()\n  time.after(ms(300), fn() bluetooth.allow_pairing(true, fn(r) print(\"one {outcome(r)}\") end) end)\n  \
+        time.after(ms(350), fn() bluetooth.allow_pairing(false, fn(r) print(\"off {outcome(r)}\") end) end)\n  \
+        time.after(ms(400), fn() bluetooth.allow_pairing(true, fn(r) print(\"two {outcome(r)}\") end) end)\n  \
+        time.after(ms(900), fn() print(\"probe\") end)\n";
+    let (bus, shared, _client, dir) = setup_new("wo_b_on_off_on", &main_program(body));
+    shared.lock().expect("the state is free").default_delay_ms = 400;
+    let (_program, lines) = run_streaming_on(&dir, &bus.address, &bus.address, &["--headless"]);
+    line(&lines, "one err Refused could not allow pairings");
+    line(&lines, "off ok");
+    line(&lines, "probe");
+    line(&lines, "two ok");
+    let bluez = shared.lock().expect("the state is free");
+    assert_eq!(bluez.defaults.len(), 2, "each allowing asks for the default agent once");
+}
+
+/// Point 7: a device that BlueZ already has as paired keeps its question open until the user's yes.
+#[test]
+fn a_paired_device_keeps_its_question_from_outside_until_the_yes() {
+    let program = outside_program(true, "time.after(ms(400), fn() bluetooth.confirm() end)", "");
+    let (bus, shared, client, dir) = setup_new("wo_b_paired_question", &program);
+    shared.lock().expect("the state is free").devices.get_mut(PHONE).expect("the phone").paired = true;
+    let (_program, lines) = run_streaming_on(&dir, &bus.address, &bus.address, &["--headless"]);
+    line(&lines, "allow ok");
+    from_outside(&client, "RequestConfirmation", PHONE);
+    line(&lines, "state Phone [004217] ConfirmCode outside true");
+    std::thread::sleep(Duration::from_millis(250));
+    assert!(lines.try_iter().all(|l| !l.starts_with("state none")), "the question stays open before the yes");
+    line(&lines, "state none");
+    wait_until(|| !shared.lock().expect("the state is free").trusted.is_empty(), "Trusted is set");
+    let bluez = shared.lock().expect("the state is free");
+    assert_eq!(bluez.trusted, vec![(PHONE.to_string(), true)], "the yes ends the pairing with the trust");
+    assert_eq!(bluez.outside_answers, vec!["RequestConfirmation Ok".to_string()]);
+}
+
+/// Point 8: a device blocked before the program reads it is refused, while allowing has read its state.
+#[test]
+fn a_blocked_device_is_refused_when_the_program_never_read_its_devices() {
+    let program = outside_program(true, "print(\"no action\")", "");
+    let (bus, shared, client, dir) = setup_new("wo_b_blocked_unread", &program);
+    shared.lock().expect("the state is free").devices.get_mut(TABLET_PATH).expect("the tablet").blocked = true;
+    let (_program, lines) = run_streaming_on(&dir, &bus.address, &bus.address, &["--headless"]);
+    line(&lines, "allow ok");
+    std::thread::sleep(Duration::from_millis(300));
+    from_outside(&client, "RequestConfirmation", TABLET_PATH);
+    wait_outside(&shared, 1);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(lines.try_iter().all(|l| !l.starts_with("state Tablet")), "no question for the blocked device");
+    let bluez = shared.lock().expect("the state is free");
+    assert_eq!(bluez.outside_answers, vec!["RequestConfirmation org.bluez.Error.Rejected".to_string()]);
+}
+
+/// Point 9: while the trust is being set, the device is still paired from outside: `AuthorizeService` gets its yes, and
+/// after the answer of `Trusted` the pairing is over.
+#[test]
+fn authorize_service_before_the_trust_answer_is_a_yes_and_after_it_a_no() {
+    let program = outside_program(true, "bluetooth.confirm()", "");
+    let (bus, shared, client, dir) = setup_new("wo_b_trust_window", &program);
+    shared.lock().expect("the state is free").delay_set = Some(("Trusted".to_string(), 600));
+    let (_program, lines) = run_streaming_on(&dir, &bus.address, &bus.address, &["--headless"]);
+    line(&lines, "allow ok");
+    from_outside(&client, "RequestConfirmation", PHONE);
+    line(&lines, "state Phone [004217] ConfirmCode outside true");
+    line(&lines, "state none");
+    change(&client, PHONE, D1, "Paired", Value::from(true));
+    wait_until(|| !shared.lock().expect("the state is free").trusted.is_empty(), "Trusted is sent");
+    from_outside(&client, "AuthorizeService", PHONE);
+    wait_outside(&shared, 2);
+    std::thread::sleep(Duration::from_millis(900));
+    from_outside(&client, "AuthorizeService", PHONE);
+    wait_outside(&shared, 3);
+    let bluez = shared.lock().expect("the state is free");
+    assert_eq!(
+        bluez.outside_answers,
+        vec![
+            "RequestConfirmation Ok".to_string(),
+            "AuthorizeService Ok".to_string(),
+            "AuthorizeService org.bluez.Error.Rejected".to_string()
+        ],
+        "a yes while Trusted is set, a no after its answer"
+    );
+}
+
+/// Point 10: `pair` is `Busy` while a pairing from outside runs, for another device too.
+#[test]
+fn pair_is_busy_while_a_pairing_from_outside_runs() {
+    let respond = "bluetooth.pair(\"/org/bluez/hci0/dev_GG\", fn(r) print(\"tablet {outcome(r)}\") end)";
+    let program = outside_program(true, respond, "");
+    let (bus, _shared, client, dir) = setup_new("wo_b_busy_outside", &program);
+    let (_program, lines) = run_streaming_on(&dir, &bus.address, &bus.address, &["--headless"]);
+    line(&lines, "allow ok");
+    from_outside(&client, "RequestConfirmation", PHONE);
+    line(&lines, "state Phone [004217] ConfirmCode outside true");
+    line(&lines, "tablet err Busy busy");
 }
