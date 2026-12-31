@@ -280,7 +280,7 @@ pub fn devices(): [Device]
 end
 
 --- The new devices found by the searches, of all adapters, sorted as `devices`. The list stays after a search until
---- `clear_found` or the next search of that adapter.
+--- `clear_found`, or until BlueZ forgets the device.
 pub fn found(): [Device]
   if started then
     sort_devices(array.fold(listing, [], fn(acc, a) array.concat(acc, new_of(a)) end))

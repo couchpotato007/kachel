@@ -114,7 +114,7 @@ itself above: a BlueZ that is not ready is `Refused` with `Bluetooth is off`, an
 `search(adapter, callback)` starts a discovery of BlueZ on the adapter. The callback runs once: with `Ok(())` when BlueZ
 began the search, else with the problem (`could not search`, with the kind of the error). A search that runs already answers
 `Ok` at once and keeps its 30 s limit. The devices that it finds are listed by `found()`, and they stay listed after the
-search, until `clear_found()` or the next search of that adapter.
+search, until `clear_found()` or until BlueZ forgets the device.
 
 A search ends by `stop_search(adapter)`, after 30 s, when the adapter goes off or BlueZ goes, and when a pairing starts (a
 discovery disturbs a pairing). The package does not keep a search running for you: a discovery disturbs Bluetooth audio.
