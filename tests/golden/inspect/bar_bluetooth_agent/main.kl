@@ -6,7 +6,7 @@ import "std/time"
 -- The agent of the Bluetooth page (#305) on the fake BlueZ of dbus.json: BlueZ calls the agent (`"call"` events) and the
 -- program calls the package on the clock. The answers of the agent are in the log (`fake.log`), the callbacks are printed.
 -- Scenarios by time: confirmed 1 s; refused 4 s; no answer 6 s; foreign requests and a shown passkey 38 s; a PIN that cannot be
--- typed 40 s; a refused pairing that the device cancels 48 s; AlreadyExists 46 s; no answer for 90 s and a busy pairing 52 s;
+-- typed (the PIN question waits until BlueZ's Pair fails) 40 s; a refused pairing that the device cancels 48 s; AlreadyExists 46 s; no answer for 90 s and a busy pairing 52 s;
 -- the agent closed during a question 143 s; open and closed before the registration is answered 150 s; BlueZ restarts 152 s.
 
 fn outcome(r: Result[(), bluetooth.Problem]): string
@@ -52,7 +52,8 @@ pub fn main()
   -- 4. foreign requests while another device pairs; the clicked one: passkey, refusal of a shown passkey
   time.after(ms(38000), fn() pair(dev("II"), "Headset") end)
   time.after(ms(39000), fn() bluetooth.refuse() end)
-  -- 5. a PIN that cannot be typed: then the requests of the same device are refused
+  -- 5. a PIN that nobody types: the question stays open until BlueZ's Pair fails (AuthenticationFailed), then the requests of
+  -- the same device are refused (the PIN is answered Rejected by the end of the pairing)
   time.after(ms(40000), fn() pair(dev("FF"), "Pad") end)
   -- 6. AlreadyExists is a pairing that is there: trusted and connected
   time.after(ms(46000), fn() pair(dev("MM"), "Lamp") end)

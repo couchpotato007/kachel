@@ -1467,7 +1467,7 @@ component BluetoothPair({dev})
   derived rid = last_segment(dev.id)
   derived pr = bluetooth.pairing()
   derived code = option.unwrap_or(option.map(pr, fn(p) p.code end), "")
-  derived asks = option.unwrap_or(option.map(pr, fn(p) p.asks end), false)
+  derived asks = option.unwrap_or(option.map(pr, fn(p) p.asks == bluetooth.ConfirmCode end), false)
   Column { id = "bluetooth-pair-{rid}", gap = 6px, align_self = Stretch, padding_left = 8px,
     if asks then
       Text { id = "bluetooth-pair-text-{rid}", text = "Does the device show this code?", size = 12px,

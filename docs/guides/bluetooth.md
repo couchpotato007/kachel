@@ -212,7 +212,7 @@ fn answered(r: Result[(), bluetooth.Problem])
 end
 
 fn question(p: bluetooth.Pairing)
-  if p.asks then
+  if p.asks == bluetooth.ConfirmCode then
     print("confirm {p.code} for {p.name}")
   else
     print("type {p.code} on {p.name}")

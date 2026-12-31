@@ -80,6 +80,11 @@ struct Bluez {
     register_delay_ms: u64,
     /// Set by a test: `RegisterAgent` first says that the phone is gone (`InterfacesRemoved`), before its answer.
     register_vanish: bool,
+    /// Set by a test: `Pair` asks the agent for this: `RequestConfirmation` (the default), `RequestPinCode` or
+    /// `RequestPasskey` (#322).
+    ask_with: String,
+    /// Each PIN or passkey that the agent typed, in order: `pin 1234`, `passkey 42` (#322).
+    typed: Vec<String>,
     /// Set by a test: `Pair` answers Ok after 600 ms, without asking the agent (a success that comes too late).
     pair_ok_unasked: bool,
     /// The devices of each `Connect`, in order.
@@ -102,7 +107,7 @@ struct Bluez {
 type Shared = Arc<Mutex<Bluez>>;
 
 fn new_bluez() -> Bluez {
-    let mut bluez = Bluez::default();
+    let mut bluez = Bluez { ask_with: "RequestConfirmation".into(), ..Bluez::default() };
     bluez.devices.insert(PHONE.to_string(), Device { name: "Phone".into(), ..bluez_device() });
     bluez.devices.insert(format!("{ADAPTER}/dev_GG"), Device { name: "Tablet".into(), ..bluez_device() });
     bluez.devices.insert(format!("{ADAPTER}/dev_HH"), Device { name: "Watch".into(), ..bluez_device() });
@@ -294,6 +299,34 @@ async fn handle(connection: &Connection, shared: &Shared, message: zbus::Message
             connection.reply(&header, &()).await.expect("Change is answered");
             apply_property(connection, shared, &path, &iface, &name, prop_of(value)).await;
         }
+        ("org.kachel.Test", "CancelAgent") => {
+            // BlueZ cancels the pairing at the agent: its `Cancel` is sent to the agent that is registered (#322).
+            let agent = shared.lock().expect("the state is free").agent.clone();
+            if let Some((unique, agent_path, _capability)) = agent {
+                connection
+                    .call_method(Some(unique.as_str()), agent_path.as_str(), Some(AGENT_IFACE), "Cancel", &())
+                    .await
+                    .expect("the agent answers Cancel");
+            }
+            connection.reply(&header, &()).await.expect("CancelAgent is answered");
+        }
+        ("org.kachel.Test", "DisplayPasskeyAgent") => {
+            // BlueZ shows a passkey to the agent while a PIN is asked (#322): `DisplayPasskey` of 42, entered 0.
+            let agent = shared.lock().expect("the state is free").agent.clone();
+            if let Some((unique, agent_path, _capability)) = agent {
+                connection
+                    .call_method(
+                        Some(unique.as_str()),
+                        agent_path.as_str(),
+                        Some(AGENT_IFACE),
+                        "DisplayPasskey",
+                        &(ObjectPath::try_from(PHONE).expect("a path"), 42u32, 0u16),
+                    )
+                    .await
+                    .expect("the agent answers DisplayPasskey");
+            }
+            connection.reply(&header, &()).await.expect("DisplayPasskeyAgent is answered");
+        }
         ("org.kachel.Test", "Gone") => {
             // BlueZ takes the adapter away: its interface is removed, as BlueZ does when an adapter goes (#321).
             emit_removed_iface(connection, &path, "org.bluez.Adapter1").await;
@@ -484,17 +517,48 @@ async fn pair(connection: &Connection, shared: &Shared, message: zbus::Message) 
             .expect("the error is sent");
         return;
     };
-    let asked = connection
-        .call_method(
-            Some(unique.as_str()),
-            agent_path.as_str(),
-            Some(AGENT_IFACE),
-            "RequestConfirmation",
-            &(ObjectPath::try_from(device.as_str()).expect("a path"), PASSKEY),
-        )
-        .await;
+    let ask_with = shared.lock().expect("the state is free").ask_with.clone();
+    let device_path = ObjectPath::try_from(device.as_str()).expect("a path");
+    let asked = match ask_with.as_str() {
+        "RequestPinCode" => connection
+            .call_method(
+                Some(unique.as_str()),
+                agent_path.as_str(),
+                Some(AGENT_IFACE),
+                "RequestPinCode",
+                &(device_path,),
+            )
+            .await
+            .map(|reply| {
+                let pin: String = reply.body().deserialize().expect("RequestPinCode gives a string");
+                shared.lock().expect("the state is free").typed.push(format!("pin {pin}"));
+            }),
+        "RequestPasskey" => connection
+            .call_method(
+                Some(unique.as_str()),
+                agent_path.as_str(),
+                Some(AGENT_IFACE),
+                "RequestPasskey",
+                &(device_path,),
+            )
+            .await
+            .map(|reply| {
+                let passkey: u32 = reply.body().deserialize().expect("RequestPasskey gives a u32");
+                shared.lock().expect("the state is free").typed.push(format!("passkey {passkey}"));
+            }),
+        _ => connection
+            .call_method(
+                Some(unique.as_str()),
+                agent_path.as_str(),
+                Some(AGENT_IFACE),
+                "RequestConfirmation",
+                &(device_path, PASSKEY),
+            )
+            .await
+            .map(|_| ()),
+    };
     match asked {
-        Ok(_) => {
+        Ok(()) => {
             {
                 let mut bluez = shared.lock().expect("the state is free");
                 bluez.answers.push("Ok".into());
@@ -598,6 +662,7 @@ fn setup_new(name: &str, program: &str) -> (PrivateBus, Shared, Connection, Path
 
 /// The header of the programs of the package: the kinds, the outcome of a callback, the pairing, and the poll of the code.
 const NEW_HEADER: &str = r#"import "kachel/bluetooth"
+import "kachel/shell"
 import "std/time"
 
 fn kind_text(k: bluetooth.Kind): string
@@ -621,9 +686,19 @@ fn outcome(r: Result[(), bluetooth.Problem]): string
   end
 end
 
+fn question(q: bluetooth.Question): string
+  match q
+    bluetooth.Nothing => "Nothing"
+    bluetooth.ConfirmCode => "ConfirmCode"
+    bluetooth.Allow => "Allow"
+    bluetooth.TypePin => "TypePin"
+    bluetooth.TypePasskey => "TypePasskey"
+  end
+end
+
 fn show()
   match bluetooth.pairing()
-    Some(p) => print("pairing {p.name} code [{p.code}] asks {p.asks}")
+    Some(p) => print("pairing {p.name} code [{p.code}] asks {question(p.asks)}")
     None => print("pairing none")
   end
 end
@@ -634,7 +709,7 @@ end
 
 fn asked(): bool
   match bluetooth.pairing()
-    Some(p) => p.asks and p.code != "" and p.name != ""
+    Some(p) => p.asks != bluetooth.Nothing and p.name != ""
     None => false
   end
 end
@@ -694,7 +769,7 @@ fn the_package_confirms_a_code_and_pairs_trusts_and_connects_the_device() {
     let (bus, shared, _client, dir) = setup_new("new_confirmed", &new_program("confirm"));
     let (_program, lines) = run_streaming_on(&dir, &bus.address, &bus.address, &["--headless"]);
     wait_until(|| shared.lock().expect("the state is free").agent.is_some(), "the agent is registered");
-    line(&lines, &format!("pairing Phone code [{CODE}] asks true"));
+    line(&lines, &format!("pairing Phone code [{CODE}] asks ConfirmCode"));
     line(&lines, "pair Phone ok");
     let bluez = shared.lock().expect("the state is free");
     assert_eq!(bluez.registrations.len(), 1, "the agent is registered once");
@@ -711,7 +786,7 @@ fn the_package_refuses_a_code_and_neither_trusts_nor_connects_the_device() {
     let (bus, shared, _client, dir) = setup_new("new_refused", &new_program("refuse"));
     let (_program, lines) = run_streaming_on(&dir, &bus.address, &bus.address, &["--headless"]);
     wait_until(|| shared.lock().expect("the state is free").agent.is_some(), "the agent is registered");
-    line(&lines, &format!("pairing Phone code [{CODE}] asks true"));
+    line(&lines, &format!("pairing Phone code [{CODE}] asks ConfirmCode"));
     line(&lines, "pair Phone err Canceled the pairing was refused");
     wait_until(|| !shared.lock().expect("the state is free").unregistrations.is_empty(), "UnregisterAgent arrives");
     let bluez = shared.lock().expect("the state is free");
@@ -869,7 +944,7 @@ fn a_device_that_goes_while_its_question_is_open_ends_the_pairing_once() {
     let (bus, shared, client, dir) = setup_new("new_gone_asked", &new_program("gone"));
     let (_program, lines) = run_streaming_on(&dir, &bus.address, &bus.address, &["--headless"]);
     wait_until(|| shared.lock().expect("the state is free").agent.is_some(), "the agent is registered");
-    line(&lines, &format!("pairing Phone code [{CODE}] asks true"));
+    line(&lines, &format!("pairing Phone code [{CODE}] asks ConfirmCode"));
     zbus::block_on(client.call_method(
         Some(BLUEZ),
         "/",
@@ -884,6 +959,199 @@ fn a_device_that_goes_while_its_question_is_open_ends_the_pairing_once() {
     assert_eq!(bluez.calls, vec!["RegisterAgent", "Pair", "UnregisterAgent"], "the pairing ends with its device");
     assert_eq!(bluez.answers, vec!["org.bluez.Error.Rejected".to_string()], "the kept answer is given once");
     assert_eq!(bluez.unregistrations.len(), 1, "UnregisterAgent was sent once");
+}
+
+/// The program of the typing questions (#322): `main` starts the package and pairs the phone at 300 ms, and `act` says what
+/// the user does with the question that BlueZ asks for: `pin` and `passkey` type an invalid code and then a valid one,
+/// `confirm` confirms the question (it does nothing), `refuse` refuses it, `cancel` waits for BlueZ's Cancel, and `time`
+/// lets the 55 s run out and shows the pairing at 54 s and at 56 s of its own clock.
+fn typing_program(act: &str) -> String {
+    let start =
+        "  bluetooth.start()\n  time.after(ms(300), fn() pair() end)\n  time.after(ms(300), fn() ask_loop(500) end)\n";
+    let body = match act {
+        "pin" => "  time.after(ms(1000), fn() enter_now(\"\") end)\n  time.after(ms(1500), fn() enter_now(\"1234\") end)\n".to_string(),
+        "passkey" => "  time.after(ms(1000), fn() enter_now(\"1234567\") end)\n  time.after(ms(1500), fn() enter_now(\"000042\") end)\n".to_string(),
+        "confirm" => "  time.after(ms(1000), fn() confirm_now() end)\n  time.after(ms(1100), fn() show() end)\n  time.after(ms(1500), fn() enter_now(\"1234\") end)\n".to_string(),
+        "refuse" => "  time.after(ms(1000), fn() refuse_now() end)\n".to_string(),
+        "cancel" => "  time.after(ms(1500), fn() show() end)\n".to_string(),
+        // a bar keeps the program alive on the fake clock (a program without a surface ends after `main`)
+        // a passkey is shown while the PIN is asked: the question stays, and the PIN is typed after it
+        "display" => "  time.after(ms(1500), fn() show() end)\n  time.after(ms(2000), fn() enter_now(\"1234\") end)\n".to_string(),
+        "time" => "  shell.bar({output = \"HEADLESS-1\", anchor = Top, height = 30px}, Bar {})\n  time.after(ms(54000), fn() show() end)\n  time.after(ms(56000), fn() show() end)\n".to_string(),
+        other => panic!("no typing program `{other}`"),
+    };
+    let bar = if act == "time" { BAR_OF_TYPING } else { "" };
+    format!("{}\npub fn main()\n{start}{body}end\n", NEW_HEADER.replace("ACTION", "print(\"no action\")"))
+        + TYPING_HELPERS
+        + bar
+}
+
+/// The helpers of the typing programs: each user action prints what it did.
+const TYPING_HELPERS: &str = r#"
+fn enter_now(code: string)
+  print("enter {outcome(bluetooth.enter(code))}")
+end
+
+fn confirm_now()
+  bluetooth.confirm()
+  print("confirm sent")
+end
+
+fn refuse_now()
+  bluetooth.refuse()
+  print("refuse sent")
+end
+"#;
+
+/// The bar of the program that runs on the fake clock.
+const BAR_OF_TYPING: &str = "\ncomponent Bar()\n  Text { text = \"bar\" }\nend\n";
+
+/// Without a question to type, `enter` is refused as "nothing to type" and nothing is sent (#322).
+#[test]
+fn enter_without_a_typing_question_is_refused_and_sends_nothing() {
+    let program = format!(
+        "{}\npub fn main()\n  bluetooth.start()\n  time.after(ms(300), fn() enter_now(\"1234\") end)\n  time.after(ms(600), fn() print(\"done\") end)\nend\n",
+        NEW_HEADER.replace("ACTION", "print(\"no action\")")
+    ) + TYPING_HELPERS;
+    let (bus, shared, _client, dir) = setup_new("typing_nothing", &program);
+    let (_program, lines) = run_streaming_on(&dir, &bus.address, &bus.address, &["--headless"]);
+    line(&lines, "enter err Refused nothing to type");
+    line(&lines, "done");
+    let bluez = shared.lock().expect("the state is free");
+    assert!(bluez.calls.is_empty() && bluez.typed.is_empty(), "BlueZ got no call and nothing is typed");
+}
+
+/// A passkey that BlueZ shows while the PIN is asked (#322): the display shows its code, and the question of the PIN stays
+/// open, so the PIN is still sent once.
+#[test]
+fn a_passkey_shown_during_a_typing_question_keeps_the_question() {
+    let (bus, shared, client, dir) = setup_new("typing_display", &typing_program("display"));
+    shared.lock().expect("the state is free").ask_with = "RequestPinCode".into();
+    let (_program, lines) = run_streaming_on(&dir, &bus.address, &bus.address, &["--headless"]);
+    wait_until(|| shared.lock().expect("the state is free").agent.is_some(), "the agent is registered");
+    line(&lines, "pairing Phone code [] asks TypePin");
+    zbus::block_on(client.call_method(Some(BLUEZ), "/", Some("org.kachel.Test"), "DisplayPasskeyAgent", &()))
+        .expect("DisplayPasskeyAgent is answered");
+    line(&lines, "pairing Phone code [000042] asks TypePin");
+    line(&lines, "enter ok");
+    line(&lines, "pair Phone ok");
+    let bluez = shared.lock().expect("the state is free");
+    assert_eq!(bluez.typed, vec!["pin 1234".to_string()], "the PIN is still typed once");
+}
+
+/// A PIN (the package): an invalid one is refused before it is sent, and a valid one is typed at the device once.
+#[test]
+fn the_package_types_a_pin_and_refuses_an_invalid_one_before_it_is_sent() {
+    let (bus, shared, _client, dir) = setup_new("typing_pin", &typing_program("pin"));
+    shared.lock().expect("the state is free").ask_with = "RequestPinCode".into();
+    let (_program, lines) = run_streaming_on(&dir, &bus.address, &bus.address, &["--headless"]);
+    wait_until(|| shared.lock().expect("the state is free").agent.is_some(), "the agent is registered");
+    let capability = shared.lock().expect("the state is free").agent.clone().map(|a| a.2);
+    assert_eq!(capability.as_deref(), Some("KeyboardDisplay"), "the agent is registered as KeyboardDisplay");
+    line(&lines, "pairing Phone code [] asks TypePin");
+    line(&lines, "enter err Refused a PIN has 1 to 16 characters");
+    assert!(shared.lock().expect("the state is free").typed.is_empty(), "the invalid PIN is not sent");
+    line(&lines, "enter ok");
+    line(&lines, "pair Phone ok");
+    let bluez = shared.lock().expect("the state is free");
+    assert_eq!(bluez.typed, vec!["pin 1234".to_string()], "the PIN is typed once, as the user wrote it");
+    assert_eq!(bluez.answers, vec!["Ok".to_string()], "BlueZ got Ok for the PIN");
+    assert_eq!(bluez.trusted, vec![(PHONE.to_string(), true)], "the paired device is trusted");
+}
+
+/// A passkey (the package): "1234567" is refused before it is sent, "000042" is sent as the number 42.
+#[test]
+fn the_package_types_a_passkey_and_refuses_an_invalid_one_before_it_is_sent() {
+    let (bus, shared, _client, dir) = setup_new("typing_passkey", &typing_program("passkey"));
+    shared.lock().expect("the state is free").ask_with = "RequestPasskey".into();
+    let (_program, lines) = run_streaming_on(&dir, &bus.address, &bus.address, &["--headless"]);
+    line(&lines, "pairing Phone code [] asks TypePasskey");
+    line(&lines, "enter err Refused a passkey is up to 6 digits");
+    assert!(shared.lock().expect("the state is free").typed.is_empty(), "the invalid passkey is not sent");
+    line(&lines, "enter ok");
+    line(&lines, "pair Phone ok");
+    let bluez = shared.lock().expect("the state is free");
+    assert_eq!(bluez.typed, vec!["passkey 42".to_string()], "the passkey is sent once, as the number 42");
+}
+
+/// `confirm` on a typing question sends nothing and leaves the question open: the PIN is still typed afterwards.
+#[test]
+fn confirm_on_a_typing_question_sends_nothing_and_the_question_stays_open() {
+    let (bus, shared, _client, dir) = setup_new("typing_confirm", &typing_program("confirm"));
+    shared.lock().expect("the state is free").ask_with = "RequestPinCode".into();
+    let (_program, lines) = run_streaming_on(&dir, &bus.address, &bus.address, &["--headless"]);
+    line(&lines, "pairing Phone code [] asks TypePin");
+    line(&lines, "confirm sent");
+    line(&lines, "pairing Phone code [] asks TypePin");
+    line(&lines, "enter ok");
+    line(&lines, "pair Phone ok");
+    let bluez = shared.lock().expect("the state is free");
+    assert_eq!(bluez.typed, vec!["pin 1234".to_string()], "only the typed PIN is sent");
+    assert_eq!(bluez.answers, vec!["Ok".to_string()], "BlueZ got one answer, Ok");
+}
+
+/// `refuse` on a typing question answers BlueZ with `org.bluez.Error.Rejected`: the pairing is Canceled with the reason of
+/// the user, and the agent is unregistered once.
+#[test]
+fn refuse_on_a_typing_question_answers_rejected_and_ends_the_pairing() {
+    let (bus, shared, _client, dir) = setup_new("typing_refuse", &typing_program("refuse"));
+    shared.lock().expect("the state is free").ask_with = "RequestPinCode".into();
+    let (_program, lines) = run_streaming_on(&dir, &bus.address, &bus.address, &["--headless"]);
+    line(&lines, "pairing Phone code [] asks TypePin");
+    line(&lines, "refuse sent");
+    line(&lines, "pair Phone err Canceled the pairing was refused");
+    wait_until(|| !shared.lock().expect("the state is free").unregistrations.is_empty(), "UnregisterAgent arrives");
+    let bluez = shared.lock().expect("the state is free");
+    assert_eq!(bluez.answers, vec!["org.bluez.Error.Rejected".to_string()], "BlueZ got Rejected");
+    assert!(bluez.typed.is_empty(), "nothing is typed");
+    assert!(bluez.trusted.is_empty() && bluez.connects.is_empty(), "the device is neither trusted nor connected");
+    assert_eq!(bluez.unregistrations.len(), 1, "UnregisterAgent was sent once");
+}
+
+/// BlueZ cancels the pairing while the PIN is asked: the question is gone, and the pairing ends once with BlueZ's refusal.
+#[test]
+fn cancel_by_the_device_closes_a_typing_question() {
+    let (bus, shared, client, dir) = setup_new("typing_cancel", &typing_program("cancel"));
+    shared.lock().expect("the state is free").ask_with = "RequestPinCode".into();
+    let (_program, lines) = run_streaming_on(&dir, &bus.address, &bus.address, &["--headless"]);
+    wait_until(|| shared.lock().expect("the state is free").agent.is_some(), "the agent is registered");
+    line(&lines, "pairing Phone code [] asks TypePin");
+    zbus::block_on(client.call_method(Some(BLUEZ), "/", Some("org.kachel.Test"), "CancelAgent", &()))
+        .expect("CancelAgent is answered");
+    // the stand-in answers `Pair` with AuthenticationRejected when its agent refused: the device refused the pairing
+    line(&lines, "pair Phone err PairingFailed the device refused the pairing");
+    line(&lines, "pairing none");
+    let bluez = shared.lock().expect("the state is free");
+    assert_eq!(bluez.answers, vec!["org.bluez.Error.Rejected".to_string()], "the question was answered once, refused");
+    assert!(bluez.typed.is_empty(), "nothing is typed");
+}
+
+/// A PIN that nobody types ends after 55 s (BlueZ waits 60 s): the callback says why, the device is cancelled once, and the
+/// question is gone at 56 s. The times are the clock of the program, which is the fake clock of the test.
+#[test]
+fn a_typing_question_ends_after_55_seconds_with_nobody_typed_the_code() {
+    let program = typing_program("time");
+    let (bus, shared, _client, dir) = setup_new("typing_time", &program);
+    shared.lock().expect("the state is free").ask_with = "RequestPinCode".into();
+    let live = common::live::Live::start_on_buses_fake_clock(&dir, &program, &bus.address, &bus.address);
+    advance_until(&live, || shared.lock().expect("the state is free").agent.is_some(), "the agent is registered");
+    advance_until(&live, || live.lines().iter().any(|l| l == "pairing Phone code [] asks TypePin"), "the PIN is asked");
+    for _ in 0..54 {
+        live.call("clock.advance", json!({"by": 1000}));
+    }
+    advance_until(
+        &live,
+        || live.lines().iter().any(|l| l == "pair Phone err PairingFailed nobody typed the code"),
+        "the pairing ends with its reason",
+    );
+    advance_until(&live, || live.lines().iter().any(|l| l == "pairing none"), "the question is gone at 56 s");
+    let lines = live.lines();
+    let asked = lines.iter().filter(|l| *l == "pairing Phone code [] asks TypePin").count();
+    assert_eq!(asked, 2, "the question was open at 54 s, as the program shows it there: {lines:?}");
+    let bluez = shared.lock().expect("the state is free");
+    assert_eq!(bluez.cancels, vec![PHONE.to_string()], "CancelPairing was sent once");
+    assert_eq!(bluez.answers, vec!["org.bluez.Error.Rejected".to_string()], "BlueZ got Rejected once");
+    assert!(bluez.typed.is_empty(), "nothing is typed");
 }
 
 /// Waits until `condition` holds, advancing the fake clock of `live` by 50 ms at each try: the shell takes its bus replies

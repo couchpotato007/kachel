@@ -5,7 +5,7 @@
 step:reg_log . . = []
 
 # The first pairing registers the agent with BlueZ (`/org/bluez`).
-step:reg_a . . = [{"DbusCall":{"bus":"system","service":"org.bluez","path":"/org/bluez","interface":"org.bluez.AgentManager1","method":"RegisterAgent","args":[{"Path":"/org/kachel/bluetooth/agent"},{"Str":"DisplayYesNo"}]}}]
+step:reg_a . . = [{"DbusCall":{"bus":"system","service":"org.bluez","path":"/org/bluez","interface":"org.bluez.AgentManager1","method":"RegisterAgent","args":[{"Path":"/org/kachel/bluetooth/agent"},{"Str":"KeyboardDisplay"}]}}]
 
 # a: the found Phone is clicked: "Pairing" at its right, the code large, Confirm and Refuse; Confirm is no focus by itself.
 step:found_a #bluetooth-found-name-dev_CC props.text = "Phone"

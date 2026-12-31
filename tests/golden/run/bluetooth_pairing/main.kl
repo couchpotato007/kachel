@@ -4,7 +4,7 @@ import "std/time"
 -- The pairing of `kachel/bluetooth` (ADR 0121, #320) with fakes: BlueZ calls the agent of the package (`"call"` events), the
 -- device answers its `Pair`. Each scenario is one `time.after` of `main`. The answers that the agent sends to BlueZ are not
 -- printed. The scenarios: a confirmation, a refusal, a question without an answer, a request of another device (refused), a
--- passkey, a PIN that cannot be typed, a cancel by the device, a device that goes during its question (its callback runs at
+-- passkey, a PIN that the user types (an invalid one is refused), a cancel by the device, a device that goes during its question (its callback runs at
 -- once, Unreachable), a request after the pairing (refused), a second `pair` while one runs (Busy, no call), a pairing on the
 -- second adapter (hci1), and BlueZ that goes during a question (Missing, once).
 
@@ -40,6 +40,10 @@ fn pair(path: string, name: string)
   bluetooth.pair(path, fn(r) print("pair {name} {outcome(r)}") end)
 end
 
+fn enter_now(code: string)
+  print("enter {outcome(bluetooth.enter(code))}")
+end
+
 fn dev(n: string): string
   "/org/bluez/hci0/dev_{n}"
 end
@@ -71,8 +75,12 @@ pub fn main()
   time.after(ms(35300), fn() show() end)
   time.after(ms(35500), fn() show() end)
   time.after(ms(37500), fn() show() end)
-  -- 5. a PIN code that cannot be typed here: refused, and the reason is the text
+  -- 5. a PIN that the user types: the question is shown, an empty PIN is refused before it is sent, a valid one is sent; the
+  -- device's `Pair` then fails (its answer is AuthenticationFailed)
   time.after(ms(38000), fn() pair(dev("FF"), "Pad") end)
+  time.after(ms(38500), fn() show() end)
+  time.after(ms(38600), fn() enter_now("") end)
+  time.after(ms(38700), fn() enter_now("1234") end)
   time.after(ms(39500), fn() show() end)
   -- 6. the device cancels while its question is open: the question is gone, and its cancel is the problem
   time.after(ms(40000), fn() pair(dev("EE"), "Mouse") end)

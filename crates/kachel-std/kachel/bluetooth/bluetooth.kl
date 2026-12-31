@@ -1021,14 +1021,27 @@ end
 -- The pairing. One at a time over all adapters. Its callback is an open action (`works`), so the device is busy meanwhile;
 -- the agent of the package is registered with BlueZ only while a pairing runs.
 
+--- What the user is asked about a pairing of ours (`asks`). `Nothing`: nothing, the user waits, or types `code` on the device.
+--- `ConfirmCode`: the user compares `code` with the device and confirms it. `Allow`: yes or no, without a code. `TypePin` and
+--- `TypePasskey`: the user types the code that the device asks for, into `enter`. A pairing code is not a secret: it stands
+--- on the other device, and it is good once.
+pub enum Question
+  Nothing
+  ConfirmCode
+  Allow
+  TypePin
+  TypePasskey
+end
+
 --- The pairing of ours: its device (`path`), the token of its callback, the code that BlueZ shows (`code`, "" when none),
---- whether the user is asked to confirm it (`asks`), whether the user refused it, the reason it fails when that is ours
+--- what the user is asked (`asks`), whether the user refused it, the reason it fails when that is ours
 --- (`reason`, "" when none), whether our agent is registered (`registered`) and whether BlueZ has paired the device (`done`:
 --- the pairing waits for its connect, and nothing of the user changes it).
-type Pend = {path: string, token: int, code: string, asks: bool, refused: bool, reason: string, registered: bool, done: bool}
+type Pend = {path: string, token: int, code: string, asks: Question, refused: bool, reason: string, registered: bool, done: bool}
 
---- A pairing that the user can see: its device (`id`), its name, the code of BlueZ and whether the user is asked to confirm it.
-pub type Pairing = {id: string, name: string, code: string, asks: bool}
+--- A pairing that the user can see: its device (`id`), its name, the code of BlueZ, what the user is asked (`asks`) and whether
+--- another device started it (`outside`; false for a pairing of ours, see `pair`).
+pub type Pairing = {id: string, name: string, code: string, asks: Question, outside: bool}
 
 state pending: Option[Pend] = None
 state kept: Option[fn(Result[[dbus.Value], dbus.Error]) -> ()] = None
@@ -1151,7 +1164,7 @@ fn unanswered(res: Result[[dbus.Value], dbus.Error]): bool
 end
 
 fn empty_pend(): Pend
-  { path = "", token = 0, code = "", asks = false, refused = false, reason = "", registered = false, done = false }
+  { path = "", token = 0, code = "", asks = Nothing, refused = false, reason = "", registered = false, done = false }
 end
 
 --- Marks the pairing as paired by BlueZ: it waits for the connect; the agent stays registered until then.
@@ -1167,7 +1180,7 @@ fn pend_of(): Pend
 end
 
 --- Sets the state of the pairing that runs; nothing when there is none.
-fn put_pend(code: string, asks: bool, refused: bool, reason: string, registered: bool)
+fn put_pend(code: string, asks: Question, refused: bool, reason: string, registered: bool)
   if option.is_some(pending) then
     let p = pend_of()
     pending = Some({path = p.path, token = p.token, code = code, asks = asks, refused = refused, reason = reason,
@@ -1219,7 +1232,7 @@ pub fn pairing(): Option[Pairing]
       if p.refused or p.done then
         None
       else
-        Some({id = p.path, name = text_prop(device_at(p.path), "Alias"), code = p.code, asks = p.asks})
+        Some({id = p.path, name = text_prop(device_at(p.path), "Alias"), code = p.code, asks = p.asks, outside = false})
       end
     None => None
   end
@@ -1250,10 +1263,10 @@ fn begin_pair(path: string, a: string, callback: fn(Result[(), Problem]) -> ())
   else
     stop_at(a)
     let t = open_work(path, a, "pair", callback)
-    pending = Some({path = path, token = t, code = "", asks = false, refused = false, reason = "", registered = false,
+    pending = Some({path = path, token = t, code = "", asks = Nothing, refused = false, reason = "", registered = false,
       done = false})
     dbus.serve_on(dbus.System, agent_path(), agent_interface(), agent_later())
-    dbus.call(manager(), "RegisterAgent", [dbus.Path(agent_path()), dbus.Str("DisplayYesNo")],
+    dbus.call(manager(), "RegisterAgent", [dbus.Path(agent_path()), dbus.Str("KeyboardDisplay")],
       fn(res) agent_answered(res, t) end)
   end
 end
@@ -1333,14 +1346,53 @@ fn trusted(res: Result[[dbus.Value], dbus.Error], path: string, t: int)
   end
 end
 
---- The user confirms the code that BlueZ shows: the kept answer says Ok, and the question is gone.
+--- Whether a question is answered by `confirm`: the code to compare, or yes or no without a code.
+fn confirms(q: Question): bool
+  q == ConfirmCode or q == Allow
+end
+
+--- Whether a question is answered by `enter`: the user types the code of the device.
+fn types(q: Question): bool
+  q == TypePin or q == TypePasskey
+end
+
+--- The user confirms the code that BlueZ shows (or says yes): the kept answer says Ok, and the question is gone. A question
+--- where the user types a code is not confirmed: nothing is sent, and it stays open.
 pub fn confirm()
-  if option.is_some(kept) and not pend_of().done then
+  if option.is_some(kept) and not pend_of().done and confirms(pend_of().asks) then
     let answer = kept_answer()
     kept = None
     let p = pend_of()
-    put_pend("", false, p.refused, p.reason, p.registered)
+    put_pend("", Nothing, p.refused, p.reason, p.registered)
     answer(Ok([]))
+  end
+end
+
+--- The user types the code that the device shows, for a question that asks for one: a PIN of 1 to 16 characters, or a passkey
+--- of up to six digits (`000042` is 42). An invalid code is refused and nothing is sent; the question stays open. A valid one
+--- is sent once, and the question is gone. Without a question to type it is refused, as "nothing to type".
+pub fn enter(code: string): Result[(), Problem]
+  let p = pend_of()
+  if option.is_none(kept) or not types(p.asks) then
+    Err(problem(Refused, "nothing to type"))
+  elseif p.asks == TypePin then
+    typed(pin_problem(code), dbus.Str(code))
+  else
+    typed(passkey_problem(code), dbus.UInt32(passkey_of(code)))
+  end
+end
+
+--- Sends the typed code (`value`) to BlueZ, when it is valid (`problem` is ""), and the question is gone.
+fn typed(problem_text: string, value: dbus.Value): Result[(), Problem]
+  if problem_text != "" then
+    Err(problem(Refused, problem_text))
+  else
+    let answer = kept_answer()
+    kept = None
+    let p = pend_of()
+    put_pend("", Nothing, p.refused, p.reason, p.registered)
+    answer(Ok([value]))
+    Ok(())
   end
 end
 
@@ -1357,14 +1409,20 @@ pub fn refuse()
   end
 end
 
---- The 30 s of a question without an answer: it is refused, the pairing is cancelled, and the reason is kept for its callback.
+--- The time of a question without an answer runs out (30 s, or 55 s for a code that the user types; BlueZ waits 60 s): it is
+--- refused, the pairing is cancelled, and the reason is kept for its callback.
 fn nobody(id: int)
   if option.is_some(kept) and option.is_some(pending) and id == ask_id then
     let p = pend_of()
     drop_kept()
-    put_pend("", false, p.refused, "nobody confirmed the code", p.registered)
+    put_pend("", Nothing, p.refused, no_answer(p.asks), p.registered)
     cancel_pairing(p.path)
   end
+end
+
+--- The reason of a question that nobody answered.
+fn no_answer(q: Question): string
+  if types(q) then "nobody typed the code" else "nobody confirmed the code" end
 end
 
 --- BlueZ cancels its question: it is gone, and its kept answer is answered once (refused).
@@ -1372,27 +1430,17 @@ fn question_gone()
   if option.is_some(kept) then
     drop_kept()
     let p = pend_of()
-    put_pend("", false, p.refused, p.reason, p.registered)
+    put_pend("", Nothing, p.refused, p.reason, p.registered)
   end
-end
-
---- A request of BlueZ for a code that we cannot type here: refused, and the reason is kept for the callback.
-fn code_not_typable(c: dbus.Call): Result[[dbus.Value], dbus.Error]
-  if wanted_from(pending, arg_text(c, 0)) then
-    let p = pend_of()
-    put_pend(p.code, p.asks, p.refused, "the device wants a code that cannot be typed here", p.registered)
-  end
-  Err(rejected())
 end
 
 -- The agent. BlueZ calls it on the system bus; the object is served by `pair`, and it answers for the pairing that runs.
+-- A request for a code that the user types (`RequestPinCode`, `RequestPasskey`) is answered later, when the user has typed it.
 
 fn agent_interface(): dbus.Interface
   { name = "org.bluez.Agent1", methods = [
     {name = "Release", takes = [], gives = [], handle = agent_release},
-    {name = "RequestPinCode", takes = [("device", "o")], gives = [("pin", "s")], handle = code_not_typable},
     {name = "DisplayPinCode", takes = [("device", "o"), ("pin", "s")], gives = [], handle = display_pin},
-    {name = "RequestPasskey", takes = [("device", "o")], gives = [("passkey", "u")], handle = code_not_typable},
     {name = "DisplayPasskey", takes = [("device", "o"), ("passkey", "u"), ("entered", "q")], gives = [],
       handle = display_passkey},
     {name = "Cancel", takes = [], gives = [], handle = agent_cancel}],
@@ -1402,6 +1450,8 @@ end
 fn agent_later(): [dbus.LaterMethod]
   [{name = "RequestConfirmation", takes = [("device", "o"), ("passkey", "u")], gives = [], handle = request_confirmation},
     {name = "RequestAuthorization", takes = [("device", "o")], gives = [], handle = request_authorization},
+    {name = "RequestPinCode", takes = [("device", "o")], gives = [("pin", "s")], handle = request_pin},
+    {name = "RequestPasskey", takes = [("device", "o")], gives = [("passkey", "u")], handle = request_passkey},
     {name = "AuthorizeService", takes = [("device", "o"), ("uuid", "s")], gives = [], handle = authorize_service}]
 end
 
@@ -1411,7 +1461,7 @@ end
 
 fn display_pin(c: dbus.Call): Result[[dbus.Value], dbus.Error]
   if wanted_from(pending, arg_text(c, 0)) then
-    show_code(arg_text(c, 1), false)
+    show_code(arg_text(c, 1))
     Ok([])
   else
     Err(rejected())
@@ -1420,18 +1470,19 @@ end
 
 fn display_passkey(c: dbus.Call): Result[[dbus.Value], dbus.Error]
   if wanted_from(pending, arg_text(c, 0)) then
-    show_code(six(arg_int(c, 1)), false)
+    show_code(six(arg_int(c, 1)))
     Ok([])
   else
     Err(rejected())
   end
 end
 
---- Shows a code of BlueZ, once: a repeated display (a passkey with more digits typed) changes nothing.
-fn show_code(code: string, asks: bool)
+--- Shows a code of BlueZ, once: a repeated display (a passkey with more digits typed) changes nothing. The question that is open
+--- stays as it is: a display during a PIN keeps the PIN question, so the user can still type it.
+fn show_code(code: string)
   let p = pend_of()
   if option.is_some(pending) and p.code == "" then
-    put_pend(code, asks, p.refused, p.reason, p.registered)
+    put_pend(code, p.asks, p.refused, p.reason, p.registered)
   end
 end
 
@@ -1444,18 +1495,36 @@ fn request_confirmation(c: dbus.Call, answer: fn(Result[[dbus.Value], dbus.Error
   if option.is_some(kept) or pend_of().done or not wanted_from(pending, arg_text(c, 0)) then
     answer(Err(rejected()))
   else
-    ask(arg_int(c, 1), answer)
+    ask(ConfirmCode, six(arg_int(c, 1)), answer, 30s)
   end
 end
 
---- Keeps the answer of a confirmation, shows its code with six digits, and gives the user 30 s.
-fn ask(number: int, answer: fn(Result[[dbus.Value], dbus.Error]) -> ())
+--- BlueZ asks for a PIN of the device of the user: the answer waits for the user, who types it (`enter`), for 55 s.
+fn request_pin(c: dbus.Call, answer: fn(Result[[dbus.Value], dbus.Error]) -> ())
+  if option.is_some(kept) or pend_of().done or not wanted_from(pending, arg_text(c, 0)) then
+    answer(Err(rejected()))
+  else
+    ask(TypePin, "", answer, 55s)
+  end
+end
+
+--- BlueZ asks for a passkey of the device of the user: the answer waits for the user, who types it (`enter`), for 55 s.
+fn request_passkey(c: dbus.Call, answer: fn(Result[[dbus.Value], dbus.Error]) -> ())
+  if option.is_some(kept) or pend_of().done or not wanted_from(pending, arg_text(c, 0)) then
+    answer(Err(rejected()))
+  else
+    ask(TypePasskey, "", answer, 55s)
+  end
+end
+
+--- Keeps the answer of a question, shows its code (`code`, "" for a code that the user types), and gives the user `wait`.
+fn ask(q: Question, code: string, answer: fn(Result[[dbus.Value], dbus.Error]) -> (), wait: Duration)
   ask_id = ask_id + 1
   let id = ask_id
   kept = Some(answer)
   let p = pend_of()
-  put_pend(six(number), true, p.refused, p.reason, p.registered)
-  time.after(30s, fn() nobody(id) end)
+  put_pend(code, q, p.refused, p.reason, p.registered)
+  time.after(wait, fn() nobody(id) end)
 end
 
 fn request_authorization(c: dbus.Call, answer: fn(Result[[dbus.Value], dbus.Error]) -> ())
@@ -1561,6 +1630,24 @@ end
 --- The interfaces that are left after some of them were removed.
 fn left_ifaces(current: [string], removed: [string]): [string]
   array.filter(current, fn(n) not array.contains(removed, n) end)
+end
+
+--- The problem of a PIN that the user typed: 1 to 16 characters of any kind, else the text for the user (`""` when it is valid).
+fn pin_problem(s: string): string
+  if str.len(s) >= 1 and str.len(s) <= 16 then "" else "a PIN has 1 to 16 characters" end
+end
+
+--- The problem of a passkey that the user typed: 1 to 6 digits, with no sign and no space, else the text for the user (`""`
+--- when it is valid). Its leading zeros count nothing: "000042" is 42.
+fn passkey_problem(s: string): string
+  let digits = str.len(s) >= 1 and str.len(s) <= 6 and option.is_some(str.parse_int(s)) and option.is_none(str.find(s, "-"))
+    and option.is_none(str.find(s, "+")) and option.is_none(str.find(s, " "))
+  if digits then "" else "a passkey is up to 6 digits" end
+end
+
+--- The number of a passkey that `passkey_problem` accepted.
+fn passkey_of(s: string): int
+  option.unwrap_or(str.parse_int(s), 0)
 end
 
 -- The tests of the rules.
@@ -1749,28 +1836,28 @@ test "a pairing error has its kind: an authentication error is PairingFailed, a 
 end
 
 test "a request is for the pairing of the user: its device, only while it is not refused and no reason ends it"
-  let p = Some({path = "/org/bluez/hci0/dev_AA", token = 1, code = "", asks = false, refused = false, reason = "",
+  let p = Some({path = "/org/bluez/hci0/dev_AA", token = 1, code = "", asks = Nothing, refused = false, reason = "",
     registered = true, done = false})
   assert(wanted_from(p, "/org/bluez/hci0/dev_AA"))
   assert(not wanted_from(p, "/org/bluez/hci0/dev_BB"))
   assert(not wanted_from(None, "/org/bluez/hci0/dev_AA"))
-  let refused = Some({path = "/org/bluez/hci0/dev_AA", token = 1, code = "", asks = false, refused = true, reason = "",
+  let refused = Some({path = "/org/bluez/hci0/dev_AA", token = 1, code = "", asks = Nothing, refused = true, reason = "",
     registered = true, done = false})
   assert(not wanted_from(refused, "/org/bluez/hci0/dev_AA"))
-  let failed = Some({path = "/org/bluez/hci0/dev_AA", token = 1, code = "", asks = false, refused = false,
+  let failed = Some({path = "/org/bluez/hci0/dev_AA", token = 1, code = "", asks = Nothing, refused = false,
     reason = "nobody confirmed the code", registered = true, done = false})
   assert(not wanted_from(failed, "/org/bluez/hci0/dev_AA"))
 end
 
 test "a pairing that the user refused, or that has a reason of ours, is too late to keep when BlueZ pairs the device anyway"
-  assert(not too_late({path = "/org/bluez/hci0/dev_AA", token = 1, code = "", asks = false, refused = false, reason = "",
+  assert(not too_late({path = "/org/bluez/hci0/dev_AA", token = 1, code = "", asks = Nothing, refused = false, reason = "",
     registered = true, done = false}))
-  assert(too_late({path = "/org/bluez/hci0/dev_AA", token = 1, code = "", asks = false, refused = true, reason = "",
+  assert(too_late({path = "/org/bluez/hci0/dev_AA", token = 1, code = "", asks = Nothing, refused = true, reason = "",
     registered = true, done = false}))
-  assert(too_late({path = "/org/bluez/hci0/dev_AA", token = 1, code = "", asks = false, refused = false,
+  assert(too_late({path = "/org/bluez/hci0/dev_AA", token = 1, code = "", asks = Nothing, refused = false,
     reason = "nobody confirmed the code", registered = true, done = false}))
-  assert(too_late({path = "/org/bluez/hci0/dev_AA", token = 1, code = "", asks = false, refused = false,
-    reason = "the device wants a code that cannot be typed here", registered = true, done = false}))
+  assert(too_late({path = "/org/bluez/hci0/dev_AA", token = 1, code = "", asks = Nothing, refused = false,
+    reason = "nobody typed the code", registered = true, done = false}))
 end
 
 test "AlreadyExists of Pair is a paired device; another refusal is not, and no answer is cancelled"
@@ -1865,4 +1952,23 @@ test "an action of a device that goes: rename, trust and block are Unreachable, 
     Ok(_) => assert(false)
   end
   assert(result_kind(gone_result("block", true)) == "Missing")
+end
+
+test "a PIN has 1 to 16 characters, of any kind; a passkey is 1 to 6 digits, and its leading zeros count nothing"
+  assert(pin_problem("") == "a PIN has 1 to 16 characters")
+  assert(pin_problem("1234") == "")
+  assert(pin_problem("a b") == "")
+  assert(pin_problem("abcdefghijklmnop") == "")
+  assert(pin_problem("abcdefghijklmnopq") == "a PIN has 1 to 16 characters")
+  assert(passkey_problem("") == "a passkey is up to 6 digits")
+  assert(passkey_problem("42") == "")
+  assert(passkey_problem("000042") == "")
+  assert(passkey_problem("123456") == "")
+  assert(passkey_problem("1234567") == "a passkey is up to 6 digits")
+  assert(passkey_problem("12a") == "a passkey is up to 6 digits")
+  assert(passkey_problem("-12") == "a passkey is up to 6 digits")
+  assert(passkey_problem("+12") == "a passkey is up to 6 digits")
+  assert(passkey_problem(" 12") == "a passkey is up to 6 digits")
+  assert(passkey_of("000042") == 42)
+  assert(passkey_of("123456") == 123456)
 end
