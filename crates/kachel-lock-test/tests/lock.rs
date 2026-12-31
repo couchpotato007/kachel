@@ -718,6 +718,41 @@ fn the_program_is_shown_and_its_refusal_and_leaving_are_drawn_on_a_nested_niri()
     remove_test_dir(&base);
 }
 
+/// A screen that fades out as a whole while it leaves fades to black: niri draws a red of its own behind a lock surface, which
+/// must not be seen through it.
+#[test]
+fn a_screen_that_fades_out_fades_to_black_on_a_nested_niri() {
+    if !tools_present() {
+        return;
+    }
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let base = test_dir("lock-fading");
+    let setup = NestedNiri::start(&base);
+    let output = the_output(&setup);
+    let window = start_window(&setup, WINDOW, &base.join("window"));
+    let mut lock = lock_start_program(&setup, &base.join("lock"), "fading");
+    locked_after(&base.join("lock/lock.err"));
+    wait_for_picture(&setup, &output, &base.join("shown.ppm"), "the program's colour is drawn", |width, data| {
+        near(pixel(data, width, 5, 5), PROGRAM_GREEN)
+    });
+
+    type_text(&setup, PASSWORD);
+    let status = setup.command("wtype").args(["-k", "Return"]).status().expect("wtype runs");
+    assert!(status.success(), "wtype -k Return ends with {status}");
+    // The fade takes 100 ms and the screen stays for 1 s.
+    sleep(Duration::from_millis(400));
+    let (width, data) = picture(&setup, &output, &base.join("faded.ppm"));
+    assert!(matches!(lock.0.try_wait(), Ok(None)), "the picture was taken while the session was locked");
+    assert!(all_black(&data), "the faded screen is black, not {:?}", pixel(&data, width, 5, 5));
+
+    let status = wait_exit(&mut lock, "the lock does not end after the linger");
+    assert!(status.success(), "the lock ends with {status} after the password");
+    wait_for_picture(&setup, &output, &base.join("probe.ppm"), "the window is back after the linger", red_centre);
+    drop(window);
+    drop(setup);
+    remove_test_dir(&base);
+}
+
 /// (3) A program with a type error: the fallback is drawn, the diagnostic is on stdout, and the right password unlocks.
 #[test]
 fn a_program_with_a_type_error_shows_the_fallback_and_the_password_unlocks_on_a_nested_niri() {

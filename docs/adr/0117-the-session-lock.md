@@ -161,3 +161,12 @@ The sample bar has a lock program (`examples/bar/lock`) and a package `session` 
   compositor has its own way to unlock, so a fallback would lock a session again that was just opened.
 - **What is typed is ordinary memory** of the lock process until it ends; only the copy of the checker is wiped. It reaches no log and no answer.
 - **`kachel-lock-test` opens a real session with a known password.** It is `publish = false`, not packaged, and says so in its first lines.
+
+## A lock screen is on opaque black (after #314)
+Found by the user: the screen flashed red on each unlock. The lock screen of the example bar fades out as a whole during `lock.linger`, its
+surface became translucent, and niri draws a dark red (`CLEAR_COLOR_LOCKED`) behind the lock surfaces of a locked session.
+
+- **Decided here (proposed, by Claude, for review):** the render side draws every lock surface on opaque black, whatever the program paints. So a
+  fade goes to black on every compositor, and no lock program can make its surface translucent.
+- **Test:** `a_screen_that_fades_out_fades_to_black_on_a_nested_niri`. It shows niri's red without the change. The black first frame is ARGB for it:
+  after an XRGB one, niri ignores the alpha of the next shm buffers, so software rendering hid the defect.

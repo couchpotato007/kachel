@@ -1531,9 +1531,10 @@ impl<B: SurfaceBackend> RenderSide<B> {
         RenderTree::new(self.reduced_motion).with_worker(self.backend.rasters_on_worker())
     }
 
-    /// What the bar or background at `at` is drawn on.
+    /// What the bar, background or lock screen at `at` is drawn on. A lock screen is on opaque black: a compositor may draw a
+    /// colour of its own behind it (niri a red), which a screen that fades out would show.
     fn ground(&self, at: usize) -> [u8; 4] {
-        if self.open[at].is_background() {
+        if self.open[at].is_background() || self.open[at].desc.anchor == Anchor::Lock {
             BACKGROUND
         } else {
             self.backend.bar_ground()

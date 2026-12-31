@@ -87,13 +87,15 @@ pub(crate) fn frame_fits(pixels: (u32, u32), configured: (u32, u32), scale: i32)
     pixels == (configured.0 * scale, configured.1 * scale)
 }
 
-/// Gives the surface of `screen` a black frame of `size` at buffer scale 1 and commits it. The buffer is opaque (XRGB,
-/// zero bytes), so the output shows black, not the content below.
+/// Gives the surface of `screen` a black frame of `size` at buffer scale 1 and commits it. Every pixel is
+/// opaque, so the output shows black, not the content below. The format is ARGB as that of the program's frames: niri 26.04 keeps
+/// the texture of an XRGB shm buffer for the next one of its size and then ignores the alpha of that one, which hid a
+/// translucent lock screen from the tests (software rendering) but not from a GPU.
 fn paint_black(pool: &mut SlotPool, screen: &mut LockScreen, size: (u32, u32)) -> Result<(), String> {
     let (width, height) = (size.0 as i32, size.1 as i32);
     let (buffer, canvas) =
-        pool.create_buffer(width, height, width * 4, wl_shm::Format::Xrgb8888).map_err(|e| e.to_string())?;
-    canvas.fill(0);
+        pool.create_buffer(width, height, width * 4, wl_shm::Format::Argb8888).map_err(|e| e.to_string())?;
+    canvas.as_chunks_mut::<4>().0.fill([0, 0, 0, 0xff]);
     let surface = screen.surface.wl_surface();
     surface.set_buffer_scale(1);
     surface.attach(Some(buffer.wl_buffer()), 0, 0);
