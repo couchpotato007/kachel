@@ -4,9 +4,10 @@ import "kachel/niri"
 import "kachel/notifications"
 import "bluetooth"
 import "network"
-import "power"
+import "kachel/power"
 import "session"
 import "stages"
+import "warnings"
 import "std/array"
 import "std/color"
 import "std/math"
@@ -184,24 +185,27 @@ fn control_question(what: string): bool
   end
 end
 
---- A click on a session button (`suspend`, `log_out`, `restart`, `power_off`): "suspend" acts at once, the others ask first.
---- Their answer goes to `control_answered`.
+--- A click on a session button (`suspend`, `hibernate`, `log_out`, `restart`, `power_off`): "suspend" and "hibernate" act at
+--- once, the others ask first. Their answer goes to `control_answered`.
 fn control_session(name: string)
   control_problem = ""
   if name == "suspend" then
     control_ask = ""
-    power.suspend(control_answered)
+    power.run(power.Suspend, control_answered)
+  elseif name == "hibernate" then
+    control_ask = ""
+    power.run(power.Hibernate, control_answered)
   elseif control_question(name) then
-    power.run_session(name, control_answered)
+    session.run_session(name, control_answered)
   end
 end
 
 --- The answer of a session action: the panel closes on success. A refusal is shown in the panel, or printed when the panel
 --- is closed by now, as the power package prints it.
-fn control_answered(r: Result[(), string])
+fn control_answered(r: Result[(), power.Problem])
   match r
     Ok(_) => control_close()
-    Err(reason) => if option.is_some(control_open_on) then control_show(reason) else print("power: {reason}") end
+    Err(problem) => if option.is_some(control_open_on) then control_show(problem.text) else print("power: {problem.text}") end
   end
 end
 
@@ -273,10 +277,18 @@ fn control_profiles_changed(n: int)
   if n == 0 and control_page == "power" then control_back() end
 end
 
+--- The text of a failed power action, for the panel.
+fn problem_text(r: Result[(), power.Problem]): Result[(), string]
+  match r
+    Ok(_) => Ok(())
+    Err(problem) => Err(problem.text)
+  end
+end
+
 --- Sets the power profile `name`; a refusal is shown in the panel.
 fn control_set_profile(name: string)
   control_problem = ""
-  power.set_profile(name, control_result)
+  power.set_profile(name, fn(r) control_result(problem_text(r)) end)
 end
 
 --- The power profile as the tile and the list name it: the words of the profile, and its name as it is when it is unknown.
@@ -292,7 +304,7 @@ end
 --- The battery as its detail line: the time left when UPower knows it, and the state in words.
 fn control_battery_detail(b: power.Battery): string
   let t = battery_left(b)
-  match power.state_word(b)
+  match state_word(b)
     "charging" => if t != "" then "Charging, {t} to full" else "Charging" end
     "discharging" => if t != "" then "{t} left" else "On battery" end
     "full" => "Full"
@@ -339,8 +351,8 @@ component ControlBattery({})
   derived b = power.battery()
   derived pct = option.unwrap_or(option.map(b, fn(x) x.percent end), 0)
   derived fill = option.unwrap_or(option.map(b, fn(x) float(x.percent) / 100.0 end), 0.0)
-  derived charging = option.unwrap_or(option.map(b, fn(x) power.is_charging(x) end), false)
-  derived urgent = option.unwrap_or(option.map(b, fn(x) power.is_low(x) end), false)
+  derived charging = option.unwrap_or(option.map(b, fn(x) is_charging(x) end), false)
+  derived urgent = option.unwrap_or(option.map(b, fn(x) warnings.is_low(x) end), false)
   derived detail = option.unwrap_or(option.map(b, control_battery_detail), "")
   Row {
     id = "control-battery", gap = 8px, align = Center,
@@ -399,8 +411,8 @@ component ControlTile({id, title, detail, on, press, open})
 end
 
 --- A button of a row `w` px wide, `h` px high: its label, lit as the urgent colour while `asking` (it waits for its second click).
---- The four session buttons of a row share the inner width: 74, 75, 74 and 75 px with gaps of 6 px make the 316 px of it. A
---- button of a network line (#301) is the same.
+--- The four session buttons of a row share the inner width: 74, 75, 74 and 75 px with gaps of 6 px make the 316 px of it. With
+--- Hibernate, the five buttons take two rows (see the session row of the first page). A button of a network line (#301) is the same.
 component ControlButton({id, label, w, asking, press})
   derived fill = if asking then theme.colors.urgent else theme.colors.button end
   derived hover_fill = if asking then color.lighter(theme.colors.urgent, 0.12) else color.lighter(theme.colors.button, 0.12) end
@@ -1279,12 +1291,30 @@ component ControlPanel({close})
           },
           ControlSound {},
           if has_brightness then ControlBrightness {} end,
-          Row { id = "control-session", gap = 6px, align_self = Stretch,
-            ControlSession { id = "control-suspend", name = "suspend", label = "Suspend", w = 74 },
-            ControlSession { id = "control-log-out", name = "log_out", label = "Log out", w = 75 },
-            ControlSession { id = "control-restart", name = "restart", label = "Restart", w = 74 },
-            ControlSession { id = "control-power-off", name = "power_off", label = "Power off", w = 75 },
-          },
+          -- Hibernate is there only where logind says the machine can do it (ADR 0121). Five buttons do not fit into one row of
+          -- 316 px, so with Hibernate they take two rows: Suspend and Hibernate, then the other three. Without it the one row
+          -- stays as it was.
+          if power.can(power.Hibernate) then
+            Column { id = "control-session-rows", gap = 6px, align_self = Stretch,
+              Row { id = "control-session-1", gap = 6px, align_self = Stretch,
+                ControlSession { id = "control-suspend", name = "suspend", label = "Suspend", w = 155 },
+                ControlSession { id = "control-hibernate", name = "hibernate", label = "Hibernate", w = 155 },
+              },
+              Row { id = "control-session-2", gap = 6px, align_self = Stretch,
+                ControlSession { id = "control-log-out", name = "log_out", label = "Log out", w = 101 },
+                ControlSession { id = "control-restart", name = "restart", label = "Restart", w = 102 },
+                ControlSession { id = "control-power-off", name = "power_off", label = "Power off", w = 101 },
+              },
+            },
+          end,
+          if not power.can(power.Hibernate) then
+            Row { id = "control-session", gap = 6px, align_self = Stretch,
+              ControlSession { id = "control-suspend", name = "suspend", label = "Suspend", w = 74 },
+              ControlSession { id = "control-log-out", name = "log_out", label = "Log out", w = 75 },
+              ControlSession { id = "control-restart", name = "restart", label = "Restart", w = 74 },
+              ControlSession { id = "control-power-off", name = "power_off", label = "Power off", w = 75 },
+            },
+          end,
           -- The row under the session buttons (#310): "Lock" locks the session at once and closes this panel; "Settings" opens
           -- the settings window (#306, `preferences.kl`) and closes it too. The two share the 316 px with a gap of 6 px.
           Row { id = "control-buttons", gap = 6px, align_self = Stretch,

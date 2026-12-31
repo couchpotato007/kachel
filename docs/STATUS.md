@@ -857,6 +857,12 @@ Settled with the user in a grilling session (2026-12-31); ADR 0121 to 0123, SPEC
     transparency, glow, CRT, amount of motion, font; 3 to 4 presets.
   - Not in it: greeter, plugins, other compositors, side bars, screen time, calendar accounts, image editor, Tailscale.
 - Open, for the user: which hardware there is for the acceptance of M16. What is not there is marked in the guides as not checked on real hardware.
-- **Next: the implementation of M16 has not begun.** The user starts it in a new session, with #317 (branch `m16-317`, still without changes). Its pattern is
-  decided in ADR 0121. Prepared, untracked, in `.agent-notes/`: `rules-m16.md`, `wo-317.md`, and `wo-look.md` for the three drafts of the look (`lazy`, `glow`,
-  `soft`), which are not begun either. The drafts use the binary in `~/.cache/kachel-prompt/kachel/bin/kachel`, a release build from shortly before the end of M15.
+- Prepared, untracked, in `.agent-notes/`: `wo-look.md` for the three drafts of the look (`lazy`, `glow`, `soft`), not begun.
+
+## M16 in progress
+Integration branch `m16-system-services`, one ticket after another.
+- Done: #317 (branch `m16-317`): `kachel/power` is built in and sets the pattern of a service (ADR 0121): `start`, `available`, values without side effects,
+  actions with one answer, `Problem` with a `Kind`, and `dbus.failure`, which sorts the errors. `examples/bar/power` is gone: the battery warnings are the
+  package `warnings` of the bar, logging out is in `session`. The control center has "Hibernate" where logind allows it. ADR 0121 "Built (#317)", guide
+  `docs/guides/power.md`; golden `run/power`, `run/power_none`, `inspect/bar_control_hibernate`.
+- Next: #318.

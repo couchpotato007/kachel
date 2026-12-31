@@ -1,11 +1,13 @@
-import "power"
+import "kachel/power"
+import "session"
 import "std/color"
 import "std/math"
 import "std/option"
 import "theme"
+import "warnings"
 
--- The battery of the sample bar (#299, `power/power.kl`): a symbol with the charge, the percentage and, when UPower knows it,
--- the time left. It is in the row only while there is a battery. At or below `power.low` while discharging the symbol is
+-- The battery of the sample bar (#299, `kachel/power`): a symbol with the charge, the percentage and, when UPower knows it,
+-- the time left. It is in the row only while there is a battery. At or below `warnings.low` while discharging the symbol is
 -- urgent. A click opens the control center of its output (`control.kl`), and the battery has the hover look of a button.
 
 -- The battery symbol is 20 x 14 px: a body of 18 x 10 px with an outline of 1 px, and the terminal at its right end. The edges are
@@ -30,17 +32,35 @@ fn battery_shape(input, p: {color: Vec4, fill: float, bolt: float}): Vec4
   p.color * math.clamp(0.5 - d, 0.0, 1.0)
 end
 
+--- Whether the battery charges now (not when it is full).
+fn is_charging(b: power.Battery): bool
+  match b.charge
+    power.Charging => true
+    _ => false
+  end
+end
+
+--- The state of the battery in one word: "charging", "discharging", "full" or "waiting" (on the mains, not charging).
+fn state_word(b: power.Battery): string
+  match b.charge
+    power.Charging => "charging"
+    power.Discharging => "discharging"
+    power.Full => "full"
+    power.Waiting => "waiting"
+  end
+end
+
 --- The time left as the bar shows it: hours and minutes, "2:05".
 fn battery_left(b: power.Battery): string
-  option.unwrap_or(option.map(b.left, fn(d) power.hm(d) end), "")
+  option.unwrap_or(option.map(b.left, fn(d) warnings.hm(d) end), "")
 end
 
 component Battery({output})
   derived b = power.battery()
   derived shown_pct = option.unwrap_or(option.map(b, fn(x) x.percent end), 0)
   derived fill = option.unwrap_or(option.map(b, fn(x) float(x.percent) / 100.0 end), 0.0)
-  derived charging = option.unwrap_or(option.map(b, fn(x) power.is_charging(x) end), false)
-  derived urgent = option.unwrap_or(option.map(b, fn(x) power.is_low(x) end), false)
+  derived charging = option.unwrap_or(option.map(b, fn(x) is_charging(x) end), false)
+  derived urgent = option.unwrap_or(option.map(b, fn(x) warnings.is_low(x) end), false)
   derived left = option.unwrap_or(option.map(b, battery_left), "")
   Box {
     id = "battery-button", height = pix(22), radius = 4px, justify = Center, align = Center,
@@ -72,26 +92,30 @@ fn power_profile(name: string): Result[string, string]
 end
 
 --- The answer of a power action: a refusal is one line of the program log.
-fn power_answered(r: Result[(), string])
+fn power_answered(r: Result[(), power.Problem])
   match r
     Ok(_) => ()
-    Err(reason) => print("power: {reason}")
+    Err(problem) => print("power: {problem.text}")
   end
 end
 
---- `kachel call power suspend|restart|power_off|log_out`: the action of logind, or the end of the session.
+--- `kachel call power suspend|hibernate|restart|power_off|log_out`: the action of logind, or the end of the session.
 fn power_suspend()
-  power.suspend(power_answered)
+  power.run(power.Suspend, power_answered)
+end
+
+fn power_hibernate()
+  power.run(power.Hibernate, power_answered)
 end
 
 fn power_restart()
-  power.restart(power_answered)
+  power.run(power.Restart, power_answered)
 end
 
 fn power_off()
-  power.power_off(power_answered)
+  power.run(power.PowerOff, power_answered)
 end
 
 fn power_log_out()
-  power.log_out(power_answered)
+  session.log_out(power_answered)
 end

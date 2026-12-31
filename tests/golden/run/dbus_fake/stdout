@@ -1,6 +1,18 @@
 text some [héllo🙂]
 text some []
 length 6
+failure org.freedesktop.DBus.Error.ServiceUnknown missing
+failure org.freedesktop.DBus.Error.NameHasNoOwner missing
+failure org.freedesktop.DBus.Error.Disconnected missing
+failure org.freedesktop.DBus.Error.AccessDenied not allowed
+failure org.freedesktop.DBus.Error.AuthFailed not allowed
+failure org.freedesktop.DBus.Error.InteractiveAuthorizationRequired not allowed
+failure org.freedesktop.PolicyKit1.Error.Failed not allowed
+failure org.freedesktop.DBus.Error.NoReply timed out
+failure org.freedesktop.DBus.Error.Timeout timed out
+failure org.freedesktop.DBus.Error.TimedOut timed out
+failure org.example.Error.Busy refused
+failure org.freedesktop.DBus.Error.LimitsExceeded refused
 sent
 kinds 1: Bool(true)
 kinds 2: Byte(7)

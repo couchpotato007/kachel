@@ -1,57 +1,171 @@
 # Power
 
-The example shell `examples/bar` shows the battery and its time left, warns of a low battery, and has the power actions of
-the system as calls (#299). It is program code: copy the package `power` and the file `battery.kl` into your own shell, and
-call `power.start()` in `main`.
+`kachel/power` gives the battery of the computer, the power profiles, and the actions of logind: suspend, hibernate, restart
+and power off. It reads UPower, the profiles service and logind over `kachel/dbus` (ADR 0121, #317). A program that wants the
+warnings of a low battery writes them itself; they are a matter of taste.
 
-## What the package gives
+## A whole program
 
-`power.battery()` is a source: the percentage (rounded), the charge (`Charging`, `Discharging`, `Full` or `Waiting`) and the
-time left, when UPower knows it. It is `None` without a battery. `power.profiles()` and `power.profile()` read the power
-profiles, and `set_profile`, `suspend`, `restart`, `power_off` and `log_out` act. Each action runs its callback once, with
-`Ok(())` or `Err` with one line of text.
+```kachel check
+import "kachel/power"
+import "std/option"
+import "std/time"
 
-The services are on the system bus: UPower (the display device), `org.freedesktop.UPower.PowerProfiles` and logind
-(`org.freedesktop.login1`). A property read never starts a service. `start()` sends each service a ping once: the bus starts
-it when it is installed, and a machine without it gives no output.
+fn report(r: Result[(), power.Problem])
+  match r
+    Ok(_) => print("done")
+    Err(problem) => print(problem.text)
+  end
+end
 
-## Following the battery
+pub fn main()
+  power.start()
+  match power.battery()
+    Some(b) => print("battery at {b.percent} %")
+    None => print("no battery")
+  end
+  print("profile {option.unwrap_or(power.profile(), "unknown")}")
+  -- logind answers the questions of `start` a moment later, so `can` is asked after that.
+  time.after(100ms, fn()
+    if power.can(power.Suspend) then
+      power.run(power.Suspend, report)
+    end
+  end)
+end
+```
 
-`start()` follows the battery with `shell.on_change`, so a change of the percentage, the charge or the time shows at once, and
-a service that stops takes the battery from the bar. When it returns, it is shown again.
+Try it with `kachel run --headless`, which never reaches a real service (see "Trying it without a battery"). **Without `--headless` this program
+really suspends the computer**, a moment after its start.
 
-The warnings are notifications of `org.freedesktop.Notifications` on the session bus, sent like any toast (app name "Power"):
+## Start
 
-- at or below 20 % while discharging: "Battery low", with the time left when it is known;
-- at or below 10 %: "Battery very low", once more;
-- a start at a low level warns once; from above 20 % straight to 10 % only the very low one is given;
-- charging or full resets the warnings, so the next discharge warns again;
-- no battery does nothing, and a battery that returns does not warn again.
+`power.start()` is called once in `main`. It pings UPower and the profiles service, asks logind what the machine can do, and
+follows logind on the system bus: it asks again when logind appears, and `can` is `false` while logind is gone. A second call
+does nothing. Before `start` nothing is read or sent: `battery()` is `None`, `profiles()` is empty, `available()`, `on_battery()` and `can` are
+`false`.
 
-The rules are pure functions with `test`s in `power/power.kl`, run by the golden case `test/bar_power`.
+`power.available()` tells whether UPower is on the system bus. Without it every value is empty, `None` or `false`, and nothing
+is printed.
+
+## What it gives
+
+- `battery()` is `Option[Battery]`: the percentage (rounded), the charge (`Charging`, `Discharging`, `Full` or `Waiting`) and the
+  time left, when UPower knows it. It is `None` without a battery and while UPower has not told its values yet.
+- `on_battery()` tells whether the computer runs on battery.
+- `profiles()` and `profile()` read the power profiles; `set_profile(name, callback)` sets one. A name that is not in `profiles()`
+  is refused without a call.
+- `can(step)` tells whether the machine can do a `Step`: `Suspend`, `Hibernate`, `Restart` or `PowerOff`. A question to the user
+  counts as yes.
+- `run(step, callback)` does the step. Logind may ask the user, so the limit is a minute.
+
+Each action runs its callback exactly once, with `Ok(())` or `Err(problem)`.
+
+## Errors
+
+A `Problem` is `{kind: Kind, text: string}`. The `text` is one line, fit to show. The `kind` is for the program to match:
+
+- `Missing`: the service is not on the bus, or `start` was not called;
+- `NotAllowed`: the system or its permissions refuse (a policy, or access denied);
+- `TimedOut`: the answer did not come in time;
+- `Refused`: any other answer, such as a service that says no.
+
+```
+match problem.kind
+  power.Missing => print("no power service here")
+  power.NotAllowed => print("the system does not allow it")
+  power.TimedOut => print("the service did not answer")
+  power.Refused => print(problem.text)
+end
+```
+
+The names of the errors are sorted by `kachel/dbus`: `dbus.failure(error)` gives the same four kinds for any call.
 
 ## Trying it without a battery
 
-The bar shows no battery when UPower is not on the bus, and `kachel call power ...` still works. To see the battery, run the
-bar with a fake D-Bus file: `tests/golden/inspect/bar_power/dbus.json` has a battery that charges, runs low, is very low, stops and
-starts again, and a profiles service. Its services are marked `"bus": "system"`.
+A fake D-Bus file shows a battery and logind without a real system. Save this as `dbus.json` next to the program above, and
+`echo '{"start": "2026-12-19T10:00:00Z"}' > clock.json`:
 
-```sh
-kachel run --headless --fake time=tests/golden/inspect/bar_power/clock.json --fake niri=tests/golden/inspect/bar_power/niri.json \
-  --fake dbus=tests/golden/inspect/bar_power/dbus.json examples/bar
+```json
+{
+  "services": {
+    "org.freedesktop.UPower": {
+      "bus": "system",
+      "objects": {
+        "/org/freedesktop/UPower/devices/DisplayDevice": {
+          "org.freedesktop.UPower.Device": {
+            "properties": {"IsPresent": {"Bool": true}, "Percentage": {"Double": 18.0}, "State": {"UInt32": 2},
+                           "TimeToFull": {"Int64": 0}, "TimeToEmpty": {"Int64": 1500}}
+          }
+        },
+        "/org/freedesktop/UPower": {"org.freedesktop.UPower": {"properties": {"OnBattery": {"Bool": true}, "DaemonVersion": {"Str": "1.2"}}}}
+      }
+    },
+    "org.freedesktop.UPower.PowerProfiles": {
+      "bus": "system",
+      "objects": {
+        "/org/freedesktop/UPower/PowerProfiles": {
+          "org.freedesktop.UPower.PowerProfiles": {"properties": {"ActiveProfile": {"Str": "balanced"}, "Profiles": {"Array": ["a{sv}", []]}}}
+        }
+      }
+    },
+    "org.freedesktop.login1": {
+      "bus": "system",
+      "objects": {
+        "/org/freedesktop/login1": {
+          "org.freedesktop.login1.Manager": {
+            "methods": {"CanSuspend": {"answer": [{"Str": "yes"}]}, "Suspend": {"answer": []}}
+          }
+        }
+      }
+    }
+  }
+}
 ```
 
-## Calls
+```sh
+kachel run --headless --fake time=clock.json --fake dbus=dbus.json main.kl
+```
 
-`kachel call power profile NAME`, `kachel call power suspend`, `restart`, `power_off` and `log_out`. The answer does not wait for
-the service: a refusal, or a service that is not there, is one line in the program log.
+The output is `battery at 18 %`, `profile balanced` and `done`. A `Suspend` on this file is answered by the fake, so nothing
+suspends. The fake answers the calls it has; a method it does not have is an error, and a service it does not have is `Missing`.
 
-`log_out` runs `niri msg action quit --skip-confirmation`, because `kachel/niri` has no quit action. It is tested by a Rust test
-with a stand-in `niri` on `PATH`, not by a golden case, since a real `niri msg` would end the session.
+## Warning of a low battery
 
-## Not there
+A program warns once when the battery goes at or below 20 % while it discharges. It keeps the state itself and follows the
+battery with `shell.on_change`:
 
-- A click on the battery opens the control center (`docs/guides/control.md`). Locking the screen is a ticket of its own.
-- The time left is shown as hours and minutes only; the bar does not show the time of a full battery.
-- A run with the fake D-Bus shows no toast for a warning, since the fake does not deliver a call of the shell to its own object. On
-  a real bus it arrives (`crates/kachel-cli/tests/power.rs`).
+```kachel check
+import "kachel/power"
+import "kachel/shell"
+import "std/option"
+
+state warned = false
+
+fn discharging(c: power.Charge): bool
+  match c
+    power.Discharging => true
+    _ => false
+  end
+end
+
+fn check(b: Option[power.Battery])
+  match b
+    Some(bat) => if discharging(bat.charge) and bat.percent <= 20 then
+      if not warned then print("battery low: {bat.percent} %") end
+      warned = true
+    else
+      warned = false
+    end
+    None => ()
+  end
+end
+
+pub fn main()
+  power.start()
+  check(power.battery())
+  shell.on_change(power.battery, check)
+end
+```
+
+Charging, full or no battery clears `warned`, so the next discharge warns again. A toast of `kachel/notifications` can replace the
+`print`.

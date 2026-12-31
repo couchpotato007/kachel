@@ -1,7 +1,7 @@
 {
  "services": {
   "org.freedesktop.UPower": {"bus": "system", "objects": {"/org/freedesktop/UPower/devices/DisplayDevice": {"org.freedesktop.UPower.Device": {"properties": {"IsPresent": {"Bool": true}, "Percentage": {"Double": 84.0}, "State": {"UInt32": 2}, "TimeToFull": {"Int64": 0}, "TimeToEmpty": {"Int64": 7500}}}}, "/org/freedesktop/UPower": {"org.freedesktop.UPower": {"properties": {}}}}},
-  "org.freedesktop.UPower.PowerProfiles": {"bus": "system", "objects": {"/org/freedesktop/UPower/PowerProfiles": {"org.freedesktop.UPower.PowerProfiles": {"properties": {"ActiveProfile": {"Str": "balanced"}, "Profiles": {"Array": ["a{sv}", [{"Dict": ["s", "v", [[{"Str": "Profile"}, {"Variant": {"Str": "balanced"}}]]]}, {"Dict": ["s", "v", [[{"Str": "Profile"}, {"Variant": {"Str": "power-saver"}}]]]}]]}}}, "org.freedesktop.DBus.Properties": {"methods": {"Set": {"answer": []}}}}}},
+  "org.freedesktop.UPower.PowerProfiles": {"bus": "system", "objects": {"/org/freedesktop/UPower/PowerProfiles": {"org.freedesktop.UPower.PowerProfiles": {"properties": {"ActiveProfile": {"Str": "balanced"}, "Profiles": {"Array": ["a{sv}", [{"Dict": ["s", "v", [[{"Str": "Profile"}, {"Variant": {"Str": "balanced"}}]]]}, {"Dict": ["s", "v", [[{"Str": "Profile"}, {"Variant": {"Str": "power-saver"}}]]]}, {"Dict": ["s", "v", [[{"Str": "Profile"}, {"Variant": {"Str": "performance"}}]]]}]]}}}, "org.freedesktop.DBus.Properties": {"methods": {"Set": {"answer": []}}}}}},
   "org.freedesktop.login1": {"bus": "system", "objects": {"/org/freedesktop/login1": {"org.freedesktop.login1.Manager": {"methods": {"Suspend": {"answer": []}, "Reboot": {"answer": []}, "PowerOff": {"answer": []}}}}}}
  },
  "events": [
@@ -25,6 +25,6 @@
   {"after_ms": 6000, "set": {"service": "org.freedesktop.UPower.PowerProfiles", "path": "/org/freedesktop/UPower/PowerProfiles", "interface": "org.freedesktop.UPower.PowerProfiles", "name": "ActiveProfile", "value": {"Str": "power-saver"}}},
   {"after_ms": 7000, "stop": "org.freedesktop.UPower"},
   {"after_ms": 8000, "start": "org.freedesktop.UPower"},
-  {"after_ms": 9000, "stop": "org.freedesktop.UPower.PowerProfiles"}
+  {"after_ms": 9500, "stop": "org.freedesktop.UPower.PowerProfiles"}
  ]
 }

@@ -7,7 +7,8 @@ import "kachel/tray"
 import "monitors"
 import "bluetooth"
 import "network"
-import "power"
+import "kachel/power"
+import "warnings"
 import "session"
 import "settings"
 import "sleep"
@@ -36,7 +37,7 @@ pub fn main()
   monitors.start()
   -- The settings come first: the services below that need a value read it. A broken file is told here, once.
   settings.read()
-  power.set_levels(settings.current().battery_low, settings.current().battery_very_low)
+  warnings.set_levels(settings.current().battery_low, settings.current().battery_very_low)
   notifications.start(notification_options())
   -- A broken file is told once the notifications are there: the bar owns their name, so a call before them is lost.
   settings.follow(fn(reason) preferences_notify_broken(reason) end)
@@ -44,6 +45,7 @@ pub fn main()
   tray.start()
   media.start()
   power.start()
+  warnings.start()
   -- The session follows logind (#310, `session/session.kl`): the lock of the session starts `kachel lock`.
   session.start()
   -- The stages of idleness (#312, `stages/stages.kl`): lock, screens off and suspend after their times, when the user turns them on.
@@ -54,7 +56,7 @@ pub fn main()
   shell.on_change(fn() settings.current().toast_seconds end, fn(_) notifications.start(notification_options()) end)
   shell.on_change(fn() settings.current().bar end, fn(_) move_bars(bar_anchor()) end)
   shell.on_change(fn()[settings.current().battery_low, settings.current().battery_very_low] end,
-    fn(l) power.set_levels(l[0], l[1]) end)
+    fn(l) warnings.set_levels(l[0], l[1]) end)
   -- The networks follow NetworkManager (#301, `network/network.kl`); the page of them goes back to the tiles when it goes.
   network.start()
   shell.on_change(fn() option.is_some(network.link()) end, fn(present) network_presence(present) end)
@@ -90,9 +92,10 @@ pub fn main()
   calls.offer("session", "keep_awake", stages.toggle_keep_awake)
   -- `kachel call brightness change +5|-5` steps the backlight by 5 % (#291, `brightness.kl`).
   calls.offer("brightness", "change", brightness_change)
-  -- `kachel call power profile NAME|suspend|restart|power_off|log_out` acts on the power (#299, `battery.kl`).
+  -- `kachel call power profile NAME|suspend|hibernate|restart|power_off|log_out` acts on the power (#299, `battery.kl`).
   calls.offer("power", "profile", power_profile)
   calls.offer("power", "suspend", power_suspend)
+  calls.offer("power", "hibernate", power_hibernate)
   calls.offer("power", "restart", power_restart)
   calls.offer("power", "power_off", power_off)
   calls.offer("power", "log_out", power_log_out)

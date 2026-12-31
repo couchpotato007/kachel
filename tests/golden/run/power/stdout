@@ -1,0 +1,22 @@
+available false
+battery none
+profiles []
+profile none
+on battery false
+can suspend false hibernate false restart false off false
+available true
+battery 84 discharging left true
+profiles ["balanced", "power-saver"]
+profile balanced
+on battery true
+can suspend true hibernate true restart false off false
+profile performance refused: power profile refused: no profile performance
+suspend refused: logind refused: try later
+hibernate not allowed: logind refused: not allowed
+restart ok
+power off timed out: logind refused: no answer
+profile balanced ok
+can suspend false hibernate false restart false off false
+suspend while gone missing: logind refused: no service `org.freedesktop.login1` on the system bus
+can suspend true hibernate true restart false off false
+suspend again refused: logind refused: try later

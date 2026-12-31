@@ -1,0 +1,273 @@
+--- The power of the computer (ADR 0121, #317): the battery of UPower, the power profiles of their service, and the actions of
+--- logind (suspend, hibernate, restart, power off). Every package of the services has the same pattern: `start()` is called
+--- once in `main`, and before it nothing is read or sent; `available()` tells whether the service is there; an action takes a
+--- callback that runs exactly once. The warnings of a low battery and the words of the power are program code.
+
+import "kachel/dbus"
+import "kachel/shell"
+import "std/array"
+import "std/option"
+import "std/str"
+
+--- What the battery does: charging, discharging, full, or waiting (UPower's pending states, or a state it does not know).
+pub enum Charge
+  Charging
+  Discharging
+  Full
+  Waiting
+end
+
+--- The battery: its percentage, rounded, what it does, and the time left (to full while charging, to empty while
+--- discharging), when UPower knows it.
+pub type Battery = {percent: int, charge: Charge, left: Option[Duration]}
+
+--- Why an action failed: `Missing` (the service is not on the bus, or `start` was not called), `NotAllowed` (the system or its
+--- permissions refuse), `TimedOut` (the answer did not come in time), `Refused` (any other answer).
+pub enum Kind
+  Missing
+  NotAllowed
+  TimedOut
+  Refused
+end
+
+--- A failed action: its kind, and its text as one line, fit to show.
+pub type Problem = {kind: Kind, text: string}
+
+--- What logind does with the machine. `can(step)` tells whether the machine can do it; `run(step, callback)` does it.
+pub enum Step
+  Suspend
+  Hibernate
+  Restart
+  PowerOff
+end
+
+-- Whether `start` was called. Every read and every call of the package waits for it.
+state started = false
+
+-- logind's answers to `Can...`: true for "yes" and "challenge", false for the rest and when logind is not there.
+state can_suspend = false
+state can_hibernate = false
+state can_restart = false
+state can_power_off = false
+
+--- The object of the UPower root, and of its display device (the battery of the computer).
+fn upower_root(): dbus.Target
+  { bus = dbus.System, service = "org.freedesktop.UPower", path = "/org/freedesktop/UPower", interface = "org.freedesktop.UPower" }
+end
+
+fn upower_device(name: string): Option[dbus.Value]
+  dbus.property({bus = dbus.System, service = "org.freedesktop.UPower",
+    path = "/org/freedesktop/UPower/devices/DisplayDevice", interface = "org.freedesktop.UPower.Device"}, name)
+end
+
+fn profiles_target(): dbus.Target
+  { bus = dbus.System, service = "org.freedesktop.UPower.PowerProfiles", path = "/org/freedesktop/UPower/PowerProfiles",
+    interface = "org.freedesktop.UPower.PowerProfiles" }
+end
+
+fn login_target(): dbus.Target
+  { bus = dbus.System, service = "org.freedesktop.login1", path = "/org/freedesktop/login1",
+    interface = "org.freedesktop.login1.Manager" }
+end
+
+fn state_charge(st: int): Charge
+  if st == 1 then Charging
+  elseif st == 2 or st == 3 then Discharging
+  elseif st == 4 then Full
+  else Waiting end
+end
+
+--- The time left in seconds (UPower's 0 is "unknown"), as a duration; None when it is not known.
+fn time_left(secs: int): Option[Duration]
+  if secs > 0 then Some(ms(secs * 1000)) else None end
+end
+
+fn battery_of(p: float, st: int, to_full: int, to_empty: int): Battery
+  let charge = state_charge(st)
+  let left = match charge
+    Charging => time_left(to_full)
+    Discharging => time_left(to_empty)
+    _ => None
+  end
+  {percent = int(p + 0.5), charge = charge, left = left}
+end
+
+fn read_battery(): Option[Battery]
+  let present = option.unwrap_or(option.and_then(upower_device("IsPresent"), dbus.as_bool), false)
+  let pct = option.and_then(upower_device("Percentage"), dbus.as_float)
+  let st = option.unwrap_or(option.and_then(upower_device("State"), dbus.as_int), 0)
+  let to_full = option.unwrap_or(option.and_then(upower_device("TimeToFull"), dbus.as_int), 0)
+  let to_empty = option.unwrap_or(option.and_then(upower_device("TimeToEmpty"), dbus.as_int), 0)
+  match pct
+    Some(p) => if present then Some(battery_of(p, st, to_full, to_empty)) else None end
+    None => None
+  end
+end
+
+--- The battery of the computer, or None without one, while UPower has not told its values yet, and before `start`.
+pub fn battery(): Option[Battery]
+  if started then read_battery() else None end
+end
+
+--- Whether the computer runs on battery, from UPower's `OnBattery`. A computer that does not tell (no UPower, or a desktop
+--- without a battery), and a call before `start`, give false.
+pub fn on_battery(): bool
+  if started then
+    option.unwrap_or(option.and_then(dbus.property(upower_root(), "OnBattery"), dbus.as_bool), false)
+  else false end
+end
+
+--- Whether UPower is on the system bus; false before `start`. Without it every value of the package is empty or None.
+pub fn available(): bool
+  if started then option.is_some(dbus.property(upower_root(), "DaemonVersion")) else false end
+end
+
+fn profile_name(item: dbus.Value): Option[string]
+  option.and_then(dbus.get(item, "Profile"), dbus.as_string)
+end
+
+--- The names of the power profiles, as the service gives them; empty without the service, and before `start`.
+pub fn profiles(): [string]
+  if started then
+    match dbus.property(profiles_target(), "Profiles")
+      Some(v) => option.unwrap_or(dbus.as_list(v, profile_name), [])
+      None => []
+    end
+  else [] end
+end
+
+--- The active power profile; None without the service, and before `start`.
+pub fn profile(): Option[string]
+  if started then option.and_then(dbus.property(profiles_target(), "ActiveProfile"), dbus.as_string) else None end
+end
+
+--- The first line of a text (the whole text when it has none).
+fn first_line(s: string): string
+  let lines = str.split(s, "\n")
+  if len(lines) == 0 then "" else lines[0] end
+end
+
+--- The kind of a failed call, from the kinds of `kachel/dbus`.
+fn kind_of(f: dbus.Failure): Kind
+  match f
+    dbus.Missing => Missing
+    dbus.NotAllowed => NotAllowed
+    dbus.TimedOut => TimedOut
+    dbus.Refused => Refused
+  end
+end
+
+--- The problem of a failed call: the kind, and the text `what refused: message` (the name when there is no message).
+fn problem(e: dbus.Error, what: string): Problem
+  let text = if e.message == "" then "{what} refused: {e.name}" else "{what} refused: {first_line(e.message)}" end
+  {kind = kind_of(dbus.failure(e)), text = text}
+end
+
+fn answered(res: Result[[dbus.Value], dbus.Error], what: string, callback: fn(Result[(), Problem]) -> ()): ()
+  match res
+    Ok(_) => callback(Ok(()))
+    Err(e) => callback(Err(problem(e, what)))
+  end
+end
+
+--- Sets the active profile to `name`. A name that is not in `profiles()` is refused without a call; the callback runs once.
+pub fn set_profile(name: string, callback: fn(Result[(), Problem]) -> ()): ()
+  let known = profiles()
+  if array.contains(known, name) then
+    dbus.call({bus = dbus.System, service = "org.freedesktop.UPower.PowerProfiles", path = "/org/freedesktop/UPower/PowerProfiles",
+      interface = "org.freedesktop.DBus.Properties"},
+      "Set", [dbus.Str("org.freedesktop.UPower.PowerProfiles"), dbus.Str("ActiveProfile"), dbus.Variant(dbus.Str(name))],
+      fn(res) answered(res, "power profile", callback) end)
+  elseif len(known) == 0 then
+    callback(Err({kind = Missing, text = "power profiles: no service on the system bus"}))
+  else
+    callback(Err({kind = Refused, text = "power profile refused: no profile {name}"}))
+  end
+end
+
+--- The method of logind for a step.
+fn method_of(step: Step): string
+  match step
+    Suspend => "Suspend"
+    Hibernate => "Hibernate"
+    Restart => "Reboot"
+    PowerOff => "PowerOff"
+  end
+end
+
+--- Whether the answer of logind's `Can...` says yes: "yes", or "challenge" (polkit asks the user).
+fn allowed(answer: string): bool
+  answer == "yes" or answer == "challenge"
+end
+
+fn capable(res: Result[[dbus.Value], dbus.Error]): bool
+  match res
+    Ok(values) => if len(values) == 0 then false else allowed(option.unwrap_or(dbus.as_string(values[0]), "")) end
+    Err(_) => false
+  end
+end
+
+--- Asks logind which of the steps the machine can do; the answers are kept for `can`.
+fn ask_logind()
+  dbus.call(login_target(), "CanSuspend", [], fn(res) can_suspend = capable(res) end)
+  dbus.call(login_target(), "CanHibernate", [], fn(res) can_hibernate = capable(res) end)
+  dbus.call(login_target(), "CanReboot", [], fn(res) can_restart = capable(res) end)
+  dbus.call(login_target(), "CanPowerOff", [], fn(res) can_power_off = capable(res) end)
+end
+
+--- Whether the machine can do the step, as logind says: a question to the user counts as yes. False before `start`, until
+--- logind has answered the questions that `start` asks, and while logind is not on the bus.
+pub fn can(step: Step): bool
+  match step
+    Suspend => can_suspend
+    Hibernate => can_hibernate
+    Restart => can_restart
+    PowerOff => can_power_off
+  end
+end
+
+--- Does the step: logind's action with `true`, since polkit may ask the user, so the limit is a minute. The callback runs
+--- exactly once, also when logind is not there, or goes before it answers. Before `start` it refuses with `Missing`.
+pub fn run(step: Step, callback: fn(Result[(), Problem]) -> ()): ()
+  if started then
+    dbus.call_within(login_target(), method_of(step), [dbus.Bool(true)], 60s, fn(res) answered(res, "logind", callback) end)
+  else
+    callback(Err({kind = Missing, text = "power is not started"}))
+  end
+end
+
+--- Whether logind is on the system bus now.
+fn logind_present(): bool
+  array.contains(dbus.names(dbus.System), "org.freedesktop.login1")
+end
+
+--- logind comes or goes: when it comes, the questions are asked again; when it goes, every answer is false.
+fn logind_changed(present: bool)
+  if present then
+    ask_logind()
+  else
+    can_suspend = false
+    can_hibernate = false
+    can_restart = false
+    can_power_off = false
+  end
+end
+
+--- A ping to a service once: it starts the service when the bus can (the answer is ignored).
+fn ping(target: dbus.Target)
+  dbus.call({bus = target.bus, service = target.service, path = target.path, interface = "org.freedesktop.DBus.Peer"},
+    "Ping", [], fn(res)() end)
+end
+
+--- Starts the package: it pings UPower and the profiles once, asks logind what the machine can do, and follows logind on the
+--- system bus: it asks again when logind comes, and every answer is false while it is gone. A second call does nothing.
+--- Call it once in `main`.
+pub fn start()
+  if not started then
+    started = true
+    ping(upower_root())
+    ping(profiles_target())
+    ask_logind()
+    shell.on_change(logind_present, logind_changed)
+  end
+end

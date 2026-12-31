@@ -76,6 +76,6 @@ them (`kachel doc guide inspector`).
 - One directory, a `---` package doc at the top, `pub` only on what a shell needs, and a `---` comment on each `pub` item.
 - Colors, sizes and motions are props or one record. Import no `theme` of your own.
 - State that belongs to one widget is `state` in the component; a `state` of the package is shared by all of its uses.
-- A service that must be started in `main` is a `pub fn start()`; say so in the package doc. `examples/bar/network` and `examples/bar/power` are
-  packages of this kind, and they are made to be copied.
+- A service that must be started in `main` is a `pub fn start()`; say so in the package doc. `kachel/power` and `examples/bar/network` are
+  packages of this kind; `kachel/power` is built in, the network is copied from the example.
 - `test "name"` blocks travel with the package, and `kachel test` of the shell runs them.

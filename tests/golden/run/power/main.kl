@@ -1,0 +1,81 @@
+-- `kachel/power` (ADR 0121, #317) on a fake bus: UPower has a battery at 84 % discharging, the profiles service is up, and logind
+-- answers `Can...` with yes, challenge, na and no. Nothing is read or sent before `start`. Each action answers once: a refusal
+-- of each kind that the fake gives (Refused, NotAllowed, TimedOut by the name of the error), a success, and an unknown profile, which
+-- is refused without a call. logind stops at 200 ms: its action is Missing then, and `can` is false while it is gone; it
+-- answers again after 500 ms, and `can` follows (the fake gives the same answers again).
+import "kachel/power"
+import "std/option"
+import "std/time"
+
+fn word(c: power.Charge): string
+  match c
+    power.Charging => "charging"
+    power.Discharging => "discharging"
+    power.Full => "full"
+    power.Waiting => "waiting"
+  end
+end
+
+fn kind_word(k: power.Kind): string
+  match k
+    power.Missing => "missing"
+    power.NotAllowed => "not allowed"
+    power.TimedOut => "timed out"
+    power.Refused => "refused"
+  end
+end
+
+fn show(label: string, r: Result[(), power.Problem])
+  match r
+    Ok(_) => print("{label} ok")
+    Err(p) => print("{label} {kind_word(p.kind)}: {p.text}")
+  end
+end
+
+fn reading()
+  print("available {power.available()}")
+  match power.battery()
+    Some(b) => print("battery {b.percent} {word(b.charge)} left {option.is_some(b.left)}")
+    None => print("battery none")
+  end
+  print("profiles {power.profiles()}")
+  let active = option.unwrap_or(power.profile(), "none")
+  print("profile {active}")
+  print("on battery {power.on_battery()}")
+  print("can suspend {power.can(power.Suspend)} hibernate {power.can(power.Hibernate)} restart {power.can(power.Restart)} off {power.can(power.PowerOff)}")
+end
+
+fn can_line()
+  print("can suspend {power.can(power.Suspend)} hibernate {power.can(power.Hibernate)} restart {power.can(power.Restart)} off {power.can(power.PowerOff)}")
+end
+
+fn actions()
+  power.run(power.Suspend, fn(r) show("suspend", r) end)
+  power.run(power.Hibernate, fn(r) show("hibernate", r) end)
+  power.run(power.Restart, fn(r) show("restart", r) end)
+  power.run(power.PowerOff, fn(r) show("power off", r) end)
+  power.set_profile("performance", fn(r) show("profile performance", r) end)
+  power.set_profile("balanced", fn(r) show("profile balanced", r) end)
+end
+
+fn back()
+  power.run(power.Suspend, fn(r) show("suspend again", r) end)
+end
+
+pub fn main()
+  reading()
+  power.start()
+  power.start()
+  time.after(100ms, fn()
+    reading()
+    actions()
+  end)
+  time.after(300ms, fn()
+    can_line()
+    power.run(power.Suspend, fn(r) show("suspend while gone", r) end)
+  end)
+  time.after(600ms, fn()
+    can_line()
+    back()
+  end)
+end

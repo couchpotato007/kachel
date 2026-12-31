@@ -53,6 +53,21 @@ NetworkManager.
 `kachel/power` after #317: `battery()`, `on_battery()`, `profiles()`, `profile()`, `set_profile(name, callback)`, the enum `Step` (`Suspend`, `Hibernate`, `Restart`,
 `PowerOff`) with `can(step)` and `run(step, callback)`. Logging out ends niri and not the machine, so it stays in the program.
 
+## Built (#317)
+- `can` is kept in the package: logind is asked at `start` and each time it appears on the bus; while it is gone, `can` is false.
+- `set_profile` without the profiles service is `Missing` and sends nothing, since no profile is known then.
+- `examples/bar`: the warnings of the battery are its package `warnings`, logging out is in `session`. Hibernate acts at once, as Suspend does; with it the
+  session buttons take two rows.
+- Measured before and after (release builds side by side, `examples/bar` of each, medians with ranges):
+
+| | before | after |
+|---|---|---|
+| first frame, nested niri, 10 runs, ms | 790 (757 to 955) | 796 (760 to 1710) |
+| reload of a bar line to the first frame, headless, 10 reloads, ms | 197 (186 to 226) | 211 (204 to 228) |
+| reload of a bar line to the compiled code, ms | 366 (348 to 410) | 396 (375 to 427) |
+| VmRSS at rest, 3 runs, MB | 141 (140 to 144) | 143 (143 to 145) |
+| RssAnon at rest, MB | 97 (96 to 97) | 98 (96 to 98) |
+
 ## Alternatives
 - **In Rust:** faster to start and hidden from the reader. Nothing in these services needs it, and a user could no longer read and copy them.
 - **Leaving them in the example:** each shell copies about 2700 lines and fixes the same faults again.

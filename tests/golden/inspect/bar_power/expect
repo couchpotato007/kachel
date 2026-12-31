@@ -46,15 +46,20 @@ step:log_profile . [0].DbusCall.service = "org.freedesktop.UPower.PowerProfiles"
 step:log_profile . [0].DbusCall.method = "Set"
 step:log_profile . [0].DbusCall.args[2].Variant.Str = "performance"
 step:log_profile . [1] = absent
-# The session package asks logind for the session once at the start (`GetSession`, #310); the sleep package follows the
-# `PrepareForSleep` signal of logind, so its watch is in the log too (#313, the second line; no delay is taken while the setting
-# is off). Then suspend, restart and power_off are logind's calls with `true` (polkit may ask), and nothing else goes to logind.
-step:log_logind . [0].DbusCall.method = "GetSession"
-step:log_logind . [1].DbusWatch.name = "PrepareForSleep"
-step:log_logind . [2].DbusCall.method = "Suspend"
-step:log_logind . [2].DbusCall.args[0].Bool = true
-step:log_logind . [3].DbusCall.method = "Reboot"
-step:log_logind . [4].DbusCall.method = "PowerOff"
-step:log_logind . [5] = absent
-# With the profiles service stopped, the set is still sent; its error is a line of the program log.
-step:log_stopped . [1].DbusCall.args[2].Variant.Str = "balanced"
+# At the start logind is asked what the machine can do (`Can...`, #317), then the session package asks for the session once
+# (`GetSession`, #310), and the sleep package follows the `PrepareForSleep` signal of logind (#313, the watch; no delay is taken
+# while the setting is off). Then suspend, restart and power_off are logind's calls with `true` (polkit may ask), and nothing
+# else goes to logind.
+step:log_logind . [0].DbusCall.method = "CanSuspend"
+step:log_logind . [1].DbusCall.method = "CanHibernate"
+step:log_logind . [2].DbusCall.method = "CanReboot"
+step:log_logind . [3].DbusCall.method = "CanPowerOff"
+step:log_logind . [4].DbusCall.method = "GetSession"
+step:log_logind . [5].DbusWatch.name = "PrepareForSleep"
+step:log_logind . [6].DbusCall.method = "Suspend"
+step:log_logind . [6].DbusCall.args[0].Bool = true
+step:log_logind . [7].DbusCall.method = "Reboot"
+step:log_logind . [8].DbusCall.method = "PowerOff"
+step:log_logind . [9] = absent
+# With the profiles service stopped, the set is not sent: the only one in the log is the first (performance).
+step:log_stopped . [1] = absent

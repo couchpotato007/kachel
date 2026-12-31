@@ -1,6 +1,6 @@
 import "kachel/dbus"
 import "kachel/shell"
-import "power"
+import "kachel/power"
 import "settings"
 import "std/color"
 import "std/option"

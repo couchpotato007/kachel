@@ -1,0 +1,245 @@
+-- The warnings of a low battery of the sample bar (#299, #317): the levels, the rules of when a warning is due, and the
+-- notification. The package `kachel/power` gives the battery; `main` calls `set_levels` with the settings, and `start` follows
+-- the battery (after `power.start()`). Program code, not a part of `kachel/power`: the levels and the wording are a matter of taste.
+
+import "kachel/dbus"
+import "kachel/power"
+import "kachel/shell"
+import "std/option"
+import "std/time"
+
+--- The time as hours and minutes, "2:05" (the time left in the notification).
+pub fn hm(d: Duration): string
+  let total = int(float(d) / 60000.0)
+  "{total / 60}:{pad2(total % 60)}"
+end
+
+fn pad2(n: int): string
+  if n < 10 then "0{n}" else "{n}" end
+end
+
+--- The warning levels: a percentage at or below `low` warns once, and at or below `very_low` once more. The level stays until
+--- the battery charges or is full (so a service that ends and returns does not warn again).
+pub state low = 20
+pub state very_low = 10
+
+--- The warning given so far.
+enum Warned
+  Nothing
+  Low
+  VeryLow
+end
+
+-- The pure rules of the warnings. A test below describes each of them.
+
+fn is_discharging(c: power.Charge): bool
+  match c
+    power.Discharging => true
+    _ => false
+  end
+end
+
+fn is_charging_or_full(c: power.Charge): bool
+  match c
+    power.Charging => true
+    power.Full => true
+    _ => false
+  end
+end
+
+fn is_nothing(w: Warned): bool
+  match w
+    Nothing => true
+    _ => false
+  end
+end
+
+fn is_very_low(w: Warned): bool
+  match w
+    VeryLow => true
+    _ => false
+  end
+end
+
+--- Whether the battery is at or below `low` and discharging: the bar shows the symbol as urgent.
+pub fn is_low(b: power.Battery): bool
+  is_low_at(b, low)
+end
+
+--- Whether the battery is at or below the level `at_low` and discharging.
+fn is_low_at(b: power.Battery, at_low: int): bool
+  b.percent <= at_low and is_discharging(b.charge)
+end
+
+--- The warning that is due for the battery now, and the warning state after it. No battery changes nothing; charging or full
+--- resets the state; discharging warns once at `low` and once at `very_low`, and from a level above `low` straight to `very_low`
+--- only the very low one is given.
+fn due(warned: Warned, b: Option[power.Battery], at_low: int, at_very: int): (Warned, Option[Warned])
+  match b
+    None => (warned, None)
+    Some(bat) => if is_charging_or_full(bat.charge) then
+      (Nothing, None)
+    elseif not is_discharging(bat.charge) then
+      (warned, None)
+    elseif bat.percent <= at_very and not is_very_low(warned) then
+      (VeryLow, Some(VeryLow))
+    elseif bat.percent <= at_low and is_nothing(warned) then
+      (Low, Some(Low))
+    else
+      (warned, None)
+    end
+  end
+end
+
+-- The tests of the rules: each one runs in the golden case `test/bar_power`.
+
+fn bat(p: int, c: power.Charge): Option[power.Battery]
+  Some({percent = p, charge = c, left = None})
+end
+
+fn shown(s: Option[Warned]): string
+  match s
+    Some(Low) => "low"
+    Some(VeryLow) => "very low"
+    Some(Nothing) => "nothing"
+    None => ""
+  end
+end
+
+test "crossing 20 warns once, and 19 and 18 do not"
+  let (w1, s1) = due(Nothing, bat(21, power.Discharging), 20, 10)
+  assert(shown(s1) == "")
+  let (w2, s2) = due(w1, bat(20, power.Discharging), 20, 10)
+  assert(shown(s2) == "low")
+  let (w3, s3) = due(w2, bat(19, power.Discharging), 20, 10)
+  assert(shown(s3) == "")
+  let (w4, s4) = due(w3, bat(18, power.Discharging), 20, 10)
+  assert(shown(s4) == "")
+end
+
+test "crossing 10 warns once more"
+  let (w1, s1) = due(Low, bat(11, power.Discharging), 20, 10)
+  assert(shown(s1) == "")
+  let (w2, s2) = due(w1, bat(10, power.Discharging), 20, 10)
+  assert(shown(s2) == "very low")
+  let (w3, s3) = due(w2, bat(9, power.Discharging), 20, 10)
+  assert(shown(s3) == "")
+end
+
+test "from 25 straight to 8 gives only the very low warning"
+  let (w1, s1) = due(Nothing, bat(25, power.Discharging), 20, 10)
+  assert(shown(s1) == "")
+  let (w2, s2) = due(w1, bat(8, power.Discharging), 20, 10)
+  assert(shown(s2) == "very low")
+  let (w3, s3) = due(w2, bat(7, power.Discharging), 20, 10)
+  assert(shown(s3) == "")
+end
+
+test "rising from 9 to 12 while discharging gives nothing, and the level stays"
+  let (w1, s1) = due(VeryLow, bat(12, power.Discharging), 20, 10)
+  assert(shown(s1) == "")
+  let (w2, s2) = due(w1, bat(9, power.Discharging), 20, 10)
+  assert(shown(s2) == "")
+end
+
+test "charging or full resets, so the next discharge warns again"
+  let (w1, s1) = due(Low, bat(15, power.Charging), 20, 10)
+  assert(shown(s1) == "")
+  let (w2, s2) = due(w1, bat(19, power.Discharging), 20, 10)
+  assert(shown(s2) == "low")
+  let (w3, s3) = due(VeryLow, bat(100, power.Full), 20, 10)
+  assert(shown(s3) == "")
+  let (w4, s4) = due(w3, bat(19, power.Discharging), 20, 10)
+  assert(shown(s4) == "low")
+end
+
+test "a start at 8 % while discharging warns once"
+  let (w1, s1) = due(Nothing, bat(8, power.Discharging), 20, 10)
+  assert(shown(s1) == "very low")
+  let (w2, s2) = due(w1, bat(8, power.Discharging), 20, 10)
+  assert(shown(s2) == "")
+end
+
+test "a level raised above the reading warns at once"
+  let (w1, s1) = due(Nothing, bat(25, power.Discharging), 30, 10)
+  assert(shown(s1) == "low")
+  let (w2, s2) = due(Nothing, bat(25, power.Discharging), 20, 10)
+  assert(shown(s2) == "")
+end
+
+test "no battery does nothing and keeps the level"
+  let (w1, s1) = due(Low, None, 20, 10)
+  assert(shown(s1) == "")
+  let (w2, s2) = due(w1, bat(18, power.Discharging), 20, 10)
+  assert(shown(s2) == "")
+end
+
+-- The notification of a warning, as the bar shows it. A failed call is one line in the program log.
+fn notify_answered(res: Result[[dbus.Value], dbus.Error])
+  match res
+    Ok(_) => ()
+    Err(e) => print("power: {e.name}: {e.message}")
+  end
+end
+
+--- Shows a notification of the session bus; a failed call is one line in the program log.
+fn notify(title: string, text: string, icon: string, urgency: int)
+  dbus.call({bus = dbus.Session, service = "org.freedesktop.Notifications", path = "/org/freedesktop/Notifications",
+    interface = "org.freedesktop.Notifications"},
+    "Notify", [dbus.Str("Power"), dbus.UInt32(0), dbus.Str(icon), dbus.Str(title), dbus.Str(text), dbus.Array("s", []),
+      dbus.Dict("s", "v", [(dbus.Str("urgency"), dbus.Variant(dbus.Byte(urgency)))]), dbus.Int32(-1)],
+    fn(res) notify_answered(res) end)
+end
+
+--- The warning as a notification: the title and the icon by its level; the text has the time when it is known.
+fn warn(w: Warned, b: power.Battery)
+  let text = match b.left
+    Some(d) => "{b.percent}% left, {hm(d)} h"
+    None => "{b.percent}% left"
+  end
+  match w
+    VeryLow => notify("Battery very low", text, "battery-caution", 2)
+    _ => notify("Battery low", text, "battery-low", 1)
+  end
+end
+
+--- The warning state, kept across the readings (and across a service that ends and returns).
+state warned: Warned = Nothing
+
+--- One reading of the battery: the rules decide, and a due warning is sent.
+fn follow(b: Option[power.Battery])
+  let (next, due_now) = due(warned, b, low, very_low)
+  warned = next
+  match due_now
+    Some(w) => match b
+      Some(bat) => warn(w, bat)
+      None => ()
+    end
+    None => ()
+  end
+end
+
+--- Sets the warning levels in per cent, and applies them to the reading now: a level above the reading warns at once.
+pub fn set_levels(l: int, v: int)
+  low = l
+  very_low = v
+  follow(power.battery())
+end
+
+--- Follows the battery for the warnings. Call it in `main`, after `power.start()`.
+pub fn start()
+  follow(power.battery())
+  shell.on_change(power.battery, follow)
+end
+
+test "the time left is hours and minutes, the minutes always two digits"
+  assert(hm(ms(125 * 60 * 1000)) == "2:05")
+  assert(hm(ms(25 * 60 * 1000)) == "0:25")
+  assert(hm(ms(59 * 1000)) == "0:00")
+end
+
+test "the battery is low at or below 20 % only while it discharges"
+  assert(is_low({percent = 20, charge = power.Discharging, left = None}))
+  assert(not is_low({percent = 21, charge = power.Discharging, left = None}))
+  assert(not is_low({percent = 10, charge = power.Charging, left = None}))
+end
