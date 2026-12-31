@@ -780,9 +780,9 @@ fn line_within(lines: &mpsc::Receiver<String>, prefix: &str, within: Duration) -
     }
 }
 
-/// The line that starts with `prefix`, for at most 2 s.
+/// The line that starts with `prefix`, for at most 10 s: the start of the program counts too, and other suites run beside this one.
 fn line(lines: &mpsc::Receiver<String>, prefix: &str) -> String {
-    line_within(lines, prefix, Duration::from_secs(2))
+    line_within(lines, prefix, Duration::from_secs(10))
 }
 
 /// The lines that start with `prefix`, up to the line that starts with `end` (which must come within 10 s).
