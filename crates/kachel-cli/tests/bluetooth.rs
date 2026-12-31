@@ -31,13 +31,36 @@ const PHONE: &str = "/org/bluez/hci0/dev_CC";
 const PASSKEY: u32 = 4217;
 const CODE: &str = "004217";
 
-/// What the fake BlueZ knows of a device: its name and its state.
+/// What the fake BlueZ knows of a device: its name and its state, and (#321) its address, icon, block and signal.
 #[derive(Clone)]
 struct Device {
     name: String,
     paired: bool,
     connected: bool,
     trusted: bool,
+    blocked: bool,
+    address: String,
+    icon: String,
+    rssi: Option<i16>,
+}
+
+/// A property that the program or a test set on the fake BlueZ: a value of a type the package reads, or absent (invalidated).
+#[derive(Clone, Debug, PartialEq)]
+enum Prop {
+    Bool(bool),
+    Str(String),
+    U32(u32),
+    I16(i16),
+    Absent,
+}
+
+/// A `Set` of the program: the object, the interface, the name and the value that it set.
+#[derive(Clone, Debug, PartialEq)]
+struct SetCall {
+    path: String,
+    interface: String,
+    name: String,
+    value: Prop,
 }
 
 /// What the fake BlueZ has seen: the registered agent, the answers of the agent, and the calls of the program.
@@ -61,6 +84,14 @@ struct Bluez {
     pair_ok_unasked: bool,
     /// The devices of each `Connect`, in order.
     connects: Vec<String>,
+    /// Each `Set` of the program (#321), in order.
+    sets: Vec<SetCall>,
+    /// The properties that the program or a test set: (object, interface, name) and the value; `Absent` is invalidated.
+    props: HashMap<(String, String, String), Prop>,
+    /// Set by a test: each `Set` of these properties is refused with AccessDenied (the change is not made).
+    fail_sets: Vec<String>,
+    /// Set by a test: the `Set` of this property is answered after this many ms, and its change comes with the answer.
+    delay_set: Option<(String, u64)>,
     /// Each `Trusted` that the program set: the device and its value.
     trusted: Vec<(String, bool)>,
     /// The methods that the program calls, in order: the agent, `Pair`, `CancelPairing`, `Connect` and the discovery.
@@ -72,15 +103,23 @@ type Shared = Arc<Mutex<Bluez>>;
 
 fn new_bluez() -> Bluez {
     let mut bluez = Bluez::default();
-    let phone = Device { name: "Phone".into(), paired: false, connected: false, trusted: false };
-    bluez.devices.insert(PHONE.to_string(), phone);
+    bluez.devices.insert(PHONE.to_string(), Device { name: "Phone".into(), ..bluez_device() });
     bluez.devices.insert(format!("{ADAPTER}/dev_GG"), Device { name: "Tablet".into(), ..bluez_device() });
     bluez.devices.insert(format!("{ADAPTER}/dev_HH"), Device { name: "Watch".into(), ..bluez_device() });
     bluez
 }
 
 fn bluez_device() -> Device {
-    Device { name: String::new(), paired: false, connected: false, trusted: false }
+    Device {
+        name: String::new(),
+        paired: false,
+        connected: false,
+        trusted: false,
+        blocked: false,
+        address: String::new(),
+        icon: String::new(),
+        rssi: None,
+    }
 }
 
 /// The name of an error of a reply, or the text of any other failure.
@@ -95,16 +134,56 @@ fn error_name(error: zbus::Error) -> String {
 
 /// The value of a property of the fake BlueZ, as a variant of the wire, or `None` when it has none.
 fn property(bluez: &Bluez, path: &str, interface: &str, name: &str) -> Option<Variant<'static>> {
+    if let Some(set) = bluez.props.get(&(path.to_string(), interface.to_string(), name.to_string())) {
+        return match set {
+            Prop::Bool(b) => Some(Variant::Bool(*b)),
+            Prop::Str(s) => Some(Variant::Str(s.clone().into())),
+            Prop::U32(n) => Some(Variant::U32(*n)),
+            Prop::I16(n) => Some(Variant::I16(*n)),
+            Prop::Absent => None,
+        };
+    }
     let device = bluez.devices.get(path);
     match (interface, name) {
         ("org.bluez.Adapter1", "Powered") if path == ADAPTER => Some(Variant::Bool(true)),
+        ("org.bluez.Adapter1", "Discoverable") if path == ADAPTER => Some(Variant::Bool(false)),
         ("org.bluez.Device1", "Name") | ("org.bluez.Device1", "Alias") => {
             device.map(|d| Variant::Str(d.name.clone().into()))
         }
         ("org.bluez.Device1", "Paired") => device.map(|d| Variant::Bool(d.paired)),
         ("org.bluez.Device1", "Connected") => device.map(|d| Variant::Bool(d.connected)),
         ("org.bluez.Device1", "Trusted") => device.map(|d| Variant::Bool(d.trusted)),
+        ("org.bluez.Device1", "Blocked") => device.map(|d| Variant::Bool(d.blocked)),
+        ("org.bluez.Device1", "Address") => device.map(|d| Variant::Str(d.address.clone().into())),
+        ("org.bluez.Device1", "Icon") => device.map(|d| Variant::Str(d.icon.clone().into())),
+        ("org.bluez.Device1", "RSSI") => device.and_then(|d| d.rssi).map(Variant::I16),
         _ => None,
+    }
+}
+
+/// The value of a `Set` of the program: a boolean, a string, a `u32` or an `i16` (the types that the package sets).
+fn prop_of(value: OwnedVariant) -> Prop {
+    if let Ok(b) = bool::try_from(value.clone()) {
+        Prop::Bool(b)
+    } else if let Ok(s) = String::try_from(value.clone()) {
+        Prop::Str(s)
+    } else if let Ok(n) = u32::try_from(value.clone()) {
+        Prop::U32(n)
+    } else if let Ok(n) = i16::try_from(value) {
+        Prop::I16(n)
+    } else {
+        panic!("the fake BlueZ has no property of this type")
+    }
+}
+
+/// The value of a property that is not `Absent`, as a variant of the `a{sv}` of a signal.
+fn prop_value(set: &Prop) -> Value<'static> {
+    match set {
+        Prop::Bool(b) => Value::from(*b),
+        Prop::Str(s) => Value::from(s.clone()),
+        Prop::U32(n) => Value::from(*n),
+        Prop::I16(n) => Value::from(*n),
+        Prop::Absent => panic!("an absent property has no value"),
     }
 }
 
@@ -134,6 +213,7 @@ fn managed(bluez: &Bluez) -> HashMap<OwnedObjectPath, HashMap<String, HashMap<St
         props.insert("Paired".into(), Value::from(d.paired));
         props.insert("Connected".into(), Value::from(d.connected));
         props.insert("Trusted".into(), Value::from(d.trusted));
+        props.insert("Blocked".into(), Value::from(d.blocked));
         let mut interfaces: HashMap<String, HashMap<String, Value<'static>>> = HashMap::new();
         interfaces.insert("org.bluez.Device1".into(), props);
         objects.insert(OwnedObjectPath::try_from(path.clone()).expect("a path"), interfaces);
@@ -207,6 +287,24 @@ async fn handle(connection: &Connection, shared: &Shared, message: zbus::Message
             emit_removed(connection, &device.to_string()).await;
             connection.reply(&header, &()).await.expect("Vanish is answered");
         }
+        ("org.kachel.Test", "Change") => {
+            // BlueZ changes a property of the object by itself: the value comes with `PropertiesChanged` (#321).
+            let (iface, name, value): (String, String, OwnedVariant) =
+                message.body().deserialize().expect("Change takes (s, s, v)");
+            connection.reply(&header, &()).await.expect("Change is answered");
+            apply_property(connection, shared, &path, &iface, &name, prop_of(value)).await;
+        }
+        ("org.kachel.Test", "Gone") => {
+            // BlueZ takes the adapter away: its interface is removed, as BlueZ does when an adapter goes (#321).
+            emit_removed_iface(connection, &path, "org.bluez.Adapter1").await;
+            connection.reply(&header, &()).await.expect("Gone is answered");
+        }
+        ("org.kachel.Test", "Invalidate") => {
+            // BlueZ invalidates a property of the object: it has no value now, and `PropertiesChanged` says so (#321).
+            let (iface, name): (String, String) = message.body().deserialize().expect("Invalidate takes (s, s)");
+            connection.reply(&header, &()).await.expect("Invalidate is answered");
+            apply_property(connection, shared, &path, &iface, &name, Prop::Absent).await;
+        }
         ("org.bluez.AgentManager1", "UnregisterAgent") => {
             {
                 let mut bluez = shared.lock().expect("the state is free");
@@ -279,14 +377,38 @@ async fn handle(connection: &Connection, shared: &Shared, message: zbus::Message
             let (iface, name, value): (String, String, OwnedVariant) =
                 message.body().deserialize().expect("Set takes (s, s, v)");
             if iface == "org.bluez.Device1" && name == "Trusted" {
-                let flag = bool::try_from(value).expect("Trusted is a boolean");
+                let flag = bool::try_from(value.clone()).expect("Trusted is a boolean");
                 let mut bluez = shared.lock().expect("the state is free");
                 bluez.trusted.push((path.clone(), flag));
                 if let Some(d) = bluez.devices.get_mut(&path) {
                     d.trusted = flag;
                 }
             }
-            connection.reply(&header, &()).await.expect("Set is answered");
+            let set = prop_of(value);
+            let (refused, delay) = {
+                let mut bluez = shared.lock().expect("the state is free");
+                bluez.sets.push(SetCall {
+                    path: path.clone(),
+                    interface: iface.clone(),
+                    name: name.clone(),
+                    value: set.clone(),
+                });
+                let delay = bluez.delay_set.clone().filter(|(delayed, _)| *delayed == name).map(|(_, ms)| ms);
+                (bluez.fail_sets.contains(&name), delay)
+            };
+            if refused {
+                connection
+                    .reply_error(&header, "org.freedesktop.DBus.Error.AccessDenied", &"denied by the system")
+                    .await
+                    .expect("the error is sent");
+            } else if let Some(ms) = delay {
+                // The answer and the change come late, on a thread of their own: the loop of the fake goes on meanwhile.
+                let (connection, shared) = (connection.clone(), shared.clone());
+                thread::spawn(move || zbus::block_on(delayed_set(&connection, &shared, message, set, ms)));
+            } else {
+                connection.reply(&header, &()).await.expect("Set is answered");
+                apply_property(connection, shared, &path, &iface, &name, set).await;
+            }
         }
         _ => {
             connection
@@ -297,9 +419,44 @@ async fn handle(connection: &Connection, shared: &Shared, message: zbus::Message
     }
 }
 
+/// A `Set` that BlueZ answers after `ms`: the change is made and told with the answer.
+async fn delayed_set(connection: &Connection, shared: &Shared, message: zbus::Message, set: Prop, ms: u64) {
+    thread::sleep(Duration::from_millis(ms));
+    let header = message.header();
+    let path = header.path().map(|p| p.to_string()).unwrap_or_default();
+    let (iface, name, _value): (String, String, OwnedVariant) =
+        message.body().deserialize().expect("Set takes (s, s, v)");
+    connection.reply(&header, &()).await.expect("Set is answered");
+    apply_property(connection, shared, &path, &iface, &name, set).await;
+}
+
+/// Keeps the value of a property of the fake BlueZ and tells the program with `PropertiesChanged`, as BlueZ does on a change.
+/// `Absent` is an invalidated property: it is listed by name, and has no value.
+async fn apply_property(connection: &Connection, shared: &Shared, path: &str, iface: &str, name: &str, set: Prop) {
+    shared
+        .lock()
+        .expect("the state is free")
+        .props
+        .insert((path.to_string(), iface.to_string(), name.to_string()), set.clone());
+    let (changed, invalidated): (HashMap<String, Value<'static>>, Vec<String>) = match set {
+        Prop::Absent => (HashMap::new(), vec![name.to_string()]),
+        ref value => (HashMap::from([(name.to_string(), prop_value(value))]), Vec::new()),
+    };
+    let body = (iface, changed, invalidated);
+    connection
+        .emit_signal(None::<&str>, path, "org.freedesktop.DBus.Properties", "PropertiesChanged", &body)
+        .await
+        .expect("the signal is sent");
+}
+
 /// BlueZ says that the object `path` lost its interface `org.bluez.Device1`.
 async fn emit_removed(connection: &Connection, path: &str) {
-    let body = (ObjectPath::try_from(path).expect("a path"), vec!["org.bluez.Device1"]);
+    emit_removed_iface(connection, path, "org.bluez.Device1").await;
+}
+
+/// BlueZ says that the object `path` lost its interface `iface`.
+async fn emit_removed_iface(connection: &Connection, path: &str, iface: &str) {
+    let body = (ObjectPath::try_from(path).expect("a path"), vec![iface]);
     connection
         .emit_signal(None::<&str>, "/", "org.freedesktop.DBus.ObjectManager", "InterfacesRemoved", &body)
         .await
@@ -877,4 +1034,281 @@ fn a_reload_before_the_registration_is_answered_still_unregisters_the_agent() {
     assert_eq!(bluez.cancels, vec![PHONE.to_string()], "CancelPairing for the device of the old run");
     assert_eq!(bluez.calls.first().map(String::as_str), Some("RegisterAgent"), "the calls: {:?}", bluez.calls);
     assert!(bluez.calls.iter().any(|c| c == "UnregisterAgent"), "UnregisterAgent is sent: {:?}", bluez.calls);
+}
+
+// The values of the devices (#321) on the private bus: the signal of a device follows BlueZ's RSSI.
+
+/// The program of the signal test: every 100 ms it prints the signal of the first paired device, or "none" when BlueZ has none.
+const SIGNAL_PROGRAM: &str = r#"import "kachel/bluetooth"
+import "kachel/shell"
+import "std/time"
+
+component Bar()
+  Text { text = "bar" }
+end
+
+fn show()
+  let xs = bluetooth.devices()
+  if len(xs) == 0 then
+    print("signal no device")
+  else
+    match xs[0].signal
+      Some(n) => print("signal {n}")
+      None => print("signal none")
+    end
+  end
+end
+
+fn tick()
+  show()
+  time.after(ms(100), fn() tick() end)
+end
+
+pub fn main()
+  bluetooth.start()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Bar {})
+  time.after(ms(100), fn() tick() end)
+end
+"#;
+
+/// The signal of a device is BlueZ's RSSI while BlueZ has one: a change of the RSSI is the new signal, and an RSSI that BlueZ
+/// invalidates is no signal any more (`PropertiesChanged` with the name in its invalidated list, no value).
+#[test]
+fn an_invalidated_rssi_is_no_signal_and_a_changed_one_is_the_signal() {
+    let (bus, shared, client, dir) = setup_new("signal", SIGNAL_PROGRAM);
+    {
+        let mut bluez = shared.lock().expect("the state is free");
+        let phone = bluez.devices.get_mut(PHONE).expect("the phone of the fake");
+        phone.paired = true;
+        phone.rssi = Some(-60);
+    }
+    let live = common::live::Live::start_on_buses_fake_clock(&dir, SIGNAL_PROGRAM, &bus.address, &bus.address);
+    advance_until(&live, || live.lines().iter().any(|l| l == "signal -60"), "the signal is -60");
+    zbus::block_on(client.call_method(
+        Some(BLUEZ),
+        PHONE,
+        Some("org.kachel.Test"),
+        "Change",
+        &("org.bluez.Device1", "RSSI", Value::from(-70i16)),
+    ))
+    .expect("Change is answered");
+    advance_until(&live, || live.lines().iter().any(|l| l == "signal -70"), "a changed RSSI is the signal");
+    zbus::block_on(client.call_method(
+        Some(BLUEZ),
+        PHONE,
+        Some("org.kachel.Test"),
+        "Invalidate",
+        &("org.bluez.Device1", "RSSI"),
+    ))
+    .expect("Invalidate is answered");
+    advance_until(
+        &live,
+        || live.lines().last().map(String::as_str) == Some("signal none"),
+        "an invalidated RSSI is no signal",
+    );
+}
+
+// The settings of the package (#321) on the private bus: the arguments that BlueZ gets, the refusals of BlueZ, and an adapter
+// that goes while a visibility waits for its answer.
+
+const A1: &str = "org.bluez.Adapter1";
+const D1: &str = "org.bluez.Device1";
+
+fn set_call(path: &str, interface: &str, name: &str, value: Prop) -> SetCall {
+    SetCall { path: path.to_string(), interface: interface.to_string(), name: name.to_string(), value }
+}
+
+/// A program that makes one visibility (`HOW`, a value of `bluetooth.Visible`) at 400 ms and says `done` at 1.5 s.
+const VISIBLE_PROGRAM: &str = r#"import "kachel/bluetooth"
+import "std/time"
+
+fn outcome(r: Result[(), bluetooth.Problem]): string
+  match r
+    Ok(_) => "ok"
+    Err(p) => "err {p.text}"
+  end
+end
+
+pub fn main()
+  bluetooth.start()
+  time.after(ms(400), fn() bluetooth.set_visible("", HOW, fn(r) print("visible {outcome(r)}") end) end)
+  time.after(ms(1500), fn() print("done") end)
+end
+"#;
+
+/// The arguments of every call of the settings, in order: each `Set` with its interface, name and value; a refused `For(0ms)`
+/// sends nothing.
+#[test]
+fn the_settings_send_the_arguments_that_bluez_gets_and_a_zero_time_sends_none() {
+    let program = r#"import "kachel/bluetooth"
+import "std/time"
+
+fn outcome(r: Result[(), bluetooth.Problem]): string
+  match r
+    Ok(_) => "ok"
+    Err(p) => "err {p.text}"
+  end
+end
+
+pub fn main()
+  bluetooth.start()
+  time.after(ms(400), fn() bluetooth.set_name("", "Desk", fn(r) print("name {outcome(r)}") end) end)
+  time.after(ms(450), fn() bluetooth.set_visible("", bluetooth.For(90s), fn(r) print("visible {outcome(r)}") end) end)
+  time.after(ms(500), fn() bluetooth.set_visible("", bluetooth.For(ms(1500)), fn(r) print("visible {outcome(r)}") end) end)
+  time.after(ms(550), fn() bluetooth.set_visible("", bluetooth.Always, fn(r) print("visible {outcome(r)}") end) end)
+  time.after(ms(600), fn() bluetooth.set_visible("", bluetooth.Hidden, fn(r) print("visible {outcome(r)}") end) end)
+  time.after(ms(650), fn() bluetooth.set_visible("", bluetooth.For(0ms), fn(r) print("visible {outcome(r)}") end) end)
+  time.after(ms(700), fn() bluetooth.rename("/org/bluez/hci0/dev_CC", "Mobile", fn(r) print("rename {outcome(r)}") end) end)
+  time.after(ms(750), fn() bluetooth.set_trusted("/org/bluez/hci0/dev_CC", true, fn(r) print("trust {outcome(r)}") end) end)
+  time.after(ms(800), fn() bluetooth.set_blocked("/org/bluez/hci0/dev_CC", true, fn(r) print("block {outcome(r)}") end) end)
+  time.after(ms(1500), fn() print("done") end)
+end
+"#;
+    let (bus, shared, _client, dir) = setup_new("settings_args", program);
+    let (_program, lines) = run_streaming_on(&dir, &bus.address, &bus.address, &["--headless"]);
+    let got = lines_up_to(&lines, "", "done");
+    let expected = [
+        "name ok",
+        "visible ok",
+        "visible ok",
+        "visible ok",
+        "visible ok",
+        "visible err no time given",
+        "rename ok",
+        "trust ok",
+        "block ok",
+    ];
+    assert_eq!(got, expected.map(String::from).to_vec(), "the answers of the calls");
+    let bluez = shared.lock().expect("the state is free");
+    let sets = vec![
+        set_call(ADAPTER, A1, "Alias", Prop::Str("Desk".into())),
+        set_call(ADAPTER, A1, "DiscoverableTimeout", Prop::U32(90)),
+        set_call(ADAPTER, A1, "Discoverable", Prop::Bool(true)),
+        set_call(ADAPTER, A1, "DiscoverableTimeout", Prop::U32(2)),
+        set_call(ADAPTER, A1, "Discoverable", Prop::Bool(true)),
+        set_call(ADAPTER, A1, "DiscoverableTimeout", Prop::U32(0)),
+        set_call(ADAPTER, A1, "Discoverable", Prop::Bool(true)),
+        set_call(ADAPTER, A1, "Discoverable", Prop::Bool(false)),
+        set_call(PHONE, D1, "Alias", Prop::Str("Mobile".into())),
+        set_call(PHONE, D1, "Trusted", Prop::Bool(true)),
+        set_call(PHONE, D1, "Blocked", Prop::Bool(true)),
+    ];
+    assert_eq!(bluez.sets, sets, "every Set, in order, with its value");
+}
+
+/// A visibility for a time whose first `Set` is refused: its answer is the refusal, and the second `Set` is not sent.
+#[test]
+fn a_refused_timeout_of_a_visibility_ends_it_and_sends_no_second_call() {
+    let program = VISIBLE_PROGRAM.replace("HOW", "bluetooth.For(90s)");
+    let (bus, shared, _client, dir) = setup_new("visible_refused", &program);
+    shared.lock().expect("the state is free").fail_sets = vec!["DiscoverableTimeout".to_string()];
+    let (_program, lines) = run_streaming_on(&dir, &bus.address, &bus.address, &["--headless"]);
+    line(&lines, "visible err could not change the visibility");
+    line(&lines, "done");
+    let bluez = shared.lock().expect("the state is free");
+    let timeouts: Vec<&SetCall> = bluez.sets.iter().filter(|c| c.name == "DiscoverableTimeout").collect();
+    assert_eq!(timeouts.len(), 1, "the timeout is sent once");
+    assert_eq!(bluez.sets.len(), 1, "no Discoverable after the refusal: {:?}", bluez.sets);
+}
+
+/// An adapter that goes while its visibility waits for the answer of the timeout: the visibility ends with "no such adapter",
+/// and the answer that comes late sends no `Discoverable` (no second call of a visibility that ended).
+#[test]
+fn an_adapter_that_goes_between_the_two_calls_of_a_visibility_sends_no_second_call() {
+    let program = VISIBLE_PROGRAM.replace("HOW", "bluetooth.For(90s)");
+    let (bus, shared, client, dir) = setup_new("visible_gone", &program);
+    shared.lock().expect("the state is free").delay_set = Some(("DiscoverableTimeout".to_string(), 600));
+    let (_program, lines) = run_streaming_on(&dir, &bus.address, &bus.address, &["--headless"]);
+    wait_until(
+        || shared.lock().expect("the state is free").sets.iter().any(|c| c.name == "DiscoverableTimeout"),
+        "the timeout is sent",
+    );
+    zbus::block_on(client.call_method(Some(BLUEZ), ADAPTER, Some("org.kachel.Test"), "Gone", &()))
+        .expect("Gone is answered");
+    line(&lines, "visible err no such adapter");
+    line(&lines, "done");
+    // the answer of the timeout comes after 600 ms: it is no visibility of ours any more
+    thread::sleep(Duration::from_millis(700));
+    let bluez = shared.lock().expect("the state is free");
+    assert_eq!(bluez.sets.len(), 1, "no Discoverable after the adapter went: {:?}", bluez.sets);
+}
+
+/// A second visibility while the first one is open is `Busy` and sends nothing: a `Hidden` between the two calls of an `Always`
+/// would be overtaken by its `Discoverable` true, and the computer would stay visible.
+#[test]
+fn a_visibility_while_another_one_is_open_is_busy_and_sends_nothing() {
+    let program = r#"import "kachel/bluetooth"
+import "std/time"
+
+fn told(what: string, r: Result[(), bluetooth.Problem])
+  match r
+    Ok(_) => print("{what} ok")
+    Err(p) => print("{what} err {p.text}")
+  end
+end
+
+fn act()
+  bluetooth.set_visible("", bluetooth.Always, fn(r) told("always", r) end)
+  bluetooth.set_visible("", bluetooth.Hidden, fn(r) told("hidden", r) end)
+end
+
+pub fn main()
+  bluetooth.start()
+  time.after(ms(300), fn() act() end)
+end
+"#;
+    let (bus, shared, _client, dir) = setup_new("visible_twice", program);
+    shared.lock().expect("the state is free").delay_set = Some(("DiscoverableTimeout".to_string(), 300));
+    let (_program, lines) = run_streaming_on(&dir, &bus.address, &bus.address, &["--headless"]);
+    line(&lines, "hidden err busy");
+    line(&lines, "always ok");
+    let bluez = shared.lock().expect("the state is free");
+    let names: Vec<&str> = bluez.sets.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["DiscoverableTimeout", "Discoverable"], "the refused one sends nothing");
+}
+
+/// A rename and a block that BlueZ tells by `PropertiesChanged` (no `Set` of ours) change `devices` by the signal alone.
+#[test]
+fn a_rename_and_a_block_that_bluez_signals_change_devices_without_a_call() {
+    let program = r#"import "kachel/bluetooth"
+import "std/time"
+
+fn show(xs: [bluetooth.Device], i: int)
+  if i < len(xs) then
+    print("device {xs[i].name} blocked {xs[i].blocked}")
+    show(xs, i + 1)
+  end
+end
+
+fn tick()
+  show(bluetooth.devices(), 0)
+  time.after(ms(100), fn() tick() end)
+end
+
+pub fn main()
+  bluetooth.start()
+  time.after(ms(100), fn() tick() end)
+end
+"#;
+    let (bus, shared, client, dir) = setup_new("signal_devices", program);
+    let (_program, lines) = run_streaming_on(&dir, &bus.address, &bus.address, &["--headless"]);
+    zbus::block_on(client.call_method(
+        Some(BLUEZ),
+        PHONE,
+        Some("org.kachel.Test"),
+        "Change",
+        &(D1, "Blocked", Value::from(true)),
+    ))
+    .expect("Change is answered");
+    line(&lines, "device Phone blocked true");
+    zbus::block_on(client.call_method(
+        Some(BLUEZ),
+        PHONE,
+        Some("org.kachel.Test"),
+        "Change",
+        &(D1, "Alias", Value::from("Mobile")),
+    ))
+    .expect("Change is answered");
+    line(&lines, "device Mobile blocked true");
+    assert!(shared.lock().expect("the state is free").sets.is_empty(), "no Set of the program");
 }
