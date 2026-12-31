@@ -1,0 +1,24 @@
+{
+ "services": {
+  "org.freedesktop.login1": {
+   "bus": "system",
+   "objects": {
+    "/org/freedesktop/login1": {
+     "org.freedesktop.login1.Manager": {
+      "properties": {
+       "LidClosed": {"Bool": false}
+      },
+      "methods": {
+       "Inhibit": {"answer": [{"Fd": 0}], "after_ms": 100}
+      }
+     }
+    }
+   }
+  }
+ },
+ "events": [
+  {"after_ms": 600, "set": {"service": "org.freedesktop.login1", "path": "/org/freedesktop/login1", "interface": "org.freedesktop.login1.Manager", "name": "LidClosed", "value": {"Bool": true}}},
+  {"after_ms": 800, "stop": "org.freedesktop.login1"},
+  {"after_ms": 1000, "start": "org.freedesktop.login1"}
+ ]
+}

@@ -295,6 +295,7 @@ end
 fn logind_changed(present: bool)
   if present then
     ask_logind()
+    ask_wanted()
     if watching then ask_blockers() end
   else
     can_suspend = false
@@ -302,6 +303,7 @@ fn logind_changed(present: bool)
     can_restart = false
     can_power_off = false
     blocker_list = []
+    drop_blocks()
   end
 end
 
@@ -628,6 +630,211 @@ pub fn watch_blockers(on: bool)
   end
 end
 
+--- A switch of logind that the program can block: the lid (`handle-lid-switch`) or the power key (`handle-power-key`).
+pub enum Switch
+  Lid
+  PowerKey
+end
+
+--- The name of a switch in logind's `Inhibit`.
+fn switch_name(what: Switch): string
+  match what
+    Lid => "handle-lid-switch"
+    PowerKey => "handle-power-key"
+  end
+end
+
+--- Why the program blocks a switch, one line, for logind's `Inhibit`.
+fn switch_why(what: Switch): string
+  match what
+    Lid => "Kachel acts when the lid closes"
+    PowerKey => "Kachel acts when the power key is pressed"
+  end
+end
+
+--- The name of a switch for a text of a problem.
+fn switch_text(what: Switch): string
+  match what
+    Lid => "lid switch"
+    PowerKey => "power key"
+  end
+end
+
+-- Per switch: whether the program wants the block, the held descriptor (None when not held), the problem of the last
+-- refusal, and a generation that a take or a give_back raises, so that an answer of an older take is not held.
+state lid_wanted = false
+state lid_fd: Option[dbus.Value] = None
+state lid_problem: Option[Problem] = None
+state lid_gen: int = 0
+state key_wanted = false
+state key_fd: Option[dbus.Value] = None
+state key_problem: Option[Problem] = None
+state key_gen: int = 0
+-- Whether an `Inhibit` of a switch is on its way: logind is not asked again for a switch that waits for its answer.
+state lid_pending = false
+state key_pending = false
+
+fn wanted(what: Switch): bool
+  match what
+    Lid => lid_wanted
+    PowerKey => key_wanted
+  end
+end
+
+fn held_of(what: Switch): Option[dbus.Value]
+  match what
+    Lid => lid_fd
+    PowerKey => key_fd
+  end
+end
+
+fn gen_of(what: Switch): int
+  match what
+    Lid => lid_gen
+    PowerKey => key_gen
+  end
+end
+
+--- Sets the wanted flag, the generation, and the held descriptor of a switch.
+fn set_state(what: Switch, want: bool, fd: Option[dbus.Value], gen: int)
+  match what
+    Lid => do
+      lid_wanted = want
+      lid_fd = fd
+      lid_gen = gen
+    end
+    PowerKey => do
+      key_wanted = want
+      key_fd = fd
+      key_gen = gen
+    end
+  end
+end
+
+fn pending(what: Switch): bool
+  match what
+    Lid => lid_pending
+    PowerKey => key_pending
+  end
+end
+
+fn set_pending(what: Switch, on: bool)
+  match what
+    Lid => do lid_pending = on end
+    PowerKey => do key_pending = on end
+  end
+end
+
+fn set_problem(what: Switch, p: Option[Problem])
+  match what
+    Lid => do lid_problem = p end
+    PowerKey => do key_problem = p end
+  end
+end
+
+--- The answer of `Inhibit`: the descriptor is held when the block is still wanted and no later take or give_back came.
+fn block_answered(what: Switch, gen: int, res: Result[[dbus.Value], dbus.Error])
+  if gen == gen_of(what) then set_pending(what, false) end
+  if wanted(what) and gen == gen_of(what) then
+    match res
+      Ok(values) => keep_block(what, gen, values)
+      Err(e) => set_problem(what, Some(problem(e, switch_text(what))))
+    end
+  end
+end
+
+fn keep_block(what: Switch, gen: int, values: [dbus.Value])
+  if len(values) > 0 and dbus.hold(values[0]) then
+    set_state(what, true, Some(values[0]), gen)
+    set_problem(what, None)
+  else
+    set_problem(what, Some({kind = Refused, text = "{switch_text(what)} refused: the answer has no descriptor"}))
+  end
+end
+
+--- Holds the block of a switch of logind (`Inhibit`, with "block"): logind does nothing for it while it is held. Already
+--- wanted: nothing happens. Before `start` nothing happens either. The answer comes later; `take_problem` tells a refusal.
+pub fn take(what: Switch)
+  if started and not wanted(what) then
+    set_state(what, true, None, gen_of(what))
+    ask(what)
+  end
+end
+
+--- Asks logind for the block of a switch that is wanted: a new generation, so that an answer of an earlier ask is not held.
+fn ask(what: Switch)
+  let gen = gen_of(what) + 1
+  set_state(what, true, None, gen)
+  set_problem(what, None)
+  set_pending(what, true)
+  dbus.call(login_target(), "Inhibit",
+    [dbus.Str(switch_name(what)), dbus.Str("Kachel"), dbus.Str(switch_why(what)), dbus.Str("block")],
+    fn(res) block_answered(what, gen, res) end)
+end
+
+--- logind comes back: each wanted switch is asked again, once.
+fn ask_wanted()
+  if lid_wanted and not lid_pending then ask(Lid) end
+  if key_wanted and not key_pending then ask(PowerKey) end
+end
+
+--- logind goes: a held block is released and forgotten; a wanted switch stays wanted, and an answer on its way is not held.
+fn drop_blocks()
+  drop_one(Lid)
+  drop_one(PowerKey)
+end
+
+fn drop_one(what: Switch)
+  match held_of(what)
+    Some(v) => dbus.release(v)
+    None => ()
+  end
+  set_state(what, wanted(what), None, gen_of(what) + 1)
+  set_problem(what, None)
+  set_pending(what, false)
+end
+
+--- A reload forgets the blocks of the old run: their descriptors were closed by the reload (ADR 0116), so none is released here.
+fn forget(what: Switch)
+  set_state(what, false, None, gen_of(what) + 1)
+  set_problem(what, None)
+  set_pending(what, false)
+end
+
+--- Gives the block of a switch back: the descriptor is closed and logind's rule holds again. An answer that comes later is not held.
+pub fn give_back(what: Switch)
+  match held_of(what)
+    Some(v) => dbus.release(v)
+    None => ()
+  end
+  set_state(what, false, None, gen_of(what) + 1)
+  set_problem(what, None)
+end
+
+--- Whether the block of a switch is held now.
+pub fn taken(what: Switch): bool
+  option.is_some(held_of(what))
+end
+
+--- Why the block of a switch is not held while it is wanted; None otherwise.
+pub fn take_problem(what: Switch): Option[Problem]
+  if wanted(what) then
+    if logind_present() then
+      match what
+        Lid => lid_problem
+        PowerKey => key_problem
+      end
+    else
+      Some({kind = Missing, text = "{switch_text(what)} missing: logind is not on the system bus"})
+    end
+  else None end
+end
+
+--- logind's `LidClosed`: None before `start` and without logind; logind says false on a machine without a lid.
+pub fn lid_closed(): Option[bool]
+  if started then option.and_then(dbus.property(login_target(), "LidClosed"), dbus.as_bool) else None end
+end
+
 --- Starts the package: it pings UPower and the profiles once, asks logind what the machine can do, lists the devices of UPower,
 --- and follows UPower and logind on the system bus: it asks again when logind comes, and every answer is false while it is
 --- gone. Call it once in `main`. A reload runs `main` again: the package state is kept, but the handlers of the old run are
@@ -646,6 +853,8 @@ pub fn start()
   watching = false
   watch_gen = watch_gen + 1
   blocker_list = []
+  forget(Lid)
+  forget(PowerKey)
 end
 
 test "a UPower device type gives a peripheral kind, and every other type is Other"
@@ -708,4 +917,17 @@ test "a row of logind's list is a blocker: what is split at the colons, and a bl
   let soft = option.unwrap(blocker_of(dbus.Struct([dbus.Str("idle"), dbus.Str("Player"), dbus.Str("playing"), dbus.Str("delay"), dbus.UInt32(1000), dbus.UInt32(7)])))
   assert(not soft.strict)
   assert(option.is_none(blocker_of(dbus.Struct([dbus.Str("idle")]))))
+end
+
+test "the lid and the power key are blocked under logind's own names"
+  assert(switch_name(Lid) == "handle-lid-switch")
+  assert(switch_name(PowerKey) == "handle-power-key")
+end
+
+test "a block asked before start holds nothing and is not wanted"
+  take(Lid)
+  assert(not taken(Lid))
+  assert(option.is_none(take_problem(Lid)))
+  give_back(Lid)
+  assert(not taken(Lid))
 end

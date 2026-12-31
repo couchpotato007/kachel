@@ -3361,3 +3361,187 @@ fn a_reload_during_a_suspend_is_refused_once_quietly_and_takes_the_delay_after_t
     let _ = child.kill();
     let _ = child.wait();
 }
+
+// The switches of `kachel/power` (#319): the lid and the power key are blocked with logind's `Inhibit` (`handle-lid-switch`
+// or `handle-power-key`, who `Kachel`, mode `block`), and the block is the descriptor that the program holds (ADR 0116).
+
+/// The logind of the switch tests: as `start_logind`, and each `Inhibit` sends its `what`, `who` and `mode` to `asked`.
+fn start_switch_logind(
+    bus: &PrivateBus,
+    readers: mpsc::Sender<fs::File>,
+    asked: mpsc::Sender<(String, String, String)>,
+) {
+    let address = bus.address.clone();
+    let (ready, started) = mpsc::channel();
+    thread::spawn(move || {
+        zbus::block_on(async move {
+            let connection =
+                zbus::connection::Builder::address(address.as_str()).build().await.expect("logind connects");
+            let owned: (String, u32) = ("org.freedesktop.login1".to_string(), 0);
+            connection
+                .call_method(
+                    Some("org.freedesktop.DBus"),
+                    "/org/freedesktop/DBus",
+                    Some("org.freedesktop.DBus"),
+                    "RequestName",
+                    &owned,
+                )
+                .await
+                .expect("logind owns its name");
+            ready.send(()).expect("the test waits for logind");
+            let mut stream = MessageStream::from(&connection);
+            while let Some(message) = poll_fn(|cx| Pin::new(&mut stream).poll_next(cx)).await {
+                let Ok(message) = message else { return };
+                if message.message_type() != zbus::message::Type::MethodCall {
+                    continue;
+                }
+                let header = message.header();
+                if header.member().map(|m| m.to_string()).as_deref() != Some("Inhibit") {
+                    connection
+                        .reply_error(&header, "org.freedesktop.DBus.Error.UnknownMethod", &"no such method")
+                        .await
+                        .expect("the error is sent");
+                    continue;
+                }
+                let (what, who, _why, mode): (String, String, String, String) =
+                    message.body().deserialize().expect("Inhibit has four strings");
+                asked.send((what, who, mode)).expect("the test takes the arguments");
+                let (read, write) = std::io::pipe().expect("the pipe is made");
+                readers.send(fs::File::from(OwnedFd::from(read))).expect("the test takes the read end");
+                connection
+                    .reply(&header, &zbus::wire::Fd::from(OwnedFd::from(write)))
+                    .await
+                    .expect("the descriptor is sent");
+            }
+        });
+    });
+    started.recv_timeout(Duration::from_secs(2)).expect("logind is ready within 2 s");
+}
+
+/// The shell and the helpers of the switch tests: `said` prints whether the lid block is held, `give` gives it back.
+const SWITCH_PRELUDE: &str = r#"import "kachel/power"
+import "kachel/shell"
+import "std/time"
+
+component Bar()
+  Text { text = "bar" }
+end
+
+fn said(): ()
+  if power.taken(power.Lid) then print("held") else print("not held") end
+end
+
+fn give(): ()
+  power.give_back(power.Lid)
+  print("given back")
+end
+
+"#;
+
+/// The block of the lid begins with `take` and ends with `give_back`: logind is asked for `handle-lid-switch` with mode `block`,
+/// its descriptor is held while the block is wanted, and the descriptor closes at the give_back.
+#[test]
+fn a_take_holds_the_lid_block_under_logind_name_and_a_give_back_closes_it() {
+    let bus = PrivateBus::start();
+    let (readers, taken) = mpsc::channel();
+    let (asked_tx, asked) = mpsc::channel();
+    start_switch_logind(&bus, readers, asked_tx);
+    let program = format!(
+        "{SWITCH_PRELUDE}{}",
+        r#"pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 40px}, Bar {})
+  power.start()
+  power.take(power.Lid)
+  time.after(500ms, fn() said() end)
+  time.after(1500ms, fn() give() end)
+  time.after(3000ms, fn() print("end") end)
+end
+"#
+    );
+    let dir = scratch("switch_take", &program);
+    let (mut child, lines) = run_streaming_on(&dir, NO_BUS, &bus.address, &["--headless"]);
+    let reader = taken.recv_timeout(Duration::from_secs(5)).expect("logind got the call");
+    let (what, who, mode) = asked.recv_timeout(Duration::from_secs(5)).expect("logind got the arguments");
+    assert_eq!((what.as_str(), who.as_str(), mode.as_str()), ("handle-lid-switch", "Kachel", "block"));
+    let eof = eof_of(reader);
+    assert_eq!(line_within(&lines, "held", Duration::from_secs(5)), "held");
+    assert!(eof.recv_timeout(Duration::from_millis(300)).is_err(), "no EOF while the block is held");
+    assert_eq!(line_within(&lines, "given back", Duration::from_secs(5)), "given back");
+    eof.recv_timeout(Duration::from_secs(5)).expect("the give_back closes the descriptor");
+    assert_eq!(line_within(&lines, "end", Duration::from_secs(10)), "end");
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// The block ends with the process, also when it is killed (SIGKILL): the kernel closes the descriptor, and logind's rule holds again.
+#[test]
+fn a_block_ends_when_the_process_is_killed() {
+    let bus = PrivateBus::start();
+    let (readers, taken) = mpsc::channel();
+    let (asked_tx, _asked) = mpsc::channel();
+    start_switch_logind(&bus, readers, asked_tx);
+    let program = format!(
+        "{SWITCH_PRELUDE}{}",
+        r#"pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 40px}, Bar {})
+  power.start()
+  power.take(power.Lid)
+  time.after(500ms, fn() said() end)
+  time.after(20000ms, fn() print("end") end)
+end
+"#
+    );
+    let dir = scratch("switch_killed", &program);
+    let (mut child, lines) = run_streaming_on(&dir, NO_BUS, &bus.address, &["--headless"]);
+    let reader = taken.recv_timeout(Duration::from_secs(5)).expect("logind got the call");
+    let eof = eof_of(reader);
+    assert_eq!(line_within(&lines, "held", Duration::from_secs(5)), "held");
+    assert!(eof.recv_timeout(Duration::from_millis(300)).is_err(), "no EOF while the block is held");
+    child.kill().expect("kachel is killed");
+    let _ = child.wait();
+    eof.recv_timeout(Duration::from_secs(5)).expect("the end of the process closes the descriptor");
+}
+
+/// A hot reload closes the block of the old run; the new run takes the block anew, once: logind is asked a second time, and
+/// nothing else is asked while the new run holds its block.
+#[test]
+fn a_reload_takes_the_block_anew_and_the_old_one_is_closed() {
+    let bus = PrivateBus::start();
+    let (readers, taken) = mpsc::channel();
+    let (asked_tx, asked) = mpsc::channel();
+    start_switch_logind(&bus, readers, asked_tx);
+    let body = |after: &str| {
+        format!(
+            "{SWITCH_PRELUDE}{}",
+            r#"pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 40px}, Bar {})
+  power.start()
+  power.take(power.Lid)
+  time.after(500ms, fn() said() end)
+  time.after(AFTERms, fn() print("end") end)
+end
+"#
+            .replace("AFTER", after)
+        )
+    };
+    let dir = scratch("switch_reload", &body("20000"));
+    let (mut child, lines) = run_streaming_on(&dir, NO_BUS, &bus.address, &["--headless"]);
+    let first_reader = taken.recv_timeout(Duration::from_secs(5)).expect("logind got the first call");
+    asked.recv_timeout(Duration::from_secs(5)).expect("logind got the first arguments");
+    let first_eof = eof_of(first_reader);
+    assert_eq!(line_within(&lines, "held", Duration::from_secs(5)), "held");
+    // The watch of the project starts with the first frame: the edit comes after it (as the reload test does).
+    thread::sleep(Duration::from_millis(500));
+    fs::write(dir.join("main.kl"), body("1500")).expect("the edit is written");
+    first_eof.recv_timeout(Duration::from_secs(5)).expect("the reload closes the block of the old run");
+    let (what, _, _) = asked.recv_timeout(Duration::from_secs(5)).expect("the new run asks logind");
+    assert_eq!(what, "handle-lid-switch");
+    let second_reader = taken.recv_timeout(Duration::from_secs(5)).expect("logind got the second call");
+    let second_eof = eof_of(second_reader);
+    assert_eq!(line_within(&lines, "held", Duration::from_secs(5)), "held");
+    assert!(second_eof.recv_timeout(Duration::from_millis(300)).is_err(), "the new block is held");
+    assert!(asked.recv_timeout(Duration::from_millis(300)).is_err(), "logind is not asked a third time");
+    assert_eq!(line_within(&lines, "end", Duration::from_secs(10)), "end");
+    let _ = child.kill();
+    let _ = child.wait();
+}

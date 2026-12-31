@@ -1,0 +1,7 @@
+first: lid true problem none; key false problem none
+released: lid false problem none; key false problem none
+taken again: lid true problem none; key false problem none
+lid closed false
+lid closed true
+logind gone: lid false problem missing; key false problem none
+logind back: lid true problem none; key false problem none

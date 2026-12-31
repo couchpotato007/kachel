@@ -1,0 +1,32 @@
+-- The lid and the power key (#319, ADR 0121), one answer of logind: a take that logind refuses, answers without a
+-- descriptor, or finds no logind at all. The state after 150 ms, when the answer has come, is printed.
+import "kachel/power"
+import "std/option"
+import "std/time"
+
+fn word(k: power.Kind): string
+  match k
+    power.Missing => "missing"
+    power.NotAllowed => "not allowed"
+    power.TimedOut => "timed out"
+    power.Refused => "refused"
+  end
+end
+
+fn problem_of(what: power.Switch): string
+  match power.take_problem(what)
+    Some(p) => word(p.kind)
+    None => "none"
+  end
+end
+
+fn report(label: string)
+  print("{label}: lid {power.taken(power.Lid)} problem {problem_of(power.Lid)}; key {power.taken(power.PowerKey)} problem {problem_of(power.PowerKey)}")
+end
+
+pub fn main()
+  power.start()
+  power.take(power.Lid)
+  power.take(power.PowerKey)
+  time.after(150ms, fn() report("answer") end)
+end
