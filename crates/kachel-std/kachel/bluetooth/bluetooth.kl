@@ -1,4 +1,4 @@
---- The Bluetooth of BlueZ (ADR 0121, #320): every adapter with its devices, their connection and battery, and the actions on them.
+--- The Bluetooth of BlueZ (ADR 0121): every adapter with its devices, their connection and battery, and the actions on them.
 --- The adapters, the devices and the battery are read from the system bus; the actions, the searches and the pairing are ours.
 
 import "kachel/dbus"
@@ -25,9 +25,12 @@ type Obj = {path: string, ifaces: [string]}
 type Work = {token: int, path: string, adapter: string, what: string, callback: fn(Result[(), Problem]) -> ()}
 
 --- A search of ours on an adapter: its id (the StartDiscovery of it), its limit (the id of its 30 s), whether BlueZ answered
---- StartDiscovery (`running`), whether the user still wants it (`wanted`), and the callbacks of `search` that wait for the
---- answer: each runs once, with the answer.
-type Search = {adapter: string, id: int, limit: int, running: bool, wanted: bool, callbacks: [fn(Result[(), Problem]) -> ()]}
+--- StartDiscovery (`running`) and whether the user still wants it (`wanted`). It holds no callback: a state with a function in
+--- its type is not kept by every reload (ADR 0053), and `start` must know the searches of the old run to stop them.
+type Search = {adapter: string, id: int, limit: int, running: bool, wanted: bool}
+
+--- A callback of `search` that waits for the answer to the StartDiscovery of the search `id`. It runs once.
+type Waiting = {id: int, callback: fn(Result[(), Problem]) -> ()}
 
 --- Why an action failed: `Missing` (BlueZ is not on the system bus, or `start` was not called), `NotAllowed` (the system or its
 --- permissions refuse), `TimedOut` (the answer did not come in time), `Refused` (any other answer), `Blocked` (a switch or the
@@ -161,6 +164,7 @@ state started: bool = false
 --- The adapters whose found devices are listed (a search of them was started, and `clear_found` was not called since).
 state listing: [string] = []
 state searches: [Search] = []
+state waiting: [Waiting] = []
 state search_n: int = 0
 
 -- The services. The values are properties of BlueZ, read as sources; the state keeps only the objects and our actions.
@@ -434,6 +438,18 @@ fn drop_search(a: string, id: int)
   searches = array.filter(searches, fn(x) not (x.adapter == a and x.id == id) end)
 end
 
+--- Adds a callback that waits for the answer of the search `id`.
+fn wait_for(id: int, callback: fn(Result[(), Problem]) -> ())
+  waiting = array.concat(waiting, [{id = id, callback = callback}])
+end
+
+--- Runs the callbacks that wait for the search `id`, each once: they are taken out before the first one runs.
+fn answer_search(id: int, res: Result[(), Problem])
+  let mine = array.filter(waiting, fn(w) w.id == id end)
+  waiting = array.filter(waiting, fn(w) w.id != id end)
+  call_all(mine, 0, res)
+end
+
 fn send_stop(a: string)
   dbus.call(adapter_at(a), "StopDiscovery", [], fn(res) ignored(res) end)
 end
@@ -446,11 +462,11 @@ fn ignored(res: Result[[dbus.Value], dbus.Error])
 end
 
 --- Runs every callback of a search once with the same answer.
-fn call_all(cbs: [fn(Result[(), Problem]) -> ()], i: int, res: Result[(), Problem])
-  if i < len(cbs) then
-    let cb = cbs[i]
+fn call_all(ws: [Waiting], i: int, res: Result[(), Problem])
+  if i < len(ws) then
+    let cb = ws[i].callback
     cb(res)
-    call_all(cbs, i + 1, res)
+    call_all(ws, i + 1, res)
   end
 end
 
@@ -488,8 +504,7 @@ fn join_search(s: Search, callback: fn(Result[(), Problem]) -> ())
   if s.running then
     callback(Ok(()))
   elseif s.wanted then
-    replace_search({adapter = s.adapter, id = s.id, limit = s.limit, running = false, wanted = true,
-      callbacks = array.concat(s.callbacks, [callback])})
+    wait_for(s.id, callback)
   else
     search_wanted_again(s, callback)
   end
@@ -498,15 +513,16 @@ end
 fn search_wanted_again(s: Search, callback: fn(Result[(), Problem]) -> ())
   search_n = search_n + 1
   let limit = search_n
-  replace_search({adapter = s.adapter, id = s.id, limit = limit, running = false, wanted = true,
-    callbacks = array.concat(s.callbacks, [callback])})
+  replace_search({adapter = s.adapter, id = s.id, limit = limit, running = false, wanted = true})
+  wait_for(s.id, callback)
   time.after(30s, fn() search_timed_out(s.adapter, limit) end)
 end
 
 fn start_search(a: string, callback: fn(Result[(), Problem]) -> ())
   search_n = search_n + 1
   let id = search_n
-  searches = array.concat(searches, [{adapter = a, id = id, limit = id, running = false, wanted = true, callbacks = [callback]}])
+  searches = array.concat(searches, [{adapter = a, id = id, limit = id, running = false, wanted = true}])
+  wait_for(id, callback)
   time.after(30s, fn() search_timed_out(a, id) end)
   dbus.call(adapter_at(a), "StartDiscovery", [], fn(res) search_answered(a, id, res) end)
 end
@@ -528,17 +544,17 @@ end
 --- BlueZ started the discovery. If the user stopped it meanwhile, it is stopped now; every callback says that it began.
 fn search_began(s: Search)
   if s.wanted then
-    replace_search({adapter = s.adapter, id = s.id, limit = s.limit, running = true, wanted = true, callbacks = []})
+    replace_search({adapter = s.adapter, id = s.id, limit = s.limit, running = true, wanted = true})
   else
     drop_search(s.adapter, s.id)
     send_stop(s.adapter)
   end
-  call_all(s.callbacks, 0, Ok(()))
+  answer_search(s.id, Ok(()))
 end
 
 fn search_failed(s: Search, e: dbus.Error)
   drop_search(s.adapter, s.id)
-  call_all(s.callbacks, 0, Err(search_problem(e)))
+  answer_search(s.id, Err(search_problem(e)))
 end
 
 --- Ends a search: a running one is stopped now; one whose answer is due is stopped when it comes.
@@ -547,7 +563,7 @@ fn end_search(s: Search)
     drop_search(s.adapter, s.id)
     send_stop(s.adapter)
   else
-    replace_search({adapter = s.adapter, id = s.id, limit = s.limit, running = false, wanted = false, callbacks = s.callbacks})
+    replace_search({adapter = s.adapter, id = s.id, limit = s.limit, running = false, wanted = false})
   end
 end
 
@@ -582,16 +598,16 @@ fn search_gone(ss: [Search], i: int, bluez: bool)
   if i < len(ss) then
     if not ss[i].running then
       if bluez then
-        call_all(ss[i].callbacks, 0, Err(missing_problem()))
+        answer_search(ss[i].id, Err(missing_problem()))
       else
-        call_all(ss[i].callbacks, 0, Err(problem(Unreachable, "no such adapter")))
+        answer_search(ss[i].id, Err(problem(Unreachable, "no such adapter")))
       end
     end
     search_gone(ss, i + 1, bluez)
   end
 end
 
---- At a start, BlueZ is on the bus: the searches of the old run whose discovery is running or unanswered are stopped (BlueZ
+--- At a start: the searches of the old run whose discovery is running or unanswered are stopped (BlueZ
 --- handles the calls in order, so the StopDiscovery follows the StartDiscovery). Their callbacks are dropped with the old run.
 fn stop_all(ss: [Search], i: int)
   if i < len(ss) then
@@ -746,17 +762,18 @@ end
 --- Follows BlueZ and its adapters. Call it once, in `main`. A reload runs `main` again: the state of the package is kept, but
 --- the handlers of the old run are not (ADR 0090, point 4), so `start` sets them again and reads again. It drops the actions
 --- that are open, without their callbacks, because a reload leaves no answer for them, and ends the searches and the pairing
---- of the old run (BlueZ is told when it is on the bus).
+--- of the old run in BlueZ too.
 pub fn start()
   started = true
   works = []
-  if bluez_up() then
-    end_old_pairing()
-    stop_all(searches, 0)
-  end
+  -- Not behind `bluez_up`: a reload runs `main` before the names of the bus are read. A pairing or a search that is still
+  -- noted says that BlueZ was there, because `gone` clears both.
+  end_old_pairing()
+  stop_all(searches, 0)
   pending = None
   kept = None
   searches = []
+  waiting = []
   listing = []
   dbus.on_signal({bus = dbus.System, service = "org.bluez", path = "", interface = "org.freedesktop.DBus.ObjectManager",
     name = "InterfacesAdded"}, fn(sig) interfaces_added(sig) end)

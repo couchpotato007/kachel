@@ -2612,7 +2612,92 @@ fn a_reload_keeps_the_power_package_working(backend: &str) {
     assert_eq!(shell.texts(), vec!["3 1".to_string()], "{backend}: the watched blockers are asked when logind is back");
 }
 
+/// A bar of a program that uses `kachel/bluetooth` (#320): its text is the number of devices and the answer of the last click,
+/// which counts the clicks and starts `disconnect` of the Keyboard (`dev_AA`). `main` starts the package, as a page does.
+const BLUETOOTH_BAR: &str = r#"import "kachel/bluetooth"
+import "kachel/shell"
+
+fn text_of(r: Result[(), bluetooth.Problem]): string
+  match r
+    Ok(_) => "ok"
+    Err(_) => "err"
+  end
+end
+
+component Bar()
+  state clicks = 0
+  state answer = "none"
+  derived held = len(bluetooth.devices())
+  Box {
+    id = "disconnect", width = 300px, height = 30px,
+    on_click = fn()
+      clicks = clicks + 1
+      bluetooth.disconnect("/org/bluez/hci0/dev_AA", fn(r) answer = "{clicks} {text_of(r)}" end)
+    end,
+    Text { text = "{held} {answer}" },
+  }
+end
+
+pub fn main()
+  bluetooth.start()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Bar {})
+end
+"#;
+
+/// The fake BlueZ of `BLUETOOTH_BAR`: the Keyboard and the Speaker are known, the Keyboard disconnects, and the Speaker goes
+/// at 1100 ms (`InterfacesRemoved`).
+const BLUETOOTH_DBUS: &str = r#"{
+ "services": {
+  "org.bluez": {"bus": "system", "objects": {
+   "/": {"org.freedesktop.DBus.ObjectManager": {"methods": {"GetManagedObjects": {"answer": [{"Dict": ["o", "a{sa{sv}}", [[{"Path": "/org/bluez/hci0"}, {"Dict": ["s", "a{sv}", [[{"Str": "org.bluez.Adapter1"}, {"Dict": ["s", "v", []]}]]]}], [{"Path": "/org/bluez/hci0/dev_AA"}, {"Dict": ["s", "a{sv}", [[{"Str": "org.bluez.Device1"}, {"Dict": ["s", "v", []]}]]]}], [{"Path": "/org/bluez/hci0/dev_BB"}, {"Dict": ["s", "a{sv}", [[{"Str": "org.bluez.Device1"}, {"Dict": ["s", "v", []]}]]]}]]]}]}}}},
+   "/org/bluez/hci0": {"org.bluez.Adapter1": {"properties": {"Powered": {"Bool": true}, "PowerState": {"Str": "on"}, "Discovering": {"Bool": false}}}},
+   "/org/bluez/hci0/dev_AA": {"org.bluez.Device1": {"properties": {"Address": {"Str": "00:11:22:33:44:55"}, "Alias": {"Str": "Keyboard"}, "Icon": {"Str": "input-keyboard"}, "Paired": {"Bool": true}, "Connected": {"Bool": true}}, "methods": {"Disconnect": {"answer": []}}}},
+   "/org/bluez/hci0/dev_BB": {"org.bluez.Device1": {"properties": {"Address": {"Str": "00:11:22:33:44:56"}, "Alias": {"Str": "Speaker"}, "Icon": {"Str": "audio-card"}, "Paired": {"Bool": true}, "Connected": {"Bool": false}}}}
+  }}
+ },
+ "events": [
+  {"after_ms": 1100, "signal": {"service": "org.bluez", "path": "/", "interface": "org.freedesktop.DBus.ObjectManager", "name": "InterfacesRemoved", "args": [{"Path": "/org/bluez/hci0/dev_BB"}, {"Array": ["s", [{"Str": "org.bluez.Device1"}]]}]}}
+ ]
+}
+"#;
+
+/// A reload of a program that uses `kachel/bluetooth` (#320) starts the package again (ADR 0090, point 4 keeps its state but
+/// not the handlers): the devices are listed again, a device that goes after the reload is taken off the list, and a click
+/// after the reload starts an action whose answer comes to the bar (the count of the clicks goes on from the one before).
+fn a_reload_keeps_the_bluetooth_package_working(backend: &str) {
+    let dir = scratch("bluetooth_reload", backend);
+    fs::write(dir.join("dbus.json"), BLUETOOTH_DBUS).expect("the fake D-Bus is written");
+    let shell = Shell::start_env(&dir, BLUETOOTH_BAR, backend, &["--fake", "dbus=dbus.json"], true, &[]);
+    shell.call("clock.advance", json!({"by": 50}));
+    assert_eq!(shell.texts(), vec!["2 none".to_string()], "{backend}: two devices at the start");
+
+    shell.call("click", json!({"surface": "bar-HEADLESS-1", "x": 2, "y": 2}));
+    shell.call("clock.advance", json!({"by": 10}));
+    assert_eq!(shell.texts(), vec!["2 1 ok".to_string()], "{backend}: the action answers before the reload");
+
+    shell.reload_after(&format!("-- edited\n{BLUETOOTH_BAR}"));
+    // The new `main` lists the devices again: the list is still the two devices.
+    shell.call("clock.advance", json!({"by": 10}));
+    assert_eq!(shell.texts(), vec!["2 1 ok".to_string()], "{backend}: after the reload the devices are listed again");
+
+    shell.call("clock.advance", json!({"by": 1100}));
+    assert_eq!(
+        shell.texts(),
+        vec!["1 1 ok".to_string()],
+        "{backend}: a device that goes after the reload is taken off the list"
+    );
+
+    shell.call("click", json!({"surface": "bar-HEADLESS-1", "x": 2, "y": 2}));
+    shell.call("clock.advance", json!({"by": 10}));
+    assert_eq!(
+        shell.texts(),
+        vec!["1 2 ok".to_string()],
+        "{backend}: a click after the reload starts an action and answers"
+    );
+}
+
 on_both_backends!(
+    a_reload_keeps_the_bluetooth_package_working,
     a_moved_bar_keeps_its_edge_across_a_reload,
     a_bar_the_program_opens_at_top_after_a_move_is_one_bar_at_top,
     an_edit_of_a_text_shows_in_the_next_tree,

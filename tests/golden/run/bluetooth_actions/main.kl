@@ -4,7 +4,8 @@ import "std/time"
 -- The actions of `kachel/bluetooth` (ADR 0121, #320): connect, disconnect and remove with their failures, a device that is busy
 -- and a device that goes while it is busy (its callback runs at once, once), and the switch of the adapter: its switch, the
 -- radio kill switch that blocks it (from 3050 ms to 3200 ms), an unknown adapter and an unknown device, which are refused
--- without a call. The search is not in this case. Each scenario is one `time.after` of `main`.
+-- without a call, and a second `start` at 1.8 s (the callback of an action open then is dropped, and a later action answers).
+-- The search is not in this case. Each scenario is one `time.after` of `main`.
 
 fn device_text(d: bluetooth.Device): string
   let link = if d.connected then "connected" else "idle" end
@@ -84,6 +85,13 @@ pub fn main()
   time.after(ms(2100), fn() show() end)
   time.after(ms(2150), fn() disconnect(dev("AA"), "Keyboard") end)
   time.after(ms(2200), fn() show() end)
+  -- a second `start` at 1.8 s, while the Pad is busy: the old run's callback is dropped (no line for the Pad below), the
+  -- devices are read again (the list at 1.85 s has the Pad, idle and free). The fake keeps the Speaker in its managed objects
+  -- after its `InterfacesRemoved` at 1.1 s, so the re-read lists it again: a fixture fact, not BlueZ's. One action still answers at 2.25 s
+  time.after(ms(1800), fn() bluetooth.start() end)
+  time.after(ms(1850), fn() show() end)
+  time.after(ms(2250), fn() remove(dev("AA"), "Keyboard") end)
+  time.after(ms(2260), fn() show() end)
   -- the adapter's switch: off, then on while the radio kill switch blocks it (refused without a call), an unknown adapter
   -- and an unknown device, and on again when the block is gone
   time.after(ms(3000), fn() set_on("", false) end)

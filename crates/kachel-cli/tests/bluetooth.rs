@@ -18,6 +18,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use common::bus::{run_streaming_on, wait_until, PrivateBus};
+use serde_json::json;
 use zbus::export::futures_core::Stream;
 use zbus::wire::{Dict, Signature, Structure, Variant};
 use zbus::{Connection, MessageStream, ObjectPath, OwnedObjectPath, OwnedVariant, Variant as Value};
@@ -930,4 +931,154 @@ fn a_device_that_goes_while_its_question_is_open_ends_the_pairing_once() {
     assert_eq!(bluez.calls, vec!["RegisterAgent", "Pair", "UnregisterAgent"], "the pairing ends with its device");
     assert_eq!(bluez.answers, vec!["org.bluez.Error.Rejected".to_string()], "the kept answer is given once");
     assert_eq!(bluez.unregistrations.len(), 1, "UnregisterAgent was sent once");
+}
+
+/// Waits until `condition` holds, advancing the fake clock of `live` by 50 ms at each try: the shell takes its bus replies
+/// on its own turns, and a turn comes with a time of the clock. Panics with `what` after 5 s.
+fn advance_until(live: &common::live::Live, condition: impl Fn() -> bool, what: &str) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !condition() {
+        assert!(
+            Instant::now() < deadline,
+            "{what} did not happen within 5 s; lines {:?}; stderr {}",
+            live.lines(),
+            live.stderr()
+        );
+        live.call("clock.advance", json!({"by": 50}));
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+// The reloads of the package (#320) on the private bus. A reload is the `main` of the new run: it ends what the old run
+// left on BlueZ (ADR 0090, point 4), and a reload needs a surface, so the programs are bars.
+
+/// The program of the reload tests: a bar, and `main` starts the package and then runs `first` (the lines after `start`).
+/// `show` prints whether the package has a pairing.
+fn reload_program(first: &str) -> String {
+    format!(
+        r#"import "kachel/bluetooth"
+import "kachel/shell"
+import "std/time"
+
+fn show()
+  match bluetooth.pairing()
+    Some(_) => print("pairing some")
+    None => print("pairing none")
+  end
+end
+
+component Bar()
+  Text {{ text = "bar" }}
+end
+
+-- the first action of a run starts once the package lists the adapter: BlueZ's objects are read on the bus, in real time
+fn begin()
+{first}end
+
+fn wait_devices()
+  if len(bluetooth.adapters()) > 0 then
+    begin()
+  else
+    time.after(ms(10), fn() wait_devices() end)
+  end
+end
+
+pub fn main()
+  bluetooth.start()
+  shell.bar({{output = "HEADLESS-1", anchor = Top, height = 30px}}, Bar {{}})
+  time.after(ms(10), fn() wait_devices() end)
+end
+"#
+    )
+}
+
+/// The first run of the reload tests: its `main` pairs the Phone at 300 ms.
+const PAIR_AT_300: &str =
+    "  time.after(ms(300), fn() bluetooth.pair(\"/org/bluez/hci0/dev_CC\", fn(r) print(\"pair Phone\") end) end)\n";
+
+/// A reload with a search running (#320): BlueZ is told to stop its discovery, and the reloaded run starts no search.
+#[test]
+fn a_reload_stops_the_running_search_on_bluez() {
+    let first = "  time.after(ms(100), fn() bluetooth.search(\"\", fn(r) print(\"search\") end) end)\n";
+    let program = reload_program(first);
+    let (bus, shared, _client, dir) = setup_new("reload_search", &program);
+    let live = common::live::Live::start_on_buses_fake_clock(&dir, &program, &bus.address, &bus.address);
+    live.call("clock.advance", json!({"by": 200}));
+    advance_until(
+        &live,
+        || shared.lock().expect("the state is free").calls.iter().any(|c| c == "StartDiscovery"),
+        "the discovery starts",
+    );
+    live.reload_after(&format!("-- edited\n{}", reload_program("")));
+    advance_until(
+        &live,
+        || shared.lock().expect("the state is free").calls.iter().any(|c| c == "StopDiscovery"),
+        "BlueZ is told to stop",
+    );
+    let bluez = shared.lock().expect("the state is free");
+    assert_eq!(bluez.calls, vec!["StartDiscovery", "StopDiscovery"], "the reload stops the discovery and starts none");
+}
+
+/// A reload with a pairing running (#320): BlueZ gets `CancelPairing` for its device and `UnregisterAgent`, the reloaded run
+/// has no pairing, and a `pair` of the reloaded run works (its own `RegisterAgent` and `Pair`).
+#[test]
+fn a_reload_cancels_the_running_pairing_and_a_new_pair_works() {
+    let second = "  time.after(ms(100), fn() show() end)\n  time.after(ms(200), fn() bluetooth.pair(\"/org/bluez/hci0/dev_CC\", fn(r) print(\"pair again\") end) end)\n";
+    let program = reload_program(PAIR_AT_300);
+    let (bus, shared, _client, dir) = setup_new("reload_pairing", &program);
+    let live = common::live::Live::start_on_buses_fake_clock(&dir, &program, &bus.address, &bus.address);
+    live.call("clock.advance", json!({"by": 400}));
+    advance_until(&live, || shared.lock().expect("the state is free").agent.is_some(), "the agent is registered");
+    advance_until(
+        &live,
+        || shared.lock().expect("the state is free").calls.iter().any(|c| c == "Pair"),
+        "the pairing asks BlueZ",
+    );
+    live.reload_after(&format!("-- edited\n{}", reload_program(second)));
+    advance_until(
+        &live,
+        || shared.lock().expect("the state is free").unregistrations.len() == 1,
+        "UnregisterAgent arrives",
+    );
+    live.call("clock.advance", json!({"by": 300}));
+    advance_until(&live, || live.lines().iter().any(|l| l == "pairing none"), "the reloaded run has no pairing");
+    advance_until(
+        &live,
+        || shared.lock().expect("the state is free").calls.iter().filter(|c| *c == "Pair").count() == 2,
+        "a new pair is sent",
+    );
+    let bluez = shared.lock().expect("the state is free");
+    let calls = vec!["RegisterAgent", "Pair", "CancelPairing", "UnregisterAgent", "RegisterAgent", "Pair"];
+    assert_eq!(bluez.calls, calls, "the reload cancels the old pairing, then the new pair registers and pairs");
+    assert_eq!(bluez.cancels, vec![PHONE.to_string()], "CancelPairing for the device of the old run");
+    assert_eq!(bluez.unregistrations.len(), 1, "UnregisterAgent was sent once by the reload");
+}
+
+/// A reload while BlueZ has not answered the registration of the agent (#320): `CancelPairing` and `UnregisterAgent` still go
+/// out, and the late answer of the old registration sends no `Pair`.
+#[test]
+fn a_reload_before_the_registration_is_answered_still_unregisters_the_agent() {
+    let program = reload_program(PAIR_AT_300);
+    let (bus, shared, _client, dir) = setup_new("reload_registering", &program);
+    shared.lock().expect("the state is free").register_delay_ms = 2000;
+    let live = common::live::Live::start_on_buses_fake_clock(&dir, &program, &bus.address, &bus.address);
+    live.call("clock.advance", json!({"by": 400}));
+    advance_until(
+        &live,
+        || shared.lock().expect("the state is free").calls.iter().any(|c| c == "RegisterAgent"),
+        "RegisterAgent is sent",
+    );
+    live.reload_after(&format!("-- edited\n{}", reload_program("")));
+    advance_until(
+        &live,
+        || !shared.lock().expect("the state is free").unregistrations.is_empty(),
+        "UnregisterAgent arrives",
+    );
+    // the registration of the old run is answered after 2 s; nothing is paired after it
+    thread::sleep(Duration::from_millis(2500));
+    let bluez = shared.lock().expect("the state is free");
+    assert!(!bluez.calls.iter().any(|c| c == "Pair"), "no Pair after the late answer: {:?}", bluez.calls);
+    assert_eq!(bluez.cancels, vec![PHONE.to_string()], "CancelPairing for the device of the old run");
+    assert_eq!(bluez.calls.first().map(String::as_str), Some("RegisterAgent"), "the calls: {:?}", bluez.calls);
+    assert!(bluez.calls.iter().any(|c| c == "UnregisterAgent"), "UnregisterAgent is sent: {:?}", bluez.calls);
 }
