@@ -99,6 +99,7 @@ pub(crate) fn lock_command(args: LockArgs) -> ExitCode {
         lock_program: path.is_some(),
         fallback_reason: RefCell::new(None),
         pulse: None,
+        checked: RefCell::new(None),
     };
     if let Err(diagnostic) = fakes_of(&run) {
         report.diagnostics.push(*diagnostic);
@@ -311,6 +312,7 @@ pub fn lock_on_display(
                 true,
             ));
         }
+        let program = Arc::new(lower(&analysis));
         let run = ShellRun {
             fake_args: Vec::new(),
             fake_log: None,
@@ -327,8 +329,9 @@ pub fn lock_on_display(
             lock_program,
             fallback_reason: RefCell::new(None),
             pulse: pulse.clone(),
+            checked: RefCell::new(Some(analysis)),
         };
-        let end = run_shell(Arc::new(lower(&analysis)), &mut std::io::stdout().lock(), &run, render, Backend::Interp);
+        let end = run_shell(program, &mut std::io::stdout().lock(), &run, render, Backend::Interp);
         // The run is over: the watchdog must not end the process while the outcome is reported (ADR 0117, #309).
         if let Some(pulse) = &pulse {
             pulse.off();

@@ -245,3 +245,17 @@ fn the_password_is_not_in_its_debug_text() {
     assert!(!format!("{secret:?}").contains("tango"));
     assert_eq!(secret.bytes(), b"tango-42");
 }
+
+/// A module that hangs does not keep the lock at "checking": the check is refused at its limit and the next one can start. The
+/// late grant of the first is dropped: it opens nothing.
+#[test]
+fn a_check_without_an_answer_is_refused_at_its_limit_and_its_late_grant_is_dropped() {
+    let mut checker = Checker::slow(Duration::from_millis(400), Duration::from_millis(50));
+    checker.check("x".to_string()).expect("no check runs");
+    let Err(refused) = answer_of(&mut checker) else { panic!("the limit refuses the check") };
+    assert!(refused.text().contains("no answer in"), "{}", refused.text());
+    std::thread::sleep(Duration::from_millis(600));
+    assert!(checker.try_answer().is_none(), "the late grant is dropped");
+    checker.check("x".to_string()).expect("a new check can start");
+    assert!(answer_of(&mut checker).is_err(), "the new check has its own limit");
+}

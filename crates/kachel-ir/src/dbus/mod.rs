@@ -114,7 +114,12 @@ pub fn number_descriptors(reply: &mut Reply) -> Vec<(u64, Descriptor)> {
     let numbers: Vec<i64> = numbered.iter().map(|(number, _)| *number as i64).collect();
     for value in &mut reply.values {
         value::each_fd(value, &mut |k| {
-            *k = usize::try_from(*k - 1).ok().and_then(|i| numbers.get(i)).copied().unwrap_or(0)
+            *k = k
+                .checked_sub(1)
+                .and_then(|k| usize::try_from(k).ok())
+                .and_then(|i| numbers.get(i))
+                .copied()
+                .unwrap_or(0)
         });
     }
     numbered

@@ -1,9 +1,11 @@
 # Settings
 
 The example shell `examples/bar` keeps its settings in a JSON file, `kachel-bar/settings.json` in the configuration directory
-of the user: the clock (24 h or 12 h), the edge of the bar (top or bottom), the time of a toast, and the two battery levels.
+of the user: the clock (24 h or 12 h), the edge of the bar (top or bottom), the time of a toast, the two battery levels, the
+stages of idleness and the lock before a suspend.
 It follows the file while it runs, and it has a window to change the values (#306). It is program code: copy the package
-`settings` and the file `preferences.kl` into your own shell, and read the values the way the bar does.
+`settings` into your own shell, change the path of its file (`file`), and read the values the way the bar does. The window
+`preferences.kl` is a part of the bar: it uses its packages `theme` and `power`, so copy it with them or write your own.
 
 ## The file
 
@@ -13,7 +15,11 @@ The file is a JSON object. Each field is optional: a missing or null field has i
 - `bar`: `"top"` (the default) or `"bottom"`;
 - `toast_seconds`: from 1 to 60, 5 by default;
 - `battery_low`: from 2 to 95 (in per cent), 20 by default;
-- `battery_very_low`: from 1 to 94, 10 by default, and below `battery_low` (after the defaults too).
+- `battery_very_low`: from 1 to 94, 10 by default, and below `battery_low` (after the defaults too);
+- the stages of idleness, each a switch and its minutes from 1 to 240, all switched off by default (`kachel doc guide idle`): on
+  battery `battery_lock` (5 min), `battery_screens_off` (6) and `battery_suspend` (15), on mains `mains_lock` (10),
+  `mains_screens_off` (15) and `mains_suspend` (30). The minutes of a stage are the field with `_minutes` at its end;
+- `lock_before_suspend`: `true` locks the session before the computer sleeps, `false` by default.
 
 A value out of range, a word that is not allowed, or a JSON error is a mistake. The message names the field, what is allowed
 or the place of the JSON error (its line and column).

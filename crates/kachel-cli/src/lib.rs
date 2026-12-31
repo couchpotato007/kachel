@@ -282,6 +282,7 @@ fn run_command(args: RunArgs) -> ExitCode {
         lock_program: false,
         fallback_reason: RefCell::new(None),
         pulse: None,
+        checked: RefCell::new(None),
     };
     execute_run(analysis, report, run, backend, snapshot_dir)
 }
@@ -314,6 +315,7 @@ fn execute_run(
     let shell_flags = headless || !matches!(run.snapshot, Snapshot::None) || !run.fake_args.is_empty();
     let outcome = on_stack(render_stack(backend), move || {
         let program = lower(&analysis);
+        run.checked.replace(Some(analysis));
         let main = program.main?;
         if backend == Backend::Both {
             if program.is_shell() {
@@ -746,6 +748,7 @@ fn shell_side(path: &str, fake_args: &[String], real: &[String], json: bool, bac
         lock_program: false,
         fallback_reason: RefCell::new(None),
         pulse: None,
+        checked: RefCell::new(None),
     };
     let path = path.to_string();
     on_stack(render_stack(backend), move || {
@@ -868,6 +871,49 @@ struct ShellRun {
     fallback_reason: RefCell<Option<String>>,
     /// The pulse of a lock program on a display, which its watchdog reads (ADR 0117, #309). None otherwise.
     pulse: Option<Arc<kachel_ir::pulse::Pulse>>,
+    /// What the checker found, which only the lowering needs (#314): the first generation frees it after its first frame.
+    checked: RefCell<Option<Analysis>>,
+}
+
+/// Data that only the start of a shell needs (#314). The hook of `Shell::after_main_starts` frees it with its second call, after
+/// the first presented frame: freed before it, the data would delay that frame. A headless shell presents no frame, so its data
+/// goes with the first call.
+struct StartupData<T> {
+    data: Option<T>,
+    calls_left: u8,
+}
+
+impl<T> StartupData<T> {
+    fn new(data: Option<T>, headless: bool) -> Self {
+        Self { data, calls_left: if headless { 1 } else { 2 } }
+    }
+
+    /// One call of the hook.
+    fn hook(&mut self) {
+        self.calls_left = self.calls_left.saturating_sub(1);
+        if self.calls_left == 0 {
+            self.data = None;
+        }
+    }
+}
+
+#[cfg(test)]
+mod startup_data_tests {
+    use super::StartupData;
+    use std::rc::Rc;
+
+    #[test]
+    fn a_display_shell_frees_it_after_the_first_frame_and_a_headless_one_when_main_has_started() {
+        for (headless, kept_after_main) in [(false, true), (true, false)] {
+            let data = Rc::new(());
+            let mut startup = StartupData::new(Some(Rc::clone(&data)), headless);
+            assert_eq!(Rc::strong_count(&data), 2);
+            startup.hook();
+            assert_eq!(Rc::strong_count(&data) == 2, kept_after_main);
+            startup.hook();
+            assert_eq!(Rc::strong_count(&data), 1);
+        }
+    }
 }
 
 /// Where a headless run keeps its snapshot (ADR 0030): in a directory, or in memory, which `both` compares before it writes
@@ -1469,6 +1515,8 @@ fn run_generation_in<B: SurfaceBackend>(
     if first && run.lock_program {
         shell.rescue_with(lock_cmd::fallback_program);
     }
+    // The syntax trees and the types of the checker are most of the heap of a big program (#314).
+    let mut checked_analysis = StartupData::new(run.checked.take(), run.headless);
     if let Some((start, ChangeAt::Ready)) = change_start {
         // The compile starts with the first call of the hook, once `main` has started (ADR 0058): a headless shell reports no
         // presented frame, so a start after the first frame would never come there. A turn starts it itself (`set_change`).
@@ -1478,14 +1526,21 @@ fn run_generation_in<B: SurfaceBackend>(
             if calls == 1 {
                 start();
             }
+            // The heap is given back when the change is applied.
+            checked_analysis.hook();
         });
-    }
-    if compiled_count.is_some() {
+    } else if compiled_count.is_some() {
         // ADR 0058, points 1 and 2: the compiler's text pages and heap are given back once `main` has started, on this
         // thread. What the compiler is done with is freed then too: before the first frame of a reload it would cost the user
         // about 10 ms of waiting (#244).
         shell.after_main_starts(move || {
             drop(std::mem::take(&mut garbage));
+            checked_analysis.hook();
+            kachel_ir::release_startup_memory();
+        });
+    } else {
+        shell.after_main_starts(move || {
+            checked_analysis.hook();
             kachel_ir::release_startup_memory();
         });
     }

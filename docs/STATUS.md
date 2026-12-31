@@ -1,6 +1,6 @@
 # Status
 
-Last update: 2026-12-29
+Last update: 2026-12-31
 
 ## Where we are
 M1 to M6 are done and merged into `main` (M6 "Look and motion", #130, PR #148). The test overhaul (#150, tickets
@@ -830,4 +830,10 @@ golden `inspect/bar_idle`.
 Done: #313 (branch `m15-313`): the sample bar locks the session before a suspend, also for the closed lid, when "Lock on suspend" is on in
 the settings (off by default). It holds a delay of logind and releases it when the session is locked; a lock that was too slow is told
 after waking. ADR 0118 "Built (#313)", guide `docs/guides/lock.md` ("Before a suspend"); golden `inspect/bar_sleep`, three tests on a private
-bus in `tests/dbus.rs`. Next: #314, review, measurements and the user's acceptance.
+bus in `tests/dbus.rs`.
+Built: #314 (branch `m15-314`), the end of M15. Review findings fixed: a change to compiled code was refused for some closures (W0025, ADR
+0110 "Amended in #314"); a password check that hangs ends after 60 s (ADR 0117); the lock before a suspend also starts when logind refuses
+the delay (golden `inspect/bar_sleep_refused`); a Wi-Fi key of 64 characters must be hexadecimal. A run frees what the checker found after
+its first frame: the bar at rest needs 15 MB less than at the end of M14 (goal: at most 5 MB more). Start and reload grew with the bar
+(795 ms and 257 ms on the loaded server; the runtime alone is as fast as M14): ADR 0110 "Measured in #314". New guide
+`docs/guides/widgets.md` (a foreign widget as a package). Next: the user's walk-through on the laptop and the acceptance of the look.
