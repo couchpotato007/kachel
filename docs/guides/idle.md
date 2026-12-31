@@ -32,6 +32,32 @@ counts: keys, pointer, touch.
 **Without a running shell nothing happens.** The shell decides what follows from idleness, so a shell that is not running does not lock
 the session. If that matters, `kachel lock` can be bound to a key or started by another program (`kachel doc guide lock`).
 
+## Stages: lock, screens off, suspend
+
+Each stage is one `shell.on_change` with a time of its own. The screens go off with `niri.power_off_monitors()`, the lock starts with
+`lock.start` (`kachel doc guide lock`), and the suspend is a call of logind:
+
+```kachel check
+import "kachel/calls"
+import "kachel/idle"
+import "kachel/niri"
+import "kachel/shell"
+
+state awake = false
+
+pub fn main()
+  shell.on_change(fn() idle.longer_than(360s) and not awake end, fn(over)
+    if over then niri.power_off_monitors() end
+  end)
+  calls.offer("session", "keep_awake", fn() awake = not awake end)
+end
+```
+
+The sample bar has the whole of it (`examples/bar/stages/stages.kl`): three stages with times of their own on battery and on mains, all
+off until the user turns them on in the settings, and "Keep awake", which pauses them: a tile of the control center, a cup in the bar
+while it is on, and `kachel call session keep_awake`. A rule that chooses between two times reads both sources before it chooses, so
+both counts run and a change of the power supply acts at once.
+
 ## The fake
 
 A headless run is never idle. `--fake idle=FILE` gives the times of input in ms since the start of the run, on the clock of the run

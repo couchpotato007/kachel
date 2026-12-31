@@ -31,21 +31,21 @@ a_live4: inspect --socket {socket} clock.advance by=16000
 live_brightness: inspect --socket {socket} --json tree surface=panel-1
 # A drag on the brightness line: a press at 0.4 (94 px of its 236), a move to 0.5, and the release. The line keeps the pointer's
 # place while it is held, and the release sets 0.5.
-drag_down: inspect --socket {socket} pointer surface=panel-1 x=162 y=183 action=down
-drag_move: inspect --socket {socket} pointer surface=panel-1 x=186 y=183 action=move
-drag_up: inspect --socket {socket} pointer surface=panel-1 x=186 y=183 action=up
+drag_down: inspect --socket {socket} pointer surface=panel-1 x=162 y=235 action=down
+drag_move: inspect --socket {socket} pointer surface=panel-1 x=186 y=235 action=move
+drag_up: inspect --socket {socket} pointer surface=panel-1 x=186 y=235 action=up
 a_drag: inspect --socket {socket} clock.advance by=100
 drag_done: inspect --socket {socket} --json tree surface=panel-1
 # A drag on the sound line: a press at 40 % of its 236 px (94 px in), a move to 50 %, and the release.
-sound_down: inspect --socket {socket} pointer surface=panel-1 x=162 y=130 action=down
-sound_move: inspect --socket {socket} pointer surface=panel-1 x=186 y=130 action=move
-sound_up: inspect --socket {socket} pointer surface=panel-1 x=186 y=130 action=up
+sound_down: inspect --socket {socket} pointer surface=panel-1 x=162 y=182 action=down
+sound_move: inspect --socket {socket} pointer surface=panel-1 x=186 y=182 action=move
+sound_up: inspect --socket {socket} pointer surface=panel-1 x=186 y=182 action=up
 a_sound: inspect --socket {socket} clock.advance by=100
 sound_done: inspect --socket {socket} --json tree surface=panel-1
 # A drag past the left end of the brightness line sets the floor (1 %, as `kachel call brightness` keeps it), not 0.
-floor_down: inspect --socket {socket} pointer surface=panel-1 x=70 y=183 action=down
-floor_move: inspect --socket {socket} pointer surface=panel-1 x=40 y=183 action=move
-floor_up: inspect --socket {socket} pointer surface=panel-1 x=40 y=183 action=up
+floor_down: inspect --socket {socket} pointer surface=panel-1 x=70 y=235 action=down
+floor_move: inspect --socket {socket} pointer surface=panel-1 x=40 y=235 action=move
+floor_up: inspect --socket {socket} pointer surface=panel-1 x=40 y=235 action=up
 a_floor: inspect --socket {socket} clock.advance by=100
 floor_done: inspect --socket {socket} --json tree surface=panel-1
 # A hover on a tile: it has a hover look of its own.

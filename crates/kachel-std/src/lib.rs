@@ -65,6 +65,8 @@ pub enum NiriOp {
     ChangeMonitor,
     /// `spawn(command: [string])`: an action that starts the program with its arguments, as a child of niri (ADR 0082).
     Spawn,
+    /// `power_off_monitors()`: an action that switches every monitor off (niri's `PowerOffMonitors {}`, #312, ADR 0118).
+    PowerOffMonitors,
 }
 
 impl NiriOp {
@@ -1174,6 +1176,14 @@ pub const INTRINSICS: &[Intrinsic] = &[
         native: Native::Niri(NiriOp::Spawn),
         public: true,
         doc: "Starts the program of the argv with its arguments, as a child of the compositor, so it outlives the shell (ADR 0082). An empty argv panics (E0512). Not allowed in a binding or `derived` value (E0510).",
+    },
+    Intrinsic {
+        package: "kachel/niri",
+        name: "power_off_monitors",
+        signature: "fn() -> ()",
+        native: Native::Niri(NiriOp::PowerOffMonitors),
+        public: true,
+        doc: "Switches every monitor off (an action). niri switches them on again at the next input. Not allowed in a binding or `derived` value (E0510).",
     },
     Intrinsic {
         package: "kachel/shell",

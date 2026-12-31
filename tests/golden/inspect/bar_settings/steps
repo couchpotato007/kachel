@@ -98,6 +98,13 @@ very_cap18: inspect --socket {socket} click surface=window-1 node=#settings-very
 very_cap19: inspect --socket {socket} click surface=window-1 node=#settings-very-low-more
 a_very_cap: inspect --socket {socket} clock.advance by=100
 very_cap: inspect --socket {socket} --json tree surface=window-1
+# Two stages of idleness (#312, `settings/settings.kl`): the screens off on mains is switched on, and the suspend on battery is
+# 5 min longer (15 to 20). A stage that is off keeps its time and its controls still work.
+stage_on: inspect --socket {socket} click surface=window-1 node=#settings-mains-screens-on
+stage_more: inspect --socket {socket} click surface=window-1 node=#settings-battery-suspend-more
+a_stage: inspect --socket {socket} clock.advance by=100
+stage_tree: inspect --socket {socket} --json tree surface=window-1
+files_stage: inspect --socket {socket} --json fake.log service=fs
 escape: inspect --socket {socket} key surface=window-1 key=Escape
 a_escape: inspect --socket {socket} clock.advance by=100
 escape_tree: inspect --socket {socket} --json tree

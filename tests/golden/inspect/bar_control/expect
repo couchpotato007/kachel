@@ -21,6 +21,11 @@ step:opened #control-fill-brightness bounds.w = 94
 step:opened #control-sound-away . = absent
 # The session row: four buttons of 74, 75, 74 and 75 px (316 px with the gaps), with their labels and no question.
 step:opened #control-suspend bounds.w = 74
+# "Keep awake" (#312, `stages/stages.kl`): a tile after "Do not disturb", in the first row beside it, off at the start.
+step:opened #control-awake-title props.text = "Keep awake"
+step:opened #control-awake-detail props.text = "Off"
+step:opened #control-awake bounds.x = 198
+step:opened #control-awake bounds.y = 45
 step:opened #control-suspend bounds.x = 36
 step:opened #control-log-out bounds.w = 75
 step:opened #control-restart bounds.x = 197

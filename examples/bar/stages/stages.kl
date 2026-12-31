@@ -1,0 +1,60 @@
+import "kachel/idle"
+import "kachel/niri"
+import "kachel/shell"
+import "power"
+import "session"
+
+import "settings"
+
+-- The stages of idleness (#312, ADR 0118): after how long without input the session locks, the screens go off and the
+-- computer suspends, each on battery and on mains, with the times of `settings/settings.kl`. "Keep awake" pauses all three.
+-- The shell decides, so a shell that is not running locks nothing. Nothing here is on until the user turns it on.
+
+--- Whether the user keeps the session awake (the button of the bar, or `kachel call session keep_awake`). It is not kept
+--- when the shell restarts.
+state awake = false
+
+--- Whether "Keep awake" is on: the stages wait while it is.
+pub fn keep_awake(): bool
+  awake
+end
+
+--- Sets "Keep awake" on or off.
+pub fn set_keep_awake(on: bool)
+  awake = on
+end
+
+--- Switches "Keep awake" over and says whether it is on now.
+pub fn toggle_keep_awake(): bool
+  awake = not awake
+  awake
+end
+
+-- The rule of one stage: it has passed when the time of the stage in use is over, and it has not passed while "Keep awake" is
+-- on. `idle.longer_than` is read for BOTH stages that are on, not only for the one in use. A time counts from its first read
+-- (ADR 0118): read here, in the predicate of `shell.on_change`, the count is running before the change of the source, so a
+-- change from battery to mains takes effect at once. A stage that is off reads nothing: with all stages off there is no watch.
+fn past(battery: settings.Which, mains: settings.Which): bool
+  let bs = settings.stage(battery)
+  let mst = settings.stage(mains)
+  let battery_past = if bs.on then idle.longer_than(ms(bs.minutes * 60000)) else false end
+  let mains_past = if mst.on then idle.longer_than(ms(mst.minutes * 60000)) else false end
+  if awake then false
+  elseif power.on_battery() then battery_past
+  else mains_past end
+end
+
+-- The lock: the session is locked unless logind says it is locked already; a second lock is not asked for.
+fn lock_now()
+  if session.locked() != Some(true) then session.lock_session() end
+end
+
+--- Follows the three stages of the settings, in the order lock, screens off and suspend. `suspended` gets the answer of the
+--- suspend. Call it in `main`, after `session.start()`.
+pub fn start(suspended: fn(Result[(), string]) -> ())
+  shell.on_change(fn() past(settings.BatteryLock, settings.MainsLock) end, fn(p) if p then lock_now() end end)
+  shell.on_change(fn() past(settings.BatteryScreens, settings.MainsScreens) end,
+    fn(p) if p then niri.power_off_monitors() end end)
+  shell.on_change(fn() past(settings.BatterySuspend, settings.MainsSuspend) end,
+    fn(p) if p then power.suspend(suspended) end end)
+end

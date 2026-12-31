@@ -1,14 +1,16 @@
 import "kachel/dbus"
 import "kachel/shell"
+import "power"
 import "settings"
 import "std/color"
 import "std/option"
 
 import "theme"
 
--- The settings window of the sample bar (#306): the clock, the edge of the bar, the time of a toast and the two battery levels,
--- as `settings/settings.kl` keeps them in the file. It is open while `preferences_open`: the call `kachel call settings toggle`
--- and the button "Settings" of the control center open it. `preferences_ask` is the question "Sure?" of the replace button.
+-- The settings window of the sample bar (#306): the clock, the edge of the bar, the time of a toast, the two battery levels and
+-- the stages of idleness (#312, `stages/stages.kl`), as `settings/settings.kl` keeps them in the file. It is open while
+-- `preferences_open`: the call `kachel call settings toggle` and the button "Settings" of the control center open it.
+-- `preferences_ask` is the question "Sure?" of the replace button.
 state preferences_open = false
 state preferences_ask = false
 
@@ -124,6 +126,19 @@ fn pref_picker()
   picking = true
 end
 
+-- The stages of idleness (#312): every press of their controls first lifts the question of the replace button, as the others.
+fn pref_stage_on(w: settings.Which)
+  preferences_ask = false
+  settings.set_stage_on(w, not settings.stage(w).on)
+end
+
+fn pref_stage_minutes(w: settings.Which, up: bool)
+  preferences_ask = false
+  let s = settings.stage(w)
+  let n = settings.next_minutes(s.minutes, up)
+  if n != s.minutes then settings.set_stage_minutes(w, n) end
+end
+
 -- A button of the window: a word in a box of `w` px, which `press` acts on.
 component PrefButton({id, label, w, press, quiet = false})
   Box {
@@ -145,10 +160,11 @@ component PrefLabel({text})
   }
 end
 
--- A value between its buttons: the text in a cell of 56 px, centred.
-component PrefValue({id, text})
+-- A value between its buttons: the text in a cell of 56 px, centred. It is quiet (its opacity 0.4) while `quiet`.
+component PrefValue({id, text, quiet = false})
   Box {
     width = 56px, justify = Center, align = Center,
+    opacity = if quiet then 0.4 else 1.0 end ~ Ease(150ms),
     Text { id = id, text = text, size = 13px, color = theme.colors.text ~ theme.glide },
   }
 end
@@ -174,10 +190,28 @@ component PrefBroken({reason})
   }
 end
 
+-- A stage of idleness (#312): its name, its switch ("On", lit while on) and its time between two buttons. The time and its
+-- buttons are quiet while the stage is off, and work all the same.
+component PrefStage({id, text, which})
+  derived st = settings.stage(which)
+  Row {
+    gap = 6px, align = Center,
+    PrefLabel { text = text },
+    Choice {
+      id = "settings-{id}-on", label = "On", chosen = st.on,
+      on_press = fn() pref_stage_on(which) end,
+    },
+    PrefButton { id = "settings-{id}-less", label = "-", w = 28px, quiet = not st.on, press = fn() pref_stage_minutes(which, false) end },
+    PrefValue { id = "settings-{id}", text = "{st.minutes} min", quiet = not st.on },
+    PrefButton { id = "settings-{id}-more", label = "+", w = 28px, quiet = not st.on, press = fn() pref_stage_minutes(which, true) end },
+  }
+end
+
 -- The content of the window: the broken note when the file is broken, the rows, and the link to the picker.
 component PrefContent()
   derived problem = settings.problem()
   derived cur = settings.current()
+  derived has_battery = option.is_some(power.battery())
   Column {
     align_self = Stretch, gap = 12px, padding = 16px,
     if option.is_some(problem) then
@@ -239,6 +273,23 @@ component PrefContent()
         PrefButton { id = "settings-very-low-less", label = "-", w = 28px, quiet = next_very(false) == cur.battery_very_low, press = fn() pref_very(false) end },
         PrefValue { id = "settings-very-low", text = "{cur.battery_very_low} %" },
         PrefButton { id = "settings-very-low-more", label = "+", w = 28px, quiet = next_very(true) == cur.battery_very_low, press = fn() pref_very(true) end },
+      },
+      -- The stages of idleness (#312): on battery only while the computer has one; the mains group says "When idle" without it.
+      if has_battery then
+        Column {
+          id = "settings-idle-battery", gap = 6px, align_self = Stretch,
+          Text { text = "When idle, on battery", size = 12px, color = theme.colors.quiet },
+          PrefStage { id = "battery-lock", text = "Lock", which = settings.BatteryLock },
+          PrefStage { id = "battery-screens", text = "Screens off", which = settings.BatteryScreens },
+          PrefStage { id = "battery-suspend", text = "Suspend", which = settings.BatterySuspend },
+        },
+      end,
+      Column {
+        id = "settings-idle-mains", gap = 6px, align_self = Stretch,
+        Text { text = if has_battery then "When idle, on mains" else "When idle" end, size = 12px, color = theme.colors.quiet },
+        PrefStage { id = "mains-lock", text = "Lock", which = settings.MainsLock },
+        PrefStage { id = "mains-screens", text = "Screens off", which = settings.MainsScreens },
+        PrefStage { id = "mains-suspend", text = "Suspend", which = settings.MainsSuspend },
       },
     },
     Row {

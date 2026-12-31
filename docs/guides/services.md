@@ -230,6 +230,8 @@ end
 `niri.spawn(["firefox", "--new-window"])` starts a program as a child of niri, so it outlives the shell (ADR 0082).
 A menu starts its programs this way; `std/proc.spawn` is killed with the shell, so it is not used for that.
 
+`niri.power_off_monitors()` switches every monitor off; niri switches them on again at the next input (ADR 0118).
+
 `--fake niri=FILE` (for `run` and `render`) gives the state of a file in niri's JSON shapes: `outputs`, `workspaces`,
 `windows`, and `events` as `{"after_ms": N, "event": ...}` on the loop's clock (an unknown id is `W0003`). An
 entry with `"plug": OUTPUT` or `"unplug": "DP-2"` in place of `event` connects or disconnects a monitor. Actions are

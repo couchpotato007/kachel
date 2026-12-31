@@ -9,29 +9,64 @@ import "std/str"
 -- user changed; a missing entry has its default. The pure rules are here, and their tests run in the golden case
 -- `test/bar_settings`.
 
---- The settings in use: the clock format, the edge of the bar, the time of a toast, and the two battery levels in per cent.
-pub type Settings = {clock: string, bar: string, toast_seconds: int, battery_low: int, battery_very_low: int}
+--- A stage of idleness (ADR 0118): whether it is on, and the minutes without input after which it happens (1 to 240).
+pub type Stage = {on: bool, minutes: int}
+
+--- The six stages of idleness: the lock, the screens off and the suspend, each on battery and on mains.
+pub enum Which
+  BatteryLock
+  BatteryScreens
+  BatterySuspend
+  MainsLock
+  MainsScreens
+  MainsSuspend
+end
+
+--- The settings in use: the clock format, the edge of the bar, the time of a toast, the two battery levels in per cent, and
+--- the six stages of idleness.
+pub type Settings = {clock: string, bar: string, toast_seconds: int, battery_low: int, battery_very_low: int,
+  battery_lock: Stage, battery_screens: Stage, battery_suspend: Stage, mains_lock: Stage, mains_screens: Stage,
+  mains_suspend: Stage}
 
 --- The defaults: a 24 hour clock, the bar at the top, toasts for 5 s, the low battery at 20 % and the very low one at 10 %.
+--- The stages are all off; on battery the lock comes after 5 min, the screens after 6 and the suspend after 15; on mains
+--- after 10, 15 and 30 min.
 pub fn defaults(): Settings
-  { clock = "24h", bar = "top", toast_seconds = 5, battery_low = 20, battery_very_low = 10 }
+  { clock = "24h", bar = "top", toast_seconds = 5, battery_low = 20, battery_very_low = 10,
+    battery_lock = {on = false, minutes = 5}, battery_screens = {on = false, minutes = 6},
+    battery_suspend = {on = false, minutes = 15}, mains_lock = {on = false, minutes = 10},
+    mains_screens = {on = false, minutes = 15}, mains_suspend = {on = false, minutes = 30} }
 end
 
 -- The fields of the file, each optional: a field that is missing or null has its default.
 type Raw = {clock: Option[string], bar: Option[string], toast_seconds: Option[int], battery_low: Option[int],
-  battery_very_low: Option[int]}
+  battery_very_low: Option[int], battery_lock: Option[bool], battery_lock_minutes: Option[int],
+  battery_screens_off: Option[bool], battery_screens_off_minutes: Option[int], battery_suspend: Option[bool],
+  battery_suspend_minutes: Option[int], mains_lock: Option[bool], mains_lock_minutes: Option[int],
+  mains_screens_off: Option[bool], mains_screens_off_minutes: Option[int], mains_suspend: Option[bool],
+  mains_suspend_minutes: Option[int]}
 
 -- The text of the file: a JSON object with one field per line, indented by two spaces, in the order of the fields. A field
 -- that has its default is left out, so the file holds only what the user changed.
 pub fn text_of(s: Settings): string
   let d = defaults()
-  let lines = array.filter([
+  let base = [
     field_line("clock", s.clock != d.clock, json_string(s.clock)),
     field_line("bar", s.bar != d.bar, json_string(s.bar)),
     field_line("toast_seconds", s.toast_seconds != d.toast_seconds, "{s.toast_seconds}"),
     field_line("battery_low", s.battery_low != d.battery_low, "{s.battery_low}"),
     field_line("battery_very_low", s.battery_very_low != d.battery_very_low, "{s.battery_very_low}"),
-  ], fn(line) line != "" end)
+  ]
+  let stages = [
+    stage_lines("battery_lock", s.battery_lock, d.battery_lock),
+    stage_lines("battery_screens_off", s.battery_screens, d.battery_screens),
+    stage_lines("battery_suspend", s.battery_suspend, d.battery_suspend),
+    stage_lines("mains_lock", s.mains_lock, d.mains_lock),
+    stage_lines("mains_screens_off", s.mains_screens, d.mains_screens),
+    stage_lines("mains_suspend", s.mains_suspend, d.mains_suspend),
+  ]
+  let all = array.fold(stages, base, fn(acc, l) array.concat(acc, l) end)
+  let lines = array.filter(all, fn(line) line != "" end)
   if len(lines) == 0 then "\{}\n" else "\{\n{joined(lines)}\n}\n" end
 end
 
@@ -45,6 +80,15 @@ end
 
 fn json_string(text: string): string
   "\"{text}\""
+end
+
+-- The two lines of a stage in the file: `NAME` for its switch and `NAME_minutes` for its time.
+fn stage_lines(name: string, s: Stage, d: Stage): [string]
+  [field_line(name, s.on != d.on, bool_text(s.on)), field_line("{name}_minutes", s.minutes != d.minutes, "{s.minutes}")]
+end
+
+fn bool_text(b: bool): string
+  if b then "true" else "false" end
 end
 
 --- The settings of the text of the file, with the defaults for what is missing. An error names the first field that is
@@ -64,6 +108,14 @@ fn checked(r: Raw): Result[Settings, string]
   let toast = option.unwrap_or(r.toast_seconds, d.toast_seconds)
   let low = option.unwrap_or(r.battery_low, d.battery_low)
   let very = option.unwrap_or(r.battery_very_low, d.battery_very_low)
+  let stage_bad = first_error([
+    minutes_error("battery_lock", r.battery_lock_minutes),
+    minutes_error("battery_screens_off", r.battery_screens_off_minutes),
+    minutes_error("battery_suspend", r.battery_suspend_minutes),
+    minutes_error("mains_lock", r.mains_lock_minutes),
+    minutes_error("mains_screens_off", r.mains_screens_off_minutes),
+    minutes_error("mains_suspend", r.mains_suspend_minutes),
+  ])
   if clock != "24h" and clock != "12h" then
     Err("clock must be \"24h\" or \"12h\", not \"{clock}\"")
   elseif bar != "top" and bar != "bottom" then
@@ -76,9 +128,35 @@ fn checked(r: Raw): Result[Settings, string]
     Err("battery_very_low must be from 1 to 94, not {very}")
   elseif very >= low then
     Err("battery_very_low must be below battery_low, which is {low} here")
+  elseif stage_bad != "" then
+    Err(stage_bad)
   else
-    Ok({clock = clock, bar = bar, toast_seconds = toast, battery_low = low, battery_very_low = very})
+    Ok({clock = clock, bar = bar, toast_seconds = toast, battery_low = low, battery_very_low = very,
+      battery_lock = stage_of(r.battery_lock, r.battery_lock_minutes, d.battery_lock),
+      battery_screens = stage_of(r.battery_screens_off, r.battery_screens_off_minutes, d.battery_screens),
+      battery_suspend = stage_of(r.battery_suspend, r.battery_suspend_minutes, d.battery_suspend),
+      mains_lock = stage_of(r.mains_lock, r.mains_lock_minutes, d.mains_lock),
+      mains_screens = stage_of(r.mains_screens_off, r.mains_screens_off_minutes, d.mains_screens),
+      mains_suspend = stage_of(r.mains_suspend, r.mains_suspend_minutes, d.mains_suspend)})
   end
+end
+
+-- A stage as the file gives it: each part that is missing has its default.
+fn stage_of(on: Option[bool], minutes: Option[int], d: Stage): Stage
+  { on = option.unwrap_or(on, d.on), minutes = option.unwrap_or(minutes, d.minutes) }
+end
+
+-- The message of a stage time out of range, or "" when it is fine or missing. `name` is the field without `_minutes`.
+fn minutes_error(name: string, minutes: Option[int]): string
+  match minutes
+    Some(n) => if n < 1 or n > 240 then "{name}_minutes must be from 1 to 240, not {n}" else "" end
+    None => ""
+  end
+end
+
+-- The first message that is not "", or "" when there is none.
+fn first_error(errors: [string]): string
+  array.fold(errors, "", fn(acc, e) if acc == "" then e else acc end end)
 end
 
 --- The format of the clock: 24 hours or 12 hours with AM and PM; with seconds while the pointer is on it.
@@ -110,6 +188,50 @@ end
 
 fn min_int(a: int, b: int): int
   if a < b then a else b end
+end
+
+--- The stage of a setting, in the settings given.
+pub fn stage_in(s: Settings, w: Which): Stage
+  match w
+    BatteryLock => s.battery_lock
+    BatteryScreens => s.battery_screens
+    BatterySuspend => s.battery_suspend
+    MainsLock => s.mains_lock
+    MainsScreens => s.mains_screens
+    MainsSuspend => s.mains_suspend
+  end
+end
+
+fn with_stage(s: Settings, w: Which, st: Stage): Settings
+  match w
+    BatteryLock => {s with battery_lock = st}
+    BatteryScreens => {s with battery_screens = st}
+    BatterySuspend => {s with battery_suspend = st}
+    MainsLock => {s with mains_lock = st}
+    MainsScreens => {s with mains_screens = st}
+    MainsSuspend => {s with mains_suspend = st}
+  end
+end
+
+--- The next time of a stage when the user steps it up or down: one minute up to 10, then 5 up to 60, then 15 up to 240. A
+--- value between two steps goes to the next step in that direction; the limits are 1 and 240.
+pub fn next_minutes(n: int, up: bool): int
+  let m = clamp(n, 1, 240)
+  if up then up_minutes(m) else down_minutes(m) end
+end
+
+fn up_minutes(m: int): int
+  if m >= 240 then 240
+  elseif m < 10 then m + 1
+  elseif m < 60 then (m / 5 + 1) * 5
+  else (m / 15 + 1) * 15 end
+end
+
+fn down_minutes(m: int): int
+  if m <= 1 then 1
+  elseif m <= 10 then m - 1
+  elseif m <= 60 then (m - 1) / 5 * 5
+  else (m - 1) / 15 * 15 end
 end
 
 --- The file of the settings: `kachel-bar/settings.json` in the configuration directory of the user.
@@ -239,6 +361,21 @@ pub fn replace_broken()
   end
 end
 
+--- The stage of a setting, as it is in use.
+pub fn stage(w: Which): Stage
+  stage_in(now, w)
+end
+
+--- Switches a stage on or off.
+pub fn set_stage_on(w: Which, on: bool)
+  change(with_stage(now, w, {stage_in(now, w) with on = on}))
+end
+
+--- Sets the minutes of a stage, from 1 to 240.
+pub fn set_stage_minutes(w: Which, n: int)
+  change(with_stage(now, w, {stage_in(now, w) with minutes = clamp(n, 1, 240)}))
+end
+
 --- Sets the clock to "24h" or "12h"; another word does nothing.
 pub fn set_clock(v: string)
   if v == "24h" or v == "12h" then change({now with clock = v}) end
@@ -330,4 +467,47 @@ fn read_error(text: string): string
     Err(why) => why
     Ok(_) => ""
   end
+end
+
+test "the stages are off by default, with the times of the order"
+  assert(defaults().battery_lock == {on = false, minutes = 5})
+  assert(defaults().battery_screens == {on = false, minutes = 6})
+  assert(defaults().battery_suspend == {on = false, minutes = 15})
+  assert(defaults().mains_lock == {on = false, minutes = 10})
+  assert(defaults().mains_screens == {on = false, minutes = 15})
+  assert(defaults().mains_suspend == {on = false, minutes = 30})
+end
+
+test "a changed stage is written as its changed fields only, and read back"
+  let s = {defaults() with mains_screens = {on = true, minutes = 3}}
+  assert(text_of(s) == "\{\n  \"mains_screens_off\": true,\n  \"mains_screens_off_minutes\": 3\n}\n")
+  assert(read_settings(text_of(s)) == Ok(s))
+end
+
+test "a stage time of 0 or 241 names its field and the range"
+  assert(read_error("\{\"battery_lock_minutes\": 0}") == "battery_lock_minutes must be from 1 to 240, not 0")
+  assert(str.contains(read_error("\{\"mains_suspend_minutes\": 241}"), "mains_suspend_minutes must be from 1 to 240"))
+end
+
+test "the steps of a time: one minute up to 10, then 5 up to 60, then 15 up to 240"
+  assert(next_minutes(7, true) == 8)
+  assert(next_minutes(10, true) == 15)
+  assert(next_minutes(12, true) == 15)
+  assert(next_minutes(59, true) == 60)
+  assert(next_minutes(60, true) == 75)
+  assert(next_minutes(240, true) == 240)
+  assert(next_minutes(15, false) == 10)
+  assert(next_minutes(10, false) == 9)
+  assert(next_minutes(12, false) == 10)
+  assert(next_minutes(75, false) == 60)
+  assert(next_minutes(60, false) == 55)
+  assert(next_minutes(1, false) == 1)
+  assert(next_minutes(240, false) == 225)
+end
+
+test "a stage is set by its name, on and minutes, and the minutes stay from 1 to 240"
+  assert(stage_in(defaults(), BatteryScreens) == {on = false, minutes = 6})
+  assert(stage_in(with_stage(defaults(), MainsLock, {on = true, minutes = 7}), MainsLock) == {on = true, minutes = 7})
+  assert(clamp(0, 1, 240) == 1)
+  assert(clamp(500, 1, 240) == 240)
 end
