@@ -865,4 +865,7 @@ Integration branch `m16-system-services`, one ticket after another.
   actions with one answer, `Problem` with a `Kind`, and `dbus.failure`, which sorts the errors. `examples/bar/power` is gone: the battery warnings are the
   package `warnings` of the bar, logging out is in `session`. The control center has "Hibernate" where logind allows it. ADR 0121 "Built (#317)", guide
   `docs/guides/power.md`; golden `run/power`, `run/power_none`, `inspect/bar_control_hibernate`.
-- Next: #318.
+- Done: #318 (branch `m16-318`): all batteries with health, cycles and power, the batteries of mouse, keyboard and headset, the charge limit, the reason of a limited
+  profile, the holds and the programs that keep the machine awake, on the power page of the control center. Fixed on the way: after a hot reload `power.start` did nothing
+  (now a rule for every service, ADR 0121 "Built (#318)"). Golden `run/power`, `inspect/bar_power`; `a_reload_keeps_the_power_package_working` in `hot_reload.rs`.
+- Next: #319.

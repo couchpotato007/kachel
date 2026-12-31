@@ -8,6 +8,7 @@ import "kachel/shell"
 import "std/array"
 import "std/option"
 import "std/str"
+import "std/time"
 
 --- What the battery does: charging, discharging, full, or waiting (UPower's pending states, or a state it does not know).
 pub enum Charge
@@ -40,6 +41,50 @@ pub enum Step
   Restart
   PowerOff
 end
+
+--- What a peripheral is, from UPower's device type: a mouse, keyboard, headset, headphones, phone, tablet, game controller,
+--- pen, or any other device.
+pub enum PeripheralKind
+  Mouse
+  Keyboard
+  Headset
+  Headphones
+  Phone
+  Tablet
+  Controller
+  Pen
+  Other
+end
+
+--- The charge limit of a battery: whether it is on, and its start and stop thresholds in percent, when they are set.
+pub type Limit = {on: bool, start: Option[int], stop: Option[int]}
+
+--- A battery of the computer: its id (UPower's object path), its name (the model, else the native path), its percentage,
+--- rounded, what it does and the time left. `health` is the capacity in percent, `cycles` the charge cycles, `watts` the
+--- rate of energy, and `limit` the charge limit when the battery has one. Each value is None when UPower does not know it.
+pub type Pack = {id: string, name: string, percent: int, charge: Charge, left: Option[Duration], health: Option[int],
+  cycles: Option[int], watts: Option[float], limit: Option[Limit]}
+
+--- A device that is not a power supply of the computer, such as a mouse or a headset: its id, name, kind, its percentage
+--- when UPower knows it, and what it does.
+pub type Peripheral = {id: string, name: string, kind: PeripheralKind, percent: Option[int], charge: Charge}
+
+--- A program that holds the power profile (`holds`): its application, the profile it asks for, and why.
+pub type Hold = {app: string, profile: string, reason: string}
+
+--- A program that keeps the machine awake (`blockers`), as logind's inhibitor lock: who holds it, why, what it keeps
+--- (sleep, shutdown, idle, ...), whether it is strict (a block; a delay only waits for a while), and its process id.
+pub type Blocker = {who: string, why: string, what: [string], strict: bool, pid: int}
+
+-- The object paths of the devices of UPower, as its `EnumerateDevices` and `DeviceAdded` / `DeviceRemoved` give them.
+state devices: [string] = []
+
+-- Whether `watch_blockers` is on; the generation tells the chain of asks of an earlier watch to stop.
+state watching: bool = false
+state watch_gen: int = 0
+
+-- The blockers of logind's last answer while a page watches them; empty otherwise.
+state blocker_list: [Blocker] = []
 
 -- Whether `start` was called. Every read and every call of the package waits for it.
 state started = false
@@ -82,14 +127,18 @@ fn time_left(secs: int): Option[Duration]
   if secs > 0 then Some(ms(secs * 1000)) else None end
 end
 
-fn battery_of(p: float, st: int, to_full: int, to_empty: int): Battery
-  let charge = state_charge(st)
-  let left = match charge
+--- The time left of a battery in its state: to full while charging, to empty while discharging, else none.
+fn left_of(charge: Charge, to_full: int, to_empty: int): Option[Duration]
+  match charge
     Charging => time_left(to_full)
     Discharging => time_left(to_empty)
     _ => None
   end
-  {percent = int(p + 0.5), charge = charge, left = left}
+end
+
+fn battery_of(p: float, st: int, to_full: int, to_empty: int): Battery
+  let charge = state_charge(st)
+  {percent = int(p + 0.5), charge = charge, left = left_of(charge, to_full, to_empty)}
 end
 
 fn read_battery(): Option[Battery]
@@ -241,15 +290,18 @@ fn logind_present(): bool
   array.contains(dbus.names(dbus.System), "org.freedesktop.login1")
 end
 
---- logind comes or goes: when it comes, the questions are asked again; when it goes, every answer is false.
+--- logind comes or goes: when it comes, the questions are asked again (and the blockers, when they are watched); when it goes,
+--- every answer is false and the blockers are empty.
 fn logind_changed(present: bool)
   if present then
     ask_logind()
+    if watching then ask_blockers() end
   else
     can_suspend = false
     can_hibernate = false
     can_restart = false
     can_power_off = false
+    blocker_list = []
   end
 end
 
@@ -259,15 +311,401 @@ fn ping(target: dbus.Target)
     "Ping", [], fn(res)() end)
 end
 
---- Starts the package: it pings UPower and the profiles once, asks logind what the machine can do, and follows logind on the
---- system bus: it asks again when logind comes, and every answer is false while it is gone. A second call does nothing.
---- Call it once in `main`.
-pub fn start()
-  if not started then
-    started = true
-    ping(upower_root())
-    ping(profiles_target())
-    ask_logind()
-    shell.on_change(logind_present, logind_changed)
+fn kind_of_type(t: int): PeripheralKind
+  if t == 5 then Mouse
+  elseif t == 6 then Keyboard
+  elseif t == 17 then Headset
+  elseif t == 19 then Headphones
+  elseif t == 8 then Phone
+  elseif t == 10 then Tablet
+  elseif t == 12 then Controller
+  elseif t == 13 then Pen
+  else Other end
+end
+
+fn kind_name(k: PeripheralKind): string
+  match k
+    Mouse => "mouse"
+    Keyboard => "keyboard"
+    Headset => "headset"
+    Headphones => "headphones"
+    Phone => "phone"
+    Tablet => "tablet"
+    Controller => "controller"
+    Pen => "pen"
+    Other => "other"
   end
+end
+
+--- A percentage rounded to the nearest whole number.
+fn percent_of(p: float): int
+  int(p + 0.5)
+end
+
+--- A count or a rate that UPower sends as zero (or less) when it does not know it: None then.
+fn positive(n: Option[int]): Option[int]
+  option.and_then(n, fn(v) if v > 0 then Some(v) else None end end)
+end
+
+--- The health: the capacity in percent, rounded; None when it is zero or missing.
+fn health_of(c: Option[float]): Option[int]
+  option.and_then(c, fn(v) if v > 0.0 then Some(int(v + 0.5)) else None end end)
+end
+
+--- The rate of energy in watts; None when it is zero or missing.
+fn watts_of(e: Option[float]): Option[float]
+  option.and_then(e, fn(v) if v > 0.0 then Some(v) else None end end)
+end
+
+--- A charge limit in percent: None when it is zero or over 100 (UPower's "not set").
+fn threshold(n: Option[int]): Option[int]
+  option.and_then(n, fn(v) if v > 0 and v <= 100 then Some(v) else None end end)
+end
+
+fn device_prop(path: string, name: string): Option[dbus.Value]
+  dbus.property({bus = dbus.System, service = "org.freedesktop.UPower", path = path, interface = "org.freedesktop.UPower.Device"},
+    name)
+end
+
+fn device_text(path: string, name: string): Option[string]
+  option.and_then(device_prop(path, name), dbus.as_string)
+end
+
+fn device_int(path: string, name: string): Option[int]
+  option.and_then(device_prop(path, name), dbus.as_int)
+end
+
+fn device_float(path: string, name: string): Option[float]
+  option.and_then(device_prop(path, name), dbus.as_float)
+end
+
+fn device_bool(path: string, name: string): Option[bool]
+  option.and_then(device_prop(path, name), dbus.as_bool)
+end
+
+fn is_true(path: string, name: string): bool
+  option.unwrap_or(device_bool(path, name), false)
+end
+
+--- The name of a device: its model, else its native path, else nothing.
+fn device_name(path: string): string
+  let model = option.unwrap_or(device_text(path, "Model"), "")
+  if model == "" then option.unwrap_or(device_text(path, "NativePath"), "") else model end
+end
+
+fn device_type(path: string): int
+  option.unwrap_or(device_int(path, "Type"), 0)
+end
+
+fn device_charge(path: string): Charge
+  state_charge(option.unwrap_or(device_int(path, "State"), 0))
+end
+
+--- The charge limit of a battery: None unless UPower says the limit is supported.
+fn device_limit(path: string): Option[Limit]
+  if is_true(path, "ChargeThresholdSupported") then
+    Some({on = is_true(path, "ChargeThresholdEnabled"), start = threshold(device_int(path, "ChargeStartThreshold")),
+      stop = threshold(device_int(path, "ChargeEndThreshold"))})
+  else None end
+end
+
+--- A battery of the computer: a device of type battery that is a power supply and present, with a percentage. Without a
+--- percentage it is not listed.
+fn read_pack(path: string): Option[Pack]
+  if device_type(path) == 2 and is_true(path, "PowerSupply") and is_true(path, "IsPresent") then
+    match device_float(path, "Percentage")
+      Some(p) => Some({id = path, name = device_name(path), percent = percent_of(p), charge = device_charge(path),
+        left = left_of(device_charge(path), option.unwrap_or(device_int(path, "TimeToFull"), 0),
+          option.unwrap_or(device_int(path, "TimeToEmpty"), 0)),
+        health = health_of(device_float(path, "Capacity")), cycles = positive(device_int(path, "ChargeCycles")),
+        watts = watts_of(device_float(path, "EnergyRate")), limit = device_limit(path)})
+      None => None
+    end
+  else None end
+end
+
+--- The percentage of a peripheral: None when UPower says its level is unknown (BatteryLevel 0) or does not give one.
+fn peripheral_percent(path: string): Option[int]
+  if option.unwrap_or(option.map(device_int(path, "BatteryLevel"), fn(v) v == 0 end), false) then None
+  else option.map(device_float(path, "Percentage"), fn(p) percent_of(p) end) end
+end
+
+--- A peripheral: a device that is present, is not a power supply, and is not line power (type 1).
+fn read_peripheral(path: string): Option[Peripheral]
+  if is_true(path, "IsPresent") and not is_true(path, "PowerSupply") and device_type(path) != 1 then
+    Some({id = path, name = device_name(path), kind = kind_of_type(device_type(path)), percent = peripheral_percent(path),
+      charge = device_charge(path)})
+  else None end
+end
+
+fn packs_of(paths: [string]): [Pack]
+  let found = array.map(paths, read_pack)
+  let kept = array.filter(found, fn(o) option.is_some(o) end)
+  array.map(kept, fn(o) option.unwrap(o) end)
+end
+
+fn peripherals_of(paths: [string]): [Peripheral]
+  let found = array.map(paths, read_peripheral)
+  let kept = array.filter(found, fn(o) option.is_some(o) end)
+  array.map(kept, fn(o) option.unwrap(o) end)
+end
+
+fn pack_before(a: Pack, b: Pack): bool
+  a.name < b.name or (a.name == b.name and a.id < b.id)
+end
+
+fn peripheral_before(a: Peripheral, b: Peripheral): bool
+  a.name < b.name or (a.name == b.name and a.id < b.id)
+end
+
+fn insert_pack(sorted: [Pack], p: Pack, i: int): [Pack]
+  if i >= len(sorted) then array.concat(sorted, [p])
+  elseif pack_before(p, sorted[i]) then array.insert(sorted, i, p)
+  else insert_pack(sorted, p, i + 1) end
+end
+
+fn insert_peripheral(sorted: [Peripheral], p: Peripheral, i: int): [Peripheral]
+  if i >= len(sorted) then array.concat(sorted, [p])
+  elseif peripheral_before(p, sorted[i]) then array.insert(sorted, i, p)
+  else insert_peripheral(sorted, p, i + 1) end
+end
+
+--- The batteries of the computer, sorted by name and then by id. Empty without UPower, and before `start`.
+pub fn batteries(): [Pack]
+  if started then array.fold(packs_of(devices), [], fn(acc, p) insert_pack(acc, p, 0) end) else [] end
+end
+
+--- The peripherals (mice, keyboards, headsets, ...) that UPower knows, sorted by name and then by id. Empty without UPower,
+--- and before `start`.
+pub fn peripherals(): [Peripheral]
+  if started then array.fold(peripherals_of(devices), [], fn(acc, p) insert_peripheral(acc, p, 0) end) else [] end
+end
+
+--- Whether UPower is on the system bus now.
+fn upower_present(): bool
+  array.contains(dbus.names(dbus.System), "org.freedesktop.UPower")
+end
+
+fn listed(values: [dbus.Value]): [string]
+  if len(values) == 0 then [] else option.unwrap_or(dbus.as_list(values[0], dbus.as_string), []) end
+end
+
+fn enumerated(res: Result[[dbus.Value], dbus.Error])
+  devices = match res
+    Ok(values) => listed(values)
+    Err(_) => []
+  end
+end
+
+--- Asks UPower for its devices; the answer replaces the list.
+fn enumerate()
+  dbus.call(upower_root(), "EnumerateDevices", [], fn(res) enumerated(res) end)
+end
+
+fn signal_path(sig: dbus.Signal): string
+  if len(sig.args) == 0 then "" else option.unwrap_or(dbus.as_string(sig.args[0]), "") end
+end
+
+fn device_added(sig: dbus.Signal)
+  let path = signal_path(sig)
+  if path != "" and not array.contains(devices, path) then devices = array.concat(devices, [path]) end
+end
+
+fn device_removed(sig: dbus.Signal)
+  let path = signal_path(sig)
+  devices = array.filter(devices, fn(d) d != path end)
+end
+
+--- UPower comes or goes: when it comes its devices are asked; when it goes there are none.
+fn upower_changed(present: bool)
+  if present then enumerate() else devices = [] end
+end
+
+fn upower_signal(name: string): dbus.SignalMatch
+  {bus = dbus.System, service = "org.freedesktop.UPower", path = "", interface = "org.freedesktop.UPower", name = name}
+end
+
+--- Sets the charge limit of a battery: on or off, through UPower's `EnableChargeThreshold`. An id that is not a battery with
+--- a charge limit is refused without a call. The callback runs once.
+pub fn set_limit(id: string, on: bool, callback: fn(Result[(), Problem]) -> ()): ()
+  let found = array.find(batteries(), fn(p) p.id == id end)
+  if option.is_some(option.and_then(found, fn(p) p.limit end)) then
+    dbus.call({bus = dbus.System, service = "org.freedesktop.UPower", path = id, interface = "org.freedesktop.UPower.Device"},
+      "EnableChargeThreshold", [dbus.Bool(on)], fn(res) answered(res, "charge limit", callback) end)
+  else
+    callback(Err({kind = Refused, text = "charge limit refused: no charge limit on {id}"}))
+  end
+end
+
+--- The text of a degraded profile: the words of UPower's `PerformanceDegraded`; None for an empty answer.
+fn degraded_text(s: string): Option[string]
+  if s == "" then None
+  elseif s == "lap-detected" then Some("lap detected")
+  elseif s == "high-operating-temperature" then Some("high operating temperature")
+  else Some(s) end
+end
+
+--- Why the power profile is limited now, as a short text: a lap, a high temperature, or another reason. None when it is not.
+pub fn limited(): Option[string]
+  if started then option.and_then(option.and_then(dbus.property(profiles_target(), "PerformanceDegraded"), dbus.as_string), degraded_text)
+  else None end
+end
+
+fn text_field(item: dbus.Value, field: string): string
+  option.unwrap_or(option.and_then(dbus.get(item, field), dbus.as_string), "")
+end
+
+fn hold_of(item: dbus.Value): Option[Hold]
+  Some({app = text_field(item, "ApplicationId"), profile = text_field(item, "Profile"), reason = text_field(item, "Reason")})
+end
+
+--- The programs that hold a power profile (UPower's `ActiveProfileHolds`); empty without the service, and before `start`.
+pub fn holds(): [Hold]
+  if started then
+    match dbus.property(profiles_target(), "ActiveProfileHolds")
+      Some(v) => option.unwrap_or(dbus.as_list(v, hold_of), [])
+      None => []
+    end
+  else [] end
+end
+
+--- A row of logind's `ListInhibitors`: what (its parts joined by a colon), who, why, mode, uid and pid.
+fn blocker_of(item: dbus.Value): Option[Blocker]
+  match dbus.as_fields(item)
+    Some(f) => if len(f) < 6 then None else Some({who = text_at(f, 1), why = text_at(f, 2), what = str.split(text_at(f, 0), ":"),
+      strict = option.unwrap_or(str.find(text_at(f, 3), "block"), -1) == 0, pid = option.unwrap_or(dbus.as_int(f[5]), 0)}) end
+    None => None
+  end
+end
+
+fn text_at(f: [dbus.Value], i: int): string
+  option.unwrap_or(dbus.as_string(f[i]), "")
+end
+
+fn blockers_of(res: Result[[dbus.Value], dbus.Error]): [Blocker]
+  match res
+    Ok(values) => if len(values) == 0 then [] else option.unwrap_or(dbus.as_list(values[0], blocker_of), []) end
+    Err(_) => []
+  end
+end
+
+--- Asks logind for its inhibitor locks while a page watches them, and only then; nothing is sent without logind.
+fn ask_blockers()
+  if started and logind_present() then
+    dbus.call(login_target(), "ListInhibitors", [], fn(res) if watching and logind_present() then blocker_list = blockers_of(res) end end)
+  end
+end
+
+--- Asks again every 5 seconds, while the watch with the generation `gen` is on.
+fn poll_blockers(gen: int)
+  time.after(5s, fn()
+    if watching and gen == watch_gen then
+      ask_blockers()
+      poll_blockers(gen)
+    end
+  end)
+end
+
+--- The programs that keep the machine awake (logind's inhibitor locks). They are asked while `watch_blockers(true)` is on,
+--- at once and every 5 seconds; empty while nobody watches, and before `start`.
+pub fn blockers(): [Blocker]
+  if started then blocker_list else [] end
+end
+
+--- Starts or stops the watch of the blockers: a page turns it on while it is open, and off when it closes. Stopping
+--- empties the list.
+pub fn watch_blockers(on: bool)
+  if on then
+    if started and not watching then
+      watching = true
+      watch_gen = watch_gen + 1
+      ask_blockers()
+      poll_blockers(watch_gen)
+    end
+  else
+    watching = false
+    blocker_list = []
+  end
+end
+
+--- Starts the package: it pings UPower and the profiles once, asks logind what the machine can do, lists the devices of UPower,
+--- and follows UPower and logind on the system bus: it asks again when logind comes, and every answer is false while it is
+--- gone. Call it once in `main`. A reload runs `main` again: the package state is kept, but the handlers of the old run are
+--- not (ADR 0090, point 4), so `start` sets them again and stops the watch of the blockers, which the page turns on again. A
+--- second call in the same run sets the handlers twice; the answers are the same.
+pub fn start()
+  started = true
+  ping(upower_root())
+  ping(profiles_target())
+  ask_logind()
+  dbus.on_signal(upower_signal("DeviceAdded"), fn(sig) device_added(sig) end)
+  dbus.on_signal(upower_signal("DeviceRemoved"), fn(sig) device_removed(sig) end)
+  if upower_present() then enumerate() else devices = [] end
+  shell.on_change(upower_present, upower_changed)
+  shell.on_change(logind_present, logind_changed)
+  watching = false
+  watch_gen = watch_gen + 1
+  blocker_list = []
+end
+
+test "a UPower device type gives a peripheral kind, and every other type is Other"
+  assert(kind_name(kind_of_type(5)) == "mouse")
+  assert(kind_name(kind_of_type(6)) == "keyboard")
+  assert(kind_name(kind_of_type(17)) == "headset")
+  assert(kind_name(kind_of_type(19)) == "headphones")
+  assert(kind_name(kind_of_type(8)) == "phone")
+  assert(kind_name(kind_of_type(10)) == "tablet")
+  assert(kind_name(kind_of_type(12)) == "controller")
+  assert(kind_name(kind_of_type(13)) == "pen")
+  assert(kind_name(kind_of_type(3)) == "other")
+  assert(kind_name(kind_of_type(1)) == "other")
+end
+
+test "the percentage is rounded to the nearest whole number"
+  assert(percent_of(84.0) == 84)
+  assert(percent_of(84.4) == 84)
+  assert(percent_of(84.5) == 85)
+end
+
+test "a health, a count of cycles or a threshold of zero or less is None, and a health is rounded"
+  assert(option.is_none(health_of(Some(0.0))))
+  assert(option.unwrap(health_of(Some(93.6))) == 94)
+  assert(option.is_none(positive(None)))
+  assert(option.is_none(positive(Some(0))))
+  assert(option.is_none(positive(Some(-1))))
+  assert(option.unwrap(positive(Some(3))) == 3)
+  assert(option.is_none(threshold(Some(0))))
+  assert(option.is_none(threshold(Some(101))))
+  assert(option.unwrap(threshold(Some(100))) == 100)
+  assert(option.unwrap(threshold(Some(80))) == 80)
+end
+
+test "the time left is the time to full while charging and to empty while discharging, when UPower knows it"
+  assert(option.is_some(left_of(Charging, 1800, 0)))
+  assert(option.is_none(left_of(Charging, 0, 0)))
+  assert(option.is_some(left_of(Discharging, 0, 7500)))
+  assert(option.is_none(left_of(Discharging, 1800, 0)))
+  assert(option.is_none(left_of(Full, 0, 7500)))
+end
+
+test "a degraded profile has a short text, and none when the service says nothing"
+  assert(option.is_none(degraded_text("")))
+  assert(option.unwrap(degraded_text("lap-detected")) == "lap detected")
+  assert(option.unwrap(degraded_text("high-operating-temperature")) == "high operating temperature")
+  assert(option.unwrap(degraded_text("other")) == "other")
+end
+
+test "a row of logind's list is a blocker: what is split at the colons, and a block is strict"
+  let row = dbus.Struct([dbus.Str("sleep:shutdown"), dbus.Str("Editor"), dbus.Str("saving"), dbus.Str("block"), dbus.UInt32(1000), dbus.UInt32(42)])
+  let b = option.unwrap(blocker_of(row))
+  assert(b.who == "Editor")
+  assert(b.why == "saving")
+  assert(len(b.what) == 2)
+  assert(b.what[0] == "sleep")
+  assert(b.what[1] == "shutdown")
+  assert(b.strict)
+  assert(b.pid == 42)
+  let soft = option.unwrap(blocker_of(dbus.Struct([dbus.Str("idle"), dbus.Str("Player"), dbus.Str("playing"), dbus.Str("delay"), dbus.UInt32(1000), dbus.UInt32(7)])))
+  assert(not soft.strict)
+  assert(option.is_none(blocker_of(dbus.Struct([dbus.Str("idle")]))))
 end

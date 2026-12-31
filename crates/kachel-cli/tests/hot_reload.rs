@@ -2549,10 +2549,74 @@ fn a_bar_the_program_opens_at_top_after_a_move_is_one_bar_at_top(backend: &str) 
     assert_eq!(bar_y(&shell), 38.0, "{backend}: the bar the program opened is at the top");
 }
 
+/// A bar of a program that uses `kachel/power` (#318): its text is the number of peripherals and of blockers the package
+/// gives, and `main` starts the package and watches the blockers, as a page of the control center does.
+const POWER_BAR: &str = r#"import "kachel/power"
+import "kachel/shell"
+
+component Bar()
+  derived held = len(power.peripherals())
+  derived kept = len(power.blockers())
+  Text { text = "{held} {kept}" }
+end
+
+pub fn main()
+  power.start()
+  power.watch_blockers(true)
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Bar {})
+end
+"#;
+
+/// The fake D-Bus of `POWER_BAR`: UPower has a phone and a headset (`EnumerateDevices`), and adds a mouse at 1200 ms. logind has
+/// one inhibitor lock, and stops at 2000 ms and starts again at 2500 ms.
+const POWER_DBUS: &str = r#"{
+ "services": {
+  "org.freedesktop.UPower": {"bus": "system", "objects": {
+   "/org/freedesktop/UPower": {"org.freedesktop.UPower": {"methods": {"EnumerateDevices": {"answer": [{"Array": ["o", [{"Path": "/org/freedesktop/UPower/devices/phone_1"}, {"Path": "/org/freedesktop/UPower/devices/headset_1"}]]}]}}}},
+   "/org/freedesktop/UPower/devices/phone_1": {"org.freedesktop.UPower.Device": {"properties": {"Model": {"Str": "Phone"}, "Type": {"UInt32": 8}, "PowerSupply": {"Bool": false}, "IsPresent": {"Bool": true}}}},
+   "/org/freedesktop/UPower/devices/headset_1": {"org.freedesktop.UPower.Device": {"properties": {"Model": {"Str": "Headset"}, "Type": {"UInt32": 17}, "PowerSupply": {"Bool": false}, "IsPresent": {"Bool": true}}}},
+   "/org/freedesktop/UPower/devices/mouse_1": {"org.freedesktop.UPower.Device": {"properties": {"Model": {"Str": "Mouse"}, "Type": {"UInt32": 5}, "PowerSupply": {"Bool": false}, "IsPresent": {"Bool": true}}}}
+  }},
+  "org.freedesktop.login1": {"bus": "system", "objects": {"/org/freedesktop/login1": {"org.freedesktop.login1.Manager": {"methods": {"ListInhibitors": {"answer": [{"Array": ["(ssssuu)", [{"Struct": [{"Str": "sleep"}, {"Str": "Editor"}, {"Str": "saving"}, {"Str": "block"}, {"UInt32": 1000}, {"UInt32": 42}]}]]}]}}}}}}
+ },
+ "events": [
+  {"after_ms": 1200, "signal": {"service": "org.freedesktop.UPower", "path": "/org/freedesktop/UPower", "interface": "org.freedesktop.UPower", "name": "DeviceAdded", "args": [{"Path": "/org/freedesktop/UPower/devices/mouse_1"}]}},
+  {"after_ms": 2000, "stop": "org.freedesktop.login1"},
+  {"after_ms": 2500, "start": "org.freedesktop.login1"}
+ ]
+}
+"#;
+
+/// A reload of a program that uses `kachel/power` (#318) starts the package again (ADR 0090, point 4 keeps its state but not the
+/// handlers of the old run): the devices are listed again, the watched blockers are asked again, a device added after the
+/// reload is listed, and the blockers are emptied while logind is gone and asked again when it is back.
+fn a_reload_keeps_the_power_package_working(backend: &str) {
+    let dir = scratch("power_reload", backend);
+    fs::write(dir.join("dbus.json"), POWER_DBUS).expect("the fake D-Bus is written");
+    let shell = Shell::start_env(&dir, POWER_BAR, backend, &["--fake", "dbus=dbus.json"], true, &[]);
+    shell.call("clock.advance", json!({"by": 50}));
+    assert_eq!(shell.texts(), vec!["2 1".to_string()], "{backend}: two devices and one blocker at the start");
+
+    shell.reload_after(&format!("-- edited\n{POWER_BAR}"));
+    // The new `main` lists the devices and asks the blockers again; the answers come on the next passes of the loop.
+    shell.call("clock.advance", json!({"by": 10}));
+    assert_eq!(shell.texts(), vec!["2 1".to_string()], "{backend}: after the reload the devices are listed again");
+
+    shell.call("clock.advance", json!({"by": 1100}));
+    assert_eq!(shell.texts(), vec!["3 1".to_string()], "{backend}: a device added after the reload is listed");
+
+    shell.call("clock.advance", json!({"by": 800}));
+    assert_eq!(shell.texts(), vec!["3 0".to_string()], "{backend}: the blockers are empty while logind is gone");
+
+    shell.call("clock.advance", json!({"by": 500}));
+    assert_eq!(shell.texts(), vec!["3 1".to_string()], "{backend}: the watched blockers are asked when logind is back");
+}
+
 on_both_backends!(
     a_moved_bar_keeps_its_edge_across_a_reload,
     a_bar_the_program_opens_at_top_after_a_move_is_one_bar_at_top,
     an_edit_of_a_text_shows_in_the_next_tree,
+    a_reload_keeps_the_power_package_working,
     apps_follow_the_directories_and_keep_the_list_over_a_reload,
     a_change_after_a_reload_runs_the_new_handler_once,
     a_click_that_writes_a_state_runs_the_change_handler_once,

@@ -55,6 +55,10 @@ pub fn main()
   -- A new toast time is for the toasts that come; the ones on the screen keep their end.
   shell.on_change(fn() settings.current().toast_seconds end, fn(_) notifications.start(notification_options()) end)
   shell.on_change(fn() settings.current().bar end, fn(_) move_bars(bar_anchor()) end)
+  -- The blockers are watched while the power page of the control center is open, and only then (#318).
+  -- `on_change` tells only later changes: after a reload with the page open the watch is started here.
+  if control_on_power_page() then power.watch_blockers(true) end
+  shell.on_change(control_on_power_page, fn(on) power.watch_blockers(on) end)
   shell.on_change(fn()[settings.current().battery_low, settings.current().battery_very_low] end,
     fn(l) warnings.set_levels(l[0], l[1]) end)
   -- The networks follow NetworkManager (#301, `network/network.kl`); the page of them goes back to the tiles when it goes.

@@ -40,8 +40,9 @@ really suspends the computer**, a moment after its start.
 ## Start
 
 `power.start()` is called once in `main`. It pings UPower and the profiles service, asks logind what the machine can do, and
-follows logind on the system bus: it asks again when logind appears, and `can` is `false` while logind is gone. A second call
-does nothing. Before `start` nothing is read or sent: `battery()` is `None`, `profiles()` is empty, `available()`, `on_battery()` and `can` are
+follows logind on the system bus: it asks again when logind appears, and `can` is `false` while logind is gone. A reload
+runs `main` again and `start` sets the handlers again (ADR 0090, point 4); a second call in one run sets them twice, which does
+no harm. Before `start` nothing is read or sent: `battery()` is `None`, `profiles()` is empty, `available()`, `on_battery()` and `can` are
 `false`.
 
 `power.available()` tells whether UPower is on the system bus. Without it every value is empty, `None` or `false`, and nothing
@@ -169,3 +170,98 @@ end
 
 Charging, full or no battery clears `warned`, so the next discharge warns again. A toast of `kachel/notifications` can replace the
 `print`.
+
+## Batteries and peripherals
+
+UPower's devices are read at `start`, and then followed by `DeviceAdded` and `DeviceRemoved`. `batteries()` lists the batteries of
+the computer, `peripherals()` the devices that are not power supplies of it (a mouse, a keyboard, a headset, a phone, ...). Both
+are sorted by name and then by id, and empty without UPower and before `start`.
+
+- A `Pack` is a battery: its `id` (the object path), `name` (the model, else the native path), `percent`, `charge`, `left`, and
+  `health` (the capacity in percent), `cycles`, `watts` and `limit`. The values UPower does not know are `None`.
+- A `Peripheral` is `{id, name, kind, percent, charge}`; `kind` is a `PeripheralKind` (`Mouse`, `Keyboard`, `Headset`, `Headphones`,
+  `Phone`, `Tablet`, `Controller`, `Pen` or `Other`). Its `percent` is `None` when UPower says the level is unknown.
+
+```kachel check
+import "kachel/power"
+import "std/option"
+
+pub fn main()
+  power.start()
+  for p in power.batteries() do
+    print("{p.name}: {p.percent} %")
+  end
+  for q in power.peripherals() do
+    match q.percent
+      Some(v) => print("{q.name}: {v} %")
+      None => print("{q.name}: no level")
+    end
+  end
+end
+```
+
+`battery()` is still the battery of the computer as the display device of UPower, and it is the one the bar shows.
+
+## The charge limit
+
+A battery has a charge limit when UPower says it supports one. `Pack.limit` is `Option[Limit]`: `on` tells whether it is set, and
+`start` and `stop` are the thresholds in percent (`None` when they are zero or over 100); the bar writes one of them alone as
+"up to 80 %" (stop) or "from 40 %" (start). `set_limit(id, on, callback)` switches it
+through UPower. An id that is not a battery with a limit is refused without a call, and the callback runs once.
+
+Without `--headless` this program **really changes the charge limit** of every battery that has one. Try it with
+`kachel run --headless` first.
+
+```kachel check
+import "kachel/power"
+import "std/option"
+
+fn answered(r: Result[(), power.Problem])
+  match r
+    Ok(_) => print("limit changed")
+    Err(p) => print(p.text)
+  end
+end
+
+pub fn main()
+  power.start()
+  for b in power.batteries() do
+    match b.limit
+      Some(l) => power.set_limit(b.id, not l.on, answered)
+      None => print("{b.name} has no limit")
+    end
+  end
+end
+```
+
+## Profiles, and what holds the machine awake
+
+- `limited()` is `Option[string]`: the reason the profile is limited now, as a short text ("lap detected", "high operating
+  temperature"), or the words of the service. `None` when it is not limited.
+- `holds()` lists the programs that hold the power profile: a `Hold` is `{app, profile, reason}`.
+- `blockers()` lists the programs that keep the machine awake (logind's inhibitor locks): a `Blocker` is `{who, why, what, strict,
+  pid}`. `what` is what is kept (`["sleep", "shutdown"]`, `["idle"]`), and `strict` is true for a block (a delay only waits for a
+  while). logind has no signal for this list, so `watch_blockers(on)` asks it at once and then every 5 seconds, and only while it is
+  on. `watch_blockers(false)` empties the list. While logind is gone the list is empty; when logind comes back and the watch is on,
+it is asked at once. A page turns it on while it is open and off when it closes. The answer comes later
+  than the call, so read the list in a later handler, not right after `watch_blockers(true)`.
+
+```kachel check
+import "kachel/power"
+import "std/option"
+
+pub fn main()
+  power.start()
+  match power.limited()
+    Some(text) => print("limited: {text}")
+    None => print("not limited")
+  end
+  for h in power.holds() do
+    print("{h.app} holds {h.profile}: {h.reason}")
+  end
+  power.watch_blockers(true)
+  power.watch_blockers(false)
+end
+```
+
+Without logind nothing is sent for the blockers, and the list stays empty.

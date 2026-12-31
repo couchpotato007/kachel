@@ -31,6 +31,27 @@ call_restart: inspect --socket {socket} --json call target=power name=restart
 call_power_off: inspect --socket {socket} --json call target=power name=power_off
 log_profile: inspect --socket {socket} --json fake.log service=dbus match=ActiveProfile"},
 log_logind: inspect --socket {socket} --json fake.log service=dbus match=login1.Manager
+# The battery's button opens the control center, and its power page lists the second battery, the mouse, the charge limit of
+# the first battery and the degraded profile (#318). A click on the switch of the limit asks UPower to enable it, once.
+open_control: inspect --socket {socket} click surface=bar-DP-1 node=#battery-button
+a_control: inspect --socket {socket} clock.advance by=100
+open_power: inspect --socket {socket} click surface=panel-1 node=#control-power
+a_power_page: inspect --socket {socket} clock.advance by=100
+power_page: inspect --socket {socket} --json tree surface=panel-1
+# The page watches the blockers while it is open: one ListInhibitors is sent at once.
+log_watch: inspect --socket {socket} --json fake.log service=dbus match="method":"ListInhibitors"
+limit_click: inspect --socket {socket} click surface=panel-1 node=#control-limit-switch
+a_limit: inspect --socket {socket} clock.advance by=100
+log_limit: inspect --socket {socket} --json fake.log service=dbus match="method":"EnableChargeThreshold"
+# A reload with the page open: the watch goes on in the new program (#318), so the list is asked once more.
+reload_open: inspect --socket {socket} --json reload
+a_reloaded: inspect --socket {socket} clock.advance by=100
+reloaded_page: inspect --socket {socket} --json tree surface=panel-1
+log_reloaded: inspect --socket {socket} --json fake.log service=dbus match="method":"ListInhibitors"
+# Closing the control center (`kachel call control toggle`) ends the watch: no more ListInhibitors is sent after it.
+close_control: inspect --socket {socket} call target=control name=toggle
+a_closed: inspect --socket {socket} clock.advance by=100
+log_closed: inspect --socket {socket} --json fake.log service=dbus match="method":"ListInhibitors"
 # The profiles service stops at 9.5 s: nothing is known of its profiles, so a call to set one is refused without a message
 # to the service (its error is a line in the program log).
 a12: inspect --socket {socket} clock.advance by=1000

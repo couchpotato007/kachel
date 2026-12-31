@@ -68,6 +68,16 @@ NetworkManager.
 | VmRSS at rest, 3 runs, MB | 141 (140 to 144) | 143 (143 to 145) |
 | RssAnon at rest, MB | 97 (96 to 97) | 98 (96 to 98) |
 
+## Built (#318)
+- **`start` runs again after a hot reload.** The state of a package is kept and its handlers are not (ADR 0090, point 4), so a guard such as `if not started` leaves a
+  reloaded program without signals. `start` therefore sets every handler and reads again on each call, and ends what a page had asked for. That holds for every service. A
+  program that watches something while a page is open starts that watch in `main` when the page is open already: `shell.on_change` tells only later changes.
+- `batteries()` are the power supplies of type battery that are present and have a percentage; `peripherals()` are the other devices with a battery. A value that UPower
+  does not know (0, or a threshold of 0 or above 100) is None.
+- The charge limit is UPower's `EnableChargeThreshold`: on or off. The thresholds themselves are the system's.
+- logind has no signal for the list of its inhibitors, so `blockers()` is asked every 5 s, and only while `watch_blockers(true)` is on. It is empty while logind is gone.
+- `kachel call` answers at once and logind does not, so the bar shows the blockers on its power page and not as a call.
+
 ## Alternatives
 - **In Rust:** faster to start and hidden from the reader. Nothing in these services needs it, and a user could no longer read and copy them.
 - **Leaving them in the example:** each shell copies about 2700 lines and fixes the same faults again.

@@ -54,6 +54,9 @@ state control_ask: string = ""
 state control_n: int = 0
 -- What the panel shows of an error of its last action (empty when there is none).
 state control_problem: string = ""
+
+-- The refusal of the last charge limit switch (#318), shown under the battery that has the limit.
+state control_limit_problem: string = ""
 -- The network whose line of buttons is open ("" for none, #301).
 state network_more: string = ""
 -- The number of the newest opening of the network page: a scan loop of an older opening stops (#301).
@@ -508,6 +511,115 @@ component ControlProfileRow({name})
     on_click = fn() control_set_profile(name) end,
     Text { text = control_profile_words(name), size = 12px, weight = if active then 700 else 400 end,
       color = if active then theme.colors.accent else theme.colors.text end ~ theme.glide },
+  }
+end
+
+--- The state of a battery in words, for the power page.
+fn control_charge_words(c: power.Charge): string
+  match c
+    power.Charging => "charging"
+    power.Discharging => "discharging"
+    power.Full => "full"
+    power.Waiting => "waiting"
+  end
+end
+
+--- Sets the charge limit of the battery `id` to `on`; a refusal is shown under the switch.
+fn control_set_limit(id: string, on: bool)
+  control_limit_problem = ""
+  power.set_limit(id, on, fn(r) control_limit_answered(r) end)
+end
+
+fn control_limit_answered(r: Result[(), power.Problem])
+  control_limit_problem = match r
+    Ok(_) => ""
+    Err(problem) => problem.text
+  end
+end
+
+--- The thresholds of a charge limit as the page writes them: "40 to 80 %" with both, "up to 80 %" with only the stop, "from 40 %"
+--- with only the start, and "" when neither is set.
+fn limit_range_text(start: Option[int], stop: Option[int]): string
+  match start
+    Some(a) => match stop
+      Some(b) => "{a} to {b} %"
+      None => "from {a} %"
+    end
+    None => match stop
+      Some(b) => "up to {b} %"
+      None => ""
+    end
+  end
+end
+
+fn control_limit_range(l: Option[power.Limit]): string
+  match l
+    Some(v) => limit_range_text(v.start, v.stop)
+    None => ""
+  end
+end
+
+--- A blocker the page names (#318): strict, and keeping the sleep or the idle.
+fn kept_awake(b: power.Blocker): bool
+  b.strict and (array.contains(b.what, "sleep") or array.contains(b.what, "idle"))
+end
+
+--- Whether the control center is open on its power page: the only time the blockers are watched (#318).
+fn control_on_power_page(): bool
+  option.is_some(control_open_on) and control_page == "power"
+end
+
+--- A program that holds the power profile (#318): "Held by APP: REASON", quiet, wrapped inside the width.
+component ControlHoldRow({hold})
+  Text { id = "control-holds-{hold.app}", text = "Held by {hold.app}: {hold.reason}", size = 12px,
+    color = theme.colors.quiet ~ theme.glide, max_width = pix(control_inner_w), min_width = 0px, shrink = 1, padding_x = 8px }
+end
+
+--- A program that keeps the machine awake (#318): "Kept awake by WHO: WHY", quiet, wrapped inside the width.
+component ControlBlockerRow({blocker})
+  Text { id = "control-blocker-{blocker.who}", text = "Kept awake by {blocker.who}: {blocker.why}", size = 12px,
+    color = theme.colors.quiet ~ theme.glide, max_width = pix(control_inner_w), min_width = 0px, shrink = 1, padding_x = 8px }
+end
+
+--- A battery of the power page (#318): its name, its percentage and its state in words. With a charge limit, a switch
+--- "Charge limit" at its right, and the refusal of the switch below it.
+component ControlPackRow({pack})
+  derived limit_on = option.unwrap_or(option.map(pack.limit, fn(l) l.on end), false)
+  Column { gap = 2px, align_self = Stretch,
+    Row { height = pix(26), align = Center, align_self = Stretch, padding_x = 8px, gap = 8px,
+      Text { text = pack.name, size = 12px, color = theme.colors.text ~ theme.glide, max_width = pix(control_inner_w),
+        min_width = 0px, shrink = 1 },
+      Text { id = "control-pack-{pack.name}", text = "{pack.percent}% {control_charge_words(pack.charge)}", size = 12px,
+        color = theme.colors.quiet ~ theme.glide },
+    },
+    if option.is_some(pack.limit) then
+      Row { align = Center, align_self = Stretch, padding_x = 8px, gap = 8px, justify = Between,
+        Text { text = "Charge limit", size = 12px, color = theme.colors.text ~ theme.glide },
+        Text { id = "control-limit-range", text = control_limit_range(pack.limit), size = 12px, color = theme.colors.quiet ~ theme.glide },
+        Box {
+          id = "control-limit-switch", width = pix(44), height = pix(22), radius = 4px, justify = Center, align = Center,
+          focusable = true,
+          paint = [Fill(if limit_on then theme.colors.accent else theme.colors.button end)] ~ theme.glide,
+          on_click = fn() control_set_limit(pack.id, not limit_on) end,
+          Text { id = "control-limit-label", text = if limit_on then "On" else "Off" end, size = 12px,
+            color = if limit_on then theme.colors.on_accent else theme.colors.text end ~ theme.glide },
+        },
+      }
+    end,
+    if option.is_some(pack.limit) and control_limit_problem != "" then
+      Text { id = "control-limit-problem", text = control_limit_problem, size = 12px, color = theme.colors.urgent ~ theme.glide,
+        max_width = pix(control_inner_w), min_width = 0px, shrink = 1, padding_x = 8px }
+    end,
+  }
+end
+
+--- A peripheral of the power page (#318): its name and its percentage when UPower knows it.
+component ControlPeripheralRow({peripheral})
+  derived pct = option.unwrap_or(option.map(peripheral.percent, fn(p) "{p}%" end), "")
+  Row { height = pix(26), align = Center, align_self = Stretch, padding_x = 8px, gap = 8px,
+    Text { text = peripheral.name, size = 12px, color = theme.colors.text ~ theme.glide, max_width = pix(control_inner_w),
+      min_width = 0px, shrink = 1 },
+    Text { id = "control-peripheral-{peripheral.name}", text = pct, size = 12px, color = theme.colors.quiet ~ theme.glide },
   }
 end
 
@@ -1341,6 +1453,27 @@ component ControlPanel({close})
               end,
             },
           },
+          -- The batteries and the peripherals UPower knows (#318), each line only when there are any; the reason the
+          -- computer is held to its profile, when it is.
+          Column { gap = 4px, align_self = Stretch,
+            for p in power.batteries() key p.id do
+              ControlPackRow { pack = p },
+            end,
+            for q in power.peripherals() key q.id do
+              ControlPeripheralRow { peripheral = q },
+            end,
+            for h in power.holds() key h.app do
+              ControlHoldRow { hold = h },
+            end,
+            for b in array.filter(power.blockers(), kept_awake) key b.who do
+              ControlBlockerRow { blocker = b },
+            end,
+            if option.is_some(power.limited()) then
+              Text { id = "control-limited", text = option.unwrap_or(power.limited(), ""), size = 12px,
+                color = theme.colors.quiet ~ theme.glide, max_width = pix(control_inner_w), min_width = 0px, shrink = 1,
+                padding_x = 8px }
+            end,
+          },
         },
       end,
       if control_page == "network" then
@@ -1376,4 +1509,23 @@ component Control({output})
       ControlPanel { close = fn() control_close() end }
     end,
   }
+end
+
+test "a blocker that is strict and keeps the sleep or the idle is named on the power page"
+  let sleeping = {who = "Editor", why = "saving", what = ["sleep", "shutdown"], strict = true, pid = 42}
+  let idle = {who = "Video", why = "playing", what = ["idle"], strict = true, pid = 7}
+  let delay = {who = "Player", why = "playing", what = ["sleep"], strict = false, pid = 9}
+  let other = {who = "Backup", why = "copying", what = ["handle-lid-switch"], strict = true, pid = 11}
+  assert(kept_awake(sleeping))
+  assert(kept_awake(idle))
+  assert(not kept_awake(delay))
+  assert(not kept_awake(other))
+end
+
+test "a charge limit with both thresholds, with one of them, or with none, is written in words"
+  assert(limit_range_text(Some(40), Some(80)) == "40 to 80 %")
+  assert(limit_range_text(None, Some(80)) == "up to 80 %")
+  assert(limit_range_text(Some(40), None) == "from 40 %")
+  assert(limit_range_text(None, None) == "")
+  assert(control_limit_range(None) == "")
 end
