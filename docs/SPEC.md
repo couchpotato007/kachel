@@ -633,6 +633,17 @@ ADR 0116 to 0118 and ADR 0089 ("Amended for M15"), with the details in each; spe
 - **In `examples/bar`, as Kachel code:** the packages for power, network and Bluetooth, the control center, the settings window with its JSON file, the
   look of the lock screen, the idle stages and the battery warning.
 
+### 10.15 System services (normative for M16)
+ADR 0121 and 0122, with the details in each.
+
+- **Built in, written in Kachel over `kachel/dbus`:** `kachel/network` (NetworkManager), `kachel/bluetooth` (BlueZ), `kachel/power` (UPower, the
+  power profiles, logind). `kachel/audio` gains cards, profiles and ports.
+- **Measure:** no other program is needed for the system settings of these four. What the system fixes is shown as read-only with its reason.
+- **Secrets:** `kachel/network` is a secret agent; the program draws the question, and Kachel stores no secret.
+- **Undo:** a change of address, DNS or routes on an active connection goes back after 15 s without a confirmation.
+- A headless run changes nothing real. `--fake dbus` and `--fake audio` cover all of it.
+- `examples/bar` uses the built-in packages and gets only a tiny demo of each new function. The full pages belong to `prompt` (M18).
+
 ## 11. Tooling and agent interfaces
 
 ADR 0010. Every command writes JSON to stdout with `--json` and human-readable text otherwise.
@@ -845,7 +856,7 @@ stale tree is refused (ideas from the rune framework, `.scratch/recherche.md`). 
 - **Monitor management:** section 10.11.
 - Services: PipeWire, MPRIS, NetworkManager, BlueZ, UPower, logind, PAM, polkit, notifications (server), tray (server),
   clipboard, freedesktop icons and `.desktop` files.
-- Configuration: settings are program code, a `serde` record kept as JSON with `std/fs` (ADR 0089, "Amended for M15").
+- Configuration: the fields and the window are program code; the file is kept by `kachel/settings` from M17 on (ADR 0121).
 - Theming: section 10.10. Themes are program code; there are no templates for other programs (ADR 0089).
 - Plugins: none; a foreign widget is an imported package (ADR 0089, "Amended for M15").
 - Look and motion: section 10.7 (ADR 0076, 0077); GPU rendering with wgpu (ADR 0037); custom shaders, images and fonts in M7
@@ -870,6 +881,9 @@ stale tree is refused (ideas from the rune framework, `.scratch/recherche.md`). 
 | M13 | D-Bus | `kachel/dbus` as client and server with generated types (ADR 0102), notifications (ADR 0103), media players (ADR 0104), the tray with menus (ADR 0105), icon names and pictures from pixels (ADR 0106); in `examples/bar` toasts, a history, the tray and the current title; accepted in the container against a real bus and a nested niri, then once by the user |
 | M14 | Launcher and audio | the first frame of `examples/bar` on the interpreter with the change to the JIT in place (ADR 0110), `kachel call` (ADR 0111), `kachel/apps` and a fuzzy search for any list (ADR 0112), `kachel/audio` over PipeWire (ADR 0113), `kachel/brightness` and an OSD (ADR 0114), `kachel/clipboard` (ADR 0115); in `examples/bar` a launcher opened by a niri key, an audio panel, the OSD and the clipboard history; accepted headless on the server, then once by the user |
 | M15 | Complete shell | objects on the system bus, later answers and held descriptors in `kachel/dbus` (ADR 0116), `kachel lock` with PAM (ADR 0117), `kachel/idle` (ADR 0118); in `examples/bar` a control center (network, Bluetooth, power), a settings window, a lock screen and idle stages; the session is locked in under 500 ms; the bar at rest needs at most 5 MB more than after M14; accepted headless on the server, then once by the user on their laptop |
+| M16 | System services | `kachel/network`, `kachel/bluetooth` and `kachel/power` built in, with all system settings of their services (ADR 0121), a secret agent and changes that undo themselves (ADR 0122), cards, profiles and ports in `kachel/audio`; `examples/bar` uses them; accepted headless on the server, then once by the user on their laptop |
+| M17 | System capabilities | `kachel/system` (load, temperatures, processes), `kachel/nightlight`, `kachel/polkit`, `kachel/settings`, `std/http`, external monitors in `kachel/brightness`, time zone, language and keyboard layout (ADR 0121); accepted as M16 |
+| M18 | Validation shell | `prompt` (ADR 0123) with the scope of Noctalia and DankMaterialShell, written from the documentation alone, a package of the flake and the user's daily shell within its budgets; the findings are recorded and gone through with the user |
 
 The order was reviewed with the user after M2 (2026-12-19); M4 of the first plan was split into M4 and M5. Before M5
 (2026-12-21) `serve`, the LSP and theming from the wallpaper moved out of M5 into a new M6; later milestones moved by one.
@@ -883,6 +897,8 @@ In the M13 session (2026-12-26) "Daily shell" was split into M13 "D-Bus" and M14
 In the M14 session (2026-12-27) the start on the interpreter (#277) and `kachel call` joined M14.
 In the M15 session (2026-12-29) plugins and a built-in settings system were dropped, idle joined M15, and the services of the control center became
 example code (ADR 0089, "Amended for M15"). The validation shell (section 14) comes after M15.
+In the M16 session (2026-12-31) the services became built in, and M16 "System services", M17 "System capabilities" and M18 "Validation shell" were
+planned (ADR 0121 to 0123). M17 and M18 get their specs when the milestone before them is done.
 
 ## 14. Open questions
 - A built-in display that was turned off at the dock stays dark when the dock is taken away while the shell does not run (M11, ADR 0095).
@@ -897,7 +913,7 @@ example code (ADR 0089, "Amended for M15"). The validation shell (section 14) co
     packages; package state can be shared between them as `serde` values; one program starts and supervises another.
   - Noctalia v5 (looked at on 2026-12-25, commit 4990542) is one process. Its Luau plugins run on worker threads with 25 ms of CPU time for a
     call, and are turned off after repeated timeouts or errors.
-- **Validation shell (user):** once the shell domain is complete, a large, complex shell is written in Kachel to check
+- **Validation shell (user), now M18 (ADR 0123):** once the shell domain is complete, a large, complex shell is written in Kachel to check
   whether the language and its built-ins suffice and what is missing. Points to check there: units and colors
   (ADR 0019), in particular arithmetic with units (`2px * 3px` is allowed, `width * 2` is not; a `scale(l, f)`
   built-in or "unit times float" are candidates); single-line strings (whether multi-line raw strings are needed for

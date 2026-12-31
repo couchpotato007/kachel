@@ -2,7 +2,7 @@
 
 Date: 2026-12-24 · Status: accepted (decided by the user in the M10 grilling session). Amended on 2026-12-26 by
 the user in the M13 grilling session ("Amended for M13"): point 1 was too strict. Amended on 2026-12-29 by the user in the M15 grilling
-session ("Amended for M15").
+session ("Amended for M15"), and on 2026-12-31 in the M16 grilling session (ADR 0121).
 
 ## Context
 M10 was planned as "Theming": palettes from the wallpaper as a reactive source, and theme templates. The first draft had a theme
@@ -35,6 +35,10 @@ Points 2 to 4 stay as they are.
   kinds that SPEC 12 planned is dropped.
 - **No settings system.** The planned TOML file with a second file of overrides is dropped. A program keeps a `serde` record as JSON with
   `std/fs`; `examples/bar` shows it with a window.
+
+## Amended for M16
+The validation shell (ADR 0123) is the second shell, so network, Bluetooth and power are built in, and so is the file of a program's own
+settings: ADR 0121. The rule itself stays.
 
 ## Consequences
 - The theme service became package state (ADR 0090), the remembered choice became `std/fs` (ADR 0093).

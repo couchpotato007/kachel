@@ -839,3 +839,20 @@ its first frame: the bar at rest needs 15 MB less than at the end of M14 (goal: 
 `docs/guides/widgets.md` (a foreign widget as a package). The user went through the list on the laptop and accepted M15.
 Found there and fixed (branch `m15-unlock-red`): the screen flashed red on each unlock. A lock surface is now drawn on opaque black (ADR 0117,
 "A lock screen is on opaque black"). Next: the user merges the pull request of M15 to `main`.
+
+## M16 to M18 planned
+Settled with the user in a grilling session (2026-12-31); ADR 0121 to 0123, SPEC 10.15 and 13.
+- **M16 "System services":** network, Bluetooth and power are built in with all their system settings; cards and profiles in `kachel/audio`.
+- **M17 "System capabilities":** `kachel/system`, `kachel/nightlight`, `kachel/polkit`, `kachel/settings`, `std/http`, DDC/CI, time and language.
+- **M18 "Validation shell":** `prompt/`, written from the documentation alone. Scope and look:
+  - Bar (one per monitor, top or bottom, may hide, modules chosen and ordered in the settings), dock (off by default), launcher (programs, windows,
+    calculator, emoji, commands, files), control center, one searchable window for the settings of the shell and the system.
+  - Notifications with rules per program, media, tray, OSD (also Caps Lock and layout), clipboard with pinned entries, calendar, weather (Open-Meteo, a
+    place typed by hand), wallpaper with transitions, monitors, desktop widgets, audio visualizer, system monitor with processes, overview of the
+    workspaces, screenshots, lock screen, idle, session menu, polkit dialog.
+  - Everything works by mouse and by keyboard (arrows or `hjkl`, `/`, `?`, Escape); each panel shows its keys in a status line.
+  - Themes are terminal palettes of 16 colors, or come from the wallpaper; light and dark, also by the time of day. The shell writes a color file of
+    its own for foot, kitty, ghostty and alacritty and for niri's borders. Look settings: panels attached or floating, corners, density,
+    transparency, glow, CRT, amount of motion, font; 3 to 4 presets.
+  - Not in it: greeter, plugins, other compositors, side bars, screen time, calendar accounts, image editor, Tailscale.
+- Open, for the user: which hardware there is for the acceptance of M16. What is not there is marked in the guides as not checked on real hardware.
