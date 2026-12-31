@@ -423,3 +423,10 @@ pub fn run_session(name: string, callback: fn(Result[(), string]) -> ())
     log_out(callback)
   end
 end
+
+--- Whether the computer runs on battery, from UPower's `OnBattery`. A computer that does not tell (no UPower, or a desktop
+--- without a battery) is on mains.
+pub fn on_battery(): bool
+  option.unwrap_or(option.and_then(dbus.property({bus = dbus.System, service = "org.freedesktop.UPower",
+    path = "/org/freedesktop/UPower", interface = "org.freedesktop.UPower"}, "OnBattery"), dbus.as_bool), false)
+end

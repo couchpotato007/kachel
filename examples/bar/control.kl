@@ -6,6 +6,7 @@ import "bluetooth"
 import "network"
 import "power"
 import "session"
+import "stages"
 import "std/array"
 import "std/color"
 import "std/math"
@@ -16,11 +17,11 @@ import "theme"
 
 -- The control center of the example bar (#300): one panel for the switches of the machine, opened by a button between the
 -- bell and the clock, by a click on the battery, by the network button, or by `kachel call control toggle`. Its first page
--- holds the battery, the tiles (do not disturb, the Wi-Fi or the network, and the power profile), the sliders of the sound and
--- the brightness, and the session buttons. The power tile opens the page of the power profiles, the Wi-Fi tile the page of the
--- networks (#301, `network/network.kl`). A session button with a question asks for its second click; the question goes away
--- after 4 s, as the forget button's does. The panel reads everything from its sources, so a change made by another program
--- shows at once.
+-- holds the battery, the tiles (do not disturb, "Keep awake", the Wi-Fi or the network, Bluetooth and the power profile), the
+-- sliders of the sound and the brightness, and the session buttons. The power tile opens the page of the power profiles, the
+-- Wi-Fi tile the page of the networks (#301, `network/network.kl`). A session button with a question asks for its second
+-- click; the question goes away after 4 s, as the forget button's does. The panel reads everything from its sources, so a
+-- change made by another program shows at once.
 
 -- The width of the card, and of its inner row (the card's padding of 12 px on each side).
 let control_w = 340
@@ -1223,6 +1224,7 @@ component ControlPanel({close})
   derived lit = option.unwrap_or(option.map(profile_name, fn(p) p != "balanced" end), false)
   derived has_power = len(power.profiles()) > 0
   derived dnd = notifications.do_not_disturb()
+  derived awake = stages.keep_awake()
   derived has_battery = option.is_some(power.battery())
   derived has_brightness = option.is_some(brightness.display())
   derived has_nm = option.is_some(network.link())
@@ -1255,6 +1257,9 @@ component ControlPanel({close})
           Row { id = "control-tiles", wrap = true, gap = 8px,
             ControlTile { id = "control-dnd", title = "Do not disturb", detail = if dnd then "On" else "Off" end, on = dnd,
               press = fn() notifications.set_do_not_disturb(not notifications.do_not_disturb()) end, open = None },
+            -- "Keep awake" (#312, `stages/stages.kl`): lit while on; the stages of idleness wait while it is.
+            ControlTile { id = "control-awake", title = "Keep awake", detail = if awake then "On" else "Off" end, on = awake,
+              press = fn() stages.set_keep_awake(not stages.keep_awake()) end, open = None },
             if has_wifi then
               ControlTile { id = "control-wifi", title = "Wi-Fi", detail = wifi_detail, on = wifi_on,
                 press = fn() network_toggle_wifi() end, open = Some(fn() control_go("network") end) }

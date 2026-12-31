@@ -199,6 +199,7 @@ pub fn niri_native<H: ServiceHost>(
         NiriOp::FocusWorkspace => "niri.focus_workspace",
         NiriOp::Spawn => "niri.spawn",
         NiriOp::ChangeMonitor => "niri.change_monitor",
+        NiriOp::PowerOffMonitors => "niri.power_off_monitors",
         _ => "niri.focus_window",
     };
     if let Some(panic) = action_in_computation(caller, name, span) {
@@ -208,6 +209,13 @@ pub fn niri_native<H: ServiceHost>(
         let callback = args.pop().expect("three arguments");
         let changes = crate::niri_change::changes(&args[1]);
         h.state().sched.borrow_mut().change_monitor(text(&args[0]), changes, callback, span);
+        return Ok(words::owned_unit());
+    }
+    if let NiriOp::PowerOffMonitors = op {
+        let events = h.state().sched.borrow_mut().niri_act(NiriAction::PowerOffMonitors {});
+        for event in events {
+            h.state().sched.borrow_mut().schedule(0, Action::Niri(event));
+        }
         return Ok(words::owned_unit());
     }
     if let NiriOp::Spawn = op {
@@ -1656,7 +1664,11 @@ fn niri_source_name(op: NiriOp) -> &'static str {
         NiriOp::Workspaces => "workspaces",
         NiriOp::Windows => "windows",
         NiriOp::FocusedWindow => "focused_window",
-        NiriOp::FocusWorkspace | NiriOp::FocusWindow | NiriOp::ChangeMonitor | NiriOp::Spawn => {
+        NiriOp::FocusWorkspace
+        | NiriOp::FocusWindow
+        | NiriOp::ChangeMonitor
+        | NiriOp::Spawn
+        | NiriOp::PowerOffMonitors => {
             unreachable!("an action is not a source")
         }
     }

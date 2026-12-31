@@ -822,4 +822,8 @@ and locks by the button "Lock" of the control center, `kachel call session lock`
 new in `kachel/lock`: niri starts the lock, so it outlives the shell. ADR 0117 "Built (#310)", guide `docs/guides/lock.md` ("Locking
 from a shell"); golden `inspect/bar_lock`, `inspect/bar_session`, `inspect/lock_start`, and a nested niri test that kills the bar while
 locked. Done: #311, `kachel/idle` with the source `longer_than(time)`, `--fake idle=FILE` and W0031; a
-reload keeps the watches (guide `idle`). Next: #312, the idle stages and "Keep awake" of the bar.
+reload keeps the watches (guide `idle`).
+Done: #312 (branch `m15-312`): the sample bar locks, switches the screens off and suspends after times without input, on battery and on
+mains, all off until the user turns them on in the settings window. "Keep awake" pauses them (tile of the control center, cup in the
+bar, `kachel call session keep_awake`). `niri.power_off_monitors()` is new. ADR 0118 "Built (#312)", guide `docs/guides/idle.md`;
+golden `inspect/bar_idle`. Next: #313, the lock before a suspend.

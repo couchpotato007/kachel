@@ -30,15 +30,15 @@ step:files_12 . [1].WriteFile.text = "{\n  \"clock\": \"12h\",\n  \"battery_low\
 # The bar at the bottom: the control center opens on the moved bar, and its panel sits at the bottom edge, 8 px from the bar (the
 # bar is 30 px high at y 1050 of the 1080 px output, so the panel ends at 1050 and its margin of 8 px is the card's bottom).
 step:control_bottom #control-settings bounds.w = 155.0
-step:control_bottom . surfaces.panel-1.position = {"x": 1548, "y": 789}
-step:control_bottom . surfaces.panel-1.size = {"w": 372, "h": 261}
+step:control_bottom . surfaces.panel-1.position = {"x": 1548, "y": 737}
+step:control_bottom . surfaces.panel-1.size = {"w": 372, "h": 313}
 step:files_limits . [2].WriteFile.text = "{\n  \"clock\": \"12h\",\n  \"bar\": \"bottom\",\n  \"battery_low\": 90,\n  \"battery_very_low\": 5\n}\n"
 # The bar back at the top: the panel opens at the top edge, 8 px from the bar (y 30 under the 30 px bar).
 step:control_top . surfaces.panel-2.position = {"x": 1548, "y": 30}
 step:control_top #control-settings-label props.text = "Settings"
 step:control_top #control-settings bounds.x = 197.0
 step:control_top #control-settings bounds.w = 155.0
-step:control_top #control-settings bounds.y = 181.0
+step:control_top #control-settings bounds.y = 233.0
 step:control_top #control-settings bounds.h = 28.0
 # The toasts (#306, toast proof): the first comes at 20 s on the fake clock with 5 s (here it is there at 22.5 s, not before 20 s); its
 # time is set to 9 s after more than half of it, it is still there, and it goes at its old end (gone at 27.5 s). The second comes
@@ -76,6 +76,13 @@ step:files_limits . [16] = absent
 # Very low cannot reach low: at 90 % low it stops at 89 %.
 step:very_cap #settings-very-low props.text = "89 %"
 step:very_cap #settings-low props.text = "90 %"
+# The stages (#312): the mains screens are on at their 15 min; the battery suspend is 20 min while it is off. The controls of a
+# stage that is off are quiet (opacity 0.4), those of a stage that is on are not.
+step:stage_tree #settings-battery-suspend props.text = "20 min"
+step:stage_tree #settings-battery-suspend-less props.opacity = 0.4
+step:stage_tree #settings-mains-screens props.text = "15 min"
+step:stage_tree #settings-mains-screens-less props.opacity = 1.0
+step:files_stage . [36].WriteFile.text = "{\n  \"clock\": \"12h\",\n  \"toast_seconds\": 9,\n  \"battery_low\": 90,\n  \"battery_very_low\": 89,\n  \"battery_suspend_minutes\": 20,\n  \"mains_screens_off\": true\n}\n"
 # Escape closes the window; the call opens a window, the same call closes it.
 step:escape_tree . surfaces.window-1 = absent
 step:toggle_open_tree . surfaces.window-2.root.props.app_id = "kachel.settings"

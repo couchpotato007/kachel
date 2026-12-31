@@ -8,6 +8,7 @@ import "std/time"
 import "network"
 import "power"
 import "settings"
+import "stages"
 import "theme"
 
 -- The file of the icon `firefox` at 22 px, or "" when the theme has none.
@@ -274,6 +275,8 @@ component Bar({output})
   -- The media of the current player sits left of the tray, and is in the row only while a player plays (#273).
   derived media_on = has_media()
   derived battery_on = option.is_some(power.battery())
+  -- The button of "Keep awake" is in the row only while it is on (#312, `awake.kl`).
+  derived awake_on = stages.keep_awake()
   -- The network button is in the row only while NetworkManager is on the bus (#301, `network.kl`).
   derived net_on = option.is_some(network.link())
   Row {
@@ -290,8 +293,11 @@ component Bar({output})
       if tray_on then Tray { output = output } end,
       Sound { output = output },
       if net_on then Net { output = output } end,
+      -- The button of "Keep awake" is left of the battery, or of the control button when there is no battery (#312).
+      if awake_on and battery_on then Awake {} end,
       if battery_on then Battery { output = output } end,
       Bell { output = output },
+      if awake_on and not battery_on then Awake {} end,
       Control { output = output },
       Clock {},
     },

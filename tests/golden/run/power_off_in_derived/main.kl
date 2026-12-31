@@ -1,0 +1,14 @@
+-- A `derived` value cannot switch the monitors off: `niri.power_off_monitors` is an action, and it is refused there at run time
+-- (E0510, #312). The trace names the function and the derived value; nothing is sent.
+import "kachel/niri"
+
+derived peek = turned()
+
+fn turned(): int
+  niri.power_off_monitors()
+  1
+end
+
+pub fn main()
+  print(peek)
+end

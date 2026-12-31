@@ -10,6 +10,7 @@ import "network"
 import "power"
 import "session"
 import "settings"
+import "stages"
 import "std/option"
 import "std/array"
 import "std/time"
@@ -44,6 +45,8 @@ pub fn main()
   power.start()
   -- The session follows logind (#310, `session/session.kl`): the lock of the session starts `kachel lock`.
   session.start()
+  -- The stages of idleness (#312, `stages/stages.kl`): lock, screens off and suspend after their times, when the user turns them on.
+  stages.start(power_answered)
   -- A new toast time is for the toasts that come; the ones on the screen keep their end.
   shell.on_change(fn() settings.current().toast_seconds end, fn(_) notifications.start(notification_options()) end)
   shell.on_change(fn() settings.current().bar end, fn(_) move_bars(bar_anchor()) end)
@@ -80,6 +83,8 @@ pub fn main()
   calls.offer("audio", "set", sound_set)
   -- `kachel call session lock` locks the session (#310, `session/session.kl`).
   calls.offer("session", "lock", session.lock_session)
+  -- `kachel call session keep_awake` switches "Keep awake" over and answers whether it is on (#312, `stages/stages.kl`).
+  calls.offer("session", "keep_awake", stages.toggle_keep_awake)
   -- `kachel call brightness change +5|-5` steps the backlight by 5 % (#291, `brightness.kl`).
   calls.offer("brightness", "change", brightness_change)
   -- `kachel call power profile NAME|suspend|restart|power_off|log_out` acts on the power (#299, `battery.kl`).

@@ -1,0 +1,73 @@
+ready: inspect --socket {socket} --json wait
+t0_clock: inspect --socket {socket} clock.advance by=1000
+t0: inspect --socket {socket} --json tree surface=bar-DP-1
+log0: inspect --socket {socket} --json fake.log service=niri
+susp0: inspect --socket {socket} --json fake.log service=dbus match=Suspend
+before_lock_clock: inspect --socket {socket} clock.advance by=118000
+before_lock: inspect --socket {socket} --json fake.log service=niri
+lock_once_clock: inspect --socket {socket} clock.advance by=1500
+lock_once: inspect --socket {socket} --json fake.log service=niri
+locked_clock: inspect --socket {socket} clock.advance by=3000
+locked: inspect --socket {socket} --json fake.log service=dbus match=Notify
+power_off_1_clock: inspect --socket {socket} clock.advance by=57000
+power_off_1: inspect --socket {socket} --json fake.log service=niri
+suspend_1_clock: inspect --socket {socket} clock.advance by=60000
+suspend_1: inspect --socket {socket} --json fake.log service=dbus match=Suspend
+quiet_1_clock: inspect --socket {socket} clock.advance by=58500
+quiet_1: inspect --socket {socket} --json fake.log service=niri
+lock_locked_clock: inspect --socket {socket} clock.advance by=121500
+lock_locked: inspect --socket {socket} --json fake.log service=niri
+power_off_2_clock: inspect --socket {socket} clock.advance by=60000
+power_off_2: inspect --socket {socket} --json fake.log service=niri
+suspend_cancelled_clock: inspect --socket {socket} clock.advance by=65000
+suspend_cancelled: inspect --socket {socket} --json fake.log service=dbus match=Suspend
+lock_again_mains_clock: inspect --socket {socket} clock.advance by=85000
+lock_again_mains: inspect --socket {socket} --json fake.log service=niri
+still_mains_clock: inspect --socket {socket} clock.advance by=12000
+still_mains: inspect --socket {socket} --json fake.log service=niri
+to_battery_clock: inspect --socket {socket} clock.advance by=3000
+to_battery: inspect --socket {socket} --json fake.log service=niri
+to_battery_susp: inspect --socket {socket} --json fake.log service=dbus match=Suspend
+suspend_2_clock: inspect --socket {socket} clock.advance by=46000
+suspend_2: inspect --socket {socket} --json fake.log service=dbus match=Suspend
+input_2_clock: inspect --socket {socket} clock.advance by=149000
+input_2: inspect --socket {socket} --json fake.log service=niri
+settings_open_clock: inspect --socket {socket} clock.advance by=29500
+settings_open: call --socket {socket} settings toggle
+settings_wait: inspect --socket {socket} clock.advance by=300
+settings_click: inspect --socket {socket} click surface=window-1 node=#settings-battery-suspend-less
+settings_done_clock: inspect --socket {socket} clock.advance by=500
+settings_win: inspect --socket {socket} --json tree surface=window-1
+settings_files: inspect --socket {socket} --json fake.log service=fs
+close_settings_clock: inspect --socket {socket} clock.advance by=9500
+close_settings: call --socket {socket} settings toggle
+lock_skipped_2_clock: inspect --socket {socket} clock.advance by=20500
+lock_skipped_2: inspect --socket {socket} --json fake.log service=niri
+power_off_4_clock: inspect --socket {socket} clock.advance by=60000
+power_off_4: inspect --socket {socket} --json fake.log service=niri
+suspend_3_clock: inspect --socket {socket} clock.advance by=30000
+suspend_3: inspect --socket {socket} --json fake.log service=dbus match=Suspend
+input_3_clock: inspect --socket {socket} clock.advance by=30000
+input_3: inspect --socket {socket} --json fake.log service=niri
+tile_open_clock: inspect --socket {socket} clock.advance by=500
+tile_open: call --socket {socket} control toggle
+tile_wait: inspect --socket {socket} clock.advance by=300
+tile_click: inspect --socket {socket} click surface=panel-1 node=#control-awake
+tile_tree: inspect --socket {socket} --json tree surface=bar-DP-1
+call_off_clock: inspect --socket {socket} clock.advance by=9000
+call_off: call --socket {socket} session keep_awake
+call_off_tree: inspect --socket {socket} --json tree surface=bar-DP-1
+call_on_clock: inspect --socket {socket} clock.advance by=1000
+call_on: call --socket {socket} session keep_awake
+call_on_tree: inspect --socket {socket} --json tree surface=bar-DP-1
+kept_clock: inspect --socket {socket} clock.advance by=169500
+kept: inspect --socket {socket} --json fake.log service=niri
+kept_susp: inspect --socket {socket} --json fake.log service=dbus match=Suspend
+panel_close_clock: inspect --socket {socket} clock.advance by=50
+panel_close: call --socket {socket} control toggle
+awake_off_clock: inspect --socket {socket} clock.advance by=50
+awake_off: inspect --socket {socket} click surface=bar-DP-1 node=#awake-button
+awake_after_clock: inspect --socket {socket} clock.advance by=200
+awake_after: inspect --socket {socket} --json fake.log service=niri
+awake_after_susp: inspect --socket {socket} --json fake.log service=dbus match=Suspend
+awake_after_tree: inspect --socket {socket} --json tree surface=bar-DP-1
