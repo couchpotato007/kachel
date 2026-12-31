@@ -857,3 +857,6 @@ Settled with the user in a grilling session (2026-12-31); ADR 0121 to 0123, SPEC
     transparency, glow, CRT, amount of motion, font; 3 to 4 presets.
   - Not in it: greeter, plugins, other compositors, side bars, screen time, calendar accounts, image editor, Tailscale.
 - Open, for the user: which hardware there is for the acceptance of M16. What is not there is marked in the guides as not checked on real hardware.
+- **Next: the implementation of M16 has not begun.** The user starts it in a new session, with #317 (branch `m16-317`, still without changes). Its pattern is
+  decided in ADR 0121. Prepared, untracked, in `.agent-notes/`: `rules-m16.md`, `wo-317.md`, and `wo-look.md` for the three drafts of the look (`lazy`, `glow`,
+  `soft`), which are not begun either. The drafts use the binary in `~/.cache/kachel-prompt/kachel/bin/kachel`, a release build from shortly before the end of M15.
