@@ -673,3 +673,27 @@ Decided by Claude, for review:
 Not checked: a real editor that writes the file in its own way (a rename, a temporary file), a real config directory, a read-only
 file of a NixOS home (the write problem is shown on the fake file system only).
 
+
+## Built (#341): the sample bar keeps its settings with `kachel/settings`
+`examples/bar/settings/settings.kl` has no reading, checking, watching or writing of its own any more. It says its settings in one
+flat record, `Settings`, with the field names of the file, the defaults, and one `check` with the messages of #306 in the same
+order. The package gets `Plan` (`kachel-bar/settings.json`, the defaults, `check`), and one `derived in_use` is the source of the
+values in use. The functions the rest of the bar calls (`current`, `problem`, `write_problem`, `read`, `follow`, `start`,
+`replace_broken`, the setters) stay, each one line on the package, so the windows and the services are not changed. No package
+was changed; what the package does not give (an inspect step that sets a refused write) is named below.
+
+Decided by Claude, for review:
+- The record is flat, as the file is: a stage is two fields (`battery_lock` and `battery_lock_minutes`). `Stage` stays as the view
+  of the window and the idle rules (`stage_in`, `with_stage`).
+- A field that the bar does not know stays in the file, in its place, through a change in the window (`inspect/bar_settings`:
+  `theme` and the nested `layout`).
+- A field that the file did not have comes last, in the order of the record (the package's rule). So a written file can list its
+  fields in another order than before: the texts of `inspect/bar_settings` and `run/bar_settings` changed for that reason; the
+  names and the values are the same. A file of an earlier version reads as before (`test` "a file with every field as the old bar
+  wrote it gives the same values").
+- `null` is a mistake that names its field, as in #340. The bar never wrote `null`.
+- The inspect step `state.set ... write_trouble` of `inspect/bar_settings_broken` is gone: the write problem is the package's
+  state, which an inspect step cannot set. The refused write itself is in `run/bar_settings_refused`; the window's note of a refused
+  write has no golden now (the fake file system refuses a write only below a directory that the program made).
+
+Not checked: the window on a real bar, a settings file that an editor writes in its own way, and a real configuration directory.
