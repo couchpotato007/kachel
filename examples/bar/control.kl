@@ -556,7 +556,6 @@ component ControlSound({})
   }
 end
 
---- The brightness of the first display: a heading, and its slider with the sun.
 --- The load of the processor and the memory, read only while the panel is open (ADR 0121): "CPU 12 %  RAM 41 %".
 component ControlLoad({})
   derived cpu = option.map(system.cpu(1s), fn(c) c.load end)
@@ -573,6 +572,7 @@ fn load_percent(share: Option[float]): string
   end
 end
 
+--- The brightness of the first display: a heading, and its slider with the sun.
 component ControlBrightness({})
   derived d = brightness.display()
   derived name = option.unwrap_or(option.map(d, fn(x) x.name end), "")

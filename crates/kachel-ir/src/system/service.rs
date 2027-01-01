@@ -35,7 +35,9 @@ pub enum Backend {
 /// What the thread shares with the event loop: the keys that are wanted, whether the thread runs, and the number of reads.
 #[derive(Debug, Default)]
 struct Wanted {
-    keys: Vec<Key>,
+    /// Each key with the number of its opening: a key that ended and came back is a new measurement for the thread too.
+    keys: Vec<(Key, u64)>,
+    openings: u64,
     running: bool,
 }
 
@@ -156,7 +158,7 @@ impl Service {
         });
         if !ended.is_empty() && matches!(self.backend, Backend::Real(_)) {
             let mut wanted = self.shared.wanted.lock().expect("the system lock");
-            wanted.keys.retain(|k| !ended.contains(k));
+            wanted.keys.retain(|(k, _)| !ended.contains(k));
             self.shared.wake.notify_all();
         }
         ended
@@ -203,9 +205,9 @@ impl Service {
     /// Starts the thread for `key`, or wakes it when it runs.
     fn want(&mut self, key: Key, dir: PathBuf) {
         let mut wanted = self.shared.wanted.lock().expect("the system lock");
-        if !wanted.keys.contains(&key) {
-            wanted.keys.push(key);
-        }
+        wanted.openings += 1;
+        let opening = wanted.openings;
+        wanted.keys.push((key, opening));
         self.shared.wake.notify_all();
         if wanted.running {
             return;
@@ -220,16 +222,26 @@ impl Service {
     }
 }
 
+impl Drop for Service {
+    /// The run ends, or a hot reload replaces it: its thread ends too, whatever readers were still open.
+    fn drop(&mut self) {
+        if let Ok(mut wanted) = self.shared.wanted.lock() {
+            wanted.keys.clear();
+        }
+        self.shared.wake.notify_all();
+    }
+}
+
 /// The thread of the real measurements: it takes the samples that are due, sends the values that changed, and sleeps until the
 /// next one. It ends when no key is wanted.
 fn run(dir: PathBuf, sender: Sender<(Key, Value)>, shared: Arc<Shared>) {
-    let mut jobs: Vec<(Series, Instant)> = Vec::new();
+    let mut jobs: Vec<(u64, Series, Instant)> = Vec::new();
     loop {
         let mut wanted = shared.wanted.lock().expect("the system lock");
-        jobs.retain(|(series, _)| wanted.keys.contains(&series.key()));
-        for key in wanted.keys.clone() {
-            if !jobs.iter().any(|(series, _)| series.key() == key) {
-                jobs.push((Series::new(key), Instant::now()));
+        jobs.retain(|(opening, ..)| wanted.keys.iter().any(|(_, o)| o == opening));
+        for (key, opening) in &wanted.keys {
+            if !jobs.iter().any(|(o, ..)| o == opening) {
+                jobs.push((*opening, Series::new(*key), Instant::now()));
             }
         }
         if jobs.is_empty() {
@@ -237,13 +249,13 @@ fn run(dir: PathBuf, sender: Sender<(Key, Value)>, shared: Arc<Shared>) {
             return;
         }
         let now = Instant::now();
-        let next = jobs.iter().map(|(_, due)| *due).min().expect("a job");
+        let next = jobs.iter().map(|(.., due)| *due).min().expect("a job");
         if next > now {
             let _ = shared.wake.wait_timeout(wanted, next - now).expect("the system lock");
             continue;
         }
         drop(wanted);
-        for (series, due) in jobs.iter_mut().filter(|(_, due)| *due <= now) {
+        for (_, series, due) in jobs.iter_mut().filter(|(.., due)| *due <= now) {
             let sample = read(&dir, series.key().kind);
             shared.reads.fetch_add(1, Ordering::SeqCst);
             if let Some(value) = series.take(sample) {
@@ -314,6 +326,38 @@ mod tests {
         let after = service.reads();
         thread::sleep(StdDuration::from_millis(350));
         assert_eq!(service.reads(), after, "the thread ends with its last reader");
+    }
+
+    #[test]
+    fn a_service_that_goes_ends_its_thread() {
+        // A hot reload drops the service of the old run while its readers are still open.
+        let mut service = service(stand_in("dropped"));
+        service.subscribe(Key::new(Kind::Memory, 100), NodeId::from_word(3));
+        wait_for_reads(&service, 1);
+        let shared = Arc::clone(&service.shared);
+        drop(service);
+        let until = Instant::now() + StdDuration::from_secs(5);
+        while shared.wanted.lock().expect("the system lock").running {
+            assert!(Instant::now() < until, "the thread goes on without its service");
+            thread::sleep(StdDuration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn a_reader_that_comes_back_at_once_gets_a_value_again() {
+        // The thread sleeps through the end and the new start; the memory has not changed, and the new reader has no value yet.
+        let (sender, receiver) = calloop::channel::channel::<(Key, Value)>();
+        let mut service = Service::new(sender);
+        service.set_backend(Backend::Real(Real::in_dir(stand_in("again"))));
+        let key = Key::new(Kind::Memory, 100);
+        service.subscribe(key, NodeId::from_word(3));
+        wait_for_reads(&service, 2);
+        service.release(&[NodeId::from_word(3)]);
+        service.subscribe(key, NodeId::from_word(7));
+        let reads = service.reads();
+        wait_for_reads(&service, reads + 3);
+        let answers = std::iter::from_fn(|| receiver.try_recv().ok()).count();
+        assert_eq!(answers, 2, "one value for each of the two readers");
     }
 
     #[test]

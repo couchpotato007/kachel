@@ -1283,7 +1283,7 @@ pub struct ServiceFakes {
     pub lock: Option<crate::lock::Fake>,
     /// The backend of `kachel/system` (ADR 0121, #344): the fake of `--fake system=FILE`, or none.
     pub system: crate::system::Backend,
-    /// `--real system`, or a run that connects to the real services: the thread reads `/proc` at the first use of the package.
+    /// A run that connects to the real services: the thread reads `/proc` at the first use of the package.
     pub real_system: bool,
 }
 
