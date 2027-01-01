@@ -404,6 +404,50 @@ Status: proposed (decided by Claude, for review).
 - **`kachel/settings` rests on ADR 0124**, and `std/http` is ADR 0125.
 - **The cost of the built-in packages comes first (#337):** the sample bar goes back to its M15 values, and a package that a program does not use costs next to nothing.
 
+## Built (#351): `kachel/polkit`, the question for a password
+Status: proposed (decided by Claude, for review).
+
+- **Package.** `kachel/polkit` (Kachel over `kachel/dbus`) serves `org.freedesktop.PolicyKit1.AuthenticationAgent` at
+  `/org/kachel/polkit/agent` on the system bus and registers it for the session of the run (`unix-session`, the locale). Only
+  calls from polkit's unique name are served (`GetNameOwner`, read by `start`). Questions wait in order; a `BeginAuthentication`
+  is answered when its question has ended: `Cancelled` for a cancel of the user or of polkit, `Failed` after three wrong passwords.
+- **The program of a question** is the process of `polkit.subject-pid` in the details (the program that wants the rights), else the one of
+  `polkit.caller-pid` (the service that asks polkit for it: for `systemctl` that is systemd itself).
+- **Two links to the helper, in this order:** the environment variable `KACHEL_POLKIT_HELPER=PATH` (a socket when the path is one,
+  else a program), then the socket `/run/polkit/agent-helper.socket`, then the programs `polkit-agent-helper-1` in
+  `/run/wrappers/bin`, `/usr/lib/polkit-1` and `/usr/libexec`. A headless run without the variable has no helper: a question is
+  shown, and an answer gives `Missing` ("polkit's helper is not here").
+- **Protocol (from polkit's source, `polkitagenthelper-pam.c` and `polkitagentsession.c`).** The program is started with the user
+  as its argument; its stdin gets the cookie line first, then one line per answer. The socket gets the user line, then the cookie
+  line. The helper prints `PAM_PROMPT_ECHO_OFF <text>`, `PAM_PROMPT_ECHO_ON <text>`, `PAM_ERROR_MSG <text>`, `PAM_TEXT_INFO <text>`
+  (the text is C-escaped, and is unescaped like `g_strcompress`), then `SUCCESS` or `FAILURE`. Each prompt waits for one answer.
+  **Not verified:** the socket's reply lines follow the same format (no real helper was run, and none is to be run in tests).
+- **When a conversation opens.** The conversation with the helper opens when its question is asked (`open_talk`), not at the
+  answer. Each attempt is a new helper, and each of its events carries its attempt number, so an event of an older one changes
+  nothing. The prompt is the helper's text as it came (for PAM this is `Password: `, with the space).
+- **Answers.** An answer is one line. An answer with a line end or a NUL is refused (`Refused`, "the answer has a line end or a
+  NUL"), and the question stays open. An answer before the helper asks is refused ("polkit's helper asks for nothing yet"). The
+  answer is written once; the native buffer is overwritten with zeros after the write, and a refused one is overwritten too.
+- **Three tries.** A `FAILURE` shows "the password is wrong" and starts the helper again; after three wrong passwords the question
+  ends with `Failed`. The helper is stopped when a question ends, and its child is reaped by its worker.
+- **`END`.** A helper that ends without `SUCCESS` or `FAILURE` ends the conversation with the status in a message
+  ("polkit's helper ends without an answer (status ...)"). It is not restarted: the question stays open with that message, and
+  the user can cancel it.
+- **A conversation does not hold the fake clock.** A live talk is not "busy" for the loop: a fake clock that waited for the next line
+  would also stop the inspector that gives the answer. This was the hang that the tests showed (#351, the blocker of part 3).
+- **Session.** `XDG_SESSION_ID` first. When it is empty, logind's `Display` of the user (`(so)`, the id first) is asked with a call
+  (`org.freedesktop.DBus.Properties.Get`); a property read with `dbus.property` is None until it is read, so it cannot answer at the
+  registration. The session the agent registered with is kept for its unregistration.
+- **Problem.** `polkit.problem()` is an `Option[Problem]` in one state. The int detour of the WIP is removed: a state with an enum
+  inside tells its changes (probe `enumprobe`, both backends: "refused same" and "changed refused same").
+- **Secrets.** The password is in the program's typed field and in the call of `answer`, then in the native buffer and the helper's
+  stdin. It is in no output of the program, no bar text, no tree, no `state.get`, no inspector log and no bus log (the test checks
+  these; the golden case types no password). A Kachel string cannot be overwritten: the copy in the program is freed, not wiped.
+- **Decided:** the hot reload undoes the old registration first (`UnregisterAuthenticationAgent`), since polkit keeps it for the bus
+  connection. The open question of the old run is answered by the runtime with one error, as for the network agent.
+- **Left out:** the real helper (not run here); the typed password in the golden (`type`, secret dots); the choice of accounts
+  (#352); the answer of the dialog's own buttons in a golden (the integration test does them).
+
 ## Built (#353)
 Status: proposed (decided by Claude, for review)
 

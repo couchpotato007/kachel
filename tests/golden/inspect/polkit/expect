@@ -1,0 +1,33 @@
+# The agent of polkit (#351, `examples/bar/polkit.kl`) on the fake polkit of `dbus.json`, without a helper (headless): what the user
+# sees, and what polkit gets back. The program of the question is "" (its caller's pid is gone), so the dialog says "A program".
+
+# a: before the first question the dialog is not open (its surface is not there).
+step:before . error.code = -32602
+
+# b: polkit asks at 1 s: the message, who asks and whose password (root: the own user is not among the identities), one field.
+step:c1_message . matches[0].text = "Make a change"
+step:c1_who . matches[0].text = "A program wants the password of root"
+step:c1_field . matches[0].type = "TextField"
+step:c1_waiting . matches = []
+
+# c: the second question waits behind the first at 2 s: the dialog says so, and it is not shown yet.
+step:c2_waiting . matches[0].text = "1 more waiting"
+step:c2_message . matches[0].text = "Make a change"
+
+# d: Cancel ends the first question: polkit gets `Cancelled` for it, and the second is shown, with nothing waiting behind it.
+step:cancel_log . [0].DbusReply.method = "BeginAuthentication"
+step:cancel_log . [0].DbusReply.error.name = "org.freedesktop.PolicyKit1.Error.Cancelled"
+step:c2_shown . matches[0].text = "Second change"
+step:c2_waiting_gone . matches = []
+
+# e: polkit takes the second back at 5 s: its call `CancelAuthentication` is answered, the second question is answered with
+# `Cancelled`, and the dialog goes (its surface is closed: the find fails).
+step:c2_gone . error.code = -32602
+step:taken_log . [1].DbusReply.method = "BeginAuthentication"
+step:taken_log . [1].DbusReply.error.name = "org.freedesktop.PolicyKit1.Error.Cancelled"
+step:taken_log . [2].DbusReply.method = "CancelAuthentication"
+
+# f: the third question at 6 s is answered with the password: there is no helper (headless), so the answer gives `Missing`, and
+# the dialog says why. Its dialog is a new surface (`panel-2`: the first one was closed).
+step:c3_message . matches[0].text = "Third change"
+step:missing . matches[0].text = "polkit's helper is not here"

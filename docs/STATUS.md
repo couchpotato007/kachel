@@ -984,6 +984,11 @@ Integration branch `m16-system-services`, one ticket after another.
     `inspect/nightlight_no_fake`, `inspect/nightlight_reload`, `inspect/bar_nightlight` on both backends. Checked on nested niri (no manager: Missing)
     and sway (manager offered, the headless output refused it: Taken). Not checked on a real display: the colours, the glide, a reload on a real display.
     The guide is `docs/guides/nightlight.md`.
+  - #351 is done (branch `m17-351`): `kachel/polkit` is built in (ADR 0121, "Built (#351)", proposed): the agent of polkit for the session, the question with
+    its program and user, a live conversation with polkit's helper (the socket where it exists, else `polkit-agent-helper-1`), a wrong password that can be
+    tried again, a cancel that reaches polkit, questions in order, `OtherAgent` without a push, and a hot reload or a lost polkit that end the questions. The
+    sample bar has the dialog (`examples/bar/polkit.kl`). Guide `docs/guides/polkit.md`; golden `inspect/polkit`; `crates/kachel-cli/tests/polkit.rs`. Not
+    checked on a real polkit or helper. Next: #352 (accounts and more steps).
   - #355 (branch `m17-355`): `kachel/audio` gives the spectrum of the default output, `spectrum(bands, rate)` (ADR 0113, "Built (#355): the spectrum"):
     measured only while a program reads it, and read by the sample bar's sound panel while it is open. Golden `inspect/audio_spectrum`; PipeWire tests
     in `crates/kachel-ir/tests/audio_pipewire.rs`. Measured cost about 0.8 % of one core with 24 bands at 30 a second (headless, one run, alone).
