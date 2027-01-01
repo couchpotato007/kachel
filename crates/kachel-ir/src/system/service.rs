@@ -278,9 +278,34 @@ impl Drop for Service {
     }
 }
 
+/// Clears the running flag of a thread that panics, so that the next reader starts a thread again. A thread that ends normally
+/// has cleared it itself, under the lock, and a new thread may already run: so nothing is done then.
+struct Ending {
+    shared: Arc<Shared>,
+    disks: bool,
+}
+
+impl Drop for Ending {
+    fn drop(&mut self) {
+        if !thread::panicking() {
+            return;
+        }
+        // A poisoned lock is taken anyway: the flag must go back whatever the panic did.
+        let mut wanted = self.shared.wanted.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if self.disks {
+            wanted.disks_running = false;
+        } else {
+            wanted.running = false;
+        }
+        drop(wanted);
+        crate::logged_eprintln!("warning: a system thread ended by a panic; the next reader starts it again");
+    }
+}
+
 /// The thread of the real measurements: it takes the samples that are due, sends the values that changed, and sleeps until the
 /// next one. It serves the disks (`disks`) or every other kind. It ends when no key of its kind is wanted.
 fn run(real: Real, sender: Sender<(Key, Value)>, shared: Arc<Shared>, disks: bool) {
+    let _ending = Ending { shared: Arc::clone(&shared), disks };
     let mut jobs: Vec<(u64, Series, Instant)> = Vec::new();
     // One buffer for the files of every sample of this thread (the process list reads many small files).
     let mut buf = Vec::new();

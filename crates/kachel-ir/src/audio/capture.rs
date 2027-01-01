@@ -26,6 +26,9 @@ const RING: usize = 1 << 15;
 const SILENT_AFTER: Duration = Duration::from_millis(200);
 /// The longest step of a fall: a loop that was late does not let a value fall at once.
 const LONGEST_STEP: f64 = 0.5;
+/// The first pause after a refused start of the stream, doubled after each refusal up to `BACKOFF_MAX`.
+const BACKOFF_MIN: Duration = Duration::from_secs(1);
+const BACKOFF_MAX: Duration = Duration::from_secs(30);
 
 /// The samples that the stream wrote, mono, as atomics: one writer (the realtime callback), one reader (the loop).
 pub struct Ring {
@@ -108,11 +111,12 @@ unsafe fn copy_mono(block: &SpaData, chunk: &SpaChunk, ring: &Ring) {
     if stride < 4 || stride % 4 != 0 {
         return;
     }
-    let offset = chunk.offset as usize;
-    let mut size = chunk.size as usize;
-    if block.maxsize > 0 {
-        size = size.min((block.maxsize as usize).saturating_sub(offset));
+    // A buffer without a size is dropped: there is no memory to read its samples from.
+    if block.maxsize == 0 {
+        return;
     }
+    let offset = chunk.offset as usize;
+    let size = (chunk.size as usize).min((block.maxsize as usize).saturating_sub(offset));
     let bytes = std::slice::from_raw_parts((block.data as *const u8).add(offset), size);
     let channels = stride as usize / 4;
     let stride = stride as usize;
@@ -221,6 +225,10 @@ impl Capture {
 
     /// Disconnects and destroys the stream; the callback does not run after it.
     ///
+    /// `pw_stream_destroy` takes the lock of the data loop (`pw_loop_locked` in PipeWire 1.6.0, `impl-node.c`), and the
+    /// callback is called out of the stream object that is freed there: so the stream is destroyed with the loop locked by
+    /// the caller only once its callback cannot run any more.
+    ///
     /// # Safety
     /// The thread loop is locked; the stream is not used after this.
     pub unsafe fn stop(self) {
@@ -287,6 +295,9 @@ pub struct Spectrum {
     capture: Option<Capture>,
     written: usize,
     changed_at: Option<Instant>,
+    /// The next try of a refused start, and the pause that the next refusal takes.
+    retry_at: Option<Instant>,
+    backoff: Option<Duration>,
 }
 
 impl Spectrum {
@@ -314,6 +325,11 @@ impl Spectrum {
         now: Instant,
     ) -> Option<Duration> {
         let mut readers = readers.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        // A new connection starts the tries again at once; without one nothing is tried and nothing wakes the loop.
+        if !connected {
+            self.retry_at = None;
+            self.backoff = None;
+        }
         let wanted = !readers.list.is_empty() && connected;
         if !wanted {
             if let Some(capture) = self.capture.take() {
@@ -321,10 +337,22 @@ impl Spectrum {
             }
             self.changed_at = None;
             self.written = 0;
-        } else if self.capture.is_none() {
-            self.capture = Capture::start(lib, thread_loop);
-            self.written = 0;
-            self.changed_at = None;
+        } else if self.capture.is_none() && self.retry_at.is_none_or(|at| now >= at) {
+            match Capture::start(lib, thread_loop) {
+                Some(capture) => {
+                    self.capture = Some(capture);
+                    self.written = 0;
+                    self.changed_at = None;
+                    self.retry_at = None;
+                    self.backoff = None;
+                }
+                None => {
+                    // A refused start is tried again after a pause, the pause doubled each time (1 s, 2 s, ... 30 s).
+                    let pause = self.backoff.unwrap_or(BACKOFF_MIN);
+                    self.retry_at = Some(now + pause);
+                    self.backoff = Some((pause * 2).min(BACKOFF_MAX));
+                }
+            }
         }
         if let Some(capture) = &self.capture {
             let written = capture.ring().written();
@@ -368,8 +396,12 @@ impl Spectrum {
             next = Some(next.map_or(reader.due, |n| n.min(reader.due)));
             true
         });
-        if readers.list.is_empty() {
+        // Without a stream and a connection, nothing is due: the loop waits for the connection (which wakes it).
+        if readers.list.is_empty() || !wanted {
             return None;
+        }
+        if let Some(at) = self.retry_at.filter(|_| self.capture.is_none()) {
+            next = Some(next.map_or(at, |due| due.min(at)));
         }
         Some(next.map_or(Duration::ZERO, |due| due.saturating_duration_since(now)))
     }
