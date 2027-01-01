@@ -153,7 +153,7 @@ fn strip_https(url: &str) -> Option<&str> {
 /// The body of the answer to a GET of `url`, from `kachel-http` with the time and size limits of the config. Only a
 /// status of 200 is a picture.
 fn fetch(url: &str, config: &Config) -> Result<Vec<u8>, CoverError> {
-    let http = kachel_http::Config { roots: config.roots.clone() };
+    let http = kachel_http::Config { roots: config.roots.clone(), lookup: None };
     let limits = kachel_http::Limits { time: config.timeout, size: config.max_body };
     let answer = kachel_http::get(url, &[], limits, &http).map_err(cover_error)?;
     if answer.status != 200 {

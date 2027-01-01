@@ -1,0 +1,18 @@
+# {socket} is the socket of the shell (ADR 0031). The setting `lamp` names the plug at 192.168.1.20 (in `disk/`).
+ready: inspect --socket {socket} --json wait
+open_call: call --socket {socket} control toggle
+a_open: inspect --socket {socket} clock.advance by=300
+opened: inspect --socket {socket} --json tree surface=panel-1
+opened_requests: inspect --socket {socket} --json http.requests
+# A press switches the plug (id 1, a POST of the 8-byte body); a second press while it runs does nothing.
+click_on: inspect --socket {socket} click surface=panel-1 node=#control-lamp
+click_again: inspect --socket {socket} click surface=panel-1 node=#control-lamp
+a_toggle: inspect --socket {socket} clock.advance by=300
+toggled: inspect --socket {socket} --json tree surface=panel-1
+toggled_requests: inspect --socket {socket} --json http.requests
+# The control center closes; it opens again and asks again (id 2), which has no connection.
+close_call: call --socket {socket} control toggle
+reopen_call: call --socket {socket} control toggle
+a_reopen: inspect --socket {socket} clock.advance by=300
+reopened: inspect --socket {socket} --json tree surface=panel-1
+reopened_requests: inspect --socket {socket} --json http.requests

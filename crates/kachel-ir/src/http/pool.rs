@@ -144,11 +144,19 @@ impl Drop for Slot {
 mod tests {
     use super::*;
     use crate::http::Kind;
+    use kachel_http::Method;
     use std::sync::atomic::AtomicUsize;
     use std::time::{Duration, Instant};
 
     fn request(url: &str) -> Request {
-        Request { url: url.to_string(), headers: Vec::new(), time_ms: 1000, size: 1024 }
+        Request {
+            method: Method::Get,
+            url: url.to_string(),
+            headers: Vec::new(),
+            body: None,
+            time_ms: 1000,
+            size: 1024,
+        }
     }
 
     /// A pool whose runner records the requests in the air: their most at once, per host too, and the order of their starts.

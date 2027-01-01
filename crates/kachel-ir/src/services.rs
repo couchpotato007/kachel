@@ -2251,8 +2251,8 @@ pub fn proc_op<H: ServiceHost>(
     }
 }
 
-/// The operations of `std/http` (ADR 0125, #342). `get_raw` is an action: the request waits in the service, and its callback
-/// runs as a handler when its answer comes (the fake's `after_ms`, or a thread of the pool), unless its owner has ended.
+/// The operations of `std/http` (ADR 0125, #342, #343). `send_raw` is an action: the request waits in the service, and its
+/// callback runs as a handler when its answer comes (the fake's `after_ms`, or a thread of the pool), unless its owner has ended.
 pub fn http_op<H: ServiceHost>(
     h: &mut H,
     caller: Caller<'_>,
@@ -2260,14 +2260,16 @@ pub fn http_op<H: ServiceHost>(
     args: Vec<Owned>,
     span: Span,
 ) -> Result<Owned, Panic> {
-    let HttpOp::Get = op;
-    if let Some(panic) = action_in_computation(caller, "http.get", span) {
+    let HttpOp::Send = op;
+    let request = crate::http::request_of(&args);
+    // `get` is the `GET` of this action; the name of a refused call says which function it was.
+    let name = if request.method == kachel_http::Method::Get { "http.get" } else { "http.send" };
+    if let Some(panic) = action_in_computation(caller, name, span) {
         return Err(panic);
     }
-    let request = crate::http::request_of(&args);
-    let callback = args[5].clone();
+    let callback = args[8].clone();
     let owner = h.state().owner;
-    h.state().sched.borrow_mut().http_get(request, callback, span, owner);
+    h.state().sched.borrow_mut().http_send(request, callback, span, owner);
     Ok(words::owned_unit())
 }
 

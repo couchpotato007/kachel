@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use calloop::channel::Sender;
 use kachel_diag::Span;
+use kachel_http::Method;
 use kachel_rt::{array_new, array_words, str_get, str_new, type_info, Owned};
 use kachel_sema::Ty;
 
@@ -44,7 +45,7 @@ impl Kind {
     pub fn text(self) -> &'static str {
         match self {
             Kind::Invalid => "invalid request",
-            Kind::NotAllowed => "not allowed: only https, at most three redirects",
+            Kind::NotAllowed => kachel_http::SCHEMES,
             Kind::NoConnection => "no connection",
             Kind::NotTrusted => "certificate not trusted",
             Kind::TimedOut => "timed out",
@@ -54,11 +55,14 @@ impl Kind {
     }
 }
 
-/// A request of the program, its limits cut to the most (`MAX_TIME_MS`, `MAX_SIZE`).
+/// A request of the program, its limits cut to the most (`MAX_TIME_MS`, `MAX_SIZE`). `body` is the text that is sent (`None`
+/// for no body); its `Content-Type` is among the headers when the program did not give one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Request {
+    pub method: Method,
     pub url: String,
     pub headers: Vec<(String, String)>,
+    pub body: Option<String>,
     pub time_ms: i64,
     pub size: i64,
 }
@@ -77,13 +81,18 @@ pub struct Reply {
 impl Reply {
     /// A problem, with its code and text.
     pub fn failed(kind: Kind) -> Reply {
+        Reply::refused(kind, kind.text())
+    }
+
+    /// A problem with its own text: a refusal names its rule (`kachel_http::PLAIN_HTTP` and the like), never a query or a header.
+    pub fn refused(kind: Kind, text: &str) -> Reply {
         Reply {
             code: kind as i64,
             status: 0,
             names: Vec::new(),
             values: Vec::new(),
             body: String::new(),
-            text: kind.text().to_string(),
+            text: text.to_string(),
         }
     }
 
@@ -106,44 +115,47 @@ fn strings(items: &[String]) -> Owned {
     Owned::new(vec![array_new(Ty::Str, vec![true], words.len(), words)], type_info(&ty))
 }
 
-/// The request of the arguments of `get_raw`: the address, the header names and values, the time and the size.
+/// The request of the arguments of `send_raw`: the method code (0 is `GET`), the address, the header names and values, the
+/// body kind (0 none, 1 text, 2 JSON) and its text, the time and the size. A body adds its `Content-Type`, unless the program
+/// gave one of that name in any letter case.
 pub fn request_of(args: &[Owned]) -> Request {
-    let [url, names, values, time, size, _callback] = args else {
-        unreachable!("get_raw has six arguments");
+    let [method, url, names, values, kind, body, time, size, _callback] = args else {
+        unreachable!("send_raw has nine arguments");
     };
-    // SAFETY: each word is the one of its argument type (the signature of `get_raw`), a live object while `args` lives.
+    // SAFETY: each word is the one of its argument type (the signature of `send_raw`), a live object while `args` lives.
     let strings =
         |p: u64| -> Vec<String> { unsafe { array_words(p).iter().map(|&s| str_get(s).to_string()).collect() } };
     let names = strings(names.words()[0]);
     let values = strings(values.words()[0]);
+    let mut headers: Vec<(String, String)> = names.into_iter().zip(values).collect();
+    let body_kind = kind.words()[0] as i64;
+    let body = match body_kind {
+        0 => None,
+        _ => {
+            let content_type = if body_kind == 2 { "application/json" } else { "text/plain; charset=utf-8" };
+            if !headers.iter().any(|(name, _)| name.eq_ignore_ascii_case("content-type")) {
+                headers.push(("Content-Type".to_string(), content_type.to_string()));
+            }
+            Some(words::text_of(body).unwrap_or_default().to_string())
+        }
+    };
     Request {
+        method: Method::from_code(method.words()[0] as i64).unwrap_or(Method::Get),
         url: words::text_of(url).unwrap_or_default().to_string(),
-        headers: names.into_iter().zip(values).collect(),
+        headers,
+        body,
         time_ms: (time.words()[0] as i64).clamp(0, MAX_TIME_MS),
         size: (size.words()[0] as i64).clamp(0, MAX_SIZE),
     }
 }
 
-/// The kind of a code of the answer (1 to 7).
-fn kind_of_code(code: i64) -> Kind {
-    match code {
-        1 => Kind::Invalid,
-        2 => Kind::NotAllowed,
-        3 => Kind::NoConnection,
-        4 => Kind::NotTrusted,
-        5 => Kind::TimedOut,
-        6 => Kind::TooLarge,
-        _ => Kind::NotText,
-    }
-}
-
-/// The refusal of a request before anything is sent: the one rule of `kachel_http::check`, as a `Kind`.
-fn refusal(req: &Request) -> Option<Kind> {
+/// The refusal of a request before anything is sent: the one rule of `kachel_http::check`, as a `Reply` with its text.
+fn refusal(req: &Request) -> Option<Reply> {
     match kachel_http::check(&req.url, &req.headers) {
         Ok(()) => None,
-        Err(kachel_http::Failure::Invalid(_)) => Some(Kind::Invalid),
-        Err(kachel_http::Failure::NotAllowed(_)) => Some(Kind::NotAllowed),
-        Err(_) => Some(Kind::NoConnection),
+        Err(kachel_http::Failure::Invalid(_)) => Some(Reply::failed(Kind::Invalid)),
+        Err(kachel_http::Failure::NotAllowed(reason)) => Some(Reply::refused(Kind::NotAllowed, &reason)),
+        Err(_) => Some(Reply::failed(Kind::NoConnection)),
     }
 }
 
@@ -165,9 +177,12 @@ struct Pending {
     callback: Owned,
     span: Span,
     cancel: Arc<AtomicBool>,
-    /// What the inspector shows of the request: its address without the secrets, and the names of its headers.
+    /// What the inspector shows of the request: its method, its address without the secrets, the names of its headers, and
+    /// the size of its body (never the body).
+    method: Method,
     address: String,
     names: Vec<String>,
+    sent: Option<usize>,
     /// Whether the pool asks the network for it: its answer comes from a thread, and no timer stands for it.
     pooled: bool,
 }
@@ -175,10 +190,12 @@ struct Pending {
 /// An answered request, as the inspector keeps it: the newest last, the last `FINISHED_KEEP` of them.
 struct Finished {
     id: u64,
+    method: Method,
     address: String,
     names: Vec<String>,
+    sent: Option<usize>,
     status: Option<i64>,
-    problem: Option<&'static str>,
+    problem: Option<String>,
 }
 
 /// How many answered requests the inspector lists.
@@ -239,8 +256,8 @@ impl Service {
     }
 
     fn plan(&mut self, req: &Request) -> Plan {
-        if let Some(kind) = refusal(req) {
-            return Plan::Answer(Reply::failed(kind), 0);
+        if let Some(reply) = refusal(req) {
+            return Plan::Answer(reply, 0);
         }
         if let Some(fake) = &mut self.fake {
             let (reply, after) = fake.answer(req);
@@ -259,9 +276,17 @@ impl Service {
         let pending = self.requests.remove(&id)?;
         let (status, problem) = match reply.code {
             0 => (Some(reply.status), None),
-            code => (None, Some(kind_of_code(code).text())),
+            _ => (None, Some(reply.text.clone())),
         };
-        self.finished.push_back(Finished { id, address: pending.address, names: pending.names, status, problem });
+        self.finished.push_back(Finished {
+            id,
+            method: pending.method,
+            address: pending.address,
+            names: pending.names,
+            sent: pending.sent,
+            status,
+            problem,
+        });
         while self.finished.len() > FINISHED_KEEP {
             self.finished.pop_front();
         }
@@ -277,18 +302,24 @@ impl Service {
             .into_iter()
             .map(|(id, pending)| {
                 let state = if self.pool.is_running(*id) { "running" } else { "waiting" };
-                serde_json::json!({"id": id, "method": "GET", "address": pending.address, "headers": pending.names, "state": state})
+                let mut entry = serde_json::json!({"id": id, "method": pending.method.as_str(), "address": pending.address, "headers": pending.names, "state": state});
+                if let Some(sent) = pending.sent {
+                    entry["sent"] = sent.into();
+                }
+                entry
             })
             .collect();
         for done in &self.finished {
-            let mut entry =
-                serde_json::json!({"id": done.id, "method": "GET", "address": done.address, "headers": done.names});
+            let mut entry = serde_json::json!({"id": done.id, "method": done.method.as_str(), "address": done.address, "headers": done.names});
+            if let Some(sent) = done.sent {
+                entry["sent"] = sent.into();
+            }
             if let Some(status) = done.status {
                 entry["state"] = "answered".into();
                 entry["status"] = status.into();
-            } else if let Some(problem) = done.problem {
+            } else if let Some(problem) = &done.problem {
                 entry["state"] = "problem".into();
-                entry["problem"] = problem.into();
+                entry["problem"] = problem.clone().into();
             }
             out.push(entry);
         }
@@ -310,18 +341,30 @@ impl Service {
 }
 
 impl Sched {
-    /// The action of `get`: registers the request of `owner`, and has it answered (by the fake, by the pool, or refused).
-    pub(crate) fn http_get(&mut self, request: Request, callback: Owned, span: Span, owner: usize) {
+    /// The action of `get` and `send`: registers the request of `owner`, and has it answered (by the fake, by the pool, or refused).
+    pub(crate) fn http_send(&mut self, request: Request, callback: Owned, span: Span, owner: usize) {
         let id = self.http.next;
         self.http.next += 1;
         let cancel = Arc::new(AtomicBool::new(false));
         let address = kachel_http::shown(&request.url);
         let names = request.headers.iter().map(|(name, _)| name.clone()).collect();
+        let sent = request.body.as_ref().map(String::len);
         let plan = self.http.plan(&request);
         let pooled = matches!(plan, Plan::Pool);
-        self.http
-            .requests
-            .insert(id, Pending { owner, callback, span, cancel: Arc::clone(&cancel), address, names, pooled });
+        self.http.requests.insert(
+            id,
+            Pending {
+                owner,
+                callback,
+                span,
+                cancel: Arc::clone(&cancel),
+                method: request.method,
+                address,
+                names,
+                sent,
+                pooled,
+            },
+        );
         match plan {
             Plan::Answer(reply, after) => {
                 self.schedule(after, Action::HttpAnswer { id, reply });
@@ -335,7 +378,9 @@ impl Sched {
 pub fn real_runner() -> Runner {
     Arc::new(|request: &Request, cancel: &AtomicBool| {
         let limits = kachel_http::Limits::clamped(Duration::from_millis(request.time_ms as u64), request.size as u64);
-        match kachel_http::get_until(&request.url, &request.headers, limits, &kachel_http::Config::default(), cancel) {
+        let body = request.body.as_ref().map(String::as_bytes);
+        let config = kachel_http::Config::default();
+        match kachel_http::request(request.method, &request.url, &request.headers, body, limits, &config, cancel) {
             Ok(response) => match String::from_utf8(response.body) {
                 Ok(body) => {
                     let (names, values) = response.headers.into_iter().unzip();
@@ -343,14 +388,17 @@ pub fn real_runner() -> Runner {
                 }
                 Err(_) => Reply::failed(Kind::NotText),
             },
-            Err(failure) => Reply::failed(match failure {
-                kachel_http::Failure::Invalid(_) => Kind::Invalid,
-                kachel_http::Failure::NotAllowed(_) => Kind::NotAllowed,
-                kachel_http::Failure::NoConnection(_) => Kind::NoConnection,
-                kachel_http::Failure::NotTrusted(_) => Kind::NotTrusted,
-                kachel_http::Failure::TimedOut => Kind::TimedOut,
-                kachel_http::Failure::TooLarge => Kind::TooLarge,
-            }),
+            Err(failure) => match failure {
+                kachel_http::Failure::NotAllowed(reason) => Reply::refused(Kind::NotAllowed, &reason),
+                other => Reply::failed(match other {
+                    kachel_http::Failure::Invalid(_) => Kind::Invalid,
+                    kachel_http::Failure::NotAllowed(_) => Kind::NotAllowed,
+                    kachel_http::Failure::NoConnection(_) => Kind::NoConnection,
+                    kachel_http::Failure::NotTrusted(_) => Kind::NotTrusted,
+                    kachel_http::Failure::TimedOut => Kind::TimedOut,
+                    kachel_http::Failure::TooLarge => Kind::TooLarge,
+                }),
+            },
         }
     })
 }
@@ -367,7 +415,14 @@ mod tests {
         let (tx, _rx) = calloop::channel::channel();
         let runner: Runner = Arc::new(|_: &Request, _: &AtomicBool| Reply::failed(Kind::NoConnection));
         let url = format!("https://user:{PASSWORD}@h.test/x?key=KEY");
-        let request = Request { url: url.clone(), headers: Vec::new(), time_ms: 1000, size: 1000 };
+        let request = Request {
+            method: Method::Get,
+            url: url.clone(),
+            headers: Vec::new(),
+            body: None,
+            time_ms: 1000,
+            size: 1000,
+        };
         let mut headless = Service::new(tx.clone(), Arc::clone(&runner));
         match headless.plan(&request) {
             Plan::Answer(reply, _) => assert_eq!(reply.code, Kind::Invalid as i64),
@@ -401,8 +456,10 @@ mod tests {
             callback: callback(),
             span,
             cancel: Arc::clone(cancel),
+            method: Method::Get,
             address: "https://h.test/x".to_string(),
             names: Vec::new(),
+            sent: None,
             pooled: false,
         };
         svc.requests.insert(7, pending(3, &gone_cancel));

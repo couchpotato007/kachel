@@ -70,3 +70,42 @@ Claude, for review). Takes up the general client that ADR 0104, point 3, left op
   opens again as `panel-2`, the text shows the age, and the weather asks again: no connection, the value stays), `inspect/bar_weather_off`
   (the setting off: no `#weather` and no request), `inspect/http_weather` (the guide's program on a fake clock: the value, the age 30 and 40
   minutes, the problem changes nothing).
+
+## Built (#343)
+- **Decided** (Claude, for review): `send(method, url, headers, body, limits, callback)` with `Method` (`Post`, `Put`, `Patch`, `Delete`)
+  and `Body` (`NoBody`, `Text`, `Json`). `get` keeps its API and behaviour. One raw function, `send_raw`, serves both; its method
+  codes are 0 for `GET` and 1 to 4 for the others, its body kinds 0, 1 (text) and 2 (JSON). `Content-Type` is
+  `text/plain; charset=utf-8` or `application/json` unless the program gave one (any letter case).
+- **Decided**: one call is one request, with a new agent per hop, so no connection is reused and nothing is repeated. Only a `GET`
+  follows redirects; any other method gets its 3xx answer as `Ok`.
+- **Decided**: the home network is `kachel_http::home_network(ip)`, with the edges of each range tested on both sides. An address
+  that is literal is checked in `check`, before anything is sent. A name is looked up once per hop by `Resolve`, which keeps only
+  the home addresses for `http`, and the client connects to exactly those. A name with none is `NotAllowed` and no socket is
+  opened. The lookup is a function in `Config` (`None` is the system resolver, with the time limit), so the tests give their own
+  answers; the resolved address, not the name, decides, also after a redirect.
+- **Decided**: a refusal names its rule in its text: "plain http reaches only this machine and the home network", "only https and
+  http are allowed", "a redirect from https to http", "too many redirects". The other kinds keep their texts. Headers go only to the
+  same scheme, host and port as the first address; `host_and_port` takes 80 for `http` and 443 for `https`.
+- **Decided**: the body is treated as a header: no log, no problem text, no inspector answer has its text. The log and the inspector
+  show `sent: BYTES`. The inspector shows the real method.
+- **Decided**: the fake takes all five methods; an optional `sent` makes an answer match only that body, and an optional `address`
+  is checked against `home_network` for an `http` request. The turns are kept per method, address and body.
+- **Decided**: the `Content-Type` that the program did not give is one of the header names in the log and the inspector, since the
+  client sends it.
+- **Open** (for review): no limit is set on the size of a request body; the limits of #342 cover the answers only.
+- **Decided**: the guide says that a sent request may have had its effect when it ends as `TimedOut` or `NoConnection`, or when its owner
+  ended, and that the program decides whether to ask again. A request still waiting in the pool is not sent when its owner ends.
+- **Demo**: `examples/bar/lamp.kl`, a tile "Lamp" in the control center for a Shelly plug (`Switch.GetStatus`, `Switch.Toggle`), shown
+  when the setting `lamp` (in the settings file only, default empty) is not empty. It asks when the control center opens; On, Off or
+  No connection; a press while a request runs, or before the state is known, does nothing.
+- **Tests**: `crates/kachel-http` (the home network table, the check of the addresses, `host_and_port`, and in `tests/client.rs` the
+  methods and bodies on a plain server, no retry, no redirect for a POST, the DNS cases with a replaced lookup, and the redirects over
+  the schemes); `crates/kachel-ir/src/http/fake.rs` (bodies, turns per method, the address check, the file's checks);
+  `crates/kachel-cli/tests/http_secrets.rs` (bodies, a token header and an `http` address); golden `run/http_send` (the five methods and
+  their bodies, the refusals, with the fake), `inspect/http_home` (the guide's program on a fake file system), `inspect/bar_lamp` and
+  `inspect/bar_lamp_off`.
+- **Stuck, to decide by the user**: the golden cases `run/http` (its "plain" line, `http://plain.test/x`, is now "no connection", since a name
+  with no address counts as at home) and `run/http_fake_unknown` (the list of fields in the unknown-field error has `sent` and `address`
+  now) need their `stdout` changed. Neither expectation is changed here.
+- **Found**: a record field cannot be named `state` (a keyword), so Home Assistant's `state` is read by its text, not by `json.decode`.
+

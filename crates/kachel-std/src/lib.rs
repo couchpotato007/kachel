@@ -113,13 +113,14 @@ pub enum ProcOp {
     Spawn,
 }
 
-/// The operations of `std/http` (ADR 0125, #342). `get_raw` is an action: it asks the address and calls the callback
+/// The operations of `std/http` (ADR 0125, #342, #343). `send_raw` is an action: it sends the request and calls the callback
 /// as a handler, with the code of the answer (0 for an answer, else the number of the `Kind`), its status, its headers
 /// as two arrays, its body, and the text of a problem.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum HttpOp {
-    /// `get_raw(url, names, values, time, size, callback)`: a `GET` of `url` with the headers, within the limits.
-    Get,
+    /// `send_raw(method, url, names, values, body_kind, body, time, size, callback)`: a request of `method` (0 is `GET`,
+    /// 1 to 4 are `POST`, `PUT`, `PATCH` and `DELETE`) to `url` with the headers and the body, within the limits.
+    Send,
 }
 
 /// The operations of `kachel/media` (ADR 0104, #274). `cover_raw` is a source: the picture of an address, as a path, or
@@ -1225,11 +1226,11 @@ pub const INTRINSICS: &[Intrinsic] = &[
     },
     Intrinsic {
         package: "std/http",
-        name: "get_raw",
-        signature: "fn(string, [string], [string], Duration, int, fn(int, int, [string], [string], string, string) -> ()) -> ()",
-        native: Native::Http(HttpOp::Get),
+        name: "send_raw",
+        signature: "fn(int, string, [string], [string], int, string, Duration, int, fn(int, int, [string], [string], string, string) -> ()) -> ()",
+        native: Native::Http(HttpOp::Send),
         public: false,
-        doc: "The action of `get`: asks the address with its headers within the limits, and calls the callback once with the answer (code 0) or the problem (codes 1 to 7, in the order of `Kind`), as a handler (ADR 0125, #342).",
+        doc: "The action of `get` and `send`: sends the request (method 0 is GET; body kind 0 is none, 1 text, 2 JSON) within the limits, and calls the callback once with the answer (code 0) or the problem (codes 1 to 7, in the order of `Kind`), as a handler (ADR 0125, #342, #343).",
     },
     Intrinsic {
         package: "kachel/media",

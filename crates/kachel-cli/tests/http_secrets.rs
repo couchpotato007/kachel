@@ -10,8 +10,8 @@ use std::process::Command;
 use common::live::Live;
 use serde_json::json;
 
-const SECRETS: [&str; 6] =
-    ["KEY-SECRET", "FRAG-SECRET", "HEADER-SECRET", "USER-SECRET", "MISSING-SECRET", "PANIC-SECRET"];
+const SECRETS: [&str; 7] =
+    ["KEY-SECRET", "FRAG-SECRET", "HEADER-SECRET", "USER-SECRET", "MISSING-SECRET", "PANIC-SECRET", "BODY-SECRET"];
 
 #[test]
 fn a_secret_of_a_request_is_in_no_output_of_a_run() {
@@ -24,6 +24,8 @@ pub fn main()
   http.get("https://user:USER-SECRET@refused.test/x", [], http.limits(), fn(r) show("refused", r) end)
   http.get("https://missing.test/x?key=MISSING-SECRET", [], http.limits(), fn(r) show("missing", r) end)
   http.get("https://weather.test/now?key=PANIC-SECRET", [], http.limits(), fn(r) panic("the callback of the answer") end)
+  http.send(http.Post, "https://weather.test/set?key=KEY-SECRET#FRAG-SECRET", [{name = "X-Token", value = "HEADER-SECRET"}], http.Text("BODY-SECRET"), http.limits(), fn(r) show("sent", r) end)
+  http.send(http.Put, "http://192.168.1.20/set?key=KEY-SECRET", [{name = "X-Token", value = "HEADER-SECRET"}], http.Json("\{\"token\": \"BODY-SECRET\"}"), http.limits(), fn(r) show("lan", r) end)
   print("started")
 end
 
@@ -36,7 +38,9 @@ end
 "#;
     fs::write(dir.join("main.kl"), program).expect("the program can be written");
     let fake = r#"{"answers": [
-  {"method": "GET", "url": "https://weather.test/now?key=KEY-SECRET#FRAG-SECRET", "status": 200, "body": "{}", "after_ms": 0}
+  {"method": "GET", "url": "https://weather.test/now?key=KEY-SECRET#FRAG-SECRET", "status": 200, "body": "{}", "after_ms": 0},
+  {"method": "POST", "url": "https://weather.test/set?key=KEY-SECRET#FRAG-SECRET", "sent": "BODY-SECRET", "status": 200, "body": "ok", "after_ms": 0},
+  {"method": "PUT", "url": "http://192.168.1.20/set?key=KEY-SECRET", "sent": "{\"token\": \"BODY-SECRET\"}", "address": "192.168.1.20", "status": 200, "body": "ok", "after_ms": 0}
 ]}"#;
     fs::write(dir.join("http.json"), fake).expect("the fake can be written");
 
@@ -54,6 +58,10 @@ end
 
     // The run did what the test needs: one answer, the problems and the refusal, and the panic of the callback.
     assert!(stdout.contains("ok 200 {}"), "the answer is not in the output: {stdout}");
+    assert!(
+        stdout.contains("sent 200 ok") && stdout.contains("lan 200 ok"),
+        "the answers to the bodies are not in the output: {stdout}"
+    );
     assert!(stdout.contains("refused problem: invalid request"), "the refusal is not in the output: {stdout}");
     assert!(stdout.contains("missing problem: no connection"), "the problem is not in the output: {stdout}");
     assert!(log.contains("https://weather.test/now?..."), "the log does not show the address without the query: {log}");
@@ -73,6 +81,7 @@ component Bar()
   http.get("https://user:USER-SECRET@refused.test/x", [], http.limits(), fn(r) show("refused", r) end)
   http.get("https://missing.test/x?key=MISSING-SECRET", [], http.limits(), fn(r) show("missing", r) end)
   http.get("https://weather.test/now?key=PANIC-SECRET", [], http.limits(), fn(r) panic("the callback of the answer") end)
+  http.send(http.Post, "https://weather.test/set?key=KEY-SECRET#FRAG-SECRET", [{name = "X-Token", value = "HEADER-SECRET"}], http.Text("BODY-SECRET"), http.limits(), fn(r) show("sent", r) end)
   Text { id = "label", text = "bar" }
 end
 
