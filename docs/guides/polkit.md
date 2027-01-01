@@ -1,9 +1,9 @@
 # Polkit
 
 `kachel/polkit` is the agent of polkit for the session: a program that needs administrator rights asks polkit, and polkit asks this
-agent for the password. The package shows nothing itself. The program shows the question (what is asked for, and by which program)
-and answers it with the password or cancels it (ADR 0121, #351). The answer goes to polkit's helper, straight from the program's
-typed field, and nothing else holds it.
+agent for the password. The package shows nothing itself. The program shows the question (what is asked for, by which program, for
+which account, and what the helper asks for now), and answers it or cancels it (ADR 0121, #351, #352). The answer goes to polkit's
+helper, straight from the program's typed field, and nothing else holds it.
 
 ## The functions
 
@@ -15,15 +15,41 @@ typed field, and nothing else holds it.
   not pushed out), `Missing` (no session, or polkit is not on the bus), `NotAllowed`, `TimedOut` or `Refused`.
 - `question(): Option[Question]`: the question that is shown, the first of the open ones. Its fields: `id`, `message` (what is asked
   for), `action` (polkit's action id), `program` (the name of the asking process, or empty), `user` (whose password is asked for: the
-  own user when it is among the identities, else the first one, which is root), `prompt` (the helper's prompt, empty until it
-  comes), `error` (the last problem with the password, or empty), `note` (the helper's information, or empty), `busy` (the helper
-  checks the password now) and `waiting` (how many questions wait behind it).
-- `answer(id, password): Option[Problem]`: gives the password to the helper for question `id`. It returns `None` when the answer is
-  sent. Otherwise it returns the problem that refuses it: `Missing` when there is no helper, `Refused` when no prompt is open, the
-  password is being checked, or the password has a line end or a NUL. The result comes later, in the question: a right password ends
-  the question, and a wrong one keeps it open with `error` set, so the user can try again. After three wrong passwords the question
-  ends as failed.
+  account the helper is started for, at first the own user when it is among the identities, else the first one, which is root),
+  `users` (the accounts that polkit named: a `User` with `uid`, `name` and `label`; the own account comes first when it is among
+  them), `step` (what the helper asks for now, see below), `error` (the last problem with the password, or empty), `note` (the
+  helper's information, or empty), `busy` (the helper checks the answer now) and `waiting` (how many questions wait behind it).
+- `choose(id, uid): Option[Problem]`: asks for the account `uid` of question `id` instead. The helper that runs now ends, and a new
+  one starts for that account; the error, the note and the count of wrong passwords start again. It returns `None` when it starts,
+  and `Refused` ("polkit did not name this account") for an account that polkit did not name. It works in any step, also while the
+  helper waits for a fingerprint.
+- `answer(id, password): Option[Problem]`: gives the answer to the helper's open prompt of question `id`: the password, or a code
+  that is shown as typed. It returns `None` when the answer is sent. Otherwise it returns the problem that refuses it: `Missing` when
+  there is no helper, `Refused` when no prompt is open, the answer is being checked, or the answer has a line end or a NUL. The
+  result comes later, in the question: a right answer goes on (to the next prompt, or ends the question), and a wrong one keeps it
+  open with `error` set, so the user can try again. After three wrong passwords the question ends as failed.
 - `cancel(id)`: ends the question: polkit gets `Cancelled`, and the helper's conversation is stopped.
+
+## The steps of the helper
+
+`step` is what the helper asks for now, a `Step` with the helper's text:
+
+- `Secret(text)`: a prompt with hidden input, for a password. Show a `TextField` with `secret = true`.
+- `Shown(text)`: a prompt with shown input, for a code. Show a `TextField` that is not secret. The answer is still a secret of the
+  program: the package keeps it nowhere else.
+- `Wait(text)`: no prompt, so no field: the helper says what to do (a fingerprint: "Place your finger on the reader"). The text is ""
+  before the helper says anything. The step can end without an answer of the user: a fingerprint that is read ends the question by
+  the helper's own success.
+
+A question can have several prompts in a row (a password, then a code); each prompt takes its own answer. An answer without an open
+prompt is refused. An error and a note of the helper (`error`, `note`) are shown until the user's next answer or the choice of another
+account; they never take the question off the screen. A text of the helper is one line: control characters become spaces, and it is
+cut at 300 characters.
+
+Polkit's own stack decides the order: a fingerprint that fails may go on to the password in the same conversation, with the error
+and the note shown before the password prompt.
+
+The real fingerprint reader was not checked on real hardware: its steps are tested with the stand-in of the helper only.
 
 ## The helper
 
@@ -37,6 +63,12 @@ answer; a wrong password starts a new conversation for the next try.
 
 For tests, `KACHEL_POLKIT_HELPER=PATH` names a stand-in: a socket, or else a program. A headless run talks to no helper unless that
 variable names one, so a test never answers a real question.
+
+## Accounts
+
+With one account the dialog has nothing to choose. When polkit names several (for example the own account and root), `users`
+lists them, and `choose(id, uid)` starts the helper for another one. Show the list only when `len(users) > 1`, and clear the typed
+field when the account changes: the text was typed for the other one.
 
 ## A dialog
 
@@ -90,14 +122,12 @@ end
 ```
 
 The password is the text of a `TextField` with `secret = true`, handed to `answer` in the click. The package keeps it in no state, no
-log and no problem text. The program keeps it only in its typed field, which it clears after each answer, as the example does.
+log and no problem text. The program keeps it only in its typed field, which it clears after each answer.
 
 ## What is not here
 
-- Choosing among several identities (accounts) and more steps of the helper (a code after the password, a fingerprint, a text that
-  the helper shows): the next ticket of M17 (#352).
-- The helper itself was not run on a real machine: the protocol is the one of polkit's source (ADR 0121, "Built (#351)"); the tests
-  use stand-ins.
+- The helper itself was not run on a real machine: the protocol is the one of polkit's source (ADR 0121, "Built (#351)" and
+  "Built (#352)"); the tests use stand-ins. A real fingerprint reader is not checked on real hardware.
 - The password as Kachel holds it is the program's string: the runtime owns it, so Kachel cannot overwrite it. The native copy that is
   written to the helper is overwritten after the write. The program's own copy of the password is freed when the runtime drops it, not
   overwritten.
