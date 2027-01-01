@@ -1600,7 +1600,7 @@ pub fn start(): ()
   -- has answered them already, and their callbacks are not kept); the handler is forgotten, and the old registration is undone.
   -- `on_question` registers again. The notes are due by one rule, followed by `shell.on_change` and checked once here.
   end_all(denied("UserCanceled"))
-  on_handler = None
+  handler = 0
   drop_agent()
   notes = array.map(notes, unsent_of)
   shell.on_change(note_inputs, check_notes)
@@ -1866,7 +1866,10 @@ type Asking = {id: int, answer: fn(Result[[dbus.Value], dbus.Error]) -> ()}
 
 state asked: [Asked] = []
 state replies: [Asking] = []
-state on_handler: Option[fn(Question) -> ()] = None
+-- The number of the handler that gets the questions, 0 without one. The function itself is kept by `shell.on_change`, not in a
+-- state: a state that holds a function makes every reload of the shell wait for the compiler (ADR 0110, point 2).
+state handler: int = 0
+state handler_seq: int = 0
 state open_id: int = 0
 state agent_reg: int = 0
 state agent_owner: string = ""
@@ -1946,10 +1949,7 @@ fn eap_of(conn: dbus.Value): [string]
 end
 
 fn has_handler(): bool
-  match on_handler
-    Some(_) => true
-    None => false
-  end
+  handler != 0
 end
 
 --- The text of the first `len` characters of `s`.
@@ -2114,13 +2114,13 @@ end
 fn open_next()
   if len(asked) > 0 and asked[0].q.id != open_id then
     open_id = asked[0].q.id
-    show(asked[0].q)
   end
 end
 
-fn show(q: Question)
-  match on_handler
-    Some(f) => f(q)
+--- Gives the open question to the handler `f`.
+fn give(f: fn(Question) -> ())
+  match question()
+    Some(q) => f(q)
     None => ()
   end
 end
@@ -2285,16 +2285,20 @@ fn agent_gone()
   end_all(denied("NoSecrets"))
 end
 
---- Calls `f` with each question, once, when it becomes the open one. A second call replaces `f`. Before `start` it does nothing.
+--- Calls `f` with each question, once, when it becomes the open one and the running handler has ended. A second call replaces
+--- `f`. Call it in `main`, after `start`.
 pub fn on_question(f: fn(Question) -> ()): ()
-  on_handler = Some(f)
+  let n = handler_seq + 1
+  handler_seq = n
+  handler = n
+  shell.on_change(fn() open_id end, fn(_) if handler == n then give(f) end end)
   want_agent()
 end
 
 --- Stops the questions: the open ones are refused, and the agent is unregistered.
 pub fn stop_questions(): ()
   end_all(denied("UserCanceled"))
-  on_handler = None
+  handler = 0
   drop_agent()
 end
 

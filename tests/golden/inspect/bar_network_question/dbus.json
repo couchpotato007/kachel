@@ -875,6 +875,272 @@
    }
   },
   {
+   "after_ms": 40000,
+   "call": {
+    "bus": "system",
+    "path": "/org/freedesktop/NetworkManager/SecretAgent",
+    "interface": "org.freedesktop.NetworkManager.SecretAgent",
+    "method": "GetSecrets",
+    "args": [
+     {
+      "Dict": [
+       "s",
+       "a{sv}",
+       [
+        [
+         {
+          "Str": "connection"
+         },
+         {
+          "Dict": [
+           "s",
+           "v",
+           [
+            [
+             {
+              "Str": "id"
+             },
+             {
+              "Variant": {
+               "Variant": {
+                "Str": "Home"
+               }
+              }
+             }
+            ],
+            [
+             {
+              "Str": "type"
+             },
+             {
+              "Variant": {
+               "Variant": {
+                "Str": "802-11-wireless"
+               }
+              }
+             }
+            ]
+           ]
+          ]
+         }
+        ],
+        [
+         {
+          "Str": "802-11-wireless"
+         },
+         {
+          "Dict": [
+           "s",
+           "v",
+           [
+            [
+             {
+              "Str": "ssid"
+             },
+             {
+              "Variant": {
+               "Variant": {
+                "Bytes": "SG9tZQ=="
+               }
+              }
+             }
+            ]
+           ]
+          ]
+         }
+        ],
+        [
+         {
+          "Str": "802-11-wireless-security"
+         },
+         {
+          "Dict": [
+           "s",
+           "v",
+           [
+            [
+             {
+              "Str": "key-mgmt"
+             },
+             {
+              "Variant": {
+               "Variant": {
+                "Str": "wpa-psk"
+               }
+              }
+             }
+            ],
+            [
+             {
+              "Str": "psk-flags"
+             },
+             {
+              "Variant": {
+               "Variant": {
+                "UInt32": 0
+               }
+              }
+             }
+            ]
+           ]
+          ]
+         }
+        ]
+       ]
+      ]
+     },
+     {
+      "Path": "/org/freedesktop/NetworkManager/Settings/6"
+     },
+     {
+      "Str": "802-11-wireless-security"
+     },
+     {
+      "Array": [
+       "s",
+       []
+      ]
+     },
+     {
+      "UInt32": 2
+     }
+    ]
+   }
+  },
+  {
+   "after_ms": 60000,
+   "call": {
+    "bus": "system",
+    "path": "/org/freedesktop/NetworkManager/SecretAgent",
+    "interface": "org.freedesktop.NetworkManager.SecretAgent",
+    "method": "GetSecrets",
+    "args": [
+     {
+      "Dict": [
+       "s",
+       "a{sv}",
+       [
+        [
+         {
+          "Str": "connection"
+         },
+         {
+          "Dict": [
+           "s",
+           "v",
+           [
+            [
+             {
+              "Str": "id"
+             },
+             {
+              "Variant": {
+               "Variant": {
+                "Str": "Home"
+               }
+              }
+             }
+            ],
+            [
+             {
+              "Str": "type"
+             },
+             {
+              "Variant": {
+               "Variant": {
+                "Str": "802-11-wireless"
+               }
+              }
+             }
+            ]
+           ]
+          ]
+         }
+        ],
+        [
+         {
+          "Str": "802-11-wireless"
+         },
+         {
+          "Dict": [
+           "s",
+           "v",
+           [
+            [
+             {
+              "Str": "ssid"
+             },
+             {
+              "Variant": {
+               "Variant": {
+                "Bytes": "SG9tZQ=="
+               }
+              }
+             }
+            ]
+           ]
+          ]
+         }
+        ],
+        [
+         {
+          "Str": "802-11-wireless-security"
+         },
+         {
+          "Dict": [
+           "s",
+           "v",
+           [
+            [
+             {
+              "Str": "key-mgmt"
+             },
+             {
+              "Variant": {
+               "Variant": {
+                "Str": "wpa-psk"
+               }
+              }
+             }
+            ],
+            [
+             {
+              "Str": "psk-flags"
+             },
+             {
+              "Variant": {
+               "Variant": {
+                "UInt32": 0
+               }
+              }
+             }
+            ]
+           ]
+          ]
+         }
+        ]
+       ]
+      ]
+     },
+     {
+      "Path": "/org/freedesktop/NetworkManager/Settings/6"
+     },
+     {
+      "Str": "802-11-wireless-security"
+     },
+     {
+      "Array": [
+       "s",
+       []
+      ]
+     },
+     {
+      "UInt32": 2
+     }
+    ]
+   }
+  },
+  {
    "set": {
     "service": "org.freedesktop.NetworkManager",
     "path": "/org/freedesktop/NetworkManager/AccessPoints/3",

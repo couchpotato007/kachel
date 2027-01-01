@@ -34,3 +34,21 @@ close: inspect --socket {socket} click surface=bar-DP-1 node=#control-button
 adv5: inspect --socket {socket} clock.advance by=300
 closed: ! inspect --socket {socket} --json tree surface=panel-1
 refused_log: inspect --socket {socket} --json fake.log service=dbus match=DbusReply
+# Home asks again at 40 s: "Ask every time" moves the mark, and Enter in the field connects. At 60 s Escape refuses; the panel stays.
+adv6: inspect --socket {socket} clock.advance by=19000
+k_ask: inspect --socket {socket} click surface=panel-2 node=#network-question-ask
+k_save_label: inspect --socket {socket} --json find surface=panel-2 id=network-question-save-label
+k_ask_label: inspect --socket {socket} --json find surface=panel-2 id=network-question-ask-label
+k_field: inspect --socket {socket} click surface=panel-2 node=#network-question-field-0
+k_type: inspect --socket {socket} type surface=panel-2 text=made-up-enter-5
+k_enter: inspect --socket {socket} key surface=panel-2 key=Return
+adv7: inspect --socket {socket} clock.advance by=100
+k_gone: inspect --socket {socket} --json find surface=panel-2 id=network-question
+enter_log: inspect --socket {socket} --json fake.log service=dbus match=DbusReply
+adv8: inspect --socket {socket} clock.advance by=21000
+e_subject: inspect --socket {socket} --json find surface=panel-2 id=network-question-subject
+e_escape: inspect --socket {socket} key surface=panel-2 key=Escape
+adv9: inspect --socket {socket} clock.advance by=100
+e_gone: inspect --socket {socket} --json find surface=panel-2 id=network-question
+e_panel: inspect --socket {socket} --json find surface=panel-2 id=network-details
+escape_log: inspect --socket {socket} --json fake.log service=dbus match=DbusReply

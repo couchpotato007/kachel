@@ -64,3 +64,38 @@ $ inspect --socket {socket} --json tree surface=panel-1
 exit 1
 $ inspect --socket {socket} --json fake.log service=dbus match=DbusReply
 [{"DbusReply":{"bus":"System","sender":":1.100","path":"/org/freedesktop/NetworkManager/SecretAgent","interface":"org.freedesktop.NetworkManager.SecretAgent","method":"GetSecrets","values":[{"Dict":["s","a{sv}",[[{"Str":"802-11-wireless-security"},{"Dict":["s","v",[[{"Str":"psk"},{"Variant":{"Str":"made-up-wrong-3"}}]]]}]]]}]}},{"DbusReply":{"bus":"System","sender":":1.100","path":"/org/freedesktop/NetworkManager/SecretAgent","interface":"org.freedesktop.NetworkManager.SecretAgent","method":"GetSecrets","error":{"name":"org.freedesktop.NetworkManager.SecretAgent.UserCanceled","message":""}}}]
+$ inspect --socket {socket} clock.advance by=19000
+advanced 19000
+$ inspect --socket {socket} click surface=panel-2 node=#network-question-ask
+clicked 0/0/0/0/0/0/3/1/0
+$ inspect --socket {socket} --json find surface=panel-2 id=network-question-save-label
+{"matches":[{"surface":"panel-2","path":"0/0/0/0/0/0/3/0/0/0","type":"Text","id":"network-question-save-label","text":"Save"}],"revision":7}
+$ inspect --socket {socket} --json find surface=panel-2 id=network-question-ask-label
+{"matches":[{"surface":"panel-2","path":"0/0/0/0/0/0/3/1/0/0","type":"Text","id":"network-question-ask-label","text":"* Ask every time"}],"revision":7}
+$ inspect --socket {socket} click surface=panel-2 node=#network-question-field-0
+clicked nothing
+$ inspect --socket {socket} type surface=panel-2 text=made-up-enter-5
+text "•••••••••••••••"
+cursor 15
+$ inspect --socket {socket} key surface=panel-2 key=Return
+{"handled_by":"0/0/0/0/0/0/2/0/1","focused":"0/0/0/0/0/0/2/0/1","scrolled":null}
+$ inspect --socket {socket} clock.advance by=100
+advanced 100
+$ inspect --socket {socket} --json find surface=panel-2 id=network-question
+{"matches":[],"revision":8}
+$ inspect --socket {socket} --json fake.log service=dbus match=DbusReply
+[{"DbusReply":{"bus":"System","sender":":1.100","path":"/org/freedesktop/NetworkManager/SecretAgent","interface":"org.freedesktop.NetworkManager.SecretAgent","method":"GetSecrets","values":[{"Dict":["s","a{sv}",[[{"Str":"802-11-wireless-security"},{"Dict":["s","v",[[{"Str":"psk"},{"Variant":{"Str":"made-up-wrong-3"}}]]]}]]]}]}},{"DbusReply":{"bus":"System","sender":":1.100","path":"/org/freedesktop/NetworkManager/SecretAgent","interface":"org.freedesktop.NetworkManager.SecretAgent","method":"GetSecrets","error":{"name":"org.freedesktop.NetworkManager.SecretAgent.UserCanceled","message":""}}},{"DbusReply":{"bus":"System","sender":":1.100","path":"/org/freedesktop/NetworkManager/SecretAgent","interface":"org.freedesktop.NetworkManager.SecretAgent","method":"GetSecrets","values":[{"Dict":["s","a{sv}",[[{"Str":"802-11-wireless-security"},{"Dict":["s","v",[[{"Str":"psk"},{"Variant":{"Str":"made-up-enter-5"}}]]]}]]]}]}}]
+$ inspect --socket {socket} clock.advance by=21000
+advanced 21000
+$ inspect --socket {socket} --json find surface=panel-2 id=network-question-subject
+{"matches":[{"surface":"panel-2","path":"0/0/0/0/0/0/0","type":"Text","id":"network-question-subject","text":"Home"}],"revision":9}
+$ inspect --socket {socket} key surface=panel-2 key=Escape
+{"handled_by":"0","focused":"0/0/0/0/0/0/2/0/1","scrolled":null}
+$ inspect --socket {socket} clock.advance by=100
+advanced 100
+$ inspect --socket {socket} --json find surface=panel-2 id=network-question
+{"matches":[],"revision":10}
+$ inspect --socket {socket} --json find surface=panel-2 id=network-details
+{"matches":[{"surface":"panel-2","path":"0/0/0/0/3/0","type":"Column","id":"network-details"}],"revision":10}
+$ inspect --socket {socket} --json fake.log service=dbus match=DbusReply
+[{"DbusReply":{"bus":"System","sender":":1.100","path":"/org/freedesktop/NetworkManager/SecretAgent","interface":"org.freedesktop.NetworkManager.SecretAgent","method":"GetSecrets","values":[{"Dict":["s","a{sv}",[[{"Str":"802-11-wireless-security"},{"Dict":["s","v",[[{"Str":"psk"},{"Variant":{"Str":"made-up-wrong-3"}}]]]}]]]}]}},{"DbusReply":{"bus":"System","sender":":1.100","path":"/org/freedesktop/NetworkManager/SecretAgent","interface":"org.freedesktop.NetworkManager.SecretAgent","method":"GetSecrets","error":{"name":"org.freedesktop.NetworkManager.SecretAgent.UserCanceled","message":""}}},{"DbusReply":{"bus":"System","sender":":1.100","path":"/org/freedesktop/NetworkManager/SecretAgent","interface":"org.freedesktop.NetworkManager.SecretAgent","method":"GetSecrets","values":[{"Dict":["s","a{sv}",[[{"Str":"802-11-wireless-security"},{"Dict":["s","v",[[{"Str":"psk"},{"Variant":{"Str":"made-up-enter-5"}}]]]}]]]}]}},{"DbusReply":{"bus":"System","sender":":1.100","path":"/org/freedesktop/NetworkManager/SecretAgent","interface":"org.freedesktop.NetworkManager.SecretAgent","method":"GetSecrets","error":{"name":"org.freedesktop.NetworkManager.SecretAgent.UserCanceled","message":""}}}]

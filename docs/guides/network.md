@@ -116,7 +116,8 @@ cable has no signal and no band.
 ## Questions for a password
 
 NetworkManager asks its secret agent for a secret when a saved connection lacks it, or when its last one was wrong. The program is
-that agent when it calls `on_question(f)` after `start()`: `f` runs once for each question, when the question is the open one.
+that agent when it calls `on_question(f)` after `start()`, in `main`: `f` runs once for each question, when the question is the open
+one and the running handler has ended.
 Without `on_question` no agent is registered. A second call replaces `f`; `stop_questions()` refuses the open questions and
 unregisters the agent.
 

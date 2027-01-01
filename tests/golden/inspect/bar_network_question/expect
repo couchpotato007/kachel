@@ -35,3 +35,17 @@ step:o_field2 . matches = []
 # f: a click outside the panel closes it: the question is refused (UserCanceled), and the panel is gone.
 step:closed . error.code = -32602
 step:refused_log . [1].DbusReply.error.name = "org.freedesktop.NetworkManager.SecretAgent.UserCanceled"
+
+# g: Home asks again at 40 s, and the panel opens by itself once more. "Ask every time" takes the mark from "Save"; Enter in the
+# field connects: the question is gone, and the answer is no error.
+step:k_save_label . matches[0].text = "Save"
+step:k_ask_label . matches[0].text = "* Ask every time"
+step:k_gone . matches = []
+step:enter_log . [2].DbusReply.method = "GetSecrets"
+step:enter_log . [2].DbusReply.error = absent
+
+# h: Escape refuses the question at 60 s; the panel stays open.
+step:e_subject . matches[0].text = "Home"
+step:e_gone . matches = []
+step:e_panel . matches[0].id = "network-details"
+step:escape_log . [3].DbusReply.error.name = "org.freedesktop.NetworkManager.SecretAgent.UserCanceled"
