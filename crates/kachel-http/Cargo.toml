@@ -1,0 +1,16 @@
+[package]
+name = "kachel-http"
+version = "0.1.0"
+edition = "2021"
+
+# The `https` client of `std/http` (#342, ADR 0125), and of the covers of `kachel/media` (ADR 0104). Its own crate, so that
+# the client builds and tests alone. Same roots, provider and options as `kachel-cover` had them.
+[dependencies]
+# Only the bundled web roots and rustls; the proxies, cookies and platform verifier are off. The provider is ring, given
+# in the TLS config (no process-wide install).
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+
+[dev-dependencies]
+# The local TLS server of tests/client.rs: a certificate made in the test, served with the provider of ureq.
+rcgen = { version = "0.13", default-features = false, features = ["ring", "pem"] }

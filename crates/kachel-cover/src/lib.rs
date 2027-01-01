@@ -1,16 +1,14 @@
 //! The covers of the media players (ADR 0104, #274): a picture at an `https` address is loaded once into a cache of the
 //! user, and only a PNG or a JPEG that `kachel-image` decodes is kept. Blocking: the caller runs it on its own thread.
 //!
-//! The client has no cookies, no referrer and no proxy from the environment; it sends `User-Agent: kachel` and nothing
-//! about the user or the machine. Redirects are followed here, not by the client, so that every target is checked.
+//! The web client is `kachel-http` (ADR 0125): no cookies, no referrer, no proxy from the environment, and
+//! `User-Agent: kachel`; its redirects are checked there, at most 3, each one `https`.
 
 mod cache;
 
-use std::io::{self, Read};
 use std::path::PathBuf;
-use std::sync::Arc;
-use std::time::{Duration, Instant};
-use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
+use std::time::Duration;
+use ureq::tls::RootCerts;
 
 /// The most bytes of a picture that is loaded (counted while reading).
 pub const MAX_BODY: u64 = 4 << 20;
@@ -18,8 +16,6 @@ pub const MAX_BODY: u64 = 4 << 20;
 pub const TIMEOUT: Duration = Duration::from_secs(10);
 /// The largest side of a picture in pixels; a picture with a larger header is refused before it is decoded.
 pub const MAX_SIDE: u32 = 4096;
-/// The most redirects that are followed.
-pub const MAX_REDIRECTS: u32 = 3;
 /// The most files of the cache, and the most bytes of them (the ones used longest ago go first).
 pub const MAX_FILES: usize = 200;
 pub const MAX_CACHE_BYTES: u64 = 64 << 20;
@@ -32,7 +28,6 @@ pub struct Config {
     pub cache_dir: PathBuf,
     pub max_body: u64,
     pub timeout: Duration,
-    pub max_redirects: u32,
     pub max_files: usize,
     pub max_cache_bytes: u64,
     /// The certificates that are trusted: the bundled web roots by default.
@@ -45,7 +40,6 @@ impl Default for Config {
             cache_dir: default_cache_dir(),
             max_body: MAX_BODY,
             timeout: TIMEOUT,
-            max_redirects: MAX_REDIRECTS,
             max_files: MAX_FILES,
             max_cache_bytes: MAX_CACHE_BYTES,
             roots: RootCerts::WebPki,
@@ -156,101 +150,27 @@ fn strip_https(url: &str) -> Option<&str> {
     scheme.eq_ignore_ascii_case("https://").then(|| &url[8..])
 }
 
-/// The address that a redirect names, when it is `https` (absolute, or a path of the same host); anything else is
-/// refused.
-fn redirect_target(current: &str, location: &str) -> Result<String, CoverError> {
-    let target = if strip_https(location).is_some() {
-        location.to_string()
-    } else if location.starts_with('/') && !location.starts_with("//") {
-        let rest = strip_https(current).unwrap_or("");
-        let host = rest.split(['/', '?', '#']).next().unwrap_or("");
-        format!("https://{host}{location}")
-    } else {
-        return Err(CoverError::Redirect("the target is not https".to_string()));
-    };
-    check_address(&target).map_err(|e| match e {
-        CoverError::NotHttps => CoverError::Redirect("the target is not https".to_string()),
-        CoverError::Credentials => CoverError::Redirect("the target has a user or a password".to_string()),
-        other => other,
-    })?;
-    Ok(target)
-}
-
-/// The body of the answer to a GET of `url`, with the redirects of the config and its limits. The ring provider is
-/// deprecated by rustls only for post-quantum key exchange, which a picture from the web does not need.
-#[allow(deprecated)]
+/// The body of the answer to a GET of `url`, from `kachel-http` with the time and size limits of the config. Only a
+/// status of 200 is a picture.
 fn fetch(url: &str, config: &Config) -> Result<Vec<u8>, CoverError> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .https_only(true)
-        .http_status_as_error(false)
-        .max_redirects(0)
-        .max_redirects_will_error(false)
-        .proxy(None)
-        .user_agent("kachel")
-        .tls_config(
-            TlsConfig::builder()
-                .provider(TlsProvider::Rustls)
-                .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::ring::default_provider()))
-                .root_certs(config.roots.clone())
-                .build(),
-        )
-        .build()
-        .into();
-    // One deadline for the whole load: every hop of a redirect gets only what is left of it.
-    let deadline = Instant::now() + config.timeout;
-    let mut current = url.to_string();
-    let mut hops = 0;
-    loop {
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
-            return Err(CoverError::Timeout);
-        }
-        let request = agent.get(&current).config().timeout_global(Some(remaining)).build();
-        let mut response = request.call().map_err(network)?;
-        let status = response.status().as_u16();
-        if (300..400).contains(&status) {
-            let location = response.headers().get("location").and_then(|v| v.to_str().ok()).map(str::to_string);
-            let Some(location) = location else { return Err(CoverError::Status(status)) };
-            if hops == config.max_redirects {
-                return Err(CoverError::Redirect("too many redirects".to_string()));
-            }
-            hops += 1;
-            current = redirect_target(&current, &location)?;
-            continue;
-        }
-        if status != 200 {
-            return Err(CoverError::Status(status));
-        }
-        if let Some(length) = response.headers().get("content-length").and_then(|v| v.to_str().ok()) {
-            if length.trim().parse::<u64>().is_ok_and(|n| n > config.max_body) {
-                return Err(CoverError::TooLarge);
-            }
-        }
-        let mut body = Vec::new();
-        response.body_mut().as_reader().take(config.max_body + 1).read_to_end(&mut body).map_err(read_error)?;
-        if body.len() as u64 > config.max_body {
-            return Err(CoverError::TooLarge);
-        }
-        return Ok(body);
+    let http = kachel_http::Config { roots: config.roots.clone() };
+    let limits = kachel_http::Limits { time: config.timeout, size: config.max_body };
+    let answer = kachel_http::get(url, &[], limits, &http).map_err(cover_error)?;
+    if answer.status != 200 {
+        return Err(CoverError::Status(answer.status));
     }
+    Ok(answer.body)
 }
 
-fn network(error: ureq::Error) -> CoverError {
-    match error {
-        ureq::Error::Timeout(_) => CoverError::Timeout,
-        ureq::Error::StatusCode(code) => CoverError::Status(code),
-        other => CoverError::Network(other.to_string()),
-    }
-}
-
-/// A read of the body that fails: the time limit is `Timeout`, whether the client reports it as an io error or as its
-/// own.
-fn read_error(error: io::Error) -> CoverError {
-    let client_timeout =
-        matches!(error.get_ref().and_then(|inner| inner.downcast_ref::<ureq::Error>()), Some(ureq::Error::Timeout(_)));
-    if client_timeout || error.kind() == io::ErrorKind::TimedOut {
-        CoverError::Timeout
-    } else {
-        CoverError::Network(error.to_string())
+/// The cover's reason of a failed request.
+fn cover_error(failure: kachel_http::Failure) -> CoverError {
+    use kachel_http::Failure;
+    match failure {
+        Failure::NotAllowed(reason) => CoverError::Redirect(reason),
+        Failure::TimedOut => CoverError::Timeout,
+        Failure::TooLarge => CoverError::TooLarge,
+        Failure::Invalid(reason) | Failure::NoConnection(reason) | Failure::NotTrusted(reason) => {
+            CoverError::Network(reason)
+        }
     }
 }

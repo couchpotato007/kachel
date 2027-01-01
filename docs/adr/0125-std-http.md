@@ -25,3 +25,15 @@ Claude, for review). Takes up the general client that ADR 0104, point 3, left op
 ## Alternatives
 - **`GET` over `https` only:** enough for the weather, but no device at home could be controlled.
 - **`http` everywhere:** a token or an answer could be read or changed on the way, without the user seeing it.
+
+## Built (#342, part 1)
+- **Decided** (Claude, for review): the client is the crate `crates/kachel-http` (`get(url, headers, Limits, &Config) -> Result<Response, Failure>`,
+  blocking). It is on `ureq` 3 with rustls and ring, as `kachel-cover` was. `Response.body` is bytes: a text is checked by the caller.
+  `Failure`: `Invalid`, `NotAllowed`, `NoConnection`, `NotTrusted`, `TimedOut`, `TooLarge`. Limits are cut to 60 s and 16 MiB (`Limits::clamped`).
+- **Decided**: at most 3 redirects, each `https`; a fourth, or one to `http`, is `NotAllowed`. The headers of the program go only to the host
+  and port of the first address. A status outside 200 to 299 is an answer. The failure texts hold no header value and no query (`shown`).
+- **Decided**: the name is resolved through the resolver `Resolve` of the client, once per hop; #343 filters the addresses there.
+- **Covers**: `kachel-cover::load` keeps its API and its 18 tests; its fetch is `kachel_http::get`. Its `Config::max_redirects` is gone (fixed at 3).
+- **Tests**: `crates/kachel-http/tests/client.rs` (14, a local TLS server with `127.0.0.1` and `localhost` in its certificate).
+- **Not yet**: `std/http` (the package and its intrinsic), the worker pool (4 at once, 2 per host) and the request's end with its owner,
+  `--fake http=FILE`, the golden cases, `docs/guides/http.md`, the bar demo and the weather.

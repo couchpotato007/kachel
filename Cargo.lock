@@ -1118,6 +1118,7 @@ dependencies = [
 name = "kachel-cover"
 version = "0.1.0"
 dependencies = [
+ "kachel-http",
  "kachel-image",
  "rcgen",
  "rustls",
@@ -1141,6 +1142,15 @@ dependencies = [
  "memmap2",
  "ttf-parser",
  "unicode-segmentation",
+]
+
+[[package]]
+name = "kachel-http"
+version = "0.1.0"
+dependencies = [
+ "rcgen",
+ "rustls",
+ "ureq",
 ]
 
 [[package]]
