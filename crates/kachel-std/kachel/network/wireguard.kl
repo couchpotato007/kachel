@@ -92,22 +92,31 @@ fn prefixed(w: string, a: string, p: string): Result[Address, string]
   end
 end
 
+--- The words of a list value. wg-quick separates `Address` and `DNS` by commas and white space, so both count here; the
+--- other lists have no white space in them once cleaned.
 fn words_of(value: string): [string]
-  array.filter(str.split(value, ","), fn(x) x != "" end)
+  let commas = array.fold(str.chars(value), "", fn(acc, c) if is_space(c) then "{acc}," else "{acc}{c}" end end)
+  array.filter(str.split(commas, ","), fn(x) x != "" end)
 end
 
 fn is_space(c: string): bool
   c == " " or c == "\t"
 end
 
---- The line without its comment and without any white space, as NetworkManager reads it (`wg`'s `config_read_line`). A CR of a
---- CRLF line end is no white space for the reader here, so it goes too: the last character of a value is never a CR.
-fn cleaned(l: string): string
+--- The line without its comment and without its CR (of a CRLF line end), white space kept: the last character of a value is never
+--- a CR. `Address` and `DNS` read their words from this text; every other value is `cleaned`.
+fn without_comment(l: string): string
   let body = match str.find(l, "#")
     Some(i) => str.slice(l, 0, i)
     None => l
   end
-  array.fold(str.chars(body), "", fn(acc, c) if is_space(c) or c == "\u{d}" then acc else "{acc}{c}" end end)
+  array.fold(str.chars(body), "", fn(acc, c) if c == "\u{d}" then acc else "{acc}{c}" end end)
+end
+
+--- A value without white space, as NetworkManager reads it (`wg`'s `config_read_line`). NetworkManager reads more than one word
+--- of `Address` and `DNS` (see `words_of`); here it is the same for all the other keys.
+fn cleaned(l: string): string
+  array.fold(str.chars(without_comment(l)), "", fn(acc, c) if is_space(c) then acc else "{acc}{c}" end end)
 end
 
 --- A refusal of the file, at a line: `line 7: AllowedIPs: ...`.
@@ -235,16 +244,25 @@ fn key_line(n: int, kw: string, value: string, r: WgReader): Result[WgReader, Fa
   end
 end
 
+--- A `key=value` line, its `=` at `i`. The value of `Address` and `DNS` keeps its white space, every other value is `cleaned`.
+fn keyed_line(n: int, l: string, i: int, r: WgReader): Result[WgReader, Fault]
+  let kw = str.lower(cleaned(str.slice(l, 0, i)))
+  let raw = str.slice(l, i + 1, str.len(l))
+  key_line(n, kw, if kw == "address" or kw == "dns" then raw else cleaned(raw) end, r)
+end
+
+--- A line without its comment (`without_comment`).
 fn read_line(n: int, l: string, r: WgReader): Result[WgReader, Fault]
-  if l == "" then
+  let c = cleaned(l)
+  if c == "" then
     Ok(r)
-  elseif str.lower(l) == "[interface]" then
+  elseif str.lower(c) == "[interface]" then
     start_section(r, 1, n)
-  elseif str.lower(l) == "[peer]" then
+  elseif str.lower(c) == "[peer]" then
     start_section(r, 2, n)
   else
     match str.find(l, "=")
-      Some(i) => key_line(n, str.lower(str.slice(l, 0, i)), str.slice(l, i + 1, str.len(l)), r)
+      Some(i) => keyed_line(n, l, i, r)
       None => Err(line_fault(n, "not a section or a key=value line"))
     end
   end
@@ -254,7 +272,7 @@ fn read_from(ls: [string], i: int, r: WgReader): Result[WgReader, Fault]
   if i >= len(ls) then
     close_peer(r)
   else
-    match read_line(i + 1, cleaned(ls[i]), r)
+    match read_line(i + 1, without_comment(ls[i]), r)
       Ok(s) => read_from(ls, i + 1, s)
       Err(f) => Err(f)
     end
@@ -777,6 +795,17 @@ test "keys are matched without case, spaces and tabs do not count, and comments 
   assert(w.private_key == sample_key())
   assert(len(w.addresses) == 1 and w.addresses[0].prefix == 24)
   assert(len(w.peers) == 1 and w.peers[0].public_key == other_key())
+end
+
+test "DNS and Address split their words at commas, spaces and tabs, as wg-quick does"
+  let a = result.unwrap(wireguard_from("[Interface]\nAddress = 10.8.0.2/24\nDNS = 10.8.0.1 corp.example\n"))
+  assert(a.dns == ["10.8.0.1"] and a.search == ["corp.example"])
+  let b = result.unwrap(wireguard_from("[Interface]\nAddress = 10.8.0.2/24\nDNS = 10.8.0.1, 10.8.0.2  corp.example\n"))
+  assert(b.dns == ["10.8.0.1", "10.8.0.2"] and b.search == ["corp.example"])
+  let t = result.unwrap(wireguard_from("[Interface]\nAddress = 10.8.0.2/24\nDNS = 10.8.0.1\tcorp.example\n"))
+  assert(t.dns == ["10.8.0.1"] and t.search == ["corp.example"])
+  let c = result.unwrap(wireguard_from("[Interface]\nAddress = 10.0.0.2/24 fd00::2/64\n"))
+  assert(len(c.addresses) == 2 and address_to(c.addresses[0]) == "10.0.0.2/24" and address_to(c.addresses[1]) == "fd00::2/64")
 end
 
 test "an address without a prefix is /32 or /128, and one with a bad address or prefix is refused at its line"
