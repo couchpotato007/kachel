@@ -76,8 +76,9 @@ const MAX_LINKS: usize = 16;
 
 /// The zone that `path` names by its links: each link is followed in turn (a relative target is relative to the directory of
 /// its link) up to `MAX_LINKS`, and the first target with a `zoneinfo` part gives the zone: the part after it, without a
-/// leading `posix` or `right`, parsed by `parse_zone`. None if the path is missing, is not a link, is a loop or a broken
-/// link, or if no target names a known zone; the caller then uses UTC. A plain copy of a zone file is not a link, so it is UTC too.
+/// leading `posix` or `right`, parsed by `parse_zone`. A link whose target names no zone is followed on: the
+/// next link is read from that target. None if the path is missing, is not a link, is a loop or a broken link, or if no target names a known zone; the
+/// caller then uses UTC (ADR 0025). A plain copy of a zone file is not a link, so it is UTC too.
 pub fn zone_of_link(path: &Path) -> Option<Tz> {
     let mut at = path.to_path_buf();
     for _ in 0..MAX_LINKS {

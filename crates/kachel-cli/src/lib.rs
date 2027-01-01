@@ -1744,7 +1744,7 @@ struct Fakes {
 /// The fakes of the `--fake SERVICE=FILE` options, with `--fake-log FILE` (the actions of the fake niri, the calls of
 /// the fake D-Bus, the accepted sets of the fake audio (#288), and the answers of the activation tokens, ADR 0103) and
 /// `--advance MS` (the run ends MS after the start of the clock; without a `time` fake the clock starts at 0). `--real SERVICE` connects a service to the real
-/// one: `dbus` (ADR 0102, point 6) or `audio` (ADR 0113). A `time` file that cannot be read or parsed is E0009; a niri, D-Bus
+/// one: `dbus` (ADR 0102, point 6), `audio` (ADR 0113), `brightness` (ADR 0114) or `nightlight` (ADR 0121). A `time` file that cannot be read or parsed is E0009; a niri, D-Bus
 /// or audio file is E0513. A service with no fake, a malformed option, a log without a fake, and `--real dbus` with `--fake
 /// dbus=FILE` or `--real audio` with `--fake audio=FILE` are E0010.
 fn fake_options(

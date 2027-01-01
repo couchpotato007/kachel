@@ -194,9 +194,11 @@ E0010: there is no fake for the service `pipewire`
 
 `--fake SERVICE=FILE` gives the fake of a built-in service, which runs from a file instead of the real system
 (ADR 0025, ADR 0027). The fakes are `time`, `niri`, `fs` (ADR 0093), where `fs=DIR` names a directory that stands for
-`/`, `dbus` (ADR 0102), `audio` (ADR 0113), `brightness` (ADR 0114), `clipboard` (ADR 0115), `idle` (ADR 0118), and `system` (ADR 0121). The option must have the form SERVICE=FILE, and `--fake-log` needs
-`--fake niri=FILE`, `--fake fs=DIR`, `--fake dbus=FILE`, `--fake audio=FILE`, `--fake brightness=FILE`, `--fake clipboard=FILE` or `--fake system=FILE`. `--real SERVICE` takes `dbus`,
-`audio` or `brightness`, and not together with the fake of the same service.
+`/`, `dbus` (ADR 0102), `audio` (ADR 0113), `brightness` (ADR 0114), `clipboard` (ADR 0115), `idle` (ADR 0118), `system` (ADR 0121),
+`keyboard`, `nightlight` and `http`. The option must have the form SERVICE=FILE, and `--fake-log` needs `--fake niri=FILE`,
+`--fake fs=DIR`, `--fake dbus=FILE`, `--fake audio=FILE`, `--fake brightness=FILE`, `--fake clipboard=FILE`, `--fake system=FILE`
+or `--fake http=FILE`. `--real SERVICE` takes `dbus`, `audio`, `brightness` or `nightlight`, and not together with the fake of the
+same service.
 
 Wrong: `pipewire` has no fake.
 
@@ -3173,6 +3175,9 @@ give the warning for a directory that they follow: they keep the value they have
 `kachel/apps` (ADR 0112) gives W0010 too. When its thread cannot start, no program is read and the list stays empty. When the
 directories of the programs cannot be watched, the warning names the cause; the list is read once and then stays as it was
 read, so a new program needs a restart.
+
+The zone of the system (`/etc/localtime`, ADR 0025) is watched the same way: when its directory cannot be watched, the warning
+names it. `std/fs` warns with the same code when it cannot watch a file it follows (`fs.watch`).
 
 Wrong: a subdirectory of the project cannot be read by the user who runs `kachel run`.
 
