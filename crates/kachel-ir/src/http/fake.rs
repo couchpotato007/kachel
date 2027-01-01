@@ -1,6 +1,7 @@
 //! The fake of `std/http` (`--fake http=FILE`, ADR 0125, #342): the answers of a JSON file, by address, each after its
 //! `after_ms`. An address without an answer has no connection. A file that does not parse, or has a field it does not
-//! know, is refused with its place. Only `GET` is answered so far.
+//! know, is refused with its place. Several answers with the same address are given in turn: the first request gets the
+//! first of them, the second the second, and the last one repeats. Only `GET` is answered so far.
 //!
 //! ```json
 //! {"answers": [{"method": "GET", "url": "https://host/path", "status": 200, "headers": {"X-A": "1"}, "body": "text", "after_ms": 0},
@@ -8,7 +9,7 @@
 //!              {"method": "GET", "url": "https://host/slow", "problem": "TimedOut", "after_ms": 50}]}
 //! ```
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
@@ -62,6 +63,8 @@ struct Answer {
 /// run and in `--fake-log` when it gave a file.
 pub struct FakeHttp {
     answers: Vec<Answer>,
+    /// How many requests each address has had: the turn of the next request among the answers with that address.
+    turns: HashMap<String, usize>,
     pub log: Vec<String>,
     pub log_file: Option<PathBuf>,
 }
@@ -97,7 +100,7 @@ pub fn parse_fake_http(text: &str, dir: &Path) -> Result<FakeHttp, String> {
         };
         answers.push(Answer { url: entry.url, outcome, after_ms: entry.after_ms });
     }
-    Ok(FakeHttp { answers, log: Vec::new(), log_file: None })
+    Ok(FakeHttp { answers, turns: HashMap::new(), log: Vec::new(), log_file: None })
 }
 
 fn kind_named(name: &str, place: &str) -> Result<Kind, String> {
@@ -124,9 +127,14 @@ impl FakeHttp {
             crate::fs::append_log(path, &line);
         }
         self.log.push(line);
-        let Some(answer) = self.answers.iter().find(|a| a.url == req.url) else {
+        let matching: Vec<usize> =
+            self.answers.iter().enumerate().filter(|(_, a)| a.url == req.url).map(|(index, _)| index).collect();
+        if matching.is_empty() {
             return (Reply::failed(Kind::NoConnection), 0);
-        };
+        }
+        let turn = self.turns.entry(req.url.clone()).or_insert(0);
+        let answer = &self.answers[matching[(*turn).min(matching.len() - 1)]];
+        *turn += 1;
         if answer.after_ms > req.time_ms {
             return (Reply::failed(Kind::TimedOut), req.time_ms);
         }
@@ -167,6 +175,21 @@ mod tests {
 
     /// The log, and the answers of the fake for success, a problem and no answer, as text, hold no query and no header value;
     /// the refused request (`http`) holds none either.
+    /// Answers with the same address are given in turn, and the last one repeats: "answered once, then no connection".
+    #[test]
+    fn answers_with_one_address_are_given_in_turn_and_the_last_repeats() {
+        let text = r#"{"answers": [
+            {"method": "GET", "url": "https://t.test/x", "status": 200, "body": "first", "after_ms": 0},
+            {"method": "GET", "url": "https://t.test/y", "status": 200, "body": "other", "after_ms": 0},
+            {"method": "GET", "url": "https://t.test/x", "problem": "NotTrusted"}]}"#;
+        let mut fake = parse_fake_http(text, Path::new(".")).expect("the file parses");
+        let request = Request { url: "https://t.test/x".to_string(), headers: Vec::new(), time_ms: 1000, size: 1000 };
+        let codes: Vec<i64> = (0..4).map(|_| fake.answer(&request).0.code).collect();
+        assert_eq!(codes, vec![0, Kind::NotTrusted as i64, Kind::NotTrusted as i64, Kind::NotTrusted as i64]);
+        let other = Request { url: "https://t.test/y".to_string(), ..request };
+        assert_eq!(fake.answer(&other).0.code, 0, "an address has its own turns");
+    }
+
     #[test]
     fn a_secret_stays_out_of_the_log_and_the_answers() {
         let text = format!(

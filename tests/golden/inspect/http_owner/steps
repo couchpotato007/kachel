@@ -12,3 +12,4 @@ reload_click: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#reloa
 reload_now: inspect --socket {socket} reload
 after_reload: advance 600ms
 after_reload_requests: inspect --socket {socket} --json http.requests
+reloaded_state: inspect --socket {socket} --json state.get path=Bar

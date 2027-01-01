@@ -55,4 +55,17 @@ Claude, for review). Takes up the general client that ADR 0104, point 3, left op
   stdout, stderr or the fake log); golden `run/http` (every kind of problem, the limits), `run/http_fake_unknown`, `inspect/http_owner` (a
   hidden branch ends its request, a click's request is answered, a hot reload ends the requests of the old program), `inspect/http_binding`
   (E0510 in a binding); the guide `docs/guides/http.md` is checked by `doc_examples` (including the weather program).
-- **Not yet**: the bar demo (`examples/bar/weather.kl`: where its setting lives, and what says that the calendar or the control center is open).
+- **Decided** (for the demo of #342): the fake answers several entries with one address in turn (the first request gets the first
+  entry, the last one repeats); the turns are kept by the fake, so they go on over a hot reload. This is "answered once, then no connection".
+- **Decided**: the demo is `examples/bar/weather.kl`: one Text under the calendar grid (`calendar.kl`), `id = weather`, shown only when the
+  file's setting `weather` is true (`settings/settings.kl`, default false, in the file only, not in the preferences). The Weather component
+  exists while the calendar is open: its body asks when there is no answer yet or the last one is 30 minutes old or older, and closing the
+  calendar ends that request. The last value and its time are a file state, so they stay while the calendar is closed. The place is one
+  constant (Berlin, one address, no query secret). The text is "Berlin -" before the first answer, "Berlin 4.5 °C", and with the age
+  ", N min old" once the answer is 30 minutes old or older.
+- **Decided** (the guide's program, `docs/guides/http.md`): a file state, asked at the start and 30 minutes after each answer or problem,
+  one request at a time; a problem changes neither the value nor its time. It runs as the golden case `inspect/http_weather` on a fake clock.
+- **Tests** of the demo: `inspect/bar_weather` (the text after the opening, one request, the close; 31 minutes later the calendar
+  opens again as `panel-2`, the text shows the age, and the weather asks again: no connection, the value stays), `inspect/bar_weather_off`
+  (the setting off: no `#weather` and no request), `inspect/http_weather` (the guide's program on a fake clock: the value, the age 30 and 40
+  minutes, the problem changes nothing).

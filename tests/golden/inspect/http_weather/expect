@@ -1,0 +1,14 @@
+# The program asks at the start (id 0). The fake answers it with 4.5 after 100 ms, and the shown text is the value: "4.5 °C".
+step:start_tree #weather props.text = "4.5 °C"
+step:start_requests . requests[0].id = 0
+step:start_requests . requests[0].state = "answered"
+step:start_requests . requests[0].status = 200
+# Half an hour after the answer the program asks again (id 1): the fake's second turn has no connection. The value stays, and
+# its age is 30 minutes: "4.5 °C, 30 min old". The problem changes neither the value nor its time.
+step:half_tree #weather props.text = "4.5 °C, 30 min old"
+step:half_requests . requests[1].id = 1
+step:half_requests . requests[1].state = "problem"
+step:half_requests . requests[1].problem = "no connection"
+# Ten minutes later the value is 40 minutes old. The next ask is half an hour after the problem, so none is listed.
+step:later_tree #weather props.text = "4.5 °C, 40 min old"
+step:later_requests . requests[2] = absent

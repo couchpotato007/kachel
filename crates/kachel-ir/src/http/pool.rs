@@ -52,12 +52,13 @@ impl Pool {
         Pool { state: Arc::new(Mutex::new(State::default())), answers, runner }
     }
 
-    /// Whether the request `id` runs on a thread now (not waiting in the queue).
+    /// The ids of the requests in the order the pool started them (tests: the order of the pool, not of the threads).
     #[cfg(test)]
     fn dispatched(&self) -> Vec<u64> {
         self.state.lock().unwrap_or_else(|e| e.into_inner()).dispatched.clone()
     }
 
+    /// Whether the request `id` runs on a thread now (not waiting in the queue).
     pub fn is_running(&self, id: u64) -> bool {
         self.state.lock().unwrap_or_else(|e| e.into_inner()).running_ids.contains(&id)
     }

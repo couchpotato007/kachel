@@ -1972,11 +1972,12 @@ impl<'a> Runtime<'a> {
         self.sched.borrow_mut().lock.set_fallback(reason);
     }
 
-    /// The answer of `lock.status` (ADR 0117, #307): None when the run is no lock, which the inspector refuses.
+    /// The answer of `http.requests` (ADR 0125, #342): the requests of `std/http` that wait, run or ended, with no secret.
     pub fn http_requests(&self) -> serde_json::Value {
         self.sched.borrow().http.inspect()
     }
 
+    /// The answer of `lock.status` (ADR 0117, #307): None when the run is no lock, which the inspector refuses.
     pub fn lock_status(&self) -> Option<serde_json::Value> {
         self.sched.borrow().lock.status()
     }

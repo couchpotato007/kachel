@@ -31,6 +31,14 @@ impl Live {
         Live::start_with(dir, program, change, &[])
     }
 
+    /// As `start`, but with the arguments `run_args` after `run --headless` instead of the clock alone (the fakes of a run,
+    /// such as `--fake http=http.json`). The directory gets `main.kl`; the files of the fakes are the caller's.
+    #[allow(dead_code)]
+    pub fn start_with_args(dir: &Path, program: &str, change: Option<&str>, run_args: &[&str]) -> Live {
+        fs::write(dir.join("main.kl"), program).expect("the program is written");
+        Live::spawn(dir, change, run_args, &[], ".")
+    }
+
     /// As `start`, with the environment entries `env` (a test fault of the JIT, for example).
     pub fn start_with(dir: &Path, program: &str, change: Option<&str>, env: &[(&str, &str)]) -> Live {
         fs::write(dir.join("main.kl"), program).expect("the program is written");

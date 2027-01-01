@@ -10,10 +10,13 @@ step:answered_requests . requests[0].status = 200
 step:answered_requests . requests[1].id = 3
 step:answered_requests . requests[1].address = "https://owner.test/click"
 step:answered_requests . requests[2] = absent
-# After the hot reload no request is waiting: the requests of the old program (the shown body and the click of the reloader) are
-# ended, and the list holds only answered requests (their addresses are those of the bodies).
+# After the hot reload the list holds only answered requests: b's body (id 1, from the first program) and d's body (id 3).
+# The reload makes the bodies first with the initial values of the state (a, b and c ask: ids 0, 1 and 2), and then puts the kept
+# state back: a and c are hidden, so their requests (ids 0 and 2) end without an answer, and d is shown, so it asks (id 3).
+# The state after the reload is the kept one.
 step:after_reload_requests . requests[0].state = "answered"
 step:after_reload_requests . requests[0].address = "https://owner.test/body"
 step:after_reload_requests . requests[1].state = "answered"
 step:after_reload_requests . requests[1].address = "https://owner.test/body"
 step:after_reload_requests . requests[2] = absent
+step:reloaded_state . state = {"a_shown":false,"b_shown":true,"c_shown":false,"d_shown":true}

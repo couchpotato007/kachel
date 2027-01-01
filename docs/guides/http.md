@@ -32,43 +32,78 @@ end
 
 ## A whole program: the temperature every 30 minutes
 
-This program asks for the temperature of one fixed place (Berlin, from Open-Meteo) when it starts and again 30 minutes after each
-answer or problem. It asks one request at a time, so the next one starts only when the last one has ended.
+This program shows the temperature of one fixed place (Berlin, from Open-Meteo) in a small bar. It asks when it starts and 30
+minutes after each answer or problem, one request at a time. The last answer stays in the state at the top, with the time it came.
+The text is "4.5 °C" while that answer is younger than 30 minutes, "4.5 °C, 40 min old" when it is older, and "-" before the
+first answer. A problem changes neither the value nor its time.
 
 ```kachel check
+import "kachel/shell"
 import "std/http"
 import "std/json"
+import "std/option"
 import "std/time"
 
+let url = "https://api.open-meteo.com/v1/forecast?latitude=52.52&longitude=13.41&current=temperature_2m"
+
 type Current = {current: {temperature_2m: float}}
+type Reading = {temp: float, at: Time}
+
+-- The last answer: its temperature and the time it came.
+state last: Option[Reading] = None
+
+fn minutes(from: Time, to: Time): int
+  int(float(time.between(from, to)) / 60000.0)
+end
+
+fn label(value: Option[Reading], now: Time): string
+  match value
+    None => "-"
+    Some(r) => shown(r, minutes(r.at, now))
+  end
+end
+
+fn shown(r: Reading, age: int): string
+  if age < 30 then "{r.temp} °C" else "{r.temp} °C, {age} min old" end
+end
 
 fn ask()
-  http.get("https://api.open-meteo.com/v1/forecast?latitude=52.52&longitude=13.41&current=temperature_2m", [], http.limits(), fn(r) answered(r) end)
+  http.get(url, [], http.limits(), fn(r) answered(r) end)
 end
 
 fn answered(r: Result[http.Response, http.Problem])
   match r
-    Ok(res) => show(res.body)
-    Err(p) => print("problem: {p.text}")
+    Ok(res) => take(res.body)
+    Err(_) => ()
   end
   time.after(1800s, fn() ask() end)
 end
 
-fn show(body: string)
-  let reading: Result[Current, string] = json.decode(body)
-  match reading
-    Ok(now) => print("{now.current.temperature_2m} °C")
-    Err(e) => print("not a reading: {e}")
+fn take(body: string)
+  let read: Result[Current, string] = json.decode(body)
+  match read
+    Ok(now) => remember(now.current.temperature_2m)
+    Err(_) => ()
   end
+end
+
+fn remember(temp: float)
+  last = Some({temp = temp, at = time.current()})
+end
+
+component Weather()
+  derived now = time.now(60s)
+  Text { id = "weather", text = label(last, now), size = 12px }
 end
 
 pub fn main()
   ask()
+  shell.bar({output = "DP-1", anchor = Top, height = 30px}, Weather {})
 end
 ```
 
-`json.decode` takes its type from the annotation of the `let`, as in `std/json`. A program that keeps the last value for a display
-keeps it in a `state` of a component (a bar or a panel), where the request belongs to the component's body.
+`json.decode` takes its type from the annotation of the `let`, as in `std/json`. The state is a file's state: the bar keeps it while
+the program runs. `http.get` is an action, so `ask` and `answered` are called from `main` and from handlers, never from a binding.
 
 ## Problems
 
@@ -115,6 +150,9 @@ relative to the fake file), and `after_ms` (the time it takes, at most the limit
   {"method": "GET", "url": "https://down.test/x", "problem": "NoConnection"}
 ]}
 ```
+
+Several answers with the same address are given in turn: the first request gets the first of them, the second request the
+second, and the last one repeats. So an address can answer once and then have no connection. The turns go on over a hot reload.
 
 A problem answer names its kind (`Invalid`, `NotAllowed`, `NoConnection`, `NotTrusted`, `TimedOut`, `TooLarge`, `NotText`). An answer
 after the limit of time is `TimedOut` at that limit. The fake logs each request as `GET https://host/path?... headers: NAME ...`, with
