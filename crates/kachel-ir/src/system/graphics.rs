@@ -6,7 +6,7 @@
 use std::fs;
 use std::path::Path;
 
-use super::reading::{number_duplicates, read_int, read_trimmed};
+use super::reading::{is_asleep, number_duplicates, read_int, read_trimmed};
 
 /// A graphics card as a user reads it: its name, the driver's name (`amdgpu`, `i915`, ...), its load from 0.0 to 1.0, and its
 /// memory in bytes (total and used).
@@ -32,11 +32,13 @@ pub struct Card {
     pub memory_used: Option<i64>,
 }
 
-/// The text of `pci.ids` (from hwdata), read once per run; None when neither usual place has it.
+/// The text of `pci.ids` (from hwdata), read once per run; None when no usual place has it (the last is that of NixOS).
 pub fn pci_ids() -> Option<&'static str> {
     static IDS: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
     IDS.get_or_init(|| {
-        ["/usr/share/hwdata/pci.ids", "/usr/share/misc/pci.ids"].iter().find_map(|path| fs::read_to_string(path).ok())
+        ["/usr/share/hwdata/pci.ids", "/usr/share/misc/pci.ids", "/run/current-system/sw/share/hwdata/pci.ids"]
+            .iter()
+            .find_map(|path| fs::read_to_string(path).ok())
     })
     .as_deref()
 }
@@ -71,8 +73,7 @@ fn read_card(device: &Path, number: u32) -> Option<Card> {
         .ok()
         .and_then(|link| link.file_name().map(|name| name.to_string_lossy().into_owned()))
         .unwrap_or_default();
-    let sleeping = read_trimmed(&device.join("power/runtime_status")).as_deref() == Some("suspended");
-    let (load, memory_total, memory_used) = if sleeping {
+    let (load, memory_total, memory_used) = if is_asleep(device) {
         (None, None, None)
     } else {
         let busy = read_int(&device.join("gpu_busy_percent")).filter(|p| (0..=100).contains(p));

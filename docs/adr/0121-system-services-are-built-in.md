@@ -321,8 +321,9 @@ Status: proposed (decided by Claude, for review).
 - **Sources**: `/sys/class/drm/cardN/device` (`vendor`, `device`, the driver from the link `driver`, `gpu_busy_percent` and `mem_info_vram_*` of amdgpu);
   `/sys/class/hwmon/*` (`name`, `tempN_input`/`_label`/`_max`/`_crit`, `fanN_input`/`_label`); `/proc/net/dev` without `lo`, rates from the difference of two
   samples over their real time; `/proc/self/mountinfo` with `statvfs`. `KACHEL_SYS_DIR=PATH` names the stand-in for `/sys` next to `KACHEL_PROC_DIR`.
-- **A sleeping card is not woken**: the card's `power/runtime_status` is read first on every sample; `suspended` gives None for load and memory, and the load
-  files are not read.
+- **A sleeping card is not woken**: `power/runtime_status` is read first on every sample; `suspended` gives None for load and memory, and the sensors of
+  the card (hwmon) leave the lists. amdgpu wakes its card for both (`amdgpu_pm.c` of Linux 6.12, `pm_runtime_get_sync`). A card that is awake when the
+  reading starts may stay awake while somebody reads it, as each reading counts as use; so these sources belong in a panel, not in a bar that always shows.
 - **Names and parts**: a small table in Rust (`k10temp Tctl` and `coretemp Package id N` → Processor; `amdgpu edge/junction/mem` → Graphics, Graphics hot spot,
   Graphics memory; `nvme Composite` → SSD); else the label, else the driver. `part` is a word of the fixed set (`PARTS` in `sensors.rs`). A graphics card's name is
   the device's name from `pci.ids` (its bracketed marketing name) when the file is there, else the vendor's name, with the card number when there are two.
@@ -331,16 +332,15 @@ Status: proposed (decided by Claude, for review).
   is impossible is None. A fan with a negative speed is left out; a fan without a label is "Fan N".
 - **Traffic**: the list holds the adapters that have a rate in this sample. A new adapter, or one whose counter went back, has none until the next sample; an
   adapter that is gone leaves the list. The time between two samples is the real time (seconds since the first sample of the program).
-- **Disks**: a device under `/dev/`, a zfs or btrfs pool and a network file system (nfs, nfs4, cifs, smb3) are disks; tmpfs, overlays, fuse and `/nix/store` are
-  not. A device mounted twice is one disk at its shortest path. Each `statvfs` runs on a worker of its own; one reading waits one second in all for the answers,
+- **Disks**: a device under `/dev/`, a zfs or btrfs pool and a network file system (nfs, nfs4, cifs, smb3) are disks; tmpfs, overlays, images (squashfs, erofs,
+  iso9660), fuse and `/nix/store` are not. A device mounted twice is one disk at its shortest path. Each `statvfs` runs on a worker of its own; one reading waits one second in all for the answers,
   and a mount whose call still runs is not asked again (a busy set shared by the readings). The disks have a thread of their own, so a hung network disk holds
   up neither the other kinds nor the end of the program (the process exits without joining it). The blocking case is a unit test with an injected call.
-- **Intel (checked from the kernel documentation; not checked on hardware)**: i915 and xe have no whole-card busy value in sysfs. Per-client usage is in
-  `/proc/<pid>/fdinfo` of the DRM file descriptors (`drm-engine-*`, `drm-total-*`), readable only for the processes of the same user, so no normal user gets the
-  load of the whole card. The whole-card counters are perf PMU events, which need `perf_event_paranoid` at or below 0 or `CAP_PERFMON`. Memory: `mem_info_vram_*` is
-  amdgpu's; an Intel card has none in sysfs. Hence `load` and memory are None for Intel. Discrete Intel cards expose hwmon sensors (temperatures, power), which
-  the hwmon reader shows as sensors of the part `graphics`. NVIDIA's driver is not asked, nothing is started. **Not verified here**: this machine has no DRM card
-  and no hwmon directory (`/sys/class/drm` and `/sys/class/hwmon` are absent), and no `pci.ids` file.
+- **Intel has no load**: i915 and xe give no busy value of the whole card in sysfs. `/proc/<pid>/fdinfo` has the use per client (`drm-engine-*`, `drm-total-*`,
+  `Documentation/gpu/drm-usage-stats.rst`), which a user reads only for the own processes. The counters of the whole card are perf events, and measuring the
+  whole system needs `perf_event_paranoid` at 0 or below, or `CAP_PERFMON` (`Documentation/admin-guide/perf-security.rst`). The `mem_info_vram_*` files are
+  amdgpu's. Hence load and memory are None for Intel. i915 and xe have hwmon temperatures and fans on some cards (`sysfs-driver-intel-{i915,xe}-hwmon`), shown
+  as sensors of the part `graphics`. NVIDIA's driver is not asked, nothing is started. Checked in the kernel's documents, not on an Intel card.
 - **Fake**: `--fake system=FILE` has the five lists with scripted events; a list that an event names replaces the whole list, `null` clears it. The file is
   checked as a whole (E0513): a part outside the set, a load outside 0.0 to 1.0, a temperature outside -50 to 200, used above total.
 - **Bar**: the control panel shows "GPU … %  disk … %" in the Sound row, beside "CPU … RAM …" (`ControlDevices` in `examples/bar/control.kl`, read only while the
@@ -363,3 +363,41 @@ Status: proposed (decided by Claude, for review).
 - **The spectrum of the sound** is added (ADR 0113, amended), and the clock follows the system's zone (ADR 0025, amended).
 - **`kachel/settings` rests on ADR 0124**, and `std/http` is ADR 0125.
 - **The cost of the built-in packages comes first (#337):** the sample bar goes back to its M15 values, and a package that a program does not use costs next to nothing.
+
+## Built (#353)
+Status: proposed (decided by Claude, for review)
+
+- **`kachel/region`** is the package for the time zone, the network time and the language (systemd's `timedate1` and `locale1`
+  over `kachel/dbus`, the system bus). It follows the pattern of a service (above): `start()`, `available()`, `Problem` with
+  `Kind`, an action with a callback that runs exactly once.
+- **The values are kept, not read by a property source.** `dbus.property` does not start a service, and it goes to `None` while
+  the service is idle. The package reads with `GetAll` (a call, which starts the service on demand) and keeps the values in
+  states. `available()` is true once timedate1 answered, and stays so when the service stops.
+- **`NTPSynchronized` is read again** at `start`, after a set, and at each `PropertiesChanged` of timedate1 or locale1: it sends
+  no change signal of its own.
+- **A zone that the configuration fixes is known before a call.** On NixOS the zone is set by `time.timeZone`, and the next
+  activation puts the configured zone back, so a change that `SetTimezone` accepts is undone. NixOS writes `FILE.mode` beside each
+  `environment.etc` file that is not a plain link (`nixos/modules/system/etc/etc.nix`); `/etc/localtime` is one. The package looks
+  once, at `start`, for `/etc/static/localtime.mode`. If it exists, `zone_fixed()` gives the reason, and `set_zone` answers
+  `Fixed` without a call, before any question to the user.
+- **The refusals that say the system fixes a value are `Fixed`** (not worked around): a read-only file system (`Read-only file
+  system`, the write of the zone link fails on an immutable `/etc`), `NTP not supported` (systemd's `SetNTP` without an NTP unit),
+  and `not supported on NixOS` (older systems). A network time whose `CanNTP` is false is `Fixed` without a call, once timedate1
+  has answered.
+- **Where this was read.** systemd's `src/timedate/timedated.c` (`SetTimezone` refuses an unknown zone with `INVALID_ARGS`,
+  "Invalid or not installed time zone"; a write failure is "Failed to set time zone: %m"; `SetNTP` refuses with "NTP not
+  supported"; polkit actions `org.freedesktop.timedate1.set-timezone` and `.set-ntp`). NixOS: the `FILE.mode` marker in
+  `nixos/modules/system/etc/etc.nix` and the absence of the old systemd patch, as checked in nixpkgs master with systemd 262 (the
+  coordinator's check, in `.agent-notes/wo-353b.md`). NOT checked here: the exact text of a real NixOS refusal, and any real
+  change: no real `timedate1`, `locale1`, `timedatectl` or `localectl` was reached on this machine, and nothing was checked on
+  real hardware.
+- **The clock follows** (#338): the private-bus test `crates/kachel-cli/tests/region.rs` has a stand-in of timedate1 and locale1 on
+  a private bus. The program sets the zone, the call reaches the stand-in, and the test then plays systemd: it points the system's zone link (`KACHEL_LOCALTIME`) at the new zone, changes the property and announces
+  `PropertiesChanged`; the clock text and `region.zone()` follow.
+- **Tests.** Golden cases on the fake bus (`run/region`, `run/region_fixed`, `run/region_refused`, `run/region_absent`), with
+  `--fake fs=` for the NixOS marker (present, or absent as in `plain/`); the package's own `test` blocks check the parsing of the
+  locale entries and the refusal texts.
+- **The bar** shows the zone and whether the network time is on, in the date tooltip of the clock (below the date, only while the
+  pointer is over the clock, and only when timedate1 answers). The sample bar calls `region.start()` in `main`.
+- **A diagnostic**: no new code; `Problem` texts only, as in #317 and #322.
+- **Not decided here**: a settings page with the zone list, and setting the language or the formats (both are out of scope).

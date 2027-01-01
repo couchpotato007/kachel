@@ -631,6 +631,7 @@ pub const PACKAGES: &[StdPackage] = &[
     StdPackage { path: "kachel/lock", files: &[("lock.kl", include_str!("../kachel/lock/lock.kl"))] },
     StdPackage { path: "kachel/dbus", files: &[("dbus.kl", include_str!("../kachel/dbus/dbus.kl"))] },
     StdPackage { path: "kachel/power", files: &[("power.kl", include_str!("../kachel/power/power.kl"))] },
+    StdPackage { path: "kachel/region", files: &[("region.kl", include_str!("../kachel/region/region.kl"))] },
     StdPackage {
         path: "kachel/bluetooth",
         files: &[("bluetooth.kl", include_str!("../kachel/bluetooth/bluetooth.kl"))],

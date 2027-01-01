@@ -46,6 +46,12 @@ pub fn read_int(path: &Path) -> Option<i64> {
     read_trimmed(path)?.parse().ok()
 }
 
+/// Whether the device of this directory sleeps (`power/runtime_status` is `suspended`). Reading the status wakes nothing, but
+/// reading a value of the device does.
+pub fn is_asleep(device: &Path) -> bool {
+    read_trimmed(&device.join("power/runtime_status")).as_deref() == Some("suspended")
+}
+
 /// Gives each name that occurs more than once a number, in order: `Fan`, `Fan` become `Fan 1`, `Fan 2`.
 pub fn number_duplicates(names: &mut [String]) {
     let originals = names.to_vec();

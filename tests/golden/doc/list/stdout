@@ -16,6 +16,7 @@ kachel/niri           The niri compositor: outputs, monitors, workspaces, window
 kachel/notifications  The notification service of the shell: it owns `org.freedesktop.Notifications`, keeps the notifications on the screen and in the history, and reports closing and chosen actions.
 kachel/palette        The Tailwind v3 palette as `Color` constants (ADR 0076).
 kachel/power          The power of the computer (ADR 0121, #317): the battery of UPower, the power profiles of their service, and the actions of logind (suspend, hibernate, restart, power off).
+kachel/region         The region of the computer (ADR 0121, #353): the time zone and the network time of systemd's timedate1, and the language and the formats of its locale1.
 kachel/shell          The surfaces of a shell: bars on the outputs, anchored to an edge, backgrounds behind the windows, and windows of its own.
 kachel/system         The load of the processor and the memory (ADR 0121, #344): the whole processor and each core, and the memory and swap.
 kachel/tray           The tray of the shell: the items of running programs (StatusNotifierItems), with their icons, and the clicks and the wheel that go back to them.

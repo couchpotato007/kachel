@@ -2,11 +2,12 @@
 //! sensors are `tempN_input` (millidegrees) and `fanN_input` (rpm), with optional labels, limits and the critical value. A name
 //! that a user reads comes from a small table of the driver and the label; else the label; else the driver. Values that cannot
 //! be true are left out: a temperature below -50 or above 200 degrees, and exactly 0 degrees (a sensor that reports nothing).
+//! The sensors of a device that sleeps are left out and not read: amdgpu wakes its card for a temperature.
 
 use std::fs;
 use std::path::Path;
 
-use super::reading::{number_duplicates, read_int, read_trimmed};
+use super::reading::{is_asleep, number_duplicates, read_int, read_trimmed};
 
 /// A temperature sensor: its name, the part it belongs to (a word of a fixed set, see `part_of`), its value in degrees Celsius,
 /// and the limits that the sensor gives (None when it gives none).
@@ -40,6 +41,9 @@ pub fn read_sensors(dir: &Path) -> (Vec<Temperature>, Vec<Fan>) {
     let mut temperatures = Vec::new();
     let mut fans = Vec::new();
     for device in devices {
+        if is_asleep(&device.join("device")) {
+            continue;
+        }
         let driver = read_trimmed(&device.join("name")).unwrap_or_default();
         let part = part_of(&driver);
         for index in sensor_indices(&device, "temp") {
@@ -186,6 +190,19 @@ mod tests {
         assert_eq!(part_of("jc42"), "memory");
         assert_eq!(part_of("acpitz"), "board");
         assert_eq!(part_of("something_new"), "other");
+    }
+
+    #[test]
+    fn the_sensors_of_a_sleeping_device_are_left_out() {
+        let dir = device("asleep", "amdgpu", &[("temp1_input", "40000"), ("temp1_label", "edge"), ("fan1_input", "0")]);
+        let power = dir.join("hwmon0/device/power");
+        fs::create_dir_all(&power).expect("a power directory");
+        fs::write(power.join("runtime_status"), "suspended\n").expect("the status");
+        assert_eq!(read_sensors(&dir), (Vec::new(), Vec::new()), "a reading would wake the card");
+        fs::write(power.join("runtime_status"), "active\n").expect("the status");
+        let (temperatures, fans) = read_sensors(&dir);
+        assert_eq!((temperatures.len(), fans.len()), (1, 1), "an awake card is read");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

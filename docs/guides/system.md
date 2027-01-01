@@ -44,7 +44,8 @@ end
   whichever is shorter. The traffic needs two samples too: an adapter that is new has no rate until the next sample, and an adapter that
   is gone leaves the list. The other values come with their first sample.
 - **An empty list is nothing to show.** A list is empty when the files are missing or broken, and for a kind that the machine does not have.
-- **A card that sleeps is not woken.** A graphics card whose `power/runtime_status` is `suspended` has no load and no memory while it sleeps.
+- **A card that sleeps is not woken.** A graphics card whose `power/runtime_status` is `suspended` has no load and no memory while it sleeps, and its
+  temperatures and fans are not in the lists. An awake card may stay awake while it is read: read it in a panel that is open, not all the time.
 - **Intel cards have no load here.** A normal user can read no whole-card load of an Intel GPU (the busy counter is not in sysfs, and the
   perf counters need a privilege), so an Intel card has `load` and its memory as `None`. NVIDIA's own driver is not asked either.
 - **Names a user reads.** A processor sensor is `Processor`, a graphics card's sensors are `Graphics`, `Graphics hot spot` and
@@ -53,7 +54,8 @@ end
   two. Two of one name get a number each.
 - **Values that cannot be true are left out.** A temperature below -50 or above 200 degrees, and exactly 0 degrees, is not in the list.
 - **The disks are the real file systems.** A device under `/dev/`, a zfs or btrfs pool, and a network file system (nfs, cifs) are disks. A
-  device that is mounted twice is one disk, at its shortest path. `tmpfs`, overlays and `/nix/store` are not disks.
+  device that is mounted twice is one disk, at its shortest path. `tmpfs`, overlays, images (squashfs) and `/nix/store` are not
+  disks.
 - **A disk that hangs blocks nothing.** Each `statvfs` runs on a worker of its own; the answers of one reading wait at most one second in all.
   A disk whose call still hangs is left out of the list and is not asked again until that call ends.
 - **None or an empty list means nothing to show.** When a file is missing or broken, the value is `None` or the list is empty, with no message.

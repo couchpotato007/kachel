@@ -1,0 +1,28 @@
+-- `kachel/region` (#353, ADR 0121) without timedate1 on the bus: `available` is false, the values are empty, and a change is
+-- `Missing` with the text of the bus. Nothing is printed by the package itself; the program prints what it finds.
+import "kachel/region"
+
+fn word(k: region.Kind): string
+  match k
+    region.Missing => "missing"
+    region.NotAllowed => "not allowed"
+    region.TimedOut => "timed out"
+    region.Refused => "refused"
+    region.Fixed => "fixed"
+    region.Invalid => "invalid"
+  end
+end
+
+fn show(label: string, r: Result[(), region.Problem])
+  match r
+    Ok(_) => print("{label} ok")
+    Err(p) => print("{label} {word(p.kind)}: {p.text}")
+  end
+end
+
+pub fn main()
+  region.start()
+  region.load_zones()
+  print("available {region.available()} zone [{region.zone()}] zones {len(region.zones())} language [{region.language()}]")
+  region.set_zone("Asia/Tokyo", fn(r) show("zone", r) end)
+end

@@ -85,8 +85,12 @@ pub fn parse_mountinfo(text: &str) -> Vec<Mount> {
     mounts
 }
 
-/// Whether a mount of `kind` from `device` is a disk: a device under `/dev/`, a zfs or btrfs pool, or a network file system.
+/// Whether a mount of `kind` from `device` is a disk: a device under `/dev/`, a zfs or btrfs pool, or a network file system. An
+/// image (squashfs, erofs, iso9660) is always full and is none, also on a loop device.
 pub fn is_real(kind: &str, device: &str) -> bool {
+    if matches!(kind, "squashfs" | "erofs" | "iso9660") {
+        return false;
+    }
     device.starts_with("/dev/") || matches!(kind, "zfs" | "btrfs" | "nfs" | "nfs4" | "cifs" | "smb3")
 }
 
@@ -179,7 +183,7 @@ pub fn statvfs(path: &str) -> Option<Space> {
     let available = (buf.f_bavail as u64).checked_mul(unit)?;
     Some(Space {
         total: i64::try_from(total).ok()?,
-        used: i64::try_from(total - free).ok()?,
+        used: i64::try_from(total.saturating_sub(free)).ok()?,
         available: i64::try_from(available).ok()?,
     })
 }
@@ -205,6 +209,7 @@ mod tests {
 29 22 0:42 / /run/overlay rw - overlay overlay rw
 30 22 259:3 / /media/data rw - vfat /dev/sdb1 rw
 31 22 0:43 / /mnt/again rw - ext4 /dev/sdb1 rw
+32 22 7:0 / /snap/core ro - squashfs /dev/loop0 ro
 ";
 
     #[test]
@@ -219,7 +224,7 @@ mod tests {
                 ("/mnt/again", "/dev/sdb1", "ext4"),
                 ("/mnt/share", "server:/export", "nfs4"),
             ],
-            "tmpfs, devtmpfs, fuse, overlay and /nix/store are left out; /home is the same device as /, and the shorter /mnt/again is the same as /media/data"
+            "tmpfs, devtmpfs, fuse, overlay, an image on a loop device and /nix/store are left out; /home is the same device as /, and the shorter /mnt/again is the same as /media/data"
         );
     }
 
