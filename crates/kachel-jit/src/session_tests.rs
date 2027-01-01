@@ -171,7 +171,7 @@ fn sig_span() -> Span {
 }
 
 fn sig_expr(ty: Ty, kind: ExprKind) -> Expr {
-    Expr { ty, span: sig_span(), kind }
+    Expr { ty: ty.into(), span: sig_span(), kind }
 }
 
 fn sig_int(n: i64) -> Expr {
@@ -209,7 +209,7 @@ fn sig_function(
     slots: usize,
     mut body: Expr,
 ) -> Function {
-    body.ty = ret.clone();
+    body.ty = ret.clone().into();
     Function {
         name: name.into(),
         file: "signals.kl".into(),

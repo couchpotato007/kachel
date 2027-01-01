@@ -353,3 +353,38 @@ binds {
     XF86AudioMicMute allow-when-locked=true { spawn "wpctl" "set-mute" "@DEFAULT_AUDIO_SOURCE@" "toggle"; }
 }
 ```
+
+## The spectrum (#355)
+
+`spectrum(bands, rate)` gives the levels of the default output's sound, one per frequency band, as a list of floats from 0.0 to 1.0,
+low to high. The bands are spaced evenly in the logarithm of the frequency from 50 Hz to 16 kHz; a band's value is the loudest
+level in it, in dB, from -70 dB (0.0) to 0 dB, full scale (1.0). A value rises at once and falls at most 2.0 a second, so that a
+visualizer looks calm. `bands` is kept from 4 to 64 and `rate` (the values a second) from 5 to 60; a number outside is held to the
+range, and the list has `bands` values, never an empty one. While nothing is known, or PipeWire is away, every value is 0.0.
+
+```kachel check
+import "kachel/audio"
+import "std/array"
+
+pub fn main()
+  let levels = audio.spectrum(24, 30)
+  let loudest = array.fold(levels, 0.0, fn(acc, x) if x > acc then x else acc end end)
+  print("{len(levels)} bands, loudest {loudest}")
+end
+```
+
+The stream is measured only while a program reads a spectrum. The reader is the source of the call: its owner, a component, a
+binding or a function that is on the screen, and it reads while that owner lives. When the last reader ends, the stream of the
+default output goes within a second; without a reader PipeWire has no stream of `kachel` and nothing is computed. A reader with
+the same bands and rate at two places is two readers. Kachel's own stream is not listed by `streams()`, and it does not count as
+a program that records.
+
+The stream follows the default output: a new default is measured at once, as WirePlumber moves the stream. A silent output gives
+zeros and the values come to rest: no new list is sent while every value is 0.0. An output whose device is suspended gives no
+samples; after 200 ms without samples the values fall to zero and stay there.
+
+The levels are computed from 2048 samples at 48 kHz, mono, with a Hann window: a tone at a bin's centre of full scale is 1.0, and
+a band narrower than a bin takes the level interpolated between the two bins around its centre. The fake of `--fake audio=FILE`
+gives the levels of its tones: a `spectrum` list of `{"at_ms": N, "tones": [{"hz": 1000, "level": 0.8}]}`, where each entry
+replaces the tones from `at_ms` on, and a band takes the level of the loudest tone in it. This is the file of the golden case
+`tests/golden/inspect/audio_spectrum`; its expectations list the bands the tones fall in.

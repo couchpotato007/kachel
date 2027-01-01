@@ -1,0 +1,17 @@
+# The start: the first values of the fake are 25 % of the processor and 400 of 1000 bytes of memory.
+step:start #fast props.text = "cpu 25 core0 50 cores 2"
+step:start #same props.text = "cpu 25 core0 50 cores 2"
+step:start #slow props.text = "cpu 25 core0 50 cores 2"
+step:start #memory props.text = "mem 400 of 1000"
+# At 350 ms the fake is busier; the 100 ms readers see it at 400 ms, the 1 s reader waits for its tick at 1000 ms.
+step:tree_450 #fast props.text = "cpu 75 core0 100 cores 2"
+step:tree_450 #same props.text = "cpu 75 core0 100 cores 2"
+step:tree_450 #slow props.text = "cpu 25 core0 50 cores 2"
+step:tree_450 #memory props.text = "mem 400 of 1000"
+# At 550 ms the processor is null (none) and the memory is 800; the 100 ms readers see both at 600 ms.
+step:tree_650 #fast props.text = "cpu none"
+step:tree_650 #same props.text = "cpu none"
+step:tree_650 #slow props.text = "cpu 25 core0 50 cores 2"
+step:tree_650 #memory props.text = "mem 800 of 1000"
+# The 1 s reader has its tick at 1000 ms, and sees the none then.
+step:tree_1050 #slow props.text = "cpu none"

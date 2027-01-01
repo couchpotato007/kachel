@@ -5,10 +5,25 @@ import "kachel/shell"
 import "kachel/brightness"
 import "std/array"
 
-fn result_text(r: Result[(), string]): string
+fn result_text(r: Result[(), brightness.Problem]): string
   match r
     Ok(_) => "ok"
-    Err(reason) => reason
+    Err(problem) => problem.text
+  end
+end
+
+-- The kind of an answer: `ok`, or the name of the kind of its failure.
+fn kind_text(r: Result[(), brightness.Problem]): string
+  match r
+    Ok(_) => "ok"
+    Err(problem) => match problem.kind
+      brightness.Missing => "Missing"
+      brightness.NotAllowed => "NotAllowed"
+      brightness.TimedOut => "TimedOut"
+      brightness.Refused => "Refused"
+      brightness.NoDisplay => "NoDisplay"
+      brightness.Invalid => "Invalid"
+    end
   end
 end
 
@@ -22,6 +37,14 @@ end
 
 fn display_text(d: brightness.Display): string
   "{d.name} {d.value} of {d.levels}"
+end
+
+-- The output of a display as niri names it; `-` when it is not known.
+fn output_text(d: brightness.Display): string
+  match d.output
+    Some(o) => "{d.name} {o}"
+    None => "{d.name} -"
+  end
 end
 
 fn joined(xs: [string]): string
@@ -41,13 +64,17 @@ component Panel()
   state nan_label = "-"
   state refused_label = "-"
   state again_label = "-"
+  state last_kind = "-"
   Column { align = Stretch, gap = 0px,
     -- A set to 0.45: the level is 450 of 1000, and the reading right after the call gives 0.45.
     Row { height = 60px,
       Box {
         id = "set", width = 300px, height = 40px, padding = 8px, paint = [Fill(#334155ff)],
         on_click = fn()
-          brightness.set("intel_backlight", 0.45, fn(r) set_label = "{result_text(r)} {intel_value()}" end)
+          brightness.set("intel_backlight", 0.45, fn(r)
+            set_label = "{result_text(r)} {intel_value()}"
+            last_kind = kind_text(r)
+          end)
         end,
         Text { id = "set_label", text = "set {set_label}" },
       },
@@ -57,7 +84,10 @@ component Panel()
       Box {
         id = "round", width = 300px, height = 40px, padding = 8px, paint = [Fill(#334155ff)],
         on_click = fn()
-          brightness.set("intel_backlight", 0.4554, fn(r) round_label = "{result_text(r)} {intel_value()}" end)
+          brightness.set("intel_backlight", 0.4554, fn(r)
+            round_label = "{result_text(r)} {intel_value()}"
+            last_kind = kind_text(r)
+          end)
         end,
         Text { id = "round_label", text = "round {round_label}" },
       },
@@ -67,7 +97,10 @@ component Panel()
       Box {
         id = "low", width = 300px, height = 40px, padding = 8px, paint = [Fill(#334155ff)],
         on_click = fn()
-          brightness.set("intel_backlight", -2.0, fn(r) low_label = "{result_text(r)} {intel_value()}" end)
+          brightness.set("intel_backlight", -2.0, fn(r)
+            low_label = "{result_text(r)} {intel_value()}"
+            last_kind = kind_text(r)
+          end)
         end,
         Text { id = "low_label", text = "low {low_label}" },
       },
@@ -77,7 +110,10 @@ component Panel()
       Box {
         id = "high", width = 300px, height = 40px, padding = 8px, paint = [Fill(#334155ff)],
         on_click = fn()
-          brightness.set("intel_backlight", 7.0, fn(r) high_label = "{result_text(r)} {intel_value()}" end)
+          brightness.set("intel_backlight", 7.0, fn(r)
+            high_label = "{result_text(r)} {intel_value()}"
+            last_kind = kind_text(r)
+          end)
         end,
         Text { id = "high_label", text = "high {high_label}" },
       },
@@ -87,7 +123,10 @@ component Panel()
       Box {
         id = "missing", width = 300px, height = 40px, padding = 8px, paint = [Fill(#334155ff)],
         on_click = fn()
-          brightness.set("nothing", 0.5, fn(r) missing_label = result_text(r) end)
+          brightness.set("nothing", 0.5, fn(r)
+            missing_label = result_text(r)
+            last_kind = kind_text(r)
+          end)
         end,
         Text { id = "missing_label", text = "missing {missing_label}" },
       },
@@ -97,7 +136,10 @@ component Panel()
       Box {
         id = "nan", width = 300px, height = 40px, padding = 8px, paint = [Fill(#334155ff)],
         on_click = fn()
-          brightness.set("intel_backlight", 0.0 / 0.0, fn(r) nan_label = result_text(r) end)
+          brightness.set("intel_backlight", 0.0 / 0.0, fn(r)
+            nan_label = result_text(r)
+            last_kind = kind_text(r)
+          end)
         end,
         Text { id = "nan_label", text = "nan {nan_label}" },
       },
@@ -107,7 +149,10 @@ component Panel()
       Box {
         id = "refused", width = 300px, height = 40px, padding = 8px, paint = [Fill(#334155ff)],
         on_click = fn()
-          brightness.set("intel_backlight", 0.6, fn(r) refused_label = "{result_text(r)} {intel_value()}" end)
+          brightness.set("intel_backlight", 0.6, fn(r)
+            refused_label = "{result_text(r)} {intel_value()}"
+            last_kind = kind_text(r)
+          end)
         end,
         Text { id = "refused_label", text = "refused {refused_label}" },
       },
@@ -117,13 +162,18 @@ component Panel()
       Box {
         id = "again", width = 300px, height = 40px, padding = 8px, paint = [Fill(#334155ff)],
         on_click = fn()
-          brightness.set("intel_backlight", 0.6, fn(r) again_label = "{result_text(r)} {intel_value()}" end)
+          brightness.set("intel_backlight", 0.6, fn(r)
+            again_label = "{result_text(r)} {intel_value()}"
+            last_kind = kind_text(r)
+          end)
         end,
         Text { id = "again_label", text = "again {again_label}" },
       },
     },
-    Row { height = 60px,
+    Row { height = 60px, gap = 20px,
       Text { id = "displays", text = joined(array.map(brightness.displays(), display_text)) },
+      Text { id = "outputs", text = joined(array.map(brightness.displays(), output_text)) },
+      Text { id = "kind", text = "kind {last_kind}" },
     },
   }
 end

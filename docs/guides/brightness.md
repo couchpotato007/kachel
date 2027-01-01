@@ -25,10 +25,14 @@ within each type. `display()` is the first of them: the kernel can list one pane
 platform and raw entries in that order. A display's `value` is its level over its maximum, from 0.0 to 1.0, and `levels` is the
 maximum. A reading right after a set gives the value that was asked for, also while logind has not answered yet.
 
+`output` is the connector that niri names the display's output by (`eDP-1`), or `None` when it is not known. It is found from the
+kernel's link of the backlight to its connector, and when there is no such link from the one internal panel (`eDP`, `LVDS` or `DSI`)
+that is connected, if there is exactly one. The EDID is never read. With more than one display, `output` is how a program tells them apart.
+
 ## Setting
 
 `set(name, value, callback)` sets the level of the display `name` to `value`. A value outside 0.0 to 1.0 is limited to it, and the
-level is rounded to the nearest one of the display. The callback runs exactly once, with `Ok(())` or an `Err` with the reason:
+level is rounded to the nearest one of the display. The callback runs exactly once, with `Ok(())` or an `Err` with a `Problem`, which has a `kind` and a `text` that fits one line:
 
 ```kachel check
 import "kachel/brightness"
@@ -37,20 +41,24 @@ pub fn main()
   brightness.set("intel_backlight", 0.5, fn(r) show(r) end)
 end
 
-fn show(r: Result[(), string])
+fn show(r: Result[(), brightness.Problem])
   match r
     Ok(_) => print("ok")
-    Err(reason) => print(reason)
+    Err(problem) => print(problem.text)
   end
 end
 ```
 
-The reasons are:
+The kinds are:
 
-- `there is no display with the name "x"`
-- `the brightness is not a number` (for NaN)
-- `logind refused: MESSAGE`, which is the name of the error when its message is empty; this also comes when there is no logind on the
-  system bus
+- `NoDisplay`: no display has the name, as in `there is no display with the name "x"`
+- `Invalid`: the value is not a number (NaN), as in `the brightness is not a number`
+- `Missing`: there is no logind on the system bus
+- `NotAllowed`: logind or the system's permissions refuse
+- `TimedOut`: the answer did not come in time
+- `Refused`: any other answer of logind, as in `logind refused: MESSAGE` (the name of the error when its message is empty)
+
+A program matches on the kind, and shows the text.
 
 When logind refuses, the value is the kernel's again. A set is an action: it is called in a handler, and in a binding or a `derived`
 value it is E0510.
@@ -65,7 +73,7 @@ screen never goes dark by a key press.
 ```json
 {
   "displays": [
-    {"name": "intel_backlight", "brightness": 400, "max": 1000, "type": "raw"}
+    {"name": "intel_backlight", "brightness": 400, "max": 1000, "type": "raw", "output": "eDP-1"}
   ],
   "refuse": "busy",
   "events": [
@@ -75,14 +83,14 @@ screen never goes dark by a key press.
 }
 ```
 
-`type` is `raw` when a display gives none. `refuse` makes every set fail as logind does (`logind refused: busy`), and an event can set
+`type` is `raw` when a display gives none, and `output` is absent when it is not known. `refuse` makes every set fail as logind does (`logind refused: busy`), and an event can set
 it again or clear it with `null`. A set is accepted at once: the level changes, and the accepted set is recorded in the fake log
 (`--fake-log FILE`, read with `kachel call` or the inspector as `fake.log service=brightness`), one JSON line each:
 `{"Brightness":{"name":"intel_backlight","level":450}}`. A refused set is not in the log. The events are the script: each replaces
 the displays or the refusal it names when its time comes.
 
 The file is checked when it is read (E0513): a maximum that is not above zero, a level outside 0 to the maximum, two displays with
-one name, and a negative `after_ms` are refused, and the message names the place.
+one name, an empty `output`, and a negative `after_ms` are refused, and the message names the place.
 
 ## The real backlight
 
@@ -91,23 +99,20 @@ that has no fake connects to it by itself. A headless run without `--real bright
 is the error `there is no display with the name ...`. A run with `--real brightness` and `--fake brightness=FILE` is E0010.
 
 A set needs the system bus, so a headless run with `--real brightness` also needs `--real dbus`; without it the set is answered with
-an error. The kernel's directory can be replaced for tests with `KACHEL_BACKLIGHT_DIR`.
+an error. The kernel's directories can be replaced for tests with `KACHEL_BACKLIGHT_DIR` (the backlight) and `KACHEL_DRM_DIR` (the connectors).
 
 If the kernel's uevent socket cannot be opened, the warning W0027 is given once, and the values are read at the first use and after
 each set (`kachel explain W0027`).
 
-## The sample bar (`examples/bar`, #291)
+## Keys and the OSD
 
-`kachel call brightness change N` moves the backlight of the first display by N percent (`+5`, `-5`), in
-`examples/bar/brightness.kl`. A step is at least one level of the display, so a display with 7 levels moves one level per call.
-The value is held between the floor, which is one level or 1 % (whichever is higher), and 100 %. A display below the floor
-goes up normally, and a step down leaves it. `0` changes nothing. The answer is the value after the call, in percent
-(`"75%"`); with no display the answer is an error. A call that moves nothing sends no set.
+A program that moves the backlight by keys takes a step of N percent, and at least one level of the display, so a display with 7
+levels moves one level per call. The value is held between the floor, which is one level or 1 % (whichever is higher), and 100 %. A
+display below the floor goes up normally, and a step down leaves it. A step of 0 changes nothing, and a step that moves nothing sends no
+set. A program that sets the brightness from a slider keeps the same floor, so that a drag to the left end does not turn the screen off.
 
-The OSD of the bar (`audio.md`, ADR 0114) shows the brightness as its third kind: a sun, the track and the label ("40%"),
-for 1.5 s after the last change. It follows the value, not the key, so an event of the kernel shows it too. A change while the
-audio panel is open shows nothing. A set that logind refuses is one line of the program log
-(`brightness: logind refused: ...`), and the value stays.
+A program that shows the brightness in an on-screen display follows the value, not the key, so that a change of the kernel (a key of
+the keyboard, another program) shows it too. A set that logind refuses is one line of the program log, and the value stays.
 
 The niri keys call the bar; a held key repeats:
 
@@ -118,4 +123,4 @@ binds {
 }
 ```
 
-The bar must run for the call to answer (`kachel call` needs the running shell, see `calls.md`).
+A program that answers `kachel call` must be running for the call to answer (see `calls.md`).

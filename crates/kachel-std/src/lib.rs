@@ -32,6 +32,7 @@ pub enum Native {
     Clipboard(ClipboardOp),
     Lock(LockOp),
     Idle(IdleOp),
+    System(SystemOp),
 }
 
 impl Native {
@@ -232,6 +233,9 @@ pub enum AudioOp {
     /// `set_raw(what, id, value): string`: what to set (0 a volume, 1 a mute with 1.0 or 0.0, 2 the default with 0.0), the id
     /// and the value; the result is `""` or the error.
     Set,
+    /// `spectrum_raw(bands, rate): [float]`: a source, the levels of the bands of the default output, 0.0 to 1.0, low to high
+    /// (ADR 0113, amended for M17, #355). The reader starts with the first reader of the call and stops with the last.
+    Spectrum,
     /// `cards_raw(): ([...], [...])`: the cards with their profiles, and per device its card and its ports (ADR 0113, #330).
     Cards,
     /// `set_route_raw(what, id, other, value): string`: what to set (0 a card's profile, 1 a device's port, 2 a device's balance,
@@ -243,12 +247,23 @@ pub enum AudioOp {
 /// maximum. `Begin` and `Done` are the two halves of a set: a set asks for a level and ends when its answer comes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BrightnessOp {
-    /// `listing_raw(): [(string, float, int)]`: the displays, as name, value and maximum level.
+    /// `listing_raw(): [(string, float, int, string)]`: the displays, as name, value, maximum level and output (empty when not known).
     Listing,
-    /// `begin_raw(name, value): (int, string, int)`: tag 0 refused with the text, 1 ask logind for the level, 2 done already (the fake).
+    /// `begin_raw(name, value): (int, int, string, int)`: tag 0 refused with the kind (a code of `Kind`) and the text, 1 ask logind
+    /// for the level (the last value), 2 done already (the fake).
     Begin,
     /// `done_raw(name)`: an answer of logind for `name`, whatever it was; the last one reads the displays again.
     Done,
+}
+
+/// The operations of `kachel/system` (ADR 0121, #344). Both are sources: `cpu_raw` and `memory_raw` take the interval.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SystemOp {
+    /// `cpu_raw(every: Duration): (bool, float, [float])`: whether a value is there, the load, and the load of each core.
+    Cpu,
+    /// `memory_raw(every: Duration): (bool, int, int, int, int, int)`: whether a value is there, then total, used, available,
+    /// swap total and swap used, in bytes.
+    Memory,
 }
 
 /// The operations of `kachel/clipboard` (ADR 0115, #292). `Entries` is a source: the history, newest first, as tuples of id, kind
@@ -628,6 +643,7 @@ pub const PACKAGES: &[StdPackage] = &[
     StdPackage { path: "kachel/apps", files: &[("apps.kl", include_str!("../kachel/apps/apps.kl"))] },
     StdPackage { path: "kachel/audio", files: &[("audio.kl", include_str!("../kachel/audio/audio.kl"))] },
     StdPackage { path: "kachel/idle", files: &[("idle.kl", include_str!("../kachel/idle/idle.kl"))] },
+    StdPackage { path: "kachel/system", files: &[("system.kl", include_str!("../kachel/system/system.kl"))] },
     StdPackage {
         path: "kachel/clipboard",
         files: &[("clipboard.kl", include_str!("../kachel/clipboard/clipboard.kl"))],
@@ -655,6 +671,22 @@ pub const PACKAGES: &[StdPackage] = &[
 
 /// The intrinsics of all standard packages.
 pub const INTRINSICS: &[Intrinsic] = &[
+    Intrinsic {
+        package: "kachel/system",
+        name: "cpu_raw",
+        signature: "fn(Duration) -> (bool, float, [float])",
+        native: Native::System(SystemOp::Cpu),
+        public: false,
+        doc: "The source of `cpu`: whether the load is there, the load of the processor, and the load of each online core (ADR 0121). A time under 100 ms counts as 100 ms.",
+    },
+    Intrinsic {
+        package: "kachel/system",
+        name: "memory_raw",
+        signature: "fn(Duration) -> (bool, int, int, int, int, int)",
+        native: Native::System(SystemOp::Memory),
+        public: false,
+        doc: "The source of `memory`: whether the memory is there, then total, used, available, swap total and swap used, in bytes (ADR 0121). A time under 100 ms counts as 100 ms.",
+    },
     Intrinsic {
         package: "std/fs",
         name: "read_raw",
@@ -769,6 +801,14 @@ pub const INTRINSICS: &[Intrinsic] = &[
     },
     Intrinsic {
         package: "kachel/audio",
+        name: "spectrum_raw",
+        signature: "fn(int, int) -> [float]",
+        native: Native::Audio(AudioOp::Spectrum),
+        public: false,
+        doc: "The source of `spectrum`: the levels of `bands` bands (4 to 64) of the default output, 0.0 to 1.0, low to high, values a second at `rate` (5 to 60). Zeros while nothing is known.",
+    },
+    Intrinsic {
+        package: "kachel/audio",
         name: "set_route_raw",
         signature: "fn(int, int, int, float) -> string",
         native: Native::Audio(AudioOp::Route),
@@ -874,18 +914,18 @@ pub const INTRINSICS: &[Intrinsic] = &[
     Intrinsic {
         package: "kachel/brightness",
         name: "listing_raw",
-        signature: "fn() -> [(string, float, int)]",
+        signature: "fn() -> [(string, float, int, string)]",
         native: Native::Brightness(BrightnessOp::Listing),
         public: false,
-        doc: "The source of `displays` and `display`: the displays of the backlight, as name, value and maximum level, sorted (firmware, platform, raw, any other; then by name). Empty without a backlight.",
+        doc: "The source of `displays` and `display`: the displays of the backlight, as name, value, maximum level and output (empty when not known), sorted (firmware, platform, raw, any other; then by name). Empty without a backlight.",
     },
     Intrinsic {
         package: "kachel/brightness",
         name: "begin_raw",
-        signature: "fn(string, float) -> (int, string, int)",
+        signature: "fn(string, float) -> (int, int, string, int)",
         native: Native::Brightness(BrightnessOp::Begin),
         public: false,
-        doc: "The start of `set`: tag 0 is refused with the text, 1 asks logind for the level (the third value), 2 is done already (the fake). Not allowed in a binding or `derived` value (E0510).",
+        doc: "The start of `set`: tag 0 is refused with the kind (the second value: 3 Refused, 4 NoDisplay, 5 Invalid) and the text, 1 asks logind for the level (the last value), 2 is done already (the fake). Not allowed in a binding or `derived` value (E0510).",
     },
     Intrinsic {
         package: "kachel/brightness",

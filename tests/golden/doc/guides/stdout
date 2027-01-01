@@ -24,6 +24,7 @@ audio          `kachel/audio` lists the outputs and the microphones of PipeWire,
 bluetooth      `kachel/bluetooth` gives the Bluetooth adapters of the computer, their devices, the actions on them (on, visibility, name, connect, trust, block), the search for new devices, and the pairing of one.
 brightness     `kachel/brightness` lists the displays that the kernel lists as a backlight (`/sys/class/backlight`), with their value, and sets their level (ADR 0114, #291).
 idle           `kachel/idle` tells whether the user has done nothing for a time (ADR 0118, #311).
+system         `kachel/system` tells the load of the processor, whole and per core, and the memory and swap (ADR 0121, #344).
 clipboard      `kachel/clipboard` keeps the history of what was copied while the shell runs: texts and pictures, newest first, in memory only.
 lock           `kachel lock` locks the session: every monitor shows the lock screen, and only the password of the user opens the session again (ADR 0117).
 control        The example shell `examples/bar` has a control center: a click on the button in the bar (before the clock) opens a panel with the battery, the Wi-Fi, the power profile, the sound, the brightness and the session actions (#300, #301).
