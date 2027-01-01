@@ -1595,10 +1595,7 @@ fn presence_changed(up: bool)
     trial_gone()
     nm_gone()
   end
-  if up then
-    want_agent()
-    trial_presence_up()
-  end
+  if up then want_agent() end
 end
 
 --- The bus gives NetworkManager's name to another owner. A quick restart can fall between two looks at `present`, which then

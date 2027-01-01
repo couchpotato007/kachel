@@ -490,11 +490,6 @@ import "std/time"
 
 component Bar()
   state typed: string = ""
-  -- A binding reads the adapters, as the bar does: the source of the list is kept on the bus.
-  derived adapter_count = len(network.adapters())
-  -- The connection on the cable is read the same way: its sources are kept on the bus by it too.
-  derived cable_owner = network.profile_on("/org/freedesktop/NetworkManager/Devices/2")
-  Text {{ id = "adapter-count", text = "{{adapter_count}} {{cable_owner}}" }}
   TextField {{ id = "secret-field", secret = true, text = typed, on_change = fn(t) typed = t end }}
 end
 
@@ -924,12 +919,24 @@ end
 fn save_dns(r: Result[network.Profile, network.Problem])
   match r
     Ok(p) => network.save_profile({p with ipv4 = {p.ipv4 with dns = ["DNS"]}}, fn(s) print("LABEL saved {outcome(s)}") end)
-    Err(e) => print("LABEL read err {e.text}")
+    Err(e) => read_again(e)
+  end
+end
+
+fn read_home()
+  network.read_profile("/org/freedesktop/NetworkManager/Settings/6", fn(r) save_dns(r) end)
+end
+
+--- Right after a start or a reload NetworkManager may be unread: the program tries again.
+fn read_again(e: network.Problem)
+  match e.kind
+    network.Missing => time.after(50ms, fn() read_home() end)
+    _ => print("LABEL read err {e.text}")
   end
 end
 "#;
 
-const MAIN_SAVE: &str = "  network.start()\n  time.after(10ms, fn() network.read_profile(\"/org/freedesktop/NetworkManager/Settings/6\", fn(r) save_dns(r) end) end)\n  print(\"started\")\n";
+const MAIN_SAVE: &str = "  network.start()\n  time.after(10ms, fn() read_home() end)\n  print(\"started\")\n";
 
 fn save_program(label: &str, dns: &str) -> String {
     program(&SAVE_FUNCS.replace("LABEL", label).replace("DNS", dns), MAIN_SAVE)
@@ -1018,7 +1025,15 @@ fn tried(r: Result[network.Profile, network.Problem])
 end
 
 fn try_it(p: network.Profile)
-  network.try_profile({p with ipv4 = {p.ipv4 with dns = ["9.9.9.9"]}}, fn(r2) print("apply {outcome(r2)} left {left()}") end)
+  network.try_profile({p with ipv4 = {p.ipv4 with dns = ["9.9.9.9"]}}, fn(r2) applied(r2) end)
+end
+
+--- Right after the start the adapters may be unread: the program tries again.
+fn applied(r: Result[(), network.Problem])
+  match r
+    Err({kind = network.Missing}) => time.after(50ms, fn() read_cable() end)
+    _ => print("apply {outcome(r)} left {left()}")
+  end
 end
 
 fn read_cable()
@@ -1034,29 +1049,24 @@ fn take_back()
 end
 "#;
 
-/// The adapters are read by the program's bindings: the first read starts their source, the trial waits for the list.
-/// The bus answers a source on later reads (the first read starts it), so the program asks for the cable early.
-const WARM: &str = "fn warm()\n  print(\"warm {len(network.adapters())} [{network.profile_on(\"/org/freedesktop/NetworkManager/Devices/2\")}]\")\nend\n";
+/// Two seconds of the fake clock after the start the package has read the adapters by itself: no binding of the program reads them.
+const MAIN_TRIAL: &str = "  network.start()\n  time.after(2s, fn() read_cable() end)\n  print(\"started\")\n";
 
-fn trial_show() -> String {
-    format!("{TRIAL_SHOW}{WARM}")
+/// After a reload the program prints the trial, then `END` acts on it at once.
+const MAIN_RELOADED: &str = "  network.start()\n  print(\"reloaded {left()}\")\n  END\n";
+
+fn trial_reloaded(end: &str) -> String {
+    program(TRIAL_SHOW, &MAIN_RELOADED.replace("END", end))
 }
-
-const MAIN_TRIAL: &str = "  network.start()\n  time.after(10ms, fn() warm() end)\n  time.after(1s, fn() warm() end)\n  time.after(2s, fn() warm() end)\n  time.after(3s, fn() warm() end)\n  time.after(4s, fn() read_cable() end)\n  print(\"started\")\n";
-
-/// After a reload: the trial is still there (`reloaded`), and the program keeps it.
-const MAIN_KEEP_RELOADED: &str = "  network.start()\n  time.after(10ms, fn() print(\"adapters {len(network.adapters())}\") end)\n  time.after(10ms, fn() print(\"reloaded {left()}\") end)\n  time.after(20ms, fn() keep() end)\n  print(\"started\")\n";
-
-const MAIN_TAKE_RELOADED: &str = "  network.start()\n  time.after(10ms, fn() print(\"adapters {len(network.adapters())}\") end)\n  time.after(10ms, fn() print(\"reloaded {left()}\") end)\n  time.after(20ms, fn() take_back() end)\n  print(\"started\")\n";
 
 /// A reload during a trial with a checkpoint: the trial is still there and goes on, its keep destroys the checkpoint, and
 /// the checkpoint was made with 15 s before the change was written.
 #[test]
 fn a_reload_during_a_trial_with_a_checkpoint_keeps_the_trial() {
     let s = setup("trial_reload_checkpoint", 0);
-    let live = start(&s, &program(&trial_show(), MAIN_TRIAL));
+    let live = start(&s, &program(TRIAL_SHOW, MAIN_TRIAL));
     assert!(wait_line(&live, "apply").starts_with("apply ok left "), "the trial runs");
-    live.reload_after(&program(&trial_show(), MAIN_KEEP_RELOADED));
+    live.reload_after(&trial_reloaded("keep()"));
     assert!(
         wait_line(&live, "reloaded").starts_with("reloaded ") && !wait_line(&live, "reloaded").contains("none"),
         "the trial is still there"
@@ -1075,10 +1085,11 @@ fn a_reload_during_a_trial_with_a_checkpoint_keeps_the_trial() {
 fn a_reload_during_a_trial_without_a_checkpoint_takes_back_the_old_settings() {
     let s = setup("trial_reload_auth", 0);
     test_call(&s, "SetAuth", &true);
-    let live = start(&s, &program(&trial_show(), MAIN_TRIAL));
+    let live = start(&s, &program(TRIAL_SHOW, MAIN_TRIAL));
     assert_eq!(wait_line(&live, "apply"), "apply ok left 15 false", "the trial runs without a checkpoint");
-    live.reload_after(&program(&trial_show(), MAIN_TAKE_RELOADED));
+    live.reload_after(&trial_reloaded("take_back()"));
     assert_eq!(wait_line(&live, "take back"), "take back ok", "the take back of the reloaded program");
+    settle(&live);
     assert_eq!(trial_calls(&s), ["Update", "Reapply", "Update", "Reapply"]);
     let updates = updates_of(&s);
     assert!(
@@ -1092,8 +1103,66 @@ fn a_reload_during_a_trial_without_a_checkpoint_takes_back_the_old_settings() {
 #[test]
 fn a_shell_killed_during_a_trial_with_a_checkpoint_sends_nothing_more() {
     let s = setup("trial_kill", 0);
-    let live = start(&s, &program(&trial_show(), MAIN_TRIAL));
+    let live = start(&s, &program(TRIAL_SHOW, MAIN_TRIAL));
     assert!(wait_line(&live, "apply").starts_with("apply ok left "), "the trial runs");
     drop(live);
     assert_eq!(trial_calls(&s), [format!("CheckpointCreate [\"{DEV}\"] 15 0"), "Update".into(), "Reapply".into()]);
+}
+
+/// Starts a trial whose `Update` the stand-in leaves unanswered.
+fn held_trial(s: &Setup) -> Live {
+    test_call(s, "HoldUpdate", &true);
+    let live = start(s, &program(TRIAL_SHOW, MAIN_TRIAL));
+    until(&live, || updates_of(s).len() == 1, "the trial sends its Update");
+    test_call(s, "HoldUpdate", &false);
+    live
+}
+
+/// A reload while a change with a checkpoint is being applied: the checkpoint is rolled back once, and the answer that comes
+/// after it applies nothing.
+#[test]
+fn a_reload_while_a_change_with_a_checkpoint_is_applied_rolls_it_back() {
+    let s = setup("trial_reload_applying", 0);
+    let live = held_trial(&s);
+    live.reload_after(&trial_reloaded(""));
+    until(&live, || trial_calls(&s).contains(&"CheckpointRollback".to_string()), "the change is rolled back");
+    test_call(&s, "ReleaseUpdate", &());
+    settle(&live);
+    assert_eq!(
+        trial_calls(&s),
+        [format!("CheckpointCreate [\"{DEV}\"] 15 0"), "Update".into(), "CheckpointRollback".into()]
+    );
+}
+
+/// The same without a checkpoint: the old settings are written and applied, once.
+#[test]
+fn a_reload_while_a_change_without_a_checkpoint_is_applied_writes_the_old_settings() {
+    let s = setup("trial_reload_applying_auth", 0);
+    test_call(&s, "SetAuth", &true);
+    let live = held_trial(&s);
+    live.reload_after(&trial_reloaded(""));
+    until(&live, || trial_calls(&s).contains(&"Reapply".to_string()), "the old settings are applied");
+    test_call(&s, "ReleaseUpdate", &());
+    settle(&live);
+    assert_eq!(trial_calls(&s), ["Update", "Update", "Reapply"]);
+    assert!(!updates_of(&s)[1].contains("9.9.9.9"), "the old settings come back: {:?}", updates_of(&s));
+}
+
+/// An `Update` that NetworkManager does not answer may still change the connection: it is taken back with the checkpoint, not
+/// only given up, and the late answer applies nothing.
+#[test]
+fn a_change_that_networkmanager_does_not_answer_is_rolled_back_and_its_late_answer_does_nothing() {
+    let s = setup("trial_unanswered", 0);
+    let live = held_trial(&s);
+    assert_eq!(
+        wait_line(&live, "apply"),
+        "apply err the connection refused: the call did not answer within its limit left none",
+        "the trial ends"
+    );
+    test_call(&s, "ReleaseUpdate", &());
+    settle(&live);
+    assert_eq!(
+        trial_calls(&s),
+        [format!("CheckpointCreate [\"{DEV}\"] 15 0"), "Update".into(), "CheckpointRollback".into()]
+    );
 }

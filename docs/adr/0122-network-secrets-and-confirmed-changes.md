@@ -73,10 +73,14 @@ Status: proposed (decided by Claude, for review).
     without a checkpoint is written back; with a checkpoint NetworkManager rolls back by itself, so nothing is sent.
   - A reload during a trial: a trial that runs goes on with its countdown. With a checkpoint, one that was being applied is rolled back, and
     one that was being kept or taken back is only ended (nothing is sent). Without one, a trial that was applying or ending is undone, and
-    one that runs goes on. The recovery waits for NetworkManager on the bus (`presence_changed(true)`), once. `trial_gone` runs when
+    one that runs goes on. The recovery calls NetworkManager by its name and does not
+    wait for its properties: waiting ran it a second time after a take back in between. `trial_gone` runs when
     NetworkManager leaves (`presence_changed(false)`), so a reload is not a leaving.
   - NetworkManager leaving during a trial ends it. Without a checkpoint the new settings stay and `trial_problem` says so; they are not
     written back when NetworkManager returns (its paths may be numbered anew).
+  - The package follows the active connection of each adapter itself (`trial_inputs`). While one is unread, `try_profile` is `Missing`: a save
+    without a trial would not go back.
+  - An `Update` that NetworkManager does not answer may still change the connection, so it is undone; a refused one only destroys the checkpoint.
   - `CheckpointRollback` answers a result per device; 0 is rolled back, any other result is a failed way back (`trial_problem`).
   - A failed apply is undone before the callback gets the problem; a failed way back, also of that undo, is kept in `trial_problem` until the
     next trial.
@@ -90,6 +94,6 @@ Status: proposed (decided by Claude, for review).
   (the fake NetworkManager): the call order with `yes` and with `auth`, an `Update` refused, a refused `Reapply` and `ActivateConnection`, a
   rollback that does not roll back, a way back that fails after a refused apply, a second trial and a save during a trial.
   `crates/kachel-cli/tests/network_agent.rs` (private bus): a reload during a trial with a checkpoint (keep destroys it), a reload during one
-  without (take back writes the old settings), and a shell killed during one with a checkpoint (nothing sent after the kill).
-- **Not done:** the answers that come late (the guard by token is in, but no test sends one); a timeout of a change still being applied (the fake
-  cannot leave a call unanswered); the `Update` refused by NetworkManager in the golden bar case.
+  without (take back writes the old settings), and a shell killed during one with a checkpoint (nothing sent after the kill),
+  a reload while a change is being applied (both kinds), and an `Update` that is answered too late.
+- **Not done:** the `Update` refused by NetworkManager in the golden bar case (it is tested in `network.rs`).

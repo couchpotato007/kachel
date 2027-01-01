@@ -1727,6 +1727,8 @@ fn a_reload_from_the_jit_to_the_interpreter_keeps_the_state() {
 fn a_reload_from_the_interpreter_to_the_jit_keeps_the_state() {
     let dir = scratch("switch_to_jit", "default");
     let shell = Shell::start(&dir, &refused_state_bar("state count = 0", "one"), "default");
+    // The change to the JIT runs in the background (ADR 0110): its refusal, W0011, is printed when it fails.
+    shell.wait_for(|| shell.backend_change() == "failed", "the change of the refused first generation fails");
     assert_eq!(shell.w0011_count(), 1, "the interpreter runs the refused first generation");
     shell.call("state.set", json!({"path": "Bar/Counter", "name": "count", "value": 2}));
 
@@ -1734,6 +1736,7 @@ fn a_reload_from_the_interpreter_to_the_jit_keeps_the_state() {
 
     assert_eq!(shell.texts(), vec!["counter".to_string(), "two".to_string()], "the edit is shown");
     assert_eq!(shell.state("Bar/Counter", "count"), json!(2), "the state is kept across the switch to the JIT");
+    shell.wait_for(|| shell.backend_change() == "done", "the second generation changes to the JIT");
     assert_eq!(shell.w0011_count(), 1, "the JIT compiles the second generation: no new warning");
 }
 

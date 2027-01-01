@@ -4,6 +4,7 @@
 -- are `save_refused` of `profile.kl`; this file holds the trial's state and its calls.
 
 import "kachel/dbus"
+import "kachel/shell"
 import "std/array"
 import "std/option"
 import "std/time"
@@ -22,8 +23,6 @@ state running: Option[Running] = None
 state trial_issue: Option[Problem] = None
 -- Every countdown tick carries the number of its arming: a tick of an older arming (before a reload) does nothing.
 state trial_seq: int = 0
--- A reload found NetworkManager not yet on the bus: the trial is recovered when it is back, once.
-state resume_pending: bool = false
 
 --- The seconds a trial lasts.
 fn trial_seconds(): int
@@ -85,6 +84,25 @@ fn active_devices(id: string): [string]
   array.map(array.filter(adapters(), fn(a) profile_on(a.id) == id end), fn(a) a.id end)
 end
 
+--- What a trial needs to know of the adapters: for each one its active connection and that one's settings path, `?` while it is
+--- unread. `start` follows it with `shell.on_change`, so that it is read before a program tries a change.
+fn trial_inputs(): [string]
+  array.map(paths_of(nm(), "Devices"), trial_input)
+end
+
+fn trial_input(dev: string): string
+  if int_prop(dev_at(dev), "DeviceType") == -1 then
+    "?"
+  elseif not is_adapter(dev) then
+    ""
+  else
+    match option.and_then(dbus.property(dev_at(dev), "ActiveConnection"), dbus.as_string)
+      Some(ac) => if real(ac) then read_path(ac) else "" end
+      None => "?"
+    end
+  end
+end
+
 fn checkpoint_of(res: Result[[dbus.Value], dbus.Error]): string
   match res
     Ok(vs) => if len(vs) > 0 then option.unwrap_or(dbus.as_string(vs[0]), "") else "" end
@@ -114,7 +132,10 @@ end
 fn try_checked(p: Profile, callback: fn(Result[(), Problem]) -> ())
   let devices = active_devices(p.id)
   trial_issue = None
-  if len(devices) == 0 or stamp_of(p) == p.stamp then
+  if array.any(trial_inputs(), fn(i) i == "?" end) then
+    -- An unread adapter may have the connection: a save without a trial would not go back.
+    callback(Err(problem(Missing, "NetworkManager's adapters are not read yet: try again in a moment")))
+  elseif len(devices) == 0 or stamp_of(p) == p.stamp then
     save_profile(p, callback)
   else
     let token = open_call(save_owner(p.id), false, false, p.name, callback)
@@ -177,8 +198,17 @@ fn updated_try(res: Result[[dbus.Value], dbus.Error], p: Profile, token: int)
   if call_open(token) then
     match res
       Ok(_) => apply_new(token)
-      Err(e) => abort_try(token, save_refusal(e, p.access))
+      Err(e) => update_failed(refusal(e, "the connection").kind == TimedOut, save_refusal(e, p.access), token)
     end
+  end
+end
+
+--- A refused `Update` changed nothing. One that NetworkManager did not answer may still change the connection, so it goes back.
+fn update_failed(unanswered: bool, p: Problem, token: int)
+  if unanswered then
+    undo(fn(r) undo_after_failed_apply(r, token, p) end)
+  else
+    abort_try(token, p)
   end
 end
 
@@ -220,7 +250,7 @@ end
 fn undo_after_failed_apply(r: Result[(), Problem], token: int, p: Problem)
   match r
     Ok(_) => ()
-    Err(p2) => set_issue(p2)
+    Err(p2) => if trial_is(token) then set_issue(p2) end
   end
   finish_try(token, Err(p))
 end
@@ -417,26 +447,16 @@ fn taken_back(r: Result[(), Problem], token: int, callback: fn(Result[(), Proble
   callback(r)
 end
 
--- A reload keeps the state without its callbacks (`start`). A trial that runs goes on with its countdown; with a checkpoint a
--- trial that was applying or ending is rolled back (NetworkManager would do it at the end of its timer anyway); without one
--- the old settings are written back. NetworkManager must be on the bus for that: a reload finds it unread for a moment, so the
--- recovery waits for its presence (`trial_presence_up`, once).
+-- A reload keeps the state without its callbacks (`start`). A trial that runs goes on with its countdown. One that was being
+-- applied goes back: NetworkManager rolls the checkpoint back, or the old settings are written. One that was ending has sent its
+-- keep or its rollback already; only the old settings are written again, as their way back may have stopped halfway. The calls go
+-- to NetworkManager by its name, so they need not wait until the properties are read again.
 
 fn trial_started()
+  shell.on_change(trial_inputs, fn(_) () end)
   match running
-    Some(t) => if available() then recover(t) else resume_pending = true end
+    Some(t) => recover(t)
     None => ()
-  end
-end
-
---- NetworkManager is on the bus again: a trial that a reload left waiting is recovered, once.
-fn trial_presence_up()
-  if resume_pending then
-    resume_pending = false
-    match running
-      Some(t) => recover(t)
-      None => ()
-    end
   end
 end
 
@@ -455,7 +475,6 @@ end
 
 --- NetworkManager left the bus: a trial ends. Without a checkpoint the new settings stay, and the program is told so.
 fn trial_gone()
-  resume_pending = false
   match running
     Some(t) => if option.is_some(t.old) and t.checkpoint == "" then
       set_issue(problem(Missing, "NetworkManager left during a trial: the new settings stay"))

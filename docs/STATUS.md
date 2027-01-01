@@ -922,10 +922,9 @@ Integration branch `m16-system-services`, one ticket after another.
   (permission `checkpoint-rollback` = `yes`) the change goes back even when the shell ends; without it the old settings are written back
   (ADR 0122 "Built (#326)"; the permission facts are there). The sample bar has "Apply" in the DNS line and the strip "Keep these settings? Back in N s"
   above the network page's questions. The guide has "Trials: a change that goes back". Golden `run/network_trial`, `run/network_trial_auth` (both fakes; the
-  call order was checked in the fake's log by hand), `inspect/bar_network_trial`. Not done: the private-bus tests (a reload during a trial, a shell killed during one),
-  the golden for an `Update` refused by NetworkManager. Not checked on real hardware: a checkpoint of a real NetworkManager, and the polkit rule of NixOS.
+  call order was checked in the fake's log by hand), `inspect/bar_network_trial`.
+  Not checked on real hardware: a checkpoint of a real NetworkManager, and the polkit rule of NixOS.
   Review fixes (second commit): reload and recovery rules, countdown from the checkpoint, rollback result checked, late answers guarded by the trial's token,
   the bar's strip and the DNS line after a trial. Tests added: the fake trial tests in `network.rs` (call order, refusals, a failed way back) and
-  `network_agent.rs` (reload with and without a checkpoint, a shell killed during a trial). Still not done: a test for a late answer, and a timeout
-  of a change still being applied.
+  `network_agent.rs` (reload with and without a checkpoint, a shell killed during a trial).
 - Next: the other M16 tickets: #328 first.
