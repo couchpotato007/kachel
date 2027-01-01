@@ -895,4 +895,10 @@ Integration branch `m16-system-services`, one ticket after another.
   package tests. `inspect/bar_network_cable` (one cable, no Wi-Fi: its details are there).
   The old package `examples/bar/network/` and `test/bar_network` are deleted; its run cases are `run/network_calls`, `_failures`, `_join`,
   `_join_refused`, `_link`, `_list` and `_stop`. Not checked on real hardware.
-- Next: M16 tickets after #323.
+- Done: #324 (branch `m16-324`): `kachel/network` is NetworkManager's secret agent (ADR 0122, "Built (#324)"): `on_question` registers `kachel.network`;
+  a question has its fields, subject, message and `again`; `answer` hands the values over with `Save` or `AskEachTime`, `refuse` ends it; several wait in
+  order; a reload, `stop_questions` and 115 s end the open one; a choice is an `Update` after the activation. The sample bar's control
+  center shows the question on its network page. The guide has "Questions for a password" in `docs/guides/network.md`. Golden `run/network_questions*`,
+  `inspect/bar_network_question` (fake NetworkManager with two questions, a panel closed by a click); `crates/kachel-cli/tests/network_agent.rs` on a private bus.
+  Not checked on real hardware: a real NetworkManager's questions, and the secret in the real store.
+- Next: M16 tickets after #324.

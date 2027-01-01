@@ -67,8 +67,6 @@ struct Nm {
     listed: bool,
     /// The number of `GetSettings` of the saved connection.
     get_settings: usize,
-    /// The order of the registrations, the unregistrations and the stand-in's own leaving and returning, for a failing test.
-    events: Vec<String>,
 }
 
 type Shared = Arc<Mutex<Nm>>;
@@ -153,7 +151,6 @@ async fn handle(connection: &Connection, shared: &Shared, message: zbus::Message
             let refused = {
                 let mut nm = shared.lock().expect("the state is free");
                 nm.registrations.push(sender.clone());
-                nm.events.push(format!("Register {sender}"));
                 if nm.refuse_next > 0 {
                     nm.refuse_next -= 1;
                     true
@@ -178,7 +175,6 @@ async fn handle(connection: &Connection, shared: &Shared, message: zbus::Message
         (AGENT_MANAGER_IF, "Unregister") => {
             {
                 let mut nm = shared.lock().expect("the state is free");
-                nm.events.push(format!("Unregister {sender}"));
                 nm.unregistrations.push(sender);
                 nm.agent = None;
             }
@@ -199,7 +195,6 @@ async fn handle(connection: &Connection, shared: &Shared, message: zbus::Message
             {
                 let mut nm = shared.lock().expect("the state is free");
                 nm.get_settings += 1;
-                nm.events.push(format!("GetSettings {path}"));
             }
             connection.reply(&header, &(saved_settings(),)).await.expect("GetSettings is answered");
         }
@@ -210,7 +205,6 @@ async fn handle(connection: &Connection, shared: &Shared, message: zbus::Message
                 let mut nm = shared.lock().expect("the state is free");
                 let state = nm.state;
                 nm.updates.push(format!("{path} state={state} {body:?}"));
-                nm.events.push(format!("Update {path} state={state}"));
                 nm.fail_update
             };
             if refused {
@@ -281,12 +275,10 @@ async fn handle(connection: &Connection, shared: &Shared, message: zbus::Message
         }
         (TEST_IF, "Leave") => {
             // NetworkManager leaves the bus: its name is released, and the program sees it gone.
-            shared.lock().expect("the state is free").events.push("Leave".to_string());
             connection.release_name(NM).await.expect("NM releases its name");
             connection.reply(&header, &()).await.expect("Leave is answered");
         }
         (TEST_IF, "Return") => {
-            shared.lock().expect("the state is free").events.push("Return".to_string());
             connection.request_name(NM).await.expect("NM owns its name again");
             connection.reply(&header, &()).await.expect("Return is answered");
         }
@@ -395,11 +387,10 @@ fn program(show: &str, main: &str) -> String {
 import "kachel/shell"
 import "std/time"
 
-state typed: string = ""
-
 {show}
 
 component Bar()
+  state typed: string = ""
   TextField {{ id = "secret-field", secret = true, text = typed, on_change = fn(t) typed = t end }}
 end
 
@@ -426,6 +417,15 @@ fn until(live: &Live, condition: impl Fn() -> bool, what: &str) {
             live.lines(),
             live.stderr()
         );
+        live.call("clock.advance", json!({"by": 50}));
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Gives the program its ticks for 200 ms of the fake clock, so that it has seen what the stand-in changed. Used only where
+/// a wrong program would act in that time: the check after it is a negative one.
+fn settle(live: &Live) {
+    for _ in 0..20 {
         live.call("clock.advance", json!({"by": 50}));
         thread::sleep(Duration::from_millis(10));
     }
@@ -484,7 +484,7 @@ fn a_question_is_answered_with_the_secret_of_the_dialog() {
     let answers = s.shared.lock().expect("the state is free").answers.clone();
     assert_eq!(answers.len(), 1, "one answer: {answers:?}");
     assert!(answers[0].starts_with("ok "), "the answer is ok: {answers:?}");
-    assert!(answers[0].contains("psk") && answers[0].contains(SECRET), "the psk is the secret: {answers:?}");
+    assert!(answers[0].contains("\"psk\":") && answers[0].contains(SECRET), "the psk is the secret: {answers:?}");
     printed(&live, "question 1 Home");
     printed(&live, "answer ok");
 }
@@ -524,8 +524,13 @@ fn no_agent_is_registered_without_a_handler() {
     let s = setup("no_handler", 0);
     let live = start(&s, &program(SHOW_PRINTS, "  network.start()\n  print(\"started\")\n"));
     printed(&live, "started");
-    // The program has no handler, so nothing of the agent is sent after `started`: the bus has had the time to answer the reads
-    // of `start`, which the stand-in serves in order.
+    // No registration may come, so this is a wait for the negative: for 2 s the clock goes on and the reads of `start` are
+    // answered by the stand-in; a registration that a wrong program sends shows in that time.
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < deadline {
+        live.call("clock.advance", json!({"by": 50}));
+        thread::sleep(Duration::from_millis(10));
+    }
     let nm = s.shared.lock().expect("the state is free");
     assert!(nm.registrations.is_empty(), "no registration: {:?}", nm.registrations);
 }
@@ -569,6 +574,9 @@ end
     test_call(&s, "Ask", &(ObjectPath::try_from(SET6).expect("a path"), "Home", WIFI_SECURITY, "", 1u32));
     printed(&live, "answer ok");
     test_call(&s, "SetState", &3u32);
+    // The connection is activating (state 3): no `Update` may come yet. The shell is given its ticks to see the state.
+    settle(&live);
+    assert!(s.shared.lock().expect("the state is free").updates.is_empty(), "no Update in state 3");
     test_call(&s, "SetState", &2u32);
     until(&live, || !s.shared.lock().expect("the state is free").updates.is_empty(), "the Update is sent");
     let nm = s.shared.lock().expect("the state is free");
@@ -605,7 +613,7 @@ fn the_agent_is_registered_again_after_networkmanager_returns() {
     until(&live, || s.shared.lock().expect("the state is free").registrations.len() == 2, "the agent registers again");
     until(&live, || s.shared.lock().expect("the state is free").agent.is_some(), "the agent is accepted again");
     let nm = s.shared.lock().expect("the state is free");
-    assert!(nm.unregistrations.is_empty(), "no Unregister while NetworkManager is gone: {:?}", nm.events);
+    assert!(nm.unregistrations.is_empty(), "no Unregister while NetworkManager is gone: {:?}", nm.unregistrations);
 }
 
 /// A reload with a question open: NetworkManager gets exactly one `UserCanceled`, the program registers again, and the next
@@ -629,6 +637,34 @@ fn a_reload_with_an_open_question_answers_it_once_and_the_next_question_works() 
     assert!(nm.answers[1].starts_with("ok ") && nm.answers[1].contains(SECRET), "the second: {:?}", nm.answers);
     assert_eq!(nm.unregistrations.len(), 1, "the old agent is unregistered once");
     drop(nm);
+    assert!(!live.stderr().contains("W0023"), "no second answer: {}", live.stderr());
+}
+
+/// A second `start` while a question is open (not a reload): the open call is answered once with `UserCanceled`, and the
+/// program does not answer it a second time.
+#[test]
+fn a_second_start_ends_the_open_question_once() {
+    let show = r#"fn show(q: network.Question)
+  print("question {q.id} {q.subject}")
+  time.after(500ms, fn() restart() end)
+end
+
+fn restart()
+  network.start()
+  print("restarted")
+end
+"#;
+    let s = setup("second_start", 0);
+    let live = start(&s, &program(show, MAIN_HANDLES));
+    until(&live, || s.shared.lock().expect("the state is free").agent.is_some(), "the agent is accepted");
+    test_call(&s, "Ask", &(ObjectPath::try_from(SET6).expect("a path"), "Home", WIFI_SECURITY, "", 1u32));
+    printed(&live, "question 1 Home");
+    printed(&live, "restarted");
+    until(&live, || !s.shared.lock().expect("the state is free").answers.is_empty(), "NetworkManager has an answer");
+    settle(&live);
+    let answers = s.shared.lock().expect("the state is free").answers.clone();
+    assert_eq!(answers.len(), 1, "one answer: {answers:?}");
+    assert!(answers[0].starts_with("err ") && answers[0].contains("UserCanceled"), "the answer: {answers:?}");
     assert!(!live.stderr().contains("W0023"), "no second answer: {}", live.stderr());
 }
 
@@ -719,15 +755,24 @@ end
     // The question is open: NetworkManager sends its existing psk in the connection argument.
     test_call(&s, "Ask", &(ObjectPath::try_from(SET6).expect("a path"), "Home", WIFI_SECURITY, OLD_SECRET, 1u32));
     printed(&live, "question 1 Home");
-    let tree = live.call("tree", json!({})).to_string();
-    assert_no_secret(&live, &tree, "the tree while the question is open");
+    assert_inspector_clean(&live, "while the question is open");
     printed(&live, "answer ok");
     // The answer is given: the choice is noted; the activation makes the `Update`, which is refused.
     test_call(&s, "SetState", &2u32);
     until(&live, || !s.shared.lock().expect("the state is free").updates.is_empty(), "the Update is sent");
-    let tree = live.call("tree", json!({})).to_string();
-    assert_no_secret(&live, &tree, "the tree after the refused Update");
+    assert_inspector_clean(&live, "after the refused Update");
     assert_no_secret(&live, "", "the output after the refused Update");
+}
+
+/// Checks the inspector of the program channel by channel: the tree, the state of the bar (`state.get`, all its states) and
+/// the log. Each part is checked on its own, so a failure names the channel.
+fn assert_inspector_clean(live: &Live, what: &str) {
+    let tree = live.call("tree", json!({})).to_string();
+    assert_no_secret(live, &tree, &format!("{what}: the tree"));
+    let state = live.call("state.get", json!({"path": "Bar"})).to_string();
+    assert_no_secret(live, &state, &format!("{what}: state.get"));
+    let log = live.call("logs", json!({})).to_string();
+    assert_no_secret(live, &log, &format!("{what}: the log"));
 }
 
 /// Fails the test when the secrets of the leak test appear in the output or the errors of the shell, or in `text`.

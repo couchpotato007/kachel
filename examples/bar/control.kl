@@ -88,6 +88,12 @@ state network_note: string = ""
 state network_chosen: string = ""
 -- Whether the details of the chosen adapter are open (closed at first, #323).
 state network_details: bool = false
+-- The values typed in the question of a password (#324), one per field of the question; emptied when the question ends.
+state question_values: [string] = []
+-- The choice of the question: true keeps the secrets (Save), false asks each time. Starts as the question says (`saves`).
+state question_save: bool = true
+-- The problem of the last answer (NetworkManager's question stays open): the text of `network.Problem`, or "".
+state question_problem: string = ""
 
 --- The password line of a network closes, and the password goes with it (#303).
 fn network_password_close()
@@ -107,6 +113,8 @@ fn control_close()
   bluetooth_more = ""
   bluetooth_leave()
   network_password_close()
+  -- A question that is open is refused last: the reset above comes first, and the next question may open the panel again.
+  network_question_refuse()
 end
 
 --- Opens the control center on `output`. The history, the sound panel, the launcher and the clipboard history close: one
@@ -148,8 +156,13 @@ end
 pub fn control_toggle()
   match control_open_on
     Some(_) => control_close()
-    None => control_open(option.unwrap_or(option.or_else(focused_output(), fn() option.map(array.first(niri.outputs), fn(o) o.name end) end), ""))
+    None => control_open(control_default_output())
   end
+end
+
+--- The output the control center opens on: the focused one, else the first (`""` when there is none).
+fn control_default_output(): string
+  option.unwrap_or(option.or_else(focused_output(), fn() option.map(array.first(niri.outputs), fn(o) o.name end) end), "")
 end
 
 -- The symbol of a lock in the 10 x 12 px box: a body, and a shackle above it.
@@ -235,6 +248,7 @@ end
 --- Shows the page `page` ("" for the tiles, "power" for the profiles, "network" for the networks). A change of page takes the
 --- question and the open line of a network away. The page of the networks scans at once, and then every 15 s while it is shown.
 fn control_go(page: string)
+  let leaving = control_page == "network" and page != "network"
   control_ask = ""
   control_problem = ""
   network_more = ""
@@ -248,6 +262,8 @@ fn control_go(page: string)
     network_scan_n = network_scan_n + 1
     network_scan_tick(network_scan_n)
   end
+  -- The page of the networks is left: the question of a password that is open is refused (#324).
+  if leaving then network_question_refuse() end
 end
 
 --- One scan of the network page, and the next one in 15 s. A loop stops when the page is shown no more, or when a newer opening
@@ -274,6 +290,9 @@ fn control_key(name: string): bool
     false
   elseif control_page == "bluetooth" and option.is_some(bluetooth.pairing()) then
     bluetooth.refuse()
+    true
+  elseif control_page == "network" and option.is_some(network.question()) then
+    network_question_refuse()
     true
   elseif control_ask != "" then
     control_ask = ""
@@ -1541,6 +1560,131 @@ component VpnRow({vpn})
   }
 end
 
+--- The question of a password that NetworkManager asks (#324), at the top of the page: its subject, the server's message, "The
+--- password was wrong" after a wrong one, a secret field per value with its label, the choice, Connect and Cancel. Enter
+--- connects; Escape refuses (`control_key`).
+component NetworkQuestion({q})
+  Column { id = "network-question", gap = 6px, align_self = Stretch,
+    Text { id = "network-question-subject", text = q.subject, size = 12px, weight = 700,
+      color = theme.colors.text ~ theme.glide, max_width = pix(control_inner_w), min_width = 0px, shrink = 1 },
+    if q.message != "" then
+      Text { id = "network-question-message", text = q.message, size = 12px, color = theme.colors.text ~ theme.glide,
+        max_width = pix(control_inner_w), min_width = 0px, shrink = 1 }
+    end,
+    if q.again then
+      Text { id = "network-question-again", text = "The password was wrong", size = 12px, color = theme.colors.urgent ~ theme.glide }
+    end,
+    for r in array.map(array.enumerate(q.fields), field_row) key r.n do
+      QuestionField { q = q, n = r.n, f = r.f },
+    end,
+    if question_problem != "" then
+      Text { id = "network-question-problem", text = question_problem, size = 12px, color = theme.colors.urgent ~ theme.glide,
+        max_width = pix(control_inner_w), min_width = 0px, shrink = 1 }
+    end,
+    Row { gap = 6px, align = Center,
+      ControlButton { id = "network-question-save", label = if question_save then "* Save" else "Save" end, w = 92,
+        asking = false, press = fn() question_save = true end },
+      ControlButton { id = "network-question-ask", label = if question_save then "Ask every time" else "* Ask every time" end,
+        w = 120, asking = false, press = fn() question_save = false end },
+    },
+    Row { gap = 6px, align = Center,
+      ControlButton { id = "network-question-connect", label = "Connect", w = 92, asking = false,
+        press = fn() network_question_connect(q) end },
+      ControlButton { id = "network-question-cancel", label = "Cancel", w = 92, asking = false,
+        press = fn() network_question_refuse_id(q.id) end },
+    },
+  }
+end
+
+--- One field of the question: its label, and a secret field (dots on the screen) that holds the value `n` of the question.
+component QuestionField({q, n, f})
+  Column { gap = 4px, align_self = Stretch,
+    Text { id = "network-question-label-{n}", text = f.label, size = 12px, color = theme.colors.text ~ theme.glide },
+    TextField {
+      id = "network-question-field-{n}", text = option.unwrap_or(array.get(question_values, n), ""), placeholder = f.label,
+      secret = true, autofocus = n == 0, align_self = Stretch,
+      grow = 1, height = pix(control_session_h), padding_x = 6px, padding_y = 6px, radius = 4px, size = 12px,
+      color = theme.colors.text, cursor_color = theme.colors.accent,
+      selection_color = color.opacity(theme.colors.accent, 0.35),
+      paint = [Fill(theme.colors.button)] ~ theme.glide,
+      focused = { paint = [Fill(color.lighter(theme.colors.button, 0.12)), Border(1px, theme.colors.accent)] },
+      on_change = fn(t) question_values = array.set(question_values, n, t) end,
+      on_submit = fn(t) network_question_connect(q) end,
+    },
+  }
+end
+
+--- A field of the question with its number (the `n` of the values of the question).
+fn field_row(p: (int, network.Field)): {n: int, f: network.Field}
+  let (n, f) = p
+  {n = n, f = f}
+end
+
+--- The open question of a password, as a list for the page (empty when none is open).
+fn network_asked(): [network.Question]
+  option.unwrap_or(option.map(network.question(), fn(q)[q] end), [])
+end
+
+--- The id of the open question, 0 when none is open.
+fn network_question_id(): int
+  option.unwrap_or(option.map(network.question(), fn(q) q.id end), 0)
+end
+
+--- A question that NetworkManager asks: the panel opens on the network page of its output (or goes to that page when it is
+--- open already). Without an output nothing opens, and the question waits for its end.
+fn network_question_show(q: network.Question)
+  question_values = array.repeat("", len(q.fields))
+  question_problem = ""
+  question_save = q.saves
+  if option.is_some(control_open_on) then
+    control_go("network")
+  else
+    control_open_page(control_default_output(), "network")
+  end
+end
+
+--- The question has ended from outside (its id is 0 now): the typed values go.
+fn network_question_gone(id: int)
+  if id == 0 then network_question_ends() end
+end
+
+--- The typed values and the problem go with the question.
+fn network_question_ends()
+  question_values = []
+  question_problem = ""
+end
+
+fn network_question_problem_set(text: string)
+  question_problem = text
+end
+
+--- The answer of the dialog: NetworkManager gets the values with the choice. A problem stays on the question.
+fn network_question_connect(q: network.Question)
+  let keep = if question_save then network.Save else network.AskEachTime end
+  network.answer(q.id, question_values, keep, fn(r) network_question_result(r) end)
+end
+
+fn network_question_result(r: Result[(), network.Problem])
+  match r
+    Ok(_) => network_question_ends()
+    Err(p) => network_question_problem_set(p.text)
+  end
+end
+
+--- Refuses the question `id`: the typed values go first, then NetworkManager gets `UserCanceled`.
+fn network_question_refuse_id(id: int)
+  network_question_ends()
+  network.refuse(id)
+end
+
+--- Refuses the open question, if there is one (closing the panel, leaving the page, Escape).
+fn network_question_refuse()
+  match network.question()
+    Some(q) => network_question_refuse_id(q.id)
+    None => network_question_ends()
+  end
+end
+
 --- The page of the networks (#301): the header with the Wi-Fi switch at its right, then the list of the networks, or the reason
 --- there is none, and the VPNs when there are any.
 component ControlNetwork({})
@@ -1558,6 +1702,9 @@ component ControlNetwork({})
     starting = { opacity = 0.0, translate_x = 24px },
     exiting = { opacity = 0.0, translate_x = 24px },
     translate_x = 0px ~ Ease(180ms), opacity = 1.0 ~ Ease(180ms),
+    for q in network_asked() key q.id do
+      NetworkQuestion { q = q },
+    end,
     Row { align_self = Stretch, justify = Between, align = Center,
       ControlHeader { title = "Network" },
       if has_wifi then

@@ -1,0 +1,66 @@
+$ inspect --socket {socket} --json wait
+{"waited":608}
+$ inspect --socket {socket} --json tree surface=panel-1
+{"error":{"code":-32602,"message":"no open surface `panel-1`"}}
+exit 1
+$ inspect --socket {socket} clock.advance by=1100
+advanced 1100
+$ inspect --socket {socket} --json find surface=panel-1 id=network-question-subject
+{"matches":[{"surface":"panel-1","path":"0/0/0/0/0/0/0","type":"Text","id":"network-question-subject","text":"Home"}],"revision":2}
+$ inspect --socket {socket} --json find surface=panel-1 id=network-question-again
+{"matches":[{"surface":"panel-1","path":"0/0/0/0/0/0/1","type":"Text","id":"network-question-again","text":"The password was wrong"}],"revision":2}
+$ inspect --socket {socket} --json find surface=panel-1 id=network-question-message
+{"matches":[],"revision":2}
+$ inspect --socket {socket} --json find surface=panel-1 id=network-question-label-0
+{"matches":[{"surface":"panel-1","path":"0/0/0/0/0/0/2/0/0","type":"Text","id":"network-question-label-0","text":"Password"}],"revision":2}
+$ inspect --socket {socket} --json find surface=panel-1 id=network-question-field-0
+{"matches":[{"surface":"panel-1","path":"0/0/0/0/0/0/2/0/1","type":"TextField","id":"network-question-field-0","text":""}],"revision":2}
+$ inspect --socket {socket} --json find surface=panel-1 id=network-question-field-1
+{"matches":[],"revision":2}
+$ inspect --socket {socket} --json find surface=panel-1 id=network-question-save-label
+{"matches":[{"surface":"panel-1","path":"0/0/0/0/0/0/3/0/0/0","type":"Text","id":"network-question-save-label","text":"* Save"}],"revision":2}
+$ inspect --socket {socket} --json find surface=panel-1 id=network-question-connect-label
+{"matches":[{"surface":"panel-1","path":"0/0/0/0/0/0/4/0/0/0","type":"Text","id":"network-question-connect-label","text":"Connect"}],"revision":2}
+$ inspect --socket {socket} --json find surface=panel-1 id=network-question-cancel-label
+{"matches":[{"surface":"panel-1","path":"0/0/0/0/0/0/4/1/0/0","type":"Text","id":"network-question-cancel-label","text":"Cancel"}],"revision":2}
+$ inspect --socket {socket} type surface=panel-1 text=made-up-wrong-3
+text "•••••••••••••••"
+cursor 15
+$ inspect --socket {socket} --json find surface=panel-1 id=network-question-field-0
+{"matches":[{"surface":"panel-1","path":"0/0/0/0/0/0/2/0/1","type":"TextField","id":"network-question-field-0","text":"•••••••••••••••"}],"revision":2}
+$ inspect --socket {socket} click surface=panel-1 node=#network-question-connect
+clicked 0/0/0/0/0/0/4/0/0
+$ inspect --socket {socket} clock.advance by=100
+advanced 100
+$ inspect --socket {socket} --json fake.log service=dbus match=DbusReply
+[{"DbusReply":{"bus":"System","sender":":1.100","path":"/org/freedesktop/NetworkManager/SecretAgent","interface":"org.freedesktop.NetworkManager.SecretAgent","method":"GetSecrets","values":[{"Dict":["s","a{sv}",[[{"Str":"802-11-wireless-security"},{"Dict":["s","v",[[{"Str":"psk"},{"Variant":{"Str":"made-up-wrong-3"}}]]]}]]]}]}}]
+$ inspect --socket {socket} clock.advance by=19000
+advanced 19000
+$ inspect --socket {socket} --json find surface=panel-1 id=network-question-subject
+{"matches":[{"surface":"panel-1","path":"0/0/0/0/0/0/0","type":"Text","id":"network-question-subject","text":"Office"}],"revision":4}
+$ inspect --socket {socket} --json find surface=panel-1 id=network-question-message
+{"matches":[{"surface":"panel-1","path":"0/0/0/0/0/0/1","type":"Text","id":"network-question-message","text":"Code from the token"}],"revision":4}
+$ inspect --socket {socket} --json find surface=panel-1 id=network-question-again
+{"matches":[],"revision":4}
+$ inspect --socket {socket} --json find surface=panel-1 id=network-question-label-0
+{"matches":[{"surface":"panel-1","path":"0/0/0/0/0/0/2/0/0","type":"Text","id":"network-question-label-0","text":"Password"}],"revision":4}
+$ inspect --socket {socket} --json find surface=panel-1 id=network-question-label-1
+{"matches":[{"surface":"panel-1","path":"0/0/0/0/0/0/3/0/0","type":"Text","id":"network-question-label-1","text":"otp"}],"revision":4}
+$ inspect --socket {socket} --json find surface=panel-1 id=network-question-field-1
+{"matches":[{"surface":"panel-1","path":"0/0/0/0/0/0/3/0/1","type":"TextField","id":"network-question-field-1","text":""}],"revision":4}
+$ inspect --socket {socket} --json find surface=panel-1 id=network-question-field-2
+{"matches":[],"revision":4}
+$ inspect --socket {socket} type surface=panel-1 text=made-up-vpn-8
+text "•••••••••••••"
+cursor 13
+$ inspect --socket {socket} clock.advance by=100
+advanced 100
+$ inspect --socket {socket} click surface=bar-DP-1 node=#control-button
+clicked nothing
+$ inspect --socket {socket} clock.advance by=300
+advanced 300
+$ inspect --socket {socket} --json tree surface=panel-1
+{"error":{"code":-32602,"message":"no open surface `panel-1`"}}
+exit 1
+$ inspect --socket {socket} --json fake.log service=dbus match=DbusReply
+[{"DbusReply":{"bus":"System","sender":":1.100","path":"/org/freedesktop/NetworkManager/SecretAgent","interface":"org.freedesktop.NetworkManager.SecretAgent","method":"GetSecrets","values":[{"Dict":["s","a{sv}",[[{"Str":"802-11-wireless-security"},{"Dict":["s","v",[[{"Str":"psk"},{"Variant":{"Str":"made-up-wrong-3"}}]]]}]]]}]}},{"DbusReply":{"bus":"System","sender":":1.100","path":"/org/freedesktop/NetworkManager/SecretAgent","interface":"org.freedesktop.NetworkManager.SecretAgent","method":"GetSecrets","error":{"name":"org.freedesktop.NetworkManager.SecretAgent.UserCanceled","message":""}}}]

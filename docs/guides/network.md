@@ -108,10 +108,101 @@ cable has no signal and no band.
 - A failed action gives a text: a switch between two networks is not a failure.
 - Forgetting a name deletes all its saved connections, one call each; a refusal of one is the answer of the callback.
 - A VPN is switched on by activating its saved connection, and off by deactivating its active connection. A VPN that needs a
-  password is `Refused` for now: the secret agent is not in this package.
+  password is `Refused`, unless the program is the secret agent (see "Questions for a password").
 - The joining network is found by the name of its connection, which need not be its SSID ("Home 1" is "Home").
 - The problem of an adapter is shown only on that adapter: on the bar's page, the issue of another Wi-Fi adapter is not shown.
   A VPN's issue is shown always.
+
+## Questions for a password
+
+NetworkManager asks its secret agent for a secret when a saved connection lacks it, or when its last one was wrong. The program is
+that agent when it calls `on_question(f)` after `start()`: `f` runs once for each question, when the question is the open one.
+Without `on_question` no agent is registered. A second call replaces `f`; `stop_questions()` refuses the open questions and
+unregisters the agent.
+
+A `Question` is `{id, kind, subject, fields, message, again, saves}`. `subject` is the name of the network or the VPN; `fields` are
+the secrets asked for, each `{name, label}` (`psk` with the label "Password" for Wi-Fi, `password` and `private-key-password`
+("Key password") for 802.1X, a VPN's names as they are); `message` is the server's message of a VPN, or `""`; `again` says that
+the last secret was wrong; `saves` says that NetworkManager keeps the secrets of the connection now, which is where a choice starts.
+`kind` is `WifiSecret`, `EnterpriseSecret` or `VpnSecret`.
+
+The program answers with `answer(id, values, keep, cb)`: one value per field, in order. `keep` is `Save` (NetworkManager stores the
+secrets) or `AskEachTime` (NetworkManager asks again next time). `cb` gets `Ok(())` once the values are handed to NetworkManager;
+`Err(Password)` when a value does not fit (for `psk` the rules of the password length), and the question stays open. `refuse(id)`
+answers that the user gives no secret. Kachel keeps no value: the arguments of `answer` are the only place where it is.
+
+```kachel check
+import "kachel/network"
+import "kachel/shell"
+import "std/option"
+
+state asked: Option[network.Question] = None
+state typed: string = ""
+
+fn ask(q: network.Question)
+  asked = Some(q)
+end
+
+fn forget()
+  typed = ""
+  asked = None
+end
+
+fn done(r: Result[(), network.Problem])
+  match r
+    Ok(_) => forget()
+    Err(p) => print("not accepted: {p.text}")
+  end
+end
+
+fn connect()
+  match asked
+    Some(q) => network.answer(q.id, [typed], network.Save, fn(r) done(r) end)
+    None => ()
+  end
+end
+
+fn cancel()
+  match asked
+    Some(q) => network.refuse(q.id)
+    None => ()
+  end
+end
+
+component Dialog()
+  Text { text = option.unwrap_or(option.map(asked, fn(q) q.subject end), "") }
+  TextField { id = "network-password", text = typed, secret = true,
+    on_change = fn(t) typed = t end, on_submit = fn(t) connect() end }
+end
+
+pub fn main()
+  network.start()
+  network.on_question(ask)
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Dialog {})
+end
+```
+
+Try it with `kachel run --headless`, which never reaches a real NetworkManager. The `TextField` is `secret = true`: the screen
+shows dots, and the inspector holds no value.
+
+Which questions come: Wi-Fi with WPA-PSK or SAE (the key `psk`), 802.1X with a password or a private key's password (not LEAP),
+and a VPN's secrets. A WEP network, LEAP and other settings get no answer: NetworkManager then asks the next agent. A request that
+does not allow a dialog (no interaction) gets no answer either, and neither does a network that a join of this package is making
+(the join has its own password line). A caller that is not NetworkManager is refused.
+
+Questions wait in order: `question()` is the open one, the next opens when it ends. A question for the same connection and setting
+as one that is open or waiting ends the old one (NetworkManager gets `AgentCanceled`), and the new one takes its place at the end.
+
+A question ends with an answer or a refusal; with NetworkManager's `CancelGetSecrets` (`AgentCanceled`); 115 s after it came
+(`NoSecrets`, before NetworkManager's own 120 s); with NetworkManager leaving the bus; with `stop_questions()`; or with a reload, which
+answers the open one with an error and does not keep its callback.
+
+The agent registers under the identifier `kachel.network`, and NetworkManager accepts one program under it: a second one is
+refused, and `answers_questions()` stays `false` in it. `answers_questions()` is `true` once NetworkManager has accepted the agent.
+
+The choice "ask every time" has a limit. NetworkManager keeps the secrets of a connection in its store until the connection is
+active; only then does this package set the flag to "ask", with an `Update` of the connection. Until that, the secret is in
+NetworkManager's store also for "ask every time".
 
 ## A reload
 
@@ -122,8 +213,8 @@ belong to the program before the reload, and a callback that printed would print
 
 ## What it does not do
 
-- It does not ask for a password that a saved connection lacks, and it does not run an agent: NetworkManager stores the password
-  it is given. A VPN that needs a password says so.
+- It does not ask for a password by itself: NetworkManager asks its secret agent, and only a program with `on_question` answers
+  (see "Questions for a password"). It stores no password: NetworkManager does.
 - It does not join an enterprise network (802.1X with a user name) or a WEP network: they are `Unsupported`. A saved one connects
   as any other.
 - The length of a password is counted in characters, not bytes (the language has no byte length for strings): a multi-byte

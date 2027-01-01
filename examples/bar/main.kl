@@ -66,6 +66,9 @@ pub fn main()
   -- The networks follow NetworkManager (#301, `network/network.kl`); the page of them goes back to the tiles when it goes.
   network.start()
   shell.on_change(fn() option.is_some(network.link()) end, fn(present) network_presence(present) end)
+  -- NetworkManager asks for a password (#324): the panel shows the question; its typed values go when it ends from outside.
+  network.on_question(network_question_show)
+  shell.on_change(network_question_id, network_question_gone)
   -- The Bluetooth follows BlueZ (#304, now the package `kachel/bluetooth`); the page of it goes back to the tiles when the adapter goes.
   bluetooth.start()
   shell.on_change(fn() bluetooth_present() end, fn(present) bluetooth_presence(present) end)

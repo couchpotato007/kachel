@@ -27,3 +27,19 @@ connection just fails (`docs/guides/network.md`, "What it does not do"). And a s
 ## Alternatives
 - **Only the password line of M15:** covers a new Wi-Fi, but no VPN and no enterprise network.
 - **A store of our own or the Secret Service:** one more place that holds passwords, without a need.
+
+## Built (#324)
+Status: proposed (decided by Claude, for review).
+- **The agent is `kachel/network`'s own, and it answers only what a dialog can answer.** `on_question(f)` registers `kachel.network` as the secret agent; the questions
+  are WPA-PSK and SAE `psk`, 802.1X `password` and `private-key-password` (not LEAP), and VPN secrets. WEP and other settings get `NoSecrets`, so NetworkManager asks the next agent.
+  A question with no interaction allowed, and a question of a join of this package, get `NoSecrets` without a call of `f`.
+- **Facts of NetworkManager 1.48.0 that the design rests on.** Its `Update` of a connection drops a question of that connection while its activation runs, so a flag is changed only
+  after the activation (state 2). NetworkManager waits 120 s for an answer and does not cancel it, so the agent ends the question at 115 s itself. A flag of 0 makes NetworkManager
+  store the answered secret, 2 asks each time; the flag of `psk` is `psk-flags`, of a VPN `<name>-flags` in `data`. Its agent list holds an agent from the request on, so a refused registration
+  is undone with `Unregister` and sent once more (a second refusal is final). NetworkManager numbers its settings paths anew after a restart, so the notes of a choice end when it leaves.
+- **Secrets never leave the arguments of `answer`.** No state, problem, issue, note or print holds one; the inspector's tree, state and log of a run with a secret are checked (`network_agent`,
+  `no_secret_is_in_the_output_the_errors_or_the_inspector`). A `TextField` with `secret = true` shows dots only.
+- **Save or ask each time is a flag, set after the activation.** "Ask every time" is known to be weaker until then: NetworkManager holds the secret in its store while the connection
+  is not active. This is written in the guide.
+- **The bar's dialog is a panel question, not a window.** The question opens the control center on its network page (or goes to that page); closing the panel, leaving the page or Escape refuses
+  it; the typed values go when a question ends. No new diagnostic code: refusals are texts of `Problem`.
