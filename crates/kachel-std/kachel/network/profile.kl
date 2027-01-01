@@ -428,13 +428,13 @@ fn hardware_setting(es: [(dbus.Value, dbus.Value)], kind: string, h: Option[Hard
   end
 end
 
---- The proxy's entries: a method of 1 is automatic, `pac-url` its address; `pac-script` is dropped with another one. `OtherProxy`
---- keeps them as they are.
 --- Whether the entries say automatic (method 1). A method that is 0, or missing, is no proxy and stays as it is.
 fn automatic_entries(es: [(dbus.Value, dbus.Value)]): bool
   array.any(es, fn(e) entry_is(e, "method") and option.unwrap_or(dbus.as_int(dbus.unwrap(entry_value(e))), 0) == 1 end)
 end
 
+--- The proxy's entries: a method of 1 is automatic, `pac-url` its address; `pac-script` is dropped with another one. `NoProxy` drops
+--- the automatic entries only (a method of 0 stays as it is), and `OtherProxy` keeps them as they are.
 fn proxy_entries(es: [(dbus.Value, dbus.Value)], pr: Proxy): [(dbus.Value, dbus.Value)]
   match pr
     NoProxy => if automatic_entries(es) then drop_entry(drop_entry(drop_entry(es, "method"), "pac-url"), "pac-script") else es end
@@ -550,7 +550,10 @@ end
 --- that is open (`Canceled`), then the rules of the profile (`Invalid`, with the first fault's text). None when it may go on.
 fn state_refused(p: Profile): Option[Problem]
   let faults = check_profile(p)
-  if is_saving(p.id) then
+  if settings_busy() then
+    -- A change of connections (a password's read before its write) would be overwritten by an older read: it goes first.
+    Some(problem(Canceled, "another change of connections is open"))
+  elseif is_saving(p.id) then
     Some(problem(Canceled, "another save of this connection is open"))
   elseif trial_of(p.id) then
     Some(problem(Canceled, "a trial of this connection is open: keep or take it back first"))

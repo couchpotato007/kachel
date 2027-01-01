@@ -87,9 +87,10 @@ end
 --- An access point, read: its name (never empty), strength and the three flag words.
 type Ap = {name: string, strength: int, flags: int, wpa: int, rsn: int}
 
---- A saved connection: its settings path, its kind ("wifi", "vpn", "cable", "hotspot" (ours, by its uuid), or "" until its settings
---- are read or for another type), its name, its timestamp (the newer one of two with one name is used), and the interface and band of a hotspot.
-type Saved = {path: string, kind: string, name: string, stamp: int, iface: string, band: string}
+--- A saved connection: its settings path, its kind ("wifi", "vpn", "cable", "hotspot" (ours, by its uuid), or "" until its settings are read or for another type),
+--- its name (a Wi-Fi's SSID, else its id), its id (`connection.id`, the name the user gave it), its timestamp (the newer one of two with one
+--- name is used), and the interface and band of a hotspot.
+type Saved = {path: string, kind: string, name: string, id: string, stamp: int, iface: string, band: string}
 
 --- An access point with its settings path.
 type ApAt = {path: string, ap: Ap}
@@ -1552,7 +1553,7 @@ fn parse_settings(path: string, value: dbus.Value): Saved
       -- Only our own hotspot (by its uuid, not its id: a renamed one stays ours, a copy is not) is a hotspot of this package;
       -- another access point is not a known network either.
       if text_at(conn, "uuid") == spot_uuid() then
-        {path = path, kind = "hotspot", name = ssid, stamp = stamp, iface = text_at(conn, "interface-name"),
+        {path = path, kind = "hotspot", name = ssid, id = text_at(conn, "id"), stamp = stamp, iface = text_at(conn, "interface-name"),
           band = text_at(dbus.get(value, "802-11-wireless"), "band")}
       else
         no_saved(path)
@@ -1560,12 +1561,12 @@ fn parse_settings(path: string, value: dbus.Value): Saved
     elseif ssid == "" then
       no_saved(path)
     else
-      {path = path, kind = "wifi", name = ssid, stamp = stamp, iface = "", band = ""}
+      {path = path, kind = "wifi", name = ssid, id = text_at(conn, "id"), stamp = stamp, iface = "", band = ""}
     end
   elseif kind == "vpn" or kind == "wireguard" then
-    {path = path, kind = "vpn", name = text_at(conn, "id"), stamp = stamp, iface = "", band = ""}
+    {path = path, kind = "vpn", name = text_at(conn, "id"), id = text_at(conn, "id"), stamp = stamp, iface = "", band = ""}
   elseif kind == "802-3-ethernet" then
-    {path = path, kind = "cable", name = text_at(conn, "id"), stamp = stamp, iface = "", band = ""}
+    {path = path, kind = "cable", name = text_at(conn, "id"), id = text_at(conn, "id"), stamp = stamp, iface = "", band = ""}
   else
     no_saved(path)
   end
@@ -1573,7 +1574,7 @@ end
 
 --- A saved connection that is not one this package knows: its kind is "".
 fn no_saved(path: string): Saved
-  { path = path, kind = "", name = "", stamp = 0, iface = "", band = "" }
+  { path = path, kind = "", name = "", id = "", stamp = 0, iface = "", band = "" }
 end
 
 fn store_settings(path: string, value: dbus.Value)

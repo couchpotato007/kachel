@@ -14,3 +14,9 @@ click_metered: inspect --socket {socket} click surface=panel-1 node=#network-met
 a_metered: inspect --socket {socket} clock.advance by=300
 metered_tree: inspect --socket {socket} --json tree surface=panel-1
 metered_log: inspect --socket {socket} --json fake.log service=dbus match="method":"Update"
+click_field: inspect --socket {socket} click surface=panel-1 node=#network-dns-field
+type_dns: inspect --socket {socket} type surface=panel-1 text=,8.8.8.8
+click_auto2: inspect --socket {socket} click surface=panel-1 node=#network-autoconnect
+a_auto2: inspect --socket {socket} clock.advance by=300
+dns_kept: inspect --socket {socket} --json tree surface=panel-1
+auto2_log: inspect --socket {socket} --json fake.log service=dbus match="method":"Update"

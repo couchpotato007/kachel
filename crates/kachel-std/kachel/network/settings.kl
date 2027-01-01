@@ -17,8 +17,8 @@ pub enum ConnKind
   ConnVpn
 end
 
---- A saved connection: its settings path (`id`), its name (a Wi-Fi's name is its SSID, else its `connection.id`), its kind and
---- whether it is active on an adapter or as a VPN.
+--- A saved connection: its settings path (`id`), its name (its `connection.id`, the name the user gave it, also for a Wi-Fi network
+--- and a hotspot), its kind and whether it is active on an adapter or as a VPN.
 pub type Connection = {id: string, name: string, kind: ConnKind, active: bool}
 
 --- The copy that is being made: the name it is copied to is not kept, only the path of the new connection, which the
@@ -64,7 +64,7 @@ fn saved_kind(s: Saved): ConnKind
 end
 
 fn connection_of(s: Saved): Connection
-  {id = s.path, name = s.name, kind = saved_kind(s), active = option.is_some(active_of(s.path))}
+  {id = s.path, name = s.id, kind = saved_kind(s), active = option.is_some(active_of(s.path))}
 end
 
 --- The saved connections of the kinds cable, Wi-Fi, hotspot and VPN. Without NetworkManager the list is empty.
@@ -242,14 +242,14 @@ pub fn add_cable_on(adapter: string, name: string, callback: fn(Result[string, P
   end
 end
 
-fn connect_via(id: string, dev: string, callback: fn(Result[(), Problem]) -> ())
-  begin_key(dev)
-  activate(id, dev, dev, saved_name(id), false, callback)
-end
-
 --- An adapter by its id; the empty one is no adapter, without a look at the bus.
 fn device_or(adapter: string): Result[string, Problem]
   if adapter == "" then Err(problem(NoAdapter, "no such adapter")) else adapter_or(adapter) end
+end
+
+fn connect_via(id: string, dev: string, callback: fn(Result[(), Problem]) -> ())
+  begin_key(dev)
+  activate(id, dev, dev, saved_name(id), false, callback)
 end
 
 fn connect_checked(id: string, adapter: string, callback: fn(Result[(), Problem]) -> ())
@@ -259,16 +259,49 @@ fn connect_checked(id: string, adapter: string, callback: fn(Result[(), Problem]
   end
 end
 
---- Activates a saved connection of any kind on an adapter (its id): a cable or a hotspot, or a Wi-Fi network by its path.
+--- Our hotspot: its checks are those of `open_hotspot` (`device_fault`: the adapter, the band, one hotspot at a time, a hotspot
+--- that is starting here), and its call is marked as a hotspot's, so that its failure, its close and a reload follow the hotspot rules.
+fn connect_spot(s: Saved, adapter: string, callback: fn(Result[(), Problem]) -> ())
+  let dev = spot_device(adapter)
+  match device_fault(dev, band_of_text(s.band))
+    Some(p) => callback(Err(p))
+    None => activate_our_spot(s, dev, callback)
+  end
+end
+
+fn activate_our_spot(s: Saved, dev: string, callback: fn(Result[(), Problem]) -> ())
+  begin_key(dev)
+  let mine = open_call(dev, false, false, s.name, callback)
+  mark_spot(mine)
+  activate_spot(mine, dev, s.path)
+end
+
+--- Activates a saved connection of any kind: a VPN by its path (the adapter is not used, so `""` is allowed), our hotspot by the
+--- hotspot's rules, and a cable or a Wi-Fi network on the adapter (its id). The callback runs once.
 pub fn connect_with(id: string, adapter: string, callback: fn(Result[(), Problem]) -> ()): ()
   if not available() then
     callback(Err(missing()))
-  elseif not known(id) then
-    callback(Err(problem(NotFound, "no saved connection with this id")))
   else
-    connect_checked(id, adapter, callback)
+    match saved_of(id)
+      None => callback(Err(problem(NotFound, "no saved connection with this id")))
+      Some(s) => connect_kind(s, adapter, callback)
+    end
   end
   flush_ending()
+end
+
+fn connect_kind(s: Saved, adapter: string, callback: fn(Result[(), Problem]) -> ())
+  if s.kind == "vpn" then
+    set_vpn(s.path, true, callback)
+  elseif s.kind == "hotspot" then
+    connect_spot(s, adapter, callback)
+  else
+    connect_checked(s.path, adapter, callback)
+  end
+end
+
+fn saved_of(id: string): Option[Saved]
+  array.find(saved, fn(s) s.path == id end)
 end
 
 --- Whether the raw settings have a WPA-PSK or SAE key, where a password goes.
@@ -284,10 +317,12 @@ fn with_password(raw: dbus.Value, password: string): dbus.Value
   end
 end
 
---- The security setting with the password as `psk`. Its flags are kept: they say where the secret is stored.
+--- The security setting with the password as `psk`, and its flags set to 0: NetworkManager stores the secret itself. A flag of 1
+--- (an agent owns it) or 2 (ask each time) would make NetworkManager keep nothing of the new password, so it is replaced, as
+--- "Save" of a question does.
 fn password_value(v: dbus.Value, password: string): dbus.Value
   match dbus.unwrap(v)
-    dbus.Dict(kt, vt, es) => dbus.Dict(kt, vt, set_entry(es, "psk", dbus.Variant(dbus.Str(password))))
+    dbus.Dict(kt, vt, es) => dbus.Dict(kt, vt, set_entry(set_entry(es, "psk", dbus.Variant(dbus.Str(password))), "psk-flags", dbus.Variant(dbus.UInt32(0))))
     other => v
   end
 end
@@ -318,17 +353,24 @@ end
 fn password_checked(id: string, password: string, callback: fn(Result[(), Problem]) -> ())
   if not known(id) then
     callback(Err(problem(NotFound, "no saved connection with this id")))
-  elseif str.len(password) < 8 or str.len(password) > 63 then
-    callback(Err(problem(Invalid, "the password needs 8 to 63 characters")))
   else
-    let mine = open_call(settings_owner(), false, false, saved_name(id), callback)
-    dbus.call(conn_at(id), "GetSettings", [], fn(res) password_read(res, id, password, mine) end)
+    match password_fault(password, false)
+      Some(p) => callback(Err(p))
+      None => password_open(id, password, callback)
+    end
   end
 end
 
+fn password_open(id: string, password: string, callback: fn(Result[(), Problem]) -> ())
+  let mine = open_call(settings_owner(), false, false, saved_name(id), callback)
+  dbus.call(conn_at(id), "GetSettings", [], fn(res) password_read(res, id, password, mine) end)
+end
+
 --- Sets the Wi-Fi password of a saved connection, without joining the network again. The password is WPA-PSK or SAE text of 8 to
---- 63 characters. The raw settings are read right before the `Update`, so the change is made on what NetworkManager has then; the
---- password is in no state, no print and no problem text. `Invalid` for a connection that takes no password, `Canceled` as for copy.
+--- 63 bytes (`password_fault`, as for a hotspot). Its flags become 0, so NetworkManager stores it (the guide says so). The raw
+--- settings are read right before the `Update`, so the change is made on what NetworkManager has then; the password is in no
+--- state, no print and no problem text. `Invalid` for a connection that takes no password, `Canceled` as for copy, and while a
+--- save or a trial of any connection is open it is `Canceled` too (its read would be overwritten by an older one).
 pub fn set_password(id: string, password: string, callback: fn(Result[(), Problem]) -> ()): ()
   match connection_refused(id)
     Some(r) => callback(Err(r))

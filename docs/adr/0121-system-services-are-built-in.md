@@ -232,11 +232,19 @@ Status: proposed (decided by Claude, for review).
   once, and so is a change of a connection that is being saved or tried. The copy gets a new `connection.uuid` from `/proc/sys/kernel/random/uuid`, since NetworkManager
   refuses a connection without one; a copy with the uuid of a hotspot is not a hotspot (it has another uuid), and a renamed one keeps its uuid and stays one.
   `set_password` reads the raw settings right before its `Update` (no stamp: the password is not part of the profile), refuses a connection without a WPA-PSK or
-  SAE key, and keeps the flags of the password.
-- **The list.** `connections()` reads the saved connections: cable, Wi-Fi, hotspot (from #328, by its uuid) and VPN. A hotspot of another program is not listed.
+  SAE key, and writes `psk-flags` 0 (as "Save" of a question does): with a flag of 1 or 2 NetworkManager would keep nothing of the new password. Its length is
+  `password_fault` (bytes, as for a hotspot). A save or a trial of a profile is `Canceled` while a change of connections is open, so an older read cannot overwrite
+  the password's write.
+- **Connect by kind.** `connect_with` sends a VPN by its path (the adapter is ignored), a cable or Wi-Fi network to its adapter, and our hotspot as a hotspot
+  action (`mark_spot`, the same checks and failure rules as `open_hotspot`).
+- **The list.** `connections()` reads the saved connections: cable, Wi-Fi, hotspot (from #328, by its uuid) and VPN. The `name` of each is its connection id
+  (not the SSID); the path is `id`. A hotspot of another program is not listed.
 - **Tests.** Package tests in `address.kl`, `profile.kl` (the write-back keeps unknown keys, drops `cloned-mac-address`) and `settings.kl` (a renamed hotspot stays
   one, a copy is not one). Golden `run/network_settings` (fake; refusals, the double copy, copy, remove, add cable, the save of the new fields, the list) and
   `inspect/bar_network_settings` (the two rows of the details; the `Update` arguments in the fake's log). The sample bar shows "Connect automatically" (On or Off) and
   "Metered" (cycles Guess, Yes, No: it has three values, so it is not a switch).
-- **Not done:** the bar's "Connect automatically" and "Metered" are not in the cable page of a hotspot; no golden shows that a name change on an active connection is saved
-  without a trial (the trial rule is in `try_checked`). Not checked on real hardware: whether NetworkManager accepts `assigned-mac-address` `stable-ssid` on a cable.
+- **Review fixes (same ticket).** The name is the connection id for every kind; a press on the bar's "Connect automatically" or "Metered" waits for the profile's
+  re-read (`network_setting_busy`), so a second press is not sent with the profile from before the first.
+- **Not done:** the bar's "Connect automatically" and "Metered" are not in the cable page of a hotspot. No live-agent test shows that the password is in no inspector answer
+  for `set_password` (the package tests check stdout, stderr and the fake's log only), and no test shows a reload with an open copy not blocking the next change.
+  Not checked on real hardware: whether NetworkManager accepts `assigned-mac-address` `stable-ssid` on a cable.

@@ -105,6 +105,9 @@ state question_problem: string = ""
 -- NetworkManager gave for it (None until it answers); the rest is what the form holds. Plain values only.
 state network_dns_path: string = ""
 state network_dns_profile: Option[network.Profile] = None
+--- A change of the settings (#333) is saved and its profile read again: presses wait until that read lands (or fails), so a
+--- second press is never sent with the profile from before the first.
+state network_setting_busy: bool = false
 state network_dns_text: string = ""
 state network_dns_only: bool = false
 state network_dns_problem: string = ""
@@ -1494,6 +1497,7 @@ fn network_dns_sync()
     if path != network_dns_path then
       network_dns_path = path
       network_dns_profile = None
+      network_setting_busy = false
       network_dns_text = ""
       network_dns_close()
       network_dns_read(path)
@@ -1523,6 +1527,7 @@ fn network_dns_show(path: string, p: network.Profile)
       network_dns_only = p.ipv4.ignore_auto_dns
     end
     network_dns_profile = Some(p)
+    network_setting_busy = false
   end
 end
 
@@ -1530,6 +1535,7 @@ fn network_dns_failed(path: string, text: string)
   if path == network_dns_path then
     network_dns_problem = text
     network_dns_note = ""
+    network_setting_busy = false
   end
 end
 
@@ -1719,12 +1725,13 @@ fn network_setting_save(p: network.Profile)
   network_dns_problem = ""
   network_dns_note = ""
   let path = network_dns_path
+  network_setting_busy = true
   network.save_profile(p, fn(r) network_dns_saved(path, r) end)
 end
 
 fn network_autoconnect_press()
   match network_dns_profile
-    Some(p) => network_setting_save({p with autoconnect = not p.autoconnect})
+    Some(p) => if not network_setting_busy then network_setting_save({p with autoconnect = not p.autoconnect}) end
     None => network_dns_failed(network_dns_path, "")
   end
 end
@@ -1739,7 +1746,7 @@ end
 
 fn network_metered_press()
   match network_dns_profile
-    Some(p) => network_setting_save({p with metered = network_metered_next(p.metered)})
+    Some(p) => if not network_setting_busy then network_setting_save({p with metered = network_metered_next(p.metered)}) end
     None => network_dns_failed(network_dns_path, "")
   end
 end

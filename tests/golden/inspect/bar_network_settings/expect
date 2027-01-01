@@ -10,3 +10,7 @@ step:auto_tree #network-dns-note props.text = "Takes effect at the next connect"
 # "Metered" from Guess to Yes: `metered` is 1 in the connection setting; `autoconnect` is not written while it is the default.
 step:metered_log . [1].DbusCall.args[0].Dict[2][0][1].Dict[2][3] = [{"Str":"metered"},{"Variant":{"Int32":1}}]
 step:metered_log . [1].DbusCall.args[0].Dict[2][0][1].Dict[2][4] = absent
+# A second "Connect automatically" press, after the first save has been read again, is sent (not refused as changed) with the
+# profile as read: the fake applies no Update, so it is `autoconnect` false again. The typed DNS text is not saved and stays.
+step:dns_kept #network-dns-field props.text = "9.9.9.9, 1.1.1.1,8.8.8.8"
+step:auto2_log . [2].DbusCall.args[0].Dict[2][0][1].Dict[2][3] = [{"Str":"autoconnect"},{"Variant":{"Bool":false}}]
