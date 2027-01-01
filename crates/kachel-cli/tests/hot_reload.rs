@@ -1483,6 +1483,71 @@ fn a_volume_set_by_a_click_and_the_audio_log_go_on_across_a_reload(backend: &str
     );
 }
 
+/// A bar of `kachel/audio` cards (#330): a click chooses the port `Front` of the headset output (41), and the text shows the
+/// chosen port as it is read.
+const AUDIO_CARD_BAR: &str = r#"import "kachel/shell"
+import "kachel/audio"
+import "std/array"
+
+component Bar()
+  state last = "-"
+  Column {
+    Box {
+      id = "up", width = 300px, height = 30px,
+      on_click = fn()
+        last = match audio.set_port(41, 1) Ok(_) => "ok" Err(reason) => reason end
+      end,
+      Text { id = "up_label", text = "up {last}" },
+    },
+    Text { text = chosen_text() },
+  }
+end
+
+fn chosen_text(): string
+  match array.find(audio.ports(41), fn(p) p.chosen end)
+    Some(p) => "chosen {p.title}"
+    None => "none"
+  end
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {})
+end
+"#;
+
+/// The fake file of `AUDIO_CARD_BAR`: a headset card on its profile 1, and its output with two ports, Analog chosen.
+const AUDIO_CARD_FAKE: &str = r#"{
+  "cards": [{"id": 30, "name": "headset", "profile": 1, "profiles": [{"index": 1, "name": "a2dp"}]}],
+  "devices": [{"id": 41, "name": "headset-out", "title": "Headset", "card": 30, "profiles": [1],
+               "ports": [{"index": 0, "name": "analog", "title": "Analog"}, {"index": 1, "name": "front", "title": "Front"}],
+               "port": 0}]
+}
+"#;
+
+/// A port that a click chooses (#330) goes on across a reload: the new generation reads it, and the fake log keeps the set.
+fn a_port_chosen_by_a_click_goes_on_across_a_reload(backend: &str) {
+    let dir = scratch("audio_port_across", backend);
+    fs::write(dir.join("audio.json"), AUDIO_CARD_FAKE).expect("the fake audio file is written");
+    let shell =
+        Shell::start_with(&dir, AUDIO_CARD_BAR, backend, &["--fake", "audio=audio.json", "--fake-log", "audio.log"]);
+    assert_eq!(shell.texts(), vec!["up -".to_string(), "chosen Analog".to_string()], "Analog is chosen at the start");
+
+    click_id(&shell, "bar-HEADLESS-1", "up");
+    shell.wait_for(|| shell.texts()[1] == "chosen Front", "the click chooses Front, and the reading after it shows it");
+    assert_eq!(shell.texts()[0], "up ok", "{backend}: the set is answered ok");
+
+    shell.reload_after(&format!("{AUDIO_CARD_BAR}-- an edit\n"));
+    assert_eq!(shell.status()["generation"], 2, "the reload ran");
+    assert_eq!(shell.texts()[1], "chosen Front", "{backend}: the new generation keeps the port");
+
+    let log = shell.call("fake.log", json!({"service": "audio"}));
+    assert_eq!(
+        log,
+        json!([{"AudioPort": {"id": 41, "port": 1}}]),
+        "{backend}: the set is in the fake log: {log}"
+    );
+}
+
 /// A program of `--fake fs=DIR` (ADR 0093): each generation prints what it reads first, then writes `one` to a note.
 const FS_NOTE: &str = r#"import "kachel/shell"
 import "std/fs"
@@ -2746,6 +2811,7 @@ on_both_backends!(
     scripted_niri_events_and_the_fake_log_go_on_across_a_reload,
     scripted_audio_events_go_on_across_a_reload,
     a_volume_set_by_a_click_and_the_audio_log_go_on_across_a_reload,
+    a_port_chosen_by_a_click_goes_on_across_a_reload,
     scripted_brightness_and_a_set_go_on_across_a_reload,
     a_clipboard_history_and_its_ids_go_on_across_a_reload,
     a_write_before_a_reload_is_read_after_it,

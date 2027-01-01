@@ -227,6 +227,11 @@ pub enum AudioOp {
     /// `set_raw(what, id, value): string`: what to set (0 a volume, 1 a mute with 1.0 or 0.0, 2 the default with 0.0), the id
     /// and the value; the result is `""` or the error.
     Set,
+    /// `cards_raw(): ([...], [...])`: the cards with their profiles, and per device its card and its ports (ADR 0113, #330).
+    Cards,
+    /// `set_route_raw(what, id, other, value): string`: what to set (0 a card's profile, 1 a device's port, 2 a device's balance,
+    /// 3 a stream's device, -1 for the default), the id, the other id and the value; the result is `""` or the error.
+    Route,
 }
 
 /// The operations of `kachel/brightness` (ADR 0114, #291). `Listing` is a source: the displays, sorted, with their value and
@@ -729,10 +734,26 @@ pub const INTRINSICS: &[Intrinsic] = &[
     Intrinsic {
         package: "kachel/audio",
         name: "listing_raw",
-        signature: "fn() -> (bool, [(int, string, string, bool, float, bool, bool)], [(int, string, string, string, string, float, bool, bool, bool)])",
+        signature: "fn() -> (bool, [(int, string, string, bool, float, bool, bool, bool, float)], [(int, string, string, string, string, float, bool, bool, bool, int, bool)])",
         native: Native::Audio(AudioOp::Listing),
         public: false,
-        doc: "The source of `connected`, `outputs`, `microphones`, `output`, `microphone` and `streams`: whether PipeWire answers, the devices (id, name, title, input flag, volume, muted, default) by title then id, and the streams (id, app, title, binary, icon, volume, muted, recording, listens) by id. Empty and false while PipeWire is away.",
+        doc: "The source of `connected`, `outputs`, `microphones`, `output`, `microphone`, `streams`, `balance`, `stream_device` and `follows_default`: whether PipeWire answers, the devices (id, name, title, input flag, volume, muted, default, has a balance, balance) by title then id, and the streams (id, app, title, binary, icon, volume, muted, recording, listens, device (-1 for none), follows) by id. Empty and false while PipeWire is away.",
+    },
+    Intrinsic {
+        package: "kachel/audio",
+        name: "cards_raw",
+        signature: "fn() -> ([(int, string, string, int, [(int, string, string, bool)])], [(int, int, [(int, string, string, int, bool)])])",
+        native: Native::Audio(AudioOp::Cards),
+        public: false,
+        doc: "The source of `cards`, `card_of` and `ports`: the cards (id, name, title, the active profile (-1 for none), the profiles (index, name, title, available)) by title then id, and per device (id, its card (-1 for none), its ports (index, name, title, plug 0 plugged / 1 unplugged / 2 unknown, chosen)). Its cell is written only when they change.",
+    },
+    Intrinsic {
+        package: "kachel/audio",
+        name: "set_route_raw",
+        signature: "fn(int, int, int, float) -> string",
+        native: Native::Audio(AudioOp::Route),
+        public: false,
+        doc: "Sends one route set: `what` 0 a card's profile (`id` the card, `other` the profile), 1 a device's port (`id` the device, `other` the port), 2 a device's balance (`id` the device, `value`), 3 a stream's device (`id` the stream, `other` the device, -1 for the default). The result is `\"\"` or the error text; the package checks the action context.",
     },
     Intrinsic {
         package: "kachel/audio",

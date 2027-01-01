@@ -73,6 +73,153 @@ pub struct Listing {
     pub connected: bool,
     pub devices: Vec<Device>,
     pub streams: Vec<Stream>,
+    /// The cards, by title then id; a card that is off (no profile) is in it.
+    pub cards: Vec<Card>,
+}
+
+/// A card of the sound server, with the profiles it can take (ADR 0113, #330). The codec of a headset is one of its profiles.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Card {
+    pub id: u32,
+    /// `device.name`.
+    pub name: String,
+    /// `device.description`, else `device.nick`, else `name`.
+    pub title: String,
+    /// The index of the active profile; None when the card has none (it is off).
+    pub profile: Option<u32>,
+    pub profiles: Vec<Profile>,
+}
+
+/// A profile of a card. `available` is false only when PipeWire says so.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Profile {
+    pub index: u32,
+    pub name: String,
+    pub title: String,
+    pub available: bool,
+}
+
+/// The plug state of a port, as PipeWire says it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Plug {
+    Plugged,
+    Unplugged,
+    Unknown,
+}
+
+/// A port of a device (a jack or an output of a card).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Port {
+    pub index: u32,
+    pub name: String,
+    pub title: String,
+    pub plug: Plug,
+    /// Whether it is the chosen port of its device.
+    pub chosen: bool,
+}
+
+/// A setting that is not a volume, a mute or a default: a card's profile, a device's port, a device's balance, or the device
+/// of a stream. Its checks are `check_route`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Route {
+    Profile {
+        card: i64,
+        profile: i64,
+    },
+    Port {
+        device: i64,
+        port: i64,
+    },
+    Balance {
+        device: i64,
+        balance: f64,
+    },
+    /// `None` makes the stream follow the default of its kind again.
+    StreamDevice {
+        stream: i64,
+        device: Option<i64>,
+    },
+}
+
+const NOT_CONNECTED: &str = "PipeWire is not connected";
+
+/// The checks of a route, on the listing as it is now, in this order: the connection, the ids (a card, a stream, a device),
+/// the profile or port, the balance (a number, then a left and a right channel), and the kind of the stream (a device of its
+/// kind). Nothing is sent when one of them refuses.
+pub fn check_route(listing: &Listing, route: &Route) -> Result<(), String> {
+    if !listing.connected {
+        return Err(NOT_CONNECTED.to_string());
+    }
+    match *route {
+        Route::Profile { card, profile } => {
+            let Some(card_of) = listing.cards.iter().find(|c| i64::from(c.id) == card) else {
+                return Err(format!("there is no card with the id {card}"));
+            };
+            if card_of.profiles.iter().any(|p| i64::from(p.index) == profile) {
+                Ok(())
+            } else {
+                Err(format!("the card {card} has no profile {profile}"))
+            }
+        }
+        Route::Port { device, port } => {
+            let device_of = find_device(listing, device)?;
+            if device_of.ports.iter().any(|p| i64::from(p.index) == port) {
+                Ok(())
+            } else {
+                Err(format!("the device {device} has no port {port}"))
+            }
+        }
+        Route::Balance { device, balance } => {
+            let device_of = find_device(listing, device)?;
+            if balance.is_nan() {
+                Err("the balance is not a number".to_string())
+            } else if device_of.balance.is_none() {
+                Err(format!("the device {device} has no left and right channel"))
+            } else {
+                Ok(())
+            }
+        }
+        Route::StreamDevice { stream, device } => {
+            let Some(stream_of) = listing.streams.iter().find(|s| i64::from(s.id) == stream) else {
+                return Err(format!("there is no stream with the id {stream}"));
+            };
+            let chosen = match device {
+                Some(id) => Some(find_device(listing, id)?),
+                None => None,
+            };
+            if stream_of.listens {
+                return Err(format!("the stream {stream} listens to an output: its device cannot be set"));
+            }
+            match chosen {
+                Some(device_of) if !stream_of.recording && device_of.input => {
+                    Err(format!("the stream {stream} plays: it takes an output"))
+                }
+                Some(device_of) if stream_of.recording && !device_of.input => {
+                    Err(format!("the stream {stream} records: it takes a microphone"))
+                }
+                _ => Ok(()),
+            }
+        }
+    }
+}
+
+fn find_device(listing: &Listing, id: i64) -> Result<&Device, String> {
+    listing.devices.iter().find(|d| i64::from(d.id) == id).ok_or_else(|| format!("there is no device with the id {id}"))
+}
+
+/// The cards of a listing as the package reads them, with what a change of them means: the cards, and per device its card
+/// and its ports. A volume does not change it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CardsView {
+    pub cards: Vec<Card>,
+    pub routes: Vec<(u32, Option<u32>, Vec<Port>)>,
+}
+
+impl CardsView {
+    pub fn of(listing: &Listing) -> CardsView {
+        let routes = listing.devices.iter().map(|d| (d.id, d.card, d.ports.clone())).collect();
+        CardsView { cards: listing.cards.clone(), routes }
+    }
 }
 
 /// A device: an output (a sink) or a microphone (a source).
@@ -88,6 +235,12 @@ pub struct Device {
     pub muted: bool,
     /// The default output (for an output) or the default microphone (for an input).
     pub default: bool,
+    /// The card of the device; None for a device that is not on a card (a virtual one).
+    pub card: Option<u32>,
+    /// The ports in PipeWire's order; empty for a device without ports.
+    pub ports: Vec<Port>,
+    /// The balance (-1.0 left, 0.0 even, 1.0 right); None when the device has not both a left and a right channel.
+    pub balance: Option<f64>,
 }
 
 /// A program's stream: playback (`recording` false) or recording (`recording` true).
@@ -106,6 +259,10 @@ pub struct Stream {
     pub muted: bool,
     pub recording: bool,
     pub listens: bool,
+    /// The device the stream plays on or records from now (the chosen one, else the default of its kind); None when it has none.
+    pub device: Option<u32>,
+    /// Whether no device was chosen for the stream: it follows the default.
+    pub follows: bool,
 }
 
 /// What the thread tells the model.
@@ -429,6 +586,9 @@ impl Model {
                         input,
                         volume,
                         muted,
+                        card: None,
+                        ports: Vec::new(),
+                        balance: None,
                     });
                 }
                 Some(class @ ("Stream/Output/Audio" | "Stream/Input/Audio")) => {
@@ -446,13 +606,15 @@ impl Model {
                         muted,
                         recording: class == "Stream/Input/Audio",
                         listens: flag("stream.monitor") || flag("stream.capture.sink"),
+                        device: None,
+                        follows: true,
                     });
                 }
                 _ => {}
             }
         }
         devices.sort_by(|a, b| a.title.cmp(&b.title).then(a.id.cmp(&b.id)));
-        Listing { connected: self.connected, devices, streams }
+        Listing { connected: self.connected, devices, streams, cards: Vec::new() }
     }
 }
 
@@ -903,7 +1065,7 @@ mod tests {
     fn a_new_model_is_empty_and_not_connected() {
         assert_eq!(
             Model::new().listing(Instant::now()),
-            Listing { connected: false, devices: vec![], streams: vec![] }
+            Listing { connected: false, devices: vec![], streams: vec![], cards: vec![] }
         );
     }
 

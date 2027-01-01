@@ -2498,9 +2498,19 @@ impl<'a> Runtime<'a> {
 
     /// A new listing of `kachel/audio`: every cell that shows the listing gets it.
     fn audio_answer(&mut self, listing: crate::audio::Listing) {
-        let cells = self.sched.borrow().audio.cells().to_vec();
+        let (cells, card_cells, cards_changed) = {
+            let mut sched = self.sched.borrow_mut();
+            let changed = sched.audio.cards_changed(&listing);
+            (sched.audio.cells().to_vec(), sched.audio.card_cells().to_vec(), changed)
+        };
         for cell in cells {
             self.session.write(cell, crate::services::audio_value(&listing));
+        }
+        // The cards are written only when they change, so a dragged volume does not run the bindings of `cards()` (#330).
+        if cards_changed {
+            for cell in card_cells {
+                self.session.write(cell, crate::services::cards_value(&listing));
+            }
         }
     }
 
