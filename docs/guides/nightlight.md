@@ -56,10 +56,6 @@ an operation of the package is in it: a program that sets the colours only from 
 
 A run without a display (`--headless`, no `--fake nightlight=FILE`) is Missing and touches nothing.
 
-## In the sample bar
-
-The sample bar's control panel has a switch "Night light", at 4000 K with a glide of 2 s. Its problem text is shown below it.
-
 ## The fake
 
 `--fake nightlight=FILE` gives the outputs and the script of the run, on the clock of the run:
@@ -83,7 +79,6 @@ temperature at once. The actions are in the fake log (`kachel inspect fake.log s
 
 ## On a display
 
-The colours are set through `zwlr-gamma-control-unstable-v1`. niri offers it on a real display, not when nested (as tested), and sway
-offers it. When the display cannot be connected, or the
-compositor offers no manager, the problem is Missing, and the warning W0032 gives the reason once in the run (`kachel explain W0032`).
+The colours are set through `zwlr-gamma-control-unstable-v1`. niri offers it on a real display, not when it
+runs nested in another compositor; sway offers it too. When the display cannot be connected, or the compositor offers no manager, the problem is Missing, and the warning W0032 gives the reason once in the run (`kachel explain W0032`).
 When the compositor refuses the colours of an output, the warning gives the same once. The run goes on, and the exit code does not change.

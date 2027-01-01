@@ -115,9 +115,6 @@ impl Service {
         match &mut self.backend {
             Backend::None => {}
             Backend::Fake(fake) => {
-                if fake.missing {
-                    return;
-                }
                 // As the thread: the set is wanted, and asks the compositor again; a taken output refuses it.
                 self.wanted = Some(kelvin);
                 fake.refused = fake.taken;

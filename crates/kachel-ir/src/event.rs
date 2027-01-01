@@ -1457,8 +1457,8 @@ impl<'a> Runtime<'a> {
             _ => Vec::new(),
         };
         sched.system.set_backend(system);
-        // `kachel/nightlight` (ADR 0121, #347): the thread, or the fake, is kept from a reload; a carried night light is given back
-        // after the first iteration unless this run uses the package.
+        // `kachel/nightlight` (ADR 0121, #347): the thread, or the fake, is kept from a reload. A carried night light is given
+        // back at once unless the loaded program uses the package (static, as `uses_clipboard`).
         let mut nightlight = fakes.nightlight;
         if matches!(nightlight.backend, crate::nightlight::Backend::None) && fakes.real_nightlight {
             nightlight.backend = crate::nightlight::Backend::Real(crate::nightlight::Real::new());
@@ -1467,7 +1467,6 @@ impl<'a> Runtime<'a> {
             crate::nightlight::Backend::Fake(fake) => std::mem::take(&mut fake.events),
             _ => Vec::new(),
         };
-        // A carried night light is given back at once unless the loaded program uses the package (static, as `uses_clipboard`).
         let nightlight_used = program.uses_nightlight();
         sched.nightlight.start(nightlight);
         if !nightlight_used {

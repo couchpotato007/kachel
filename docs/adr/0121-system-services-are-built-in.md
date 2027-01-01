@@ -315,11 +315,12 @@ Status: proposed (decided by Claude, for review).
 ## Built (#347)
 Status: proposed (decided by Claude, for review).
 
-`kachel/nightlight` is built in: `set(temperature: int, over: duration)` (1000 to 10000 K, 6500 K neutral), `off()`,
+`kachel/nightlight` is built in: `set(kelvin: int, over: Duration)` (1000 to 10000 K, 6500 K neutral), `off()`,
 `temperature(): Option[int]` and `problem(): Option[Problem]`, with `Problem = {kind: Kind, text: string}` and `Kind = Missing | Taken`.
 The native parts are in `crates/kachel-ir/src/nightlight/` (`ramp.rs`, `wayland.rs`, `service.rs`, `fake.rs`). The guide is
 `docs/guides/nightlight.md`. Golden cases: `inspect/nightlight` (fake, clicks, taken and free outputs), `inspect/nightlight_no_fake`
-(headless: Missing, nothing touched), `inspect/nightlight_reload` (a click's set survives a reload of a program that imports the package),
+(headless: Missing, nothing touched), `inspect/nightlight_reload` (a click's set survives a reload of a program that imports the package; the give-back at a reload without it is in
+`crates/kachel-cli/tests/hot_reload.rs`),
 `inspect/bar_nightlight` (the sample bar's switch and its problem line), all on both backends.
 
 Decisions (by Claude):
@@ -340,8 +341,6 @@ Decisions (by Claude):
   changes. Its actions are in `kachel inspect fake.log service=nightlight`. `--fake-log` writes no nightlight lines.
 - The warning W0032 gives the reason of a problem once in a run. The sample bar's "Night light" switch (4000 K, glide 2 s) has its problem
   line below it, and its tile is hidden without a display, so the existing bar goldens do not change.
-- Not changed: the `--real` error text "takes `dbus`, `audio` or `brightness`" does not list `nightlight` yet, because the goldens
-  `run/dbus_real_unknown` and `render/dbus_real_unknown` pin it. That needs the user's decision on changing pinned goldens.
 
 Checked on the nested compositor (`scripts/nested-niri.sh`, never the user's session):
 - niri, nested: the manager is not offered, so the problem is Missing and W0032 says so. The niri source (`gamma.txt` and

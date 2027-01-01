@@ -1883,7 +1883,7 @@ fn fake_options(
             "nightlight" => real_nightlight = true,
             other => {
                 let message =
-                    format!("there is no real service `{other}`: `--real` takes `dbus`, `audio` or `brightness`");
+                    format!("there is no real service `{other}`: `--real` takes `dbus`, `audio`, `brightness` or `nightlight`");
                 return Err(Box::new(driver_error("E0010", message, other)));
             }
         }
