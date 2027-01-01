@@ -106,7 +106,9 @@ pub const NO_BUS: &str = "unix:path=/nonexistent/kachel-test-no-bus";
 #[allow(dead_code)]
 pub fn kachel() -> std::process::Command {
     let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_kachel"));
+    // The zone of a real clock is UTC unless a test sets one: no expectation depends on the zone of the machine (ADR 0025).
     command
+        .env("TZ", "UTC")
         .env_remove("NIRI_SOCKET")
         .env_remove("WAYLAND_DISPLAY")
         .env_remove("KACHEL_CHANGE_AT")

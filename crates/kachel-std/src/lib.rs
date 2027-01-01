@@ -1300,7 +1300,7 @@ pub const INTRINSICS: &[Intrinsic] = &[
         signature: "fn(Time, string) -> string",
         native: Native::Time(TimeOp::Format),
         public: true,
-        doc: "The time in the local zone, formatted by strftime (`%H:%M:%S`, `%Y-%m-%d`, ...). The zone is the one of `TZ`, or of the `--fake time` file, and UTC when neither names a valid zone. An invalid format gives the text `<invalid format>`.",
+        doc: "The time in the local zone, formatted by strftime (`%H:%M:%S`, `%Y-%m-%d`, ...). The zone is the one of the `--fake time` file; else the one of `TZ` when it is set; else the zone of the system (`/etc/localtime`, which a run with a real clock follows while it goes on). UTC when none of them names a valid zone, and for a copied file that is not a link. An invalid format gives the text `<invalid format>`.",
     },
     Intrinsic {
         package: "std/time",

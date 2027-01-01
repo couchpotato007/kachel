@@ -204,9 +204,11 @@ fn case_command(dir: &Path, args: &[String], change: Option<&str>) -> Command {
     // Every program also runs the aarch64 cross check (`cross_checks`): a failing lowering is an unexpected stderr line.
     // Every process draws on the GPU, the lavapipe of the devshell (ADR 0037): a developer's shell does not decide.
     // The system fonts are those of the case's `env` file (M7-14): the fonts of the developer's machine are not read.
+    // The zone of a real clock is UTC unless the case's `env` file sets `TZ` (ADR 0025): the zone of the machine is not read.
     command
         .args(args)
         .env("KACHEL_LEAK_CHECK", "1")
+        .env("TZ", "UTC")
         .env_remove("NIRI_SOCKET")
         .env_remove("WAYLAND_DISPLAY")
         .env_remove("KACHEL_FONT_DIRS")
