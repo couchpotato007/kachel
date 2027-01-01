@@ -961,7 +961,11 @@ Integration branch `m16-system-services`, one ticket after another.
     sample bar 296 ms (end of M16 477, M15 284), reload 152 ms (270, 200), at rest 173 MB (204, 164). A new built-in package that the program does not import
     costs nothing.
   - #338 is done (branch `m17-338`): the clock follows the zone of the system (ADR 0025, "Built (#338)"): without `TZ` the zone of `/etc/localtime` is used, and a change of it reaches every shown time while the run goes on. `TZ` comes first; the guide `docs/guides/services.md` says how it is now.
-- Next: #337, which most others wait for. M18 (#335) is still a draft for a grilling session with the user.
+  - #349 is done (branch `m17-349`): `kachel/brightness` gives the callback of `set` a `Problem` with a `Kind` (ADR 0121), and a display names its niri
+    output in `output` (ADR 0114, amended for M17). The sample bar's control panel names the output in the brightness heading when there are two displays.
+    ADR 0114 "Built (#349)", proposed. Golden `inspect/brightness` (kinds and outputs) and `inspect/bar_control` (the heading); `crates/kachel-cli/tests/brightness.rs`;
+    the unit tests of `sysfs.rs`. Not checked on real hardware: the output of the user's panel and of the desktop's backlights. The guide is `docs/guides/brightness.md`.
+- Next: the other tickets of M17; #356 (acceptance) is the last. M18 (#335) is still a draft for a grilling session with the user.
 - Done: #329 (branch `m16-329`): WireGuard and OpenVPN (ADR 0121 "Built (#329)", ADR 0122 "Built (#329): the secrets of a save"). `kachel/network`
   reads a WireGuard file as NetworkManager does, adds, reads and saves WireGuard connections, and imports an OpenVPN file through the service
   `org.kachel.Nmcli` (nmcli, started only by a real, non-headless bus); the kinds `NoPlugin` and `NoProgram` are new. The sample bar has the row

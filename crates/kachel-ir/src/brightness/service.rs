@@ -10,14 +10,34 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use super::fake::{FakeBrightness, FakeEvent};
-use super::sysfs::{backlight_dir, level_of, read_displays, Display};
+use super::sysfs::{backlight_dir, drm_dir, level_of, read_displays, Display};
 use super::uevent;
 use crate::signal::NodeId;
 
-/// The answer of `begin`: the error text (refused), the level that logind is asked for, or done already (the fake).
+/// Why a set is refused without a call to logind: no display has the name, the value is not a number, or the fake refuses
+/// as logind does. Its `code` is the number of the kind in `kachel/brightness` (`Kind`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refusal {
+    Logind,
+    NoDisplay,
+    NotANumber,
+}
+
+impl Refusal {
+    /// The number of the kind: 3 `Refused`, 4 `NoDisplay`, 5 `Invalid`.
+    pub fn code(self) -> i64 {
+        match self {
+            Refusal::Logind => 3,
+            Refusal::NoDisplay => 4,
+            Refusal::NotANumber => 5,
+        }
+    }
+}
+
+/// The answer of `begin`: the refusal with its text, the level that logind is asked for, or done already (the fake).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Begin {
-    Refused(String),
+    Refused(Refusal, String),
     Ask(i64),
     Done,
 }
@@ -29,11 +49,12 @@ struct Open {
     asked: i64,
 }
 
-/// The real backend: the directory of the displays, the listing as it was last read, the open sets, and the netlink socket
-/// of the kernel's events (none until it opens, or when it cannot).
+/// The real backend: the directory of the displays, the directory of the connectors, the listing as it was last read, the
+/// open sets, and the netlink socket of the kernel's events (none until it opens, or when it cannot).
 #[derive(Debug)]
 pub struct Real {
     dir: PathBuf,
+    drm: PathBuf,
     listed: Vec<Display>,
     open: BTreeMap<String, Open>,
     socket: Option<Arc<OwnedFd>>,
@@ -60,20 +81,21 @@ pub struct Service {
 }
 
 impl Real {
-    /// The real backend of the kernel's displays, with the directory of `KACHEL_BACKLIGHT_DIR` or `/sys/class/backlight`.
+    /// The real backend of the kernel's displays, with the directories of `KACHEL_BACKLIGHT_DIR` or `/sys/class/backlight` and
+    /// of `KACHEL_DRM_DIR` or `/sys/class/drm`.
     pub fn new() -> Real {
-        Real::in_dir(backlight_dir())
+        Real::in_dirs(backlight_dir(), drm_dir())
     }
 
-    /// The real backend of the displays in `dir`, with no socket yet.
-    pub fn in_dir(dir: PathBuf) -> Real {
-        Real { dir, listed: Vec::new(), open: BTreeMap::new(), socket: None, from_kernel: true }
+    /// The real backend of the displays in `dir` and the connectors in `drm`, with no socket yet.
+    pub fn in_dirs(dir: PathBuf, drm: PathBuf) -> Real {
+        Real { dir, drm, listed: Vec::new(), open: BTreeMap::new(), socket: None, from_kernel: true }
     }
 
     /// The real backend that reads `socket` for the kernel's events, whose senders are not checked (tests only).
     #[cfg(test)]
-    pub fn with_socket(dir: PathBuf, socket: OwnedFd) -> Real {
-        Real { socket: Some(Arc::new(socket)), from_kernel: false, ..Real::in_dir(dir) }
+    pub fn with_socket(dir: PathBuf, drm: PathBuf, socket: OwnedFd) -> Real {
+        Real { socket: Some(Arc::new(socket)), from_kernel: false, ..Real::in_dirs(dir, drm) }
     }
 }
 
@@ -100,7 +122,7 @@ impl Service {
             Backend::None => None,
             Backend::Fake(_) => None,
             Backend::Real(real) => {
-                real.listed = read_displays(&real.dir);
+                real.listed = read_displays(&real.dir, &real.drm);
                 if real.socket.is_some() {
                     None
                 } else {
@@ -142,14 +164,14 @@ impl Service {
     /// Asks for a level of the display `name`: refused (the text), or the level that logind is asked for, or done (the fake).
     pub fn begin(&mut self, name: &str, value: f64) -> Begin {
         match &mut self.backend {
-            Backend::None => Begin::Refused(missing(name)),
+            Backend::None => Begin::Refused(Refusal::NoDisplay, missing(name)),
             Backend::Fake(fake) => fake_begin(fake, name, value),
             Backend::Real(real) => {
                 let Some(display) = real.listed.iter().find(|d| d.name == name) else {
-                    return Begin::Refused(missing(name));
+                    return Begin::Refused(Refusal::NoDisplay, missing(name));
                 };
                 if value.is_nan() {
-                    return Begin::Refused(NOT_A_NUMBER.to_string());
+                    return Begin::Refused(Refusal::NotANumber, NOT_A_NUMBER.to_string());
                 }
                 let level = level_of(value, display.max);
                 let open = real.open.entry(name.to_string()).or_insert(Open { count: 0, asked: level });
@@ -174,7 +196,7 @@ impl Service {
         };
         if last {
             real.open.remove(name);
-            real.listed = read_displays(&real.dir);
+            real.listed = read_displays(&real.dir, &real.drm);
         }
     }
 
@@ -188,7 +210,7 @@ impl Service {
             let socket = real.socket.clone()?;
             let drained = uevent::drain(socket.as_raw_fd(), real.from_kernel);
             if drained.backlight || drained.overflow {
-                real.listed = read_displays(&real.dir);
+                real.listed = read_displays(&real.dir, &real.drm);
             }
         }
         self.refresh()
@@ -235,7 +257,7 @@ impl Service {
     pub fn carry(&self, waiting: Vec<FakeEvent>) -> Backend {
         match &self.backend {
             Backend::None => Backend::None,
-            Backend::Real(real) => Backend::Real(Real::in_dir(real.dir.clone())),
+            Backend::Real(real) => Backend::Real(Real::in_dirs(real.dir.clone(), real.drm.clone())),
             Backend::Fake(fake) => Backend::Fake(FakeBrightness { events: waiting, ..fake.clone() }),
         }
     }
@@ -260,13 +282,13 @@ const NOT_A_NUMBER: &str = "the brightness is not a number";
 /// A set of the fake: checked by name, then the number, then the refusal. An accepted one sets the level at once and logs it.
 fn fake_begin(fake: &mut FakeBrightness, name: &str, value: f64) -> Begin {
     let Some(index) = fake.displays.iter().position(|d| d.name == name) else {
-        return Begin::Refused(missing(name));
+        return Begin::Refused(Refusal::NoDisplay, missing(name));
     };
     if value.is_nan() {
-        return Begin::Refused(NOT_A_NUMBER.to_string());
+        return Begin::Refused(Refusal::NotANumber, NOT_A_NUMBER.to_string());
     }
     if let Some(text) = &fake.refuse {
-        return Begin::Refused(format!("logind refused: {text}"));
+        return Begin::Refused(Refusal::Logind, format!("logind refused: {text}"));
     }
     let level = level_of(value, fake.displays[index].max);
     fake.displays[index].brightness = level;
@@ -297,7 +319,7 @@ mod tests {
         write_level(&dir, 400);
         let (kernel, ours) = UnixDatagram::pair().expect("a pair");
         let mut service = Service::new();
-        service.set_backend(Backend::Real(Real::with_socket(dir.clone(), OwnedFd::from(ours))));
+        service.set_backend(Backend::Real(Real::with_socket(dir.clone(), dir.join("no-drm"), OwnedFd::from(ours))));
         assert!(service.ensure_started().is_none(), "a socket that is there is not opened again");
         (dir, kernel, service)
     }
@@ -357,11 +379,11 @@ mod tests {
         let (dir, _kernel, mut service) = setup("refused");
         assert_eq!(
             service.begin("nothing", 0.5),
-            Begin::Refused("there is no display with the name \"nothing\"".to_string())
+            Begin::Refused(Refusal::NoDisplay, "there is no display with the name \"nothing\"".to_string())
         );
         assert_eq!(
             service.begin("intel_backlight", f64::NAN),
-            Begin::Refused("the brightness is not a number".to_string())
+            Begin::Refused(Refusal::NotANumber, "the brightness is not a number".to_string())
         );
         assert_eq!(value_of(&service), 0.4, "a refusal changes nothing");
         let _ = fs::remove_dir_all(&dir);
@@ -373,7 +395,7 @@ mod tests {
         assert!(service.listing().is_empty());
         assert_eq!(
             service.begin("intel_backlight", 0.5),
-            Begin::Refused("there is no display with the name \"intel_backlight\"".to_string())
+            Begin::Refused(Refusal::NoDisplay, "there is no display with the name \"intel_backlight\"".to_string())
         );
     }
 
@@ -400,7 +422,10 @@ mod tests {
     fn the_fake_refuses_with_logind_text_and_logs_nothing() {
         let mut service =
             fake(r#"{"displays": [{"name": "intel_backlight", "brightness": 400, "max": 1000}], "refuse": "busy"}"#);
-        assert_eq!(service.begin("intel_backlight", 0.5), Begin::Refused("logind refused: busy".to_string()));
+        assert_eq!(
+            service.begin("intel_backlight", 0.5),
+            Begin::Refused(Refusal::Logind, "logind refused: busy".to_string())
+        );
         assert_eq!(value_of(&service), 0.4);
         assert_eq!(service.fake_log(), Some(Vec::new()));
     }

@@ -11,9 +11,9 @@ pub fn main()
   brightness.set("intel_backlight", 0.5, fn(r) show(r) end)
 end
 
-fn show(r: Result[(), string])
+fn show(r: Result[(), brightness.Problem])
   match r
     Ok(_) => print("ok")
-    Err(reason) => print(reason)
+    Err(problem) => print(problem.text)
   end
 end

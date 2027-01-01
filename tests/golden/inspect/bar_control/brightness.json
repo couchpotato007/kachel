@@ -3,7 +3,14 @@
   {
    "name": "intel_backlight",
    "brightness": 400,
-   "max": 1000
+   "max": 1000,
+   "output": "eDP-1"
+  },
+  {
+   "name": "zz_panel",
+   "brightness": 10,
+   "max": 100,
+   "output": "DP-3"
   }
  ],
  "events": [
@@ -13,7 +20,14 @@
     {
      "name": "intel_backlight",
      "brightness": 700,
-     "max": 1000
+     "max": 1000,
+     "output": "eDP-1"
+    },
+    {
+     "name": "zz_panel",
+     "brightness": 10,
+     "max": 100,
+     "output": "DP-3"
     }
    ]
   }
