@@ -1261,6 +1261,7 @@ dependencies = [
  "kachel-std",
  "material-colors",
  "regex",
+ "serde",
  "serde_json",
  "unicode-normalization",
 ]

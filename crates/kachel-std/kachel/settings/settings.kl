@@ -1,0 +1,214 @@
+--- The settings of a program (ADR 0121, point 6, #340): the file of a program's own settings, read, checked, followed and
+--- written, with the last good values kept while the file is broken. A `Plan` says the file, the defaults and the check of the
+--- values; the program keeps its fields, setters and windows. The file is a JSON object: a field that it does not have has its
+--- default, a field that it does not know stays as it is through a write, and `null` is a value, not the default.
+--- A mistake names the field: a wrong type, a value the check refuses, or the place of a JSON error.
+---
+--- The natives `merge_raw` and `write_raw` are text to text (`kachel-rt/src/natives/settings.rs`); the decoding and the checks
+--- are here, in generic functions (ADR 0124), so the type of the program's record is known where the file is read.
+
+import "kachel/shell"
+import "std/fs"
+import "std/json"
+import "std/map"
+
+--- What a program says of its settings: the file (`file(name)` gives the usual one), the defaults, and the check of the values.
+--- The check gives the reason of a value that is not allowed, and names the field; `a` is a record.
+pub type Plan[a] = {file: string, defaults: a, check: fn(a) -> Result[(), string]}
+
+--- The usual file of a program's settings: `settings.json` in its directory of the configuration of the user.
+pub fn file(name: string): string
+  "{fs.config_dir()}/{name}/settings.json"
+end
+
+--- The state of one file, in simple values (a state holds no function, and no `Option` that a binding would not see change).
+--- `good` is the last text that was good, `saved` the text last seen or written in the file, `trouble` why the file is not used,
+--- `write_problem` why the last write failed, `writes` the writes under way (the watch is ignored meanwhile), and `told` whether
+--- the program was told of the broken file.
+type FileState = {good: string, good_set: bool, saved: string, trouble: string, trouble_set: bool, write_problem: string,
+  writes: int, told: bool}
+
+state files: Map[string, FileState] = map.from([])
+
+fn empty_state(): FileState
+  { good = "", good_set = false, saved = "", trouble = "", trouble_set = false, write_problem = "", writes = 0, told = false }
+end
+
+fn state_of(file: string): FileState
+  map.get_or(files, file, empty_state())
+end
+
+fn set_state(file: string, s: FileState)
+  files = map.update(files, file, fn(_old) s end)
+end
+
+--- The text of a read: a missing file is `{}`, the defaults; any other error is a problem of the file.
+fn as_text(file: string, r: Result[string, string]): Result[string, string]
+  match r
+    Ok(text) => Ok(text)
+    Err(why) => if why == "cannot read {file}: there is no such file" then Ok("\{}") else Err(why) end
+  end
+end
+
+--- The values of a text: the fields of the file over the defaults, decoded, and checked. A mistake is a text that names the field.
+fn read_text(plan: Plan[a], text: string): Result[a, string] where serde a
+  let decoded: Result[a, string] = json.decode(merge_raw(text, json.encode(plan.defaults)))
+  match decoded
+    Err(why) => Err(why)
+    Ok(v) => match plan.check(v)
+      Ok(_) => Ok(v)
+      Err(why) => Err(why)
+    end
+  end
+end
+
+--- The values a saved text gives, or the defaults when it gives none.
+fn values_of(plan: Plan[a], text: string): a where serde a
+  match read_text(plan, text)
+    Ok(v) => v
+    Err(_) => plan.defaults
+  end
+end
+
+--- The text of the file is taken: good when it decodes and checks, else the file is broken with the reason; the text is kept as
+--- the text last seen in either case.
+fn taken(plan: Plan[a], text: string): () where serde a
+  let s = state_of(plan.file)
+  match read_text(plan, text)
+    Ok(_) => set_state(plan.file, {s with good = text, good_set = true, saved = text, trouble = "", trouble_set = false})
+    Err(why) => set_state(plan.file, {s with saved = text, trouble = why, trouble_set = true})
+  end
+end
+
+--- A read of the file (from the watch or from a handler) is taken. A problem of the read itself is the broken state.
+fn take(plan: Plan[a], r: Result[string, string]): () where serde a
+  match as_text(plan.file, r)
+    Ok(text) => taken(plan, text)
+    Err(why) => set_state(plan.file, {state_of(plan.file) with trouble = why, trouble_set = true})
+  end
+end
+
+--- Our own write is answered: the writes under way go down, and the file is read once the last one is done. A failed write
+--- keeps the values in use and says why; the text of the file stays as it was, so the next change tries the fields again.
+fn answered(plan: Plan[a], r: Result[(), string]): () where serde a
+  let s = state_of(plan.file)
+  let left = if s.writes > 0 then s.writes - 1 else 0 end
+  match r
+    Ok(_) => do
+      set_state(plan.file, {s with writes = left})
+      if left == 0 then take(plan, fs.read(plan.file)) end
+    end
+    Err(why) => set_state(plan.file, {s with writes = left, write_problem = why})
+  end
+end
+
+--- Writes `text` as the file, and keeps it as the good text in use (the write is answered later).
+fn put(plan: Plan[a], text: string): () where serde a
+  let s = state_of(plan.file)
+  set_state(plan.file, {s with good = text, good_set = true, trouble = "", trouble_set = false, write_problem = "",
+    writes = s.writes + 1})
+  fs.write(plan.file, text, fn(r) answered(plan, r) end)
+end
+
+--- Why the file is not used, or None when it is good or missing.
+fn trouble_of(file: string): Option[string]
+  let s = state_of(file)
+  if s.trouble_set then Some(s.trouble) else None end
+end
+
+--- Tells `tell_it` once when the file is, or goes from good to broken: `why` is the state of the file now.
+fn tell(file: string, why: Option[string], tell_it: fn(string) -> ())
+  let s = state_of(file)
+  match why
+    Some(reason) => if not s.told then
+      set_state(file, {s with told = true})
+      tell_it(reason)
+    end
+    None => if s.told then set_state(file, {s with told = false}) end
+  end
+end
+
+--- Reads the file now, and follows it from now on: the first values are there when this returns. A good text of an earlier run
+--- is dropped when it does not fit the type or the check of `plan` any more (after a hot reload); the defaults hold then.
+--- Call it in `main`, once for each file.
+pub fn start(plan: Plan[a]): () where serde a
+  let s = state_of(plan.file)
+  if s.good_set then
+    match read_text(plan, s.good)
+      Ok(_) => ()
+      Err(_) => set_state(plan.file, {s with good = "", good_set = false})
+    end
+  end
+  set_state(plan.file, {state_of(plan.file) with writes = 0})
+  take(plan, fs.read(plan.file))
+  shell.on_change(fn() fs.watch(plan.file) end, fn(r) if state_of(plan.file).writes == 0 then take(plan, r) end end)
+end
+
+--- The values in use: the last good ones, and the defaults for what the file does not say or while there is no good text.
+pub fn current(plan: Plan[a]): a where serde a
+  let s = state_of(plan.file)
+  if s.good_set then values_of(plan, s.good) else plan.defaults end
+end
+
+--- Why the file is not used: None when it is good or missing. A source.
+pub fn broken(plan: Plan[a]): Option[string]
+  trouble_of(plan.file)
+end
+
+--- Why the last write failed, or None. It is None again at the next change. A source.
+pub fn write_problem(plan: Plan[a]): Option[string]
+  let s = state_of(plan.file)
+  if s.write_problem == "" then None else Some(s.write_problem) end
+end
+
+--- Tells `tell_it` the reason once when the file is, or goes from good to broken. A further broken edit does not tell again; a good
+--- file tells again the next time it breaks. Call it in `main`, after `start`: the handler is kept over a hot reload.
+pub fn on_broken(plan: Plan[a], tell_it: fn(string) -> ()): ()
+  let path = plan.file
+  tell(path, trouble_of(path), tell_it)
+  shell.on_change(fn() trouble_of(path) end, fn(why) tell(path, why, tell_it) end)
+end
+
+--- Sets the values: an action that returns `Err` with the check's reason, or with the reason of the broken file, and then changes
+--- nothing. Else the file is written with the fields that changed, and the values are in use at once, even when the write fails.
+--- The file is read fresh here; a file that is broken is refused and stays as it is. Not allowed in a binding or `derived` value (E0510).
+pub fn change(plan: Plan[a], next: a): Result[(), string] where serde a
+  let fresh = as_text(plan.file, fs.read(plan.file))
+  match fresh
+    Err(why) => do
+      take(plan, Err(why))
+      Err(why)
+    end
+    Ok(text) => match read_text(plan, text)
+      Err(why) => do
+        taken(plan, text)
+        Err(why)
+      end
+      Ok(_) => match plan.check(next)
+        Err(why) => Err(why)
+        Ok(_) => do
+          let before = json.encode(values_of(plan, state_of(plan.file).saved))
+          let written = write_raw(text, before, json.encode(next), json.encode(plan.defaults))
+          match read_text(plan, written)
+            Err(why) => Err(why)
+            Ok(_) => do
+              put(plan, written)
+              Ok(())
+            end
+          end
+        end
+      end
+    end
+  end
+end
+
+--- Writes the last good values over a broken file. Nothing when the file is not broken. Not allowed in a binding or `derived` value (E0510).
+pub fn replace_broken(plan: Plan[a]): () where serde a
+  match trouble_of(plan.file)
+    None => ()
+    Some(_) => do
+      let defaults = json.encode(plan.defaults)
+      put(plan, write_raw("\{}", defaults, json.encode(current(plan)), defaults))
+    end
+  end
+end

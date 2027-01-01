@@ -11,6 +11,7 @@ mod map;
 pub mod material;
 mod math;
 pub mod re;
+mod settings;
 mod str;
 pub mod time;
 
@@ -18,6 +19,8 @@ pub mod time;
 mod json_tests;
 #[cfg(test)]
 mod re_tests;
+#[cfg(test)]
+mod settings_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -44,6 +47,7 @@ pub fn native_fn(native: Native) -> Option<NativeFn> {
         Native::Fuzzy(op) => Some(fuzzy::fuzzy_fn(op)),
         Native::Json(op) => json::json_fn(op),
         Native::Time(op) => time::time_fn(op),
+        Native::Settings(op) => Some(settings::settings_fn(op)),
         _ => None,
     }
 }

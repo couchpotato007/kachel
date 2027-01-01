@@ -1,0 +1,81 @@
+-- kachel/settings on the fake file system (ADR 0121, point 6, #340): one file of a program's settings, read, followed, checked,
+-- written and kept when broken. `disk` stands for `/`: the file is `/home/user/.config/demo/settings.json`. The clicks are the
+-- program's own actions; a hand edit is a write of the file by the program itself, as an editor would make it.
+import "kachel/settings"
+import "kachel/shell"
+import "std/fs"
+import "std/str"
+
+type Demo = {clock: string, toast: int, label: string}
+
+fn check_demo(s: Demo): Result[(), string]
+  if s.clock != "24h" and s.clock != "12h" then
+    Err("clock must be \"24h\" or \"12h\", not \"{s.clock}\"")
+  elseif s.toast < 1 or s.toast > 60 then
+    Err("toast must be from 1 to 60, not {s.toast}")
+  else
+    Ok(())
+  end
+end
+
+let plan = {file = settings.file("demo"), defaults = {clock = "24h", toast = 5, label = ""},
+  check = fn(s) check_demo(s) end}
+
+state last = "none"
+
+fn remember(r: Result[(), string])
+  last = match r
+    Ok(_) => "ok"
+    Err(why) => "refused: {why}"
+  end
+end
+
+fn string_len(s: string): int
+  str.len(s)
+end
+
+fn problem_text(): string
+  match settings.broken(plan)
+    Some(why) => "broken: {why}"
+    None => "good"
+  end
+end
+
+fn write_text(): string
+  match settings.write_problem(plan)
+    Some(why) => "write: {why}"
+    None => "write ok"
+  end
+end
+
+pub fn main()
+  settings.start(plan)
+  settings.on_broken(plan, fn(why) print("told: {why}") end)
+  print("start: {settings.current(plan).clock} {settings.current(plan).toast}")
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Panel {})
+end
+
+component Panel()
+  Column { gap = 4px,
+    Text { id = "clock", text = settings.current(plan).clock },
+    Text { id = "toast", text = "{settings.current(plan).toast}" },
+    Text { id = "label", text = "label {string_len(settings.current(plan).label)}" },
+    Text { id = "problem", text = problem_text() },
+    Text { id = "write", text = write_text() },
+    Text { id = "last", text = last },
+    Text { id = "c12", text = "c12", on_click = fn() remember(settings.change(plan, {settings.current(plan) with clock = "12h"})) end },
+    Text { id = "c24", text = "c24", on_click = fn() remember(settings.change(plan, {settings.current(plan) with clock = "24h"})) end },
+    Text { id = "c9", text = "c9", on_click = fn() remember(settings.change(plan, {settings.current(plan) with clock = "9h"})) end },
+    Text { id = "both", text = "both", on_click = fn()
+      remember(settings.change(plan, {settings.current(plan) with clock = "24h"}))
+      remember(settings.change(plan, {settings.current(plan) with toast = 9}))
+    end },
+    Text { id = "hand_ok", text = "hand_ok", on_click = fn() fs.write("~/.config/demo/settings.json", "\{\"clock\": \"12h\", \"toast\": 7, \"extra\": \{\"k\": 1}}\n", fn(r) end) end },
+    Text { id = "hand_bad", text = "hand_bad", on_click = fn() fs.write("~/.config/demo/settings.json", "\{\"clock\": \"13h\"}\n", fn(r) end) end },
+    Text { id = "hand_type", text = "hand_type", on_click = fn() fs.write("~/.config/demo/settings.json", "\{\"toast\": \"five\"}\n", fn(r) end) end },
+    Text { id = "hand_null", text = "hand_null", on_click = fn() fs.write("~/.config/demo/settings.json", "\{\"toast\": null}\n", fn(r) end) end },
+    Text { id = "replace", text = "replace", on_click = fn() settings.replace_broken(plan) end },
+    Text { id = "big", text = "big", on_click = fn() remember(settings.change(plan, {settings.current(plan) with label = str.repeat("x", 1100000)})) end },
+    Text { id = "small", text = "small", on_click = fn() remember(settings.change(plan, {settings.current(plan) with label = ""})) end },
+  }
+end

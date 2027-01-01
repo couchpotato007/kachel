@@ -1,0 +1,37 @@
+-- kachel/settings with a broken file at start (ADR 0121, point 6, #340): the file is not used, the program is told once, the
+-- values in use are the defaults, a change is refused and the file stays as it is, and `replace_broken` writes the last good
+-- values, which are the defaults here.
+import "kachel/settings"
+import "kachel/shell"
+
+type Demo = {clock: string, toast: int}
+
+let plan = {file = settings.file("demo"), defaults = {clock = "24h", toast = 5},
+  check = fn(s) if s.clock != "24h" and s.clock != "12h" then Err("clock must be \"24h\" or \"12h\", not \"{s.clock}\"") else Ok(()) end end}
+
+state last = "none"
+
+pub fn main()
+  settings.start(plan)
+  settings.on_broken(plan, fn(why) print("told: {why}") end)
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Panel {})
+end
+
+component Panel()
+  Column { gap = 4px,
+    Text { id = "clock", text = settings.current(plan).clock },
+    Text { id = "toast", text = "{settings.current(plan).toast}" },
+    Text { id = "problem", text = match settings.broken(plan)
+      Some(why) => "broken: {why}"
+      None => "good"
+    end },
+    Text { id = "last", text = last },
+    Text { id = "c12", text = "c12", on_click = fn()
+      last = match settings.change(plan, {settings.current(plan) with clock = "12h"})
+        Ok(_) => "ok"
+        Err(why) => "refused: {why}"
+      end
+    end },
+    Text { id = "replace", text = "replace", on_click = fn() settings.replace_broken(plan) end },
+  }
+end

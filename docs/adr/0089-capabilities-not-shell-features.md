@@ -40,6 +40,11 @@ Points 2 to 4 stay as they are.
 The validation shell (ADR 0123) is the second shell, so network, Bluetooth and power are built in, and so is the file of a program's own
 settings: ADR 0121. The rule itself stays.
 
+## Amended for M17
+The file of a program's own settings is built in: `kachel/settings` (ADR 0121, point 6, #340) reads, checks, follows and writes a
+program's settings file and keeps the last good values of a broken one. The rule stays for a program that wants its own file: fields,
+setters and windows are the program's code. "Built (#340)" in ADR 0121 says how.
+
 ## Consequences
 - The theme service became package state (ADR 0090), the remembered choice became `std/fs` (ADR 0093).
 - M10 has no templates for other programs. A program can write a file itself. Writing niri's KDL is part of M11, where the
