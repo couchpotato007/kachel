@@ -18,7 +18,9 @@ use std::time::{Duration, Instant};
 use common::{WithBackend, PROGRAM_BACKENDS};
 
 /// Prints the zone and its offset of a Time taken at the start of the run, every 50 ms.
-const PROGRAM: &str = r#"import "std/time"
+/// `shell.on_change` reads the zone's offset, and the seconds since the epoch, which are the same in every zone.
+const PROGRAM: &str = r#"import "kachel/shell"
+import "std/time"
 
 -- A Time kept in a state: its text is a binding, so a change of the zone must reach it (ADR 0025).
 state moment = time.current()
@@ -30,6 +32,8 @@ fn report()
 end
 
 pub fn main()
+  shell.on_change(fn() time.format(moment, "%z") end, fn(z) print("changed {z}") end)
+  shell.on_change(fn() time.format(moment, "%s") end, fn(_) print("instant changed") end)
   report()
 end
 "#;
@@ -132,14 +136,20 @@ fn the_clock_follows_the_zone_of_the_system() {
         let run = Run::start(&dir, backend, None);
         run.until("JST +0900");
 
+        // The handler of a value that changes runs; the one of a value that stays the same does not.
         point_to(&dir, "Asia/Kolkata");
-        run.until("IST +0530");
+        let mut seen = run.until("changed +0530");
+        seen.extend(run.until("IST +0530"));
 
         fs::remove_file(dir.join("localtime")).expect("the link is removed");
-        run.until("UTC +0000");
+        seen.extend(run.until("UTC +0000"));
 
         point_to(&dir, "Asia/Tokyo");
-        run.until("JST +0900");
+        seen.extend(run.until("JST +0900"));
+        assert!(
+            !seen.iter().any(|line| line == "instant changed"),
+            "a value that stays the same calls no handler: {seen:?}"
+        );
     }
 }
 
