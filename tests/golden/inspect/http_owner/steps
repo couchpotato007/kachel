@@ -1,0 +1,14 @@
+# {socket} is the socket of the shell (ADR 0031). At the start the three bodies ask: ids 0, 1 and 2, each answered after 500 ms.
+start_requests: inspect --socket {socket} --json http.requests
+# The branch a is hidden before its answer: its request ends, and no callback runs.
+hide_a: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#toggle_a
+# A click asks (id 3) and hides the branch c at the same time: the click's request is not its branch's, so it is answered.
+click_c: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#clicker
+after_500: advance 600ms
+answered_requests: inspect --socket {socket} --json http.requests
+# The body of d is shown and the reloader asks (id 5): both are in flight when the program is replaced by a hot reload.
+shower: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#shower
+reload_click: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#reloader
+reload_now: inspect --socket {socket} reload
+after_reload: advance 600ms
+after_reload_requests: inspect --socket {socket} --json http.requests

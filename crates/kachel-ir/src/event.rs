@@ -1874,8 +1874,8 @@ impl<'a> Runtime<'a> {
             }),
             other => other,
         };
-        // The requests of the program that is replaced end with it: their callbacks are not called (ADR 0125, point 5).
-        sched.http.release_where(|owner| owner == ROOT_OWNER);
+        // The requests of the program that is replaced end with it, whatever their owner: no callback of them runs (ADR 0125).
+        sched.http.release_where(|_| true);
         let idle_watches = sched.idle.carry(now);
         let clipboard_history = sched.clipboard.carried_history();
         (
@@ -1973,6 +1973,10 @@ impl<'a> Runtime<'a> {
     }
 
     /// The answer of `lock.status` (ADR 0117, #307): None when the run is no lock, which the inspector refuses.
+    pub fn http_requests(&self) -> serde_json::Value {
+        self.sched.borrow().http.inspect()
+    }
+
     pub fn lock_status(&self) -> Option<serde_json::Value> {
         self.sched.borrow().lock.status()
     }
@@ -2357,7 +2361,15 @@ impl<'a> Runtime<'a> {
                     }
                 }
                 Action::DbusAnswer { id, reply } => self.sched.borrow_mut().dbus_answer(id, reply),
-                Action::HttpAnswer { id, reply } => self.sched.borrow_mut().http_answer(id, reply),
+                Action::HttpAnswer { id, reply } => {
+                    // The request ends with its callback: a request whose owner has ended has none, and calls nothing.
+                    let taken = self.sched.borrow_mut().http.take_callback(id, &reply);
+                    if let Some((callback, span)) = taken {
+                        if let Err(panic) = self.session.call_closure(ROOT_OWNER, &callback, reply.args(), span) {
+                            self.sched.borrow_mut().panics.push(panic);
+                        }
+                    }
+                }
                 Action::DbusFake { event } => self.dbus_fake(event),
                 Action::AudioFake { event } => {
                     let listing = self.sched.borrow_mut().audio.fake_event(&event);

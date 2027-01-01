@@ -1265,6 +1265,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             "clipboard.set" => self.clipboard_set(params),
             "clipboard.history" => Ok(self.tree.runtime().clipboard_history()),
             "lock.status" => self.lock_status(),
+            "http.requests" => Ok(self.tree.runtime().http_requests()),
             "pointer" => self.pointer(params),
             "scroll" => self.scroll(params),
             "window" => self.window(params),

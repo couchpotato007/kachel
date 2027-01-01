@@ -1,4 +1,8 @@
 {"answers": [
   {"method": "GET", "url": "https://weather.test/now?key=SECRET-KEY", "status": 200, "headers": {"Content-Type": "application/json"}, "body": "{\"temp\": 4.5}", "after_ms": 100},
-  {"method": "GET", "url": "https://slow.test/x", "status": 200, "body": "late", "after_ms": 20000}
+  {"method": "GET", "url": "https://slow.test/x", "status": 200, "body": "late", "after_ms": 20000},
+  {"method": "GET", "url": "https://big.test/x", "status": 200, "body": "0123456789ABCDEF", "after_ms": 0},
+  {"method": "GET", "url": "https://text.test/x", "status": 200, "file": "bad.bin", "after_ms": 0},
+  {"method": "GET", "url": "https://status.test/x", "status": 404, "headers": {"X-Why": "gone"}, "body": "no such page", "after_ms": 0},
+  {"method": "GET", "url": "https://later.test/x", "status": 200, "body": "late but in time", "after_ms": 70000}
 ]}

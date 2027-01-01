@@ -2,14 +2,15 @@
 //! one host (name and port); the rest waits in order. A thread is made for a request that may run, and it ends when no
 //! request may run, so no thread waits without a request. The loop never waits for them: an answer goes to the channel.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
 use calloop::channel::Sender;
 
-use super::{Reply, Request};
+use super::{Kind, Reply, Request};
 
 /// The most requests that run at once.
 pub const MAX_RUNNING: usize = 4;
@@ -30,7 +31,12 @@ pub struct Job {
 struct State {
     queue: VecDeque<Job>,
     running: usize,
+    /// The ids of the requests that run now (the inspector shows them as running).
+    running_ids: HashSet<u64>,
     per_host: HashMap<String, usize>,
+    /// The ids in the order the pool started them (tests look at it: thread start order is not the order of the pool).
+    #[cfg(test)]
+    dispatched: Vec<u64>,
 }
 
 /// The pool of the requests. Cloning it shares the queue.
@@ -44,6 +50,16 @@ pub struct Pool {
 impl Pool {
     pub fn new(answers: Sender<(u64, Reply)>, runner: Runner) -> Pool {
         Pool { state: Arc::new(Mutex::new(State::default())), answers, runner }
+    }
+
+    /// Whether the request `id` runs on a thread now (not waiting in the queue).
+    #[cfg(test)]
+    fn dispatched(&self) -> Vec<u64> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).dispatched.clone()
+    }
+
+    pub fn is_running(&self, id: u64) -> bool {
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).running_ids.contains(&id)
     }
 
     /// Queues a request and starts what may run now.
@@ -62,16 +78,18 @@ impl Pool {
                     return;
                 }
                 let per_host = &state.per_host;
-                let index = state
-                    .queue
-                    .iter()
-                    .position(|job| per_host.get(&host_of(&job.request.url)).copied().unwrap_or(0) < MAX_PER_HOST);
+                let index = state.queue.iter().position(|job| {
+                    per_host.get(&kachel_http::host_and_port(&job.request.url)).copied().unwrap_or(0) < MAX_PER_HOST
+                });
                 let Some(index) = index else {
                     return;
                 };
                 let job = state.queue.remove(index).expect("the position is in the queue");
                 state.running += 1;
-                *state.per_host.entry(host_of(&job.request.url)).or_insert(0) += 1;
+                state.running_ids.insert(job.id);
+                #[cfg(test)]
+                state.dispatched.push(job.id);
+                *state.per_host.entry(kachel_http::host_and_port(&job.request.url)).or_insert(0) += 1;
                 job
             };
             let pool = self.clone();
@@ -80,28 +98,40 @@ impl Pool {
     }
 
     fn run(&self, job: Job) {
-        let host = host_of(&job.request.url);
-        let reply = (self.runner)(&job.request, &job.cancel);
+        // The slot comes back when the guard ends, also when the runner panics: the request is answered, and the next may run.
+        let slot = Slot { pool: self.clone(), id: job.id, host: kachel_http::host_and_port(&job.request.url) };
+        let reply = match catch_unwind(AssertUnwindSafe(|| (self.runner)(&job.request, &job.cancel))) {
+            Ok(reply) => reply,
+            Err(_) => Reply::failed(Kind::NoConnection),
+        };
         // The answer of a request whose owner has ended is dropped by the loop, which no longer has its id.
         let _ = self.answers.send((job.id, reply));
-        {
-            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            state.running -= 1;
-            if let Some(count) = state.per_host.get_mut(&host) {
-                *count -= 1;
-                if *count == 0 {
-                    state.per_host.remove(&host);
-                }
-            }
-        }
-        self.pump();
+        drop(slot);
     }
 }
 
-/// The host and port of an address, lower case: the key of the per-host limit.
-pub fn host_of(url: &str) -> String {
-    let rest = url.strip_prefix("https://").or_else(|| url.strip_prefix("HTTPS://")).unwrap_or(url);
-    rest.split(['/', '?', '#']).next().unwrap_or("").to_ascii_lowercase()
+/// A slot of the pool, given back on drop: the running count and the host's count go down, and the waiting requests may run.
+struct Slot {
+    pool: Pool,
+    id: u64,
+    host: String,
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        {
+            let mut state = self.pool.state.lock().unwrap_or_else(|e| e.into_inner());
+            state.running -= 1;
+            state.running_ids.remove(&self.id);
+            if let Some(count) = state.per_host.get_mut(&self.host) {
+                *count -= 1;
+                if *count == 0 {
+                    state.per_host.remove(&self.host);
+                }
+            }
+        }
+        self.pool.pump();
+    }
 }
 
 #[cfg(test)]
@@ -127,7 +157,7 @@ mod tests {
 
     fn watched_pool(watch: Arc<Watch>) -> Pool {
         let runner: Runner = Arc::new(move |req: &Request, cancel: &AtomicBool| {
-            let host = host_of(&req.url);
+            let host = kachel_http::host_and_port(&req.url);
             watch.started.lock().unwrap().push(req.url.clone());
             let now = watch.running.fetch_add(1, Ordering::SeqCst) + 1;
             watch.peak.fetch_max(now, Ordering::SeqCst);
@@ -188,14 +218,11 @@ mod tests {
             MAX_PER_HOST,
             "two for one host, no more"
         );
-        // The requests of one host start in the order they were asked for.
-        let started = watch.started.lock().unwrap().clone();
+        // The requests of one host are started in the order they were asked for.
+        let dispatched = pool.dispatched();
         for host in hosts {
-            let numbers: Vec<usize> = started
-                .iter()
-                .filter(|url| url.contains(host))
-                .map(|url| url.rsplit('/').next().unwrap().parse().unwrap())
-                .collect();
+            let numbers: Vec<usize> =
+                dispatched.iter().map(|id| *id as usize).filter(|n| hosts[n % 3] == host).collect();
             let mut sorted = numbers.clone();
             sorted.sort_unstable();
             assert_eq!(numbers, sorted, "the requests of {host} start in order");
@@ -219,5 +246,55 @@ mod tests {
         wait_for(&watch, 1);
         thread::sleep(Duration::from_millis(50));
         assert_eq!(*watch.started.lock().unwrap(), vec!["https://gone.test/2".to_string()]);
+    }
+
+    /// The answers that the channel got, until `want` of them came (or 20 s went by).
+    fn answers(rx: calloop::channel::Channel<(u64, Reply)>, want: usize) -> Vec<(u64, Reply)> {
+        let mut event_loop: calloop::EventLoop<Vec<(u64, Reply)>> = calloop::EventLoop::try_new().expect("a loop");
+        event_loop
+            .handle()
+            .insert_source(rx, |event, _, got: &mut Vec<(u64, Reply)>| {
+                if let calloop::channel::Event::Msg(answer) = event {
+                    got.push(answer);
+                }
+            })
+            .expect("the loop takes the channel");
+        let mut got = Vec::new();
+        let until = Instant::now() + Duration::from_secs(20);
+        while got.len() < want && Instant::now() < until {
+            event_loop.dispatch(Some(Duration::from_millis(20)), &mut got).expect("the loop runs");
+        }
+        got
+    }
+
+    /// A runner that panics does not keep its slot or its host's count: the request is answered `NoConnection`, and the
+    /// next request runs.
+    #[test]
+    fn a_panicking_request_gives_its_slot_back_and_is_answered() {
+        let runner: Runner = Arc::new(|req: &Request, _: &AtomicBool| {
+            if req.url.contains("boom") {
+                panic!("the runner broke");
+            }
+            Reply::failed(Kind::TimedOut)
+        });
+        let (tx, rx) = calloop::channel::channel();
+        let pool = Pool::new(tx, runner);
+        pool.submit(Job { id: 1, request: request("https://boom.test/"), cancel: Arc::new(AtomicBool::new(false)) });
+        pool.submit(Job { id: 2, request: request("https://ok.test/"), cancel: Arc::new(AtomicBool::new(false)) });
+        let got = answers(rx, 2);
+        assert_eq!(got.len(), 2, "both requests are answered");
+        let code = |id: u64| got.iter().find(|(i, _)| *i == id).map(|(_, r)| r.code);
+        assert_eq!(code(1), Some(Kind::NoConnection as i64), "the panic is answered as no connection");
+        assert_eq!(code(2), Some(Kind::TimedOut as i64));
+        let until = Instant::now() + Duration::from_secs(20);
+        loop {
+            let state = pool.state.lock().unwrap();
+            if state.running == 0 && state.per_host.is_empty() {
+                break;
+            }
+            drop(state);
+            assert!(Instant::now() < until, "the slot and the host count are given back");
+            thread::sleep(Duration::from_millis(5));
+        }
     }
 }

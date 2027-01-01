@@ -13,7 +13,9 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-use super::{shown, Kind, Reply, Request};
+use kachel_http::shown;
+
+use super::{Kind, Reply, Request};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -186,7 +188,7 @@ mod tests {
         }
         let refused =
             Request { url: format!("http://h.test/?key={KEY}"), headers: headers.clone(), time_ms: 1000, size: 1000 };
-        seen.push(format!("{:?}", super::super::check(&refused)));
+        seen.push(format!("{:?}", kachel_http::check(&refused.url, &refused.headers)));
         seen.extend(fake.log.iter().cloned());
         for text in &seen {
             assert!(!text.contains(KEY), "the query is in {text}");

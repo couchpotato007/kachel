@@ -1,11 +1,12 @@
 //! `std/http` (ADR 0125, #342): the requests of the program. One request has one answer, which its callback gets as a
-//! handler. Here the answers come from `--fake http=FILE` (`http/fake.rs`); without a fake, every request has no
-//! connection, at once. The client (`kachel-http`) and its worker threads are not connected yet.
+//! handler. The answers come from `--fake http=FILE` (`http/fake.rs`), or, in a run that may reach the internet, from the
+//! threads of the pool (`http/pool.rs`), which run `kachel_http`. A headless run without a fake has no connection.
+//! A request is kept until its callback runs, so that it ends with its owner, and counts as open work meanwhile.
 
 mod fake;
 mod pool;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::Duration;
@@ -123,31 +124,26 @@ pub fn request_of(args: &[Owned]) -> Request {
     }
 }
 
-/// Checks the address and the headers before anything is sent: `https` only, and valid names and values.
-pub fn check(req: &Request) -> Result<(), Kind> {
-    let rest = match req.url.strip_prefix("https://") {
-        Some(rest) => rest,
-        None if req.url.starts_with("http://") => return Err(Kind::NotAllowed),
-        None => return Err(Kind::Invalid),
-    };
-    if rest.is_empty() || rest.starts_with('/') || rest.chars().any(|c| c.is_whitespace() || c.is_control()) {
-        return Err(Kind::Invalid);
+/// The kind of a code of the answer (1 to 7).
+fn kind_of_code(code: i64) -> Kind {
+    match code {
+        1 => Kind::Invalid,
+        2 => Kind::NotAllowed,
+        3 => Kind::NoConnection,
+        4 => Kind::NotTrusted,
+        5 => Kind::TimedOut,
+        6 => Kind::TooLarge,
+        _ => Kind::NotText,
     }
-    for (name, value) in &req.headers {
-        let token =
-            !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b));
-        if !token || value.contains(['\r', '\n', '\0']) {
-            return Err(Kind::Invalid);
-        }
-    }
-    Ok(())
 }
 
-/// The address of a request as it may be written in a log or a problem: `https://host/path?...`, never the query.
-pub fn shown(url: &str) -> String {
-    match url.split_once('?') {
-        Some((rest, _)) => format!("{rest}?..."),
-        None => url.to_string(),
+/// The refusal of a request before anything is sent: the one rule of `kachel_http::check`, as a `Kind`.
+fn refusal(req: &Request) -> Option<Kind> {
+    match kachel_http::check(&req.url, &req.headers) {
+        Ok(()) => None,
+        Err(kachel_http::Failure::Invalid(_)) => Some(Kind::Invalid),
+        Err(kachel_http::Failure::NotAllowed(_)) => Some(Kind::NotAllowed),
+        Err(_) => Some(Kind::NoConnection),
     }
 }
 
@@ -158,6 +154,7 @@ pub struct Service {
     real: bool,
     pool: Pool,
     requests: HashMap<u64, Pending>,
+    finished: VecDeque<Finished>,
     next: u64,
 }
 
@@ -168,7 +165,22 @@ struct Pending {
     callback: Owned,
     span: Span,
     cancel: Arc<AtomicBool>,
+    /// What the inspector shows of the request: its address without the secrets, and the names of its headers.
+    address: String,
+    names: Vec<String>,
 }
+
+/// An answered request, as the inspector keeps it: the newest last, the last `FINISHED_KEEP` of them.
+struct Finished {
+    id: u64,
+    address: String,
+    names: Vec<String>,
+    status: Option<i64>,
+    problem: Option<&'static str>,
+}
+
+/// How many answered requests the inspector lists.
+const FINISHED_KEEP: usize = 32;
 
 /// What happens to a request that is not refused: the fake answers it after a time, or the pool asks the network.
 enum Plan {
@@ -179,7 +191,14 @@ enum Plan {
 impl Service {
     /// The service with its pool: the answers of the threads go to `answers`, made by `runner`.
     pub fn new(answers: Sender<(u64, Reply)>, runner: Runner) -> Service {
-        Service { fake: None, real: false, pool: Pool::new(answers, runner), requests: HashMap::new(), next: 0 }
+        Service {
+            fake: None,
+            real: false,
+            pool: Pool::new(answers, runner),
+            requests: HashMap::new(),
+            finished: VecDeque::new(),
+            next: 0,
+        }
     }
 
     /// Sets the fake of the run (`--fake http=FILE`).
@@ -207,7 +226,7 @@ impl Service {
     }
 
     fn plan(&mut self, req: &Request) -> Plan {
-        if let Err(kind) = check(req) {
+        if let Some(kind) = refusal(req) {
             return Plan::Answer(Reply::failed(kind), 0);
         }
         if let Some(fake) = &mut self.fake {
@@ -219,6 +238,48 @@ impl Service {
         } else {
             Plan::Answer(Reply::failed(Kind::NoConnection), 0)
         }
+    }
+
+    /// The callback of an answered request, with its call site. The request ends here, so that its callback runs once; a
+    /// request that has ended (its owner is gone) has none. The answer is kept for the inspector.
+    pub fn take_callback(&mut self, id: u64, reply: &Reply) -> Option<(Owned, Span)> {
+        let pending = self.requests.remove(&id)?;
+        let (status, problem) = match reply.code {
+            0 => (Some(reply.status), None),
+            code => (None, Some(kind_of_code(code).text())),
+        };
+        self.finished.push_back(Finished { id, address: pending.address, names: pending.names, status, problem });
+        while self.finished.len() > FINISHED_KEEP {
+            self.finished.pop_front();
+        }
+        Some((pending.callback, pending.span))
+    }
+
+    /// The requests as the inspector shows them (`http.requests`): the waiting and the running ones, then the answered ones.
+    /// A header value and a query never appear: an address is `https://host/path?...`.
+    pub fn inspect(&self) -> serde_json::Value {
+        let mut waiting: Vec<(&u64, &Pending)> = self.requests.iter().collect();
+        waiting.sort_by_key(|(id, _)| **id);
+        let mut out: Vec<serde_json::Value> = waiting
+            .into_iter()
+            .map(|(id, pending)| {
+                let state = if self.pool.is_running(*id) { "running" } else { "waiting" };
+                serde_json::json!({"id": id, "method": "GET", "address": pending.address, "headers": pending.names, "state": state})
+            })
+            .collect();
+        for done in &self.finished {
+            let mut entry =
+                serde_json::json!({"id": done.id, "method": "GET", "address": done.address, "headers": done.names});
+            if let Some(status) = done.status {
+                entry["state"] = "answered".into();
+                entry["status"] = status.into();
+            } else if let Some(problem) = done.problem {
+                entry["state"] = "problem".into();
+                entry["problem"] = problem.into();
+            }
+            out.push(entry);
+        }
+        serde_json::json!({"requests": out})
     }
 
     /// Ends the requests that `gone` selects: their callbacks are dropped, and their flags are set, so that the client gives
@@ -241,24 +302,15 @@ impl Sched {
         let id = self.http.next;
         self.http.next += 1;
         let cancel = Arc::new(AtomicBool::new(false));
-        self.http.requests.insert(id, Pending { owner, callback, span, cancel: Arc::clone(&cancel) });
+        let address = kachel_http::shown(&request.url);
+        let names = request.headers.iter().map(|(name, _)| name.clone()).collect();
+        self.http.requests.insert(id, Pending { owner, callback, span, cancel: Arc::clone(&cancel), address, names });
         match self.http.plan(&request) {
             Plan::Answer(reply, after) => {
                 self.schedule(after, Action::HttpAnswer { id, reply });
             }
             Plan::Pool => self.http.pool.submit(Job { id, request, cancel }),
         }
-    }
-
-    /// An answer of a request comes now: its callback runs as a handler, unless the request has ended.
-    pub(crate) fn http_answer(&mut self, id: u64, reply: Reply) {
-        let Some(pending) = self.http.requests.remove(&id) else {
-            return;
-        };
-        self.schedule(
-            0,
-            Action::Reply { callback: pending.callback, args: reply.args(), span: pending.span, lent: None },
-        );
     }
 }
 
@@ -284,4 +336,63 @@ pub fn real_runner() -> Runner {
             }),
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PASSWORD: &str = "PASSWORD-SECRET";
+
+    /// An address with a user part is invalid, with a fake or without one, and its password is in no log.
+    #[test]
+    fn an_address_with_a_password_is_invalid_with_and_without_a_fake() {
+        let (tx, _rx) = calloop::channel::channel();
+        let runner: Runner = Arc::new(|_: &Request, _: &AtomicBool| Reply::failed(Kind::NoConnection));
+        let url = format!("https://user:{PASSWORD}@h.test/x?key=KEY");
+        let request = Request { url: url.clone(), headers: Vec::new(), time_ms: 1000, size: 1000 };
+        let mut headless = Service::new(tx.clone(), Arc::clone(&runner));
+        match headless.plan(&request) {
+            Plan::Answer(reply, _) => assert_eq!(reply.code, Kind::Invalid as i64),
+            Plan::Pool => panic!("an invalid address is not sent"),
+        }
+        let text = format!(
+            r#"{{"answers": [{{"method": "GET", "url": "{url}", "status": 200, "body": "x", "after_ms": 0}}]}}"#
+        );
+        let mut faked = Service::new(tx, runner);
+        faked.set_fake(Some(parse_fake_http(&text, std::path::Path::new(".")).expect("the file parses")));
+        match faked.plan(&request) {
+            Plan::Answer(reply, _) => assert_eq!(reply.code, Kind::Invalid as i64),
+            Plan::Pool => panic!("an invalid address is not sent"),
+        }
+        let log = faked.fake.as_ref().map(|f| f.log.clone()).unwrap_or_default();
+        assert!(!format!("{log:?}").contains(PASSWORD), "the password is in the log: {log:?}");
+    }
+
+    /// A request whose owner ends before its answer is handled gives no callback, and is cancelled; the other request
+    /// of a live owner still gives its callback (the owner ended between the answer and the callback: no call).
+    #[test]
+    fn a_request_whose_owner_ends_before_its_answer_gives_no_callback() {
+        let (tx, _rx) = calloop::channel::channel();
+        let runner: Runner = Arc::new(|_: &Request, _: &AtomicBool| Reply::failed(Kind::NoConnection));
+        let mut svc = Service::new(tx, runner);
+        let span = Span { start: kachel_diag::pos_at("", 0), end: kachel_diag::pos_at("", 0) };
+        let callback = || Owned::new(vec![str_new("x")], type_info(&Ty::Str));
+        let gone_cancel = Arc::new(AtomicBool::new(false));
+        let pending = |owner, cancel: &Arc<AtomicBool>| Pending {
+            owner,
+            callback: callback(),
+            span,
+            cancel: Arc::clone(cancel),
+            address: "https://h.test/x".to_string(),
+            names: Vec::new(),
+        };
+        svc.requests.insert(7, pending(3, &gone_cancel));
+        svc.requests.insert(8, pending(4, &Arc::new(AtomicBool::new(false))));
+        let reply = Reply::failed(Kind::NoConnection);
+        svc.release_where(|owner| owner == 3);
+        assert!(gone_cancel.load(std::sync::atomic::Ordering::Relaxed), "the ended owner's request is cancelled");
+        assert!(svc.take_callback(7, &reply).is_none(), "an ended owner gives no callback");
+        assert!(svc.take_callback(8, &reply).is_some(), "a live owner gives its callback");
+    }
 }

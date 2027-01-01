@@ -12,6 +12,17 @@ pub fn main()
   http.get("https://missing.test/x", [], http.limits(), fn(r) show("missing", r) end)
   -- An answer after the time limit (200 ms here) is a timeout at the limit.
   http.get("https://slow.test/x", [], {time = 200ms, size = 1048576}, fn(r) show("slow", r) end)
+  -- A body over the size limit (10 bytes here) is too large.
+  http.get("https://big.test/x", [], {time = 10s, size = 10}, fn(r) show("big", r) end)
+  -- A body that is not UTF-8 is a problem, not text.
+  http.get("https://text.test/x", [], http.limits(), fn(r) show("text", r) end)
+  -- A status outside 200 to 299 is an answer, with its status: the program decides.
+  http.get("https://status.test/x", [], http.limits(), fn(r) show("status", r) end)
+  -- An address with a user part is invalid, and so is a header with a line break; the password is in no output.
+  http.get("https://user:PASSWORD-SECRET@invalid.test/x", [], http.limits(), fn(r) show("password", r) end)
+  http.get("https://invalid.test/x", [{name = "X-Bad", value = "a\nb"}], http.limits(), fn(r) show("header", r) end)
+  -- A limit over the most (90 s) is cut to 60 s: an answer at 70 s is a timeout at 60 s.
+  http.get("https://later.test/x", [], {time = 90s, size = 1048576}, fn(r) show("later", r) end)
   print("started")
 end
 

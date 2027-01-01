@@ -89,12 +89,35 @@ impl Default for Config {
     }
 }
 
-/// The address of a request, without its query, as it may be written in a log: `https://host/path?...`.
+/// The address of a request as it may be written in a log: `https://host/path?...`. The user part, the query and the
+/// fragment are never shown, for any string, a valid address or not; a string with no scheme is not shown at all.
 pub fn shown(url: &str) -> String {
-    match url.split_once('?') {
-        Some((rest, _)) => format!("{rest}?..."),
-        None => url.to_string(),
+    let without_fragment = url.split('#').next().unwrap_or("");
+    let (head, query) = match without_fragment.split_once('?') {
+        Some((head, _)) => (head, "?..."),
+        None => (without_fragment, ""),
+    };
+    let Some((scheme, rest)) = head.split_once("://") else {
+        return format!("(not a web address){query}");
+    };
+    let (authority, path) = match rest.find('/') {
+        Some(at) => rest.split_at(at),
+        None => (rest, ""),
+    };
+    // The user part ends at the last `@` of the authority; the host is what follows it.
+    let host = authority.rsplit_once('@').map_or(authority, |(_, host)| host);
+    format!("{scheme}://{host}{path}{query}")
+}
+
+/// The one rule of a request before it is sent: the headers are valid, and the address is `https` with a host and no user
+/// part. The client and the fake of `std/http` both use it. The reason names no header value and no query.
+pub fn check(url: &str, headers: &[(String, String)]) -> Result<(), Failure> {
+    for (name, value) in headers {
+        if !valid_header(name, value) {
+            return Err(Failure::Invalid("a header name or value is not valid".to_string()));
+        }
     }
+    check_address(url).map(|_| ())
 }
 
 /// One `GET` of `url` with `headers`, with the limits, and the redirects of the client (at most `MAX_REDIRECTS`).
@@ -112,11 +135,7 @@ pub fn get_until(
     config: &Config,
     cancel: &AtomicBool,
 ) -> Result<Response, Failure> {
-    for (name, value) in headers {
-        if !valid_header(name, value) {
-            return Err(Failure::Invalid("a header name or value is not valid".to_string()));
-        }
-    }
+    check(url, headers)?;
     let first = check_address(url)?;
     let deadline = Instant::now() + limits.time;
     let agent = agent(config);
@@ -315,8 +334,9 @@ fn strip_https(url: &str) -> Option<&str> {
     scheme.eq_ignore_ascii_case("https://").then(|| &url[8..])
 }
 
-/// The host and port of an address, with the default port of `https` (443) when it has none. Lower case.
-fn host_and_port(url: &str) -> String {
+/// The host and port of an address, with the default port of `https` (443) when it has none. Lower case. It is the key of
+/// the per-host limit of the requests of `std/http`: `h` and `h:443` are one host.
+pub fn host_and_port(url: &str) -> String {
     let rest = strip_https(url).unwrap_or(url);
     let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
     let authority = authority.to_ascii_lowercase();
@@ -347,4 +367,41 @@ fn valid_header(name: &str, value: &str) -> bool {
     !name.is_empty()
         && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
         && value.bytes().all(|b| b == b'\t' || (b >= 0x20 && b != 0x7f))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `shown` is safe for any string: no user part, no query value, no fragment, valid or not.
+    #[test]
+    fn shown_hides_the_user_the_query_and_the_fragment_of_any_string() {
+        assert_eq!(shown("https://h.test/x?key=KEY"), "https://h.test/x?...");
+        assert_eq!(shown("https://h.test/x#frag-SECRET"), "https://h.test/x");
+        assert_eq!(shown("https://user:PASS@h.test/x?k=1#f"), "https://h.test/x?...");
+        assert_eq!(shown("https://user:PASS@h.test"), "https://h.test");
+        assert_eq!(shown("https://h.test/a@b"), "https://h.test/a@b");
+        for text in ["", "PASS@h.test?k=KEY", "user:PASS@h.test#KEY", "?KEY=1", "https://"] {
+            let out = shown(text);
+            assert!(!out.contains("PASS") && !out.contains("KEY"), "{text:?} shown as {out:?}");
+        }
+    }
+
+    /// `check` is the one rule of an address and its headers: the client and the fake use it.
+    #[test]
+    fn check_refuses_a_password_and_takes_any_case_of_https() {
+        let none: &[(String, String)] = &[];
+        assert!(matches!(check("https://user:PASS@h.test/", none), Err(Failure::Invalid(_))));
+        assert!(matches!(check("HTTPS://h.test/", none), Ok(())));
+        assert!(matches!(check("http://h.test/", none), Err(Failure::NotAllowed(_))));
+        let bad = [("X-Token".to_string(), "a\nb".to_string())];
+        assert!(matches!(check("https://h.test/", &bad), Err(Failure::Invalid(_))));
+    }
+
+    /// `h` and `h:443` are one host: the key of the per-host limit of the pool.
+    #[test]
+    fn host_and_port_takes_the_default_port_and_case() {
+        assert_eq!(host_and_port("https://H.test/x"), host_and_port("https://h.test:443/y?k=1"));
+        assert_ne!(host_and_port("https://h.test:8443/"), host_and_port("https://h.test/"));
+    }
 }

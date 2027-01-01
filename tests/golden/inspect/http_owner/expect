@@ -1,0 +1,19 @@
+# At the start the three bodies wait: ids 0, 1 and 2, each for the answer of the fake (500 ms).
+step:start_requests . requests[0].id = 0
+step:start_requests . requests[0].state = "waiting"
+step:start_requests . requests[2].id = 2
+# The body of a (id 0) ended with its branch, and the body of c (id 2) too: no callback, no answer. The body of b (id 1) and
+# the click (id 3) are answered, in that order, with the status of the fake.
+step:answered_requests . requests[0].id = 1
+step:answered_requests . requests[0].state = "answered"
+step:answered_requests . requests[0].status = 200
+step:answered_requests . requests[1].id = 3
+step:answered_requests . requests[1].address = "https://owner.test/click"
+step:answered_requests . requests[2] = absent
+# After the hot reload no request is waiting: the requests of the old program (the shown body and the click of the reloader) are
+# ended, and the list holds only answered requests (their addresses are those of the bodies).
+step:after_reload_requests . requests[0].state = "answered"
+step:after_reload_requests . requests[0].address = "https://owner.test/body"
+step:after_reload_requests . requests[1].state = "answered"
+step:after_reload_requests . requests[1].address = "https://owner.test/body"
+step:after_reload_requests . requests[2] = absent
