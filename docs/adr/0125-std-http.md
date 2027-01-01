@@ -37,3 +37,23 @@ Claude, for review). Takes up the general client that ADR 0104, point 3, left op
 - **Tests**: `crates/kachel-http/tests/client.rs` (14, a local TLS server with `127.0.0.1` and `localhost` in its certificate).
 - **Not yet**: `std/http` (the package and its intrinsic), the worker pool (4 at once, 2 per host) and the request's end with its owner,
   `--fake http=FILE`, the golden cases, `docs/guides/http.md`, the bar demo and the weather.
+
+## Built (#342, part 2)
+- **Decided** (Claude, for review): `std/http` is the package `crates/kachel-std/std/http/http.kl` (`get`, `limits`, the types). The native
+  `get_raw` is an action (`HttpOp::Get`, `services::http_op`): it registers the request with its owner (`state().owner`) and its callback, and
+  `Sched::http_get` answers it, by the fake after `after_ms`, by a thread of the pool, or at once (refused, or no connection in a headless run).
+  The callback is `fn(int, int, [string], [string], string, string)`; the Kachel side builds the `Result`. Code 0 is an answer, 1 to 7 the
+  `Kind` in order.
+- **Decided**: the pool (`crates/kachel-ir/src/http/pool.rs`): at most 4 requests at once and at most 2 per host (name and port); a thread
+  lives while a request may run. Answers come back through a channel to the loop (`Action::HttpAnswer`).
+- **Decided**: owners. `release_owner` of a component or a branch ends its requests: the callback is dropped and the cancel flag is set
+  (`kachel_http::get_until` looks at it before each request of a redirect and at each read). A request of a handler or a callback has
+  `ROOT_OWNER`, and ends with the generation (`take_fakes`). A request with no answer counts as open work (`open_procs`).
+- **Decided**: a run that is not headless and has no fake asks the network (`ServiceFakes::real_http`); a headless run has no connection.
+- **Fake**: `--fake http=FILE` and `--fake-log FILE` (`crates/kachel-ir/src/http/fake.rs`). Only `GET` is answered so far. A fake answer over
+  the time limit is `TimedOut` at the limit; a body over the size limit is `TooLarge`.
+- **Tests**: `crates/kachel-ir/src/http/pool.rs` (2: the limits of 4 and 2 in order, a cancelled request never runs); the secrets unit test in
+  `crates/kachel-ir/src/http/fake.rs` (the log and the answers hold neither a query nor a header value); the golden case `run/http` (the fake,
+  the refusal, the no-connection, the timeout); the client tests of `crates/kachel-http/tests/client.rs` (14) and `kachel-cover` (18).
+- **Not yet**: the inspector does not list requests (so no inspector secret test); the owner tests on the Kachel level (a component's body and
+  a branch, on both backends) are not written, only the release in `Service::release_where`; the weather guide program and the bar demo.

@@ -62,9 +62,10 @@ impl Pool {
                     return;
                 }
                 let per_host = &state.per_host;
-                let index = state.queue.iter().position(|job| {
-                    per_host.get(&host_of(&job.request.url)).copied().unwrap_or(0) < MAX_PER_HOST
-                });
+                let index = state
+                    .queue
+                    .iter()
+                    .position(|job| per_host.get(&host_of(&job.request.url)).copied().unwrap_or(0) < MAX_PER_HOST);
                 let Some(index) = index else {
                     return;
                 };
@@ -173,12 +174,20 @@ mod tests {
         let hosts = ["a.test", "b.test", "c.test"];
         for n in 0..12 {
             let host = hosts[n % 3];
-            pool.submit(Job { id: n as u64, request: request(&format!("https://{host}/{n}")), cancel: Arc::new(AtomicBool::new(false)) });
+            pool.submit(Job {
+                id: n as u64,
+                request: request(&format!("https://{host}/{n}")),
+                cancel: Arc::new(AtomicBool::new(false)),
+            });
         }
         wait_for(&watch, 12);
         assert_eq!(watch.done.load(Ordering::SeqCst), 12, "every request is answered");
         assert!(watch.peak.load(Ordering::SeqCst) <= MAX_RUNNING, "at most four at once");
-        assert_eq!(*watch.peak_per_host.lock().unwrap().values().max().unwrap(), MAX_PER_HOST, "two for one host, no more");
+        assert_eq!(
+            *watch.peak_per_host.lock().unwrap().values().max().unwrap(),
+            MAX_PER_HOST,
+            "two for one host, no more"
+        );
         // The requests of one host start in the order they were asked for.
         let started = watch.started.lock().unwrap().clone();
         for host in hosts {

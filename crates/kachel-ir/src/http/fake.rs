@@ -56,10 +56,12 @@ struct Answer {
     after_ms: i64,
 }
 
-/// The state of the fake: its answers, and the log of the requests it saw (method, address, names of the headers).
+/// The state of the fake: its answers, and the log of the requests it saw (method, address, names of the headers), in the
+/// run and in `--fake-log` when it gave a file.
 pub struct FakeHttp {
     answers: Vec<Answer>,
     pub log: Vec<String>,
+    pub log_file: Option<PathBuf>,
 }
 
 /// Reads a fake file. `dir` is the directory of the file: a relative `file` of an answer is read from there.
@@ -85,14 +87,15 @@ pub fn parse_fake_http(text: &str, dir: &Path) -> Result<FakeHttp, String> {
                     (None, Some(path)) => Body::File(dir.join(path)),
                     _ => return Err(format!("{place}: an answer has either `body` or `file`")),
                 };
-                let headers = entry.headers.into_iter().map(|(name, value)| (name.to_ascii_lowercase(), value)).collect();
+                let headers =
+                    entry.headers.into_iter().map(|(name, value)| (name.to_ascii_lowercase(), value)).collect();
                 Outcome::Answer { status, headers, body }
             }
             _ => return Err(format!("{place}: an answer has either `problem` or `status` with `body` or `file`")),
         };
         answers.push(Answer { url: entry.url, outcome, after_ms: entry.after_ms });
     }
-    Ok(FakeHttp { answers, log: Vec::new() })
+    Ok(FakeHttp { answers, log: Vec::new(), log_file: None })
 }
 
 fn kind_named(name: &str, place: &str) -> Result<Kind, String> {
@@ -114,7 +117,11 @@ impl FakeHttp {
     pub fn answer(&mut self, req: &Request) -> (Reply, i64) {
         let target = shown(&req.url);
         let names: Vec<&str> = req.headers.iter().map(|(name, _)| name.as_str()).collect();
-        self.log.push(format!("GET {target} headers: {}", names.join(" ")));
+        let line = format!("GET {target} headers: {}", names.join(" "));
+        if let Some(path) = &self.log_file {
+            crate::fs::append_log(path, &line);
+        }
+        self.log.push(line);
         let Some(answer) = self.answers.iter().find(|a| a.url == req.url) else {
             return (Reply::failed(Kind::NoConnection), 0);
         };
@@ -146,5 +153,46 @@ impl FakeHttp {
             }
         };
         (reply, answer.after_ms)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const KEY: &str = "SECRET-QUERY-KEY";
+    const TOKEN: &str = "SECRET-HEADER-TOKEN";
+
+    /// The log, and the answers of the fake for success, a problem and no answer, as text, hold no query and no header value;
+    /// the refused request (`http`) holds none either.
+    #[test]
+    fn a_secret_stays_out_of_the_log_and_the_answers() {
+        let text = format!(
+            r#"{{"answers": [
+                {{"method": "GET", "url": "https://h.test/ok?key={KEY}", "status": 200, "body": "fine", "after_ms": 0}},
+                {{"method": "GET", "url": "https://h.test/bad?key={KEY}", "problem": "NotTrusted"}}]}}"#
+        );
+        let mut fake = parse_fake_http(&text, Path::new(".")).expect("the file parses");
+        let headers = vec![("X-Token".to_string(), TOKEN.to_string())];
+        let mut seen = Vec::new();
+        for url in [
+            format!("https://h.test/ok?key={KEY}"),
+            format!("https://h.test/bad?key={KEY}"),
+            format!("https://h.test/none?key={KEY}"),
+        ] {
+            let request = Request { url, headers: headers.clone(), time_ms: 1000, size: 1000 };
+            let (reply, _) = fake.answer(&request);
+            seen.push(format!("{reply:?}"));
+        }
+        let refused =
+            Request { url: format!("http://h.test/?key={KEY}"), headers: headers.clone(), time_ms: 1000, size: 1000 };
+        seen.push(format!("{:?}", super::super::check(&refused)));
+        seen.extend(fake.log.iter().cloned());
+        for text in &seen {
+            assert!(!text.contains(KEY), "the query is in {text}");
+            assert!(!text.contains(TOKEN), "the header value is in {text}");
+        }
+        // The names of the headers and the address without its query are what the log says.
+        assert!(fake.log.iter().any(|line| line.contains("X-Token") && line.contains("https://h.test/ok?...")));
     }
 }

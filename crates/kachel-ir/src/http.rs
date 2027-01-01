@@ -111,7 +111,8 @@ pub fn request_of(args: &[Owned]) -> Request {
         unreachable!("get_raw has six arguments");
     };
     // SAFETY: each word is the one of its argument type (the signature of `get_raw`), a live object while `args` lives.
-    let strings = |p: u64| -> Vec<String> { unsafe { array_words(p).iter().map(|&s| str_get(s).to_string()).collect() } };
+    let strings =
+        |p: u64| -> Vec<String> { unsafe { array_words(p).iter().map(|&s| str_get(s).to_string()).collect() } };
     let names = strings(names.words()[0]);
     let values = strings(values.words()[0]);
     Request {
@@ -133,8 +134,8 @@ pub fn check(req: &Request) -> Result<(), Kind> {
         return Err(Kind::Invalid);
     }
     for (name, value) in &req.headers {
-        let token = !name.is_empty()
-            && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b));
+        let token =
+            !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b));
         if !token || value.contains(['\r', '\n', '\0']) {
             return Err(Kind::Invalid);
         }
@@ -254,7 +255,10 @@ impl Sched {
         let Some(pending) = self.http.requests.remove(&id) else {
             return;
         };
-        self.schedule(0, Action::Reply { callback: pending.callback, args: reply.args(), span: pending.span, lent: None });
+        self.schedule(
+            0,
+            Action::Reply { callback: pending.callback, args: reply.args(), span: pending.span, lent: None },
+        );
     }
 }
 

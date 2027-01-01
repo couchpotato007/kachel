@@ -1815,9 +1815,8 @@ fn fake_options(
                     Box::new(driver_error("E0513", format!("cannot read the fake HTTP file: {e}"), file))
                 })?;
                 let parent = std::path::Path::new(file).parent().filter(|p| !p.as_os_str().is_empty());
-                let parsed =
-                    kachel_ir::http::parse_fake_http(&text, parent.unwrap_or(std::path::Path::new(".")))
-                        .map_err(|message| Box::new(driver_error("E0513", message, file)))?;
+                let parsed = kachel_ir::http::parse_fake_http(&text, parent.unwrap_or(std::path::Path::new(".")))
+                    .map_err(|message| Box::new(driver_error("E0513", message, file)))?;
                 http = Some(parsed);
             }
             "fs" => {
@@ -1871,9 +1870,10 @@ fn fake_options(
             && audio.is_none()
             && brightness.is_none()
             && clipboard.is_none()
+            && http.is_none()
             && lock.is_none()
         {
-            let message = "`--fake-log` needs `--fake niri=FILE`, `--fake fs=DIR`, `--fake dbus=FILE`, `--fake audio=FILE`, `--fake brightness=FILE` or `--fake clipboard=FILE`"
+            let message = "`--fake-log` needs `--fake niri=FILE`, `--fake fs=DIR`, `--fake dbus=FILE`, `--fake audio=FILE`, `--fake brightness=FILE` or `--fake clipboard=FILE` or `--fake http=FILE`"
                 .into();
             return Err(Box::new(driver_error("E0010", message, log)));
         }
@@ -1896,6 +1896,9 @@ fn fake_options(
             fake.log_file = Some(PathBuf::from(log));
         }
         if let Some(fake) = &mut clipboard {
+            fake.log_file = Some(PathBuf::from(log));
+        }
+        if let Some(fake) = &mut http {
             fake.log_file = Some(PathBuf::from(log));
         }
     }

@@ -14,8 +14,8 @@ use kachel_diag::Span;
 use kachel_rt::subst::{self, Subst};
 use kachel_rt::{self as rt, value_ops, NativeFn, OutOfBounds, Owned, RtCtx, Step, TypeInfo, OK, PANIC};
 use kachel_std::{
-    AppsOp, AudioOp, BrightnessOp, CallsOp, ClipboardOp, CoverOp, DbusOp, FsOp, IdleOp, LockOp, NiriOp, PictureOp,
-    HttpOp, ProcOp, ShellOp, TimeOp,
+    AppsOp, AudioOp, BrightnessOp, CallsOp, ClipboardOp, CoverOp, DbusOp, FsOp, HttpOp, IdleOp, LockOp, NiriOp,
+    PictureOp, ProcOp, ShellOp, TimeOp,
 };
 use serde::Serialize;
 use std::borrow::Cow;

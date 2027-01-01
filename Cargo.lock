@@ -1175,6 +1175,7 @@ dependencies = [
  "kachel-cover",
  "kachel-diag",
  "kachel-font",
+ "kachel-http",
  "kachel-image",
  "kachel-lock",
  "kachel-rt",
