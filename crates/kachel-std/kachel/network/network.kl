@@ -1592,6 +1592,18 @@ fn presence_changed(up: bool)
   if up then want_agent() end
 end
 
+--- The bus gives NetworkManager's name to another owner. A quick restart can fall between two looks at `present`, which then
+--- shows no change; the signal comes always. What both see is done twice, which changes nothing.
+fn owner_changed(args: [dbus.Value])
+  if len(args) == 3 and arg_text(args, 0) == "org.freedesktop.NetworkManager" then
+    if arg_text(args, 1) != "" then presence_changed(false) end
+    if arg_text(args, 2) != "" and present() then
+      refresh_saved(connections())
+      want_agent()
+    end
+  end
+end
+
 --- Follows NetworkManager: the saved connections (the list of the source, also at the start) and their updates. Call it once in
 --- `main`; a reload runs it again, and it sets its handlers and reads again. Before it nothing is read.
 pub fn start(): ()
@@ -1621,6 +1633,8 @@ pub fn start(): ()
   shell.on_change(connections, refresh_saved)
   -- The list of saved connections does not change when NetworkManager leaves with none saved, so its presence is watched too.
   shell.on_change(present, presence_changed)
+  dbus.on_signal({bus = dbus.System, service = "org.freedesktop.DBus", path = "/org/freedesktop/DBus", interface = "org.freedesktop.DBus",
+    name = "NameOwnerChanged"}, fn(sig) owner_changed(sig.args) end)
 end
 
 fn shown_text(v: Option[dbus.Value]): string

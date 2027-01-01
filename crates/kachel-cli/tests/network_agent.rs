@@ -278,6 +278,13 @@ async fn handle(connection: &Connection, shared: &Shared, message: zbus::Message
             connection.release_name(NM).await.expect("NM releases its name");
             connection.reply(&header, &()).await.expect("Leave is answered");
         }
+        (TEST_IF, "Restart") => {
+            // A restart so quick that the program may never see NetworkManager gone.
+            connection.release_name(NM).await.expect("NM releases its name");
+            connection.request_name(NM).await.expect("NM owns its name again");
+            shared.lock().expect("the state is free").agent = None;
+            connection.reply(&header, &()).await.expect("Restart is answered");
+        }
         (TEST_IF, "Return") => {
             connection.request_name(NM).await.expect("NM owns its name again");
             connection.reply(&header, &()).await.expect("Return is answered");
@@ -609,11 +616,34 @@ fn the_agent_is_registered_again_after_networkmanager_returns() {
     until(&live, || s.shared.lock().expect("the state is free").agent.is_some(), "the agent is accepted");
     printed(&live, "accepted");
     test_call(&s, "Leave", &());
+    settle(&live);
     test_call(&s, "Return", &());
     until(&live, || s.shared.lock().expect("the state is free").registrations.len() == 2, "the agent registers again");
     until(&live, || s.shared.lock().expect("the state is free").agent.is_some(), "the agent is accepted again");
     let nm = s.shared.lock().expect("the state is free");
     assert!(nm.unregistrations.is_empty(), "no Unregister while NetworkManager is gone: {:?}", nm.unregistrations);
+}
+
+/// NetworkManager restarts so quickly that its leaving and its coming back fall between two ticks of the program: the list of its
+/// devices shows no change then, and the agent is registered again all the same.
+#[test]
+fn the_agent_is_registered_again_after_a_quick_restart_of_networkmanager() {
+    let s = setup("restarts", 0);
+    let live = start(&s, &program(SHOW_AND_WATCH, MAIN_WATCHES));
+    printed(&live, "accepted");
+    for round in 2..=6 {
+        let before = s.shared.lock().expect("the state is free").registrations.len();
+        test_call(&s, "Restart", &());
+        until(
+            &live,
+            || {
+                let nm = s.shared.lock().expect("the state is free");
+                nm.registrations.len() > before && nm.agent.is_some()
+            },
+            &format!("registration {round}"),
+        );
+        settle(&live);
+    }
 }
 
 /// A reload with a question open: NetworkManager gets exactly one `UserCanceled`, the program registers again, and the next

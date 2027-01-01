@@ -44,5 +44,7 @@ Status: proposed (decided by Claude, for review).
 - **The handler is not kept in a state.** A state that holds a function makes a reload wait for the compiler (ADR 0110, point 2), and the handler is always there. `on_question` gives it
   to `shell.on_change` over the id of the open question, and a state keeps only its number. So the handler runs after the handler that ended the last question. Found by
   `a_reload_compiles_only_what_the_edit_changes` (`hot_reload`), which the sample bar failed. An open question still has that cost, as in `kachel/bluetooth`.
+- **A restart of NetworkManager is seen by the bus signal too** (`NameOwnerChanged`). A restart between two ticks shows no change of `present()`, and the agent stayed unregistered until
+  the next reload; the notes of a choice stayed as well, for paths that NetworkManager had numbered anew. Test: `the_agent_is_registered_again_after_a_quick_restart_of_networkmanager`.
 - **The bar's dialog is a panel question, not a window.** The question opens the control center on its network page (or goes to that page); closing the panel, leaving the page or Escape refuses
   it; the typed values go when a question ends. No new diagnostic code: refusals are texts of `Problem`.
