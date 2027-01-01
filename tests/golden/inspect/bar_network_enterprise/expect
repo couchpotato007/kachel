@@ -1,0 +1,13 @@
+# The login line of Office (#327): the user name field is above the password, Connect and Cancel are there, and the warning of
+# the login (the server is not checked, with the system's authorities and no domain) is in the quiet colour below the line.
+step:line #network-user id = "network-user"
+step:line #network-join-connect-label props.text = "Connect"
+step:line #network-warning-Office props.text = "The server is not checked. Any certificate of a public authority is accepted"
+# The hidden network row is the last row of the list, with its own Join.
+step:opened #network-hidden-connect-label props.text = "Join"
+step:type_user . text = "anna"
+step:type_pw . text = "•••••••"
+# Connect sends the login: the password is cleared, the user name and the join stay.
+step:state . state.network_password = ""
+step:state . state.network_user = "anna"
+step:state . state.network_join = "Office"

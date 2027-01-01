@@ -1,0 +1,26 @@
+# The hotspot row of the bar's network page (#328, ADR 0121). Before the permission is read the row is hidden-free but its ability is
+# unread; after 600 ms it shows "off" and the Open button. Start takes the form away; the fake activates the hotspot (starting, then on,
+# with Close). Close takes it down again. The typed password is a secret field (dots), and it is cleared when the form is opened again.
+step:f_state_off . matches[0].text = "off"
+step:f_open_off . matches[0].text = "Open"
+# The password is shown as dots only: 13 characters typed, 13 dots.
+step:f_pass_typed . matches[0].text = "•••••••••••••"
+# Start closes the form at once.
+step:f_form_gone . matches = []
+# The start is under way (the device never comes up in this fake): the state says "starting", and Close is there.
+step:f_state_starting . matches[0].text = "starting Kachel"
+step:f_close_on . matches[0].text = "Close"
+step:f_state_closed . matches[0].text = "off"
+# A saved hotspot fills the name with its name when the form opens. The placeholder ("Empty keeps the password") is not in the tree,
+# so it is not checked here.
+step:f_name_filled . matches[0].text = "Kachel"
+# Reopening the form clears the typed password (the one password state is emptied when the form is left).
+step:f_pass_cleared . matches[0].text = ""
+# The adapter wlan1 is a client of Home: the form says what the hotspot ends.
+step:f_ends . matches[0].text = "Ends the connection to Home"
+# The adapter wlan2 cannot be an access point: the reason is shown, and no Open button.
+step:f_reason . matches[0].text = "the adapter cannot be an access point"
+step:f_open_wlan2 . matches = []
+# Start empties the one state that holds the typed password, so no answer of the inspector has it from then on.
+step:start_state . state.hotspot_pass_text = ""
+step:start_state . state.hotspot_name_text = "Kachel"

@@ -85,10 +85,21 @@ state bluetooth_type_problem: string = ""
 -- The text below the row `network_note_name` (a join refused here, or a network that is not supported) (#303).
 state network_note_name: string = ""
 state network_note: string = ""
+--- The user name of an 802.1X login, typed above its password (#327). A name is not a secret; the password is `network_password`.
+state network_user: string = ""
+--- The name and the password of a hidden network, typed in the row "Hidden network" (#327). The password is cleared on the join.
+state network_hidden_name: string = ""
+state network_hidden_password: string = ""
 -- The adapter whose networks the page shows: the id of its line's click ("" for the first Wi-Fi adapter, #323).
 state network_chosen: string = ""
 -- Whether the details of the chosen adapter are open (closed at first, #323).
 state network_details: bool = false
+-- The hotspot row (#328): whether its form is open, the typed name, the typed password (the one state of the password, it is
+-- cleared on Start and when the page is left), and the problem of the last start or close ("" for none).
+state hotspot_open: bool = false
+state hotspot_name_text: string = ""
+state hotspot_pass_text: string = ""
+state hotspot_problem_text: string = ""
 -- The values typed in the question of a password (#324), one per field of the question; emptied when the question ends.
 state question_values: [string] = []
 -- The choice of the question: true keeps the secrets (Save), false asks each time. Starts as the question says (`saves`).
@@ -111,6 +122,8 @@ state cut_ask: string = ""
 fn network_password_close()
   network_join = ""
   network_password = ""
+  network_user = ""
+  network_hidden_password = ""
   network_note_name = ""
   network_note = ""
 end
@@ -271,6 +284,7 @@ fn control_go(page: string)
   network_details = false
   network_dns_close()
   network_trial_note = ""
+  hotspot_close()
   if page != "bluetooth" then bluetooth_leave() end
   bluetooth_more = ""
   control_page = page
@@ -1088,9 +1102,9 @@ fn network_toggle_wifi()
   end
 end
 
---- The text of a network the package does not join, for a click on its row (#303).
+--- The text of a network the package does not join, for a click on its row (#303). An enterprise network has its login line (#327).
 fn unsupported_text(n: network.Network): string
-  if n.enterprise then "needs a user name, which is not supported" else "its encryption is too old" end
+  "its encryption is too old"
 end
 
 --- A click on a network row (#303): a known network that is not connected is connected; a new network that is open is
@@ -1104,7 +1118,9 @@ fn network_pick(n: network.Network)
     network.connect_on(network_chosen_id(), n.name, network_result)
   elseif not n.known and not n.joining and not n.connected then
     network_more = ""
-    if not n.supported then
+    if n.enterprise then
+      network_join = n.name
+    elseif not n.supported then
       network_note_name = n.name
       network_note = unsupported_text(n)
     elseif n.min_password == 0 then
@@ -1202,7 +1218,46 @@ end
 
 --- Connect: the password is handed to `join` when it has the length the network takes; else nothing happens.
 fn network_join_connect(net: network.Network)
-  if network_password_fits(net) then network_start_join(net.name, network_password) end
+  if net.enterprise then
+    if network_login_fits() then network_start_enterprise(net.name) end
+  elseif network_password_fits(net) then
+    network_start_join(net.name, network_password)
+  end
+end
+
+--- The login that the line of an enterprise network holds: the user name and the password typed (#327).
+fn network_login(): network.Login
+  {network.login with user = network_user, password = network_password}
+end
+
+--- The warnings of the login, one line: each warning, then the next after a full stop (#327).
+fn login_warning_text(): string
+  array.fold(network.login_warnings(network_login()), "", fn(acc, w) if acc == "" then w else "{acc}. {w}" end end)
+end
+
+fn network_login_fits(): bool
+  len(network.login_problems(network_login())) == 0
+end
+
+--- Whether the line of `net` can join: a login whose fields fit (enterprise), or a password that fits (the others).
+fn network_line_fits(net: network.Network): bool
+  if net.enterprise then network_login_fits() else network_password_fits(net) end
+end
+
+--- Starts an enterprise join of `name` with the login of its line. The password is handed over and cleared here; the user name stays.
+fn network_start_enterprise(name: string)
+  network_join_n = network_join_n + 1
+  let n = network_join_n
+  let login = network_login()
+  network_password = ""
+  network.join_enterprise(network_chosen_id(), name, login, fn(r) network_joined(n, name, r) end)
+end
+
+--- Joins a hidden network with the name and the password of its row (#327); the password is cleared as the join is sent.
+fn network_hidden_connect()
+  let security = if network_hidden_password == "" then network.NoPassword else network.WpaPassword(network_hidden_password) end
+  network_hidden_password = ""
+  network.join_hidden(network_chosen_id(), network_hidden_name, security, network_result)
 end
 
 --- Closes the password line, for its Cancel and Escape: the one of a click, else the one of a failure with its problem. A
@@ -1752,6 +1807,173 @@ component NetworkDns({})
   }
 end
 
+--- The Wi-Fi adapter of the hotspot row: the chosen one when it is Wi-Fi, else `""` (a cable has no hotspot row).
+fn network_hotspot_adapter(): string
+  match network_chosen_adapter()
+    Some(a) => if a.wifi then a.id else "" end
+    None => ""
+  end
+end
+
+--- Whether the row shows at all: a Wi-Fi adapter whose capabilities are read (an old fake or an unread adapter has no row).
+fn network_hotspot_shown(): bool
+  if network_hotspot_adapter() == "" then
+    false
+  else
+    match network.hotspot_ability(network_hotspot_adapter())
+      network.Unable(reason) => reason != "the adapter is not read yet"
+      _ => true
+    end
+  end
+end
+
+--- Whether a hotspot of this computer is on or starting.
+fn network_hotspot_running(): bool
+  match network.hotspot()
+    Some(h) => h.on or h.starting
+    None => false
+  end
+end
+
+--- The state of the hotspot as a word: its name when it is on, "starting" while it starts, else "off".
+fn network_hotspot_state(): string
+  match network.hotspot()
+    Some(h) => if h.starting then "starting {h.name}" elseif h.on then "on: {h.name}" else "off" end
+    None => "off"
+  end
+end
+
+--- Closes the form and forgets what it holds (the typed password too): on leaving the page, and after a close.
+fn hotspot_close()
+  hotspot_open = false
+  hotspot_pass_text = ""
+  hotspot_problem_text = ""
+end
+
+fn hotspot_toggle()
+  hotspot_open = not hotspot_open
+  hotspot_pass_text = ""
+  hotspot_problem_text = ""
+  -- A saved hotspot fills the name with its own name, so that Start takes that name again.
+  let saved_name = option.map(network.hotspot(), fn(h) h.name end)
+  if hotspot_open and option.is_some(saved_name) then
+    hotspot_name_text = option.unwrap_or(saved_name, "")
+  end
+end
+
+--- Whether a hotspot of this computer is saved (it keeps its password when the password field is empty).
+fn network_hotspot_saved(): bool
+  option.is_some(network.hotspot())
+end
+
+fn hotspot_ended()
+  hotspot_open = false
+end
+
+fn hotspot_failed(text: string)
+  hotspot_problem_text = text
+end
+
+--- The answer of a start: an accepted start closes the form; a refusal keeps its text (a cancel has none).
+fn hotspot_started(r: Result[(), network.Problem])
+  match r
+    Ok(_) => hotspot_ended()
+    Err(p) => hotspot_failed(p.text)
+  end
+end
+
+--- Starts the hotspot on the chosen Wi-Fi adapter with the typed name and password. The password field is cleared at once.
+fn hotspot_start()
+  let name = hotspot_name_text
+  let password = hotspot_pass_text
+  hotspot_pass_text = ""
+  hotspot_problem_text = ""
+  network.open_hotspot(network_hotspot_adapter(), {name = name, password = password, band = network.Any},
+    fn(r) hotspot_started(r) end)
+end
+
+fn hotspot_stopped(r: Result[(), network.Problem])
+  match r
+    Ok(_) => hotspot_ended()
+    Err(p) => hotspot_failed(p.text)
+  end
+end
+
+--- The hotspot row (#328, ADR 0121): its state, Open or Close, the reason it cannot be opened, the form (name, and the password
+--- as a secret field) with Start, and the problem of the last start or close. Nothing shows while the adapter is not read.
+component NetworkHotspot({})
+  derived shown = network_hotspot_shown()
+  derived ability = network.hotspot_ability(network_hotspot_adapter())
+  derived running = network_hotspot_running()
+  -- Derived, so that it follows the hotspot on each change and not only when `running` changes.
+  derived state_text = network_hotspot_state()
+  derived has_saved = network_hotspot_saved()
+  derived ends = match ability
+    network.EndsWifi(name) => name
+    _ => ""
+  end
+  derived reason = match ability
+    network.Unable(text) => text
+    _ => ""
+  end
+  derived able = match ability
+    network.Unable(text) => false
+    _ => true
+  end
+  Column { id = "network-hotspot", gap = 6px, align_self = Stretch,
+    if shown then
+      Row { gap = 8px, align = Center, align_self = Stretch,
+        Text { id = "network-hotspot-label", text = "Hotspot", size = 12px, weight = 700, color = theme.colors.text ~ theme.glide },
+        Text { id = "network-hotspot-state", text = state_text, size = 12px, color = theme.colors.quiet ~ theme.glide },
+        Box { grow = 1, height = pix(1) },
+        if running then
+          ControlButton { id = "network-hotspot-close", label = "Close", w = 92, asking = false,
+            press = fn() network.close_hotspot(fn(r) hotspot_stopped(r) end) end }
+        elseif able then
+          ControlButton { id = "network-hotspot-open", label = if hotspot_open then "Hide" else "Open" end, w = 92, asking = false,
+            press = fn() hotspot_toggle() end }
+        end,
+      },
+    end,
+    if shown and reason != "" then
+      Text { id = "network-hotspot-reason", text = reason, size = 12px, color = theme.colors.quiet ~ theme.glide,
+        max_width = pix(control_inner_w), min_width = 0px, shrink = 1 }
+    end,
+    if shown and hotspot_open and able then
+      Column { id = "network-hotspot-form", gap = 6px, align_self = Stretch,
+        if ends != "" then
+          Text { id = "network-hotspot-ends", text = "Ends the connection to {ends}", size = 12px,
+            color = theme.colors.quiet ~ theme.glide, max_width = pix(control_inner_w), min_width = 0px, shrink = 1 }
+        end,
+        TextField {
+          id = "network-hotspot-name", text = hotspot_name_text, placeholder = "Name",
+          align_self = Stretch, grow = 1, height = pix(control_session_h), padding_x = 6px, padding_y = 6px, radius = 4px, size = 12px,
+          color = theme.colors.text, cursor_color = theme.colors.accent,
+          selection_color = color.opacity(theme.colors.accent, 0.35),
+          paint = [Fill(theme.colors.button)] ~ theme.glide,
+          focused = { paint = [Fill(color.lighter(theme.colors.button, 0.12)), Border(1px, theme.colors.accent)] },
+          on_change = fn(t) hotspot_name_text = t end,
+        },
+        TextField {
+          id = "network-hotspot-password", text = hotspot_pass_text, placeholder = if has_saved then "Empty keeps the password" else "Password, 8 to 63 bytes" end, secret = true,
+          align_self = Stretch, grow = 1, height = pix(control_session_h), padding_x = 6px, padding_y = 6px, radius = 4px, size = 12px,
+          color = theme.colors.text, cursor_color = theme.colors.accent,
+          selection_color = color.opacity(theme.colors.accent, 0.35),
+          paint = [Fill(theme.colors.button)] ~ theme.glide,
+          focused = { paint = [Fill(color.lighter(theme.colors.button, 0.12)), Border(1px, theme.colors.accent)] },
+          on_change = fn(t) hotspot_pass_text = t end,
+          on_submit = fn(t) hotspot_start() end,
+        },
+        ControlButton { id = "network-hotspot-start", label = "Start", w = 92, asking = false, press = fn() hotspot_start() end },
+      },
+    end,
+    if shown and hotspot_problem_text != "" then
+      Text { id = "network-hotspot-problem", text = hotspot_problem_text, size = 12px, color = theme.colors.urgent ~ theme.glide,
+        max_width = pix(control_inner_w), min_width = 0px, shrink = 1 }
+    end,
+  }
+end
+
 --- The bars of a network row: four Wi-Fi bars, `bars` of them filled.
 component NetworkBars({id, bars, quiet})
   Box {
@@ -1773,6 +1995,17 @@ end
 component JoinLine({net})
   Row {
     id = "network-join-{net.name}", gap = 6px, align = Center, padding_left = 8px, align_self = Stretch,
+    if net.enterprise then
+      TextField {
+        id = "network-user", text = network_user, placeholder = "User name",
+        grow = 1, height = pix(control_session_h), padding_x = 6px, padding_y = 6px, radius = 4px, size = 12px,
+        color = theme.colors.text, cursor_color = theme.colors.accent,
+        selection_color = color.opacity(theme.colors.accent, 0.35),
+        paint = [Fill(theme.colors.button)] ~ theme.glide,
+        focused = { paint = [Fill(color.lighter(theme.colors.button, 0.12)), Border(1px, theme.colors.accent)] },
+        on_change = fn(t) network_user = t end,
+      },
+    end,
     TextField {
       id = "network-password", text = network_password, placeholder = "Password", secret = true, autofocus = true,
       grow = 1, height = pix(control_session_h), padding_x = 6px, padding_y = 6px, radius = 4px, size = 12px,
@@ -1783,12 +2016,42 @@ component JoinLine({net})
       on_change = fn(t) network_password = t end,
       on_submit = fn(t) network_join_connect(net) end,
     },
-    Box { opacity = if network_password_fits(net) then 1.0 else 0.5 end ~ theme.glide,
+    Box { opacity = if network_line_fits(net) then 1.0 else 0.5 end ~ theme.glide,
       ControlButton { id = "network-join-connect", label = "Connect", w = 74, asking = false,
         press = fn() network_join_connect(net) end },
     },
     ControlButton { id = "network-join-cancel", label = "Cancel", w = 74, asking = false,
       press = fn() network_line_close() end },
+  }
+end
+
+--- The row "Hidden network" (#327): a name and a password for a network that does not send its name. The password is cleared on the join.
+component HiddenNetwork({})
+  Column { id = "network-hidden", gap = 4px, align_self = Stretch,
+    Text { text = "Hidden network", size = 12px, weight = 700, color = theme.colors.quiet ~ theme.glide },
+    Row { gap = 6px, align = Center,
+      TextField {
+        id = "network-hidden-name", text = network_hidden_name, placeholder = "Name",
+        grow = 1, height = pix(control_session_h), padding_x = 6px, padding_y = 6px, radius = 4px, size = 12px,
+        color = theme.colors.text, cursor_color = theme.colors.accent,
+        selection_color = color.opacity(theme.colors.accent, 0.35),
+        paint = [Fill(theme.colors.button)] ~ theme.glide,
+        focused = { paint = [Fill(color.lighter(theme.colors.button, 0.12)), Border(1px, theme.colors.accent)] },
+        on_change = fn(t) network_hidden_name = t end,
+      },
+      TextField {
+        id = "network-hidden-password", text = network_hidden_password, placeholder = "Password", secret = true,
+        grow = 1, height = pix(control_session_h), padding_x = 6px, padding_y = 6px, radius = 4px, size = 12px,
+        color = theme.colors.text, cursor_color = theme.colors.accent,
+        selection_color = color.opacity(theme.colors.accent, 0.35),
+        paint = [Fill(theme.colors.button)] ~ theme.glide,
+        focused = { paint = [Fill(color.lighter(theme.colors.button, 0.12)), Border(1px, theme.colors.accent)] },
+        on_change = fn(t) network_hidden_password = t end,
+        on_submit = fn(t) network_hidden_connect() end,
+      },
+      ControlButton { id = "network-hidden-connect", label = "Join", w = 74, asking = false,
+        press = fn() network_hidden_connect() end },
+    },
   }
 end
 
@@ -1856,6 +2119,10 @@ component NetworkRow({net})
     if more_open then NetworkLine { net = net } end,
     if joining_here then JoiningLine { net = net } end,
     if line_open and not joining_here then JoinLine { net = net } end,
+    if line_open and not joining_here and net.enterprise then
+      Text { id = "network-warning-{net.name}", text = login_warning_text(), size = 12px, color = theme.colors.quiet ~ theme.glide,
+        max_width = pix(control_inner_w), min_width = 0px, shrink = 1, padding_left = 8px },
+    end,
     if problem != "" then
       Text { id = "network-problem", text = problem, size = 12px, color = theme.colors.urgent ~ theme.glide,
         max_width = pix(control_inner_w), min_width = 0px, shrink = 1 }
@@ -2098,6 +2365,8 @@ component ControlNetwork({})
         max_width = pix(control_inner_w), min_width = 0px, shrink = 1 }
     end,
     NetworkDetails {},
+    if has_wifi then HiddenNetwork {} end,
+    NetworkHotspot {},
   }
 end
 
