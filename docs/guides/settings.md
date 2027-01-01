@@ -71,12 +71,6 @@ check's reason:
 - `{"clock": "13h"}` is `clock must be "24h" or "12h", not "13h"`;
 - a text that is no JSON gives the place of the JSON error, and a text that is not an object says so.
 
-## The sample bar
-
-The sample bar (`examples/bar/settings/settings.kl`) keeps its settings this way: a flat record `Settings` with the
-names of its file, its defaults, and one `check` that gives the reasons of the window's values. Its functions are one line each on
-the package, so the window reads and sets the values as before. A field that the bar does not know stays in the file.
-
 ## A broken file
 
 A file with a mistake is broken. The program keeps the last good values, which are the defaults when the file was never good,
