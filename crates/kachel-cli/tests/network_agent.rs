@@ -1,0 +1,742 @@
+//! The secret agent of `kachel/network` (#324, run b) on the private bus (ADR 0102, point 7). A stand-in NetworkManager owns
+//! `org.freedesktop.NetworkManager` on the private bus. It serves the agent manager, one saved connection (`GetSettings`,
+//! `Update`) and one active connection (its `State`), and it calls the agent of the program under the unique name that
+//! registered it, as NetworkManager does. The test drives the stand-in through `org.kachel.Test` and records what the agent
+//! answers and what the program sends. The program runs as a bar on a fake clock (`Live`), so the dialog of the test is a
+//! `TextField` with `secret = true`.
+//!
+//! Passwords are made up: `made-up-secret-7Q` and `made-up-old-1`.
+
+mod common;
+
+use std::collections::HashMap;
+use std::future::poll_fn;
+use std::path::PathBuf;
+use std::pin::Pin;
+use std::sync::{mpsc, Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use common::bus::PrivateBus;
+use common::live::Live;
+use serde_json::json;
+use zbus::export::futures_core::Stream;
+use zbus::{
+    Array, Connection, MessageStream, ObjectPath, OwnedObjectPath, OwnedVariant as OwnedValue, Signature,
+    Variant as Value,
+};
+
+const NM: &str = "org.freedesktop.NetworkManager";
+const ROOT: &str = "/org/freedesktop/NetworkManager";
+const NM_IF: &str = "org.freedesktop.NetworkManager";
+const AGENT_MANAGER_IF: &str = "org.freedesktop.NetworkManager.AgentManager";
+const AGENT: &str = "/org/freedesktop/NetworkManager/SecretAgent";
+const AGENT_IF: &str = "org.freedesktop.NetworkManager.SecretAgent";
+const SET6: &str = "/org/freedesktop/NetworkManager/Settings/6";
+const AC6: &str = "/org/freedesktop/NetworkManager/ActiveConnection/6";
+const ACTIVE_IF: &str = "org.freedesktop.NetworkManager.Connection.Active";
+const SETTINGS_CONN_IF: &str = "org.freedesktop.NetworkManager.Settings.Connection";
+const PROPS_IF: &str = "org.freedesktop.DBus.Properties";
+const WIFI_SECURITY: &str = "802-11-wireless-security";
+const TEST: &str = "/org/kachel/Test";
+const TEST_IF: &str = "org.kachel.Test";
+const SECRET: &str = "made-up-secret-7Q";
+const OLD_SECRET: &str = "made-up-old-1";
+
+/// What the stand-in has seen: its registrations and its agent, the answers of the agent, and the `Update`s of the program.
+#[derive(Default)]
+struct Nm {
+    /// The unique name that sent each `RegisterWithCapabilities`, in order (a refused one too).
+    registrations: Vec<String>,
+    /// The unique name that sent each `Unregister`, in order.
+    unregistrations: Vec<String>,
+    /// How many of the next registrations are refused with `AlreadyRegistered`.
+    refuse_next: usize,
+    /// The unique name of the accepted agent, while it is registered.
+    agent: Option<String>,
+    /// Each answer of the agent to a `GetSecrets`, in order: `ok <values>` or `err <error name>`.
+    answers: Vec<String>,
+    /// Each `Update` of the program, in order: the settings path, the state of the active connection and the argument.
+    updates: Vec<String>,
+    /// Set by a test: each `Update` is refused.
+    fail_update: bool,
+    /// The unique name of the stand-in: the test calls `org.kachel.Test` on it, as the name `NM` may be released.
+    own: String,
+    /// The `State` of the active connection, and whether the active connection is listed.
+    state: u32,
+    listed: bool,
+    /// The number of `GetSettings` of the saved connection.
+    get_settings: usize,
+    /// The order of the registrations, the unregistrations and the stand-in's own leaving and returning, for a failing test.
+    events: Vec<String>,
+}
+
+type Shared = Arc<Mutex<Nm>>;
+
+/// The saved Wi-Fi connection `id`: its SSID, its key management and the flag of its psk; an existing psk is kept in it when
+/// `old` is not empty (as NetworkManager sends it).
+fn wifi_connection(id: &str, psk_flags: u32, old: &str) -> HashMap<String, HashMap<String, Value<'static>>> {
+    let connection = HashMap::from([
+        ("id".to_string(), Value::from(id.to_string())),
+        ("type".to_string(), Value::from("802-11-wireless".to_string())),
+    ]);
+    let wireless = HashMap::from([("ssid".to_string(), Value::from(id.as_bytes().to_vec()))]);
+    let mut security = HashMap::from([
+        ("key-mgmt".to_string(), Value::from("wpa-psk".to_string())),
+        ("psk-flags".to_string(), Value::from(psk_flags)),
+    ]);
+    if !old.is_empty() {
+        security.insert("psk".to_string(), Value::from(old.to_string()));
+    }
+    HashMap::from([
+        ("connection".to_string(), connection),
+        ("802-11-wireless".to_string(), wireless),
+        (WIFI_SECURITY.to_string(), security),
+    ])
+}
+
+/// The stand-in's settings of the saved connection (`GetSettings`): no secret, and the flag of its psk is 0.
+fn saved_settings() -> HashMap<String, HashMap<String, Value<'static>>> {
+    wifi_connection("Home", 0, "")
+}
+
+/// Starts the stand-in on the private bus (`address`): it owns its name, and serves until the test ends.
+fn serve_nm(address: String, shared: Shared) {
+    let (ready, started) = mpsc::channel();
+    thread::spawn(move || {
+        zbus::block_on(async move {
+            let connection = zbus::connection::Builder::address(address.as_str()).build().await.expect("NM connects");
+            connection.request_name(NM).await.expect("NM owns its name");
+            shared.lock().expect("the state is free").own =
+                connection.unique_name().map(|n| n.to_string()).unwrap_or_default();
+            ready.send(()).expect("the test waits for NM");
+            let mut stream = MessageStream::from(&connection);
+            while let Some(Ok(message)) = poll_fn(|cx| Pin::new(&mut stream).poll_next(cx)).await {
+                if message.message_type() != zbus::message::Type::MethodCall {
+                    continue;
+                }
+                handle(&connection, &shared, message).await;
+            }
+        });
+    });
+    started.recv_timeout(Duration::from_secs(5)).expect("NM is ready within 5 s");
+}
+
+/// The value of a property of the stand-in, or `None` when it has none.
+fn property(nm: &Nm, path: &str, interface: &str, name: &str) -> Option<Value<'static>> {
+    match (path, interface, name) {
+        (ROOT, NM_IF, "Devices") => Some(Value::Array(Array::new(&Signature::try_from("o").expect("a signature")))),
+        (ROOT, NM_IF, "ActiveConnections") => {
+            if nm.listed {
+                Some(Value::Array(Array::from(vec![ObjectPath::try_from(AC6).expect("a path").into_owned()])))
+            } else {
+                Some(Value::Array(Array::new(&Signature::try_from("o").expect("a signature"))))
+            }
+        }
+        (AC6, ACTIVE_IF, "Connection") => {
+            Some(Value::ObjectPath(ObjectPath::try_from(SET6).expect("a path").into_owned()))
+        }
+        (AC6, ACTIVE_IF, "State") => Some(Value::U32(nm.state)),
+        _ => None,
+    }
+}
+
+/// Answers one method call: the agent manager, the properties, the saved connection, the test's own methods.
+async fn handle(connection: &Connection, shared: &Shared, message: zbus::Message) {
+    let header = message.header();
+    let interface = header.interface().map(|i| i.to_string()).unwrap_or_default();
+    let member = header.member().map(|m| m.to_string()).unwrap_or_default();
+    let path = header.path().map(|p| p.to_string()).unwrap_or_default();
+    let sender = header.sender().map(|s| s.to_string()).unwrap_or_default();
+    match (interface.as_str(), member.as_str()) {
+        (AGENT_MANAGER_IF, "RegisterWithCapabilities") => {
+            let refused = {
+                let mut nm = shared.lock().expect("the state is free");
+                nm.registrations.push(sender.clone());
+                nm.events.push(format!("Register {sender}"));
+                if nm.refuse_next > 0 {
+                    nm.refuse_next -= 1;
+                    true
+                } else {
+                    nm.agent = Some(sender);
+                    false
+                }
+            };
+            if refused {
+                connection
+                    .reply_error(
+                        &header,
+                        "org.freedesktop.NetworkManager.AgentManager.AlreadyRegistered",
+                        &"already registered",
+                    )
+                    .await
+                    .expect("the error is sent");
+            } else {
+                connection.reply(&header, &()).await.expect("the registration is answered");
+            }
+        }
+        (AGENT_MANAGER_IF, "Unregister") => {
+            {
+                let mut nm = shared.lock().expect("the state is free");
+                nm.events.push(format!("Unregister {sender}"));
+                nm.unregistrations.push(sender);
+                nm.agent = None;
+            }
+            connection.reply(&header, &()).await.expect("Unregister is answered");
+        }
+        (PROPS_IF, "Get") => {
+            let (iface, name): (String, String) = message.body().deserialize().expect("Get takes (s, s)");
+            let value = property(&shared.lock().expect("the state is free"), &path, &iface, &name);
+            match value {
+                Some(value) => connection.reply(&header, &value).await.expect("Get is answered"),
+                None => connection
+                    .reply_error(&header, "org.freedesktop.DBus.Error.UnknownProperty", &"no such property")
+                    .await
+                    .expect("the error is sent"),
+            };
+        }
+        (SETTINGS_CONN_IF, "GetSettings") => {
+            {
+                let mut nm = shared.lock().expect("the state is free");
+                nm.get_settings += 1;
+                nm.events.push(format!("GetSettings {path}"));
+            }
+            connection.reply(&header, &(saved_settings(),)).await.expect("GetSettings is answered");
+        }
+        (SETTINGS_CONN_IF, "Update") => {
+            let body: HashMap<String, HashMap<String, OwnedValue>> =
+                message.body().deserialize().expect("Update takes a{sa{sv}}");
+            let refused = {
+                let mut nm = shared.lock().expect("the state is free");
+                let state = nm.state;
+                nm.updates.push(format!("{path} state={state} {body:?}"));
+                nm.events.push(format!("Update {path} state={state}"));
+                nm.fail_update
+            };
+            if refused {
+                connection
+                    .reply_error(
+                        &header,
+                        "org.freedesktop.NetworkManager.Settings.InvalidProperty",
+                        &"refused by the test",
+                    )
+                    .await
+                    .expect("the error is sent");
+            } else {
+                connection.reply(&header, &()).await.expect("Update is answered");
+            }
+        }
+        (TEST_IF, "Ask") => {
+            // NetworkManager asks its agent for the secrets of `id` (`setting`), and the answer is recorded by `ask_agent`.
+            let (object, id, setting, old, flags): (OwnedObjectPath, String, String, String, u32) =
+                message.body().deserialize().expect("Ask takes (o, s, s, s, u)");
+            let object = object.to_string();
+            connection.reply(&header, &()).await.expect("Ask is answered");
+            let (connection, shared) = (connection.clone(), shared.clone());
+            thread::spawn(move || ask_agent(&connection, &shared, &object, &id, &setting, &old, flags));
+        }
+        (TEST_IF, "Cancel") => {
+            let (object, setting): (OwnedObjectPath, String) =
+                message.body().deserialize().expect("Cancel takes (o, s)");
+            let object = object.to_string();
+            connection.reply(&header, &()).await.expect("Cancel is answered");
+            let agent = shared.lock().expect("the state is free").agent.clone();
+            if let Some(agent) = agent {
+                let (connection, object) = (connection.clone(), object.clone());
+                thread::spawn(move || {
+                    let _ = zbus::block_on(connection.call_method(
+                        Some(agent.as_str()),
+                        AGENT,
+                        Some(AGENT_IF),
+                        "CancelGetSecrets",
+                        &(ObjectPath::try_from(object.as_str()).expect("a path"), setting.as_str()),
+                    ));
+                });
+            }
+        }
+        (TEST_IF, "SetState") => {
+            let state: u32 = message.body().deserialize().expect("SetState takes u");
+            shared.lock().expect("the state is free").state = state;
+            connection.reply(&header, &()).await.expect("SetState is answered");
+            let changed = HashMap::from([("State".to_string(), Value::U32(state))]);
+            let body = (ACTIVE_IF.to_string(), changed, Vec::<String>::new());
+            connection
+                .emit_signal(None::<&str>, AC6, PROPS_IF, "PropertiesChanged", &body)
+                .await
+                .expect("the signal is sent");
+        }
+        (TEST_IF, "SetListed") => {
+            let listed: bool = message.body().deserialize().expect("SetListed takes b");
+            shared.lock().expect("the state is free").listed = listed;
+            connection.reply(&header, &()).await.expect("SetListed is answered");
+            let changed = HashMap::from([(
+                "ActiveConnections".to_string(),
+                property(&shared.lock().expect("the state is free"), ROOT, NM_IF, "ActiveConnections").expect("listed"),
+            )]);
+            let body = (NM_IF.to_string(), changed, Vec::<String>::new());
+            connection
+                .emit_signal(None::<&str>, ROOT, PROPS_IF, "PropertiesChanged", &body)
+                .await
+                .expect("the signal is sent");
+        }
+        (TEST_IF, "Leave") => {
+            // NetworkManager leaves the bus: its name is released, and the program sees it gone.
+            shared.lock().expect("the state is free").events.push("Leave".to_string());
+            connection.release_name(NM).await.expect("NM releases its name");
+            connection.reply(&header, &()).await.expect("Leave is answered");
+        }
+        (TEST_IF, "Return") => {
+            shared.lock().expect("the state is free").events.push("Return".to_string());
+            connection.request_name(NM).await.expect("NM owns its name again");
+            connection.reply(&header, &()).await.expect("Return is answered");
+        }
+        (TEST_IF, "SetFailUpdate") => {
+            let fail: bool = message.body().deserialize().expect("SetFailUpdate takes b");
+            shared.lock().expect("the state is free").fail_update = fail;
+            connection.reply(&header, &()).await.expect("SetFailUpdate is answered");
+        }
+        (TEST_IF, "RefuseNext") => {
+            let count: u32 = message.body().deserialize().expect("RefuseNext takes u");
+            shared.lock().expect("the state is free").refuse_next = count as usize;
+            connection.reply(&header, &()).await.expect("RefuseNext is answered");
+        }
+        _ => connection
+            .reply_error(&header, "org.freedesktop.DBus.Error.UnknownMethod", &"not served by the stand-in")
+            .await
+            .expect("the error is sent"),
+    }
+}
+
+/// NetworkManager's `GetSecrets` to the agent of `sender`: the answer is recorded, and the agent is not called from the loop
+/// of the stand-in (the answer comes when the program answers, or later).
+fn ask_agent(connection: &Connection, shared: &Shared, object: &str, id: &str, setting: &str, old: &str, flags: u32) {
+    let agent = shared.lock().expect("the state is free").agent.clone();
+    let Some(agent) = agent else {
+        shared.lock().expect("the state is free").answers.push("err no agent".to_string());
+        return;
+    };
+    let args = (
+        wifi_connection(id, 0, old),
+        ObjectPath::try_from(object).expect("a path").into_owned(),
+        setting.to_string(),
+        Vec::<String>::new(),
+        flags,
+    );
+    let reply =
+        zbus::block_on(connection.call_method(Some(agent.as_str()), AGENT, Some(AGENT_IF), "GetSecrets", &args));
+    let answer = match reply {
+        Ok(message) => match message.body().deserialize::<(HashMap<String, HashMap<String, OwnedValue>>,)>() {
+            Ok(values) => format!("ok {:?}", values.0),
+            Err(e) => format!("ok unreadable {e}"),
+        },
+        Err(e) => format!("err {e}"),
+    };
+    shared.lock().expect("the state is free").answers.push(answer);
+}
+
+/// The values of a stranger's answer as text, for the tests.
+fn describe(message: &zbus::Message) -> String {
+    match message.body().deserialize::<(HashMap<String, HashMap<String, OwnedValue>>,)>() {
+        Ok(values) => format!("{:?}", values.0),
+        Err(e) => format!("unreadable {e}"),
+    }
+}
+
+/// The program's agent under `name` as a caller that is not NetworkManager: a stranger's `GetSecrets`, for the test.
+fn stranger_call(client: &Connection, agent: &str, object: &str, setting: &str) -> String {
+    let args = (
+        wifi_connection("Home", 0, ""),
+        ObjectPath::try_from(object).expect("a path").into_owned(),
+        setting.to_string(),
+        Vec::<String>::new(),
+        1u32,
+    );
+    match zbus::block_on(client.call_method(Some(agent), AGENT, Some(AGENT_IF), "GetSecrets", &args)) {
+        Ok(message) => format!("ok {}", describe(&message)),
+        Err(e) => format!("err {e}"),
+    }
+}
+
+/// A test client of the private bus, connected to `address`.
+fn client(address: &str) -> Connection {
+    zbus::block_on(async { zbus::connection::Builder::address(address).build().await.expect("the test connects") })
+}
+
+/// Calls a method of the stand-in's test interface (`org.kachel.Test`) on its unique name, and waits for its answer.
+fn test_call<B: serde::Serialize + zbus::zvariant::DynamicType>(s: &Setup, member: &str, body: &B) {
+    let dest = s.shared.lock().expect("the state is free").own.clone();
+    zbus::block_on(s.test.call_method(Some(dest.as_str()), TEST, Some(TEST_IF), member, body))
+        .expect("the stand-in answers");
+}
+
+/// The private bus with the stand-in on it, and a test client of the bus.
+struct Setup {
+    bus: PrivateBus,
+    shared: Shared,
+    test: Connection,
+    dir: PathBuf,
+}
+
+fn setup(name: &str, refuse_next: usize) -> Setup {
+    let bus = PrivateBus::start();
+    let shared: Shared = Arc::new(Mutex::new(Nm { refuse_next, ..Nm::default() }));
+    serve_nm(bus.address.clone(), shared.clone());
+    let test = client(&bus.address);
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("network_agent_{name}_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("the directory is made");
+    Setup { bus, shared, test, dir }
+}
+
+/// The program's shell: a bar with a secret dialog (`TextField`), and the handler of questions that `show` is.
+fn program(show: &str, main: &str) -> String {
+    format!(
+        r#"import "kachel/network"
+import "kachel/shell"
+import "std/time"
+
+state typed: string = ""
+
+{show}
+
+component Bar()
+  TextField {{ id = "secret-field", secret = true, text = typed, on_change = fn(t) typed = t end }}
+end
+
+pub fn main()
+{main}
+  shell.bar({{output = "HEADLESS-1", anchor = Top, height = 30px}}, Bar {{}})
+end
+"#
+    )
+}
+
+/// Starts the program of `setup` with its directory and both buses at the private bus.
+fn start(s: &Setup, program: &str) -> Live {
+    Live::start_on_buses_fake_clock(&s.dir, program, &s.bus.address, &s.bus.address)
+}
+
+/// Waits until `condition` holds, for 10 s. The program reads the bus on its fake clock, so the clock goes on meanwhile.
+fn until(live: &Live, condition: impl Fn() -> bool, what: &str) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !condition() {
+        assert!(
+            Instant::now() < deadline,
+            "{what} did not happen within 10 s; lines {:?}; stderr {}",
+            live.lines(),
+            live.stderr()
+        );
+        live.call("clock.advance", json!({"by": 50}));
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Waits until the program has printed `line`.
+fn printed(live: &Live, line: &str) {
+    until(live, || live.lines().iter().any(|l| l == line), &format!("the program prints `{line}`"));
+}
+
+const SHOW_PRINTS: &str = r#"fn show(q: network.Question)
+  print("question {q.id} {q.subject}")
+end
+"#;
+
+const SHOW_SAVES: &str = r#"fn show(q: network.Question)
+  print("question {q.id} {q.subject}")
+  network.answer(q.id, ["made-up-secret-7Q"], network.Save, fn(r) print("answer {outcome(r)}") end)
+end
+
+fn outcome(r: Result[(), network.Problem]): string
+  match r
+    Ok(_) => "ok"
+    Err(p) => "err {p.text}"
+  end
+end
+"#;
+
+const MAIN_HANDLES: &str = "  network.start()\n  network.on_question(show)\n  print(\"started\")\n";
+
+/// The registrations are answered, so the program registers once; a refused one is undone and sent again.
+#[test]
+fn a_refused_registration_is_undone_and_sent_again_and_the_agent_is_accepted() {
+    // B0 point 1 on the private bus: NetworkManager refuses the first registration (`AlreadyRegistered`). The program sends
+    // `Unregister` and registers once more; the second one is accepted.
+    let s = setup("refused_once", 1);
+    let live = start(&s, &program(SHOW_PRINTS, MAIN_HANDLES));
+    until(&live, || s.shared.lock().expect("the state is free").agent.is_some(), "the agent is accepted");
+    let nm = s.shared.lock().expect("the state is free");
+    assert_eq!(nm.registrations.len(), 2, "two registrations: {:?}", nm.registrations);
+    assert_eq!(nm.unregistrations.len(), 1, "one Unregister between them");
+    assert_eq!(nm.registrations[0], nm.registrations[1], "the same program registers both times");
+    drop(nm);
+    assert!(!live.stderr().contains("W0023"), "no second answer: {}", live.stderr());
+}
+
+/// A question is answered with the secret of the dialog, in the dictionary that NetworkManager takes.
+#[test]
+fn a_question_is_answered_with_the_secret_of_the_dialog() {
+    // Point 7 on the private bus: `{802-11-wireless-security: {psk: secret}}`, and the answer is `ok`.
+    let s = setup("answer", 0);
+    let live = start(&s, &program(SHOW_SAVES, MAIN_HANDLES));
+    until(&live, || s.shared.lock().expect("the state is free").agent.is_some(), "the agent is accepted");
+    test_call(&s, "Ask", &(ObjectPath::try_from(SET6).expect("a path"), "Home", WIFI_SECURITY, "", 1u32));
+    until(&live, || !s.shared.lock().expect("the state is free").answers.is_empty(), "NetworkManager has an answer");
+    let answers = s.shared.lock().expect("the state is free").answers.clone();
+    assert_eq!(answers.len(), 1, "one answer: {answers:?}");
+    assert!(answers[0].starts_with("ok "), "the answer is ok: {answers:?}");
+    assert!(answers[0].contains("psk") && answers[0].contains(SECRET), "the psk is the secret: {answers:?}");
+    printed(&live, "question 1 Home");
+    printed(&live, "answer ok");
+}
+
+/// A refusal of the dialog reaches NetworkManager as `UserCanceled`.
+#[test]
+fn a_refusal_reaches_networkmanager_as_user_canceled() {
+    let show = "fn show(q: network.Question)\n  network.refuse(q.id)\nend\n";
+    let s = setup("refusal", 0);
+    let live = start(&s, &program(show, MAIN_HANDLES));
+    until(&live, || s.shared.lock().expect("the state is free").agent.is_some(), "the agent is accepted");
+    test_call(&s, "Ask", &(ObjectPath::try_from(SET6).expect("a path"), "Home", WIFI_SECURITY, "", 1u32));
+    until(&live, || !s.shared.lock().expect("the state is free").answers.is_empty(), "NetworkManager has an answer");
+    let answers = s.shared.lock().expect("the state is free").answers.clone();
+    assert_eq!(answers.len(), 1, "one answer: {answers:?}");
+    assert!(answers[0].starts_with("err ") && answers[0].contains("UserCanceled"), "the answer: {answers:?}");
+}
+
+/// NetworkManager's `CancelGetSecrets` ends the open question: its call gets `AgentCanceled`, once.
+#[test]
+fn a_cancel_of_networkmanager_gets_agent_canceled_once() {
+    let s = setup("cancel", 0);
+    let live = start(&s, &program(SHOW_PRINTS, MAIN_HANDLES));
+    until(&live, || s.shared.lock().expect("the state is free").agent.is_some(), "the agent is accepted");
+    test_call(&s, "Ask", &(ObjectPath::try_from(SET6).expect("a path"), "Home", WIFI_SECURITY, "", 1u32));
+    printed(&live, "question 1 Home");
+    test_call(&s, "Cancel", &(ObjectPath::try_from(SET6).expect("a path"), WIFI_SECURITY));
+    until(&live, || !s.shared.lock().expect("the state is free").answers.is_empty(), "NetworkManager has an answer");
+    let answers = s.shared.lock().expect("the state is free").answers.clone();
+    assert_eq!(answers.len(), 1, "one answer: {answers:?}");
+    assert!(answers[0].contains("AgentCanceled"), "the answer: {answers:?}");
+}
+
+/// Without a handler the program registers no agent: NetworkManager has no registration from it.
+#[test]
+fn no_agent_is_registered_without_a_handler() {
+    let s = setup("no_handler", 0);
+    let live = start(&s, &program(SHOW_PRINTS, "  network.start()\n  print(\"started\")\n"));
+    printed(&live, "started");
+    // The program has no handler, so nothing of the agent is sent after `started`: the bus has had the time to answer the reads
+    // of `start`, which the stand-in serves in order.
+    let nm = s.shared.lock().expect("the state is free");
+    assert!(nm.registrations.is_empty(), "no registration: {:?}", nm.registrations);
+}
+
+/// A call of another program is refused as `PermissionDenied`, and no question is shown for it.
+#[test]
+fn a_stranger_is_refused_with_permission_denied() {
+    let s = setup("stranger", 0);
+    let live = start(&s, &program(SHOW_PRINTS, MAIN_HANDLES));
+    until(&live, || s.shared.lock().expect("the state is free").agent.is_some(), "the agent is accepted");
+    let agent = s.shared.lock().expect("the state is free").registrations[0].clone();
+    let stranger = client(&s.bus.address);
+    let answer = stranger_call(&stranger, &agent, SET6, WIFI_SECURITY);
+    assert!(answer.starts_with("err ") && answer.contains("PermissionDenied"), "the answer: {answer}");
+    assert!(!live.lines().iter().any(|l| l.starts_with("question")), "no question is shown: {:?}", live.lines());
+}
+
+/// The `Update` of a choice is sent only once the connection is activated (state 2), with the flag of the choice and no
+/// secret, and the settings are read once.
+#[test]
+fn the_update_of_a_choice_is_sent_once_the_connection_is_activated() {
+    let show = r#"fn show(q: network.Question)
+  network.answer(q.id, ["made-up-secret-7Q"], network.AskEachTime, fn(r) print("answer {outcome(r)}") end)
+end
+
+fn outcome(r: Result[(), network.Problem]): string
+  match r
+    Ok(_) => "ok"
+    Err(p) => "err {p.text}"
+  end
+end
+"#;
+    let s = setup("update_after_state_2", 0);
+    {
+        let mut nm = s.shared.lock().expect("the state is free");
+        nm.listed = true;
+        nm.state = 1;
+    }
+    let live = start(&s, &program(show, MAIN_HANDLES));
+    until(&live, || s.shared.lock().expect("the state is free").agent.is_some(), "the agent is accepted");
+    test_call(&s, "Ask", &(ObjectPath::try_from(SET6).expect("a path"), "Home", WIFI_SECURITY, "", 1u32));
+    printed(&live, "answer ok");
+    test_call(&s, "SetState", &3u32);
+    test_call(&s, "SetState", &2u32);
+    until(&live, || !s.shared.lock().expect("the state is free").updates.is_empty(), "the Update is sent");
+    let nm = s.shared.lock().expect("the state is free");
+    assert_eq!(nm.updates.len(), 1, "exactly one Update: {:?}", nm.updates);
+    let update = &nm.updates[0];
+    assert!(update.contains("state=2"), "the Update comes in state 2: {update}");
+    assert!(update.contains("psk-flags") && update.contains("U32(2)"), "the flag is 2: {update}");
+    assert!(!update.contains(SECRET), "no secret in the Update: {update}");
+    assert_eq!(nm.get_settings, 1, "the settings are read once");
+}
+
+const SHOW_AND_WATCH: &str = r#"fn show(q: network.Question)
+  print("question {q.id} {q.subject}")
+end
+
+-- prints `accepted` once NetworkManager has accepted the agent, so that a test can leave it afterwards
+fn watch()
+  if network.answers_questions() then print("accepted") else time.after(10ms, fn() watch() end) end
+end
+"#;
+
+const MAIN_WATCHES: &str =
+    "  network.start()\n  network.on_question(show)\n  time.after(10ms, fn() watch() end)\n  print(\"started\")\n";
+
+/// NetworkManager leaves the bus, and comes back: the program registers its agent again, and sends no `Unregister`.
+#[test]
+fn the_agent_is_registered_again_after_networkmanager_returns() {
+    let s = setup("returns", 0);
+    let live = start(&s, &program(SHOW_AND_WATCH, MAIN_WATCHES));
+    until(&live, || s.shared.lock().expect("the state is free").agent.is_some(), "the agent is accepted");
+    printed(&live, "accepted");
+    test_call(&s, "Leave", &());
+    test_call(&s, "Return", &());
+    until(&live, || s.shared.lock().expect("the state is free").registrations.len() == 2, "the agent registers again");
+    until(&live, || s.shared.lock().expect("the state is free").agent.is_some(), "the agent is accepted again");
+    let nm = s.shared.lock().expect("the state is free");
+    assert!(nm.unregistrations.is_empty(), "no Unregister while NetworkManager is gone: {:?}", nm.events);
+}
+
+/// A reload with a question open: NetworkManager gets exactly one `UserCanceled`, the program registers again, and the next
+/// question works.
+#[test]
+fn a_reload_with_an_open_question_answers_it_once_and_the_next_question_works() {
+    let s = setup("reload_open", 0);
+    let live = start(&s, &program(SHOW_PRINTS, MAIN_HANDLES));
+    until(&live, || s.shared.lock().expect("the state is free").agent.is_some(), "the agent is accepted");
+    test_call(&s, "Ask", &(ObjectPath::try_from(SET6).expect("a path"), "A", WIFI_SECURITY, "", 1u32));
+    printed(&live, "question 1 A");
+    live.reload_after(&program(SHOW_SAVES, MAIN_HANDLES));
+    until(&live, || s.shared.lock().expect("the state is free").registrations.len() == 2, "the agent registers again");
+    until(&live, || s.shared.lock().expect("the state is free").answers.len() == 1, "the open question is answered");
+    test_call(&s, "Ask", &(ObjectPath::try_from(SET6).expect("a path"), "B", WIFI_SECURITY, "", 1u32));
+    until(&live, || s.shared.lock().expect("the state is free").answers.len() == 2, "the next question is answered");
+    let nm = s.shared.lock().expect("the state is free");
+    // The runtime answers the open call itself on a reload ("the shell was reloaded before it answered"): NetworkManager gets
+    // one error for it, and no second answer follows.
+    assert!(nm.answers[0].starts_with("err "), "the first is an error: {:?}", nm.answers);
+    assert!(nm.answers[1].starts_with("ok ") && nm.answers[1].contains(SECRET), "the second: {:?}", nm.answers);
+    assert_eq!(nm.unregistrations.len(), 1, "the old agent is unregistered once");
+    drop(nm);
+    assert!(!live.stderr().contains("W0023"), "no second answer: {}", live.stderr());
+}
+
+/// A reload that removes `on_question` leaves no agent registered.
+#[test]
+fn a_reload_without_a_handler_leaves_no_agent() {
+    let s = setup("reload_none", 0);
+    let live = start(&s, &program(SHOW_PRINTS, MAIN_HANDLES));
+    until(&live, || s.shared.lock().expect("the state is free").agent.is_some(), "the agent is accepted");
+    live.reload_after(&program(SHOW_PRINTS, "  network.start()\n  print(\"started\")\n"));
+    until(
+        &live,
+        || s.shared.lock().expect("the state is free").unregistrations.len() == 1,
+        "the agent is unregistered",
+    );
+    let nm = s.shared.lock().expect("the state is free");
+    assert!(nm.agent.is_none(), "no agent is registered");
+    assert_eq!(nm.registrations.len(), 1, "no registration after the reload");
+}
+
+/// A choice noted before a reload is still done after it: one `Update` once the connection is activated.
+#[test]
+fn a_note_is_still_done_after_a_reload() {
+    let show = r#"fn show(q: network.Question)
+  network.answer(q.id, ["made-up-secret-7Q"], network.AskEachTime, fn(r) print("answer {outcome(r)}") end)
+end
+
+fn outcome(r: Result[(), network.Problem]): string
+  match r
+    Ok(_) => "ok"
+    Err(p) => "err {p.text}"
+  end
+end
+"#;
+    let s = setup("reload_note", 0);
+    {
+        let mut nm = s.shared.lock().expect("the state is free");
+        nm.listed = true;
+        nm.state = 1;
+    }
+    let show = format!("{show}\n-- prints `accepted` once NetworkManager has accepted the agent\nfn watch()\n  if network.answers_questions() then print(\"accepted\") else time.after(10ms, fn() watch() end) end\nend\n");
+    let main =
+        "  network.start()\n  network.on_question(show)\n  time.after(10ms, fn() watch() end)\n  print(\"started\")\n";
+    let live = start(&s, &program(&show, main));
+    until(&live, || s.shared.lock().expect("the state is free").agent.is_some(), "the agent is accepted");
+    test_call(&s, "Ask", &(ObjectPath::try_from(SET6).expect("a path"), "Home", WIFI_SECURITY, "", 1u32));
+    printed(&live, "answer ok");
+    live.reload_after(&program(&show, main));
+    // The state is set again until the Update is sent: the reloaded program may watch the state only after the reload.
+    until(
+        &live,
+        || {
+            test_call(&s, "SetState", &2u32);
+            !s.shared.lock().expect("the state is free").updates.is_empty()
+        },
+        "the Update is sent after the reload",
+    );
+    let nm = s.shared.lock().expect("the state is free");
+    assert_eq!(nm.updates.len(), 1, "exactly one Update: {:?}", nm.updates);
+    assert!(nm.updates[0].contains("state=2"), "the Update comes in state 2: {:?}", nm.updates);
+}
+
+/// No secret leaks: neither the secret of the dialog nor the psk that NetworkManager sent (an existing secret) is in the
+/// output, the errors, or the inspector's tree, while the question is open, after the answer and after a refused `Update`.
+#[test]
+fn no_secret_is_in_the_output_the_errors_or_the_inspector() {
+    let show = r#"fn show(q: network.Question)
+  print("question {q.id} {q.subject}")
+  network.answer(q.id, ["made-up-secret-7Q"], network.AskEachTime, fn(r) print("answer {outcome(r)}") end)
+end
+
+fn outcome(r: Result[(), network.Problem]): string
+  match r
+    Ok(_) => "ok"
+    Err(p) => "err {p.text}"
+  end
+end
+"#;
+    let s = setup("leaks", 0);
+    {
+        let mut nm = s.shared.lock().expect("the state is free");
+        nm.listed = true;
+        nm.state = 1;
+        nm.fail_update = true;
+    }
+    let live = start(&s, &program(show, MAIN_HANDLES));
+    until(&live, || s.shared.lock().expect("the state is free").agent.is_some(), "the agent is accepted");
+    // The question is open: NetworkManager sends its existing psk in the connection argument.
+    test_call(&s, "Ask", &(ObjectPath::try_from(SET6).expect("a path"), "Home", WIFI_SECURITY, OLD_SECRET, 1u32));
+    printed(&live, "question 1 Home");
+    let tree = live.call("tree", json!({})).to_string();
+    assert_no_secret(&live, &tree, "the tree while the question is open");
+    printed(&live, "answer ok");
+    // The answer is given: the choice is noted; the activation makes the `Update`, which is refused.
+    test_call(&s, "SetState", &2u32);
+    until(&live, || !s.shared.lock().expect("the state is free").updates.is_empty(), "the Update is sent");
+    let tree = live.call("tree", json!({})).to_string();
+    assert_no_secret(&live, &tree, "the tree after the refused Update");
+    assert_no_secret(&live, "", "the output after the refused Update");
+}
+
+/// Fails the test when the secrets of the leak test appear in the output or the errors of the shell, or in `text`.
+fn assert_no_secret(live: &Live, text: &str, what: &str) {
+    let output = live.lines().join("\n");
+    let errors = live.stderr();
+    for secret in [SECRET, OLD_SECRET] {
+        assert!(!output.contains(secret), "{what}: the output has the secret: {output}");
+        assert!(!errors.contains(secret), "{what}: the errors have the secret: {errors}");
+        assert!(!text.contains(secret), "{what}: the inspector has the secret: {text}");
+    }
+}

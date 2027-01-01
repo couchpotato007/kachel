@@ -1581,9 +1581,12 @@ fn updated(sig: dbus.Signal)
 end
 
 --- NetworkManager left the bus (or came back): when it left, its saved connections go and the open calls end with `Missing`.
+--- The notes go here and not in `nm_gone`: after a reload NetworkManager is unread for a moment, which is not a leaving.
 fn presence_changed(up: bool)
   if not up then
     saved = []
+    -- NetworkManager numbers its paths anew when it comes back: a kept note could change another connection.
+    notes = []
     nm_gone()
   end
   if up then want_agent() end
@@ -1869,6 +1872,7 @@ state agent_reg: int = 0
 state agent_owner: string = ""
 state ask_seq: int = 0
 state reg_id: int = 0
+state retried: bool = false
 
 fn agent_path(): string
   "/org/freedesktop/NetworkManager/SecretAgent"
@@ -2175,9 +2179,13 @@ fn owner_known(id: int, name: string)
     agent_refused()
   else
     agent_owner = name
-    dbus.call(agent_manager(), "RegisterWithCapabilities", [dbus.Str("kachel.network"), dbus.UInt32(1)],
-      fn(res) registered(id, res) end)
+    send_register(id)
   end
+end
+
+fn send_register(id: int)
+  dbus.call(agent_manager(), "RegisterWithCapabilities", [dbus.Str("kachel.network"), dbus.UInt32(1)],
+    fn(res) registered(id, res) end)
 end
 
 fn owner_answered(id: int, res: Result[[dbus.Value], dbus.Error])
@@ -2195,7 +2203,7 @@ fn registered(id: int, res: Result[[dbus.Value], dbus.Error])
   if id == reg_id then
     match res
       Ok(_) => accepted()
-      Err(_) => agent_refused()
+      Err(_) => refused_now(id)
     end
   else
     match res
@@ -2209,6 +2217,28 @@ fn undo_stale()
   if agent_reg == 0 then unregister_agent() end
 end
 
+--- The current registration is refused. NetworkManager may still hold an agent of an earlier registration that is in flight
+--- (it keeps an agent from the request on), so `Unregister` goes first, and then the program registers once more. A second
+--- refusal is final.
+fn refused_now(id: int)
+  if retried then
+    agent_refused()
+  else
+    retried = true
+    agent_reg = 0
+    dbus.call(agent_manager(), "Unregister", [], fn(res) retry_after(id, res) end)
+  end
+end
+
+--- The answer of the `Unregister` of a refused registration: the registration is made again, when it is still the current one.
+fn retry_after(id: int, res: Result[[dbus.Value], dbus.Error])
+  if id == reg_id and has_handler() and agent_reg == 0 then
+    agent_reg = 1
+    reg_id = reg_id + 1
+    send_register(reg_id)
+  end
+end
+
 fn accepted()
   agent_reg = 2
 end
@@ -2220,6 +2250,7 @@ fn agent_refused()
 end
 
 fn register_agent()
+  retried = false
   agent_reg = 1
   reg_id = reg_id + 1
   let id = reg_id

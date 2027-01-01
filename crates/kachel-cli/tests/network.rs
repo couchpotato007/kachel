@@ -1012,3 +1012,82 @@ end
         assert_eq!(answer_names(log), ["ok"], "one answer reaches NetworkManager: {log:?}");
     });
 }
+
+/// A registration that NetworkManager refuses, as it does for a second agent of the same program (`AlreadyRegistered`).
+fn refuse_registration(dbus: &mut Value) {
+    reply(
+        dbus,
+        AGENT_MANAGER,
+        AGENT_IF,
+        "RegisterWithCapabilities",
+        json!({"error": {
+        "name": "org.freedesktop.NetworkManager.AgentManager.AlreadyRegistered", "message": "already registered"}}),
+    );
+}
+
+#[test]
+fn a_registration_refused_twice_is_not_tried_a_third_time() {
+    // Run b, B0 point 1: the first refusal sends `Unregister` and one more registration; its refusal is final. The agent is
+    // not accepted, and no third `RegisterWithCapabilities` goes out.
+    let body = format!("{SHOW_LEAVES_OPEN}\npub fn main()\n  network.start()\n  network.on_question(show)\n  time.after(200ms, fn() print(\"accepted {{network.answers_questions()}}\") end)\nend\n");
+    let mut dbus = agent_world();
+    refuse_registration(&mut dbus);
+    check_agent("refused_twice", &body, &dbus, "accepted false\n", |log| {
+        assert_eq!(sent_calls(log, "RegisterWithCapabilities").len(), 2, "two registrations: {log:?}");
+        assert_eq!(sent_calls(log, "Unregister").len(), 1, "one Unregister between them: {log:?}");
+    });
+}
+
+#[test]
+fn a_stop_between_the_unregister_and_the_second_registration_sends_no_further_registration() {
+    // Run b, B0 point 1: `stop_questions` while the `Unregister` of a refused registration is answered. The answer changes
+    // nothing: one registration was sent, and none follows.
+    let body = format!("{SHOW_LEAVES_OPEN}\npub fn main()\n  network.start()\n  network.on_question(show)\n  time.after(50ms, fn() network.stop_questions() end)\n  time.after(200ms, fn() print(\"accepted {{network.answers_questions()}}\") end)\nend\n");
+    let mut dbus = agent_world();
+    refuse_registration(&mut dbus);
+    reply(&mut dbus, AGENT_MANAGER, AGENT_IF, "Unregister", json!({"answer": [], "after_ms": 100}));
+    check_agent("stop_before_retry", &body, &dbus, "accepted false\n", |log| {
+        assert_eq!(sent_calls(log, "RegisterWithCapabilities").len(), 1, "no second registration: {log:?}");
+    });
+}
+
+#[test]
+fn a_note_is_dropped_when_networkmanager_has_left_and_is_not_sent_when_it_comes_back() {
+    // Run b, B0 point 2: a note waits for a connection that is not activated (state 1). NetworkManager leaves and comes back
+    // with the same path in state 2: no settings are read and no `Update` is sent.
+    let body = r#"
+fn show(q: network.Question)
+  print("question {q.id} {q.subject}")
+  network.answer(q.id, ["made-up-secret-7Q"], network.AskEachTime, fn(r) print("answer {outcome(r)}") end)
+end
+
+pub fn main()
+  network.start()
+  network.on_question(show)
+end
+"#;
+    let mut dbus = agent_world();
+    dbus["services"][NM]["objects"][ROOT][NM]["properties"]["ActiveConnections"] =
+        json!({"Array": ["o", [{"Path": AC6}]]});
+    dbus["services"][NM]["objects"][AC6] =
+        json!({ACTIVE: {"properties": {"Connection": {"Path": SET6}, "State": {"UInt32": 1}}}});
+    reply(&mut dbus, SET6, SETTINGS_CONN, "Update", json!({"answer": []}));
+    reply(
+        &mut dbus,
+        SET6,
+        SETTINGS_CONN,
+        "GetSettings",
+        json!({"answer": [secured("Home", "SG9tZQ==", "wpa-psk", 0)]}),
+    );
+    event(
+        &mut dbus,
+        secret_call(100, ":1.100", SET6, WIFI_SECURITY, &[], 1, secured("Home", "SG9tZQ==", "wpa-psk", 0)),
+    );
+    event(&mut dbus, json!({"after_ms": 200, "stop": NM}));
+    event(&mut dbus, json!({"after_ms": 300, "start": NM}));
+    event(&mut dbus, set_property(400, AC6, ACTIVE, "State", json!({"UInt32": 2})));
+    check_agent("note_left", body, &dbus, "question 1 Home\nanswer ok\n", |log| {
+        assert!(sent_calls(log, "Update").is_empty(), "no Update after NetworkManager came back: {log:?}");
+        assert!(sent_calls_at(log, "GetSettings", SET6).is_empty(), "the note's connection is not read: {log:?}");
+    });
+}
