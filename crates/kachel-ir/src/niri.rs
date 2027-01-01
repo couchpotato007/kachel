@@ -11,7 +11,10 @@ use kachel_rt::{array_new, str_new, type_info, Owned};
 use kachel_sema::Ty;
 use kachel_std::NiriOp;
 use niri_ipc::state::{EventStreamState, EventStreamStatePart};
-use niri_ipc::{Action, Event, Mode, Output, Request, Transform, Window, Workspace, WorkspaceReferenceArg};
+use niri_ipc::{
+    Action, Event, KeyboardLayouts, LayoutSwitchTarget, Mode, Output, Request, Transform, Window, Workspace,
+    WorkspaceReferenceArg,
+};
 
 use crate::event::Sched;
 use crate::json::prelude_id;
@@ -29,6 +32,9 @@ pub struct FakeFile {
     pub workspaces: Vec<Workspace>,
     #[serde(default)]
     pub windows: Vec<Window>,
+    /// The configured keyboard layouts and the current one (#354). Absent: niri has none, and a switch is refused.
+    #[serde(default)]
+    pub keyboard_layouts: Option<KeyboardLayouts>,
     #[serde(default)]
     pub events: Vec<Scripted>,
     /// The monitors whose changes niri refuses, by name, each with the reason (ADR 0094).
@@ -192,6 +198,9 @@ impl Backend for FakeBackend {
             Action::FocusWindow { id } if sched.niri.has_window(id) => {
                 vec![Event::WindowFocusChanged { id: Some(id) }]
             }
+            Action::SwitchLayout { layout: LayoutSwitchTarget::Index(idx) } if sched.niri.has_layout(idx) => {
+                vec![Event::KeyboardLayoutSwitched { idx }]
+            }
             _ => Vec::new(),
         }
     }
@@ -262,6 +271,7 @@ impl Niri {
         let mut state = EventStreamState::default();
         state.workspaces.workspaces = file.workspaces.drain(..).map(|w| (w.id, w)).collect();
         state.windows.windows = file.windows.drain(..).map(|w| (w.id, w)).collect();
+        state.keyboard_layouts.keyboard_layouts = file.keyboard_layouts.take();
         let niri = Niri {
             outputs: file.outputs.clone(),
             monitors: file.outputs,
@@ -287,6 +297,7 @@ impl Niri {
             outputs: self.monitors.clone(),
             workspaces: self.state.workspaces.workspaces.values().cloned().collect(),
             windows: self.state.windows.windows.values().cloned().collect(),
+            keyboard_layouts: self.state.keyboard_layouts.keyboard_layouts.clone(),
             events,
             refuse: self.refuse.clone(),
         }
@@ -311,6 +322,16 @@ impl Niri {
     /// Whether the window `id` is known.
     pub(crate) fn has_window(&self, id: u64) -> bool {
         self.state.windows.windows.contains_key(&id)
+    }
+
+    /// The configured keyboard layouts, if niri has reported them (#354).
+    pub(crate) fn keyboard_layouts(&self) -> Option<&KeyboardLayouts> {
+        self.state.keyboard_layouts.keyboard_layouts.as_ref()
+    }
+
+    /// Whether niri has a keyboard layout with the index (#354).
+    pub(crate) fn has_layout(&self, idx: u8) -> bool {
+        self.keyboard_layouts().is_some_and(|layouts| usize::from(idx) < layouts.names.len())
     }
 
     /// Replaces the outputs, as niri's `Outputs` reply gives them.
@@ -378,11 +399,28 @@ impl Niri {
                 let focused = self.state.windows.windows.values().find(|w| w.is_focused);
                 option_words(program, &window_ty(program), focused.map(|w| window_words(program, w)))
             }
+            NiriOp::KeyboardLayouts => {
+                let ty = keyboard_layout_ty();
+                let items = self.keyboard_layouts().map_or_else(Vec::new, |layouts| {
+                    layouts
+                        .names
+                        .iter()
+                        .enumerate()
+                        .map(|(index, name)| {
+                            let current = index == usize::from(layouts.current_idx);
+                            let fields = vec![int_word(index), str_word(name), bool_word(current)];
+                            kachel_rt::build::tuple(type_info(&ty), fields)
+                        })
+                        .collect()
+                });
+                list_words(&ty, items)
+            }
             NiriOp::FocusWorkspace
             | NiriOp::FocusWindow
             | NiriOp::ChangeMonitor
             | NiriOp::Spawn
-            | NiriOp::PowerOffMonitors => {
+            | NiriOp::PowerOffMonitors
+            | NiriOp::SwitchKeyboardLayout => {
                 unreachable!("an action is not a source")
             }
         };
@@ -410,7 +448,8 @@ impl Niri {
             Event::WorkspaceActiveWindowChanged { workspace_id, .. } => workspace(workspace_id),
             Event::WindowClosed { id } => window(id),
             Event::WindowLayoutsChanged { changes } => changes.iter().all(|(id, _)| window(id)),
-            Event::KeyboardLayoutSwitched { .. } | Event::CastStopped { .. } => false,
+            Event::KeyboardLayoutSwitched { idx } => self.has_layout(*idx),
+            Event::CastStopped { .. } => false,
             _ => true,
         }
     }
@@ -431,6 +470,11 @@ pub(crate) fn output_ty() -> Ty {
         ("x", Ty::Int),
         ("y", Ty::Int),
     ])
+}
+
+/// The type of a keyboard layout as `keyboard_layouts_raw` gives it: index, XKB name and whether it is current (#354).
+pub(crate) fn keyboard_layout_ty() -> Ty {
+    Ty::Tuple(vec![Ty::Int, Ty::Str, Ty::Bool])
 }
 
 /// The type of a size of `kachel/niri` (`Size`).
@@ -514,11 +558,13 @@ pub(crate) fn source_ty(program: &Program, op: NiriOp) -> Ty {
         NiriOp::Workspaces => Ty::Array(Box::new(workspace_ty(program))),
         NiriOp::Windows => Ty::Array(Box::new(window_ty(program))),
         NiriOp::FocusedWindow => option_ty(program, &window_ty(program)),
+        NiriOp::KeyboardLayouts => Ty::Array(Box::new(keyboard_layout_ty())),
         NiriOp::FocusWorkspace
         | NiriOp::FocusWindow
         | NiriOp::ChangeMonitor
         | NiriOp::Spawn
-        | NiriOp::PowerOffMonitors => {
+        | NiriOp::PowerOffMonitors
+        | NiriOp::SwitchKeyboardLayout => {
             unreachable!("an action is not a source")
         }
     }

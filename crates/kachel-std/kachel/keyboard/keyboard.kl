@@ -1,0 +1,12 @@
+-- kachel/keyboard (ADR 0121, #354): the keyboard's Caps Lock light. The reading is native (`kachel-ir/src/keyboard`): it reads the
+-- LEDs of the kernel while a program follows it, and it is silent on a machine without a keyboard light.
+
+import "std/option"
+
+--- The Caps Lock light: `Some(true)` when the light of any keyboard is on, `Some(false)` when keyboards report it and it is off,
+--- and None when no keyboard reports a Caps Lock light (also in a headless run without a fake). The reading is polled only while a
+--- binding or `shell.on_change` follows it; nothing is read otherwise.
+pub fn caps_lock(): Option[bool]
+  let raw = caps_lock_raw()
+  if raw < 0 then None else Some(raw == 1) end
+end

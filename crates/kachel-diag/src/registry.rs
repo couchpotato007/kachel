@@ -4054,6 +4054,21 @@ Corrected: run the shell in a session whose compositor offers `ext-idle-notify-v
 ",
     },
     CodeInfo {
+        code: "W0032",
+        title: "kachel/keyboard cannot poll the Caps Lock light",
+        explain: "\
+W0032: kachel/keyboard cannot poll the Caps Lock light: REASON
+
+`kachel/keyboard` reads the Caps Lock LEDs of the kernel (ADR 0121) on a thread of its own, while a binding or `shell.on_change`
+follows `caps_lock()`. When the system refuses the thread, the warning gives the reason. The light then stays as it was when it
+was first read, the run goes on, and the exit code is not changed.
+
+Wrong: a system at its limit of threads, and a bar that shows Caps Lock, which never changes.
+
+Corrected: stop other programs, or restart the shell when the limit is the cause.
+",
+    },
+    CodeInfo {
         code: "E0518",
         title: "a lock action outside `kachel lock`",
         explain: "\

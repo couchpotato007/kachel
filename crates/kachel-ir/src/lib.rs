@@ -12,6 +12,7 @@ mod fs;
 mod hash;
 mod icons;
 pub mod idle;
+pub mod keyboard;
 mod interp;
 pub use interp::{shorten_overflow, MAX_DEPTH};
 mod json;

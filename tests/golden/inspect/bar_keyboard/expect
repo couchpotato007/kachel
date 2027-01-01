@@ -1,0 +1,16 @@
+# Nothing at the start, and at 1.5 s with no change: no OSD surface.
+step:start . surfaces.panel-1 = absent
+step:quiet . surfaces.panel-1 = absent
+# The layout switch at 2.0 s: the OSD is a note of the layout's name ("de"), on the focused output. The note is the label of the row
+# (its third child; the track is of width 0 for a note, and the row is `osd-layout`).
+step:layout . surfaces.panel-1.output = "DP-1"
+step:layout . surfaces.panel-1.root.children[0].children[2].props.text = "de"
+# The layout's OSD is gone at 3.5 s (1.5 s on screen). The Caps Lock light on at 4.0 s is a new OSD (panel-2): "Caps Lock on".
+step:caps_on . surfaces.panel-1 = absent
+step:caps_on . surfaces.panel-2.output = "DP-1"
+step:caps_on . surfaces.panel-2.root.children[0].children[2].props.text = "Caps Lock on"
+# 1.5 s after it the OSD is gone, and the fade with it.
+step:caps_gone . surfaces.panel-2 = absent
+# The light off at 9.0 s: a new OSD (panel-3) with "Caps Lock off".
+step:caps_off . surfaces.panel-3.output = "DP-1"
+step:caps_off . surfaces.panel-3.root.children[0].children[2].props.text = "Caps Lock off"

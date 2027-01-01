@@ -21,7 +21,7 @@ use crate::{nodes, proc as process, EnumDef, FnId, Panic, Program, Ty};
 use kachel_diag::Span;
 use kachel_rt::{self as rt, Owned};
 use kachel_std::{
-    AppsOp, AudioOp, BrightnessOp, CallsOp, ClipboardOp, CoverOp, DbusOp, FsOp, IconsOp, IdleOp, LockOp, NiriOp,
+    AppsOp, AudioOp, BrightnessOp, CallsOp, ClipboardOp, CoverOp, DbusOp, FsOp, IconsOp, IdleOp, KeyboardOp, LockOp, NiriOp,
     PictureOp, ProcOp, ShellOp, TimeOp,
 };
 use niri_ipc::{Action as NiriAction, WorkspaceReferenceArg};
@@ -200,6 +200,7 @@ pub fn niri_native<H: ServiceHost>(
         NiriOp::Spawn => "niri.spawn",
         NiriOp::ChangeMonitor => "niri.change_monitor",
         NiriOp::PowerOffMonitors => "niri.power_off_monitors",
+        NiriOp::SwitchKeyboardLayout => "niri.switch_keyboard_layout",
         _ => "niri.focus_window",
     };
     if let Some(panic) = action_in_computation(caller, name, span) {
@@ -209,6 +210,12 @@ pub fn niri_native<H: ServiceHost>(
         let callback = args.pop().expect("three arguments");
         let changes = crate::niri_change::changes(&args[1]);
         h.state().sched.borrow_mut().change_monitor(text(&args[0]), changes, callback, span);
+        return Ok(words::owned_unit());
+    }
+    if let NiriOp::SwitchKeyboardLayout = op {
+        let callback = args.pop().expect("two arguments");
+        let index = args[0].words()[0] as i64;
+        h.state().sched.borrow_mut().switch_keyboard_layout(index, callback, span);
         return Ok(words::owned_unit());
     }
     if let NiriOp::PowerOffMonitors = op {
@@ -1372,6 +1379,41 @@ pub fn brightness_value(displays: &[crate::brightness::Display]) -> Owned {
     Owned::new(rt::build::array(info, items), info)
 }
 
+/// The value of the Caps Lock source (`caps_lock_raw`): -1 for none, 0 off, 1 on (ADR 0121, #354).
+pub fn caps_lock_value(light: Option<bool>) -> Owned {
+    words::owned_int(match light {
+        None => -1,
+        Some(false) => 0,
+        Some(true) => 1,
+    })
+}
+
+/// The operations of `kachel/keyboard` (ADR 0121, #354). `CapsLock` is a source: the cell of the light is written when it
+/// changes, and it is polled only while the cell exists (`kachel-ir/src/keyboard`).
+pub fn keyboard_op<H: ServiceHost>(
+    h: &mut H,
+    caller: Caller<'_>,
+    op: KeyboardOp,
+    args: Vec<Owned>,
+    span: Span,
+) -> Result<Owned, Panic> {
+    match op {
+        KeyboardOp::CapsLock => {
+            let cell = match open_source(h, caller, &args, span) {
+                Some(cell) => cell,
+                None => {
+                    let light = h.state().sched.borrow().keyboard.current();
+                    let cell = h.state().signals.clone().cell(caps_lock_value(light));
+                    h.state().sched.borrow_mut().keyboard.open(cell);
+                    record_source(h, caller, args, span, "source keyboard.caps_lock()".to_string(), cell);
+                    cell
+                }
+            };
+            read_source(h, cell)
+        }
+    }
+}
+
 /// The operations of `kachel/brightness` (ADR 0114, #291). `Listing` is a source: the cell of the displays is written when
 /// the listing changes, and its first value is the listing as it is now. `Begin` checks the action context (E0510) and asks
 /// for a level; `Done` ends one answered set.
@@ -1848,11 +1890,13 @@ fn niri_source_name(op: NiriOp) -> &'static str {
         NiriOp::Workspaces => "workspaces",
         NiriOp::Windows => "windows",
         NiriOp::FocusedWindow => "focused_window",
+        NiriOp::KeyboardLayouts => "keyboard_layouts",
         NiriOp::FocusWorkspace
         | NiriOp::FocusWindow
         | NiriOp::ChangeMonitor
         | NiriOp::Spawn
-        | NiriOp::PowerOffMonitors => {
+        | NiriOp::PowerOffMonitors
+        | NiriOp::SwitchKeyboardLayout => {
             unreachable!("an action is not a source")
         }
     }

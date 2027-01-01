@@ -1,0 +1,34 @@
+-- kachel/niri keyboard layouts (ADR 0121, #354): the list shows the current layout with `*`; a switch sends niri the index, and the
+-- list follows niri's event; an index that niri does not list is an error of the call, and nothing is sent.
+import "kachel/niri"
+import "std/array"
+import "std/time"
+
+fn entry(acc: string, l: niri.KeyboardLayout): string
+  let mark = if l.current then "*" else "-" end
+  "{acc}{l.index}{l.name}{mark} "
+end
+
+fn show(layouts: [niri.KeyboardLayout]): string
+  array.fold(layouts, "", entry)
+end
+
+fn result_text(r: Result[(), string]): string
+  match r
+    Ok(_) => "ok"
+    Err(reason) => reason
+  end
+end
+
+pub fn main()
+  print("start {show(niri.keyboard_layouts())}")
+  niri.switch_keyboard_layout(1, fn(r) print("switch {result_text(r)}") end)
+  time.after(10ms, fn()
+    print("after {show(niri.keyboard_layouts())}")
+    niri.switch_keyboard_layout(7, fn(r) print("missing {result_text(r)}") end)
+    niri.switch_keyboard_layout(2, fn(r) print("third {result_text(r)}") end)
+  end)
+  time.after(30ms, fn()
+    print("last {show(niri.keyboard_layouts())}")
+  end)
+end

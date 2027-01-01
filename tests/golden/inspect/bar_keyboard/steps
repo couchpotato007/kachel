@@ -1,0 +1,13 @@
+# The sample bar's OSD for the keyboard (#354, ADR 0121): niri switches the layout to "de" at 2.0 s (two layouts are listed), and
+# the Caps Lock light is on at 4.0 s and off at 9.0 s (keyboard.json). The fake clock moves only by `clock.advance`.
+start: inspect --socket {socket} --json tree
+adv_quiet: inspect --socket {socket} clock.advance by=1500
+quiet: inspect --socket {socket} --json tree
+adv_layout: inspect --socket {socket} clock.advance by=1000
+layout: inspect --socket {socket} --json tree
+adv_caps: inspect --socket {socket} clock.advance by=1600
+caps_on: inspect --socket {socket} --json tree
+adv_caps_gone: inspect --socket {socket} clock.advance by=2000
+caps_gone: inspect --socket {socket} --json tree
+adv_caps_off: inspect --socket {socket} clock.advance by=3500
+caps_off: inspect --socket {socket} --json tree

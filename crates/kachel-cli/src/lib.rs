@@ -951,6 +951,7 @@ fn fakes_of(run: &ShellRun) -> Result<Fakes, Box<Diagnostic>> {
         fakes.services.real_brightness = true;
         fakes.services.real_clipboard = true;
         fakes.services.real_idle = true;
+        fakes.services.real_keyboard = true;
     }
     Ok(fakes)
 }
@@ -1736,6 +1737,7 @@ fn fake_options(
     let mut brightness_file = None;
     let mut clipboard = None;
     let mut idle = None;
+    let mut keyboard = None;
     for fake in fakes {
         let Some((service, file)) = fake.split_once('=') else {
             return Err(Box::new(driver_error("E0010", format!("`--fake` takes SERVICE=FILE, found `{fake}`"), fake)));
@@ -1790,6 +1792,14 @@ fn fake_options(
             "lock" if lock_allowed => {
                 lock = Some(read_fake_lock(file)?);
             }
+            "keyboard" => {
+                let text = std::fs::read_to_string(file).map_err(|e| {
+                    Box::new(driver_error("E0513", format!("cannot read the fake keyboard file: {e}"), file))
+                })?;
+                let parsed = kachel_ir::keyboard::parse_fake_keyboard(&text)
+                    .map_err(|message| Box::new(driver_error("E0513", message, file)))?;
+                keyboard = Some(parsed);
+            }
             "idle" => {
                 let text = std::fs::read_to_string(file).map_err(|e| {
                     Box::new(driver_error("E0513", format!("cannot read the fake idle file: {e}"), file))
@@ -1828,14 +1838,17 @@ fn fake_options(
     let mut real_dbus = false;
     let mut real_audio = false;
     let mut real_brightness = false;
+    let mut real_keyboard = false;
     for service in real {
         match service.as_str() {
             "dbus" => real_dbus = true,
             "audio" => real_audio = true,
             "brightness" => real_brightness = true,
+            "keyboard" => real_keyboard = true,
             other => {
-                let message =
-                    format!("there is no real service `{other}`: `--real` takes `dbus`, `audio` or `brightness`");
+                let message = format!(
+                    "there is no real service `{other}`: `--real` takes `dbus`, `audio`, `brightness` or `keyboard`"
+                );
                 return Err(Box::new(driver_error("E0010", message, other)));
             }
         }
@@ -1912,6 +1925,8 @@ fn fake_options(
             idle: idle.map_or(kachel_ir::idle::Backend::None, kachel_ir::idle::Backend::Fake),
             idle_watches: Vec::new(),
             real_idle: false,
+            keyboard: keyboard.map_or(kachel_ir::keyboard::Backend::None, kachel_ir::keyboard::Backend::Fake),
+            real_keyboard,
             lock,
         },
     })

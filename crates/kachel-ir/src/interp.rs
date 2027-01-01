@@ -14,7 +14,7 @@ use kachel_diag::Span;
 use kachel_rt::subst::{self, Subst};
 use kachel_rt::{self as rt, value_ops, NativeFn, OutOfBounds, Owned, RtCtx, Step, TypeInfo, OK, PANIC};
 use kachel_std::{
-    AppsOp, AudioOp, BrightnessOp, CallsOp, ClipboardOp, CoverOp, DbusOp, FsOp, IdleOp, LockOp, NiriOp, PictureOp,
+    AppsOp, AudioOp, BrightnessOp, CallsOp, ClipboardOp, CoverOp, DbusOp, FsOp, IdleOp, KeyboardOp, LockOp, NiriOp, PictureOp,
     ProcOp, ShellOp, TimeOp,
 };
 use serde::Serialize;
@@ -1394,6 +1394,7 @@ impl<'a> Machine<'a> {
                 Native::Brightness(op) => self.brightness_op(*op, words, e.span)?,
                 Native::Clipboard(op) => self.clipboard_op(*op, words, e.span)?,
                 Native::Idle(op) => self.idle_op(*op, words, e.span)?,
+                Native::Keyboard(op) => self.keyboard_op(*op, words, e.span)?,
                 Native::Lock(op) => self.lock_op(*op, words, e.span)?,
             };
             owned
@@ -1925,6 +1926,11 @@ impl<'a> Machine<'a> {
     fn clipboard_op(&mut self, op: ClipboardOp, args: Vec<Owned>, span: Span) -> Result<Owned, Flow> {
         let caller = self.caller();
         services::clipboard_op(self, caller, op, args, span).map_err(panic_flow)
+    }
+
+    fn keyboard_op(&mut self, op: KeyboardOp, args: Vec<Owned>, span: Span) -> Result<Owned, Flow> {
+        let caller = self.caller();
+        services::keyboard_op(self, caller, op, args, span).map_err(panic_flow)
     }
 
     fn idle_op(&mut self, op: IdleOp, args: Vec<Owned>, span: Span) -> Result<Owned, Flow> {

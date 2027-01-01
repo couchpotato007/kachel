@@ -1,0 +1,22 @@
+-- kachel/keyboard Caps Lock (ADR 0121, #354): the fake light is off at the start, on at 50 ms and off again at 120 ms. A program
+-- that reads the light reads the value of its moment; the source answers None only where no keyboard reports one.
+import "kachel/keyboard"
+import "std/time"
+
+fn show(light: Option[bool]): string
+  match light
+    Some(true) => "on"
+    Some(false) => "off"
+    None => "none"
+  end
+end
+
+pub fn main()
+  print("start {show(keyboard.caps_lock())}")
+  time.after(80ms, fn()
+    print("at 80 {show(keyboard.caps_lock())}")
+  end)
+  time.after(200ms, fn()
+    print("at 200 {show(keyboard.caps_lock())}")
+  end)
+end
