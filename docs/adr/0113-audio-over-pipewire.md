@@ -154,5 +154,6 @@ Status of the points below: proposed (decided by Claude, for review).
 ### Measured cost (#355)
 
 A release build of `kachel` (`run --headless --real audio`) against the private PipeWire, with a 1 kHz tone playing, for 30 s each, as CPU time
-(user and system) of the process. Program without a reader: 0.021 s. Program with `audio.spectrum(24, 30)` read in 24 bars: 0.330 s (0.270 user,
-0.060 system), about 1.1 % of one core. One run each; the bars were not shown on a real output.
+(user and system) of the process, measured with `q.py --alone`. Program without a reader: 0.015 s (0.008 user, 0.007 system). Program with
+`audio.spectrum(24, 30)` read in 24 bars: 0.245 s (0.169 user, 0.076 system), about 0.8 % of one core. One run each; the bars were not shown on a
+real output. An earlier run under load, not alone, gave 0.330 s.

@@ -1259,8 +1259,8 @@ fn tone_file(dir: &Path, hz: f64, amplitude: f64, seconds: f64) -> PathBuf {
 fn tone_play(file: &Path) -> KillOnDrop {
     KillOnDrop(
         Command::new("pw-cat")
-            .args(["-p", "--raw", "--format", "f32", "--rate", "48000", "--channels", "1"])
-            .arg(r#"-P { media.name="Tone" application.name="Tone" }"#)
+            .args(["-p", "--raw", "--format", "f32", "--rate", "48000", "--channels", "1", "-P"])
+            .arg(r#"{ media.name="Tone" application.name="Tone" }"#)
             .arg(file)
             .stdin(Stdio::null())
             .stdout(Stdio::null())

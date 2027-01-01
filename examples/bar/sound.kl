@@ -343,7 +343,6 @@ component SoundPanel({close})
         Text { id = "sound-away", text = "PipeWire is not connected", size = 12px, color = theme.colors.text ~ theme.glide }
       else
         Column { gap = 4px, align_self = Stretch,
-          SoundSpectrum {},
           SoundHeading { text = "Output" },
           for d in array.filter(outs, fn(x) x.default end) key d.id do
             Slider { prefix = "sound", part = "output", volume = d.volume, muted = d.muted, symbol = "mute", line_w = sound_line_w,
@@ -409,6 +408,8 @@ component SoundPanel({close})
           Text { id = "sound-problem", text = sound_problem, size = 12px, color = theme.colors.urgent ~ theme.glide,
             max_width = pix(sound_panel_w - 24), min_width = 0px, shrink = 1 }
         end,
+        -- At the end, so that nothing above it moves (#355): the spectrum is read only while the panel is open.
+        SoundSpectrum {},
       end,
     },
   }
