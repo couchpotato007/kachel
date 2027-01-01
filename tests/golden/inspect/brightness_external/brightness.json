@@ -1,0 +1,14 @@
+{
+ "external": "ready",
+ "displays": [
+  {"name": "intel_backlight", "brightness": 400, "max": 1000, "output": "eDP-1"},
+  {"name": "ddc:DP-1", "type": "ddc", "output": "DP-1", "brightness": 30, "max": 100},
+  {"name": "ddc:DP-2", "type": "ddc", "output": "DP-2", "brightness": 50, "max": 100, "delay_ms": 200},
+  {"name": "ddc:DP-3", "type": "ddc", "output": "DP-3", "brightness": 10, "max": 100, "silent": true}
+ ],
+ "events": [
+  {"after_ms": 700, "displays": [
+    {"name": "intel_backlight", "brightness": 400, "max": 1000, "output": "eDP-1"},
+    {"name": "ddc:DP-1", "type": "ddc", "output": "DP-1", "brightness": 50, "max": 100}]}
+ ]
+}

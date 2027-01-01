@@ -206,6 +206,8 @@ pub(crate) enum Action {
     Brightness,
     /// A worker of an external monitor of `kachel/brightness` answered (ADR 0114 as amended for M17, #350).
     Monitor(crate::brightness::monitors::Reply),
+    /// The timer of a fake monitor of `kachel/brightness` is due: its job is done (#350, on the timers of the loop, no thread).
+    MonitorTick { id: u64 },
     /// The scan of the external monitors is due: the DRM events of one second are joined into it.
     MonitorScan,
     /// Callers of `set` of external monitors are answered (a set that could not wait for its monitor).
@@ -718,7 +720,9 @@ impl Sched {
     /// Starts `kachel/brightness` at its first use (ADR 0114): the displays are read, and the kernel's socket is watched by the
     /// loop. Its readable events queue `Action::Brightness`, which reads the socket. Nothing is started again.
     pub(crate) fn brightness_start(&mut self) {
-        let Some(fd) = self.brightness.ensure_started() else {
+        let fd = self.brightness.ensure_started();
+        self.schedule_monitor_ticks();
+        let Some(fd) = fd else {
             return;
         };
         let queue = Rc::clone(&self.queue);
@@ -727,6 +731,14 @@ impl Sched {
             queue.borrow_mut().push_back((None, Action::Brightness));
             Ok(calloop::PostAction::Continue)
         });
+    }
+
+    /// Schedules the timers that the fake monitors of `kachel/brightness` need: a job is done when its timer is due (ADR 0114 as
+    /// amended for M17). A timer of a monitor that has left does nothing.
+    pub(crate) fn schedule_monitor_ticks(&mut self) {
+        for (delay, id) in self.brightness.take_ticks() {
+            self.schedule(delay.max(0), Action::MonitorTick { id });
+        }
     }
 
     /// Schedules a scripted event of the fake niri, and remembers its due time (see `scripted_due`).
@@ -2402,6 +2414,7 @@ impl<'a> Runtime<'a> {
                         self.brightness_answer(listing);
                     }
                     self.monitor_answers(answered);
+                    self.sched.borrow_mut().schedule_monitor_ticks();
                 }
                 Action::Brightness => {
                     let (changed, scan) = self.sched.borrow_mut().brightness.on_wake();
@@ -2423,6 +2436,19 @@ impl<'a> Runtime<'a> {
                         self.brightness_answer(listing);
                     }
                     self.monitor_answers(answered);
+                    self.sched.borrow_mut().schedule_monitor_ticks();
+                }
+                Action::MonitorTick { id } => {
+                    let (answered, changed) = {
+                        let mut sched = self.sched.borrow_mut();
+                        let answered = sched.brightness.tick(id);
+                        (answered, sched.brightness.refresh())
+                    };
+                    if let Some(listing) = changed {
+                        self.brightness_answer(listing);
+                    }
+                    self.monitor_answers(answered);
+                    self.sched.borrow_mut().schedule_monitor_ticks();
                 }
                 // The join of the DRM events (one second, ADR 0114 as amended for M17): the monitors are read again.
                 Action::MonitorScan => {
@@ -2435,6 +2461,7 @@ impl<'a> Runtime<'a> {
                         self.brightness_answer(listing);
                     }
                     self.monitor_answers(answered);
+                    self.sched.borrow_mut().schedule_monitor_ticks();
                 }
                 Action::MonitorAnswers(answered) => self.monitor_answers(answered),
                 Action::LockWake => {

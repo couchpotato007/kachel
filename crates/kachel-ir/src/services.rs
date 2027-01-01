@@ -1451,6 +1451,7 @@ pub fn brightness_op<H: ServiceHost>(
                 sched.brightness_start();
                 let answered =
                     sched.brightness.ask_monitor(&name, level, crate::brightness::monitors::Caller { callback, span });
+                sched.schedule_monitor_ticks();
                 let changed = sched.brightness.refresh().map(|listing| (listing, sched.brightness.cells().to_vec()));
                 (answered, changed)
             };

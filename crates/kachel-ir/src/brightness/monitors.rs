@@ -1,11 +1,14 @@
 //! External monitors over DDC/CI (ADR 0114, amended for M17, #350). `candidates` finds the connected connectors that are not
 //! internal and their I2C bus (from the link `ddc` of the connector, else an `i2c-N` directory below it). `open_port` opens
-//! the device `/dev/i2c-N`: a monitor that is connected and has no device is `NoBus`, one the device refuses is `NotAllowed`.
-//! Each monitor that opens has ONE worker thread (`work`), which runs its reads and writes one after the other; a slow
-//! monitor blocks only its own worker. A write is joined to the latest value: the one in flight ends, then only the newest
+//! the device `/dev/i2c-N`: a monitor that is connected and has no device is `NoBus`, one the device refuses is `NoAccess`.
+//!
+//! Each monitor has one link to its bus, and the same code joins its writes (ADR 0114 as amended, #350). A real bus has a
+//! worker thread of its own (`Link::Thread`): a slow monitor blocks only that thread. A fake monitor has no thread and no wall
+//! clock (`Link::Timed`): each job is done `delay_ms` later on the timers of the event loop, one job after the other. A job is
+//! run by `run_job`, whichever link it takes. A write is joined to the latest value: the one in flight ends, then only the newest
 //! value is sent, and every caller that waited for it is answered with that write's result.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 use std::fs;
 use std::io;
@@ -27,17 +30,17 @@ pub enum External {
     Unknown,
     Ready,
     NoBus,
-    NotAllowed,
+    NoAccess,
 }
 
 impl External {
-    /// The number of the state in the native listing: 0 Unknown, 1 Ready, 2 NoBus, 3 NotAllowed.
+    /// The number of the state in the native listing: 0 Unknown, 1 Ready, 2 NoBus, 3 NoAccess.
     pub fn code(self) -> i64 {
         match self {
             External::Unknown => 0,
             External::Ready => 1,
             External::NoBus => 2,
-            External::NotAllowed => 3,
+            External::NoAccess => 3,
         }
     }
 
@@ -46,7 +49,7 @@ impl External {
         match code {
             1 => External::Ready,
             2 => External::NoBus,
-            3 => External::NotAllowed,
+            3 => External::NoAccess,
             _ => External::Unknown,
         }
     }
@@ -56,7 +59,7 @@ impl External {
 pub const NO_ANSWER_CODE: i64 = 6;
 pub const NO_ANSWER: &str = "the monitor does not answer";
 
-/// Sends a reply of a worker to the loop. The loop's handler runs on its own thread, so this is a channel in the loop.
+/// Sends a reply of a real worker to the loop. The loop's channel is fed from the worker's thread.
 pub type Notify = Arc<dyn Fn(Reply) + Send + Sync>;
 
 /// The way replies reach the loop: a cloneable sink that the workers call (the loop's channel, or a test's list).
@@ -69,14 +72,14 @@ impl fmt::Debug for Sink {
     }
 }
 
-/// A job of a worker: read the level and the maximum, or write a level.
+/// A job of a monitor: read the level and the maximum, or write a level.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Job {
     Get,
     Set(u16),
 }
 
-/// What a worker answers: for the monitor `id` a read (`Got`), or the end of a write (`Set`, the level written or the text).
+/// What a job answers: for the monitor `id` a read (`Got`), or the end of a write (`Set`, the level written or the text).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Answer {
     Got(Result<Vcp, String>),
@@ -133,7 +136,7 @@ fn i2c_of(dir: &Path) -> Option<String> {
     })
 }
 
-/// Opens the bus of a candidate: `dev/i2c-N`. No bus or no device is `NoBus`; a device that the kernel refuses is `NotAllowed`.
+/// Opens the bus of a candidate: `dev/i2c-N`. No bus or no device is `NoBus`; a device that the kernel refuses is `NoAccess`.
 pub fn open_port(dev: &Path, i2c: Option<&str>) -> Result<Dev, External> {
     let Some(i2c) = i2c else {
         return Err(External::NoBus);
@@ -144,14 +147,16 @@ pub fn open_port(dev: &Path, i2c: Option<&str>) -> Result<Dev, External> {
     }
     match Dev::open(&path) {
         Ok(port) => Ok(port),
-        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => Err(External::NotAllowed),
+        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => Err(External::NoAccess),
         Err(_) => Err(External::NoBus),
     }
 }
 
-/// One connected external connector as the scan found it: a bus that answers the program, or why it has none.
+/// One connected external connector as the scan found it: a real bus (a thread), a fake bus (timers, `delay_ms` per job),
+/// or why it has none.
 pub enum Found {
     Port { connector: String, bus: Box<dyn Bus + Send> },
+    Timed { connector: String, bus: Box<dyn Bus + Send>, delay_ms: u64 },
     Missing { connector: String, why: External },
 }
 
@@ -171,17 +176,34 @@ pub struct Answered {
     pub text: String,
 }
 
-/// One monitor on the loop's side: its worker, the value it shows, and the sets that wait for it.
+/// The timed link of a fake monitor: its bus, the time of each job, and the jobs that wait. `running` is true while a job
+/// has its timer.
+pub struct Timed {
+    bus: Box<dyn Bus + Send>,
+    delay_ms: u64,
+    queue: VecDeque<Job>,
+    running: bool,
+}
+
+/// The way a monitor's jobs reach its bus.
+pub enum Link {
+    Thread(mpsc::Sender<Job>),
+    Timed(Timed),
+}
+
+/// One monitor on the loop's side: its link, the value it shows, and the sets that wait for it.
 pub struct Monitor {
     pub id: u64,
     pub connector: String,
-    jobs: mpsc::Sender<Job>,
+    link: Link,
     shown: Option<Vcp>,
     asked: Option<u16>,
     waiting: Vec<Caller>,
     carried: Vec<Caller>,
     in_flight: bool,
     latest: Option<u16>,
+    /// The time of the next timer of a timed link, when a job has just been queued and has none yet.
+    start: Option<i64>,
 }
 
 impl fmt::Debug for Monitor {
@@ -195,24 +217,89 @@ fn no_answer(caller: Caller) -> Answered {
     Answered { caller, tag: 0, code: NO_ANSWER_CODE, text: NO_ANSWER.to_string() }
 }
 
+/// Runs one job on `bus`. A get is one answer. A set is its answer, and a failed write is followed by a read, which tells
+/// whether the monitor is still there.
+pub fn run_job(bus: &mut dyn Bus, job: Job) -> Vec<Answer> {
+    match job {
+        Job::Get => vec![Answer::Got(ddc::get(bus, BRIGHTNESS).map_err(|e| e.to_string()))],
+        Job::Set(level) => match ddc::set(bus, BRIGHTNESS, level) {
+            Ok(()) => vec![Answer::Set(Ok(level))],
+            Err(error) => vec![
+                Answer::Set(Err(error.to_string())),
+                Answer::Got(ddc::get(bus, BRIGHTNESS).map_err(|e| e.to_string())),
+            ],
+        },
+    }
+}
+
 impl Monitor {
-    /// Starts the worker of a monitor and asks it for its level at once.
-    pub fn spawn(id: u64, connector: String, bus: Box<dyn Bus + Send>, notify: Notify) -> Monitor {
-        let (jobs, received) = mpsc::channel();
-        let worker_name = format!("kachel-ddc-{connector}");
-        let _ = jobs.send(Job::Get);
-        let _ = thread::Builder::new().name(worker_name).spawn(move || work(bus, id, received, notify));
+    fn with_link(id: u64, connector: String, link: Link) -> Monitor {
         Monitor {
             id,
             connector,
-            jobs,
+            link,
             shown: None,
             asked: None,
             waiting: Vec::new(),
             carried: Vec::new(),
             in_flight: false,
             latest: None,
+            start: None,
         }
+    }
+
+    /// Starts the worker thread of a real monitor, and asks it for its level at once.
+    pub fn spawn(id: u64, connector: String, bus: Box<dyn Bus + Send>, notify: Notify) -> Monitor {
+        let (jobs, received) = mpsc::channel();
+        let worker_name = format!("kachel-ddc-{connector}");
+        let _ = thread::Builder::new().name(worker_name).spawn(move || work(bus, id, received, notify));
+        let mut monitor = Monitor::with_link(id, connector, Link::Thread(jobs));
+        monitor.send(Job::Get);
+        monitor
+    }
+
+    /// A fake monitor on the timers of the loop: each job takes `delay_ms`, and the first read is queued at once.
+    pub fn spawn_timed(id: u64, connector: String, bus: Box<dyn Bus + Send>, delay_ms: u64) -> Monitor {
+        let timed = Timed { bus, delay_ms, queue: VecDeque::new(), running: false };
+        let mut monitor = Monitor::with_link(id, connector, Link::Timed(timed));
+        monitor.send(Job::Get);
+        monitor
+    }
+
+    /// Sends a job to the bus. On a timed link a job that nothing runs yet gets its timer (`start`).
+    fn send(&mut self, job: Job) -> bool {
+        match &mut self.link {
+            Link::Thread(jobs) => jobs.send(job).is_ok(),
+            Link::Timed(timed) => {
+                timed.queue.push_back(job);
+                if !timed.running {
+                    timed.running = true;
+                    self.start = Some(timed.delay_ms as i64);
+                }
+                true
+            }
+        }
+    }
+
+    /// The job of a timed link whose timer is due: it is run, and the answers come back. The next job gets its timer.
+    fn run_timed(&mut self) -> Option<Vec<Answer>> {
+        let Link::Timed(timed) = &mut self.link else {
+            return None;
+        };
+        if !timed.running {
+            return None;
+        }
+        let Some(job) = timed.queue.pop_front() else {
+            timed.running = false;
+            return None;
+        };
+        let answers = run_job(&mut *timed.bus, job);
+        if timed.queue.is_empty() {
+            timed.running = false;
+        } else {
+            self.start = Some(timed.delay_ms as i64);
+        }
+        Some(answers)
     }
 
     /// The display of the monitor, once it has answered: its value is the level asked for while a set is open.
@@ -245,7 +332,7 @@ impl Monitor {
             return Vec::new();
         };
         self.carried = std::mem::take(&mut self.waiting);
-        if self.jobs.send(Job::Set(level)).is_err() {
+        if !self.send(Job::Set(level)) {
             // The worker is gone: nothing will answer the write, so its callers are answered now.
             self.in_flight = false;
             return std::mem::take(&mut self.carried).into_iter().map(no_answer).collect();
@@ -265,12 +352,7 @@ impl Monitor {
                 if let Some(vcp) = self.shown.as_mut() {
                     vcp.current = level;
                 }
-                answered.extend(carried.into_iter().map(|caller| Answered {
-                    caller,
-                    tag: 1,
-                    code: 0,
-                    text: String::new(),
-                }));
+                answered.extend(carried.into_iter().map(|caller| Answered { caller, tag: 1, code: 0, text: String::new() }));
             }
             Err(_) => answered.extend(carried.into_iter().map(no_answer)),
         }
@@ -281,9 +363,9 @@ impl Monitor {
         answered
     }
 
-    /// Asks the worker to read the monitor again (a change of the connectors, or the first reader).
-    fn read_again(&self) {
-        let _ = self.jobs.send(Job::Get);
+    /// Asks the bus to read the monitor again (a change of the connectors, or the first reader).
+    fn read_again(&mut self) {
+        self.send(Job::Get);
     }
 
     /// Every caller still waiting, answered as a monitor that does not answer.
@@ -294,38 +376,29 @@ impl Monitor {
     }
 }
 
-/// The body of a worker: one job after the other until the monitor is dropped. A failed write is followed by a read, which
-/// tells whether the monitor is still there.
+/// The body of a real worker: one job after the other until the monitor is dropped.
 fn work(mut bus: Box<dyn Bus + Send>, id: u64, jobs: mpsc::Receiver<Job>, notify: Notify) {
     while let Ok(job) = jobs.recv() {
-        match job {
-            Job::Get => {
-                notify(Reply { id, answer: Answer::Got(ddc::get(&mut *bus, BRIGHTNESS).map_err(|e| e.to_string())) })
-            }
-            Job::Set(level) => match ddc::set(&mut *bus, BRIGHTNESS, level) {
-                Ok(()) => notify(Reply { id, answer: Answer::Set(Ok(level)) }),
-                Err(error) => {
-                    notify(Reply { id, answer: Answer::Set(Err(error.to_string())) });
-                    notify(Reply {
-                        id,
-                        answer: Answer::Got(ddc::get(&mut *bus, BRIGHTNESS).map_err(|e| e.to_string())),
-                    });
-                }
-            },
+        for answer in run_job(&mut *bus, job) {
+            notify(Reply { id, answer });
         }
     }
 }
 
-/// The monitors of a run, with what the program may do with them.
+/// The monitors of a run, with what the program may do with them. Every method returns the callers that it answers; the
+/// writes that were done are kept for the fake's log (`take_written`), and the timers that a fake monitor needs are kept for
+/// the loop (`take_ticks`).
 #[derive(Debug, Default)]
 pub struct Monitors {
     map: BTreeMap<String, Monitor>,
     next: u64,
     pub external: External,
+    ticks: Vec<(i64, u64)>,
+    written: Vec<(String, u16)>,
 }
 
 impl Monitors {
-    /// Brings the monitors to the connectors that were found: a new one starts its worker, one that is still there is read
+    /// Brings the monitors to the connectors that were found: a new one starts its bus, one that is still there is read
     /// again, and one that is gone (or has no rights now) leaves the list and gives its callers no answer.
     pub fn sync(&mut self, found: Vec<Found>, notify: &Notify) -> Vec<Answered> {
         let mut external = External::Ready;
@@ -333,13 +406,11 @@ impl Monitors {
         for item in found {
             match item {
                 Found::Port { connector, bus } => {
-                    if let Some(monitor) = self.map.get(&connector) {
-                        monitor.read_again();
-                    } else {
-                        self.next += 1;
-                        let monitor = Monitor::spawn(self.next, connector.clone(), bus, Arc::clone(notify));
-                        self.map.insert(connector.clone(), monitor);
-                    }
+                    self.admit(connector.clone(), |id| Monitor::spawn(id, connector.clone(), bus, Arc::clone(notify)));
+                    keep.push(connector);
+                }
+                Found::Timed { connector, bus, delay_ms } => {
+                    self.admit(connector.clone(), |id| Monitor::spawn_timed(id, connector.clone(), bus, delay_ms));
                     keep.push(connector);
                 }
                 Found::Missing { why, .. } => external = worse(external, why),
@@ -353,45 +424,134 @@ impl Monitors {
                 answered.extend(monitor.give_up());
             }
         }
+        answered.extend(self.settle());
         answered
     }
 
-    /// The reply of a worker: a read shows the monitor (a failed read removes it), a write ends its callers' sets. A write
-    /// that was done is returned with its name and level (the fake logs it).
-    pub fn reply(&mut self, reply: Reply) -> (Vec<Answered>, Option<(String, u16)>) {
+    /// A monitor that is there is read again; a new one is started with `start`.
+    fn admit(&mut self, connector: String, start: impl FnOnce(u64) -> Monitor) {
+        if let Some(monitor) = self.map.get_mut(&connector) {
+            monitor.read_again();
+        } else {
+            self.next += 1;
+            let monitor = start(self.next);
+            self.map.insert(connector, monitor);
+        }
+    }
+
+    /// The timer of a timed monitor is due: its job runs, and the answers are applied.
+    pub fn tick(&mut self, id: u64) -> Vec<Answered> {
+        let mut answered = self.run_tick(id);
+        answered.extend(self.settle());
+        answered
+    }
+
+    /// The reply of a real worker: a read shows the monitor (a failed read removes it), a write ends its callers' sets.
+    pub fn reply(&mut self, reply: Reply) -> Vec<Answered> {
         let Some(connector) = self.map.values().find(|m| m.id == reply.id).map(|m| m.connector.clone()) else {
-            return (Vec::new(), None);
+            return Vec::new();
         };
-        match reply.answer {
+        let mut answered = self.apply(&connector, reply.answer);
+        answered.extend(self.settle());
+        answered
+    }
+
+    /// Runs the job that is due for the monitor `id`, and applies its answers.
+    fn run_tick(&mut self, id: u64) -> Vec<Answered> {
+        let Some((connector, answers)) = self
+            .map
+            .values_mut()
+            .find(|m| m.id == id)
+            .and_then(|m| m.run_timed().map(|answers| (m.connector.clone(), answers)))
+        else {
+            return Vec::new();
+        };
+        let mut answered = Vec::new();
+        for answer in answers {
+            answered.extend(self.apply(&connector, answer));
+        }
+        answered
+    }
+
+    /// One answer of the monitor `connector`: a read shows it (a failed read removes it), a write is kept for the log and ends
+    /// its callers' sets.
+    fn apply(&mut self, connector: &str, answer: Answer) -> Vec<Answered> {
+        match answer {
             Answer::Got(Ok(vcp)) => {
-                if let Some(monitor) = self.map.get_mut(&connector) {
+                if let Some(monitor) = self.map.get_mut(connector) {
                     monitor.shown = Some(vcp);
                 }
-                (Vec::new(), None)
+                Vec::new()
             }
-            Answer::Got(Err(_)) => match self.map.remove(&connector) {
-                Some(mut monitor) => (monitor.give_up(), None),
-                None => (Vec::new(), None),
+            Answer::Got(Err(_)) => match self.map.remove(connector) {
+                Some(mut monitor) => monitor.give_up(),
+                None => Vec::new(),
             },
             Answer::Set(result) => {
-                let written = match &result {
-                    Ok(level) => Some((format!("ddc:{connector}"), *level)),
-                    Err(_) => None,
-                };
-                match self.map.get_mut(&connector) {
-                    Some(monitor) => (monitor.set_done(result), written),
-                    None => (Vec::new(), None),
+                if let (Ok(level), true) = (&result, self.map.contains_key(connector)) {
+                    self.written.push((format!("ddc:{connector}"), *level));
+                }
+                match self.map.get_mut(connector) {
+                    Some(monitor) => monitor.set_done(result),
+                    None => Vec::new(),
                 }
             }
         }
     }
 
-    /// A set of the monitor `name` (`ddc:CONNECTOR`) to `level`, with its caller. None when no such monitor shows.
+    /// Runs the timers that are due now (a job with no delay runs at once, so that the first read is there at the first
+    /// reader), and starts the timers of the jobs that were queued. A timer with a delay stays for the loop.
+    fn settle(&mut self) -> Vec<Answered> {
+        let mut answered = Vec::new();
+        loop {
+            self.collect_starts();
+            let Some(index) = self.ticks.iter().position(|(delay, _)| *delay <= 0) else {
+                break;
+            };
+            let (_, id) = self.ticks.remove(index);
+            answered.extend(self.run_tick(id));
+        }
+        answered
+    }
+
+    /// Moves the timers that monitors asked for into the list of the loop's timers.
+    fn collect_starts(&mut self) {
+        for monitor in self.map.values_mut() {
+            if let Some(delay) = monitor.start.take() {
+                self.ticks.push((delay, monitor.id));
+            }
+        }
+    }
+
+    /// The timers that the loop must schedule: the delay in milliseconds and the monitor's id. They are taken once.
+    pub fn take_ticks(&mut self) -> Vec<(i64, u64)> {
+        self.collect_starts();
+        std::mem::take(&mut self.ticks)
+    }
+
+    /// The writes that were done since the last call: the monitor's name and the level written.
+    pub fn take_written(&mut self) -> Vec<(String, u16)> {
+        std::mem::take(&mut self.written)
+    }
+
+    /// The monitors that show a level, with the level they show (for a reload, which keeps the fake's levels).
+    pub fn levels(&self) -> Vec<(String, u16)> {
+        self.map.values().filter_map(|m| m.shown.map(|vcp| (m.connector.clone(), vcp.current))).collect()
+    }
+
+    /// A set of the monitor `name` (`ddc:CONNECTOR`) to `level`, with its caller. Err with the caller when no such monitor shows.
     pub fn ask(&mut self, name: &str, level: u16, caller: Caller) -> Result<Vec<Answered>, Caller> {
         let connector = name.strip_prefix("ddc:").unwrap_or("");
-        match self.map.get_mut(connector) {
+        let asked = match self.map.get_mut(connector) {
             Some(monitor) if monitor.shown.is_some() => Ok(monitor.ask(level, caller)),
             _ => Err(caller),
+        };
+        match asked {
+            Ok(mut answered) => {
+                answered.extend(self.settle());
+                Ok(answered)
+            }
+            Err(caller) => Err(caller),
         }
     }
 
@@ -407,10 +567,10 @@ impl Monitors {
     }
 }
 
-/// The more serious of two states: NotAllowed above NoBus, NoBus above Ready.
+/// The more serious of two states: NoAccess above NoBus, NoBus above Ready.
 fn worse(a: External, b: External) -> External {
     let rank = |e: External| match e {
-        External::NotAllowed => 3,
+        External::NoAccess => 3,
         External::NoBus => 2,
         External::Ready | External::Unknown => 1,
     };
@@ -470,7 +630,7 @@ mod tests {
     }
 
     #[test]
-    fn a_monitor_without_a_device_is_no_bus_and_a_refused_one_is_not_allowed() {
+    fn a_monitor_without_a_device_is_no_bus_and_a_refused_one_is_no_access() {
         let dev = temp("dev");
         assert_eq!(open_port(&dev, None).err(), Some(External::NoBus), "no bus at all");
         assert_eq!(open_port(&dev, Some("i2c-3")).err(), Some(External::NoBus), "no device file");
@@ -481,8 +641,8 @@ mod tests {
     #[test]
     fn the_rights_are_the_worst_of_the_monitors() {
         assert_eq!(worse(External::Ready, External::NoBus), External::NoBus);
-        assert_eq!(worse(External::NoBus, External::NotAllowed), External::NotAllowed);
-        assert_eq!(worse(External::NotAllowed, External::Ready), External::NotAllowed);
+        assert_eq!(worse(External::NoBus, External::NoAccess), External::NoAccess);
+        assert_eq!(worse(External::NoAccess, External::Ready), External::NoAccess);
         assert_eq!(External::from_code(External::NoBus.code()), External::NoBus);
         assert_eq!(External::from_code(9), External::Unknown);
     }
@@ -492,21 +652,10 @@ mod tests {
 mod join_tests {
     use super::*;
     use crate::brightness::fake::{FakeBus, FakeMonitor};
-    use std::sync::mpsc::{self as std_mpsc, Receiver};
-    use std::time::Duration;
 
-    /// A sink of the workers into a channel of the test.
-    fn sink() -> (Notify, Receiver<Reply>) {
-        let (tx, rx) = std_mpsc::channel();
-        let tx = std::sync::Mutex::new(tx);
-        (
-            Arc::new(move |reply| {
-                if let Ok(tx) = tx.lock() {
-                    let _ = tx.send(reply);
-                }
-            }),
-            rx,
-        )
+    /// A sink that is never read: the timed links do not send replies.
+    fn quiet() -> Notify {
+        Arc::new(|_reply: Reply| {})
     }
 
     fn caller() -> Caller {
@@ -516,75 +665,110 @@ mod join_tests {
         }
     }
 
-    fn port(connector: &str, level: u16, delay_ms: u64, silent: bool) -> Found {
-        let bus = FakeBus::new(FakeMonitor { level, max: 100, silent, delay_ms });
-        Found::Port { connector: connector.to_string(), bus: Box::new(bus) }
+    fn timed(connector: &str, level: u16, delay_ms: u64, silent: bool) -> Found {
+        let bus = FakeBus::new(FakeMonitor { level, max: 100, silent });
+        Found::Timed { connector: connector.to_string(), bus: Box::new(bus), delay_ms }
     }
 
-    /// The next reply of a worker, waited for at most two seconds.
-    fn next(rx: &Receiver<Reply>) -> Reply {
-        rx.recv_timeout(Duration::from_secs(2)).expect("a reply of the worker")
+    /// The id of the monitor of `connector`, for the timers of the test.
+    fn id_of(monitors: &Monitors, connector: &str) -> u64 {
+        monitors.map.get(connector).expect("the monitor").id
     }
 
     #[test]
-    fn a_monitor_shows_its_level_once_it_answers() {
-        let (notify, rx) = sink();
+    fn a_monitor_with_no_delay_shows_its_level_at_the_first_read() {
         let mut monitors = Monitors::default();
-        monitors.sync(vec![port("DP-1", 30, 0, false)], &notify);
-        assert!(monitors.displays().is_empty(), "nothing is listed before the first answer");
-        let (answered, written) = monitors.reply(next(&rx));
-        assert!(answered.is_empty() && written.is_none());
-        let shown = monitors.find("ddc:DP-1").expect("listed");
+        monitors.sync(vec![timed("DP-1", 30, 0, false)], &quiet());
+        let shown = monitors.find("ddc:DP-1").expect("listed at once");
         assert_eq!((shown.brightness, shown.max, shown.output.as_deref()), (30, 100, Some("DP-1")));
+        assert!(monitors.take_ticks().is_empty(), "no timer is left for a monitor with no delay");
         assert_eq!(monitors.external, External::Ready);
     }
 
     #[test]
-    fn a_silent_monitor_is_not_listed() {
-        let (notify, rx) = sink();
+    fn a_slow_monitor_is_listed_when_its_first_read_is_due() {
         let mut monitors = Monitors::default();
-        monitors.sync(vec![port("DP-3", 10, 0, true)], &notify);
-        monitors.reply(next(&rx));
+        monitors.sync(vec![timed("DP-2", 50, 200, false)], &quiet());
+        assert!(monitors.displays().is_empty(), "nothing is listed before the first read is due");
+        let ticks = monitors.take_ticks();
+        assert_eq!(ticks, vec![(200, id_of(&monitors, "DP-2"))]);
+        monitors.tick(ticks[0].1);
+        assert_eq!(monitors.find("ddc:DP-2").map(|d| d.brightness), Some(50));
+    }
+
+    #[test]
+    fn a_silent_monitor_is_not_listed() {
+        let mut monitors = Monitors::default();
+        monitors.sync(vec![timed("DP-3", 10, 0, true)], &quiet());
         assert!(monitors.displays().is_empty(), "a monitor that does not answer is not in the list");
     }
 
     #[test]
     fn writes_are_joined_to_the_latest_value_and_each_caller_gets_the_answer_of_the_write_that_carries_it() {
-        // A slow monitor: every transaction takes 150 ms, so the sets pile up while the first write is in flight.
-        let (notify, rx) = sink();
         let mut monitors = Monitors::default();
-        monitors.sync(vec![port("DP-2", 50, 150, false)], &notify);
-        monitors.reply(next(&rx));
+        monitors.sync(vec![timed("DP-2", 50, 150, false)], &quiet());
+        let id = id_of(&monitors, "DP-2");
+        monitors.tick(id);
+        monitors.take_ticks();
+        // Three sets in a row: the first is sent at once, the two others wait for it.
         let first = monitors.ask("ddc:DP-2", 30, caller()).ok().expect("the monitor shows");
         assert!(first.is_empty(), "the first write is sent, its caller waits");
+        assert_eq!(monitors.take_ticks(), vec![(150, id)], "one timer for the write of 30");
         assert!(monitors.ask("ddc:DP-2", 50, caller()).ok().expect("shows").is_empty());
         assert!(monitors.ask("ddc:DP-2", 70, caller()).ok().expect("shows").is_empty());
+        assert!(monitors.take_ticks().is_empty(), "no timer while the write is in flight");
         assert_eq!(monitors.find("ddc:DP-2").map(|d| d.brightness), Some(70), "the listing shows the value asked for");
         // The write of 30 ends: its caller is answered, and only the newest value (70) is sent next.
-        let (answered, written) = monitors.reply(next(&rx));
-        assert_eq!(written, Some(("ddc:DP-2".to_string(), 30)));
+        let answered = monitors.tick(id);
         assert_eq!(answered.len(), 1, "the first caller gets the answer of its own write");
         assert_eq!(answered[0].tag, 1);
+        assert_eq!(monitors.take_ticks(), vec![(150, id)], "the write of 70 has its timer");
         // The write of 70 ends: the two callers that waited for it are answered with that result; 50 was never sent.
-        let (answered, written) = monitors.reply(next(&rx));
-        assert_eq!(written, Some(("ddc:DP-2".to_string(), 70)));
+        let answered = monitors.tick(id);
         assert_eq!(answered.len(), 2, "the overtaken caller and the newest one get the answer of the write of 70");
         assert!(answered.iter().all(|a| a.tag == 1));
-        assert!(rx.recv_timeout(Duration::from_millis(300)).is_err(), "no write of 50 follows");
+        assert_eq!(monitors.take_written(), vec![("ddc:DP-2".to_string(), 30), ("ddc:DP-2".to_string(), 70)]);
+        assert!(monitors.take_ticks().is_empty(), "no write of 50 follows");
         assert_eq!(monitors.find("ddc:DP-2").map(|d| d.brightness), Some(70), "the value written is shown");
     }
 
     #[test]
-    fn a_monitor_that_leaves_answers_its_callers_with_no_answer() {
-        let (notify, rx) = sink();
+    fn a_quick_monitor_is_set_while_a_slow_one_is_still_writing() {
         let mut monitors = Monitors::default();
-        monitors.sync(vec![port("DP-1", 30, 100, false)], &notify);
-        monitors.reply(next(&rx));
+        monitors.sync(vec![timed("DP-1", 30, 0, false), timed("DP-2", 50, 150, false)], &quiet());
+        let slow = id_of(&monitors, "DP-2");
+        monitors.tick(slow);
+        monitors.take_ticks();
+        assert!(monitors.ask("ddc:DP-2", 60, caller()).ok().expect("shows").is_empty());
+        assert_eq!(monitors.take_ticks(), vec![(150, slow)], "the slow monitor is busy");
+        let answered = monitors.ask("ddc:DP-1", 40, caller()).ok().expect("shows");
+        assert_eq!(answered.len(), 1, "the quick monitor is answered at once");
+        assert_eq!(monitors.find("ddc:DP-1").map(|d| d.brightness), Some(40));
+    }
+
+    #[test]
+    fn a_monitor_that_leaves_answers_its_callers_with_no_answer() {
+        let mut monitors = Monitors::default();
+        monitors.sync(vec![timed("DP-1", 30, 100, false)], &quiet());
+        let id = id_of(&monitors, "DP-1");
+        monitors.tick(id);
+        monitors.take_ticks();
         assert!(monitors.ask("ddc:DP-1", 40, caller()).ok().expect("shows").is_empty());
-        let answered = monitors.sync(vec![], &notify);
+        let answered = monitors.sync(vec![], &quiet());
         assert_eq!(answered.len(), 1, "the waiting caller is answered once");
         assert_eq!((answered[0].tag, answered[0].code), (0, NO_ANSWER_CODE));
         assert_eq!(answered[0].text, NO_ANSWER);
         assert!(monitors.find("ddc:DP-1").is_none());
+        assert!(monitors.tick(id).is_empty(), "a timer of a monitor that left does nothing");
+    }
+
+    #[test]
+    fn a_reply_of_a_real_worker_is_applied_to_its_monitor() {
+        let mut monitors = Monitors::default();
+        monitors.sync(vec![timed("DP-4", 20, 0, false)], &quiet());
+        let id = id_of(&monitors, "DP-4");
+        let answered = monitors.reply(Reply { id, answer: Answer::Got(Ok(Vcp { current: 25, max: 100 })) });
+        assert!(answered.is_empty());
+        assert_eq!(monitors.find("ddc:DP-4").map(|d| d.brightness), Some(25));
     }
 }

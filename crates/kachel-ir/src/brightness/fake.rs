@@ -7,8 +7,6 @@
 use std::io;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::thread;
-use std::time::Duration;
 
 use serde::{Deserialize, Deserializer};
 
@@ -29,7 +27,7 @@ pub struct FakeFile {
     pub refuse: Option<String>,
     #[serde(default)]
     pub events: Vec<FakeEvent>,
-    /// The state of the rights (`external()`): `ready`, `nobus` or `notallowed`; absent means that the run looks at the
+    /// The state of the rights (`external()`): `ready`, `nobus` or `noaccess`; absent means that the run looks at the
     /// monitors of the fake's list (`unknown` is the same as absent).
     #[serde(default)]
     pub external: Option<String>,
@@ -78,9 +76,9 @@ pub fn parse_fake_brightness(text: &str) -> Result<FakeFile, String> {
         serde_json::from_str(text).map_err(|e| format!("the fake brightness file is not valid: {e}"))?;
     check_displays(&file.displays, "").map_err(|why| format!("the fake brightness file: {why}"))?;
     if let Some(state) = &file.external {
-        if !["ready", "nobus", "notallowed", "unknown"].contains(&state.as_str()) {
+        if !["ready", "nobus", "noaccess", "unknown"].contains(&state.as_str()) {
             return Err(format!(
-                "the fake brightness file: external must be ready, nobus, notallowed or unknown, found {state}"
+                "the fake brightness file: external must be ready, nobus, noaccess or unknown, found {state}"
             ));
         }
     }
@@ -139,7 +137,7 @@ pub struct FakeBrightness {
     pub log: Vec<String>,
     /// The file of `--fake-log`: each accepted set is appended to it as well.
     pub log_file: Option<PathBuf>,
-    /// The state of the rights from the file (`ready`, `nobus`, `notallowed`), None for the monitors' own state.
+    /// The state of the rights from the file (`ready`, `nobus`, `noaccess`), None for the monitors' own state.
     pub external: Option<String>,
 }
 
@@ -185,17 +183,17 @@ impl FakeBrightness {
     }
 }
 
-/// The state of a fake monitor: its level and maximum, whether it answers, and the time of each transaction.
+/// The state of a fake monitor: its level and maximum, and whether it answers. Its jobs take the `delay_ms` of its display on
+/// the timers of the loop (`monitors::Timed`), not on a clock of the wall.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FakeMonitor {
     pub level: u16,
     pub max: u16,
     pub silent: bool,
-    pub delay_ms: u64,
 }
 
-/// The bus of a fake monitor: it answers the DDC/CI frames of the brightness (get and set) from its state, after its delay.
-/// A silent monitor fails every transaction.
+/// The bus of a fake monitor: it answers the DDC/CI frames of the brightness (get and set) from its state. A silent monitor
+/// fails every transaction.
 pub struct FakeBus {
     state: Arc<Mutex<FakeMonitor>>,
     answer: Option<Vec<u8>>,
@@ -210,9 +208,6 @@ impl FakeBus {
 impl Bus for FakeBus {
     fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
         let mut state = self.state.lock().expect("the state of a fake monitor");
-        if state.delay_ms > 0 {
-            thread::sleep(Duration::from_millis(state.delay_ms));
-        }
         if state.silent {
             self.answer = None;
             return Err(io::ErrorKind::TimedOut.into());
@@ -248,7 +243,6 @@ pub fn monitor_bus(display: &FakeDisplay) -> FakeBus {
         level: display.brightness.clamp(0, display.max) as u16,
         max: display.max as u16,
         silent: display.silent,
-        delay_ms: display.delay_ms,
     })
 }
 

@@ -73,16 +73,17 @@ its `output` is the connector, and its `levels` is the maximum that the monitor 
 `set` works the same way, and its callback waits for the monitor's answer. Several sets to one monitor are joined: the last value is written, and each
 caller gets the answer of the write that carries its value. A monitor that is asleep or does not answer is not in the list, and a set of it is answered
 with `TimedOut` and the text `the monitor does not answer`. A monitor is read when the program first asks, and when a monitor is plugged or unplugged;
-a change made with the monitor's own buttons shows at the next read.
+a change made with the monitor's own buttons shows at the next read. A real monitor is listed once its first read has answered: `displays()` does not wait
+for a slow monitor, so a program that starts with it may not see it yet.
 
 `external()` says what the machine allows:
 
 - `Ready`: the monitors may be used (also when none is connected).
 - `NoBus`: a monitor is connected, and the machine has no `/dev/i2c-*`. The kernel module `i2c-dev` is not loaded.
-- `NotAllowed`: the `/dev/i2c-*` devices exist, and the user may not open them.
+- `NoAccess`: the `/dev/i2c-*` devices exist, and the user may not open them.
 - `Unknown`: this run has not looked at the monitors (a headless run without `--real brightness`).
 
-To make `NoBus` and `NotAllowed` go away:
+To make `NoBus` and `NoAccess` go away:
 
 - NixOS: `hardware.i2c.enable = true;`, and add the user to the group `i2c`.
 - Other systems: load the module `i2c-dev` (`modprobe i2c-dev`, or a file in `/etc/modules-load.d/`), and give the user access to the devices with the
@@ -117,8 +118,8 @@ end
 ```
 
 `type` is `raw` when a display gives none, and `output` is absent when it is not known. A display with `"type": "ddc"` is an external monitor:
-its `name` must be `ddc:` and its `output`, and `delay_ms` is the time of each transaction (a slow monitor), and `silent: true` is a monitor that does not answer.
-The top-level `external` is `ready`, `nobus`, `notallowed` or `unknown`, and gives the state of the rights. `refuse` makes every set fail as logind does (`logind refused: busy`), and an event can set
+its `name` must be `ddc:` and its `output`, and `delay_ms` is the time of each transaction (a slow monitor, run on the fake clock), and `silent: true` is a monitor that does not answer.
+The top-level `external` is `ready`, `nobus`, `noaccess` or `unknown`, and gives the state of the rights. `refuse` makes every set fail as logind does (`logind refused: busy`), and an event can set
 it again or clear it with `null`. A set is accepted at once: the level changes, and the accepted set is recorded in the fake log
 (`--fake-log FILE`, read with `kachel call` or the inspector as `fake.log service=brightness`), one JSON line each:
 `{"Brightness":{"name":"intel_backlight","level":450}}`. A refused set is not in the log. The events are the script: each replaces

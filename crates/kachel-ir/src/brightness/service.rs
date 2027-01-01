@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use super::fake::{self, FakeBrightness, FakeEvent};
-use super::monitors::{self, Answered, Caller, External, Found, Monitors, Reply, Sink};
+use super::monitors::{self, Answered, Caller, External, Found, Monitors, Notify, Reply, Sink};
 use super::sysfs::{backlight_dir, drm_dir, i2c_dir, level_of, read_displays, sort, Display};
 use super::uevent;
 use crate::signal::NodeId;
@@ -170,8 +170,11 @@ impl Service {
     /// Looks at the external monitors again: the connectors that are found start or are read again, and the ones that are
     /// gone leave the list. Returns the callers that the scan answers (those of a monitor that left).
     pub fn rescan(&mut self) -> Vec<Answered> {
-        let Some(sink) = self.sink.clone() else {
-            return Vec::new();
+        let notify: Notify = match (&self.sink, &self.backend) {
+            (Some(sink), _) => sink.0.clone(),
+            // A fake monitor has no thread, so it needs no sink.
+            (None, Backend::Fake(_)) => Arc::new(|_: Reply| {}),
+            _ => return Vec::new(),
         };
         let found: Vec<Found> = match &self.backend {
             Backend::None => return Vec::new(),
@@ -188,22 +191,44 @@ impl Service {
                 .filter(|d| d.kind == "ddc")
                 .filter_map(|d| {
                     let connector = d.output.clone()?;
-                    Some(Found::Port { connector, bus: Box::new(fake::monitor_bus(d)) })
+                    Some(Found::Timed { connector, bus: Box::new(fake::monitor_bus(d)), delay_ms: d.delay_ms })
                 })
                 .collect(),
         };
-        let answered = self.monitors.sync(found, &sink.0);
+        let answered = self.monitors.sync(found, &notify);
         if let Backend::Fake(fake) = &self.backend {
             if let Some(state) = &fake.external {
                 self.monitors.external = match state.as_str() {
                     "ready" => External::Ready,
                     "nobus" => External::NoBus,
-                    "notallowed" => External::NotAllowed,
+                    "noaccess" => External::NoAccess,
                     _ => External::Unknown,
                 };
             }
         }
+        self.settle(answered)
+    }
+
+    /// The writes that the monitors did since the last call go to the fake's log (a real bus keeps none of them).
+    fn settle(&mut self, answered: Vec<Answered>) -> Vec<Answered> {
+        let written = self.monitors.take_written();
+        if let Backend::Fake(fake) = &mut self.backend {
+            for (name, level) in written {
+                record(fake, &name, i64::from(level));
+            }
+        }
         answered
+    }
+
+    /// The timers that the monitors need: a delay in milliseconds and a monitor's id (the loop schedules them, `tick`).
+    pub fn take_ticks(&mut self) -> Vec<(i64, u64)> {
+        self.monitors.take_ticks()
+    }
+
+    /// The timer of the monitor `id` is due: its job is done, and the answers come back.
+    pub fn tick(&mut self, id: u64) -> Vec<Answered> {
+        let answered = self.monitors.tick(id);
+        self.settle(answered)
     }
 
     /// Whether a scan is due in a moment: true once (the caller schedules it), false while one is pending.
@@ -223,18 +248,15 @@ impl Service {
 
     /// A worker's reply: the monitor shows its level, or its sets end. A write that was done is logged by the fake.
     pub fn reply(&mut self, reply: Reply) -> Vec<Answered> {
-        let (answered, written) = self.monitors.reply(reply);
-        if let (Backend::Fake(fake), Some((name, level))) = (&mut self.backend, written) {
-            record(fake, &name, i64::from(level));
-        }
-        answered
+        let answered = self.monitors.reply(reply);
+        self.settle(answered)
     }
 
     /// A set of the external monitor `name` to `level`, with the caller that waits for it. A monitor that has left answers
     /// the caller at once.
     pub fn ask_monitor(&mut self, name: &str, level: i64, caller: Caller) -> Vec<Answered> {
         match self.monitors.ask(name, level as u16, caller) {
-            Ok(answered) => answered,
+            Ok(answered) => self.settle(answered),
             Err(caller) => vec![Answered { caller, tag: 0, code: 4, text: missing(name) }],
         }
     }
@@ -366,7 +388,17 @@ impl Service {
         match &self.backend {
             Backend::None => Backend::None,
             Backend::Real(real) => Backend::Real(Real::in_dirs(real.dir.clone(), real.drm.clone(), real.dev.clone())),
-            Backend::Fake(fake) => Backend::Fake(FakeBrightness { events: waiting, ..fake.clone() }),
+            Backend::Fake(fake) => {
+                // A reload keeps the levels that the fake monitors have; their jobs that wait are not answered (the old program's).
+                let mut next = FakeBrightness { events: waiting, ..fake.clone() };
+                for (connector, level) in self.monitors.levels() {
+                    let name = format!("ddc:{connector}");
+                    if let Some(display) = next.displays.iter_mut().find(|d| d.name == name) {
+                        display.brightness = i64::from(level);
+                    }
+                }
+                Backend::Fake(next)
+            }
         }
     }
 

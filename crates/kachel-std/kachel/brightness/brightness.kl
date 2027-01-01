@@ -14,13 +14,13 @@ pub type Display = {name: string, value: float, levels: int, output: Option[stri
 
 --- The state of the rights for the external monitors (ADR 0114 as amended for M17): `Unknown` when this run has not looked at
 --- them (a headless run without `--real brightness`), `Ready` when they may be used (also when none is connected), `NoBus` when a
---- monitor is connected and the machine has no `/dev/i2c-*` (the kernel module `i2c-dev` is not loaded), and `NotAllowed` when
+--- monitor is connected and the machine has no `/dev/i2c-*` (the kernel module `i2c-dev` is not loaded), and `NoAccess` when
 --- the device may not be opened. The guide (`kachel doc guide brightness`) says what each needs.
 pub enum External
   Unknown
   Ready
   NoBus
-  NotAllowed
+  NoAccess
 end
 
 --- The state of the rights of the external monitors, see `External`.
@@ -29,7 +29,7 @@ pub fn external(): External
 end
 
 fn external_of(code: int): External
-  if code == 1 then Ready elseif code == 2 then NoBus elseif code == 3 then External.NotAllowed else Unknown end
+  if code == 1 then Ready elseif code == 2 then NoBus elseif code == 3 then NoAccess else Unknown end
 end
 
 --- Why a set failed (ADR 0121): `Missing` (no logind on the system bus), `NotAllowed` (logind or the system's permissions refuse),
@@ -111,7 +111,7 @@ end
 fn kind_of(f: dbus.Failure): Kind
   match f
     dbus.Missing => Missing
-    dbus.NotAllowed => Kind.NotAllowed
+    dbus.NotAllowed => NotAllowed
     dbus.TimedOut => TimedOut
     dbus.Refused => Refused
   end
