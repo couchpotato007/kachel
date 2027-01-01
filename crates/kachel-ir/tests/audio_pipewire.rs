@@ -699,14 +699,19 @@ fn alive(pid: i32) -> bool {
 /// `/.wireplumber-wrapped`) and whose environment has the runtime directory of the setup. Walks `/proc`: the devshell has no `pgrep`.
 fn wireplumber_pid(dir: &Path) -> Option<i32> {
     let wanted = format!("XDG_RUNTIME_DIR={}", dir.join("run").display());
-    std::fs::read_dir("/proc").ok()?.filter_map(|entry| entry.ok()?.file_name().to_str()?.parse::<i32>().ok()).find(|&pid| {
-        let comm = std::fs::read_to_string(format!("/proc/{pid}/comm")).unwrap_or_default();
-        let exe = std::fs::read_link(format!("/proc/{pid}/exe")).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-        let named = comm.trim() == "wireplumber" || exe.ends_with("/wireplumber") || exe.ends_with("/.wireplumber-wrapped");
-        named
-            && std::fs::read(format!("/proc/{pid}/environ"))
-                .is_ok_and(|env| env.split(|&b| b == 0).any(|var| var == wanted.as_bytes()))
-    })
+    std::fs::read_dir("/proc").ok()?.filter_map(|entry| entry.ok()?.file_name().to_str()?.parse::<i32>().ok()).find(
+        |&pid| {
+            let comm = std::fs::read_to_string(format!("/proc/{pid}/comm")).unwrap_or_default();
+            let exe = std::fs::read_link(format!("/proc/{pid}/exe"))
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let named =
+                comm.trim() == "wireplumber" || exe.ends_with("/wireplumber") || exe.ends_with("/.wireplumber-wrapped");
+            named
+                && std::fs::read(format!("/proc/{pid}/environ"))
+                    .is_ok_and(|env| env.split(|&b| b == 0).any(|var| var == wanted.as_bytes()))
+        },
+    )
 }
 
 /// WirePlumber is stopped and started again: the devices are listed again. Whether a volume that was set comes back is a
@@ -1185,4 +1190,182 @@ fn a_killed_pipewire_empties_the_cards_the_ports_the_streams_and_the_wants() {
     assert!(gone.cards.is_empty() && gone.devices.is_empty() && gone.streams.is_empty(), "{gone:?}");
     assert_eq!(audio.set_profile(card_id, 1), Err("PipeWire is not connected".to_string()));
     drop(player);
+}
+
+// The spectrum (#355): a reader is a channel of frames that a small event loop of the test reads.
+
+/// A reader of the spectrum: the frames of the thread, read by an event loop of the test.
+struct Reader {
+    key: u64,
+    events: calloop::EventLoop<'static, Vec<kachel_ir::audio::SpectrumFrame>>,
+    frames: Vec<kachel_ir::audio::SpectrumFrame>,
+}
+
+impl Reader {
+    /// Starts a reader of `bands` bands at `rate` a second on the running thread.
+    fn start(audio: &Audio, bands: usize, rate: u32) -> Reader {
+        let (sender, receiver) = calloop::channel::channel::<kachel_ir::audio::SpectrumFrame>();
+        let events = calloop::EventLoop::try_new().expect("an event loop");
+        events
+            .handle()
+            .insert_source(receiver, |event, _, frames: &mut Vec<kachel_ir::audio::SpectrumFrame>| {
+                if let calloop::channel::Event::Msg(frame) = event {
+                    frames.push(frame);
+                }
+            })
+            .expect("the channel is a source of the loop");
+        let key = audio.spectrum_listen(bands, rate, sender);
+        Reader { key, events, frames: Vec::new() }
+    }
+
+    /// Reads the frames that come in for up to `wait`, and keeps the newest one only.
+    fn pump(&mut self, wait: Duration) {
+        self.events.dispatch(Some(wait), &mut self.frames).expect("the event loop runs");
+        if let Some(newest) = self.frames.pop() {
+            self.frames.clear();
+            self.frames.push(newest);
+        }
+    }
+
+    /// The newest values, once `check` holds for them; panics with `what` after 10 seconds.
+    fn values_where(&mut self, what: &str, check: impl Fn(&[f64]) -> bool) -> Vec<f64> {
+        let deadline = Instant::now() + LIMIT;
+        loop {
+            self.pump(Duration::from_millis(50));
+            if let Some(frame) = self.frames.last() {
+                if check(&frame.values) {
+                    return frame.values.clone();
+                }
+            }
+            let last = self.frames.last().map(|f| f.values.clone());
+            assert!(Instant::now() < deadline, "waited 10 s for {what}; the last values were {last:?}");
+        }
+    }
+}
+
+/// A raw file of 32-bit floats at 48 kHz, mono: a sine of `hz` at `amplitude` for `seconds`.
+fn tone_file(dir: &Path, hz: f64, amplitude: f64, seconds: f64) -> PathBuf {
+    let path = dir.join(format!("tone-{hz}.raw"));
+    let mut bytes = Vec::new();
+    for i in 0..(seconds * 48_000.0) as usize {
+        let sample = amplitude * (2.0 * std::f64::consts::PI * hz * i as f64 / 48_000.0).sin();
+        bytes.extend((sample as f32).to_le_bytes());
+    }
+    std::fs::write(&path, bytes).expect("the tone file is written");
+    path
+}
+
+/// A `pw-cat` that plays the raw tone file to the default output, until it ends or is dropped.
+fn tone_play(file: &Path) -> KillOnDrop {
+    KillOnDrop(
+        Command::new("pw-cat")
+            .args(["-p", "--raw", "--format", "f32", "--rate", "48000", "--channels", "1"])
+            .arg(r#"-P { media.name="Tone" application.name="Tone" }"#)
+            .arg(file)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("pw-cat runs"),
+    )
+}
+
+/// The ids of the nodes that `pw-dump` shows under the name of the spectrum's stream.
+fn spectrum_nodes() -> Vec<u32> {
+    pw_dump()
+        .as_array()
+        .expect("pw-dump prints a list")
+        .iter()
+        .filter(|o| o["info"]["props"]["node.name"] == "kachel-spectrum")
+        .filter_map(|o| o["id"].as_u64().map(|id| id as u32))
+        .collect()
+}
+
+/// A tone of 1000 Hz is in its band of the spectrum, the band is the loudest one, and the values fall to zero when it ends.
+#[test]
+fn a_tone_is_in_its_band_and_the_values_come_to_rest() {
+    let _serial = serial();
+    let dir = scenario_dir("pw-spectrum-tone");
+    let _setup = Setup::start(&dir);
+    let audio = Audio::new().expect("the service");
+    audio.ensure_started().expect("the thread");
+    listing_where(&audio, "the three devices", |l| l.connected && l.devices.len() == 3);
+    let tone = tone_file(&dir, 1000.0, 0.5, 4.0);
+    let mut reader = Reader::start(&audio, 8, 30);
+    let _play = tone_play(&tone);
+    let wanted = kachel_ir::audio::spectrum::band_edges(8)
+        .windows(2)
+        .position(|edge| 1000.0 >= edge[0] && 1000.0 < edge[1])
+        .expect("1000 Hz is in a band");
+    let values = reader.values_where("the tone to be the loudest band", |v| {
+        v.iter().enumerate().all(|(b, level)| b == wanted || *level < v[wanted]) && v[wanted] > 0.5
+    });
+    assert!(values[wanted] > 0.5, "the tone is in band {wanted}: {values:?}");
+    drop(_play);
+    // After the tone ends the values fall at 2.0 a second: from about one to zero in under a second.
+    reader.values_where("the values to come to rest at zero", |v| v.iter().all(|level| *level == 0.0));
+}
+
+/// The stream of the spectrum exists while a reader does, and it goes within a second after the last one.
+#[test]
+fn the_spectrum_stream_exists_only_while_a_reader_does() {
+    let _serial = serial();
+    let dir = scenario_dir("pw-spectrum-reader");
+    let _setup = Setup::start(&dir);
+    let audio = Audio::new().expect("the service");
+    audio.ensure_started().expect("the thread");
+    listing_where(&audio, "the three devices", |l| l.connected && l.devices.len() == 3);
+    assert!(spectrum_nodes().is_empty(), "no stream before the first reader: {:?}", spectrum_nodes());
+    let mut reader = Reader::start(&audio, 4, 10);
+    wait_until("the stream of the spectrum to exist", || !spectrum_nodes().is_empty());
+    // Silence sends no frame (the values are zero already, as the cell of a program starts with them): the reader only runs.
+    reader.pump(Duration::from_millis(200));
+    audio.spectrum_unlisten(reader.key);
+    let ended = Instant::now();
+    wait_until("the stream of the spectrum to end", || spectrum_nodes().is_empty());
+    assert!(ended.elapsed() < Duration::from_secs(2), "the stream ended after {:?}", ended.elapsed());
+}
+
+/// Kachel's own stream is not listed as a stream of a program, while the reader runs.
+#[test]
+fn the_spectrum_stream_is_not_listed() {
+    let _serial = serial();
+    let dir = scenario_dir("pw-spectrum-listed");
+    let _setup = Setup::start(&dir);
+    let audio = Audio::new().expect("the service");
+    audio.ensure_started().expect("the thread");
+    listing_where(&audio, "the three devices", |l| l.connected && l.devices.len() == 3);
+    let mut reader = Reader::start(&audio, 4, 10);
+    wait_until("the stream of the spectrum to exist", || !spectrum_nodes().is_empty());
+    // Silence sends no frame (the values are zero already, as the cell of a program starts with them): the reader only runs.
+    reader.pump(Duration::from_millis(200));
+    let own = spectrum_nodes();
+    // The thread learns the node of its own stream a turn later than PipeWire lists it: the lists are checked within 10 s.
+    let listing = listing_where(&audio, "the own stream to be left out of the streams", |l| {
+        l.streams.iter().all(|s| !own.contains(&s.id))
+    });
+    assert!(listing.streams.iter().all(|s| !own.contains(&s.id)), "the own stream {own:?} is listed");
+    audio.spectrum_unlisten(reader.key);
+}
+
+/// The values go on after the default output is changed: the stream follows the default, as the playing stream does.
+#[test]
+fn the_spectrum_follows_a_new_default_output() {
+    let _serial = serial();
+    let dir = scenario_dir("pw-spectrum-default");
+    let _setup = Setup::start(&dir);
+    let audio = Audio::new().expect("the service");
+    audio.ensure_started().expect("the thread");
+    let headphones = id_of(&audio, "headphones");
+    let tone = tone_file(&dir, 440.0, 0.5, 30.0);
+    let mut reader = Reader::start(&audio, 8, 30);
+    let _play = tone_play(&tone);
+    let wanted = kachel_ir::audio::spectrum::band_edges(8)
+        .windows(2)
+        .position(|edge| 440.0 >= edge[0] && 440.0 < edge[1])
+        .expect("440 Hz is in a band");
+    reader.values_where("the tone before the change", |v| v[wanted] > 0.5);
+    audio.set_default(headphones).expect("the default output is set");
+    wait_until("the headphones to be the default output", || default_is("@DEFAULT_AUDIO_SINK@", headphones));
+    reader.values_where("the tone after the change", |v| v[wanted] > 0.5);
 }

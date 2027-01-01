@@ -957,6 +957,9 @@ Integration branch `m16-system-services`, one ticket after another.
 - The tickets of M17 are #337 (M17-01) and #338 to #356 (M17-02 to M17-20), sub-issues of #334 with native "blocked by" dependencies.
 - M17 in progress:
   - #338 is done (branch `m17-338`): the clock follows the zone of the system (ADR 0025, "Built (#338)"): without `TZ` the zone of `/etc/localtime` is used, and a change of it reaches every shown time while the run goes on. `TZ` comes first; the guide `docs/guides/services.md` says how it is now.
+  - #355 (branch `m17-355`): `kachel/audio` gives the spectrum of the default output, `spectrum(bands, rate)` (ADR 0113, "Built (#355): the spectrum"):
+    measured only while a program reads it, and read by the sample bar's sound panel while it is open. Golden `inspect/audio_spectrum`; PipeWire tests
+    in `crates/kachel-ir/tests/audio_pipewire.rs`. Measured cost about 1.1 % of one core with 24 bands at 30 a second (headless, one run).
 - Next: #337, which most others wait for. M18 (#335) is still a draft for a grilling session with the user.
 - Done: #329 (branch `m16-329`): WireGuard and OpenVPN (ADR 0121 "Built (#329)", ADR 0122 "Built (#329): the secrets of a save"). `kachel/network`
   reads a WireGuard file as NetworkManager does, adds, reads and saves WireGuard connections, and imports an OpenVPN file through the service
