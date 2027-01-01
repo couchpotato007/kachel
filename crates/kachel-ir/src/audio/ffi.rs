@@ -119,9 +119,39 @@ pub struct NodeEvents {
 #[repr(C)]
 pub struct DeviceEvents {
     pub version: u32,
-    pub info: *const c_void,
+    pub info: Option<unsafe extern "C" fn(*mut c_void, *const DeviceInfo)>,
     pub param: Option<unsafe extern "C" fn(*mut c_void, c_int, u32, u32, u32, *const SpaPod)>,
 }
+
+/// `struct pw_device_info` (`pipewire/device.h`): the id, the changed fields, the properties and the params a device has.
+#[repr(C)]
+pub struct DeviceInfo {
+    pub id: u32,
+    pub change_mask: u64,
+    pub props: *const SpaDict,
+    pub params: *const SpaParamInfo,
+    pub n_params: u32,
+}
+
+/// `struct spa_param_info` (`spa/param/param.h`): a param's id and its flags (`SPA_PARAM_INFO_READ`, `_WRITE`, `_SERIAL`).
+#[repr(C)]
+pub struct SpaParamInfo {
+    pub id: u32,
+    pub flags: u32,
+    pub user: u32,
+    pub seq: c_int,
+    pub padding: [u32; 4],
+}
+
+/// `SPA_PARAM_INFO_READ`: the param can be enumerated.
+pub const PARAM_INFO_READ: u32 = 1 << 1;
+/// `SPA_PARAM_INFO_SERIAL`: the serial of the param changed (it toggles with each change).
+#[cfg(test)]
+pub const PARAM_INFO_SERIAL: u32 = 1 << 0;
+/// `SPA_DEVICE_CHANGE_MASK_PROPS` of a device info (`PW_DEVICE_CHANGE_MASK_PROPS` is the same bit).
+pub const DEVICE_CHANGE_PROPS: u64 = 1 << 0;
+/// `PW_DEVICE_CHANGE_MASK_PARAMS` of a device info: the params changed (their flags are in the info).
+pub const DEVICE_CHANGE_PARAMS: u64 = 1 << 1;
 
 /// `struct pw_metadata_events`.
 #[repr(C)]
@@ -193,7 +223,7 @@ pub struct DeviceMethods {
     pub version: u32,
     pub add_listener: unsafe extern "C" fn(*mut c_void, *mut SpaHook, *const DeviceEvents, *mut c_void) -> c_int,
     pub subscribe_params: unsafe extern "C" fn(*mut c_void, *mut u32, u32) -> c_int,
-    pub enum_params: *const c_void,
+    pub enum_params: unsafe extern "C" fn(*mut c_void, c_int, u32, u32, u32, *const SpaPod) -> c_int,
     pub set_param: unsafe extern "C" fn(*mut c_void, u32, u32, *const SpaPod) -> c_int,
 }
 
@@ -251,6 +281,12 @@ const _: () = {
     assert!(size_of::<DeviceEvents>() == 24);
     assert!(offset_of!(DeviceEvents, info) == 8);
     assert!(offset_of!(DeviceEvents, param) == 16);
+    assert!(size_of::<DeviceInfo>() == 40);
+    assert!(offset_of!(DeviceInfo, change_mask) == 8);
+    assert!(offset_of!(DeviceInfo, params) == 24);
+    assert!(offset_of!(DeviceInfo, n_params) == 32);
+    assert!(size_of::<SpaParamInfo>() == 32);
+    assert!(offset_of!(SpaParamInfo, flags) == 4);
     assert!(size_of::<DeviceMethods>() == 40);
     assert!(offset_of!(DeviceMethods, add_listener) == 8);
     assert!(offset_of!(DeviceMethods, subscribe_params) == 16);
@@ -282,6 +318,12 @@ pub const VERSION_METADATA: u32 = 3;
 pub const VERSION_DEVICE: u32 = 3;
 /// `SPA_PARAM_Route` (`spa/param/param.h`): the routes of a device, as `SPA_TYPE_OBJECT_ParamRoute`.
 pub const PARAM_ROUTE: u32 = 13;
+/// `SPA_PARAM_EnumRoute` (`spa/param/param.h`): the routes a device can take, for its ports.
+pub const PARAM_ENUM_ROUTE: u32 = 12;
+/// `SPA_PARAM_Profile` (`spa/param/param.h`): the active profile of a card.
+pub const PARAM_PROFILE: u32 = 9;
+/// `SPA_PARAM_EnumProfile` (`spa/param/param.h`): the profiles of a card.
+pub const PARAM_ENUM_PROFILE: u32 = 8;
 
 type ThreadLoopNew = unsafe extern "C" fn(*const c_char, *const SpaDict) -> *mut c_void;
 type ThreadLoopOp = unsafe extern "C" fn(*mut c_void);
@@ -478,13 +520,21 @@ pub unsafe fn device_add_listener(
     ((*(funcs as *const DeviceMethods)).add_listener)(object, hook, events, data)
 }
 
-/// `pw_device_subscribe_params`: the device sends the params of `ids` (here [`PARAM_ROUTE`]) as param events.
+/// `pw_device_enum_params`: asks a device for its params of `id`, from `start`, at most `num`; the answers come as `param`
+/// events with `seq`, and a sync after them says that they are all there.
 ///
 /// # Safety
-/// As [`node_subscribe_params`], for a device proxy.
-pub unsafe fn device_subscribe_params(object: *mut c_void, ids: *mut u32, n: u32) -> c_int {
+/// As [`interface`]; `filter` is null or a POD that stays valid during the call.
+pub unsafe fn device_enum_params(
+    object: *mut c_void,
+    seq: c_int,
+    id: u32,
+    start: u32,
+    num: u32,
+    filter: *const SpaPod,
+) -> c_int {
     let (object, funcs) = interface(object);
-    ((*(funcs as *const DeviceMethods)).subscribe_params)(object, ids, n)
+    ((*(funcs as *const DeviceMethods)).enum_params)(object, seq, id, start, num, filter)
 }
 
 /// `pw_device_set_param`: sets a param of a device (the route, [`PARAM_ROUTE`]); `flags` is passed on as given.

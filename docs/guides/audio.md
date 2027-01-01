@@ -142,6 +142,173 @@ is E0010. A run that is not headless and has no fake connects to PipeWire by its
 its existence means "ready"; the tests of `kachel-cli` (`nested_niri`) run against it. A program that runs against it
 with `--real audio` shows the three devices, and a volume set with `wpctl` shows in the next reading.
 
+## Cards and profiles
+
+`cards()` lists the cards of the sound server by title, then id. A card is listed also when it is off: its profile is "off",
+and then none of its devices is listed. `card_of(device)` gives the card of an output or a microphone, and `None` for a
+virtual one. The codec of a headset is a profile of its card: a card offers its `profiles`, and `profile` is the index of the
+active one (`None` while PipeWire has not said it; a card that is off has the profile named "off"). An unavailable profile is one that PipeWire says is not available (`available`
+is `false`); it can be chosen all the same.
+
+```kachel check
+import "kachel/audio"
+import "std/array"
+
+pub fn main()
+  let off = array.filter(audio.cards(), fn(c)
+    array.any(c.profiles, fn(p) p.name == "off" and c.profile == Some(p.index) end)
+  end)
+  print("{len(off)} cards are off")
+end
+```
+
+`set_profile(card, profile)` chooses a profile and answers `Ok(())` or an `Err`. The choice is shown at once, and it stays
+shown until PipeWire reports it, at most five seconds (a headset needs seconds to change its codec). The session manager
+(WirePlumber) may choose another profile than the one set, for example when the chosen one is not available: the reading
+then shows the profile that PipeWire reports, not the one that was asked for.
+
+```kachel check
+import "kachel/audio"
+
+pub fn main()
+  match audio.set_profile(30, 2)
+    Ok(_) => print("chosen")
+    Err(reason) => print(reason)
+  end
+end
+```
+
+The errors, in the order of the checks: `PipeWire is not connected`, `there is no card with the id 7`, `the card 30 has no
+profile 4`.
+
+## Ports
+
+`ports(device)` lists the ports of an output or a microphone in PipeWire's order: a jack or an output of the card, with its
+`index`, `name`, `title`, `plug` (`Plugged`, `Unplugged` or `Unknown`, as PipeWire says) and `chosen`. A device without
+ports gives an empty list. `set_port(device, port)` chooses a port. A port can be chosen while it is unplugged, and a chosen
+port may be unplugged; the reading keeps it chosen.
+
+```kachel check
+import "kachel/audio"
+
+fn plug_text(p: audio.Port): string
+  match p.plug
+    audio.Plugged => "plugged in"
+    audio.Unplugged => "not plugged in"
+    audio.Unknown => "unknown"
+  end
+end
+
+pub fn main()
+  for p in audio.ports(40) do
+    print("{p.title}: {plug_text(p)}")
+  end
+end
+```
+
+The errors: `PipeWire is not connected`, `there is no device with the id 7`, `the device 40 has no port 3`.
+
+## Balance
+
+`balance(device)` is the balance of an output or a microphone: -1.0 is all left, 0.0 is even and 1.0 is all right. It is
+`None` when the device has no left and no right channel (a mono device). The balance is the ratio of the two sides, each the
+cube root of its loudest channel, as a volume is. The left and the right sides are groups of channels: front, side, rear
+and their like; other channels (the centre, the LFE, a mono channel) count for neither side.
+
+`set_balance(device, balance)` sets it. A balance outside -1.0 to 1.0 is held to that range, without an error. The side that
+is turned down keeps the channels' ratio inside it; the other side keeps its level. Setting a balance at a volume of zero
+changes nothing that is sent: it is shown at once and it stays shown, and the next volume that is set keeps it.
+
+```kachel check
+import "kachel/audio"
+
+pub fn main()
+  match audio.set_balance(40, -0.5)
+    Ok(_) => print("balance set")
+    Err(reason) => print(reason)
+  end
+end
+```
+
+The errors: `the balance is not a number`, and `the device 50 has no left and right channel` for a mono device.
+
+A volume is the volume of the loudest channel. After a balance, a volume keeps the balance, so a volume of 1.0 on a device
+that is balanced to the right reads 1.0 on the right channels and less on the left.
+
+## The device of a stream
+
+`stream_device(stream)` gives the output that a playing stream plays on, or the microphone that a recording one records from,
+as it is now; `None` when it has none. `follows_default(stream)` is `true` while no device was chosen for it.
+`set_stream_device(stream, device)` chooses one (`Some(id)`), and `None` makes the stream follow the default again. A stream
+that listens takes its output from the device it listens to, so its device cannot be set.
+
+```kachel check
+import "kachel/audio"
+
+pub fn main()
+  let mode = if audio.follows_default(70) then "follows the default" else "is fixed" end
+  match audio.stream_device(70)
+    Some(d) => print("{d.title}, {mode}")
+    None => print("no device, {mode}")
+  end
+  match audio.set_stream_device(70, None)
+    Ok(_) => print("follows the default again")
+    Err(reason) => print(reason)
+  end
+end
+```
+
+The errors: `there is no stream with the id 7`, `the stream 70 listens to an output: its device cannot be set`, `the stream 70 plays: it takes an output`, `the stream 71 records: it takes a microphone`.
+
+## Cards, ports, balance and stream devices on the fake
+
+The fake file of `--fake audio=FILE` takes them as well. A card has an `id`, a `name`, a `title` (optional), the active
+`profile` (optional, an index) and its `profiles`, each with an `index`, a `name`, a `title` and `available` (default true).
+An output or a microphone may name its `card`, and `profiles` (then it is listed only while its card has one of them active),
+its `ports` (`index`, `name`, `title`, `plugged` as `"yes"`, `"no"` or `"unknown"`), the chosen `port`, its `balance` (and
+`"mono": true` for a device without one). A stream may name its `device`; without one it follows the default. A file that
+names an id that does not exist, or a balance outside -1 to 1, is refused with E0513. This is the file of the golden case
+`tests/golden/inspect/bar_sound_cards`, which runs the actions below:
+
+```json
+{
+  "cards": [
+    {"id": 30, "name": "headset", "title": "Headset card", "profile": 1,
+     "profiles": [{"index": 0, "name": "off", "title": "Off"}, {"index": 1, "name": "analog", "title": "Analog"},
+                  {"index": 2, "name": "hfp", "title": "Headset", "available": false}]},
+    {"id": 31, "name": "usb", "title": "USB card", "profile": 0,
+     "profiles": [{"index": 0, "name": "off", "title": "Off"}, {"index": 1, "name": "pro", "title": "Pro audio"}]}
+  ],
+  "devices": [
+    {"id": 40, "name": "speakers", "title": "Speakers", "volume": 0.4},
+    {"id": 41, "name": "headset-out", "title": "Headset", "volume": 0.6, "default": true, "card": 30,
+     "ports": [{"index": 0, "name": "analog-output", "title": "Analog output", "plugged": "yes"},
+               {"index": 1, "name": "headphones", "title": "Headphones", "plugged": "no"}],
+     "port": 0, "balance": 0.5},
+    {"id": 44, "name": "usb-out", "title": "USB out", "volume": 0.3, "card": 31, "profiles": [1]},
+    {"id": 50, "name": "mic", "title": "Microphone", "input": true, "volume": 0.8, "default": true}
+  ],
+  "streams": [
+    {"id": 70, "app": "Firefox", "binary": "firefox", "icon": "firefox", "volume": 0.5, "device": 40}
+  ]
+}
+```
+
+Each accepted action is one line of the fake log (`--fake-log FILE`, or `fake.log service=audio` in the inspector). The
+actions of this section log as:
+
+```
+{"AudioPort":{"id":41,"port":1}}
+{"AudioProfile":{"card":30,"profile":2}}
+{"AudioProfile":{"card":31,"profile":1}}
+{"AudioBalance":{"id":41,"balance":-0.5}}
+{"AudioStreamDevice":{"id":70,"device":44}}
+{"AudioStreamDevice":{"id":70,"device":null}}
+```
+
+A balance set by a drag logs at each move and at its release. A stream moved to the next output of the list, where the
+outputs are listed by title: from Speakers the next one is USB out.
+
 ## In the sample bar
 
 The sample bar (`examples/bar/sound.kl`, #289) shows the volume of the default output left of the bell: a speaker (one wave

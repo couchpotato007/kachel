@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use calloop::channel::Sender;
 
 use super::fake::{FakeAudio, FakeEvent};
+use super::model::{check_route, CardsView, Route};
 use super::{Audio, Listing};
 use crate::signal::NodeId;
 
@@ -22,6 +23,11 @@ pub enum Setting {
 
 /// The error of a set while PipeWire is away (or no backend answers).
 const NOT_CONNECTED: &str = "PipeWire is not connected";
+
+/// The id of a checked route's value: `check_route` has found it in the listing, so it is a valid id.
+fn id_of(value: i64) -> Result<u32, String> {
+    u32::try_from(value).map_err(|_| format!("there is no id {value}"))
+}
 
 /// How long a headless run waits for the first connection before it shows the listing as it is (the wait is for a
 /// deterministic first frame). A missing library ends the wait at once, with its warning; a PipeWire that does not
@@ -45,12 +51,22 @@ pub struct Service {
     headless: bool,
     listening: bool,
     cells: Vec<NodeId>,
+    card_cells: Vec<NodeId>,
+    last_cards: Option<CardsView>,
 }
 
 impl Service {
     /// A run's service with no backend yet (`set_backend`). Its listings go to `sender`, which the event loop reads.
     pub fn new(sender: Sender<Listing>, headless: bool) -> Service {
-        Service { backend: Backend::None, sender, headless, listening: false, cells: Vec::new() }
+        Service {
+            backend: Backend::None,
+            sender,
+            headless,
+            listening: false,
+            cells: Vec::new(),
+            card_cells: Vec::new(),
+            last_cards: None,
+        }
     }
 
     /// Chooses the backend of the run.
@@ -137,11 +153,55 @@ impl Service {
         }
     }
 
+    /// Sets a card's profile, a device's port or balance, or a stream's device (`route`), after the checks of `check_route` on
+    /// the listing as it is now. The fake applies it. The real thread sends all of them (ADR 0113, #330).
+    pub fn route(&mut self, route: Route) -> Result<(), String> {
+        match &mut self.backend {
+            Backend::None => Err(NOT_CONNECTED.to_string()),
+            Backend::Real(audio) => {
+                check_route(&audio.listing(), &route)?;
+                match route {
+                    Route::Profile { card, profile } => audio.set_profile(id_of(card)?, id_of(profile)?),
+                    Route::Port { device, port } => audio.set_port(id_of(device)?, id_of(port)?),
+                    Route::Balance { device, balance } => audio.set_balance(id_of(device)?, balance),
+                    Route::StreamDevice { stream, device } => {
+                        let device = device.map(id_of).transpose()?;
+                        audio.set_stream_device(id_of(stream)?, device)
+                    }
+                }
+            }
+            Backend::Fake(fake) => fake.set_route(route),
+        }
+    }
+
+    /// Whether the cards differ from the last listing that this was asked about (their profiles, and the card and the ports of
+    /// each device), and remembers them. The first listing is a change. A volume is not (ADR 0113, #330).
+    pub fn cards_changed(&mut self, listing: &Listing) -> bool {
+        let view = CardsView::of(listing);
+        if self.last_cards.as_ref() == Some(&view) {
+            return false;
+        }
+        self.last_cards = Some(view);
+        true
+    }
+
     /// Remembers a source cell that shows the list: a new list is written to it.
     pub fn subscribe(&mut self, cell: NodeId) {
         if !self.cells.contains(&cell) {
             self.cells.push(cell);
         }
+    }
+
+    /// Remembers a source cell that shows the cards: it is written when they change (`cards_changed`).
+    pub fn subscribe_cards(&mut self, cell: NodeId) {
+        if !self.card_cells.contains(&cell) {
+            self.card_cells.push(cell);
+        }
+    }
+
+    /// The cells that show the cards.
+    pub fn card_cells(&self) -> &[NodeId] {
+        &self.card_cells
     }
 
     /// The cells that show the list.
@@ -152,6 +212,7 @@ impl Service {
     /// Forgets the cells that were released.
     pub fn release(&mut self, cells: &[NodeId]) {
         self.cells.retain(|cell| !cells.contains(cell));
+        self.card_cells.retain(|cell| !cells.contains(cell));
     }
 
     /// What the next generation takes over: the thread, or the fake with its state and the `waiting` events of its script.
@@ -237,5 +298,56 @@ mod tests {
     fn a_nan_volume_is_refused() {
         let mut service = fake(SCRIPT);
         assert_eq!(service.set(Setting::Volume, 40, f64::NAN), Err("the volume is not a number".to_string()));
+    }
+
+    const CARD_SCRIPT: &str = r#"{"connected": true,
+        "cards": [{"id": 30, "name": "headset", "profile": 1, "profiles": [{"index": 1, "name": "a2dp"}, {"index": 2, "name": "hfp"}]}],
+        "devices": [{"id": 41, "name": "out", "card": 30, "profiles": [1, 2], "ports": [{"index": 0, "name": "p0"}]},
+                    {"id": 40, "name": "speakers", "volume": 0.8}],
+        "streams": [{"id": 70, "app": "Firefox"}]}"#;
+
+    #[test]
+    fn a_route_is_refused_without_a_backend_or_a_connection() {
+        let (sender, _) = calloop::channel::channel::<Listing>();
+        let mut service = Service::new(sender, true);
+        assert_eq!(service.route(Route::Profile { card: 30, profile: 1 }), Err(NOT_CONNECTED.to_string()));
+        let mut away = fake(r#"{"connected": false, "cards": [{"id": 30, "name": "h"}]}"#);
+        assert_eq!(away.route(Route::Profile { card: 30, profile: 1 }), Err(NOT_CONNECTED.to_string()));
+    }
+
+    #[test]
+    fn a_route_is_applied_by_the_fake_and_the_listing_shows_it() {
+        let mut service = fake(CARD_SCRIPT);
+        assert_eq!(service.route(Route::Profile { card: 30, profile: 2 }), Ok(()));
+        assert_eq!(service.route(Route::Port { device: 41, port: 0 }), Ok(()));
+        let listing = service.latest();
+        assert!(listing.devices.iter().any(|d| d.id == 41 && d.ports[0].chosen), "the port is chosen");
+        assert_eq!(
+            service.route(Route::Profile { card: 30, profile: 9 }),
+            Err("the card 30 has no profile 9".to_string())
+        );
+    }
+
+    #[test]
+    fn the_cards_change_only_when_a_card_or_a_port_changes() {
+        let mut service = fake(CARD_SCRIPT);
+        let listing = service.latest();
+        assert!(service.cards_changed(&listing), "the first listing is the first value");
+        assert_eq!(service.set(Setting::Volume, 40, 0.5), Ok(()));
+        let listing = service.latest();
+        assert!(!service.cards_changed(&listing), "a volume does not change the cards");
+        assert_eq!(service.route(Route::Profile { card: 30, profile: 2 }), Ok(()));
+        let listing = service.latest();
+        assert!(service.cards_changed(&listing), "a profile changes the cards");
+    }
+
+    #[test]
+    fn a_reload_keeps_the_chosen_route() {
+        let mut service = fake(CARD_SCRIPT);
+        service.route(Route::Port { device: 41, port: 0 }).unwrap();
+        let (sender, _) = calloop::channel::channel::<Listing>();
+        let mut next = Service::new(sender, true);
+        next.set_backend(service.carry(Vec::new()));
+        assert!(next.latest().devices.iter().any(|d| d.id == 41 && d.ports[0].chosen));
     }
 }

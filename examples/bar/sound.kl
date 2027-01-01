@@ -174,6 +174,128 @@ component SoundRow({prefix, d})
   }
 end
 
+--- The cards with more than one profile that have no device listed: a card that is off (its profile "off") has none.
+fn sound_off_cards(): [audio.Card]
+  let listed = array.map(array.concat(audio.outputs(), audio.microphones()),
+    fn(d) option.unwrap_or(option.map(audio.card_of(d.id), fn(c) c.id end), -1) end)
+  array.filter(audio.cards(), fn(c) not array.contains(listed, c.id) and len(c.profiles) > 1 end)
+end
+
+--- The output that a stream plays on, moved to the next output of the list; after the last one, the default again.
+fn sound_next_output(s: audio.Stream)
+  let ids = array.map(audio.outputs(), fn(d) d.id end)
+  let now = if audio.follows_default(s.id) then -1
+  else option.unwrap_or(option.and_then(audio.stream_device(s.id), fn(d) array.index_of(ids, d.id) end), -1) end
+  let r = match array.get(ids, now + 1)
+    Some(id) => audio.set_stream_device(s.id, Some(id))
+    None => audio.set_stream_device(s.id, None)
+  end
+  sound_result(r)
+end
+
+--- A row of a choice of the panel (a port, a profile, the output of a stream): its title, bold and accent when it is chosen;
+--- a click runs `on_pick`.
+component SoundChoice({node, title, chosen, on_pick})
+  Row {
+    id = node, height = pix(sound_row_h), align = Center, align_self = Stretch, padding_x = 8px, radius = 4px,
+    hover = { paint = [Fill(color.lighter(theme.colors.button, 0.12))] },
+    focused = { paint = [Border(2px, theme.colors.text)] },
+    on_click = fn() on_pick() end,
+    Text { id = "{node}-title", text = title, size = 12px, weight = if chosen then 700 else 400 end,
+      color = if chosen then theme.colors.accent else theme.colors.text end ~ theme.glide,
+      max_width = pix(sound_panel_w - 40), min_width = 0px, shrink = 1 },
+  }
+end
+
+--- A card: its title, and a row for each profile (the codec of a headset is one). A profile that is not available is said so.
+component SoundCard({card})
+  Column { gap = 2px, align_self = Stretch,
+    Text { id = "sound-card-{card.id}", text = card.title, size = 12px, color = theme.colors.quiet ~ theme.glide },
+    for p in card.profiles key p.index do
+      SoundChoice { node = "sound-profile-{card.id}-{p.index}",
+        title = if p.available then p.title else "{p.title} (not available)" end,
+        chosen = option.unwrap_or(option.map(card.profile, fn(i) i == p.index end), false),
+        on_pick = fn() sound_result(audio.set_profile(card.id, p.index)) end },
+    end,
+  }
+end
+
+--- The balance of an output: a slider from the left (-1.0) to the right (1.0); the label says the side and the percent.
+component SoundBalance({id, balance})
+  state held: Option[float] = None
+  derived shown = option.unwrap_or(held, balance)
+  derived label = if shown == 0.0 then "Even" elseif shown < 0.0 then "L {sound_percent(-shown)}%" else "R {sound_percent(shown)}%" end
+  Column { gap = 2px, align_self = Stretch,
+    SoundHeading { text = "Balance" },
+    Row { id = "sound-balance-{id}", gap = 8px, align = Center,
+      Box { width = pix(24), height = pix(sound_row_h) },
+      Box {
+        id = "sound-balance-line-{id}", width = pix(sound_line_w), height = pix(sound_hit_h), justify = Center,
+        focusable = true,
+        focused = { paint = [Border(2px, theme.colors.text)] },
+        on_drag = fn(d)
+          let at = sound_at(d.x + d.dx, sound_line_w) * 2.0 - 1.0
+          if d.phase == DragCancel then
+            held = None
+          elseif d.phase == DragEnd then
+            sound_result(audio.set_balance(id, at))
+            held = None
+          else
+            held = Some(at)
+            sound_result(audio.set_balance(id, at))
+          end
+        end,
+        Box {
+          width = pix(sound_line_w), height = pix(sound_track_h), radius = 2px,
+          paint = [Fill(theme.colors.button)] ~ theme.glide,
+          Box {
+            id = "sound-balance-fill-{id}", width = pix(sound_fill_px((shown + 1.0) / 2.0, sound_line_w)),
+            height = pix(sound_track_h), radius = 2px, paint = [Fill(theme.colors.accent)] ~ theme.glide,
+          },
+        },
+      },
+      Text { id = "sound-balance-value-{id}", text = label, size = 12px, min_width = pix(40), max_width = pix(40),
+        color = theme.colors.text ~ theme.glide },
+    },
+  }
+end
+
+--- The output that a stream plays on: a row that moves it to the next output at a click.
+component SoundStreamOutput({s})
+  derived dev = audio.stream_device(s.id)
+  derived follows = audio.follows_default(s.id)
+  derived name = option.unwrap_or(option.map(dev, fn(d) d.title end), "none")
+  SoundChoice { node = "sound-stream-device-{s.id}",
+    title = if follows then "Output: default ({name})" else "Output: {name}" end,
+    chosen = false, on_pick = fn() sound_next_output(s) end }
+end
+
+--- What the default output has more of: its ports (when it has more than one), the profiles of its card (when that has more
+--- than one) and its balance (when it has both sides).
+component SoundDetails({d})
+  derived ports = audio.ports(d.id)
+  derived card = option.unwrap_or(option.map(audio.card_of(d.id), fn(c)[c] end), [])
+  derived balance = audio.balance(d.id)
+  Column { gap = 4px, align_self = Stretch,
+    if len(ports) > 1 then
+      for p in ports key p.index do
+        SoundChoice { node = "sound-port-{d.id}-{p.index}",
+          title = match p.plug
+            audio.Unplugged => "{p.title} (not plugged in)"
+            _ => p.title
+          end,
+          chosen = p.chosen, on_pick = fn() sound_result(audio.set_port(d.id, p.index)) end },
+      end,
+    end,
+    for c in array.filter(card, fn(c) len(c.profiles) > 1 end) key c.id do
+      SoundCard { card = c },
+    end,
+    if option.is_some(balance) then
+      SoundBalance { id = d.id, balance = option.unwrap(balance) }
+    end,
+  }
+end
+
 --- The panel below the button: the default output with its slider and the list of the outputs; the same for the microphone;
 --- the programs with a slider each, when some play; and the last error. Without PipeWire it says so and nothing else.
 component SoundPanel({close})
@@ -181,6 +303,7 @@ component SoundPanel({close})
   derived outs = audio.outputs()
   derived mics = audio.microphones()
   derived playing = sound_playing()
+  derived off = sound_off_cards()
   -- A panel under the top right corner, as the calendar is (#125): a keyboard surface of its own (OnDemand), so Tab and the
   -- arrows reach its sliders without a click into it. It is a clear margin around the card, wide enough for the card's shadow
   -- and its slide; it stays one surface while PipeWire goes and comes (it is resized in place).
@@ -207,6 +330,7 @@ component SoundPanel({close})
               on_set = fn(v) sound_result(audio.set_volume(d.id, v)) end,
               on_step = fn(up) sound_step_now(d.id, up) end,
               on_mute = fn() sound_flip_mute(d.id) end },
+            SoundDetails { d = d },
           end,
           if len(outs) == 0 then
             Text { id = "sound-no-output", text = "No output", size = 12px, color = theme.colors.quiet ~ theme.glide }
@@ -246,10 +370,19 @@ component SoundPanel({close})
                       on_set = fn(v) sound_result(audio.set_volume(s.id, v)) end,
                       on_step = fn(up) sound_step_now(s.id, up) end,
                       on_mute = fn() sound_flip_mute(s.id) end },
+                    SoundStreamOutput { s = s },
                   },
                 end,
               },
             },
+          },
+        end,
+        if len(off) > 0 then
+          Column { gap = 4px, align_self = Stretch,
+            SoundHeading { text = "Cards" },
+            for c in off key c.id do
+              SoundCard { card = c },
+            end,
           },
         end,
         if sound_problem != "" then

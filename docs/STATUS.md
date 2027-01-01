@@ -901,4 +901,9 @@ Integration branch `m16-system-services`, one ticket after another.
   center shows the question on its network page. The guide has "Questions for a password" in `docs/guides/network.md`. Golden `run/network_questions*`,
   `inspect/bar_network_question` (fake NetworkManager with two questions, a panel closed by a click); `crates/kachel-cli/tests/network_agent.rs` on a private bus.
   Not checked on real hardware: a real NetworkManager's questions, and the secret in the real store.
-- Next: M16 tickets after #324.
+- Done: #330 (branch `m16-330`): `kachel/audio` has the cards with their profiles (`cards`, `card_of`, `set_profile`), the ports of a device (`ports`,
+  `set_port`), the balance (`balance`, `set_balance`) and the device of a stream (`stream_device`, `follows_default`, `set_stream_device`); the
+  volume is that of the loudest channel. The private PipeWire tests run a test card (`crates/kachel-ir/tests/test_card.c`). The sample bar shows the ports,
+  the profiles, the balance and the cards that are off. Guide `docs/guides/audio.md`; goldens `inspect/audio_cards` and `inspect/bar_sound_cards`
+  (ADR 0113, "Built (#330)"). Not checked on real hardware: a headset's codec change, a balance on a real surround device.
+- Next: the other M16 tickets, #325 first.

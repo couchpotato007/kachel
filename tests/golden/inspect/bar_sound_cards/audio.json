@@ -1,0 +1,21 @@
+{
+ "cards": [
+  {"id": 30, "name": "headset", "title": "Headset card", "profile": 1,
+   "profiles": [{"index": 0, "name": "off", "title": "Off"}, {"index": 1, "name": "analog", "title": "Analog"},
+                {"index": 2, "name": "hfp", "title": "Headset", "available": false}]},
+  {"id": 31, "name": "usb", "title": "USB card", "profile": 0,
+   "profiles": [{"index": 0, "name": "off", "title": "Off"}, {"index": 1, "name": "pro", "title": "Pro audio"}]}
+ ],
+ "devices": [
+  {"id": 40, "name": "speakers", "title": "Speakers", "volume": 0.4},
+  {"id": 41, "name": "headset-out", "title": "Headset", "volume": 0.6, "default": true, "card": 30,
+   "ports": [{"index": 0, "name": "analog-output", "title": "Analog output", "plugged": "yes"},
+             {"index": 1, "name": "headphones", "title": "Headphones", "plugged": "no"}],
+   "port": 0, "balance": 0.5},
+  {"id": 44, "name": "usb-out", "title": "USB out", "volume": 0.3, "card": 31, "profiles": [1]},
+  {"id": 50, "name": "mic", "title": "Microphone", "input": true, "volume": 0.8, "default": true}
+ ],
+ "streams": [
+  {"id": 70, "app": "Firefox", "binary": "firefox", "icon": "firefox", "volume": 0.5, "device": 40}
+ ]
+}

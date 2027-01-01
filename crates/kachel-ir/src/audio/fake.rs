@@ -1,15 +1,21 @@
-//! The fake of `kachel/audio` for `--fake audio=FILE` (ADR 0113, #287). The file gives the devices and the streams, and its
-//! `events` are the script: each `{"after_ms": N, ...}` replaces what it names (`connected`, `devices`, `streams`; a list is
-//! replaced as a whole) when its time comes. The file is checked as a whole when it is read (E0513): a volume that is
-//! negative or not finite, two entries with one id, and a negative `after_ms` are refused, and the message names the place.
+//! The fake of `kachel/audio` for `--fake audio=FILE` (ADR 0113, #287, #330). The file gives the cards, the devices and the
+//! streams, and its `events` are the script: each `{"after_ms": N, ...}` replaces what it names (`connected`, `cards`, `devices`,
+//! `streams`; a list is replaced as a whole) when its time comes. The file is checked as a whole when it is read (E0513): a
+//! volume that is negative or not finite, two entries with one id (the cards share the id space with the devices and the
+//! streams), a repeated index, a reference to a card, a device or a port that the file does not have, a balance outside -1..1,
+//! and a negative `after_ms` are refused, and the message names the place.
 //!
 //! While `connected` is false the program sees an empty listing; the lists come back with it.
+//!
+//! The cards (#330): a card without `profile` is off. A device with a `card` is listed only while its card has a profile, and,
+//! when it gives `profiles`, while that profile is one of them; a device without `card` is always listed. A stream without
+//! `device` follows the default of its kind; its listing gives the device it plays on now.
 
 use std::path::PathBuf;
 
 use serde::Deserialize;
 
-use super::model::{Device, Listing, Stream};
+use super::model::{check_route, Card, Device, Listing, Plug, Port, Profile, Route, Stream};
 
 fn yes() -> bool {
     true
@@ -26,11 +32,62 @@ pub struct FakeFile {
     #[serde(default = "yes")]
     pub connected: bool,
     #[serde(default)]
+    pub cards: Vec<FakeCard>,
+    #[serde(default)]
     pub devices: Vec<FakeDevice>,
     #[serde(default)]
     pub streams: Vec<FakeStream>,
     #[serde(default)]
     pub events: Vec<FakeEvent>,
+}
+
+/// A card of the file. Its `title` is its `name` when the file gives none; `profile` is the active profile, and a card without
+/// it is off.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FakeCard {
+    pub id: u32,
+    pub name: String,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub profile: Option<u32>,
+    #[serde(default)]
+    pub profiles: Vec<FakeProfile>,
+}
+
+/// A profile of a card. `available` is false when PipeWire says "no" (the profile can still be chosen).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FakeProfile {
+    pub index: u32,
+    pub name: String,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default = "yes")]
+    pub available: bool,
+}
+
+/// A port of a device. `plugged` is "yes", "no" or "unknown" (the default).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FakePort {
+    pub index: u32,
+    pub name: String,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub plugged: FakePlugged,
+}
+
+/// What a file says about a port's plug.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FakePlugged {
+    Yes,
+    No,
+    #[default]
+    Unknown,
 }
 
 /// A device of the file. Its `title` is its `name` when the file gives none.
@@ -49,6 +106,23 @@ pub struct FakeDevice {
     pub muted: bool,
     #[serde(default)]
     pub default: bool,
+    /// The card of the device; a device without one is not on a card.
+    #[serde(default)]
+    pub card: Option<u32>,
+    /// The profiles of its card that list it; absent: any profile of the card.
+    #[serde(default)]
+    pub profiles: Option<Vec<u32>>,
+    #[serde(default)]
+    pub ports: Vec<FakePort>,
+    /// The chosen port (one of `ports`).
+    #[serde(default)]
+    pub port: Option<u32>,
+    /// The balance, -1.0 to 1.0; absent is 0.0 (even).
+    #[serde(default)]
+    pub balance: Option<f64>,
+    /// True for a device with one channel: it has no balance.
+    #[serde(default)]
+    pub mono: bool,
 }
 
 /// A stream of the file.
@@ -71,6 +145,9 @@ pub struct FakeStream {
     pub recording: bool,
     #[serde(default)]
     pub listens: bool,
+    /// The device the stream was moved to; absent: it follows the default of its kind.
+    #[serde(default)]
+    pub device: Option<u32>,
 }
 
 /// One scripted event: what it names is replaced when `after_ms` has passed.
@@ -81,6 +158,8 @@ pub struct FakeEvent {
     #[serde(default)]
     pub connected: Option<bool>,
     #[serde(default)]
+    pub cards: Option<Vec<FakeCard>>,
+    #[serde(default)]
     pub devices: Option<Vec<FakeDevice>>,
     #[serde(default)]
     pub streams: Option<Vec<FakeStream>>,
@@ -89,7 +168,16 @@ pub struct FakeEvent {
 /// Reads the contents of a fake audio file. The error is the message of E0513.
 pub fn parse_fake_audio(text: &str) -> Result<FakeFile, String> {
     let file: FakeFile = serde_json::from_str(text).map_err(|e| format!("the fake audio file is not valid: {e}"))?;
-    check_lists(&file.devices, &file.streams, "").map_err(|why| format!("the fake audio file: {why}"))?;
+    // The references (a device's card, a stream's device) may name an entry of any state of the file.
+    let mut known_cards: Vec<u32> = file.cards.iter().map(|c| c.id).collect();
+    let mut known_devices: Vec<u32> = file.devices.iter().map(|d| d.id).collect();
+    for event in &file.events {
+        known_cards.extend(event.cards.iter().flatten().map(|c| c.id));
+        known_devices.extend(event.devices.iter().flatten().map(|d| d.id));
+    }
+    let known = Known { cards: known_cards, devices: known_devices };
+    check_state(&file.cards, &file.devices, &file.streams, "", &known)
+        .map_err(|why| format!("the fake audio file: {why}"))?;
     for (index, event) in file.events.iter().enumerate() {
         let place = format!("events[{index}]");
         if event.after_ms < 0 {
@@ -98,29 +186,106 @@ pub fn parse_fake_audio(text: &str) -> Result<FakeFile, String> {
                 event.after_ms
             ));
         }
-        if event.devices.is_some() || event.streams.is_some() {
+        if event.cards.is_some() || event.devices.is_some() || event.streams.is_some() {
+            let cards = event.cards.clone().unwrap_or_default();
             let devices = event.devices.clone().unwrap_or_default();
             let streams = event.streams.clone().unwrap_or_default();
-            check_lists(&devices, &streams, &place).map_err(|why| format!("the fake audio file: {why}"))?;
+            check_state(&cards, &devices, &streams, &format!("{place}."), &known)
+                .map_err(|why| format!("the fake audio file: {why}"))?;
         }
     }
     Ok(file)
 }
 
-/// The check of one state of lists: volumes are zero or more and finite, and no two entries share an id.
-fn check_lists(devices: &[FakeDevice], streams: &[FakeStream], place: &str) -> Result<(), String> {
-    let prefix = if place.is_empty() { String::new() } else { format!("{place}.") };
+/// The ids that the references of a file may name.
+struct Known {
+    cards: Vec<u32>,
+    devices: Vec<u32>,
+}
+
+/// The check of one state of lists: volumes are zero or more and finite, and no two entries share an id; the ports, profiles,
+/// balances and references of each entry are consistent with the file.
+fn check_state(
+    cards: &[FakeCard],
+    devices: &[FakeDevice],
+    streams: &[FakeStream],
+    prefix: &str,
+    known: &Known,
+) -> Result<(), String> {
     let mut ids = std::collections::BTreeSet::new();
+    for (index, card) in cards.iter().enumerate() {
+        if !ids.insert(card.id) {
+            return Err(format!("{prefix}cards[{index}]: two entries have the id {}", card.id));
+        }
+        let mut indices = std::collections::BTreeSet::new();
+        for profile in &card.profiles {
+            if !indices.insert(profile.index) {
+                return Err(format!("{prefix}cards[{index}]: two profiles have the index {}", profile.index));
+            }
+        }
+        if let Some(active) = card.profile {
+            if !card.profiles.iter().any(|p| p.index == active) {
+                return Err(format!("{prefix}cards[{index}].profile {active} is not one of its profiles"));
+            }
+        }
+    }
     for (index, device) in devices.iter().enumerate() {
         check_volume(device.volume, &format!("{prefix}devices[{index}]"))?;
         if !ids.insert(device.id) {
             return Err(format!("{prefix}devices[{index}]: two entries have the id {}", device.id));
         }
+        check_device(device, cards, &format!("{prefix}devices[{index}]"), known)?;
     }
     for (index, stream) in streams.iter().enumerate() {
         check_volume(stream.volume, &format!("{prefix}streams[{index}]"))?;
         if !ids.insert(stream.id) {
             return Err(format!("{prefix}streams[{index}]: two entries have the id {}", stream.id));
+        }
+        if let Some(device) = stream.device {
+            if !known.devices.contains(&device) {
+                return Err(format!("{prefix}streams[{index}].device {device} is not a device of the file"));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn check_device(device: &FakeDevice, cards: &[FakeCard], place: &str, known: &Known) -> Result<(), String> {
+    let mut indices = std::collections::BTreeSet::new();
+    for port in &device.ports {
+        if !indices.insert(port.index) {
+            return Err(format!("{place}: two ports have the index {}", port.index));
+        }
+    }
+    if let Some(port) = device.port {
+        if !device.ports.iter().any(|p| p.index == port) {
+            return Err(format!("{place}.port {port} is not one of its ports"));
+        }
+    }
+    if let Some(card) = device.card {
+        if !known.cards.contains(&card) {
+            return Err(format!("{place}.card {card} is not a card of the file"));
+        }
+    }
+    if let Some(profiles) = &device.profiles {
+        let Some(card) = device.card else {
+            return Err(format!("{place}.profiles needs a card"));
+        };
+        // The card may be in another state of the file: then its profiles are not checked here.
+        if let Some(card) = cards.iter().find(|c| c.id == card) {
+            for profile in profiles {
+                if !card.profiles.iter().any(|p| p.index == *profile) {
+                    return Err(format!("{place}.profiles {profile} is not a profile of its card"));
+                }
+            }
+        }
+    }
+    if let Some(balance) = device.balance {
+        if device.mono {
+            return Err(format!("{place}: mono and balance cannot both be given"));
+        }
+        if !(-1.0..=1.0).contains(&balance) {
+            return Err(format!("{place}.balance must be from -1 to 1, found {balance}"));
         }
     }
     Ok(())
@@ -139,10 +304,12 @@ fn check_volume(volume: f64, place: &str) -> Result<(), String> {
 #[derive(Debug, Clone, PartialEq)]
 pub struct FakeAudio {
     pub connected: bool,
+    pub cards: Vec<FakeCard>,
     pub devices: Vec<FakeDevice>,
     pub streams: Vec<FakeStream>,
     pub events: Vec<FakeEvent>,
-    /// The accepted actions, one JSON line each (`--fake-log`): `{"AudioVolume":{...}}`, `{"AudioMute":{...}}`, `{"AudioDefault":{...}}`.
+    /// The accepted actions, one JSON line each (`--fake-log`): `{"AudioVolume":{...}}`, `{"AudioMute":{...}}`, `{"AudioDefault":{...}}`,
+    /// and `{"AudioProfile":{...}}`, `{"AudioPort":{...}}`, `{"AudioBalance":{...}}`, `{"AudioStreamDevice":{...}}`.
     pub log: Vec<String>,
     /// The file of `--fake-log`: each accepted action is appended to it as well (`log` keeps the lines too).
     pub log_file: Option<PathBuf>,
@@ -153,6 +320,7 @@ impl FakeAudio {
     pub fn new(file: FakeFile) -> FakeAudio {
         FakeAudio {
             connected: file.connected,
+            cards: file.cards,
             devices: file.devices,
             streams: file.streams,
             events: file.events,
@@ -165,6 +333,9 @@ impl FakeAudio {
     pub fn apply(&mut self, event: &FakeEvent) {
         if let Some(connected) = event.connected {
             self.connected = connected;
+        }
+        if let Some(cards) = &event.cards {
+            self.cards = cards.clone();
         }
         if let Some(devices) = &event.devices {
             self.devices = devices.clone();
@@ -217,6 +388,41 @@ impl FakeAudio {
         Ok(())
     }
 
+    /// Sets a card's profile, a device's port or balance, or the device of a stream, as `check_route` allows (on the listing
+    /// as it is now), and logs it. A balance above 1.0 (or below -1.0) is limited to it, as the volume is.
+    pub fn set_route(&mut self, route: Route) -> Result<(), String> {
+        check_route(&self.listing(), &route)?;
+        match route {
+            Route::Profile { card, profile } => {
+                if let Some(card) = self.cards.iter_mut().find(|c| i64::from(c.id) == card) {
+                    card.profile = u32::try_from(profile).ok();
+                }
+                self.record(serde_json::json!({"AudioProfile": {"card": card, "profile": profile}}));
+            }
+            Route::Port { device, port } => {
+                if let Some(device) = self.devices.iter_mut().find(|d| i64::from(d.id) == device) {
+                    device.port = u32::try_from(port).ok();
+                }
+                self.record(serde_json::json!({"AudioPort": {"id": device, "port": port}}));
+            }
+            Route::Balance { device, balance } => {
+                let balance = balance.clamp(-1.0, 1.0);
+                if let Some(device) = self.devices.iter_mut().find(|d| i64::from(d.id) == device) {
+                    device.balance = Some(balance);
+                }
+                self.record(serde_json::json!({"AudioBalance": {"id": device, "balance": balance}}));
+            }
+            Route::StreamDevice { stream, device } => {
+                let chosen = device.and_then(|d| u32::try_from(d).ok());
+                if let Some(stream) = self.streams.iter_mut().find(|s| i64::from(s.id) == stream) {
+                    stream.device = chosen;
+                }
+                self.record(serde_json::json!({"AudioStreamDevice": {"id": stream, "device": device}}));
+            }
+        }
+        Ok(())
+    }
+
     /// Logs an accepted action: one line in `log`, and appended to the log file when there is one.
     fn record(&mut self, line: serde_json::Value) {
         let line = line.to_string();
@@ -237,42 +443,104 @@ impl FakeAudio {
         Ok(())
     }
 
-    /// The listing as the program sees it now: empty while not connected; devices by title then id, streams by id.
+    /// Whether a device is in the listing: one without a card always is; one on a card is while the card has a profile, and
+    /// that profile is one of the device's `profiles` when it gives any.
+    fn is_listed(&self, device: &FakeDevice) -> bool {
+        let Some(card_id) = device.card else {
+            return true;
+        };
+        let Some(card) = self.cards.iter().find(|c| c.id == card_id) else {
+            return false;
+        };
+        match card.profile {
+            None => false,
+            Some(active) => device.profiles.as_ref().is_none_or(|list| list.contains(&active)),
+        }
+    }
+
+    /// The listing as the program sees it now: empty while not connected; cards by title then id; devices by title then id;
+    /// streams by id.
     pub fn listing(&self) -> Listing {
         if !self.connected {
             return Listing::default();
         }
-        let mut devices: Vec<Device> = self
-            .devices
-            .iter()
-            .map(|d| Device {
-                id: d.id,
-                name: d.name.clone(),
-                title: d.title.clone().unwrap_or_else(|| d.name.clone()),
-                input: d.input,
-                volume: d.volume,
-                muted: d.muted,
-                default: d.default,
-            })
-            .collect();
+        let mut cards: Vec<Card> = self.cards.iter().map(card_of_file).collect();
+        cards.sort_by(|a, b| a.title.cmp(&b.title).then(a.id.cmp(&b.id)));
+        let mut devices: Vec<Device> = self.devices.iter().filter(|d| self.is_listed(d)).map(device_of_file).collect();
         devices.sort_by(|a, b| a.title.cmp(&b.title).then(a.id.cmp(&b.id)));
         let mut streams: Vec<Stream> = self
             .streams
             .iter()
-            .map(|s| Stream {
-                id: s.id,
-                app: s.app.clone(),
-                title: s.title.clone(),
-                binary: s.binary.clone(),
-                icon: s.icon.clone(),
-                volume: s.volume,
-                muted: s.muted,
-                recording: s.recording,
-                listens: s.listens,
+            .map(|s| {
+                // The chosen device while it is listed; else the default of the stream's kind.
+                let chosen = s.device.filter(|id| devices.iter().any(|d| d.id == *id));
+                let device =
+                    chosen.or_else(|| devices.iter().find(|d| d.default && d.input == s.recording).map(|d| d.id));
+                Stream {
+                    id: s.id,
+                    app: s.app.clone(),
+                    title: s.title.clone(),
+                    binary: s.binary.clone(),
+                    icon: s.icon.clone(),
+                    volume: s.volume,
+                    muted: s.muted,
+                    recording: s.recording,
+                    listens: s.listens,
+                    device,
+                    follows: s.device.is_none(),
+                }
             })
             .collect();
         streams.sort_by_key(|s| s.id);
-        Listing { connected: true, devices, streams }
+        Listing { connected: true, devices, streams, cards }
+    }
+}
+
+fn card_of_file(card: &FakeCard) -> Card {
+    Card {
+        id: card.id,
+        name: card.name.clone(),
+        title: card.title.clone().unwrap_or_else(|| card.name.clone()),
+        profile: card.profile,
+        profiles: card
+            .profiles
+            .iter()
+            .map(|p| Profile {
+                index: p.index,
+                name: p.name.clone(),
+                title: p.title.clone().unwrap_or_else(|| p.name.clone()),
+                available: p.available,
+            })
+            .collect(),
+    }
+}
+
+fn device_of_file(device: &FakeDevice) -> Device {
+    Device {
+        id: device.id,
+        name: device.name.clone(),
+        title: device.title.clone().unwrap_or_else(|| device.name.clone()),
+        input: device.input,
+        volume: device.volume,
+        muted: device.muted,
+        default: device.default,
+        card: device.card,
+        ports: device
+            .ports
+            .iter()
+            .map(|p| Port {
+                index: p.index,
+                name: p.name.clone(),
+                title: p.title.clone().unwrap_or_else(|| p.name.clone()),
+                plug: match p.plugged {
+                    FakePlugged::Yes => Plug::Plugged,
+                    FakePlugged::No => Plug::Unplugged,
+                    FakePlugged::Unknown => Plug::Unknown,
+                },
+                chosen: device.port == Some(p.index),
+            })
+            .collect(),
+        balance: if device.mono { None } else { Some(device.balance.unwrap_or(0.0)) },
     }
 }
 
@@ -347,7 +615,7 @@ mod tests {
         let mut fake = FakeAudio::new(file(
             r#"{"devices": [{"id": 40, "name": "speakers"}], "streams": [{"id": 70, "app": "Firefox"}]}"#,
         ));
-        let event = FakeEvent { after_ms: 1, connected: None, devices: Some(vec![]), streams: None };
+        let event = FakeEvent { after_ms: 1, connected: None, devices: Some(vec![]), streams: None, cards: None };
         fake.apply(&event);
         assert!(fake.devices.is_empty());
         assert_eq!(fake.streams.len(), 1, "the streams are kept");
@@ -359,9 +627,9 @@ mod tests {
         let mut fake = FakeAudio::new(file(
             r#"{"devices": [{"id": 40, "name": "speakers"}], "streams": [{"id": 70, "app": "Firefox"}]}"#,
         ));
-        fake.apply(&FakeEvent { after_ms: 1, connected: Some(false), devices: None, streams: None });
+        fake.apply(&FakeEvent { after_ms: 1, connected: Some(false), devices: None, streams: None, cards: None });
         assert_eq!(fake.listing(), Listing::default());
-        fake.apply(&FakeEvent { after_ms: 2, connected: Some(true), devices: None, streams: None });
+        fake.apply(&FakeEvent { after_ms: 2, connected: Some(true), devices: None, streams: None, cards: None });
         let listing = fake.listing();
         assert_eq!((listing.devices.len(), listing.streams.len()), (1, 1));
     }
@@ -450,6 +718,12 @@ mod tests {
                     volume: 1.0,
                     muted: false,
                     default: true,
+                    card: None,
+                    profiles: None,
+                    ports: Vec::new(),
+                    port: None,
+                    balance: None,
+                    mono: false,
                 },
                 FakeDevice {
                     id: 43,
@@ -459,9 +733,16 @@ mod tests {
                     volume: 1.0,
                     muted: false,
                     default: false,
+                    card: None,
+                    profiles: None,
+                    ports: Vec::new(),
+                    port: None,
+                    balance: None,
+                    mono: false,
                 },
             ]),
             streams: None,
+            cards: None,
         });
         fake.set_default(43).unwrap();
         let defaults: Vec<_> = fake.listing().devices.iter().map(|d| (d.id, d.default)).collect();
@@ -475,7 +756,7 @@ mod tests {
         assert_eq!(fake.set_muted(7, true), Err("there is no device or stream with the id 7".to_string()));
         assert_eq!(fake.set_default(7), Err("there is no device or stream with the id 7".to_string()));
         assert!(fake.log.is_empty());
-        fake.apply(&FakeEvent { after_ms: 1, connected: Some(false), devices: None, streams: None });
+        fake.apply(&FakeEvent { after_ms: 1, connected: Some(false), devices: None, streams: None, cards: None });
         assert_eq!(
             fake.set_volume(40, 0.5),
             Err("PipeWire is not connected".to_string()),
@@ -513,5 +794,242 @@ mod tests {
         assert_eq!(fake.set_volume(40, -1.0), Ok(()));
         assert_eq!(device_volume(&fake, 40), 0.0, "below zero is zero");
         assert_eq!(fake.log.len(), 1, "only the accepted action is logged");
+    }
+
+    /// Two cards and their devices: card 31 is on its profile 0 (`off`, which lists no device of it), card 30 has no
+    /// profile at all; the output 41 is on the headset card, with three ports and a balance; 42 is a mono output.
+    const CARDS: &str = r#"{
+        "cards": [
+          {"id": 31, "name": "usb", "title": "USB card", "profile": 0,
+           "profiles": [{"index": 0, "name": "off", "title": "Off"}, {"index": 1, "name": "analog"}]},
+          {"id": 30, "name": "headset",
+           "profiles": [{"index": 0, "name": "off"}, {"index": 1, "name": "a2dp", "available": false},
+                        {"index": 2, "name": "hfp", "title": "Headset"}]}
+        ],
+        "devices": [
+          {"id": 40, "name": "speakers", "title": "Speakers", "card": 31, "profiles": [1]},
+          {"id": 41, "name": "headset-out", "title": "Headset", "card": 30, "profiles": [1, 2],
+           "ports": [{"index": 0, "name": "p0"}, {"index": 1, "name": "p1", "title": "Front", "plugged": "yes"},
+                     {"index": 2, "name": "p2", "plugged": "no"}],
+           "port": 1, "balance": 0.5},
+          {"id": 42, "name": "mono-out", "title": "Mono", "mono": true},
+          {"id": 43, "name": "tv", "title": "TV", "default": true},
+          {"id": 50, "name": "mic", "input": true, "default": true}
+        ],
+        "streams": [
+          {"id": 70, "app": "Firefox", "device": 42},
+          {"id": 71, "app": "Recorder", "recording": true},
+          {"id": 72, "app": "cava", "listens": true}
+        ]
+    }"#;
+
+    fn with_cards() -> FakeAudio {
+        FakeAudio::new(file(CARDS))
+    }
+
+    fn listed_ids(fake: &FakeAudio) -> Vec<u32> {
+        fake.listing().devices.iter().map(|d| d.id).collect()
+    }
+
+    #[test]
+    fn cards_are_listed_by_title_then_id_with_their_profiles() {
+        let listing = with_cards().listing();
+        let cards: Vec<(u32, &str, Option<u32>)> =
+            listing.cards.iter().map(|c| (c.id, c.title.as_str(), c.profile)).collect();
+        assert_eq!(cards, vec![(31, "USB card", Some(0)), (30, "headset", None)], "a card without a profile is listed");
+        let profiles: Vec<(u32, &str, bool)> =
+            listing.cards[1].profiles.iter().map(|p| (p.index, p.title.as_str(), p.available)).collect();
+        assert_eq!(profiles, vec![(0, "off", true), (1, "a2dp", false), (2, "Headset", true)]);
+    }
+
+    #[test]
+    fn a_card_without_a_profile_or_on_another_profile_hides_its_devices() {
+        let mut fake = with_cards();
+        assert_eq!(listed_ids(&fake), vec![42, 43, 50], "the devices of both cards are hidden");
+        fake.set_route(Route::Profile { card: 30, profile: 2 }).unwrap();
+        assert_eq!(listed_ids(&fake), vec![41, 42, 43, 50], "the profile shows the device of its card");
+        fake.set_route(Route::Profile { card: 31, profile: 1 }).unwrap();
+        assert!(listed_ids(&fake).contains(&40), "the analog profile of the USB card shows its output");
+    }
+
+    #[test]
+    fn a_device_of_a_card_knows_the_card_its_ports_and_its_balance() {
+        let mut fake = with_cards();
+        fake.set_route(Route::Profile { card: 30, profile: 2 }).unwrap();
+        let headset = fake.listing().devices.into_iter().find(|d| d.id == 41).expect("listed");
+        assert_eq!(headset.card, Some(30));
+        assert_eq!(headset.balance, Some(0.5));
+        let ports: Vec<(u32, &str, &str, Plug, bool)> =
+            headset.ports.iter().map(|p| (p.index, p.name.as_str(), p.title.as_str(), p.plug, p.chosen)).collect();
+        assert_eq!(
+            ports,
+            vec![
+                (0, "p0", "p0", Plug::Unknown, false),
+                (1, "p1", "Front", Plug::Plugged, true),
+                (2, "p2", "p2", Plug::Unplugged, false),
+            ],
+            "the ports keep the file's order; a port without `plugged` is unknown"
+        );
+        let mono = fake.listing().devices.into_iter().find(|d| d.id == 42).expect("listed");
+        assert_eq!((mono.card, mono.balance, mono.ports.len()), (None, None, 0));
+        let mic = fake.listing().devices.into_iter().find(|d| d.id == 50).expect("listed");
+        assert_eq!(mic.balance, Some(0.0), "a device without `mono` has a balance, even or 0.0");
+    }
+
+    #[test]
+    fn a_stream_plays_on_its_chosen_device_or_on_the_default_of_its_kind() {
+        let fake = with_cards();
+        let listing = fake.listing();
+        let firefox = listing.streams.iter().find(|s| s.id == 70).expect("listed");
+        assert_eq!((firefox.device, firefox.follows), (Some(42), false), "the chosen device is where it plays");
+        let recorder = listing.streams.iter().find(|s| s.id == 71).expect("listed");
+        assert_eq!((recorder.device, recorder.follows), (Some(50), true), "a recording follows the default microphone");
+        let cava = listing.streams.iter().find(|s| s.id == 72).expect("listed");
+        assert_eq!((cava.device, cava.follows), (Some(43), true), "a playing stream follows the default output");
+    }
+
+    #[test]
+    fn a_stream_whose_device_leaves_follows_the_default_and_goes_back_when_it_returns() {
+        let mut fake = with_cards();
+        let original = fake.devices.clone();
+        let plays_on = |fake: &FakeAudio| fake.listing().streams.iter().find(|s| s.id == 70).and_then(|s| s.device);
+        fake.apply(&FakeEvent { after_ms: 1, connected: None, devices: Some(vec![]), streams: None, cards: None });
+        assert_eq!(plays_on(&fake), None, "no default output is left");
+        fake.apply(&FakeEvent { after_ms: 2, connected: None, devices: Some(original), streams: None, cards: None });
+        assert_eq!(plays_on(&fake), Some(42), "the chosen device is back");
+    }
+
+    #[test]
+    fn a_profile_port_balance_and_stream_device_are_set_and_logged() {
+        let mut fake = with_cards();
+        fake.set_route(Route::Profile { card: 30, profile: 2 }).unwrap();
+        fake.set_route(Route::Port { device: 41, port: 2 }).unwrap();
+        fake.set_route(Route::Balance { device: 41, balance: -0.5 }).unwrap();
+        fake.set_route(Route::Balance { device: 41, balance: 2.0 }).unwrap();
+        fake.set_route(Route::StreamDevice { stream: 72, device: Some(41) }).unwrap_err();
+        fake.set_route(Route::StreamDevice { stream: 71, device: Some(43) }).unwrap_err();
+        fake.set_route(Route::StreamDevice { stream: 70, device: None }).unwrap();
+        let listing = fake.listing();
+        let headset = listing.devices.iter().find(|d| d.id == 41).expect("listed");
+        assert_eq!(headset.balance, Some(1.0), "a balance above 1 is 1");
+        assert!(headset.ports[2].chosen, "the port is chosen");
+        let firefox = listing.streams.iter().find(|s| s.id == 70).expect("listed");
+        assert_eq!((firefox.device, firefox.follows), (Some(43), true), "the stream follows the default again");
+        assert_eq!(
+            fake.log,
+            vec![
+                r#"{"AudioProfile":{"card":30,"profile":2}}"#,
+                r#"{"AudioPort":{"id":41,"port":2}}"#,
+                r#"{"AudioBalance":{"id":41,"balance":-0.5}}"#,
+                r#"{"AudioBalance":{"id":41,"balance":1.0}}"#,
+                r#"{"AudioStreamDevice":{"id":70,"device":null}}"#,
+            ],
+            "the accepted actions are logged; the refused ones are not"
+        );
+    }
+
+    #[test]
+    fn a_route_is_refused_with_its_reason_and_changes_nothing() {
+        let mut fake = with_cards();
+        let refusal = |fake: &mut FakeAudio, route: Route| fake.set_route(route).expect_err("refused");
+        assert_eq!(refusal(&mut fake, Route::Profile { card: 7, profile: 0 }), "there is no card with the id 7");
+        assert_eq!(refusal(&mut fake, Route::Profile { card: 30, profile: 4 }), "the card 30 has no profile 4");
+        fake.set_route(Route::Profile { card: 30, profile: 2 }).unwrap();
+        assert_eq!(refusal(&mut fake, Route::Port { device: 41, port: 3 }), "the device 41 has no port 3");
+        assert_eq!(refusal(&mut fake, Route::Port { device: 40, port: 0 }), "there is no device with the id 40");
+        assert_eq!(
+            refusal(&mut fake, Route::Balance { device: 42, balance: 0.2 }),
+            "the device 42 has no left and right channel"
+        );
+        assert_eq!(refusal(&mut fake, Route::Balance { device: 41, balance: f64::NAN }), "the balance is not a number");
+        assert_eq!(
+            refusal(&mut fake, Route::StreamDevice { stream: 72, device: None }),
+            "the stream 72 listens to an output: its device cannot be set"
+        );
+        assert_eq!(
+            refusal(&mut fake, Route::StreamDevice { stream: 70, device: Some(50) }),
+            "the stream 70 plays: it takes an output"
+        );
+        assert_eq!(
+            refusal(&mut fake, Route::StreamDevice { stream: 71, device: Some(43) }),
+            "the stream 71 records: it takes a microphone"
+        );
+        assert_eq!(
+            refusal(&mut fake, Route::StreamDevice { stream: 9, device: None }),
+            "there is no stream with the id 9"
+        );
+        assert_eq!(
+            refusal(&mut fake, Route::StreamDevice { stream: 70, device: Some(9) }),
+            "there is no device with the id 9"
+        );
+        assert_eq!(fake.log, vec![r#"{"AudioProfile":{"card":30,"profile":2}}"#], "nothing else is logged");
+    }
+
+    #[test]
+    fn an_event_replaces_the_cards() {
+        let mut fake = with_cards();
+        fake.apply(&FakeEvent { after_ms: 1, connected: None, devices: None, streams: None, cards: Some(vec![]) });
+        assert!(fake.listing().cards.is_empty(), "the cards of the event are the cards now");
+        assert_eq!(
+            listed_ids(&fake),
+            vec![42, 43, 50],
+            "the devices of a card that is gone are hidden, the others stay"
+        );
+    }
+
+    fn refused_with(text: &str) -> String {
+        parse_fake_audio(text).expect_err("a file that is refused")
+    }
+
+    #[test]
+    fn a_bad_card_or_device_route_is_refused_with_its_place() {
+        let why = refused_with(r#"{"cards": [{"id": 40, "name": "c"}], "devices": [{"id": 40, "name": "d"}]}"#);
+        assert!(why.contains("id 40"), "{why}");
+        let why = refused_with(
+            r#"{"cards": [{"id": 30, "name": "c", "profiles": [{"index": 1, "name": "a"}, {"index": 1, "name": "b"}]}]}"#,
+        );
+        assert!(why.contains("cards[0]") && why.contains("index 1"), "{why}");
+        let why = refused_with(
+            r#"{"cards": [{"id": 30, "name": "c", "profile": 3, "profiles": [{"index": 1, "name": "a"}]}]}"#,
+        );
+        assert!(why.contains("cards[0]") && why.contains('3'), "{why}");
+        let why = refused_with(
+            r#"{"devices": [{"id": 41, "name": "d", "ports": [{"index": 0, "name": "a"}, {"index": 0, "name": "b"}]}]}"#,
+        );
+        assert!(why.contains("devices[0]") && why.contains("index 0"), "{why}");
+        let why =
+            refused_with(r#"{"devices": [{"id": 41, "name": "d", "ports": [{"index": 0, "name": "a"}], "port": 5}]}"#);
+        assert!(why.contains("devices[0]") && why.contains('5'), "{why}");
+        let why = refused_with(r#"{"devices": [{"id": 41, "name": "d", "card": 99}]}"#);
+        assert!(why.contains("devices[0]") && why.contains("99"), "{why}");
+        let why = refused_with(r#"{"devices": [{"id": 41, "name": "d", "profiles": [1]}]}"#);
+        assert!(why.contains("devices[0]"), "{why}");
+        let why = refused_with(
+            r#"{"cards": [{"id": 30, "name": "c", "profiles": [{"index": 1, "name": "a"}]}],
+                "devices": [{"id": 41, "name": "d", "card": 30, "profiles": [4]}]}"#,
+        );
+        assert!(why.contains("devices[0]") && why.contains('4'), "{why}");
+        let why = refused_with(r#"{"devices": [{"id": 41, "name": "d", "balance": 1.5}]}"#);
+        assert!(why.contains("devices[0]") && why.contains("1.5"), "{why}");
+        let why = refused_with(r#"{"devices": [{"id": 41, "name": "d", "mono": true, "balance": 0.0}]}"#);
+        assert!(why.contains("devices[0]") && why.contains("mono"), "{why}");
+        let why = refused_with(r#"{"streams": [{"id": 70, "app": "a", "device": 99}]}"#);
+        assert!(why.contains("streams[0]") && why.contains("99"), "{why}");
+        let why =
+            refused_with(r#"{"events": [{"after_ms": 5, "cards": [{"id": 9, "name": "a"}, {"id": 9, "name": "b"}]}]}"#);
+        assert!(why.contains("events[0]") && why.contains("id 9"), "{why}");
+        assert!(parse_fake_audio(
+            r#"{"devices": [{"id": 41, "name": "d", "ports": [{"index": 0, "name": "a", "plugged": "maybe"}]}]}"#
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn a_file_with_the_new_fields_and_the_old_ones_is_valid() {
+        assert!(parse_fake_audio(CARDS).is_ok());
+        assert!(parse_fake_audio(
+            r#"{"devices": [{"id": 40, "name": "speakers", "card": 31}], "cards": [{"id": 31, "name": "c"}]}"#
+        )
+        .is_ok());
     }
 }

@@ -3,6 +3,7 @@
 //! listing of `kachel_ir::audio::Audio`. Run it in the devshell.
 //! Every wait has a limit of 10 seconds and names what it waited for. Each scenario ends its own processes, also when it fails.
 
+use std::fs::File;
 use std::io::Write;
 use std::net::Shutdown;
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -12,7 +13,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use kachel_ir::audio::{Audio, Device, Listing, Stream};
+use kachel_ir::audio::{Audio, Card, Device, Listing, Plug, Stream};
 
 /// The limit of every wait.
 const LIMIT: Duration = Duration::from_secs(10);
@@ -539,17 +540,18 @@ fn a_volume_keeps_the_balance_that_was_set_outside() {
         .status()
         .expect("pw-cli runs");
     assert!(set.success(), "pw-cli set-param failed");
-    // The listing must have the new first channel, since the balance is taken from its parameters.
-    listing_where(&audio, "the first channel 0.4 of speakers in the listing", |l| {
-        close(device(l, "speakers").volume, 0.4f64.cbrt())
+    // The volume is the loudest channel (0.8), so the listing reads its cube root (ADR 0113, #330: it was the first, 0.4).
+    listing_where(&audio, "the loudest channel 0.8 of speakers in the listing", |l| {
+        close(device(l, "speakers").volume, 0.8f64.cbrt())
     });
     wait_until("the channel volumes 0.4 and 0.8 of speakers", || {
         channel_volumes(id).is_some_and(|c| c.len() == 2 && close(c[0], 0.4) && close(c[1], 0.8))
     });
 
     audio.set_volume(id, 0.5).expect("the volume is set");
-    wait_until("the balance kept: 0.125 and 0.25", || {
-        channel_volumes(id).is_some_and(|c| c.len() == 2 && close(c[0], 0.125) && close(c[1], 0.25))
+    // The loudest channel gets 0.5 cubed; the other keeps its ratio (0.4 / 0.8 of it).
+    wait_until("the balance kept: 0.0625 and 0.125", || {
+        channel_volumes(id).is_some_and(|c| c.len() == 2 && close(c[0], 0.0625) && close(c[1], 0.125))
     });
 }
 
@@ -744,4 +746,439 @@ fn a_restarted_wireplumber_brings_the_devices_back() {
         "finding (h): after WirePlumber was stopped and started, the speakers volume reads {outside:.2} with wpctl and {:.2} in the listing (set to 0.30)",
         device(&back, "speakers").volume
     );
+}
+
+/// The test card (`tests/test_card.c`, ADR 0113, #330): a SPA device that exports itself on the private PipeWire with the profile
+/// `profile` (0 is off). Compiled with `cc` and `pkg-config` (the devshell has both) into the scenario's directory. It ends with
+/// the guard: it asks for PR_SET_PDEATHSIG, so it also ends when this test process does. Its output (one line per accepted set)
+/// goes to `test_card.out` in the directory.
+fn test_card(dir: &Path, profile: u32) -> KillOnDrop {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/test_card.c");
+    let binary = dir.join("test_card");
+    let flags = Command::new("pkg-config")
+        .args(["--cflags", "--libs", "libpipewire-0.3"])
+        .output()
+        .expect("pkg-config runs: the tests need the devshell");
+    assert!(flags.status.success(), "pkg-config does not find libpipewire-0.3: run the tests in the devshell");
+    let built = Command::new("cc")
+        .arg("-o")
+        .arg(&binary)
+        .arg(&source)
+        .args(String::from_utf8_lossy(&flags.stdout).split_whitespace())
+        .output()
+        .expect("cc runs: the tests need the devshell");
+    assert!(built.status.success(), "cc of tests/test_card.c failed: {}", String::from_utf8_lossy(&built.stderr));
+    let output = File::create(dir.join("test_card.out")).expect("the output file of the test card");
+    KillOnDrop(
+        Command::new(&binary)
+            .arg(profile.to_string())
+            .stdin(Stdio::null())
+            .stdout(output)
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("the test card runs"),
+    )
+}
+
+/// The output of the test card so far: one line per accepted set.
+fn card_output(dir: &Path) -> String {
+    std::fs::read_to_string(dir.join("test_card.out")).unwrap_or_default()
+}
+
+/// A null sink made by `pw-cli` on the device `device` (the card) and its card profile device 0, so that it has the ports of
+/// that device. The client is kept open until the guard is dropped.
+fn make_card_sink(name: &str, device: u32) -> KillOnDrop {
+    let mut maker = KillOnDrop(
+        Command::new("pw-cli")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("pw-cli runs"),
+    );
+    let input = maker.0.stdin.as_mut().expect("the input of pw-cli");
+    writeln!(
+        input,
+        "create-node adapter {{ factory.name=support.null-audio-sink node.name={name} node.description={name} media.class=Audio/Sink audio.position=[ FL FR ] device.id={device} card.profile.device=0 }}"
+    )
+    .and_then(|_| input.flush())
+    .expect("pw-cli takes the command");
+    maker
+}
+
+/// The card of the test card, once the listing has it.
+fn card_named<'a>(listing: &'a Listing, title: &str) -> &'a Card {
+    listing.cards.iter().find(|c| c.title == title).unwrap_or_else(|| panic!("no card {title} in {listing:?}"))
+}
+
+/// The test card starts off, and WirePlumber chooses a profile for it when it appears (here analog, the best one that is
+/// available): the listing shows its profiles at once, and the profile of WirePlumber's choice. Kachel cannot hold a card off
+/// before it can set profiles (ADR 0113, #330, run b step 6).
+#[test]
+fn a_card_is_listed_with_its_profiles_and_wireplumber_chooses_one() {
+    let _serial = serial();
+    let dir = scenario_dir("pw-card-listed");
+    let _setup = Setup::start(&dir);
+    let audio = Audio::new().expect("the service");
+    audio.ensure_started().expect("the thread");
+    let _card = test_card(&dir, 0);
+    let listing = listing_where(&audio, "the test card to be listed with WirePlumber's profile", |l| {
+        l.cards.iter().any(|c| c.title == "Test Card" && c.profile == Some(1))
+    });
+    let card = card_named(&listing, "Test Card");
+    assert_eq!(card.name, "test_card", "{card:?}");
+    let profiles: Vec<(&str, bool)> = card.profiles.iter().map(|p| (p.name.as_str(), p.available)).collect();
+    assert_eq!(profiles, vec![("off", true), ("analog", true), ("headset", false)], "{card:?}");
+    assert!(listing.devices.iter().all(|d| d.card != Some(card.id)), "no sink of the card yet: {listing:?}");
+}
+
+#[test]
+fn a_card_with_a_profile_gives_its_sink_the_ports_of_its_profile_device() {
+    let _serial = serial();
+    let dir = scenario_dir("pw-card-ports");
+    let _setup = Setup::start(&dir);
+    let audio = Audio::new().expect("the service");
+    audio.ensure_started().expect("the thread");
+    let _card = test_card(&dir, 1);
+    let listing = listing_where(&audio, "the test card with its analog profile", |l| {
+        l.cards.iter().any(|c| c.title == "Test Card" && c.profile == Some(1))
+    });
+    let card_id = card_named(&listing, "Test Card").id;
+    let _sink = make_card_sink("card_sink", card_id);
+    let listing = listing_where(&audio, "the sink of the card", |l| {
+        l.devices.iter().any(|d| d.name == "card_sink" && d.card == Some(card_id))
+    });
+    let sink = device(&listing, "card_sink");
+    let ports: Vec<(&str, Plug, bool)> = sink.ports.iter().map(|p| (p.name.as_str(), p.plug, p.chosen)).collect();
+    assert_eq!(
+        ports,
+        vec![("speaker", Plug::Unknown, true), ("headphones", Plug::Unplugged, false)],
+        "the speaker is the chosen port; the headphones are listed, unplugged: {sink:?}"
+    );
+    assert_eq!(sink.ports[0].title, "Speaker");
+}
+
+#[test]
+fn a_card_that_leaves_the_list_takes_its_sink_card_with_it() {
+    let _serial = serial();
+    let dir = scenario_dir("pw-card-gone");
+    let _setup = Setup::start(&dir);
+    let audio = Audio::new().expect("the service");
+    audio.ensure_started().expect("the thread");
+    let card = test_card(&dir, 1);
+    let listing = listing_where(&audio, "the test card", |l| l.cards.iter().any(|c| c.title == "Test Card"));
+    let card_id = card_named(&listing, "Test Card").id;
+    let _sink = make_card_sink("card_sink", card_id);
+    listing_where(&audio, "the sink of the card", |l| l.devices.iter().any(|d| d.card == Some(card_id)));
+    drop(card);
+    let listing =
+        listing_where(&audio, "the test card to leave the list", |l| l.cards.iter().all(|c| c.title != "Test Card"));
+    assert!(listing.devices.iter().all(|d| d.card.is_none() && d.ports.is_empty()), "{listing:?}");
+}
+
+#[test]
+fn a_profile_set_reaches_the_card_and_the_listing_shows_it_at_once() {
+    let _serial = serial();
+    let dir = scenario_dir("pw-set-profile");
+    let _setup = Setup::start(&dir);
+    let audio = Audio::new().expect("the service");
+    audio.ensure_started().expect("the thread");
+    let _card = test_card(&dir, 1);
+    let listing = listing_where(&audio, "the test card with its analog profile", |l| {
+        l.cards.iter().any(|c| c.title == "Test Card" && c.profile == Some(1))
+    });
+    let card_id = card_named(&listing, "Test Card").id;
+    // The headset is not available, and it can still be chosen (ADR 0113, #330).
+    assert_eq!(audio.set_profile(card_id, 9), Err(format!("the card {card_id} has no profile 9")));
+    assert_eq!(audio.set_profile(card_id, 2), Ok(()));
+    let listing = audio.listing();
+    assert_eq!(card_named(&listing, "Test Card").profile, Some(2), "the set is shown at once: {listing:?}");
+    wait_until("the test card to accept the profile 2 with save", || card_output(&dir).contains("profile 2 save=1"));
+    // WirePlumber does not keep a profile that is not available: the headset of the test card is (ADR 0113, #330). After the
+    // shown time (5 s) the listing is PipeWire's again, which is the analog profile.
+    listing_where(&audio, "WirePlumber back on the analog profile 1 after the set of the unavailable profile 2", |l| {
+        l.cards.iter().any(|c| c.title == "Test Card" && c.profile == Some(1))
+    });
+}
+
+#[test]
+fn a_port_set_reaches_the_route_of_the_card_and_the_port_is_chosen() {
+    let _serial = serial();
+    let dir = scenario_dir("pw-set-port");
+    let _setup = Setup::start(&dir);
+    let audio = Audio::new().expect("the service");
+    audio.ensure_started().expect("the thread");
+    let _card = test_card(&dir, 1);
+    let listing = listing_where(&audio, "the test card with its analog profile", |l| {
+        l.cards.iter().any(|c| c.title == "Test Card" && c.profile == Some(1))
+    });
+    let card_id = card_named(&listing, "Test Card").id;
+    let _sink = make_card_sink("card_sink", card_id);
+    let listing = listing_where(&audio, "the sink of the card with its speaker chosen", |l| {
+        l.devices.iter().any(|d| d.name == "card_sink" && d.ports.iter().any(|p| p.chosen && p.name == "speaker"))
+    });
+    let sink_id = device(&listing, "card_sink").id;
+    assert_eq!(audio.set_port(sink_id, 3), Err(format!("the device {sink_id} has no port 3")));
+    // The headphones are unplugged, and they can still be chosen.
+    assert_eq!(audio.set_port(sink_id, 1), Ok(()));
+    let chosen = |l: &Listing| -> Vec<String> {
+        device(l, "card_sink").ports.iter().filter(|p| p.chosen).map(|p| p.name.clone()).collect()
+    };
+    assert_eq!(chosen(&audio.listing()), vec!["headphones".to_string()], "the set is shown at once");
+    wait_until("the test card to accept the route 1 without volumes", || {
+        card_output(&dir).contains("route 1 device=0 save=1 volumes=none")
+    });
+    listing_where(&audio, "the headphones to be the chosen port of the sink", |l| {
+        chosen(l) == vec!["headphones".to_string()]
+    });
+}
+
+#[test]
+fn a_balance_set_reaches_the_channels_of_the_device_and_the_listing_shows_it_at_once() {
+    let _serial = serial();
+    let dir = scenario_dir("pw-set-balance");
+    let _setup = Setup::start(&dir);
+    let audio = Audio::new().expect("the service");
+    audio.ensure_started().expect("the thread");
+    let id = id_of(&audio, "speakers");
+    listing_where(&audio, "the three devices", |l| l.connected && l.devices.len() == 3);
+    let set = Command::new("pw-cli")
+        .args(["set-param", &id.to_string(), "Props", "{ channelVolumes: [0.5, 0.5] }"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .expect("pw-cli runs");
+    assert!(set.success(), "pw-cli set-param failed");
+    let balance_is = |l: &Listing, want: f64| device(l, "speakers").balance.is_some_and(|b| close(b, want));
+    listing_where(&audio, "the even balance of speakers", |l| balance_is(l, 0.0));
+
+    assert!(audio.set_balance(999_999, 0.5).is_err(), "a device that is not there is refused");
+    assert_eq!(audio.set_balance(id, 1.0), Ok(()));
+    assert!(balance_is(&audio.listing(), 1.0), "the balance is shown at once");
+    // The loudest channel keeps the volume of 0.5; the left one is silent.
+    wait_until("the balance 1.0: channels 0.0 and 0.5", || {
+        channel_volumes(id).is_some_and(|c| c.len() == 2 && close(c[0], 0.0) && close(c[1], 0.5))
+    });
+    listing_where(&audio, "the balance 1.0 of speakers from its channels", |l| balance_is(l, 1.0));
+
+    assert_eq!(audio.set_balance(id, -0.5), Ok(()));
+    // The right side is turned down to (1 - 0.5) cubed of the loud level: 0.0625 (ADR 0113, #330; it was 0.25).
+    wait_until("the balance -0.5: channels 0.5 and 0.0625", || {
+        channel_volumes(id).is_some_and(|c| c.len() == 2 && close(c[0], 0.5) && close(c[1], 0.0625))
+    });
+    listing_where(&audio, "the balance -0.5 of speakers", |l| balance_is(l, -0.5));
+}
+
+/// Whether the links of `from` exist and all of them go to `to` (a stereo stream has one link per channel).
+fn links_all_to(from: u32, to: u32) -> bool {
+    let targets = link_targets(from);
+    !targets.is_empty() && targets.iter().all(|&target| target == u64::from(to))
+}
+
+/// The device of a stream in the listing, and whether it follows the default.
+fn stream_device_of(audio: &Audio, stream: u32) -> (Option<u32>, bool) {
+    let listing = audio.listing();
+    let stream = listing.streams.iter().find(|s| s.id == stream).expect("the stream is listed");
+    (stream.device, stream.follows)
+}
+
+#[test]
+fn a_playing_stream_is_moved_to_headphones_and_follows_the_default_again() {
+    let _serial = serial();
+    let dir = scenario_dir("pw-stream-device");
+    let _setup = Setup::start(&dir);
+    let audio = Audio::new().expect("the service");
+    audio.ensure_started().expect("the thread");
+    let speakers = id_of(&audio, "speakers");
+    let headphones = id_of(&audio, "headphones");
+    listing_where(&audio, "the three devices", |l| l.connected && l.devices.len() == 3);
+    let player = playback_stream();
+    let stream = listing_where(&audio, "the playback stream of pw-cat", |l| !l.streams.is_empty()).streams[0].id;
+    wait_until("the stream on the default output", || links_all_to(stream, speakers));
+    assert_eq!(stream_device_of(&audio, stream), (Some(speakers), true), "it follows the default");
+
+    // An explicit device: shown at once, and the links say so.
+    assert_eq!(audio.set_stream_device(stream, Some(headphones)), Ok(()));
+    assert_eq!(stream_device_of(&audio, stream), (Some(headphones), false), "shown at once");
+    wait_until("the stream on headphones", || links_all_to(stream, headphones));
+    assert_eq!(stream_device_of(&audio, stream), (Some(headphones), false));
+
+    // The default changes: the stream keeps its own device.
+    audio.set_default(headphones).expect("the default output is set");
+    wait_until("the default to be headphones", || default_is("@DEFAULT_AUDIO_SINK@", headphones));
+    assert_eq!(audio.set_stream_device(stream, Some(speakers)), Ok(()));
+    wait_until("the stream on speakers", || links_all_to(stream, speakers));
+    audio.set_default(headphones).expect("the default output is kept");
+    assert_eq!(stream_device_of(&audio, stream), (Some(speakers), false), "the default did not move the stream");
+
+    // None: the stream follows the default again, which is headphones.
+    assert_eq!(audio.set_stream_device(stream, None), Ok(()));
+    wait_until("the stream back on the default", || links_all_to(stream, headphones));
+    assert_eq!(stream_device_of(&audio, stream), (Some(headphones), true));
+    drop(player);
+}
+
+#[test]
+fn a_recording_stream_reads_its_microphone() {
+    let _serial = serial();
+    let dir = scenario_dir("pw-record-device");
+    let _setup = Setup::start(&dir);
+    let audio = Audio::new().expect("the service");
+    audio.ensure_started().expect("the thread");
+    let mic = id_of(&audio, "mic");
+    listing_where(&audio, "the three devices", |l| l.connected && l.devices.len() == 3);
+    let _recorder = KillOnDrop(
+        Command::new("pw-cat")
+            .args(["-r", "--raw", "-P"])
+            .arg(r#"{ media.name="Recording" application.name="Recorder" }"#)
+            .arg("/dev/null")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("pw-cat runs"),
+    );
+    let stream =
+        listing_where(&audio, "the recording stream of pw-cat", |l| l.streams.iter().any(|s| s.recording)).streams;
+    let recording = stream.iter().find(|s| s.recording).expect("a recording stream").id;
+    wait_until("the recording stream on the microphone", || stream_device_of(&audio, recording) == (Some(mic), true));
+}
+
+#[test]
+fn the_volume_of_the_sink_of_a_card_goes_to_its_route_and_the_card_line_shows_it() {
+    let _serial = serial();
+    let dir = scenario_dir("pw-card-volume");
+    let _setup = Setup::start(&dir);
+    let audio = Audio::new().expect("the service");
+    audio.ensure_started().expect("the thread");
+    let _card = test_card(&dir, 1);
+    let listing = listing_where(&audio, "the test card with its analog profile", |l| {
+        l.cards.iter().any(|c| c.title == "Test Card" && c.profile == Some(1))
+    });
+    let card_id = card_named(&listing, "Test Card").id;
+    let _sink = make_card_sink("card_sink", card_id);
+    listing_where(&audio, "the sink of the card with its speaker chosen", |l| {
+        l.devices.iter().any(|d| d.name == "card_sink" && d.ports.iter().any(|p| p.chosen && p.name == "speaker"))
+    });
+    let sink_id = device(&audio.listing(), "card_sink").id;
+    audio.set_volume(sink_id, 0.5).expect("the volume of the sink is set");
+    // The volume 0.5 is 0.125 linear: the route of the sink carries it, as its line in the card's output shows.
+    wait_until("the card line with the volume 0.125 of the sink", || card_output(&dir).contains("volumes=0.125"));
+}
+
+#[test]
+fn a_profile_off_reaches_the_card_and_a_volume_of_its_sink_goes_to_no_route_while_it_is_held() {
+    let _serial = serial();
+    let dir = scenario_dir("pw-card-off");
+    let _setup = Setup::start(&dir);
+    let audio = Audio::new().expect("the service");
+    audio.ensure_started().expect("the thread");
+    let _card = test_card(&dir, 1);
+    let listing = listing_where(&audio, "the test card with its analog profile", |l| {
+        l.cards.iter().any(|c| c.title == "Test Card" && c.profile == Some(1))
+    });
+    let card_id = card_named(&listing, "Test Card").id;
+    let _sink = make_card_sink("card_sink", card_id);
+    listing_where(&audio, "the sink of the card with its speaker chosen", |l| {
+        l.devices.iter().any(|d| d.name == "card_sink" && d.ports.iter().any(|p| p.chosen))
+    });
+    let sink_id = device(&audio.listing(), "card_sink").id;
+    assert_eq!(audio.set_profile(card_id, 0), Ok(()));
+    wait_until("the card line of the profile 0 with save", || card_output(&dir).contains("profile 0 save=1"));
+    // WirePlumber either holds the off profile or goes back to analog: it differs from run to run (#330). Only a held off
+    // profile has no route, so the volume of the sink must not get a route line then.
+    std::thread::sleep(Duration::from_secs(2));
+    let held = audio.listing().cards.iter().any(|c| c.id == card_id && c.profile == Some(0));
+    if held {
+        let routes_before = card_output(&dir).matches("route ").count();
+        audio.set_volume(sink_id, 0.3).expect("the volume of the sink is set");
+        std::thread::sleep(Duration::from_secs(2));
+        assert_eq!(card_output(&dir).matches("route ").count(), routes_before, "no route line: {}", card_output(&dir));
+    }
+}
+
+#[test]
+fn a_volume_of_zero_keeps_the_balance_and_the_next_volume_has_it() {
+    let _serial = serial();
+    let dir = scenario_dir("pw-zero-balance");
+    let _setup = Setup::start(&dir);
+    let audio = Audio::new().expect("the service");
+    audio.ensure_started().expect("the thread");
+    let id = id_of(&audio, "speakers");
+    listing_where(&audio, "the three devices", |l| l.connected && l.devices.len() == 3);
+    let set = Command::new("pw-cli")
+        .args(["set-param", &id.to_string(), "Props", "{ channelVolumes: [0.5, 0.5] }"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .expect("pw-cli runs");
+    assert!(set.success(), "pw-cli set-param failed");
+    audio.set_balance(id, -0.5).expect("the balance is set");
+    wait_until("the balance -0.5: channels 0.5 and 0.0625", || {
+        channel_volumes(id).is_some_and(|c| c.len() == 2 && close(c[0], 0.5) && close(c[1], 0.0625))
+    });
+    audio.set_volume(id, 0.0).expect("the volume is set to zero");
+    wait_until("the channels at zero", || channel_volumes(id).is_some_and(|c| c.iter().all(|&v| close(v, 0.0))));
+    listing_where(&audio, "the balance -0.5 kept at volume zero", |l| {
+        device(l, "speakers").balance.is_some_and(|b| close(b, -0.5))
+    });
+    // The next volume keeps the balance: 0.5 is 0.125 linear, the right side 0.125 of the left.
+    audio.set_volume(id, 0.5).expect("the volume is set");
+    wait_until("the channels 0.125 and 0.015625: the balance kept", || {
+        channel_volumes(id).is_some_and(|c| c.len() == 2 && close(c[0], 0.125) && close(c[1], 0.015625))
+    });
+    listing_where(&audio, "the balance -0.5 after the volume", |l| {
+        device(l, "speakers").balance.is_some_and(|b| close(b, -0.5))
+    });
+}
+
+#[test]
+fn a_mic_has_no_balance_and_a_balance_set_above_one_reads_one() {
+    let _serial = serial();
+    let dir = scenario_dir("pw-mic-balance");
+    let _setup = Setup::start(&dir);
+    let audio = Audio::new().expect("the service");
+    audio.ensure_started().expect("the thread");
+    let speakers = id_of(&audio, "speakers");
+    let listing = listing_where(&audio, "the three devices", |l| l.connected && l.devices.len() == 3);
+    assert_eq!(device(&listing, "mic").balance, None, "the mic is mono: it has no left and right channel");
+    audio.set_volume(speakers, 0.5).expect("the volume is set");
+    assert_eq!(audio.set_balance(speakers, 5.0), Ok(()), "a balance above 1 is limited, not refused");
+    wait_until("the channels of a balance of 1: the left is silent", || {
+        channel_volumes(speakers).is_some_and(|c| c.len() == 2 && close(c[0], 0.0) && close(c[1], 0.125))
+    });
+    listing_where(&audio, "the balance 1 of speakers", |l| {
+        device(l, "speakers").balance.is_some_and(|b| close(b, 1.0))
+    });
+}
+
+#[test]
+fn a_killed_pipewire_empties_the_cards_the_ports_the_streams_and_the_wants() {
+    let _serial = serial();
+    let dir = scenario_dir("pw-kill-all");
+    let setup = Setup::start(&dir);
+    let audio = Audio::new().expect("the service");
+    audio.ensure_started().expect("the thread");
+    let _card = test_card(&dir, 1);
+    let listing = listing_where(&audio, "the test card with its analog profile", |l| {
+        l.cards.iter().any(|c| c.title == "Test Card" && c.profile == Some(1))
+    });
+    let card_id = card_named(&listing, "Test Card").id;
+    let _sink = make_card_sink("card_sink", card_id);
+    listing_where(&audio, "the sink of the card with its speaker chosen", |l| {
+        l.devices.iter().any(|d| d.name == "card_sink" && d.ports.iter().any(|p| p.chosen))
+    });
+    let player = playback_stream();
+    listing_where(&audio, "the playback stream of pw-cat", |l| !l.streams.is_empty());
+    // A set under way when PipeWire goes: it is a wanted value until the kill.
+    let _ = audio.set_profile(card_id, 2);
+    let pid = setup.pipewire_pid();
+    // SAFETY: the pid is the PipeWire process of this setup, started by it and not yet ended.
+    unsafe { libc::kill(pid, libc::SIGKILL) };
+    let gone = listing_where(&audio, "the listing to be disconnected", |l| !l.connected);
+    assert!(gone.cards.is_empty() && gone.devices.is_empty() && gone.streams.is_empty(), "{gone:?}");
+    assert_eq!(audio.set_profile(card_id, 1), Err("PipeWire is not connected".to_string()));
+    drop(player);
 }
