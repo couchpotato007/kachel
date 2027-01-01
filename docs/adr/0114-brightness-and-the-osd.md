@@ -56,3 +56,10 @@ Status of the points below: proposed (decided by Claude, for review).
 - **While the audio panel is open** the brightness shows no OSD either, as for the other two kinds.
 - **Tested with stand-ins:** a directory in place of `/sys/class/backlight` (`KACHEL_BACKLIGHT_DIR`), a socket pair for the events, and a small logind on a
   private bus. The server has no backlight: the real events and the real logind are on the user's list.
+
+## Amended for M17 (decided by the user, 2027-01-01)
+- **External monitors join the list** (DDC/CI), which changes point 3.
+- **The interface changes:** the callback of `set` gives a `Problem` with a `Kind`, as the services of ADR 0121 do, and a display names its niri output
+  in `output`.
+- **The output is found by the connector** (proposed by Claude, for review): the kernel links each connector to its DDC bus. The EDID is not used for it,
+  since one of the user's monitors gives only a placeholder as its serial number.

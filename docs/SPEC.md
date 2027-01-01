@@ -882,7 +882,7 @@ stale tree is refused (ideas from the rune framework, `.scratch/recherche.md`). 
 | M14 | Launcher and audio | the first frame of `examples/bar` on the interpreter with the change to the JIT in place (ADR 0110), `kachel call` (ADR 0111), `kachel/apps` and a fuzzy search for any list (ADR 0112), `kachel/audio` over PipeWire (ADR 0113), `kachel/brightness` and an OSD (ADR 0114), `kachel/clipboard` (ADR 0115); in `examples/bar` a launcher opened by a niri key, an audio panel, the OSD and the clipboard history; accepted headless on the server, then once by the user |
 | M15 | Complete shell | objects on the system bus, later answers and held descriptors in `kachel/dbus` (ADR 0116), `kachel lock` with PAM (ADR 0117), `kachel/idle` (ADR 0118); in `examples/bar` a control center (network, Bluetooth, power), a settings window, a lock screen and idle stages; the session is locked in under 500 ms; the bar at rest needs at most 5 MB more than after M14; accepted headless on the server, then once by the user on their laptop |
 | M16 | System services | `kachel/network`, `kachel/bluetooth` and `kachel/power` built in, with all system settings of their services (ADR 0121), a secret agent and changes that undo themselves (ADR 0122), cards, profiles and ports in `kachel/audio`; `examples/bar` uses them; accepted headless on the server, then once by the user on their laptop |
-| M17 | System capabilities | `kachel/system` (load, temperatures, processes), `kachel/nightlight`, `kachel/polkit`, `kachel/settings`, `std/http`, external monitors in `kachel/brightness`, time zone, language and keyboard layout (ADR 0121); accepted as M16 |
+| M17 | System capabilities | the built-in packages cost next to nothing at the start (#337), decoding in generic functions (ADR 0124), `kachel/system` (load, temperatures, processes), `kachel/nightlight`, `kachel/polkit`, `kachel/settings`, `std/http` (ADR 0125), external monitors in `kachel/brightness`, the spectrum in `kachel/audio`, time zone, language (shown only), keyboard layout and Caps Lock (ADR 0121); accepted headless, then once by the user on desktop and laptop |
 | M18 | Validation shell | `prompt` (ADR 0123) with the scope of Noctalia and DankMaterialShell, written from the documentation alone, a package of the flake and the user's daily shell within its budgets; the findings are recorded and gone through with the user |
 
 The order was reviewed with the user after M2 (2026-12-19); M4 of the first plan was split into M4 and M5. Before M5
@@ -899,6 +899,7 @@ In the M15 session (2026-12-29) plugins and a built-in settings system were drop
 example code (ADR 0089, "Amended for M15"). The validation shell (section 14) comes after M15.
 In the M16 session (2026-12-31) the services became built in, and M16 "System services", M17 "System capabilities" and M18 "Validation shell" were
 planned (ADR 0121 to 0123). Spec issues: #316, #334 and #335; the tickets of M17 and M18 are cut when the milestone before them is done.
+In the M17 session (2027-01-01) #337, decoding in generic functions (ADR 0124), the spectrum and Caps Lock joined M17, and `std/http` grew (ADR 0125).
 
 ## 14. Open questions
 - A built-in display that was turned off at the dock stays dark when the dock is taken away while the shell does not run (M11, ADR 0095).

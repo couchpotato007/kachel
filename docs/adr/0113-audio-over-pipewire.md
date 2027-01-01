@@ -124,3 +124,7 @@ Status of the points below: proposed (decided by Claude, for review).
 - **A profile that is not available can be chosen.** WirePlumber may then go back to the profile it chose: on the private PipeWire the headset of the
   test card reverted to analog after the set. Kachel shows the profile that PipeWire reports, and a wanted profile is shown for at most 5 s.
 - **Cards that are off** are listed with their profiles and no devices; a port can be chosen while it is unplugged.
+
+## Amended for M17 (decided by the user, 2027-01-01)
+`kachel/audio` gives the spectrum of what the default output plays, as levels per frequency band, for a visualizer. It is measured only while a program
+reads it. The alternative was `cava` as a helper program. Number and range of the bands and the rate are decided in the ticket.

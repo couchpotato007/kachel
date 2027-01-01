@@ -7,7 +7,8 @@
 - **App**: an installed program as its `.desktop` file describes it, with name, icon and actions. Not a *window*, which is what a running one
   shows.
 - **Background**: the surface behind all windows of an output. The wallpaper is a picture that may be shown there.
-- **Backlight**: the light of a built-in display panel, which the kernel lists in `/sys/class/backlight`, with its level and maximum. `kachel/brightness` sets it through logind. Not an *external monitor* brightness (DDC/CI), which the package does not reach.
+- **Backlight**: the light of a built-in display panel, which the kernel lists in `/sys/class/backlight`, with its level and maximum. `kachel/brightness` sets it through logind. Not the brightness of an *external monitor*.
+- **Administrator question**: the system's request that the user confirm an action with a password or another step, because a program needs administrator rights.
 - **Binding**: a property expression in an element that reads state, a derived value or a source; re-evaluated when
   a dependency changes. Only this meaning: the connection to a system component is a *service*, not a binding.
 - **Bytes**: the opaque type of a payload that is an array of bytes (`ay` on the bus), with its length, and its text when it is UTF-8
@@ -49,6 +50,7 @@
   callbacks on Wayland. It ticks only while an animation runs.
 - **Ghost**: a node the program no longer has and that is still shown while its `exiting` runs. It takes no input.
 - **Grammar**: the tree-sitter description of the syntax, used by editors only. Not the *parser*, which is the compiler's.
+- **External monitor**: a monitor connected by a cable, whose brightness the monitor itself keeps. A built-in display has a *backlight* instead.
 - **Headless**: running or rendering a shell without a compositor, a GPU or the host's services, with fake services
   and offscreen surfaces; everything an agent needs works this way.
 - **Icon theme**: the set of icon files by name and size that the freedesktop rules search, chosen by the user's GTK settings, else `hicolor`
@@ -109,6 +111,8 @@
 - **Row variable**: the `| r` in a record type `{x: float | r}`, standing for "any further fields".
 - **Scheme**: the Material 3 roles made from a picture or from one color, in a light and a dark form. A theme may use it.
 - **Scope**: owns a component's state, derived values, opened sources and child scopes; releasing it releases them.
+- **Polkit agent**: the part of a shell that gets the *administrator questions* of a session and hands them to the user. A session has one. Not the
+  *secret agent*, which answers for networks.
 - **Scroll**: an element that shows a part of its children along one axis, moved by the wheel and the touchpad. Its
   offset is the place it shows; the render side keeps it, and the program cannot read it (ADR 0100). Its bar is a thumb
   that can be dragged; the arrows, Page Up and Down, Home and End scroll the innermost `Scroll` of the focus, when no
@@ -130,6 +134,7 @@
   the default. `kachel/audio` lists them. Not an *output*, which is the area of a monitor.
 - **Source**: a reactive value or event stream offered by a service (for example the list of niri workspaces); real or
   fake, recordable.
+- **Spectrum**: how loud the sound that is playing is in each range of pitch, as a visualizer shows it. Not the volume, which the user sets.
 - **State**: a reactive mutable cell owned by a scope.
 - **Stream**: the sound that one program plays or records, with a volume of its own. Not a *source*, which is a reactive value.
 - **Surface**: a Wayland surface of the shell (layer-shell bar or panel, popup, window, session-lock surface).

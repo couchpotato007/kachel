@@ -43,6 +43,6 @@ records to JSON to be decided here.
 - Codes: E0323 the type decoded by `json.decode` must be known, E0324 `json.decode` must be called.
 - The parser accepts `serde` in `where` clauses; the E0101 message lists it.
 - Generic wrappers around `json.decode` (a function that decodes into its own type variable) are not possible yet:
-  a call inside them is E0323. That needs a way to pass the type, which is a later decision.
+  a call inside them is E0323. That needs a way to pass the type, which is a later decision (taken in ADR 0124, for M17).
 - A `Map` key of type `string` inside an otherwise unknown type is decided when the call is checked, so a variable key
   becomes `string` at that point.

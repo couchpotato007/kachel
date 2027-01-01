@@ -49,3 +49,7 @@ goes on. The shell needs the time as its first source, and agents need a clock t
 - A program that opens a source in `main` never ends in real time. Agents use `--fake time=FILE` with `until` for
   finite runs, and the same file drives `kachel render`.
 - `kachel run` reports the panics of callbacks after the run, in order; they are not interleaved with the output.
+
+## Amended for M17 (decided by the user, 2027-01-01)
+Without `TZ` the clock was UTC. It now takes the zone of `/etc/localtime`, and follows a change of it while the shell runs. A `TZ` that is set still
+comes first, and the fake clock is unchanged.

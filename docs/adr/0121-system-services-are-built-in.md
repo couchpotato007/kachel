@@ -281,3 +281,11 @@ asks for: nmcli, which only the real bus backend starts, and only in a run that 
 output does; a fake bus, no bus and a headless run never start nmcli); the package tests of the file reader and of the save.
 Not checked on real hardware: a WireGuard tunnel, an OpenVPN connection with its plugin, and a password question of a VPN.
 Status: proposed (decided by Claude, for review).
+
+## Settled for M17 (decided by the user in the grilling session of 2027-01-01)
+- **Language and formats are shown, not changed.** This takes back a part of point 7. The time zone and the network time can be changed where the system allows it.
+- **Another polkit agent is not pushed out.** A session has one agent; when there is one already, the package says so as a `Kind` of its own.
+- **The state of Caps Lock** is added, read only while a program follows it.
+- **The spectrum of the sound** is added (ADR 0113, amended), and the clock follows the system's zone (ADR 0025, amended).
+- **`kachel/settings` rests on ADR 0124**, and `std/http` is ADR 0125.
+- **The cost of the built-in packages comes first (#337):** the sample bar goes back to its M15 values, and a package that a program does not use costs next to nothing.
