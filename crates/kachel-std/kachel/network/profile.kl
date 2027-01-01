@@ -372,12 +372,34 @@ fn saved_read(res: Result[[dbus.Value], dbus.Error], p: Profile, token: int)
 end
 
 fn save_checked(p: Profile, callback: fn(Result[(), Problem]) -> ())
+  let token = open_call(save_owner(p.id), false, false, p.name, callback)
+  dbus.call(conn_at(p.id), "GetSettings", [], fn(res) saved_read(res, p, token) end)
+end
+
+--- The refusals of a write, in their order, shared with `try_profile`: a save of this connection that is open, a trial of it
+--- that is open (`Canceled`), then the rules of the profile (`Invalid`, with the first fault's text). None when it may go on.
+fn state_refused(p: Profile): Option[Problem]
   let faults = check_profile(p)
-  if len(faults) > 0 then
-    callback(Err(problem(Invalid, faults[0].text)))
+  if is_saving(p.id) then
+    Some(problem(Canceled, "another save of this connection is open"))
+  elseif trial_of(p.id) then
+    Some(problem(Canceled, "a trial of this connection is open: keep or take it back first"))
+  elseif len(faults) > 0 then
+    Some(problem(Invalid, faults[0].text))
   else
-    let token = open_call(save_owner(p.id), false, false, p.name, callback)
-    dbus.call(conn_at(p.id), "GetSettings", [], fn(res) saved_read(res, p, token) end)
+    None
+  end
+end
+
+--- The refusals before a write: NetworkManager must be there (`Missing`), a read-only profile is `NotAllowed` with its reason.
+fn save_refused(p: Profile): Option[Problem]
+  if not available() then
+    Some(missing())
+  else
+    match p.access
+      ReadOnly(r) => Some(problem(NotAllowed, r))
+      _ => state_refused(p)
+    end
   end
 end
 
@@ -387,16 +409,8 @@ end
 --- profile without a change is `Ok`, with no `Update`. Else one `Update` goes to NetworkManager, which writes the profile. A
 --- running connection is not changed: that happens at its next connect.
 pub fn save_profile(p: Profile, callback: fn(Result[(), Problem]) -> ()): ()
-  if not available() then
-    callback(Err(missing()))
-  else
-    match p.access
-      ReadOnly(r) => callback(Err(problem(NotAllowed, r)))
-      _ => if is_saving(p.id) then
-        callback(Err(problem(Canceled, "another save of this connection is open")))
-      else
-        save_checked(p, callback)
-      end
-    end
+  match save_refused(p)
+    Some(r) => callback(Err(r))
+    None => save_checked(p, callback)
   end
 end

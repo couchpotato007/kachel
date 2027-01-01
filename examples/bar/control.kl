@@ -1605,6 +1605,28 @@ fn network_dns_save()
   end
 end
 
+--- Apply (#326): the servers are written and tried; the trial strip on the page asks to keep them, else they go back in 15 s.
+fn network_dns_apply()
+  match network_dns_profile
+    Some(p) => network_dns_try(p)
+    None => network_dns_failed(network_dns_path, "")
+  end
+end
+
+fn network_dns_try(p: network.Profile)
+  network_dns_problem = ""
+  network_dns_note = ""
+  let path = network_dns_path
+  network.try_profile(network_dns_with(p, network_dns_text, network_dns_only), fn(r) network_dns_tried(path, r) end)
+end
+
+fn network_dns_tried(path: string, r: Result[(), network.Problem])
+  match r
+    Ok(_) => network_dns_read(path)
+    Err(e) => network_dns_failed(path, e.text)
+  end
+end
+
 fn network_dns_send(p: network.Profile)
   network_dns_problem = ""
   network_dns_note = ""
@@ -1617,6 +1639,58 @@ fn network_dns_saved(path: string, r: Result[(), network.Problem])
     Ok(_) => network_dns_done(path)
     Err(e) => network_dns_failed(path, e.text)
   end
+end
+
+--- The trial of a change (#326, ADR 0122): above the page, "Keep these settings? Back in N s" with "Keep" and "Take back"; a
+--- way back that failed, or a keep that NetworkManager refused, is said under them.
+state network_trial_note: string = ""
+
+fn network_trial_text(): string
+  match network.trial()
+    Some(t) => "Keep these settings? Back in {t.left} s"
+    None => ""
+  end
+end
+
+fn network_trial_problem(): string
+  match network.trial_problem()
+    Some(p) => p.text
+    None => network_trial_note
+  end
+end
+
+fn network_trial_ended(r: Result[(), network.Problem])
+  match r
+    Ok(_) => set_trial_note("")
+    Err(e) => set_trial_note(e.text)
+  end
+end
+
+fn set_trial_note(text: string)
+  network_trial_note = text
+end
+
+component NetworkTrial({})
+  derived text = network_trial_text()
+  derived problem = network_trial_problem()
+  Column { id = "network-trial", gap = 6px, align_self = Stretch,
+    if text != "" then
+      Column { gap = 6px, align_self = Stretch,
+        Text { id = "network-trial-text", text = text, size = 12px, weight = 700, color = theme.colors.text ~ theme.glide,
+          max_width = pix(control_inner_w), min_width = 0px, shrink = 1 },
+        Row { gap = 6px, align = Center,
+          ControlButton { id = "network-trial-keep", label = "Keep", w = 92, asking = false,
+            press = fn() network.keep_trial(fn(r) network_trial_ended(r) end) end },
+          ControlButton { id = "network-trial-take-back", label = "Take back", w = 92, asking = false,
+            press = fn() network.take_back(fn(r) network_trial_ended(r) end) end },
+        },
+      },
+    end,
+    if problem != "" then
+      Text { id = "network-trial-problem", text = problem, size = 12px, color = theme.colors.urgent ~ theme.glide,
+        max_width = pix(control_inner_w), min_width = 0px, shrink = 1 }
+    end,
+  }
 end
 
 --- The DNS line of the details (#325): the servers of the active connection, "Only these" (it ignores the servers that DHCP
@@ -1650,6 +1724,7 @@ component NetworkDns({})
       Row { gap = 6px, align = Center,
         ControlButton { id = "network-dns-only", label = if network_dns_only then "* Only these" else "Only these" end, w = 120,
           asking = false, press = fn() network_dns_only = not network_dns_only end },
+        ControlButton { id = "network-dns-apply", label = "Apply", w = 92, asking = false, press = fn() network_dns_apply() end },
         ControlButton { id = "network-dns-save", label = "Save", w = 92, asking = false, press = fn() network_dns_save() end },
       },
     end,
@@ -1937,10 +2012,12 @@ component ControlNetwork({})
   derived cable_on = network_cable_connected()
   derived hover_fill = if wifi_on then color.lighter(theme.colors.accent, 0.12) else color.lighter(theme.colors.button, 0.12) end
   derived orphan = network_orphan(nets, vpns)
+  derived trial_open = network_trial_text() != ""
   Column { id = "control-page-network", gap = 10px, align_self = Stretch,
     starting = { opacity = 0.0, translate_x = 24px },
     exiting = { opacity = 0.0, translate_x = 24px },
     translate_x = 0px ~ Ease(180ms), opacity = 1.0 ~ Ease(180ms),
+    if trial_open then NetworkTrial {} end,
     for q in network_asked() key q.id do
       NetworkQuestion { q = q },
     end,

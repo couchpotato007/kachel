@@ -1,0 +1,15 @@
+# The trial of a change in the bar (#326, ADR 0122): "Apply" in the DNS line writes the servers and creates a checkpoint
+# (`CheckpointCreate`). The page above its questions then shows "Keep these settings? Back in N s": 15 s at once, 12 s after three
+# seconds. "Keep" destroys the checkpoint and the strip is gone; "Take back" rolls it back. Nothing is shown for a trial that ran out.
+step:applied_tree #network-trial-text props.text = "Keep these settings? Back in 15 s"
+step:created_log . [0].DbusCall.method = "CheckpointCreate"
+step:count_tree #network-trial-text props.text = "Keep these settings? Back in 12 s"
+# Keep: the checkpoint is destroyed, and the strip is gone.
+step:kept_tree #network-trial-text . = absent
+step:kept_log . [0].DbusCall.method = "CheckpointDestroy"
+# Take back: the checkpoint is rolled back, and the strip is gone.
+step:taken_tree #network-trial-text . = absent
+step:rolled_log . [0].DbusCall.method = "CheckpointRollback"
+# The trial that runs out: 15 s later the strip is gone, and the program has sent nothing more.
+step:out_tree #network-trial-text . = absent
+step:out_tree #network-trial-problem . = absent

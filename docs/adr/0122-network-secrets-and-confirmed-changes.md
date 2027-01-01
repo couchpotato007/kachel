@@ -48,3 +48,33 @@ Status: proposed (decided by Claude, for review).
   the next reload; the notes of a choice stayed as well, for paths that NetworkManager had numbered anew. Test: `the_agent_is_registered_again_after_a_quick_restart_of_networkmanager`.
 - **The bar's dialog is a panel question, not a window.** The question opens the control center on its network page (or goes to that page); closing the panel, leaving the page or Escape refuses
   it; the typed values go when a question ends. No new diagnostic code: refusals are texts of `Problem`.
+
+## Built (#326)
+Status: proposed (decided by Claude, for review).
+- **The permission that NetworkManager's checkpoints need (facts of NetworkManager 1.58.1: its polkit policy, `nm-checkpoint.c` and its
+  introspection files).** `org.freedesktop.NetworkManager.checkpoint-rollback` is `auth_admin_keep` for any user, for inactive and for
+  active sessions: a normal user needs an administrator, and all four Checkpoint methods ask for it. A polkit rule of the system may allow
+  it: NixOS does so for the group `networkmanager`, which is not verified here. `GetPermissions` gives `yes`, `auth` or `no` under that name.
+  The package uses a checkpoint only with `yes`. With `auth` it would ask for a password to undo a change, and with `no` it cannot use one.
+- **The calls.** `CheckpointCreate(ao devices, u 15, u 0)` before the settings are read and written, for the adapters on which the connection
+  is active; a refused create falls back to the way without. `CheckpointDestroy` keeps the change, `CheckpointRollback` takes it back. A
+  checkpoint with a timeout rolls back by itself in NetworkManager, so at 0 the package sends nothing. A create fails for a device that has a
+  checkpoint already: the package does not overlap trials. Then `Device.Reapply(a{sa{sv}} {}, t 0, u 0)` on each adapter, and where it refuses,
+  `ActivateConnection(connection, device, "/")`.
+- **Without a checkpoint** the old raw settings (`GetSettings`, which holds no secrets; `Update` keeps the stored ones) are kept in the state
+  before `Update`, and written back with `Update` and applied again when the trial ends or is taken back. Its state, before or after the
+  `Update`, is what `start` needs after a reload.
+- **Decided by Claude:**
+  - A profile without a change, or a connection that is not active on any adapter, is `save_profile` (a read, the stamp check, no `Update`).
+  - A second trial, of any connection, is `Canceled`; a save of the same connection during a trial is `Canceled`. The checks are shared
+    with `save_profile` (`save_refused`).
+  - The countdown is one `time.after` a second; a tick of an older arming does nothing (a reload arms it anew for what is left).
+  - A reload during a trial: with a checkpoint the trial is dropped (NetworkManager rolls back); without one, a trial that was applying or
+    ending is undone by `start`, and a trial that runs goes on for what is left.
+  - NetworkManager leaving during a trial ends it. Without a checkpoint the new settings stay and `trial_problem` says so; they are not
+    written back when NetworkManager returns (its paths may be numbered anew).
+  - A failed apply is undone before the callback gets the problem; a failed way back is kept in `trial_problem` until the next trial.
+- **Golden cases:** `run/network_trial` (checkpoint `yes`) and `run/network_trial_auth` (`auth`: no checkpoint, `Reapply` refused, then
+  `ActivateConnection`) on the fake, the call order checked by hand in the fake's log (`--fake-log`); the case itself asserts the answers. `inspect/bar_network_trial` is the bar's Apply, the strip
+  and Keep / Take back. Not done: an `Update` refused by NetworkManager, and the private-bus tests (a reload during a trial, and a shell
+  killed during one with a checkpoint).

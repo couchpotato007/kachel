@@ -1,0 +1,31 @@
+# The trial of a change (#326, ADR 0122) in the bar: the DNS line of the details has "Apply", which writes the servers and tries
+# them. While the trial runs the page shows "Keep these settings? Back in N s" with "Keep" and "Take back", and the checkpoint of the
+# fake is created, destroyed (Keep) or rolled back (Take back). A trial that runs out sends nothing more: NetworkManager rolls back.
+ready: inspect --socket {socket} --json wait
+open: inspect --socket {socket} click surface=bar-DP-1 node=#network-button
+a_open: inspect --socket {socket} clock.advance by=300
+toggle: inspect --socket {socket} click surface=panel-1 node=#network-details-toggle
+a_toggle: inspect --socket {socket} clock.advance by=300
+shown: inspect --socket {socket} --json tree surface=panel-1
+click_field: inspect --socket {socket} click surface=panel-1 node=#network-dns-field
+type_good: inspect --socket {socket} type surface=panel-1 text=,8.8.8.8
+apply: inspect --socket {socket} click surface=panel-1 node=#network-dns-apply
+a_apply: inspect --socket {socket} clock.advance by=300
+applied_tree: inspect --socket {socket} --json tree surface=panel-1
+created_log: inspect --socket {socket} --json fake.log service=dbus match="method":"CheckpointCreate"
+a_count: inspect --socket {socket} clock.advance by=3000
+count_tree: inspect --socket {socket} --json tree surface=panel-1
+keep: inspect --socket {socket} click surface=panel-1 node=#network-trial-keep
+a_keep: inspect --socket {socket} clock.advance by=300
+kept_tree: inspect --socket {socket} --json tree surface=panel-1
+kept_log: inspect --socket {socket} --json fake.log service=dbus match="method":"CheckpointDestroy"
+apply_again: inspect --socket {socket} click surface=panel-1 node=#network-dns-apply
+a_again: inspect --socket {socket} clock.advance by=300
+take_back: inspect --socket {socket} click surface=panel-1 node=#network-trial-take-back
+a_take: inspect --socket {socket} clock.advance by=300
+taken_tree: inspect --socket {socket} --json tree surface=panel-1
+rolled_log: inspect --socket {socket} --json fake.log service=dbus match="method":"CheckpointRollback"
+apply_last: inspect --socket {socket} click surface=panel-1 node=#network-dns-apply
+a_last: inspect --socket {socket} clock.advance by=300
+a_out: inspect --socket {socket} clock.advance by=15000
+out_tree: inspect --socket {socket} --json tree surface=panel-1

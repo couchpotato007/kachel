@@ -252,8 +252,8 @@ NetworkManager writes the old fields (`addresses`, `routes`, `dns`) next to the 
 NetworkManager 1.42 or newer. An older NetworkManager sends only `dns`: when the profile has no DNS list, that old `dns` field
 is kept when only another field changes, so a change of the MTU does not lose the servers.
 
-A change takes effect at the next connect of the connection: `save_profile` does not change a running connection, and this
-package does not apply it (see "What it does not do").
+`save_profile` does not change a running connection: its change takes effect at the next connect. A change that should take effect
+now is made with `try_profile` and undone unless the program keeps it (see "Trials: a change that goes back").
 
 ```kachel check
 import "kachel/network"
@@ -295,8 +295,75 @@ end
 **Without `--headless` this program really writes the DNS servers of the active connection of every adapter (a new server is
 added to the list, it is not replaced).** It takes effect at the next connect of that connection.
 
-The bar's network page shows the DNS servers of the active connection in the details of a connected adapter, with "Only these"
-and Save (both families: an entry that the profile has in IPv4 stays in IPv4, a new one with a colon goes to IPv6).
+The bar's network page shows the DNS servers of the active connection in the details of a connected adapter, with "Only these",
+Apply and Save (both families: an entry that the profile has in IPv4 stays in IPv4, a new one with a colon goes to IPv6). Apply is a
+trial (see below); Save takes effect at the next connect.
+
+## Trials: a change that goes back
+
+`try_profile(p, cb)` writes a profile like `save_profile` does, with the same checks and refusals, and then applies it to the
+adapters on which the connection is active. The change is a trial: it goes back after 15 s unless the program keeps it with
+`keep_trial(cb)`. `take_back(cb)` undoes it at once. A connection that is not active on any adapter, or a profile without a change,
+is saved as `save_profile` saves it: nothing is applied and nothing is undone.
+
+While a trial runs, `trial()` gives `{id, name, left, survives}`: `left` is the whole seconds left (15 at once, counting down one a
+second), and `survives` says whether the change also goes back when the program ends. `trial_problem()` is the problem of a way back
+that failed; the next trial clears it. Without a trial `keep_trial` and `take_back` give `NotFound`; a second `try_profile` while a
+trial is open, or a `save_profile` of the same connection, gives `Canceled`.
+
+How the change goes back depends on the permission of NetworkManager's checkpoints (`checkpoint-rollback`, ADR 0122):
+
+- With the permission `yes` the change is made under a NetworkManager checkpoint. NetworkManager rolls it back after 15 s by itself,
+  also when the program ends; keeping destroys the checkpoint, taking back rolls it back. A checkpoint is not asked for with `auth`
+  (that would ask for a password to undo the change) and not when the permission is `no`.
+- Without a checkpoint the old settings are kept, and they are written back and applied again when the trial ends or is taken back.
+  A program that ends within the 15 s leaves the new settings in place.
+
+A change that cannot be applied leaves nothing changed: the callback gets the problem, and a checkpoint is destroyed. When
+NetworkManager refuses a keep, its checkpoint is already gone, so it has rolled the change back: the trial ends and `keep_trial`
+gets the refusal.
+
+```kachel check
+import "kachel/network"
+import "std/time"
+
+fn on_tried(r: Result[(), network.Problem])
+  match r
+    Ok(_) => show_left()
+    Err(e) => print("not applied: {e.text}")
+  end
+end
+
+fn show_left()
+  match network.trial()
+    Some(t) => print("keep these settings? back in {t.left} s")
+    None => print("applied, no trial is open")
+  end
+end
+
+fn on_kept(r: Result[(), network.Problem])
+  match r
+    Ok(_) => print("kept")
+    Err(e) => print("not kept: {e.text}")
+  end
+end
+
+fn on_read(r: Result[network.Profile, network.Problem])
+  match r
+    Ok(p) => network.try_profile({p with ipv4 = {p.ipv4 with dns = ["9.9.9.9"]}}, fn(r2) on_tried(r2) end)
+    Err(e) => print("cannot read: {e.text}")
+  end
+end
+
+pub fn main()
+  network.start()
+  time.after(1s, fn() network.read_profile("/org/freedesktop/NetworkManager/Settings/7", fn(r) on_read(r) end) end)
+  time.after(2s, fn() network.keep_trial(fn(r) on_kept(r) end) end)
+end
+```
+
+The trial runs in the bar too: "Apply" in the DNS line tries the servers, and the page above its questions shows "Keep these settings?
+Back in N s" with "Keep" and "Take back".
 
 ## Flight mode
 
@@ -416,9 +483,9 @@ radio then stays as it is when flight mode goes off.
 
 - It does not ask for a password by itself: NetworkManager asks its secret agent, and only a program with `on_question` answers
   (see "Questions for a password"). It stores no password: NetworkManager does.
-- It does not apply a saved connection's change to a running connection: it takes effect at the next connect (#326 will add an
-  apply and an undo). Addresses, routes and the MTU are read and saved by `save_profile`, but the bar's page changes only the DNS
-  servers and "Only these".
+- It applies a change to a running connection only as a trial (`try_profile`) that goes back unless it is kept. `save_profile` takes
+  effect at the next connect. Addresses, routes and the MTU are read and saved by `save_profile` and `try_profile`, but the bar's page
+  changes only the DNS servers and "Only these".
 - It writes a saved connection only in these two ways: `save_profile` (see "Addresses, DNS and routes") and the flag that asks
   for a secret in "Questions for a password". It never deletes a setting or a key that it does not know.
 - It does not join an enterprise network (802.1X with a user name) or a WEP network: they are `Unsupported`. A saved one connects

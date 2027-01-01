@@ -1490,6 +1490,7 @@ fn nm_gone()
   works = []
   agent_gone()
   held = None
+  trial_gone()
   let pending = calls
   calls = []
   fail_calls(pending, 0)
@@ -1640,6 +1641,7 @@ pub fn start(): ()
   shell.on_change(present, presence_changed)
   dbus.on_signal({bus = dbus.System, service = "org.freedesktop.DBus", path = "/org/freedesktop/DBus", interface = "org.freedesktop.DBus",
     name = "NameOwnerChanged"}, fn(sig) owner_changed(sig.args) end)
+  trial_started()
 end
 
 fn shown_text(v: Option[dbus.Value]): string

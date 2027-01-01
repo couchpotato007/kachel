@@ -917,4 +917,11 @@ Integration branch `m16-system-services`, one ticket after another.
   the Bluetooth tile and its page (`bluetooth-off-question`). ADR 0121 "Built (#331)"; the guides `docs/guides/network.md` ("Flight mode") and
   `docs/guides/bluetooth.md` ("Before Bluetooth goes off"). Golden `inspect/bar_flight`, `inspect/bar_flight_remembered`, `test/bar_theme` (the package tests).
   Not checked on real hardware: a keyboard that a real switch-off drops.
-- Next: the other M16 tickets: #326 (applies a saved profile, with the undo) and #328 first.
+- Done: #326 (branch `m16-326`): `kachel/network` tries a change of an active connection (`try_profile`): it is applied and goes back after 15 s
+  unless `keep_trial` keeps it, `take_back` undoes it now; `trial()` counts down, `trial_problem()` keeps a failed way back. With NetworkManager's checkpoint
+  (permission `checkpoint-rollback` = `yes`) the change goes back even when the shell ends; without it the old settings are written back
+  (ADR 0122 "Built (#326)"; the permission facts are there). The sample bar has "Apply" in the DNS line and the strip "Keep these settings? Back in N s"
+  above the network page's questions. The guide has "Trials: a change that goes back". Golden `run/network_trial`, `run/network_trial_auth` (both fakes; the
+  call order was checked in the fake's log by hand), `inspect/bar_network_trial`. Not done: the private-bus tests (a reload during a trial, a shell killed during one),
+  the golden for an `Update` refused by NetworkManager. Not checked on real hardware: a checkpoint of a real NetworkManager, and the polkit rule of NixOS.
+- Next: the other M16 tickets: #328 first.
