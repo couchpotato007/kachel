@@ -217,7 +217,9 @@ end
 --- A line of `[Peer]`.
 fn peer_line(n: int, kw: string, value: string, r: WgReader): Result[WgReader, Fault]
   if kw == "publickey" then
-    if key_ok(value) then Ok({r with peer = {r.peer with public_key = value}}) else Err(line_fault(n, "PublicKey: is not a key of 32 bytes in base64")) end
+    if not key_ok(value) then Err(line_fault(n, "PublicKey: is not a key of 32 bytes in base64"))
+    elseif array.any(r.w.peers, fn(p) p.public_key == value end) then Err(line_fault(n, "PublicKey: another peer has the same key"))
+    else Ok({r with peer = {r.peer with public_key = value}}) end
   elseif kw == "presharedkey" then
     if key_ok(value) then Ok({r with peer = {r.peer with preshared_key = value}}) else Err(line_fault(n, "PresharedKey: is not a key of 32 bytes in base64")) end
   elseif kw == "endpoint" then
@@ -361,6 +363,17 @@ fn allowed_faults(f: string, xs: [string], i: int): [Fault]
   end
 end
 
+--- Whether a peer before `j` has the public key of peer `i`: a key is the peer's identity, so it is one peer only.
+fn same_key_before(ps: [Peer], i: int, j: int): bool
+  if j >= i then
+    false
+  elseif ps[j].public_key == ps[i].public_key then
+    true
+  else
+    same_key_before(ps, i, j + 1)
+  end
+end
+
 fn peer_faults(ps: [Peer], i: int): [Fault]
   if i >= len(ps) then
     []
@@ -368,7 +381,8 @@ fn peer_faults(ps: [Peer], i: int): [Fault]
     let p = ps[i]
     let f = "peers.{i + 1}"
     let own = array.concat(
-      array.concat(check(key_ok(p.public_key), "{f}.public_key", "is not a key of 32 bytes in base64"),
+      array.concat(array.concat(check(key_ok(p.public_key), "{f}.public_key", "is not a key of 32 bytes in base64"),
+        check(p.public_key == "" or not same_key_before(ps, i, 0), "{f}.public_key", "another peer has the same key")),
         check(p.preshared_key == "" or key_ok(p.preshared_key), "{f}.preshared_key", "is not a key of 32 bytes in base64")),
       array.concat(check(p.endpoint == "" or endpoint_ok(p.endpoint), "{f}.endpoint", "is not host:port or [IPv6]:port"),
         array.concat(allowed_faults("{f}.allowed", p.allowed, 0), check(p.keepalive >= 0 and p.keepalive <= 65535, "{f}.keepalive", "is not from 0 to 65535"))))
@@ -851,6 +865,16 @@ test "several peers are read one after the other, each with its own keys and end
   assert(len(w.peers) == 2)
   assert(w.peers[0].endpoint == "[fd00::9]:443" and w.peers[0].preshared_key == sample_key())
   assert(w.peers[1].allowed == ["192.168.0.0/16", "172.16.0.0/12"] and w.peers[1].keepalive == 0)
+end
+
+test "two peers with one public key are a fault: in the file at the second PublicKey, in the record at the second peer"
+  assert(wg_text("[Peer]\nPublicKey={other_key()}\n[Peer]\nPublicKey={other_key()}\n") == "line 4: PublicKey: another peer has the same key")
+  assert(wg_text("[Peer]\nPublicKey={other_key()}\n[Peer]\nPublicKey={sample_key()}\n") == "ok  0 2")
+  assert(not str.contains(wg_text("[Peer]\nPublicKey={other_key()}\n[Peer]\nPublicKey={other_key()}\n"), other_key()))
+  let p = {empty_peer() with public_key = other_key()}
+  let dup = {empty_wireguard() with name = "wg0", peers = [p, p]}
+  assert(array.map(check_wireguard(dup), fn(f) f.field end) == ["peers.2.public_key"])
+  assert(array.map(check_wireguard(dup), fn(f) f.text end) == ["another peer has the same key"])
 end
 
 test "a peer without a public key is refused at the line where it starts"

@@ -668,12 +668,13 @@ An import adds a connection and does not activate it; the callback gets the sett
   (`docs/guides/dbus.md`, "Fakes and the real bus"), which starts `nmcli connection import type openvpn file PATH` only in a run that
   talks to the real system bus and is not headless; nmcli is stopped after 9 s. `~/` is the home directory. A missing plugin is
   `NoPlugin`, a missing nmcli is `NoProgram`, and a file that nmcli refuses is `Refused` with nmcli's first line.
-- `import_wireguard(path, cb)` reads a `NAME.conf` file the way NetworkManager reads a wg-quick file: the name is the file's name
-  without `.conf` (at most 15 bytes); keys may be written in any case; `#` comments, several values separated by commas, and
-  `Table`, `PreUp` and the like are read as NetworkManager reads them; `Address` and `DNS` are also split at white space, as
-  wg-quick does, where NetworkManager reads one word (`DNS = 10.8.0.1 corp.example` gives a server and a search domain); an
-  address without a prefix is /32 or /128. A fault names its
-  line, as in `line 7: AllowedIPs: 10.0.0.300/32 is not an address`. A key is in no text, no fault and no problem.
+- `import_wireguard(path, cb)` reads a `NAME.conf` file the way NetworkManager reads a wg-quick file: the name is the
+  file's name without `.conf` (at most 15 bytes); keys may be written in any case; `#` comments, several values
+  separated by commas, and `Table`, `PreUp` and the like are read as NetworkManager reads them; `Address` and `DNS` are
+  also split at white space, as wg-quick does, where NetworkManager reads one word (`DNS = 10.8.0.1 corp.example` gives
+  a server and a search domain); an address without a prefix is /32 or /128. A fault names its line, as in `line 7:
+  AllowedIPs: 10.0.0.300/32 is not an address`. A key is in no text, no fault and no problem. Two peers with one public
+  key are a fault at the second `PublicKey` line, and in a record at `peers.2.public_key`.
   `add_wireguard(w, cb)` adds a record; a saved connection of the same name is `Refused`.
 - `read_wireguard(id, cb)` gives the record without its secrets: `private_key` and the preshared keys are `""`.
   `save_wireguard(id, w, cb)` writes the record into the stored connection: the IP settings, DNS, search domains, route table, MTU,
