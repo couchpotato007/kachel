@@ -32,6 +32,7 @@ mod shared_ty;
 mod shell;
 pub mod signal;
 mod signature;
+pub mod system;
 mod watch;
 mod zone;
 pub use watch::FileEvent;
