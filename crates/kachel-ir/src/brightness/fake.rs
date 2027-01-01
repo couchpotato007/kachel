@@ -1,8 +1,8 @@
 //! The fake of `kachel/brightness` for `--fake brightness=FILE` (ADR 0114). The file gives the displays, and a `refuse` text
 //! that refuses every set as logind does. Its `events` are the script: each `{"after_ms": N, ...}` replaces what it names
 //! (`displays` as a whole list, `refuse` with a text or null) when its time comes. The file is checked as a whole when it is
-//! read (E0513): a maximum that is not above zero, a brightness outside 0 to the maximum, two displays with one name, and a
-//! negative `after_ms` are refused, and the message names the place.
+//! read (E0513): a maximum that is not above zero, a brightness outside 0 to the maximum, two displays with one name, an
+//! empty output, and a negative `after_ms` are refused, and the message names the place.
 
 use std::path::PathBuf;
 
@@ -26,7 +26,8 @@ pub struct FakeFile {
     pub events: Vec<FakeEvent>,
 }
 
-/// A display of the file: its name, its level and its maximum, and its `type` (`raw` when the file gives none).
+/// A display of the file: its name, its level and its maximum, its `type` (`raw` when the file gives none), and its
+/// `output`, the connector as niri names it (`eDP-1`); absent means none, as on a machine where it is not known.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FakeDisplay {
@@ -35,6 +36,8 @@ pub struct FakeDisplay {
     pub max: i64,
     #[serde(rename = "type", default = "raw")]
     pub kind: String,
+    #[serde(default)]
+    pub output: Option<String>,
 }
 
 /// One scripted event: what it names is replaced when `after_ms` has passed. `refuse` is None when the event does not
@@ -88,6 +91,9 @@ fn check_displays(displays: &[FakeDisplay], place: &str) -> Result<(), String> {
         if !names.insert(display.name.as_str()) {
             return Err(format!("{here}: two entries have the name {}", display.name));
         }
+        if display.output.as_deref() == Some("") {
+            return Err(format!("{here}.output must not be empty"));
+        }
     }
     Ok(())
 }
@@ -132,7 +138,13 @@ impl FakeBrightness {
         let mut displays: Vec<Display> = self
             .displays
             .iter()
-            .map(|d| Display { name: d.name.clone(), kind: d.kind.clone(), brightness: d.brightness, max: d.max })
+            .map(|d| Display {
+                name: d.name.clone(),
+                kind: d.kind.clone(),
+                brightness: d.brightness,
+                max: d.max,
+                output: d.output.clone(),
+            })
             .collect();
         sort(&mut displays);
         displays
@@ -162,6 +174,7 @@ mod tests {
         let file = parse_fake_brightness(FILE).expect("a valid file");
         assert_eq!(file.displays.len(), 3);
         assert_eq!(file.displays[2].kind, "raw", "the type defaults to raw");
+        assert_eq!(file.displays[2].output, None, "an output that is absent is none");
         assert_eq!(file.refuse.as_deref(), Some("busy"));
         assert_eq!(file.events[0].refuse, None, "an event that names no refusal");
         assert_eq!(file.events[1].refuse, Some(None), "an event with null clears it");
@@ -189,6 +202,8 @@ mod tests {
         assert!(parse_fake_brightness(event_twins)
             .unwrap_err()
             .contains("events[0].displays[1]: two entries have the name a"));
+        let empty_output = r#"{"displays": [{"name": "a", "brightness": 1, "max": 10, "output": ""}]}"#;
+        assert!(parse_fake_brightness(empty_output).unwrap_err().contains("displays[0].output must not be empty"));
         let unknown = r#"{"displayz": []}"#;
         assert!(parse_fake_brightness(unknown).unwrap_err().starts_with("the fake brightness file is not valid"));
     }

@@ -17,6 +17,8 @@ step:opened #control-value-sound props.text = "40%"
 step:opened #control-fill-sound bounds.w = 94
 step:opened #control-line-sound bounds.w = 236
 step:opened #control-value-brightness props.text = "40%"
+# Two displays: the heading names the output of the first one (the raw `intel_backlight`, whose link is eDP-1 in the file).
+step:opened #control-brightness-title props.text = "Brightness on eDP-1"
 step:opened #control-fill-brightness bounds.w = 94
 step:opened #control-sound-away . = absent
 # The session row: four buttons of 74, 75, 74 and 75 px (316 px with the gaps), with their labels and no question.
