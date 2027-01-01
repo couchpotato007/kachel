@@ -8,6 +8,9 @@ step:shown #network-dns-only-label props.text = "Only these"
 # A typed server is kept while the profile is read again after the save; the note says that it takes effect at the next connect.
 step:good_tree #network-dns-field props.text = "9.9.9.9, 1.1.1.1,8.8.8.8"
 step:good_tree #network-dns-note props.text = "Takes effect at the next connect"
+# A new server alone leaves "ignore automatic DNS" as it is in each family: IPv6 had it set, IPv4 not (the button shows IPv4's).
+step:good_log . [0].DbusCall.args[0].Dict[2][2][1].Dict[2][4] = absent
+step:good_log . [0].DbusCall.args[0].Dict[2][3][1].Dict[2][1] = [{"Str":"ignore-auto-dns"},{"Variant":{"Bool":true}}]
 # "Only these" is on the button's label when it is set.
 step:only_tree #network-dns-only-label props.text = "* Only these"
 # A server that is wrong shows its fault while typing, and Save refuses it with the same line; the note is gone.

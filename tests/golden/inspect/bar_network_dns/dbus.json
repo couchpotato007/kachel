@@ -369,6 +369,16 @@
                    "Str": "auto"
                   }
                  }
+                ],
+                [
+                 {
+                  "Str": "ignore-auto-dns"
+                 },
+                 {
+                  "Variant": {
+                   "Bool": true
+                  }
+                 }
                 ]
                ]
               ]

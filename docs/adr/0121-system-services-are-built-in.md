@@ -168,7 +168,7 @@ Status: proposed (decided by Claude, for review).
 - **Faults are checked before anything is sent.** `check_profile` names a fault by a stable field (`ipv4.dns.2`, `mtu`) and a line of text. A DNS server or search
   domain that the profile already had is not checked again by its syntax, so NM's own values are not refused while the form is open; a new one is.
 - **A change takes effect at the next connect.** `Update` does not change a running connection; this package does not apply it, and #326 adds the apply and the undo.
-- **The bar's details show a DNS line** for the active connection: servers and "Only these" (both families), Save, a fault under the field while typing, the note
+- **The bar's details show a DNS line** for the active connection: servers and "Only these" (the flag of IPv4; IPv6 keeps its own until the button is pressed, then both get the same), Save, a fault under the field while typing, the note
   "Takes effect at the next connect". The form holds its typed text while the profile is read again; the profile is read when the details open, after a save, and every
   15 s while the details are open, where a new active connection is read and the form takes its servers (the typed text is kept otherwise).
 - **Tests**: package tests in `kachel/network` (`test` blocks), `crates/kachel-cli/tests/network.rs` (the argument of `Update`, each refusal, the ends of a save),

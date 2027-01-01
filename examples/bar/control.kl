@@ -1537,8 +1537,10 @@ fn network_dns_v6(p: network.Profile, s: string): bool
   end
 end
 
---- The profile with the servers and "Only these" of the form, in both families. Nothing else changes.
+--- The profile with the servers and "Only these" of the form. The button shows the flag of IPv4; IPv6 keeps its own until the
+--- button is pressed, then both families get the same. Nothing else changes.
 fn network_dns_with(p: network.Profile, text: string, only: bool): network.Profile
+  let only6 = if only == p.ipv4.ignore_auto_dns then p.ipv6.ignore_auto_dns else only end
   let servers = array.filter(array.map(str.split(text, ","), fn(s) str.trim(s) end), fn(s) s != "" end)
   let v4 = array.filter(servers, fn(s) not network_dns_v6(p, s) end)
   let v6 = array.filter(servers, fn(s) network_dns_v6(p, s) end)
@@ -1546,7 +1548,7 @@ fn network_dns_with(p: network.Profile, text: string, only: bool): network.Profi
     ipv4 = {method = p.ipv4.method, addresses = p.ipv4.addresses, gateway = p.ipv4.gateway, dns = v4, search = p.ipv4.search,
       routes = p.ipv4.routes, ignore_auto_dns = only, ignore_auto_routes = p.ipv4.ignore_auto_routes},
     ipv6 = {method = p.ipv6.method, addresses = p.ipv6.addresses, gateway = p.ipv6.gateway, dns = v6, search = p.ipv6.search,
-      routes = p.ipv6.routes, ignore_auto_dns = only, ignore_auto_routes = p.ipv6.ignore_auto_routes},
+      routes = p.ipv6.routes, ignore_auto_dns = only6, ignore_auto_routes = p.ipv6.ignore_auto_routes},
     mtu = p.mtu, access = p.access, stamp = p.stamp}
 end
 
