@@ -212,6 +212,14 @@ pub(crate) enum Action {
     BrightnessFake { event: crate::brightness::FakeEvent },
     /// The kernel's socket of `kachel/brightness` has something to read (a backlight event, ADR 0114). It is not a timer.
     Brightness,
+    /// A worker of an external monitor of `kachel/brightness` answered (ADR 0114 as amended for M17, #350).
+    Monitor(crate::brightness::monitors::Reply),
+    /// The timer of a fake monitor of `kachel/brightness` is due: its job is done (#350, on the timers of the loop, no thread).
+    MonitorTick { id: u64 },
+    /// The scan of the external monitors is due: the DRM events of one second are joined into it.
+    MonitorScan,
+    /// Callers of `set` of external monitors are answered (a set that could not wait for its monitor).
+    MonitorAnswers(Vec<crate::brightness::monitors::Answered>),
     /// The timer of the idle watch of `ms` (ADR 0118): the user is idle for it when it is due. It is not a source's timer.
     IdleTimer { ms: u64 },
     /// A scripted input of the fake idle happens (`input_ms` of its file, #311): every watch is active again.
@@ -519,6 +527,22 @@ impl Sched {
                 }
             })
             .expect("the event loop accepts the channel of the audio");
+        let (monitor_replies, answered_monitors) = channel::channel::<crate::brightness::monitors::Reply>();
+        let posted = Rc::clone(&queue);
+        handle
+            .insert_source(answered_monitors, move |event, _, _| {
+                if let channel::Event::Msg(reply) = event {
+                    posted.borrow_mut().push_back((None, Action::Monitor(reply)));
+                }
+            })
+            .expect("the event loop accepts the channel of the external monitors");
+        // The workers of the external monitors send through this sink (a mutex makes it shareable between threads).
+        let monitor_replies = std::sync::Mutex::new(monitor_replies);
+        let monitor_sink = crate::brightness::monitors::Sink(Arc::new(move |reply| {
+            if let Ok(tx) = monitor_replies.lock() {
+                let _ = tx.send(reply);
+            }
+        }));
         let (spectrum_frames, answered_spectrum) = channel::channel::<crate::audio::SpectrumFrame>();
         let posted = Rc::clone(&queue);
         handle
@@ -619,7 +643,11 @@ impl Sched {
                 audio.set_spectrum_sender(spectrum_frames);
                 audio
             },
-            brightness: crate::brightness::Service::new(),
+            brightness: {
+                let mut service = crate::brightness::Service::new();
+                service.set_sink(monitor_sink);
+                service
+            },
             system: crate::system::Service::new(system_answers),
             clipboard: crate::clipboard::Service::new(clipboard_previews, clipboard_reports),
             idle: crate::idle::Service::with_reports(idle_reports),
@@ -733,7 +761,9 @@ impl Sched {
     /// Starts `kachel/brightness` at its first use (ADR 0114): the displays are read, and the kernel's socket is watched by the
     /// loop. Its readable events queue `Action::Brightness`, which reads the socket. Nothing is started again.
     pub(crate) fn brightness_start(&mut self) {
-        let Some(fd) = self.brightness.ensure_started() else {
+        let fd = self.brightness.ensure_started();
+        self.schedule_monitor_ticks();
+        let Some(fd) = fd else {
             return;
         };
         let queue = Rc::clone(&self.queue);
@@ -742,6 +772,14 @@ impl Sched {
             queue.borrow_mut().push_back((None, Action::Brightness));
             Ok(calloop::PostAction::Continue)
         });
+    }
+
+    /// Schedules the timers that the fake monitors of `kachel/brightness` need: a job is done when its timer is due (ADR 0114 as
+    /// amended for M17). A timer of a monitor that has left does nothing.
+    pub(crate) fn schedule_monitor_ticks(&mut self) {
+        for (delay, id) in self.brightness.take_ticks() {
+            self.schedule(delay.max(0), Action::MonitorTick { id });
+        }
     }
 
     /// Schedules a scripted event of the fake niri, and remembers its due time (see `scripted_due`).
@@ -2474,17 +2512,61 @@ impl<'a> Runtime<'a> {
                     }
                 }
                 Action::BrightnessFake { event } => {
-                    let changed = self.sched.borrow_mut().brightness.fake_event(&event);
+                    let (changed, answered) = self.sched.borrow_mut().brightness.fake_event(&event);
                     if let Some(listing) = changed {
                         self.brightness_answer(listing);
                     }
+                    self.monitor_answers(answered);
+                    self.sched.borrow_mut().schedule_monitor_ticks();
                 }
                 Action::Brightness => {
-                    let changed = self.sched.borrow_mut().brightness.on_wake();
+                    let (changed, scan) = self.sched.borrow_mut().brightness.on_wake();
                     if let Some(listing) = changed {
                         self.brightness_answer(listing);
                     }
+                    if scan {
+                        self.brightness_scan_soon();
+                    }
                 }
+                // A worker of an external monitor answered: its callers are answered, and the listing is written.
+                Action::Monitor(reply) => {
+                    let (answered, changed) = {
+                        let mut sched = self.sched.borrow_mut();
+                        let answered = sched.brightness.reply(reply);
+                        (answered, sched.brightness.refresh())
+                    };
+                    if let Some(listing) = changed {
+                        self.brightness_answer(listing);
+                    }
+                    self.monitor_answers(answered);
+                    self.sched.borrow_mut().schedule_monitor_ticks();
+                }
+                Action::MonitorTick { id } => {
+                    let (answered, changed) = {
+                        let mut sched = self.sched.borrow_mut();
+                        let answered = sched.brightness.tick(id);
+                        (answered, sched.brightness.refresh())
+                    };
+                    if let Some(listing) = changed {
+                        self.brightness_answer(listing);
+                    }
+                    self.monitor_answers(answered);
+                    self.sched.borrow_mut().schedule_monitor_ticks();
+                }
+                // The join of the DRM events (one second, ADR 0114 as amended for M17): the monitors are read again.
+                Action::MonitorScan => {
+                    let (answered, changed) = {
+                        let mut sched = self.sched.borrow_mut();
+                        let answered = sched.brightness.scan_due();
+                        (answered, sched.brightness.refresh())
+                    };
+                    if let Some(listing) = changed {
+                        self.brightness_answer(listing);
+                    }
+                    self.monitor_answers(answered);
+                    self.sched.borrow_mut().schedule_monitor_ticks();
+                }
+                Action::MonitorAnswers(answered) => self.monitor_answers(answered),
                 Action::LockWake => {
                     let polled = self.sched.borrow_mut().lock.poll();
                     if let Some((callback, span)) = polled {
@@ -2681,6 +2763,29 @@ impl<'a> Runtime<'a> {
             for cell in card_cells {
                 self.session.write(cell, crate::services::cards_value(&listing));
             }
+        }
+    }
+
+    /// Runs the callbacks of the answered sets of external monitors: `(tag, code, text)`, as `finish` of the package reads them.
+    fn monitor_answers(&mut self, answered: Vec<crate::brightness::monitors::Answered>) {
+        for answer in answered {
+            let args = vec![
+                crate::words::owned_int(answer.tag),
+                crate::words::owned_int(answer.code),
+                crate::words::owned_str(&answer.text),
+            ];
+            let span = answer.caller.span;
+            if let Err(panic) = self.session.call_closure(ROOT_OWNER, &answer.caller.callback, args, span) {
+                self.sched.borrow_mut().panics.push(panic);
+            }
+        }
+    }
+
+    /// A DRM event: the scan runs one second later, unless one is already due (the events of one second are joined).
+    fn brightness_scan_soon(&mut self) {
+        let due = self.sched.borrow_mut().brightness.want_scan();
+        if due {
+            self.sched.borrow_mut().schedule(1000, Action::MonitorScan);
         }
     }
 

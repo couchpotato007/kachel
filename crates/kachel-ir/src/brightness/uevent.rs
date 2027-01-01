@@ -11,6 +11,7 @@ use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Drain {
     pub backlight: bool,
+    pub drm: bool,
     pub overflow: bool,
 }
 
@@ -29,6 +30,14 @@ pub fn is_backlight(message: &[u8]) -> bool {
     let parts = parse(message);
     let value = |wanted: &str| parts.iter().find(|(key, _)| key == wanted).map(|(_, value)| value.as_str());
     value("SUBSYSTEM") == Some("backlight") && matches!(value("ACTION"), Some("add" | "change" | "remove"))
+}
+
+/// Whether a message is a DRM event: its `SUBSYSTEM` is `drm` and its `ACTION` is add, change or remove. A connector that is
+/// plugged or unplugged is one of them (the external monitors are read again, ADR 0114 as amended for M17).
+pub fn is_drm(message: &[u8]) -> bool {
+    let parts = parse(message);
+    let value = |wanted: &str| parts.iter().find(|(key, _)| key == wanted).map(|(_, value)| value.as_str());
+    value("SUBSYSTEM") == Some("drm") && matches!(value("ACTION"), Some("add" | "change" | "remove"))
 }
 
 /// Reads every datagram that waits on `fd`, without blocking, until it is empty. With `from_kernel` a datagram whose
@@ -67,6 +76,9 @@ pub fn drain(fd: RawFd, from_kernel: bool) -> Drain {
         }
         if is_backlight(&buf[..received as usize]) {
             drain.backlight = true;
+        }
+        if is_drm(&buf[..received as usize]) {
+            drain.drm = true;
         }
     }
     drain
@@ -141,13 +153,20 @@ mod tests {
         kernel.send(POWER).expect("sent");
         assert_eq!(
             drain(us.as_raw_fd(), false),
-            Drain { backlight: false, overflow: false },
+            Drain { backlight: false, drm: false, overflow: false },
             "another subsystem reads nothing"
         );
         kernel.send(POWER).expect("sent");
         kernel.send(CHANGE).expect("sent");
-        assert_eq!(drain(us.as_raw_fd(), false), Drain { backlight: true, overflow: false });
+        assert_eq!(drain(us.as_raw_fd(), false), Drain { backlight: true, drm: false, overflow: false });
         assert_eq!(drain(us.as_raw_fd(), false), Drain::default(), "the socket is empty after one drain");
+    }
+
+    #[test]
+    fn a_drm_connector_message_is_a_drm_message() {
+        assert!(is_drm(b"change@/devices/pci/drm/card1\0ACTION=change\0SUBSYSTEM=drm\0"));
+        assert!(!is_drm(CHANGE), "a backlight message is not a drm message");
+        assert!(!is_drm(b"bind@/x\0ACTION=bind\0SUBSYSTEM=drm\0"));
     }
 
     #[test]
