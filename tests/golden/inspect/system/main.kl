@@ -1,0 +1,41 @@
+-- kachel/system (ADR 0121, #344): three readers on the fake processor and memory of `system.json`. `fast` and `same` read the
+-- processor every 100 ms from two call sites, so they share one measurement; `slow` has its own interval of 1 s. Each text shows
+-- the value its reader gets; `none` is the value that the fake's null gives.
+import "kachel/shell"
+import "kachel/system"
+import "std/option"
+
+fn percent(x: float): string
+  "{int(x * 100.0 + 0.5)}"
+end
+
+fn cpu_text(c: Option[system.Cpu]): string
+  match c
+    Some(x) => "cpu {percent(x.load)} core0 {percent(x.cores[0])} cores {len(x.cores)}"
+    None => "cpu none"
+  end
+end
+
+fn memory_text(m: Option[system.Memory]): string
+  match m
+    Some(x) => "mem {x.used} of {x.total}"
+    None => "mem none"
+  end
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 200px}, Panel {})
+end
+
+component Panel()
+  derived fast = cpu_text(system.cpu(100ms))
+  derived same = cpu_text(system.cpu(100ms))
+  derived slow = cpu_text(system.cpu(1s))
+  derived memory = memory_text(system.memory(100ms))
+  Column { align = Stretch, gap = 0px,
+    Text { id = "fast", text = fast, size = 12px },
+    Text { id = "same", text = same, size = 12px },
+    Text { id = "slow", text = slow, size = 12px },
+    Text { id = "memory", text = memory, size = 12px },
+  }
+end

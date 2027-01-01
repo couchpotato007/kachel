@@ -1,0 +1,8 @@
+start: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+to_150: advance 150ms
+to_450: advance 300ms
+tree_450: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+to_650: advance 200ms
+tree_650: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+to_1050: advance 400ms
+tree_1050: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
