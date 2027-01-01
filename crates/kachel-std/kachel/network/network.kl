@@ -97,9 +97,10 @@ type ApAt = {path: string, ap: Ap}
 --- An action that NetworkManager accepted and that has not finished, by its owner (the adapter's id, or a VPN's settings path): its
 --- token, its subject (a network's name, or a VPN's name), whether it is a VPN and whether it is a join, its active connection
 --- (`""` until the answer), its device (`/` for a VPN), the new connection of a join (`""` for others), whether it has a
---- password, and `seen` (a state from 40 to 100 came while it runs). No function here: `start` undoes the joins from it.
+--- password, `seen` (a state from 40 to 100 came while it runs), and `hidden` and `login`: a join of a hidden network, or with an
+--- 802.1X login (enterprise.kl). No function here: `start` undoes the joins from it.
 type Work = {owner: string, token: int, subject: string, vpn: bool, joining: bool, active: string, device: string, fresh: string,
-  password: bool, seen: bool}
+  password: bool, seen: bool, hidden: bool, login: bool}
 
 --- A call that waits for NetworkManager's answer: its owner, its token, its subject, whether it is a VPN and a join, and the
 --- callback, which runs once, with the answer or with `Canceled`. The callbacks live here, not in `Work`.
@@ -270,7 +271,7 @@ fn key_of(flags: int, wpa: int, rsn: int): Key
   elseif has_bit(rsn, 0x400) then
     Sae
   elseif enterprise_of(wpa, rsn) then
-    Unjoinable("needs a user name, which is not supported")
+    Unjoinable("needs a user name: use join_enterprise")
   elseif has_bit(rsn, 0x800) then
     Owe
   elseif has_bit(flags, 1) and wpa == 0 and rsn == 0 then
@@ -402,6 +403,7 @@ enum Step
   Up
   Failed(string)
   WrongPassword(string)
+  NotHere(string)
 end
 
 --- What a device says when it fails (its reason): 7 the password, 53 out of range, else could not connect.
@@ -1113,23 +1115,23 @@ fn strongest_ap(dev: string, name: string): Option[ApAt]
 end
 
 --- Records an open work of a call that NetworkManager accepted; its callback runs with `Ok` (the call's answer).
-fn open_work(c: Call, active: string, device: string, fresh: string, password: bool)
+fn open_work(c: Call, active: string, device: string, fresh: string, password: bool, hidden: bool, login: bool)
   works = array.concat(works, [{owner = c.owner, token = c.token, subject = c.subject, vpn = c.vpn, joining = c.joining,
-    active = active, device = device, fresh = fresh, password = password, seen = false}])
+    active = active, device = device, fresh = fresh, password = password, seen = false, hidden = hidden, login = login}])
   finish_call(c, Ok(()))
 end
 
-fn joined(res: Result[[dbus.Value], dbus.Error], mine: int, dev: string, with_password: bool)
+fn joined(res: Result[[dbus.Value], dbus.Error], mine: int, dev: string, with_password: bool, hidden: bool, login: bool)
   match res
-    Ok(values) => join_answered(values, mine, dev, with_password)
+    Ok(values) => join_answered(values, mine, dev, with_password, hidden, login)
     Err(e) => answer_call(mine, Err(refusal(e, "join")))
   end
 end
 
 --- The answer of AddAndActivateConnection. A call that was cancelled (or ended by another action) undoes its connection.
-fn join_answered(values: [dbus.Value], mine: int, dev: string, with_password: bool)
+fn join_answered(values: [dbus.Value], mine: int, dev: string, with_password: bool, hidden: bool, login: bool)
   match call_of(mine)
-    Some(c) => open_work(c, nth_path(values, 1), dev, answer_path(values), with_password)
+    Some(c) => open_work(c, nth_path(values, 1), dev, answer_path(values), with_password, hidden, login)
     None => discard(answer_path(values))
   end
 end
@@ -1145,7 +1147,7 @@ end
 fn send_join(dev: string, name: string, found: ApAt, scheme: Key, password: string, callback: fn(Result[(), Problem]) -> ())
   let mine = open_call(dev, false, true, name, callback)
   dbus.call(nm(), "AddAndActivateConnection", [security(scheme, password), dbus.Path(dev), dbus.Path(found.path)],
-    fn(res) joined(res, mine, dev, password != "") end)
+    fn(res) joined(res, mine, dev, password != "", false, false) end)
 end
 
 fn join_now(dev: string, name: string, password: string, callback: fn(Result[(), Problem]) -> ())
@@ -1194,7 +1196,7 @@ end
 --- The answer of ActivateConnection: the active connection is the open work's, and a late answer changes nothing.
 fn activation_answered(values: [dbus.Value], mine: int, device: string)
   match call_of(mine)
-    Some(c) => open_work(c, answer_path(values), device, "", false)
+    Some(c) => open_work(c, answer_path(values), device, "", false, false, false)
     None => ()
   end
 end
@@ -1407,7 +1409,9 @@ end
 
 --- The step of a device's state for a work: a join reads it with its password and its `seen` flag, a connection by the device alone.
 fn device_step_for(w: Work, code: int, reason: int): Step
-  if w.fresh == "" then device_step(code, reason) else join_step(code, reason, w.password, w.seen) end
+  if w.fresh == "" then device_step(code, reason)
+  elseif w.hidden or w.login then secured_step(code, reason, w)
+  else join_step(code, reason, w.password, w.seen) end
 end
 
 fn arg_int(args: [dbus.Value], i: int): int
@@ -1416,7 +1420,7 @@ end
 
 fn with_seen(w: Work, seen: bool): Work
   { owner = w.owner, token = w.token, subject = w.subject, vpn = w.vpn, joining = w.joining, active = w.active, device = w.device,
-    fresh = w.fresh, password = w.password, seen = seen }
+    fresh = w.fresh, password = w.password, seen = seen, hidden = w.hidden, login = w.login }
 end
 
 fn replace_work(w: Work)
@@ -1451,6 +1455,7 @@ fn settle(w: Work, step: Step)
     Up => kept(w)
     Failed(text) => failed(w, problem(Refused, text))
     WrongPassword(text) => failed(w, problem(Password, text))
+    NotHere(text) => failed(w, problem(NotFound, text))
   end
 end
 
@@ -2569,7 +2574,7 @@ test "the key management follows the flags of the access point: PSK first, then 
   assert(key_text(key_of(1, 0, 0x800)) == "owe")
   assert(key_text(key_of(1, 0, 0x1000)) == "open")
   assert(key_text(key_of(1, 0x100, 0x200)) == "wpa-psk")
-  assert(key_text(key_of(0, 0x200, 0)) == "unsupported: needs a user name, which is not supported")
+  assert(key_text(key_of(0, 0x200, 0)) == "unsupported: needs a user name: use join_enterprise")
   assert(key_text(key_of(1, 0, 0)) == "unsupported: its encryption is too old")
 end
 
@@ -2635,7 +2640,7 @@ test "a password that does not fit is Password before a call: at least the minim
 end
 
 test "a network that cannot be joined is Unsupported before a call, with the text why: enterprise and WEP"
-  assert(problem_text(password_problem(key_of(0, 0x200, 0), "x")) == "Unsupported needs a user name, which is not supported")
+  assert(problem_text(password_problem(key_of(0, 0x200, 0), "x")) == "Unsupported needs a user name: use join_enterprise")
   assert(problem_text(password_problem(key_of(1, 0, 0), "")) == "Unsupported its encryption is too old")
 end
 

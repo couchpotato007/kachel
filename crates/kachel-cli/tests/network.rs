@@ -2007,3 +2007,111 @@ fn a_change_that_does_not_apply_and_whose_way_back_fails_keeps_the_way_back_prob
         assert_eq!(changes_sent(log), ["CheckpointCreate", "Update", "Reapply", "ActivateConnection", "CheckpointRollback"], "{log:?}");
     });
 }
+
+// Hidden and enterprise joins (#327, `network/enterprise.kl`): the arguments that NetworkManager is sent, read from the fake log.
+
+/// The settings argument (a `a{sa{sv}}`) of each AddAndActivateConnection in the log, as JSON.
+fn added_settings(log: &[String]) -> Vec<Value> {
+    sent_calls(log, "AddAndActivateConnection").iter().map(|call| call["args"][0].clone()).collect()
+}
+
+/// The entries of one setting group of a settings argument, as a JSON object with the variants unwrapped.
+fn group_of(settings: &Value, group: &str) -> Value {
+    let pairs = settings["Dict"][2].as_array().expect("the groups are a list");
+    let pair = pairs.iter().find(|p| p[0]["Str"] == group).unwrap_or_else(|| panic!("no group {group}: {settings}"));
+    let mut out = serde_json::Map::new();
+    for entry in pair[1]["Dict"][2].as_array().expect("the entries are a list") {
+        out.insert(entry[0]["Str"].as_str().expect("a key").to_string(), entry[1]["Variant"].clone());
+    }
+    Value::Object(out)
+}
+
+/// A login of the test program: PEAP or TLS with the fields of `extra` (a record update of `network.login`).
+fn login_body(name: &str, extra: &str, at_ms: u32) -> String {
+    format!(
+        "  time.after({at_ms}ms, fn() network.join_enterprise(\"\", \"Office\", {{network.login {extra}}}, fn(r) print(\"{name} {{outcome(r)}}\") end) end)\n"
+    )
+}
+
+#[test]
+fn enterprise_logins_send_the_settings_of_their_method_and_authority() {
+    // PEAP with the system's authorities, TTLS without a check, TLS with a file and a domain. Each join is answered before the next.
+    let body = format!(
+        "pub fn main()\n  network.start()\n{}{}{}",
+        login_body("peap", r#"with user = "anna", password = "secret1""#, 10),
+        login_body("ttls", r#"with method = network.Ttls, user = "anna", password = "secret1", anonymous = "anon", inner = network.Pap, authority = network.Unchecked, domain = "ignored""#, 200),
+        login_body("tls", r#"with method = network.Tls, user = "anna", certificate = "/etc/kachel/client.pem", private_key = "/etc/kachel/key.pem", key_password = "keypw", authority = network.File("/etc/kachel/ca.pem"), domain = "wifi.example""#, 400),
+    ) + "end\n";
+    let dbus = world();
+    check("enterprise_login_settings", &body, &dbus, "peap ok\nttls ok\ntls ok\n", |log| {
+        let calls = added_settings(log);
+        assert_eq!(calls.len(), 3, "three joins are sent: {log:?}");
+        let wireless = group_of(&calls[0], "802-11-wireless-security");
+        assert_eq!(wireless, json!({"key-mgmt": {"Str": "wpa-eap"}}), "the key management of 802.1X");
+        assert_eq!(group_of(&calls[0], "802-1x"), json!({
+            "eap": {"Str": "peap"}, "identity": {"Str": "anna"}, "password": {"Str": "secret1"},
+            "phase2-auth": {"Str": "mschapv2"}, "system-ca-certs": {"Bool": true}}), "PEAP with the system's authorities");
+        assert_eq!(group_of(&calls[1], "802-1x"), json!({
+            "eap": {"Str": "ttls"}, "identity": {"Str": "anna"}, "anonymous-identity": {"Str": "anon"},
+            "password": {"Str": "secret1"}, "phase2-auth": {"Str": "pap"}}), "TTLS without a check sends no certificate and no domain");
+        assert_eq!(group_of(&calls[2], "802-1x"), json!({
+            "eap": {"Str": "tls"}, "identity": {"Str": "anna"},
+            "client-cert": {"Bytes": "ZmlsZTovLy9ldGMva2FjaGVsL2NsaWVudC5wZW0A"},
+            "private-key": {"Bytes": "ZmlsZTovLy9ldGMva2FjaGVsL2tleS5wZW0A"}, "private-key-password": {"Str": "keypw"},
+            "ca-cert": {"Bytes": "ZmlsZTovLy9ldGMva2FjaGVsL2NhLnBlbQA="}, "domain-suffix-match": {"Str": "wifi.example"}}),
+            "TLS with the authority of a file and its domain");
+        assert!(!log.iter().any(|l| l.contains("wpa-psk")), "no WPA-PSK is sent for 802.1X");
+    });
+}
+
+#[test]
+fn a_hidden_network_is_sent_with_its_name_and_the_root_as_access_point() {
+    let body = r#"pub fn main()
+  network.start()
+  time.after(10ms, fn() network.join_hidden("", "Hidden", network.NoPassword, fn(r) print("open {outcome(r)}") end) end)
+  time.after(200ms, fn() network.join_hidden("", "Hidden", network.WpaPassword("longpass1"), fn(r) print("wpa {outcome(r)}") end) end)
+end
+"#;
+    let dbus = world();
+    check("hidden_network_settings", body, &dbus, "open ok\nwpa ok\n", |log| {
+        let calls = sent_calls(log, "AddAndActivateConnection");
+        assert_eq!(calls.len(), 2, "{log:?}");
+        assert!(calls.iter().all(|c| c["args"][2] == json!({"Path": "/"})), "the access point of a hidden network is /: {calls:?}");
+        let settings = added_settings(log);
+        assert_eq!(group_of(&settings[0], "802-11-wireless"), json!({"ssid": {"Bytes": "SGlkZGVu"}, "hidden": {"Bool": true}}));
+        assert!(settings[0]["Dict"][2].as_array().unwrap().len() == 1, "an open hidden network sends no security");
+        assert_eq!(group_of(&settings[1], "802-11-wireless-security"), json!({"key-mgmt": {"Str": "wpa-psk"}, "psk": {"Str": "longpass1"}}));
+    });
+}
+
+#[test]
+fn a_second_enterprise_join_ends_the_unanswered_one_and_a_cancel_ends_the_second() {
+    // The first join is unanswered when the second starts: it is Canceled, and its late answer deletes its connection (as `join`).
+    let login = r#"{network.login with user = "anna", password = "secret1"}"#;
+    let body = format!(
+        "pub fn main()\n  network.start()\n\
+         \x20 time.after(10ms, fn() network.join_enterprise(\"\", \"Office\", {login}, fn(r) print(\"first {{outcome(r)}}\") end) end)\n\
+         \x20 time.after(20ms, fn() network.join_enterprise(\"\", \"Office\", {login}, fn(r) print(\"second {{outcome(r)}}\") end) end)\n\
+         \x20 time.after(30ms, fn() network.cancel_join() end)\n\
+         \x20 time.after(200ms, fn() print(\"joining {{network.joining()}}\") end)\n\
+         end\n"
+    );
+    let dbus = world();
+    check("enterprise_join_replaced_and_cancelled", &body, &dbus, "first err Canceled []\nsecond err Canceled []\njoining None\n", |log| {
+        assert_eq!(sent(log, "AddAndActivateConnection").len(), 2, "both joins are sent: {log:?}");
+        assert_eq!(sent(log, "Delete").len(), 2, "both late answers delete their connection: {log:?}");
+    });
+}
+
+#[test]
+fn a_secret_asked_for_an_enterprise_join_is_refused_without_a_question() {
+    // ADR 0122: a join of this package answers no question, for 802.1X as for a WPA-PSK join.
+    let body = format!("{SHOW_LEAVES_OPEN}\npub fn main()\n  network.start()\n  network.on_question(show)\n\
+        \x20 time.after(10ms, fn() network.join_enterprise(\"\", \"Office\", {{network.login with user = \"anna\", password = \"secret1\"}}, fn(r) print(\"enterprise {{outcome(r)}}\") end) end)\n\
+        end\n");
+    let mut dbus = agent_world();
+    event(&mut dbus, secret_call(100, ":1.100", SET5, "802-1x", &["password"], 1, secured("A", "T2ZmaWNl", "wpa-eap", 0)));
+    check_agent("enterprise_join_asks_no_question", &body, &dbus, "enterprise ok\n", |log| {
+        assert_eq!(answer_names(log), ["NoSecrets"], "the join's secret is refused: {log:?}");
+    });
+}

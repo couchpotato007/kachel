@@ -1,0 +1,295 @@
+--- Hidden networks and enterprise networks (#327, ADR 0121): a join of a network that the scan does not show, and a join with an
+--- 802.1X login (PEAP, TTLS or TLS). The settings and the checks are here; the joins, their steps and their `Work` are network.kl's,
+--- so a join of this file is undone, confirmed and answered like any other. Secrets (ADR 0122): a password or a key password is in
+--- the arguments of the call and nowhere else; no state, problem, warning or print holds one.
+
+import "kachel/dbus"
+import "std/array"
+import "std/option"
+import "std/str"
+
+--- The EAP method of an 802.1X login: PEAP and TTLS carry an inner method in a tunnel, TLS a client certificate and its key.
+pub enum EapMethod
+  Peap
+  Ttls
+  Tls
+end
+
+--- The inner method of a PEAP or TTLS tunnel (`phase2-auth`). PAP is not allowed in PEAP.
+pub enum Inner
+  Mschapv2
+  Gtc
+  Pap
+end
+
+--- How the server's certificate is checked: against the system's authorities (`System`), against one file (`File`, an absolute
+--- path), or not at all (`Unchecked`).
+pub enum Authority
+  System
+  File(string)
+  Unchecked
+end
+
+--- An 802.1X login: the method, the user name (the identity; empty for TLS only when the certificate names it), the anonymous
+--- identity (optional), the password, the inner method, the authority of the server's certificate, the domain the certificate
+--- must match (optional), the client certificate and its private key (absolute paths, TLS only), and the key's password (optional).
+pub type Login = {method: EapMethod, user: string, anonymous: string, password: string, inner: Inner, authority: Authority,
+  domain: string, certificate: string, private_key: string, key_password: string}
+
+--- A login with the usual defaults: PEAP with MSCHAPv2, the system's authorities and no domain. Set the fields that differ:
+--- `{network.login with user = "anna", password = "secret"}`.
+pub let login: Login = {method = Peap, user = "", anonymous = "", password = "", inner = Mschapv2, authority = System,
+  domain = "", certificate = "", private_key = "", key_password = ""}
+
+--- The security of a join of a hidden network, which no access point tells: none (open or OWE), WPA-PSK with a password, SAE with
+--- a password, or an 802.1X login.
+pub enum Security
+  NoPassword
+  WpaPassword(string)
+  SaePassword(string)
+  Login(Login)
+end
+
+-- The rules of a login: pure functions, tested by the golden cases.
+
+fn is_absolute(p: string): bool
+  str.len(p) > 0 and str.find(p, "/") == Some(0)
+end
+
+fn method_name(m: EapMethod): string
+  match m
+    Peap => "peap"
+    Ttls => "ttls"
+    Tls => "tls"
+  end
+end
+
+fn inner_name(i: Inner): string
+  match i
+    Mschapv2 => "mschapv2"
+    Gtc => "gtc"
+    Pap => "pap"
+  end
+end
+
+--- The faults of a login, one per field: a missing user name, password, certificate, key, or a path that is not absolute, and an
+--- inner method that the tunnel does not take. The field names are stable; the text is one line.
+pub fn login_problems(l: Login): [Fault]
+  let tls = l.method == Tls
+  let user = if not tls and l.user == "" then [fault("user", "the user name is missing")] else [] end
+  let password = if not tls and l.password == "" then [fault("password", "the password is missing")] else [] end
+  let inner = if l.method == Peap and l.inner == Pap then [fault("inner", "PEAP takes MSCHAPv2 or GTC, not PAP")] else [] end
+  let cert = if tls and l.certificate == "" then [fault("certificate", "the client certificate is missing")]
+    elseif l.certificate != "" and not is_absolute(l.certificate) then [fault("certificate", "the certificate path is not absolute")]
+    else [] end
+  let keyfile = if tls and l.private_key == "" then [fault("key", "the private key is missing")]
+    elseif l.private_key != "" and not is_absolute(l.private_key) then [fault("key", "the key path is not absolute")]
+    else [] end
+  let authority = match l.authority
+    File(p) => if not is_absolute(p) then [fault("authority", "the authority path is not absolute")] else [] end
+    _ => []
+  end
+  array.concat(array.concat(array.concat(user, password), array.concat(inner, cert)), array.concat(keyfile, authority))
+end
+
+--- The warnings of a login, for the program to show: the server's certificate is not checked (`Unchecked`, or the system's
+--- authorities without a domain, which accept any certificate of a public authority), and PAP inside a tunnel that is not checked
+--- sends the password in clear to a server nobody checked.
+pub fn login_warnings(l: Login): [string]
+  let unchecked = match l.authority
+    Unchecked => true
+    System => l.domain == ""
+    File(_) => false
+  end
+  let checks = if unchecked then ["The server is not checked"] else [] end
+  let system = match l.authority
+    System => if l.domain == "" then ["Any certificate of a public authority is accepted"] else [] end
+    _ => []
+  end
+  let pap = if l.inner == Pap and unchecked and l.method != Tls then ["The password is sent in clear to a server that is not checked"] else [] end
+  array.concat(array.concat(checks, system), pap)
+end
+
+--- The problem of a login before any call: the first fault of `login_problems`. A missing password is `Password`; the rest is
+--- `Invalid`, with the fault's text.
+fn login_problem(l: Login): Option[Problem]
+  match array.first(login_problems(l))
+    Some(f) => if f.field == "password" then Some(problem(Password, f.text)) else Some(problem(Invalid, f.text)) end
+    None => None
+  end
+end
+
+-- The settings. Each group is a setting of NetworkManager (`s`), its entries are `a{sv}`.
+
+fn group(name: string, entries: [(dbus.Value, dbus.Value)]): (dbus.Value, dbus.Value)
+  (dbus.Str(name), dbus.Dict("s", "v", entries))
+end
+
+fn entry(name: string, v: dbus.Value): (dbus.Value, dbus.Value)
+  (dbus.Str(name), dbus.Variant(v))
+end
+
+fn groups_value(gs: [(dbus.Value, dbus.Value)]): dbus.Value
+  dbus.Dict("s", "a\{sv}", gs)
+end
+
+--- A file path of NetworkManager: `file://` and the path, with one trailing 0 byte.
+fn path_bytes(path: string): dbus.Value
+  dbus.Bytes(dbus.bytes_of("file://{path}\u{0}"))
+end
+
+fn method_text(): string
+  "wpa-eap"
+end
+
+fn authority_entries(l: Login): [(dbus.Value, dbus.Value)]
+  let ca = match l.authority
+    System => [entry("system-ca-certs", dbus.Bool(true))]
+    File(p) => [entry("ca-cert", path_bytes(p))]
+    Unchecked => []
+  end
+  let domain = if l.domain == "" or l.authority == Unchecked then [] else [entry("domain-suffix-match", dbus.Str(l.domain))] end
+  array.concat(ca, domain)
+end
+
+fn method_entries(l: Login): [(dbus.Value, dbus.Value)]
+  let eap = [entry("eap", dbus.Str(method_name(l.method)))]
+  let identity = if l.user == "" then [] else [entry("identity", dbus.Str(l.user))] end
+  let anonymous = if l.anonymous == "" then [] else [entry("anonymous-identity", dbus.Str(l.anonymous))] end
+  let tunnel = match l.method
+    Tls => [entry("client-cert", path_bytes(l.certificate)), entry("private-key", path_bytes(l.private_key))]
+    _ => [entry("password", dbus.Str(l.password)), entry("phase2-auth", dbus.Str(inner_name(l.inner)))]
+  end
+  let key_password = if l.key_password == "" then [] else [entry("private-key-password", dbus.Str(l.key_password))] end
+  array.concat(array.concat(array.concat(eap, identity), array.concat(anonymous, tunnel)),
+    array.concat(key_password, authority_entries(l)))
+end
+
+--- The groups of a security: none for an open network, the key management and the password for WPA-PSK and SAE, and the
+--- key management with the 802.1X group for a login. A password is in these values only.
+fn security_groups(s: Security): [(dbus.Value, dbus.Value)]
+  match s
+    NoPassword => []
+    WpaPassword(p) => [group("802-11-wireless-security", [entry("key-mgmt", dbus.Str("wpa-psk")), entry("psk", dbus.Str(p))])]
+    SaePassword(p) => [group("802-11-wireless-security", [entry("key-mgmt", dbus.Str("sae")), entry("psk", dbus.Str(p))])]
+    Login(l) => [group("802-11-wireless-security", [entry("key-mgmt", dbus.Str(method_text()))]),
+      group("802-1x", method_entries(l))]
+  end
+end
+
+--- The check of a security before a call: the password rules of WPA-PSK and SAE, and the login's faults.
+fn security_problem(s: Security): Option[Problem]
+  match s
+    NoPassword => None
+    WpaPassword(p) => password_problem(Psk, p)
+    SaePassword(p) => password_problem(Key.Sae, p)
+    Login(l) => login_problem(l)
+  end
+end
+
+--- The network name of a hidden network: 1 to 32 bytes.
+fn hidden_name_problem(name: string): Option[Problem]
+  if name == "" then
+    Some(problem(Invalid, "the name of the network is missing"))
+  elseif str.len(name) > 32 then
+    Some(problem(Invalid, "the name of the network is longer than 32 characters"))
+  else
+    None
+  end
+end
+
+-- The joins. They are joins of network.kl: a call, an open work (`Work` with `hidden` or `login`) and a callback that runs once.
+
+--- The settings of a join of a hidden network: its name and `hidden`, and its security.
+fn hidden_settings(name: string, s: Security): dbus.Value
+  let wireless = group("802-11-wireless", [entry("ssid", dbus.Bytes(dbus.bytes_of(name))), entry("hidden", dbus.Bool(true))])
+  groups_value(array.concat([wireless], security_groups(s)))
+end
+
+--- Whether a join sends a secret: a password, or a key's password. The work keeps only this flag.
+fn has_secret(s: Security): bool
+  match s
+    NoPassword => false
+    WpaPassword(_) => true
+    SaePassword(_) => true
+    Login(l) => l.password != "" or l.key_password != ""
+  end
+end
+
+--- Sends AddAndActivateConnection with the settings, on the device, for the access point (`/` for a hidden network). The answer
+--- is a work of a join with `hidden` and `login` as given.
+fn send_added(dev: string, name: string, ap: string, settings: dbus.Value, secret: bool, hidden: bool, login: bool,
+    callback: fn(Result[(), Problem]) -> ())
+  let mine = open_call(dev, false, true, name, callback)
+  dbus.call(nm(), "AddAndActivateConnection", [settings, dbus.Path(dev), dbus.Path(ap)],
+    fn(res) joined(res, mine, dev, secret, hidden, login) end)
+end
+
+fn hidden_now(dev: string, name: string, s: Security, callback: fn(Result[(), Problem]) -> ())
+  begin_key(dev)
+  match option.or_else(hidden_name_problem(name), fn() security_problem(s) end)
+    Some(p) => callback(Err(p))
+    None => send_added(dev, name, "/", hidden_settings(name, s), has_secret(s), true, is_login(s), callback)
+  end
+end
+
+fn is_login(s: Security): bool
+  match s
+    Login(_) => true
+    _ => false
+  end
+end
+
+--- The adapter of a join of this file: "" is the first Wi-Fi adapter (as in `join`), else the Wi-Fi adapter by its id.
+fn wifi_for(adapter: string): Result[string, Problem]
+  if adapter == "" then wifi_or() else wifi_at_or(adapter) end
+end
+
+--- Joins a hidden network (one that does not send its name), with the security the user chose, on the Wi-Fi adapter `adapter`
+--- (`""` for the first one). The network is not in the scan, so its name and security are the only facts; the connection stays
+--- saved only once it has connected, as for `join`. A failure: `NotFound` when the network is not in range, `Password` for a
+--- password that does not fit, `Invalid` for a name that does not fit. The callback runs once.
+pub fn join_hidden(adapter: string, name: string, security: Security, callback: fn(Result[(), Problem]) -> ()): ()
+  match wifi_for(adapter)
+    Ok(dev) => hidden_now(dev, name, security, callback)
+    Err(p) => callback(Err(p))
+  end
+  flush_ending()
+end
+
+--- Joins a network with an 802.1X login (PEAP, TTLS or TLS) that the scan shows, on the Wi-Fi adapter `adapter` (`""` for the first
+--- one). A failure: `Password` when the user name, the password or the certificate is wrong (NetworkManager does not tell which),
+--- `NotFound` when the network is not in range, `Invalid` for a login whose fields do not fit, `Refused` with NetworkManager's
+--- text otherwise. The connection stays saved only once it has connected. The callback runs once.
+pub fn join_enterprise(adapter: string, name: string, l: Login, callback: fn(Result[(), Problem]) -> ()): ()
+  match wifi_for(adapter)
+    Ok(dev) => enterprise_now(dev, name, l, callback)
+    Err(p) => callback(Err(p))
+  end
+  flush_ending()
+end
+
+fn enterprise_now(dev: string, name: string, l: Login, callback: fn(Result[(), Problem]) -> ())
+  begin_key(dev)
+  match login_problem(l)
+    Some(p) => callback(Err(p))
+    None => match strongest_ap(dev, name)
+      Some(found) => send_added(dev, name, found.path, groups_value(security_groups(Login(l))),
+        has_secret(Login(l)), false, true, callback)
+      None => callback(Err(problem(NotFound, "no network named {name} around")))
+    end
+  end
+end
+
+--- The step of a device's state for a hidden or 802.1X join (its `Work` has `hidden` or `login`): NetworkManager's reason 53 is
+--- `NotFound` (the network is not in range); reasons 7, 8 and 11 of a login are a wrong user name, password or certificate (the
+--- supplicant and NetworkManager do not tell a certificate apart). Everything else is network.kl's join step.
+fn secured_step(code: int, reason: int, w: Work): Step
+  if code == 120 and reason == 53 then
+    NotHere("the network is not in range")
+  elseif code == 120 and w.login and (reason == 7 or reason == 8 or reason == 11) then
+    WrongPassword("the user name, password or certificate is wrong")
+  else
+    join_step(code, reason, w.password, w.seen)
+  end
+end

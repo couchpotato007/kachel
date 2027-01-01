@@ -1,0 +1,35 @@
+defaults
+fault user: the user name is missing
+fault password: the password is missing
+warning The server is not checked
+warning Any certificate of a public authority is accepted
+tls empty
+fault certificate: the client certificate is missing
+fault key: the private key is missing
+tls relative
+fault certificate: the certificate path is not absolute
+fault key: the key path is not absolute
+tls good
+end of tls good
+unchecked
+warning The server is not checked
+file authority with domain
+pap in peap
+fault user: the user name is missing
+fault password: the password is missing
+fault inner: PEAP takes MSCHAPv2 or GTC, not PAP
+join no user err Invalid the user name is missing
+join no password err Password the password is missing
+join pap err Invalid PEAP takes MSCHAPv2 or GTC, not PAP
+join tls without certificate err Invalid the client certificate is missing
+join unknown err NotFound no network named Nowhere around
+peap ok ok
+problem Office: Password the user name, password or certificate is wrong
+peap again ok
+problem Office: Password the user name, password or certificate is wrong
+tls ok ok
+problem Office: Password the user name, password or certificate is wrong
+ttls ok ok
+problem Office: Refused could not connect
+out of range ok
+problem Office: NotFound the network is not in range
