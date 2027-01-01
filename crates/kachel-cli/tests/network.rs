@@ -1570,3 +1570,97 @@ end
         assert!(!setting_of(&updates[0], "802-3-ethernet").contains_key("mtu"), "an MTU of 0 drops the key");
     });
 }
+
+#[test]
+fn a_save_that_has_ended_writes_nothing_when_its_settings_come_late() {
+    // The save reads the settings (answered after 40 ms); NetworkManager leaves at 60 ms, while the read of the save is
+    // open, and comes back at 80 ms. The save ended with `Missing` at 60 ms: the late answer (90 ms) writes nothing.
+    let body = edit_program(
+        r#"fn edit(p: network.Profile): network.Profile
+  {p with ipv4 = {p.ipv4 with gateway = "192.168.1.254"}}
+end"#,
+    );
+    let mut dbus = profile_world(wired_settings(), 0, permissions("yes", "yes"), json!({"answer": []}));
+    dbus["services"][NM]["objects"][PROFILE_AT][SETTINGS_CONN]["methods"]["GetSettings"]["after_ms"] = json!(40);
+    event(&mut dbus, json!({"after_ms": 60, "stop": NM}));
+    event(&mut dbus, json!({"after_ms": 80, "start": NM}));
+    check_profile(
+        "profile_late_settings",
+        &body,
+        &dbus,
+        "save err Missing [NetworkManager is not on the bus]\n",
+        |log| assert!(update_args(log).is_empty(), "no Update after the save has ended: {log:?}"),
+    );
+}
+
+/// The wired connection whose IPv4 `dns-data` is `texts` (as NetworkManager wrote them).
+fn with_dns_data(mut settings: Value, texts: &[&str]) -> Value {
+    let top = settings["Dict"][2].as_array_mut().expect("the settings are a list");
+    for pair in top.iter_mut() {
+        if pair[0]["Str"] == "ipv4" {
+            let entries = pair[1]["Dict"][2].as_array_mut().expect("the IPv4 setting is a list");
+            for item in entries.iter_mut() {
+                if item[0]["Str"] == "dns-data" {
+                    item[1] = var(strs(texts));
+                }
+            }
+        }
+    }
+    settings
+}
+
+#[test]
+fn a_save_that_changes_only_the_mtu_keeps_a_dns_entry_that_was_read() {
+    // The entry `dns+tls://1.1.1.1` is what NetworkManager wrote: the profile had it when it was read, so it is no fault,
+    // and the `Update` keeps it unchanged.
+    let body = edit_program(
+        r#"fn edit(p: network.Profile): network.Profile
+  {p with mtu = Some(1300)}
+end"#,
+    );
+    let settings = with_dns_data(wired_settings(), &["dns+tls://1.1.1.1"]);
+    let dbus = profile_world(settings, 0, permissions("yes", "yes"), json!({"answer": []}));
+    check_profile("profile_read_dns_kept", &body, &dbus, "save ok\n", |log| {
+        let updates = update_args(log);
+        assert_eq!(updates.len(), 1, "one Update: {log:?}");
+        let ipv4 = setting_of(&updates[0], "ipv4");
+        assert_eq!(ipv4["dns-data"], var(strs(&["dns+tls://1.1.1.1"])), "the DNS entry that was read stays");
+        assert_eq!(
+            setting_of(&updates[0], "802-3-ethernet")["mtu"],
+            var(json!({"UInt32": 1300})),
+            "the MTU is written"
+        );
+    });
+}
+
+#[test]
+fn an_old_networkmanager_keeps_its_dns_field_when_only_the_mtu_changes() {
+    // Before 1.42 NetworkManager writes only `dns`, no `dns-data`. The profile has no DNS entries (it reads `dns-data`),
+    // so the field `dns` stays in the written dictionary: the DNS servers are not lost.
+    let body = edit_program(
+        r#"fn edit(p: network.Profile): network.Profile
+  {p with mtu = Some(1300)}
+end"#,
+    );
+    let mut settings = wired_settings();
+    let top = settings["Dict"][2].as_array_mut().expect("the settings are a list");
+    for pair in top.iter_mut() {
+        if pair[0]["Str"] == "ipv4" {
+            let entries = pair[1]["Dict"][2].as_array_mut().expect("the IPv4 setting is a list");
+            entries.retain(|item| item[0]["Str"] != "dns-data");
+            for item in entries.iter_mut() {
+                if item[0]["Str"] == "dns" {
+                    item[1] = var(strs(&["1.1.1.1"]));
+                }
+            }
+        }
+    }
+    let dbus = profile_world(settings, 0, permissions("yes", "yes"), json!({"answer": []}));
+    check_profile("profile_old_dns", &body, &dbus, "save ok\n", |log| {
+        let updates = update_args(log);
+        assert_eq!(updates.len(), 1, "one Update: {log:?}");
+        let ipv4 = setting_of(&updates[0], "ipv4");
+        assert_eq!(ipv4.get("dns"), Some(&var(strs(&["1.1.1.1"]))), "the old DNS field stays: {ipv4:?}");
+        assert!(!ipv4.contains_key("dns-data"), "no new DNS field is invented: {ipv4:?}");
+    });
+}

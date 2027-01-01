@@ -67,6 +67,9 @@ struct Nm {
     listed: bool,
     /// The number of `GetSettings` of the saved connection.
     get_settings: usize,
+    /// Set by a test: each `Update` is kept unanswered, until `ReleaseUpdate` answers the kept ones.
+    hold_update: bool,
+    held: Vec<zbus::Message>,
 }
 
 type Shared = Arc<Mutex<Nm>>;
@@ -201,12 +204,18 @@ async fn handle(connection: &Connection, shared: &Shared, message: zbus::Message
         (SETTINGS_CONN_IF, "Update") => {
             let body: HashMap<String, HashMap<String, OwnedValue>> =
                 message.body().deserialize().expect("Update takes a{sa{sv}}");
-            let refused = {
+            let (refused, hold) = {
                 let mut nm = shared.lock().expect("the state is free");
                 let state = nm.state;
                 nm.updates.push(format!("{path} state={state} {body:?}"));
-                nm.fail_update
+                if nm.hold_update {
+                    nm.held.push(message.clone());
+                }
+                (nm.fail_update, nm.hold_update)
             };
+            if hold {
+                return;
+            }
             if refused {
                 connection
                     .reply_error(
@@ -293,6 +302,18 @@ async fn handle(connection: &Connection, shared: &Shared, message: zbus::Message
             let fail: bool = message.body().deserialize().expect("SetFailUpdate takes b");
             shared.lock().expect("the state is free").fail_update = fail;
             connection.reply(&header, &()).await.expect("SetFailUpdate is answered");
+        }
+        (TEST_IF, "HoldUpdate") => {
+            let hold: bool = message.body().deserialize().expect("HoldUpdate takes b");
+            shared.lock().expect("the state is free").hold_update = hold;
+            connection.reply(&header, &()).await.expect("HoldUpdate is answered");
+        }
+        (TEST_IF, "ReleaseUpdate") => {
+            let held = std::mem::take(&mut shared.lock().expect("the state is free").held);
+            for message in &held {
+                connection.reply(&message.header(), &()).await.expect("the held Update is answered");
+            }
+            connection.reply(&header, &()).await.expect("ReleaseUpdate is answered");
         }
         (TEST_IF, "RefuseNext") => {
             let count: u32 = message.body().deserialize().expect("RefuseNext takes u");
@@ -814,4 +835,68 @@ fn assert_no_secret(live: &Live, text: &str, what: &str) {
         assert!(!errors.contains(secret), "{what}: the errors have the secret: {errors}");
         assert!(!text.contains(secret), "{what}: the inspector has the secret: {text}");
     }
+}
+
+/// A program that saves the DNS servers of the saved connection `Home` (`Settings/6`) once, and prints `LABEL saved ...`.
+const SAVE_FUNCS: &str = r#"fn outcome(r: Result[(), network.Problem]): string
+  match r
+    Ok(_) => "ok"
+    Err(p) => "err {p.text}"
+  end
+end
+
+fn save_dns(r: Result[network.Profile, network.Problem])
+  match r
+    Ok(p) => network.save_profile({p with ipv4 = {p.ipv4 with dns = ["DNS"]}}, fn(s) print("LABEL saved {outcome(s)}") end)
+    Err(e) => print("LABEL read err {e.text}")
+  end
+end
+"#;
+
+const MAIN_SAVE: &str = "  network.start()\n  time.after(10ms, fn() network.read_profile(\"/org/freedesktop/NetworkManager/Settings/6\", fn(r) save_dns(r) end) end)\n  print(\"started\")\n";
+
+fn save_program(label: &str, dns: &str) -> String {
+    program(&SAVE_FUNCS.replace("LABEL", label).replace("DNS", dns), MAIN_SAVE)
+}
+
+/// The `Update`s of the stand-in as text, in order.
+fn updates_of(s: &Setup) -> Vec<String> {
+    s.shared.lock().expect("the state is free").updates.clone()
+}
+
+/// A reload while a save waits for NetworkManager's answer to its `Update`: the answer comes after the reload. The old
+/// save is not sent again (one `Update` for it), its callback does not run, and the next save of the reloaded program is sent
+/// and answered.
+#[test]
+fn a_reload_during_a_save_sends_no_second_update_and_the_next_save_works() {
+    let s = setup("reload_during_save", 0);
+    test_call(&s, "HoldUpdate", &true);
+    let live = start(&s, &save_program("first", "1.1.1.1"));
+    until(&live, || updates_of(&s).len() == 1, "the first save sends its Update");
+    test_call(&s, "HoldUpdate", &false);
+    live.reload_after(&save_program("second", "9.9.9.9"));
+    printed(&live, "second saved ok");
+    test_call(&s, "ReleaseUpdate", &());
+    settle(&live);
+    let updates = updates_of(&s);
+    assert_eq!(updates.len(), 2, "one Update for each save, none for the answer that came late: {updates:?}");
+    assert!(updates[0].contains("1.1.1.1") && updates[1].contains("9.9.9.9"), "the two saves: {updates:?}");
+    assert!(
+        !live.lines().iter().any(|l| l.starts_with("first saved")),
+        "the old save's callback does not run: {:?}",
+        live.lines()
+    );
+}
+
+/// A reload after a save has ended: the reloaded program saves again, and its `Update` is sent and answered once.
+#[test]
+fn a_reload_after_a_save_keeps_the_package_working() {
+    let s = setup("reload_after_save", 0);
+    let live = start(&s, &save_program("first", "1.1.1.1"));
+    printed(&live, "first saved ok");
+    live.reload_after(&save_program("second", "9.9.9.9"));
+    printed(&live, "second saved ok");
+    settle(&live);
+    assert_eq!(updates_of(&s).len(), 2, "one Update for each save: {:?}", updates_of(&s));
+    assert_eq!(live.lines().iter().filter(|l| l.starts_with("first saved")).count(), 1, "the first save answered once");
 }

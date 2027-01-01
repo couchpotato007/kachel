@@ -248,7 +248,9 @@ end
 fn ip_entries(es: [(dbus.Value, dbus.Value)], ip: Ip): [(dbus.Value, dbus.Value)]
   let old_addresses = entry_list(es, "address-data")
   let old_routes = entry_list(es, "route-data")
-  let kept = array.filter(es, fn(e) not (entry_is(e, "addresses") or entry_is(e, "address-labels") or entry_is(e, "routes") or entry_is(e, "dns")) end)
+  -- Before NetworkManager 1.42 a setting has `dns` only: with no `dns-data` and no DNS entry in the profile, `dns` stays.
+  let keep_old_dns = len(ip.dns) == 0 and not array.any(es, fn(e) entry_is(e, "dns-data") end)
+  let kept = array.filter(es, fn(e) not (entry_is(e, "addresses") or entry_is(e, "address-labels") or entry_is(e, "routes") or (entry_is(e, "dns") and not keep_old_dns)) end)
   let with_method = set_entry(kept, "method", dbus.Variant(dbus.Str(name_of_method(ip.method))))
   let with_addresses = put_list(with_method, "address-data", "a\{sv}", array.map(ip.addresses, fn(a) address_dict(old_addresses, a) end))
   let with_routes = put_list(with_addresses, "route-data", "a\{sv}", array.map(ip.routes, fn(r) route_dict(old_routes, r) end))
@@ -358,10 +360,14 @@ fn compare_saved(raw: dbus.Value, p: Profile, token: int)
   end
 end
 
+--- The answer of the save's read. A save that has ended (NetworkManager left, or a reload) writes nothing, even when its
+--- answer comes late: the call is no longer open.
 fn saved_read(res: Result[[dbus.Value], dbus.Error], p: Profile, token: int)
-  match res
-    Ok(vs) => if len(vs) > 0 then compare_saved(vs[0], p, token) else answer_call(token, Err(problem(NotFound, "the connection has no settings"))) end
-    Err(e) => answer_call(token, Err(refusal(e, "reading the connection")))
+  if call_open(token) then
+    match res
+      Ok(vs) => if len(vs) > 0 then compare_saved(vs[0], p, token) else answer_call(token, Err(problem(NotFound, "the connection has no settings"))) end
+      Err(e) => answer_call(token, Err(refusal(e, "reading the connection")))
+    end
   end
 end
 

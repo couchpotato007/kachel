@@ -313,6 +313,12 @@ fn gateway_faults(f: string, v6: bool, ip: Ip): [Fault]
   end
 end
 
+--- Whether a text was in the profile when it was read: `show` of the text is in the stamp. Such an entry is no fault; a
+--- text that is new to the profile is checked.
+fn read_before(known: string, text: string): bool
+  str.contains(known, show(text))
+end
+
 fn dns_address(s: string): string
   match str.find(s, "#")
     Some(i) => str.slice(s, 0, i)
@@ -327,7 +333,7 @@ fn dns_name(s: string): string
   end
 end
 
-fn dns_each(f: string, v6: bool, ds: [string], i: int): [Fault]
+fn dns_each(f: string, v6: bool, ds: [string], i: int, known: string): [Fault]
   if i >= len(ds) then
     []
   else
@@ -336,7 +342,9 @@ fn dns_each(f: string, v6: bool, ds: [string], i: int): [Fault]
     let s = ds[i]
     let addr = dns_address(s)
     let field = "{f}.dns.{n}"
-    let here = if str.contains(s, "#") and dns_name(s) == "" then
+    let here = if read_before(known, s) then
+      []
+    elseif str.contains(s, "#") and dns_name(s) == "" then
       [fault(field, "{fam} DNS server {n}: the name after # is empty")]
     elseif not address_ok(v6, addr) then
       [fault(field, "{fam} DNS server {n}: {addr} is not an {fam} address")]
@@ -345,11 +353,11 @@ fn dns_each(f: string, v6: bool, ds: [string], i: int): [Fault]
     else
       []
     end
-    array.concat(here, dns_each(f, v6, ds, i + 1))
+    array.concat(here, dns_each(f, v6, ds, i + 1, known))
   end
 end
 
-fn dns_faults(f: string, v6: bool, ip: Ip): [Fault]
+fn dns_faults(f: string, v6: bool, ip: Ip, known: string): [Fault]
   let fam = family_name(v6)
   let m = name_of_method(ip.method)
   if len(ip.dns) == 0 then
@@ -357,7 +365,7 @@ fn dns_faults(f: string, v6: bool, ip: Ip): [Fault]
   elseif takes_no_dns(v6, ip.method) then
     [fault("{f}.dns.1", "{fam} method {m} takes no DNS servers")]
   else
-    dns_each(f, v6, ip.dns, 0)
+    dns_each(f, v6, ip.dns, 0, known)
   end
 end
 
@@ -376,19 +384,19 @@ fn domain_ok(s: string): bool
   end
 end
 
-fn search_each(f: string, v6: bool, ss: [string], i: int): [Fault]
+fn search_each(f: string, v6: bool, ss: [string], i: int, known: string): [Fault]
   if i >= len(ss) then
     []
   else
     let n = i + 1
     let fam = family_name(v6)
     let s = ss[i]
-    let here = if domain_ok(s) then [] else [fault("{f}.search.{n}", "{fam} search domain {n}: {s} is not a valid domain name")] end
-    array.concat(here, search_each(f, v6, ss, i + 1))
+    let here = if read_before(known, s) or domain_ok(s) then [] else [fault("{f}.search.{n}", "{fam} search domain {n}: {s} is not a valid domain name")] end
+    array.concat(here, search_each(f, v6, ss, i + 1, known))
   end
 end
 
-fn search_faults(f: string, v6: bool, ip: Ip): [Fault]
+fn search_faults(f: string, v6: bool, ip: Ip, known: string): [Fault]
   let fam = family_name(v6)
   let m = name_of_method(ip.method)
   if len(ip.search) == 0 then
@@ -396,7 +404,7 @@ fn search_faults(f: string, v6: bool, ip: Ip): [Fault]
   elseif takes_no_dns(v6, ip.method) then
     [fault("{f}.search.1", "{fam} method {m} takes no search domains")]
   else
-    search_each(f, v6, ip.search, 0)
+    search_each(f, v6, ip.search, 0, known)
   end
 end
 
@@ -427,13 +435,13 @@ fn routes_each(f: string, v6: bool, rs: [Route], i: int): [Fault]
 end
 
 --- The faults of one IP family. `f` is its name in the fields (`ipv4` or `ipv6`).
-fn check_ip(f: string, v6: bool, ip: Ip): [Fault]
+fn check_ip(f: string, v6: bool, ip: Ip, known: string): [Fault]
   let groups = [
     method_faults(f, v6, ip),
     check_addresses(f, v6, ip.addresses, 0),
     gateway_faults(f, v6, ip),
-    dns_faults(f, v6, ip),
-    search_faults(f, v6, ip),
+    dns_faults(f, v6, ip, known),
+    search_faults(f, v6, ip, known),
     routes_each(f, v6, ip.routes, 0)
   ]
   array.fold(groups, [], fn(acc, g) array.concat(acc, g) end)
@@ -469,7 +477,7 @@ pub fn check_profile(p: Profile): [Fault]
     None => []
     Some(m) => mtu_faults(p, m)
   end
-  let groups = [check_ip("ipv4", false, p.ipv4), check_ip("ipv6", true, p.ipv6), mtu_fs]
+  let groups = [check_ip("ipv4", false, p.ipv4, p.stamp), check_ip("ipv6", true, p.ipv6, p.stamp), mtu_fs]
   array.fold(groups, [], fn(acc, g) array.concat(acc, g) end)
 end
 
@@ -684,4 +692,15 @@ end
 test "a connection type without an MTU takes none"
   let p = {sample_profile() with kind = "vpn", mtu = Some(1400)}
   assert(fault_line(p) == "mtu: this connection type has no MTU")
+end
+
+test "a DNS server or a search domain that the profile had when it was read is no fault; the same text typed new is"
+  let read = with_stamp({sample_profile() with ipv4 = {plain_ip() with dns = ["dns+tls://1.1.1.1"], search = ["~a..b"]}})
+  assert(fault_line(read) == "")
+  let changed = {read with mtu = Some(1400), kind = "802-3-ethernet"}
+  assert(fault_line(changed) == "")
+  let typed = {sample_profile() with ipv4 = {plain_ip() with dns = ["dns+tls://1.1.1.1"], search = ["~a..b"]}}
+  assert(fault_line(typed) == "ipv4.dns.1: IPv4 DNS server 1: dns+tls://1.1.1.1 is not an IPv4 address | ipv4.search.1: IPv4 search domain 1: ~a..b is not a valid domain name")
+  let added = {read with ipv4 = {read.ipv4 with dns = ["dns+tls://1.1.1.1", "bad"]}}
+  assert(fault_line(added) == "ipv4.dns.2: IPv4 DNS server 2: bad is not an IPv4 address")
 end
