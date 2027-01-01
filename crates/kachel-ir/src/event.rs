@@ -316,6 +316,10 @@ pub(crate) enum Action {
     IdleInput,
     /// A report of the idle thread of a display (ADR 0118): a watch changed, or nothing can be told. It is not a timer.
     IdleReport { report: crate::idle::Report },
+    /// The Caps Lock light is `value` now: a report of the keyboard thread, or a step of the fake's script (#354).
+    KeyboardReport { value: Option<bool> },
+    /// The answer of a `switch_keyboard_layout` call (#354): its callback runs with `error`, which is empty when there is none.
+    LayoutAnswer { id: u64, error: String },
     /// A scripted event of the fake nightlight happens (`events` of its file, ADR 0121): the values it changes are written.
     NightlightFake { event: crate::nightlight::FakeEvent },
     /// A report of the gamma thread of `kachel/nightlight` (ADR 0121): the problem changed. It is not a timer.
@@ -452,6 +456,8 @@ pub(crate) struct Sched {
     pub(crate) clipboard: crate::clipboard::Service,
     /// The service of `kachel/idle` (ADR 0118, #311): its backend and the watches with their cells.
     pub(crate) idle: crate::idle::Service,
+    /// The service of `kachel/keyboard` (ADR 0121, #354): its backend, the light, and the cells that show it.
+    pub(crate) keyboard: crate::keyboard::Service,
     /// Whether the carried watches are to be swept after the first iteration of the run (see `idle_sweep`).
     pub(crate) idle_sweep_pending: bool,
     /// The service of `kachel/nightlight` (ADR 0121, #347): its backend, the wanted temperature and the cells that show them.
@@ -500,6 +506,9 @@ pub(crate) struct Sched {
     pub(crate) niri_inflight: usize,
     /// The callbacks of the calls of `change_monitor` that wait for their answer, and where each was called.
     niri_callbacks: BTreeMap<u64, (Owned, Span)>,
+    /// The switches of layouts that wait for niri's keyboard layouts, which the connection has not reported yet: the id of
+    /// the call and the index. They are answered when the layouts come, or all with an error when the connection ends (#354).
+    layout_waiting: Vec<(u64, i64)>,
     next_niri_callback: u64,
     /// The open calls of `kachel/dbus` (ADR 0102): each is answered once, by its answer or by its limit.
     pub(crate) dbus: crate::dbus::Calls,
@@ -608,6 +617,15 @@ impl Sched {
                 }
             })
             .expect("the event loop accepts the channel of the idle reports");
+        let (keyboard_reports, made_keyboard) = channel::channel::<crate::keyboard::Report>();
+        let posted = Rc::clone(&queue);
+        handle
+            .insert_source(made_keyboard, move |event, _, _| {
+                if let channel::Event::Msg(value) = event {
+                    posted.borrow_mut().push_back((None, Action::KeyboardReport { value }));
+                }
+            })
+            .expect("the event loop accepts the channel of the keyboard reports");
         let (nightlight_reports, made_nightlight) = channel::channel::<crate::nightlight::Report>();
         let posted = Rc::clone(&queue);
         handle
@@ -745,6 +763,7 @@ impl Sched {
             niri_started: false,
             niri_inflight: 0,
             niri_callbacks: BTreeMap::new(),
+            layout_waiting: Vec::new(),
             next_niri_callback: 0,
             dbus: crate::dbus::Calls::new(Box::new(crate::dbus::NoBus)),
             real_dbus: false,
@@ -786,6 +805,7 @@ impl Sched {
             system: crate::system::Service::new(system_answers),
             clipboard: crate::clipboard::Service::new(clipboard_previews, clipboard_reports),
             idle: crate::idle::Service::with_reports(idle_reports),
+            keyboard: crate::keyboard::Service::with_reports(keyboard_reports),
             idle_sweep_pending: false,
             nightlight: crate::nightlight::Service::with_reports(nightlight_reports),
             lock: crate::lock::Service::default(),
@@ -820,6 +840,13 @@ impl Sched {
         let due = self.timer_now().saturating_add(event.after_ms.max(0));
         let delay = event.after_ms;
         let id = self.schedule(delay, Action::AudioFake { event });
+        self.scripted_due.insert(id, due);
+    }
+
+    /// Schedules a step of the fake keyboard's script: the light is `value` after `after_ms` (#354).
+    pub(crate) fn schedule_keyboard(&mut self, after_ms: i64, value: Option<bool>) {
+        let due = self.now_ms().saturating_add(after_ms.max(0));
+        let id = self.schedule(after_ms, Action::KeyboardReport { value });
         self.scripted_due.insert(id, due);
     }
 
@@ -990,6 +1017,69 @@ impl Sched {
         self.next_niri_callback += 1;
         self.niri_callbacks.insert(id, (callback, span));
         self.with_backend(|backend, sched| backend.change_monitor(sched, id, name.to_string(), changes));
+    }
+
+    /// Switches to the keyboard layout `index` (#354). An index that niri does not list is an error of the call: nothing is
+    /// sent, and the callback gets the error. A connection that has not reported its layouts yet makes the call wait for them,
+    /// so the first switch of a program is not lost to the connection (ADR 0029); a connection that ends first, or none, is an
+    /// error of the call. The callback runs exactly once.
+    pub(crate) fn switch_keyboard_layout(&mut self, index: i64, callback: Owned, span: Span) {
+        self.niri_start();
+        let id = self.next_niri_callback;
+        self.next_niri_callback += 1;
+        self.niri_callbacks.insert(id, (callback, span));
+        if self.niri.keyboard_layouts().is_none() && self.niri_backend.as_ref().is_some_and(|b| b.layouts_to_come()) {
+            self.layout_waiting.push((id, index));
+        } else {
+            self.answer_layout_switch(id, index);
+        }
+    }
+
+    /// Answers a switch of a layout once niri's layouts are known: the index is checked, and the switch is sent or refused.
+    fn answer_layout_switch(&mut self, id: u64, index: i64) {
+        let known = match self.niri.keyboard_layouts() {
+            None => Err("niri has no keyboard layouts".to_string()),
+            Some(_) => u8::try_from(index)
+                .ok()
+                .filter(|idx| self.niri.has_layout(*idx))
+                .ok_or_else(|| format!("there is no keyboard layout {index}")),
+        };
+        match known {
+            Ok(idx) => {
+                let events =
+                    self.niri_act(niri_ipc::Action::SwitchLayout { layout: niri_ipc::LayoutSwitchTarget::Index(idx) });
+                for event in events {
+                    self.schedule(0, Action::Niri(event));
+                }
+                self.schedule(0, Action::LayoutAnswer { id, error: String::new() });
+            }
+            Err(error) => {
+                self.schedule(0, Action::LayoutAnswer { id, error });
+            }
+        }
+    }
+
+    /// Answers the waiting switches of layouts, once niri has reported its layouts (#354).
+    pub(crate) fn resolve_layout_switches(&mut self) {
+        if self.niri.keyboard_layouts().is_none() || self.layout_waiting.is_empty() {
+            return;
+        }
+        for (id, index) in std::mem::take(&mut self.layout_waiting) {
+            self.answer_layout_switch(id, index);
+        }
+    }
+
+    /// The connection ended before niri reported its layouts: the waiting switches get an error (#354).
+    pub(crate) fn fail_layout_switches(&mut self) {
+        for (id, _) in std::mem::take(&mut self.layout_waiting) {
+            self.schedule(
+                0,
+                Action::LayoutAnswer {
+                    id,
+                    error: "the connection to niri ended before it reported its keyboard layouts".to_string(),
+                },
+            );
+        }
     }
 
     /// Whether the niri backend has an open connection.
@@ -1407,6 +1497,7 @@ impl Sched {
         self.apps.release(cells);
         self.audio.release(cells);
         self.brightness.release(cells);
+        self.keyboard.release(cells);
         let ended = self.system.release(cells);
         self.cancel_where(|action| matches!(action, Action::SystemTick { key } if ended.contains(key)));
         self.nightlight.release(cells);
@@ -1555,6 +1646,10 @@ pub struct ServiceFakes {
     pub idle_watches: Vec<crate::idle::Watch>,
     /// `--real` idle of a display: the compositor's idle notifications, when no `--fake idle=FILE` answers.
     pub real_idle: bool,
+    /// The backend of `kachel/keyboard` (ADR 0121, #354): the fake of `--fake keyboard=FILE`, or none.
+    pub keyboard: crate::keyboard::Backend,
+    /// A run that connects to the real services (there is no `--real keyboard`): the LEDs of the kernel are polled while a program follows them.
+    pub real_keyboard: bool,
     /// The backend and the wanted temperature of `kachel/nightlight` (ADR 0121): `--fake nightlight=FILE`, or the thread of a reload.
     pub nightlight: crate::nightlight::Carried,
     /// `--real nightlight`: the gamma controls of the displays, from the first set on.
@@ -1689,6 +1784,19 @@ impl<'a> Runtime<'a> {
             _ => Vec::new(),
         };
         sched.brightness.set_backend(brightness);
+        // `kachel/keyboard` (ADR 0121, #354): the fake's light and its script start with the run; a real run reads the LEDs.
+        let mut keyboard = fakes.keyboard;
+        if matches!(keyboard, crate::keyboard::Backend::None) && fakes.real_keyboard {
+            keyboard = crate::keyboard::Backend::Real(crate::keyboard::leds_dir());
+        }
+        let keyboard_events = match &mut keyboard {
+            crate::keyboard::Backend::Fake(fake) => std::mem::take(&mut fake.events),
+            _ => Vec::new(),
+        };
+        sched.keyboard.set_backend(keyboard);
+        for event in keyboard_events {
+            sched.schedule_keyboard(event.after_ms.max(0), event.caps_lock);
+        }
         let mut system = fakes.system;
         if matches!(system, crate::system::Backend::None) && fakes.real_system {
             system = crate::system::Backend::Real(crate::system::Real::new());
@@ -2255,6 +2363,28 @@ impl<'a> Runtime<'a> {
         // The requests of the program that is replaced end with it, whatever their owner: no callback of them runs (ADR 0125).
         sched.http.release_where(|_| true);
         let idle_watches = sched.idle.carry(now);
+        // The fake's light goes on from the carry, and so do its steps that wait (as brightness's do, ADR 0114).
+        let keyboard_light = sched.keyboard.value();
+        let mut keyboard_waiting: Vec<(i64, Option<bool>)> = sched
+            .scripted_due
+            .iter()
+            .filter(|(id, _)| sched.pending.contains_key(id))
+            .filter_map(|(id, due)| match &sched.pending[id].action {
+                Action::KeyboardReport { value } => Some((*due, *value)),
+                _ => None,
+            })
+            .collect();
+        keyboard_waiting.sort_by_key(|(due, _)| *due);
+        let keyboard = match sched.keyboard.take_backend() {
+            crate::keyboard::Backend::Fake(_) => crate::keyboard::Backend::Fake(crate::keyboard::FakeKeyboard {
+                caps_lock: keyboard_light,
+                events: keyboard_waiting
+                    .into_iter()
+                    .map(|(due, caps_lock)| crate::keyboard::FakeEvent { after_ms: (due - now).max(0), caps_lock })
+                    .collect(),
+            }),
+            other => other,
+        };
         let clipboard_history = sched.clipboard.carried_history();
         (
             clock,
@@ -2279,6 +2409,8 @@ impl<'a> Runtime<'a> {
                 idle: idle_backend,
                 idle_watches,
                 real_idle: false,
+                keyboard,
+                real_keyboard: false,
                 lock: sched.lock.take_fake(),
                 http: sched.http.take_fake(),
                 real_http: sched.http.is_real(),
@@ -2950,7 +3082,12 @@ impl<'a> Runtime<'a> {
                     }
                 }
                 Action::Picture { id, outcome } => self.picture_event(id, outcome),
-                Action::Niri(event) => self.niri_event(event),
+                Action::Niri(event) => {
+                    self.niri_event(event);
+                    self.sched.borrow_mut().resolve_layout_switches();
+                }
+                Action::KeyboardReport { value } => self.keyboard_report(value),
+                Action::LayoutAnswer { id, error } => self.niri_callback(id, error),
                 Action::NiriPlug(plug) => self.niri_plug(plug),
                 Action::NiriMonitors => {
                     let monitors = self.sched.borrow().niri.monitors().clone();
@@ -2959,6 +3096,7 @@ impl<'a> Runtime<'a> {
                 Action::NiriAsk => self.sched.borrow_mut().ask_outputs(),
                 Action::NiriRetry => {
                     self.sched.borrow_mut().with_backend(|backend, sched| backend.retry(sched));
+                    self.sched.borrow_mut().resolve_layout_switches();
                     self.session.refresh_niri();
                 }
                 Action::NiriLost => {
@@ -3029,6 +3167,25 @@ impl<'a> Runtime<'a> {
         }
     }
 
+    /// The callback of a call of `change_monitor` or `switch_keyboard_layout` runs once, with the error (empty when there is none).
+    fn niri_callback(&mut self, id: u64, error: String) {
+        let called = self.sched.borrow_mut().niri_callbacks.remove(&id);
+        let (callback, span) = called.expect("a call with a callback is answered once");
+        let error = kachel_rt::str_new(&error);
+        let error = Owned::new(vec![error], kachel_rt::type_info(&kachel_sema::Ty::Str));
+        if let Err(panic) = self.session.call_closure(ROOT_OWNER, &callback, vec![error], span) {
+            self.sched.borrow_mut().panics.push(panic);
+        }
+    }
+
+    /// The Caps Lock light changed: every cell that shows it gets the new value (#354).
+    fn keyboard_report(&mut self, value: Option<bool>) {
+        let cells = self.sched.borrow_mut().keyboard.report(value);
+        for cell in cells {
+            self.session.write(cell, crate::services::caps_lock_value(value));
+        }
+    }
+
     /// The answer of a request to niri (ADR 0029): the outputs are kept, and a failed action is reported (W0004, W0005).
     fn niri_answer(&mut self, answer: Answer) {
         {
@@ -3043,15 +3200,7 @@ impl<'a> Runtime<'a> {
         match answer {
             Answer::Outputs(Ok(outputs)) => self.niri_monitors(outputs),
             Answer::Outputs(Err(message)) => crate::logged_eprintln!("warning[W0004]: niri: {message}"),
-            Answer::Changed { id, result } => {
-                let called = self.sched.borrow_mut().niri_callbacks.remove(&id);
-                let (callback, span) = called.expect("a call of change_monitor is answered once");
-                let error = kachel_rt::str_new(&result.err().unwrap_or_default());
-                let error = Owned::new(vec![error], kachel_rt::type_info(&kachel_sema::Ty::Str));
-                if let Err(panic) = self.session.call_closure(ROOT_OWNER, &callback, vec![error], span) {
-                    self.sched.borrow_mut().panics.push(panic);
-                }
-            }
+            Answer::Changed { id, result } => self.niri_callback(id, result.err().unwrap_or_default()),
             Answer::Action(Ok(())) => {}
             Answer::Action(Err(message)) => crate::logged_eprintln!("warning[W0005]: niri: {message}"),
         }

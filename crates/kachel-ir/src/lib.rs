@@ -14,6 +14,7 @@ pub mod http;
 mod icons;
 pub mod idle;
 mod interp;
+pub mod keyboard;
 mod polkit;
 pub use interp::{shorten_overflow, MAX_DEPTH};
 mod json;

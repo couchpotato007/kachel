@@ -977,6 +977,7 @@ fn fakes_of(run: &ShellRun) -> Result<Fakes, Box<Diagnostic>> {
         fakes.services.real_brightness = true;
         fakes.services.real_clipboard = true;
         fakes.services.real_idle = true;
+        fakes.services.real_keyboard = true;
         fakes.services.real_http = true;
         fakes.services.real_system = true;
         fakes.services.real_nightlight = true;
@@ -1765,6 +1766,7 @@ fn fake_options(
     let mut brightness_file = None;
     let mut clipboard = None;
     let mut idle = None;
+    let mut keyboard = None;
     let mut http = None;
     let mut system = None;
     let mut nightlight = None;
@@ -1821,6 +1823,14 @@ fn fake_options(
             }
             "lock" if lock_allowed => {
                 lock = Some(read_fake_lock(file)?);
+            }
+            "keyboard" => {
+                let text = std::fs::read_to_string(file).map_err(|e| {
+                    Box::new(driver_error("E0513", format!("cannot read the fake keyboard file: {e}"), file))
+                })?;
+                let parsed = kachel_ir::keyboard::parse_fake_keyboard(&text)
+                    .map_err(|message| Box::new(driver_error("E0513", message, file)))?;
+                keyboard = Some(parsed);
             }
             "system" => {
                 let text = std::fs::read_to_string(file).map_err(|e| {
@@ -1983,6 +1993,8 @@ fn fake_options(
             idle: idle.map_or(kachel_ir::idle::Backend::None, kachel_ir::idle::Backend::Fake),
             idle_watches: Vec::new(),
             real_idle: false,
+            keyboard: keyboard.map_or(kachel_ir::keyboard::Backend::None, kachel_ir::keyboard::Backend::Fake),
+            real_keyboard: false,
             nightlight: match nightlight {
                 Some(fake) => kachel_ir::nightlight::Carried {
                     backend: kachel_ir::nightlight::Backend::Fake(kachel_ir::nightlight::FakeNightlight::new(fake)),

@@ -34,6 +34,7 @@ pub enum Native {
     Clipboard(ClipboardOp),
     Lock(LockOp),
     Idle(IdleOp),
+    Keyboard(KeyboardOp),
     System(SystemOp),
     Nightlight(NightlightOp),
     Settings(SettingsOp),
@@ -72,6 +73,11 @@ pub enum NiriOp {
     Spawn,
     /// `power_off_monitors()`: an action that switches every monitor off (niri's `PowerOffMonitors {}`, #312, ADR 0118).
     PowerOffMonitors,
+    /// `keyboard_layouts_raw(): [(int, string, bool)]`: the configured layouts, as index, XKB name and whether it is the current one (#354).
+    KeyboardLayouts,
+    /// `switch_keyboard_layout_raw(index, callback)`: an action that switches to the layout `index`; the callback gets the error, which is
+    /// empty if there is none (#354).
+    SwitchKeyboardLayout,
 }
 
 impl NiriOp {
@@ -79,7 +85,12 @@ impl NiriOp {
     pub fn is_source(self) -> bool {
         matches!(
             self,
-            NiriOp::Outputs | NiriOp::Monitors | NiriOp::Workspaces | NiriOp::Windows | NiriOp::FocusedWindow
+            NiriOp::Outputs
+                | NiriOp::Monitors
+                | NiriOp::Workspaces
+                | NiriOp::Windows
+                | NiriOp::FocusedWindow
+                | NiriOp::KeyboardLayouts
         )
     }
 }
@@ -341,6 +352,14 @@ pub enum ClipboardOp {
     Clear,
     /// `set_limits_raw(entries, total, entry)`: an action that sets the limits and trims the history at once.
     SetLimits,
+}
+
+/// The operations of `kachel/keyboard` (ADR 0121, #354). `CapsLock` is a source: the light of Caps Lock, as -1 when no keyboard
+/// reports one, 0 when it is off and 1 when it is on. Nothing is read until a program follows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum KeyboardOp {
+    /// `caps_lock_raw(): int`: -1 for none, 0 off, 1 on.
+    CapsLock,
 }
 
 /// The operations of `kachel/idle` (ADR 0118, #311). `LongerThan` is a source: whether the user has been idle for the time.
@@ -725,6 +744,7 @@ pub const PACKAGES: &[StdPackage] = &[
             ("hotspot.kl", include_str!("../kachel/network/hotspot.kl")),
         ],
     },
+    StdPackage { path: "kachel/keyboard", files: &[("keyboard.kl", include_str!("../kachel/keyboard/keyboard.kl"))] },
     StdPackage { path: "kachel/icons", files: &[("icons.kl", include_str!("../kachel/icons/icons.kl"))] },
     StdPackage { path: "kachel/polkit", files: &[("polkit.kl", include_str!("../kachel/polkit/polkit.kl"))] },
     StdPackage { path: "kachel/apps", files: &[("apps.kl", include_str!("../kachel/apps/apps.kl"))] },
@@ -1582,6 +1602,30 @@ pub const INTRINSICS: &[Intrinsic] = &[
         native: Native::Niri(NiriOp::PowerOffMonitors),
         public: true,
         doc: "Switches every monitor off (an action). niri switches them on again at the next input. Not allowed in a binding or `derived` value (E0510).",
+    },
+    Intrinsic {
+        package: "kachel/niri",
+        name: "keyboard_layouts_raw",
+        signature: "fn() -> [(int, string, bool)]",
+        native: Native::Niri(NiriOp::KeyboardLayouts),
+        public: false,
+        doc: "The source of `keyboard_layouts`: the configured keyboard layouts as index, XKB name and whether it is the current one. Empty without niri.",
+    },
+    Intrinsic {
+        package: "kachel/niri",
+        name: "switch_keyboard_layout_raw",
+        signature: "fn(int, fn(string) -> ()) -> ()",
+        native: Native::Niri(NiriOp::SwitchKeyboardLayout),
+        public: false,
+        doc: "The action of `switch_keyboard_layout`: calls the callback with the error (empty if there is none). Not allowed in a binding or `derived` value (E0510).",
+    },
+    Intrinsic {
+        package: "kachel/keyboard",
+        name: "caps_lock_raw",
+        signature: "fn() -> int",
+        native: Native::Keyboard(KeyboardOp::CapsLock),
+        public: false,
+        doc: "The source of `caps_lock`: -1 when no keyboard reports a Caps Lock light, 0 when it is off, 1 when it is on. Read only while a program follows it.",
     },
     Intrinsic {
         package: "kachel/shell",
