@@ -1,0 +1,4 @@
+zone ok
+network time ok
+before: zone Europe/Berlin network false zones 2
+after: zone Asia/Tokyo network true synchronized false

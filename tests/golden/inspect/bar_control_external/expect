@@ -1,0 +1,10 @@
+# The focused workspace is on DP-1, so the panel's brightness line is the monitor `ddc:DP-1` (30 % at the start), and its
+# heading names the output of that display, not the backlight (the first display of the list).
+step:opened #control-brightness-title props.text = "Brightness on DP-1"
+step:opened #control-value-brightness props.text = "30%"
+# The release of the drag sets the monitor to 0.5: the line is 118 px of its 236 and the text says 50 %.
+step:drag_done #control-value-brightness props.text = "50%"
+step:drag_done #control-fill-brightness bounds.w = 118
+# The log: the drag's writes all went to the monitor (the backlight was not written). The slider writes 0.5 twice in this drag
+# (an observation of the slider of #300; #350 does not change it).
+step:log . . = [{"Brightness":{"name":"ddc:DP-1","level":50}},{"Brightness":{"name":"ddc:DP-1","level":50}}]

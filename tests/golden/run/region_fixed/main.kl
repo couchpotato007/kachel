@@ -1,0 +1,35 @@
+-- `kachel/region` (#353, ADR 0121) with the NixOS marker `/etc/static/localtime.mode` in `fs=fs`: the zone is fixed by the
+-- configuration, so a change is answered `Fixed` with its reason and no call is sent. The network time cannot change here
+-- (CanNTP is false), so it is `Fixed` too. Both answers come before any question to the user.
+import "kachel/region"
+import "std/time"
+
+fn word(k: region.Kind): string
+  match k
+    region.Missing => "missing"
+    region.NotAllowed => "not allowed"
+    region.TimedOut => "timed out"
+    region.Refused => "refused"
+    region.Fixed => "fixed"
+    region.Invalid => "invalid"
+  end
+end
+
+fn show(label: string, r: Result[(), region.Problem])
+  match r
+    Ok(_) => print("{label} ok")
+    Err(p) => print("{label} {word(p.kind)}: {p.text}")
+  end
+end
+
+-- The changes come after the first reads, so that the values are known (the fake answers at once).
+fn change()
+  region.set_zone("Asia/Tokyo", fn(r) show("zone", r) end)
+  region.set_network_time(true, fn(r) show("network time", r) end)
+end
+
+pub fn main()
+  region.start()
+  print("reason: {region.zone_fixed()}")
+  time.after(100ms, change)
+end

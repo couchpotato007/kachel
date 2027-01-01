@@ -1,6 +1,6 @@
 --- The backlight of the displays (ADR 0114, #291): the displays that the kernel lists as a backlight, their value, and `set`,
---- which sets the level through logind. The reading is native (`kachel-ir/src/brightness`): it follows the kernel's events
---- while the shell runs, and it is empty without a backlight. External monitors (DDC/CI) are not part of it.
+--- which sets the level through logind. An external monitor (DDC/CI) is a display too, named `ddc:CONNECTOR`, whose level is
+--- set over its own bus. The reading is native (`kachel-ir/src/brightness`): it follows the kernel's events while the shell runs.
 
 import "std/array"
 import "std/option"
@@ -12,9 +12,29 @@ import "kachel/dbus"
 --- light off: a program that sets it should keep a floor of one level.
 pub type Display = {name: string, value: float, levels: int, output: Option[string]}
 
+--- The state of the rights for the external monitors (ADR 0114 as amended for M17): `Unknown` when this run has not looked at
+--- them (a headless run without `--real brightness`), `Ready` when they may be used (also when none is connected), `NoBus` when a
+--- monitor is connected and the machine has no `/dev/i2c-*` (the kernel module `i2c-dev` is not loaded), and `NoAccess` when
+--- the device may not be opened. The guide (`kachel doc guide brightness`) says what each needs.
+pub enum External
+  Unknown
+  Ready
+  NoBus
+  NoAccess
+end
+
+--- The state of the rights of the external monitors, see `External`, as it was when the monitors were last looked at.
+pub fn external(): External
+  external_of(external_raw())
+end
+
+fn external_of(code: int): External
+  if code == 1 then Ready elseif code == 2 then NoBus elseif code == 3 then NoAccess else Unknown end
+end
+
 --- Why a set failed (ADR 0121): `Missing` (no logind on the system bus), `NotAllowed` (logind or the system's permissions refuse),
---- `TimedOut` (the answer did not come in time), `Refused` (any other answer of logind), `NoDisplay` (no display has the name) and
---- `Invalid` (the value is not a number).
+--- `TimedOut` (the answer did not come in time, or an external monitor does not answer: `the monitor does not answer`), `Refused`
+--- (any other answer of logind), `NoDisplay` (no display has the name) and `Invalid` (the value is not a number).
 pub enum Kind
   Missing
   NotAllowed
@@ -44,7 +64,8 @@ end
 
 --- Sets the level of the display `name` to `value`, from 0.0 to 1.0. A value outside that range is limited to it, and the level
 --- is rounded to the nearest one of the display. The call goes to logind (`SetBrightness` of `org.freedesktop.login1`) and needs no
---- root. The callback runs exactly once: `Ok(())`, or `Err` with a `Problem`: kind `NoDisplay` and the text
+--- root; an external monitor (`ddc:...`) is set over its bus, and its callback waits for the monitor's answer (`TimedOut` when it
+--- does not answer). Of several sets to one monitor, the last value is written, and each caller gets the answer of that write. The callback runs exactly once: `Ok(())`, or `Err` with a `Problem`: kind `NoDisplay` and the text
 --- `there is no display with the name "x"`; kind `Invalid` and `the brightness is not a number` (for NaN); or, from logind, the kind
 --- of `dbus.failure` and the text `logind refused: MESSAGE` (the name of the error when its message is empty), also kind `Missing`
 --- when there is no logind on the system bus. A reading right after the call gives the new value, so two calls in one handler add up.
@@ -52,14 +73,20 @@ end
 --- The value of a set that logind refused is the kernel's value again. Not allowed in a binding or `derived` value (E0510).
 pub fn set(name: string, value: float, callback: fn(Result[(), Problem]) -> ()): ()
   let (tag, code, text, level) = begin_raw(name, value)
-  if tag == 1 then ask(name, level, callback) else finish(tag, code, text, callback) end
+  if tag == 1 then ask(name, level, callback)
+  elseif tag == 3 then ask_monitor(name, level, callback)
+  else finish(tag, code, text, callback) end
+end
+
+fn ask_monitor(name: string, level: int, callback: fn(Result[(), Problem]) -> ()): ()
+  ddc_set_raw(name, level, fn(tag, code, text) finish(tag, code, text, callback) end)
 end
 
 fn ask(name: string, level: int, callback: fn(Result[(), Problem]) -> ()): ()
   dbus.call({bus = dbus.System, service = "org.freedesktop.login1", path = "/org/freedesktop/login1/session/auto",
-             interface = "org.freedesktop.login1.Session"},
-            "SetBrightness", [dbus.Str("backlight"), dbus.Str(name), dbus.UInt32(level)],
-            fn(res) answered(name, res, callback) end)
+    interface = "org.freedesktop.login1.Session"},
+    "SetBrightness", [dbus.Str("backlight"), dbus.Str(name), dbus.UInt32(level)],
+    fn(res) answered(name, res, callback) end)
 end
 
 fn answered(name: string, res: Result[[dbus.Value], dbus.Error], callback: fn(Result[(), Problem]) -> ()): ()
@@ -74,10 +101,10 @@ fn finish(tag: int, code: int, text: string, callback: fn(Result[(), Problem]) -
   if tag == 0 then callback(Err({kind = kind_of_code(code), text = text})) else callback(Ok(())) end
 end
 
---- The kind of a refusal of `begin_raw`: 4 is a name that no display has, 5 a value that is not a number, and any other
---- code is a refusal of the fake, which answers as logind does.
+--- The kind of a refusal of `begin_raw` or of an answer of a monitor: 4 is a name that no display has, 5 a value that is not a
+--- number, 6 a monitor that does not answer, and any other code is a refusal of the fake, which answers as logind does.
 fn kind_of_code(code: int): Kind
-  if code == 4 then NoDisplay elseif code == 5 then Invalid else Refused end
+  if code == 4 then NoDisplay elseif code == 5 then Invalid elseif code == 6 then TimedOut else Refused end
 end
 
 --- The kind of a failed call, from the kinds of `kachel/dbus`.

@@ -1,0 +1,7 @@
+import "kachel/brightness"
+
+-- Without `--real brightness` and without a fake the run does not look at the monitors: the state is unknown (#350).
+pub fn main()
+  print("external {brightness.external()}")
+  print("displays {len(brightness.displays())}")
+end

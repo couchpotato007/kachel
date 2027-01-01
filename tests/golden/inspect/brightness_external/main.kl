@@ -1,0 +1,141 @@
+-- kachel/brightness with external monitors (ADR 0114 as amended for M17, #350). Each button sets one display of the fake file:
+-- `ddc:DP-1` answers at once, `ddc:DP-2` takes 200 ms a job, and `ddc:DP-3` does not answer. The labels show the answer of
+-- each set, the list shows the displays, and the fake log keeps the writes that were done.
+import "kachel/shell"
+import "kachel/brightness"
+import "std/array"
+
+fn result_text(r: Result[(), brightness.Problem]): string
+  match r
+    Ok(_) => "ok"
+    Err(problem) => problem.text
+  end
+end
+
+-- The kind of an answer: `ok`, or the name of the kind of its failure.
+fn kind_text(r: Result[(), brightness.Problem]): string
+  match r
+    Ok(_) => "ok"
+    Err(problem) => match problem.kind
+      brightness.Missing => "Missing"
+      brightness.NotAllowed => "NotAllowed"
+      brightness.TimedOut => "TimedOut"
+      brightness.Refused => "Refused"
+      brightness.NoDisplay => "NoDisplay"
+      brightness.Invalid => "Invalid"
+    end
+  end
+end
+
+fn display_text(d: brightness.Display): string
+  "{d.name} {d.value} of {d.levels}"
+end
+
+-- The output of a display as niri names it; `-` when it is not known.
+fn output_text(d: brightness.Display): string
+  match d.output
+    Some(o) => "{d.name} {o}"
+    None => "{d.name} -"
+  end
+end
+
+fn joined(xs: [string]): string
+  array.fold(xs, "", fn(acc, x) if acc == "" then x else "{acc} | {x}" end end)
+end
+
+fn external_text(): string
+  match brightness.external()
+    brightness.Unknown => "Unknown"
+    brightness.Ready => "Ready"
+    brightness.NoBus => "NoBus"
+    brightness.NoAccess => "NoAccess"
+  end
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 660px}, Panel {})
+end
+
+component Panel()
+  state quick = "-"
+  state slow1 = "-"
+  state slow2 = "-"
+  state slow3 = "-"
+  state open = "-"
+  state dp2 = "-"
+  state dp3 = "-"
+  Column { align = Stretch, gap = 0px,
+    -- The quick monitor: its set is done at once, while the slow one is still busy.
+    Row { height = 60px,
+      Box {
+        id = "quick", width = 300px, height = 40px, padding = 8px, paint = [Fill(#334155ff)],
+        on_click = fn()
+          brightness.set("ddc:DP-1", 0.5, fn(r) quick = result_text(r) end)
+        end,
+        Text { id = "quick_label", text = "quick {quick}" },
+      },
+    },
+    -- Three sets of the slow monitor in a row: one write of 0.3 goes out, the two others wait, and only 0.7 follows.
+    Row { height = 60px,
+      Box {
+        id = "slow1", width = 300px, height = 40px, padding = 8px, paint = [Fill(#334155ff)],
+        on_click = fn()
+          brightness.set("ddc:DP-2", 0.3, fn(r) slow1 = result_text(r) end)
+        end,
+        Text { id = "slow1_label", text = "slow1 {slow1}" },
+      },
+    },
+    Row { height = 60px,
+      Box {
+        id = "slow2", width = 300px, height = 40px, padding = 8px, paint = [Fill(#334155ff)],
+        on_click = fn()
+          brightness.set("ddc:DP-2", 0.5, fn(r) slow2 = result_text(r) end)
+        end,
+        Text { id = "slow2_label", text = "slow2 {slow2}" },
+      },
+    },
+    Row { height = 60px,
+      Box {
+        id = "slow3", width = 300px, height = 40px, padding = 8px, paint = [Fill(#334155ff)],
+        on_click = fn()
+          brightness.set("ddc:DP-2", 0.7, fn(r) slow3 = result_text(r) end)
+        end,
+        Text { id = "slow3_label", text = "slow3 {slow3}" },
+      },
+    },
+    -- A set that is still open when the monitor is unplugged (at 700 ms) is answered TimedOut.
+    Row { height = 60px,
+      Box {
+        id = "open", width = 300px, height = 40px, padding = 8px, paint = [Fill(#334155ff)],
+        on_click = fn()
+          brightness.set("ddc:DP-2", 0.4, fn(r) open = "{kind_text(r)} {result_text(r)}" end)
+        end,
+        Text { id = "open_label", text = "open {open}" },
+      },
+    },
+    -- A monitor that has left, and one that does not answer, are named in the error.
+    Row { height = 60px,
+      Box {
+        id = "dp2", width = 300px, height = 40px, padding = 8px, paint = [Fill(#334155ff)],
+        on_click = fn()
+          brightness.set("ddc:DP-2", 0.9, fn(r) dp2 = "{kind_text(r)} {result_text(r)}" end)
+        end,
+        Text { id = "dp2_label", text = "dp2 {dp2}" },
+      },
+    },
+    Row { height = 60px,
+      Box {
+        id = "dp3", width = 300px, height = 40px, padding = 8px, paint = [Fill(#334155ff)],
+        on_click = fn()
+          brightness.set("ddc:DP-3", 0.5, fn(r) dp3 = "{kind_text(r)} {result_text(r)}" end)
+        end,
+        Text { id = "dp3_label", text = "dp3 {dp3}" },
+      },
+    },
+    Row { height = 60px, gap = 20px,
+      Text { id = "displays", text = joined(array.map(brightness.displays(), display_text)) },
+      Text { id = "outputs", text = joined(array.map(brightness.displays(), output_text)) },
+      Text { id = "external", text = "external {external_text()}" },
+    },
+  }
+end

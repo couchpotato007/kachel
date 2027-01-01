@@ -435,7 +435,7 @@ end
 
 --- One step of the backlight of the first display, 5 % up or down, as the keys of the brightness call take it.
 fn control_step_brightness(up: bool)
-  match brightness.display()
+  match focused_display()
     Some(d) => bri_move(d, if up then 5 else -5 end, control_brightness_result)
     None => ()
   end
@@ -553,6 +553,7 @@ component ControlSound({})
     Row { gap = 8px, align = Center,
       Text { text = "Sound", size = 12px, weight = 700, color = theme.colors.quiet ~ theme.glide },
       ControlLoad {},
+      ControlDevices {},
     },
     if option.is_some(out) then
       Slider { prefix = "control", part = "sound", volume = vol, muted = muted, symbol = "mute", line_w = control_line_w,
@@ -573,6 +574,26 @@ component ControlLoad({})
     color = theme.colors.quiet ~ theme.glide }
 end
 
+--- The graphics card's load and the first disk's use (ADR 0121, #345), read only while the panel is open: "GPU 25 %  disk 40 %".
+component ControlDevices({})
+  derived graphics = system.graphics(1s)
+  derived disks = system.disks(1s)
+  Text { id = "control-devices", text = devices_text(graphics, disks), size = 12px,
+    color = theme.colors.quiet ~ theme.glide }
+end
+
+fn devices_text(gs: [system.Graphics], ds: [system.Disk]): string
+  "GPU {gpu_share(gs)} %  disk {disk_share(ds)} %"
+end
+
+fn gpu_share(gs: [system.Graphics]): string
+  if len(gs) == 0 then "-" else load_percent(gs[0].load) end
+end
+
+fn disk_share(ds: [system.Disk]): string
+  if len(ds) == 0 then "-" elseif ds[0].total == 0 then "-" else load_percent(Some(float(ds[0].used) / float(ds[0].total))) end
+end
+
 --- A share from 0.0 to 1.0 as whole percent, or "-" when there is no value yet.
 fn load_percent(share: Option[float]): string
   match share
@@ -584,7 +605,7 @@ end
 --- The brightness of the first display: a heading, and its slider with the sun. With more than one display the heading
 --- names the output of the first one, when it is known, so that the two are told apart.
 component ControlBrightness({})
-  derived d = brightness.display()
+  derived d = focused_display()
   derived name = option.unwrap_or(option.map(d, fn(x) x.name end), "")
   derived levels = option.unwrap_or(option.map(d, fn(x) x.levels end), 1)
   derived val = option.unwrap_or(option.map(d, fn(x) x.value end), 0.0)
@@ -3054,7 +3075,7 @@ component ControlPanel({close})
   derived dnd = notifications.do_not_disturb()
   derived awake = stages.keep_awake()
   derived has_battery = option.is_some(power.battery())
-  derived has_brightness = option.is_some(brightness.display())
+  derived has_brightness = option.is_some(focused_display())
   derived has_nm = option.is_some(network.link())
   derived has_wifi = network.has_wifi()
   derived wifi_on = network.wifi_on()

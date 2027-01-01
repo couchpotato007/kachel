@@ -1,0 +1,30 @@
+-- `kachel/region` (#353, ADR 0121): the refusals of the services, on a fake bus. timedate1 refuses a zone by polkit, so it is
+-- `NotAllowed`; an empty name is `Invalid` and sends nothing; a system without an NTP service refuses the network time with
+-- "NTP not supported", which is `Fixed`. The answers come in the order of the calls.
+import "kachel/region"
+
+fn word(k: region.Kind): string
+  match k
+    region.Missing => "missing"
+    region.NotAllowed => "not allowed"
+    region.TimedOut => "timed out"
+    region.Refused => "refused"
+    region.Fixed => "fixed"
+    region.Invalid => "invalid"
+  end
+end
+
+fn show(label: string, r: Result[(), region.Problem])
+  match r
+    Ok(_) => print("{label} ok")
+    Err(p) => print("{label} {word(p.kind)}: {p.text}")
+  end
+end
+
+pub fn main()
+  region.start()
+  region.set_zone("Europe/Paris", fn(r) show("polkit", r) end)
+  region.set_zone("", fn(r) show("empty", r) end)
+  region.set_network_time(true, fn(r) show("ntp", r) end)
+  print("reason: {region.zone_fixed()} zone {region.zone()}")
+end
