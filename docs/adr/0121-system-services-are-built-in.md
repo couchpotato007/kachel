@@ -247,3 +247,14 @@ Status: proposed (decided by Claude, for review).
   re-read (`network_setting_busy`), so a second press is not sent with the profile from before the first.
 - **Not done:** the bar's "Connect automatically" and "Metered" are not in the cable page of a hotspot.
   Not checked on real hardware: whether NetworkManager accepts `assigned-mac-address` `stable-ssid` on a cable.
+
+## Built (#329)
+
+WireGuard and OpenVPN are in `kachel/network` (`wireguard.kl`, `vpn.kl`). A WireGuard file is read the way NetworkManager reads a
+wg-quick file, and a save writes the record into the stored connection. The OpenVPN import is the one program that the package
+asks for: nmcli, which only the real bus backend starts, and only in a run that is not headless. The call goes to the service
+`org.kachel.Nmcli`; the fake answers it from its file. The kinds `NoPlugin` and `NoProgram` are new. Golden `run/network_wireguard`,
+`run/network_openvpn`, `inspect/bar_vpn_import`; `crates/kachel-cli/tests/network_vpn.rs` (the fake log holds the kept secrets and no
+output does; a fake bus, no bus and a headless run never start nmcli); the package tests of the file reader and of the save.
+Not checked on real hardware: a WireGuard tunnel, an OpenVPN connection with its plugin, and a password question of a VPN.
+Status: proposed (decided by Claude, for review).

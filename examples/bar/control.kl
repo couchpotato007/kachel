@@ -95,6 +95,11 @@ state hotspot_open: bool = false
 state hotspot_name_text: string = ""
 state hotspot_pass_text: string = ""
 state hotspot_problem_text: string = ""
+-- The row "Import a VPN" (#329): the typed path, whether an import runs (a press while it runs does nothing), and the fault or
+-- the name of the last import. A reload drops the answer of an import: `main` ends its wait (as for a save).
+state vpn_path_text: string = ""
+state vpn_importing: bool = false
+state vpn_import_text: string = ""
 -- The values typed in the question of a password (#324), one per field of the question; emptied when the question ends.
 state question_values: [string] = []
 -- The choice of the question: true keeps the secrets (Save), false asks each time. Starts as the question says (`saves`).
@@ -2255,6 +2260,69 @@ fn network_question_refuse()
   end
 end
 
+--- The name of a VPN connection from its file: the file's name without `.ovpn` or `.conf`.
+fn vpn_import_name(path: string): string
+  let file = option.unwrap_or(array.last(str.split(path, "/")), "")
+  if str.ends_with(file, ".ovpn") or str.ends_with(file, ".conf") then str.slice(file, 0, str.len(file) - 5) else file end
+end
+
+--- Starts the import of the typed path. While one runs, nothing more happens.
+fn vpn_import_start()
+  if not vpn_importing then
+    vpn_importing = true
+    vpn_import_text = ""
+    let path = vpn_path_text
+    network.import_vpn(path, fn(r) vpn_import_done(path, r) end)
+  end
+end
+
+fn vpn_import_done(path: string, r: Result[string, network.Problem])
+  vpn_importing = false
+  match r
+    Ok(_) => vpn_import_shown("Imported {vpn_import_name(path)}")
+    Err(p) => vpn_import_refused(p)
+  end
+end
+
+fn vpn_import_shown(text: string)
+  vpn_import_text = text
+end
+
+--- A refused import shows its text, except a cancel (another change of connections ended it: nothing to show).
+fn vpn_import_refused(p: network.Problem)
+  match p.kind
+    network.Canceled => ()
+    _ => vpn_import_shown(p.text)
+  end
+end
+
+--- The row "Import a VPN" under the VPNs (#329): a path field and "Import" (it reads "Importing" while one runs); the fault, or
+--- "Imported NAME", below.
+component VpnImport({})
+  derived busy = vpn_importing
+  Column { id = "network-vpn-import", gap = 6px, align_self = Stretch,
+    Text { id = "network-vpn-import-title", text = "Import a VPN", size = 12px, weight = 700, color = theme.colors.quiet ~ theme.glide },
+    Row { gap = 6px, align = Center,
+      TextField {
+        id = "network-vpn-path", text = vpn_path_text, placeholder = "Path of a .ovpn or .conf file",
+        align_self = Stretch, grow = 1, height = pix(control_session_h), padding_x = 6px, padding_y = 6px, radius = 4px, size = 12px,
+        color = theme.colors.text, cursor_color = theme.colors.accent,
+        selection_color = color.opacity(theme.colors.accent, 0.35),
+        paint = [Fill(theme.colors.button)] ~ theme.glide,
+        focused = { paint = [Fill(color.lighter(theme.colors.button, 0.12)), Border(1px, theme.colors.accent)] },
+        on_change = fn(t) vpn_path_text = t end,
+        on_submit = fn(t) vpn_import_start() end,
+      },
+      ControlButton { id = "network-vpn-import-button", label = if busy then "Importing" else "Import" end, w = 92,
+        asking = false, press = fn() vpn_import_start() end },
+    },
+    if vpn_import_text != "" then
+      Text { id = "network-vpn-import-text", text = vpn_import_text, size = 12px, color = theme.colors.text ~ theme.glide,
+        max_width = pix(control_inner_w), min_width = 0px, shrink = 1 }
+    end,
+  }
+end
+
 --- The page of the networks (#301): the header with the Wi-Fi switch at its right, then the list of the networks, or the reason
 --- there is none, and the VPNs when there are any.
 component ControlNetwork({})
@@ -2336,6 +2404,7 @@ component ControlNetwork({})
         end,
       }
     end,
+    VpnImport {},
     if orphan != "" then
       Text { id = "network-orphan", text = orphan, size = 12px, color = theme.colors.urgent ~ theme.glide,
         max_width = pix(control_inner_w), min_width = 0px, shrink = 1 }

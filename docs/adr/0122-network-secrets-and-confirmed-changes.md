@@ -97,3 +97,12 @@ Status: proposed (decided by Claude, for review).
   without (take back writes the old settings), and a shell killed during one with a checkpoint (nothing sent after the kill),
   a reload while a change is being applied (both kinds), and an `Update` that is answered too late.
 - **Not done:** the `Update` refused by NetworkManager in the golden bar case (it is tested in `network.rs`).
+
+## Built (#329): the secrets of a save
+
+A save of a WireGuard connection (`save_wireguard`) reads the stored secrets with `GetSecrets` and sends them in its `Update`, with the
+change: the private key and each peer's preshared key, found again by the peer's public key. It does not rely on NetworkManager to keep
+secrets that an `Update` leaves out. An empty secret in the record keeps the stored one; a secret that is given is stored with its flags
+at 0. The secrets are in no output, no problem text and no state beyond the typed field: `read_wireguard` gives the record with empty
+secrets. The check is in the fake log of `crates/kachel-cli/tests/network_vpn.rs`, not in a golden output.
+Status: proposed (decided by Claude, for review).
