@@ -15,7 +15,7 @@ use kachel_rt::subst::{self, Subst};
 use kachel_rt::{self as rt, value_ops, NativeFn, OutOfBounds, Owned, RtCtx, Step, TypeInfo, OK, PANIC};
 use kachel_std::{
     AppsOp, AudioOp, BrightnessOp, CallsOp, ClipboardOp, CoverOp, DbusOp, FsOp, IdleOp, LockOp, NiriOp, PictureOp,
-    ProcOp, ShellOp, TimeOp,
+    HttpOp, ProcOp, ShellOp, TimeOp,
 };
 use serde::Serialize;
 use std::borrow::Cow;
@@ -1401,6 +1401,7 @@ impl<'a> Machine<'a> {
                 Native::Clipboard(op) => self.clipboard_op(*op, words, e.span)?,
                 Native::Idle(op) => self.idle_op(*op, words, e.span)?,
                 Native::Lock(op) => self.lock_op(*op, words, e.span)?,
+                Native::Http(op) => self.http_op(*op, words, e.span)?,
             };
             owned
         })
@@ -1946,6 +1947,12 @@ impl<'a> Machine<'a> {
     fn proc_op(&mut self, op: ProcOp, args: Vec<Owned>, span: Span) -> Result<Owned, Flow> {
         let caller = self.caller();
         services::proc_op(self, caller, op, args, span).map_err(panic_flow)
+    }
+
+    /// The operations of `std/http` (ADR 0125, #342), called by `eval_native` (`services::http_op`).
+    fn http_op(&mut self, op: HttpOp, args: Vec<Owned>, span: Span) -> Result<Owned, Flow> {
+        let caller = self.caller();
+        services::http_op(self, caller, op, args, span).map_err(panic_flow)
     }
 }
 

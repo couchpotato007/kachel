@@ -1,0 +1,150 @@
+//! The fake of `std/http` (`--fake http=FILE`, ADR 0125, #342): the answers of a JSON file, by address, each after its
+//! `after_ms`. An address without an answer has no connection. A file that does not parse, or has a field it does not
+//! know, is refused with its place. Only `GET` is answered so far.
+//!
+//! ```json
+//! {"answers": [{"method": "GET", "url": "https://host/path", "status": 200, "headers": {"X-A": "1"}, "body": "text", "after_ms": 0},
+//!              {"method": "GET", "url": "https://host/file", "status": 200, "file": "data.bin"},
+//!              {"method": "GET", "url": "https://host/slow", "problem": "TimedOut", "after_ms": 50}]}
+//! ```
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use serde::Deserialize;
+
+use super::{shown, Kind, Reply, Request};
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct File {
+    answers: Vec<Entry>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Entry {
+    method: String,
+    url: String,
+    #[serde(default)]
+    status: Option<i64>,
+    #[serde(default)]
+    headers: BTreeMap<String, String>,
+    #[serde(default)]
+    body: Option<String>,
+    #[serde(default)]
+    file: Option<String>,
+    #[serde(default)]
+    problem: Option<String>,
+    #[serde(default)]
+    after_ms: i64,
+}
+
+enum Body {
+    Text(String),
+    File(PathBuf),
+}
+
+enum Outcome {
+    Answer { status: i64, headers: Vec<(String, String)>, body: Body },
+    Problem(Kind),
+}
+
+struct Answer {
+    url: String,
+    outcome: Outcome,
+    after_ms: i64,
+}
+
+/// The state of the fake: its answers, and the log of the requests it saw (method, address, names of the headers).
+pub struct FakeHttp {
+    answers: Vec<Answer>,
+    pub log: Vec<String>,
+}
+
+/// Reads a fake file. `dir` is the directory of the file: a relative `file` of an answer is read from there.
+pub fn parse_fake_http(text: &str, dir: &Path) -> Result<FakeHttp, String> {
+    let file: File = serde_json::from_str(text).map_err(|e| format!("the fake HTTP file: {e}"))?;
+    let mut answers = Vec::new();
+    for (index, entry) in file.answers.into_iter().enumerate() {
+        let place = format!("the fake HTTP answer {}", index + 1);
+        if entry.method != "GET" {
+            return Err(format!("{place}: only GET is answered so far, not `{}`", entry.method));
+        }
+        if entry.after_ms < 0 {
+            return Err(format!("{place}: `after_ms` is negative"));
+        }
+        let outcome = match (entry.problem, entry.status, entry.body, entry.file) {
+            (Some(name), None, None, None) => Outcome::Problem(kind_named(&name, &place)?),
+            (None, Some(status), body, file) => {
+                if !(100..=599).contains(&status) {
+                    return Err(format!("{place}: the status {status} is not an HTTP status"));
+                }
+                let body = match (body, file) {
+                    (Some(text), None) => Body::Text(text),
+                    (None, Some(path)) => Body::File(dir.join(path)),
+                    _ => return Err(format!("{place}: an answer has either `body` or `file`")),
+                };
+                let headers = entry.headers.into_iter().map(|(name, value)| (name.to_ascii_lowercase(), value)).collect();
+                Outcome::Answer { status, headers, body }
+            }
+            _ => return Err(format!("{place}: an answer has either `problem` or `status` with `body` or `file`")),
+        };
+        answers.push(Answer { url: entry.url, outcome, after_ms: entry.after_ms });
+    }
+    Ok(FakeHttp { answers, log: Vec::new() })
+}
+
+fn kind_named(name: &str, place: &str) -> Result<Kind, String> {
+    Ok(match name {
+        "Invalid" => Kind::Invalid,
+        "NotAllowed" => Kind::NotAllowed,
+        "NoConnection" => Kind::NoConnection,
+        "NotTrusted" => Kind::NotTrusted,
+        "TimedOut" => Kind::TimedOut,
+        "TooLarge" => Kind::TooLarge,
+        "NotText" => Kind::NotText,
+        other => return Err(format!("{place}: there is no problem `{other}`")),
+    })
+}
+
+impl FakeHttp {
+    /// The answer to `req` and its time (ms). An answer later than the time limit is a timeout at the limit; a body larger
+    /// than the size limit is `TooLarge`; a body that is not UTF-8 is `NotText`.
+    pub fn answer(&mut self, req: &Request) -> (Reply, i64) {
+        let target = shown(&req.url);
+        let names: Vec<&str> = req.headers.iter().map(|(name, _)| name.as_str()).collect();
+        self.log.push(format!("GET {target} headers: {}", names.join(" ")));
+        let Some(answer) = self.answers.iter().find(|a| a.url == req.url) else {
+            return (Reply::failed(Kind::NoConnection), 0);
+        };
+        if answer.after_ms > req.time_ms {
+            return (Reply::failed(Kind::TimedOut), req.time_ms);
+        }
+        let reply = match &answer.outcome {
+            Outcome::Problem(kind) => Reply::failed(*kind),
+            Outcome::Answer { status, headers, body } => {
+                let bytes = match body {
+                    Body::Text(text) => Ok(text.clone().into_bytes()),
+                    Body::File(path) => std::fs::read(path),
+                };
+                match bytes {
+                    Err(_) => Reply::failed(Kind::NoConnection),
+                    Ok(bytes) if bytes.len() as i64 > req.size => Reply::failed(Kind::TooLarge),
+                    Ok(bytes) => match String::from_utf8(bytes) {
+                        Err(_) => Reply::failed(Kind::NotText),
+                        Ok(body) => Reply {
+                            code: 0,
+                            status: *status,
+                            names: headers.iter().map(|(n, _)| n.clone()).collect(),
+                            values: headers.iter().map(|(_, v)| v.clone()).collect(),
+                            body,
+                            text: String::new(),
+                        },
+                    },
+                }
+            }
+        };
+        (reply, answer.after_ms)
+    }
+}

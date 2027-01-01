@@ -22,7 +22,7 @@ use kachel_diag::Span;
 use kachel_rt::{self as rt, Owned};
 use kachel_std::{
     AppsOp, AudioOp, BrightnessOp, CallsOp, ClipboardOp, CoverOp, DbusOp, FsOp, IconsOp, IdleOp, LockOp, NiriOp,
-    PictureOp, ProcOp, ShellOp, TimeOp,
+    HttpOp, PictureOp, ProcOp, ShellOp, TimeOp,
 };
 use niri_ipc::{Action as NiriAction, WorkspaceReferenceArg};
 
@@ -1781,6 +1781,26 @@ pub fn proc_op<H: ServiceHost>(
             read_source(h, cell)
         }
     }
+}
+
+/// The operations of `std/http` (ADR 0125, #342). `get_raw` is an action: the request is answered by the service, and its
+/// callback runs as a handler later (at once for a refused request, after `after_ms` for a fake's answer).
+pub fn http_op<H: ServiceHost>(
+    h: &mut H,
+    caller: Caller<'_>,
+    op: HttpOp,
+    args: Vec<Owned>,
+    span: Span,
+) -> Result<Owned, Panic> {
+    let HttpOp::Get = op;
+    if let Some(panic) = action_in_computation(caller, "http.get", span) {
+        return Err(panic);
+    }
+    let request = crate::http::request_of(&args);
+    let callback = args[5].clone();
+    let (reply, after) = h.state().sched.borrow_mut().http.answer(&request);
+    h.state().sched.borrow_mut().schedule(after, Action::Reply { callback, args: reply.args(), span, lent: None });
+    Ok(words::owned_unit())
 }
 
 /// The leading four arguments of a `*_raw` call on the runtime layout (`process::arg_types`), for `process::spec`.

@@ -1,0 +1,23 @@
+-- std/http (ADR 0125, #342): a GET over https answers its callback once, as a handler. The fake answers the addresses it
+-- knows; a refused address and an address without an answer are problems, at once. A request over the time limit times out
+-- at the limit. Nothing in the output holds a header value or a query.
+import "std/http"
+
+pub fn main()
+  -- An answer with its status and body; the header of the request is not in the answer's output.
+  http.get("https://weather.test/now?key=SECRET-KEY", [{name = "X-Token", value = "SECRET-TOKEN"}], http.limits(), fn(r) show("ok", r) end)
+  -- `http` is refused: only https is allowed.
+  http.get("http://plain.test/x", [], http.limits(), fn(r) show("plain", r) end)
+  -- No answer in the fake: no connection.
+  http.get("https://missing.test/x", [], http.limits(), fn(r) show("missing", r) end)
+  -- An answer after the time limit (200 ms here) is a timeout at the limit.
+  http.get("https://slow.test/x", [], {time = 200ms, size = 1048576}, fn(r) show("slow", r) end)
+  print("started")
+end
+
+fn show(label: string, r: Result[http.Response, http.Problem])
+  match r
+    Ok(res) => print("{label} {res.status} {res.body}")
+    Err(p) => print("{label} problem: {p.text}")
+  end
+end

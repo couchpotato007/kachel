@@ -1,0 +1,4 @@
+{"answers": [
+  {"method": "GET", "url": "https://weather.test/now?key=SECRET-KEY", "status": 200, "headers": {"Content-Type": "application/json"}, "body": "{\"temp\": 4.5}", "after_ms": 100},
+  {"method": "GET", "url": "https://slow.test/x", "status": 200, "body": "late", "after_ms": 20000}
+]}

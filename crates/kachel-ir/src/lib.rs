@@ -4,6 +4,7 @@ mod apps;
 pub mod audio;
 pub mod brightness;
 pub mod clipboard;
+pub mod http;
 mod covers;
 pub(crate) mod dbus;
 mod event;

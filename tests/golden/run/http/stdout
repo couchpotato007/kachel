@@ -1,0 +1,5 @@
+started
+plain problem: not allowed: only https, at most three redirects
+missing problem: no connection
+ok 200 {"temp": 4.5}
+slow problem: timed out

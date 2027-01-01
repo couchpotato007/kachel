@@ -325,6 +325,8 @@ pub(crate) struct Sched {
     pub(crate) idle_sweep_pending: bool,
     /// The service of `kachel lock` (ADR 0117, #307): its checker, the check in progress, and the answers.
     pub(crate) lock: crate::lock::Service,
+    /// The service of `std/http` (ADR 0125, #342): its fake, if the run has one.
+    pub(crate) http: crate::http::Service,
     /// The virtual time of a fake clock, in ms; it is the start until the clock moves.
     now: i64,
     /// When the scheduler was made: the origin of `frame_time_ms` on a real clock (ADR 0032).
@@ -592,6 +594,7 @@ impl Sched {
             idle: crate::idle::Service::with_reports(idle_reports),
             idle_sweep_pending: false,
             lock: crate::lock::Service::default(),
+            http: crate::http::Service::default(),
             dbus_ready: false,
             dbus_held: VecDeque::new(),
             reply,
@@ -1253,6 +1256,8 @@ pub struct ServiceFakes {
     pub real_idle: bool,
     /// The checker of `kachel lock` (ADR 0117, #307): `--fake lock=FILE`. None outside the lock.
     pub lock: Option<crate::lock::Fake>,
+    /// The answers of `std/http` (ADR 0125, #342): `--fake http=FILE`.
+    pub http: Option<crate::http::FakeHttp>,
 }
 
 impl From<Option<FakeNiri>> for ServiceFakes {
@@ -1389,6 +1394,7 @@ impl<'a> Runtime<'a> {
         sched.clipboard.start(uses_clipboard, fakes.clipboard_history);
         sched.follow_zone(program.uses_time_format());
         sched.lock.set_fake(fakes.lock);
+        sched.http.set_fake(fakes.http);
         // `kachel/idle` (ADR 0118, #311): the fake's inputs are timers from the start of the run, and the watches of a reload go on.
         let mut idle = fakes.idle;
         if matches!(idle, crate::idle::Backend::None) && fakes.real_idle {
@@ -1876,6 +1882,7 @@ impl<'a> Runtime<'a> {
                 idle_watches,
                 real_idle: false,
                 lock: sched.lock.take_fake(),
+                http: sched.http.take_fake(),
             },
         )
     }

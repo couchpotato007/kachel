@@ -1736,6 +1736,7 @@ fn fake_options(
     let mut brightness_file = None;
     let mut clipboard = None;
     let mut idle = None;
+    let mut http = None;
     for fake in fakes {
         let Some((service, file)) = fake.split_once('=') else {
             return Err(Box::new(driver_error("E0010", format!("`--fake` takes SERVICE=FILE, found `{fake}`"), fake)));
@@ -1807,6 +1808,16 @@ fn fake_options(
                     kachel_ir::clipboard::parse_fake_clipboard(&text, parent.unwrap_or(std::path::Path::new(".")))
                         .map_err(|message| Box::new(driver_error("E0513", message, file)))?;
                 clipboard = Some(kachel_ir::clipboard::FakeClipboard::new(parsed));
+            }
+            "http" => {
+                let text = std::fs::read_to_string(file).map_err(|e| {
+                    Box::new(driver_error("E0513", format!("cannot read the fake HTTP file: {e}"), file))
+                })?;
+                let parent = std::path::Path::new(file).parent().filter(|p| !p.as_os_str().is_empty());
+                let parsed =
+                    kachel_ir::http::parse_fake_http(&text, parent.unwrap_or(std::path::Path::new(".")))
+                        .map_err(|message| Box::new(driver_error("E0513", message, file)))?;
+                http = Some(parsed);
             }
             "fs" => {
                 let dir = PathBuf::from(file);
@@ -1913,6 +1924,7 @@ fn fake_options(
             idle_watches: Vec::new(),
             real_idle: false,
             lock,
+            http,
         },
     })
 }
