@@ -84,7 +84,7 @@ component Processes()
   derived found = fuzzy.search(system.processes(2s), query, fn(p) [p.name, p.command] end)
   derived busiest = array.take(array.sort_by(found, fn(a, b) a.item.cpu > b.item.cpu end), 10)
   Column {
-    TextInput { value = query, on_change = fn(text) query = text end },
+    TextField { text = query, on_change = fn(text) query = text end },
     for m in busiest key m.item.id.pid do
       Text {
         text = "{m.item.name} {if stopped == Some(m.item.id) then "force" else "stop" end}",
