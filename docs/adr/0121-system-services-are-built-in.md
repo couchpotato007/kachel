@@ -411,8 +411,10 @@ Decisions (by Claude):
   within 2 minutes. Berlin, Sydney, Quito, Tromsø (the sun stays up in June and down in December), Taveuni at ±180°, Berlin on both changes of
   summer time. The times of the table are local; the tests turn them into UTC with the table's offset.
 - **The user's switch holds until the next change**: a `set` or `off` of the program during a follow sets `held` until the next change
-  (`hold_end_at`, with `hold_has_end`). The hold is kept in simple values (bool, Time), because an `Option` in a state did not tell its change to a
-  binding (#351) and `until()` is read by bindings.
+  (`hold_end_at`, with `hold_has_end`). The hold is kept in simple values (bool, Time), and `until()` is read by bindings.
+  Amended by the review (#356), proposed: an `Option` in a state does tell its change to a binding. A state `Option[int]` and a state
+  `Option[record]`, from None to Some, from Some to Some and from Some to None, gave the bindings and a `derived` the new value in the
+  interpreter; the JIT was not checked in that probe (a scratch bar, default run), so the older note (#351) is taken out.
 - **A glide only when the timer was on time**: a change glides over `over` when the check runs within 2 s of the time the timer was armed for
   (`armed_at`, `armed_for`); a sleep or a jump moves the wall clock away from that, and then the right temperature is set at once.
 - **The wake-up (cost)**: a timer is armed for the next change or 60 seconds, whichever is sooner, and only while `follow` is on. Nothing

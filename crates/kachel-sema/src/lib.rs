@@ -473,6 +473,8 @@ struct Inputs {
     imports: Vec<Vec<Option<(usize, u64)>>>,
     /// The packages every package may read: the prelude and those with vector forms, as (index, check).
     shared: Vec<(usize, Option<u64>)>,
+    /// Whether the check makes what the queries read (the texts and annotations): a result without them is not kept for a query.
+    queries: bool,
 }
 
 /// `analyze_with` where the texts of `overlay` (unsaved buffers of the language server, #203) replace the disk texts
@@ -568,7 +570,7 @@ fn analyze_roots(
     let mut jobs: Vec<Job> = Vec::with_capacity(order.len());
     for &p in &order {
         let shared: Vec<usize> = prelude_index.into_iter().chain(vector_forms.iter().map(|(at, _)| *at)).collect();
-        let mut job = Job::new(&pkgs[p], p, total, &shared, &stamps);
+        let mut job = Job::new(&pkgs[p], p, total, &shared, &stamps, cache.queries);
         total += job.items;
         job.found = kept.remove(&job.key).filter(|found| found.inputs == job.inputs);
         job.stamp = match &job.found {
@@ -729,7 +731,14 @@ struct Job {
 impl Job {
     /// The job of package `p`, whose item ids start at `base`. `stamps` holds the checks of the packages before it; `shared`
     /// names the packages that every package may read.
-    fn new(package: &load::Package, p: usize, base: usize, shared: &[usize], stamps: &[Option<u64>]) -> Job {
+    fn new(
+        package: &load::Package,
+        p: usize,
+        base: usize,
+        shared: &[usize],
+        stamps: &[Option<u64>],
+        queries: bool,
+    ) -> Job {
         let item_count: usize = package.asts.iter().map(|a| a.items.len()).sum();
         let intrinsics: Vec<(check::IntrinsicIn, Native)> = kachel_std::intrinsics_of(&package.name)
             .enumerate()
@@ -781,6 +790,7 @@ impl Job {
                 .map(|file| file.iter().map(|i| i.target.and_then(|t| Some((t, stamps[t]?)))).collect())
                 .collect(),
             shared: shared.iter().map(|&at| (at, stamps[at])).collect(),
+            queries,
         };
         let after = imports
             .iter()
@@ -910,11 +920,13 @@ impl PackageChecker<'_> {
             }
         };
         std::thread::scope(|scope| {
-            for _ in 0..threads {
-                std::thread::Builder::new()
-                    .stack_size(CHECK_STACK)
-                    .spawn_scoped(scope, work)
-                    .expect("a thread of the analysis starts");
+            // A thread that the system refuses is not waited for. When none starts, this thread checks every job itself,
+            // in the same order as the threads would (`work` ends when no job is left).
+            let started = (0..threads)
+                .filter(|_| std::thread::Builder::new().stack_size(CHECK_STACK).spawn_scoped(scope, work).is_ok())
+                .count();
+            if started == 0 {
+                work();
             }
         });
         results.into_iter().map(OnceLock::into_inner).collect()

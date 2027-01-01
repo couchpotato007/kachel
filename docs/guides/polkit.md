@@ -68,7 +68,8 @@ talks to no helper unless that variable names one, so a test never answers a rea
 
 With one account the dialog has nothing to choose. When polkit names several (for example the own account and root), `users`
 lists them, and `choose(id, uid)` starts the helper for another one. Show the list only when `len(users) > 1`, and clear the typed
-field when the account changes: the text was typed for the other one.
+field when the account changes: the text was typed for the other one. The typed text belongs to the question it was typed for
+(`typed_for` above): a text typed for one question never answers another, and it is cleared when polkit ends a question itself.
 
 ## A dialog
 
@@ -77,11 +78,36 @@ import "kachel/polkit"
 import "kachel/shell"
 
 state typed: string = ""
+state typed_for: int = -1
+
+fn question_id(): int
+  match polkit.question()
+    Some(q) => q.id
+    None => -1
+  end
+end
+
+-- The typed text is kept with the question it was typed for, and forgotten when the question changes (also when polkit
+-- ends it by itself).
+fn forget()
+  typed = ""
+  typed_for = -1
+end
+
+fn type_for(id: int, t: string)
+  typed_for = id
+  typed = t
+end
+
+-- The text typed for question `id` (empty for another question); the field is cleared in the same step.
+fn take_for(id: int): string
+  let password = if typed_for == id then typed else "" end
+  forget()
+  password
+end
 
 fn answer_question(id: int)
-  let password = typed
-  typed = ""
-  let _ = polkit.answer(id, password)
+  let _ = polkit.answer(id, take_for(id))
 end
 
 fn answer_with()
@@ -92,6 +118,7 @@ fn answer_with()
 end
 
 fn cancel_open()
+  forget()
   match polkit.question()
     Some(q) => polkit.cancel(q.id)
     None => ()
@@ -108,8 +135,8 @@ end
 component Bar()
   Column {
     Text { id = "question", text = question_text() },
-    TextField { id = "password", text = typed, secret = true, height = 30px, on_change = fn(t) typed = t end,
-      on_submit = fn(t) answer_with() end },
+    TextField { id = "password", text = if typed_for == question_id() then typed else "" end, secret = true, height = 30px,
+      on_change = fn(t) type_for(question_id(), t) end, on_submit = fn(t) answer_with() end },
     Box { id = "cancel-button", width = 120px, height = 24px, on_click = fn() cancel_open() end,
       Text { text = "cancel" } },
   }
@@ -117,6 +144,7 @@ end
 
 pub fn main()
   polkit.start()
+  shell.on_change(fn() question_id() end, fn(_) forget() end)
   shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Bar {})
 end
 ```

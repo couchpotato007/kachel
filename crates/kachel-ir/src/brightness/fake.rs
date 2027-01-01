@@ -48,9 +48,25 @@ pub struct FakeDisplay {
     /// For a `ddc` display: the time that each transaction of the monitor takes (a slow monitor); 0 when not given.
     #[serde(default)]
     pub delay_ms: u64,
-    /// For a `ddc` display: true when the monitor does not answer (asleep or silent), so it is not in the list.
-    #[serde(default)]
-    pub silent: bool,
+    /// For a `ddc` display: how many reads of the monitor fail first (`"silent": 1`: the first read misses, the next one
+    /// answers), or `true` for a monitor that never answers (asleep or silent). A monitor that does not answer is not in the list.
+    #[serde(default, deserialize_with = "silent_reads")]
+    pub silent: u32,
+}
+
+/// `silent` as a count of reads, or `true` (every read) and `false` (none).
+fn silent_reads<'de, D: serde::Deserializer<'de>>(de: D) -> Result<u32, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Silent {
+        Flag(bool),
+        Reads(u32),
+    }
+    Ok(match Silent::deserialize(de)? {
+        Silent::Flag(true) => u32::MAX,
+        Silent::Flag(false) => 0,
+        Silent::Reads(reads) => reads,
+    })
 }
 
 /// One scripted event: what it names is replaced when `after_ms` has passed. `refuse` is None when the event does not
@@ -189,33 +205,51 @@ impl FakeBrightness {
 pub struct FakeMonitor {
     pub level: u16,
     pub max: u16,
-    pub silent: bool,
+    /// The reads that fail first (see `FakeDisplay::silent`); a set fails while any is left.
+    pub silent: u32,
 }
 
-/// The bus of a fake monitor: it answers the DDC/CI frames of the brightness (get and set) from its state. A silent monitor
-/// fails every transaction.
+/// The bus of a fake monitor: it answers the DDC/CI frames of the brightness (get and set) from its state. A read (a get with
+/// its tries) that is silent fails as a whole: the first try of it takes one of the silent reads away. A set fails while a
+/// silent read is left.
 pub struct FakeBus {
     state: Arc<Mutex<FakeMonitor>>,
     answer: Option<Vec<u8>>,
+    /// The last pause was the one before a retry, so the next write is a try of the same read.
+    retrying: bool,
+    /// The read in progress fails (its first try was silent).
+    failing: bool,
 }
 
 impl FakeBus {
     pub fn new(state: FakeMonitor) -> FakeBus {
-        FakeBus { state: Arc::new(Mutex::new(state)), answer: None }
+        FakeBus { state: Arc::new(Mutex::new(state)), answer: None, retrying: false, failing: false }
     }
 }
 
 impl Bus for FakeBus {
     fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
         let mut state = self.state.lock().expect("the state of a fake monitor");
-        if state.silent {
-            self.answer = None;
-            return Err(io::ErrorKind::TimedOut.into());
-        }
+        // A write after the pause of a retry is another try of the same read; any other write is the first try of one.
+        let retry = std::mem::take(&mut self.retrying);
         match bytes {
             [0x51, 0x82, 0x01, 0x10, _] => {
+                if !retry {
+                    self.failing = state.silent > 0;
+                    if self.failing {
+                        state.silent = state.silent.saturating_sub(1);
+                    }
+                }
+                if self.failing {
+                    self.answer = None;
+                    return Err(io::ErrorKind::TimedOut.into());
+                }
                 self.answer = Some(answer_frame(Vcp { current: state.level, max: state.max }));
                 Ok(())
+            }
+            _ if state.silent > 0 => {
+                self.answer = None;
+                Err(io::ErrorKind::TimedOut.into())
             }
             [0x51, 0x84, 0x03, 0x10, hi, lo, _] => {
                 state.level = u16::from_be_bytes([*hi, *lo]).min(state.max);
@@ -234,7 +268,9 @@ impl Bus for FakeBus {
         Ok(frame.len())
     }
 
-    fn pause(&mut self, _ms: u64) {}
+    fn pause(&mut self, ms: u64) {
+        self.retrying = ms == crate::brightness::ddc::RETRY_PAUSE_MS;
+    }
 }
 
 /// The fake monitor of a `ddc` display of the file, as its bus.

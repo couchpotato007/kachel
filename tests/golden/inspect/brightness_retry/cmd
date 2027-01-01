@@ -1,0 +1,1 @@
+run --headless --inspect-socket {socket} --fake time=clock.json --fake brightness=brightness.json ../brightness_external/main.kl

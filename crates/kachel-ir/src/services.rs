@@ -343,7 +343,6 @@ pub fn polkit_op<H: ServiceHost>(
             }
             let callback = args.pop().expect("three arguments");
             let user = text(&args[0]).to_string();
-            let cookie = text(&args[1]).to_string();
             let Some(link) = crate::polkit::talk::link() else {
                 return Ok(words::owned_int(-1));
             };
@@ -355,7 +354,8 @@ pub fn polkit_op<H: ServiceHost>(
                     if matches!(link, crate::polkit::talk::Link::Socket(_)) {
                         initial.push(format!("{user}\n").into_bytes());
                     }
-                    initial.push(format!("{cookie}\n").into_bytes());
+                    // The cookie is copied straight into the written line, which is wiped after its write: no copy of it stays.
+                    initial.push(format!("{}\n", text(&args[1])).into_bytes());
                     let id = h.state().sched.borrow_mut().open_talk(callback, span, pipe, initial);
                     words::owned_int(id as i64)
                 }

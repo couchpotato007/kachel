@@ -76,17 +76,19 @@ pub fn ramp(kelvin: i64, size: usize) -> Vec<u16> {
     table
 }
 
-/// The steps of a glide from `from` to `to` over `over_ms`: at most one step every `STEP_MS`, the last one at `over_ms` with `to`.
-/// A time of zero is one step at once.
+/// The steps of a glide from `from` to `to` over `over_ms`: at most one step every `STEP_MS`, and at most one step per kelvin of
+/// the difference (a glide of a year is no longer than one of a few kelvin), the last one at `over_ms` with `to`. A time of zero
+/// is one step at once.
 pub fn glide(from: i64, to: i64, over_ms: u64) -> Vec<Step> {
     if over_ms == 0 {
         return vec![Step { after_ms: 0, kelvin: clamp(to) }];
     }
-    let count = over_ms.div_ceil(STEP_MS);
     let (from, to) = (clamp(from), clamp(to));
+    let count = over_ms.div_ceil(STEP_MS).min(from.abs_diff(to).max(1));
     (1..=count)
         .map(|i| Step {
-            after_ms: over_ms * i / count,
+            // The product is made in u128: a time of `u64::MAX` times a step does not overflow.
+            after_ms: (over_ms as u128 * i as u128 / count as u128) as u64,
             kelvin: from + ((to - from) as f64 * i as f64 / count as f64).round() as i64,
         })
         .collect()
@@ -95,6 +97,25 @@ pub fn glide(from: i64, to: i64, over_ms: u64) -> Vec<Step> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A glide has at most one step per kelvin of difference: an hour, a year and `u64::MAX` give the steps of the difference
+    /// (1000 to 10000 kelvin is 9000 at most), each at a later time, the last one at the time asked for with the target.
+    #[test]
+    fn a_glide_has_at_most_one_step_per_kelvin_and_a_huge_time_does_not_overflow() {
+        let hour = glide(6500, 4500, 3_600_000);
+        assert_eq!(hour.len(), 2000);
+        assert_eq!(hour.last().map(|s| (s.after_ms, s.kelvin)), Some((3_600_000, 4500)));
+        let year = glide(6500, 4500, 365 * 24 * 3_600_000);
+        assert_eq!(year.len(), 2000);
+        assert_eq!(year.last().map(|s| (s.after_ms, s.kelvin)), Some((365 * 24 * 3_600_000, 4500)));
+        let huge = glide(1000, 10000, u64::MAX);
+        assert_eq!(huge.len(), 9000);
+        assert_eq!(huge.last().map(|s| (s.after_ms, s.kelvin)), Some((u64::MAX, 10000)));
+        assert!(huge.windows(2).all(|w| w[0].after_ms <= w[1].after_ms), "the steps are in time order");
+        let same = glide(6500, 6500, 5000);
+        assert_eq!(same.len(), 1);
+        assert_eq!(same[0].kelvin, 6500);
+    }
 
     #[test]
     fn six_thousand_five_hundred_kelvin_is_exactly_neutral() {

@@ -9,7 +9,7 @@ import "std/time"
 -- The follow of the plan (`follow`): whether it is on, the plan in simple values (kind 0 is `Place`, 1 is `Times`), the two
 -- temperatures and the glide. `giving_back` is on during the glide to 6500 K at whose end the colours are given back; `generation`
 -- ends the timers of an earlier follow; `held` is the `set` or `off` of the program, which holds until `hold_end_at` when `hold_has_end` (the
--- next change). The hold is kept in simple values: an `Option` in a state does not tell its change to a binding (#351).
+-- next change). The hold is kept in simple values (bool, Time).
 state following_on = false
 state plan_kind = 0
 state plan_latitude = 0.0
