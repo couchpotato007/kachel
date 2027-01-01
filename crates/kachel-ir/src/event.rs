@@ -2761,7 +2761,6 @@ impl<'a> Runtime<'a> {
         }
     }
 
-    /// The answer of a request to niri (ADR 0029): the outputs are kept, and a failed action is reported (W0004, W0005).
     /// The callback of a call of `change_monitor` or `switch_keyboard_layout` runs once, with the error (empty when there is none).
     fn niri_callback(&mut self, id: u64, error: String) {
         let called = self.sched.borrow_mut().niri_callbacks.remove(&id);
@@ -2781,6 +2780,7 @@ impl<'a> Runtime<'a> {
         }
     }
 
+    /// The answer of a request to niri (ADR 0029): the outputs are kept, and a failed action is reported (W0004, W0005).
     fn niri_answer(&mut self, answer: Answer) {
         {
             let mut sched = self.sched.borrow_mut();
