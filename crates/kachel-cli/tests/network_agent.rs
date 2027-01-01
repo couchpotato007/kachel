@@ -48,6 +48,19 @@ const TEST: &str = "/org/kachel/Test";
 const TEST_IF: &str = "org.kachel.Test";
 const SECRET: &str = "made-up-secret-7Q";
 const OLD_SECRET: &str = "made-up-old-1";
+/// Made-up secrets of the calls of item 7: the WireGuard keys are valid base64 keys with their mark in them.
+const WG_KEY: &str = "MADEUPWGPRIVATE7QAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+const WG_PSK: &str = "MADEUPWGPRESHARED7QAAAAAAAAAAAAAAAAAAAAAAAA=";
+const WG_PUBLIC: &str = "MADEUPWGPUBLIC7QAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+const HIDDEN_PASS: &str = "made-up-hidden-7Q";
+const ENT_PASS: &str = "made-up-enterprise-7Q";
+const SECRETS: [&str; 6] = [SECRET, OLD_SECRET, WG_KEY, WG_PSK, HIDDEN_PASS, ENT_PASS];
+const WIFI: &str = "/org/freedesktop/NetworkManager/Devices/3";
+const WIRELESS_IF: &str = "org.freedesktop.NetworkManager.Device.Wireless";
+const AP: &str = "/org/freedesktop/NetworkManager/AccessPoints/1";
+const AP_IF: &str = "org.freedesktop.NetworkManager.AccessPoint";
+const NEW_CONN: &str = "/org/freedesktop/NetworkManager/Settings/9";
+const NEW_AC: &str = "/org/freedesktop/NetworkManager/ActiveConnection/9";
 
 /// What the stand-in has seen: its registrations and its agent, the answers of the agent, and the `Update`s of the program.
 #[derive(Default)]
@@ -83,6 +96,13 @@ struct Nm {
     /// Set by a test before the start: `Connections` of the settings lists the saved connection (#333).
     saved_listed: bool,
     held: Vec<zbus::Message>,
+    /// The members of NetworkManager's calls that are held (`HoldMember`), the calls held with their member, and the text
+    /// of each held call as the stand-in received it (the secrets included: a test checks the control with it).
+    hold_members: Vec<String>,
+    held_calls: Vec<(String, zbus::Message)>,
+    received: Vec<String>,
+    /// Set by a test before the start: a Wi-Fi device with one access point, `Office` (for the joins).
+    wifi: bool,
 }
 
 type Shared = Arc<Mutex<Nm>>;
@@ -143,7 +163,11 @@ fn property(nm: &Nm, path: &str, interface: &str, name: &str) -> Option<Value<'s
             Some(Value::Array(Array::from(vec![ObjectPath::try_from(SET6).expect("a path").into_owned()])))
         }
         (ROOT, NM_IF, "Devices") => {
-            Some(Value::Array(Array::from(vec![ObjectPath::try_from(DEV).expect("a path").into_owned()])))
+            let mut devices = vec![ObjectPath::try_from(DEV).expect("a path").into_owned()];
+            if nm.wifi {
+                devices.push(ObjectPath::try_from(WIFI).expect("a path").into_owned());
+            }
+            Some(Value::Array(Array::from(devices)))
         }
         (DEV, DEVICE_IF, "DeviceType") => Some(Value::I32(1)),
         (DEV, DEVICE_IF, "Interface") => Some(Value::from("eth0".to_string())),
@@ -158,6 +182,23 @@ fn property(nm: &Nm, path: &str, interface: &str, name: &str) -> Option<Value<'s
                 Some(Value::Array(Array::new(&Signature::try_from("o").expect("a signature"))))
             }
         }
+        (ROOT, NM_IF, "WirelessEnabled") if nm.wifi => Some(Value::Bool(true)),
+        (WIFI, DEVICE_IF, "DeviceType") => Some(Value::U32(2)),
+        (WIFI, DEVICE_IF, "State") => Some(Value::U32(30)),
+        (WIFI, DEVICE_IF, "ActiveConnection") => {
+            Some(Value::ObjectPath(ObjectPath::try_from("/").expect("a path").into_owned()))
+        }
+        (WIFI, WIRELESS_IF, "AccessPoints") => {
+            Some(Value::Array(Array::from(vec![ObjectPath::try_from(AP).expect("a path").into_owned()])))
+        }
+        (WIFI, WIRELESS_IF, "ActiveAccessPoint") => {
+            Some(Value::ObjectPath(ObjectPath::try_from("/").expect("a path").into_owned()))
+        }
+        (AP, AP_IF, "Ssid") => Some(Value::Array(Array::from(b"Office".to_vec()))),
+        (AP, AP_IF, "Strength") => Some(Value::U32(70)),
+        (AP, AP_IF, "Flags") => Some(Value::U32(1)),
+        (AP, AP_IF, "WpaFlags") => Some(Value::U32(0)),
+        (AP, AP_IF, "RsnFlags") => Some(Value::U32(0x200)),
         (AC6, ACTIVE_IF, "Connection") => {
             Some(Value::ObjectPath(ObjectPath::try_from(SET6).expect("a path").into_owned()))
         }
@@ -173,6 +214,17 @@ async fn handle(connection: &Connection, shared: &Shared, message: zbus::Message
     let member = header.member().map(|m| m.to_string()).unwrap_or_default();
     let path = header.path().map(|p| p.to_string()).unwrap_or_default();
     let sender = header.sender().map(|s| s.to_string()).unwrap_or_default();
+    let held = {
+        let nm = shared.lock().expect("the state is free");
+        nm.hold_members.contains(&member) && matches!(interface.as_str(), NM_IF | SETTINGS_IF | SETTINGS_CONN_IF)
+    };
+    if held {
+        let text = body_text(&member, &message);
+        let mut nm = shared.lock().expect("the state is free");
+        nm.received.push(text);
+        nm.held_calls.push((member, message.clone()));
+        return;
+    }
     match (interface.as_str(), member.as_str()) {
         (AGENT_MANAGER_IF, "RegisterWithCapabilities") => {
             let refused = {
@@ -340,6 +392,62 @@ async fn handle(connection: &Connection, shared: &Shared, message: zbus::Message
             }
             connection.reply(&header, &()).await.expect("ReleaseUpdate is answered");
         }
+        (TEST_IF, "HoldMember") => {
+            let member: String = message.body().deserialize().expect("HoldMember takes s");
+            {
+                let mut nm = shared.lock().expect("the state is free");
+                if member.is_empty() {
+                    nm.hold_members.clear();
+                } else {
+                    nm.hold_members.push(member);
+                }
+            }
+            connection.reply(&header, &()).await.expect("HoldMember is answered");
+        }
+        (TEST_IF, "HeldCount") => {
+            let count = shared.lock().expect("the state is free").held_calls.len() as u32;
+            connection.reply(&header, &count).await.expect("HeldCount is answered");
+        }
+        (TEST_IF, "Received") => {
+            let received = shared.lock().expect("the state is free").received.clone();
+            connection.reply(&header, &received).await.expect("Received is answered");
+        }
+        (TEST_IF, "ReleaseHeld") => {
+            let ok: bool = message.body().deserialize().expect("ReleaseHeld takes b");
+            let calls = std::mem::take(&mut shared.lock().expect("the state is free").held_calls);
+            for (member, call) in &calls {
+                let call_header = call.header();
+                match (member.as_str(), ok) {
+                    ("AddConnection", true) => connection
+                        .reply(&call_header, &(ObjectPath::try_from(NEW_CONN).expect("a path").into_owned(),))
+                        .await
+                        .expect("the held call is answered"),
+                    ("AddAndActivateConnection", true) => connection
+                        .reply(
+                            &call_header,
+                            &(
+                                ObjectPath::try_from(NEW_CONN).expect("a path").into_owned(),
+                                ObjectPath::try_from(NEW_AC).expect("a path").into_owned(),
+                            ),
+                        )
+                        .await
+                        .expect("the held call is answered"),
+                    ("GetSecrets", true) => connection
+                        .reply(&call_header, &(HashMap::<String, HashMap<String, OwnedValue>>::new(),))
+                        .await
+                        .expect("the held call is answered"),
+                    _ => connection
+                        .reply_error(
+                            &call_header,
+                            "org.freedesktop.NetworkManager.Settings.InvalidProperty",
+                            &"refused by the test",
+                        )
+                        .await
+                        .expect("the held call is answered"),
+                }
+            }
+            connection.reply(&header, &()).await.expect("ReleaseHeld is answered");
+        }
         (NM_IF, "GetPermissions") => {
             let auth = shared.lock().expect("the state is free").auth;
             let permissions = HashMap::from([
@@ -403,6 +511,24 @@ async fn handle(connection: &Connection, shared: &Shared, message: zbus::Message
             .await
             .expect("the error is sent"),
     }
+}
+
+/// The text of a held call as the stand-in received it: its member and its arguments (the secrets included).
+fn body_text(member: &str, message: &zbus::Message) -> String {
+    let text = match member {
+        "AddConnection" => message
+            .body()
+            .deserialize::<(HashMap<String, HashMap<String, OwnedValue>>,)>()
+            .map(|b| format!("{:?}", b.0))
+            .map_err(|e| e.to_string()),
+        "AddAndActivateConnection" => message
+            .body()
+            .deserialize::<(HashMap<String, HashMap<String, OwnedValue>>, OwnedObjectPath, OwnedObjectPath)>()
+            .map(|b| format!("{:?}", b.0))
+            .map_err(|e| e.to_string()),
+        _ => message.body().deserialize::<(String,)>().map(|b| b.0).map_err(|e| e.to_string()),
+    };
+    format!("{member} {}", text.unwrap_or_else(|e| format!("unreadable {e}")))
 }
 
 /// NetworkManager's `GetSecrets` to the agent of `sender`: the answer is recorded, and the agent is not called from the loop
@@ -908,7 +1034,7 @@ fn assert_inspector_clean(live: &Live, what: &str) {
 fn assert_no_secret(live: &Live, text: &str, what: &str) {
     let output = live.lines().join("\n");
     let errors = live.stderr();
-    for secret in [SECRET, OLD_SECRET] {
+    for secret in SECRETS {
         assert!(!output.contains(secret), "{what}: the output has the secret: {output}");
         assert!(!errors.contains(secret), "{what}: the errors have the secret: {errors}");
         assert!(!text.contains(secret), "{what}: the inspector has the secret: {text}");
@@ -1215,4 +1341,199 @@ fn a_change_that_networkmanager_does_not_answer_is_rolled_back_and_its_late_answ
         trial_calls(&s),
         [format!("CheckpointCreate [\"{DEV}\"] 15 0"), "Update".into(), "CheckpointRollback".into()]
     );
+}
+
+/// The number of calls that the stand-in holds.
+fn held_count(s: &Setup) -> u32 {
+    test_reply(s, "HeldCount", &())
+}
+
+/// The text of each held call as the stand-in received it (its secrets included: the control of a test).
+fn received_of(s: &Setup) -> Vec<String> {
+    test_reply(s, "Received", &())
+}
+
+/// Calls a method of the stand-in's test interface and gives its answer.
+fn test_reply<
+    B: serde::Serialize + zbus::zvariant::DynamicType,
+    R: serde::de::DeserializeOwned + zbus::zvariant::Type,
+>(
+    s: &Setup,
+    member: &str,
+    body: &B,
+) -> R {
+    let dest = s.shared.lock().expect("the state is free").own.clone();
+    let reply = zbus::block_on(s.test.call_method(Some(dest.as_str()), TEST, Some(TEST_IF), member, body))
+        .expect("the stand-in answers");
+    reply.body().deserialize().expect("the answer has its type")
+}
+
+/// The functions of the joins and of the WireGuard calls: each prints one line `LABEL ok` or `LABEL err TEXT`.
+const WG_FUNCS: &str = r#"fn record(): network.WireGuard
+  {name = "wgm", private_key = "WG_KEY", port = 0, fwmark = 0, mtu = 0, table = 0, peer_routes = true, addresses = [],
+    dns = [], search = [], peers = [{public_key = "WG_PUBLIC", endpoint = "", allowed = [], keepalive = 0, preshared_key = "WG_PSK"}]}
+end
+
+fn go()
+  network.add_wireguard(record(), fn(r) print("add {added(r)}") end)
+end
+
+fn added(r: Result[string, network.Problem]): string
+  match r
+    Ok(_) => "ok"
+    Err(p) => "err {p.text}"
+  end
+end
+"#;
+
+const SAVE_WG_FUNCS: &str = r#"fn record(): network.WireGuard
+  {name = "Home", private_key = "WG_KEY", port = 0, fwmark = 0, mtu = 0, table = 0, peer_routes = true, addresses = [],
+    dns = [], search = [], peers = [{public_key = "WG_PUBLIC", endpoint = "", allowed = [], keepalive = 0, preshared_key = "WG_PSK"}]}
+end
+
+fn done(r: Result[(), network.Problem]): string
+  match r
+    Ok(_) => "ok"
+    Err(p) => "err {p.text}"
+  end
+end
+
+fn go()
+  network.save_wireguard("/org/freedesktop/NetworkManager/Settings/6", record(), fn(r) print("save {done(r)}") end)
+end
+"#;
+
+const JOIN_HIDDEN_FUNCS: &str = r#"fn done(r: Result[(), network.Problem]): string
+  match r
+    Ok(_) => "ok"
+    Err(p) => "err {p.text}"
+  end
+end
+
+fn go()
+  network.join_hidden("", "Office", network.WpaPassword("HIDDEN_PASS"), fn(r) print("join hidden {done(r)}") end)
+end
+"#;
+
+const JOIN_ENTERPRISE_FUNCS: &str = r#"fn done(r: Result[(), network.Problem]): string
+  match r
+    Ok(_) => "ok"
+    Err(p) => "err {p.text}"
+  end
+end
+
+fn wait_scan()
+  if len(network.networks()) > 0 then go() else time.after(50ms, fn() wait_scan() end) end
+end
+
+fn go()
+  network.join_enterprise("", "Office", {network.login with user = "anna", password = "ENT_PASS"}, fn(r) print("join enterprise {done(r)}") end)
+end
+"#;
+
+/// The program of a case: its functions with the secrets filled in, and `go` after the start of the network.
+fn secret_program(funcs: &str) -> String {
+    let main = if funcs.contains("wait_scan") {
+        "  network.start()\n  time.after(10ms, fn() wait_scan() end)\n  print(\"started\")\n"
+    } else {
+        "  network.start()\n  time.after(10ms, fn() go() end)\n  print(\"started\")\n"
+    };
+    let funcs = funcs
+        .replace("WG_KEY", WG_KEY)
+        .replace("WG_PSK", WG_PSK)
+        .replace("WG_PUBLIC", WG_PUBLIC)
+        .replace("HIDDEN_PASS", HIDDEN_PASS)
+        .replace("ENT_PASS", ENT_PASS);
+    program(&funcs, main)
+}
+
+/// One call of the packages, held by the stand-in on NetworkManager's `member`, and answered `ok` or with an error. Before the
+/// answer and after it, the inspector and the output hold no secret, and the stand-in did receive the secrets (the control).
+fn held_case(name: &str, funcs: &str, member: &str, wifi: bool, marks: &[&str], label: &str, ok: bool) {
+    let s = setup(name, 0);
+    if wifi {
+        s.shared.lock().expect("the state is free").wifi = true;
+    }
+    test_call(&s, "HoldMember", &member.to_string());
+    let live = start(&s, &secret_program(funcs));
+    until(&live, || held_count(&s) == 1, &format!("the {member} call is held"));
+    let received = received_of(&s);
+    for mark in marks {
+        assert!(
+            received.iter().any(|r| r.contains(mark)),
+            "the stand-in did not receive the secret of {label}: {received:?}"
+        );
+    }
+    assert_inspector_clean(&live, &format!("{label}: while the {member} call is open"));
+    test_call(&s, "ReleaseHeld", &ok);
+    let line = wait_line(&live, label);
+    assert_inspector_clean(&live, &format!("{label}: after its answer (ok = {ok}): {line}"));
+}
+
+/// `add_wireguard` sends the private key and the preshared key of the record in `AddConnection`; neither is in an answer.
+#[test]
+fn a_wireguard_add_keeps_its_keys_out_of_the_inspector_and_the_output() {
+    for ok in [true, false] {
+        held_case(&format!("wg_add_{ok}"), WG_FUNCS, "AddConnection", false, &[WG_KEY, WG_PSK], "add ", ok);
+    }
+}
+
+/// `save_wireguard` with a new private key: the key is asked for by `GetSecrets` and sent in `Update`. While the secrets are asked
+/// for and while the `Update` is open, and after the answer, no output and no inspector answer holds it.
+#[test]
+fn a_wireguard_save_with_a_new_key_keeps_it_out_of_the_inspector_and_the_output() {
+    for ok in [true, false] {
+        let s = setup(&format!("wg_save_{ok}"), 0);
+        test_call(&s, "HoldUpdate", &true);
+        test_call(&s, "HoldMember", &"GetSecrets".to_string());
+        let live = start(&s, &secret_program(SAVE_WG_FUNCS));
+        until(&live, || held_count(&s) == 1, "the GetSecrets of the save is held");
+        assert_inspector_clean(&live, "while the secrets of the save are asked");
+        test_call(&s, "ReleaseHeld", &ok);
+        if ok {
+            until(&live, || updates_of(&s).len() == 1, "the save sends its Update");
+            let updates = updates_of(&s);
+            assert!(
+                updates[0].contains(WG_KEY) && updates[0].contains(WG_PSK),
+                "the stand-in did receive the keys: {updates:?}"
+            );
+            assert_inspector_clean(&live, "while the Update of the save is open");
+            test_call(&s, "HoldUpdate", &false);
+            test_call(&s, "ReleaseUpdate", &());
+        }
+        let line = wait_line(&live, "save ");
+        assert_inspector_clean(&live, &format!("after the answer of the save (ok = {ok}): {line}"));
+    }
+}
+
+/// `join_hidden` sends its WPA password in `AddAndActivateConnection`.
+#[test]
+fn a_hidden_join_keeps_its_password_out_of_the_inspector_and_the_output() {
+    for ok in [true, false] {
+        held_case(
+            &format!("hidden_{ok}"),
+            JOIN_HIDDEN_FUNCS,
+            "AddAndActivateConnection",
+            true,
+            &[HIDDEN_PASS],
+            "join hidden ",
+            ok,
+        );
+    }
+}
+
+/// `join_enterprise` sends its 802.1X password in `AddAndActivateConnection`.
+#[test]
+fn an_enterprise_join_keeps_its_password_out_of_the_inspector_and_the_output() {
+    for ok in [true, false] {
+        held_case(
+            &format!("enterprise_{ok}"),
+            JOIN_ENTERPRISE_FUNCS,
+            "AddAndActivateConnection",
+            true,
+            &[ENT_PASS],
+            "join enterprise ",
+            ok,
+        );
+    }
 }
