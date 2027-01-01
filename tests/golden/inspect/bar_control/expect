@@ -62,6 +62,21 @@ step:sound_done #control-fill-sound bounds.w = 118
 # The floor: 1 % (the fill is 2 px), never 0.
 step:floor_done #control-value-brightness props.text = "1%"
 step:floor_done #control-fill-brightness bounds.w = 2
+# The five busiest of the six processes, the busiest first, under the buttons of the panel (#346); the idle one is not there.
+step:opened #process-10 props.text = "compiler 42 %"
+step:opened #process-13 props.text = "browser 21 %"
+step:opened #process-stop-13-label props.text = "Stop"
+step:opened #process-11 . = absent
+# The first click asks and sends nothing; the second one sends the stop, and what stays has "Force".
+step:proc_asked #process-stop-13-label props.text = "Sure?"
+step:proc_none . . = []
+step:proc_stubborn #process-stop-13-label props.text = "Force"
+# Force takes it off the list, and the idle one moves up. A refusal is told below the list.
+step:proc_forced #process-13 . = absent
+step:proc_forced #process-11 props.text = "idle 0 %"
+step:proc_forced #process-told . = absent
+step:proc_refused #process-told props.text = "process 12 may not be signalled"
+step:proc_log . . = [{"Process":{"pid":13,"start":903,"signal":"TERM"}},{"Process":{"pid":13,"start":903,"signal":"KILL"}}]
 # A hover on a tile: its look is a hover look.
 step:dnd_hover_tree #control-dnd hovered = true
 # The page comes from the right with a motion of 180 ms: half way it is painted right of its place, at the end on it.

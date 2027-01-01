@@ -395,6 +395,7 @@ Status: proposed (decided by Claude, for review).
   backends. The guide `docs/guides/system.md` has a check block that `doc_examples` runs.
 - **Not checked on real hardware**: the graphics of a desktop with two AMD cards, the temperatures and fans of the user's boards, the traffic of a Wi-Fi adapter
   that sleeps, a network disk that hangs.
+
 ## Built (#346)
 Status: proposed (decided by Claude, for review).
 - **`kachel/system` has a third source, `processes(every)`**, returning `[Process]` by number: `id` (`ProcessId = {pid, start}`, with `start` field 22 of
@@ -415,10 +416,9 @@ Status: proposed (decided by Claude, for review).
   one is `NotAllowed`), and each accepted signal is logged as `{"Process":{"pid","start","signal"}}` with `--fake-log` and `fake.log service=system`.
 - **Not in a binding (E0510)**, as the other actions. The message of E0010 for `--fake-log` and its explain text name `system` now.
 - **No new diagnostic**: the fake file's errors are E0513, as the rest of the file's.
-- **Sample bar**: `examples/bar/processes/processes.kl`, `ProcessList` (public), shows the five busiest processes, each with a stop button and the answer
-  below. It is NOT wired into the control panel: a section there moves the panel's height and positions, and the existing goldens `bar_control`,
-  `bar_control_hibernate`, `bar_control_refused` and `bar_settings` hold them. Wiring it (one line in `control.kl`) needs those expectations to change, which
-  the ticket does not do; the decision is for the user.
+- **Sample bar**: `examples/bar/processes/processes.kl`, `ProcessList`, shows the five busiest processes as the last part of the control center, so
+  nothing above it moves. The rows change places while a user aims, so the first click only asks; a process that stays after the stop has
+  "Force". Golden `inspect/bar_control`.
 - **Cost (measured)**: `cargo test` (a debug test build, not a release build) of the reads of `/proc` with the shares worked out, for 30 s on this machine,
   with 49 to 51 processes: at 1 s, 30 reads and 0.067 s of CPU time (about 0.2 % of one core); at 3 s, 10 reads and 0.023 s (about 0.08 %).
   The measurement is the ignored test `system::processes::tests::measure_cost` (`cargo test -p kachel-ir measure_cost -- --ignored --nocapture`).
