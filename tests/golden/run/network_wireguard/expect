@@ -24,3 +24,11 @@ stdout . [5].outcome = "err line 7: AllowedIPs: 10.0.0.300/32 is not an address"
 stdout . [6].outcome = "err the name must be an interface name followed by .conf"
 # A missing file is refused with the reason of the file system.
 stdout . [7].outcome = "err cannot read /proc/self/cwd/wg9.conf: there is no such file"
+# A file with CRLF line ends imports like the others: no value keeps its CR (an address with one would be refused).
+stdout . [8].step = "import crlf.conf"
+stdout . [8].outcome = "ok /org/freedesktop/NetworkManager/Settings/9"
+# Two presses of Add in one go: the second is refused while the first is open (`Canceled`); the first one is added.
+stdout . [9].step = "add twice again"
+stdout . [9].outcome = "err another add of a WireGuard connection is open"
+stdout . [10].step = "add twice"
+stdout . [10].outcome = "ok /org/freedesktop/NetworkManager/Settings/9"

@@ -96,6 +96,20 @@ end
 
 fn imported_missing(w: network.WireGuard, r: Result[string, network.Problem])
   record("import wg9.conf", added_of(r), w)
+  network.import_wireguard("/proc/self/cwd/crlf.conf", fn(r2) imported_crlf(w, r2) end)
+end
+
+-- A file with CRLF line ends imports like the others: no value keeps a CR (the file is `crlf.conf`).
+fn imported_crlf(w: network.WireGuard, r: Result[string, network.Problem])
+  record("import crlf.conf", added_of(r), w)
+  double_press(w)
+end
+
+-- Two presses of Add in one go: the second is refused while the first is open (the fake answers at its own pace).
+fn double_press(w: network.WireGuard)
+  let fresh = {w with name = "wg5", private_key = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="}
+  network.add_wireguard(fresh, fn(r) record("add twice", added_of(r), w) end)
+  network.add_wireguard(fresh, fn(r) record("add twice again", added_of(r), w) end)
 end
 
 pub fn main()

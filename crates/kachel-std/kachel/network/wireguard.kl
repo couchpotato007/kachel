@@ -100,13 +100,14 @@ fn is_space(c: string): bool
   c == " " or c == "\t"
 end
 
---- The line without its comment and without any white space, as NetworkManager reads it (`wg`'s `config_read_line`).
+--- The line without its comment and without any white space, as NetworkManager reads it (`wg`'s `config_read_line`). A CR of a
+--- CRLF line end is no white space for the reader here, so it goes too: the last character of a value is never a CR.
 fn cleaned(l: string): string
   let body = match str.find(l, "#")
     Some(i) => str.slice(l, 0, i)
     None => l
   end
-  array.fold(str.chars(body), "", fn(acc, c) if is_space(c) then acc else "{acc}{c}" end end)
+  array.fold(str.chars(body), "", fn(acc, c) if is_space(c) or c == "\u{d}" then acc else "{acc}{c}" end end)
 end
 
 --- A refusal of the file, at a line: `line 7: AllowedIPs: ...`.
@@ -369,46 +370,71 @@ pub fn check_wireguard(w: WireGuard): [Fault]
   array.concat(name, array.concat(keyf, array.concat(ports, array.concat(marks, rest))))
 end
 
---- The record as a profile: its IP settings, and no MTU (the WireGuard setting has its own).
-fn wg_ip(addrs: [Address], dns: [string], search: [string], v6: bool): Ip
-  let own = array.filter(addrs, fn(a) if v6 then is_ipv6(a.address) else is_ipv4(a.address) end end)
-  let named = array.filter(dns, fn(d) if v6 then is_ipv6(d) else is_ipv4(d) end end)
-  let method = if len(own) > 0 then Manual else Off end
-  let names = if len(own) > 0 then search else [] end
-  {method = method, addresses = own, gateway = "", dns = named, search = names, routes = [], ignore_auto_dns = false,
-    ignore_auto_routes = false}
-end
-
-fn wg_profile(id: string, name: string, w: WireGuard): Profile
-  {id = id, name = name, kind = "wireguard", ipv4 = wg_ip(w.addresses, w.dns, w.search, false),
-    ipv6 = wg_ip(w.addresses, w.dns, w.search, true), mtu = None, access = MayChange, stamp = ""}
-end
-
---- A UUID of the name: the same name gives the same UUID, so a second import of a file is refused by NetworkManager.
-fn hash_of(name: string, seed: int): int
-  array.fold(str.chars(name), seed, fn(acc, c) (acc * 31 + option.unwrap_or(str.find(base64_alphabet, c), 63) + 1) % 1000000007 end)
-end
-
-fn uuid_of(name: string): string
-  let digits = "{hash_of(name, 7)}{hash_of(name, 11)}{hash_of(name, 13)}{hash_of(name, 17)}{hash_of(name, 19)}"
-  let hex = str.slice(digits .. "00000000000000000000000000000000", 0, 32)
-  "{str.slice(hex, 0, 8)}-{str.slice(hex, 8, 12)}-{str.slice(hex, 12, 16)}-{str.slice(hex, 16, 20)}-{str.slice(hex, 20, 32)}"
-end
-
 fn text_entry(field: string, t: string): (dbus.Value, dbus.Value)
   (dbus.Str(field), dbus.Variant(dbus.Str(t)))
 end
 
-fn u32_entry(field: string, n: int): (dbus.Value, dbus.Value)
-  (dbus.Str(field), dbus.Variant(dbus.UInt32(n)))
+--- The IP settings of one family, taken from the stored connection: only the record's addresses, DNS and search domains
+--- change. A new connection (no such setting) is Manual with an address and `disabled` without one.
+fn saved_ip(raw: dbus.Value, setting: string, w: WireGuard, v6: bool): Ip
+  let old = ip_of(raw, setting)
+  let own = array.filter(w.addresses, fn(a) if v6 then is_ipv6(a.address) else is_ipv4(a.address) end end)
+  let named = array.filter(w.dns, fn(d) if v6 then is_ipv6(d) else is_ipv4(d) end end)
+  let is_new = not option.is_some(dbus.get(raw, setting))
+  let names = if len(own) > 0 then w.search else old.search end
+  {old with method = method_after(own, old, is_new), addresses = own, dns = named, search = names}
 end
 
-fn peer_dict(p: Peer, psk: string): dbus.Value
-  let allowed = (dbus.Str("allowed-ips"), dbus.Variant(dbus.Array("s", array.map(p.allowed, fn(x) dbus.Str(x) end))))
-  let base = [text_entry("public-key", p.public_key), u32_entry("persistent-keepalive", p.keepalive), allowed]
-  let with_endpoint = if p.endpoint == "" then base else array.concat(base, [text_entry("endpoint", p.endpoint)]) end
-  let full = if psk == "" then with_endpoint else array.concat(with_endpoint, [text_entry("preshared-key", psk), u32_entry("preshared-key-flags", 0)]) end
-  dbus.Dict("s", "v", full)
+fn same_addresses(xs: [Address], ys: [Address]): bool
+  len(xs) == len(ys) and array.all(xs, fn(a) array.any(ys, fn(b) a.address == b.address and a.prefix == b.prefix end) end)
+end
+
+--- The method of a family after a save: a new one follows the addresses; otherwise it stays while the addresses are the
+--- same, becomes Manual when an address is given, and Off when the last one is taken away.
+fn method_after(own: [Address], old: Ip, is_new: bool): Method
+  if is_new then
+    if len(own) > 0 then Manual else Off end
+  elseif same_addresses(own, old.addresses) then
+    old.method
+  elseif len(own) > 0 then
+    Manual
+  elseif len(old.addresses) > 0 then
+    Off
+  else
+    old.method
+  end
+end
+
+fn inner_entries(v: dbus.Value): [(dbus.Value, dbus.Value)]
+  match dbus.unwrap(v)
+    dbus.Dict(_, _, es) => es
+    _ => []
+  end
+end
+
+--- A secret that is given is written with its flags at 0 (the secret is the user's, not an agent's); a kept one keeps its flags.
+fn flags_zero(es: [(dbus.Value, dbus.Value)], field: string, given: bool): [(dbus.Value, dbus.Value)]
+  if given then set_entry(es, field, dbus.Variant(dbus.UInt32(0))) else es end
+end
+
+--- The fields of one peer that the record names, in the stored peer `es` (its other keys stay). A preshared key is written when
+--- there is one (`psk`), and dropped when there is none.
+fn peer_fields(es: [(dbus.Value, dbus.Value)], p: Peer, psk: string, given: bool): [(dbus.Value, dbus.Value)]
+  let a = set_entry(es, "public-key", dbus.Variant(dbus.Str(p.public_key)))
+  let b = put_text(a, "endpoint", p.endpoint)
+  let c = set_entry(b, "allowed-ips", dbus.Variant(dbus.Array("s", array.map(p.allowed, fn(x) dbus.Str(x) end))))
+  let d = set_entry(c, "persistent-keepalive", dbus.Variant(dbus.UInt32(p.keepalive)))
+  let e = if psk == "" then drop_entry(drop_entry(d, "preshared-key"), "preshared-key-flags") else set_entry(d, "preshared-key", dbus.Variant(dbus.Str(psk))) end
+  flags_zero(e, "preshared-key-flags", given)
+end
+
+--- A peer of the record: the stored peer with the same public key keeps its other keys; a new one has only the record's.
+fn peer_entry(olds: [dbus.Value], p: Peer, psk: string, given: bool): dbus.Value
+  let base = match array.find(olds, fn(o) text_at(Some(o), "public-key") == p.public_key end)
+    Some(o) => inner_entries(o)
+    None => []
+  end
+  dbus.Dict("s", "v", peer_fields(base, p, psk, given))
 end
 
 --- One preshared key of a stored peer, by its public key: the pairs of `GetSecrets`.
@@ -418,14 +444,28 @@ fn psk_for(pairs: [Psk], k: string): string
   option.unwrap_or(option.map(array.find(pairs, fn(x) x.peer_key == k end), fn(x) x.psk end), "")
 end
 
---- The `wireguard` setting, written whole: the private key, and each peer's preshared key from `pairs` (a secret that is
---- given in the record wins).
-fn wg_setting(w: WireGuard, private: string, pairs: [Psk]): dbus.Value
-  let peers = array.map(w.peers, fn(p) peer_dict(p, psk_for(pairs, p.public_key)) end)
-  let base = [u32_entry("listen-port", w.port), u32_entry("fwmark", w.fwmark), u32_entry("mtu", w.mtu),
-    (dbus.Str("peer-routes"), dbus.Variant(dbus.Bool(w.peer_routes))), (dbus.Str("peers"), dbus.Variant(dbus.Array("a\{sv}", peers)))]
-  let full = if private == "" then base else array.concat(base, [text_entry("private-key", private)]) end
-  dbus.Dict("s", "v", full)
+--- The fields of the `wireguard` setting that the record names: the ports, the mtu, peer routes and the peers. The private key is
+--- written when there is one, given or kept; the other entries of the setting (`private-key-flags`, unknown ones) stay.
+fn record_fields(old: [(dbus.Value, dbus.Value)], w: WireGuard, private: string, pairs: [Psk]): [(dbus.Value, dbus.Value)]
+  let olds = entry_list(old, "peers")
+  let peers = array.map(w.peers, fn(p) peer_entry(olds, p, if p.preshared_key != "" then p.preshared_key else psk_for(pairs, p.public_key) end, p.preshared_key != "") end)
+  let a = set_entry(old, "listen-port", dbus.Variant(dbus.UInt32(w.port)))
+  let b = set_entry(a, "fwmark", dbus.Variant(dbus.UInt32(w.fwmark)))
+  let c = set_entry(b, "mtu", dbus.Variant(dbus.UInt32(w.mtu)))
+  let d = set_entry(c, "peer-routes", dbus.Variant(dbus.Bool(w.peer_routes)))
+  let e = set_entry(d, "peers", dbus.Variant(dbus.Array("a\{sv}", peers)))
+  if private == "" then e else flags_zero(set_entry(e, "private-key", dbus.Variant(dbus.Str(private))), "private-key-flags", w.private_key != "") end
+end
+
+--- The `wireguard` setting of a connection, with the record written in (see `record_fields`). A new setting is made when there is none.
+fn record_setting(es: [(dbus.Value, dbus.Value)], w: WireGuard, private: string, pairs: [Psk]): [(dbus.Value, dbus.Value)]
+  let old = option.unwrap_or(option.map(array.find(es, fn(e) entry_is(e, "wireguard") end), fn(e) inner_entries(entry_value(e)) end), [])
+  let fields = dbus.Dict("s", "v", record_fields(old, w, private, pairs))
+  if array.any(es, fn(e) entry_is(e, "wireguard") end) then
+    array.map(es, fn(e) if entry_is(e, "wireguard") then replaced(e, fields) else e end end)
+  else
+    array.concat(es, [(dbus.Str("wireguard"), fields)])
+  end
 end
 
 --- The route table goes into `ipv4` and `ipv6`, where NetworkManager reads it; 0 drops it.
@@ -444,21 +484,23 @@ fn with_table(v: dbus.Value, table: int): dbus.Value
   end
 end
 
---- The settings dictionary with the IP settings of the record, the `wireguard` setting and the route table written in.
-fn write_settings(raw: dbus.Value, p: Profile, w: WireGuard, private: string, pairs: [Psk]): dbus.Value
+--- The settings dictionary with the record written in: the IP settings (`saved_ip`), the route table and the `wireguard` setting.
+--- Everything the record does not name stays as NetworkManager has it.
+fn write_settings(raw: dbus.Value, w: WireGuard, private: string, pairs: [Psk]): dbus.Value
   match dbus.unwrap(raw)
-    dbus.Dict(kt, vt, es) => dbus.Dict(kt, vt, array.map(wg_entries(settings_entries(es, p), w, private, pairs), fn(e) table_entry(e, w.table) end))
+    dbus.Dict(kt, vt, es) => dbus.Dict(kt, vt, record_setting(array.map(with_ips(raw, es, w), fn(e) table_entry(e, w.table) end), w, private, pairs))
     _ => raw
   end
 end
 
-fn wg_entries(es: [(dbus.Value, dbus.Value)], w: WireGuard, private: string, pairs: [Psk]): [(dbus.Value, dbus.Value)]
-  array.concat(array.filter(es, fn(e) not entry_is(e, "wireguard") end), [(dbus.Str("wireguard"), wg_setting(w, private, pairs))])
+fn with_ips(raw: dbus.Value, es: [(dbus.Value, dbus.Value)], w: WireGuard): [(dbus.Value, dbus.Value)]
+  let with_v4 = ip_setting(es, "ipv4", saved_ip(raw, "ipv4", w, false))
+  ip_setting(with_v4, "ipv6", saved_ip(raw, "ipv6", w, true))
 end
 
---- The settings of a new connection: its `connection` setting, not activated (`autoconnect` false).
-fn new_settings(name: string): dbus.Value
-  let conn = dbus.Dict("s", "v", [text_entry("id", name), text_entry("uuid", uuid_of(name)), text_entry("type", "wireguard"),
+--- The settings of a new connection: its `connection` setting, not activated (`autoconnect` false), with the given UUID.
+fn new_settings(name: string, uuid: string): dbus.Value
+  let conn = dbus.Dict("s", "v", [text_entry("id", name), text_entry("uuid", uuid), text_entry("type", "wireguard"),
     text_entry("interface-name", name), (dbus.Str("autoconnect"), dbus.Variant(dbus.Bool(false)))])
   dbus.Dict("s", "a\{sv}", [(dbus.Str("connection"), conn)])
 end
@@ -471,7 +513,16 @@ fn path_of(v: dbus.Value): string
   end
 end
 
---- Why a connection cannot be added, as the first problem; None when it may go on.
+--- The call guard's owners: one add at a time, and one save per connection.
+fn wg_add_owner(): string
+  "wireguard add"
+end
+
+fn wg_save_owner(id: string): string
+  "wireguard save {id}"
+end
+
+--- Why a connection cannot be added, as the first problem; None when it may go on. A saved connection of the same name is refused.
 fn refused_as_new(w: WireGuard): Option[Problem]
   let faults = check_wireguard(w)
   if not available() then
@@ -480,23 +531,59 @@ fn refused_as_new(w: WireGuard): Option[Problem]
     Some(problem(Invalid, "private_key: is missing"))
   elseif len(faults) > 0 then
     Some(problem(Invalid, "{faults[0].field}: {faults[0].text}"))
+  elseif array.any(saved, fn(s) s.name == w.name end) then
+    Some(problem(Refused, "the connection {w.name} exists already"))
+  elseif array.any(calls, fn(c) c.owner == wg_add_owner() end) then
+    Some(problem(Canceled, "another add of a WireGuard connection is open"))
   else
     None
   end
 end
 
-fn added(res: Result[[dbus.Value], dbus.Error], callback: fn(Result[string, Problem]) -> ())
-  match res
-    Ok(vs) => callback(Ok(if len(vs) > 0 then path_of(vs[0]) else "" end))
-    Err(e) => callback(Err(refusal(e, "adding the connection")))
-  end
-end
-
---- Adds a WireGuard connection (not activated) and gives its id, the settings path. A name that is taken is refused.
+--- Adds a WireGuard connection (not activated) and gives its id, the settings path. A name that is taken is refused; a second
+--- add while one is open is `Canceled`. NetworkManager leaving gives `Missing`. The callback runs once.
 pub fn add_wireguard(w: WireGuard, callback: fn(Result[string, Problem]) -> ()): ()
   match refused_as_new(w)
     Some(p) => callback(Err(p))
-    None => dbus.call(settings_at(), "AddConnection", [write_settings(new_settings(w.name), wg_profile("", w.name, w), w, w.private_key, [])], fn(res) added(res, callback) end)
+    None => match wg_uuid()
+      Ok(uuid) => add_open(w, uuid, callback)
+      Err(p) => callback(Err(p))
+    end
+  end
+end
+
+--- The call of an add is open until NetworkManager answers; its callback gets the refusal that ends it.
+fn add_open(w: WireGuard, uuid: string, callback: fn(Result[string, Problem]) -> ())
+  let token = open_call(wg_add_owner(), true, false, w.name, fn(r) add_ended(r, callback) end)
+  dbus.call(settings_at(), "AddConnection", [write_settings(new_settings(w.name, uuid), w, w.private_key, [])], fn(res) added(res, token, callback) end)
+end
+
+fn add_ended(r: Result[(), Problem], callback: fn(Result[string, Problem]) -> ())
+  match r
+    Ok(_) => ()
+    Err(p) => callback(Err(p))
+  end
+end
+
+fn added(res: Result[[dbus.Value], dbus.Error], token: int, callback: fn(Result[string, Problem]) -> ())
+  if call_open(token) then
+    match res
+      Ok(vs) => added_ok(token, if len(vs) > 0 then path_of(vs[0]) else "" end, callback)
+      Err(e) => answer_call(token, Err(refusal(e, "adding the connection")))
+    end
+  end
+end
+
+fn added_ok(token: int, path: string, callback: fn(Result[string, Problem]) -> ())
+  drop_call(token)
+  callback(Ok(path))
+end
+
+--- A new UUID from the kernel, as NetworkManager wants one for a connection.
+fn wg_uuid(): Result[string, Problem]
+  match fs.read("/proc/sys/kernel/random/uuid")
+    Ok(t) => Ok(str.trim(t))
+    Err(e) => Err(problem(Refused, "no new connection id: {e}"))
   end
 end
 
@@ -540,12 +627,14 @@ fn psk_of_item(item: dbus.Value): Psk
   {peer_key = text_at(Some(item), "public-key"), psk = text_at(Some(item), "preshared-key")}
 end
 
---- The refusals of a save before any call: NetworkManager must be there, the connection must be down (its addresses, DNS and
---- routes may not change under it), and the record must keep the rules.
+--- The refusals of a save before any call: NetworkManager must be there, a save of this connection that is open is `Canceled`,
+--- the connection must be down (its addresses, DNS and routes may not change under it), and the record must keep the rules.
 fn wg_save_refused(id: string, w: WireGuard): Option[Problem]
   let faults = check_wireguard(w)
   if not available() then
     Some(missing())
+  elseif array.any(calls, fn(c) c.owner == wg_save_owner(id) end) then
+    Some(problem(Canceled, "another save of this connection is open"))
   elseif option.is_some(active_of(id)) then
     Some(problem(Refused, "the connection is up: take it down to change it"))
   elseif len(faults) > 0 then
@@ -555,50 +644,56 @@ fn wg_save_refused(id: string, w: WireGuard): Option[Problem]
   end
 end
 
---- Saves a WireGuard connection: its IP settings, DNS, route table and MTU, and the `wireguard` setting written whole. An empty
---- secret keeps the stored one: `GetSecrets` gives the stored ones, which go into the arguments of `Update` only. Not activated.
+--- Saves a WireGuard connection. The stored connection is the base: the IP settings get the record's addresses, DNS and search
+--- domains, the `wireguard` setting gets the record's fields, and each peer found again by its public key keeps its other keys.
+--- An empty secret keeps the stored one (`GetSecrets` gives the stored ones; they go into the arguments of `Update` only), so a
+--- preshared key is removed only by removing its peer, and a changed public key needs its preshared key again. A given secret
+--- gets flags 0. Not activated. The callback runs once.
 pub fn save_wireguard(id: string, w: WireGuard, callback: fn(Result[(), Problem]) -> ()): ()
   match wg_save_refused(id, w)
     Some(p) => callback(Err(p))
-    None => dbus.call(conn_at(id), "GetSettings", [], fn(res) save_read(res, id, w, callback) end)
+    None => save_open(id, w, callback)
   end
 end
 
-fn save_read(res: Result[[dbus.Value], dbus.Error], id: string, w: WireGuard, callback: fn(Result[(), Problem]) -> ())
-  match res
-    Ok(vs) => save_raw(vs, id, w, callback)
-    Err(e) => callback(Err(refusal(e, "reading the connection")))
+fn save_open(id: string, w: WireGuard, callback: fn(Result[(), Problem]) -> ())
+  let token = open_call(wg_save_owner(id), true, false, id, callback)
+  dbus.call(conn_at(id), "GetSettings", [], fn(res) save_read(res, token, id, w) end)
+end
+
+fn save_read(res: Result[[dbus.Value], dbus.Error], token: int, id: string, w: WireGuard)
+  if call_open(token) then
+    match res
+      Ok(vs) => if len(vs) > 0 then save_raw(vs[0], token, id, w) else answer_call(token, Err(problem(NotFound, "the connection has no settings"))) end
+      Err(e) => answer_call(token, Err(refusal(e, "reading the connection")))
+    end
   end
 end
 
-fn save_raw(vs: [dbus.Value], id: string, w: WireGuard, callback: fn(Result[(), Problem]) -> ())
-  if len(vs) == 0 then
-    callback(Err(problem(NotFound, "the connection has no settings")))
-  else
-    dbus.call(conn_at(id), "GetSecrets", [dbus.Str("wireguard")], fn(sres) save_secrets(sres, vs[0], id, w, callback) end)
+fn save_raw(raw: dbus.Value, token: int, id: string, w: WireGuard)
+  dbus.call(conn_at(id), "GetSecrets", [dbus.Str("wireguard")], fn(sres) save_secrets(sres, raw, token, id, w) end)
+end
+
+fn save_secrets(sres: Result[[dbus.Value], dbus.Error], raw: dbus.Value, token: int, id: string, w: WireGuard)
+  if call_open(token) then
+    match sres
+      Ok(vs) => write_saved(if len(vs) > 0 then vs[0] else dbus.Dict("s", "a\{sv}", []) end, raw, token, id, w)
+      Err(e) => answer_call(token, Err(refusal(e, "reading the secrets")))
+    end
   end
 end
 
-fn save_secrets(sres: Result[[dbus.Value], dbus.Error], raw: dbus.Value, id: string, w: WireGuard, callback: fn(Result[(), Problem]) -> ())
-  match sres
-    Ok(vs) => write_saved(if len(vs) > 0 then vs[0] else dbus.Dict("s", "a\{sv}", []) end, raw, id, w, callback)
-    Err(e) => callback(Err(refusal(e, "reading the secrets")))
-  end
-end
-
-fn write_saved(secrets: dbus.Value, raw: dbus.Value, id: string, w: WireGuard, callback: fn(Result[(), Problem]) -> ())
+fn write_saved(secrets: dbus.Value, raw: dbus.Value, token: int, id: string, w: WireGuard)
   let stored = dbus.get(secrets, "wireguard")
   let private = if w.private_key != "" then w.private_key else text_at(stored, "private-key") end
   let pairs = array.map(items_of(stored, "peers"), fn(item) psk_of_item(item) end)
-  let name = text_at(dbus.get(raw, "connection"), "id")
-  let settings = write_settings(raw, wg_profile(id, name, w), w, private, pairs)
-  dbus.call(conn_at(id), "Update", [settings], fn(res) wg_saved(res, callback) end)
+  dbus.call(conn_at(id), "Update", [write_settings(raw, w, private, pairs)], fn(res) wg_saved(res, token) end)
 end
 
-fn wg_saved(res: Result[[dbus.Value], dbus.Error], callback: fn(Result[(), Problem]) -> ())
+fn wg_saved(res: Result[[dbus.Value], dbus.Error], token: int)
   match res
-    Ok(_) => callback(Ok(()))
-    Err(e) => callback(Err(refusal(e, "saving the connection")))
+    Ok(_) => answer_call(token, Ok(()))
+    Err(e) => answer_call(token, Err(refusal(e, "saving the connection")))
   end
 end
 
@@ -778,4 +873,58 @@ test "check_wireguard: a kept private key is no fault, a bad port or key is one,
   assert(array.map(check_wireguard(bad), fn(f) f.field end) == ["private_key", "port"])
   let prefix = {w with addresses = [{address = "10.8.0.2", prefix = 33}], dns = ["corp.example"]}
   assert(array.map(check_wireguard(prefix), fn(f) f.field end) == ["addresses.1", "dns.1"])
+end
+
+test "a file with CRLF line ends reads like one with LF: no value keeps a CR"
+  let text = str.join(["[Interface]", "PrivateKey={sample_key()}", "Address=10.8.0.2/24", "[Peer]", "PublicKey={other_key()}", ""], "\u{d}\n")
+  let w = result.unwrap(wireguard_from(text))
+  assert(w.private_key == sample_key() and len(w.addresses) == 1 and len(w.peers) == 1 and w.peers[0].public_key == other_key())
+  assert(wg_text("[Interface]\u{d}\nListenPort=51820\u{d}\nDNS=corp.example\u{d}\n") == "ok  0 0")
+end
+
+test "the UUID of a new connection is the kernel's: 36 characters in five groups, and another one each time"
+  let a = option.unwrap_or(result.ok(wg_uuid()), "")
+  let b = option.unwrap_or(result.ok(wg_uuid()), "")
+  assert(str.len(a) == 36 and str.slice(a, 8, 9) == "-" and str.slice(a, 13, 14) == "-" and str.slice(a, 18, 19) == "-" and str.slice(a, 23, 24) == "-")
+  assert(a != b)
+end
+
+fn stored_settings(): dbus.Value
+  let route = dbus.Dict("s", "v", [(dbus.Str("dest"), dbus.Variant(dbus.Str("10.9.0.0"))), (dbus.Str("prefix"), dbus.Variant(dbus.UInt32(16)))])
+  let addr = dbus.Dict("s", "v", [(dbus.Str("address"), dbus.Variant(dbus.Str("10.8.0.2"))), (dbus.Str("prefix"), dbus.Variant(dbus.UInt32(24)))])
+  let ip4 = dbus.Dict("s", "v", [(dbus.Str("method"), dbus.Variant(dbus.Str("manual"))),
+    (dbus.Str("address-data"), dbus.Variant(dbus.Array("a\{sv}", [addr]))), (dbus.Str("gateway"), dbus.Variant(dbus.Str("10.8.0.1"))),
+    (dbus.Str("route-data"), dbus.Variant(dbus.Array("a\{sv}", [route]))), (dbus.Str("ignore-auto-dns"), dbus.Variant(dbus.Bool(true)))])
+  let ip6 = dbus.Dict("s", "v", [(dbus.Str("method"), dbus.Variant(dbus.Str("auto")))])
+  let peer = dbus.Dict("s", "v", [text_entry("public-key", other_key()), text_entry("endpoint", "vpn.example.org:51820"),
+    text_entry("preshared-key", sample_key()), (dbus.Str("preshared-key-flags"), dbus.Variant(dbus.UInt32(1))), (dbus.Str("allowed-ips"), dbus.Variant(dbus.Array("s", [dbus.Str("10.0.0.0/8")])))])
+  let wg = dbus.Dict("s", "v", [(dbus.Str("listen-port"), dbus.Variant(dbus.UInt32(51820))), (dbus.Str("private-key-flags"), dbus.Variant(dbus.UInt32(1))),
+    text_entry("x-unknown", "kept"), (dbus.Str("peers"), dbus.Variant(dbus.Array("a\{sv}", [peer])))])
+  dbus.Dict("s", "a\{sv}", [(dbus.Str("connection"), dbus.Dict("s", "v", [text_entry("id", "wg0"), text_entry("type", "wireguard")])),
+    (dbus.Str("ipv4"), ip4), (dbus.Str("ipv6"), ip6), (dbus.Str("wireguard"), wg)])
+end
+
+test "a save starts from the stored connection: a static route, a gateway, IPv6 auto, an unknown field and the flags stay"
+  let raw = stored_settings()
+  let w = {wireguard_of("/x", raw) with port = 51821}
+  let out = write_settings(raw, w, "", [{peer_key = other_key(), psk = sample_key()}])
+  assert(text_at(dbus.get(out, "ipv4"), "gateway") == "10.8.0.1")
+  assert(len(items_of(dbus.get(out, "ipv4"), "route-data")) == 1 and text_at(dbus.get(out, "ipv4"), "method") == "manual")
+  assert(text_at(dbus.get(out, "ipv6"), "method") == "auto")
+  assert(bool_of(dbus.get(out, "ipv4"), "ignore-auto-dns"))
+  assert(option.unwrap_or(int_of(dbus.get(out, "wireguard"), "listen-port"), 0) == 51821)
+  assert(text_at(dbus.get(out, "wireguard"), "x-unknown") == "kept")
+  assert(option.unwrap_or(int_of(dbus.get(out, "wireguard"), "private-key-flags"), 9) == 1)
+  let p = items_of(dbus.get(out, "wireguard"), "peers")
+  assert(len(p) == 1 and option.unwrap_or(int_of(Some(p[0]), "preshared-key-flags"), 9) == 1)
+  assert(text_at(Some(p[0]), "endpoint") == "vpn.example.org:51820")
+end
+
+test "a save that gives a secret writes it with flags 0, and an address taken away turns IPv4 off"
+  let raw = stored_settings()
+  let w = {wireguard_of("/x", raw) with addresses = [], dns = [], private_key = sample_key()}
+  let out = write_settings(raw, w, sample_key(), [])
+  assert(text_at(dbus.get(out, "ipv4"), "method") == "disabled")
+  assert(text_at(dbus.get(out, "wireguard"), "private-key") == sample_key())
+  assert(option.unwrap_or(int_of(dbus.get(out, "wireguard"), "private-key-flags"), 9) == 0)
 end
