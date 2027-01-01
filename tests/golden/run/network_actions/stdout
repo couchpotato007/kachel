@@ -1,7 +1,7 @@
 before start Shop err Missing [NetworkManager is not on the bus]
 before start available false
 short Shop err Password [the password needs at least 8 characters]
-enterprise Office err Unsupported [needs a user name, which is not supported]
+enterprise Office err Unsupported [needs a user name: use join_enterprise]
 old Old err Unsupported [its encryption is too old]
 unknown Nope err NotFound [no network named Nope around]
 wired Shop err NoAdapter [no Wi-Fi adapter]

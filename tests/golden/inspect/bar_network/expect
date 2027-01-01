@@ -10,13 +10,13 @@ step:opened #network-row-Home bounds.h = 26
 step:opened #network-state-Home props.text = "Connected"
 step:opened #network-bars-Home props.paint[0].Shader.params.bars = 3
 step:opened #network-lock-Home bounds.w = 10
-# Cafe is known and not connected: no state text, and its "..." part is there. Office is enterprise and unknown: "Not supported",
+# Cafe is known and not connected: no state text, and its "..." part is there. Office is enterprise and unknown: no state text (#327),
 # and no "..." part. Neighbour is unknown and secured: its lock is there, and it has the fewest bars.
 step:opened #network-state-Cafe . = absent
 step:opened #network-more-Cafe-label props.text = "…"
 step:opened #network-bars-Cafe props.paint[0].Shader.params.bars = 3
 step:opened #network-lock-Cafe . = absent
-step:opened #network-state-Office props.text = "Not supported"
+step:opened #network-state-Office . = absent
 step:opened #network-more-Office . = absent
 step:opened #network-bars-Office props.paint[0].Shader.params.bars = 3
 # An unknown network that is no enterprise one says nothing at its right (review of #301: it was "Not supported").
@@ -146,9 +146,9 @@ step:net_page_tree #network-state-Cafe . = absent
 step:net_page_tree #vpn-state-Work props.text = "Off"
 
 # Review point 1: a network that is not saved and not an enterprise one says nothing at its right: Neighbour has no state text,
-# Office (enterprise, not saved) still says "Not supported", and Cafe after its forget (not saved, open) says nothing.
+# Office (enterprise, not saved) says nothing either, since it can be joined (#327), and Cafe after its forget (not saved, open) says nothing.
 step:opened #network-state-Neighbour . = absent
-step:opened #network-state-Office props.text = "Not supported"
+step:opened #network-state-Office . = absent
 step:net_page_tree #network-state-Cafe . = absent
 # Review point 4: the "..." of Home (known, not connected) opens its line and connects nothing: no ActivateConnection is added.
 step:before_more_home_log . [4] = absent

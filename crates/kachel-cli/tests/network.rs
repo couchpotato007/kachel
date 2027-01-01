@@ -367,7 +367,7 @@ end
          wired join err NoAdapter [no Wi-Fi adapter]\n\
          wired connect err NoAdapter [no Wi-Fi adapter]\n\
          unknown err NotFound [no saved network named Unknown]\n\
-         office err Unsupported [needs a user name, which is not supported]\n\
+         office err Unsupported [needs a user name: use join_enterprise]\n\
          done\n",
         |log| {
             assert!(sent(log, "AddAndActivateConnection").is_empty(), "no join is sent: {log:?}");

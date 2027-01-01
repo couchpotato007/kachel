@@ -51,7 +51,7 @@ cancel3: inspect --socket {socket} --json click surface=panel-1 node=#network-jo
 cancel_tree: inspect --socket {socket} --json tree surface=panel-1
 cancel_state: inspect --socket {socket} --json state.get path=main
 cancel_log: inspect --socket {socket} --json fake.log service=dbus match=AddAndActivateConnection
-# Office is enterprise and not joined: a click says why, below its row, and opens no line.
+# Office is enterprise and not joined: a click opens its login line (#327).
 pick4: inspect --socket {socket} --json click surface=panel-1 node=#network-row-Office
 office_tree: inspect --socket {socket} --json tree surface=panel-1
 # Cabin again: Connect, then Cancel before NetworkManager answers (50 ms). The late answer deletes its connection, and its

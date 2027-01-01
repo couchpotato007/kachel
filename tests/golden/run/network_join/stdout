@@ -19,7 +19,7 @@ problem none
 joining none
 join Shop err the password needs at least 8 characters
 join Shop err the password is longer than 64 characters
-join Office err needs a user name, which is not supported
+join Office err needs a user name: use join_enterprise
 join Old err its encryption is too old
 join Owe ok
 cancel after answer, joining none

@@ -2175,7 +2175,7 @@ component NetworkRow({net})
   derived joining_here = network_joining_is(net.name)
   derived line_open = not net.known and not net.connected and join_open(net.name)
   derived problem = if network_note_name == net.name and network_note != "" then network_note else network_problem_text(net.name) end
-  derived shown = if net.connected then "Connected" elseif net.joining or joining_here then "Joining" elseif not net.supported and not net.known then "Not supported" else "" end
+  derived shown = if net.connected then "Connected" elseif net.joining or joining_here then "Joining" elseif not net.supported and not net.enterprise and not net.known then "Not supported" else "" end
   Column { align_self = Stretch, gap = 2px,
     Row {
       id = "network-row-{net.name}", height = pix(26), align = Center, align_self = Stretch, padding_x = 8px, gap = 8px, radius = 4px,
