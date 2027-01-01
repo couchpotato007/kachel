@@ -1,0 +1,129 @@
+{
+ "services": {
+  "org.freedesktop.timedate1": {
+   "bus": "system",
+   "objects": {
+    "/org/freedesktop/timedate1": {
+     "org.freedesktop.timedate1": {
+      "properties": {
+       "Timezone": {
+        "Str": "Europe/Berlin"
+       },
+       "CanNTP": {
+        "Bool": true
+       },
+       "NTP": {
+        "Bool": false
+       },
+       "NTPSynchronized": {
+        "Bool": false
+       }
+      },
+      "methods": {
+       "SetTimezone": {
+        "answer": []
+       },
+       "SetNTP": {
+        "answer": []
+       },
+       "ListTimezones": {
+        "answer": [
+         {
+          "Array": [
+           "s",
+           [
+            {
+             "Str": "Asia/Tokyo"
+            },
+            {
+             "Str": "Europe/Berlin"
+            }
+           ]
+          ]
+         }
+        ]
+       }
+      }
+     }
+    }
+   }
+  },
+  "org.freedesktop.locale1": {
+   "bus": "system",
+   "objects": {
+    "/org/freedesktop/locale1": {
+     "org.freedesktop.locale1": {
+      "properties": {
+       "Locale": {
+        "Array": [
+         "s",
+         [
+          {
+           "Str": "LANG=de_DE.UTF-8"
+          },
+          {
+           "Str": "LC_TIME=de_DE.UTF-8"
+          }
+         ]
+        ]
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ "events": [
+  {
+   "after_ms": 300,
+   "set": {
+    "service": "org.freedesktop.timedate1",
+    "path": "/org/freedesktop/timedate1",
+    "interface": "org.freedesktop.timedate1",
+    "name": "Timezone",
+    "value": {
+     "Str": "Asia/Tokyo"
+    }
+   }
+  },
+  {
+   "after_ms": 300,
+   "set": {
+    "service": "org.freedesktop.timedate1",
+    "path": "/org/freedesktop/timedate1",
+    "interface": "org.freedesktop.timedate1",
+    "name": "NTP",
+    "value": {
+     "Bool": true
+    }
+   }
+  },
+  {
+   "after_ms": 300,
+   "signal": {
+    "service": "org.freedesktop.timedate1",
+    "path": "/org/freedesktop/timedate1",
+    "interface": "org.freedesktop.DBus.Properties",
+    "name": "PropertiesChanged",
+    "args": [
+     {
+      "Str": "org.freedesktop.timedate1"
+     },
+     {
+      "Dict": [
+       "s",
+       "v",
+       []
+      ]
+     },
+     {
+      "Array": [
+       "s",
+       []
+      ]
+     }
+    ]
+   }
+  }
+ ]
+}

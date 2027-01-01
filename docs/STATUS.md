@@ -961,6 +961,7 @@ Integration branch `m16-system-services`, one ticket after another.
     sample bar 296 ms (end of M16 477, M15 284), reload 152 ms (270, 200), at rest 173 MB (204, 164). A new built-in package that the program does not import
     costs nothing.
   - #338 is done (branch `m17-338`): the clock follows the zone of the system (ADR 0025, "Built (#338)"): without `TZ` the zone of `/etc/localtime` is used, and a change of it reaches every shown time while the run goes on. `TZ` comes first; the guide `docs/guides/services.md` says how it is now.
+  - #353 is done (branch `m17-353`): `kachel/region` reads and changes the time zone and the network time (systemd's `timedate1`), and reads the language and the formats (`locale1`); a zone that the NixOS configuration sets is `Fixed` without a call (ADR 0121, "Built (#353)"). The guide is `docs/guides/region.md`, the sample bar shows the zone in the clock's date tooltip. Not checked on real hardware: a real zone change, a real polkit question, a real NixOS refusal text.
   - #344 is done (branch `m17-344`, ADR 0121 "Built (#344)", proposed): `kachel/system` is built in: `cpu(every)` and `memory(every)` are sources, measured
     on a thread of their own only while a reader is there. The control panel shows "CPU … RAM …" beside the Sound heading. Guide `docs/guides/system.md`;
     golden `inspect/system` on both backends. Measured: 50 ms of CPU in 30 s with a reader at one second, none without one.
