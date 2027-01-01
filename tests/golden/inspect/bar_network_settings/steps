@@ -1,0 +1,16 @@
+# The two settings of the details (#333) on the cable of bar_network_cable: "Connect automatically" and "Metered" are saved with the
+# profile as it was read, each with its one change; the fake applies no Update, so the next read shows the profile as it was.
+ready: inspect --socket {socket} --json wait
+open: inspect --socket {socket} click surface=bar-DP-1 node=#network-button
+a_open: inspect --socket {socket} clock.advance by=300
+toggle: inspect --socket {socket} click surface=panel-1 node=#network-details-toggle
+a_toggle: inspect --socket {socket} clock.advance by=300
+shown: inspect --socket {socket} --json tree surface=panel-1
+click_auto: inspect --socket {socket} click surface=panel-1 node=#network-autoconnect
+a_auto: inspect --socket {socket} clock.advance by=300
+auto_tree: inspect --socket {socket} --json tree surface=panel-1
+auto_log: inspect --socket {socket} --json fake.log service=dbus match="method":"Update"
+click_metered: inspect --socket {socket} click surface=panel-1 node=#network-metered
+a_metered: inspect --socket {socket} clock.advance by=300
+metered_tree: inspect --socket {socket} --json tree surface=panel-1
+metered_log: inspect --socket {socket} --json fake.log service=dbus match="method":"Update"

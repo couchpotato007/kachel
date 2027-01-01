@@ -1450,7 +1450,8 @@ component NetworkDetails({})
       end,
     },
     if network_details and network_dns_loaded_now() then
-      NetworkDns {}
+      NetworkDns {},
+      NetworkSettingsRows {},
     end,
   }
 end
@@ -1560,12 +1561,11 @@ fn network_dns_with(p: network.Profile, text: string, only: bool): network.Profi
   let servers = array.filter(array.map(str.split(text, ","), fn(s) str.trim(s) end), fn(s) s != "" end)
   let v4 = array.filter(servers, fn(s) not network_dns_v6(p, s) end)
   let v6 = array.filter(servers, fn(s) network_dns_v6(p, s) end)
-  {id = p.id, name = p.name, kind = p.kind,
+  {p with
     ipv4 = {method = p.ipv4.method, addresses = p.ipv4.addresses, gateway = p.ipv4.gateway, dns = v4, search = p.ipv4.search,
       routes = p.ipv4.routes, ignore_auto_dns = only, ignore_auto_routes = p.ipv4.ignore_auto_routes},
     ipv6 = {method = p.ipv6.method, addresses = p.ipv6.addresses, gateway = p.ipv6.gateway, dns = v6, search = p.ipv6.search,
-      routes = p.ipv6.routes, ignore_auto_dns = only6, ignore_auto_routes = p.ipv6.ignore_auto_routes},
-    mtu = p.mtu, access = p.access, stamp = p.stamp}
+      routes = p.ipv6.routes, ignore_auto_dns = only6, ignore_auto_routes = p.ipv6.ignore_auto_routes}}
 end
 
 --- The first fault of a DNS server, as one line; "" for none. Shown under the field while typing.
@@ -1702,6 +1702,68 @@ component NetworkTrial({})
     if problem != "" then
       Text { id = "network-trial-problem", text = problem, size = 12px, color = theme.colors.urgent ~ theme.glide,
         max_width = pix(control_inner_w), min_width = 0px, shrink = 1 }
+    end,
+  }
+end
+
+--- The two settings of the connection (#333): the change of one field is saved with the profile as it was read, so the typed DNS
+--- text is not written. "Metered" cycles through Guess, Yes and No, since it has three values.
+fn network_setting_save(p: network.Profile)
+  network_dns_problem = ""
+  network_dns_note = ""
+  let path = network_dns_path
+  network.save_profile(p, fn(r) network_dns_saved(path, r) end)
+end
+
+fn network_autoconnect_press()
+  match network_dns_profile
+    Some(p) => network_setting_save({p with autoconnect = not p.autoconnect})
+    None => network_dns_failed(network_dns_path, "")
+  end
+end
+
+fn network_metered_next(m: network.Metered): network.Metered
+  match m
+    network.Guess => network.Yes
+    network.Yes => network.No
+    network.No => network.Guess
+  end
+end
+
+fn network_metered_press()
+  match network_dns_profile
+    Some(p) => network_setting_save({p with metered = network_metered_next(p.metered)})
+    None => network_dns_failed(network_dns_path, "")
+  end
+end
+
+fn network_metered_text(m: network.Metered): string
+  match m
+    network.Guess => "Guess"
+    network.Yes => "Yes"
+    network.No => "No"
+  end
+end
+
+--- The rows "Connect automatically" (On or Off) and "Metered" of the details, shown when the connection may be changed.
+component NetworkSettingsRows({})
+  derived reason = network_dns_reason()
+  derived auto = option.unwrap_or(option.map(network_dns_profile, fn(p) p.autoconnect end), true)
+  derived metered = option.unwrap_or(option.map(network_dns_profile, fn(p) network_metered_text(p.metered) end), "Guess")
+  Column { id = "network-settings", gap = 6px, align_self = Stretch,
+    if reason == "" then
+      Row { gap = 6px, align = Center,
+        Text { id = "network-autoconnect-title", text = "Connect automatically", size = 12px, color = theme.colors.text ~ theme.glide },
+        ControlButton { id = "network-autoconnect", label = if auto then "On" else "Off" end, w = 64, asking = false,
+          press = fn() network_autoconnect_press() end },
+      },
+    end,
+    if reason == "" then
+      Row { gap = 6px, align = Center,
+        Text { id = "network-metered-title", text = "Metered", size = 12px, color = theme.colors.text ~ theme.glide },
+        ControlButton { id = "network-metered", label = metered, w = 64, asking = false,
+          press = fn() network_metered_press() end },
+      },
     end,
   }
 end

@@ -1,0 +1,849 @@
+{
+ "services": {
+  "org.freedesktop.NetworkManager": {
+   "bus": "system",
+   "objects": {
+    "/org/freedesktop/NetworkManager": {
+     "org.freedesktop.NetworkManager": {
+      "properties": {
+       "Devices": {
+        "Array": [
+         "o",
+         []
+        ]
+       }
+      },
+      "methods": {
+       "GetPermissions": {
+        "answer": [
+         {
+          "Dict": [
+           "s",
+           "s",
+           [
+            [
+             {
+              "Str": "org.freedesktop.NetworkManager.settings.modify.system"
+             },
+             {
+              "Str": "yes"
+             }
+            ],
+            [
+             {
+              "Str": "org.freedesktop.NetworkManager.settings.modify.own"
+             },
+             {
+              "Str": "yes"
+             }
+            ]
+           ]
+          ]
+         }
+        ]
+       }
+      }
+     },
+     "org.freedesktop.DBus.Properties": {
+      "methods": {}
+     }
+    },
+    "/org/freedesktop/NetworkManager/Settings": {
+     "org.freedesktop.NetworkManager.Settings": {
+      "properties": {
+       "Connections": {
+        "Array": [
+         "o",
+         [
+          {
+           "Path": "/org/freedesktop/NetworkManager/Settings/7"
+          },
+          {
+           "Path": "/org/freedesktop/NetworkManager/Settings/8"
+          },
+          {
+           "Path": "/org/freedesktop/NetworkManager/Settings/9"
+          },
+          {
+           "Path": "/org/freedesktop/NetworkManager/Settings/10"
+          }
+         ]
+        ]
+       }
+      },
+      "methods": {
+       "AddConnection": {
+        "answer": [
+         {
+          "Path": "/org/freedesktop/NetworkManager/Settings/11"
+         }
+        ],
+        "after_ms": 50
+       }
+      }
+     }
+    },
+    "/org/freedesktop/NetworkManager/Settings/7": {
+     "org.freedesktop.NetworkManager.Settings.Connection": {
+      "properties": {
+       "Flags": {
+        "UInt32": 0
+       }
+      },
+      "methods": {
+       "GetSettings": {
+        "answer": [
+         {
+          "Dict": [
+           "s",
+           "a{sv}",
+           [
+            [
+             {
+              "Str": "connection"
+             },
+             {
+              "Dict": [
+               "s",
+               "v",
+               [
+                [
+                 {
+                  "Str": "type"
+                 },
+                 {
+                  "Variant": {
+                   "Str": "802-3-ethernet"
+                  }
+                 }
+                ],
+                [
+                 {
+                  "Str": "id"
+                 },
+                 {
+                  "Variant": {
+                   "Str": "Cable"
+                  }
+                 }
+                ],
+                [
+                 {
+                  "Str": "permissions"
+                 },
+                 {
+                  "Variant": {
+                   "Array": [
+                    "s",
+                    [
+                     {
+                      "Str": "user:dev"
+                     }
+                    ]
+                   ]
+                  }
+                 }
+                ]
+               ]
+              ]
+             }
+            ],
+            [
+             {
+              "Str": "802-3-ethernet"
+             },
+             {
+              "Dict": [
+               "s",
+               "v",
+               [
+                [
+                 {
+                  "Str": "mtu"
+                 },
+                 {
+                  "Variant": {
+                   "UInt32": 1500
+                  }
+                 }
+                ]
+               ]
+              ]
+             }
+            ],
+            [
+             {
+              "Str": "ipv4"
+             },
+             {
+              "Dict": [
+               "s",
+               "v",
+               [
+                [
+                 {
+                  "Str": "method"
+                 },
+                 {
+                  "Variant": {
+                   "Str": "manual"
+                  }
+                 }
+                ],
+                [
+                 {
+                  "Str": "address-data"
+                 },
+                 {
+                  "Variant": {
+                   "Array": [
+                    "a{sv}",
+                    [
+                     {
+                      "Dict": [
+                       "s",
+                       "v",
+                       [
+                        [
+                         {
+                          "Str": "address"
+                         },
+                         {
+                          "Variant": {
+                           "Str": "192.168.1.5"
+                          }
+                         }
+                        ],
+                        [
+                         {
+                          "Str": "prefix"
+                         },
+                         {
+                          "Variant": {
+                           "UInt32": 24
+                          }
+                         }
+                        ]
+                       ]
+                      ]
+                     }
+                    ]
+                   ]
+                  }
+                 }
+                ],
+                [
+                 {
+                  "Str": "gateway"
+                 },
+                 {
+                  "Variant": {
+                   "Str": "192.168.1.1"
+                  }
+                 }
+                ],
+                [
+                 {
+                  "Str": "dns-data"
+                 },
+                 {
+                  "Variant": {
+                   "Array": [
+                    "s",
+                    [
+                     {
+                      "Str": "1.1.1.1"
+                     }
+                    ]
+                   ]
+                  }
+                 }
+                ],
+                [
+                 {
+                  "Str": "dns-search"
+                 },
+                 {
+                  "Variant": {
+                   "Array": [
+                    "s",
+                    [
+                     {
+                      "Str": "example.com"
+                     }
+                    ]
+                   ]
+                  }
+                 }
+                ],
+                [
+                 {
+                  "Str": "route-data"
+                 },
+                 {
+                  "Variant": {
+                   "Array": [
+                    "a{sv}",
+                    [
+                     {
+                      "Dict": [
+                       "s",
+                       "v",
+                       [
+                        [
+                         {
+                          "Str": "dest"
+                         },
+                         {
+                          "Variant": {
+                           "Str": "10.0.0.0"
+                          }
+                         }
+                        ],
+                        [
+                         {
+                          "Str": "prefix"
+                         },
+                         {
+                          "Variant": {
+                           "UInt32": 8
+                          }
+                         }
+                        ],
+                        [
+                         {
+                          "Str": "next-hop"
+                         },
+                         {
+                          "Variant": {
+                           "Str": "192.168.1.1"
+                          }
+                         }
+                        ],
+                        [
+                         {
+                          "Str": "metric"
+                         },
+                         {
+                          "Variant": {
+                           "UInt32": 100
+                          }
+                         }
+                        ]
+                       ]
+                      ]
+                     }
+                    ]
+                   ]
+                  }
+                 }
+                ]
+               ]
+              ]
+             }
+            ]
+           ]
+          ]
+         }
+        ]
+       },
+       "Update": {
+        "answer": []
+       },
+       "Delete": {
+        "answer": []
+       }
+      }
+     }
+    },
+    "/org/freedesktop/NetworkManager/Settings/8": {
+     "org.freedesktop.NetworkManager.Settings.Connection": {
+      "properties": {
+       "Flags": {
+        "UInt32": 8
+       }
+      },
+      "methods": {
+       "GetSettings": {
+        "answer": [
+         {
+          "Dict": [
+           "s",
+           "a{sv}",
+           [
+            [
+             {
+              "Str": "connection"
+             },
+             {
+              "Dict": [
+               "s",
+               "v",
+               [
+                [
+                 {
+                  "Str": "type"
+                 },
+                 {
+                  "Variant": {
+                   "Str": "802-3-ethernet"
+                  }
+                 }
+                ],
+                [
+                 {
+                  "Str": "id"
+                 },
+                 {
+                  "Variant": {
+                   "Str": "Cable"
+                  }
+                 }
+                ],
+                [
+                 {
+                  "Str": "permissions"
+                 },
+                 {
+                  "Variant": {
+                   "Array": [
+                    "s",
+                    [
+                     {
+                      "Str": "user:dev"
+                     }
+                    ]
+                   ]
+                  }
+                 }
+                ]
+               ]
+              ]
+             }
+            ],
+            [
+             {
+              "Str": "802-3-ethernet"
+             },
+             {
+              "Dict": [
+               "s",
+               "v",
+               [
+                [
+                 {
+                  "Str": "mtu"
+                 },
+                 {
+                  "Variant": {
+                   "UInt32": 1500
+                  }
+                 }
+                ]
+               ]
+              ]
+             }
+            ],
+            [
+             {
+              "Str": "ipv4"
+             },
+             {
+              "Dict": [
+               "s",
+               "v",
+               [
+                [
+                 {
+                  "Str": "method"
+                 },
+                 {
+                  "Variant": {
+                   "Str": "manual"
+                  }
+                 }
+                ],
+                [
+                 {
+                  "Str": "address-data"
+                 },
+                 {
+                  "Variant": {
+                   "Array": [
+                    "a{sv}",
+                    [
+                     {
+                      "Dict": [
+                       "s",
+                       "v",
+                       [
+                        [
+                         {
+                          "Str": "address"
+                         },
+                         {
+                          "Variant": {
+                           "Str": "192.168.1.5"
+                          }
+                         }
+                        ],
+                        [
+                         {
+                          "Str": "prefix"
+                         },
+                         {
+                          "Variant": {
+                           "UInt32": 24
+                          }
+                         }
+                        ]
+                       ]
+                      ]
+                     }
+                    ]
+                   ]
+                  }
+                 }
+                ],
+                [
+                 {
+                  "Str": "gateway"
+                 },
+                 {
+                  "Variant": {
+                   "Str": "192.168.1.1"
+                  }
+                 }
+                ],
+                [
+                 {
+                  "Str": "dns-data"
+                 },
+                 {
+                  "Variant": {
+                   "Array": [
+                    "s",
+                    [
+                     {
+                      "Str": "1.1.1.1"
+                     }
+                    ]
+                   ]
+                  }
+                 }
+                ],
+                [
+                 {
+                  "Str": "dns-search"
+                 },
+                 {
+                  "Variant": {
+                   "Array": [
+                    "s",
+                    [
+                     {
+                      "Str": "example.com"
+                     }
+                    ]
+                   ]
+                  }
+                 }
+                ],
+                [
+                 {
+                  "Str": "route-data"
+                 },
+                 {
+                  "Variant": {
+                   "Array": [
+                    "a{sv}",
+                    [
+                     {
+                      "Dict": [
+                       "s",
+                       "v",
+                       [
+                        [
+                         {
+                          "Str": "dest"
+                         },
+                         {
+                          "Variant": {
+                           "Str": "10.0.0.0"
+                          }
+                         }
+                        ],
+                        [
+                         {
+                          "Str": "prefix"
+                         },
+                         {
+                          "Variant": {
+                           "UInt32": 8
+                          }
+                         }
+                        ],
+                        [
+                         {
+                          "Str": "next-hop"
+                         },
+                         {
+                          "Variant": {
+                           "Str": "192.168.1.1"
+                          }
+                         }
+                        ],
+                        [
+                         {
+                          "Str": "metric"
+                         },
+                         {
+                          "Variant": {
+                           "UInt32": 100
+                          }
+                         }
+                        ]
+                       ]
+                      ]
+                     }
+                    ]
+                   ]
+                  }
+                 }
+                ]
+               ]
+              ]
+             }
+            ]
+           ]
+          ]
+         }
+        ]
+       },
+       "Update": {
+        "answer": []
+       },
+       "Delete": {
+        "answer": []
+       }
+      }
+     }
+    },
+    "/org/freedesktop/NetworkManager/Settings/9": {
+     "org.freedesktop.NetworkManager.Settings.Connection": {
+      "properties": {
+       "Flags": {
+        "UInt32": 0
+       }
+      },
+      "methods": {
+       "GetSettings": {
+        "answer": [
+         {
+          "Dict": [
+           "s",
+           "a{sv}",
+           [
+            [
+             {
+              "Str": "connection"
+             },
+             {
+              "Dict": [
+               "s",
+               "v",
+               [
+                [
+                 {
+                  "Str": "type"
+                 },
+                 {
+                  "Variant": {
+                   "Str": "802-11-wireless"
+                  }
+                 }
+                ],
+                [
+                 {
+                  "Str": "id"
+                 },
+                 {
+                  "Variant": {
+                   "Str": "Home"
+                  }
+                 }
+                ]
+               ]
+              ]
+             }
+            ],
+            [
+             {
+              "Str": "802-11-wireless"
+             },
+             {
+              "Dict": [
+               "s",
+               "v",
+               [
+                [
+                 {
+                  "Str": "ssid"
+                 },
+                 {
+                  "Variant": {
+                   "Bytes": "SG9tZQ=="
+                  }
+                 }
+                ],
+                [
+                 {
+                  "Str": "mode"
+                 },
+                 {
+                  "Variant": {
+                   "Str": "infrastructure"
+                  }
+                 }
+                ]
+               ]
+              ]
+             }
+            ],
+            [
+             {
+              "Str": "802-11-wireless-security"
+             },
+             {
+              "Dict": [
+               "s",
+               "v",
+               [
+                [
+                 {
+                  "Str": "key-mgmt"
+                 },
+                 {
+                  "Variant": {
+                   "Str": "wpa-psk"
+                  }
+                 }
+                ]
+               ]
+              ]
+             }
+            ]
+           ]
+          ]
+         }
+        ]
+       },
+       "Update": {
+        "answer": []
+       },
+       "Delete": {
+        "answer": []
+       }
+      }
+     }
+    },
+    "/org/freedesktop/NetworkManager/Settings/10": {
+     "org.freedesktop.NetworkManager.Settings.Connection": {
+      "properties": {
+       "Flags": {
+        "UInt32": 0
+       }
+      },
+      "methods": {
+       "GetSettings": {
+        "answer": [
+         {
+          "Dict": [
+           "s",
+           "a{sv}",
+           [
+            [
+             {
+              "Str": "connection"
+             },
+             {
+              "Dict": [
+               "s",
+               "v",
+               [
+                [
+                 {
+                  "Str": "type"
+                 },
+                 {
+                  "Variant": {
+                   "Str": "802-11-wireless"
+                  }
+                 }
+                ],
+                [
+                 {
+                  "Str": "id"
+                 },
+                 {
+                  "Variant": {
+                   "Str": "Ap"
+                  }
+                 }
+                ]
+               ]
+              ]
+             }
+            ],
+            [
+             {
+              "Str": "802-11-wireless"
+             },
+             {
+              "Dict": [
+               "s",
+               "v",
+               [
+                [
+                 {
+                  "Str": "ssid"
+                 },
+                 {
+                  "Variant": {
+                   "Bytes": "QXA="
+                  }
+                 }
+                ],
+                [
+                 {
+                  "Str": "mode"
+                 },
+                 {
+                  "Variant": {
+                   "Str": "ap"
+                  }
+                 }
+                ]
+               ]
+              ]
+             }
+            ]
+           ]
+          ]
+         }
+        ]
+       },
+       "Update": {
+        "answer": []
+       },
+       "Delete": {
+        "answer": []
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ "events": []
+}

@@ -83,20 +83,78 @@ fn mtu_of(settings: dbus.Value, kind: string): Option[int]
   end
 end
 
---- The text of the known fields of a profile, without `access` and `stamp`: `save_profile` compares it.
+--- The text of the known fields of a profile, without `access`, `stamp` and `reapply`: `save_profile` compares it.
 fn stamp_of(p: Profile): string
-  show({id = p.id, name = p.name, kind = p.kind, ipv4 = p.ipv4, ipv6 = p.ipv6, mtu = p.mtu})
+  show({id = p.id, name = p.name, kind = p.kind, ipv4 = p.ipv4, ipv6 = p.ipv6, mtu = p.mtu, autoconnect = p.autoconnect,
+    priority = p.priority, metered = p.metered, hardware = p.hardware, proxy = p.proxy})
+end
+
+--- The text of the fields that touch the link: a change of them on an active connection is tried (ADR 0122).
+fn reapply_of(p: Profile): string
+  show({ipv4 = p.ipv4, ipv6 = p.ipv6, mtu = p.mtu, hardware = p.hardware})
 end
 
 fn with_stamp(p: Profile): Profile
-  { p with stamp = stamp_of(p) }
+  { p with stamp = stamp_of(p), reapply = reapply_of(p) }
+end
+
+fn bool_or(v: Option[dbus.Value], field: string, d: bool): bool
+  option.unwrap_or(option.and_then(option.and_then(v, fn(x) dbus.get(x, field) end), dbus.as_bool), d)
+end
+
+--- NetworkManager's `metered`: 1 yes, 2 no, anything else (0, the default) is its guess.
+fn metered_of(conn: Option[dbus.Value]): Metered
+  match option.unwrap_or(int_of(conn, "metered"), 0)
+    1 => Yes
+    2 => No
+    _ => Guess
+  end
+end
+
+--- The hardware address: `assigned-mac-address`, which wins, else the deprecated `cloned-mac-address` (as NetworkManager reads it).
+fn hardware_of(settings: dbus.Value, kind: string): Option[Hardware]
+  if has_hardware(kind) then
+    let s = dbus.get(settings, kind)
+    let assigned = text_at(s, "assigned-mac-address")
+    Some(hardware_from(if assigned == "" then text_at(s, "cloned-mac-address") else assigned end))
+  else
+    None
+  end
+end
+
+fn hardware_from(t: string): Hardware
+  match t
+    "" => Default
+    "permanent" => Real
+    "random" => Random
+    "stable" => Stable
+    "stable-ssid" => PerNetwork
+    other => if is_mac(other) then Address(other) else OtherHardware(other) end
+  end
+end
+
+--- The proxy: method 1 is automatic; a PAC script is kept as `OtherProxy`, a PAC address is `Script`, else `Discover`.
+fn proxy_of(settings: dbus.Value): Proxy
+  let pr = dbus.get(settings, "proxy")
+  let auto = option.unwrap_or(int_of(pr, "method"), 0) == 1
+  if not auto then
+    NoProxy
+  elseif text_at(pr, "pac-script") != "" then
+    OtherProxy
+  elseif text_at(pr, "pac-url") != "" then
+    Script(text_at(pr, "pac-url"))
+  else
+    Discover
+  end
 end
 
 fn profile_of(id: string, settings: dbus.Value, access: Access): Profile
   let conn = dbus.get(settings, "connection")
   let kind = text_at(conn, "type")
   with_stamp({id = id, name = text_at(conn, "id"), kind = kind, ipv4 = ip_of(settings, "ipv4"), ipv6 = ip_of(settings, "ipv6"),
-    mtu = mtu_of(settings, kind), access = access, stamp = ""})
+    mtu = mtu_of(settings, kind), autoconnect = bool_or(conn, "autoconnect", true),
+    priority = option.unwrap_or(int_of(conn, "autoconnect-priority"), 0), metered = metered_of(conn),
+    hardware = hardware_of(settings, kind), proxy = proxy_of(settings), access = access, stamp = "", reapply = ""})
 end
 
 --- Whether the connection may be changed: a `no` of NetworkManager says why; the flag 8 (external) is another reason. The
@@ -308,10 +366,117 @@ fn mtu_setting(es: [(dbus.Value, dbus.Value)], p: Profile): [(dbus.Value, dbus.V
   end
 end
 
+--- The value of a setting of the raw dictionary, changed by `f`; the other settings stay as they are.
+fn section_map(es: [(dbus.Value, dbus.Value)], name: string, f: fn(dbus.Value) -> dbus.Value): [(dbus.Value, dbus.Value)]
+  array.map(es, fn(e) if entry_is(e, name) then replaced(e, f(entry_value(e))) else e end end)
+end
+
+fn connection_entries(es: [(dbus.Value, dbus.Value)], p: Profile): [(dbus.Value, dbus.Value)]
+  let with_name = put_text(es, "id", p.name)
+  let with_auto = if p.autoconnect then drop_entry(with_name, "autoconnect") else set_entry(with_name, "autoconnect", dbus.Variant(dbus.Bool(false))) end
+  let with_prio = if p.priority == 0 then drop_entry(with_auto, "autoconnect-priority")
+    else set_entry(with_auto, "autoconnect-priority", dbus.Variant(dbus.Int32(p.priority))) end
+  match p.metered
+    Guess => drop_entry(with_prio, "metered")
+    Yes => set_entry(with_prio, "metered", dbus.Variant(dbus.Int32(1)))
+    No => set_entry(with_prio, "metered", dbus.Variant(dbus.Int32(2)))
+  end
+end
+
+fn connection_value(v: dbus.Value, p: Profile): dbus.Value
+  match dbus.unwrap(v)
+    dbus.Dict(kt, vt, es) => dbus.Dict(kt, vt, connection_entries(es, p))
+    other => v
+  end
+end
+
+--- The hardware address in its type's setting. `cloned-mac-address` is dropped when one is written: it is the deprecated
+--- twin, and NetworkManager would read it where the new key is absent. `OtherHardware` keeps the raw entries as they are.
+fn hardware_entries(es: [(dbus.Value, dbus.Value)], h: Hardware): [(dbus.Value, dbus.Value)]
+  let kept = drop_entry(es, "cloned-mac-address")
+  match h
+    Default => drop_entry(kept, "assigned-mac-address")
+    Real => put_text(kept, "assigned-mac-address", "permanent")
+    Random => put_text(kept, "assigned-mac-address", "random")
+    Stable => put_text(kept, "assigned-mac-address", "stable")
+    PerNetwork => put_text(kept, "assigned-mac-address", "stable-ssid")
+    Address(a) => put_text(kept, "assigned-mac-address", a)
+    OtherHardware(_) => es
+  end
+end
+
+fn hardware_value(v: dbus.Value, h: Hardware): dbus.Value
+  match dbus.unwrap(v)
+    dbus.Dict(kt, vt, es) => dbus.Dict(kt, vt, hardware_entries(es, h))
+    other => v
+  end
+end
+
+--- A new hardware section is made only for a value that is not automatic.
+fn hardware_missing(es: [(dbus.Value, dbus.Value)], kind: string, h: Hardware): [(dbus.Value, dbus.Value)]
+  match h
+    Default => es
+    OtherHardware(_) => es
+    _ => array.concat(es, [(dbus.Str(kind), dbus.Dict("s", "v", hardware_entries([], h)))])
+  end
+end
+
+fn hardware_setting(es: [(dbus.Value, dbus.Value)], kind: string, h: Option[Hardware]): [(dbus.Value, dbus.Value)]
+  match h
+    None => es
+    Some(v) => if array.any(es, fn(e) entry_is(e, kind) end) then section_map(es, kind, fn(x) hardware_value(x, v) end) else hardware_missing(es, kind, v) end
+  end
+end
+
+--- The proxy's entries: a method of 1 is automatic, `pac-url` its address; `pac-script` is dropped with another one. `OtherProxy`
+--- keeps them as they are.
+fn proxy_entries(es: [(dbus.Value, dbus.Value)], pr: Proxy): [(dbus.Value, dbus.Value)]
+  match pr
+    NoProxy => drop_entry(drop_entry(drop_entry(es, "method"), "pac-url"), "pac-script")
+    Discover => drop_entry(drop_entry(set_entry(es, "method", dbus.Variant(dbus.Int32(1))), "pac-url"), "pac-script")
+    Script(u) => drop_entry(put_text(set_entry(es, "method", dbus.Variant(dbus.Int32(1))), "pac-url", u), "pac-script")
+    OtherProxy => es
+  end
+end
+
+fn proxy_value(v: dbus.Value, pr: Proxy): dbus.Value
+  match dbus.unwrap(v)
+    dbus.Dict(kt, vt, es) => dbus.Dict(kt, vt, proxy_entries(es, pr))
+    other => v
+  end
+end
+
+fn is_empty_dict(v: dbus.Value): bool
+  match dbus.unwrap(v)
+    dbus.Dict(_, _, es) => len(es) == 0
+    other => false
+  end
+end
+
+--- The proxy setting: a setting that ends empty is dropped, and a missing one is made only for a proxy that is not `NoProxy`.
+fn proxy_setting(es: [(dbus.Value, dbus.Value)], pr: Proxy): [(dbus.Value, dbus.Value)]
+  match pr
+    OtherProxy => es
+    _ => if array.any(es, fn(e) entry_is(e, "proxy") end) then
+        array.filter(section_map(es, "proxy", fn(x) proxy_value(x, pr) end), fn(e) not (entry_is(e, "proxy") and is_empty_dict(entry_value(e))) end)
+      else
+        proxy_missing(es, pr)
+      end
+  end
+end
+
+fn proxy_missing(es: [(dbus.Value, dbus.Value)], pr: Proxy): [(dbus.Value, dbus.Value)]
+  let fresh = proxy_entries([], pr)
+  if len(fresh) == 0 then es else array.concat(es, [(dbus.Str("proxy"), dbus.Dict("s", "v", fresh))]) end
+end
+
 fn settings_entries(es: [(dbus.Value, dbus.Value)], p: Profile): [(dbus.Value, dbus.Value)]
-  let with_v4 = ip_setting(es, "ipv4", p.ipv4)
+  let with_conn = section_map(es, "connection", fn(v) connection_value(v, p) end)
+  let with_v4 = ip_setting(with_conn, "ipv4", p.ipv4)
   let with_v6 = ip_setting(with_v4, "ipv6", p.ipv6)
-  mtu_setting(with_v6, p)
+  let with_mtu = mtu_setting(with_v6, p)
+  let with_hw = hardware_setting(with_mtu, p.kind, p.hardware)
+  proxy_setting(with_hw, p.proxy)
 end
 
 --- The whole settings of a connection with the profile written in: the raw dictionary is changed where the profile says so.
@@ -413,4 +578,54 @@ pub fn save_profile(p: Profile, callback: fn(Result[(), Problem]) -> ()): ()
     Some(r) => callback(Err(r))
     None => save_checked(p, callback)
   end
+end
+
+-- The tests of the write-back: the unknown keys stay, the new fields are written and read back.
+
+fn test_raw(): dbus.Value
+  dbus.Dict("s", "a\{sv}", [
+    (dbus.Str("connection"), dbus.Dict("s", "v", [(dbus.Str("id"), dbus.Variant(dbus.Str("Cable"))),
+      (dbus.Str("type"), dbus.Variant(dbus.Str("802-3-ethernet"))), (dbus.Str("zone"), dbus.Variant(dbus.Str("home")))])),
+    (dbus.Str("802-3-ethernet"), dbus.Dict("s", "v", [(dbus.Str("cloned-mac-address"), dbus.Variant(dbus.Str("aa:bb:cc:dd:ee:ff"))),
+      (dbus.Str("mtu"), dbus.Variant(dbus.UInt32(1400)))]))])
+end
+
+fn written_text(raw: dbus.Value, setting: string, field: string): string
+  text_at(dbus.get(raw, setting), field)
+end
+
+test "the new fields are written and read back, the unknown keys stay and the cloned address is replaced"
+  let p = profile_of("/x", test_raw(), MayChange)
+  assert(show(p.hardware) == show(Some(Address("aa:bb:cc:dd:ee:ff"))))
+  assert(p.autoconnect and p.priority == 0 and show(p.metered) == show(Guess) and show(p.proxy) == show(NoProxy))
+  let q = {p with name = "Office", autoconnect = false, priority = -5, metered = Yes, hardware = Some(Random),
+    proxy = Script("http://wpad.example/x.pac")}
+  let out = updated_settings(test_raw(), q)
+  let r = profile_of("/x", out, MayChange)
+  assert(r.name == "Office" and not r.autoconnect and r.priority == -5 and show(r.metered) == show(Yes))
+  assert(show(r.hardware) == show(Some(Random)) and show(r.proxy) == show(Script("http://wpad.example/x.pac")))
+  assert(written_text(out, "connection", "zone") == "home")
+  assert(written_text(out, "802-3-ethernet", "cloned-mac-address") == "")
+  assert(written_text(out, "802-3-ethernet", "assigned-mac-address") == "random")
+  assert(written_text(out, "proxy", "pac-url") == "http://wpad.example/x.pac")
+end
+
+test "the defaults are written by dropping the keys, and a proxy that ends empty is dropped"
+  let p = profile_of("/x", test_raw(), MayChange)
+  let q = {p with autoconnect = false, priority = 0}
+  let back = profile_of("/x", updated_settings(updated_settings(test_raw(), q), {q with autoconnect = true, hardware = Some(Default)}), MayChange)
+  assert(back.autoconnect and back.priority == 0 and show(back.hardware) == show(Some(Default)))
+  let none = dbus.get(updated_settings(test_raw(), {p with proxy = Discover}), "proxy")
+  assert(option.is_some(none))
+  let off = updated_settings(updated_settings(test_raw(), {p with proxy = Discover}), {p with proxy = NoProxy})
+  assert(option.is_none(dbus.get(off, "proxy")))
+end
+
+test "an other proxy and an other hardware text are kept as they are"
+  let raw = dbus.Dict("s", "a\{sv}", [(dbus.Str("proxy"), dbus.Dict("s", "v", [(dbus.Str("method"), dbus.Variant(dbus.Int32(1))),
+    (dbus.Str("pac-script"), dbus.Variant(dbus.Str("function FindProxyForURL(url, host)")))]))])
+  let p = profile_of("/x", raw, MayChange)
+  assert(show(p.proxy) == show(OtherProxy))
+  let out = updated_settings(raw, p)
+  assert(written_text(out, "proxy", "pac-script") == "function FindProxyForURL(url, host)")
 end

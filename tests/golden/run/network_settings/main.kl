@@ -1,0 +1,148 @@
+-- The other settings of a connection (`kachel/network`, #333, ADR 0121) on a fake NetworkManager (`dbus.json`): the saved
+-- connections by kind, a Wi-Fi password set without joining, the refusals of a copy, a remove, an add and a save, a second
+-- copy while the first is unanswered, and a profile with the new fields. The steps run one after another; the output is one
+-- JSON list of the steps. The fake applies no `Update` and no `AddConnection`: an answer shows the call, not its effect.
+import "kachel/network"
+import "std/array"
+import "std/json"
+import "std/option"
+import "std/time"
+
+type Item = {step: string, outcome: string}
+
+state items: [Item] = []
+
+fn kind_text(k: network.ConnKind): string
+  match k
+    network.ConnCable => "cable"
+    network.ConnWifi => "wifi"
+    network.ConnHotspot => "hotspot"
+    network.ConnVpn => "vpn"
+  end
+end
+
+fn kind_text_problem(k: network.Kind): string
+  match k
+    network.Missing => "Missing"
+    network.NotAllowed => "NotAllowed"
+    network.TimedOut => "TimedOut"
+    network.Refused => "Refused"
+    network.NoAdapter => "NoAdapter"
+    network.NotFound => "NotFound"
+    network.Password => "Password"
+    network.Unsupported => "Unsupported"
+    network.Canceled => "Canceled"
+    network.Invalid => "Invalid"
+    network.Changed => "Changed"
+  end
+end
+
+fn outcome_of(r: Result[(), network.Problem]): string
+  match r
+    Ok(_) => "ok"
+    Err(e) => "err {kind_text_problem(e.kind)} [{e.text}]"
+  end
+end
+
+fn record(step: string, outcome: string)
+  items = array.concat(items, [{step = step, outcome = outcome}])
+end
+
+fn record_done(step: string, r: Result[(), network.Problem])
+  record(step, outcome_of(r))
+end
+
+fn list_text(cs: [network.Connection]): string
+  array.fold(cs, "", fn(acc, c) "{acc}{c.name} {kind_text(c.kind)} {c.active}; " end)
+end
+
+--- The steps, one after another: each one starts when the one before it has answered.
+fn step_password()
+  network.set_password("/org/freedesktop/NetworkManager/Settings/9", "correct horse battery", fn(r) password_cable(r) end)
+end
+
+fn password_cable(r: Result[(), network.Problem])
+  record_done("password wifi", r)
+  network.set_password("/org/freedesktop/NetworkManager/Settings/7", "correct horse battery", fn(r2) password_short(r2) end)
+end
+
+fn password_short(r: Result[(), network.Problem])
+  record_done("password cable", r)
+  network.set_password("/org/freedesktop/NetworkManager/Settings/9", "short", fn(r2) copy_empty(r2) end)
+end
+
+fn copy_empty(r: Result[(), network.Problem])
+  record_done("password short", r)
+  network.copy_connection("/org/freedesktop/NetworkManager/Settings/7", "", fn(r2) copy_first(r2) end)
+end
+
+fn copy_first(r: Result[string, network.Problem])
+  record("copy empty name", copy_text(r))
+  network.copy_connection("/org/freedesktop/NetworkManager/Settings/7", "Cable copy", fn(r2) copy_done(r2) end)
+  -- a second copy while the first is unanswered: refused at once, and it changes nothing
+  network.copy_connection("/org/freedesktop/NetworkManager/Settings/7", "Again", fn(r3) record("copy twice", copy_text(r3)) end)
+end
+
+fn copy_text(r: Result[string, network.Problem]): string
+  match r
+    Ok(p) => "ok {p}"
+    Err(e) => "err {kind_text_problem(e.kind)} [{e.text}]"
+  end
+end
+
+fn copy_done(r: Result[string, network.Problem])
+  record("copy", copy_text(r))
+  network.remove_connection("/org/freedesktop/NetworkManager/Settings/8", fn(r2) removed(r2) end)
+end
+
+fn removed(r: Result[(), network.Problem])
+  record_done("remove", r)
+  network.remove_connection("/x", fn(r2) removed_unknown(r2) end)
+end
+
+fn removed_unknown(r: Result[(), network.Problem])
+  record_done("remove unknown", r)
+  network.add_cable("", fn(r2) add_empty(r2) end)
+end
+
+fn add_empty(r: Result[string, network.Problem])
+  record("add cable empty name", copy_text(r))
+  network.add_cable("Office", fn(r2) added(r2) end)
+end
+
+fn added(r: Result[string, network.Problem])
+  record("add cable", copy_text(r))
+  network.read_profile("/org/freedesktop/NetworkManager/Settings/7", fn(r2) read_first(r2) end)
+end
+
+fn read_first(r: Result[network.Profile, network.Problem])
+  match r
+    Ok(p) => save_bad(p)
+    Err(e) => record("read", "err [{e.text}]")
+  end
+end
+
+fn save_bad(p: network.Profile)
+  network.save_profile({p with priority = 1000}, fn(r) save_bad_done(p, r) end)
+end
+
+fn save_bad_done(p: network.Profile, r: Result[(), network.Problem])
+  record_done("save priority", r)
+  network.save_profile({p with name = "Cable 2", autoconnect = false, priority = 5, metered = network.Yes, proxy = network.Discover}, fn(r2) save_done(r2) end)
+end
+
+fn save_done(r: Result[(), network.Problem])
+  record_done("save fields", r)
+  network.connect_with("/org/freedesktop/NetworkManager/Settings/7", "", fn(r2) connected(r2) end)
+end
+
+fn connected(r: Result[(), network.Problem])
+  record_done("connect without adapter", r)
+  record("list", list_text(network.connections()))
+end
+
+pub fn main()
+  network.start()
+  time.after(10ms, fn() step_password() end)
+  time.after(2s, fn() print(json.encode(items)) end)
+end
