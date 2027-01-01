@@ -1,0 +1,7 @@
+{
+ "outputs": ["eDP-1"],
+ "events": [
+  {"after_ms": 1000, "taken": true},
+  {"after_ms": 9000, "taken": false}
+ ]
+}

@@ -1089,7 +1089,7 @@ pub fn render<'a>(
     if at.is_some() || settle {
         let mut motion = motion::Motion::new(reduced);
         let size = (width, height);
-        let end = tree.runtime().now_ms() + at.unwrap_or(0);
+        let end = tree.runtime().clock_ms() + at.unwrap_or(0);
         // The first frame is the start: its values are first sights, which animate nothing. Each later frame gets
         // the tree of the frame before.
         root = frame_at(&mut tree, &mut motion, &mut fs, &mut measure, size, None, &mut facts, &mut panics);
@@ -1102,10 +1102,10 @@ pub fn render<'a>(
         root = frame_at(&mut tree, &mut motion, &mut fs, &mut measure, size, Some(&root), &mut facts, &mut panics);
         // `settle`: frames of `FRAME_MS` until no animation runs, or E0032 after `SETTLE_LIMIT_MS`.
         while settle && motion.is_animating() {
-            if tree.runtime().now_ms() - end >= SETTLE_LIMIT_MS {
+            if tree.runtime().clock_ms() - end >= SETTLE_LIMIT_MS {
                 return Err(RenderError::Settle);
             }
-            let next = tree.runtime().now_ms() + motion::FRAME_MS;
+            let next = tree.runtime().clock_ms() + motion::FRAME_MS;
             advance_to(&mut tree, next, &mut panics)?;
             root = frame_at(&mut tree, &mut motion, &mut fs, &mut measure, size, Some(&root), &mut facts, &mut panics);
         }
@@ -1188,7 +1188,7 @@ pub(crate) fn identities(node: &Node, out: &mut HashSet<Arc<str>>) {
 
 /// Moves the clock of a render to `time` (fake time, ms), running the callbacks due on the way (E0014 on a real clock).
 fn advance_to(tree: &mut Tree<'_, '_>, time: i64, panics: &mut Vec<Panic>) -> Result<(), RenderError> {
-    let delta = time - tree.runtime().now_ms();
+    let delta = time - tree.runtime().clock_ms();
     tree.runtime().advance(delta).map_err(RenderError::Clock)?;
     panics.extend(tree.runtime().take_panics());
     Ok(())

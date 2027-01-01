@@ -1,0 +1,3 @@
+# Without the setting there is no lamp tile, and no request is asked.
+step:opened #control-dnd-title props.text = "Do not disturb"
+step:opened #control-lamp . = absent

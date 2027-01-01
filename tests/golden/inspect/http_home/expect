@@ -1,0 +1,24 @@
+# The lamp asks for the state of the light first: a GET of the address of Home Assistant, with the token in its header. The
+# token is in no output (`http.requests` has the names of the headers only).
+step:start_requests . requests[0].id = 0
+step:start_requests . requests[0].method = "GET"
+step:start_requests . requests[0].address = "http://homeassistant.local:8123/api/states/light.desk"
+step:start_requests . requests[0].headers = ["Authorization"]
+step:start_requests . requests[0].state = "waiting"
+# The answer says off, so the lamp says Off.
+step:off_tree #lamp_label props.text = "Off"
+# The press is a POST with the 26-byte body (`{"entity_id":"light.desk"}`), waiting first in the list; the second press does not
+# ask (no third request yet). The answered GET (id 0) follows it.
+step:press_requests . requests[0].id = 1
+step:press_requests . requests[0].method = "POST"
+step:press_requests . requests[0].sent = 26
+step:press_requests . requests[0].state = "waiting"
+step:press_requests . requests[1].id = 0
+step:press_requests . requests[2] = absent
+# The switch is answered, and the state is read again (id 2): the answer says on, so the lamp says On.
+step:on_tree #lamp_label props.text = "On"
+step:end_requests . requests[2].id = 2
+step:end_requests . requests[2].method = "GET"
+step:end_requests . requests[2].state = "answered"
+step:end_requests . requests[2].status = 200
+step:end_requests . requests[3] = absent

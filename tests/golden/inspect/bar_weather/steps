@@ -1,0 +1,18 @@
+# {socket} is the socket of the shell (ADR 0031). The setting `weather` is on (in the file, `disk/`), and the calendar is closed.
+ready: inspect --socket {socket} --json wait
+closed_requests: inspect --socket {socket} --json http.requests
+# A click on the clock opens the calendar; its weather asks (id 0), and the fake answers after 100 ms.
+cal_click: inspect --socket {socket} click surface=bar-DP-1 node=0/0/1/6/0/0
+answer: advance 200ms
+shown_tree: inspect --socket {socket} --json tree surface=panel-1
+answered_requests: inspect --socket {socket} --json http.requests
+# Escape closes the calendar: the weather component ends with it (surface panel-1).
+esc_key: inspect --socket {socket} --json key surface=panel-1 key=Escape
+settle: settle
+closed_tree: inspect --socket {socket} --json tree
+# Thirty-one minutes later the calendar opens again: its weather is 30 minutes old or older, so it asks again (id 1: no connection).
+minutes: advance 1860s
+reopen_click: inspect --socket {socket} click surface=bar-DP-1 node=0/0/1/6/0/0
+reopen_advance: advance 200ms
+reopened_tree: inspect --socket {socket} --json tree surface=panel-2
+reopened_requests: inspect --socket {socket} --json http.requests

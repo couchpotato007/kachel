@@ -14,6 +14,7 @@ kachel-font = { path = "../kachel-font" }
 kachel-std = { path = "../kachel-std" }
 # The covers of `kachel/media` (ADR 0104, #274): the loader of the pictures of `https` addresses.
 kachel-cover = { path = "../kachel-cover" }
+kachel-http = { path = "../kachel-http" }
 kachel-rt = { path = "../kachel-rt" }
 # The password check of the session lock (ADR 0117, #307).
 kachel-lock = { path = "../kachel-lock" }

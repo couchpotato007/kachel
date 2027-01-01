@@ -34,8 +34,7 @@ fn compile(tag: &str, src: &str) -> Program {
 fn an_offer_answers_the_text_of_its_function() {
     let program = compile("answers", OFFER_SRC);
     let mut out = Vec::new();
-    let mut runtime =
-        Runtime::new(&program, &mut out, Clock::Fake(Fake { start: 0, until: 60_000, zone: None })).expect("a runtime");
+    let mut runtime = Runtime::new(&program, &mut out, Clock::Fake(Fake::new(0, 60_000, None))).expect("a runtime");
     runtime.start_main(program.main.expect("main")).expect("main returns");
     let offers = runtime.offers();
     let index = |name: &str| offers.iter().position(|o| o.name == name).expect("the function is offered");
@@ -85,8 +84,7 @@ end
 "#,
     );
     let mut out = Vec::new();
-    let mut runtime =
-        Runtime::new(&program, &mut out, Clock::Fake(Fake { start: 0, until: 60_000, zone: None })).expect("a runtime");
+    let mut runtime = Runtime::new(&program, &mut out, Clock::Fake(Fake::new(0, 60_000, None))).expect("a runtime");
     runtime.start_main(program.main.expect("main")).expect("main returns");
     let names = |name: &str| {
         let offers = runtime.offers();
@@ -122,8 +120,7 @@ end
     );
     let mut out = Vec::new();
     {
-        let mut runtime = Runtime::new(&program, &mut out, Clock::Fake(Fake { start: 0, until: 60_000, zone: None }))
-            .expect("a runtime");
+        let mut runtime = Runtime::new(&program, &mut out, Clock::Fake(Fake::new(0, 60_000, None))).expect("a runtime");
         runtime.start_main(program.main.expect("main")).expect("main returns");
         assert_eq!(runtime.offers().len(), 1, "the function is offered once");
     }
@@ -145,8 +142,7 @@ end
 "#,
     );
     let mut out = Vec::new();
-    let mut runtime =
-        Runtime::new(&program, &mut out, Clock::Fake(Fake { start: 0, until: 60_000, zone: None })).expect("a runtime");
+    let mut runtime = Runtime::new(&program, &mut out, Clock::Fake(Fake::new(0, 60_000, None))).expect("a runtime");
     runtime.start_main(program.main.expect("main")).expect("main returns");
     let offers = runtime.offers();
     let index = |name: &str| offers.iter().position(|o| o.name == name).expect("the function is offered");
@@ -171,8 +167,7 @@ fn an_offer_keeps_the_parameter_names_of_a_function_of_another_package() {
     assert!(analysis.diagnostics.is_empty(), "the program checks: {:?}", analysis.diagnostics);
     let program = crate::lower(&analysis);
     let mut out = Vec::new();
-    let mut runtime =
-        Runtime::new(&program, &mut out, Clock::Fake(Fake { start: 0, until: 60_000, zone: None })).expect("a runtime");
+    let mut runtime = Runtime::new(&program, &mut out, Clock::Fake(Fake::new(0, 60_000, None))).expect("a runtime");
     runtime.start_main(program.main.expect("main")).expect("main returns");
     let offers = runtime.offers();
     assert_eq!(offers[0].names, ["number", "times"], "the names of the other package's function");

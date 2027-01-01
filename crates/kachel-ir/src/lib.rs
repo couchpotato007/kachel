@@ -10,6 +10,7 @@ mod event;
 mod follow;
 mod fs;
 mod hash;
+pub mod http;
 mod icons;
 pub mod idle;
 mod interp;

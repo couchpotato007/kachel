@@ -1,0 +1,17 @@
+# Before the calendar opens, no request is asked: the weather asks when the calendar is open.
+step:closed_requests . requests = []
+# The calendar shows the weather: "Berlin 4.5 °C" (the answer is young); the one request is answered with status 200.
+step:shown_tree #weather props.text = "Berlin 4.5 °C"
+step:answered_requests . requests[0].state = "answered"
+step:answered_requests . requests[0].status = 200
+step:answered_requests . requests[0].address = "https://api.open-meteo.com/v1/forecast?..."
+step:answered_requests . requests[1] = absent
+# Escape closes the calendar, and its weather with it.
+step:closed_tree #weather . = absent
+# Thirty-one minutes later the calendar opens again (panel-2): the answer is 30 minutes old or older, so the weather asks again
+# (id 1: no connection). The value stays, and the text shows its age.
+step:reopened_tree #weather props.text = "Berlin 4.5 °C, 30 min old"
+step:reopened_requests . requests[1].id = 1
+step:reopened_requests . requests[1].state = "problem"
+step:reopened_requests . requests[1].problem = "no connection"
+step:reopened_requests . requests[2] = absent

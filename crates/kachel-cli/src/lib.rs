@@ -977,6 +977,7 @@ fn fakes_of(run: &ShellRun) -> Result<Fakes, Box<Diagnostic>> {
         fakes.services.real_brightness = true;
         fakes.services.real_clipboard = true;
         fakes.services.real_idle = true;
+        fakes.services.real_http = true;
         fakes.services.real_system = true;
         fakes.services.real_nightlight = true;
     }
@@ -1764,6 +1765,7 @@ fn fake_options(
     let mut brightness_file = None;
     let mut clipboard = None;
     let mut idle = None;
+    let mut http = None;
     let mut system = None;
     let mut nightlight = None;
     for fake in fakes {
@@ -1854,6 +1856,15 @@ fn fake_options(
                         .map_err(|message| Box::new(driver_error("E0513", message, file)))?;
                 clipboard = Some(kachel_ir::clipboard::FakeClipboard::new(parsed));
             }
+            "http" => {
+                let text = std::fs::read_to_string(file).map_err(|e| {
+                    Box::new(driver_error("E0513", format!("cannot read the fake HTTP file: {e}"), file))
+                })?;
+                let parent = std::path::Path::new(file).parent().filter(|p| !p.as_os_str().is_empty());
+                let parsed = kachel_ir::http::parse_fake_http(&text, parent.unwrap_or(std::path::Path::new(".")))
+                    .map_err(|message| Box::new(driver_error("E0513", message, file)))?;
+                http = Some(parsed);
+            }
             "fs" => {
                 let dir = PathBuf::from(file);
                 if !dir.is_dir() {
@@ -1908,10 +1919,11 @@ fn fake_options(
             && audio.is_none()
             && brightness.is_none()
             && clipboard.is_none()
+            && http.is_none()
             && system.is_none()
             && lock.is_none()
         {
-            let message = "`--fake-log` needs `--fake niri=FILE`, `--fake fs=DIR`, `--fake dbus=FILE`, `--fake audio=FILE`, `--fake brightness=FILE`, `--fake clipboard=FILE` or `--fake system=FILE`"
+            let message = "`--fake-log` needs `--fake niri=FILE`, `--fake fs=DIR`, `--fake dbus=FILE`, `--fake audio=FILE`, `--fake brightness=FILE`, `--fake clipboard=FILE`, `--fake http=FILE` or `--fake system=FILE`"
                 .into();
             return Err(Box::new(driver_error("E0010", message, log)));
         }
@@ -1936,6 +1948,9 @@ fn fake_options(
         if let Some(fake) = &mut clipboard {
             fake.log_file = Some(PathBuf::from(log));
         }
+        if let Some(fake) = &mut http {
+            fake.log_file = Some(PathBuf::from(log));
+        }
         if let Some(fake) = &mut system {
             fake.log_file = Some(PathBuf::from(log));
         }
@@ -1943,7 +1958,7 @@ fn fake_options(
     if let Some(ms) = advance {
         clock = match clock {
             Clock::Fake(fake) => Clock::Fake(Fake { until: fake.start.saturating_add(ms), ..fake }),
-            Clock::Real => Clock::Fake(Fake { start: 0, until: ms, zone: None }),
+            Clock::Real => Clock::Fake(Fake::new(0, ms, None)),
         };
     }
     Ok(Fakes {
@@ -1977,6 +1992,8 @@ fn fake_options(
             },
             real_nightlight,
             lock,
+            http,
+            real_http: false,
         },
     })
 }

@@ -1118,6 +1118,7 @@ dependencies = [
 name = "kachel-cover"
 version = "0.1.0"
 dependencies = [
+ "kachel-http",
  "kachel-image",
  "rcgen",
  "rustls",
@@ -1144,6 +1145,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "kachel-http"
+version = "0.1.0"
+dependencies = [
+ "rcgen",
+ "rustls",
+ "ureq",
+]
+
+[[package]]
 name = "kachel-image"
 version = "0.1.0"
 dependencies = [
@@ -1165,6 +1175,7 @@ dependencies = [
  "kachel-cover",
  "kachel-diag",
  "kachel-font",
+ "kachel-http",
  "kachel-image",
  "kachel-lock",
  "kachel-rt",

@@ -733,6 +733,16 @@ fn night_text(problem: Option[nightlight.Problem]): string
   end
 end
 
+--- The state of the night light's tile (#348): "By the sun" while it follows the sun (`kachel call bar sun`), and until when a click
+--- on the tile holds against the sun.
+fn night_detail(on: bool): string
+  let word = if on then "On" else "Off" end
+  match nightlight.until()
+    Some(at) => "{word} until {time.format(at, "%H:%M")}"
+    None => if nightlight.following() then "By the sun" else word end
+  end
+end
+
 --- Turns the night light on (4000 K, a glide of 2 s) or off (at once), by the temperature that is wanted now.
 fn nightlight_toggle()
   if option.is_some(nightlight.temperature()) then nightlight.off() else nightlight.set(4000, 2s) end
@@ -3116,7 +3126,7 @@ component ControlPanel({close})
             -- "Night light" (#347, `kachel/nightlight`): 4000 K with a glide of 2 s, given back at once. It is there only where a
             -- display can take the colours: without one (Missing) the tile is not shown.
             if night_shown(night_problem) then
-              ControlTile { id = "control-nightlight", title = "Night light", detail = if night then "On" else "Off" end, on = night,
+              ControlTile { id = "control-nightlight", title = "Night light", detail = night_detail(night), on = night,
                 press = fn() nightlight_toggle() end, open = None },
             end,
             -- Flight mode (#331, `flight/flight.kl`) goes after "Keep awake" and is there with Wi-Fi or a Bluetooth adapter.
@@ -3140,6 +3150,8 @@ component ControlPanel({close})
               ControlTile { id = "control-power", title = "Power", detail = profile_words, on = lit,
                 press = fn() control_go("power") end, open = Some(fn() control_go("power") end) }
             end,
+            -- The lamp (#343, `lamp.kl`) is there when the setting `lamp` names a plug at home.
+            if lamp_set() then Lamp { address = lamp_address() } end,
           },
           -- The problem of the night light (#347) is shown under the tiles: "Taken" names the output that another program holds.
           if night_shown(night_problem) and night_text(night_problem) != "" then

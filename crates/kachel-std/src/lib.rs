@@ -26,6 +26,7 @@ pub enum Native {
     Icons(IconsOp),
     Polkit(PolkitOp),
     Cover(CoverOp),
+    Http(HttpOp),
     Calls(CallsOp),
     Apps(AppsOp),
     Audio(AudioOp),
@@ -110,6 +111,16 @@ pub enum ProcOp {
     Lines,
     /// `spawn_raw(argv, stdin, env, cwd, callback)`: an action; the callback runs as a handler when the process exits.
     Spawn,
+}
+
+/// The operations of `std/http` (ADR 0125, #342, #343). `send_raw` is an action: it sends the request and calls the callback
+/// as a handler, with the code of the answer (0 for an answer, else the number of the `Kind`), its status, its headers
+/// as two arrays, its body, and the text of a problem.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum HttpOp {
+    /// `send_raw(method, url, names, values, body_kind, body, time, size, callback)`: a request of `method` (0 is `GET`,
+    /// 1 to 4 are `POST`, `PUT`, `PATCH` and `DELETE`) to `url` with the headers and the body, within the limits.
+    Send,
 }
 
 /// The operations of `kachel/media` (ADR 0104, #274). `cover_raw` is a source: the picture of an address, as a path, or
@@ -708,7 +719,10 @@ pub const PACKAGES: &[StdPackage] = &[
     StdPackage { path: "kachel/system", files: &[("system.kl", include_str!("../kachel/system/system.kl"))] },
     StdPackage {
         path: "kachel/nightlight",
-        files: &[("nightlight.kl", include_str!("../kachel/nightlight/nightlight.kl"))],
+        files: &[
+            ("nightlight.kl", include_str!("../kachel/nightlight/nightlight.kl")),
+            ("sun.kl", include_str!("../kachel/nightlight/sun.kl")),
+        ],
     },
     StdPackage {
         path: "kachel/clipboard",
@@ -729,6 +743,7 @@ pub const PACKAGES: &[StdPackage] = &[
             ("menu.kl", include_str!("../kachel/tray/menu.kl")),
         ],
     },
+    StdPackage { path: "std/http", files: &[("http.kl", include_str!("../std/http/http.kl"))] },
     StdPackage { path: "kachel/media", files: &[("media.kl", include_str!("../kachel/media/media.kl"))] },
     StdPackage { path: "kachel/markup", files: &[("markup.kl", include_str!("../kachel/markup/markup.kl"))] },
     StdPackage { path: PALETTE_PATH, files: &[("palette.kl", include_str!("../kachel/palette/palette.kl"))] },
@@ -1208,6 +1223,14 @@ pub const INTRINSICS: &[Intrinsic] = &[
         native: Native::Dbus(DbusOp::Property),
         public: false,
         doc: "The source of `property`: the value of the property as zero or one element, or none when there is none.",
+    },
+    Intrinsic {
+        package: "std/http",
+        name: "send_raw",
+        signature: "fn(int, string, [string], [string], int, string, Duration, int, fn(int, int, [string], [string], string, string) -> ()) -> ()",
+        native: Native::Http(HttpOp::Send),
+        public: false,
+        doc: "The action of `get` and `send`: sends the request (method 0 is GET; body kind 0 is none, 1 text, 2 JSON) within the limits, and calls the callback once with the answer (code 0) or the problem (codes 1 to 7, in the order of `Kind`), as a handler (ADR 0125, #342, #343).",
     },
     Intrinsic {
         package: "kachel/media",

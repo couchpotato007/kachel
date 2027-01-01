@@ -1661,7 +1661,7 @@ end
         assert!(analysis.diagnostics.is_empty(), "the program checks: {:?}", analysis.diagnostics);
         let program = kachel_ir::lower(&analysis);
         let host = program.components.iter().find(|c| c.name == "Host").expect("Host");
-        let clock = Clock::Fake(Fake { start: 0, until: 60_000, zone: None });
+        let clock = Clock::Fake(Fake::new(0, 60_000, None));
         let mut out: Vec<u8> = Vec::new();
         let (before, after) = {
             let mut runtime = Runtime::new(&program, &mut out, clock).expect("a runtime");
@@ -1761,7 +1761,7 @@ end
     /// output of the program.
     fn with_host<T>(program: &kachel_ir::Program, steps: impl FnOnce(&mut Tree) -> T) -> (T, String) {
         let host = program.components.iter().find(|c| c.name == "Host").expect("Host");
-        let clock = Clock::Fake(Fake { start: 0, until: 60_000, zone: None });
+        let clock = Clock::Fake(Fake::new(0, 60_000, None));
         let mut out: Vec<u8> = Vec::new();
         let result = {
             let mut runtime = Runtime::new(program, &mut out, clock).expect("a runtime");
@@ -1892,7 +1892,7 @@ end
         assert!(analysis.diagnostics.is_empty(), "the program checks: {:?}", analysis.diagnostics);
         let program = kachel_ir::lower(&analysis);
         let host = program.components.iter().find(|c| c.name == "Host").expect("Host");
-        let clock = Clock::Fake(Fake { start: 0, until: 60_000, zone: None });
+        let clock = Clock::Fake(Fake::new(0, 60_000, None));
         let printed = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
         let mut sink = Shared(std::rc::Rc::clone(&printed));
         let mut runtime = Runtime::new(&program, &mut sink, clock).expect("a runtime");
@@ -1935,7 +1935,7 @@ end
         assert!(analysis.diagnostics.is_empty(), "the program checks: {:?}", analysis.diagnostics);
         let program = kachel_ir::lower(&analysis);
         let host = program.components.iter().find(|c| c.name == "Host").expect("Host");
-        let clock = Clock::Fake(Fake { start: 0, until: 60_000, zone: None });
+        let clock = Clock::Fake(Fake::new(0, 60_000, None));
         let mut out: Vec<u8> = Vec::new();
         let mut runtime = Runtime::new(&program, &mut out, clock).expect("a runtime");
         let mut tree = Tree::new(&mut runtime, &program);
@@ -1957,7 +1957,7 @@ end
         assert!(analysis.diagnostics.is_empty(), "the program checks: {:?}", analysis.diagnostics);
         let program = kachel_ir::lower(&analysis);
         let host = program.components.iter().find(|c| c.name == "Host").expect("Host");
-        let clock = Clock::Fake(Fake { start: 0, until: 60_000, zone: None });
+        let clock = Clock::Fake(Fake::new(0, 60_000, None));
         let mut out: Vec<u8> = Vec::new();
         let mut runtime = Runtime::new(&program, &mut out, clock).expect("a runtime");
         let mut tree = Tree::new(&mut runtime, &program);

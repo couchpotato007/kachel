@@ -1,0 +1,23 @@
+# The start: the plan is followed, and nothing holds it; by day the light is off, so nothing is set (the log).
+step:start #following props.text = "following yes"
+step:start #until props.text = "until none"
+step:log_start . . = []
+# At 19:34 the night temperature glides over 2 s: the check of the next minute found the sunset.
+step:log_sunset . . = [{"Nightlight":{"set":3000,"over_ms":2000}}]
+# At 19:40 the user's set holds the temperature: the plan is not followed, and it holds until the sunrise of the next day.
+step:tree_user #following props.text = "following no"
+step:tree_user #until props.text = "until 02:43"
+# At 03:00 the hold has ended, and the colours glide to 6500 K over 2 s and are given back then, once.
+step:tree_morning #following props.text = "following yes"
+step:tree_morning #until props.text = "until none"
+# At 04:05 the jump of the wall clock is seen: the night temperature is set at once, with no glide (a set over 0 ms).
+step:log_jump . . = [{"Nightlight":{"set":3000,"over_ms":2000}},{"Nightlight":{"set":4000,"over_ms":0}},{"Nightlight":{"set":6500,"over_ms":2000}},{"Nightlight":"off"},{"Nightlight":{"set":3000,"over_ms":0}}]
+# The user's set holds again, until the sunrise, shown in UTC.
+step:tree_again #following props.text = "following no"
+step:tree_again #until props.text = "until 02:43"
+# The zone is Asia/Tokyo from 04:10 UTC: the same instant is shown in it, at once.
+step:tree_zone #until props.text = "until 11:43"
+# The next day: the hold has ended at the sunrise, and the colours glide to 6500 K over 2 s and are given back then, once.
+step:tree_end #following props.text = "following yes"
+step:tree_end #until props.text = "until none"
+step:log . . = [{"Nightlight":{"set":3000,"over_ms":2000}},{"Nightlight":{"set":4000,"over_ms":0}},{"Nightlight":{"set":6500,"over_ms":2000}},{"Nightlight":"off"},{"Nightlight":{"set":3000,"over_ms":0}},{"Nightlight":{"set":4000,"over_ms":0}},{"Nightlight":{"set":6500,"over_ms":2000}},{"Nightlight":"off"}]
