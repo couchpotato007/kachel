@@ -501,11 +501,12 @@ adapter names.
 role), or `Unable(reason)` with the reason as one line. It reads only and sends nothing. Before the adapter and the permission are read
 it is `Unable`, never `Able`.
 
-`open_hotspot` checks before any call, in this order: the name is 1 to 32 bytes; the password is 8 to 63 characters (`""` keeps the
+`open_hotspot` checks before any call, in this order: the name is 1 to 32 bytes; the password is 8 to 63 bytes, as NetworkManager counts them (`""` keeps the
 password of the saved hotspot); the adapter is a Wi-Fi one that `hotspot_ability` allows (else `Unsupported` with the reason); the band
 is one of the adapter's; no hotspot runs on another adapter, and none is starting on this one. A second press while it starts is
 refused ("the hotspot is already starting"); a press while it is on changes the name or password and starts it again. The saved hotspot
-is one connection of this package, found by its id `Kachel hotspot`: it is updated and activated, or added and activated. A failure
+is one connection of this package, found by its uuid (its name is the id it was given, `Kachel hotspot` when it is made, so a renamed one
+stays ours and a copy is not): it is updated and activated, or added and activated. A failure
 after NetworkManager accepted it is `issue()`; a first hotspot that failed is deleted again. `close_hotspot` while it starts cancels the
 open action: a call without an answer yet gets `Canceled`, and its late answer is undone.
 
@@ -553,8 +554,8 @@ sharing failure and a close) and `inspect/bar_hotspot` (the row).
   for a secret in "Questions for a password". It never deletes a setting or a key that it does not know.
 - It does not join an enterprise network (802.1X with a user name) or a WEP network: they are `Unsupported`. A saved one connects
   as any other.
-- The length of a password is counted in characters, not bytes (the language has no byte length for strings): a multi-byte
-  password can pass here and be refused by NetworkManager.
+- The length of a password is counted in bytes (`dbus.bytes_len`), as NetworkManager counts it; a multi-byte password is
+  checked by its bytes.
 - Another program that asks NetworkManager for the same network (nm-applet, say) is not known to this package.
 - Hidden networks (no name) and networks whose name is not UTF-8 are left out of the list.
 - `scan` has no callback: a refusal is not reported.

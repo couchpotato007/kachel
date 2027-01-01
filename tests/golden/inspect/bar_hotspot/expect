@@ -11,3 +11,14 @@ step:f_form_gone . matches = []
 step:f_state_starting . matches[0].text = "starting Kachel"
 step:f_close_on . matches[0].text = "Close"
 step:f_state_closed . matches[0].text = "off"
+# A saved hotspot fills the name with its name when the form opens. The placeholder ("Empty keeps the password") is not in the tree,
+# so it is not checked here.
+step:f_name_filled . matches[0].text = "Kachel"
+# Reopening the form clears the typed password (the one password state is emptied when the form is left).
+step:f_pass_cleared . matches[0].text = ""
+# The adapter wlan1 is a client of Home: the form says what the hotspot ends.
+step:f_ends . matches[0].text = "Ends the connection to Home"
+# The adapter wlan2 cannot be an access point: the reason is shown, and no Open button.
+step:f_reason . matches[0].text = "the adapter cannot be an access point"
+step:f_open_wlan2 . matches = []
+

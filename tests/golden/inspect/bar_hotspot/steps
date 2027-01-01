@@ -3,6 +3,7 @@
 # Started, the hotspot is starting until its device is up, which this fake never says: so the row shows "starting", with Close, and
 # Close takes the start back. The state "on" is in `run/network_hotspot`, where the fake times its events.
 # The password is typed into a secret field: the tree shows dots only, and the form is cleared when Start is pressed.
+# A saved hotspot fills the name field with its name when the form opens, and its password field says "Empty keeps the password".
 ready: inspect --socket {socket} --json wait
 open: inspect --socket {socket} click surface=bar-DP-1 node=#network-button
 a_open: inspect --socket {socket} clock.advance by=300
@@ -11,8 +12,7 @@ f_state_off: inspect --socket {socket} --json find surface=panel-1 id=network-ho
 f_open_off: inspect --socket {socket} --json find surface=panel-1 id=network-hotspot-open-label
 click_open: inspect --socket {socket} click surface=panel-1 node=#network-hotspot-open
 a_form: inspect --socket {socket} clock.advance by=100
-click_name: inspect --socket {socket} click surface=panel-1 node=#network-hotspot-name
-type_name: inspect --socket {socket} type surface=panel-1 text=Kachel
+f_name_filled: inspect --socket {socket} --json find surface=panel-1 id=network-hotspot-name
 click_pass: inspect --socket {socket} click surface=panel-1 node=#network-hotspot-password
 type_pass: inspect --socket {socket} type surface=panel-1 text=secret-pass-1
 f_pass_typed: inspect --socket {socket} --json find surface=panel-1 id=network-hotspot-password

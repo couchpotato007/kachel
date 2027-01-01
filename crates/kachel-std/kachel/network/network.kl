@@ -964,8 +964,9 @@ fn undo_each(ws: [Work], i: int, ends: fn(Work) -> bool)
   if i < len(ws) then
     if ends(ws[i]) then
       discard(ws[i].fresh)
-      -- A hotspot that is undone is stopped too: its device may still be activating it (hotspot.kl).
-      if ws[i].hotspot then spot_stop(ws[i].device) end
+      -- A hotspot that is undone is deactivated too: its device may still be activating it (hotspot.kl). Not the device's
+      -- Disconnect, which would keep autoconnect from bringing the user's Wi-Fi back.
+      if ws[i].hotspot then deactivate_late(ws[i].active) end
     end
     undo_each(ws, i + 1, ends)
   end
@@ -1548,8 +1549,9 @@ fn parse_settings(path: string, value: dbus.Value): Saved
     let ssid = option.unwrap_or(bytes_text_at(dbus.get(value, "802-11-wireless"), "ssid"), "")
     let mode = text_at(dbus.get(value, "802-11-wireless"), "mode")
     if mode == "ap" then
-      -- Only our own hotspot is a hotspot of this package; another access point is not a known network either.
-      if text_at(conn, "id") == spot_title() then
+      -- Only our own hotspot (by its uuid, not its id: a renamed one stays ours, a copy is not) is a hotspot of this package;
+      -- another access point is not a known network either.
+      if text_at(conn, "uuid") == spot_uuid() then
         {path = path, kind = "hotspot", name = ssid, stamp = stamp, iface = text_at(conn, "interface-name"),
           band = text_at(dbus.get(value, "802-11-wireless"), "band")}
       else

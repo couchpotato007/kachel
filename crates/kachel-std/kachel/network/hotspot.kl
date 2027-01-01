@@ -294,12 +294,13 @@ fn name_fault(name: string): Option[Problem]
   end
 end
 
---- The password: 8 to 63 characters, or none when the hotspot that exists keeps its own.
+--- The password: 8 to 63 bytes (NetworkManager counts bytes), or none when the hotspot that exists keeps its own.
 fn password_fault(password: string, kept: bool): Option[Problem]
+  let n = dbus.bytes_len(dbus.bytes_of(password))
   if password == "" and kept then
     None
-  elseif str.len(password) < 8 or str.len(password) > 63 then
-    Some(problem(Invalid, "the password needs 8 to 63 characters"))
+  elseif n < 8 or n > 63 then
+    Some(problem(Invalid, "the password needs 8 to 63 bytes"))
   else
     None
   end
@@ -328,11 +329,28 @@ fn device_fault_later(dev: string, band: Band): Option[Problem]
   elseif spot_opening(dev) then
     Some(problem(Refused, "the hotspot is already starting"))
   else
-    match running_elsewhere(dev)
-      Some(h) => Some(problem(Refused, "the hotspot runs on {text_prop(dev_at(h.adapter), "Interface")}: close it first"))
+    match elsewhere_iface(dev)
+      Some(iface) => Some(problem(Refused, "the hotspot runs on {iface}: close it first"))
       None => None
     end
   end
+end
+
+fn iface_of(dev: string): string
+  text_prop(dev_at(dev), "Interface")
+end
+
+--- The interface of a hotspot that runs or starts on another adapter than `dev`: one hotspot at a time. A starting one counts
+--- even before it is saved.
+fn elsewhere_iface(dev: string): Option[string]
+  match opening_adapter()
+    Some(d) => if d != dev then Some(iface_of(d)) else saved_elsewhere(dev) end
+    None => saved_elsewhere(dev)
+  end
+end
+
+fn saved_elsewhere(dev: string): Option[string]
+  option.map(running_elsewhere(dev), fn(h) iface_of(h.adapter) end)
 end
 
 fn setup_fault(dev: string, setup: HotspotSetup): Option[Problem]
@@ -364,10 +382,11 @@ fn dict_entries(v: dbus.Value): [(dbus.Value, dbus.Value)]
   end
 end
 
+--- The connection's own settings. `id` and `uuid` are set only when the connection is new: an update keeps the name the user
+--- gave it, and the uuid is what makes it ours (`parse_settings`).
 fn connection_entries(xs: [(dbus.Value, dbus.Value)], w: Want): [(dbus.Value, dbus.Value)]
-  let a = set_entry(xs, "id", dbus.Variant(dbus.Str(spot_title())))
-  let b = set_entry(a, "uuid", dbus.Variant(dbus.Str(spot_uuid())))
-  let c = set_entry(b, "type", dbus.Variant(dbus.Str("802-11-wireless")))
+  let a = if array.any(xs, fn(e) entry_is(e, "uuid") end) then xs else set_entry(set_entry(xs, "id", dbus.Variant(dbus.Str(spot_title()))), "uuid", dbus.Variant(dbus.Str(spot_uuid()))) end
+  let c = set_entry(a, "type", dbus.Variant(dbus.Str("802-11-wireless")))
   let d = set_entry(c, "autoconnect", dbus.Variant(dbus.Bool(false)))
   put_text(d, "interface-name", w.iface)
 end
@@ -414,26 +433,22 @@ fn spot_dict(raw: dbus.Value, w: Want): dbus.Value
   dbus.Dict("s", "a\{sv}", spot_entries(dict_entries(raw), w))
 end
 
---- The fields that `open_hotspot` compares before an update: a hotspot with the same fields and no password is not written.
+--- The fields that `open_hotspot` compares before an update: a hotspot with the same fields and no password is not written. The
+--- id is not one of them: a renamed hotspot is still ours, and the name it was given is kept.
 fn known_raw(raw: dbus.Value): string
   let conn = dbus.get(raw, "connection")
   let wifi = dbus.get(raw, "802-11-wireless")
-  show({title = text_at(conn, "id"), ssid = option.unwrap_or(bytes_text_at(wifi, "ssid"), ""), band = text_at(wifi, "band"),
+  show({ssid = option.unwrap_or(bytes_text_at(wifi, "ssid"), ""), band = text_at(wifi, "band"),
     iface = text_at(conn, "interface-name"), v4 = text_at(dbus.get(raw, "ipv4"), "method"), v6 = text_at(dbus.get(raw, "ipv6"), "method")})
 end
 
 fn known_want(w: Want): string
-  show({title = spot_title(), ssid = w.name, band = band_text(w.band), iface = w.iface, v4 = "shared", v6 = "ignore"})
+  show({ssid = w.name, band = band_text(w.band), iface = w.iface, v4 = "shared", v6 = "ignore"})
 end
 
 --- Marks the call `token` as an action of a hotspot.
 fn mark_spot(token: int)
   calls = array.map(calls, fn(c) if c.token == token then {c with hotspot = true} else c end end)
-end
-
---- A hotspot that is not kept (a late answer, a cancel, a reload): its device is stopped, so that it does not run on.
-fn spot_stop(dev: string)
-  dbus.call(dev_at(dev), "Disconnect", [], fn(res) ignored(res) end)
 end
 
 --- Deactivates a connection that was activated after its call ended (the answer came late).
@@ -557,15 +572,18 @@ fn stopped(res: Result[[dbus.Value], dbus.Error], callback: fn(Result[(), Proble
 end
 
 --- Ends a hotspot on an adapter: its open action ends (a call that has no answer yet is answered `Canceled`, and the answer
---- that comes later undoes its connection), and an active connection is deactivated. The saved connection stays.
+--- that comes later undoes its connection; a work deactivates its own active connection). Only the device's active connection
+--- is deactivated, and only when it is our hotspot's: the user's Wi-Fi on the same adapter stays. The saved connection stays.
 fn stop_spot(dev: string, callback: fn(Result[(), Problem]) -> ())
+  let ac = active_connection_of(dev)
+  let ours = array.any(spot_saved(), fn(s) s.path == active_path(dev) end)
+  let undone = array.any(works, fn(w) w.hotspot and w.owner == dev and w.active == ac end)
   take_calls(fn(c) c.hotspot and c.owner == dev end)
   undo_where(fn(w) w.hotspot and w.owner == dev end)
-  let ac = active_connection_of(dev)
-  if ac == "" then
-    callback(Ok(()))
-  else
+  if ours and not undone and real(ac) then
     dbus.call(nm(), "DeactivateConnection", [dbus.Path(ac)], fn(res) stopped(res, callback) end)
+  else
+    callback(Ok(()))
   end
 end
 

@@ -1806,6 +1806,16 @@ fn hotspot_toggle()
   hotspot_open = not hotspot_open
   hotspot_pass_text = ""
   hotspot_problem_text = ""
+  -- A saved hotspot fills the name with its own name, so that Start takes that name again.
+  let saved_name = option.map(network.hotspot(), fn(h) h.name end)
+  if hotspot_open and option.is_some(saved_name) then
+    hotspot_name_text = option.unwrap_or(saved_name, "")
+  end
+end
+
+--- Whether a hotspot of this computer is saved (it keeps its password when the password field is empty).
+fn network_hotspot_saved(): bool
+  option.is_some(network.hotspot())
 end
 
 fn hotspot_ended()
@@ -1849,6 +1859,7 @@ component NetworkHotspot({})
   derived running = network_hotspot_running()
   -- Derived, so that it follows the hotspot on each change and not only when `running` changes.
   derived state_text = network_hotspot_state()
+  derived has_saved = network_hotspot_saved()
   derived ends = match ability
     network.EndsWifi(name) => name
     _ => ""
@@ -1896,7 +1907,7 @@ component NetworkHotspot({})
           on_change = fn(t) hotspot_name_text = t end,
         },
         TextField {
-          id = "network-hotspot-password", text = hotspot_pass_text, placeholder = "Password, 8 to 63 characters", secret = true,
+          id = "network-hotspot-password", text = hotspot_pass_text, placeholder = if has_saved then "Empty keeps the password" else "Password, 8 to 63 bytes" end, secret = true,
           align_self = Stretch, grow = 1, height = pix(control_session_h), padding_x = 6px, padding_y = 6px, radius = 4px, size = 12px,
           color = theme.colors.text, cursor_color = theme.colors.accent,
           selection_color = color.opacity(theme.colors.accent, 0.35),

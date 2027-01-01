@@ -23,8 +23,8 @@ stdout . [9].result = "err the hotspot runs on wlan0: close it first"
 # Closing ends it; a second close has nothing to end.
 stdout . [10].result = "ok"
 stdout . [11].result = "err no hotspot runs"
-# Checks before any call: the password needs 8 to 63 characters, the name is not empty.
-stdout . [12].result = "err the password needs 8 to 63 characters"
+# Checks before any call: the password needs 8 to 63 bytes, the name is not empty.
+stdout . [12].result = "err the password needs 8 to 63 bytes"
 stdout . [13].result = "err the name is empty"
 # A new hotspot with a password: an update, then activation. A second press while it starts is refused.
 stdout . [14].result = "ok"
