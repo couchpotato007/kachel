@@ -1,5 +1,5 @@
 started
-plain problem: not allowed: only https, at most three redirects
+plain problem: plain http reaches only this machine and the home network
 missing problem: no connection
 big problem: too large
 text problem: the body is not UTF-8

@@ -104,8 +104,6 @@ Claude, for review). Takes up the general client that ADR 0104, point 3, left op
   `crates/kachel-cli/tests/http_secrets.rs` (bodies, a token header and an `http` address); golden `run/http_send` (the five methods and
   their bodies, the refusals, with the fake), `inspect/http_home` (the guide's program on a fake file system), `inspect/bar_lamp` and
   `inspect/bar_lamp_off`.
-- **Stuck, to decide by the user**: the golden cases `run/http` (its "plain" line, `http://plain.test/x`, is now "no connection", since a name
-  with no address counts as at home) and `run/http_fake_unknown` (the list of fields in the unknown-field error has `sent` and `address`
-  now) need their `stdout` changed. Neither expectation is changed here.
+- **Decided**: a fake `http` name without an `address` counts as at home, so `run/http` gives its `http://plain.test/x` a public one to
+  show the refusal.
 - **Found**: a record field cannot be named `state` (a keyword), so Home Assistant's `state` is read by its text, not by `json.decode`.
-

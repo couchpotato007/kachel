@@ -56,11 +56,7 @@ end
 --- An action: asks `url` with `headers` within `limits`, and calls `callback` once, as a handler, with the answer or the
 --- problem. Not allowed in a binding or `derived` value (E0510).
 pub fn get(url: string, headers: [Header], limits: Limits, callback: fn(Result[Response, Problem]) -> ()): ()
-  let names = array.map(headers, fn(h: Header) h.name end)
-  let values = array.map(headers, fn(h: Header) h.value end)
-  send_raw(0, url, names, values, 0, "", limits.time, limits.size, fn(code: int, status: int, hnames: [string], hvalues: [string], body: string, text: string)
-    answer(code, status, hnames, hvalues, body, text, callback)
-  end)
+  send_request(0, url, headers, 0, "", limits, callback)
 end
 
 --- An action: sends a request to `url` with `headers` and `body` within `limits`, and calls `callback` once, as a handler, with
