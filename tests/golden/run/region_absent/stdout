@@ -1,0 +1,2 @@
+available false zone [] zones 0 language []
+zone missing: time zone refused: no service `org.freedesktop.timedate1` on the system bus

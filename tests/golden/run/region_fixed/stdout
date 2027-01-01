@@ -1,0 +1,3 @@
+reason: Some("the configuration of the system sets the zone (time.timeZone in NixOS)")
+zone fixed: time zone fixed: the configuration of the system sets the zone (time.timeZone in NixOS)
+network time fixed: network time fixed: the system has no NTP service (CanNTP is false)
