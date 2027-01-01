@@ -113,8 +113,8 @@ fn without_comment(l: string): string
   array.fold(str.chars(body), "", fn(acc, c) if c == "\u{d}" then acc else "{acc}{c}" end end)
 end
 
---- A value without white space, as NetworkManager reads it (`wg`'s `config_read_line`). NetworkManager reads more than one word
---- of `Address` and `DNS` (see `words_of`); here it is the same for all the other keys.
+--- A value without white space, as NetworkManager reads it (`wg`'s `config_read_line`). Every key but `Address` and `DNS` is read
+--- this way; those two split their words at white space (see `words_of`), as wg-quick does.
 fn cleaned(l: string): string
   array.fold(str.chars(without_comment(l)), "", fn(acc, c) if is_space(c) then acc else "{acc}{c}" end end)
 end
