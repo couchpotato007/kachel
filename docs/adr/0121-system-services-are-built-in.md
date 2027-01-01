@@ -240,3 +240,30 @@ Status: proposed (decided by Claude, for review).
   cleared on the join and on leaving the page.
 - **Not checked on real hardware:** a real 802.1X login (PEAP, TTLS or TLS) with a real server, the certificate reasons of a real supplicant, and a hidden
   network that a real adapter finds.
+## Built (#333)
+Status: proposed (decided by Claude, for review).
+- **The fields.** `Profile` gains `autoconnect`, `priority`, `metered`, `hardware` (an Option: None for a type without one) and `proxy`; `name` is written
+  (not empty). A default is written by dropping the key. `assigned-mac-address` is read first, and `cloned-mac-address` only where it is absent (NetworkManager
+  1.58.1 reads the deprecated key as a missing-key fallback); a write drops `cloned-mac-address`. `OtherHardware` and `OtherProxy` keep a text the package does not
+  know (`preserve`, a PAC script) as it is. A proxy is a method of 1 with a PAC address (`Script`), else `Discover`; NetworkManager has no fixed host and port.
+- **Trials.** `try_profile` starts a trial only when a field that touches the link changed (addresses, DNS, routes, MTU, hardware: `reapply`). A name,
+  a priority, `autoconnect`, `metered` or a proxy is a plain save. Decided by Claude, as the simplest rule that keeps ADR 0122's trial for the link only.
+- **Copy, remove, add, password.** One open call with the owner "connection settings" serves all four: a second one while the first is unanswered is `Canceled` at
+  once, and so is a change of a connection that is being saved or tried. The copy gets a new `connection.uuid` from `/proc/sys/kernel/random/uuid`, since NetworkManager
+  refuses a connection without one; a copy with the uuid of a hotspot is not a hotspot (it has another uuid), and a renamed one keeps its uuid and stays one.
+  `set_password` reads the raw settings right before its `Update` (no stamp: the password is not part of the profile), refuses a connection without a WPA-PSK or
+  SAE key, and writes `psk-flags` 0 (as "Save" of a question does): with a flag of 1 or 2 NetworkManager would keep nothing of the new password. Its length is
+  `password_fault` (bytes, as for a hotspot). A save or a trial of a profile is `Canceled` while a change of connections is open, so an older read cannot overwrite
+  the password's write.
+- **Connect by kind.** `connect_with` sends a VPN by its path (the adapter is ignored), a cable or Wi-Fi network to its adapter, and our hotspot as a hotspot
+  action (`mark_spot`, the same checks and failure rules as `open_hotspot`).
+- **The list.** `connections()` reads the saved connections: cable, Wi-Fi, hotspot (from #328, by its uuid) and VPN. The `name` of each is its connection id
+  (not the SSID); the path is `id`. A hotspot of another program is not listed.
+- **Tests.** Package tests in `address.kl`, `profile.kl` (the write-back keeps unknown keys, drops `cloned-mac-address`) and `settings.kl` (a renamed hotspot stays
+  one, a copy is not one). Golden `run/network_settings` (fake; refusals, the double copy, copy, remove, add cable, the save of the new fields, the list) and
+  `inspect/bar_network_settings` (the two rows of the details; the `Update` arguments in the fake's log). The sample bar shows "Connect automatically" (On or Off) and
+  "Metered" (cycles Guess, Yes, No: it has three values, so it is not a switch).
+- **Review fixes (same ticket).** The name is the connection id for every kind; a press on the bar's "Connect automatically" or "Metered" waits for the profile's
+  re-read (`network_setting_busy`), so a second press is not sent with the profile from before the first.
+- **Not done:** the bar's "Connect automatically" and "Metered" are not in the cable page of a hotspot.
+  Not checked on real hardware: whether NetworkManager accepts `assigned-mac-address` `stable-ssid` on a cable.

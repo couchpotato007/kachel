@@ -2151,4 +2151,352 @@ fn a_secret_asked_for_an_enterprise_join_is_refused_without_a_question() {
     check_agent("enterprise_join_asks_no_question", &body, &dbus, "enterprise ok\n", |log| {
         assert_eq!(answer_names(log), ["NoSecrets"], "the join's secret is refused: {log:?}");
     });
+// The other settings of a connection (#333): each kind of `connect_with`, the password, and the changes of a saved cable.
+
+const SET7: &str = "/org/freedesktop/NetworkManager/Settings/7";
+const SPOT_SET: &str = "/org/freedesktop/NetworkManager/Settings/10";
+const AC7: &str = "/org/freedesktop/NetworkManager/ActiveConnection/7";
+const CHECKPOINT: &str = "/org/freedesktop/NetworkManager/Checkpoint/1";
+const AC_NEW: &str = "/org/freedesktop/NetworkManager/ActiveConnection/5";
+/// The uuid of our hotspot (`spot_uuid` of `hotspot.kl`).
+const SPOT_UUID: &str = "6b2d1c3a-5f7e-4a9b-8c0d-1e2f3a4b5c6d";
+/// A password that must never be printed, nor shown, though it is sent.
+const SECRET: &str = "correct horse battery";
+
+/// A saved cable `Cable` with automatic addresses.
+fn cable_saved() -> Value {
+    json!({"Dict": ["s", "a{sv}", [
+        [{"Str": "connection"}, {"Dict": ["s", "v", [
+            [{"Str": "type"}, {"Variant": {"Str": "802-3-ethernet"}}],
+            [{"Str": "id"}, {"Variant": {"Str": "Cable"}}]]]}],
+        [{"Str": "ipv4"}, {"Dict": ["s", "v", [[{"Str": "method"}, {"Variant": {"Str": "auto"}}]]]}]]]})
+}
+
+/// Our hotspot: its uuid, its id `Kachel hotspot` and its name `Kachel` as the SSID, in access point mode.
+fn hotspot_settings() -> Value {
+    json!({"Dict": ["s", "a{sv}", [
+        [{"Str": "connection"}, {"Dict": ["s", "v", [
+            [{"Str": "type"}, {"Variant": {"Str": "802-11-wireless"}}],
+            [{"Str": "id"}, {"Variant": {"Str": "Kachel hotspot"}}],
+            [{"Str": "uuid"}, {"Variant": {"Str": SPOT_UUID}}]]]}],
+        [{"Str": "802-11-wireless"}, {"Dict": ["s", "v", [
+            [{"Str": "ssid"}, {"Variant": {"Bytes": "S2FjaGVs"}}],
+            [{"Str": "mode"}, {"Variant": {"Str": "ap"}}]]]}]]]})
+}
+
+/// A saved Wi-Fi network: its id `Home 2`, its SSID `Shop`, a WPA-PSK key whose flags are `psk_flags` (1 agent-owned, 2 ask each time).
+fn secured_settings(psk_flags: u32) -> Value {
+    json!({"Dict": ["s", "a{sv}", [
+        [{"Str": "connection"}, {"Dict": ["s", "v", [
+            [{"Str": "type"}, {"Variant": {"Str": "802-11-wireless"}}],
+            [{"Str": "id"}, {"Variant": {"Str": "Home 2"}}]]]}],
+        [{"Str": "802-11-wireless"}, {"Dict": ["s", "v", [
+            [{"Str": "ssid"}, {"Variant": {"Bytes": "U2hvcA=="}}]]]}],
+        [{"Str": "802-11-wireless-security"}, {"Dict": ["s", "v", [
+            [{"Str": "key-mgmt"}, {"Variant": {"Str": "wpa-psk"}}],
+            [{"Str": "psk-flags"}, {"Variant": {"UInt32": psk_flags}}]]]}]]]})
+}
+
+/// The fake of the settings tests: `world()` with a cable `Cable` active on `eth0`, our hotspot, a Wi-Fi network `Shop` and the
+/// VPN `Work` saved and listed; the adapter `wlan0` can be an access point, and the permission `wifi.share.protected` is `yes`.
+fn settings_world() -> Value {
+    let mut w = world();
+    w["services"][NM]["objects"][ROOT][NM]["properties"]["ActiveConnections"] =
+        json!({"Array": ["o", [{"Path": AC9}, {"Path": AC7}]]});
+    w["services"][NM]["objects"][ROOT][NM]["methods"]["GetPermissions"] = json!({"answer": [{"Dict": ["s", "s", [
+        [{"Str": "org.freedesktop.NetworkManager.wifi.share.protected"}, {"Str": "yes"}],
+        [{"Str": "org.freedesktop.NetworkManager.checkpoint-rollback"}, {"Str": "yes"}]]]}]});
+    w["services"][NM]["objects"][ROOT][NM]["methods"]["CheckpointCreate"] = json!({"answer": [{"Path": CHECKPOINT}]});
+    w["services"][NM]["objects"][ROOT][NM]["methods"]["CheckpointDestroy"] = json!({"answer": []});
+    w["services"][NM]["objects"][DEV2][DEVICE]["properties"]["ActiveConnection"] = json!({"Path": AC7});
+    w["services"][NM]["objects"][DEV1][WIRELESS]["properties"]["WirelessCapabilities"] = json!({"UInt32": 96});
+    w["services"][NM]["objects"][SETTINGS_AT][SETTINGS]["properties"]["Connections"] =
+        json!({"Array": ["o", [{"Path": SET5}, {"Path": SET7}, {"Path": SET9}, {"Path": SPOT_SET}]]});
+    w["services"][NM]["objects"][SET5][SETTINGS_CONN]["methods"]["Update"] = json!({"answer": []});
+    w["services"][NM]["objects"][SET5][SETTINGS_CONN]["methods"]["GetSettings"] =
+        json!({"answer": [secured_settings(0)]});
+    w["services"][NM]["objects"][SET7] = json!({SETTINGS_CONN: {"methods": {
+        "GetSettings": {"answer": [cable_saved()]}, "Update": {"answer": []}, "Delete": {"answer": []}}}});
+    w["services"][NM]["objects"][SPOT_SET] = json!({SETTINGS_CONN: {"methods": {
+        "GetSettings": {"answer": [hotspot_settings()]}, "Delete": {"answer": []}}}});
+    w["services"][NM]["objects"][AC7] = json!({ACTIVE: {"properties": {
+        "Connection": {"Path": SET7}, "Id": {"Str": "Cable"}, "State": {"UInt32": 2}}}});
+    w
+}
+
+/// The fake's answers of an activation of the given path, and the path of the activation it gives.
+fn activation_reply(w: &mut Value, answer: Value) {
+    reply(w, ROOT, NM, "ActivateConnection", answer);
+}
+
+/// The lines of the fake log of `ActivateConnection` that name `conn` (the settings path).
+fn activations_of(log: &[String], conn: &str) -> Vec<String> {
+    sent(log, "ActivateConnection").into_iter().filter(|line| line.contains(conn)).collect()
+}
+
+#[test]
+fn connect_with_sends_a_wifi_and_a_cable_to_their_adapter_and_a_vpn_to_its_path() {
+    let body = r#"
+pub fn main()
+  network.start()
+  time.after(100ms, fn() network.connect_with("/org/freedesktop/NetworkManager/Settings/5", "/org/freedesktop/NetworkManager/Devices/1", fn(r) print("wifi {outcome(r)}") end) end)
+  time.after(200ms, fn() network.connect_with("/org/freedesktop/NetworkManager/Settings/7", "/org/freedesktop/NetworkManager/Devices/2", fn(r) print("cable {outcome(r)}") end) end)
+  time.after(300ms, fn() network.connect_with("/org/freedesktop/NetworkManager/Settings/9", "", fn(r) print("vpn {outcome(r)}") end) end)
+end
+"#;
+    let program = format!("{HEADER}{body}");
+    let expected = "wifi ok\ncable ok\nvpn ok\n";
+    for backend in [None, Some("interp")] {
+        let (stdout, log) = run("connect_kinds", &program, &settings_world(), backend);
+        assert_eq!(stdout, expected, "the outcomes ({})", backend.unwrap_or("jit"));
+        assert_eq!(activations_of(&log, SET5).len(), 1, "a Wi-Fi network is activated once");
+        assert!(activations_of(&log, SET5)[0].contains(DEV1), "the Wi-Fi network goes to its adapter");
+        assert!(activations_of(&log, SET7)[0].contains(DEV2), "the cable goes to its adapter");
+        let vpn = activations_of(&log, SET9);
+        assert_eq!(vpn.len(), 1, "the VPN is activated once");
+        assert!(vpn[0].contains("\"args\""), "the VPN is sent with its arguments");
+        assert!(!vpn[0].contains(DEV1) && !vpn[0].contains(DEV2), "a VPN ignores the adapter: its device is the root");
+    }
+}
+
+#[test]
+fn connect_with_our_hotspot_is_a_hotspot_action_with_its_checks() {
+    let mut w = settings_world();
+    // The activation of the hotspot is refused by NetworkManager: a hotspot's failure is said as one (`the hotspot ...`).
+    activation_reply(
+        &mut w,
+        json!({"error": {"name": "org.freedesktop.NetworkManager.Error.Failed", "message": "no radio"}}),
+    );
+    let body = r#"
+pub fn main()
+  network.start()
+  time.after(100ms, fn() network.connect_with("/org/freedesktop/NetworkManager/Settings/10", "/org/freedesktop/NetworkManager/Devices/1", fn(r) print("spot {outcome(r)}") end) end)
+end
+"#;
+    let program = format!("{HEADER}{body}");
+    for backend in [None, Some("interp")] {
+        let (stdout, log) = run("connect_spot_refused", &program, &w, backend);
+        assert_eq!(
+            stdout,
+            "spot err Refused [the hotspot refused: no radio]\n",
+            "the hotspot's failure ({})",
+            backend.unwrap_or("jit")
+        );
+        assert_eq!(activations_of(&log, SPOT_SET).len(), 1, "the hotspot is activated on its adapter");
+    }
+}
+
+#[test]
+fn a_second_connect_of_our_hotspot_while_the_first_is_unanswered_is_refused_as_starting() {
+    let mut w = settings_world();
+    activation_reply(&mut w, json!({"answer": [{"Path": AC_NEW}], "after_ms": 100}));
+    let body = r#"
+pub fn main()
+  network.start()
+  time.after(100ms, fn() both_spot() end)
+end
+
+fn both_spot()
+  network.connect_with("/org/freedesktop/NetworkManager/Settings/10", "/org/freedesktop/NetworkManager/Devices/1", fn(r) print("first {outcome(r)}") end)
+  network.connect_with("/org/freedesktop/NetworkManager/Settings/10", "/org/freedesktop/NetworkManager/Devices/1", fn(r) print("second {outcome(r)}") end)
+end
+"#;
+    let program = format!("{HEADER}{body}");
+    for backend in [None, Some("interp")] {
+        let (stdout, log) = run("connect_spot_twice", &program, &w, backend);
+        assert_eq!(
+            stdout,
+            "second err Refused [the hotspot is already starting]\nfirst ok\n",
+            "the second press is refused at once, the first answers ({})",
+            backend.unwrap_or("jit")
+        );
+        assert_eq!(activations_of(&log, SPOT_SET).len(), 1, "the second press sends no call");
+    }
+}
+
+#[test]
+fn a_second_connect_of_a_wifi_network_while_the_first_is_unanswered_cancels_the_first() {
+    let mut w = settings_world();
+    activation_reply(&mut w, json!({"answer": [{"Path": AC_NEW}], "after_ms": 100}));
+    let body = r#"
+pub fn main()
+  network.start()
+  time.after(100ms, fn() both_wifi() end)
+end
+
+fn both_wifi()
+  network.connect_with("/org/freedesktop/NetworkManager/Settings/5", "/org/freedesktop/NetworkManager/Devices/1", fn(r) print("first {outcome(r)}") end)
+  network.connect_with("/org/freedesktop/NetworkManager/Settings/5", "/org/freedesktop/NetworkManager/Devices/1", fn(r) print("second {outcome(r)}") end)
+end
+"#;
+    let program = format!("{HEADER}{body}");
+    for backend in [None, Some("interp")] {
+        let (stdout, _log) = run("connect_wifi_twice", &program, &w, backend);
+        assert_eq!(
+            stdout,
+            "first err Canceled []\nsecond ok\n",
+            "a press on the same adapter replaces the open one ({})",
+            backend.unwrap_or("jit")
+        );
+    }
+}
+
+#[test]
+fn a_password_is_written_with_flags_0_and_is_in_no_output() {
+    let mut w = settings_world();
+    reply(&mut w, SET5, SETTINGS_CONN, "GetSettings", json!({"answer": [secured_settings(2)]}));
+    let body = format!(
+        r#"
+pub fn main()
+  network.start()
+  network.set_password("/org/freedesktop/NetworkManager/Settings/5", "{SECRET}", fn(r) print("password {{outcome(r)}}") end)
+end
+"#
+    );
+    let program = format!("{HEADER}{body}");
+    for backend in [None, Some("interp")] {
+        let (stdout, log, stderr) = run_full("password_flags", &program, &w, backend, CLOCK);
+        assert_eq!(stdout, "password ok\n", "the password is set ({})", backend.unwrap_or("jit"));
+        assert!(!stdout.contains(SECRET) && !stderr.contains(SECRET), "the password is in no output");
+        let update = sent(&log, "Update");
+        assert_eq!(update.len(), 1, "one Update is sent");
+        assert!(update[0].contains(SECRET), "the password is sent to NetworkManager");
+        assert!(
+            update[0].contains(r#"[{"Str":"psk-flags"},{"Variant":{"UInt32":0}}]"#),
+            "the flags are 0, so NetworkManager stores it: {}",
+            update[0]
+        );
+    }
+}
+
+#[test]
+fn a_short_password_is_refused_before_any_call_and_names_bytes() {
+    let body = r#"
+pub fn main()
+  network.start()
+  network.set_password("/org/freedesktop/NetworkManager/Settings/5", "short", fn(r) print("password {outcome(r)}") end)
+end
+"#;
+    let program = format!("{HEADER}{body}");
+    for backend in [None, Some("interp")] {
+        let (stdout, log) = run("password_short", &program, &settings_world(), backend);
+        assert_eq!(stdout, "password err Invalid [the password needs 8 to 63 bytes]\n", "{}", backend.unwrap_or("jit"));
+        assert!(sent(&log, "Update").is_empty(), "no Update is sent");
+    }
+}
+
+#[test]
+fn a_save_while_a_password_is_read_is_canceled_and_the_password_is_written_once() {
+    let body = format!(
+        r#"
+pub fn main()
+  network.start()
+  network.read_profile("/org/freedesktop/NetworkManager/Settings/7", fn(r) got(r) end)
+end
+
+fn got(r: Result[network.Profile, network.Problem])
+  match r
+    Ok(p) => both(p)
+    Err(e) => print("read {{e.text}}")
+  end
+end
+
+fn both(p: network.Profile)
+  network.set_password("/org/freedesktop/NetworkManager/Settings/5", "{SECRET}", fn(r) print("password {{outcome(r)}}") end)
+  network.save_profile({{p with name = "Cable 2"}}, fn(r) print("save {{outcome(r)}}") end)
+end
+
+"#
+    );
+    let program = format!("{HEADER}{body}");
+    for backend in [None, Some("interp")] {
+        let (stdout, log) = run("save_during_password", &program, &settings_world(), backend);
+        assert_eq!(
+            stdout,
+            "save err Canceled [another change of connections is open]\npassword ok\n",
+            "the save is refused while the password's read is open ({})",
+            backend.unwrap_or("jit")
+        );
+        assert_eq!(sent(&log, "Update").len(), 1, "only the password is written");
+    }
+}
+
+#[test]
+fn connections_name_the_id_and_show_the_active_ones() {
+    let body = r#"
+pub fn main()
+  network.start()
+  time.after(100ms, fn() list() end)
+end
+
+fn list()
+  for c in network.connections() do
+    print("{c.name} {kind_name(c.kind)} {c.active}")
+  end
+end
+
+fn kind_name(k: network.ConnKind): string
+  match k
+    network.ConnCable => "cable"
+    network.ConnWifi => "wifi"
+    network.ConnHotspot => "hotspot"
+    network.ConnVpn => "vpn"
+  end
+end
+"#;
+    let program = format!("{HEADER}{body}");
+    for backend in [None, Some("interp")] {
+        let (stdout, _log) = run("connections_list", &program, &settings_world(), backend);
+        assert_eq!(
+            stdout,
+            "Home 2 wifi false\nCable cable true\nWork vpn true\nKachel hotspot hotspot false\n",
+            "the id is the name, and an active connection is active ({})",
+            backend.unwrap_or("jit")
+        );
+    }
+}
+
+#[test]
+fn a_name_change_of_an_active_cable_is_saved_without_a_trial_and_a_hardware_change_starts_one() {
+    let body = r#"
+pub fn main()
+  network.start()
+  time.after(100ms, fn() network.read_profile("/org/freedesktop/NetworkManager/Settings/7", fn(r) got(r) end) end)
+end
+
+fn got(r: Result[network.Profile, network.Problem])
+  match r
+    Ok(p) => name_change(p)
+    Err(e) => print("read {e.text}")
+  end
+end
+
+fn name_change(p: network.Profile)
+  network.try_profile({p with name = "Cable 2"}, fn(r) name_done(p, r) end)
+  print("name trial open {network.trial_open()}")
+end
+
+fn name_done(p: network.Profile, r: Result[(), network.Problem])
+  print("name {outcome(r)}")
+  network.try_profile({p with hardware = Some(network.Random)}, fn(s) hardware_done(s) end)
+  print("hardware trial open {network.trial_open()}")
+end
+
+fn hardware_done(r: Result[(), network.Problem])
+  print("hardware {outcome(r)}")
+end
+
+"#;
+    let program = format!("{HEADER}{body}");
+    for backend in [None, Some("interp")] {
+        let (stdout, log) = run("cable_changes", &program, &settings_world(), backend);
+        assert_eq!(
+            stdout,
+            "name trial open false\nname ok\nhardware trial open true\nhardware ok\n",
+            "the outcomes ({})",
+            backend.unwrap_or("jit")
+        );
+        assert_eq!(sent(&log, "CheckpointCreate").len(), 1, "only the hardware change starts a checkpoint");
+        assert_eq!(sent(&log, "Update").len(), 2, "both changes are written");
+    }
 }

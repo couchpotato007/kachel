@@ -1,0 +1,406 @@
+-- kachel/network, the other settings of a connection (#333, ADR 0121 and 0122): the saved connections as a list, copy, remove,
+-- add a cable, connect by any kind, and the Wi-Fi password. A profile's fields are in `profile.kl`; this file makes and removes
+-- connections. No secret is kept here: the password is an argument of `set_password` and of nothing else.
+
+import "kachel/dbus"
+import "std/array"
+import "std/fs"
+import "std/option"
+import "std/str"
+
+--- The kind of a saved connection: a cable, a Wi-Fi network, a Wi-Fi access point (a hotspot) or a VPN. The variants carry `Conn`
+--- because `Link` of this package has variants of the same names.
+pub enum ConnKind
+  ConnCable
+  ConnWifi
+  ConnHotspot
+  ConnVpn
+end
+
+--- A saved connection: its settings path (`id`), its name (its `connection.id`, the name the user gave it, also for a Wi-Fi network
+--- and a hotspot), its kind and whether it is active on an adapter or as a VPN.
+pub type Connection = {id: string, name: string, kind: ConnKind, active: bool}
+
+--- The copy that is being made: the name it is copied to is not kept, only the path of the new connection, which the
+--- callback reads once its call has answered.
+state copied: string = ""
+
+--- The open calls of the changes of connections (copy, remove, add, password) share one owner: a second one is `Canceled`
+--- while the first is unanswered.
+fn settings_owner(): string
+  "connection settings"
+end
+
+fn settings_busy(): bool
+  array.any(calls, fn(c) c.owner == settings_owner() end)
+end
+
+--- Why a change of a connection may not go on now, or None: NetworkManager must be there, no other change may be open, and the
+--- connection must not be saved or tried at the moment.
+fn connection_refused(id: string): Option[Problem]
+  if not available() then
+    Some(missing())
+  elseif settings_busy() then
+    Some(problem(Canceled, "another change of connections is open"))
+  elseif is_saving(id) then
+    Some(problem(Canceled, "a save of this connection is open"))
+  elseif trial_of(id) then
+    Some(problem(Canceled, "a trial of this connection is open: keep or take it back first"))
+  else
+    None
+  end
+end
+
+fn saved_kind(s: Saved): ConnKind
+  if s.kind == "cable" then
+    ConnCable
+  elseif s.kind == "vpn" then
+    ConnVpn
+  elseif s.kind == "hotspot" then
+    ConnHotspot
+  else
+    ConnWifi
+  end
+end
+
+fn connection_of(s: Saved): Connection
+  {id = s.path, name = s.id, kind = saved_kind(s), active = option.is_some(active_of(s.path))}
+end
+
+--- The saved connections of the kinds cable, Wi-Fi, hotspot and VPN. Without NetworkManager the list is empty.
+pub fn connections(): [Connection]
+  if available() then
+    array.map(array.filter(saved, fn(s) s.kind != "" end), fn(s) connection_of(s) end)
+  else
+    []
+  end
+end
+
+--- A new connection id (`connection.uuid`) from the kernel. NetworkManager refuses a connection without one.
+fn new_uuid(): Result[string, Problem]
+  match fs.read("/proc/sys/kernel/random/uuid")
+    Ok(t) => Ok(str.trim(t))
+    Err(e) => Err(problem(Refused, "no new connection id: {e}"))
+  end
+end
+
+fn known(id: string): bool
+  known_path(id)
+end
+
+--- The answer of a copy or an add: the new path is kept for the callback, and the call ends with it.
+fn copy_added(res: Result[[dbus.Value], dbus.Error], token: int)
+  if call_open(token) then
+    match res
+      Ok(vs) => answer_added(vs, token)
+      Err(e) => answer_call(token, Err(refusal(e, "adding the connection")))
+    end
+  end
+end
+
+fn answer_added(vs: [dbus.Value], token: int)
+  copied = answer_path(vs)
+  answer_call(token, Ok(()))
+end
+
+--- The callback of a copy or an add: the new connection's path, or the problem.
+fn added_done(r: Result[(), Problem], callback: fn(Result[string, Problem]) -> ())
+  match r
+    Ok(_) => callback(Ok(copied))
+    Err(p) => callback(Err(p))
+  end
+end
+
+--- A copy of the settings under a new name and a new id. Its secrets are not in `GetSettings`: the copy asks for them.
+fn renamed_connection(v: dbus.Value, name: string, uuid: string): dbus.Value
+  match dbus.unwrap(v)
+    dbus.Dict(kt, vt, es) => dbus.Dict(kt, vt, set_entry(set_entry(es, "id", dbus.Variant(dbus.Str(name))), "uuid", dbus.Variant(dbus.Str(uuid))))
+    other => v
+  end
+end
+
+fn copy_settings(raw: dbus.Value, name: string, uuid: string): dbus.Value
+  match dbus.unwrap(raw)
+    dbus.Dict(kt, vt, es) => dbus.Dict(kt, vt, section_map(es, "connection", fn(v) renamed_connection(v, name, uuid) end))
+    other => raw
+  end
+end
+
+fn copy_read(res: Result[[dbus.Value], dbus.Error], name: string, token: int)
+  if call_open(token) then
+    match res
+      Ok(vs) => copy_of(vs, name, token)
+      Err(e) => answer_call(token, Err(refusal(e, "reading the connection")))
+    end
+  end
+end
+
+fn copy_of(vs: [dbus.Value], name: string, token: int)
+  if len(vs) == 0 then
+    answer_call(token, Err(problem(NotFound, "the connection has no settings")))
+  else
+    copy_made(vs[0], name, token)
+  end
+end
+
+--- The copy with a new id; the id is made here, once the call of the copy is open.
+fn copy_made(raw: dbus.Value, name: string, token: int)
+  match new_uuid()
+    Ok(uuid) => dbus.call(settings_at(), "AddConnection", [copy_settings(raw, name, uuid)], fn(res) copy_added(res, token) end)
+    Err(p) => answer_call(token, Err(p))
+  end
+end
+
+fn copy_checked(id: string, name: string, callback: fn(Result[string, Problem]) -> ())
+  if str.trim(name) == "" then
+    callback(Err(problem(Invalid, "the name is empty")))
+  elseif not known(id) then
+    callback(Err(problem(NotFound, "no saved connection with this id")))
+  else
+    let mine = open_call(settings_owner(), false, false, name, fn(r) added_done(r, callback) end)
+    dbus.call(conn_at(id), "GetSettings", [], fn(res) copy_read(res, name, mine) end)
+  end
+end
+
+--- Copies a saved connection under the name `name`. The callback runs once with the new connection's path. A second copy, or a
+--- remove, an add or a password while this one is unanswered is `Canceled`; so is a copy of a connection that is being saved or
+--- tried. An empty name is `Invalid`.
+pub fn copy_connection(id: string, name: string, callback: fn(Result[string, Problem]) -> ()): ()
+  match connection_refused(id)
+    Some(r) => callback(Err(r))
+    None => copy_checked(id, name, callback)
+  end
+end
+
+fn remove_checked(id: string, callback: fn(Result[(), Problem]) -> ())
+  if known(id) then
+    let mine = open_call(settings_owner(), false, false, saved_name(id), callback)
+    dbus.call(conn_at(id), "Delete", [], fn(res) answered_call(res, mine, "removing the connection") end)
+  else
+    callback(Err(problem(NotFound, "no saved connection with this id")))
+  end
+end
+
+--- Removes a saved connection. It asks nothing: the program asks first. The callback runs once; a second remove or change while
+--- this one is unanswered is `Canceled`.
+pub fn remove_connection(id: string, callback: fn(Result[(), Problem]) -> ()): ()
+  match connection_refused(id)
+    Some(r) => callback(Err(r))
+    None => remove_checked(id, callback)
+  end
+end
+
+--- The settings of a wired connection with automatic addresses. `iface` binds it to an adapter by its name, or "" for none.
+fn cable_settings(name: string, uuid: string, iface: string): dbus.Value
+  let base = [(dbus.Str("id"), dbus.Variant(dbus.Str(name))), (dbus.Str("uuid"), dbus.Variant(dbus.Str(uuid))),
+    (dbus.Str("type"), dbus.Variant(dbus.Str("802-3-ethernet")))]
+  let conn = if iface == "" then base else array.concat(base, [(dbus.Str("interface-name"), dbus.Variant(dbus.Str(iface)))]) end
+  let auto = dbus.Dict("s", "v", [(dbus.Str("method"), dbus.Variant(dbus.Str("auto")))])
+  dbus.Dict("s", "a\{sv}", [(dbus.Str("connection"), dbus.Dict("s", "v", conn)), (dbus.Str("ipv4"), auto), (dbus.Str("ipv6"), auto)])
+end
+
+fn add_cable_call(name: string, raw: dbus.Value, callback: fn(Result[string, Problem]) -> ())
+  let mine = open_call(settings_owner(), false, false, name, fn(r) added_done(r, callback) end)
+  dbus.call(settings_at(), "AddConnection", [raw], fn(res) copy_added(res, mine) end)
+end
+
+fn add_cable_with(name: string, iface: string, made: Result[string, Problem], callback: fn(Result[string, Problem]) -> ())
+  match made
+    Ok(uuid) => add_cable_call(name, cable_settings(name, uuid, iface), callback)
+    Err(p) => callback(Err(p))
+  end
+end
+
+fn add_cable_as(name: string, iface: string, callback: fn(Result[string, Problem]) -> ())
+  if str.trim(name) == "" then
+    callback(Err(problem(Invalid, "the name is empty")))
+  else
+    add_cable_with(name, iface, new_uuid(), callback)
+  end
+end
+
+--- Adds a wired connection with automatic addresses, bound to no adapter. The callback runs once with its path.
+pub fn add_cable(name: string, callback: fn(Result[string, Problem]) -> ()): ()
+  match connection_refused("")
+    Some(r) => callback(Err(r))
+    None => add_cable_as(name, "", callback)
+  end
+end
+
+fn add_cable_on_checked(adapter: string, name: string, callback: fn(Result[string, Problem]) -> ())
+  match device_or(adapter)
+    Ok(dev) => add_cable_as(name, text_prop(dev_at(dev), "Interface"), callback)
+    Err(p) => callback(Err(p))
+  end
+end
+
+--- The same, bound to the wired adapter `adapter` (its id, by `connection.interface-name`).
+pub fn add_cable_on(adapter: string, name: string, callback: fn(Result[string, Problem]) -> ()): ()
+  match connection_refused("")
+    Some(r) => callback(Err(r))
+    None => add_cable_on_checked(adapter, name, callback)
+  end
+end
+
+--- An adapter by its id; the empty one is no adapter, without a look at the bus.
+fn device_or(adapter: string): Result[string, Problem]
+  if adapter == "" then Err(problem(NoAdapter, "no such adapter")) else adapter_or(adapter) end
+end
+
+fn connect_via(id: string, dev: string, callback: fn(Result[(), Problem]) -> ())
+  begin_key(dev)
+  activate(id, dev, dev, saved_name(id), false, callback)
+end
+
+fn connect_checked(id: string, adapter: string, callback: fn(Result[(), Problem]) -> ())
+  match device_or(adapter)
+    Ok(dev) => connect_via(id, dev, callback)
+    Err(p) => callback(Err(p))
+  end
+end
+
+--- Our hotspot: its checks are those of `open_hotspot` (`device_fault`: the adapter, the band, one hotspot at a time, a hotspot
+--- that is starting here), and its call is marked as a hotspot's, so that its failure, its close and a reload follow the hotspot rules.
+fn connect_spot(s: Saved, adapter: string, callback: fn(Result[(), Problem]) -> ())
+  let dev = spot_device(adapter)
+  match device_fault(dev, band_of_text(s.band))
+    Some(p) => callback(Err(p))
+    None => activate_our_spot(s, dev, callback)
+  end
+end
+
+fn activate_our_spot(s: Saved, dev: string, callback: fn(Result[(), Problem]) -> ())
+  begin_key(dev)
+  let mine = open_call(dev, false, false, s.name, callback)
+  mark_spot(mine)
+  activate_spot(mine, dev, s.path)
+end
+
+--- Activates a saved connection of any kind: a VPN by its path (the adapter is not used, so `""` is allowed), our hotspot by the
+--- hotspot's rules, and a cable or a Wi-Fi network on the adapter (its id). The callback runs once.
+pub fn connect_with(id: string, adapter: string, callback: fn(Result[(), Problem]) -> ()): ()
+  if not available() then
+    callback(Err(missing()))
+  else
+    match saved_of(id)
+      None => callback(Err(problem(NotFound, "no saved connection with this id")))
+      Some(s) => connect_kind(s, adapter, callback)
+    end
+  end
+  flush_ending()
+end
+
+fn connect_kind(s: Saved, adapter: string, callback: fn(Result[(), Problem]) -> ())
+  if s.kind == "vpn" then
+    set_vpn(s.path, true, callback)
+  elseif s.kind == "hotspot" then
+    connect_spot(s, adapter, callback)
+  else
+    connect_checked(s.path, adapter, callback)
+  end
+end
+
+fn saved_of(id: string): Option[Saved]
+  array.find(saved, fn(s) s.path == id end)
+end
+
+--- Whether the raw settings have a WPA-PSK or SAE key, where a password goes.
+fn takes_password(raw: dbus.Value): bool
+  let mgmt = text_at(dbus.get(raw, "802-11-wireless-security"), "key-mgmt")
+  mgmt == "wpa-psk" or mgmt == "sae"
+end
+
+fn with_password(raw: dbus.Value, password: string): dbus.Value
+  match dbus.unwrap(raw)
+    dbus.Dict(kt, vt, es) => dbus.Dict(kt, vt, section_map(es, "802-11-wireless-security", fn(v) password_value(v, password) end))
+    other => raw
+  end
+end
+
+--- The security setting with the password as `psk`, and its flags set to 0: NetworkManager stores the secret itself. A flag of 1
+--- (an agent owns it) or 2 (ask each time) would make NetworkManager keep nothing of the new password, so it is replaced, as
+--- "Save" of a question does.
+fn password_value(v: dbus.Value, password: string): dbus.Value
+  match dbus.unwrap(v)
+    dbus.Dict(kt, vt, es) => dbus.Dict(kt, vt, set_entry(set_entry(es, "psk", dbus.Variant(dbus.Str(password))), "psk-flags", dbus.Variant(dbus.UInt32(0))))
+    other => v
+  end
+end
+
+fn password_written(res: Result[[dbus.Value], dbus.Error], mine: int)
+  answered_call(res, mine, "the password")
+end
+
+fn password_settings(vs: [dbus.Value], id: string, password: string, mine: int)
+  if len(vs) == 0 then
+    answer_call(mine, Err(problem(NotFound, "the connection has no settings")))
+  elseif takes_password(vs[0]) then
+    dbus.call(conn_at(id), "Update", [with_password(vs[0], password)], fn(r) password_written(r, mine) end)
+  else
+    answer_call(mine, Err(problem(Invalid, "this connection takes no password")))
+  end
+end
+
+fn password_read(res: Result[[dbus.Value], dbus.Error], id: string, password: string, mine: int)
+  if call_open(mine) then
+    match res
+      Ok(vs) => password_settings(vs, id, password, mine)
+      Err(e) => answer_call(mine, Err(refusal(e, "reading the connection")))
+    end
+  end
+end
+
+fn password_checked(id: string, password: string, callback: fn(Result[(), Problem]) -> ())
+  if not known(id) then
+    callback(Err(problem(NotFound, "no saved connection with this id")))
+  else
+    match password_fault(password, false)
+      Some(p) => callback(Err(p))
+      None => password_open(id, password, callback)
+    end
+  end
+end
+
+fn password_open(id: string, password: string, callback: fn(Result[(), Problem]) -> ())
+  let mine = open_call(settings_owner(), false, false, saved_name(id), callback)
+  dbus.call(conn_at(id), "GetSettings", [], fn(res) password_read(res, id, password, mine) end)
+end
+
+--- Sets the Wi-Fi password of a saved connection, without joining the network again. The password is WPA-PSK or SAE text of 8 to
+--- 63 bytes (`password_fault`, as for a hotspot). Its flags become 0, so NetworkManager stores it (the guide says so). The raw
+--- settings are read right before the `Update`, so the change is made on what NetworkManager has then; the password is in no
+--- state, no print and no problem text. `Invalid` for a connection that takes no password, `Canceled` as for copy, and while a
+--- save or a trial of any connection is open it is `Canceled` too (its read would be overwritten by an older one).
+pub fn set_password(id: string, password: string, callback: fn(Result[(), Problem]) -> ()): ()
+  match connection_refused(id)
+    Some(r) => callback(Err(r))
+    None => password_checked(id, password, callback)
+  end
+  flush_ending()
+end
+
+-- The tests. A hotspot is ours by its uuid (hotspot.kl): a rename keeps it, a copy gets a new uuid and is not ours.
+
+fn spot_raw(): dbus.Value
+  dbus.Dict("s", "a\{sv}", [
+    (dbus.Str("connection"), dbus.Dict("s", "v", [(dbus.Str("id"), dbus.Variant(dbus.Str(spot_title()))),
+      (dbus.Str("uuid"), dbus.Variant(dbus.Str(spot_uuid()))), (dbus.Str("type"), dbus.Variant(dbus.Str("802-11-wireless")))])),
+    (dbus.Str("802-11-wireless"), dbus.Dict("s", "v", [(dbus.Str("ssid"), dbus.Variant(dbus.Bytes(dbus.bytes_of("Ap")))),
+      (dbus.Str("mode"), dbus.Variant(dbus.Str("ap")))]))])
+end
+
+test "a renamed hotspot stays a hotspot, and a copy of it with a new uuid is not one"
+  assert(parse_settings("/x", spot_raw()).kind == "hotspot")
+  let p = profile_of("/x", spot_raw(), MayChange)
+  let renamed = updated_settings(spot_raw(), {p with name = "Office spot"})
+  assert(parse_settings("/x", renamed).kind == "hotspot")
+  let copied = copy_settings(spot_raw(), "Office spot", "0f0e0d0c-0b0a-4908-8706-050403020100")
+  assert(parse_settings("/x", copied).kind == "")
+end
+
+test "a copy gets the new name and the new uuid, and the other settings stay"
+  let copied = copy_settings(spot_raw(), "Office spot", "0f0e0d0c-0b0a-4908-8706-050403020100")
+  let p = profile_of("/x", copied, MayChange)
+  assert(p.name == "Office spot")
+  assert(text_at(dbus.get(copied, "802-11-wireless"), "mode") == "ap")
+end

@@ -617,6 +617,7 @@ pub const PACKAGES: &[StdPackage] = &[
             ("profile.kl", include_str!("../kachel/network/profile.kl")),
             ("trial.kl", include_str!("../kachel/network/trial.kl")),
             ("enterprise.kl", include_str!("../kachel/network/enterprise.kl")),
+            ("settings.kl", include_str!("../kachel/network/settings.kl")),
             ("hotspot.kl", include_str!("../kachel/network/hotspot.kl")),
         ],
     },

@@ -592,6 +592,70 @@ Not checked on real hardware: a phone that joins the hotspot, the RSN or WPA set
 the firewall) on a real machine. The golden cases are `run/network_hotspot` (a fake NetworkManager with the hotspot, the reasons, a
 sharing failure and a close) and `inspect/bar_hotspot` (the row).
 
+## Other settings of a connection
+
+`kachel/network` reads and writes these fields of a saved connection through `save_profile` (and `try_profile` for a change
+that touches the link): the name (`connection.id`), `autoconnect` (absent is on), `autoconnect-priority` (-999 to 999, 0 is
+the default), `metered` (`Guess`, `Yes`, `No`), the hardware address (`Default`, `Real` = `permanent`, `Random`, `Stable`,
+`PerNetwork` = `stable-ssid` for Wi-Fi only, or a fixed `Address`), and the proxy: `NoProxy`, `Discover` (automatic, by WPAD),
+`Script` (automatic with a PAC address). NetworkManager has no fixed proxy host and port, so none can be set. A PAC script is
+kept as `OtherProxy`. The hardware address is written to `assigned-mac-address` and the deprecated `cloned-mac-address` is
+dropped when it is written.
+
+The connections are listed by `connections()`: a cable, a Wi-Fi network, a hotspot (ours, by its uuid) and a VPN, each with
+whether it is active. The `name` of every one is its connection id (`connection.id`, the name NetworkManager shows), not the SSID
+of a Wi-Fi network; the path is `id`.
+
+```kachel check
+import "kachel/network"
+
+fn saved(r: Result[(), network.Problem])
+  match r
+    Ok(_) => print("saved")
+    Err(p) => print("not saved: {p.text}")
+  end
+end
+
+fn changed(r: Result[network.Profile, network.Problem])
+  match r
+    Ok(p) => network.save_profile({p with autoconnect = false}, fn(s) saved(s) end)
+    Err(p) => print("not read: {p.text}")
+  end
+end
+
+pub fn main()
+  network.start()
+  for c in network.connections() do
+    print("{c.name} {c.kind} active={c.active}")
+  end
+  network.read_profile("/org/freedesktop/NetworkManager/Settings/7", fn(r) changed(r) end)
+end
+```
+
+**Without `--headless` this program really turns off "connect automatically" on the connection `Settings/7`.** Run it with
+`kachel run --headless` first: it never reaches a real NetworkManager.
+
+- `copy_connection(id, name, callback)` saves a copy under a new name with a new uuid and gives the new path. The copy has no
+  password: NetworkManager does not return secrets, so the copy asks for one when it connects (through the secret agent).
+- `remove_connection(id, callback)` deletes a saved connection. It asks nothing: the program asks first.
+- `add_cable(name, callback)` and `add_cable_on(adapter, name, callback)` add a wired connection with automatic addresses, bound
+  to no adapter or to an adapter by its interface name.
+- `connect_with(id, adapter, callback)` activates a saved connection of any kind. A Wi-Fi network or a cable goes to `adapter`
+  (`""` is no adapter, `NoAdapter`). A VPN is activated by its path, and the adapter is ignored (`""` is allowed). Our hotspot is a
+  hotspot action: its adapter must be able to share, only one hotspot runs, and a second press while it starts is refused as
+  "the hotspot is already starting", exactly as `open_hotspot`; its failure is the hotspot's (`close_hotspot` and the reload follow
+  the hotspot rules).
+- `set_password(id, password, callback)` sets the Wi-Fi password of a saved network without joining it again. The password is
+  WPA-PSK or SAE text of 8 to 63 bytes (`password_fault`, as for a hotspot: NetworkManager counts bytes). Its flags (`psk-flags`)
+  are written as 0, so NetworkManager stores the password itself: a flag of 1 (an agent owns it) or 2 (ask each time) would
+  keep nothing of the new one, as "Save" of a question does. The password is in no state, print or problem text. A connection
+  without a WPA key is `Invalid`.
+
+A second copy, remove, add or password while the first one is unanswered is `Canceled` at once and changes nothing: the changes
+of connections share one open call. A copy, remove or password of a connection that is being saved or tried is `Canceled` too,
+and so is a save or a trial (`save_profile`, `try_profile`) while a password or another change of connections is open: the
+password's read would be overwritten by an older one.
+
 ## What it does not do
 
 - It does not ask for a password by itself: NetworkManager asks its secret agent, and only a program with `on_question` answers
@@ -604,8 +668,13 @@ sharing failure and a close) and `inspect/bar_hotspot` (the row).
 - It does not join a WEP network, and it does not store or change the login of an enterprise network: a join with `join_enterprise` keeps
   its connection only once it has connected, and `join` of an enterprise network is `Unsupported` (see "Enterprise networks"). A saved
   enterprise network connects as any other.
+- It writes a saved connection only in these ways: `save_profile` (see "Addresses, DNS and routes"), the flag that asks
+  for a secret in "Questions for a password", `set_password`, and `copy_connection`, `add_cable` and `remove_connection` (see "Other settings
+  of a connection"). It never deletes a setting or a key that it does not know.
+- It does not join an enterprise network (802.1X with a user name) or a WEP network: they are `Unsupported`. A saved one connects
+  as any other.
 - The length of a password is counted in bytes (`dbus.bytes_len`), as NetworkManager counts it; a multi-byte password is
-  checked by its bytes.
+  checked by its bytes. A Wi-Fi password is written with `psk-flags` 0 (see "Other settings of a connection").
 - Another program that asks NetworkManager for the same network (nm-applet, say) is not known to this package.
 - Hidden networks (no name) and networks whose name is not UTF-8 are left out of the list.
 - `scan` has no callback: a refusal is not reported.

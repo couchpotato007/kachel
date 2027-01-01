@@ -135,7 +135,8 @@ fn try_checked(p: Profile, callback: fn(Result[(), Problem]) -> ())
   if array.any(trial_inputs(), fn(i) i == "?" end) then
     -- An unread adapter may have the connection: a save without a trial would not go back.
     callback(Err(problem(Missing, "NetworkManager's adapters are not read yet: try again in a moment")))
-  elseif len(devices) == 0 or stamp_of(p) == p.stamp then
+  elseif len(devices) == 0 or stamp_of(p) == p.stamp or reapply_of(p) == p.reapply then
+    -- Only a change that touches the link is tried (ADR 0122, #333): a name, a priority, autoconnect, metered or a proxy is saved.
     save_profile(p, callback)
   else
     let token = open_call(save_owner(p.id), false, false, p.name, callback)
