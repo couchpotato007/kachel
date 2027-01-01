@@ -53,3 +53,25 @@ goes on. The shell needs the time as its first source, and agents need a clock t
 ## Amended for M17 (decided by the user, 2027-01-01)
 Without `TZ` the clock was UTC. It now takes the zone of `/etc/localtime`, and follows a change of it while the shell runs. A `TZ` that is set still
 comes first, and the fake clock is unchanged.
+
+## Built (#338)
+Status: proposed (decided by Claude, for review)
+
+- The zone of a real clock (`Sched::zone`, `time::zone_of_clock`): the fake clock's zone; else `TZ` when it is set (an unknown
+  name is UTC, as before); else the zone that `/etc/localtime` names. `KACHEL_LOCALTIME` replaces the path for tests.
+- The name comes from the links: each link is followed in turn (at most 16; a relative target is relative to the directory of
+  its link) up to the first target with a `zoneinfo/` part. What follows it, without a leading `posix/` or `right/`, is
+  parsed by `parse_zone`. NixOS's `/etc/localtime -> /etc/zoneinfo/Europe/Berlin -> /nix/store/...` gives `Europe/Berlin`.
+  A missing file, a broken link, a loop, a link to a name that is no zone, and a plain copied file give UTC, with no panic
+  and no message. The content of the file is not read (`time::zone_of_link`, unit tests in `kachel-rt`).
+- Following (`crates/kachel-ir/src/zone.rs`): a run with a real clock, without `TZ`, whose program contains `time.format`
+  (`Program::uses_time_format`, static as `uses_clipboard`) watches the path with the inotify code of `follow.rs` (the
+  directories on the way and the entries that decide it). The watch is a source of the event loop that only wakes it: it is
+  not part of `idle`, so it keeps no run alive and causes no wake-up at rest. Each generation opens its own watch.
+- On a change that gives another zone: the zone is installed on the program thread (`install_zone`), then
+  `Signals::mark_all` marks every live memo and binding stale and the normal flush runs them. Bindings are pure, so no
+  dependency on the zone is tracked; an unchanged value goes no further. The same zone again does nothing.
+- Tests: the unit tests of `zone_of_link`; `Signals::mark_all` in `signal.rs`; `crates/kachel-cli/tests/clock_zone.rs`
+  (link replaced by rename, link deleted, link back, and `TZ` set keeps its zone; both backends); golden `run/time_zone_env`
+  (`TZ` comes before the file of the system). The golden harness and `common::kachel` set `TZ=UTC` unless a test sets a zone.
+- Not covered: a golden cannot show the system's zone or a missing file, because the harness sets `TZ`; the integration test does.

@@ -700,6 +700,12 @@ impl<'a> Session<'a> {
         id
     }
 
+    /// Runs every live memo and binding again at the next `flush`: the zone of the system changed, which no signal sees
+    /// (ADR 0025, amended for M17).
+    pub fn mark_all_stale(&self) {
+        self.ev().state().signals.mark_all()
+    }
+
     /// Stores a value in a cell (a prop, or a `state` written by the UI). Its readers run at the next `flush`.
     pub fn write(&self, id: NodeId, value: Owned) {
         self.ev().state().signals.write(id, value)

@@ -439,6 +439,25 @@ impl<V: Clone + 'static, E: Clone + 'static> Signals<V, E> {
         }
     }
 
+    /// Marks every live memo and binding stale, so that the next `flush` runs it again: for a change that the signals do not
+    /// see, such as the zone of the system (ADR 0025, amended for M17). The cells keep their values.
+    pub fn mark_all(&self) {
+        let mut st = self.inner.borrow_mut();
+        let computed: Vec<NodeId> = st
+            .slots
+            .iter()
+            .enumerate()
+            .filter_map(|(index, slot)| {
+                let node = slot.node.as_ref()?;
+                let live = !node.released && matches!(node.kind, Kind::Computed { .. });
+                live.then_some(NodeId { index: index as u32, generation: slot.generation })
+            })
+            .collect();
+        for id in computed {
+            mark(&mut st, id, State::Dirty);
+        }
+    }
+
     /// Starts a transaction (ADR 0031): the writes to cells are logged until `commit_journal` or `rollback_journal`.
     pub fn begin_journal(&self) {
         self.inner.borrow_mut().journal = Some(Vec::new());
@@ -780,6 +799,27 @@ mod tests {
         s.write(flag, 0);
         s.flush(cx);
         assert_eq!(s.deps(picked), vec![flag, y]);
+    }
+
+    #[test]
+    fn mark_all_runs_every_memo_again_and_keeps_the_cells() {
+        let s: Sig = Signals::new();
+        let cx = &mut ();
+        let a = s.cell(1);
+        let runs = Rc::new(Cell::new(0));
+        let counted = runs.clone();
+        let doubled = s.memo(cx, span(), None, move |sig, cx| {
+            counted.set(counted.get() + 1);
+            Ok(sig.read(cx, a)? * 2)
+        });
+        assert_eq!(s.peek(doubled), Ok(2));
+        runs.set(0);
+
+        s.mark_all();
+        assert_eq!(s.flush(cx), Vec::new(), "no binding changed: its value is the same");
+        assert_eq!(runs.get(), 1, "the memo runs once again, though nothing it reads changed");
+        assert_eq!(s.peek(doubled), Ok(2));
+        assert_eq!(s.peek(a), Ok(1), "the cell keeps its value");
     }
 
     #[test]

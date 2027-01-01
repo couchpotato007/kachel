@@ -32,6 +32,7 @@ mod shell;
 pub mod signal;
 mod signature;
 mod watch;
+mod zone;
 pub use watch::FileEvent;
 pub mod wgsl;
 mod words;
@@ -150,6 +151,14 @@ impl Program {
         self.functions
             .iter()
             .any(|function| matches!(&function.body.kind, ExprKind::Native { native: Native::Clipboard(_), .. }))
+    }
+
+    /// Whether the program uses `time.format` (ADR 0025, amended for M17): a run with a real clock then follows the zone of the
+    /// system. Static, as `uses_clipboard`.
+    pub fn uses_time_format(&self) -> bool {
+        self.functions.iter().any(|function| {
+            matches!(&function.body.kind, ExprKind::Native { native: Native::Time(kachel_std::TimeOp::Format), .. })
+        })
     }
 
     /// The native read of the source that global `global` is, if it is one.
