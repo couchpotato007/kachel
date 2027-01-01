@@ -944,6 +944,6 @@ Integration branch `m16-system-services`, one ticket after another.
 - Done: #329 (branch `m16-329`): WireGuard and OpenVPN (ADR 0121 "Built (#329)", ADR 0122 "Built (#329): the secrets of a save"). `kachel/network`
   reads a WireGuard file as NetworkManager does, adds, reads and saves WireGuard connections, and imports an OpenVPN file through the service
   `org.kachel.Nmcli` (nmcli, started only by a real, non-headless bus); the kinds `NoPlugin` and `NoProgram` are new. The sample bar has the row
-  "Import a VPN" under its VPNs. Golden `run/network_wireguard`, `run/network_openvpn`, `inspect/bar_vpn_import`, `test/bar_theme`;
+  "Import a VPN" at the end of its network page. Golden `run/network_wireguard`, `run/network_openvpn`, `inspect/bar_vpn_import`, `test/bar_theme`;
   `crates/kachel-cli/tests/network_vpn.rs`; the package tests of the reader. Not checked on real hardware: a WireGuard tunnel, an OpenVPN
   connection with its plugin, and a VPN password question. The guide is `docs/guides/network.md`, "VPN".

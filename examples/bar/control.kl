@@ -2404,13 +2404,13 @@ component ControlNetwork({})
         end,
       }
     end,
-    VpnImport {},
     if orphan != "" then
       Text { id = "network-orphan", text = orphan, size = 12px, color = theme.colors.urgent ~ theme.glide,
         max_width = pix(control_inner_w), min_width = 0px, shrink = 1 }
     end,
     NetworkDetails {},
     NetworkHotspot {},
+    VpnImport {},
   }
 end
 

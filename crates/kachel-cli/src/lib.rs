@@ -946,6 +946,7 @@ fn fakes_of(run: &ShellRun) -> Result<Fakes, Box<Diagnostic>> {
     // `--real dbus` and `--real audio`.
     if !run.headless && matches!(run.snapshot, Snapshot::None) && run.fake_args.is_empty() {
         fakes.services.real_dbus = true;
+        kachel_ir::allow_nmcli();
         fakes.services.real_audio = true;
         fakes.services.real_brightness = true;
         fakes.services.real_clipboard = true;

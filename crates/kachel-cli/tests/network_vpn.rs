@@ -5,7 +5,9 @@
 mod common;
 
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use common::kachel;
 use serde_json::{json, Value};
@@ -221,6 +223,18 @@ fn a_wrong_key_in_a_file_is_in_no_output_and_a_right_one_is_sent_only() {
     assert!(!log.iter().any(|l| l.contains(WRONG_KEY)), "the wrong key is sent nowhere");
 }
 
+#[test]
+fn a_file_named_like_a_saved_connection_is_refused_and_nothing_is_added() {
+    let file = format!("[Interface]\nPrivateKey = {FILE_KEY}\nAddress = 10.9.0.2/24\n");
+    let body = "  time.after(1s, fn() network.import_wireguard(\"/proc/self/cwd/WgKept.conf\", fn(r) print(\"again {added(r)}\") end) end)\n";
+    let (stdout, stderr, log) = run("same_name", body, &[("WgKept.conf", &file)]);
+    assert!(
+        stdout.contains("again err the connection WgKept exists already"),
+        "refused by its name: {stdout} {stderr}"
+    );
+    assert!(args_of(&log, "AddConnection").is_empty(), "nothing is added: {log:?}");
+}
+
 /// The program that calls `ImportOpenVpn` of the service `org.kachel.Nmcli` with the file `vpn.ovpn` of its directory, and
 /// prints the answer: `ok`, or `err` with the error's name and message.
 const IMPORT_PROGRAM: &str = r#"import "kachel/dbus"
@@ -254,14 +268,15 @@ fn import_run(name: &str, extra: &[&str], system_bus: &str) -> (std::process::Ou
     let stub = dir.join("stub").join("nmcli");
     let marker = dir.join("started");
     let body = format!(
-        "#!/bin/sh\ntouch '{}'\necho \"Connection 'vpn' (7c1d2e3f-0a1b-4c2d-8e3f-112233445566) successfully added.\"\n",
+        "#!/bin/sh\n: > '{}'\necho \"Connection 'vpn' (7c1d2e3f-0a1b-4c2d-8e3f-112233445566) successfully added.\"\n",
         marker.display()
     );
     fs::write(&stub, body).expect("the stub is written");
-    std::os::unix::fs::PermissionsExt::set_mode(
-        &mut fs::metadata(&stub).expect("the stub exists").permissions(),
-        0o755,
-    );
+    fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).expect("the stub is executable");
+    // The stub works with this PATH: without this check a broken stub would pass for one that was not started.
+    let control = Command::new("nmcli").env("PATH", dir.join("stub")).output().expect("the stub starts");
+    assert!(control.status.success() && marker.exists(), "the stub writes its marker: {control:?}");
+    fs::remove_file(&marker).expect("the marker is removed");
     let mut args = vec!["run"];
     args.extend_from_slice(extra);
     args.push("main.kl");
@@ -303,6 +318,15 @@ fn a_headless_run_on_a_real_bus_refuses_the_import_and_never_starts_nmcli() {
         "refused: {stdout}"
     );
     assert!(!started, "nmcli is not started in a headless run");
+}
+
+/// The one way that starts nmcli: a run on the desktop with a system bus. The bus is a private one and PATH has only the stub.
+#[test]
+fn a_run_on_the_desktop_with_a_system_bus_starts_nmcli() {
+    let bus = common::bus::PrivateBus::start();
+    let (output, started) = import_run("desktop", &[], &bus.address);
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "ok\n", "{output:?}");
+    assert!(started, "the stub is started");
 }
 
 const SET_CORP: &str = "/org/freedesktop/NetworkManager/Settings/6";

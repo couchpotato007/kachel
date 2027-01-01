@@ -1,6 +1,6 @@
 //! The one program a Kachel program starts on the system bus (#329, part B): `nmcli connection import type openvpn`, behind the
 //! service `org.kachel.Nmcli`. A call to that service is never sent to a bus: this module answers it. The program starts only
-//! in a run that is not headless; with a fake bus or none, no call reaches this module (the fake answers from its file).
+//! in a run on the desktop (see `allow`); with a fake bus or none, no call reaches this module (the fake answers from its file).
 //! It starts with `LC_ALL=C` (so that the texts are English), no shell, and no stdin, and it is stopped after `LIMIT`, so
 //! that it ends before the call's own limit. Its output is never printed: a problem is its first error line.
 
@@ -8,6 +8,7 @@ use std::ffi::OsStr;
 use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -33,6 +34,15 @@ pub const LIMIT: Duration = Duration::from_secs(9);
 const PLUGIN_TEXT: &str = "the OpenVPN plugin of NetworkManager is not installed (networkmanager-openvpn)";
 const HEADLESS_TEXT: &str = "a headless run does not start nmcli: the OpenVPN import needs a run with the desktop";
 
+/// Whether this run may start the program. Off until the command line says so: `render`, `test` and a headless run have
+/// `--real dbus` too, and none of them may change the machine's connections.
+static ALLOWED: AtomicBool = AtomicBool::new(false);
+
+/// Lets this process start nmcli: only for a run on the desktop, with no fake, no snapshot and not headless.
+pub fn allow() {
+    ALLOWED.store(true, Ordering::Relaxed);
+}
+
 /// Whether a call goes to this service (it is then answered here, and not sent to a bus).
 pub fn is_ours(request: &Request) -> bool {
     request.service == SERVICE
@@ -45,11 +55,15 @@ pub fn call(id: u64, request: &Request, news: Sender<News>) -> Outcome {
         Ok(path) => path,
         Err(reply) => return Outcome::Now(reply),
     };
-    if crate::icons::headless() {
+    if !ALLOWED.load(Ordering::Relaxed) {
         return Outcome::Now(headless_reply());
     }
     thread::spawn(move || {
-        let reply = import(OsStr::new("nmcli"), &path, LIMIT);
+        // nmcli talks to the same system bus: without it nothing is started.
+        let reply = match super::real::system_bus_reachable() {
+            Ok(()) => import(OsStr::new("nmcli"), &path, LIMIT),
+            Err(reply) => reply,
+        };
         let _ = news.send(News::Reply(id, reply));
     });
     Outcome::Later
@@ -210,7 +224,7 @@ mod tests {
 
     #[test]
     fn a_program_that_is_too_slow_is_stopped_and_fails() {
-        let program = script("slow", "sleep 30");
+        let program = script("slow", "exec sleep 30");
         let started = Instant::now();
         let reply = import(program.as_os_str(), &file(), Duration::from_millis(300));
         assert_eq!(reply.name, FAILED);

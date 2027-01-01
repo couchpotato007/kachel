@@ -376,13 +376,18 @@ end
 
 --- The IP settings of one family, taken from the stored connection: only the record's addresses, DNS and search domains
 --- change. A new connection (no such setting) is Manual with an address and `disabled` without one.
+--- NetworkManager refuses DNS or search domains in a family that is off, and a gateway without an address: they go with the
+--- last address, as its own import of a file drops them.
 fn saved_ip(raw: dbus.Value, setting: string, w: WireGuard, v6: bool): Ip
   let old = ip_of(raw, setting)
   let own = array.filter(w.addresses, fn(a) if v6 then is_ipv6(a.address) else is_ipv4(a.address) end end)
   let named = array.filter(w.dns, fn(d) if v6 then is_ipv6(d) else is_ipv4(d) end end)
   let is_new = not option.is_some(dbus.get(raw, setting))
   let names = if len(own) > 0 then w.search else old.search end
-  {old with method = method_after(own, old, is_new), addresses = own, dns = named, search = names}
+  let method = method_after(own, old, is_new)
+  let off = name_of_method(method) == "disabled"
+  {old with method = method, addresses = own, dns = if off then [] else named end, search = if off then [] else names end,
+    gateway = if len(own) > 0 then old.gateway else "" end}
 end
 
 fn same_addresses(xs: [Address], ys: [Address]): bool
@@ -913,6 +918,16 @@ test "a save that gives a secret writes it with flags 0, and an address taken aw
   let w = {wireguard_of("/x", raw) with addresses = [], dns = [], private_key = sample_key()}
   let out = write_settings(raw, w, sample_key(), [])
   assert(text_at(dbus.get(out, "ipv4"), "method") == "disabled")
+  assert(text_at(dbus.get(out, "ipv4"), "gateway") == "")
   assert(text_at(dbus.get(out, "wireguard"), "private-key") == sample_key())
   assert(option.unwrap_or(int_of(dbus.get(out, "wireguard"), "private-key-flags"), 9) == 0)
+end
+
+test "a family without an address gets no DNS and no search domain: NetworkManager refuses them when it is off"
+  let w = {empty_wireguard() with name = "wg0", addresses = [{address = "10.8.0.2", prefix = 24}], dns = ["10.8.0.1", "fd00::1"],
+    search = ["corp.example"], private_key = sample_key()}
+  let out = write_settings(new_settings("wg0", "u"), w, sample_key(), [])
+  assert(text_at(dbus.get(out, "ipv6"), "method") == "disabled")
+  assert(strings_of(dbus.get(out, "ipv6"), "dns-data") == [] and strings_of(dbus.get(out, "ipv6"), "dns-search") == [])
+  assert(strings_of(dbus.get(out, "ipv4"), "dns-data") == ["10.8.0.1"] and strings_of(dbus.get(out, "ipv4"), "dns-search") == ["corp.example"])
 end
