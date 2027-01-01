@@ -181,7 +181,10 @@ impl State {
         }
         self.outputs.iter().find(|o| o.taken).map(|o| Problem {
             kind: Kind::Taken,
-            text: format!("the colours of {} are taken: another program holds them, or the output cannot be set", o.name),
+            text: format!(
+                "the colours of {} are taken: another program holds them, or the output cannot be set",
+                o.name
+            ),
         })
     }
 
@@ -247,7 +250,9 @@ impl State {
     fn tick(&mut self, now: Instant) {
         let Some(glide) = self.glide.as_mut() else { return };
         let mut shown = None;
-        while glide.next < glide.steps.len() && now >= glide.start + Duration::from_millis(glide.steps[glide.next].after_ms) {
+        while glide.next < glide.steps.len()
+            && now >= glide.start + Duration::from_millis(glide.steps[glide.next].after_ms)
+        {
             shown = Some(glide.steps[glide.next].kelvin);
             glide.next += 1;
         }
@@ -494,14 +499,7 @@ impl Dispatch<ZwlrGammaControlManagerV1, ()> for State {
 }
 
 impl Dispatch<WlOutput, u32> for State {
-    fn event(
-        state: &mut Self,
-        _: &WlOutput,
-        event: wl_output::Event,
-        id: &u32,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
+    fn event(state: &mut Self, _: &WlOutput, event: wl_output::Event, id: &u32, _: &Connection, _: &QueueHandle<Self>) {
         if let wl_output::Event::Name { name } = event {
             if let Some(output) = state.outputs.iter_mut().find(|o| o.id == *id) {
                 output.name = name;

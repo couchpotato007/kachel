@@ -135,8 +135,10 @@ mod tests {
 
     #[test]
     fn an_event_that_adds_an_output_says_which_one_is_new() {
-        let file = parse_fake_nightlight(r#"{"outputs": ["eDP-1"], "events": [{"after_ms": 5, "outputs": ["eDP-1", "DP-1"]}]}"#)
-            .unwrap();
+        let file = parse_fake_nightlight(
+            r#"{"outputs": ["eDP-1"], "events": [{"after_ms": 5, "outputs": ["eDP-1", "DP-1"]}]}"#,
+        )
+        .unwrap();
         let mut fake = FakeNightlight::new(file.clone());
         let added = fake.apply(&file.events[0]);
         assert_eq!(added, vec!["DP-1".to_string()]);

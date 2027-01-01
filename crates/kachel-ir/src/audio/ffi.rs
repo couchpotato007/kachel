@@ -237,6 +237,64 @@ pub struct MetadataMethods {
 }
 
 // The layouts, against PipeWire 1.6.12. A mismatch is a compile error.
+/// `struct pw_stream_events` (`pipewire/stream.h`, version 2): the table of a stream's events. Only `process` is set here;
+/// the others are null. The slots of the events that are not used have the size of a pointer.
+#[repr(C)]
+pub struct StreamEvents {
+    pub version: u32,
+    pub destroy: *const c_void,
+    pub state_changed: *const c_void,
+    pub control_info: *const c_void,
+    pub io_changed: *const c_void,
+    pub param_changed: *const c_void,
+    pub add_buffer: *const c_void,
+    pub remove_buffer: *const c_void,
+    pub process: Option<unsafe extern "C" fn(*mut c_void)>,
+    pub drained: *const c_void,
+    pub command: *const c_void,
+    pub trigger_done: *const c_void,
+}
+
+/// `struct pw_buffer` (`pipewire/stream.h`): a buffer of a stream, as `pw_stream_dequeue_buffer` gives it.
+#[repr(C)]
+pub struct PwBuffer {
+    pub buffer: *mut SpaBuffer,
+    pub user_data: *mut c_void,
+    pub size: u64,
+    pub requested: u64,
+    pub time: u64,
+}
+
+/// `struct spa_buffer` (`spa/buffer/buffer.h`).
+#[repr(C)]
+pub struct SpaBuffer {
+    pub n_metas: u32,
+    pub n_datas: u32,
+    pub metas: *mut c_void,
+    pub datas: *mut SpaData,
+}
+
+/// `struct spa_data` (`spa/buffer/buffer.h`): one memory block of a buffer; `data` is its memory and `chunk` the valid part.
+#[repr(C)]
+pub struct SpaData {
+    pub kind: u32,
+    pub flags: u32,
+    pub fd: i64,
+    pub mapoffset: u32,
+    pub maxsize: u32,
+    pub data: *mut c_void,
+    pub chunk: *mut SpaChunk,
+}
+
+/// `struct spa_chunk` (`spa/buffer/buffer.h`): the valid part of a block, `size` bytes from `offset`, `stride` bytes a frame.
+#[repr(C)]
+pub struct SpaChunk {
+    pub offset: u32,
+    pub size: u32,
+    pub stride: i32,
+    pub flags: i32,
+}
+
 const _: () = {
     assert!(size_of::<SpaList>() == 16);
     assert!(size_of::<SpaCallbacks>() == 16);
@@ -296,6 +354,14 @@ const _: () = {
     assert!(size_of::<MetadataMethods>() == 32);
     assert!(offset_of!(MetadataMethods, set_property) == 16);
     assert!(offset_of!(MetadataMethods, add_listener) == 8);
+    assert!(size_of::<StreamEvents>() == 96);
+    assert!(offset_of!(StreamEvents, process) == 64);
+    assert!(size_of::<PwBuffer>() == 40);
+    assert!(size_of::<SpaBuffer>() == 24);
+    assert!(offset_of!(SpaBuffer, datas) == 16);
+    assert!(size_of::<SpaData>() == 40);
+    assert!(offset_of!(SpaData, data) == 24 && offset_of!(SpaData, chunk) == 32);
+    assert!(size_of::<SpaChunk>() == 16);
 };
 
 // The constants of the headers that the code uses.
@@ -337,7 +403,13 @@ type ProxyDestroy = unsafe extern "C" fn(*mut c_void);
 type PropsNewString = unsafe extern "C" fn(*const c_char) -> *mut c_void;
 type Init = unsafe extern "C" fn(*mut c_int, *mut *mut *mut c_char);
 type LogSetLevel = unsafe extern "C" fn(c_int);
-
+pub type StreamNewSimple =
+    unsafe extern "C" fn(*mut c_void, *const c_char, *mut c_void, *const StreamEvents, *mut c_void) -> *mut c_void;
+pub type StreamOp = unsafe extern "C" fn(*mut c_void);
+pub type StreamConnect = unsafe extern "C" fn(*mut c_void, c_int, u32, u32, *mut *const SpaPod, u32) -> c_int;
+pub type StreamDisconnect = unsafe extern "C" fn(*mut c_void) -> c_int;
+pub type StreamDequeue = unsafe extern "C" fn(*mut c_void) -> *mut PwBuffer;
+pub type StreamQueue = unsafe extern "C" fn(*mut c_void, *mut PwBuffer) -> c_int;
 /// The loaded library and its exported functions. The library stays loaded as long as this value lives.
 pub struct Library {
     _lib: libloading::Library,
@@ -356,6 +428,12 @@ pub struct Library {
     pub proxy_destroy: ProxyDestroy,
     pub properties_new_string: PropsNewString,
     pub log_set_level: LogSetLevel,
+    pub stream_new_simple: StreamNewSimple,
+    pub stream_destroy: StreamOp,
+    pub stream_connect: StreamConnect,
+    pub stream_disconnect: StreamDisconnect,
+    pub stream_dequeue_buffer: StreamDequeue,
+    pub stream_queue_buffer: StreamQueue,
 }
 
 /// Why the library could not be used: the name that was tried and the loader's message.
@@ -402,6 +480,12 @@ impl Library {
                 proxy_destroy: symbol!("pw_proxy_destroy", ProxyDestroy),
                 properties_new_string: symbol!("pw_properties_new_string", PropsNewString),
                 log_set_level: symbol!("pw_log_set_level", LogSetLevel),
+                stream_new_simple: symbol!("pw_stream_new_simple", StreamNewSimple),
+                stream_destroy: symbol!("pw_stream_destroy", StreamOp),
+                stream_connect: symbol!("pw_stream_connect", StreamConnect),
+                stream_disconnect: symbol!("pw_stream_disconnect", StreamDisconnect),
+                stream_dequeue_buffer: symbol!("pw_stream_dequeue_buffer", StreamDequeue),
+                stream_queue_buffer: symbol!("pw_stream_queue_buffer", StreamQueue),
                 _lib: lib,
             })
         }
@@ -583,3 +667,22 @@ pub unsafe fn metadata_add_listener(
     let (object, funcs) = interface(object);
     ((*(funcs as *const MetadataMethods)).add_listener)(object, hook, events, data)
 }
+
+/// `SPA_PARAM_EnumFormat` (`spa/param/param.h`): the formats a stream takes.
+pub const PARAM_ENUM_FORMAT: u32 = 3;
+/// `SPA_MEDIA_TYPE_audio` and `SPA_MEDIA_SUBTYPE_raw` (`spa/param/format.h`).
+pub const MEDIA_TYPE_AUDIO: u32 = 1;
+pub const MEDIA_SUBTYPE_RAW: u32 = 1;
+/// `SPA_FORMAT_mediaType`, `SPA_FORMAT_mediaSubtype`, `SPA_FORMAT_AUDIO_format` and `SPA_FORMAT_AUDIO_rate`.
+pub const FORMAT_MEDIA_TYPE: u32 = 1;
+pub const FORMAT_MEDIA_SUBTYPE: u32 = 2;
+pub const FORMAT_AUDIO_FORMAT: u32 = 0x10001;
+pub const FORMAT_AUDIO_RATE: u32 = 0x10003;
+/// `SPA_AUDIO_FORMAT_F32_LE` (`spa/param/audio/raw.h`): 32-bit float samples, interleaved, little endian.
+pub const AUDIO_FORMAT_F32_LE: u32 = 283;
+/// `PW_DIRECTION_INPUT` (`pipewire/stream.h`): a capture stream.
+pub const DIRECTION_INPUT: c_int = 0;
+/// `PW_ID_ANY`.
+pub const ID_ANY: u32 = 0xffff_ffff;
+/// `PW_STREAM_FLAG_AUTOCONNECT | PW_STREAM_FLAG_MAP_BUFFERS | PW_STREAM_FLAG_RT_PROCESS`.
+pub const STREAM_FLAGS_CAPTURE: u32 = (1 << 0) | (1 << 2) | (1 << 4);

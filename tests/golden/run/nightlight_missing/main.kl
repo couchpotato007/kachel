@@ -1,0 +1,8 @@
+-- kachel/nightlight (ADR 0121, #347): a compositor without the gamma manager. A set wants nothing, and the run warns once (W0032)
+-- on stderr. The program goes on: its stdout stays empty.
+import "kachel/nightlight"
+
+pub fn main()
+  nightlight.set(4000, 0s)
+  nightlight.set(3000, 0s)
+end

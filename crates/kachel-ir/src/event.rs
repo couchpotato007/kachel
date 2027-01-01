@@ -176,6 +176,8 @@ pub(crate) enum Action {
     DbusFake { event: crate::dbus::FakeEvent },
     /// A scripted event of the fake audio happens (`events` of its file, #287): the listing it leaves is sent to the cells.
     AudioFake { event: crate::audio::FakeEvent },
+    /// A frame of the spectrum of `kachel/audio` (ADR 0113, #355): the cells that show its reader get the values.
+    Spectrum(crate::audio::SpectrumFrame),
     /// An update of the watch `id` of `kachel/dbus` (#263): a source's cell is written, or the handler of `on_signal` is
     /// called. It is not a timer.
     DbusUpdate { id: u64, update: crate::dbus::Update },
@@ -532,6 +534,15 @@ impl Sched {
                 }
             })
             .expect("the event loop accepts the channel of the audio");
+        let (spectrum_frames, answered_spectrum) = channel::channel::<crate::audio::SpectrumFrame>();
+        let posted = Rc::clone(&queue);
+        handle
+            .insert_source(answered_spectrum, move |event, _, _| {
+                if let channel::Event::Msg(frame) = event {
+                    posted.borrow_mut().push_back((None, Action::Spectrum(frame)));
+                }
+            })
+            .expect("the event loop accepts the channel of the spectrum");
         let (cover_answers, answered_covers) = channel::channel::<covers::Answer>();
         let posted = Rc::clone(&queue);
         handle
@@ -618,7 +629,11 @@ impl Sched {
                     crate::icons::headless(),
                 )
             },
-            audio: crate::audio::Service::new(audio_listings, crate::icons::headless()),
+            audio: {
+                let mut audio = crate::audio::Service::new(audio_listings, crate::icons::headless());
+                audio.set_spectrum_sender(spectrum_frames);
+                audio
+            },
             brightness: crate::brightness::Service::new(),
             system: crate::system::Service::new(system_answers),
             clipboard: crate::clipboard::Service::new(clipboard_previews, clipboard_reports),
@@ -2478,7 +2493,9 @@ impl<'a> Runtime<'a> {
                     if let Some(listing) = listing {
                         self.audio_answer(listing);
                     }
+                    self.spectrum_fake_answer();
                 }
+                Action::Spectrum(frame) => self.spectrum_answer(frame),
                 Action::DbusUpdate { id, update } => self.dbus_update(id, update),
                 Action::DbusCalled { bus, token, call } => self.dbus_called(bus, token, call),
                 Action::DbusUnreachable { bus, message } => {
@@ -2762,6 +2779,22 @@ impl<'a> Runtime<'a> {
     fn nightlight_answer(&mut self, changes: Vec<(NodeId, crate::nightlight::Change)>) {
         for (cell, change) in changes {
             self.session.write(cell, crate::services::nightlight_change_value(&change));
+        }
+    }
+
+    /// A frame of the spectrum: every cell that shows its reader gets the values (#355).
+    fn spectrum_answer(&mut self, frame: crate::audio::SpectrumFrame) {
+        let cells = self.sched.borrow().audio.spectrum_cells_of(frame.key);
+        for cell in cells {
+            self.session.write(cell, crate::services::spectrum_value(&frame.values));
+        }
+    }
+
+    /// After a scripted event of the fake: the cells that show its spectrum get the values of its tones now (#355).
+    fn spectrum_fake_answer(&mut self) {
+        let cells = self.sched.borrow().audio.fake_spectrum();
+        for (cell, values) in cells {
+            self.session.write(cell, crate::services::spectrum_value(&values));
         }
     }
 

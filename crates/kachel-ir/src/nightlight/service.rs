@@ -107,6 +107,11 @@ impl Service {
     /// display nothing happens.
     pub fn set(&mut self, kelvin: i64, over_ms: u64) {
         let kelvin = ramp::clamp(kelvin);
+        if matches!(&self.backend, Backend::Fake(fake) if fake.missing) {
+            // As the thread, which warns when it reports Missing: a set without the manager is warned once in the run.
+            self.warn("the compositor offers no zwlr_gamma_control_manager_v1");
+            return;
+        }
         match &mut self.backend {
             Backend::None => {}
             Backend::Fake(fake) => {
@@ -155,12 +160,17 @@ impl Service {
             self.wanted = None;
         }
         if let Some(problem) = &problem {
-            if !self.warned {
-                self.warned = true;
-                crate::logged_eprintln!("warning[W0032]: kachel/nightlight cannot set the colours: {}", problem.text);
-            }
+            self.warn(&problem.text);
         }
         self.reported = problem;
+    }
+
+    /// The warning of W0032, once in a run: the colours cannot be set, and why.
+    fn warn(&mut self, reason: &str) {
+        if !self.warned {
+            self.warned = true;
+            crate::logged_eprintln!("warning[W0032]: kachel/nightlight cannot set the colours: {reason}");
+        }
     }
 
     /// A scripted event of the fake: what it names changes. A new output gets the wanted temperature at once, and is logged.
@@ -255,7 +265,9 @@ fn fake_problem(fake: &FakeNightlight, on: bool) -> Option<Problem> {
     }
     if on && (fake.taken || fake.refused) {
         let text = match fake.outputs.first() {
-            Some(name) => format!("the colours of {name} are taken: another program holds them, or the output cannot be set"),
+            Some(name) => {
+                format!("the colours of {name} are taken: another program holds them, or the output cannot be set")
+            }
             None => "the colours are taken: another program holds them, or the output cannot be set".to_string(),
         };
         return Some(Problem { kind: Kind::Taken, text });
@@ -317,7 +329,11 @@ mod tests {
         service.set_backend(fake(r#"{"outputs": ["eDP-1"], "taken": true}"#));
         service.set(4000, 0);
         service.fake_event(&FakeEvent { after_ms: 1, outputs: None, taken: Some(false), missing: None });
-        assert_eq!(service.problem().map(|p| p.kind), Some(Kind::Taken), "the control is lost until the next set asks again");
+        assert_eq!(
+            service.problem().map(|p| p.kind),
+            Some(Kind::Taken),
+            "the control is lost until the next set asks again"
+        );
         service.set(4000, 0);
         assert_eq!(service.problem(), None, "the next set finds the output free");
     }
@@ -344,12 +360,17 @@ mod tests {
     #[test]
     fn a_taken_output_is_a_kind_once_the_night_light_is_on_and_the_next_set_tries_again() {
         let mut service = Service::new();
-        service.set_backend(fake(r#"{"outputs": ["eDP-1"], "events": [{"after_ms": 1, "taken": true}, {"after_ms": 2, "taken": false}]}"#));
+        service.set_backend(fake(
+            r#"{"outputs": ["eDP-1"], "events": [{"after_ms": 1, "taken": true}, {"after_ms": 2, "taken": false}]}"#,
+        ));
         service.set(4000, 0);
         let event = FakeEvent { after_ms: 1, outputs: None, taken: Some(true), missing: None };
         service.fake_event(&event);
         assert_eq!(service.problem().map(|p| p.kind), Some(Kind::Taken));
-        assert_eq!(service.problem().unwrap().text, "the colours of eDP-1 are taken: another program holds them, or the output cannot be set");
+        assert_eq!(
+            service.problem().unwrap().text,
+            "the colours of eDP-1 are taken: another program holds them, or the output cannot be set"
+        );
     }
 
     #[test]
@@ -357,7 +378,8 @@ mod tests {
         let mut service = Service::new();
         service.set_backend(fake(r#"{"outputs": ["eDP-1"]}"#));
         service.set(4000, 0);
-        let event = FakeEvent { after_ms: 1, outputs: Some(vec!["eDP-1".into(), "DP-1".into()]), taken: None, missing: None };
+        let event =
+            FakeEvent { after_ms: 1, outputs: Some(vec!["eDP-1".into(), "DP-1".into()]), taken: None, missing: None };
         service.fake_event(&event);
         assert_eq!(service.fake_log().last().unwrap(), "{\"Nightlight\":{\"output\":\"DP-1\",\"kelvin\":4000}}");
     }

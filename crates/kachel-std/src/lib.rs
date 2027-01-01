@@ -234,6 +234,9 @@ pub enum AudioOp {
     /// `set_raw(what, id, value): string`: what to set (0 a volume, 1 a mute with 1.0 or 0.0, 2 the default with 0.0), the id
     /// and the value; the result is `""` or the error.
     Set,
+    /// `spectrum_raw(bands, rate): [float]`: a source, the levels of the bands of the default output, 0.0 to 1.0, low to high
+    /// (ADR 0113, amended for M17, #355). The reader starts with the first reader of the call and stops with the last.
+    Spectrum,
     /// `cards_raw(): ([...], [...])`: the cards with their profiles, and per device its card and its ports (ADR 0113, #330).
     Cards,
     /// `set_route_raw(what, id, other, value): string`: what to set (0 a card's profile, 1 a device's port, 2 a device's balance,
@@ -812,6 +815,14 @@ pub const INTRINSICS: &[Intrinsic] = &[
         native: Native::Audio(AudioOp::Cards),
         public: false,
         doc: "The source of `cards`, `card_of` and `ports`: the cards (id, name, title, the active profile (-1 for none), the profiles (index, name, title, available)) by title then id, and per device (id, its card (-1 for none), its ports (index, name, title, plug 0 plugged / 1 unplugged / 2 unknown, chosen)). Its cell is written only when they change.",
+    },
+    Intrinsic {
+        package: "kachel/audio",
+        name: "spectrum_raw",
+        signature: "fn(int, int) -> [float]",
+        native: Native::Audio(AudioOp::Spectrum),
+        public: false,
+        doc: "The source of `spectrum`: the levels of `bands` bands (4 to 64) of the default output, 0.0 to 1.0, low to high, values a second at `rate` (5 to 60). Zeros while nothing is known.",
     },
     Intrinsic {
         package: "kachel/audio",

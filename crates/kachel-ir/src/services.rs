@@ -22,8 +22,8 @@ use crate::{nodes, proc as process, EnumDef, FnId, Panic, Program, Ty};
 use kachel_diag::Span;
 use kachel_rt::{self as rt, Owned};
 use kachel_std::{
-    AppsOp, AudioOp, BrightnessOp, CallsOp, ClipboardOp, CoverOp, DbusOp, FsOp, IconsOp, IdleOp, LockOp, NightlightOp, NiriOp,
-    PictureOp, ProcOp, ShellOp, SystemOp, TimeOp,
+    AppsOp, AudioOp, BrightnessOp, CallsOp, ClipboardOp, CoverOp, DbusOp, FsOp, IconsOp, IdleOp, LockOp, NightlightOp,
+    NiriOp, PictureOp, ProcOp, ShellOp, SystemOp, TimeOp,
 };
 use niri_ipc::{Action as NiriAction, WorkspaceReferenceArg};
 
@@ -1352,7 +1352,35 @@ pub fn audio_op<H: ServiceHost>(
             }
             Ok(words::owned_str(&result.err().unwrap_or_default()))
         }
+        AudioOp::Spectrum => {
+            // A reader per call site and arguments (`bands`, `rate`): its cell is written with each frame (ADR 0113, #355).
+            let cell = match open_source(h, caller, &args, span) {
+                Some(cell) => cell,
+                None => {
+                    let bands = args[0].words()[0] as i64 as usize;
+                    let rate = args[1].words()[0] as i64 as u32;
+                    let cell = h.state().signals.clone().cell(spectrum_value(&vec![0.0; bands]));
+                    let first = {
+                        let mut sched = h.state().sched.borrow_mut();
+                        sched.audio.ensure_started();
+                        sched.audio.spectrum_open(cell, bands, rate)
+                    };
+                    h.state().signals.clone().write(cell, spectrum_value(&first));
+                    let name = format!("source audio.spectrum({bands}, {rate})");
+                    record_source(h, caller, args, span, name, cell);
+                    cell
+                }
+            };
+            read_source(h, cell)
+        }
     }
+}
+
+/// The value of a spectrum: a list of the levels of its bands, as floats (ADR 0113, #355).
+pub fn spectrum_value(values: &[f64]) -> Owned {
+    let items: Vec<Vec<u64>> = values.iter().map(|v| vec![v.to_bits()]).collect();
+    let info = rt::type_info(&Ty::Array(Box::new(Ty::Float)));
+    Owned::new(rt::build::array(info, items), info)
 }
 
 /// The value of the listing of `kachel/brightness`: an array of (name, value, maximum level, output), as `listing_raw` gives
@@ -1663,7 +1691,10 @@ pub fn nightlight_op<H: ServiceHost>(
                     let (cell, name) = {
                         let mut sched = h.state().sched.borrow_mut();
                         let (value, name) = if op == NightlightOp::Temperature {
-                            (nightlight_temperature_value(sched.nightlight.temperature()), "source nightlight.temperature()")
+                            (
+                                nightlight_temperature_value(sched.nightlight.temperature()),
+                                "source nightlight.temperature()",
+                            )
                         } else {
                             let problem = sched.nightlight.problem();
                             (nightlight_problem_value(problem.as_ref()), "source nightlight.problem()")

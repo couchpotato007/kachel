@@ -344,8 +344,9 @@ Decisions (by Claude):
   `run/dbus_real_unknown` and `render/dbus_real_unknown` pin it. That needs the user's decision on changing pinned goldens.
 
 Checked on the nested compositor (`scripts/nested-niri.sh`, never the user's session):
-- niri, nested: the manager is not offered, so the problem is Missing and W0032 says so. niri offers the manager on its TTY
-  (real display) backend, as the niri source states (`GammaControlManagerState::new`); that was not reread here.
+- niri, nested: the manager is not offered, so the problem is Missing and W0032 says so. The niri source (`gamma.txt` and
+  `niri.txt` in the scratch folder of #347) registers the manager only for the TTY backend, that is a real display, and leaves out
+  restricted clients: `is_tty && !restricted` in `GammaControlManagerState::new`.
 - sway, which hosts niri: the manager is offered, and its headless output refuses the control at the first `set`. The problem is Taken,
   and W0032 says so once. The protocol does not tell whether another program holds the colours or the output has no gamma.
 

@@ -181,6 +181,19 @@ pub fn set_stream_device(stream: int, device: Option[int]): Result[(), string]
   end
 end
 
+--- The levels of the default output's spectrum (ADR 0113, amended for M17, #355): `bands` values from 0.0 to 1.0, low to high, over the
+--- frequencies from 50 Hz to 16 kHz, spaced evenly in their logarithm. A band's value is the loudest level in it, in dB, from -70 dB
+--- (0.0) to 0 dB (1.0); a value rises at once and falls at most 2.0 a second. `bands` is kept from 4 to 64 and `rate` (values a
+--- second) from 5 to 60. Zeros while nothing is known, or while PipeWire is away. It is measured only while a program reads it: the
+--- stream of the default output runs while a reader exists, and ends with the last one.
+pub fn spectrum(bands: int, rate: int): [float]
+  spectrum_raw(clamp_int(bands, 4, 64), clamp_int(rate, 5, 60))
+end
+
+fn clamp_int(value: int, low: int, high: int): int
+  if value < low then low else if value > high then high else value end end
+end
+
 fn set_result(text: string): Result[(), string]
   if text == "" then Ok(()) else Err(text) end
 end

@@ -12,6 +12,7 @@ kachel/markup         The plain text of a body or a tooltip with markup: the kno
 kachel/material       Material 3 color schemes: the colors of a shell for light and for dark, made from one color or a picture.
 kachel/media          The media players of the session, as MPRIS describes them: the players that are listed, their tracks and places, and the actions that go back to them.
 kachel/network        The network of NetworkManager (ADR 0121): every adapter with its state, the link of the machine, the Wi-Fi networks around each adapter, the saved VPNs, and the details of a connected adapter.
+kachel/nightlight     The night light of `kachel/nightlight` (ADR 0121, #347): the colour temperature of the displays.
 kachel/niri           The niri compositor: outputs, monitors, workspaces, windows, and actions that focus, start programs and change monitors.
 kachel/notifications  The notification service of the shell: it owns `org.freedesktop.Notifications`, keeps the notifications on the screen and in the history, and reports closing and chosen actions.
 kachel/palette        The Tailwind v3 palette as `Color` constants (ADR 0076).
