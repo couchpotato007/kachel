@@ -1,0 +1,82 @@
+{
+ "services": {
+  "org.freedesktop.timedate1": {
+   "bus": "system",
+   "objects": {
+    "/org/freedesktop/timedate1": {
+     "org.freedesktop.timedate1": {
+      "properties": {
+       "Timezone": {
+        "Str": "Europe/Berlin"
+       },
+       "CanNTP": {
+        "Bool": true
+       },
+       "NTP": {
+        "Bool": false
+       },
+       "NTPSynchronized": {
+        "Bool": false
+       }
+      },
+      "methods": {
+       "SetTimezone": {
+        "error": {
+         "name": "org.freedesktop.PolicyKit1.Error.NotAuthorized",
+         "message": "Interactive authentication required."
+        }
+       },
+       "SetNTP": {
+        "error": {
+         "name": "org.freedesktop.DBus.Error.Failed",
+         "message": "NTP not supported"
+        }
+       },
+       "ListTimezones": {
+        "answer": [
+         {
+          "Array": [
+           "s",
+           [
+            {
+             "Str": "Asia/Tokyo"
+            },
+            {
+             "Str": "Europe/Berlin"
+            }
+           ]
+          ]
+         }
+        ]
+       }
+      }
+     }
+    }
+   }
+  },
+  "org.freedesktop.locale1": {
+   "bus": "system",
+   "objects": {
+    "/org/freedesktop/locale1": {
+     "org.freedesktop.locale1": {
+      "properties": {
+       "Locale": {
+        "Array": [
+         "s",
+         [
+          {
+           "Str": "LANG=de_DE.UTF-8"
+          },
+          {
+           "Str": "LC_TIME=de_DE.UTF-8"
+          }
+         ]
+        ]
+       }
+      }
+     }
+    }
+   }
+  }
+ }
+}
