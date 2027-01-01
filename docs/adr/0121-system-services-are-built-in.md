@@ -219,3 +219,24 @@ Status: proposed (decided by Claude, for review).
   a saved hotspot in range as no known network. Not covered: the placeholder of the bar's password field (the inspector does not show it), and the
   password in the inspector's answers (only the bar golden checks its field).
 - **Not checked on real hardware:** a hotspot that a phone joins, the RSN or WPA proto of a real adapter, and the sharing with dnsmasq and the firewall.
+
+## Built (#327)
+- **Hidden and enterprise networks are joins of `network/enterprise.kl`**, with the `Work` and the calls of `network.kl`: `join_hidden(adapter, name,
+  security, callback)` and `join_enterprise(adapter, name, login, callback)`. `""` is the first Wi-Fi adapter. A second join while one is unanswered
+  and a cancel during it behave as with `join`, and a test shows it for an enterprise join.
+- **The security of a hidden network is the user's choice**, as no access point tells it: `Security` has `NoPassword`, `WpaPassword`, `SaePassword` and
+  `Login`. The variant names avoid those of `Key` and `Kind` of the package (`Sae` and `Password` are taken there).
+- **`Login` has the fields of NetworkManager's 802-1x** (`private_key`, since `key` is a word of the language). The file paths are `file://` and the path
+  with one trailing 0 byte (`\u{0}` in a string).
+- **Faults and warnings are pure.** `login_problems` has the fields `user`, `password`, `certificate`, `key`, `authority` and `inner`; a missing password is
+  `Password`, the other faults `Invalid`. `login_warnings` has "The server is not checked" for `Unchecked` and for the system's authorities without a domain.
+- **Decided by Claude, for review: NetworkManager's reasons for a failure.** From `handle_8021x_or_psk_auth_fail` (NetworkManager 1.58.1): 7 (no secrets) and
+  8 (disconnected) and 11 (supplicant timeout) of a login are `Password` with "the user name, password or certificate is wrong", since NetworkManager does not
+  tell a certificate apart; 9 and 10 are `Refused` with "could not connect"; 53 is `NotFound` for a hidden or an enterprise join. No new kind.
+- **`join` of an enterprise network** is still `Unsupported`, with the text that names `join_enterprise`.
+- **The secret agent refuses a question of an enterprise join** as it does for WPA-PSK: the join's connection path is the one of its `Work`.
+- **The bar (decided by Claude, for review).** A click on an enterprise network opens its line: a user name field above the password, the warnings of the
+  login below it, Connect and Cancel. The row "Hidden network" is the last row of the list. The user name stays while the line is open; both passwords are
+  cleared on the join and on leaving the page.
+- **Not checked on real hardware:** a real 802.1X login (PEAP, TTLS or TLS) with a real server, the certificate reasons of a real supplicant, and a hidden
+  network that a real adapter finds.

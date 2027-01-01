@@ -2365,8 +2365,8 @@ component ControlNetwork({})
         max_width = pix(control_inner_w), min_width = 0px, shrink = 1 }
     end,
     NetworkDetails {},
-    if has_wifi then HiddenNetwork {} end,
     NetworkHotspot {},
+    if has_wifi then HiddenNetwork {} end,
   }
 end
 

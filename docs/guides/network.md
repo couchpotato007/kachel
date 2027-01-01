@@ -489,6 +489,55 @@ The record is written before the calls are sent, so a shell that ends in between
 refused is printed here; a real program shows it. Flight mode stays on when the user switches Wi-Fi on by hand meanwhile: that
 radio then stays as it is when flight mode goes off.
 
+## Hidden networks
+
+A hidden network does not send its name, so the scan does not show it. `join_hidden(adapter, name, security, callback)` joins it by
+its name: `adapter` is the Wi-Fi adapter's id (`""` for the first one), and `security` is what the user chose, since no access point
+tells it: `NoPassword` (open, or OWE), `WpaPassword(password)`, `SaePassword(password)`, or `Login(login)` (see "Enterprise networks").
+The name is 1 to 32 bytes, and the passwords are checked as for `join`; a problem is sent back before any call.
+
+The connection is a join like `join`: it stays saved only once it has connected, and a failure, a cancel or another action
+on its adapter undoes it. NetworkManager's reason 53 (the network is not in range) is `NotFound`, with "the network is not in range".
+
+```
+network.join_hidden("", "Cafe", network.WpaPassword(password), fn(r) print("hidden {outcome(r)}") end)
+```
+
+The sample bar has the row "Hidden network" under the list: a name, a password and Join.
+
+## Enterprise networks
+
+An enterprise network (802.1X, `WPA-EAP`) needs a login. `network.login` is the login with the usual defaults: PEAP with MSCHAPv2,
+the system's certificate authorities and no domain. Set the fields that differ:
+
+- `method`: `Peap`, `Ttls` or `Tls`. PEAP and TTLS take `user` and `password`; `inner` is the inner method (`Mschapv2`, `Gtc`, or `Pap`
+  for TTLS only). `anonymous` is the outer identity, optional.
+- `authority`: `System` (the system's certificate authorities), `File(path)` (one certificate file, an absolute path) or `Unchecked`.
+  `domain` is the name the certificate must match, optional.
+- `Tls` takes `user` (the identity, optional), `certificate` and `private_key` (absolute paths of the client certificate and its key),
+  and `key_password` when the key is encrypted.
+
+`join_enterprise(adapter, name, login, callback)` joins a network the scan shows. `login_problems(login)` gives the faults (a field
+name and a text) without any call: a missing user name, password, certificate or key, a path that is not absolute, and PAP in PEAP.
+`login_warnings(login)` gives the warnings to show: "The server is not checked" for `Unchecked` and for the system's authorities
+without a domain (any certificate of a public authority is accepted), and a PAP password in a tunnel that is not checked.
+
+```
+network.join_enterprise("", "Office", {network.login with user = "anna", password = password}, fn(r) print("office {outcome(r)}") end)
+```
+
+A failure has the kind `Password` when NetworkManager's reason is 7, 8 or 11: "the user name, password or certificate is wrong". It
+does not say which, since NetworkManager does not tell a certificate apart from a password. A reason 9 or 10 (the supplicant could not
+start the login, for example a certificate file it cannot read) is `Refused` with "could not connect".
+
+A join of this package answers no question: while an 802.1X join runs, NetworkManager's request for its password gets no answer from
+this program (ADR 0122). The password is in the arguments of the call only; no state, problem, warning or print holds it.
+
+The bar's Office line (a click on an enterprise network) has a user name field above the password, and the warnings of the login in the
+quiet colour below it. The user name stays while the line is open; the password is cleared on Join and on leaving the page.
+
+`join` of an enterprise network is still `Unsupported`, with the text that names `join_enterprise`.
+
 ## Hotspot
 
 The computer can share one Wi-Fi adapter as an access point with a password: `hotspot_ability(adapter)` tells whether it can, and
@@ -552,8 +601,9 @@ sharing failure and a close) and `inspect/bar_hotspot` (the row).
   changes only the DNS servers and "Only these".
 - It writes a saved connection only in these two ways: `save_profile` (see "Addresses, DNS and routes") and the flag that asks
   for a secret in "Questions for a password". It never deletes a setting or a key that it does not know.
-- It does not join an enterprise network (802.1X with a user name) or a WEP network: they are `Unsupported`. A saved one connects
-  as any other.
+- It does not join a WEP network, and it does not store or change the login of an enterprise network: a join with `join_enterprise` keeps
+  its connection only once it has connected, and `join` of an enterprise network is `Unsupported` (see "Enterprise networks"). A saved
+  enterprise network connects as any other.
 - The length of a password is counted in bytes (`dbus.bytes_len`), as NetworkManager counts it; a multi-byte password is
   checked by its bytes.
 - Another program that asks NetworkManager for the same network (nm-applet, say) is not known to this package.

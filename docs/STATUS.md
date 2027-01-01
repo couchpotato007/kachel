@@ -935,4 +935,10 @@ Integration branch `m16-system-services`, one ticket after another.
   the `Update` arguments, the secret, the permission `no`, the known network). Review fixes (third commit): a close deactivates only our connection, no
   `Device.Disconnect` (autoconnect), ours by uuid, a second adapter refused, the password counted in bytes. Not covered: the bar's password placeholder (the
   inspector does not show it). Not checked on real hardware.
+- Done: #327 (branch `m16-327`): `kachel/network` joins a hidden network (`join_hidden`, with the security the user chose) and an enterprise network with an
+  802.1X login (`join_enterprise`, PEAP, TTLS or TLS, `login_problems`, `login_warnings`), in `network/enterprise.kl` (ADR 0121, "Built (#327)", proposed). The sample
+  bar has the login line of an enterprise network and the row "Hidden network". The guide `docs/guides/network.md` has "Hidden networks" and "Enterprise networks".
+  Golden `run/network_enterprise`, `run/network_hidden`, `inspect/bar_network_enterprise`; `crates/kachel-cli/tests/network.rs` checks the arguments of each login and
+  the agent's refusal. Not checked on real hardware: a real 802.1X server and a hidden network of a real adapter. Two goldens of `join` of an enterprise network
+  (`run/network_join`, `run/network_actions`) and `inspect/bar_network_join` still expect the old text, and are not blessed (see the merge report).
 - Next: the other M16 tickets.
