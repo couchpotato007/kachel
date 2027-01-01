@@ -17,7 +17,7 @@ fn golden_dbus() -> PathBuf {
 
 /// Fix 3 of part B2: an answered call leaves no timer behind, so a run whose calls are all answered ends at once. The
 /// limit of a call is 10 s; a run that waits for it would take 10 s. The real clock is used, so the bound is the test's
-/// own.
+/// own: below that limit, and far above what a start takes on a machine with other work (2.9 s seen).
 #[test]
 fn a_run_whose_calls_are_answered_does_not_wait_for_their_limit() {
     let start = Instant::now();
@@ -25,7 +25,7 @@ fn a_run_whose_calls_are_answered_does_not_wait_for_their_limit() {
     let elapsed = start.elapsed();
     assert!(output.status.success(), "the run succeeds: {}", String::from_utf8_lossy(&output.stderr));
     assert!(
-        elapsed < Duration::from_secs(2),
+        elapsed < Duration::from_secs(8),
         "the run took {elapsed:?}; the answered calls must not wait for their limit"
     );
 }

@@ -1355,16 +1355,21 @@ pub fn audio_op<H: ServiceHost>(
     }
 }
 
-/// The value of the listing of `kachel/brightness`: an array of (name, value, maximum level), as `listing_raw` gives them
-/// (ADR 0114). The values are floats, as their bits.
+/// The value of the listing of `kachel/brightness`: an array of (name, value, maximum level, output), as `listing_raw` gives
+/// them (ADR 0114). The values are floats, as their bits; an output that is not known is the empty text.
 pub fn brightness_value(displays: &[crate::brightness::Display]) -> Owned {
-    let display_ty = Ty::Tuple(vec![Ty::Str, Ty::Float, Ty::Int]);
+    let display_ty = Ty::Tuple(vec![Ty::Str, Ty::Float, Ty::Int, Ty::Str]);
     let items: Vec<Vec<u64>> = displays
         .iter()
         .map(|d| {
             rt::build::tuple(
                 rt::type_info(&display_ty),
-                vec![vec![rt::str_new(&d.name)], vec![d.value().to_bits()], vec![d.max as u64]],
+                vec![
+                    vec![rt::str_new(&d.name)],
+                    vec![d.value().to_bits()],
+                    vec![d.max as u64],
+                    vec![rt::str_new(d.output.as_deref().unwrap_or(""))],
+                ],
             )
         })
         .collect();
@@ -1415,13 +1420,13 @@ pub fn brightness_op<H: ServiceHost>(
                 (outcome, changed)
             };
             write_brightness(h, changed);
-            let (tag, message, level) = match outcome {
-                Begin::Refused(message) => (0, message, 0),
-                Begin::Ask(level) => (1, String::new(), level),
-                Begin::Done => (2, String::new(), 0),
+            let (tag, kind, message, level) = match outcome {
+                Begin::Refused(refusal, message) => (0, refusal.code(), message, 0),
+                Begin::Ask(level) => (1, 0, String::new(), level),
+                Begin::Done => (2, 0, String::new(), 0),
             };
-            let info = rt::type_info(&Ty::Tuple(vec![Ty::Int, Ty::Str, Ty::Int]));
-            Ok(Owned::new(vec![tag as u64, rt::str_new(&message), level as u64], info))
+            let info = rt::type_info(&Ty::Tuple(vec![Ty::Int, Ty::Int, Ty::Str, Ty::Int]));
+            Ok(Owned::new(vec![tag as u64, kind as u64, rt::str_new(&message), level as u64], info))
         }
         BrightnessOp::Done => {
             let name = text(&args[0]).to_string();

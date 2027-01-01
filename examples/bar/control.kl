@@ -233,6 +233,14 @@ fn control_result(r: Result[(), string])
   end
 end
 
+--- The answer of a set of the brightness: its problem is shown in the panel like the others.
+fn control_brightness_result(r: Result[(), brightness.Problem])
+  match r
+    Ok(_) => control_result(Ok(()))
+    Err(problem) => control_result(Err(problem.text))
+  end
+end
+
 --- One way to ask twice (#300, #301): the first call with `key` asks, and keeps the question for `control_ask_hold`; a call with the
 --- same key while it waits is the second one, which takes the question away and answers `true`. A question clears after the hold
 --- unless a later one replaced it.
@@ -421,13 +429,13 @@ end
 
 --- Sets the backlight `name` (of `levels` levels) to `v`, held to its floor: a drag to the left end sets the floor, not 0.
 fn control_set_brightness(name: string, levels: int, v: float)
-  brightness.set(name, max(v, bri_floor(levels)), control_result)
+  brightness.set(name, max(v, bri_floor(levels)), control_brightness_result)
 end
 
 --- One step of the backlight of the first display, 5 % up or down, as the keys of the brightness call take it.
 fn control_step_brightness(up: bool)
   match brightness.display()
-    Some(d) => bri_move(d, if up then 5 else -5 end, control_result)
+    Some(d) => bri_move(d, if up then 5 else -5 end, control_brightness_result)
     None => ()
   end
 end
@@ -572,14 +580,19 @@ fn load_percent(share: Option[float]): string
   end
 end
 
---- The brightness of the first display: a heading, and its slider with the sun.
+--- The brightness of the first display: a heading, and its slider with the sun. With more than one display the heading
+--- names the output of the first one, when it is known, so that the two are told apart.
 component ControlBrightness({})
   derived d = brightness.display()
   derived name = option.unwrap_or(option.map(d, fn(x) x.name end), "")
   derived levels = option.unwrap_or(option.map(d, fn(x) x.levels end), 1)
   derived val = option.unwrap_or(option.map(d, fn(x) x.value end), 0.0)
+  derived output = option.unwrap_or(option.map(d, fn(x) x.output end), None)
+  derived title = if len(brightness.displays()) > 1 then
+    option.unwrap_or(option.map(output, fn(o) "Brightness on {o}" end), "Brightness")
+  else "Brightness" end
   Column { gap = 4px,
-    Text { text = "Brightness", size = 12px, weight = 700, color = theme.colors.quiet ~ theme.glide },
+    Text { id = "control-brightness-title", text = title, size = 12px, weight = 700, color = theme.colors.quiet ~ theme.glide },
     Slider { prefix = "control", part = "brightness", volume = val, muted = false, symbol = "sun", line_w = control_line_w,
       on_set = fn(v) control_set_brightness(name, levels, v) end,
       on_step = fn(up) control_step_brightness(up) end,
@@ -1256,7 +1269,7 @@ end
 
 --- The login that the line of an enterprise network holds: the user name and the password typed (#327).
 fn network_login(): network.Login
-  {network.login with user = network_user, password = network_password}
+  { network.login with user = network_user, password = network_password }
 end
 
 --- The warnings of the login, one line: each warning, then the next after a full stop (#327).

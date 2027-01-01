@@ -8,5 +8,5 @@ mod sysfs;
 mod uevent;
 
 pub use fake::{parse_fake_brightness, FakeBrightness, FakeEvent, FakeFile};
-pub use service::{Backend, Begin, Real, Service};
-pub use sysfs::{backlight_dir, level_of, read_displays, sort, Display};
+pub use service::{Backend, Begin, Real, Refusal, Service};
+pub use sysfs::{backlight_dir, drm_dir, level_of, read_displays, sort, Display};

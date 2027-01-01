@@ -244,9 +244,10 @@ pub enum AudioOp {
 /// maximum. `Begin` and `Done` are the two halves of a set: a set asks for a level and ends when its answer comes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BrightnessOp {
-    /// `listing_raw(): [(string, float, int)]`: the displays, as name, value and maximum level.
+    /// `listing_raw(): [(string, float, int, string)]`: the displays, as name, value, maximum level and output (empty when not known).
     Listing,
-    /// `begin_raw(name, value): (int, string, int)`: tag 0 refused with the text, 1 ask logind for the level, 2 done already (the fake).
+    /// `begin_raw(name, value): (int, int, string, int)`: tag 0 refused with the kind (a code of `Kind`) and the text, 1 ask logind
+    /// for the level (the last value), 2 done already (the fake).
     Begin,
     /// `done_raw(name)`: an answer of logind for `name`, whatever it was; the last one reads the displays again.
     Done,
@@ -901,18 +902,18 @@ pub const INTRINSICS: &[Intrinsic] = &[
     Intrinsic {
         package: "kachel/brightness",
         name: "listing_raw",
-        signature: "fn() -> [(string, float, int)]",
+        signature: "fn() -> [(string, float, int, string)]",
         native: Native::Brightness(BrightnessOp::Listing),
         public: false,
-        doc: "The source of `displays` and `display`: the displays of the backlight, as name, value and maximum level, sorted (firmware, platform, raw, any other; then by name). Empty without a backlight.",
+        doc: "The source of `displays` and `display`: the displays of the backlight, as name, value, maximum level and output (empty when not known), sorted (firmware, platform, raw, any other; then by name). Empty without a backlight.",
     },
     Intrinsic {
         package: "kachel/brightness",
         name: "begin_raw",
-        signature: "fn(string, float) -> (int, string, int)",
+        signature: "fn(string, float) -> (int, int, string, int)",
         native: Native::Brightness(BrightnessOp::Begin),
         public: false,
-        doc: "The start of `set`: tag 0 is refused with the text, 1 asks logind for the level (the third value), 2 is done already (the fake). Not allowed in a binding or `derived` value (E0510).",
+        doc: "The start of `set`: tag 0 is refused with the kind (the second value: 3 Refused, 4 NoDisplay, 5 Invalid) and the text, 1 asks logind for the level (the last value), 2 is done already (the fake). Not allowed in a binding or `derived` value (E0510).",
     },
     Intrinsic {
         package: "kachel/brightness",
