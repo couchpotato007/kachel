@@ -2151,6 +2151,8 @@ fn a_secret_asked_for_an_enterprise_join_is_refused_without_a_question() {
     check_agent("enterprise_join_asks_no_question", &body, &dbus, "enterprise ok\n", |log| {
         assert_eq!(answer_names(log), ["NoSecrets"], "the join's secret is refused: {log:?}");
     });
+}
+
 // The other settings of a connection (#333): each kind of `connect_with`, the password, and the changes of a saved cable.
 
 const SET7: &str = "/org/freedesktop/NetworkManager/Settings/7";
