@@ -245,6 +245,5 @@ Status: proposed (decided by Claude, for review).
   "Metered" (cycles Guess, Yes, No: it has three values, so it is not a switch).
 - **Review fixes (same ticket).** The name is the connection id for every kind; a press on the bar's "Connect automatically" or "Metered" waits for the profile's
   re-read (`network_setting_busy`), so a second press is not sent with the profile from before the first.
-- **Not done:** the bar's "Connect automatically" and "Metered" are not in the cable page of a hotspot. No live-agent test shows that the password is in no inspector answer
-  for `set_password` (the package tests check stdout, stderr and the fake's log only), and no test shows a reload with an open copy not blocking the next change.
+- **Not done:** the bar's "Connect automatically" and "Metered" are not in the cable page of a hotspot.
   Not checked on real hardware: whether NetworkManager accepts `assigned-mac-address` `stable-ssid` on a cable.

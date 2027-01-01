@@ -67,6 +67,8 @@ pub fn main()
     fn(l) warnings.set_levels(l[0], l[1]) end)
   -- The networks follow NetworkManager (#301, `network/network.kl`); the page of them goes back to the tiles when it goes.
   network.start()
+  -- A reload keeps the states and drops the answer of an open save: its wait ends here (#333).
+  network_setting_busy = false
   shell.on_change(fn() option.is_some(network.link()) end, fn(present) network_presence(present) end)
   -- NetworkManager asks for a password (#324): the panel shows the question; its typed values go when it ends from outside.
   network.on_question(network_question_show)
