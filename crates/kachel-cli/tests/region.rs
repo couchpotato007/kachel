@@ -233,4 +233,3 @@ fn the_clock_and_the_region_follow_the_zone_that_timedate1_sets() {
         drop(connection);
     }
 }
-
