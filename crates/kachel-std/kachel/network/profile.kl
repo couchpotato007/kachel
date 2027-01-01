@@ -1,0 +1,396 @@
+-- kachel/network, profiles (#325, ADR 0121): a saved connection is read as a `Profile` and written back as a whole. The
+-- dictionary that NetworkManager gave is changed only in the fields of the profile; every other field and setting stays. The
+-- rules and the texts are in `address.kl`. A save does not change a running connection: that happens at its next connect.
+
+import "kachel/dbus"
+import "std/array"
+import "std/option"
+import "std/str"
+
+--- The method of a text of NetworkManager. An absent method is automatic.
+fn method_from(text: string): Method
+  match text
+    "" => Automatic
+    "auto" => Automatic
+    "dhcp" => DhcpOnly
+    "manual" => Manual
+    "link-local" => LinkLocal
+    "shared" => Shared
+    "disabled" => Off
+    "ignore" => Ignored
+    other => OtherMethod(other)
+  end
+end
+
+fn int_of(v: Option[dbus.Value], field: string): Option[int]
+  option.and_then(option.and_then(v, fn(x) dbus.get(x, field) end), dbus.as_int)
+end
+
+fn bool_of(v: Option[dbus.Value], field: string): bool
+  option.unwrap_or(option.and_then(option.and_then(v, fn(x) dbus.get(x, field) end), dbus.as_bool), false)
+end
+
+fn strings_of(v: Option[dbus.Value], field: string): [string]
+  match option.and_then(v, fn(x) dbus.get(x, field) end)
+    Some(l) => option.unwrap_or(dbus.as_list(l, dbus.as_string), [])
+    None => []
+  end
+end
+
+--- The items of an array of dictionaries under `field` (`aa{sv}`): none when the field is missing.
+fn items_of(v: Option[dbus.Value], field: string): [dbus.Value]
+  match option.and_then(v, fn(x) dbus.get(x, field) end)
+    Some(a) => items_of_value(a)
+    None => []
+  end
+end
+
+fn items_of_value(v: dbus.Value): [dbus.Value]
+  match dbus.unwrap(v)
+    dbus.Array(_, items) => items
+    other => []
+  end
+end
+
+fn address_of(item: dbus.Value): Address
+  { address = text_at(Some(item), "address"), prefix = option.unwrap_or(int_of(Some(item), "prefix"), 0) }
+end
+
+fn route_of(item: dbus.Value): Route
+  { dest = text_at(Some(item), "dest"), prefix = option.unwrap_or(int_of(Some(item), "prefix"), 0),
+    next_hop = text_at(Some(item), "next-hop"), metric = int_of(Some(item), "metric") }
+end
+
+--- The IP settings of one family: a missing setting is automatic and has nothing in it.
+fn ip_of(settings: dbus.Value, setting: string): Ip
+  let s = dbus.get(settings, setting)
+  {method = method_from(text_at(s, "method")), addresses = array.map(items_of(s, "address-data"), fn(x) address_of(x) end),
+    gateway = text_at(s, "gateway"), dns = strings_of(s, "dns-data"), search = strings_of(s, "dns-search"),
+    routes = array.map(items_of(s, "route-data"), fn(x) route_of(x) end), ignore_auto_dns = bool_of(s, "ignore-auto-dns"),
+    ignore_auto_routes = bool_of(s, "ignore-auto-routes")}
+end
+
+fn has_mtu(kind: string): bool
+  kind == "802-3-ethernet" or kind == "802-11-wireless"
+end
+
+--- The MTU of a type that has one: its setting's `mtu`, 0 when it is missing (automatic). None for another type.
+fn mtu_of(settings: dbus.Value, kind: string): Option[int]
+  if has_mtu(kind) then
+    Some(option.unwrap_or(int_of(dbus.get(settings, kind), "mtu"), 0))
+  else
+    None
+  end
+end
+
+--- The text of the known fields of a profile, without `access` and `stamp`: `save_profile` compares it.
+fn stamp_of(p: Profile): string
+  show({id = p.id, name = p.name, kind = p.kind, ipv4 = p.ipv4, ipv6 = p.ipv6, mtu = p.mtu})
+end
+
+fn with_stamp(p: Profile): Profile
+  { p with stamp = stamp_of(p) }
+end
+
+fn profile_of(id: string, settings: dbus.Value, access: Access): Profile
+  let conn = dbus.get(settings, "connection")
+  let kind = text_at(conn, "type")
+  with_stamp({id = id, name = text_at(conn, "id"), kind = kind, ipv4 = ip_of(settings, "ipv4"), ipv6 = ip_of(settings, "ipv6"),
+    mtu = mtu_of(settings, kind), access = access, stamp = ""})
+end
+
+--- Whether the connection may be changed: a `no` of NetworkManager says why; the flag 8 (external) is another reason. The
+--- permission that counts is `own` when the connection has exactly one permission, else `system`.
+fn access_of(perms: Option[dbus.Value], settings: dbus.Value, flags: int): Access
+  let system = text_at(perms, "org.freedesktop.NetworkManager.settings.modify.system")
+  let own = text_at(perms, "org.freedesktop.NetworkManager.settings.modify.own")
+  let one = len(strings_of(dbus.get(settings, "connection"), "permissions")) == 1
+  let level = if one then own else system end
+  if level == "no" then
+    ReadOnly("only an administrator may change this connection")
+  elseif has_bit(flags, 8) then
+    ReadOnly("another program made this connection")
+  elseif level == "auth" then
+    AsksAdmin
+  else
+    MayChange
+  end
+end
+
+fn first_value(res: Result[[dbus.Value], dbus.Error]): Option[dbus.Value]
+  match res
+    Ok(vs) => if len(vs) > 0 then Some(vs[0]) else None end
+    Err(_) => None
+  end
+end
+
+--- A saved connection as a profile. Without NetworkManager it is `Missing`; a refused read is the usual problem.
+pub fn read_profile(id: string, callback: fn(Result[Profile, Problem]) -> ()): ()
+  if not available() then
+    callback(Err(missing()))
+  else
+    dbus.call(conn_at(id), "GetSettings", [], fn(res) settings_read(res, id, callback) end)
+  end
+end
+
+fn settings_read(res: Result[[dbus.Value], dbus.Error], id: string, callback: fn(Result[Profile, Problem]) -> ())
+  match res
+    Ok(vs) => if len(vs) > 0 then permissions_of(vs[0], id, callback) else callback(Err(problem(NotFound, "the connection has no settings"))) end
+    Err(e) => callback(Err(refusal(e, "reading the connection")))
+  end
+end
+
+fn permissions_of(settings: dbus.Value, id: string, callback: fn(Result[Profile, Problem]) -> ())
+  dbus.call(nm(), "GetPermissions", [], fn(res) permissions_got(res, settings, id, callback) end)
+end
+
+--- Without an answer of `GetPermissions` the connection may be changed: NetworkManager decides at the call.
+fn permissions_got(res: Result[[dbus.Value], dbus.Error], settings: dbus.Value, id: string, callback: fn(Result[Profile, Problem]) -> ())
+  let flags = option.unwrap_or(option.and_then(dbus.property(conn_at(id), "Flags"), dbus.as_int), 0)
+  callback(Ok(profile_of(id, settings, access_of(first_value(res), settings, flags))))
+end
+
+--- The settings path of the connection that is active on an adapter, `""` without one.
+pub fn profile_on(adapter: string): string
+  if not available() then
+    ""
+  else
+    let ac = option.unwrap_or(option.and_then(dbus.property(dev_at(adapter), "ActiveConnection"), dbus.as_string), "")
+    if real(ac) then
+      option.unwrap_or(option.and_then(dbus.property(active_at(ac), "Connection"), dbus.as_string), "")
+    else
+      ""
+    end
+  end
+end
+
+-- Writing. The new dictionary keeps what the profile does not know. NetworkManager takes the old fields
+-- (`addresses`, `address-labels`, `routes`, `dns`) before the new ones when both come back, so they are never written.
+
+fn entry_list(es: [(dbus.Value, dbus.Value)], field: string): [dbus.Value]
+  match array.find(es, fn(e) entry_is(e, field) end)
+    Some(e) => items_of_value(entry_value(e))
+    None => []
+  end
+end
+
+fn set_entry(es: [(dbus.Value, dbus.Value)], field: string, v: dbus.Value): [(dbus.Value, dbus.Value)]
+  if array.any(es, fn(e) entry_is(e, field) end) then
+    array.map(es, fn(e) if entry_is(e, field) then replaced(e, v) else e end end)
+  else
+    array.concat(es, [(dbus.Str(field), v)])
+  end
+end
+
+fn drop_entry(es: [(dbus.Value, dbus.Value)], field: string): [(dbus.Value, dbus.Value)]
+  array.filter(es, fn(e) not entry_is(e, field) end)
+end
+
+fn put_list(es: [(dbus.Value, dbus.Value)], field: string, sig: string, items: [dbus.Value]): [(dbus.Value, dbus.Value)]
+  if len(items) == 0 then drop_entry(es, field) else set_entry(es, field, dbus.Variant(dbus.Array(sig, items))) end
+end
+
+fn put_strings(es: [(dbus.Value, dbus.Value)], field: string, xs: [string]): [(dbus.Value, dbus.Value)]
+  put_list(es, field, "s", array.map(xs, fn(x) dbus.Str(x) end))
+end
+
+fn put_text(es: [(dbus.Value, dbus.Value)], field: string, t: string): [(dbus.Value, dbus.Value)]
+  if t == "" then drop_entry(es, field) else set_entry(es, field, dbus.Variant(dbus.Str(t))) end
+end
+
+fn put_flag(es: [(dbus.Value, dbus.Value)], field: string, on: bool): [(dbus.Value, dbus.Value)]
+  if on then set_entry(es, field, dbus.Variant(dbus.Bool(true))) else drop_entry(es, field) end
+end
+
+fn same_address(o: dbus.Value, a: Address): bool
+  text_at(Some(o), "address") == a.address and option.unwrap_or(int_of(Some(o), "prefix"), -1) == a.prefix
+end
+
+--- The dictionary of an address: the old one when it has the same address and prefix (its other keys stay), else a new one.
+fn address_dict(olds: [dbus.Value], a: Address): dbus.Value
+  match array.find(olds, fn(o) same_address(o, a) end)
+    Some(o) => o
+    None => dbus.Dict("s", "v", [(dbus.Str("address"), dbus.Variant(dbus.Str(a.address))),
+      (dbus.Str("prefix"), dbus.Variant(dbus.UInt32(a.prefix)))])
+  end
+end
+
+fn metric_entries(es: [(dbus.Value, dbus.Value)], m: Option[int]): [(dbus.Value, dbus.Value)]
+  match m
+    Some(x) => set_entry(es, "metric", dbus.Variant(dbus.UInt32(x)))
+    None => drop_entry(es, "metric")
+  end
+end
+
+fn same_route(o: dbus.Value, r: Route): bool
+  text_at(Some(o), "dest") == r.dest and option.unwrap_or(int_of(Some(o), "prefix"), -1) == r.prefix and text_at(Some(o), "next-hop") == r.next_hop
+end
+
+fn fresh_route(r: Route): dbus.Value
+  let base = [(dbus.Str("dest"), dbus.Variant(dbus.Str(r.dest))), (dbus.Str("prefix"), dbus.Variant(dbus.UInt32(r.prefix)))]
+  let hop = if r.next_hop == "" then base else array.concat(base, [(dbus.Str("next-hop"), dbus.Variant(dbus.Str(r.next_hop)))]) end
+  dbus.Dict("s", "v", metric_entries(hop, r.metric))
+end
+
+--- The dictionary of a route: the old one when it has the same dest, prefix and next hop (its `table` and other keys stay,
+--- the metric is the profile's), else a new one.
+fn route_dict(olds: [dbus.Value], r: Route): dbus.Value
+  match array.find(olds, fn(o) same_route(o, r) end)
+    Some(o) => match dbus.unwrap(o)
+      dbus.Dict(kt, vt, es) => dbus.Dict(kt, vt, metric_entries(es, r.metric))
+      other => o
+    end
+    None => fresh_route(r)
+  end
+end
+
+--- The entries of one IP family (`a{sv}`) with the profile's fields set and the four old fields dropped.
+fn ip_entries(es: [(dbus.Value, dbus.Value)], ip: Ip): [(dbus.Value, dbus.Value)]
+  let old_addresses = entry_list(es, "address-data")
+  let old_routes = entry_list(es, "route-data")
+  let kept = array.filter(es, fn(e) not (entry_is(e, "addresses") or entry_is(e, "address-labels") or entry_is(e, "routes") or entry_is(e, "dns")) end)
+  let with_method = set_entry(kept, "method", dbus.Variant(dbus.Str(name_of_method(ip.method))))
+  let with_addresses = put_list(with_method, "address-data", "a\{sv}", array.map(ip.addresses, fn(a) address_dict(old_addresses, a) end))
+  let with_routes = put_list(with_addresses, "route-data", "a\{sv}", array.map(ip.routes, fn(r) route_dict(old_routes, r) end))
+  let with_dns = put_strings(with_routes, "dns-data", ip.dns)
+  let with_search = put_strings(with_dns, "dns-search", ip.search)
+  let with_gateway = put_text(with_search, "gateway", ip.gateway)
+  let with_auto_dns = put_flag(with_gateway, "ignore-auto-dns", ip.ignore_auto_dns)
+  put_flag(with_auto_dns, "ignore-auto-routes", ip.ignore_auto_routes)
+end
+
+fn setting_value(v: dbus.Value, ip: Ip): dbus.Value
+  match dbus.unwrap(v)
+    dbus.Dict(kt, vt, es) => dbus.Dict(kt, vt, ip_entries(es, ip))
+    other => v
+  end
+end
+
+--- A family's setting: changed where it is; where it is missing it is added only when the profile differs from automatic.
+fn ip_setting(es: [(dbus.Value, dbus.Value)], name: string, ip: Ip): [(dbus.Value, dbus.Value)]
+  if array.any(es, fn(e) entry_is(e, name) end) then
+    array.map(es, fn(e) if entry_is(e, name) then replaced(e, setting_value(entry_value(e), ip)) else e end end)
+  elseif show(ip) == show(plain_ip()) then
+    es
+  else
+    array.concat(es, [(dbus.Str(name), dbus.Dict("s", "v", ip_entries([], ip)))])
+  end
+end
+
+fn mtu_entries(es: [(dbus.Value, dbus.Value)], m: int): [(dbus.Value, dbus.Value)]
+  if m == 0 then drop_entry(es, "mtu") else set_entry(es, "mtu", dbus.Variant(dbus.UInt32(m))) end
+end
+
+fn mtu_value(v: dbus.Value, m: int): dbus.Value
+  match dbus.unwrap(v)
+    dbus.Dict(kt, vt, es) => dbus.Dict(kt, vt, mtu_entries(es, m))
+    other => v
+  end
+end
+
+--- The MTU of the profile's type, in the setting that the type names. 0 drops the field.
+fn put_mtu(es: [(dbus.Value, dbus.Value)], kind: string, m: int): [(dbus.Value, dbus.Value)]
+  if array.any(es, fn(e) entry_is(e, kind) end) then
+    array.map(es, fn(e) if entry_is(e, kind) then replaced(e, mtu_value(entry_value(e), m)) else e end end)
+  elseif m == 0 then
+    es
+  else
+    array.concat(es, [(dbus.Str(kind), dbus.Dict("s", "v", [(dbus.Str("mtu"), dbus.Variant(dbus.UInt32(m)))]))])
+  end
+end
+
+fn mtu_setting(es: [(dbus.Value, dbus.Value)], p: Profile): [(dbus.Value, dbus.Value)]
+  match p.mtu
+    Some(m) => if has_mtu(p.kind) then put_mtu(es, p.kind, m) else es end
+    None => es
+  end
+end
+
+fn settings_entries(es: [(dbus.Value, dbus.Value)], p: Profile): [(dbus.Value, dbus.Value)]
+  let with_v4 = ip_setting(es, "ipv4", p.ipv4)
+  let with_v6 = ip_setting(with_v4, "ipv6", p.ipv6)
+  mtu_setting(with_v6, p)
+end
+
+--- The whole settings of a connection with the profile written in: the raw dictionary is changed where the profile says so.
+fn updated_settings(raw: dbus.Value, p: Profile): dbus.Value
+  match dbus.unwrap(raw)
+    dbus.Dict(kt, vt, es) => dbus.Dict(kt, vt, settings_entries(es, p))
+    other => raw
+  end
+end
+
+-- Saving. Each save is a call of the package's `calls`: NetworkManager leaving ends it with `Missing`, a reload drops it,
+-- and `answer_call` runs its callback once.
+
+fn save_owner(id: string): string
+  "profile {id}"
+end
+
+fn is_saving(id: string): bool
+  array.any(calls, fn(c) c.owner == save_owner(id) end)
+end
+
+fn save_refusal(e: dbus.Error, access: Access): Problem
+  let p = refusal(e, "the connection")
+  match access
+    AsksAdmin => {kind = NotAllowed, text = p.text}
+    _ => p
+  end
+end
+
+fn updated_save(res: Result[[dbus.Value], dbus.Error], p: Profile, token: int)
+  match res
+    Ok(_) => answer_call(token, Ok(()))
+    Err(e) => answer_call(token, Err(save_refusal(e, p.access)))
+  end
+end
+
+--- The stamp of what NetworkManager has now is compared with the profile's: another change of the connection ends the save.
+fn compare_saved(raw: dbus.Value, p: Profile, token: int)
+  let current = stamp_of(profile_of(p.id, raw, MayChange))
+  if current != p.stamp then
+    answer_call(token, Err(problem(Changed, "another program changed the connection meanwhile")))
+  elseif stamp_of(p) == p.stamp then
+    answer_call(token, Ok(()))
+  else
+    dbus.call(conn_at(p.id), "Update", [updated_settings(raw, p)], fn(res) updated_save(res, p, token) end)
+  end
+end
+
+fn saved_read(res: Result[[dbus.Value], dbus.Error], p: Profile, token: int)
+  match res
+    Ok(vs) => if len(vs) > 0 then compare_saved(vs[0], p, token) else answer_call(token, Err(problem(NotFound, "the connection has no settings"))) end
+    Err(e) => answer_call(token, Err(refusal(e, "reading the connection")))
+  end
+end
+
+fn save_checked(p: Profile, callback: fn(Result[(), Problem]) -> ())
+  let faults = check_profile(p)
+  if len(faults) > 0 then
+    callback(Err(problem(Invalid, faults[0].text)))
+  else
+    let token = open_call(save_owner(p.id), false, false, p.name, callback)
+    dbus.call(conn_at(p.id), "GetSettings", [], fn(res) saved_read(res, p, token) end)
+  end
+end
+
+--- Writes a profile. In this order, the callback runs once: NetworkManager must be there (`Missing`); a read-only profile is
+--- `NotAllowed` with its reason, and no call is made; a second save of the same connection while one is open is `Canceled`;
+--- a profile that breaks a rule is `Invalid` with the first fault's text; a connection changed meanwhile is `Changed`; a
+--- profile without a change is `Ok`, with no `Update`. Else one `Update` goes to NetworkManager, which writes the profile. A
+--- running connection is not changed: that happens at its next connect.
+pub fn save_profile(p: Profile, callback: fn(Result[(), Problem]) -> ()): ()
+  if not available() then
+    callback(Err(missing()))
+  else
+    match p.access
+      ReadOnly(r) => callback(Err(problem(NotAllowed, r)))
+      _ => if is_saving(p.id) then
+        callback(Err(problem(Canceled, "another save of this connection is open")))
+      else
+        save_checked(p, callback)
+      end
+    end
+  end
+end

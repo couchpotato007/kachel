@@ -604,7 +604,14 @@ pub const PACKAGES: &[StdPackage] = &[
         path: "kachel/bluetooth",
         files: &[("bluetooth.kl", include_str!("../kachel/bluetooth/bluetooth.kl"))],
     },
-    StdPackage { path: "kachel/network", files: &[("network.kl", include_str!("../kachel/network/network.kl"))] },
+    StdPackage {
+        path: "kachel/network",
+        files: &[
+            ("network.kl", include_str!("../kachel/network/network.kl")),
+            ("address.kl", include_str!("../kachel/network/address.kl")),
+            ("profile.kl", include_str!("../kachel/network/profile.kl")),
+        ],
+    },
     StdPackage { path: "kachel/icons", files: &[("icons.kl", include_str!("../kachel/icons/icons.kl"))] },
     StdPackage { path: "kachel/apps", files: &[("apps.kl", include_str!("../kachel/apps/apps.kl"))] },
     StdPackage { path: "kachel/audio", files: &[("audio.kl", include_str!("../kachel/audio/audio.kl"))] },

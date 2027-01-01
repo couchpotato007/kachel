@@ -4,6 +4,7 @@
 
 mod common;
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -52,6 +53,8 @@ fn kind_text(k: network.Kind): string
     network.Password => "Password"
     network.Unsupported => "Unsupported"
     network.Canceled => "Canceled"
+    network.Invalid => "Invalid"
+    network.Changed => "Changed"
   end
 end
 
@@ -1089,5 +1092,481 @@ end
     check_agent("note_left", body, &dbus, "question 1 Home\nanswer ok\n", |log| {
         assert!(sent_calls(log, "Update").is_empty(), "no Update after NetworkManager came back: {log:?}");
         assert!(sent_calls_at(log, "GetSettings", SET6).is_empty(), "the note's connection is not read: {log:?}");
+    });
+}
+
+// Profiles (#325, ADR 0121): a saved connection read as a profile and written back as a whole.
+
+/// The saved wired connection that the profile tests change.
+const PROFILE_AT: &str = "/org/freedesktop/NetworkManager/Settings/7";
+
+/// A dictionary value of `a{sv}` (its entries are `[key, value]` pairs).
+fn dict_v(entries: Vec<Value>) -> Value {
+    json!({"Dict": ["s", "v", entries]})
+}
+
+fn entry(key: &str, value: Value) -> Value {
+    json!([{"Str": key}, value])
+}
+
+fn var(value: Value) -> Value {
+    json!({"Variant": value})
+}
+
+fn strs(items: &[&str]) -> Value {
+    let items: Vec<Value> = items.iter().map(|s| json!({"Str": s})).collect();
+    json!({"Array": ["s", items]})
+}
+
+/// The settings of the wired connection: IPv4 manual with a labelled address, a gateway, DNS, a search domain, a route
+/// with a table and metric, an ignored automatic DNS, an unknown key, the old fields of NetworkManager, an unknown
+/// setting, and no IPv6 setting.
+fn wired_settings() -> Value {
+    let address = dict_v(vec![
+        entry("address", var(json!({"Str": "192.168.1.5"}))),
+        entry("prefix", var(json!({"UInt32": 24}))),
+        entry("label", var(json!({"Str": "lan"}))),
+    ]);
+    let route = dict_v(vec![
+        entry("dest", var(json!({"Str": "10.0.0.0"}))),
+        entry("prefix", var(json!({"UInt32": 8}))),
+        entry("next-hop", var(json!({"Str": "192.168.1.1"}))),
+        entry("metric", var(json!({"UInt32": 100}))),
+        entry("table", var(json!({"UInt32": 254}))),
+    ]);
+    let ipv4 = dict_v(vec![
+        entry("method", var(json!({"Str": "manual"}))),
+        entry("address-data", var(json!({"Array": ["a{sv}", [address]]}))),
+        entry("gateway", var(json!({"Str": "192.168.1.1"}))),
+        entry("dns-data", var(strs(&["1.1.1.1"]))),
+        entry("dns-search", var(strs(&["example.com"]))),
+        entry("route-data", var(json!({"Array": ["a{sv}", [route]]}))),
+        entry("ignore-auto-dns", var(json!({"Bool": true}))),
+        entry("x-keep", var(json!({"Str": "keep"}))),
+        entry("addresses", var(strs(&["old"]))),
+        entry("address-labels", var(strs(&["old"]))),
+        entry("routes", var(strs(&["old"]))),
+        entry("dns", var(strs(&["old"]))),
+    ]);
+    let connection = dict_v(vec![
+        entry("type", var(json!({"Str": "802-3-ethernet"}))),
+        entry("id", var(json!({"Str": "Cable"}))),
+        entry("permissions", var(strs(&["user:dev"]))),
+    ]);
+    json!({"Dict": ["s", "a{sv}", [
+        entry("connection", connection),
+        entry("802-3-ethernet", dict_v(vec![entry("mtu", var(json!({"UInt32": 1400})))])),
+        entry("ipv4", ipv4),
+        entry("proxy", dict_v(vec![entry("method", var(json!({"UInt32": 0})))])),
+    ]]})
+}
+
+/// The permissions that NetworkManager gives: `system` and `own`, each `yes`, `auth` or `no`.
+fn permissions(system: &str, own: &str) -> Value {
+    json!({"Dict": ["s", "s", [
+        [{"Str": "org.freedesktop.NetworkManager.settings.modify.system"}, {"Str": system}],
+        [{"Str": "org.freedesktop.NetworkManager.settings.modify.own"}, {"Str": own}]]]})
+}
+
+/// The world of the profile tests: the wired connection with `settings`, its flags, the permissions, and an `Update` that
+/// answers `update` (the whole `{"answer": ..}` or `{"error": ..}`).
+fn profile_world(settings: Value, flags: u64, perms: Value, update: Value) -> Value {
+    let mut dbus = world();
+    dbus["services"][NM]["objects"][PROFILE_AT] = json!({SETTINGS_CONN: {
+        "properties": {"Flags": {"UInt32": flags}},
+        "methods": {"GetSettings": {"answer": [settings]}, "Update": update}}});
+    reply(&mut dbus, ROOT, NM, "GetPermissions", json!({"answer": [perms]}));
+    dbus
+}
+
+/// The functions that the profile programs share: the texts of an access and of a profile's IPv4 addresses.
+const PROFILE_FUNCS: &str = r#"
+fn access_text(a: network.Access): string
+  match a
+    network.MayChange => "MayChange"
+    network.AsksAdmin => "AsksAdmin"
+    network.ReadOnly(r) => "ReadOnly [{r}]"
+  end
+end
+
+fn read_text(r: Result[network.Profile, network.Problem]): string
+  match r
+    Ok(p) => "read {access_text(p.access)}"
+    Err(e) => "read err {kind_text(e.kind)} [{e.text}]"
+  end
+end
+"#;
+
+/// The `Update` calls of the log, each one's argument (the settings, `a{sa{sv}}`).
+fn update_args(log: &[String]) -> Vec<Value> {
+    sent(log, "Update")
+        .iter()
+        .map(|line| {
+            let call: Value = serde_json::from_str(line).expect("the log line is JSON");
+            call["DbusCall"]["args"][0].clone()
+        })
+        .collect()
+}
+
+/// The entries of a dictionary as a map from the key to the value.
+fn entries_of(dict: &Value) -> BTreeMap<String, Value> {
+    let mut map = BTreeMap::new();
+    if let Some(list) = dict["Dict"][2].as_array() {
+        for pair in list {
+            if let Some(key) = pair[0]["Str"].as_str() {
+                map.insert(key.to_string(), pair[1].clone());
+            }
+        }
+    }
+    map
+}
+
+/// One setting of an `Update`, as its entries.
+fn setting_of(update: &Value, name: &str) -> BTreeMap<String, Value> {
+    let top = entries_of(update);
+    entries_of(top.get(name).unwrap_or_else(|| panic!("the setting {name} is written: {update}")))
+}
+
+/// The text of a value that is a `Str`, inside a `Variant` or not.
+fn text_of(v: &Value) -> String {
+    v["Variant"]["Str"].as_str().or_else(|| v["Str"].as_str()).unwrap_or("").to_string()
+}
+
+/// Runs `body` (the program after the header and the profile functions) on both backends: its stdout is `expected`, and
+/// `log_check` passes on the fake log.
+fn check_profile(name: &str, body: &str, dbus: &Value, expected: &str, log_check: impl Fn(&[String])) {
+    let program = format!("{HEADER}{PROFILE_FUNCS}{body}");
+    for backend in [None, Some("interp")] {
+        let (stdout, log) = run(name, &program, dbus, backend);
+        assert_eq!(stdout, expected, "{name} ({}): the output", backend.unwrap_or("jit"));
+        log_check(&log);
+    }
+}
+
+/// The profile program: it reads the profile, changes it with `edit` (a function of the profile) and saves it.
+fn edit_program(edit: &str) -> String {
+    format!(
+        r#"
+{edit}
+
+pub fn main()
+  network.start()
+  time.after(10ms, fn() network.read_profile("{PROFILE_AT}", fn(r) on_read(r) end) end)
+end
+
+fn on_read(r: Result[network.Profile, network.Problem])
+  match r
+    Ok(p) => network.save_profile(edit(p), fn(s) print("save {{outcome(s)}}") end)
+    Err(e) => print(read_text(Err(e)))
+  end
+end
+"#
+    )
+}
+
+#[test]
+fn an_update_writes_the_new_fields_and_drops_the_old_ones() {
+    // The old fields (`addresses`, `address-labels`, `routes`, `dns`) are never written; the new ones are.
+    let body = edit_program(
+        r#"fn edit(p: network.Profile): network.Profile
+  {p with ipv4 = {p.ipv4 with gateway = "192.168.1.254", dns = ["9.9.9.9"]}}
+end"#,
+    );
+    let dbus = profile_world(wired_settings(), 0, permissions("yes", "yes"), json!({"answer": []}));
+    check_profile("profile_update_fields", &body, &dbus, "save ok\n", |log| {
+        let updates = update_args(log);
+        assert_eq!(updates.len(), 1, "one Update: {log:?}");
+        let ipv4 = setting_of(&updates[0], "ipv4");
+        for old in ["addresses", "address-labels", "routes", "dns"] {
+            assert!(!ipv4.contains_key(old), "the old field {old} is not written: {ipv4:?}");
+        }
+        assert_eq!(text_of(&ipv4["gateway"]), "192.168.1.254", "the gateway is written");
+        assert_eq!(ipv4["dns-data"], var(strs(&["9.9.9.9"])), "the DNS servers are written in dns-data");
+    });
+}
+
+#[test]
+fn unknown_keys_labels_tables_and_settings_stay_with_their_types() {
+    let body = edit_program(
+        r#"fn edit(p: network.Profile): network.Profile
+  {p with ipv4 = {p.ipv4 with gateway = "192.168.1.254"}}
+end"#,
+    );
+    let dbus = profile_world(wired_settings(), 0, permissions("yes", "yes"), json!({"answer": []}));
+    let original = wired_settings();
+    check_profile("profile_unknown_stay", &body, &dbus, "save ok\n", |log| {
+        let updates = update_args(log);
+        let update = &updates[0];
+        let ipv4 = setting_of(update, "ipv4");
+        assert_eq!(ipv4["x-keep"], json!({"Variant": {"Str": "keep"}}), "an unknown key stays");
+        let before = setting_of(&original, "ipv4");
+        assert_eq!(ipv4["address-data"], before["address-data"], "the address with its label stays as it was");
+        assert_eq!(ipv4["route-data"], before["route-data"], "the route with its table and metric stays as it was");
+        assert_eq!(
+            setting_of(update, "connection"),
+            setting_of(&original, "connection"),
+            "the connection setting stays"
+        );
+        assert_eq!(setting_of(update, "proxy"), setting_of(&original, "proxy"), "an unknown setting stays");
+        assert!(
+            !entries_of(update).contains_key("ipv6"),
+            "an IPv6 setting that was missing and is unchanged is not written"
+        );
+    });
+}
+
+#[test]
+fn a_change_of_only_dns_changes_nothing_else() {
+    let body = edit_program(
+        r#"fn edit(p: network.Profile): network.Profile
+  {p with ipv4 = {p.ipv4 with dns = ["9.9.9.9", "8.8.8.8"]}}
+end"#,
+    );
+    let dbus = profile_world(wired_settings(), 0, permissions("yes", "yes"), json!({"answer": []}));
+    let original = wired_settings();
+    check_profile("profile_only_dns", &body, &dbus, "save ok\n", |log| {
+        let updates = update_args(log);
+        let before = entries_of(&original);
+        let after = entries_of(&updates[0]);
+        assert_eq!(before.keys().collect::<Vec<_>>(), after.keys().collect::<Vec<_>>(), "the same settings");
+        for name in ["connection", "802-3-ethernet", "proxy"] {
+            assert_eq!(after[name], before[name], "{name} stays");
+        }
+        let (old4, new4) = (setting_of(&original, "ipv4"), setting_of(&updates[0], "ipv4"));
+        for (key, value) in &old4 {
+            if ["addresses", "address-labels", "routes", "dns", "dns-data"].contains(&key.as_str()) {
+                continue;
+            }
+            assert_eq!(new4.get(key), Some(value), "the IPv4 field {key} stays");
+        }
+        assert_eq!(new4["dns-data"], var(strs(&["9.9.9.9", "8.8.8.8"])), "the DNS servers are the new ones");
+    });
+}
+
+#[test]
+fn a_save_with_a_fault_a_changed_one_or_no_change_sends_no_update() {
+    // Invalid (the mask 40), then unchanged (Ok, no Update), then changed meanwhile (a stamp that is not the connection's).
+    let body = r#"
+fn edit(p: network.Profile): network.Profile
+  {p with ipv4 = {p.ipv4 with addresses = [{address = "192.168.1.5", prefix = 40}]}}
+end
+
+pub fn main()
+  network.start()
+  time.after(10ms, fn() network.read_profile("PATH", fn(r) start_cases(r) end) end)
+end
+
+fn start_cases(r: Result[network.Profile, network.Problem])
+  match r
+    Ok(p) => network.save_profile(edit(p), fn(s) invalid_done(s, p) end)
+    Err(e) => print(read_text(Err(e)))
+  end
+end
+
+fn invalid_done(s: Result[(), network.Problem], p: network.Profile)
+  print("invalid {outcome(s)}")
+  network.save_profile(p, fn(t) unchanged_done(t, p) end)
+end
+
+fn unchanged_done(t: Result[(), network.Problem], p: network.Profile)
+  print("unchanged {outcome(t)}")
+  let other = {p with stamp = "changed elsewhere", ipv4 = {p.ipv4 with gateway = "10.1.1.1"}}
+  network.save_profile(other, fn(u) print("changed {outcome(u)}") end)
+end
+"#
+    .replace("PATH", PROFILE_AT);
+    let dbus = profile_world(wired_settings(), 0, permissions("yes", "yes"), json!({"answer": []}));
+    let expected = "invalid err Invalid [IPv4 address 1: the mask 40 is not between 1 and 32]\nunchanged ok\nchanged err Changed [another program changed the connection meanwhile]\n";
+    check_profile("profile_no_update_cases", &body, &dbus, expected, |log| {
+        assert!(update_args(log).is_empty(), "no Update for an invalid, an unchanged or a changed profile: {log:?}");
+    });
+}
+
+/// The wired connection with its permissions replaced by `names` (`connection.permissions`).
+fn with_permissions(mut settings: Value, names: &[&str]) -> Value {
+    let top = settings["Dict"][2].as_array_mut().expect("the settings are a list");
+    for pair in top.iter_mut() {
+        if pair[0]["Str"] == "connection" {
+            let entries = pair[1]["Dict"][2].as_array_mut().expect("the connection is a list");
+            for item in entries.iter_mut() {
+                if item[0]["Str"] == "permissions" {
+                    item[1] = var(strs(names));
+                }
+            }
+        }
+    }
+    settings
+}
+
+#[test]
+fn a_read_only_profile_is_refused_before_any_call() {
+    // Flag 8 (external): the profile is read-only with its reason; the save is `NotAllowed` and no `Update` is sent.
+    let body = edit_program(
+        r#"fn edit(p: network.Profile): network.Profile
+  {p with ipv4 = {p.ipv4 with gateway = "192.168.1.254"}}
+end"#,
+    );
+    let dbus = profile_world(wired_settings(), 8, permissions("yes", "yes"), json!({"answer": []}));
+    check_profile(
+        "profile_read_only",
+        &body,
+        &dbus,
+        "save err NotAllowed [another program made this connection]\n",
+        |log| {
+            assert!(update_args(log).is_empty(), "no Update for a read-only profile: {log:?}");
+        },
+    );
+}
+
+#[test]
+fn a_refused_update_is_the_refusal_of_the_call_and_asks_admin_is_not_allowed() {
+    // NetworkManager refuses the `Update`: `Refused`; for a connection that asks for an administrator it is `NotAllowed`.
+    let refused =
+        json!({"error": {"name": "org.freedesktop.NetworkManager.Settings.InvalidProperty", "message": "not allowed"}});
+    let body = edit_program(
+        r#"fn edit(p: network.Profile): network.Profile
+  {p with ipv4 = {p.ipv4 with gateway = "192.168.1.254"}}
+end"#,
+    );
+    let dbus = profile_world(wired_settings(), 0, permissions("yes", "yes"), refused.clone());
+    check_profile("profile_refused", &body, &dbus, "save err Refused [the connection refused: not allowed]\n", |log| {
+        assert_eq!(update_args(log).len(), 1, "the Update is sent once: {log:?}");
+    });
+    let dbus = profile_world(wired_settings(), 0, permissions("auth", "auth"), refused);
+    check_profile(
+        "profile_refused_admin",
+        &body,
+        &dbus,
+        "save err NotAllowed [the connection refused: not allowed]\n",
+        |log| {
+            assert_eq!(update_args(log).len(), 1, "the Update is sent once: {log:?}");
+        },
+    );
+}
+
+#[test]
+fn nm_leaving_during_a_save_ends_it_with_missing_once() {
+    // The `Update` is still open when NetworkManager leaves: the save ends with `Missing` once; its answer never comes.
+    let body = edit_program(
+        r#"fn edit(p: network.Profile): network.Profile
+  {p with ipv4 = {p.ipv4 with gateway = "192.168.1.254"}}
+end"#,
+    );
+    let mut dbus = profile_world(wired_settings(), 0, permissions("yes", "yes"), json!({"answer": [], "after_ms": 50}));
+    event(&mut dbus, json!({"after_ms": 30, "stop": NM}));
+    check_profile("profile_nm_leaves", &body, &dbus, "save err Missing [NetworkManager is not on the bus]\n", |log| {
+        assert_eq!(update_args(log).len(), 1, "the Update was sent before NetworkManager left: {log:?}")
+    });
+}
+
+#[test]
+fn a_second_save_of_a_connection_while_one_is_open_is_canceled_at_once() {
+    let body = r#"
+fn edit(p: network.Profile): network.Profile
+  {p with ipv4 = {p.ipv4 with gateway = "192.168.1.254"}}
+end
+
+pub fn main()
+  network.start()
+  time.after(10ms, fn() network.read_profile("PATH", fn(r) start_saves(r) end) end)
+end
+
+fn start_saves(r: Result[network.Profile, network.Problem])
+  match r
+    Ok(p) => two_saves(edit(p))
+    Err(e) => print(read_text(Err(e)))
+  end
+end
+
+fn two_saves(p: network.Profile)
+  network.save_profile(p, fn(s) print("first {outcome(s)}") end)
+  time.after(20ms, fn() network.save_profile(p, fn(t) print("second {outcome(t)}") end) end)
+end
+"#
+    .replace("PATH", PROFILE_AT);
+    let dbus = profile_world(wired_settings(), 0, permissions("yes", "yes"), json!({"answer": [], "after_ms": 50}));
+    check_profile(
+        "profile_two_saves",
+        &body,
+        &dbus,
+        "second err Canceled [another save of this connection is open]\nfirst ok\n",
+        |log| assert_eq!(update_args(log).len(), 1, "one Update: {log:?}"),
+    );
+}
+
+#[test]
+fn the_permission_of_own_counts_for_one_permission_and_system_otherwise() {
+    // `own` counts when the connection has exactly one permission; with more, `system` is the one that counts.
+    let read = r#"
+pub fn main()
+  network.start()
+  time.after(10ms, fn() network.read_profile("PATH", fn(r) print(read_text(r)) end) end)
+end
+"#
+    .replace("PATH", PROFILE_AT);
+    let one = with_permissions(wired_settings(), &["user:dev"]);
+    let two = with_permissions(wired_settings(), &["user:dev", "user:root"]);
+    let cases = [
+        (one.clone(), permissions("no", "yes"), "read MayChange\n"),
+        (one.clone(), permissions("yes", "no"), "read ReadOnly [only an administrator may change this connection]\n"),
+        (two.clone(), permissions("no", "yes"), "read ReadOnly [only an administrator may change this connection]\n"),
+        (two, permissions("auth", "yes"), "read AsksAdmin\n"),
+    ];
+    for (settings, perms, expected) in cases {
+        let dbus = profile_world(settings, 0, perms, json!({"answer": []}));
+        check_profile("profile_permission", &read, &dbus, expected, |log| {
+            assert!(update_args(log).is_empty(), "reading sends no Update: {log:?}");
+        });
+    }
+}
+
+#[test]
+fn profile_on_gives_the_connection_that_is_active_on_an_adapter() {
+    let body = r#"
+pub fn main()
+  network.start()
+  time.after(10ms, fn() print("wired [{network.profile_on("DEV2")}]") end)
+  time.after(20ms, fn() print("wifi [{network.profile_on("DEV1")}]") end)
+end
+"#
+    .replace("DEV2", DEV2)
+    .replace("DEV1", DEV1);
+    let mut dbus = world();
+    dbus["services"][NM]["objects"][DEV2][DEVICE]["properties"]["ActiveConnection"] = json!({"Path": AC9});
+    check("profile_on", &body, &dbus, &format!("wired [{SET9}]\nwifi []\n"), |_| {});
+}
+
+#[test]
+fn a_missing_ipv6_setting_is_written_when_changed_and_an_mtu_of_zero_drops_the_key() {
+    let body = r#"
+fn edit(p: network.Profile): network.Profile
+  {p with ipv6 = {p.ipv6 with method = network.Manual, addresses = [{address = "fd00::5", prefix = 64}]}, mtu = Some(0)}
+end
+
+pub fn main()
+  network.start()
+  time.after(10ms, fn() network.read_profile("PATH", fn(r) on_read(r) end) end)
+end
+
+fn on_read(r: Result[network.Profile, network.Problem])
+  match r
+    Ok(p) => network.save_profile(edit(p), fn(s) print("save {outcome(s)}") end)
+    Err(e) => print(read_text(Err(e)))
+  end
+end
+"#
+    .replace("PATH", PROFILE_AT);
+    let mut settings = wired_settings();
+    let top = settings["Dict"][2].as_array_mut().expect("the settings are a list");
+    top.retain(|pair| pair[0]["Str"] != "ipv4");
+    let dbus = profile_world(settings, 0, permissions("yes", "yes"), json!({"answer": []}));
+    check_profile("profile_ipv6_mtu", &body, &dbus, "save ok\n", |log| {
+        let updates = update_args(log);
+        assert_eq!(updates.len(), 1, "one Update: {log:?}");
+        let ipv6 = setting_of(&updates[0], "ipv6");
+        assert_eq!(text_of(&ipv6["method"]), "manual", "the IPv6 method is written");
+        let addresses = &ipv6["address-data"]["Variant"]["Array"][1][0];
+        assert_eq!(addresses["Dict"][2][0][1]["Variant"]["Str"], "fd00::5", "the IPv6 address: {addresses}");
+        assert!(!setting_of(&updates[0], "802-3-ethernet").contains_key("mtu"), "an MTU of 0 drops the key");
     });
 }

@@ -51,7 +51,8 @@ pub type Vpn = {id: string, name: string, on: bool, joining: bool}
 --- `Refused` (the answer of the call, by the kinds of `kachel/dbus`), `NoAdapter` (no such adapter, or no Wi-Fi adapter for a
 --- Wi-Fi action), `NotFound` (no such network, saved connection or VPN), `Password` (the password is wrong, or does not fit
 --- before the call), `Unsupported` (a network this package does not join: enterprise or WEP), `Canceled` (another action, or
---- `cancel_join`, ended it: nothing to show).
+--- `cancel_join`, ended it: nothing to show), `Invalid` (a profile that breaks a rule, before a call; `text` is its fault text),
+--- `Changed` (the connection was changed meanwhile, so a save is not written).
 pub enum Kind
   Missing
   NotAllowed
@@ -62,6 +63,8 @@ pub enum Kind
   Password
   Unsupported
   Canceled
+  Invalid
+  Changed
 end
 
 --- A failed action: its kind, and its text as one line, fit to show.
@@ -320,6 +323,8 @@ fn kind_name(k: Kind): string
     Password => "Password"
     Unsupported => "Unsupported"
     Canceled => "Canceled"
+    Invalid => "Invalid"
+    Changed => "Changed"
   end
 end
 

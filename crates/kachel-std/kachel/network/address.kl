@@ -1,0 +1,687 @@
+-- kachel/network, addresses, DNS, routes and MTU of a saved connection (#325, ADR 0121): the record of a profile, the
+-- texts it is read from and written to, and the rules that are checked before a call. No D-Bus here: `profile.kl` reads
+-- and writes the connection. The names of this file are shared by the package.
+
+import "std/array"
+import "std/option"
+import "std/str"
+
+--- The method of an IP setting, as NetworkManager names it: `auto`, `dhcp` (IPv6 only), `manual`, `link-local`, `shared`,
+--- `disabled` (`Off`) and `ignore` (IPv6 only). `OtherMethod` keeps a name this package does not know, as it is.
+pub enum Method
+  Automatic
+  DhcpOnly
+  Manual
+  LinkLocal
+  Shared
+  Off
+  Ignored
+  OtherMethod(string)
+end
+
+--- An address with its prefix length: `192.168.1.5/24` is `{address = "192.168.1.5", prefix = 24}`.
+pub type Address = {address: string, prefix: int}
+
+--- A route: its target (`dest` with `prefix`), the next hop (`""` for none) and its metric (None for automatic).
+pub type Route = {dest: string, prefix: int, next_hop: string, metric: Option[int]}
+
+--- The settings of one IP family. `gateway` is `""` for none; `dns` and `search` are the texts of NetworkManager's
+--- `dns-data` and `dns-search`.
+pub type Ip = {method: Method, addresses: [Address], gateway: string, dns: [string], search: [string], routes: [Route],
+  ignore_auto_dns: bool, ignore_auto_routes: bool}
+
+--- What the user may do with a connection: change it (`MayChange`), change it after an administrator's password
+--- (`AsksAdmin`), or not at all, with the reason as one line (`ReadOnly`).
+pub enum Access
+  MayChange
+  AsksAdmin
+  ReadOnly(string)
+end
+
+--- A saved connection as this package shows and changes it. `id` is the settings path, `name` its `connection.id`, `kind`
+--- its `connection.type`. `mtu` is None for a type without one, and 0 is automatic. `stamp` is made from the known fields
+--- (not from `access`) and checked by `save_profile`. The record never holds the raw settings.
+pub type Profile = {id: string, name: string, kind: string, ipv4: Ip, ipv6: Ip, mtu: Option[int], access: Access, stamp: string}
+
+--- A rule that a profile breaks: the `field` (a stable name such as `ipv4.addresses.1`) and the `text` as one line.
+pub type Fault = {field: string, text: string}
+
+--- The text of a method, as NetworkManager names it (`OtherMethod` is its own text).
+fn name_of_method(m: Method): string
+  match m
+    Automatic => "auto"
+    DhcpOnly => "dhcp"
+    Manual => "manual"
+    LinkLocal => "link-local"
+    Shared => "shared"
+    Off => "disabled"
+    Ignored => "ignore"
+    OtherMethod(s) => s
+  end
+end
+
+fn is_manual(m: Method): bool
+  match m
+    Manual => true
+    _ => false
+  end
+end
+
+fn is_dhcp_or_ignored(m: Method): bool
+  match m
+    DhcpOnly => true
+    Ignored => true
+    _ => false
+  end
+end
+
+fn takes_no_addresses(m: Method): bool
+  match m
+    LinkLocal => true
+    Off => true
+    Ignored => true
+    _ => false
+  end
+end
+
+--- Whether the method of a family takes no DNS servers and no search domains: link-local, disabled and ignore, and
+--- shared for IPv4.
+fn takes_no_dns(v6: bool, m: Method): bool
+  match m
+    LinkLocal => true
+    Off => true
+    Ignored => true
+    Shared => not v6
+    _ => false
+  end
+end
+
+fn is_digits(s: string): bool
+  str.len(s) > 0 and array.all(str.chars(s), fn(c) str.contains("0123456789", c) end)
+end
+
+--- One IPv4 number: 0 to 255, decimal, without a leading zero.
+fn octet_of(s: string): Option[int]
+  if (not is_digits(s)) or str.len(s) > 3 or (str.len(s) > 1 and str.slice(s, 0, 1) == "0") then
+    None
+  else
+    let n = option.unwrap_or(str.parse_int(s), -1)
+    if n > 255 then None else Some(n) end
+  end
+end
+
+--- The four numbers of a dotted IPv4 text, or None.
+fn octets_of(s: string): Option[[int]]
+  let ps = str.split(s, ".")
+  let os = array.map(ps, fn(p) octet_of(p) end)
+  if len(ps) == 4 and array.all(os, fn(o) option.is_some(o) end) then
+    Some(array.map(os, fn(o) option.unwrap(o) end))
+  else
+    None
+  end
+end
+
+fn is_ipv4(s: string): bool
+  option.is_some(octets_of(s))
+end
+
+fn is_hex_group(g: string): bool
+  str.len(g) >= 1 and str.len(g) <= 4 and array.all(str.chars(g), fn(c) str.contains("0123456789abcdefABCDEF", c) end)
+end
+
+--- The width of one group of IPv6: 1, or 2 for an IPv4 tail (only when `tail`); -1 for a text that is no group.
+fn group_width(g: string, tail: bool): int
+  if tail and str.contains(g, ".") then
+    if is_ipv4(g) then 2 else -1 end
+  elseif is_hex_group(g) then
+    1
+  else
+    -1
+  end
+end
+
+--- The width of the groups from `i` on, or -1 when one of them is no group. Only the last group may be an IPv4 tail.
+fn groups_weight(gs: [string], i: int, tail: bool): int
+  if i >= len(gs) then
+    0
+  else
+    let w = group_width(gs[i], tail and (i == len(gs) - 1))
+    let r = groups_weight(gs, i + 1, tail)
+    if w < 0 or r < 0 then -1 else w + r end
+  end
+end
+
+--- The two halves of an IPv6 text around its `::`: the groups of both make at most seven.
+fn halves_fit(left: string, right: string): bool
+  let lg = if left == "" then [] else str.split(left, ":") end
+  let rg = if right == "" then [] else str.split(right, ":") end
+  let wl = groups_weight(lg, 0, false)
+  let wr = groups_weight(rg, 0, true)
+  wl >= 0 and wr >= 0 and wl + wr <= 7
+end
+
+fn is_ipv6(s: string): bool
+  if str.contains(s, "%") or str.contains(s, "[") or str.contains(s, "]") or str.contains(s, "/") then
+    false
+  else
+    let halves = str.split(s, "::")
+    if len(halves) == 1 then
+      groups_weight(str.split(s, ":"), 0, true) == 8
+    elseif len(halves) == 2 then
+      halves_fit(halves[0], halves[1])
+    else
+      false
+    end
+  end
+end
+
+fn address_ok(v6: bool, a: string): bool
+  if v6 then is_ipv6(a) else is_ipv4(a) end
+end
+
+fn prefix_max(v6: bool): int
+  if v6 then 128 else 32 end
+end
+
+fn family_name(v6: bool): string
+  if v6 then "IPv6" else "IPv4" end
+end
+
+--- The prefix of a dotted mask, when its bits are one run of ones and then zeros.
+fn octet_ones(o: int): Option[int]
+  match o
+    255 => Some(8)
+    254 => Some(7)
+    252 => Some(6)
+    248 => Some(5)
+    240 => Some(4)
+    224 => Some(3)
+    192 => Some(2)
+    128 => Some(1)
+    0 => Some(0)
+    _ => None
+  end
+end
+
+--- `full`: every octet before this one was 255, so this one may be a partial octet and the rest must be 0.
+fn mask_from(octs: [int], full: bool): Option[int]
+  if len(octs) == 0 then
+    Some(0)
+  elseif not full then
+    if octs[0] == 0 then mask_from(array.drop(octs, 1), false) else None end
+  else
+    match octet_ones(octs[0])
+      Some(n) => option.map(mask_from(array.drop(octs, 1), n == 8), fn(r) n + r end)
+      None => None
+    end
+  end
+end
+
+fn mask_prefix(octs: [int]): Option[int]
+  mask_from(octs, true)
+end
+
+--- The text before the first `/`, or else before the first space, with the text after it.
+fn split_mask(t: string): Option[(string, string)]
+  match str.find(t, "/")
+    Some(i) => Some((str.slice(t, 0, i), str.slice(t, i + 1, str.len(t))))
+    None => match str.find(t, " ")
+      Some(i) => Some((str.slice(t, 0, i), str.trim(str.slice(t, i + 1, str.len(t)))))
+      None => None
+    end
+  end
+end
+
+fn from_parts(a: string, m: string): Result[Address, string]
+  if str.contains(m, ".") then
+    if str.contains(a, ":") then
+      Err("an IPv6 address takes a prefix, not a mask")
+    else
+      match octets_of(m)
+        None => Err("the mask {m} is not a dotted mask")
+        Some(os) => match mask_prefix(os)
+          Some(n) => Ok({address = a, prefix = n})
+          None => Err("the mask {m} is not contiguous")
+        end
+      end
+    end
+  else
+    match str.parse_int(m)
+      Some(n) => if is_digits(m) then Ok({address = a, prefix = n}) else Err("the mask {m} is not a number") end
+      None => Err("the mask {m} is not a number")
+    end
+  end
+end
+
+--- An address with its mask, as `ADDRESS/PREFIX`, `ADDRESS/DOTTED-MASK` or `ADDRESS DOTTED-MASK`. The prefix is read, not
+--- checked: `check_profile` gives the range. A route's target is read the same way.
+pub fn address_from(text: string): Result[Address, string]
+  match split_mask(str.trim(text))
+    Some((a, m)) => from_parts(a, str.trim(m))
+    None => Err("no mask: write it as ADDRESS/PREFIX")
+  end
+end
+
+--- The text of an address: `ADDRESS/PREFIX`.
+pub fn address_to(a: Address): string
+  "{a.address}/{a.prefix}"
+end
+
+fn fault(field: string, text: string): Fault
+  { field = field, text = text }
+end
+
+fn check_addresses(f: string, v6: bool, xs: [Address], i: int): [Fault]
+  if i >= len(xs) then
+    []
+  else
+    let a = xs[i]
+    let n = i + 1
+    let fam = family_name(v6)
+    let hi = prefix_max(v6)
+    let field = "{f}.addresses.{n}"
+    let addr_fs = if address_ok(v6, a.address) then [] else [fault(field, "{fam} address {n}: {a.address} is not an {fam} address")] end
+    let mask_fs = if a.prefix >= 1 and a.prefix <= hi then [] else [fault(field, "{fam} address {n}: the mask {a.prefix} is not between 1 and {hi}")] end
+    array.concat(array.concat(addr_fs, mask_fs), check_addresses(f, v6, xs, i + 1))
+  end
+end
+
+fn method_faults(f: string, v6: bool, ip: Ip): [Fault]
+  let fam = family_name(v6)
+  let m = name_of_method(ip.method)
+  if (not v6) and is_dhcp_or_ignored(ip.method) then
+    [fault("{f}.method", "{fam} has no method {m}")]
+  elseif is_manual(ip.method) and len(ip.addresses) == 0 and len(ip.routes) == 0 then
+    [fault("{f}.method", "{fam} method manual needs an address or a route")]
+  elseif len(ip.addresses) > 0 and takes_no_addresses(ip.method) then
+    [fault("{f}.addresses", "{fam} method {m} takes no addresses")]
+  else
+    []
+  end
+end
+
+fn gateway_faults(f: string, v6: bool, ip: Ip): [Fault]
+  let fam = family_name(v6)
+  if ip.gateway == "" then
+    []
+  elseif not address_ok(v6, ip.gateway) then
+    [fault("{f}.gateway", "{fam} gateway: {ip.gateway} is not an {fam} address")]
+  elseif len(ip.addresses) == 0 then
+    [fault("{f}.gateway", "{fam} gateway needs an address")]
+  else
+    []
+  end
+end
+
+fn dns_address(s: string): string
+  match str.find(s, "#")
+    Some(i) => str.slice(s, 0, i)
+    None => s
+  end
+end
+
+fn dns_name(s: string): string
+  match str.find(s, "#")
+    Some(i) => str.slice(s, i + 1, str.len(s))
+    None => ""
+  end
+end
+
+fn dns_each(f: string, v6: bool, ds: [string], i: int): [Fault]
+  if i >= len(ds) then
+    []
+  else
+    let n = i + 1
+    let fam = family_name(v6)
+    let s = ds[i]
+    let addr = dns_address(s)
+    let field = "{f}.dns.{n}"
+    let here = if str.contains(s, "#") and dns_name(s) == "" then
+      [fault(field, "{fam} DNS server {n}: the name after # is empty")]
+    elseif not address_ok(v6, addr) then
+      [fault(field, "{fam} DNS server {n}: {addr} is not an {fam} address")]
+    elseif array.any(array.take(ds, i), fn(x) dns_address(x) == addr end) then
+      [fault(field, "{fam} DNS server {n}: {addr} is given twice")]
+    else
+      []
+    end
+    array.concat(here, dns_each(f, v6, ds, i + 1))
+  end
+end
+
+fn dns_faults(f: string, v6: bool, ip: Ip): [Fault]
+  let fam = family_name(v6)
+  let m = name_of_method(ip.method)
+  if len(ip.dns) == 0 then
+    []
+  elseif takes_no_dns(v6, ip.method) then
+    [fault("{f}.dns.1", "{fam} method {m} takes no DNS servers")]
+  else
+    dns_each(f, v6, ip.dns, 0)
+  end
+end
+
+--- A search domain: perhaps `~` in front, then labels of letters, digits, `-` and `_`, 1 to 63 long, 253 at most in all.
+--- `~.` alone is the root.
+fn label_ok(l: string): bool
+  str.len(l) >= 1 and str.len(l) <= 63 and array.all(str.chars(l), fn(c) str.contains("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_", c) end)
+end
+
+fn domain_ok(s: string): bool
+  if s == "~." then
+    true
+  else
+    let d = if str.starts_with(s, "~") then str.slice(s, 1, str.len(s)) else s end
+    str.len(d) > 0 and str.len(d) <= 253 and array.all(str.split(d, "."), fn(l) label_ok(l) end)
+  end
+end
+
+fn search_each(f: string, v6: bool, ss: [string], i: int): [Fault]
+  if i >= len(ss) then
+    []
+  else
+    let n = i + 1
+    let fam = family_name(v6)
+    let s = ss[i]
+    let here = if domain_ok(s) then [] else [fault("{f}.search.{n}", "{fam} search domain {n}: {s} is not a valid domain name")] end
+    array.concat(here, search_each(f, v6, ss, i + 1))
+  end
+end
+
+fn search_faults(f: string, v6: bool, ip: Ip): [Fault]
+  let fam = family_name(v6)
+  let m = name_of_method(ip.method)
+  if len(ip.search) == 0 then
+    []
+  elseif takes_no_dns(v6, ip.method) then
+    [fault("{f}.search.1", "{fam} method {m} takes no search domains")]
+  else
+    search_each(f, v6, ip.search, 0)
+  end
+end
+
+fn metric_faults(field: string, fam: string, n: int, m: Option[int]): [Fault]
+  match m
+    Some(x) => if x >= 0 and x <= 4294967295 then [] else [fault(field, "{fam} route {n}: the metric {x} is not between 0 and 4294967295")] end
+    None => []
+  end
+end
+
+fn route_faults(f: string, v6: bool, r: Route, n: int): [Fault]
+  let fam = family_name(v6)
+  let hi = prefix_max(v6)
+  let field = "{f}.routes.{n}"
+  let dest_fs = if address_ok(v6, r.dest) then [] else [fault(field, "{fam} route {n}: {r.dest} is not an {fam} address")] end
+  let mask_fs = if r.prefix >= 0 and r.prefix <= hi then [] else [fault(field, "{fam} route {n}: the mask {r.prefix} is not between 0 and {hi}")] end
+  let hop_fs = if r.next_hop == "" or address_ok(v6, r.next_hop) then [] else [fault(field, "{fam} route {n}: next hop {r.next_hop} is not an {fam} address")] end
+  array.concat(array.concat(dest_fs, mask_fs), array.concat(hop_fs, metric_faults(field, fam, n, r.metric)))
+end
+
+fn routes_each(f: string, v6: bool, rs: [Route], i: int): [Fault]
+  if i >= len(rs) then
+    []
+  else
+    let r = rs[i]
+    array.concat(route_faults(f, v6, r, i + 1), routes_each(f, v6, rs, i + 1))
+  end
+end
+
+--- The faults of one IP family. `f` is its name in the fields (`ipv4` or `ipv6`).
+fn check_ip(f: string, v6: bool, ip: Ip): [Fault]
+  let groups = [
+    method_faults(f, v6, ip),
+    check_addresses(f, v6, ip.addresses, 0),
+    gateway_faults(f, v6, ip),
+    dns_faults(f, v6, ip),
+    search_faults(f, v6, ip),
+    routes_each(f, v6, ip.routes, 0)
+  ]
+  array.fold(groups, [], fn(acc, g) array.concat(acc, g) end)
+end
+
+fn mtu_faults(p: Profile, m: int): [Fault]
+  let has_mtu = p.kind == "802-3-ethernet" or p.kind == "802-11-wireless"
+  let ipv6_off = is_off_or_ignored(p.ipv6.method)
+  if not has_mtu then
+    [fault("mtu", "this connection type has no MTU")]
+  elseif m == 0 then
+    []
+  elseif m < 68 or m > 65535 then
+    [fault("mtu", "MTU {m} is not 0 or between 68 and 65535")]
+  elseif m < 1280 and not ipv6_off then
+    [fault("mtu", "MTU {m} is below 1280, which IPv6 needs")]
+  else
+    []
+  end
+end
+
+fn is_off_or_ignored(m: Method): bool
+  match m
+    Off => true
+    Ignored => true
+    _ => false
+  end
+end
+
+--- Every rule that the profile breaks, as faults in the order of the fields. Empty when the profile may be saved.
+pub fn check_profile(p: Profile): [Fault]
+  let mtu_fs = match p.mtu
+    None => []
+    Some(m) => mtu_faults(p, m)
+  end
+  let groups = [check_ip("ipv4", false, p.ipv4), check_ip("ipv6", true, p.ipv6), mtu_fs]
+  array.fold(groups, [], fn(acc, g) array.concat(acc, g) end)
+end
+
+-- The tests. Each rule is once right and once wrong; the texts are the ones the package shows.
+
+fn plain_ip(): Ip
+  { method = Automatic, addresses = [], gateway = "", dns = [], search = [], routes = [], ignore_auto_dns = false, ignore_auto_routes = false }
+end
+
+fn sample_profile(): Profile
+  { id = "/org/freedesktop/NetworkManager/Settings/1", name = "Wired", kind = "802-3-ethernet", ipv4 = plain_ip(), ipv6 = plain_ip(), mtu = None, access = MayChange, stamp = "" }
+end
+
+fn read_text(s: string): string
+  match address_from(s)
+    Ok(a) => address_to(a)
+    Err(e) => "error: {e}"
+  end
+end
+
+fn fault_line(p: Profile): string
+  array.fold(check_profile(p), "", fn(acc, f) if acc == "" then "{f.field}: {f.text}" else "{acc} | {f.field}: {f.text}" end end)
+end
+
+test "an address with a slash or a space and a mask is read as address and prefix"
+  assert(read_text("192.168.1.5/24") == "192.168.1.5/24")
+  assert(read_text("192.168.1.5 255.255.255.0") == "192.168.1.5/24")
+  assert(read_text("192.168.1.5/255.255.255.0") == "192.168.1.5/24")
+  assert(read_text("fd00::5/64") == "fd00::5/64")
+end
+
+test "an address without a mask is refused, and it says how to write one"
+  assert(read_text("192.168.1.5") == "error: no mask: write it as ADDRESS/PREFIX")
+  assert(read_text("fd00::5") == "error: no mask: write it as ADDRESS/PREFIX")
+end
+
+test "a mask that is not a number is refused with the text of the mask"
+  assert(read_text("192.168.1.5/x") == "error: the mask x is not a number")
+  assert(read_text("192.168.1.5/-3") == "error: the mask -3 is not a number")
+end
+
+test "a dotted mask must be contiguous: 255.255.255.0 is 24, 255.0.255.0 is refused"
+  assert(read_text("192.168.1.5/255.255.255.0") == "192.168.1.5/24")
+  assert(read_text("192.168.1.5 255.0.255.0") == "error: the mask 255.0.255.0 is not contiguous")
+  assert(read_text("192.168.1.5 255.255.0.255") == "error: the mask 255.255.0.255 is not contiguous")
+end
+
+test "an IPv6 address takes a prefix, not a dotted mask"
+  assert(read_text("fd00::5 255.255.255.0") == "error: an IPv6 address takes a prefix, not a mask")
+end
+
+test "an address_to text is the address, a slash and the prefix"
+  assert(address_to({address = "10.0.0.1", prefix = 8}) == "10.0.0.1/8")
+end
+
+test "an IPv4 address is four decimal numbers from 0 to 255 without leading zeros"
+  assert(is_ipv4("0.0.0.0"))
+  assert(is_ipv4("255.255.255.255"))
+  assert(not is_ipv4("256.1.1.1"))
+  assert(not is_ipv4("01.1.1.1"))
+  assert(not is_ipv4("1.2.3"))
+  assert(not is_ipv4("1.2.3.4.5"))
+  assert(not is_ipv4("1.2.3.a"))
+  assert(not is_ipv4("1..3.4"))
+  assert(not is_ipv4(""))
+end
+
+test "an IPv6 address is eight groups or one :: with at most four hex digits a group, an IPv4 tail, and no zone or brackets"
+  assert(is_ipv6("::"))
+  assert(is_ipv6("::1"))
+  assert(is_ipv6("2001:db8::1"))
+  assert(is_ipv6("1:2:3:4:5:6:7:8"))
+  assert(is_ipv6("1:2:3:4:5:6:7::"))
+  assert(is_ipv6("::ffff:1.2.3.4"))
+  assert(is_ipv6("1:2:3:4:5:6:1.2.3.4"))
+  assert(not is_ipv6("1:2:3:4:5:6:7:8:9"))
+  assert(not is_ipv6("1:2:3:4:5:6:7"))
+  assert(not is_ipv6("1::2::3"))
+  assert(not is_ipv6("12345::1"))
+  assert(not is_ipv6("fe80::1%eth0"))
+  assert(not is_ipv6("[::1]"))
+  assert(not is_ipv6("1.2.3.4"))
+  assert(not is_ipv6(":1::2"))
+  assert(not is_ipv6("1:2:3:4:5:6:7:8::"))
+end
+
+test "a valid profile has no fault"
+  let p = {sample_profile() with kind = "802-11-wireless", mtu = Some(1500)}
+  assert(fault_line(p) == "")
+end
+
+test "the IPv4 methods are auto, manual, link-local, shared and disabled: dhcp and ignore are refused"
+  let p = {sample_profile() with ipv4 = {plain_ip() with method = DhcpOnly}}
+  assert(fault_line(p) == "ipv4.method: IPv4 has no method dhcp")
+  let q = {sample_profile() with ipv4 = {plain_ip() with method = Ignored}}
+  assert(fault_line(q) == "ipv4.method: IPv4 has no method ignore")
+end
+
+test "the IPv6 methods take dhcp and ignore"
+  let p = {sample_profile() with ipv6 = {plain_ip() with method = DhcpOnly}}
+  assert(fault_line(p) == "")
+  let q = {sample_profile() with ipv6 = {plain_ip() with method = Ignored}}
+  assert(fault_line(q) == "")
+end
+
+test "an IPv4 address that is not an address is named by its number"
+  let p = {sample_profile() with ipv4 = {plain_ip() with method = Manual, addresses = [{address = "300.1.1.1", prefix = 24}]}}
+  assert(fault_line(p) == "ipv4.addresses.1: IPv4 address 1: 300.1.1.1 is not an IPv4 address")
+end
+
+test "an IPv4 address with a mask of 40 is refused: an address takes 1 to 32"
+  let p = {sample_profile() with ipv4 = {plain_ip() with method = Manual, addresses = [{address = "192.168.1.5", prefix = 40}]}}
+  assert(fault_line(p) == "ipv4.addresses.1: IPv4 address 1: the mask 40 is not between 1 and 32")
+  let q = {sample_profile() with ipv4 = {plain_ip() with method = Manual, addresses = [{address = "192.168.1.5", prefix = 0}]}}
+  assert(fault_line(q) == "ipv4.addresses.1: IPv4 address 1: the mask 0 is not between 1 and 32")
+end
+
+test "an IPv6 address takes a prefix from 1 to 128 and an IPv6 text"
+  let p = {sample_profile() with ipv6 = {plain_ip() with method = Manual, addresses = [{address = "fd00::5", prefix = 129}]}}
+  assert(fault_line(p) == "ipv6.addresses.1: IPv6 address 1: the mask 129 is not between 1 and 128")
+  let q = {sample_profile() with ipv6 = {plain_ip() with method = Manual, addresses = [{address = "fe80::1%eth0", prefix = 64}]}}
+  assert(fault_line(q) == "ipv6.addresses.1: IPv6 address 1: fe80::1%eth0 is not an IPv6 address")
+end
+
+test "the families do not mix: an IPv6 text in IPv4 is not an IPv4 address"
+  let p = {sample_profile() with ipv4 = {plain_ip() with method = Manual, addresses = [{address = "fd00::5", prefix = 24}]}}
+  assert(fault_line(p) == "ipv4.addresses.1: IPv4 address 1: fd00::5 is not an IPv4 address")
+end
+
+test "a gateway needs an address and must be an address of its family"
+  let p = {sample_profile() with ipv4 = {plain_ip() with gateway = "192.168.1.1"}}
+  assert(fault_line(p) == "ipv4.gateway: IPv4 gateway needs an address")
+  let q = {sample_profile() with ipv4 = {plain_ip() with method = Manual, addresses = [{address = "192.168.1.5", prefix = 24}], gateway = "1.2.3"}}
+  assert(fault_line(q) == "ipv4.gateway: IPv4 gateway: 1.2.3 is not an IPv4 address")
+  let r = {sample_profile() with ipv4 = {plain_ip() with method = Manual, addresses = [{address = "192.168.1.5", prefix = 24}], gateway = "192.168.1.1"}}
+  assert(fault_line(r) == "")
+end
+
+test "manual needs an address or a route"
+  let p = {sample_profile() with ipv4 = {plain_ip() with method = Manual}}
+  assert(fault_line(p) == "ipv4.method: IPv4 method manual needs an address or a route")
+  let q = {sample_profile() with ipv4 = {plain_ip() with method = Manual, routes = [{dest = "10.0.0.0", prefix = 8, next_hop = "", metric = None}]}}
+  assert(fault_line(q) == "")
+end
+
+test "link-local takes no addresses"
+  let p = {sample_profile() with ipv4 = {plain_ip() with method = LinkLocal, addresses = [{address = "169.254.1.1", prefix = 16}]}}
+  assert(fault_line(p) == "ipv4.addresses: IPv4 method link-local takes no addresses")
+  let q = {sample_profile() with ipv4 = {plain_ip() with method = LinkLocal}}
+  assert(fault_line(q) == "")
+end
+
+test "a DNS server is an address of its family, perhaps with a name after # that is not empty"
+  let p = {sample_profile() with ipv4 = {plain_ip() with dns = ["1.1.1.1", "1.2.3"]}}
+  assert(fault_line(p) == "ipv4.dns.2: IPv4 DNS server 2: 1.2.3 is not an IPv4 address")
+  let q = {sample_profile() with ipv4 = {plain_ip() with dns = ["1.1.1.1#"]}}
+  assert(fault_line(q) == "ipv4.dns.1: IPv4 DNS server 1: the name after # is empty")
+  let r = {sample_profile() with ipv4 = {plain_ip() with dns = ["1.1.1.1#dns.example"]}}
+  assert(fault_line(r) == "")
+end
+
+test "the same DNS server twice is a fault"
+  let p = {sample_profile() with ipv4 = {plain_ip() with dns = ["1.1.1.1", "1.1.1.1"]}}
+  assert(fault_line(p) == "ipv4.dns.2: IPv4 DNS server 2: 1.1.1.1 is given twice")
+end
+
+test "shared takes no DNS servers and no search domains"
+  let p = {sample_profile() with ipv4 = {plain_ip() with method = Shared, dns = ["1.1.1.1"]}}
+  assert(fault_line(p) == "ipv4.dns.1: IPv4 method shared takes no DNS servers")
+  let q = {sample_profile() with ipv4 = {plain_ip() with method = Shared, search = ["example.com"]}}
+  assert(fault_line(q) == "ipv4.search.1: IPv4 method shared takes no search domains")
+end
+
+test "a search domain is labels of letters, digits, - and _ of 1 to 63 characters, perhaps with a leading ~; ~. alone is allowed"
+  let p = {sample_profile() with ipv4 = {plain_ip() with search = ["example.com", "~corp.example", "~."]}}
+  assert(fault_line(p) == "")
+  let q = {sample_profile() with ipv4 = {plain_ip() with search = ["a..b"]}}
+  assert(fault_line(q) == "ipv4.search.1: IPv4 search domain 1: a..b is not a valid domain name")
+  let r = {sample_profile() with ipv4 = {plain_ip() with search = [str.repeat("a", 64) .. ".example"]}}
+  assert(fault_line(r) == "ipv4.search.1: IPv4 search domain 1: " .. str.repeat("a", 64) .. ".example is not a valid domain name")
+  let s = {sample_profile() with ipv4 = {plain_ip() with search = ["a.b!"]}}
+  assert(fault_line(s) == "ipv4.search.1: IPv4 search domain 1: a.b! is not a valid domain name")
+end
+
+test "a route's target may have host bits set; its prefix is 0 to 32 and its metric 0 to 4294967295"
+  let p = {sample_profile() with ipv4 = {plain_ip() with method = Manual, addresses = [{address = "192.168.1.5", prefix = 24}], routes = [{dest = "10.1.2.3", prefix = 8, next_hop = "192.168.1.1", metric = Some(100)}]}}
+  assert(fault_line(p) == "")
+  let q = {sample_profile() with ipv4 = {plain_ip() with method = Manual, addresses = [{address = "192.168.1.5", prefix = 24}], routes = [{dest = "10.0.0.0", prefix = 40, next_hop = "", metric = None}]}}
+  assert(fault_line(q) == "ipv4.routes.1: IPv4 route 1: the mask 40 is not between 0 and 32")
+  let r = {sample_profile() with ipv4 = {plain_ip() with method = Manual, addresses = [{address = "192.168.1.5", prefix = 24}], routes = [{dest = "10.0.0.0", prefix = 8, next_hop = "", metric = Some(4294967296)}]}}
+  assert(fault_line(r) == "ipv4.routes.1: IPv4 route 1: the metric 4294967296 is not between 0 and 4294967295")
+end
+
+test "a route's next hop is an address of its family, and its dest is one too"
+  let p = {sample_profile() with ipv4 = {plain_ip() with method = Manual, addresses = [{address = "192.168.1.5", prefix = 24}], routes = [{dest = "10.0.0.0", prefix = 8, next_hop = "x", metric = None}]}}
+  assert(fault_line(p) == "ipv4.routes.1: IPv4 route 1: next hop x is not an IPv4 address")
+  let q = {sample_profile() with ipv4 = {plain_ip() with method = Manual, addresses = [{address = "192.168.1.5", prefix = 24}], routes = [{dest = "10.0.0", prefix = 8, next_hop = "", metric = None}]}}
+  assert(fault_line(q) == "ipv4.routes.1: IPv4 route 1: 10.0.0 is not an IPv4 address")
+end
+
+test "an MTU is 0 for automatic or 68 to 65535, and at least 1280 unless IPv6 is off"
+  let p = {sample_profile() with mtu = Some(0)}
+  assert(fault_line(p) == "")
+  let q = {sample_profile() with mtu = Some(50)}
+  assert(fault_line(q) == "mtu: MTU 50 is not 0 or between 68 and 65535")
+  let r = {sample_profile() with mtu = Some(1000)}
+  assert(fault_line(r) == "mtu: MTU 1000 is below 1280, which IPv6 needs")
+  let s = {sample_profile() with mtu = Some(1000), ipv6 = {plain_ip() with method = Off}}
+  assert(fault_line(s) == "")
+end
+
+test "a connection type without an MTU takes none"
+  let p = {sample_profile() with kind = "vpn", mtu = Some(1400)}
+  assert(fault_line(p) == "mtu: this connection type has no MTU")
+end
