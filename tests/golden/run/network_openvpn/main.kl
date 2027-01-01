@@ -1,0 +1,52 @@
+-- OpenVPN connections (`kachel/network`, #329, ADR 0121) on a fake NetworkManager and the fake `org.kachel.Nmcli` service
+-- (`dbus.json`; a fake never starts nmcli). An `.ovpn` file is imported: the service answers with the new connection's UUID,
+-- which is found by `GetConnectionByUuid`. A file with another ending is refused before any call. The OpenVPN connection
+-- `Corp` asks for its password through the agent (an event of the fake), and gets the answer, which is no output.
+import "kachel/network"
+import "std/array"
+import "std/json"
+import "std/time"
+
+type Item = {step: string, outcome: string}
+
+state items: [Item] = []
+
+fn record(step: string, outcome: string)
+  items = array.concat(items, [{step = step, outcome = outcome}])
+end
+
+fn kind_text(k: network.QuestionKind): string
+  match k
+    network.WifiSecret => "wifi"
+    network.EnterpriseSecret => "enterprise"
+    network.VpnSecret => "vpn"
+  end
+end
+
+fn outcome(r: Result[(), network.Problem]): string
+  match r
+    Ok(_) => "ok"
+    Err(p) => "refused: {p.text}"
+  end
+end
+
+fn added(r: Result[string, network.Problem]): string
+  match r
+    Ok(path) => "ok {path}"
+    Err(p) => "err {p.text}"
+  end
+end
+
+--- The password of `Corp` is answered with a made-up secret; the golden never prints it.
+fn show(q: network.Question)
+  record("question", "{kind_text(q.kind)} {q.subject}")
+  network.answer(q.id, ["made-up-secret-7Q"], network.AskEachTime, fn(r) record("answer", outcome(r)) end)
+end
+
+pub fn main()
+  network.start()
+  network.on_question(show)
+  time.after(10ms, fn() network.import_vpn("/proc/self/cwd/corp.ovpn", fn(r) record("import corp.ovpn", added(r)) end) end)
+  time.after(20ms, fn() network.import_vpn("/proc/self/cwd/notes.txt", fn(r) record("import notes.txt", added(r)) end) end)
+  time.after(600ms, fn() print(json.encode({items = items, registered = network.answers_questions()})) end)
+end

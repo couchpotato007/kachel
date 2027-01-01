@@ -123,12 +123,17 @@ fn world() -> Value {
 /// Runs `body` (the rest of `main`, after the header) against the fake NetworkManager, with the files `files` in its directory:
 /// its stdout, its stderr and the fake log.
 fn run(name: &str, body: &str, files: &[(&str, &str)]) -> (String, String, Vec<String>) {
+    run_with(name, body, files, &world())
+}
+
+/// As `run`, against the fake NetworkManager `fake`.
+fn run_with(name: &str, body: &str, files: &[(&str, &str)], fake: &Value) -> (String, String, Vec<String>) {
     let dir: PathBuf = Path::new(env!("CARGO_TARGET_TMPDIR")).join("network_vpn").join(name);
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).expect("the scratch directory is made");
     let main = format!("{HEADER}pub fn main()\n  network.start()\n{body}end\n");
     fs::write(dir.join("main.kl"), main).expect("the program is written");
-    fs::write(dir.join("dbus.json"), world().to_string()).expect("the fake D-Bus is written");
+    fs::write(dir.join("dbus.json"), fake.to_string()).expect("the fake D-Bus is written");
     fs::write(dir.join("clock.json"), CLOCK).expect("the fake clock is written");
     for (file, text) in files {
         fs::write(dir.join(file), text).expect("the file is written");
@@ -262,4 +267,60 @@ fn a_headless_run_on_a_real_bus_refuses_the_import_and_never_starts_nmcli() {
     assert!(output.status.success(), "the run ends: {}", String::from_utf8_lossy(&output.stderr));
     assert!(stdout.contains("err org.freedesktop.DBus.Error.Disconnected") && stdout.contains("headless"), "refused: {stdout}");
     assert!(!started, "nmcli is not started in a headless run");
+}
+
+const SET_CORP: &str = "/org/freedesktop/NetworkManager/Settings/6";
+
+/// A fake NetworkManager with the OpenVPN connection `Corp` saved, whose activation answers `activate`, and the fake nmcli
+/// service whose `ImportOpenVpn` answers `import`.
+fn vpn_world(import: Value, activate: Value) -> Value {
+    let corp = settings(vec![
+        ("connection", vec![("id", s("Corp")), ("uuid", s("3a4b5c6d-7e8f-4a1b-8c2d-9e0f1a2b3c4d")), ("type", s("vpn"))]),
+        ("vpn", vec![("service-type", s("org.freedesktop.NetworkManager.openvpn"))]),
+    ]);
+    json!({"services": {
+        NM: {"bus": "system", "objects": {
+            ROOT: {NM_IF: {"properties": {"Devices": {"Array": ["o", []]}, "ActiveConnections": {"Array": ["o", []]}},
+                "methods": {"ActivateConnection": activate}}},
+            SETTINGS_AT: {SETTINGS: {"properties": {"Connections": {"Array": ["o", [{"Path": SET_CORP}]]}},
+                "methods": {"GetConnectionByUuid": {"answer": [{"Path": SET_CORP}]}}}},
+            SET_CORP: {SETTINGS_CONN: {"methods": {"GetSettings": {"answer": [corp]}}}},
+        }},
+        "org.kachel.Nmcli": {"bus": "system", "objects": {
+            "/": {"org.kachel.Nmcli": {"methods": {"ImportOpenVpn": import}}}}},
+    }, "events": []})
+}
+
+fn answer(uuid: &str) -> Value {
+    json!({"answer": [s(uuid)]})
+}
+
+fn error(name: &str, message: &str) -> Value {
+    json!({"error": {"name": name, "message": message}})
+}
+
+const PLUGIN_TEXT: &str = "the OpenVPN plugin of NetworkManager is not installed (networkmanager-openvpn)";
+
+#[test]
+fn an_import_names_a_missing_plugin_a_missing_nmcli_and_a_refused_file() {
+    let body = "  time.after(10ms, fn() network.import_vpn(\"/proc/self/cwd/corp.ovpn\", fn(r) print(\"import {added(r)}\") end) end)\n";
+    let cases = [
+        (error("org.kachel.Nmcli.NoPlugin", "the plugin is missing"), PLUGIN_TEXT.to_string()),
+        (error("org.kachel.Nmcli.NoProgram", "not found"), "nmcli is not installed".to_string()),
+        (error("org.kachel.Nmcli.Failed", "the path must be an absolute path of an existing file"), "the path must be an absolute path of an existing file".to_string()),
+    ];
+    for (i, (import, text)) in cases.into_iter().enumerate() {
+        let fake = vpn_world(import, answer("unused"));
+        let (stdout, stderr, _) = run_with(&format!("import_refused_{i}"), body, &[], &fake);
+        assert!(stdout.contains(&format!("import err {text}")), "the refusal {i} has its text: {stdout} {stderr}");
+    }
+}
+
+#[test]
+fn an_activation_of_a_vpn_whose_plugin_is_missing_is_no_plugin_named_by_the_plugin() {
+    let activate = error("org.freedesktop.NetworkManager.UnknownDevice", "The VPN service 'org.freedesktop.NetworkManager.openvpn' was not installed.");
+    let fake = vpn_world(answer("unused"), activate);
+    let body = "  time.after(10ms, fn() network.set_vpn(\"/org/freedesktop/NetworkManager/Settings/6\", true, fn(r) print(\"set {outcome(r)}\") end) end)\n";
+    let (stdout, stderr, _) = run_with("set_no_plugin", body, &[], &fake);
+    assert!(stdout.contains("set err the openvpn plugin of NetworkManager is not installed (networkmanager-openvpn)"), "named by the plugin: {stdout} {stderr}");
 }

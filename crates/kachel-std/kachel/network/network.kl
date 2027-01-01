@@ -52,7 +52,8 @@ pub type Vpn = {id: string, name: string, on: bool, joining: bool}
 --- Wi-Fi action), `NotFound` (no such network, saved connection or VPN), `Password` (the password is wrong, or does not fit
 --- before the call), `Unsupported` (a network this package does not join: enterprise or WEP), `Canceled` (another action, or
 --- `cancel_join`, ended it: nothing to show), `Invalid` (a profile that breaks a rule, before a call; `text` is its fault text),
---- `Changed` (the connection was changed meanwhile, so a save is not written).
+--- `Changed` (the connection was changed meanwhile, so a save is not written), `NoPlugin` (a VPN's plugin of NetworkManager is
+--- not installed), `NoProgram` (nmcli, which imports an OpenVPN file, is not installed).
 pub enum Kind
   Missing
   NotAllowed
@@ -65,6 +66,8 @@ pub enum Kind
   Canceled
   Invalid
   Changed
+  NoPlugin
+  NoProgram
 end
 
 --- A failed action: its kind, and its text as one line, fit to show.
@@ -326,6 +329,8 @@ fn kind_name(k: Kind): string
     Canceled => "Canceled"
     Invalid => "Invalid"
     Changed => "Changed"
+    NoPlugin => "NoPlugin"
+    NoProgram => "NoProgram"
   end
 end
 
@@ -1215,7 +1220,7 @@ end
 fn activated(res: Result[[dbus.Value], dbus.Error], mine: int, device: string)
   match res
     Ok(values) => activation_answered(values, mine, device)
-    Err(e) => answer_call(mine, Err(refusal(e, "connection")))
+    Err(e) => answer_call(mine, Err(activation_refusal(e)))
   end
 end
 
