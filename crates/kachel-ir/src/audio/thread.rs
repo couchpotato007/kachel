@@ -21,6 +21,7 @@ use std::time::{Duration, Instant};
 
 use calloop::channel::Sender;
 
+use super::capture::{self, Readers, Spectrum, SpectrumFrame};
 use super::ffi::{
     self, ClientEvents, ClientInfo, CoreEvents, DeviceEvents, DeviceInfo, Library, MetadataEvents, NodeEvents,
     NodeInfo, RegistryEvents, SpaDict, SpaHook, SpaParamInfo, SpaPod,
@@ -112,6 +113,8 @@ pub(crate) struct Shared {
     under_way: AtomicBool,
     /// Whether the `default` metadata is bound: the defaults can only be set then.
     has_metadata: AtomicBool,
+    /// The readers of the spectrum (see `capture`); the loop reads them and starts or stops the stream.
+    spectrum: Mutex<Readers>,
     /// Why the library could not be opened (kept for the owner and its tests).
     open_error: Mutex<Option<String>>,
     /// An eventfd that the callbacks write to wake the thread.
@@ -236,6 +239,7 @@ impl Shared {
             set_seq: AtomicI32::new(0),
             under_way: AtomicBool::new(false),
             has_metadata: AtomicBool::new(false),
+            spectrum: Mutex::new(Readers::default()),
             open_error: Mutex::new(None),
             wake,
         })
@@ -1239,6 +1243,7 @@ fn run(library: String, shared: Arc<Shared>, stop: c_int) {
             return;
         }
         let inotify = watch_runtime_dir();
+        let mut spectrum = Spectrum::default();
         let mut session: Option<Session> = None;
         let mut connected_at = Instant::now();
         let mut tries = Tries::round(connected_at);
@@ -1294,6 +1299,12 @@ fn run(library: String, shared: Arc<Shared>, stop: c_int) {
             shared.model().expire(Instant::now());
             publish(&shared);
 
+            // The spectrum: the stream runs while a reader exists; its values are sent as they are due.
+            (lib.thread_loop_lock)(thread_loop);
+            let spectrum_wait = spectrum.tick(&lib, thread_loop, &shared.spectrum, session.is_some(), Instant::now());
+            (lib.thread_loop_unlock)(thread_loop);
+            let spectrum_timeout = capture::poll_millis(spectrum_wait);
+
             let mut fds = vec![
                 libc::pollfd { fd: stop, events: libc::POLLIN, revents: 0 },
                 libc::pollfd { fd: shared.wake.as_raw_fd(), events: libc::POLLIN, revents: 0 },
@@ -1304,7 +1315,7 @@ fn run(library: String, shared: Arc<Shared>, stop: c_int) {
             let now = Instant::now();
             let tries_timeout = if session.is_none() { tries.timeout(now) } else { -1 };
             let deadline_timeout = shared.model().next_deadline().map_or(-1, |due| until(due, now));
-            let timeout = shorter(tries_timeout, deadline_timeout);
+            let timeout = shorter(shorter(tries_timeout, deadline_timeout), spectrum_timeout);
             // SAFETY: `fds` is a valid array of pollfd; -1 waits without a timeout.
             let ready = libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, timeout);
             if ready < 0 {
@@ -1327,6 +1338,9 @@ fn run(library: String, shared: Arc<Shared>, stop: c_int) {
             teardown(&lib, old);
             (lib.thread_loop_unlock)(thread_loop);
         }
+        (lib.thread_loop_lock)(thread_loop);
+        spectrum.stop();
+        (lib.thread_loop_unlock)(thread_loop);
         (lib.thread_loop_stop)(thread_loop);
         (lib.thread_loop_destroy)(thread_loop);
     }
@@ -1484,6 +1498,20 @@ impl Audio {
     /// The listing as it is now: empty and not connected until PipeWire has answered.
     pub fn listing(&self) -> Listing {
         self.shared.published.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
+    }
+
+    /// Adds a reader of the spectrum: `bands` values, `rate` a second, sent to `sender` under the returned key. The stream of
+    /// the default output runs while there is a reader (ADR 0113, #355). The thread must be started.
+    pub fn spectrum_listen(&self, bands: usize, rate: u32, sender: Sender<SpectrumFrame>) -> u64 {
+        let key = self.shared.spectrum.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).add(bands, rate, sender);
+        self.shared.wake();
+        key
+    }
+
+    /// Removes the reader `key`; the stream stops within the next turn of the loop, when it has no reader left.
+    pub fn spectrum_unlisten(&self, key: u64) {
+        self.shared.spectrum.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).remove(key);
+        self.shared.wake();
     }
 
     /// Why the library could not be opened, once the thread has tried.
