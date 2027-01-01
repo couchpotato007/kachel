@@ -1,18 +1,23 @@
-//! The `https` client of `std/http` (ADR 0125, #342) and of the covers of `kachel/media` (ADR 0104, #274). One request has
-//! one answer. Blocking: the caller runs it on its own thread.
+//! The client of `std/http` (ADR 0125, #342, #343) and of the covers of `kachel/media` (ADR 0104, #274). One request has one
+//! answer. Blocking: the caller runs it on its own thread.
 //!
-//! The client has no cookies, no proxy from the environment and no compression; it sends `User-Agent: kachel`. Redirects
-//! are followed here, not by the client, so that every target is checked: at most `MAX_REDIRECTS`, each one `https`. The
-//! headers of the program go only to the host (name and port) of the first address. The name is resolved once per hop,
-//! by `Resolve`, and the client connects to the addresses it gave.
+//! `https` goes anywhere; `http` only to an address of the home network (`home_network`). The name is resolved once per
+//! hop by `Resolve`, which keeps for `http` only the home addresses, and the client connects to exactly the addresses it
+//! gave; a name with no home address is refused before any socket is opened. Only a `GET` follows redirects, at most
+//! `MAX_REDIRECTS`; `https` never leads to `http`. The headers of the program go only to the same scheme, host and port as
+//! the first address.
+//!
+//! The client has no cookies, no proxy from the environment and no compression; it sends `User-Agent: kachel`. Each hop has
+//! its own agent, so no connection is reused and no request is repeated by the client.
 //!
 //! Nothing here prints. An address is shown as `https://host/path?...` (`shown`), since a header or a query may hold a
 //! token; a `Failure` text never has either.
 
 use std::fmt;
 use std::io::{self, Read};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver};
@@ -24,6 +29,52 @@ pub const MAX_TIME: Duration = Duration::from_secs(60);
 pub const MAX_SIZE: u64 = 16 << 20;
 /// The most redirects that are followed; a further one is refused.
 pub const MAX_REDIRECTS: u32 = 3;
+
+/// The rule of `http` in a refusal: the reason of `Failure::NotAllowed` and of the problem of the program.
+pub const PLAIN_HTTP: &str = "plain http reaches only this machine and the home network";
+/// The reason of an address that is neither `https` nor `http`.
+pub const SCHEMES: &str = "only https and http are allowed";
+/// The reason of a redirect from `https` to `http`.
+pub const HTTPS_TO_HTTP: &str = "a redirect from https to http";
+/// The reason of the fourth redirect.
+pub const TOO_MANY_REDIRECTS: &str = "too many redirects";
+/// The reason of a redirect to an address that is neither `https` nor `http`.
+const OTHER_TARGET: &str = "a redirect to a target that is not https or http";
+
+/// The method of a request. `Get` is the one that follows redirects.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Method {
+    Get,
+    Post,
+    Put,
+    Patch,
+    Delete,
+}
+
+impl Method {
+    /// The method as it is sent, in upper case.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Method::Get => "GET",
+            Method::Post => "POST",
+            Method::Put => "PUT",
+            Method::Patch => "PATCH",
+            Method::Delete => "DELETE",
+        }
+    }
+
+    /// The method of a code of the raw function: 0 is `GET`, 1 to 4 are `POST`, `PUT`, `PATCH` and `DELETE`.
+    pub fn from_code(code: i64) -> Option<Method> {
+        Some(match code {
+            0 => Method::Get,
+            1 => Method::Post,
+            2 => Method::Put,
+            3 => Method::Patch,
+            4 => Method::Delete,
+            _ => return None,
+        })
+    }
+}
 
 /// The limits of one request: the time of the whole request, and the size of the body.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,7 +103,8 @@ pub struct Response {
 pub enum Failure {
     /// The address, or a header, is not valid.
     Invalid(String),
-    /// The address is not `https`, or a redirect is not followed.
+    /// The address is not allowed: not `https` or `http`, `http` outside the home network, or a redirect that is not
+    /// followed. The reason is one of the texts of this module, and names no query and no header.
     NotAllowed(String),
     /// The name or the connection failed.
     NoConnection(String),
@@ -77,16 +129,46 @@ impl fmt::Display for Failure {
     }
 }
 
-/// Where the roots of the certificates come from: the bundled web roots by default; a test gives its own.
+/// The lookup of a name: the addresses of `host` (without brackets) at `port`. A test gives its own; the client uses the
+/// resolver of the system when there is none.
+pub type Lookup = Arc<dyn Fn(&str, u16) -> io::Result<Vec<SocketAddr>> + Send + Sync>;
+
+/// Where the roots of the certificates come from (the bundled web roots by default; a test gives its own), and how a name
+/// is looked up (`None`: the system resolver, with the time limit).
 #[derive(Clone)]
 pub struct Config {
     pub roots: RootCerts,
+    pub lookup: Option<Lookup>,
 }
 
 impl Default for Config {
     fn default() -> Config {
-        Config { roots: RootCerts::WebPki }
+        Config { roots: RootCerts::WebPki, lookup: None }
     }
+}
+
+/// Whether an address is on this machine or in the home network: loopback, the private IPv4 ranges (10/8, 172.16/12,
+/// 192.168/16), link-local (169.254/16, fe80::/10), and the unique local IPv6 addresses (fc00::/7). An IPv4-mapped IPv6
+/// address (`::ffff:a.b.c.d`) is its IPv4 address. Everything else is not, also `0.0.0.0`, `::`, the shared space
+/// 100.64/10, multicast, the IPv4-compatible `::a.b.c.d`, `64:ff9b::/96` and 6to4.
+pub fn home_network(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => home_v4(v4),
+        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => home_v4(v4),
+            None => home_v6(v6),
+        },
+    }
+}
+
+fn home_v4(ip: Ipv4Addr) -> bool {
+    let [a, b, _, _] = ip.octets();
+    a == 127 || a == 10 || (a == 172 && (16..=31).contains(&b)) || (a == 192 && b == 168) || (a == 169 && b == 254)
+}
+
+fn home_v6(ip: Ipv6Addr) -> bool {
+    let first = ip.segments()[0];
+    ip == Ipv6Addr::LOCALHOST || first & 0xffc0 == 0xfe80 || first & 0xfe00 == 0xfc00
 }
 
 /// The address of a request as it may be written in a log: `https://host/path?...`. The user part, the query and the
@@ -109,18 +191,18 @@ pub fn shown(url: &str) -> String {
     format!("{scheme}://{host}{path}{query}")
 }
 
-/// The one rule of a request before it is sent: the headers are valid, and the address is `https` with a host and no user
-/// part. The client and the fake of `std/http` both use it. The reason names no header value and no query.
+/// The one rule of a request before it is sent: the headers are valid, and the address is allowed (see `parse`). The
+/// client and the fake of `std/http` both use it. The reason names no header value and no query.
 pub fn check(url: &str, headers: &[(String, String)]) -> Result<(), Failure> {
     for (name, value) in headers {
         if !valid_header(name, value) {
             return Err(Failure::Invalid("a header name or value is not valid".to_string()));
         }
     }
-    check_address(url).map(|_| ())
+    parse(url).map(|_| ())
 }
 
-/// One `GET` of `url` with `headers`, with the limits, and the redirects of the client (at most `MAX_REDIRECTS`).
+/// One `GET` of `url` with `headers`, with the limits, and the redirects of the client.
 /// The answer has any status; the program decides what a status means.
 pub fn get(url: &str, headers: &[(String, String)], limits: Limits, config: &Config) -> Result<Response, Failure> {
     get_until(url, headers, limits, config, &AtomicBool::new(false))
@@ -135,10 +217,23 @@ pub fn get_until(
     config: &Config,
     cancel: &AtomicBool,
 ) -> Result<Response, Failure> {
+    request(Method::Get, url, headers, None, limits, config, cancel)
+}
+
+/// One request of `method` to `url`, with `headers` and an optional body, within the limits. Only a `GET` follows redirects
+/// (at most `MAX_REDIRECTS`); any other method gets its 3xx answer as it is. Nothing is repeated.
+pub fn request(
+    method: Method,
+    url: &str,
+    headers: &[(String, String)],
+    body: Option<&[u8]>,
+    limits: Limits,
+    config: &Config,
+    cancel: &AtomicBool,
+) -> Result<Response, Failure> {
     check(url, headers)?;
-    let first = check_address(url)?;
+    let first = parse(url)?;
     let deadline = Instant::now() + limits.time;
-    let agent = agent(config);
     let mut current = url.to_string();
     let mut hops = 0;
     loop {
@@ -149,32 +244,52 @@ pub fn get_until(
         if remaining.is_zero() {
             return Err(Failure::TimedOut);
         }
-        // The headers of the program go to the host of the first address only.
-        let same_host = host_and_port(&current) == host_and_port(&first);
-        let mut request = agent.get(&current).config().timeout_global(Some(remaining)).build();
-        if same_host {
+        let target = parse(&current)?;
+        // The headers of the program go to the origin of the first address only.
+        let local = same_origin(&target, &first);
+        let refused: Refused = Arc::new(Mutex::new(None));
+        let agent = agent(config, remaining, Arc::clone(&refused));
+        let mut builder = ureq::http::Request::builder().method(method.as_str()).uri(current.as_str());
+        if local {
             for (name, value) in headers {
-                request = request.header(name.as_str(), value.as_str());
+                builder = builder.header(name.as_str(), value.as_str());
             }
         }
-        let mut response = match request.call() {
+        let mut response = match send(&agent, builder, body) {
             Ok(response) => response,
-            Err(error) => return Err(failure(error, &current)),
+            Err(error) => {
+                if let Some(reason) = refused.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                    return Err(Failure::NotAllowed(reason.to_string()));
+                }
+                return Err(failure(error, &current));
+            }
         };
         let status = response.status().as_u16();
-        if (300..400).contains(&status) {
+        if method == Method::Get && (300..400).contains(&status) {
             let location = response.headers().get("location").and_then(|v| v.to_str().ok()).map(str::to_string);
             let Some(location) = location else {
                 return read_body(&mut response, limits, status, deadline, &current, cancel);
             };
             if hops == MAX_REDIRECTS {
-                return Err(Failure::NotAllowed("too many redirects".to_string()));
+                return Err(Failure::NotAllowed(TOO_MANY_REDIRECTS.to_string()));
             }
             hops += 1;
             current = redirect_target(&current, &location)?;
             continue;
         }
         return read_body(&mut response, limits, status, deadline, &current, cancel);
+    }
+}
+
+/// The body of a request, if any, and the request itself: the agent sends it, and reads the answer.
+fn send(
+    agent: &ureq::Agent,
+    builder: ureq::http::request::Builder,
+    body: Option<&[u8]>,
+) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
+    match body {
+        Some(bytes) => agent.run(builder.body(bytes)?),
+        None => agent.run(builder.body(())?),
     }
 }
 
@@ -233,31 +348,45 @@ impl<R: Read> Read for Watched<'_, R> {
     }
 }
 
-/// The client: no proxy, no cookies, `User-Agent: kachel`, `https` only, ring as the TLS provider, and the resolver `Resolve`.
-/// `#[allow(deprecated)]`: rustls deprecates the ring provider only for post-quantum key exchange, which is not needed here.
+/// The reason the resolver refused the addresses of a hop, when it did (the resolver writes it, the client reads it).
+type Refused = Arc<Mutex<Option<&'static str>>>;
+
+/// The client of one hop: no proxy, no cookies, `User-Agent: kachel`, ring as the TLS provider, the time limit `time`, and
+/// the resolver `Resolve`. `#[allow(deprecated)]`: rustls deprecates the ring provider only for post-quantum key exchange,
+/// which is not needed here.
 #[allow(deprecated)]
-fn agent(config: &Config) -> ureq::Agent {
+fn agent(config: &Config, time: Duration, refused: Refused) -> ureq::Agent {
     let tls = TlsConfig::builder()
         .provider(TlsProvider::Rustls)
         .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::ring::default_provider()))
         .root_certs(config.roots.clone())
         .build();
     let settings = ureq::Agent::config_builder()
-        .https_only(true)
+        .https_only(false)
         .http_status_as_error(false)
         .max_redirects(0)
         .max_redirects_will_error(false)
         .proxy(None)
         .user_agent("kachel")
+        .timeout_global(Some(time))
         .tls_config(tls)
         .build();
-    ureq::Agent::with_parts(settings, DefaultConnector::new(), Resolve)
+    let resolve = Resolve { lookup: config.lookup.clone(), refused };
+    ureq::Agent::with_parts(settings, DefaultConnector::new(), resolve)
 }
 
-/// The resolver of the client: the name is looked up once per hop, and the client connects to the addresses it gets.
-/// `std/http` keeps this in one place, so that a filter of the addresses (#343) goes here.
-#[derive(Debug)]
-struct Resolve;
+/// The resolver of the client: the name is looked up once per hop, and the client connects to the addresses it gets. For
+/// `http` only the home addresses are kept; when none is left, the hop is refused (`refused` says why) and no socket is opened.
+struct Resolve {
+    lookup: Option<Lookup>,
+    refused: Refused,
+}
+
+impl fmt::Debug for Resolve {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Resolve")
+    }
+}
 
 impl Resolver for Resolve {
     fn resolve(
@@ -266,7 +395,26 @@ impl Resolver for Resolve {
         config: &ureq::config::Config,
         timeout: ureq::unversioned::transport::NextTimeout,
     ) -> Result<ResolvedSocketAddrs, ureq::Error> {
-        DefaultResolver::default().resolve(uri, config, timeout)
+        let plain = uri.scheme_str().is_some_and(|s| s.eq_ignore_ascii_case("http"));
+        let host = uri.host().unwrap_or("").trim_start_matches('[').trim_end_matches(']').to_string();
+        let port = uri.port_u16().unwrap_or(if plain { 80 } else { 443 });
+        let found: Vec<SocketAddr> = match &self.lookup {
+            Some(lookup) => lookup(&host, port).map_err(|_| ureq::Error::HostNotFound)?,
+            None => DefaultResolver::default().resolve(uri, config, timeout)?.iter().copied().collect(),
+        };
+        let kept: Vec<SocketAddr> = found.iter().copied().filter(|addr| !plain || home_network(addr.ip())).collect();
+        if kept.is_empty() {
+            if plain && !found.is_empty() {
+                *self.refused.lock().unwrap_or_else(|e| e.into_inner()) = Some(PLAIN_HTTP);
+            }
+            return Err(ureq::Error::HostNotFound);
+        }
+        // At most as many as the client holds; the rest are not connected to.
+        let mut out = ResolvedSocketAddrs::from_fn(|_| kept[0]);
+        for addr in kept {
+            let _ = out.try_push(addr);
+        }
+        Ok(out)
     }
 }
 
@@ -310,56 +458,121 @@ fn kind_of(error: &ureq::Error) -> &'static str {
     }
 }
 
-/// `https` only, no user or password, and a host; the address has no spaces or control characters. Returns the address.
-fn check_address(url: &str) -> Result<String, Failure> {
+/// An address split in its parts: `https` or `http`, the host (lower case, no brackets) and the port (the default of the
+/// scheme when it has none).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Target {
+    plain: bool,
+    host: String,
+    port: u16,
+}
+
+/// Parses an address and applies the rule of the addresses: the scheme is `https` (any host), or `http` to a name (resolved
+/// later, and kept to the home network) or to a literal home address. No spaces or control characters, no user part, a
+/// host, and a port that is a number.
+fn parse(url: &str) -> Result<Target, Failure> {
     if url.chars().any(|c| c.is_control() || c == ' ') {
         return Err(Failure::Invalid("the address has a space or a control character".to_string()));
     }
-    let Some(rest) = strip_https(url) else {
-        return Err(Failure::NotAllowed("only https is allowed".to_string()));
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return Err(Failure::NotAllowed(SCHEMES.to_string()));
+    };
+    let plain = if scheme.eq_ignore_ascii_case("https") {
+        false
+    } else if scheme.eq_ignore_ascii_case("http") {
+        true
+    } else {
+        return Err(Failure::NotAllowed(SCHEMES.to_string()));
     };
     let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
     if authority.contains('@') {
         return Err(Failure::Invalid("the address has a user or a password".to_string()));
     }
-    if authority.is_empty() {
+    let (host, port) = match authority.strip_prefix('[') {
+        Some(inside) => {
+            let Some((host, tail)) = inside.split_once(']') else {
+                return Err(Failure::Invalid("the address has no closing bracket".to_string()));
+            };
+            match tail {
+                "" => (host, None),
+                _ => match tail.strip_prefix(':') {
+                    Some(port) => (host, Some(port)),
+                    None => return Err(Failure::Invalid("the address has a bad port".to_string())),
+                },
+            }
+        }
+        None => match authority.rsplit_once(':') {
+            Some((host, port)) => (host, Some(port)),
+            None => (authority, None),
+        },
+    };
+    if host.is_empty() {
         return Err(Failure::Invalid("the address has no host".to_string()));
     }
-    Ok(url.to_string())
+    let default = if plain { 80 } else { 443 };
+    let port = match port {
+        None => default,
+        Some(text) => text.parse::<u16>().map_err(|_| Failure::Invalid("the port is not a number".to_string()))?,
+    };
+    let host = host.to_ascii_lowercase();
+    if plain {
+        if let Ok(ip) = host.parse::<IpAddr>() {
+            if !home_network(ip) {
+                return Err(Failure::NotAllowed(PLAIN_HTTP.to_string()));
+            }
+        }
+    }
+    Ok(Target { plain, host, port })
 }
 
-/// The part of an address after `https://`, when it is an `https` address (the scheme in any letter case).
-fn strip_https(url: &str) -> Option<&str> {
-    let scheme = url.get(..8)?;
-    scheme.eq_ignore_ascii_case("https://").then(|| &url[8..])
+fn same_origin(a: &Target, b: &Target) -> bool {
+    a.plain == b.plain && host_and_port_of(a) == host_and_port_of(b)
 }
 
-/// The host and port of an address, with the default port of `https` (443) when it has none. Lower case. It is the key of
-/// the per-host limit of the requests of `std/http`: `h` and `h:443` are one host.
-pub fn host_and_port(url: &str) -> String {
-    let rest = strip_https(url).unwrap_or(url);
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    let authority = authority.to_ascii_lowercase();
-    if authority.contains(':') && !authority.ends_with(']') {
-        authority
+fn host_and_port_of(target: &Target) -> String {
+    if target.host.contains(':') {
+        format!("[{}]:{}", target.host, target.port)
     } else {
-        format!("{authority}:443")
+        format!("{}:{}", target.host, target.port)
     }
 }
 
-/// The address that a redirect names, when it is `https` (absolute, or a path of the same host); anything else is refused.
+/// The host and port of an address, with the default port of its scheme (80 for `http`, 443 for `https`). Lower case. It is
+/// the key of the per-host limit of the requests of `std/http`: `h` and `h:443` are one host of `https`.
+pub fn host_and_port(url: &str) -> String {
+    match parse(url) {
+        Ok(target) => host_and_port_of(&target),
+        Err(_) => url.to_string(),
+    }
+}
+
+/// The address that a redirect names: an absolute `https` or `http` address, or a path of the same host. Anything else is
+/// refused, and so is a redirect from `https` to `http`.
 fn redirect_target(current: &str, location: &str) -> Result<String, Failure> {
-    let target = if strip_https(location).is_some() {
-        location.to_string()
-    } else if location.starts_with('/') && !location.starts_with("//") {
-        let rest = strip_https(current).unwrap_or("");
-        let host = rest.split(['/', '?', '#']).next().unwrap_or("");
-        format!("https://{host}{location}")
-    } else {
-        return Err(Failure::NotAllowed("a redirect to a target that is not https".to_string()));
+    let current_plain = current.split_once("://").is_some_and(|(s, _)| s.eq_ignore_ascii_case("http"));
+    let absolute = location.split_once("://").map(|(s, _)| s.to_ascii_lowercase());
+    let target = match absolute.as_deref() {
+        Some("https") => location.to_string(),
+        Some("http") => {
+            if !current_plain {
+                return Err(Failure::NotAllowed(HTTPS_TO_HTTP.to_string()));
+            }
+            location.to_string()
+        }
+        Some(_) => return Err(Failure::NotAllowed(OTHER_TARGET.to_string())),
+        None if location.starts_with('/') && !location.starts_with("//") => {
+            let rest = current.split_once("://").map_or("", |(_, r)| r);
+            let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+            let scheme = if current_plain { "http" } else { "https" };
+            format!("{scheme}://{authority}{location}")
+        }
+        None => return Err(Failure::NotAllowed(OTHER_TARGET.to_string())),
     };
-    check_address(&target).map_err(|_| Failure::NotAllowed("a redirect to a target that is not https".to_string()))?;
-    Ok(target)
+    match parse(&target) {
+        Ok(_) => Ok(target),
+        Err(Failure::NotAllowed(reason)) => Err(Failure::NotAllowed(reason)),
+        Err(_) => Err(Failure::NotAllowed(OTHER_TARGET.to_string())),
+    }
 }
 
 /// A header name is a token, and a value has no control characters except tab.
@@ -393,9 +606,103 @@ mod tests {
         let none: &[(String, String)] = &[];
         assert!(matches!(check("https://user:PASS@h.test/", none), Err(Failure::Invalid(_))));
         assert!(matches!(check("HTTPS://h.test/", none), Ok(())));
-        assert!(matches!(check("http://h.test/", none), Err(Failure::NotAllowed(_))));
+        assert!(matches!(check("http://h.test/", none), Ok(())), "http to a name is checked when it is resolved");
         let bad = [("X-Token".to_string(), "a\nb".to_string())];
         assert!(matches!(check("https://h.test/", &bad), Err(Failure::Invalid(_))));
+    }
+
+    /// `home_network` is the one rule of the addresses `http` reaches: this machine, the private IPv4 ranges, link-local and
+    /// the unique local IPv6 addresses. The edges of each range are on both sides; an IPv4 address written as IPv6 is its
+    /// IPv4 part. The table is written from the ranges, not from the function.
+    #[test]
+    fn home_network_is_the_private_ranges_with_their_edges() {
+        let home = [
+            "127.0.0.0",
+            "127.255.255.255",
+            "10.0.0.0",
+            "10.255.255.255",
+            "172.16.0.0",
+            "172.31.255.255",
+            "192.168.0.0",
+            "192.168.255.255",
+            "169.254.0.0",
+            "169.254.255.255",
+            "::1",
+            "fe80::",
+            "febf:ffff::1",
+            "fc00::",
+            "fdff:ffff::1",
+            "::ffff:127.0.0.1",
+            "::ffff:192.168.1.20",
+            "::ffff:10.0.0.1",
+        ];
+        let not_home = [
+            "0.0.0.0",
+            "9.255.255.255",
+            "11.0.0.0",
+            "126.255.255.255",
+            "128.0.0.0",
+            "172.15.255.255",
+            "172.32.0.0",
+            "192.167.255.255",
+            "192.169.0.0",
+            "169.253.255.255",
+            "169.255.0.0",
+            "100.64.0.0",
+            "100.127.255.255",
+            "8.8.8.8",
+            "224.0.0.1",
+            "255.255.255.255",
+            "::",
+            "fe7f:ffff::1",
+            "fec0::",
+            "fbff:ffff::1",
+            "fe00::",
+            "::127.0.0.1",
+            "::192.168.1.20",
+            "64:ff9b::c0a8:101",
+            "2002:c0a8:101::1",
+            "2001:db8::1",
+            "::ffff:8.8.8.8",
+            "::ffff:100.64.0.1",
+            "ff02::1",
+        ];
+        for text in home {
+            let ip: std::net::IpAddr = text.parse().unwrap();
+            assert!(home_network(ip), "{text} is in the home network");
+        }
+        for text in not_home {
+            let ip: std::net::IpAddr = text.parse().unwrap();
+            assert!(!home_network(ip), "{text} is not in the home network");
+        }
+    }
+
+    /// An address of `http` is checked here when it is a literal address; a name is resolved later, by `Resolve`.
+    #[test]
+    fn check_allows_http_to_the_home_network_only_for_literal_addresses() {
+        let none: &[(String, String)] = &[];
+        assert!(check("http://192.168.1.20:8123/api", none).is_ok());
+        assert!(check("http://homeassistant.local:8123/api", none).is_ok(), "a name is checked when it is resolved");
+        assert!(check("http://[::1]:8080/", none).is_ok());
+        assert!(matches!(
+            check("http://8.8.8.8/", none),
+            Err(Failure::NotAllowed(reason)) if reason == PLAIN_HTTP
+        ));
+        assert!(matches!(check("http://[2001:db8::1]/", none), Err(Failure::NotAllowed(_))));
+        assert!(matches!(
+            check("ftp://h.test/", none),
+            Err(Failure::NotAllowed(reason)) if reason == "only https and http are allowed"
+        ));
+        assert!(matches!(check("http://user:PASS@192.168.1.20/", none), Err(Failure::Invalid(_))));
+        assert!(matches!(check("http://192.168.1.20:99999/", none), Err(Failure::Invalid(_))));
+    }
+
+    /// The default port is 80 for `http` and 443 for `https`; `h` and `h:80` are one host of `http`.
+    #[test]
+    fn host_and_port_takes_the_default_port_of_each_scheme() {
+        assert_eq!(host_and_port("http://H.test/x"), host_and_port("http://h.test:80/y"));
+        assert_ne!(host_and_port("http://h.test/"), host_and_port("https://h.test/"));
+        assert_eq!(host_and_port("http://[::1]/"), "[::1]:80");
     }
 
     /// `h` and `h:443` are one host: the key of the per-host limit of the pool.

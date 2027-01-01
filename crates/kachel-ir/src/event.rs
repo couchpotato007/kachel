@@ -3530,13 +3530,15 @@ mod tests {
         }));
         let span = Span { start: kachel_diag::pos_at("", 0), end: kachel_diag::pos_at("", 0) };
         let request = || crate::http::Request {
+            method: kachel_http::Method::Get,
             url: "https://h.test/".to_string(),
             headers: Vec::new(),
+            body: None,
             time_ms: 1000,
             size: 1000,
         };
         assert!(sched.idle(), "nothing is open at first");
-        sched.http_get(request(), unit(), span, 1);
+        sched.http_send(request(), unit(), span, 1);
         assert!(!sched.idle(), "the loop waits for the answer");
         go.send(()).expect("the runner waits");
         drop(sched);
@@ -3550,7 +3552,7 @@ mod tests {
         assert!(!sched.idle(), "the callback has not run yet");
         assert!(sched.http.take_callback(id, &reply).is_some());
         assert!(sched.idle(), "the answered request holds nothing");
-        sched.http_get(request(), unit(), span, 1);
+        sched.http_send(request(), unit(), span, 1);
         assert!(!sched.idle());
         sched.http.release_where(|owner| owner == 1);
         assert!(sched.idle(), "a request whose owner ended holds nothing");

@@ -1,7 +1,8 @@
 //! The client against a TLS server on 127.0.0.1 with a certificate of the test. No test reaches the internet; the roots
 //! are the test's certificate, except in the test of an untrusted certificate.
 
-use kachel_http::{get, Config, Failure, Limits};
+use kachel_http::{get, request, Config, Failure, Limits, Method};
+use std::sync::atomic::AtomicBool;
 // The ring provider is deprecated by rustls only for post-quantum key exchange; the test server does not need it.
 #[allow(deprecated)]
 use rustls::crypto::ring::default_provider;
@@ -55,7 +56,7 @@ impl Site {
 
     fn config(&self) -> Config {
         let roots = RootCerts::new_with_certs(&[Certificate::from_pem(self.cert_pem.as_bytes()).unwrap()]);
-        Config { roots }
+        Config { roots, lookup: None }
     }
 }
 
@@ -208,10 +209,13 @@ fn a_fourth_redirect_is_refused() {
 }
 
 #[test]
-fn an_address_that_is_not_https_is_refused_before_any_request() {
-    let site = Site::start("plain");
-    let result = get("http://127.0.0.1:9/text", &[], limits(10, MIB as u64), &site.config());
-    assert!(matches!(result, Err(Failure::NotAllowed(_))), "got {result:?}");
+fn an_address_that_is_neither_https_nor_http_is_refused_before_any_request() {
+    let site = Site::start("scheme");
+    let result = get("ftp://127.0.0.1/text", &[], limits(10, MIB as u64), &site.config());
+    assert!(
+        matches!(result, Err(Failure::NotAllowed(ref r)) if r == "only https and http are allowed"),
+        "got {result:?}"
+    );
     assert!(site.heads.lock().unwrap().is_empty());
 }
 
@@ -252,7 +256,7 @@ fn a_slow_server_times_out_and_a_quick_one_still_answers() {
 #[test]
 fn an_untrusted_certificate_is_refused() {
     let site = Site::start("trust");
-    let config = Config { roots: RootCerts::WebPki };
+    let config = Config { roots: RootCerts::WebPki, lookup: None };
     let result = get(&site.url("/text"), &[], limits(10, MIB as u64), &config);
     assert!(matches!(result, Err(Failure::NotTrusted(_))), "got {result:?}");
 }
@@ -274,4 +278,272 @@ fn a_failure_text_and_a_headers_never_show_the_secrets() {
     let text = format!("{failed:?}");
     assert!(!text.contains(secret), "no secret in a failure: {text}");
     assert!(!kachel_http::shown(&url).contains(secret));
+}
+
+// ---- #343: methods, bodies, `http` to the home network, and the addresses of the resolver ----
+
+/// A plain HTTP server on 127.0.0.1. `seen` has the head and the body of each request it got, in order.
+struct Plain {
+    base: String,
+    port: u16,
+    seen: Arc<Mutex<Vec<String>>>,
+}
+
+impl Plain {
+    /// `tls_base` is the address of a TLS site of the test, where `/to-tls` redirects.
+    fn start(tls_base: &str) -> Plain {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let (seen2, tls_base) = (seen.clone(), tls_base.to_string());
+        thread::spawn(move || {
+            for mut tcp in listener.incoming().flatten() {
+                let (seen, tls_base, own) = (seen2.clone(), tls_base.clone(), port);
+                thread::spawn(move || {
+                    let Some((head, body)) = read_message(&mut tcp) else { return };
+                    seen.lock().unwrap().push(format!("{head}\n\n{body}"));
+                    let path = head.lines().next().unwrap_or("").split_whitespace().nth(1).unwrap_or("").to_string();
+                    let method = head.split_whitespace().next().unwrap_or("").to_uppercase();
+                    let content_type = head
+                        .lines()
+                        .find_map(|l| l.strip_prefix("content-type: ").or_else(|| l.strip_prefix("Content-Type: ")))
+                        .unwrap_or("-")
+                        .to_string();
+                    let _ = match path.as_str() {
+                        "/text" => plain_head(&mut tcp, "200 OK", &[("Content-Length", "5".into())])
+                            .and_then(|_| tcp.write_all(b"hello")),
+                        "/echo" => {
+                            let text = format!("{method} {content_type} {body}");
+                            plain_head(&mut tcp, "200 OK", &[("Content-Length", text.len().to_string())])
+                                .and_then(|_| tcp.write_all(text.as_bytes()))
+                        }
+                        "/closed" => Ok(()), // no answer: the connection ends
+                        "/redirect-here" => plain_head(
+                            &mut tcp,
+                            "302 Found",
+                            &[("Location", "/text".into()), ("Content-Length", "0".into())],
+                        ),
+                        "/to-tls" => plain_head(
+                            &mut tcp,
+                            "302 Found",
+                            &[("Location", format!("{tls_base}/text")), ("Content-Length", "0".into())],
+                        ),
+                        "/to-public" => plain_head(
+                            &mut tcp,
+                            "302 Found",
+                            &[("Location", "http://pub.test/text".into()), ("Content-Length", "0".into())],
+                        ),
+                        "/to-flip" => plain_head(
+                            &mut tcp,
+                            "302 Found",
+                            &[("Location", format!("http://flip.test:{own}/text")), ("Content-Length", "0".into())],
+                        ),
+                        _ => plain_head(&mut tcp, "404 Not Found", &[("Content-Length", "0".into())]),
+                    };
+                });
+            }
+        });
+        Plain { base: format!("http://127.0.0.1:{port}"), port, seen }
+    }
+
+    fn url(&self, path: &str) -> String {
+        format!("{}{path}", self.base)
+    }
+
+    fn count(&self) -> usize {
+        self.seen.lock().unwrap().len()
+    }
+}
+
+/// The head and the body of one request (the body by its `Content-Length`, the head in lower case), or `None` when the
+/// connection ends first.
+fn read_message(stream: &mut TcpStream) -> Option<(String, String)> {
+    let mut head = Vec::new();
+    let mut byte = [0u8; 1];
+    while !head.ends_with(b"\r\n\r\n") {
+        if stream.read(&mut byte).ok()? == 0 || head.len() > 8192 {
+            return None;
+        }
+        head.push(byte[0]);
+    }
+    let head = String::from_utf8_lossy(&head).to_lowercase();
+    let length: usize =
+        head.lines().find_map(|l| l.strip_prefix("content-length: ")).and_then(|v| v.trim().parse().ok()).unwrap_or(0);
+    let mut body = vec![0u8; length];
+    stream.read_exact(&mut body).ok()?;
+    Some((head, String::from_utf8_lossy(&body).to_string()))
+}
+
+fn plain_head(w: &mut impl Write, status: &str, headers: &[(&str, String)]) -> std::io::Result<()> {
+    let mut text = format!("HTTP/1.1 {status}\r\nConnection: close\r\n");
+    for (name, value) in headers {
+        text.push_str(&format!("{name}: {value}\r\n"));
+    }
+    text.push_str("\r\n");
+    w.write_all(text.as_bytes())
+}
+
+/// A lookup of the test: `map` gives the answer of a name, the first time and the later ones (the answers of the list are
+/// turns, the last one repeats). Every lookup is counted in `calls`.
+fn lookup_of(map: Vec<(&'static str, Vec<Vec<&'static str>>)>) -> (kachel_http::Lookup, Arc<Mutex<Vec<String>>>) {
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let calls2 = calls.clone();
+    let lookup: kachel_http::Lookup = Arc::new(move |host: &str, port: u16| {
+        calls2.lock().unwrap().push(host.to_string());
+        let turns = map.iter().find(|(name, _)| *name == host).map(|(_, turns)| turns.clone()).unwrap_or_default();
+        let seen = calls2.lock().unwrap().iter().filter(|h| h.as_str() == host).count();
+        // A literal address is its own answer, as the system resolver gives it; a name not in `map` has none.
+        if host.parse::<std::net::IpAddr>().is_ok() {
+            return Ok(vec![std::net::SocketAddr::new(host.parse().unwrap(), port)]);
+        }
+        let answer = turns.get(seen - 1).or(turns.last()).cloned().unwrap_or_default();
+        Ok(answer.iter().map(|ip| std::net::SocketAddr::new(ip.parse().unwrap(), port)).collect())
+    });
+    (lookup, calls)
+}
+
+fn with_lookup(lookup: kachel_http::Lookup) -> Config {
+    Config { roots: RootCerts::WebPki, lookup: Some(lookup) }
+}
+
+#[test]
+fn each_method_sends_its_body_once_and_the_answer_has_its_status() {
+    let site = Site::start("methods");
+    let plain = Plain::start(&site.base);
+    let config = site.config();
+    let json = [("Content-Type", "application/json")].map(|(n, v)| header(n, v));
+    for (method, text) in [(Method::Post, "first"), (Method::Put, "second"), (Method::Patch, "third")] {
+        let headers = vec![header("Content-Type", "text/plain; charset=utf-8")];
+        let result = request(
+            method,
+            &plain.url("/echo"),
+            &headers,
+            Some(text.as_bytes()),
+            limits(10, MIB as u64),
+            &config,
+            &AtomicBool::new(false),
+        );
+        let res = result.unwrap_or_else(|e| panic!("{method:?}: {e:?}"));
+        assert_eq!(res.status, 200);
+        let body = String::from_utf8(res.body).unwrap();
+        assert_eq!(body, format!("{} text/plain; charset=utf-8 {text}", method.as_str()));
+    }
+    let res = request(
+        Method::Post,
+        &plain.url("/echo"),
+        &json,
+        Some(b"{\"a\":1}"),
+        limits(10, MIB as u64),
+        &config,
+        &AtomicBool::new(false),
+    )
+    .unwrap();
+    assert_eq!(String::from_utf8(res.body).unwrap(), "POST application/json {\"a\":1}");
+    let res = request(
+        Method::Delete,
+        &plain.url("/echo"),
+        &[],
+        None,
+        limits(10, MIB as u64),
+        &config,
+        &AtomicBool::new(false),
+    )
+    .unwrap();
+    assert_eq!(String::from_utf8(res.body).unwrap(), "DELETE - ");
+    assert_eq!(plain.count(), 5, "one request for each call");
+}
+
+#[test]
+fn a_request_that_gets_no_answer_is_sent_once_and_not_repeated() {
+    let plain = Plain::start("https://127.0.0.1:9");
+    let config = Config::default();
+    let result = request(
+        Method::Post,
+        &plain.url("/closed"),
+        &[],
+        Some(b"x"),
+        limits(10, MIB as u64),
+        &config,
+        &AtomicBool::new(false),
+    );
+    assert!(matches!(result, Err(Failure::NoConnection(_))), "got {result:?}");
+    assert_eq!(plain.count(), 1, "the request was sent once");
+}
+
+#[test]
+fn a_post_is_not_followed_on_a_redirect() {
+    let plain = Plain::start("https://127.0.0.1:9");
+    let res = request(
+        Method::Post,
+        &plain.url("/redirect-here"),
+        &[],
+        Some(b"x"),
+        limits(10, MIB as u64),
+        &Config::default(),
+        &AtomicBool::new(false),
+    )
+    .unwrap();
+    assert_eq!(res.status, 302, "a 3xx to another method is the answer");
+    assert_eq!(plain.count(), 1, "no second request");
+}
+
+#[test]
+fn http_reaches_this_machine_and_a_literal_public_address_is_refused_unsent() {
+    let plain = Plain::start("https://127.0.0.1:9");
+    let res = get(&plain.url("/text"), &[], limits(10, MIB as u64), &Config::default()).unwrap();
+    assert_eq!(res.body, b"hello");
+    let result = get("http://8.8.8.8/text", &[], limits(10, MIB as u64), &Config::default());
+    assert!(matches!(result, Err(Failure::NotAllowed(ref r)) if r == kachel_http::PLAIN_HTTP), "got {result:?}");
+}
+
+#[test]
+fn a_name_with_only_public_addresses_is_refused_and_no_socket_is_opened() {
+    let plain = Plain::start("https://127.0.0.1:9");
+    let (lookup, calls) = lookup_of(vec![("pub.test", vec![vec!["8.8.8.8"]])]);
+    let result =
+        get(&format!("http://pub.test:{}/text", plain.port), &[], limits(10, MIB as u64), &with_lookup(lookup));
+    assert!(matches!(result, Err(Failure::NotAllowed(ref r)) if r == kachel_http::PLAIN_HTTP), "got {result:?}");
+    assert_eq!(calls.lock().unwrap().len(), 1, "one lookup");
+    assert_eq!(plain.count(), 0);
+}
+
+#[test]
+fn only_the_home_addresses_of_a_name_are_connected_to() {
+    let plain = Plain::start("https://127.0.0.1:9");
+    let (lookup, _) = lookup_of(vec![("mixed.test", vec![vec!["8.8.8.8", "127.0.0.1"]])]);
+    let res = get(&format!("http://mixed.test:{}/text", plain.port), &[], limits(10, MIB as u64), &with_lookup(lookup))
+        .unwrap();
+    assert_eq!(res.body, b"hello");
+    assert_eq!(plain.count(), 1);
+}
+
+#[test]
+fn the_address_that_is_connected_to_decides_when_the_dns_answers_again() {
+    let plain = Plain::start("https://127.0.0.1:9");
+    // The first answer of `flip.test` is this machine, the second (the lookup of the redirect) is the internet.
+    let (lookup, calls) = lookup_of(vec![("flip.test", vec![vec!["127.0.0.1"], vec!["8.8.8.8"]])]);
+    let result =
+        get(&format!("http://flip.test:{}/to-flip", plain.port), &[], limits(10, MIB as u64), &with_lookup(lookup));
+    assert!(matches!(result, Err(Failure::NotAllowed(ref r)) if r == kachel_http::PLAIN_HTTP), "got {result:?}");
+    assert_eq!(calls.lock().unwrap().len(), 2, "one lookup for each hop");
+    assert_eq!(plain.count(), 1, "the first hop was answered, the redirect to the internet was not connected to");
+}
+
+#[test]
+fn a_redirect_from_http_to_a_public_name_is_refused_before_the_socket() {
+    let plain = Plain::start("https://127.0.0.1:9");
+    let (lookup, _) = lookup_of(vec![("pub.test", vec![vec!["8.8.8.8"]])]);
+    let result = get(&plain.url("/to-public"), &[], limits(10, MIB as u64), &with_lookup(lookup));
+    assert!(matches!(result, Err(Failure::NotAllowed(ref r)) if r == kachel_http::PLAIN_HTTP), "got {result:?}");
+    assert_eq!(plain.count(), 1, "only the first request was sent");
+}
+
+#[test]
+fn a_redirect_from_http_to_https_is_followed_without_the_headers_of_the_program() {
+    let site = Site::start("upgrade");
+    let plain = Plain::start(&site.base);
+    let headers = vec![header("Authorization", "Bearer plain-secret")];
+    let res = get(&plain.url("/to-tls"), &headers, limits(10, MIB as u64), &site.config()).unwrap();
+    assert_eq!(res.body, b"hello");
+    assert!(!site.heads.lock().unwrap().iter().any(|h| h.to_ascii_lowercase().contains("authorization")));
 }

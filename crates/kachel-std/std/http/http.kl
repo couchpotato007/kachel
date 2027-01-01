@@ -1,10 +1,11 @@
--- std/http (SPEC 9, ADR 0125, #342): requests over `https`. The raw function is native (see the intrinsic table in
--- `kachel-std/src/lib.rs`); the functions here give it its public types.
+-- std/http (SPEC 9, ADR 0125, #342, #343): requests over `https`, and over `http` to this machine and the home network. The raw
+-- function is native (see the intrinsic table in `kachel-std/src/lib.rs`); the functions here give it its public types.
 
 import "std/array"
 
---- Requests over `https`: one `GET` with headers, within a time and a size limit, and one answer or one problem. The answer
---- is read as text; a JSON body is read with `std/json`. Only a `GET` so far (ADR 0125, #342).
+--- Requests over `https` (and `http` to the home network): one request with headers and a body, within a time and a size
+--- limit, and one answer or one problem. The answer is read as text; a JSON body is read with `std/json`, and one is written
+--- with `json.encode`. Nothing is repeated by itself; only a `GET` follows redirects (ADR 0125, #342, #343).
 
 --- A header of a request, or of an answer (its name in lower case).
 pub type Header = {name: string, value: string}
@@ -15,8 +16,8 @@ pub type Response = {status: int, headers: [Header], body: string}
 --- The limits of a request: the time of the whole request, the name lookup included, and the size of the body in bytes.
 pub type Limits = {time: Duration, size: int}
 
---- Why a request has no answer: `Invalid` (the address or a header is not valid), `NotAllowed` (not `https`, or a redirect that
---- is not followed), `NoConnection`, `NotTrusted` (the certificate is not trusted), `TimedOut`, `TooLarge`, and `NotText`
+--- Why a request has no answer: `Invalid` (the address or a header is not valid), `NotAllowed` (an address that is neither
+--- `https` nor `http`, `http` outside the home network, or a redirect that is not followed), `NoConnection`, `NotTrusted` (the certificate is not trusted), `TimedOut`, `TooLarge`, and `NotText`
 --- (the body is not UTF-8).
 pub enum Kind
   Invalid
@@ -31,19 +32,74 @@ end
 --- A failed request: its kind, and its text as one line, fit to show. A text never holds a header value or a query.
 pub type Problem = {kind: Kind, text: string}
 
+--- The method of a request made with `send`. `get` is the `GET`.
+pub enum Method
+  Post
+  Put
+  Patch
+  Delete
+end
+
+--- The body of a request: none, a text (sent as `text/plain; charset=utf-8`), or a JSON text (sent as `application/json`).
+--- A `Content-Type` of the program's own headers is kept instead.
+pub enum Body
+  NoBody
+  Text(string)
+  Json(string)
+end
+
 --- The limits of a request: 10 seconds and 1 MiB. The most is 60 seconds and 16 MiB; a larger limit is cut to that.
 pub fn limits(): Limits
-  {time = 10s, size = 1048576}
+  { time = 10s, size = 1048576 }
 end
 
 --- An action: asks `url` with `headers` within `limits`, and calls `callback` once, as a handler, with the answer or the
 --- problem. Not allowed in a binding or `derived` value (E0510).
 pub fn get(url: string, headers: [Header], limits: Limits, callback: fn(Result[Response, Problem]) -> ()): ()
+  send_request(0, url, headers, 0, "", limits, callback)
+end
+
+--- An action: sends a request to `url` with `headers` and `body` within `limits`, and calls `callback` once, as a handler, with
+--- the answer or the problem. Not allowed in a binding or `derived` value (E0510). Any status is an answer. A problem that comes
+--- after the request was sent (a timeout, no connection, the owner ended) does not say whether the server acted on it: the
+--- program decides whether to ask again.
+pub fn send(method: Method, url: string, headers: [Header], body: Body, limits: Limits, callback: fn(Result[Response, Problem]) -> ()): ()
+  send_request(method_code(method), url, headers, body_kind(body), body_text(body), limits, callback)
+end
+
+fn send_request(method: int, url: string, headers: [Header], kind: int, sent: string, limits: Limits, callback: fn(Result[Response, Problem]) -> ()): ()
   let names = array.map(headers, fn(h: Header) h.name end)
   let values = array.map(headers, fn(h: Header) h.value end)
-  get_raw(url, names, values, limits.time, limits.size, fn(code: int, status: int, hnames: [string], hvalues: [string], body: string, text: string)
+  send_raw(method, url, names, values, kind, sent, limits.time, limits.size, fn(code: int, status: int, hnames: [string], hvalues: [string], body: string, text: string)
     answer(code, status, hnames, hvalues, body, text, callback)
   end)
+end
+
+-- The code of a method in the raw function: 0 is `GET`, the others in the order of `Method`.
+fn method_code(method: Method): int
+  match method
+    Post => 1
+    Put => 2
+    Patch => 3
+    Delete => 4
+  end
+end
+
+-- The code of a body in the raw function: 0 none, 1 text, 2 JSON.
+fn body_kind(body: Body): int
+  match body
+    NoBody => 0
+    Text(_) => 1
+    Json(_) => 2
+  end
+end
+
+fn body_text(body: Body): string
+  match body
+    NoBody => ""
+    Text(text) => text
+    Json(text) => text
+  end
 end
 
 fn answer(code: int, status: int, names: [string], values: [string], body: string, text: string, callback: fn(Result[Response, Problem]) -> ()): ()
