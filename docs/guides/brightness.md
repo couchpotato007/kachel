@@ -160,3 +160,8 @@ binds {
 ```
 
 A program that answers `kachel call` must be running for the call to answer (see `calls.md`).
+
+## What is not checked on real hardware
+
+The tests run on the fake and on stand-in files, never on a real monitor. Not checked on real hardware: that a real monitor answers over
+DDC/CI (a slow one, and one behind a DisplayPort connection), the rights on a real `/dev/i2c-*`, and a real backlight of a laptop.

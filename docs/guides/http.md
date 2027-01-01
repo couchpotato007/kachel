@@ -330,3 +330,8 @@ with the names of the headers and never their values, and with `sent: BYTES` for
 `--fake-log FILE` writes that log to the file.
 
 A run that is not headless and has no fake asks the network. A headless run never does.
+
+## What is not checked with the real thing
+
+The tests talk to a server on this machine and to the fake, never to the internet or the home network. Not checked with the real thing: a
+service on the internet, a real Home Assistant, a real plug, and a name such as `homeassistant.local` in a real home network.

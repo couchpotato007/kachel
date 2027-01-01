@@ -140,3 +140,8 @@ The real reading reads `/proc/PID` (`stat`, `statm`, `status`, `cmdline`), `/etc
 ## The cost
 
 A reader at one second costs little. The measurement of a release build is in ADR 0121, "Built (#345)".
+
+## What is not checked on real hardware
+
+The tests read stand-in files. Not checked on real hardware: the load and the memory of a real graphics card (AMD and Intel, two cards, and
+one that sleeps), the fans and temperatures of a real board, and a network disk that does not answer.

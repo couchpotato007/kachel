@@ -388,3 +388,8 @@ a band narrower than a bin takes the level interpolated between the two bins aro
 gives the levels of its tones: a `spectrum` list of `{"at_ms": N, "tones": [{"hz": 1000, "level": 0.8}]}`, where each entry
 replaces the tones from `at_ms` on, and a band takes the level of the loudest tone in it. This is the file of the golden case
 `tests/golden/inspect/audio_spectrum`; its expectations list the bands the tones fall in.
+
+## What is not checked on real hardware
+
+The tests run on the fake and on a private PipeWire without a sound card. Not checked on real hardware: the spectrum of a real output (how it
+looks and how smooth it moves), the codec change of a real headset, and the balance of a real surround device.

@@ -130,3 +130,8 @@ temperature at once. The actions are in the fake log (`kachel inspect fake.log s
 The colours are set through `zwlr-gamma-control-unstable-v1`. niri offers it on a real display, not when it
 runs nested in another compositor; sway offers it too. When the display cannot be connected, or the compositor offers no manager, the problem is Missing, and the warning W0032 gives the reason once in the run (`kachel explain W0032`).
 When the compositor refuses the colours of an output, the warning gives the same once. The run goes on, and the exit code does not change.
+
+## What is not checked on real hardware
+
+The tests run on the fake and on a display of their own without a screen. Not checked on real hardware: how the colours and a glide look, a
+reload without a flash, a monitor that is plugged in later, and the changes after a real sleep or a real change of the time zone.

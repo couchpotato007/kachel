@@ -119,3 +119,8 @@ dropped when it no longer fits the type or the check of the program; the default
 
 `start`, `change` and `replace_broken` are actions: they are not allowed in a binding or a `derived` value (E0510). `current`,
 `broken` and `write_problem` are sources. `on_broken` is an action too: call it in `main`, after `start`.
+
+## What is not checked with the real thing
+
+The tests change the file themselves. Not checked with the real thing: an editor that saves by renaming a new file over the old one, and a
+home directory that NixOS writes, where the file is read-only.

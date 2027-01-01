@@ -70,4 +70,9 @@ The kinds of `Problem.kind` are `Missing` (no service, or `start` was not called
 The golden cases run on `--fake dbus` and `--fake fs`, so no real service and no real `/etc` is read; `--fake-log` writes the
 calls of a run.
 The private-bus test of the package uses a stand-in of timedate1 and locale1, and shows that a clock follows the zone the
-stand-in announces. The change that a real systemd makes on a real machine is not checked here.
+stand-in announces.
+
+## What is not checked on a real system
+
+Not checked on a real system: a real change of the time zone with its administrator question, and the exact text with which a real NixOS
+refuses a change.
