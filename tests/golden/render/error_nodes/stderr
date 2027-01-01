@@ -17,7 +17,7 @@ panic[E0510]: `apps.start` is called in a binding or derived value, computed at 
   at <closure> (main.kl:92:23)
   at Starts (main.kl:92:3)
 panic[E0510]: `audio.set_volume` is called in a binding or derived value, computed at 77:3
-  at kachel/audio.set_volume (kachel/audio/audio.kl:63:14)
+  at kachel/audio.set_volume (kachel/audio/audio.kl:83:14)
   at <closure> (main.kl:77:23)
   at Sets (main.kl:77:3)
 panic[E0510]: `clipboard.put` is called in a binding or derived value, computed at 82:3
