@@ -1,7 +1,8 @@
---- The load of the processor and the memory (ADR 0121, #344), the graphics cards, the temperatures, the fans, the traffic of the
---- network adapters and the space of the disks (#345). The values are read natively (`kachel-ir/src/system`): a reader gets a
---- value at its own interval, and the readers with one interval share one measurement. A time under 100 ms counts as 100 ms.
---- Without the files (or in a headless run without `--fake system=FILE`) a value is None, or a list is empty.
+--- The load of the processor and the memory (ADR 0121, #344): the whole processor and each core, and the memory and swap. The
+--- graphics cards, the temperatures, the fans, the traffic of the network adapters and the space of the disks come with #345.
+--- The values are read natively (`kachel-ir/src/system`): a reader gets a value at its own interval, and the readers with one
+--- interval share one measurement. A time under 100 ms counts as 100 ms. Without the files (or in a headless run without
+--- `--fake system=FILE`) a value is None, or a list is empty.
 
 import "std/array"
 import "std/option"
