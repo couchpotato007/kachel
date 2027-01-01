@@ -965,6 +965,9 @@ Integration branch `m16-system-services`, one ticket after another.
   - #344 is done (branch `m17-344`, ADR 0121 "Built (#344)", proposed): `kachel/system` is built in: `cpu(every)` and `memory(every)` are sources, measured
     on a thread of their own only while a reader is there. The control panel shows "CPU … RAM …" beside the Sound heading. Guide `docs/guides/system.md`;
     golden `inspect/system` on both backends. Measured: 50 ms of CPU in 30 s with a reader at one second, none without one.
+  - #345 is done (branch `m17-345`, ADR 0121 "Built (#345)", proposed): `kachel/system` adds `graphics`, `temperatures`, `fans`, `traffic` and `disks`, each a source
+    measured only while it is read (the disks on a thread of their own, with a one-second limit per reading). The control panel shows "GPU … disk …" beside the load. Guide `docs/guides/system.md`;
+    golden `inspect/system` (both backends) and the unit tests of `system::{graphics,sensors,traffic,disks}`.
   - #349 is done (branch `m17-349`): `kachel/brightness` gives the callback of `set` a `Problem` with a `Kind` (ADR 0121), and a display names its niri
     output in `output` (ADR 0114, amended for M17). The sample bar's control panel names the output in the brightness heading when there are two displays.
     ADR 0114 "Built (#349)", proposed. Golden `inspect/brightness` (kinds and outputs) and `inspect/bar_control` (the heading); `crates/kachel-cli/tests/brightness.rs`;
