@@ -346,9 +346,10 @@ fn gateway_faults(f: string, v6: bool, ip: Ip): [Fault]
 end
 
 --- Whether a text was in the profile when it was read: `show` of the text is in the stamp. Such an entry is no fault; a
---- text that is new to the profile is checked.
+--- text that is new to the profile is checked. An empty text is never read before: the stamp holds `""` for every empty
+--- field, so it would pass for an empty DNS server or search domain.
 fn read_before(known: string, text: string): bool
-  str.contains(known, show(text))
+  text != "" and str.contains(known, show(text))
 end
 
 fn dns_address(s: string): string
@@ -786,6 +787,14 @@ test "a DNS server or a search domain that the profile had when it was read is n
   assert(fault_line(typed) == "ipv4.dns.1: IPv4 DNS server 1: dns+tls://1.1.1.1 is not an IPv4 address | ipv4.search.1: IPv4 search domain 1: ~a..b is not a valid domain name")
   let added = {read with ipv4 = {read.ipv4 with dns = ["dns+tls://1.1.1.1", "bad"]}}
   assert(fault_line(added) == "ipv4.dns.2: IPv4 DNS server 2: bad is not an IPv4 address")
+end
+
+test "an empty DNS server or search domain is a fault, also in a stamped profile: its empty texts were never read"
+  let p = {sample_profile() with ipv4 = {plain_ip() with dns = [""]}}
+  assert(fault_line(p) == "ipv4.dns.1: IPv4 DNS server 1:  is not an IPv4 address")
+  assert(fault_line(with_stamp(p)) == "ipv4.dns.1: IPv4 DNS server 1:  is not an IPv4 address")
+  let q = with_stamp({sample_profile() with ipv4 = {plain_ip() with search = [""]}})
+  assert(fault_line(q) == "ipv4.search.1: IPv4 search domain 1:  is not a valid domain name")
 end
 
 test "the name is not empty and the priority is -999 to 999"
