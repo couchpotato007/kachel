@@ -968,6 +968,9 @@ Integration branch `m16-system-services`, one ticket after another.
     output in `output` (ADR 0114, amended for M17). The sample bar's control panel names the output in the brightness heading when there are two displays.
     ADR 0114 "Built (#349)", proposed. Golden `inspect/brightness` (kinds and outputs) and `inspect/bar_control` (the heading); `crates/kachel-cli/tests/brightness.rs`;
     the unit tests of `sysfs.rs`. Not checked on real hardware: the output of the user's panel and of the desktop's backlights. The guide is `docs/guides/brightness.md`.
+  - #355 (branch `m17-355`): `kachel/audio` gives the spectrum of the default output, `spectrum(bands, rate)` (ADR 0113, "Built (#355): the spectrum"):
+    measured only while a program reads it, and read by the sample bar's sound panel while it is open. Golden `inspect/audio_spectrum`; PipeWire tests
+    in `crates/kachel-ir/tests/audio_pipewire.rs`. Measured cost about 0.8 % of one core with 24 bands at 30 a second (headless, one run, alone).
   - #339 is done (branch `m17-339`, ADR 0124 "Built (#339)", proposed): a function with `where serde a` decodes into `a`; the type comes from
     the call that knows it, through generic functions, across packages and for a function used as a value. E0323 stays for a variable that
     nothing fixes, and its text says what to do. The guide `docs/guides/services.md`, LANGUAGE.md and SPEC 8 say how it is now.

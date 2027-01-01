@@ -13,6 +13,7 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
+use super::capture::NODE_NAME;
 use super::pod;
 
 /// How long a set value is shown after it was sent, when PipeWire has not reported it: 500 ms after the send.
@@ -959,6 +960,13 @@ impl Model {
                     let own =
                         |key: &str| get(key).or_else(|| client?.get(key).filter(|value| !value.is_empty()).cloned());
                     let flag = |key: &str| props.get(key).is_some_and(|value| value == "true");
+                    // The spectrum's own stream is no program's stream: its name, and the process of this run (#355).
+                    let own_pid = std::process::id().to_string();
+                    if get("node.name").as_deref() == Some(NODE_NAME)
+                        && own("application.process.id").as_deref() == Some(&own_pid)
+                    {
+                        continue;
+                    }
                     let recording = class == "Stream/Input/Audio";
                     let wanted_device = self.stream_devices.get(&id).and_then(|w| w.shown(now));
                     streams.push(Stream {
@@ -1474,6 +1482,26 @@ mod tests {
         assert!(!stream.muted);
         assert!(!stream.recording);
         assert!(!stream.listens);
+    }
+
+    /// The spectrum's own stream (#355) is no program's stream: it is left out when it is of this process, and listed when the
+    /// name is another's or the process is.
+    #[test]
+    fn the_own_spectrum_stream_is_left_out_and_another_one_with_the_name_is_not() {
+        let own_pid = std::process::id().to_string();
+        let mine = |id: u32| {
+            node(id, STREAM_OUT, &[("node.name", "kachel-spectrum"), ("application.process.id", own_pid.as_str())])
+        };
+        let model = connected_with(vec![
+            mine(56),
+            props_event(56, Some(1.0), None, None),
+            node(57, STREAM_OUT, &[("node.name", "kachel-spectrum"), ("application.process.id", "1")]),
+            props_event(57, Some(1.0), None, None),
+            node(58, STREAM_OUT, &[("node.name", "player"), ("application.process.id", own_pid.as_str())]),
+            props_event(58, Some(1.0), None, None),
+        ]);
+        let ids: Vec<u32> = model.listing(Instant::now()).streams.iter().map(|s| s.id).collect();
+        assert_eq!(ids, vec![57, 58]);
     }
 
     #[test]
