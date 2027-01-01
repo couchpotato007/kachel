@@ -452,7 +452,7 @@ Status: proposed (decided by Claude, for review).
 Status: proposed (decided by Claude, for review).
 
 - **The accounts.** `Question` gets `users: [User]` (`{uid, name, label}`), the accounts that polkit named in the identities:
-  the own account first when it is among them, then polkit's order. Groups and unknown kinds of identity are left out. The
+  the own account first when it is among them, then polkit's order. Groups and unknown kinds of identity are left out, a double one is there once. The
   label is the name, or "uid N" for an account without one (such an account is kept, with the name ""). `user` stays: the
   account the helper is started for, at first the first of `users` (the own account when it is among them; root when it is not;
   the own user when there is none).
@@ -467,7 +467,8 @@ Status: proposed (decided by Claude, for review).
 - **The helper's lines.** `PAM_TEXT_INFO` sets `note`; while the step is a `Wait` it is also the step's text, so a fingerprint
   shows its text without a field. `PAM_ERROR_MSG` sets `error`. Both stay until the user's next answer or the choice of another
   account; neither takes the question off the screen, and a later line of the same kind replaces the earlier one. A prompt sets the
-  step. `SUCCESS` ends the question (also in a `Wait`: a fingerprint needs no answer); `FAILURE` is a wrong password, as before.
+  step. `SUCCESS` ends the question (also in a `Wait`: a fingerprint needs no answer); `FAILURE` starts the helper again, as
+  before; the error is the helper's own text of this attempt where it gave one, else "the password is wrong" after an answer, else "the authentication failed".
   A failed fingerprint that goes on to a password in the same conversation shows its error and note before the prompt.
 - **Several prompts.** Each prompt waits for its own answer (`awaiting`). An answer without an open prompt goes nowhere (`Refused`).
 - **One line.** A text of the helper is one line: a control character becomes a space, and the text is cut at 300 characters

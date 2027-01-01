@@ -399,7 +399,9 @@ fn setup(name: &str, mode: Mode, refuse_next: usize) -> Setup {
 fn scenario(s: &Setup, lines: &[&str]) {
     let mut text = lines.join("\n");
     text.push('\n');
-    std::fs::write(s.dir.join("scenario.txt"), text).expect("the scenario is written");
+    // A new file takes the place of the old one: a helper that still runs goes on with the one it has open.
+    std::fs::write(s.dir.join("scenario.new"), text).expect("the scenario is written");
+    std::fs::rename(s.dir.join("scenario.new"), s.dir.join("scenario.txt")).expect("the scenario takes its place");
 }
 
 /// The user ids that polkit names in its questions, in polkit's order.
@@ -820,8 +822,8 @@ fn until_begun_any(s: &Setup, cookie: &str) {
 
 fn two_accounts_the_own_one_first_and_a_choice_starts_the_helper_for_the_other(mode: Mode) {
     let s = setup("accounts", mode, 0);
-    // polkit names root first: the own account comes first in the dialog, and is the one asked for.
-    identities(&s, &[0, own_uid()]);
+    // polkit names root first, and twice: the own account comes first in the dialog and is the one asked for, and root is once.
+    identities(&s, &[0, own_uid(), 0]);
     let live = start(&s, &program());
     agent_registered(&s, &live);
     test_call(&s, "Begin", &("a1".to_string(),));
@@ -881,6 +883,27 @@ fn a_failed_fingerprint_goes_on_to_the_password_with_its_error_and_note(mode: Mo
     live.click("answer-right");
     begun(&s, &live, "f2 ok");
     assert_no_password(&live, "a fingerprint that failed and a password");
+}
+
+fn a_fingerprint_that_ends_as_failed_is_told_with_the_text_of_the_helper(mode: Mode) {
+    let s = setup("finger_end", mode, 0);
+    scenario(
+        &s,
+        &["PAM_TEXT_INFO Place your finger on the reader", "PAM_ERROR_MSG Verification timed out", "GO", "FAILURE"],
+    );
+    let live = start(&s, &program());
+    agent_registered(&s, &live);
+    test_call(&s, "Begin", &("f3".to_string(),));
+    shows(&live, "error Verification timed out");
+    // The helper starts again, now with a password prompt: nobody has typed one, so the error is not "the password is wrong".
+    scenario(&s, &["PAM_PROMPT_ECHO_OFF Password: ", "RESULT"]);
+    std::fs::write(s.dir.join("go"), "").expect("the finger is not read in time");
+    shows(&live, "step secret 'Password: ' error Verification timed out");
+    live.click("answer-wrong");
+    shows(&live, "step secret 'Password: ' error the password is wrong");
+    live.click("answer-right");
+    begun(&s, &live, "f3 ok");
+    assert_no_password(&live, "a fingerprint that ended as failed");
 }
 
 fn a_code_after_the_password_is_asked_and_shown(mode: Mode) {
@@ -1031,6 +1054,11 @@ both_helpers!(
     a_failed_fingerprint_goes_on_to_the_password_with_its_error_and_note,
     fingerprint_fail_by_program,
     fingerprint_fail_by_socket
+);
+both_helpers!(
+    a_fingerprint_that_ends_as_failed_is_told_with_the_text_of_the_helper,
+    fingerprint_end_by_program,
+    fingerprint_end_by_socket
 );
 both_helpers!(
     a_code_after_the_password_is_asked_and_shown,

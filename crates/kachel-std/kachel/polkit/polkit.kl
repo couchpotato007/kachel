@@ -139,13 +139,21 @@ fn identity_uid(v: dbus.Value): Option[int]
 end
 
 --- The accounts that polkit names, in the order of the dialog: the own account first when it is among them, then polkit's
---- order. Groups and unknown kinds of identity are left out.
+--- order. Groups and unknown kinds of identity are left out, and an account that is named twice is there once.
 fn accounts(identities: dbus.Value): [User]
   let own = uid_raw()
   let uids = array.filter(option.unwrap_or(dbus.as_list(identities, identity_uid), []), fn(u) u >= 0 end)
-  let mine = array.filter(uids, fn(u) u == own end)
-  let others = array.filter(uids, fn(u) u != own end)
-  array.map(array.concat(mine, others), fn(u) account(u) end)
+  let others = array.filter(once(uids, [], 0), fn(u) u != own end)
+  array.map(if array.contains(uids, own) then array.concat([own], others) else others end, fn(u) account(u) end)
+end
+
+--- The ids from place `i` on that are not in `seen` yet, after `seen`.
+fn once(uids: [int], seen: [int], i: int): [int]
+  if i >= len(uids) then
+    seen
+  else
+    once(uids, if array.contains(seen, uids[i]) then seen else array.concat(seen, [uids[i]]) end, i + 1)
+  end
 end
 
 fn account(uid: int): User
@@ -277,7 +285,7 @@ fn open_talk(id: int): Option[Problem]
 end
 
 --- One line of the helper of the conversation `attempt` of question `id`. A prompt waits for the answer; an error and a note
---- are shown until the user's next answer; SUCCESS ends the question with polkit's Ok; FAILURE is a wrong password, and a new
+--- are shown until the user's next answer; SUCCESS ends the question with polkit's Ok; FAILURE is a failed attempt, and a new
 --- conversation starts for another try; END (the helper has gone, with its status) leaves the question open with the reason.
 fn talk_event(id: int, attempt: int, tag: string, text: string)
   match find_asked(id)
@@ -314,7 +322,19 @@ fn info_step(s: Step, text: string): Step
   end
 end
 
---- A wrong password: the question is told so and a new conversation starts, unless it was the last try.
+--- Why an attempt failed: the error that the helper gave in it (a finger that was not read in time), else a wrong password when
+--- an answer was being checked. `answer` empties the error, so it is never the one of an earlier answer.
+fn failure_text(a: Asked): string
+  if a.error != "" then
+    a.error
+  elseif a.busy then
+    "the password is wrong"
+  else
+    "the authentication failed"
+  end
+end
+
+--- A failed attempt: the question is told so and a new conversation starts, unless it was the last try.
 fn wrong_password(a: Asked)
   let failures = a.failures + 1
   change(a.id, fn(x) {x with failures = failures} end)
@@ -323,8 +343,10 @@ fn wrong_password(a: Asked)
   else
     stop_raw(a.talk)
     change(a.id, fn(x) {x with talk = -1} end)
-    let _ = open_talk(a.id)
-    set_error(a.id, "the password is wrong")
+    match open_talk(a.id)
+      Some(_) => ()
+      None => set_error(a.id, failure_text(a))
+    end
   end
 end
 
