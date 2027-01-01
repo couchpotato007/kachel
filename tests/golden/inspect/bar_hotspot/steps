@@ -17,6 +17,7 @@ click_pass: inspect --socket {socket} click surface=panel-1 node=#network-hotspo
 type_pass: inspect --socket {socket} type surface=panel-1 text=secret-pass-1
 f_pass_typed: inspect --socket {socket} --json find surface=panel-1 id=network-hotspot-password
 click_start: inspect --socket {socket} click surface=panel-1 node=#network-hotspot-start
+start_state: inspect --socket {socket} --json state.get path=main
 a_start: inspect --socket {socket} clock.advance by=30
 f_form_gone: inspect --socket {socket} --json find surface=panel-1 id=network-hotspot-form
 f_state_starting: inspect --socket {socket} --json find surface=panel-1 id=network-hotspot-state

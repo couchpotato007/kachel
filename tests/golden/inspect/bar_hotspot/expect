@@ -21,4 +21,6 @@ step:f_ends . matches[0].text = "Ends the connection to Home"
 # The adapter wlan2 cannot be an access point: the reason is shown, and no Open button.
 step:f_reason . matches[0].text = "the adapter cannot be an access point"
 step:f_open_wlan2 . matches = []
-
+# Start empties the one state that holds the typed password, so no answer of the inspector has it from then on.
+step:start_state . state.hotspot_pass_text = ""
+step:start_state . state.hotspot_name_text = "Kachel"
