@@ -1941,8 +1941,13 @@ fn left_ifaces(current: [string], removed: [string]): [string]
 end
 
 --- The problem of a PIN that the user typed: 1 to 16 characters of any kind, else the text for the user (`""` when it is valid).
+--- A PIN is 1 to 16 characters, and at most 16 bytes: BlueZ counts bytes.
 fn pin_problem(s: string): string
-  if str.len(s) >= 1 and str.len(s) <= 16 then "" else "a PIN has 1 to 16 characters" end
+  let n = str.len(s)
+  let bytes = dbus.bytes_len(dbus.bytes_of(s))
+  if n < 1 or n > 16 then "a PIN has 1 to 16 characters"
+  elseif bytes > 16 then "the PIN is {bytes} bytes long: at most 16 bytes"
+  else "" end
 end
 
 --- The problem of a passkey that the user typed: 1 to 6 digits, with no sign and no space, else the text for the user (`""`
@@ -2279,4 +2284,10 @@ test "a PIN has 1 to 16 characters, of any kind; a passkey is 1 to 6 digits, and
   assert(passkey_problem(" 12") == "a passkey is up to 6 digits")
   assert(passkey_of("000042") == 42)
   assert(passkey_of("123456") == 123456)
+end
+
+test "a PIN of at most 16 characters is at most 16 bytes too: BlueZ counts bytes, and an umlaut is two"
+  assert(pin_problem("ääääääää") == "")
+  assert(pin_problem("äääääääää") == "the PIN is 18 bytes long: at most 16 bytes")
+  assert(pin_problem("abcdefghijklmnopq") == "a PIN has 1 to 16 characters")
 end

@@ -246,7 +246,7 @@ such a device away. A refusal that comes after BlueZ has answered `Pair` with su
 connected, and `refuse` does nothing.
 
 A pairing code is not secret text: it stands on the other device, the user compares or types it there, and it is good once. A PIN
-is counted in characters (1 to 16), while BlueZ counts bytes. A paired device whose `Trusted` is off gets no service by itself:
+is 1 to 16 characters and at most 16 bytes, since BlueZ counts bytes. A paired device whose `Trusted` is off gets no service by itself:
 nothing in the package connects it, and `set_trusted` gives the trust.
 
 ## Pairings from outside
