@@ -33,6 +33,7 @@ pub enum Native {
     Clipboard(ClipboardOp),
     Lock(LockOp),
     Idle(IdleOp),
+    System(SystemOp),
 }
 
 impl Native {
@@ -255,6 +256,9 @@ pub enum AudioOp {
     /// `set_raw(what, id, value): string`: what to set (0 a volume, 1 a mute with 1.0 or 0.0, 2 the default with 0.0), the id
     /// and the value; the result is `""` or the error.
     Set,
+    /// `spectrum_raw(bands, rate): [float]`: a source, the levels of the bands of the default output, 0.0 to 1.0, low to high
+    /// (ADR 0113, amended for M17, #355). The reader starts with the first reader of the call and stops with the last.
+    Spectrum,
     /// `cards_raw(): ([...], [...])`: the cards with their profiles, and per device its card and its ports (ADR 0113, #330).
     Cards,
     /// `set_route_raw(what, id, other, value): string`: what to set (0 a card's profile, 1 a device's port, 2 a device's balance,
@@ -273,6 +277,32 @@ pub enum BrightnessOp {
     Begin,
     /// `done_raw(name)`: an answer of logind for `name`, whatever it was; the last one reads the displays again.
     Done,
+    /// `ddc_set_raw(name, level, callback)`: an action that asks the external monitor `name` for `level`; the callback runs
+    /// later with (tag, code, text) as the `finish` of the package reads them (tag 0 is refused with the code, 1 is done).
+    Monitor,
+    /// `external_raw(): int`: the state of the rights of the external monitors (0 unknown, 1 ready, 2 no bus, 3 not allowed).
+    External,
+}
+
+/// The operations of `kachel/system` (ADR 0121, #344). Both are sources: `cpu_raw` and `memory_raw` take the interval.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SystemOp {
+    /// `cpu_raw(every: Duration): (bool, float, [float])`: whether a value is there, the load, and the load of each core.
+    Cpu,
+    /// `memory_raw(every: Duration): (bool, int, int, int, int, int)`: whether a value is there, then total, used, available,
+    /// swap total and swap used, in bytes.
+    Memory,
+    /// `graphics_raw(every: Duration)`: the cards, as (name, driver, load is there, load, total is there, total, used is there,
+    /// used), the memory in bytes (ADR 0121, #345).
+    Graphics,
+    /// `temperatures_raw(every: Duration)`: the sensors, as (name, part, celsius, high is there, high, critical is there, critical).
+    Temperatures,
+    /// `fans_raw(every: Duration)`: the fans, as (name, part, rpm).
+    Fans,
+    /// `traffic_raw(every: Duration)`: the adapters, as (name, received bytes per second, sent bytes per second).
+    Traffic,
+    /// `disks_raw(every: Duration)`: the disks, as (mount point, device, file system type, total, used, available), in bytes.
+    Disks,
 }
 
 /// The operations of `kachel/clipboard` (ADR 0115, #292). `Entries` is a source: the history, newest first, as tuples of id, kind
@@ -629,6 +659,7 @@ pub const PACKAGES: &[StdPackage] = &[
     StdPackage { path: "kachel/lock", files: &[("lock.kl", include_str!("../kachel/lock/lock.kl"))] },
     StdPackage { path: "kachel/dbus", files: &[("dbus.kl", include_str!("../kachel/dbus/dbus.kl"))] },
     StdPackage { path: "kachel/power", files: &[("power.kl", include_str!("../kachel/power/power.kl"))] },
+    StdPackage { path: "kachel/region", files: &[("region.kl", include_str!("../kachel/region/region.kl"))] },
     StdPackage {
         path: "kachel/bluetooth",
         files: &[("bluetooth.kl", include_str!("../kachel/bluetooth/bluetooth.kl"))],
@@ -652,6 +683,7 @@ pub const PACKAGES: &[StdPackage] = &[
     StdPackage { path: "kachel/apps", files: &[("apps.kl", include_str!("../kachel/apps/apps.kl"))] },
     StdPackage { path: "kachel/audio", files: &[("audio.kl", include_str!("../kachel/audio/audio.kl"))] },
     StdPackage { path: "kachel/idle", files: &[("idle.kl", include_str!("../kachel/idle/idle.kl"))] },
+    StdPackage { path: "kachel/system", files: &[("system.kl", include_str!("../kachel/system/system.kl"))] },
     StdPackage {
         path: "kachel/clipboard",
         files: &[("clipboard.kl", include_str!("../kachel/clipboard/clipboard.kl"))],
@@ -679,6 +711,62 @@ pub const PACKAGES: &[StdPackage] = &[
 
 /// The intrinsics of all standard packages.
 pub const INTRINSICS: &[Intrinsic] = &[
+    Intrinsic {
+        package: "kachel/system",
+        name: "cpu_raw",
+        signature: "fn(Duration) -> (bool, float, [float])",
+        native: Native::System(SystemOp::Cpu),
+        public: false,
+        doc: "The source of `cpu`: whether the load is there, the load of the processor, and the load of each online core (ADR 0121). A time under 100 ms counts as 100 ms.",
+    },
+    Intrinsic {
+        package: "kachel/system",
+        name: "memory_raw",
+        signature: "fn(Duration) -> (bool, int, int, int, int, int)",
+        native: Native::System(SystemOp::Memory),
+        public: false,
+        doc: "The source of `memory`: whether the memory is there, then total, used, available, swap total and swap used, in bytes (ADR 0121). A time under 100 ms counts as 100 ms.",
+    },
+    Intrinsic {
+        package: "kachel/system",
+        name: "graphics_raw",
+        signature: "fn(Duration) -> [(string, string, bool, float, bool, int, bool, int)]",
+        native: Native::System(SystemOp::Graphics),
+        public: false,
+        doc: "The source of `graphics`: the cards, each as name, driver, whether the load is there and the load, whether the memory total is there and the total, and the same for the used memory (ADR 0121, #345). A time under 100 ms counts as 100 ms.",
+    },
+    Intrinsic {
+        package: "kachel/system",
+        name: "temperatures_raw",
+        signature: "fn(Duration) -> [(string, string, float, bool, float, bool, float)]",
+        native: Native::System(SystemOp::Temperatures),
+        public: false,
+        doc: "The source of `temperatures`: each sensor as name, part, celsius, whether the high limit is there and it, and whether the critical limit is there and it (ADR 0121, #345).",
+    },
+    Intrinsic {
+        package: "kachel/system",
+        name: "fans_raw",
+        signature: "fn(Duration) -> [(string, string, int)]",
+        native: Native::System(SystemOp::Fans),
+        public: false,
+        doc: "The source of `fans`: each fan as name, part and revolutions per minute (ADR 0121, #345). A time under 100 ms counts as 100 ms.",
+    },
+    Intrinsic {
+        package: "kachel/system",
+        name: "traffic_raw",
+        signature: "fn(Duration) -> [(string, float, float)]",
+        native: Native::System(SystemOp::Traffic),
+        public: false,
+        doc: "The source of `traffic`: each adapter as name, received and sent bytes per second; an adapter that is new has none until the next sample (ADR 0121, #345). A time under 100 ms counts as 100 ms.",
+    },
+    Intrinsic {
+        package: "kachel/system",
+        name: "disks_raw",
+        signature: "fn(Duration) -> [(string, string, string, int, int, int)]",
+        native: Native::System(SystemOp::Disks),
+        public: false,
+        doc: "The source of `disks`: each real file system as mount point, device, type, total, used and available bytes (ADR 0121, #345). A time under 100 ms counts as 100 ms.",
+    },
     Intrinsic {
         package: "std/fs",
         name: "read_raw",
@@ -857,6 +945,14 @@ pub const INTRINSICS: &[Intrinsic] = &[
     },
     Intrinsic {
         package: "kachel/audio",
+        name: "spectrum_raw",
+        signature: "fn(int, int) -> [float]",
+        native: Native::Audio(AudioOp::Spectrum),
+        public: false,
+        doc: "The source of `spectrum`: the levels of `bands` bands (4 to 64) of the default output, 0.0 to 1.0, low to high, values a second at `rate` (5 to 60). Zeros while nothing is known.",
+    },
+    Intrinsic {
+        package: "kachel/audio",
         name: "set_route_raw",
         signature: "fn(int, int, int, float) -> string",
         native: Native::Audio(AudioOp::Route),
@@ -973,7 +1069,23 @@ pub const INTRINSICS: &[Intrinsic] = &[
         signature: "fn(string, float) -> (int, int, string, int)",
         native: Native::Brightness(BrightnessOp::Begin),
         public: false,
-        doc: "The start of `set`: tag 0 is refused with the kind (the second value: 3 Refused, 4 NoDisplay, 5 Invalid) and the text, 1 asks logind for the level (the last value), 2 is done already (the fake). Not allowed in a binding or `derived` value (E0510).",
+        doc: "The start of `set`: tag 0 is refused with the kind (the second value: 3 Refused, 4 NoDisplay, 5 Invalid) and the text, 1 asks logind for the level (the last value), 2 is done already (the fake), 3 asks an external monitor (`ddc_set_raw`). Not allowed in a binding or `derived` value (E0510).",
+    },
+    Intrinsic {
+        package: "kachel/brightness",
+        name: "ddc_set_raw",
+        signature: "fn(string, int, fn(int, int, string) -> ()) -> ()",
+        native: Native::Brightness(BrightnessOp::Monitor),
+        public: false,
+        doc: "The action of `set` for an external monitor: the callback runs once, later, with the tag, the kind code and the text of the answer. Not allowed in a binding or `derived` value (E0510).",
+    },
+    Intrinsic {
+        package: "kachel/brightness",
+        name: "external_raw",
+        signature: "fn() -> int",
+        native: Native::Brightness(BrightnessOp::External),
+        public: false,
+        doc: "The state of the rights of the external monitors: 0 unknown, 1 ready, 2 no bus, 3 not allowed.",
     },
     Intrinsic {
         package: "kachel/brightness",

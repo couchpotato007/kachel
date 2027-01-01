@@ -15,7 +15,7 @@ use kachel_rt::subst::{self, Subst};
 use kachel_rt::{self as rt, value_ops, NativeFn, OutOfBounds, Owned, RtCtx, Step, TypeInfo, OK, PANIC};
 use kachel_std::{
     AppsOp, AudioOp, BrightnessOp, CallsOp, ClipboardOp, CoverOp, DbusOp, FsOp, IdleOp, LockOp, NiriOp, PictureOp,
-    PolkitOp, ProcOp, ShellOp, TimeOp,
+    PolkitOp, ProcOp, ShellOp, SystemOp, TimeOp,
 };
 use serde::Serialize;
 use std::borrow::Cow;
@@ -1401,6 +1401,7 @@ impl<'a> Machine<'a> {
                 Native::Brightness(op) => self.brightness_op(*op, words, e.span)?,
                 Native::Clipboard(op) => self.clipboard_op(*op, words, e.span)?,
                 Native::Idle(op) => self.idle_op(*op, words, e.span)?,
+                Native::System(op) => self.system_op(*op, words, e.span)?,
                 Native::Lock(op) => self.lock_op(*op, words, e.span)?,
             };
             owned
@@ -1937,6 +1938,11 @@ impl<'a> Machine<'a> {
     fn idle_op(&mut self, op: IdleOp, args: Vec<Owned>, span: Span) -> Result<Owned, Flow> {
         let caller = self.caller();
         services::idle_op(self, caller, op, args, span).map_err(panic_flow)
+    }
+
+    fn system_op(&mut self, op: SystemOp, args: Vec<Owned>, span: Span) -> Result<Owned, Flow> {
+        let caller = self.caller();
+        services::system_op(self, caller, op, args, span).map_err(panic_flow)
     }
 
     fn lock_op(&mut self, op: LockOp, args: Vec<Owned>, span: Span) -> Result<Owned, Flow> {

@@ -179,6 +179,8 @@ pub(crate) enum Action {
     DbusFake { event: crate::dbus::FakeEvent },
     /// A scripted event of the fake audio happens (`events` of its file, #287): the listing it leaves is sent to the cells.
     AudioFake { event: crate::audio::FakeEvent },
+    /// A frame of the spectrum of `kachel/audio` (ADR 0113, #355): the cells that show its reader get the values.
+    Spectrum(crate::audio::SpectrumFrame),
     /// An update of the watch `id` of `kachel/dbus` (#263): a source's cell is written, or the handler of `on_signal` is
     /// called. It is not a timer.
     DbusUpdate { id: u64, update: crate::dbus::Update },
@@ -203,10 +205,24 @@ pub(crate) enum Action {
     /// carries no value (#288): the handler reads `audio.latest()`, so an older listing that waits in the channel cannot
     /// bring an old value back.
     Audio,
+    /// A scripted event of the fake system happens (`events` of its file, ADR 0121): its values change; the ticks see them.
+    SystemFake { event: crate::system::FakeEvent },
+    /// The timer of a fake measurement of `key` is due: it takes the fake's sample and schedules the next (ADR 0121).
+    SystemTick { key: crate::system::Key },
+    /// A value of the thread of `kachel/system` (ADR 0121, #344): the cells that show the measurement get it when it is new.
+    System { key: crate::system::Key, value: crate::system::Value },
     /// A scripted event of the fake brightness happens (`events` of its file, ADR 0114): the listing it leaves is written.
     BrightnessFake { event: crate::brightness::FakeEvent },
     /// The kernel's socket of `kachel/brightness` has something to read (a backlight event, ADR 0114). It is not a timer.
     Brightness,
+    /// A worker of an external monitor of `kachel/brightness` answered (ADR 0114 as amended for M17, #350).
+    Monitor(crate::brightness::monitors::Reply),
+    /// The timer of a fake monitor of `kachel/brightness` is due: its job is done (#350, on the timers of the loop, no thread).
+    MonitorTick { id: u64 },
+    /// The scan of the external monitors is due: the DRM events of one second are joined into it.
+    MonitorScan,
+    /// Callers of `set` of external monitors are answered (a set that could not wait for its monitor).
+    MonitorAnswers(Vec<crate::brightness::monitors::Answered>),
     /// The timer of the idle watch of `ms` (ADR 0118): the user is idle for it when it is due. It is not a source's timer.
     IdleTimer { ms: u64 },
     /// A scripted input of the fake idle happens (`input_ms` of its file, #311): every watch is active again.
@@ -339,6 +355,8 @@ pub(crate) struct Sched {
     pub(crate) audio: crate::audio::Service,
     /// The service of `kachel/brightness` (ADR 0114, #291): its backend, the open sets, and the cells that show the listing.
     pub(crate) brightness: crate::brightness::Service,
+    /// The service of `kachel/system` (ADR 0121, #344): its backend, the measurements, and the cells that show them.
+    pub(crate) system: crate::system::Service,
     /// The service of `kachel/clipboard` (ADR 0115, #292): its backend, the history, and the cells that show it.
     pub(crate) clipboard: crate::clipboard::Service,
     /// The service of `kachel/idle` (ADR 0118, #311): its backend and the watches with their cells.
@@ -513,6 +531,15 @@ impl Sched {
                 }
             })
             .expect("the event loop accepts the channel of the programs");
+        let (system_answers, answered_system) = channel::channel::<(crate::system::Key, crate::system::Value)>();
+        let posted = Rc::clone(&queue);
+        handle
+            .insert_source(answered_system, move |event, _, _| {
+                if let channel::Event::Msg((key, value)) = event {
+                    posted.borrow_mut().push_back((None, Action::System { key, value }));
+                }
+            })
+            .expect("the event loop accepts the channel of the system");
         let (audio_listings, answered_audio) = channel::channel::<crate::audio::Listing>();
         let posted = Rc::clone(&queue);
         handle
@@ -522,6 +549,31 @@ impl Sched {
                 }
             })
             .expect("the event loop accepts the channel of the audio");
+        let (monitor_replies, answered_monitors) = channel::channel::<crate::brightness::monitors::Reply>();
+        let posted = Rc::clone(&queue);
+        handle
+            .insert_source(answered_monitors, move |event, _, _| {
+                if let channel::Event::Msg(reply) = event {
+                    posted.borrow_mut().push_back((None, Action::Monitor(reply)));
+                }
+            })
+            .expect("the event loop accepts the channel of the external monitors");
+        // The workers of the external monitors send through this sink (a mutex makes it shareable between threads).
+        let monitor_replies = std::sync::Mutex::new(monitor_replies);
+        let monitor_sink = crate::brightness::monitors::Sink(Arc::new(move |reply| {
+            if let Ok(tx) = monitor_replies.lock() {
+                let _ = tx.send(reply);
+            }
+        }));
+        let (spectrum_frames, answered_spectrum) = channel::channel::<crate::audio::SpectrumFrame>();
+        let posted = Rc::clone(&queue);
+        handle
+            .insert_source(answered_spectrum, move |event, _, _| {
+                if let channel::Event::Msg(frame) = event {
+                    posted.borrow_mut().push_back((None, Action::Spectrum(frame)));
+                }
+            })
+            .expect("the event loop accepts the channel of the spectrum");
         let (cover_answers, answered_covers) = channel::channel::<covers::Answer>();
         let posted = Rc::clone(&queue);
         handle
@@ -608,8 +660,17 @@ impl Sched {
                     crate::icons::headless(),
                 )
             },
-            audio: crate::audio::Service::new(audio_listings, crate::icons::headless()),
-            brightness: crate::brightness::Service::new(),
+            audio: {
+                let mut audio = crate::audio::Service::new(audio_listings, crate::icons::headless());
+                audio.set_spectrum_sender(spectrum_frames);
+                audio
+            },
+            brightness: {
+                let mut service = crate::brightness::Service::new();
+                service.set_sink(monitor_sink);
+                service
+            },
+            system: crate::system::Service::new(system_answers),
             clipboard: crate::clipboard::Service::new(clipboard_previews, clipboard_reports),
             idle: crate::idle::Service::with_reports(idle_reports),
             idle_sweep_pending: false,
@@ -644,6 +705,14 @@ impl Sched {
         let due = self.now_ms().saturating_add(event.after_ms.max(0));
         let delay = event.after_ms;
         let id = self.schedule(delay, Action::AudioFake { event });
+        self.scripted_due.insert(id, due);
+    }
+
+    /// Schedules an event of the fake system's script, and remembers its due time (see `scripted_due`).
+    pub(crate) fn schedule_system(&mut self, event: crate::system::FakeEvent) {
+        let due = self.now_ms().saturating_add(event.after_ms.max(0));
+        let delay = event.after_ms;
+        let id = self.schedule(delay, Action::SystemFake { event });
         self.scripted_due.insert(id, due);
     }
 
@@ -714,7 +783,9 @@ impl Sched {
     /// Starts `kachel/brightness` at its first use (ADR 0114): the displays are read, and the kernel's socket is watched by the
     /// loop. Its readable events queue `Action::Brightness`, which reads the socket. Nothing is started again.
     pub(crate) fn brightness_start(&mut self) {
-        let Some(fd) = self.brightness.ensure_started() else {
+        let fd = self.brightness.ensure_started();
+        self.schedule_monitor_ticks();
+        let Some(fd) = fd else {
             return;
         };
         let queue = Rc::clone(&self.queue);
@@ -723,6 +794,14 @@ impl Sched {
             queue.borrow_mut().push_back((None, Action::Brightness));
             Ok(calloop::PostAction::Continue)
         });
+    }
+
+    /// Schedules the timers that the fake monitors of `kachel/brightness` need: a job is done when its timer is due (ADR 0114 as
+    /// amended for M17). A timer of a monitor that has left does nothing.
+    pub(crate) fn schedule_monitor_ticks(&mut self) {
+        for (delay, id) in self.brightness.take_ticks() {
+            self.schedule(delay.max(0), Action::MonitorTick { id });
+        }
     }
 
     /// Schedules a scripted event of the fake niri, and remembers its due time (see `scripted_due`).
@@ -1179,6 +1258,8 @@ impl Sched {
         self.apps.release(cells);
         self.audio.release(cells);
         self.brightness.release(cells);
+        let ended = self.system.release(cells);
+        self.cancel_where(|action| matches!(action, Action::SystemTick { key } if ended.contains(key)));
         self.clipboard.release(cells);
         let ended = self.idle.release(cells);
         self.cancel_where(|action| matches!(action, Action::IdleTimer { ms } if ended.contains(ms)));
@@ -1326,6 +1407,10 @@ pub struct ServiceFakes {
     pub real_idle: bool,
     /// The checker of `kachel lock` (ADR 0117, #307): `--fake lock=FILE`. None outside the lock.
     pub lock: Option<crate::lock::Fake>,
+    /// The backend of `kachel/system` (ADR 0121, #344): the fake of `--fake system=FILE`, or none.
+    pub system: crate::system::Backend,
+    /// A run that connects to the real services: the thread reads `/proc` at the first use of the package.
+    pub real_system: bool,
 }
 
 impl From<Option<FakeNiri>> for ServiceFakes {
@@ -1445,6 +1530,15 @@ impl<'a> Runtime<'a> {
             _ => Vec::new(),
         };
         sched.brightness.set_backend(brightness);
+        let mut system = fakes.system;
+        if matches!(system, crate::system::Backend::None) && fakes.real_system {
+            system = crate::system::Backend::Real(crate::system::Real::new());
+        }
+        let system_events = match &mut system {
+            crate::system::Backend::Fake(fake) => std::mem::take(&mut fake.events),
+            _ => Vec::new(),
+        };
+        sched.system.set_backend(system);
         // The history of `kachel/clipboard` starts with the program's use of the package (ADR 0115): a fake's entries are
         // recorded in their order when the run starts, and its events are scheduled.
         let uses_clipboard = program.uses_clipboard();
@@ -1500,6 +1594,9 @@ impl<'a> Runtime<'a> {
         }
         for event in brightness_events {
             sched.schedule_brightness(event);
+        }
+        for event in system_events {
+            sched.schedule_system(event);
         }
         for event in clipboard_events {
             sched.schedule_clipboard(event);
@@ -1894,6 +1991,24 @@ impl<'a> Runtime<'a> {
             })
             .collect();
         let brightness = sched.brightness.carry(brightness_events);
+        let mut waiting: Vec<(i64, crate::system::FakeEvent)> = sched
+            .scripted_due
+            .iter()
+            .filter(|(id, _)| sched.pending.contains_key(id))
+            .filter_map(|(id, due)| match &sched.pending[id].action {
+                Action::SystemFake { event } => Some((*due, event.clone())),
+                _ => None,
+            })
+            .collect();
+        waiting.sort_by_key(|(due, _)| *due);
+        let system_events = waiting
+            .into_iter()
+            .map(|(due, mut event)| {
+                event.after_ms = (due - now).max(0);
+                event
+            })
+            .collect();
+        let system = sched.system.carry(system_events);
         let mut waiting: Vec<(i64, crate::clipboard::FakeEvent)> = sched
             .scripted_due
             .iter()
@@ -1942,6 +2057,8 @@ impl<'a> Runtime<'a> {
                 real_audio: false,
                 brightness,
                 real_brightness: false,
+                system,
+                real_system: false,
                 clipboard,
                 real_clipboard: false,
                 clipboard_history,
@@ -2412,7 +2529,9 @@ impl<'a> Runtime<'a> {
                     if let Some(listing) = listing {
                         self.audio_answer(listing);
                     }
+                    self.spectrum_fake_answer();
                 }
+                Action::Spectrum(frame) => self.spectrum_answer(frame),
                 Action::DbusUpdate { id, update } => self.dbus_update(id, update),
                 Action::DbusCalled { bus, token, call } => self.dbus_called(bus, token, call),
                 Action::DbusUnreachable { bus, message } => {
@@ -2443,18 +2562,84 @@ impl<'a> Runtime<'a> {
                     let latest = self.sched.borrow().audio.latest();
                     self.audio_answer(latest);
                 }
+                Action::SystemFake { event } => {
+                    self.sched.borrow_mut().system.fake_event(&event);
+                }
+                Action::SystemTick { key } => {
+                    let tick = self.sched.borrow_mut().system.fake_tick(key);
+                    if let Some(tick) = tick {
+                        if let Some((cells, value)) = tick.changed {
+                            let owned = crate::services::system_value(&value);
+                            for cell in cells {
+                                self.session.write(cell, owned.clone());
+                            }
+                        }
+                        self.sched.borrow_mut().schedule(tick.delay, Action::SystemTick { key });
+                    }
+                }
+                Action::System { key, value } => {
+                    let cells = self.sched.borrow_mut().system.answer(key, value.clone());
+                    let owned = crate::services::system_value(&value);
+                    for cell in cells {
+                        self.session.write(cell, owned.clone());
+                    }
+                }
                 Action::BrightnessFake { event } => {
-                    let changed = self.sched.borrow_mut().brightness.fake_event(&event);
+                    let (changed, answered) = self.sched.borrow_mut().brightness.fake_event(&event);
                     if let Some(listing) = changed {
                         self.brightness_answer(listing);
                     }
+                    self.monitor_answers(answered);
+                    self.sched.borrow_mut().schedule_monitor_ticks();
                 }
                 Action::Brightness => {
-                    let changed = self.sched.borrow_mut().brightness.on_wake();
+                    let (changed, scan) = self.sched.borrow_mut().brightness.on_wake();
                     if let Some(listing) = changed {
                         self.brightness_answer(listing);
                     }
+                    if scan {
+                        self.brightness_scan_soon();
+                    }
                 }
+                // A worker of an external monitor answered: its callers are answered, and the listing is written.
+                Action::Monitor(reply) => {
+                    let (answered, changed) = {
+                        let mut sched = self.sched.borrow_mut();
+                        let answered = sched.brightness.reply(reply);
+                        (answered, sched.brightness.refresh())
+                    };
+                    if let Some(listing) = changed {
+                        self.brightness_answer(listing);
+                    }
+                    self.monitor_answers(answered);
+                    self.sched.borrow_mut().schedule_monitor_ticks();
+                }
+                Action::MonitorTick { id } => {
+                    let (answered, changed) = {
+                        let mut sched = self.sched.borrow_mut();
+                        let answered = sched.brightness.tick(id);
+                        (answered, sched.brightness.refresh())
+                    };
+                    if let Some(listing) = changed {
+                        self.brightness_answer(listing);
+                    }
+                    self.monitor_answers(answered);
+                    self.sched.borrow_mut().schedule_monitor_ticks();
+                }
+                // The join of the DRM events (one second, ADR 0114 as amended for M17): the monitors are read again.
+                Action::MonitorScan => {
+                    let (answered, changed) = {
+                        let mut sched = self.sched.borrow_mut();
+                        let answered = sched.brightness.scan_due();
+                        (answered, sched.brightness.refresh())
+                    };
+                    if let Some(listing) = changed {
+                        self.brightness_answer(listing);
+                    }
+                    self.monitor_answers(answered);
+                    self.sched.borrow_mut().schedule_monitor_ticks();
+                }
+                Action::MonitorAnswers(answered) => self.monitor_answers(answered),
                 Action::LockWake => {
                     let polled = self.sched.borrow_mut().lock.poll();
                     if let Some((callback, span)) = polled {
@@ -2651,6 +2836,45 @@ impl<'a> Runtime<'a> {
             for cell in card_cells {
                 self.session.write(cell, crate::services::cards_value(&listing));
             }
+        }
+    }
+
+    /// Runs the callbacks of the answered sets of external monitors: `(tag, code, text)`, as `finish` of the package reads them.
+    fn monitor_answers(&mut self, answered: Vec<crate::brightness::monitors::Answered>) {
+        for answer in answered {
+            let args = vec![
+                crate::words::owned_int(answer.tag),
+                crate::words::owned_int(answer.code),
+                crate::words::owned_str(&answer.text),
+            ];
+            let span = answer.caller.span;
+            if let Err(panic) = self.session.call_closure(ROOT_OWNER, &answer.caller.callback, args, span) {
+                self.sched.borrow_mut().panics.push(panic);
+            }
+        }
+    }
+
+    /// A DRM event: the scan runs one second later, unless one is already due (the events of one second are joined).
+    fn brightness_scan_soon(&mut self) {
+        let due = self.sched.borrow_mut().brightness.want_scan();
+        if due {
+            self.sched.borrow_mut().schedule(1000, Action::MonitorScan);
+        }
+    }
+
+    /// A frame of the spectrum: every cell that shows its reader gets the values (#355).
+    fn spectrum_answer(&mut self, frame: crate::audio::SpectrumFrame) {
+        let cells = self.sched.borrow().audio.spectrum_cells_of(frame.key);
+        for cell in cells {
+            self.session.write(cell, crate::services::spectrum_value(&frame.values));
+        }
+    }
+
+    /// After a scripted event of the fake: the cells that show its spectrum get the values of its tones now (#355).
+    fn spectrum_fake_answer(&mut self) {
+        let cells = self.sched.borrow().audio.fake_spectrum();
+        for (cell, values) in cells {
+            self.session.write(cell, crate::services::spectrum_value(&values));
         }
     }
 

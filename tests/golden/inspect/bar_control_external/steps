@@ -1,0 +1,15 @@
+# The control center of the sample bar (`examples/bar`) with an external monitor: `ddc:DP-1` is the output of the focused
+# workspace (niri fake: DP-1), so the brightness line of the panel is its monitor, not the backlight (#350, ADR 0114).
+# A drag on the line sets the monitor; the backlight and the log show which display was written.
+ready: inspect --socket {socket} --json wait
+t0: inspect --socket {socket} --json tree surface=bar-DP-1
+open_battery: inspect --socket {socket} click surface=bar-DP-1 node=#battery-button
+a_open: inspect --socket {socket} clock.advance by=300
+opened: inspect --socket {socket} --json tree surface=panel-1
+drag_down: inspect --socket {socket} pointer surface=panel-1 x=162 y=235 action=down
+drag_move: inspect --socket {socket} pointer surface=panel-1 x=186 y=235 action=move
+drag_up: inspect --socket {socket} pointer surface=panel-1 x=186 y=235 action=up
+a_drag: inspect --socket {socket} clock.advance by=100
+drag_done: inspect --socket {socket} --json tree surface=panel-1
+# The fake log: the drag's writes go to `ddc:DP-1`, and the backlight is not written.
+log: inspect --socket {socket} --json fake.log service=brightness

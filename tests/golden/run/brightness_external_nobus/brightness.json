@@ -1,0 +1,6 @@
+{
+ "external": "nobus",
+ "displays": [
+  {"name": "intel_backlight", "brightness": 400, "max": 1000, "output": "eDP-1"}
+ ]
+}

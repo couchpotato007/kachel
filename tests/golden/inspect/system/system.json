@@ -1,0 +1,15 @@
+{
+ "cpu": {"load": 0.25, "cores": [0.5, 0.0]},
+ "memory": {"total": 1000, "used": 400, "available": 600, "swap_total": 100, "swap_used": 10},
+ "graphics": [{"name": "AMD graphics 0", "driver": "amdgpu", "load": 0.25, "memory_total": 1000, "memory_used": 100}],
+ "temperatures": [{"name": "Processor", "part": "processor", "celsius": 61.5, "high": 70.0}, {"name": "SSD", "part": "disk", "celsius": 38.0}],
+ "fans": [{"name": "Fan 1", "part": "board", "rpm": 900}],
+ "traffic": [{"adapter": "wlan0", "received": 1500.0, "sent": 250.0}],
+ "disks": [{"path": "/", "device": "/dev/nvme0n1p2", "kind": "ext4", "total": 1000, "used": 400, "available": 600}],
+ "events": [
+  {"after_ms": 350, "cpu": {"load": 0.75, "cores": [1.0, 0.5]}, "traffic": [{"adapter": "wlan0", "received": 3000.0, "sent": 500.0}]},
+  {"after_ms": 550, "cpu": null, "memory": {"total": 1000, "used": 800, "available": 200, "swap_total": 100, "swap_used": 10},
+   "graphics": [{"name": "AMD graphics 0", "driver": "amdgpu", "load": 0.75, "memory_total": 1000, "memory_used": 800}],
+   "fans": [], "disks": null}
+ ]
+}

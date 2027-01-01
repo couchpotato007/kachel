@@ -282,6 +282,80 @@ output does; a fake bus, no bus and a headless run never start nmcli); the packa
 Not checked on real hardware: a WireGuard tunnel, an OpenVPN connection with its plugin, and a password question of a VPN.
 Status: proposed (decided by Claude, for review).
 
+## Built (#344)
+Status: proposed (decided by Claude, for review).
+- **`kachel/system` is two sources, `cpu(every)` and `memory(every)`**, returning `Cpu` (`load` and `cores`, 0.0 to 1.0) and `Memory` (bytes; `used` is
+  `MemTotal - MemAvailable`, `swap_used` is `SwapTotal - SwapFree`). Files: `kachel/system/system.kl`, the native side in `kachel-ir/src/system`.
+- **No `start` and no `available()`.** The pattern of the services does not fit a reading: it has no bus that can be absent. A source opens by its first
+  reader, and None says that there is nothing: no backend (a headless run without `--fake system=FILE`), a missing or broken file.
+- **Measurements are shared by key** (kind and interval; an interval under 100 ms counts as 100 ms). Two readers with one interval read the same samples; another
+  interval has its own previous sample, so each load is over its own interval.
+- **One thread, only while a reader is there.** It starts at the first reader, sleeps on a condition variable until the next sample is due, and ends when no key is
+  wanted or its run is gone (a hot reload). The event loop gets `(key, value)` from a channel and writes the cells only when the value differs from the one shown.
+- **The processor's samples.** None until two samples exist; the second comes after the interval or 250 ms, whichever is shorter, then the interval. A failed read, a
+  counter that ran backwards (a suspend) or a change in the number of cores starts the processor again, so that sample is None. A load is clamped to 0.0 to 1.0.
+  `iowait` counts as idle; `guest` is already inside `user`. The memory has its value with the first sample.
+- **The fake**: `--fake system=FILE` has `cpu` and `memory` with scripted events as `--fake brightness=FILE` has them. The readers see the values at their own
+  interval under the fake clock, and the first sample of a fake reader comes when it opens (the 250 ms rule is for the kernel's counters only). A reload keeps the
+  values and the waiting events. `KACHEL_PROC_DIR=PATH` names the stand-in for `/proc` (`stat`, `meminfo`).
+- **The real reading is the default of a run that is not headless**, like the other real services. A headless run without a fake gives None; `--real`
+  takes no `system` (its message lists the services and is an expectation of the golden cases).
+- **Diagnostics**: none is new. A broken `/proc` gives None without output; the fake file uses E0513, as the brightness file does.
+- **Decided by Claude, for review**: the bar's line "CPU 12 %  RAM 41 %" is `ControlLoad` in its own part of `examples/bar/control.kl` and reads the sources
+  only while the control panel is open (it is built with the panel).
+- **Cost (measured)**: a release build of `kachel-cli`, one headless run of a bar that reads `cpu(1s)` and `memory(1s)`, for 30 s: 5 ticks of CPU (utime 1,
+  stime 4; 50 ms, about 0.2 % of a core). The same run without any reader: 0 ticks. One measurement, with the startup of the run inside it. The
+  run used the real reading through a switch that only the measuring build had; a run that is not headless takes the same path.
+- **Tests**: `kachel-ir` units in `system::reading` (the two files, loads, counter resets, broken values), `system::series` (None until two samples, the
+  250 ms gap, a value only when it changes, a failed read), `system::fake` (the file and its checks), `system::service` (the thread reads a stand-in
+  directory and its changes; no reader, no read; a reader starts the thread and its end stops it; a key is shared by its interval). Golden `inspect/system`
+  (a fake with two intervals, a null, a change of memory) on both backends.
+- **Not checked on real hardware**: the processor's load against `top` on a machine that suspends, and a real bar with the panel open for a long time.
+
+## Built (#345)
+Status: proposed (decided by Claude, for review).
+- **Five more sources, the same pattern**: `graphics(every)`, `temperatures(every)`, `fans(every)`, `traffic(every)` and `disks(every)`. Each is an
+  array (empty when there is nothing), keyed by kind and interval, measured only while a reader is there. The records are in `kachel/system/system.kl`:
+  `Graphics` (`load` and the memory as options: what the driver does not tell is None), `Temperature` (`name`, `part`, `celsius`, `high`, `critical`),
+  `Fan`, `Traffic` (bytes per second) and `Disk` (`path`, `device`, `kind`, `total`, `used`, `available`).
+- **Sources**: `/sys/class/drm/cardN/device` (`vendor`, `device`, the driver from the link `driver`, `gpu_busy_percent` and `mem_info_vram_*` of amdgpu);
+  `/sys/class/hwmon/*` (`name`, `tempN_input`/`_label`/`_max`/`_crit`, `fanN_input`/`_label`); `/proc/net/dev` without `lo`, rates from the difference of two
+  samples over their real time; `/proc/self/mountinfo` with `statvfs`. `KACHEL_SYS_DIR=PATH` names the stand-in for `/sys` next to `KACHEL_PROC_DIR`.
+- **A sleeping card is not woken**: `power/runtime_status` is read first on every sample; `suspended` gives None for load and memory, and the sensors of
+  the card (hwmon) leave the lists. amdgpu wakes its card for both (`amdgpu_pm.c` of Linux 6.12, `pm_runtime_get_sync`). A card that is awake when the
+  reading starts may stay awake while somebody reads it, as each reading counts as use; so these sources belong in a panel, not in a bar that always shows.
+- **Names and parts**: a small table in Rust (`k10temp Tctl` and `coretemp Package id N` → Processor; `amdgpu edge/junction/mem` → Graphics, Graphics hot spot,
+  Graphics memory; `nvme Composite` → SSD); else the label, else the driver. `part` is a word of the fixed set (`PARTS` in `sensors.rs`). A graphics card's name is
+  the device's name from `pci.ids` (its bracketed marketing name) when the file is there, else the vendor's name, with the card number when there are two.
+  Two of one name get a number each.
+- **Values that cannot be true are left out**: a temperature below -50 or above 200 degrees, and exactly 0 degrees (a sensor that reports nothing); a limit that
+  is impossible is None. A fan with a negative speed is left out; a fan without a label is "Fan N".
+- **Traffic**: the list holds the adapters that have a rate in this sample. A new adapter, or one whose counter went back, has none until the next sample; an
+  adapter that is gone leaves the list. The time between two samples is the real time (seconds since the first sample of the program).
+- **Disks**: a device under `/dev/`, a zfs or btrfs pool and a network file system (nfs, nfs4, cifs, smb3) are disks; tmpfs, overlays, images (squashfs, erofs,
+  iso9660), fuse and `/nix/store` are not. A device mounted twice is one disk at its shortest path. Each `statvfs` runs on a worker of its own; one reading waits one second in all for the answers,
+  and a mount whose call still runs is not asked again (a busy set shared by the readings). The disks have a thread of their own, so a hung network disk holds
+  up neither the other kinds nor the end of the program (the process exits without joining it). The blocking case is a unit test with an injected call.
+- **Intel has no load**: i915 and xe give no busy value of the whole card in sysfs. `/proc/<pid>/fdinfo` has the use per client (`drm-engine-*`, `drm-total-*`,
+  `Documentation/gpu/drm-usage-stats.rst`), which a user reads only for the own processes. The counters of the whole card are perf events, and measuring the
+  whole system needs `perf_event_paranoid` at 0 or below, or `CAP_PERFMON` (`Documentation/admin-guide/perf-security.rst`). The `mem_info_vram_*` files are
+  amdgpu's. Hence load and memory are None for Intel. i915 and xe have hwmon temperatures and fans on some cards (`sysfs-driver-intel-{i915,xe}-hwmon`), shown
+  as sensors of the part `graphics`. NVIDIA's driver is not asked, nothing is started. Checked in the kernel's documents, not on an Intel card.
+- **Fake**: `--fake system=FILE` has the five lists with scripted events; a list that an event names replaces the whole list, `null` clears it. The file is
+  checked as a whole (E0513): a part outside the set, a load outside 0.0 to 1.0, a temperature outside -50 to 200, used above total.
+- **Bar**: the control panel shows "GPU … %  disk … %" in the Sound row, beside "CPU … RAM …" (`ControlDevices` in `examples/bar/control.kl`, read only while the
+  panel is open). Decided by Claude, for review.
+- **Cost (measured with `q.py --alone`, release build)**: 30 s of a headless run with real readers, all seven kinds at 1 s: 68 ms of CPU (user 37 ms, system 31 ms),
+  against 12 ms for the same bar without a reader. The measuring build had a temporary switch that a headless run does not have (`--real system` is refused,
+  as the golden case expects); the switch was removed again before the commit.
+- **Tests**: `kachel-ir` units in `system::graphics` (names, cards on a stand-in `sys`, a sleeping card, an Intel card, impossible values), `system::sensors`
+  (the table, parts, limits, impossible values, fans, duplicate names), `system::traffic` (parsing, rates, new and gone adapters), `system::disks` (mount table,
+  escapes, a hung call with an injected function, the busy set, `statvfs` of `/`), `system::series` and `system::fake` (the lists, events, checks), and
+  `system::service` (a disks reader gets the stand-in mount table). Golden `inspect/system`: the fake's lists with readers at 100 ms and 1 s, the events, on both
+  backends. The guide `docs/guides/system.md` has a check block that `doc_examples` runs.
+- **Not checked on real hardware**: the graphics of a desktop with two AMD cards, the temperatures and fans of the user's boards, the traffic of a Wi-Fi adapter
+  that sleeps, a network disk that hangs.
+
 ## Settled for M17 (decided by the user in the grilling session of 2027-01-01)
 - **Language and formats are shown, not changed.** This takes back a part of point 7. The time zone and the network time can be changed where the system allows it.
 - **Another polkit agent is not pushed out.** A session has one agent; when there is one already, the package says so as a `Kind` of its own.
@@ -331,3 +405,41 @@ Status: proposed (decided by Claude, for review).
   connection. The open question of the old run is answered by the runtime with one error, as for the network agent.
 - **Left out:** the real helper (not run here); the typed password in the golden (`type`, secret dots); the choice of accounts
   (#352); the answer of the dialog's own buttons in a golden (the integration test does them).
+
+## Built (#353)
+Status: proposed (decided by Claude, for review)
+
+- **`kachel/region`** is the package for the time zone, the network time and the language (systemd's `timedate1` and `locale1`
+  over `kachel/dbus`, the system bus). It follows the pattern of a service (above): `start()`, `available()`, `Problem` with
+  `Kind`, an action with a callback that runs exactly once.
+- **The values are kept, not read by a property source.** `dbus.property` does not start a service, and it goes to `None` while
+  the service is idle. The package reads with `GetAll` (a call, which starts the service on demand) and keeps the values in
+  states. `available()` is true once timedate1 answered, and stays so when the service stops.
+- **`NTPSynchronized` is read again** at `start`, after a set, and at each `PropertiesChanged` of timedate1 or locale1: it sends
+  no change signal of its own.
+- **A zone that the configuration fixes is known before a call.** On NixOS the zone is set by `time.timeZone`, and the next
+  activation puts the configured zone back, so a change that `SetTimezone` accepts is undone. NixOS writes `FILE.mode` beside each
+  `environment.etc` file that is not a plain link (`nixos/modules/system/etc/etc.nix`); `/etc/localtime` is one. The package looks
+  once, at `start`, for `/etc/static/localtime.mode`. If it exists, `zone_fixed()` gives the reason, and `set_zone` answers
+  `Fixed` without a call, before any question to the user.
+- **The refusals that say the system fixes a value are `Fixed`** (not worked around): a read-only file system (`Read-only file
+  system`, the write of the zone link fails on an immutable `/etc`), `NTP not supported` (systemd's `SetNTP` without an NTP unit),
+  and `not supported on NixOS` (older systems). A network time whose `CanNTP` is false is `Fixed` without a call, once timedate1
+  has answered.
+- **Where this was read.** systemd's `src/timedate/timedated.c` (`SetTimezone` refuses an unknown zone with `INVALID_ARGS`,
+  "Invalid or not installed time zone"; a write failure is "Failed to set time zone: %m"; `SetNTP` refuses with "NTP not
+  supported"; polkit actions `org.freedesktop.timedate1.set-timezone` and `.set-ntp`). NixOS: the `FILE.mode` marker in
+  `nixos/modules/system/etc/etc.nix` and the absence of the old systemd patch, as checked in nixpkgs master with systemd 262 (the
+  coordinator's check, in `.agent-notes/wo-353b.md`). NOT checked here: the exact text of a real NixOS refusal, and any real
+  change: no real `timedate1`, `locale1`, `timedatectl` or `localectl` was reached on this machine, and nothing was checked on
+  real hardware.
+- **The clock follows** (#338): the private-bus test `crates/kachel-cli/tests/region.rs` has a stand-in of timedate1 and locale1 on
+  a private bus. The program sets the zone, the call reaches the stand-in, and the test then plays systemd: it points the system's zone link (`KACHEL_LOCALTIME`) at the new zone, changes the property and announces
+  `PropertiesChanged`; the clock text and `region.zone()` follow.
+- **Tests.** Golden cases on the fake bus (`run/region`, `run/region_fixed`, `run/region_refused`, `run/region_absent`), with
+  `--fake fs=` for the NixOS marker (present, or absent as in `plain/`); the package's own `test` blocks check the parsing of the
+  locale entries and the refusal texts.
+- **The bar** shows the zone and whether the network time is on, in the date tooltip of the clock (below the date, only while the
+  pointer is over the clock, and only when timedate1 answers). The sample bar calls `region.start()` in `main`.
+- **A diagnostic**: no new code; `Problem` texts only, as in #317 and #322.
+- **Not decided here**: a settings page with the zone list, and setting the language or the formats (both are out of scope).

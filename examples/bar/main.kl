@@ -9,6 +9,7 @@ import "kachel/bluetooth"
 import "flight"
 import "kachel/network"
 import "kachel/power"
+import "kachel/region"
 import "warnings"
 import "session"
 import "settings"
@@ -46,6 +47,7 @@ pub fn main()
   tray.start()
   media.start()
   power.start()
+  region.start()
   -- The lid and the power key (#319, `switches.kl`): the settings say whether the bar takes the switches of logind.
   switches_start()
   warnings.start()
