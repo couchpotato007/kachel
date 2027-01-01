@@ -543,8 +543,9 @@ quiet colour below it. The user name stays while the line is open; the password 
 The computer can share one Wi-Fi adapter as an access point with a password: `hotspot_ability(adapter)` tells whether it can, and
 `open_hotspot(adapter, {name, password, band}, cb)` starts it. `adapter` is the adapter's id (`""` for the first Wi-Fi adapter).
 `hotspot()` is the hotspot: the one that is on or starting, else the saved one, with `{id, adapter, name, band, on, starting}`.
-`close_hotspot(cb)` ends it; the saved connection stays. `hotspot_bands(adapter)` lists `Any`, `Ghz2` and `Ghz5` for the bands the
-adapter names.
+`close_hotspot(cb)` ends it; the saved connection stays. A join on the adapter of an open hotspot ends the hotspot too:
+NetworkManager deactivates it for the new connection of that device, and its saved connection stays (not checked on real hardware).
+`hotspot_bands(adapter)` lists `Any`, `Ghz2` and `Ghz5` for the bands the adapter names.
 
 `hotspot_ability` gives `Able`, `EndsWifi(name)` (it can, but the adapter is on the Wi-Fi network `name`, which ends: one radio does one
 role), or `Unable(reason)` with the reason as one line. It reads only and sends nothing. Before the adapter and the permission are read
