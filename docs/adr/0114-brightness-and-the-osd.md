@@ -83,3 +83,32 @@ Status of the points below: proposed (decided by Claude, for review).
   display nothing changes, and the OSD is unchanged.
 - **Not in this ticket:** external monitors (DDC/CI, #350). `TimedOut` has no test, since it needs a logind that does not answer within 10 s.
 
+
+## Built (#350): external monitors over DDC/CI
+
+Status of the points below: proposed (decided by Claude, for review).
+
+- **The list.** `displays()` gets the external monitors after the backlights, sorted by connector. A monitor has `name` `ddc:CONNECTOR` (`ddc:DP-1`),
+  `output` the connector, `levels` the maximum that the monitor tells (VCP 0x10) and `value` its level over it. Two monitors of one model are told apart by the connector.
+- **The bus.** For each connected connector that is not internal: its `ddc` link (to `.../i2c-N`), else a directory `i2c-N` below it. The device is
+  `/dev/i2c-N` (`KACHEL_I2C_DIR` replaces `/dev` for the tests). The EDID is never read.
+- **The protocol** (`brightness/ddc.rs`): `I2C_SLAVE` 0x37; a get writes `51 82 01 10 CHK`, waits 40 ms, and reads eleven bytes (the checksum from 0x50, the
+  result code, the maximum and the current value); a set writes `51 84 03 10 HI LO CHK` and pauses 50 ms. Requests are checked from 0x6E. A get is tried three times.
+  The bus is a trait, so the protocol is tested against a stand-in: answers, a wrong checksum, silence, "unsupported", a slow monitor.
+- **One worker per monitor** (`brightness/monitors.rs`): its reads and writes run one after the other on its own thread, so a slow monitor blocks neither the loop, nor the
+  slider, nor another monitor. A write is joined to the latest value: the one in flight ends, then only the newest is sent. Each caller of `set` is answered by the write that
+  carries its value or a newer one (an overtaken value gets the result of the write that overtook it). Each callback runs exactly once. A worker ends when its monitor leaves.
+- **When a monitor is read** (decided by Claude, for review): at the first reader, when the kernel reports a change of the DRM connectors (the uevent socket, subsystem `drm`;
+  the events of one second are joined, since a monitor needs time after it was plugged in), and after a failed write. Never at intervals.
+  **Consequence:** a change made with the monitor's own buttons is not seen until the next of these.
+- **No answer:** a monitor that is asleep, silent or has no DDC/CI is not in the list (or leaves it after a failed write), and an open `set` is answered with
+  `TimedOut` and the text `the monitor does not answer`. No panic, no blocking.
+- **The rights:** `external(): External` with `Unknown` (this run has not looked: a headless run without `--real brightness` and without a fake), `Ready` (also when no
+  external monitor is connected), `NoBus` (a monitor is connected and has no `/dev/i2c-*`, the kernel module `i2c-dev` is not loaded) and `NotAllowed` (the device may not be opened).
+  The guide says what to do. No diagnostic code: the state is the answer, and the run does not warn about it.
+- **The fake:** a display may be `"type": "ddc"` with `output` (its name is `ddc:` and the output), `delay_ms` (the time of each transaction), and `silent`.
+  The top-level `external` gives the state of the rights. Its monitors speak the same frames as the real bus. An existing fake file stays valid.
+- **The headless run** opens no device and reads no connector unless `--real brightness` names them.
+- **The demo:** the sample bar's slider, its keys and its control panel act on the display whose output is the focused output of niri (the focused workspace's output),
+  else on the first display. With one display nothing changes.
+- **Not checked:** a real DDC monitor, real permissions of `/dev/i2c-*`, and a slow real monitor. The join and the silence are tested on the stand-in bus.

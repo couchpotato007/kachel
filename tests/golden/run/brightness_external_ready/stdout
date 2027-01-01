@@ -1,0 +1,3 @@
+external Ready
+displays 1
+set there is no display with the name "ddc:DP-1"

@@ -1423,6 +1423,7 @@ pub fn brightness_op<H: ServiceHost>(
                 Begin::Refused(refusal, message) => (0, refusal.code(), message, 0),
                 Begin::Ask(level) => (1, 0, String::new(), level),
                 Begin::Done => (2, 0, String::new(), 0),
+                Begin::Monitor(level) => (3, 0, String::new(), level),
             };
             let info = rt::type_info(&Ty::Tuple(vec![Ty::Int, Ty::Int, Ty::Str, Ty::Int]));
             Ok(Owned::new(vec![tag as u64, kind as u64, rt::str_new(&message), level as u64], info))
@@ -1436,6 +1437,36 @@ pub fn brightness_op<H: ServiceHost>(
             };
             write_brightness(h, changed);
             Ok(words::owned_unit())
+        }
+        BrightnessOp::Monitor => {
+            if let Some(panic) = action_in_computation(caller, "brightness.set", span) {
+                return Err(panic);
+            }
+            let mut args = args;
+            let callback = args.remove(2);
+            let name = text(&args[0]).to_string();
+            let level = args[1].words()[0] as i64;
+            let (answered, changed) = {
+                let mut sched = h.state().sched.borrow_mut();
+                sched.brightness_start();
+                let answered =
+                    sched.brightness.ask_monitor(&name, level, crate::brightness::monitors::Caller { callback, span });
+                let changed = sched.brightness.refresh().map(|listing| (listing, sched.brightness.cells().to_vec()));
+                (answered, changed)
+            };
+            write_brightness(h, changed);
+            if !answered.is_empty() {
+                h.state().sched.borrow_mut().schedule(0, Action::MonitorAnswers(answered));
+            }
+            Ok(words::owned_unit())
+        }
+        BrightnessOp::External => {
+            let code = {
+                let mut sched = h.state().sched.borrow_mut();
+                sched.brightness_start();
+                sched.brightness.external().code()
+            };
+            Ok(words::owned_int(code))
         }
     }
 }

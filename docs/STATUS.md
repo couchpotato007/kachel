@@ -861,6 +861,11 @@ Settled with the user in a grilling session (2026-12-31); ADR 0121 to 0123, SPEC
 
 ## M17 in progress
 
+- Done: #350 (branch `m17-350`, on `m17-349`): `kachel/brightness` lists the external monitors over DDC/CI as `ddc:CONNECTOR` (ADR 0114, "Built (#350)"):
+  the protocol in `brightness/ddc.rs`, one worker per monitor in `brightness/monitors.rs`, writes joined to the latest value, `external()` with `Unknown`, `Ready`,
+  `NoBus` and `NotAllowed`, and the sample bar acts on the display of the focused output. Golden `run/brightness_external_ready`, `run/brightness_external_nobus`,
+  `run/brightness_external_unknown`; the unit tests of `ddc.rs`, `monitors.rs` and `uevent.rs`. Not checked on real hardware: a DDC monitor, the rights of
+  `/dev/i2c-*`, a slow real monitor. The guide is `docs/guides/brightness.md`, "External monitors".
 - Done: #349 (branch `m17-349`): `kachel/brightness` gives the callback of `set` a `Problem` with a `Kind` (ADR 0121), and a display names its niri
   output in `output` (ADR 0114, amended for M17). The sample bar's control panel names the output in the brightness heading when there are two displays.
   ADR 0114 "Built (#349)", proposed. Golden `inspect/brightness` (kinds and outputs) and `inspect/bar_control` (the heading); `crates/kachel-cli/tests/brightness.rs`;

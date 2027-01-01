@@ -250,6 +250,11 @@ pub enum BrightnessOp {
     Begin,
     /// `done_raw(name)`: an answer of logind for `name`, whatever it was; the last one reads the displays again.
     Done,
+    /// `ddc_set_raw(name, level, callback)`: an action that asks the external monitor `name` for `level`; the callback runs
+    /// later with (tag, code, text) as the `finish` of the package reads them (tag 0 is refused with the code, 1 is done).
+    Monitor,
+    /// `external_raw(): int`: the state of the rights of the external monitors (0 unknown, 1 ready, 2 no bus, 3 not allowed).
+    External,
 }
 
 /// The operations of `kachel/clipboard` (ADR 0115, #292). `Entries` is a source: the history, newest first, as tuples of id, kind
@@ -885,7 +890,23 @@ pub const INTRINSICS: &[Intrinsic] = &[
         signature: "fn(string, float) -> (int, int, string, int)",
         native: Native::Brightness(BrightnessOp::Begin),
         public: false,
-        doc: "The start of `set`: tag 0 is refused with the kind (the second value: 3 Refused, 4 NoDisplay, 5 Invalid) and the text, 1 asks logind for the level (the last value), 2 is done already (the fake). Not allowed in a binding or `derived` value (E0510).",
+        doc: "The start of `set`: tag 0 is refused with the kind (the second value: 3 Refused, 4 NoDisplay, 5 Invalid) and the text, 1 asks logind for the level (the last value), 2 is done already (the fake), 3 asks an external monitor (`ddc_set_raw`). Not allowed in a binding or `derived` value (E0510).",
+    },
+    Intrinsic {
+        package: "kachel/brightness",
+        name: "ddc_set_raw",
+        signature: "fn(string, int, fn(int, int, string) -> ()) -> ()",
+        native: Native::Brightness(BrightnessOp::Monitor),
+        public: false,
+        doc: "The action of `set` for an external monitor: the callback runs once, later, with the tag, the kind code and the text of the answer. Not allowed in a binding or `derived` value (E0510).",
+    },
+    Intrinsic {
+        package: "kachel/brightness",
+        name: "external_raw",
+        signature: "fn() -> int",
+        native: Native::Brightness(BrightnessOp::External),
+        public: false,
+        doc: "The state of the rights of the external monitors: 0 unknown, 1 ready, 2 no bus, 3 not allowed.",
     },
     Intrinsic {
         package: "kachel/brightness",

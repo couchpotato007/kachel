@@ -4,10 +4,15 @@
 //! read (E0513): a maximum that is not above zero, a brightness outside 0 to the maximum, two displays with one name, an
 //! empty output, and a negative `after_ms` are refused, and the message names the place.
 
+use std::io;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
 
 use serde::{Deserialize, Deserializer};
 
+use super::ddc::{answer_frame, Bus, Vcp};
 use super::sysfs::{sort, Display};
 
 fn raw() -> String {
@@ -24,6 +29,10 @@ pub struct FakeFile {
     pub refuse: Option<String>,
     #[serde(default)]
     pub events: Vec<FakeEvent>,
+    /// The state of the rights (`external()`): `ready`, `nobus` or `notallowed`; absent means that the run looks at the
+    /// monitors of the fake's list (`unknown` is the same as absent).
+    #[serde(default)]
+    pub external: Option<String>,
 }
 
 /// A display of the file: its name, its level and its maximum, its `type` (`raw` when the file gives none), and its
@@ -38,6 +47,12 @@ pub struct FakeDisplay {
     pub kind: String,
     #[serde(default)]
     pub output: Option<String>,
+    /// For a `ddc` display: the time that each transaction of the monitor takes (a slow monitor); 0 when not given.
+    #[serde(default)]
+    pub delay_ms: u64,
+    /// For a `ddc` display: true when the monitor does not answer (asleep or silent), so it is not in the list.
+    #[serde(default)]
+    pub silent: bool,
 }
 
 /// One scripted event: what it names is replaced when `after_ms` has passed. `refuse` is None when the event does not
@@ -62,6 +77,13 @@ pub fn parse_fake_brightness(text: &str) -> Result<FakeFile, String> {
     let file: FakeFile =
         serde_json::from_str(text).map_err(|e| format!("the fake brightness file is not valid: {e}"))?;
     check_displays(&file.displays, "").map_err(|why| format!("the fake brightness file: {why}"))?;
+    if let Some(state) = &file.external {
+        if !["ready", "nobus", "notallowed", "unknown"].contains(&state.as_str()) {
+            return Err(format!(
+                "the fake brightness file: external must be ready, nobus, notallowed or unknown, found {state}"
+            ));
+        }
+    }
     for (index, event) in file.events.iter().enumerate() {
         let place = format!("events[{index}].");
         if event.after_ms < 0 {
@@ -94,6 +116,14 @@ fn check_displays(displays: &[FakeDisplay], place: &str) -> Result<(), String> {
         if display.output.as_deref() == Some("") {
             return Err(format!("{here}.output must not be empty"));
         }
+        if display.kind == "ddc" {
+            let Some(output) = display.output.as_deref() else {
+                return Err(format!("{here}.output is needed for a ddc display"));
+            };
+            if display.name != format!("ddc:{output}") {
+                return Err(format!("{here}.name must be ddc:{output}, found {}", display.name));
+            }
+        }
     }
     Ok(())
 }
@@ -109,6 +139,8 @@ pub struct FakeBrightness {
     pub log: Vec<String>,
     /// The file of `--fake-log`: each accepted set is appended to it as well.
     pub log_file: Option<PathBuf>,
+    /// The state of the rights from the file (`ready`, `nobus`, `notallowed`), None for the monitors' own state.
+    pub external: Option<String>,
 }
 
 impl FakeBrightness {
@@ -120,6 +152,7 @@ impl FakeBrightness {
             events: file.events,
             log: Vec::new(),
             log_file: None,
+            external: file.external,
         }
     }
 
@@ -133,11 +166,12 @@ impl FakeBrightness {
         }
     }
 
-    /// The listing as the program sees it: the displays in the order of the listing.
+    /// The backlights as the program sees them, in the order of the listing. The `ddc` displays are the monitors, see `monitors`.
     pub fn listing(&self) -> Vec<Display> {
         let mut displays: Vec<Display> = self
             .displays
             .iter()
+            .filter(|d| d.kind != "ddc")
             .map(|d| Display {
                 name: d.name.clone(),
                 kind: d.kind.clone(),
@@ -149,6 +183,73 @@ impl FakeBrightness {
         sort(&mut displays);
         displays
     }
+}
+
+/// The state of a fake monitor: its level and maximum, whether it answers, and the time of each transaction.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FakeMonitor {
+    pub level: u16,
+    pub max: u16,
+    pub silent: bool,
+    pub delay_ms: u64,
+}
+
+/// The bus of a fake monitor: it answers the DDC/CI frames of the brightness (get and set) from its state, after its delay.
+/// A silent monitor fails every transaction.
+pub struct FakeBus {
+    state: Arc<Mutex<FakeMonitor>>,
+    answer: Option<Vec<u8>>,
+}
+
+impl FakeBus {
+    pub fn new(state: FakeMonitor) -> FakeBus {
+        FakeBus { state: Arc::new(Mutex::new(state)), answer: None }
+    }
+}
+
+impl Bus for FakeBus {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
+        let mut state = self.state.lock().expect("the state of a fake monitor");
+        if state.delay_ms > 0 {
+            thread::sleep(Duration::from_millis(state.delay_ms));
+        }
+        if state.silent {
+            self.answer = None;
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        match bytes {
+            [0x51, 0x82, 0x01, 0x10, _] => {
+                self.answer = Some(answer_frame(Vcp { current: state.level, max: state.max }));
+                Ok(())
+            }
+            [0x51, 0x84, 0x03, 0x10, hi, lo, _] => {
+                state.level = u16::from_be_bytes([*hi, *lo]).min(state.max);
+                self.answer = None;
+                Ok(())
+            }
+            _ => Err(io::ErrorKind::InvalidInput.into()),
+        }
+    }
+
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let Some(frame) = self.answer.take() else {
+            return Err(io::ErrorKind::TimedOut.into());
+        };
+        buf[..frame.len()].copy_from_slice(&frame);
+        Ok(frame.len())
+    }
+
+    fn pause(&mut self, _ms: u64) {}
+}
+
+/// The fake monitor of a `ddc` display of the file, as its bus.
+pub fn monitor_bus(display: &FakeDisplay) -> FakeBus {
+    FakeBus::new(FakeMonitor {
+        level: display.brightness.clamp(0, display.max) as u16,
+        max: display.max as u16,
+        silent: display.silent,
+        delay_ms: display.delay_ms,
+    })
 }
 
 #[cfg(test)]

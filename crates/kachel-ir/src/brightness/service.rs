@@ -9,8 +9,9 @@ use std::os::fd::{AsRawFd, OwnedFd};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use super::fake::{FakeBrightness, FakeEvent};
-use super::sysfs::{backlight_dir, drm_dir, level_of, read_displays, Display};
+use super::fake::{self, FakeBrightness, FakeEvent};
+use super::monitors::{self, Answered, Caller, External, Found, Monitors, Reply, Sink};
+use super::sysfs::{backlight_dir, drm_dir, i2c_dir, level_of, read_displays, sort, Display};
 use super::uevent;
 use crate::signal::NodeId;
 
@@ -40,6 +41,8 @@ pub enum Begin {
     Refused(Refusal, String),
     Ask(i64),
     Done,
+    /// A level of an external monitor: the caller asks the monitor for it (`ask_monitor`).
+    Monitor(i64),
 }
 
 /// The open sets of one display: how many sets wait for logind, and the level that the last one asked for.
@@ -55,6 +58,7 @@ struct Open {
 pub struct Real {
     dir: PathBuf,
     drm: PathBuf,
+    dev: PathBuf,
     listed: Vec<Display>,
     open: BTreeMap<String, Open>,
     socket: Option<Arc<OwnedFd>>,
@@ -78,24 +82,29 @@ pub struct Service {
     shown: Vec<Display>,
     cells: Vec<NodeId>,
     listening: bool,
+    /// Where the workers of the external monitors send their replies (set by the loop; None in a test without one).
+    sink: Option<Sink>,
+    monitors: Monitors,
+    /// A scan of the monitors is due (the join of the DRM events is running).
+    scan_pending: bool,
 }
 
 impl Real {
     /// The real backend of the kernel's displays, with the directories of `KACHEL_BACKLIGHT_DIR` or `/sys/class/backlight` and
     /// of `KACHEL_DRM_DIR` or `/sys/class/drm`.
     pub fn new() -> Real {
-        Real::in_dirs(backlight_dir(), drm_dir())
+        Real::in_dirs(backlight_dir(), drm_dir(), i2c_dir())
     }
 
-    /// The real backend of the displays in `dir` and the connectors in `drm`, with no socket yet.
-    pub fn in_dirs(dir: PathBuf, drm: PathBuf) -> Real {
-        Real { dir, drm, listed: Vec::new(), open: BTreeMap::new(), socket: None, from_kernel: true }
+    /// The real backend of the displays in `dir`, the connectors in `drm` and the I2C devices in `dev`, with no socket yet.
+    pub fn in_dirs(dir: PathBuf, drm: PathBuf, dev: PathBuf) -> Real {
+        Real { dir, drm, dev, listed: Vec::new(), open: BTreeMap::new(), socket: None, from_kernel: true }
     }
 
     /// The real backend that reads `socket` for the kernel's events, whose senders are not checked (tests only).
     #[cfg(test)]
-    pub fn with_socket(dir: PathBuf, drm: PathBuf, socket: OwnedFd) -> Real {
-        Real { socket: Some(Arc::new(socket)), from_kernel: false, ..Real::in_dirs(dir, drm) }
+    pub fn with_socket(dir: PathBuf, drm: PathBuf, dev: PathBuf, socket: OwnedFd) -> Real {
+        Real { socket: Some(Arc::new(socket)), from_kernel: false, ..Real::in_dirs(dir, drm, dev) }
     }
 }
 
@@ -110,7 +119,18 @@ impl Service {
         self.backend = backend;
     }
 
-    /// Reads the displays once, at the first use of the package. A real backend opens the kernel's socket; the event loop
+    /// Where the workers of the external monitors send their replies.
+    pub fn set_sink(&mut self, sink: Sink) {
+        self.sink = Some(sink);
+    }
+
+    /// The state of the rights of the external monitors (`Unknown` until a scan has looked at them).
+    pub fn external(&self) -> External {
+        self.monitors.external
+    }
+
+    /// Reads the displays once, at the first use of the package. The external monitors are scanned then too: a scan that
+    /// gives up a monitor gives no answer, so nothing waits at the first one. A real backend opens the kernel's socket; the event loop
     /// watches the descriptor it returns. A socket that cannot open gives W0027 once, and the values are then read only
     /// after each set.
     pub fn ensure_started(&mut self) -> Option<Arc<OwnedFd>> {
@@ -141,13 +161,87 @@ impl Service {
                 }
             }
         };
+        let answered = self.rescan();
+        debug_assert!(answered.is_empty(), "the first scan gives up no monitor");
         self.shown = self.listing();
         opened
     }
 
+    /// Looks at the external monitors again: the connectors that are found start or are read again, and the ones that are
+    /// gone leave the list. Returns the callers that the scan answers (those of a monitor that left).
+    pub fn rescan(&mut self) -> Vec<Answered> {
+        let Some(sink) = self.sink.clone() else {
+            return Vec::new();
+        };
+        let found: Vec<Found> = match &self.backend {
+            Backend::None => return Vec::new(),
+            Backend::Real(real) => monitors::candidates(&real.drm)
+                .into_iter()
+                .map(|candidate| match monitors::open_port(&real.dev, candidate.i2c.as_deref()) {
+                    Ok(port) => Found::Port { connector: candidate.connector, bus: Box::new(port) },
+                    Err(why) => Found::Missing { connector: candidate.connector, why },
+                })
+                .collect(),
+            Backend::Fake(fake) => fake
+                .displays
+                .iter()
+                .filter(|d| d.kind == "ddc")
+                .filter_map(|d| {
+                    let connector = d.output.clone()?;
+                    Some(Found::Port { connector, bus: Box::new(fake::monitor_bus(d)) })
+                })
+                .collect(),
+        };
+        let answered = self.monitors.sync(found, &sink.0);
+        if let Backend::Fake(fake) = &self.backend {
+            if let Some(state) = &fake.external {
+                self.monitors.external = match state.as_str() {
+                    "ready" => External::Ready,
+                    "nobus" => External::NoBus,
+                    "notallowed" => External::NotAllowed,
+                    _ => External::Unknown,
+                };
+            }
+        }
+        answered
+    }
+
+    /// Whether a scan is due in a moment: true once (the caller schedules it), false while one is pending.
+    pub fn want_scan(&mut self) -> bool {
+        if self.scan_pending {
+            return false;
+        }
+        self.scan_pending = true;
+        true
+    }
+
+    /// The scheduled scan runs now.
+    pub fn scan_due(&mut self) -> Vec<Answered> {
+        self.scan_pending = false;
+        self.rescan()
+    }
+
+    /// A worker's reply: the monitor shows its level, or its sets end. A write that was done is logged by the fake.
+    pub fn reply(&mut self, reply: Reply) -> Vec<Answered> {
+        let (answered, written) = self.monitors.reply(reply);
+        if let (Backend::Fake(fake), Some((name, level))) = (&mut self.backend, written) {
+            record(fake, &name, i64::from(level));
+        }
+        answered
+    }
+
+    /// A set of the external monitor `name` to `level`, with the caller that waits for it. A monitor that has left answers
+    /// the caller at once.
+    pub fn ask_monitor(&mut self, name: &str, level: i64, caller: Caller) -> Vec<Answered> {
+        match self.monitors.ask(name, level as u16, caller) {
+            Ok(answered) => answered,
+            Err(caller) => vec![Answered { caller, tag: 0, code: 4, text: missing(name) }],
+        }
+    }
+
     /// The listing as it is now: empty for no backend, the fake's displays, or the displays read, with the open sets.
     pub fn listing(&self) -> Vec<Display> {
-        match &self.backend {
+        let mut all = match &self.backend {
             Backend::None => Vec::new(),
             Backend::Fake(fake) => fake.listing(),
             Backend::Real(real) => real
@@ -158,11 +252,21 @@ impl Service {
                     None => display.clone(),
                 })
                 .collect(),
-        }
+        };
+        all.extend(self.monitors.displays());
+        sort(&mut all);
+        all
     }
 
     /// Asks for a level of the display `name`: refused (the text), or the level that logind is asked for, or done (the fake).
     pub fn begin(&mut self, name: &str, value: f64) -> Begin {
+        if name.starts_with("ddc:") {
+            return match self.monitors.find(name) {
+                None => Begin::Refused(Refusal::NoDisplay, missing(name)),
+                Some(_) if value.is_nan() => Begin::Refused(Refusal::NotANumber, NOT_A_NUMBER.to_string()),
+                Some(display) => Begin::Monitor(level_of(value, display.max)),
+            };
+        }
         match &mut self.backend {
             Backend::None => Begin::Refused(Refusal::NoDisplay, missing(name)),
             Backend::Fake(fake) => fake_begin(fake, name, value),
@@ -202,18 +306,20 @@ impl Service {
 
     /// The kernel's socket has something to read: a backlight event (or lost messages) reads the displays again. Returns the
     /// listing when it changed.
-    pub fn on_wake(&mut self) -> Option<Vec<Display>> {
-        {
-            let Backend::Real(real) = &mut self.backend else {
-                return None;
-            };
-            let socket = real.socket.clone()?;
-            let drained = uevent::drain(socket.as_raw_fd(), real.from_kernel);
-            if drained.backlight || drained.overflow {
-                real.listed = read_displays(&real.dir, &real.drm);
+    /// A DRM event (or lost messages) also asks for a scan of the monitors: the second value says so, and the caller schedules it
+    /// (`want_scan`).
+    pub fn on_wake(&mut self) -> (Option<Vec<Display>>, bool) {
+        let mut scan = false;
+        if let Backend::Real(real) = &mut self.backend {
+            if let Some(socket) = real.socket.clone() {
+                let drained = uevent::drain(socket.as_raw_fd(), real.from_kernel);
+                if drained.backlight || drained.overflow {
+                    real.listed = read_displays(&real.dir, &real.drm);
+                }
+                scan = drained.drm || drained.overflow;
             }
         }
-        self.refresh()
+        (self.refresh(), scan)
     }
 
     /// The listing when it differs from the one last shown, which becomes the new one; None when it did not change.
@@ -227,12 +333,14 @@ impl Service {
     }
 
     /// Applies an event of the fake's script; the listing it leaves, when that changed it (see `refresh`).
-    pub fn fake_event(&mut self, event: &FakeEvent) -> Option<Vec<Display>> {
+    /// The monitors of the fake follow the list it leaves: the answers of the monitors that left are returned.
+    pub fn fake_event(&mut self, event: &FakeEvent) -> (Option<Vec<Display>>, Vec<Answered>) {
         let Backend::Fake(fake) = &mut self.backend else {
-            return None;
+            return (None, Vec::new());
         };
         fake.apply(event);
-        self.refresh()
+        let answered = self.rescan();
+        (self.refresh(), answered)
     }
 
     /// Remembers a source cell that shows the listing.
@@ -257,7 +365,7 @@ impl Service {
     pub fn carry(&self, waiting: Vec<FakeEvent>) -> Backend {
         match &self.backend {
             Backend::None => Backend::None,
-            Backend::Real(real) => Backend::Real(Real::in_dirs(real.dir.clone(), real.drm.clone())),
+            Backend::Real(real) => Backend::Real(Real::in_dirs(real.dir.clone(), real.drm.clone(), real.dev.clone())),
             Backend::Fake(fake) => Backend::Fake(FakeBrightness { events: waiting, ..fake.clone() }),
         }
     }
@@ -292,12 +400,17 @@ fn fake_begin(fake: &mut FakeBrightness, name: &str, value: f64) -> Begin {
     }
     let level = level_of(value, fake.displays[index].max);
     fake.displays[index].brightness = level;
+    record(fake, name, level);
+    Begin::Done
+}
+
+/// Logs an accepted set of the fake: one JSON line, also appended to the file of `--fake-log`.
+fn record(fake: &mut FakeBrightness, name: &str, level: i64) {
     let line = serde_json::json!({"Brightness": {"name": name, "level": level}}).to_string();
     if let Some(path) = &fake.log_file {
         crate::fs::append_log(path, &line);
     }
     fake.log.push(line);
-    Begin::Done
 }
 
 #[cfg(test)]
@@ -319,7 +432,12 @@ mod tests {
         write_level(&dir, 400);
         let (kernel, ours) = UnixDatagram::pair().expect("a pair");
         let mut service = Service::new();
-        service.set_backend(Backend::Real(Real::with_socket(dir.clone(), dir.join("no-drm"), OwnedFd::from(ours))));
+        service.set_backend(Backend::Real(Real::with_socket(
+            dir.clone(),
+            dir.join("no-drm"),
+            dir.join("no-dev"),
+            OwnedFd::from(ours),
+        )));
         assert!(service.ensure_started().is_none(), "a socket that is there is not opened again");
         (dir, kernel, service)
     }
@@ -350,10 +468,10 @@ mod tests {
         write_level(&dir, 700);
         assert_eq!(value_of(&service), 0.4, "without an event the listing stays old: no polling");
         kernel.send(OTHER).expect("sent");
-        assert_eq!(service.on_wake(), None, "another subsystem reads nothing");
+        assert_eq!(service.on_wake().0, None, "another subsystem reads nothing");
         assert_eq!(value_of(&service), 0.4);
         kernel.send(BACKLIGHT).expect("sent");
-        let shown = service.on_wake().expect("the listing changed");
+        let shown = service.on_wake().0.expect("the listing changed");
         assert_eq!(shown[0].value(), 0.7, "the event reads the file: the new value is shown");
         assert_eq!(value_of(&service), 0.7);
         let _ = fs::remove_dir_all(&dir);
