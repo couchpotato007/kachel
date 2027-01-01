@@ -298,7 +298,7 @@ impl Drop for Ending {
             wanted.running = false;
         }
         drop(wanted);
-        crate::logged_eprintln!("warning: a system thread ended by a panic; the next reader starts it again");
+        crate::logged_eprintln!("warning[W0034]: a system thread ended by a panic; the next reader starts it again");
     }
 }
 
@@ -372,6 +372,28 @@ mod tests {
     use super::*;
     use std::fs;
     use std::time::Duration as StdDuration;
+
+    /// A thread of the measurements that panics clears its running flag, so that the next reader starts a thread again; a
+    /// thread that ends normally is not touched (its flag was cleared under the lock by itself).
+    #[test]
+    fn a_panicking_thread_clears_its_running_flag() {
+        let shared = Arc::new(Shared {
+            wanted: Mutex::new(Wanted { running: true, disks_running: true, ..Wanted::default() }),
+            wake: Condvar::new(),
+            reads: AtomicU64::new(0),
+            busy: Busy::default(),
+        });
+        let inside = Arc::clone(&shared);
+        let ended = std::thread::spawn(move || {
+            let _ending = Ending { shared: inside, disks: false };
+            panic!("a measurement fails");
+        })
+        .join();
+        assert!(ended.is_err());
+        let wanted = shared.wanted.lock().expect("the lock is not poisoned by the guard");
+        assert!(!wanted.running, "the flag of the panicking thread is cleared");
+        assert!(wanted.disks_running, "the flag of the other kind is kept");
+    }
 
     const MEMINFO: &str = "MemTotal: 1000 kB\nMemAvailable: 400 kB\nSwapTotal: 0 kB\nSwapFree: 0 kB\n";
 

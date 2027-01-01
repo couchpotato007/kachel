@@ -4116,6 +4116,21 @@ Corrected: stop other programs, or restart the shell when the limit is the cause
 ",
     },
     CodeInfo {
+        code: "W0034",
+        title: "a system thread ended by a panic",
+        explain: "\
+W0034: a system thread ended by a panic
+
+The measurements of `kachel/system` (CPU, memory, disks, processes, and the rest) run on a thread of their own, which a reader
+starts when it is first wanted. When that thread panics, the warning says so and the flag of the thread is cleared, so the next
+reader starts a thread again. The run goes on; the value of the measurement stays as it was.
+
+Wrong: a measurement whose thread panics, and a bar that shows it, which keeps the last value for ever.
+
+Corrected: the next reader of the measurement starts its thread again, and the value is read again at once.
+",
+    },
+    CodeInfo {
         code: "E0518",
         title: "a lock action outside `kachel lock`",
         explain: "\

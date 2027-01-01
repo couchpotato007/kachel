@@ -190,7 +190,7 @@ impl Covers {
     /// A load that failed: the warning, once for each address in the run, and the time for the next ask.
     fn fail(&mut self, url: &str, reason: String, now: Instant) {
         if self.warned.insert(url.to_string()) {
-            crate::logged_eprintln!("{}", warning_text(url, &reason));
+            crate::logged_eprintln!("{}", warning_text(url, &reason)); // warning[W0024]
         }
         self.known.insert(url.to_string(), Known::Failed(now));
     }
