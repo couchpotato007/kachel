@@ -56,7 +56,7 @@ fn saved_kind(s: Saved): ConnKind
     ConnCable
   elseif s.kind == "vpn" then
     ConnVpn
-  elseif s.ap then
+  elseif s.kind == "hotspot" then
     ConnHotspot
   else
     ConnWifi
@@ -335,4 +335,30 @@ pub fn set_password(id: string, password: string, callback: fn(Result[(), Proble
     None => password_checked(id, password, callback)
   end
   flush_ending()
+end
+
+-- The tests. A hotspot is ours by its uuid (hotspot.kl): a rename keeps it, a copy gets a new uuid and is not ours.
+
+fn spot_raw(): dbus.Value
+  dbus.Dict("s", "a\{sv}", [
+    (dbus.Str("connection"), dbus.Dict("s", "v", [(dbus.Str("id"), dbus.Variant(dbus.Str(spot_title()))),
+      (dbus.Str("uuid"), dbus.Variant(dbus.Str(spot_uuid()))), (dbus.Str("type"), dbus.Variant(dbus.Str("802-11-wireless")))])),
+    (dbus.Str("802-11-wireless"), dbus.Dict("s", "v", [(dbus.Str("ssid"), dbus.Variant(dbus.Bytes(dbus.bytes_of("Ap")))),
+      (dbus.Str("mode"), dbus.Variant(dbus.Str("ap")))]))])
+end
+
+test "a renamed hotspot stays a hotspot, and a copy of it with a new uuid is not one"
+  assert(parse_settings("/x", spot_raw()).kind == "hotspot")
+  let p = profile_of("/x", spot_raw(), MayChange)
+  let renamed = updated_settings(spot_raw(), {p with name = "Office spot"})
+  assert(parse_settings("/x", renamed).kind == "hotspot")
+  let copied = copy_settings(spot_raw(), "Office spot", "0f0e0d0c-0b0a-4908-8706-050403020100")
+  assert(parse_settings("/x", copied).kind == "")
+end
+
+test "a copy gets the new name and the new uuid, and the other settings stay"
+  let copied = copy_settings(spot_raw(), "Office spot", "0f0e0d0c-0b0a-4908-8706-050403020100")
+  let p = profile_of("/x", copied, MayChange)
+  assert(p.name == "Office spot")
+  assert(text_at(dbus.get(copied, "802-11-wireless"), "mode") == "ap")
 end

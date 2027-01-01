@@ -787,7 +787,17 @@
                  },
                  {
                   "Variant": {
-                   "Str": "Ap"
+                   "Str": "Kachel hotspot"
+                  }
+                 }
+                ],
+                [
+                 {
+                  "Str": "uuid"
+                 },
+                 {
+                  "Variant": {
+                   "Str": "6b2d1c3a-5f7e-4a9b-8c0d-1e2f3a4b5c6d"
                   }
                  }
                 ]

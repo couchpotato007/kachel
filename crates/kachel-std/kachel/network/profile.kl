@@ -371,7 +371,7 @@ fn section_map(es: [(dbus.Value, dbus.Value)], name: string, f: fn(dbus.Value) -
   array.map(es, fn(e) if entry_is(e, name) then replaced(e, f(entry_value(e))) else e end end)
 end
 
-fn connection_entries(es: [(dbus.Value, dbus.Value)], p: Profile): [(dbus.Value, dbus.Value)]
+fn profile_connection_entries(es: [(dbus.Value, dbus.Value)], p: Profile): [(dbus.Value, dbus.Value)]
   let with_name = put_text(es, "id", p.name)
   let with_auto = if p.autoconnect then drop_entry(with_name, "autoconnect") else set_entry(with_name, "autoconnect", dbus.Variant(dbus.Bool(false))) end
   let with_prio = if p.priority == 0 then drop_entry(with_auto, "autoconnect-priority")
@@ -383,9 +383,9 @@ fn connection_entries(es: [(dbus.Value, dbus.Value)], p: Profile): [(dbus.Value,
   end
 end
 
-fn connection_value(v: dbus.Value, p: Profile): dbus.Value
+fn profile_connection_value(v: dbus.Value, p: Profile): dbus.Value
   match dbus.unwrap(v)
-    dbus.Dict(kt, vt, es) => dbus.Dict(kt, vt, connection_entries(es, p))
+    dbus.Dict(kt, vt, es) => dbus.Dict(kt, vt, profile_connection_entries(es, p))
     other => v
   end
 end
@@ -430,9 +430,14 @@ end
 
 --- The proxy's entries: a method of 1 is automatic, `pac-url` its address; `pac-script` is dropped with another one. `OtherProxy`
 --- keeps them as they are.
+--- Whether the entries say automatic (method 1). A method that is 0, or missing, is no proxy and stays as it is.
+fn automatic_entries(es: [(dbus.Value, dbus.Value)]): bool
+  array.any(es, fn(e) entry_is(e, "method") and option.unwrap_or(dbus.as_int(dbus.unwrap(entry_value(e))), 0) == 1 end)
+end
+
 fn proxy_entries(es: [(dbus.Value, dbus.Value)], pr: Proxy): [(dbus.Value, dbus.Value)]
   match pr
-    NoProxy => drop_entry(drop_entry(drop_entry(es, "method"), "pac-url"), "pac-script")
+    NoProxy => if automatic_entries(es) then drop_entry(drop_entry(drop_entry(es, "method"), "pac-url"), "pac-script") else es end
     Discover => drop_entry(drop_entry(set_entry(es, "method", dbus.Variant(dbus.Int32(1))), "pac-url"), "pac-script")
     Script(u) => drop_entry(put_text(set_entry(es, "method", dbus.Variant(dbus.Int32(1))), "pac-url", u), "pac-script")
     OtherProxy => es
@@ -471,7 +476,7 @@ fn proxy_missing(es: [(dbus.Value, dbus.Value)], pr: Proxy): [(dbus.Value, dbus.
 end
 
 fn settings_entries(es: [(dbus.Value, dbus.Value)], p: Profile): [(dbus.Value, dbus.Value)]
-  let with_conn = section_map(es, "connection", fn(v) connection_value(v, p) end)
+  let with_conn = section_map(es, "connection", fn(v) profile_connection_value(v, p) end)
   let with_v4 = ip_setting(with_conn, "ipv4", p.ipv4)
   let with_v6 = ip_setting(with_v4, "ipv6", p.ipv6)
   let with_mtu = mtu_setting(with_v6, p)
