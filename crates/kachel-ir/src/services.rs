@@ -1783,8 +1783,8 @@ pub fn proc_op<H: ServiceHost>(
     }
 }
 
-/// The operations of `std/http` (ADR 0125, #342). `get_raw` is an action: the request is answered by the service, and its
-/// callback runs as a handler later (at once for a refused request, after `after_ms` for a fake's answer).
+/// The operations of `std/http` (ADR 0125, #342). `get_raw` is an action: the request waits in the service, and its callback
+/// runs as a handler when its answer comes (the fake's `after_ms`, or a thread of the pool), unless its owner has ended.
 pub fn http_op<H: ServiceHost>(
     h: &mut H,
     caller: Caller<'_>,
@@ -1798,8 +1798,8 @@ pub fn http_op<H: ServiceHost>(
     }
     let request = crate::http::request_of(&args);
     let callback = args[5].clone();
-    let (reply, after) = h.state().sched.borrow_mut().http.answer(&request);
-    h.state().sched.borrow_mut().schedule(after, Action::Reply { callback, args: reply.args(), span, lent: None });
+    let owner = h.state().owner;
+    h.state().sched.borrow_mut().http_get(request, callback, span, owner);
     Ok(words::owned_unit())
 }
 

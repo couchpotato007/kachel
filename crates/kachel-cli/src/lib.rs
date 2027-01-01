@@ -951,6 +951,7 @@ fn fakes_of(run: &ShellRun) -> Result<Fakes, Box<Diagnostic>> {
         fakes.services.real_brightness = true;
         fakes.services.real_clipboard = true;
         fakes.services.real_idle = true;
+        fakes.services.real_http = true;
     }
     Ok(fakes)
 }
@@ -1925,6 +1926,7 @@ fn fake_options(
             real_idle: false,
             lock,
             http,
+            real_http: false,
         },
     })
 }

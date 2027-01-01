@@ -10,7 +10,8 @@
 //! token; a `Failure` text never has either.
 
 use std::fmt;
-use std::io::Read;
+use std::io::{self, Read};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
@@ -99,6 +100,18 @@ pub fn shown(url: &str) -> String {
 /// One `GET` of `url` with `headers`, with the limits, and the redirects of the client (at most `MAX_REDIRECTS`).
 /// The answer has any status; the program decides what a status means.
 pub fn get(url: &str, headers: &[(String, String)], limits: Limits, config: &Config) -> Result<Response, Failure> {
+    get_until(url, headers, limits, config, &AtomicBool::new(false))
+}
+
+/// `get`, which gives up when `cancel` is set: before each request of a redirect, and at each read of the body. A request
+/// that is given up answers `NoConnection`; its caller has no use for it.
+pub fn get_until(
+    url: &str,
+    headers: &[(String, String)],
+    limits: Limits,
+    config: &Config,
+    cancel: &AtomicBool,
+) -> Result<Response, Failure> {
     for (name, value) in headers {
         if !valid_header(name, value) {
             return Err(Failure::Invalid("a header name or value is not valid".to_string()));
@@ -110,6 +123,9 @@ pub fn get(url: &str, headers: &[(String, String)], limits: Limits, config: &Con
     let mut current = url.to_string();
     let mut hops = 0;
     loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(Failure::NoConnection("cancelled".to_string()));
+        }
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
             return Err(Failure::TimedOut);
@@ -130,7 +146,7 @@ pub fn get(url: &str, headers: &[(String, String)], limits: Limits, config: &Con
         if (300..400).contains(&status) {
             let location = response.headers().get("location").and_then(|v| v.to_str().ok()).map(str::to_string);
             let Some(location) = location else {
-                return read_body(&mut response, limits, status, deadline, &current);
+                return read_body(&mut response, limits, status, deadline, &current, cancel);
             };
             if hops == MAX_REDIRECTS {
                 return Err(Failure::NotAllowed("too many redirects".to_string()));
@@ -139,7 +155,7 @@ pub fn get(url: &str, headers: &[(String, String)], limits: Limits, config: &Con
             current = redirect_target(&current, &location)?;
             continue;
         }
-        return read_body(&mut response, limits, status, deadline, &current);
+        return read_body(&mut response, limits, status, deadline, &current, cancel);
     }
 }
 
@@ -150,6 +166,7 @@ fn read_body(
     status: u16,
     deadline: Instant,
     url: &str,
+    cancel: &AtomicBool,
 ) -> Result<Response, Failure> {
     let headers: Vec<(String, String)> = response
         .headers()
@@ -162,7 +179,8 @@ fn read_body(
         }
     }
     let mut bytes = Vec::new();
-    let read = response.body_mut().as_reader().take(limits.size + 1).read_to_end(&mut bytes);
+    let reader = Watched { inner: response.body_mut().as_reader(), cancel };
+    let read = reader.take(limits.size + 1).read_to_end(&mut bytes);
     if let Err(error) = read {
         let timed_out = Instant::now() >= deadline
             || matches!(error.get_ref().and_then(|e| e.downcast_ref::<ureq::Error>()), Some(ureq::Error::Timeout(_)));
@@ -179,6 +197,21 @@ fn read_body(
         return Err(Failure::TooLarge);
     }
     Ok(Response { status, headers, body: bytes })
+}
+
+/// A reader that stops when its request is cancelled: the next read fails.
+struct Watched<'a, R> {
+    inner: R,
+    cancel: &'a AtomicBool,
+}
+
+impl<R: Read> Read for Watched<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.cancel.load(Ordering::Relaxed) {
+            return Err(io::Error::other("cancelled"));
+        }
+        self.inner.read(buf)
+    }
 }
 
 /// The client: no proxy, no cookies, `User-Agent: kachel`, `https` only, ring as the TLS provider, and the resolver `Resolve`.

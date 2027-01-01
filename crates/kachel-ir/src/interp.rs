@@ -639,6 +639,7 @@ impl<'a> Session<'a> {
     /// gone takes its sources with it, SPEC 9.1).
     pub fn release_owner(&mut self, owner: usize) {
         let state = self.ev_mut().state_mut();
+        state.sched.borrow_mut().http.release_where(|o| o == owner);
         let cells: Vec<NodeId> = state.sources.iter().filter(|s| s.owner == owner).map(|s| s.cell).collect();
         if cells.is_empty() {
             return;
@@ -656,7 +657,8 @@ impl<'a> Session<'a> {
     /// The number of open processes (SPEC 9.3): one-shot runs and callbacks until they finish, and `lines` sources until
     /// their owner is released.
     pub fn open_procs(&self) -> usize {
-        self.ev().state().sched.borrow().open_proc_count()
+        let sched = self.ev().state().sched.borrow();
+        sched.open_proc_count() + sched.http.open_count()
     }
 
     /// The open sources: their cell, the owner, and the name the scene shows (`time.now(1s)`, with `source` before it).

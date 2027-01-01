@@ -172,6 +172,8 @@ pub(crate) enum Action {
     /// The answer of the open call `id` of `kachel/dbus` comes now: a fake's `after_ms` (ADR 0102, point 4). A late
     /// one, after the limit, calls nothing.
     DbusAnswer { id: u64, reply: crate::dbus::Reply },
+    /// The answer of the request `id` of `std/http` comes now: from a fake's `after_ms`, or from a thread of the pool (ADR 0125).
+    HttpAnswer { id: u64, reply: crate::http::Reply },
     /// A scripted event of the fake D-Bus happens (`events` of its file, #263): the updates it causes are queued.
     DbusFake { event: crate::dbus::FakeEvent },
     /// A scripted event of the fake audio happens (`events` of its file, #287): the listing it leaves is sent to the cells.
@@ -448,6 +450,15 @@ impl Sched {
                 }
             })
             .expect("the event loop accepts the channel of the clipboard previews");
+        let (http_answers, made_http) = channel::channel::<(u64, crate::http::Reply)>();
+        let posted = Rc::clone(&queue);
+        handle
+            .insert_source(made_http, move |event, _, _| {
+                if let channel::Event::Msg((id, reply)) = event {
+                    posted.borrow_mut().push_back((None, Action::HttpAnswer { id, reply }));
+                }
+            })
+            .expect("the event loop accepts the channel of the HTTP answers");
         let (clipboard_reports, made_reports) = channel::channel::<crate::clipboard::Report>();
         let posted = Rc::clone(&queue);
         handle
@@ -594,7 +605,7 @@ impl Sched {
             idle: crate::idle::Service::with_reports(idle_reports),
             idle_sweep_pending: false,
             lock: crate::lock::Service::default(),
-            http: crate::http::Service::default(),
+            http: crate::http::Service::new(http_answers, crate::http::real_runner()),
             dbus_ready: false,
             dbus_held: VecDeque::new(),
             reply,
@@ -1258,6 +1269,8 @@ pub struct ServiceFakes {
     pub lock: Option<crate::lock::Fake>,
     /// The answers of `std/http` (ADR 0125, #342): `--fake http=FILE`.
     pub http: Option<crate::http::FakeHttp>,
+    /// `std/http` may reach the internet: a run that is not headless and has no fake (ADR 0125).
+    pub real_http: bool,
 }
 
 impl From<Option<FakeNiri>> for ServiceFakes {
@@ -1395,6 +1408,7 @@ impl<'a> Runtime<'a> {
         sched.follow_zone(program.uses_time_format());
         sched.lock.set_fake(fakes.lock);
         sched.http.set_fake(fakes.http);
+        sched.http.set_real(fakes.real_http);
         // `kachel/idle` (ADR 0118, #311): the fake's inputs are timers from the start of the run, and the watches of a reload go on.
         let mut idle = fakes.idle;
         if matches!(idle, crate::idle::Backend::None) && fakes.real_idle {
@@ -1860,6 +1874,8 @@ impl<'a> Runtime<'a> {
             }),
             other => other,
         };
+        // The requests of the program that is replaced end with it: their callbacks are not called (ADR 0125, point 5).
+        sched.http.release_where(|owner| owner == ROOT_OWNER);
         let idle_watches = sched.idle.carry(now);
         let clipboard_history = sched.clipboard.carried_history();
         (
@@ -1883,6 +1899,7 @@ impl<'a> Runtime<'a> {
                 real_idle: false,
                 lock: sched.lock.take_fake(),
                 http: sched.http.take_fake(),
+                real_http: sched.http.is_real(),
             },
         )
     }
@@ -2340,6 +2357,7 @@ impl<'a> Runtime<'a> {
                     }
                 }
                 Action::DbusAnswer { id, reply } => self.sched.borrow_mut().dbus_answer(id, reply),
+                Action::HttpAnswer { id, reply } => self.sched.borrow_mut().http_answer(id, reply),
                 Action::DbusFake { event } => self.dbus_fake(event),
                 Action::AudioFake { event } => {
                     let listing = self.sched.borrow_mut().audio.fake_event(&event);
