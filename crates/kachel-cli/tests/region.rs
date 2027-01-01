@@ -78,7 +78,7 @@ impl Locale {
     }
 }
 
-/// The program: it starts the region and prints the clock's text and the region's zone, every 50 ms.
+/// The program: it starts the region, sets the zone, and prints the clock's text and the region's zone, every 50 ms.
 const PROGRAM: &str = r#"import "kachel/region"
 import "std/time"
 
@@ -93,6 +93,10 @@ end
 
 pub fn main()
   region.start()
+  region.set_zone("Asia/Tokyo", fn(r) match r
+    Ok(_) => print("set ok")
+    Err(p) => print("set failed: {p.text}")
+  end end)
   report()
 end
 "#;
@@ -106,6 +110,7 @@ fn project(name: &str, backend: &str) -> PathBuf {
         fs::create_dir_all(file.parent().expect("a directory")).expect("a directory");
         fs::write(&file, b"TZif").expect("a zone file");
     }
+    fs::create_dir_all(dir.join("plain")).expect("a directory");
     fs::write(dir.join("main.kl"), PROGRAM).expect("the program is written");
     dir
 }
@@ -158,7 +163,8 @@ impl Run {
         let errors = fs::File::create(dir.join("stderr.txt")).expect("the stderr file is made");
         let mut command = common::kachel();
         command
-            .args(["run", "--real", "dbus"])
+            // `fs=plain` is a system without the NixOS marker of a fixed zone, whatever the machine of the test is.
+            .args(["run", "--real", "dbus", "--fake", "fs=plain"])
             .with_backend(backend)
             .arg("main.kl")
             .current_dir(dir)
@@ -215,13 +221,17 @@ fn the_clock_and_the_region_follow_the_zone_that_timedate1_sets() {
         point_to(&dir, "Europe/Berlin");
         let shared = Arc::new(Mutex::new(Shared { zone: "Europe/Berlin".to_string(), requests: Vec::new() }));
         let connection = stand_in(&bus, shared.clone());
-        let _unused = 0;
         let run = Run::start(&dir, backend, &bus.address);
 
-        // The program's zone and clock before the change: the zone of the system.
+        // The call reached the service. Its answer comes before the first report with a zone, so it is waited for first:
+        // `until` drops the lines before the one it wants.
+        run.until("set ok");
+        assert_eq!(shared.lock().expect("the state is held").requests, ["Asia/Tokyo"], "{backend}: the zone asked for");
+
+        // The program's zone and clock before the change: the zone of the system. The values follow the service, not the call.
         run.until("CET +0100 Europe/Berlin");
 
-        // What systemd does after a change of the zone (made by `timedatectl` or by the program): the link moves, the
+        // What systemd does for the change: the link moves, the
         // property changes, and PropertiesChanged is sent.
         point_to(&dir, "Asia/Tokyo");
         shared.lock().expect("the state is held").zone = "Asia/Tokyo".to_string();
@@ -231,5 +241,32 @@ fn the_clock_and_the_region_follow_the_zone_that_timedate1_sets() {
         run.until("JST +0900 Asia/Tokyo");
         drop(run);
         drop(connection);
+    }
+}
+
+/// The fake logs the calls of the package (ADR 0121): the two changes with their arguments, `interactive` included.
+#[test]
+fn the_log_of_the_fake_holds_the_changes_of_the_region() {
+    let case = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden/run/region");
+    for backend in PROGRAM_BACKENDS {
+        let log = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("region_log_{backend}.jsonl"));
+        let _ = fs::remove_file(&log);
+        let output = common::kachel()
+            .args(["run"])
+            .with_backend(backend)
+            .args(["--fake", "time=clock.json", "--fake", "dbus=dbus.json", "--fake", "fs=plain", "--fake-log"])
+            .arg(&log)
+            .arg("main.kl")
+            .current_dir(&case)
+            .output()
+            .expect("kachel runs");
+        assert!(output.status.success(), "{backend}: the run succeeds: {}", String::from_utf8_lossy(&output.stderr));
+        let recorded = fs::read_to_string(&log).expect("the log exists");
+        for wanted in [
+            "\"method\":\"SetTimezone\",\"args\":[{\"Str\":\"Asia/Tokyo\"},{\"Bool\":true}]",
+            "\"method\":\"SetNTP\",\"args\":[{\"Bool\":true},{\"Bool\":true}]",
+        ] {
+            assert_eq!(recorded.matches(wanted).count(), 1, "{backend}: one {wanted} in {recorded}");
+        }
     }
 }

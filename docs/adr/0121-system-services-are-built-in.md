@@ -348,7 +348,7 @@ Status: proposed (decided by Claude, for review)
   change: no real `timedate1`, `locale1`, `timedatectl` or `localectl` was reached on this machine, and nothing was checked on
   real hardware.
 - **The clock follows** (#338): the private-bus test `crates/kachel-cli/tests/region.rs` has a stand-in of timedate1 and locale1 on
-  a private bus. It points the system's zone link (`KACHEL_LOCALTIME`) at the new zone, changes the property and announces
+  a private bus. The program sets the zone, the call reaches the stand-in, and the test then plays systemd: it points the system's zone link (`KACHEL_LOCALTIME`) at the new zone, changes the property and announces
   `PropertiesChanged`; the clock text and `region.zone()` follow.
 - **Tests.** Golden cases on the fake bus (`run/region`, `run/region_fixed`, `run/region_refused`, `run/region_absent`), with
   `--fake fs=` for the NixOS marker (present, or absent as in `plain/`); the package's own `test` blocks check the parsing of the
