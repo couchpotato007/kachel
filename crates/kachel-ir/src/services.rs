@@ -312,20 +312,75 @@ pub fn shell_op<H: ServiceHost>(
     }
 }
 
-/// The operations of `kachel/icons` (ADR 0106). Both are functions of their arguments and of the files that the lookup
-/// of the run finds; neither is a source nor an action, so neither is refused in a binding.
-/// The reads of `kachel/polkit` (ADR 0121, #351): the helper, the user of the run, and the names of a user and a process.
-pub fn polkit_op(op: PolkitOp, args: &[Owned]) -> Owned {
-    match op {
-        PolkitOp::Helper => words::owned_str(&crate::polkit::helper()),
+/// The operations of `kachel/polkit` (ADR 0121, #351): the reads of the user, the names and the session of the run, and the
+/// conversation with polkit's helper. `Talk` opens it (an action: its lines call the callback, and it is -1 when there is no
+/// helper), `Send` answers the open prompt (false when the answer has a line end or a NUL, or there is no such conversation),
+/// and `Stop` ends it. The answer is wiped from the native buffer after its write; it is in no state and no log.
+pub fn polkit_op<H: ServiceHost>(
+    h: &mut H,
+    caller: Caller<'_>,
+    op: PolkitOp,
+    mut args: Vec<Owned>,
+    span: Span,
+) -> Result<Owned, Panic> {
+    Ok(match op {
         PolkitOp::Uid => words::owned_int(crate::polkit::uid()),
         PolkitOp::UserName => words::owned_str(&crate::polkit::user_name(args[0].words()[0] as i64)),
         PolkitOp::Comm => words::owned_str(&crate::polkit::comm(text(&args[0]))),
         PolkitOp::Session => words::owned_str(&crate::polkit::session()),
         PolkitOp::Locale => words::owned_str(&crate::polkit::locale()),
-    }
+        PolkitOp::Talk => {
+            if let Some(panic) = action_in_computation(caller, "polkit.talk", span) {
+                return Err(panic);
+            }
+            let callback = args.pop().expect("three arguments");
+            let user = text(&args[0]).to_string();
+            let cookie = text(&args[1]).to_string();
+            let Some(link) = crate::polkit::talk::link() else {
+                return Ok(words::owned_int(-1));
+            };
+            match crate::polkit::talk::open(&link, &user) {
+                Err(_) => words::owned_int(-1),
+                Ok(pipe) => {
+                    // The socket gets the user as a line first; the program has it as its argument.
+                    let mut initial = Vec::new();
+                    if matches!(link, crate::polkit::talk::Link::Socket(_)) {
+                        initial.push(format!("{user}\n").into_bytes());
+                    }
+                    initial.push(format!("{cookie}\n").into_bytes());
+                    let id = h.state().sched.borrow_mut().open_talk(callback, span, pipe, initial);
+                    words::owned_int(id as i64)
+                }
+            }
+        }
+        PolkitOp::Send => {
+            if let Some(panic) = action_in_computation(caller, "polkit.send", span) {
+                return Err(panic);
+            }
+            let id = args[0].words()[0] as i64;
+            let line = text(&args[1]);
+            let sent = if id < 0 || line.contains(['\n', '\0']) {
+                false
+            } else {
+                let mut bytes = line.as_bytes().to_vec();
+                bytes.push(b'\n');
+                h.state().sched.borrow().send_talk(id as u64, bytes)
+            };
+            words::owned_bool(sent)
+        }
+        PolkitOp::Stop => {
+            if let Some(panic) = action_in_computation(caller, "polkit.stop", span) {
+                return Err(panic);
+            }
+            let id = args[0].words()[0] as i64;
+            h.state().sched.borrow_mut().stop_talk(id as u64);
+            words::owned_unit()
+        }
+    })
 }
 
+/// The operations of `kachel/icons` (ADR 0106). Both are functions of their arguments and of the files that the lookup
+/// of the run finds; neither is a source nor an action, so neither is refused in a binding.
 pub fn icons_op(op: IconsOp, args: &[Owned]) -> Owned {
     match op {
         IconsOp::Find => {

@@ -1,31 +1,11 @@
-//! The natives of `kachel/polkit` (ADR 0121, #351): the helper that checks a password, the user of the run, and the names
-//! that polkit's details need. They are plain reads; the conversation with the helper is `std/proc` (a spawn with the
-//! cookie and the password on its stdin), and polkit's bus calls are `kachel/dbus`.
+//! The natives of `kachel/polkit` (ADR 0121, #351): the conversation with the helper of polkit (`talk`), the user of the run,
+//! and the names that polkit's details need. The conversation is native because the password goes to the helper, and it is
+//! a live source of the loop: its lines reach the program as they come.
 
-use crate::icons;
+pub mod talk;
 
 /// The variable that names the helper: a stand-in in a test, taken before the usual paths.
 pub const HELPER_VARIABLE: &str = "KACHEL_POLKIT_HELPER";
-
-/// The helper of polkit that checks a password, where the system puts it (`polkit-agent-helper-1`, which is setuid root:
-/// Kachel brings no setuid program of its own).
-const HELPERS: [&str; 3] = [
-    "/run/wrappers/bin/polkit-agent-helper-1",
-    "/usr/lib/polkit-1/polkit-agent-helper-1",
-    "/usr/libexec/polkit-agent-helper-1",
-];
-
-/// The helper of this run: the path named by `KACHEL_POLKIT_HELPER`, else the first helper of the system. A headless run
-/// has none unless the variable names one, so it talks to nothing. Empty when there is none.
-pub fn helper() -> String {
-    if let Some(path) = std::env::var_os(HELPER_VARIABLE).filter(|p| !p.is_empty()) {
-        return path.to_string_lossy().into_owned();
-    }
-    if icons::headless() {
-        return String::new();
-    }
-    HELPERS.iter().find(|p| std::path::Path::new(p).is_file()).map(|p| p.to_string()).unwrap_or_default()
-}
 
 /// The user id of the run.
 pub fn uid() -> i64 {
@@ -48,12 +28,9 @@ pub fn user_name(uid: i64) -> String {
     }
 }
 
-/// The session of the run, for polkit's subject: `XDG_SESSION_ID`, else the audit session of the process, else the empty text.
+/// The session of the run from the environment (`XDG_SESSION_ID`), or the empty text. The package asks logind when it is empty.
 pub fn session() -> String {
-    if let Some(id) = std::env::var_os("XDG_SESSION_ID").filter(|id| !id.is_empty()) {
-        return id.to_string_lossy().into_owned();
-    }
-    std::fs::read_to_string("/proc/self/sessionid").map(|s| s.trim().to_string()).unwrap_or_default()
+    std::env::var("XDG_SESSION_ID").unwrap_or_default()
 }
 
 /// The locale of the messages of polkit: the first of `LC_ALL`, `LC_MESSAGES` and `LANG` that is set, else `C`.

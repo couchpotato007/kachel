@@ -209,12 +209,10 @@ pub enum IconsOp {
     Broken,
 }
 
-/// The operations of `kachel/polkit` (ADR 0121, #351). All are plain reads: the helper of polkit, the user of the run, and the
-/// names that polkit's details need.
+/// The operations of `kachel/polkit` (ADR 0121, #351): the reads of the user of the run and of the names that polkit's details
+/// need, and the conversation with polkit's helper.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PolkitOp {
-    /// `helper_raw(): string`: the helper that checks a password, or the empty text (none, or a headless run).
-    Helper,
     /// `uid_raw(): int`: the user id of the run.
     Uid,
     /// `user_name_raw(uid): string`: the name of the user, or the empty text.
@@ -225,6 +223,12 @@ pub enum PolkitOp {
     Session,
     /// `locale_raw(): string`: the locale of the messages of polkit.
     Locale,
+    /// `talk_raw(user, cookie, callback): int`: opens the conversation with the helper (an action); -1 when there is none.
+    Talk,
+    /// `send_raw(id, line): bool`: answers the open prompt with `line` (an action).
+    Send,
+    /// `stop_raw(id)`: ends the conversation (an action).
+    Stop,
 }
 
 /// The operations of `kachel/apps` (ADR 0112, #285). `List` is a source (the list of the programs, empty until the first
@@ -717,11 +721,27 @@ pub const INTRINSICS: &[Intrinsic] = &[
     },
     Intrinsic {
         package: "kachel/polkit",
-        name: "helper_raw",
-        signature: "fn() -> string",
-        native: Native::Polkit(PolkitOp::Helper),
+        name: "talk_raw",
+        signature: "fn(string, string, fn(string, string) -> ()) -> int",
+        native: Native::Polkit(PolkitOp::Talk),
         public: false,
-        doc: "The helper of polkit that checks a password: `KACHEL_POLKIT_HELPER`, else the system's; empty when there is none or the run is headless.",
+        doc: "The action of the conversation with polkit's helper for `user` and `cookie`: each line of the helper calls the callback with its tag and text, and the end calls it with `END`. -1 when there is no helper (a headless run has none unless `KACHEL_POLKIT_HELPER` names one). Not allowed in a binding (E0510).",
+    },
+    Intrinsic {
+        package: "kachel/polkit",
+        name: "send_raw",
+        signature: "fn(int, string) -> bool",
+        native: Native::Polkit(PolkitOp::Send),
+        public: false,
+        doc: "The action that answers the open prompt of conversation `id` with the line. False when the line has a line end or a NUL, or there is no such conversation.",
+    },
+    Intrinsic {
+        package: "kachel/polkit",
+        name: "stop_raw",
+        signature: "fn(int) -> ()",
+        native: Native::Polkit(PolkitOp::Stop),
+        public: false,
+        doc: "The action that ends conversation `id`: its helper is terminated and reaped. A conversation that is gone changes nothing.",
     },
     Intrinsic {
         package: "kachel/polkit",
@@ -745,7 +765,7 @@ pub const INTRINSICS: &[Intrinsic] = &[
         signature: "fn() -> string",
         native: Native::Polkit(PolkitOp::Session),
         public: false,
-        doc: "The session of the run (`XDG_SESSION_ID`, else the audit session), or the empty text.",
+        doc: "The session of the run from `XDG_SESSION_ID`, or the empty text (the package then asks logind).",
     },
     Intrinsic {
         package: "kachel/polkit",

@@ -156,7 +156,7 @@ fn read_all<R: Read>(pipe: Option<R>) -> Vec<u8> {
 
 /// Posts each line of stdout (without its line break) to the loop, until the pipe ends or `post` refuses a line. A line
 /// keeps at most `MAX_LINE` bytes: the rest of it is dropped up to the line break. Each line waits for a credit first.
-fn read_lines<R: Read>(pipe: Option<R>, credits: &Credits, mut post: impl FnMut(Event) -> bool) {
+pub(crate) fn read_lines<R: Read>(pipe: Option<R>, credits: &Credits, mut post: impl FnMut(Event) -> bool) {
     let Some(pipe) = pipe else {
         return;
     };
@@ -237,7 +237,7 @@ impl Credits {
 }
 
 /// The status of an exit: its code, or `-N` when killed by signal N.
-fn status_of(status: std::process::ExitStatus) -> i64 {
+pub(crate) fn status_of(status: std::process::ExitStatus) -> i64 {
     match (status.code(), status.signal()) {
         (Some(code), _) => i64::from(code),
         (None, Some(signal)) => -i64::from(signal),

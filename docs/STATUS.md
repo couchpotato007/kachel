@@ -859,13 +859,6 @@ Settled with the user in a grilling session (2026-12-31); ADR 0121 to 0123, SPEC
 - The user has for the acceptance of M16: Bluetooth headphones, a Bluetooth keyboard, a battery without a charge limit, a WireGuard VPN. The rest is marked in the guides as not checked on real hardware.
 - Prepared, untracked, in `.agent-notes/`: `wo-look.md` for the three drafts of the look (`lazy`, `glow`, `soft`), not begun.
 
-## M17 in progress
-- #351 (branch `m17-351`): `kachel/polkit` is built in (ADR 0121 "Built (#351)"): the agent of polkit for the session, the question with its
-  program and user, a wrong password that can be tried again, a cancel that reaches polkit, questions in order, `OtherAgent` without a push,
-  a hot reload and a lost polkit that end the questions, and the helper as a spawn with the password on stdin (no socket yet). The guide is
-  `docs/guides/polkit.md`. Test `crates/kachel-cli/tests/polkit.rs` (nine cases on a private bus). Not yet: golden cases on the fakes, the
-  dialog and the demo in `examples/bar`, the helper's socket.
-
 ## M16 in progress
 Integration branch `m16-system-services`, one ticket after another.
 - Done: #317 (branch `m16-317`): `kachel/power` is built in and sets the pattern of a service (ADR 0121): `start`, `available`, values without side effects,
@@ -972,6 +965,11 @@ Integration branch `m16-system-services`, one ticket after another.
     output in `output` (ADR 0114, amended for M17). The sample bar's control panel names the output in the brightness heading when there are two displays.
     ADR 0114 "Built (#349)", proposed. Golden `inspect/brightness` (kinds and outputs) and `inspect/bar_control` (the heading); `crates/kachel-cli/tests/brightness.rs`;
     the unit tests of `sysfs.rs`. Not checked on real hardware: the output of the user's panel and of the desktop's backlights. The guide is `docs/guides/brightness.md`.
+  - #351 is done (branch `m17-351`): `kachel/polkit` is built in (ADR 0121, "Built (#351)", proposed): the agent of polkit for the session, the question with
+    its program and user, a live conversation with polkit's helper (the socket where it exists, else `polkit-agent-helper-1`), a wrong password that can be
+    tried again, a cancel that reaches polkit, questions in order, `OtherAgent` without a push, and a hot reload or a lost polkit that end the questions. The
+    sample bar has the dialog (`examples/bar/polkit.kl`). Guide `docs/guides/polkit.md`; golden `inspect/polkit`; `crates/kachel-cli/tests/polkit.rs`. Not
+    checked on a real polkit or helper. Next: #352 (accounts and more steps).
 - Next: the other tickets of M17; #356 (acceptance) is the last. M18 (#335) is still a draft for a grilling session with the user.
 - Done: #329 (branch `m16-329`): WireGuard and OpenVPN (ADR 0121 "Built (#329)", ADR 0122 "Built (#329): the secrets of a save"). `kachel/network`
   reads a WireGuard file as NetworkManager does, adds, reads and saves WireGuard connections, and imports an OpenVPN file through the service

@@ -1,10 +1,10 @@
 //! The agent of `kachel/polkit` (#351) on the private bus (ADR 0102, point 7). A stand-in polkit owns
 //! `org.freedesktop.PolicyKit1` on the private bus. It serves the authority (`RegisterAuthenticationAgent`,
 //! `UnregisterAuthenticationAgent`, the property `BackendName`), and it asks the registered agent for a password as polkit
-//! does (`BeginAuthentication`, `CancelAuthentication`). The helper of polkit is a stand-in script, named by
-//! `KACHEL_POLKIT_HELPER`: it reads the cookie and the password from its stdin, and answers `SUCCESS` for one made-up
-//! password only. The test drives the stand-in through `org.kachel.Test`, and the program runs on a fake clock with a dialog
-//! of three buttons (the right password, a wrong one, and a cancel).
+//! does (`BeginAuthentication`, `CancelAuthentication`). The helper of polkit is a stand-in, named by `KACHEL_POLKIT_HELPER`:
+//! either a program (it gets the user as its argument, the cookie as its first stdin line, and prompts as polkit's helper
+//! does), or a unix socket (the user and the cookie as lines, then the same prompts). Each scenario runs with both (`Mode`).
+//! The test drives the stand-in through `org.kachel.Test`, and the program runs on a fake clock with a dialog of buttons.
 //!
 //! Passwords are made up: `made-up-polkit-7Q` (right) and `made-up-polkit-wrong-1` (wrong).
 
@@ -12,7 +12,9 @@ mod common;
 
 use std::collections::HashMap;
 use std::future::poll_fn;
+use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::{mpsc, Arc, Mutex};
@@ -23,6 +25,7 @@ use common::bus::PrivateBus;
 use common::live::Live;
 use serde_json::json;
 use zbus::export::futures_core::Stream;
+use zbus::{OwnedObjectPath, OwnedVariant};
 use zbus::{Connection, MessageStream, Variant as Value};
 
 const POLKIT: &str = "org.freedesktop.PolicyKit1";
@@ -34,7 +37,10 @@ const TEST: &str = "/org/kachel/Test";
 const TEST_IF: &str = "org.kachel.Test";
 const RIGHT: &str = "made-up-polkit-7Q";
 const WRONG: &str = "made-up-polkit-wrong-1";
+const LOGIND_USER: &str = "/org/freedesktop/login1/user/self";
+const LOGIND_SESSION: &str = "9";
 const CANCELLED: &str = "org.freedesktop.PolicyKit1.Error.Cancelled";
+const FAILED: &str = "org.freedesktop.PolicyKit1.Error.Failed";
 
 /// What the stand-in has seen: its registrations and the agent, the answers of the agent, and the cancels it sent.
 #[derive(Default)]
@@ -45,6 +51,8 @@ struct Polkit {
     registrations: Vec<String>,
     /// How many `UnregisterAuthenticationAgent` calls came.
     unregistrations: usize,
+    /// The session id of each `RegisterAuthenticationAgent`'s subject, in order.
+    sessions: Vec<String>,
     /// The unique name of the agent that is registered now.
     agent: Option<String>,
     /// The registrations that are refused (another agent of the session), by the next ones.
@@ -64,6 +72,8 @@ fn serve_polkit(address: String, shared: Shared) {
             let connection =
                 zbus::connection::Builder::address(address.as_str()).build().await.expect("polkit connects");
             connection.request_name(POLKIT).await.expect("polkit owns its name");
+            // The stand-in is logind too, for the session of the user (its `Display`).
+            connection.request_name("org.freedesktop.login1").await.expect("logind's name is the stand-in's");
             shared.lock().expect("the state is free").own =
                 connection.unique_name().map(|n| n.to_string()).unwrap_or_default();
             ready.send(()).expect("the test waits for polkit");
@@ -87,9 +97,15 @@ async fn handle(connection: &Connection, shared: &Shared, message: zbus::Message
     match (interface.as_str(), member.as_str()) {
         (AUTHORITY_IF, "RegisterAuthenticationAgent") => {
             // The subject (`unix-session` with its dictionary), the locale and the object path of the agent.
+            let body = message.body();
+            let (subject, _locale, _path): ((String, HashMap<String, OwnedVariant>), String, OwnedObjectPath) =
+                body.deserialize().expect("the registration has a subject, a locale and a path");
+            let session =
+                subject.1.get("session-id").and_then(|v| String::try_from(v.clone()).ok()).unwrap_or_default();
             let refused = {
                 let mut p = shared.lock().expect("the state is free");
                 p.registrations.push(sender.clone());
+                p.sessions.push(session);
                 if p.refuse_next > 0 {
                     p.refuse_next -= 1;
                     true
@@ -124,7 +140,15 @@ async fn handle(connection: &Connection, shared: &Shared, message: zbus::Message
             connection.reply(&header, &()).await.expect("Unregister is answered");
         }
         (PROPS_IF, "Get") => {
-            let value = Value::from("polkit-stand-in");
+            // logind's `Display` of the user is the session id and its path; polkit's `BackendName` is a string.
+            // `Get` answers with a variant (signature `v`).
+            let inner = if header.path().is_some_and(|p| p.as_str() == LOGIND_USER) {
+                let session = OwnedObjectPath::try_from("/org/freedesktop/login1/session/_39").expect("a path");
+                Value::new((LOGIND_SESSION.to_string(), session))
+            } else {
+                Value::from("polkit-stand-in")
+            };
+            let value = Value::Variant(Box::new(inner));
             connection.reply(&header, &value).await.expect("Get is answered");
         }
         (TEST_IF, "Begin") => {
@@ -212,22 +236,30 @@ fn client(address: &str) -> Connection {
     zbus::block_on(async { zbus::connection::Builder::address(address).build().await.expect("the test connects") })
 }
 
-/// The private bus with the stand-in on it, a test client of the bus, and the helper script.
+/// How the program reaches the stand-in helper of polkit: a program, or a socket (`KACHEL_POLKIT_HELPER` names either).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mode {
+    Program,
+    Socket,
+}
+
+/// The private bus with the stand-in on it, a test client of the bus, the helper, and the directory of the test.
 struct Setup {
     bus: PrivateBus,
     shared: Shared,
     test: Connection,
     dir: PathBuf,
-    helper: PathBuf,
+    helper: String,
 }
 
-/// Writes the stand-in helper: it reads the cookie and the password from its stdin, records the cookie, prints the prompt as
-/// polkit's helper does, and answers `SUCCESS` for the right password only.
+/// Writes the stand-in helper program: it reads the cookie, records it, prompts for the password as polkit's helper does,
+/// and answers `SUCCESS` for the right password only.
 fn write_helper(dir: &Path) -> PathBuf {
     let helper = dir.join("helper.sh");
     let script = format!(
-        "#!/bin/sh\nread cookie\nread password\nprintf '%s\\n' \"$cookie\" > \"{dir}/cookie.txt\"\n\
-         echo 'PAM_PROMPT_ECHO_OFF Password: '\nif [ \"$password\" = \"{RIGHT}\" ]; then echo SUCCESS; exit 0; fi\necho FAILURE\nexit 1\n",
+        "#!/bin/sh\nread cookie\nprintf '%s\\n' \"$cookie\" > \"{dir}/cookie.txt\"\n\
+         echo x >> \"{dir}/attempts.txt\"\necho 'PAM_PROMPT_ECHO_OFF Password: '\nread password\n\
+         if [ \"$password\" = \"{RIGHT}\" ]; then echo SUCCESS; exit 0; fi\necho FAILURE\nexit 1\n",
         dir = dir.display()
     );
     std::fs::write(&helper, script).expect("the helper is written");
@@ -235,15 +267,62 @@ fn write_helper(dir: &Path) -> PathBuf {
     helper
 }
 
-fn setup(name: &str, refuse_next: usize) -> Setup {
+/// A short socket path of the test (a unix socket path is limited to about 100 bytes).
+fn socket_path(name: &str) -> PathBuf {
+    std::env::temp_dir().join(format!("kpk{}-{name}.sock", std::process::id()))
+}
+
+/// Serves the stand-in socket of polkit's helper: each connection reads the user and the cookie, prompts for the password,
+/// and answers with `SUCCESS` or `FAILURE`. The cookie is recorded in `cookie.txt` of `dir`, as the program helper does.
+fn serve_socket(path: PathBuf, dir: PathBuf) {
+    let _ = std::fs::remove_file(&path);
+    let listener = UnixListener::bind(&path).expect("the stand-in socket is bound");
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(stream) = stream else {
+                break;
+            };
+            let dir = dir.clone();
+            thread::spawn(move || talk_socket(stream, &dir));
+        }
+    });
+}
+
+fn talk_socket(stream: UnixStream, dir: &Path) {
+    let mut writer = stream.try_clone().expect("the socket can be cloned");
+    let mut reader = BufReader::new(stream);
+    let mut line = String::new();
+    // The user comes first, then the cookie.
+    reader.read_line(&mut line).expect("the user line is read");
+    line.clear();
+    reader.read_line(&mut line).expect("the cookie line is read");
+    std::fs::write(dir.join("cookie.txt"), line.trim_end()).expect("the cookie is recorded");
+    let mut attempts =
+        std::fs::OpenOptions::new().create(true).append(true).open(dir.join("attempts.txt")).expect("a file");
+    attempts.write_all(b"x\n").expect("the attempt is recorded");
+    writer.write_all(b"PAM_PROMPT_ECHO_OFF Password: \n").expect("the prompt is written");
+    line.clear();
+    reader.read_line(&mut line).expect("the password line is read");
+    let answer: &[u8] = if line.trim_end() == RIGHT { b"SUCCESS\n" } else { b"FAILURE\n" };
+    let _ = writer.write_all(answer);
+}
+
+fn setup(name: &str, mode: Mode, refuse_next: usize) -> Setup {
     let bus = PrivateBus::start();
     let shared: Shared = Arc::new(Mutex::new(Polkit { refuse_next, ..Polkit::default() }));
     serve_polkit(bus.address.clone(), shared.clone());
     let test = client(&bus.address);
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("polkit_{name}_{}", std::process::id()));
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("polkit_{name}_{mode:?}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("the directory is made");
-    let helper = write_helper(&dir);
+    let helper = match mode {
+        Mode::Program => write_helper(&dir).display().to_string(),
+        Mode::Socket => {
+            let path = socket_path(&format!("{name}{}", std::process::id()));
+            serve_socket(path.clone(), dir.clone());
+            path.display().to_string()
+        }
+    };
     Setup { bus, shared, test, dir, helper }
 }
 
@@ -254,21 +333,21 @@ fn test_call<B: serde::Serialize + zbus::zvariant::DynamicType>(s: &Setup, membe
         .expect("the stand-in answers");
 }
 
-/// The bar of the program: the question, the problem of the registration, and three buttons.
+/// The bar of the program: the question, the problem of the registration, and the buttons.
 fn program() -> String {
     r#"import "kachel/polkit"
 import "kachel/shell"
 
-fn outcome(r: Result[(), polkit.Problem]): string
-  match r
-    Ok(_) => "ok"
-    Err(p) => "err {p.text}"
+fn outcome(p: Option[polkit.Problem]): string
+  match p
+    Some(f) => "err {f.text}"
+    None => "sent"
   end
 end
 
 fn answer_with(password: string)
   match polkit.question()
-    Some(q) => polkit.answer(q.id, password, fn(r) print("answer {outcome(r)}") end)
+    Some(q) => print("answer {outcome(polkit.answer(q.id, password))}")
     None => print("answer none")
   end
 end
@@ -282,13 +361,13 @@ end
 
 fn question_text(): string
   match polkit.question()
-    Some(q) => "question {q.id} {q.program} {q.user} waiting {q.waiting} error {q.error}"
+    Some(q) => "question {q.id} {q.program} {q.user} waiting {q.waiting} prompt '{q.prompt}' error {q.error}"
     None => "no question"
   end
 end
 
 fn problem_text(): string
-  match polkit.problem_of()
+  match polkit.problem()
     Some(p) => "problem {p.text}"
     None => "no problem"
   end
@@ -302,6 +381,8 @@ component Bar()
       Text { text = "right" } },
     Box { id = "answer-wrong", width = 120px, height = 24px, on_click = fn() answer_with("made-up-polkit-wrong-1") end,
       Text { text = "wrong" } },
+    Box { id = "answer-newline", width = 120px, height = 24px, on_click = fn() answer_with("made-up\npolkit") end,
+      Text { text = "newline" } },
     Box { id = "cancel-button", width = 120px, height = 24px, on_click = fn() cancel_open() end,
       Text { text = "cancel" } },
   }
@@ -316,16 +397,31 @@ end
     .to_string()
 }
 
-/// Starts the program of `setup` on the private bus, with the stand-in helper named by `KACHEL_POLKIT_HELPER`.
+/// Starts the program of `setup` on the private bus, with the stand-in helper named by `KACHEL_POLKIT_HELPER`, and session 7
+/// in `XDG_SESSION_ID`.
 fn start(s: &Setup, program: &str) -> Live {
-    let helper = s.helper.display().to_string();
-    Live::start_on_buses_fake_clock_env(
+    start_with_session(s, program, "7")
+}
+
+/// Starts the program with `XDG_SESSION_ID` set to `session` (empty: the session is asked of logind).
+///
+/// The shell changes to compiled code before the test asks anything (`KACHEL_CHANGE_AT=ask`, then `change_now`): a change drops
+/// the conversations of the interpreter's generation, so a question is asked only on the compiled code here.
+fn start_with_session(s: &Setup, program: &str, session: &str) -> Live {
+    let live = Live::start_on_buses_fake_clock_env(
         &s.dir,
         program,
         &s.bus.address,
         &s.bus.address,
-        &[("KACHEL_POLKIT_HELPER", &helper)],
-    )
+        &[("KACHEL_POLKIT_HELPER", &s.helper), ("XDG_SESSION_ID", session), ("KACHEL_CHANGE_AT", "ask")],
+    );
+    live.change_now();
+    live
+}
+
+/// The session ids that the registrations of the agent named.
+fn sessions(s: &Setup) -> Vec<String> {
+    s.shared.lock().expect("the state is free").sessions.clone()
 }
 
 /// Waits until `condition` holds, for 10 s. The program reads the bus on its fake clock, so the clock goes on meanwhile.
@@ -352,6 +448,11 @@ fn shows(live: &Live, needle: &str) {
     );
 }
 
+/// How many times the stand-in helper of the setup has started (each start records a line).
+fn attempts(s: &Setup) -> usize {
+    std::fs::read_to_string(s.dir.join("attempts.txt")).map_or(0, |text| text.lines().count())
+}
+
 /// Waits until the program has printed a line that contains `needle`.
 fn printed(live: &Live, needle: &str) {
     until(live, || live.lines().iter().any(|l| l.contains(needle)), &format!("the program prints `{needle}`"));
@@ -370,92 +471,146 @@ fn agent_registered(s: &Setup, live: &Live) {
     until(live, || s.shared.lock().expect("the state is free").agent.is_some(), "the agent is registered");
 }
 
-/// The password is in no output of the program, no bar text and no state the inspector shows.
+/// The password is in no output of the program, no bar text and no state the inspector shows (its tree, the state of the bar
+/// and the log), as the network agent's test checks them.
 fn assert_no_password(live: &Live, what: &str) {
+    let tree = live.call("tree", json!({})).to_string();
+    let state = live.call("state.get", json!({"path": "Bar"})).to_string();
+    let log = live.call("logs", json!({})).to_string();
     for text in [RIGHT, WRONG] {
         assert!(!live.stderr().contains(text), "{what}: the password is in stderr");
         assert!(!live.lines().iter().any(|l| l.contains(text)), "{what}: the password is in the output");
         assert!(!live.texts().iter().any(|t| t.contains(text)), "{what}: the password is in the bar");
+        assert!(!tree.contains(text), "{what}: the password is in the inspector's tree");
+        assert!(!state.contains(text), "{what}: the password is in state.get");
+        assert!(!log.contains(text), "{what}: the password is in the log");
     }
 }
 
-#[test]
-fn a_question_is_answered_with_the_right_password() {
-    let s = setup("right", 0);
+/// A question is asked with `cookie`, and its helper prompts for the password.
+fn asked_and_prompting(s: &Setup, live: &Live, cookie: &str) {
+    test_call(s, "Begin", &(cookie.to_string(),));
+    shows(live, "question");
+    shows(live, "prompt 'Password: '");
+    // The helper waits for its answer, and the clock still moves: a conversation does not hold the fake clock (#351).
+    live.call("clock.advance", json!({"by": 1000}));
+}
+
+/// Polkit's cookie comes to the helper as its first line (the cookie file is written by the helper on each attempt).
+fn helper_got_cookie(s: &Setup, cookie: &str) {
+    let got = std::fs::read_to_string(s.dir.join("cookie.txt")).expect("the helper ran");
+    assert_eq!(got.trim(), cookie, "the helper got the cookie of polkit on its stdin or socket");
+}
+
+fn right(mode: Mode) {
+    let s = setup("right", mode, 0);
     let live = start(&s, &program());
     agent_registered(&s, &live);
-    test_call(&s, "Begin", &("c1".to_string(),));
-    shows(&live, "question 1");
+    asked_and_prompting(&s, &live, "c1");
     // The question names the program that asks (the test process) and the user: the own one, which is among the identities.
     shows(&live, "waiting 0");
     live.click("answer-right");
-    printed(&live, "answer ok");
+    printed(&live, "answer sent");
     begun(&s, &live, "c1 ok");
-    let cookie = std::fs::read_to_string(s.dir.join("cookie.txt")).expect("the helper ran");
-    assert_eq!(cookie.trim(), "c1", "the helper got the cookie of polkit on its stdin");
+    helper_got_cookie(&s, "c1");
+    assert_eq!(sessions(&s), vec!["7".to_string()], "the registration names the session of the environment");
     assert_no_password(&live, "the right password");
 }
 
-#[test]
-fn a_wrong_password_is_told_and_the_right_one_after_it_answers() {
-    let s = setup("wrong_then_right", 0);
+fn wrong_then_right(mode: Mode) {
+    let s = setup("wrong_then_right", mode, 0);
     let live = start(&s, &program());
     agent_registered(&s, &live);
-    test_call(&s, "Begin", &("c2".to_string(),));
-    shows(&live, "question 1");
+    asked_and_prompting(&s, &live, "c2");
     live.click("answer-wrong");
-    printed(&live, "answer err the password is wrong");
+    printed(&live, "answer sent");
     shows(&live, "error the password is wrong");
+    // A new conversation with the helper prompts again; until it does, the answer would be refused.
+    shows(&live, "prompt 'Password: '");
     assert!(s.shared.lock().expect("the state is free").begun.is_empty(), "the question is still open");
     live.click("answer-right");
-    printed(&live, "answer ok");
+    printed(&live, "answer sent");
     begun(&s, &live, "c2 ok");
     assert_no_password(&live, "a wrong and a right password");
 }
 
-#[test]
-fn a_cancel_of_the_user_reaches_polkit_as_cancelled() {
-    let s = setup("user_cancel", 0);
+fn three_wrong_passwords_end_the_question(mode: Mode) {
+    let s = setup("three_wrong", mode, 0);
     let live = start(&s, &program());
     agent_registered(&s, &live);
-    test_call(&s, "Begin", &("c3".to_string(),));
-    shows(&live, "question 1");
-    live.click("cancel-button");
-    begun(&s, &live, &format!("c3 err {CANCELLED}"));
+    asked_and_prompting(&s, &live, "c10");
+    for attempt in 1..=3 {
+        live.click("answer-wrong");
+        printed(&live, "answer sent");
+        if attempt < 3 {
+            // The helper starts again after each failure: its start is waited for, then its prompt.
+            until(&live, || attempts(&s) == attempt + 1, "polkit starts the helper again");
+            shows(&live, "prompt 'Password: '");
+        }
+    }
+    begun(&s, &live, &format!("c10 err {FAILED}"));
+    shows(&live, "no question");
+    assert_no_password(&live, "three wrong passwords");
 }
 
-#[test]
-fn a_cancel_of_polkit_closes_the_question() {
-    let s = setup("polkit_cancel", 0);
+fn an_answer_with_a_line_end_is_refused(mode: Mode) {
+    let s = setup("newline", mode, 0);
     let live = start(&s, &program());
     agent_registered(&s, &live);
-    test_call(&s, "Begin", &("c4".to_string(),));
-    shows(&live, "question 1");
+    asked_and_prompting(&s, &live, "c11");
+    live.click("answer-newline");
+    printed(&live, "answer err the answer has a line end or a NUL");
+    shows(&live, "prompt 'Password: '");
+    assert!(s.shared.lock().expect("the state is free").begun.is_empty(), "the question is still open");
+    assert_no_password(&live, "a refused answer");
+}
+
+fn the_session_comes_from_logind_when_the_environment_has_none(mode: Mode) {
+    let s = setup("logind", mode, 0);
+    let live = start_with_session(&s, &program(), "");
+    agent_registered(&s, &live);
+    assert_eq!(sessions(&s), vec![LOGIND_SESSION.to_string()], "logind names the session of the user");
+}
+
+fn a_cancel_of_the_user_reaches_polkit_as_cancelled(mode: Mode) {
+    let s = setup("user_cancel", mode, 0);
+    let live = start(&s, &program());
+    agent_registered(&s, &live);
+    asked_and_prompting(&s, &live, "c3");
+    live.click("cancel-button");
+    begun(&s, &live, &format!("c3 err {CANCELLED}"));
+    shows(&live, "no question");
+}
+
+fn a_cancel_of_polkit_closes_the_question(mode: Mode) {
+    let s = setup("polkit_cancel", mode, 0);
+    let live = start(&s, &program());
+    agent_registered(&s, &live);
+    asked_and_prompting(&s, &live, "c4");
     test_call(&s, "Cancel", &("c4".to_string(),));
     shows(&live, "no question");
     begun(&s, &live, &format!("c4 err {CANCELLED}"));
 }
 
-#[test]
-fn several_questions_wait_in_order() {
-    let s = setup("two", 0);
+fn several_questions_wait_in_order(mode: Mode) {
+    let s = setup("two", mode, 0);
     let live = start(&s, &program());
     agent_registered(&s, &live);
-    test_call(&s, "Begin", &("c5".to_string(),));
-    shows(&live, "question 1");
+    asked_and_prompting(&s, &live, "c5");
     test_call(&s, "Begin", &("c6".to_string(),));
     shows(&live, "waiting 1");
     live.click("answer-right");
-    printed(&live, "answer ok");
+    printed(&live, "answer sent");
     begun(&s, &live, "c5 ok");
+    // The second question has its own conversation, which prompts when it is shown.
     shows(&live, "question 2");
+    shows(&live, "prompt 'Password: '");
     live.click("answer-right");
     begun(&s, &live, "c6 ok");
 }
 
-#[test]
-fn another_agent_of_the_session_is_told_and_not_pushed_out() {
-    let s = setup("other", 0);
+fn another_agent_of_the_session_is_told_and_not_pushed_out(mode: Mode) {
+    let s = setup("other", mode, 0);
     s.shared.lock().expect("the state is free").agent = Some(":1.77".to_string());
     let live = start(&s, &program());
     until(
@@ -469,13 +624,11 @@ fn another_agent_of_the_session_is_told_and_not_pushed_out() {
     assert_eq!(p.unregistrations, 0, "no Unregister pushes it out");
 }
 
-#[test]
-fn polkit_leaves_a_question_ends_and_the_agent_is_registered_again_when_it_returns() {
-    let s = setup("leave", 0);
+fn polkit_leaves_a_question_ends_and_the_agent_is_registered_again_when_it_returns(mode: Mode) {
+    let s = setup("leave", mode, 0);
     let live = start(&s, &program());
     agent_registered(&s, &live);
-    test_call(&s, "Begin", &("c7".to_string(),));
-    shows(&live, "question 1");
+    asked_and_prompting(&s, &live, "c7");
     test_call(&s, "Leave", &());
     begun(&s, &live, &format!("c7 err {CANCELLED}"));
     shows(&live, "no question");
@@ -484,13 +637,11 @@ fn polkit_leaves_a_question_ends_and_the_agent_is_registered_again_when_it_retur
     agent_registered(&s, &live);
 }
 
-#[test]
-fn a_hot_reload_ends_the_open_question_and_registers_cleanly_again() {
-    let s = setup("reload", 0);
+fn a_hot_reload_ends_the_open_question_and_registers_cleanly_again(mode: Mode) {
+    let s = setup("reload", mode, 0);
     let live = start(&s, &program());
     agent_registered(&s, &live);
-    test_call(&s, "Begin", &("c8".to_string(),));
-    shows(&live, "question 1");
+    asked_and_prompting(&s, &live, "c8");
     live.reload_after(&program());
     // The runtime answers an open call of a reloaded program itself (as the network agent's test shows): one error, once.
     until_begun_any(&s, "c8");
@@ -508,13 +659,11 @@ fn a_hot_reload_ends_the_open_question_and_registers_cleanly_again() {
     assert!(!live.stderr().contains("another authentication agent"), "no refusal after the reload: {}", live.stderr());
 }
 
-#[test]
-fn the_end_of_the_shell_leaves_no_question_hanging() {
-    let s = setup("end", 0);
+fn the_end_of_the_shell_leaves_no_question_hanging(mode: Mode) {
+    let s = setup("end", mode, 0);
     let live = start(&s, &program());
     agent_registered(&s, &live);
-    test_call(&s, "Begin", &("c9".to_string(),));
-    shows(&live, "question 1");
+    asked_and_prompting(&s, &live, "c9");
     drop(live);
     until_begun_any(&s, "c9");
 }
@@ -530,3 +679,75 @@ fn until_begun_any(s: &Setup, cookie: &str) {
         thread::sleep(Duration::from_millis(20));
     }
 }
+
+/// Each scenario runs with the stand-in program and with the stand-in socket of polkit's helper.
+macro_rules! both_helpers {
+    ($scenario:ident, $by_program:ident, $by_socket:ident) => {
+        #[test]
+        fn $by_program() {
+            $scenario(Mode::Program);
+        }
+
+        #[test]
+        fn $by_socket() {
+            $scenario(Mode::Socket);
+        }
+    };
+}
+
+both_helpers!(
+    right,
+    a_question_is_answered_with_the_right_password_by_program,
+    a_question_is_answered_with_the_right_password_by_socket
+);
+both_helpers!(
+    wrong_then_right,
+    a_wrong_password_is_told_and_the_right_one_after_it_answers_by_program,
+    a_wrong_password_is_told_and_the_right_one_after_it_answers_by_socket
+);
+both_helpers!(
+    three_wrong_passwords_end_the_question,
+    three_wrong_passwords_end_the_question_by_program,
+    three_wrong_passwords_end_the_question_by_socket
+);
+both_helpers!(
+    an_answer_with_a_line_end_is_refused,
+    an_answer_with_a_line_end_is_refused_by_program,
+    an_answer_with_a_line_end_is_refused_by_socket
+);
+both_helpers!(
+    a_cancel_of_the_user_reaches_polkit_as_cancelled,
+    a_cancel_of_the_user_reaches_polkit_as_cancelled_by_program,
+    a_cancel_of_the_user_reaches_polkit_as_cancelled_by_socket
+);
+both_helpers!(
+    a_cancel_of_polkit_closes_the_question,
+    a_cancel_of_polkit_closes_the_question_by_program,
+    a_cancel_of_polkit_closes_the_question_by_socket
+);
+both_helpers!(
+    several_questions_wait_in_order,
+    several_questions_wait_in_order_by_program,
+    several_questions_wait_in_order_by_socket
+);
+both_helpers!(
+    another_agent_of_the_session_is_told_and_not_pushed_out,
+    another_agent_by_program,
+    another_agent_by_socket
+);
+both_helpers!(
+    polkit_leaves_a_question_ends_and_the_agent_is_registered_again_when_it_returns,
+    polkit_leaves_by_program,
+    polkit_leaves_by_socket
+);
+both_helpers!(
+    a_hot_reload_ends_the_open_question_and_registers_cleanly_again,
+    hot_reload_by_program,
+    hot_reload_by_socket
+);
+both_helpers!(the_end_of_the_shell_leaves_no_question_hanging, end_of_shell_by_program, end_of_shell_by_socket);
+both_helpers!(
+    the_session_comes_from_logind_when_the_environment_has_none,
+    session_from_logind_by_program,
+    session_from_logind_by_socket
+);

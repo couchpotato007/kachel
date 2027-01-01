@@ -10,9 +10,11 @@ use std::cell::{Cell, RefCell};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, VecDeque};
 use std::io::Write;
+use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{self as writes, Sender as WriteSender};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -33,6 +35,7 @@ use crate::interp::{shorten_overflow, Evaluator, Machine, Panic, Session, Sessio
 use crate::niri::{Answer, Backend, FakeNiri, Happening, Niri, Scripted};
 use crate::niri_change::Changes;
 use crate::picture::{Outcome as PictureOutcome, Pictures, Waiting};
+use crate::polkit::talk;
 use crate::proc::{self as process, Credits, Event as ProcEvent, Running, Spec};
 use crate::services;
 use crate::shell::{SurfaceEvent, Surfaces, TokenAsk, Tokens};
@@ -244,8 +247,8 @@ pub(crate) enum Action {
     Host { name: &'static str, callback: Rc<dyn Fn()> },
 }
 
-/// An open process (SPEC 9.3): a one-shot `run` source, an action with a callback, or a `lines` source. `child` is the pid
-/// of the running child; it is None while the process waits for its restart.
+/// An open process (SPEC 9.3): a one-shot `run` source, an action with a callback, a `lines` source, or a conversation with
+/// polkit's helper (ADR 0121). `child` is the pid of the running child; it is None while the process waits for its restart.
 pub(crate) struct ProcEntry {
     kind: ProcKind,
     spec: Spec,
@@ -256,6 +259,22 @@ pub(crate) struct ProcEntry {
     backoff: i64,
 }
 
+impl Drop for ProcEntry {
+    /// A process that is dropped is closed: its waiting worker is freed, a conversation's socket is shut, and its child is
+    /// terminated (the worker reaps it). A reload or the end of the run drops every entry this way.
+    fn drop(&mut self) {
+        if let ProcKind::Lines { credits, .. } | ProcKind::Talk { credits, .. } = &self.kind {
+            credits.close();
+        }
+        if let ProcKind::Talk { socket: Some(socket), .. } = &self.kind {
+            let _ = socket.shutdown(std::net::Shutdown::Both);
+        }
+        if let Some(running) = &self.child {
+            running.terminate();
+        }
+    }
+}
+
 pub(crate) enum ProcKind {
     /// `proc.run`: the cell holds `Pending`, then `Done(result)`.
     Run { cell: NodeId },
@@ -263,6 +282,9 @@ pub(crate) enum ProcKind {
     Spawn { callback: Owned, span: Span },
     /// `proc.lines`: the cell holds the last `keep` lines, which are kept in `lines`. `credits` limits the lines waiting in the loop.
     Lines { cell: NodeId, keep: usize, lines: VecDeque<Arc<str>>, credits: Credits },
+    /// A conversation with polkit's helper (`kachel/polkit`, ADR 0121): each line of the helper calls `callback` with its tag
+    /// and text, then `END` with the status. `writes` takes the answers; `socket` is kept to shut a socket helper.
+    Talk { callback: Owned, span: Span, credits: Credits, writes: WriteSender<Vec<u8>>, socket: Option<UnixStream> },
 }
 
 impl ProcKind {
@@ -270,7 +292,7 @@ impl ProcKind {
     fn cell(&self) -> Option<NodeId> {
         match self {
             ProcKind::Run { cell } | ProcKind::Lines { cell, .. } => Some(*cell),
-            ProcKind::Spawn { .. } => None,
+            ProcKind::Spawn { .. } | ProcKind::Talk { .. } => None,
         }
     }
 }
@@ -1017,7 +1039,9 @@ impl Sched {
     /// events are still to come, so the loop waits for them. A connected niri counts too while the run is kept alive
     /// (ADR 0029).
     fn busy(&self) -> bool {
-        self.procs.values().any(|p| p.child.is_some())
+        // A conversation with polkit's helper waits for the user, not the other way round: a fake clock that waited for its
+        // next line would also stop the inspector that gives the answer.
+        self.procs.values().any(|p| p.child.is_some() && !matches!(p.kind, ProcKind::Talk { .. }))
             || self.pictures.busy()
             || self.clipboard.busy()
             || self.niri_inflight > 0
@@ -1073,6 +1097,55 @@ impl Sched {
         self.procs.insert(id, ProcEntry { kind, spec, child: None, started, backoff: BACKOFF_MIN });
         self.launch(id);
         id
+    }
+
+    /// Opens a conversation with polkit's helper (ADR 0121): `initial` is written first (the lines of the socket, or the
+    /// cookie for a program), and the helper's lines call `callback` on the loop. Returns its id.
+    pub(crate) fn open_talk(&mut self, callback: Owned, span: Span, pipe: talk::Pipe, initial: Vec<Vec<u8>>) -> u64 {
+        let id = self.next_proc;
+        self.next_proc += 1;
+        let (tx_writes, rx_writes) = writes::channel::<Vec<u8>>();
+        for line in initial {
+            let _ = tx_writes.send(line);
+        }
+        let credits = Credits::new(process::LINE_CAPACITY);
+        let reaped = Arc::new(AtomicBool::new(false));
+        let (child, socket) = match &pipe {
+            talk::Pipe::Process(child) => (Some(Running { pid: child.id(), reaped: Arc::clone(&reaped) }), None),
+            talk::Pipe::Socket(stream) => (None, stream.try_clone().ok()),
+        };
+        let spec = Spec { argv: Vec::new(), stdin: String::new(), env: Vec::new(), cwd: None };
+        let kind = ProcKind::Talk { callback, span, credits: credits.clone(), writes: tx_writes, socket };
+        let started = self.now_ms();
+        self.procs.insert(id, ProcEntry { kind, spec, child, started, backoff: BACKOFF_MIN });
+        talk::supervise(pipe, rx_writes, credits, reaped, id, self.tx.clone());
+        id
+    }
+
+    /// Writes `bytes` to the helper of conversation `id`. False when there is no such conversation (or its helper has gone).
+    pub(crate) fn send_talk(&self, id: u64, mut bytes: Vec<u8>) -> bool {
+        match self.procs.get(&id).map(|entry| &entry.kind) {
+            Some(ProcKind::Talk { writes, .. }) => match writes.send(bytes) {
+                Ok(()) => true,
+                Err(mut refused) => {
+                    talk::wipe(&mut refused.0);
+                    false
+                }
+            },
+            _ => {
+                talk::wipe(&mut bytes);
+                false
+            }
+        }
+    }
+
+    /// Ends conversation `id`: its helper is terminated and reaped by its worker. Ending one that is gone changes nothing.
+    pub(crate) fn stop_talk(&mut self, id: u64) {
+        if let Some(entry) = self.procs.get(&id) {
+            if matches!(entry.kind, ProcKind::Talk { .. }) {
+                self.procs.remove(&id);
+            }
+        }
     }
 
     /// Starts the child of process `id`. A start that fails is queued as `Done(Err)`, like an exit.
@@ -2628,6 +2701,14 @@ impl<'a> Runtime<'a> {
         };
         match event {
             ProcEvent::Line(line) => {
+                if let ProcKind::Talk { callback, span, credits, .. } = &entry.kind {
+                    let (callback, span) = (callback.clone(), *span);
+                    credits.give();
+                    drop(sched);
+                    let (tag, text) = talk::parse(&line);
+                    self.call_talk(&callback, span, tag, &text);
+                    return;
+                }
                 let ProcKind::Lines { cell, keep, lines, credits } = &mut entry.kind else {
                     return;
                 };
@@ -2646,6 +2727,13 @@ impl<'a> Runtime<'a> {
             ProcEvent::Done(outcome) => {
                 entry.child = None;
                 match &entry.kind {
+                    ProcKind::Talk { callback, span, .. } => {
+                        let (callback, span) = (callback.clone(), *span);
+                        sched.procs.remove(&id);
+                        drop(sched);
+                        let status = outcome.map_or(-1, |out| out.status);
+                        self.call_talk(&callback, span, "END", &status.to_string());
+                    }
                     ProcKind::Run { cell } => {
                         let cell = *cell;
                         sched.procs.remove(&id);
@@ -2672,6 +2760,15 @@ impl<'a> Runtime<'a> {
                     }
                 }
             }
+        }
+    }
+
+    /// Calls the callback of a conversation with polkit's helper with a tag and a text (ADR 0121). A panic of the callback
+    /// is kept like the one of a `proc.spawn` callback.
+    fn call_talk(&mut self, callback: &Owned, span: Span, tag: &str, text: &str) {
+        let args = vec![crate::words::owned_str(tag), crate::words::owned_str(text)];
+        if let Err(panic) = self.session.call_closure(ROOT_OWNER, callback, args, span) {
+            self.sched.borrow_mut().panics.push(panic);
         }
     }
 

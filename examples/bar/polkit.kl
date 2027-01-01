@@ -1,0 +1,82 @@
+import "kachel/polkit"
+import "std/option"
+
+import "theme"
+
+-- The dialog of polkit of the example bar (#351, `kachel/polkit`): a program that needs administrator rights asks for the password,
+-- and the dialog shows what is asked for and by which program, with a password field, the last error, Cancel and Authenticate.
+-- It is a plain dialog on the focused output. The password lives in the typed field only: it is cleared after each answer.
+
+state polkit_password: string = ""
+
+--- Starts the agent of polkit (once in `main`). A reload of the bar starts it again.
+pub fn polkit_start()
+  polkit.start()
+end
+
+--- The dialog is shown while a question is open, on the focused output only.
+pub fn polkit_on(output: string): bool
+  option.is_some(polkit.question()) and option.unwrap_or(option.map(focused, fn(o) o == output end), false)
+end
+
+--- Answers the question with the typed password, and clears the field.
+fn polkit_authenticate(id: int)
+  let password = polkit_password
+  polkit_password = ""
+  let _ = polkit.answer(id, password)
+end
+
+fn polkit_cancel(id: int)
+  polkit_password = ""
+  polkit.cancel(id)
+end
+
+--- The text of the question's program and user: "program wants the password of user" (the program may be unknown).
+fn polkit_who(q: polkit.Question): string
+  let asker = if q.program == "" then "A program" else q.program end
+  "{asker} wants the password of {q.user}"
+end
+
+--- The question that is shown, or a question without an id (-1) when none is open: the dialog is shown only with an id.
+fn polkit_question(): polkit.Question
+  match polkit.question()
+    Some(q) => q
+    None => {id = -1, message = "", action = "", program = "", user = "", prompt = "", error = "", note = "", busy = false,
+      waiting = 0}
+  end
+end
+
+component PolkitDialog({output})
+  derived q = polkit_question()
+  Panel {
+    id = "polkit", position = TopCenter, keyboard = Exclusive,
+    opacity = 1.0 ~ Ease(200ms), starting = { opacity = 0.0 }, exiting = { opacity = 0.0 },
+    Column {
+      width = 360px, gap = 8px, padding = 12px, radius = 8px,
+      paint = [Fill(theme.colors.card)],
+      if q.id >= 0 then
+        Text { id = "polkit-message", text = q.message, size = 14px, color = theme.colors.text },
+        Text { id = "polkit-who", text = polkit_who(q), size = 12px, color = theme.colors.quiet },
+        if q.waiting > 0 then
+          Text { id = "polkit-waiting", text = "{q.waiting} more waiting", size = 12px, color = theme.colors.quiet },
+        end,
+        TextField {
+          id = "polkit-password", text = polkit_password, placeholder = q.prompt, secret = true, autofocus = true,
+          grow = 1, height = 30px, padding_x = 6px, padding_y = 6px, radius = 4px, size = 12px,
+          color = theme.colors.text, cursor_color = theme.colors.accent,
+          paint = [Fill(theme.colors.button)],
+          on_change = fn(t) polkit_password = t end,
+          on_submit = fn(t) polkit_authenticate(q.id) end,
+        },
+        Text { id = "polkit-error", text = q.error, size = 12px, color = theme.colors.accent },
+        Row {
+          gap = 8px,
+          Box { id = "polkit-cancel", width = 120px, height = 28px, on_click = fn() polkit_cancel(q.id) end,
+            Text { text = "Cancel", size = 12px, color = theme.colors.text } },
+          Box { id = "polkit-authenticate", width = 120px, height = 28px, on_click = fn() polkit_authenticate(q.id) end,
+            Text { text = "Authenticate", size = 12px, color = theme.colors.text } },
+        },
+      end,
+    },
+  }
+end

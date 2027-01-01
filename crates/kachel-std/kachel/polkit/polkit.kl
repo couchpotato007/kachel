@@ -1,14 +1,13 @@
 -- kachel/polkit (ADR 0121, #351): the questions of polkit for a password. A program that needs administrator rights asks polkit,
--- and polkit asks the agent that this package registers (the agent of the session). The agent shows the question; the answer
--- goes to polkit's helper (`polkit-agent-helper-1`, which polkit makes setuid root), as a spawn with the cookie and the
--- password on its stdin. Kachel has no setuid program.
+-- and polkit asks the agent that this package registers (the agent of the session). The agent shows the question and opens a
+-- conversation with polkit's helper (the socket `/run/polkit/agent-helper.socket`, else `polkit-agent-helper-1`) as soon as the
+-- question is shown; the helper's prompts come back as events, and the answer goes to it once. Kachel has no setuid program.
 
 --- The agent of polkit: the questions of a program that needs administrator rights, and the answers to them.
 
 import "kachel/dbus"
 import "std/array"
 import "std/option"
-import "std/proc"
 import "std/str"
 
 --- Why a registration or an answer failed: `Missing` (polkit is not on the system bus, or `start` was not called),
@@ -27,13 +26,15 @@ pub type Problem = {kind: Kind, text: string}
 
 --- A question that is open: its id, what is asked for (`message`, and the `action` of polkit), the program that asks (its
 --- name, or "" when unknown), the user whose password is asked for, the prompt, the error of the last answer ("" for none),
---- whether the helper checks the answer now (`busy`), and how many questions wait behind it.
+--- the note of the helper ("" for none), whether the helper checks the answer now (`busy`), and how many questions wait behind it.
 pub type Question = {id: int, message: string, action: string, program: string, user: string, prompt: string, error: string,
-  busy: bool, waiting: int}
+  note: string, busy: bool, waiting: int}
 
---- A question of polkit that is open or waits: the cookie polkit gives it, and the state of the answers. It holds no callback.
+--- A question of polkit that is open or waits: the cookie polkit gives it, and the state of its conversation with the helper:
+--- `talk` is the conversation (-1 for none), `attempt` counts them (an event of an older one changes nothing), and `awaiting`
+--- is whether the helper asks for an answer now. It holds no callback.
 type Asked = {id: int, cookie: string, action: string, message: string, program: string, user: string, uid: int, prompt: string,
-  error: string, failures: int, busy: bool, attempt: int}
+  error: string, note: string, failures: int, busy: bool, awaiting: bool, talk: int, attempt: int}
 
 --- The callback that ends the call of polkit for question `id` (`BeginAuthentication`).
 type Asking = {id: int, answer: fn(Result[[dbus.Value], dbus.Error]) -> ()}
@@ -48,12 +49,10 @@ state asked: [Asked] = []
 state replies: [Asking] = []
 state agent_reg: int = 0
 state reg_id: int = 0
+state agent_session: string = ""
 state ask_seq: int = 0
 state polkit_owner: string = ""
--- The problem of the registration as plain values: a state with an enum inside does not tell its changes to the shell, so the
--- kind is its index (-1 for none), and `problem_of` builds the `Option`.
-state reg_kind: int = -1
-state reg_text: string = ""
+state registration: Option[Problem] = None
 
 fn agent_path(): string
   "/org/kachel/polkit/agent"
@@ -77,7 +76,7 @@ fn failed(): Result[[dbus.Value], dbus.Error]
   Err({name = "org.freedesktop.PolicyKit1.Error.Failed", message = ""})
 end
 
-fn problem(kind: Kind, text: string): Problem
+fn fault(kind: Kind, text: string): Problem
   { kind = kind, text = text }
 end
 
@@ -87,8 +86,14 @@ fn arg_text(args: [dbus.Value], i: int): string
 end
 
 --- The subject of the registration: this session, as polkit's `unix-session`.
-fn subject(): dbus.Value
-  dbus.Struct([dbus.Str("unix-session"), dbus.Dict("s", "v", [(dbus.Str("session-id"), dbus.Variant(dbus.Str(session_raw())))])])
+fn subject(session: string): dbus.Value
+  dbus.Struct([dbus.Str("unix-session"), dbus.Dict("s", "v", [(dbus.Str("session-id"), dbus.Variant(dbus.Str(session)))])])
+end
+
+--- The session of this run: `XDG_SESSION_ID`. "" when it is not set; `logind_answered` asks logind then (the property `Display`
+--- of the user, whose first field is the id). A user service has no audit session of its own.
+fn session_id(): string
+  session_raw()
 end
 
 fn agent_interface(): dbus.Interface
@@ -111,10 +116,10 @@ end
 fn identity_uid(v: dbus.Value): Option[int]
   match dbus.as_fields(v)
     Some(f) => if len(f) == 2 and option.unwrap_or(dbus.as_string(f[0]), "") == "unix-user" then
-        Some(option.unwrap_or(option.and_then(dbus.get(f[1], "uid"), dbus.as_int), -1))
-      else
-        Some(-1)
-      end
+      Some(option.unwrap_or(option.and_then(dbus.get(f[1], "uid"), dbus.as_int), -1))
+    else
+      Some(-1)
+    end
     None => None
   end
 end
@@ -134,7 +139,8 @@ fn program_of(details: dbus.Value): string
   end
 end
 
---- Polkit asks for a password. The question waits behind the open ones; the reply comes when it has ended.
+--- Polkit asks for a password. The question waits behind the open ones; the reply comes when it has ended. Its conversation with
+--- the helper opens now, so that the helper's prompt is there when the user looks.
 fn begin(c: dbus.Call, reply: fn(Result[[dbus.Value], dbus.Error]) -> ())
   if not from_polkit(c.sender) then
     reply(failed())
@@ -143,10 +149,11 @@ fn begin(c: dbus.Call, reply: fn(Result[[dbus.Value], dbus.Error]) -> ())
     let id = ask_seq
     let uid = chosen_uid(c.args[5])
     let a = {id = id, cookie = arg_text(c.args, 4), action = arg_text(c.args, 0), message = arg_text(c.args, 1),
-      program = program_of(c.args[3]), user = user_name_raw(uid), uid = uid, prompt = "Password:", error = "",
-      failures = 0, busy = false, attempt = 0}
+      program = program_of(c.args[3]), user = user_name_raw(uid), uid = uid, prompt = "", error = "", note = "",
+      failures = 0, busy = false, awaiting = false, talk = -1, attempt = 0}
     asked = array.concat(asked, [a])
     replies = array.concat(replies, [{id = id, answer = reply}])
+    let _ = open_talk(id)
   end
 end
 
@@ -162,8 +169,13 @@ fn cancel_call(c: dbus.Call): Result[[dbus.Value], dbus.Error]
   Ok([])
 end
 
---- Ends the call of question `id` with `res` (once), and takes the question out of the queue.
+--- Ends question `id` with `res`: its conversation with the helper is stopped, its call of polkit is answered once, and the
+--- question is taken out of the queue.
 fn end_question(id: int, res: Result[[dbus.Value], dbus.Error])
+  match find_asked(id)
+    Some(a) => if a.talk >= 0 then stop_raw(a.talk) end
+    None => ()
+  end
   match array.find(replies, fn(r) r.id == id end)
     Some(r) => reply_and_take(r, res)
     None => ()
@@ -213,83 +225,107 @@ pub fn question(): Option[Question]
   else
     let a = asked[0]
     Some({id = a.id, message = a.message, action = a.action, program = a.program, user = a.user, prompt = a.prompt,
-      error = a.error, busy = a.busy, waiting = len(asked) - 1})
+      error = a.error, note = a.note, busy = a.busy, waiting = len(asked) - 1})
   end
 end
 
---- Answers question `id` with the password. The helper of polkit checks it; `callback` runs once, with `Ok` when the password is
---- right (polkit then gets the answer), or with the problem. A wrong password keeps the question open, until the third one ends it.
---- The password goes to the helper's stdin and into no state, no log and no problem text.
-pub fn answer(id: int, password: string, callback: fn(Result[(), Problem]) -> ()): ()
+--- Opens the conversation of question `id` with the helper (a new one for each attempt). Its events carry the attempt, so an
+--- event of an older conversation changes nothing. None when it is open; the problem when there is no helper.
+fn open_talk(id: int): Option[Problem]
   match find_asked(id)
-    Some(a) => if a.busy then
-        callback(Err(problem(Refused, "the password is being checked")))
+    None => None
+    Some(a) => do
+      let attempt = a.attempt + 1
+      change(id, fn(x) {x with attempt = attempt, prompt = "", awaiting = false, busy = false, talk = -1} end)
+      let talk = talk_raw(a.user, a.cookie, fn(tag, text) talk_event(id, attempt, tag, text) end)
+      if talk < 0 then
+        set_error(id, "polkit's helper is not here")
+        Some(fault(Missing, "polkit's helper is not here"))
       else
-        start_attempt(a, password, callback)
+        change(id, fn(x) {x with talk = talk} end)
+        None
       end
-    None => callback(Err(problem(Refused, "the question has ended")))
-  end
-end
-
---- Starts the helper for one attempt: a new process each time, so a wrong password can be tried again.
-fn start_attempt(a: Asked, password: string, callback: fn(Result[(), Problem]) -> ())
-  let helper = helper_raw()
-  if helper == "" then
-    set_error(a.id, "polkit's helper is not here")
-    callback(Err(problem(Missing, "polkit's helper is not here")))
-  else
-    let attempt = a.attempt + 1
-    change(a.id, fn(x) {x with busy = true, attempt = attempt, error = ""} end)
-    let id = a.id
-    proc.spawn([helper, a.user], {stdin = "{a.cookie}\n{password}\n", env = [], cwd = ""},
-      fn(res) attempt_done(id, attempt, res, callback) end)
-  end
-end
-
---- Whether the helper's answer has a line of `word` (its lines are `SUCCESS` and `FAILURE`).
-fn has_line(out: string, word: string): bool
-  option.is_some(str.find("\n{out}\n", "\n{word}\n"))
-end
-
---- The answer of one attempt: the helper says SUCCESS, FAILURE (a wrong password), or nothing usable.
-fn attempt_done(id: int, attempt: int, res: Result[proc.Output, string], callback: fn(Result[(), Problem]) -> ())
-  match find_asked(id)
-    None => callback(Err(problem(Refused, "the question has ended")))
-    Some(a) => if a.attempt != attempt then
-        callback(Err(problem(Refused, "the answer came late")))
-      else
-        match res
-          Err(_) => ended_with_error(id, Missing, "polkit's helper does not start", callback)
-          Ok(out) => if has_line(out.stdout, "SUCCESS") then
-              end_question(id, Ok([]))
-              callback(Ok(()))
-            elseif has_line(out.stdout, "FAILURE") then
-              wrong_password(a, callback)
-            else
-              ended_with_error(id, Refused, "polkit's helper gives no answer (status {out.status})", callback)
-            end
-        end
     end
   end
 end
 
---- A wrong password: the question is told so, and it stays open, unless it was the last try.
-fn wrong_password(a: Asked, callback: fn(Result[(), Problem]) -> ())
+--- One line of the helper of the conversation `attempt` of question `id`. A prompt waits for the answer; an error and a note
+--- are shown until the next prompt; SUCCESS ends the question with polkit's Ok; FAILURE is a wrong password, and a new
+--- conversation starts for another try; END (the helper has gone, with its status) leaves the question open with the reason.
+fn talk_event(id: int, attempt: int, tag: string, text: string)
+  match find_asked(id)
+    None => ()
+    Some(a) => if a.attempt != attempt then
+      ()
+    elseif tag == "ECHO_OFF" or tag == "ECHO_ON" then
+      change(id, fn(x) {x with prompt = prompt_or(text), awaiting = true, busy = false} end)
+    elseif tag == "ERROR" then
+      change(id, fn(x) {x with error = text} end)
+    elseif tag == "INFO" then
+      change(id, fn(x) {x with note = text} end)
+    elseif tag == "SUCCESS" then
+      end_question(id, Ok([]))
+    elseif tag == "FAILURE" then
+      wrong_password(a)
+    else
+      helper_gone(id, tag, text)
+    end
+  end
+end
+
+fn prompt_or(text: string): string
+  if text == "" then "Password:" else text end
+end
+
+--- A wrong password: the question is told so and a new conversation starts, unless it was the last try.
+fn wrong_password(a: Asked)
   let failures = a.failures + 1
   change(a.id, fn(x) {x with failures = failures} end)
   if failures >= max_failures() then
     end_question(a.id, failed())
-    callback(Err(problem(NotAllowed, "the password is wrong {failures} times, the question has ended")))
   else
+    stop_raw(a.talk)
+    change(a.id, fn(x) {x with talk = -1} end)
+    let _ = open_talk(a.id)
     set_error(a.id, "the password is wrong")
-    callback(Err(problem(NotAllowed, "the password is wrong")))
   end
 end
 
---- An attempt that gives no usable answer: the question stays open, and it tells why.
-fn ended_with_error(id: int, kind: Kind, text: string, callback: fn(Result[(), Problem]) -> ())
-  set_error(id, text)
-  callback(Err(problem(kind, text)))
+--- The helper has ended without an answer (`END`, or an unknown line): the question stays open, with the reason, and the next
+--- answer starts a new conversation. It does not restart by itself, so a helper that always fails does not loop.
+fn helper_gone(id: int, tag: string, text: string)
+  let reason = if tag == "END" then "polkit's helper ends without an answer (status {text})" else "polkit's helper says what it must not" end
+  change(id, fn(x) {x with talk = -1, awaiting = false, busy = false, error = reason} end)
+end
+
+--- Answers question `id` with the password. The helper checks it; the result comes as events, and a wrong password is told in
+--- the question's error. The password goes to the helper's conversation and into no state, no log and no problem text. None when
+--- the answer is sent; otherwise the problem that refuses it (no helper, no prompt open, a line end or a NUL in the password).
+pub fn answer(id: int, password: string): Option[Problem]
+  match find_asked(id)
+    None => None
+    Some(a) => if a.busy then
+      Some(fault(Refused, "the password is being checked"))
+    elseif a.talk < 0 then
+      match open_talk(id)
+        Some(p) => Some(p)
+        None => Some(fault(Refused, "wait for the prompt"))
+      end
+    elseif not a.awaiting then
+      Some(fault(Refused, "polkit's helper asks for nothing yet"))
+    elseif send_raw(a.talk, password) then
+      change(id, fn(x) {x with awaiting = false, busy = true, error = ""} end)
+      None
+    else
+      Some(fault(Refused, "the answer has a line end or a NUL"))
+    end
+  end
+end
+
+--- Cancels question `id`: polkit gets `Cancelled`, and the helper's conversation is stopped. A question that has ended does
+--- nothing.
+pub fn cancel(id: int): ()
+  end_question(id, cancelled())
 end
 
 --- Whether polkit is on the system bus.
@@ -308,49 +344,23 @@ pub fn registered(): bool
 end
 
 --- Why the agent is not registered, when it was refused or could not be registered; None when it is registered or not yet asked.
-pub fn problem_of(): Option[Problem]
-  if reg_kind < 0 then None else Some({kind = kind_of_index(reg_kind), text = reg_text}) end
-end
-
-fn index_of(k: Kind): int
-  match k
-    Missing => 0
-    NotAllowed => 1
-    TimedOut => 2
-    Refused => 3
-    OtherAgent => 4
-  end
-end
-
-fn kind_of_index(i: int): Kind
-  if i == 0 then Missing
-  elseif i == 1 then NotAllowed
-  elseif i == 2 then TimedOut
-  elseif i == 3 then Refused
-  else OtherAgent end
+pub fn problem(): Option[Problem]
+  registration
 end
 
 fn set_registration(p: Option[Problem])
-  match p
-    Some(x) => put_registration(index_of(x.kind), x.text)
-    None => put_registration(-1, "")
-  end
-end
-
-fn put_registration(kind: int, text: string)
-  reg_kind = kind
-  reg_text = text
+  registration = p
 end
 
 fn reg_problem(e: dbus.Error): Problem
   if option.is_some(str.find(e.message, "already")) then
-    problem(OtherAgent, "another authentication agent of this session is registered")
+    fault(OtherAgent, "another authentication agent of this session is registered")
   else
     match dbus.failure(e)
-      dbus.Missing => problem(Missing, "polkit is not on the system bus")
-      dbus.NotAllowed => problem(NotAllowed, "polkit refuses the agent")
-      dbus.TimedOut => problem(TimedOut, "polkit does not answer the registration")
-      dbus.Refused => problem(Refused, "polkit refuses the agent: {first_line(e.message)}")
+      dbus.Missing => fault(Missing, "polkit is not on the system bus")
+      dbus.NotAllowed => fault(NotAllowed, "polkit refuses the agent")
+      dbus.TimedOut => fault(TimedOut, "polkit does not answer the registration")
+      dbus.Refused => fault(Refused, "polkit refuses the agent: {first_line(e.message)}")
     end
   end
 end
@@ -372,23 +382,56 @@ fn owner_answered(id: int, res: Result[[dbus.Value], dbus.Error])
   if id == reg_id then
     match res
       Ok(vs) => if arg_text(vs, 0) == "" then
-          agent_reg = 0
-        else
-          polkit_owner = arg_text(vs, 0)
-          send_register(id)
-        end
+        agent_reg = 0
+      else
+        polkit_owner = arg_text(vs, 0)
+        send_register(id)
+      end
       Err(e) => refused(e)
     end
   end
 end
 
+--- The session comes from the environment, else from logind. `dbus.property` is None until it is read, so logind is asked with
+--- a call, and the registration follows its answer.
 fn send_register(id: int)
-  let session = session_raw()
-  if session == "" then
-    agent_reg = 0
-    set_registration(Some(problem(Missing, "this run has no session of polkit")))
+  let session = session_id()
+  if session != "" then
+    register_with(id, session)
   else
-    dbus.call(authority(), "RegisterAuthenticationAgent", [subject(), dbus.Str(locale_raw()), dbus.Path(agent_path())],
+    dbus.call({bus = dbus.System, service = "org.freedesktop.login1", path = "/org/freedesktop/login1/user/self",
+      interface = "org.freedesktop.DBus.Properties"}, "Get", [dbus.Str("org.freedesktop.login1.User"), dbus.Str("Display")],
+      fn(res) logind_answered(id, res) end)
+  end
+end
+
+fn logind_answered(id: int, res: Result[[dbus.Value], dbus.Error])
+  if id == reg_id then
+    match res
+      Ok(vs) => if len(vs) == 0 then
+        no_session()
+      else
+        match dbus.as_fields(vs[0])
+          Some(fields) => register_with(id, arg_text(fields, 0))
+          None => no_session()
+        end
+      end
+      Err(e) => refused(e)
+    end
+  end
+end
+
+fn no_session()
+  agent_reg = 0
+  set_registration(Some(fault(Missing, "this run has no session of polkit")))
+end
+
+fn register_with(id: int, session: string)
+  if session == "" then
+    no_session()
+  else
+    agent_session = session
+    dbus.call(authority(), "RegisterAuthenticationAgent", [subject(session), dbus.Str(locale_raw()), dbus.Path(agent_path())],
       fn(res) registered_as(id, res) end)
   end
 end
@@ -418,7 +461,7 @@ fn unregister_then_register(was: int)
   if was == 0 then
     register_agent()
   else
-    dbus.call(authority(), "UnregisterAuthenticationAgent", [subject(), dbus.Path(agent_path())],
+    dbus.call(authority(), "UnregisterAuthenticationAgent", [subject(agent_session), dbus.Path(agent_path())],
       fn(res) register_after(res) end)
   end
 end
@@ -440,12 +483,6 @@ fn owner_changed(args: [dbus.Value])
       register_agent()
     end
   end
-end
-
---- Cancels question `id`: polkit gets `Cancelled`, and the program that asked gets it as its call's answer. A question that has
---- ended does nothing.
-pub fn cancel(id: int): ()
-  end_question(id, cancelled())
 end
 
 --- Starts the agent: it serves polkit's calls and registers with polkit when polkit is there. Call it once in `main`; a reload
