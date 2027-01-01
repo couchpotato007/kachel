@@ -25,8 +25,8 @@ use common::bus::PrivateBus;
 use common::live::Live;
 use serde_json::json;
 use zbus::export::futures_core::Stream;
-use zbus::{OwnedObjectPath, OwnedVariant};
 use zbus::{Connection, MessageStream, Variant as Value};
+use zbus::{OwnedObjectPath, OwnedVariant};
 
 const POLKIT: &str = "org.freedesktop.PolicyKit1";
 const AUTHORITY_IF: &str = "org.freedesktop.PolicyKit1.Authority";
