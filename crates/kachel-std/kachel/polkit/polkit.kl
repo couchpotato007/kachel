@@ -24,17 +24,31 @@ end
 --- A failed registration or answer: its kind, and its text as one line, fit to show.
 pub type Problem = {kind: Kind, text: string}
 
+--- An account that polkit names for a question: its user id, its name ("" when it has none), and the label the dialog shows
+--- (the name, or "uid N" for an account without one).
+pub type User = {uid: int, name: string, label: string}
+
+--- What the helper asks for now: a password (`Secret`, the helper's prompt), a text that is shown (`Shown`, the helper's prompt
+--- for a code), or nothing to type (`Wait`: a fingerprint or a key, with the helper's text; "" before the helper says anything).
+pub enum Step
+  Secret(string)
+  Shown(string)
+  Wait(string)
+end
+
 --- A question that is open: its id, what is asked for (`message`, and the `action` of polkit), the program that asks (its
---- name, or "" when unknown), the user whose password is asked for, the prompt, the error of the last answer ("" for none),
---- the note of the helper ("" for none), whether the helper checks the answer now (`busy`), and how many questions wait behind it.
-pub type Question = {id: int, message: string, action: string, program: string, user: string, prompt: string, error: string,
-  note: string, busy: bool, waiting: int}
+--- name, or "" when unknown), the user whose password is asked for (`user`, the one the helper is started for), the accounts
+--- polkit named (`users`; the own account first when it is among them, and the one asked for first), the `step` of the helper,
+--- the error of the last answer ("" for none), the note of the helper ("" for none), whether the helper checks the answer now
+--- (`busy`), and how many questions wait behind it.
+pub type Question = {id: int, message: string, action: string, program: string, user: string, users: [User], step: Step,
+  error: string, note: string, busy: bool, waiting: int}
 
 --- A question of polkit that is open or waits: the cookie polkit gives it, and the state of its conversation with the helper:
 --- `talk` is the conversation (-1 for none), `attempt` counts them (an event of an older one changes nothing), and `awaiting`
 --- is whether the helper asks for an answer now. It holds no callback.
-type Asked = {id: int, cookie: string, action: string, message: string, program: string, user: string, uid: int, prompt: string,
-  error: string, note: string, failures: int, busy: bool, awaiting: bool, talk: int, attempt: int}
+type Asked = {id: int, cookie: string, action: string, message: string, program: string, user: string, uid: int, users: [User],
+  step: Step, error: string, note: string, failures: int, busy: bool, awaiting: bool, talk: int, attempt: int}
 
 --- The callback that ends the call of polkit for question `id` (`BeginAuthentication`).
 type Asking = {id: int, answer: fn(Result[[dbus.Value], dbus.Error]) -> ()}
@@ -124,11 +138,27 @@ fn identity_uid(v: dbus.Value): Option[int]
   end
 end
 
---- The user that the question asks for: the own user when it is among the identities, else the first one (root).
-fn chosen_uid(identities: dbus.Value): int
+--- The accounts that polkit names, in the order of the dialog: the own account first when it is among them, then polkit's
+--- order. Groups and unknown kinds of identity are left out, and an account that is named twice is there once.
+fn accounts(identities: dbus.Value): [User]
   let own = uid_raw()
   let uids = array.filter(option.unwrap_or(dbus.as_list(identities, identity_uid), []), fn(u) u >= 0 end)
-  if array.contains(uids, own) or len(uids) == 0 then own else uids[0] end
+  let others = array.filter(once(uids, [], 0), fn(u) u != own end)
+  array.map(if array.contains(uids, own) then array.concat([own], others) else others end, fn(u) account(u) end)
+end
+
+--- The ids from place `i` on that are not in `seen` yet, after `seen`.
+fn once(uids: [int], seen: [int], i: int): [int]
+  if i >= len(uids) then
+    seen
+  else
+    once(uids, if array.contains(seen, uids[i]) then seen else array.concat(seen, [uids[i]]) end, i + 1)
+  end
+end
+
+fn account(uid: int): User
+  let name = user_name_raw(uid)
+  {uid = uid, name = name, label = if name == "" then "uid {uid}" else name end}
 end
 
 --- The program that asks: the name of a process that polkit names in its details, or "" when it is not known. The subject is the
@@ -151,10 +181,11 @@ fn begin(c: dbus.Call, reply: fn(Result[[dbus.Value], dbus.Error]) -> ())
   else
     ask_seq = ask_seq + 1
     let id = ask_seq
-    let uid = chosen_uid(c.args[5])
+    let users = accounts(c.args[5])
+    let first = if len(users) > 0 then users[0] else account(uid_raw()) end
     let a = {id = id, cookie = arg_text(c.args, 4), action = arg_text(c.args, 0), message = arg_text(c.args, 1),
-      program = program_of(c.args[3]), user = user_name_raw(uid), uid = uid, prompt = "", error = "", note = "",
-      failures = 0, busy = false, awaiting = false, talk = -1, attempt = 0}
+      program = program_of(c.args[3]), user = first.name, uid = first.uid, users = users, step = Wait(""), error = "",
+      note = "", failures = 0, busy = false, awaiting = false, talk = -1, attempt = 0}
     asked = array.concat(asked, [a])
     replies = array.concat(replies, [{id = id, answer = reply}])
     let _ = open_talk(id)
@@ -228,8 +259,8 @@ pub fn question(): Option[Question]
     None
   else
     let a = asked[0]
-    Some({id = a.id, message = a.message, action = a.action, program = a.program, user = a.user, prompt = a.prompt,
-      error = a.error, note = a.note, busy = a.busy, waiting = len(asked) - 1})
+    Some({id = a.id, message = a.message, action = a.action, program = a.program, user = a.user, users = a.users,
+      step = a.step, error = a.error, note = a.note, busy = a.busy, waiting = len(asked) - 1})
   end
 end
 
@@ -240,7 +271,7 @@ fn open_talk(id: int): Option[Problem]
     None => None
     Some(a) => do
       let attempt = a.attempt + 1
-      change(id, fn(x) {x with attempt = attempt, prompt = "", awaiting = false, busy = false, talk = -1} end)
+      change(id, fn(x) {x with attempt = attempt, step = Wait(""), awaiting = false, busy = false, talk = -1} end)
       let talk = talk_raw(a.user, a.cookie, fn(tag, text) talk_event(id, attempt, tag, text) end)
       if talk < 0 then
         set_error(id, "polkit's helper is not here")
@@ -254,19 +285,21 @@ fn open_talk(id: int): Option[Problem]
 end
 
 --- One line of the helper of the conversation `attempt` of question `id`. A prompt waits for the answer; an error and a note
---- are shown until the next prompt; SUCCESS ends the question with polkit's Ok; FAILURE is a wrong password, and a new
+--- are shown until the user's next answer; SUCCESS ends the question with polkit's Ok; FAILURE is a failed attempt, and a new
 --- conversation starts for another try; END (the helper has gone, with its status) leaves the question open with the reason.
 fn talk_event(id: int, attempt: int, tag: string, text: string)
   match find_asked(id)
     None => ()
     Some(a) => if a.attempt != attempt then
       ()
-    elseif tag == "ECHO_OFF" or tag == "ECHO_ON" then
-      change(id, fn(x) {x with prompt = prompt_or(text), awaiting = true, busy = false} end)
+    elseif tag == "ECHO_OFF" then
+      change(id, fn(x) {x with step = Secret(prompt_or(text)), awaiting = true, busy = false} end)
+    elseif tag == "ECHO_ON" then
+      change(id, fn(x) {x with step = Shown(text), awaiting = true, busy = false} end)
     elseif tag == "ERROR" then
       change(id, fn(x) {x with error = text} end)
     elseif tag == "INFO" then
-      change(id, fn(x) {x with note = text} end)
+      change(id, fn(x) {x with note = text, step = info_step(x.step, text)} end)
     elseif tag == "SUCCESS" then
       end_question(id, Ok([]))
     elseif tag == "FAILURE" then
@@ -281,7 +314,27 @@ fn prompt_or(text: string): string
   if text == "" then "Password:" else text end
 end
 
---- A wrong password: the question is told so and a new conversation starts, unless it was the last try.
+--- A text of the helper while it waits (no prompt is open) is the step's text; a prompt stays the step.
+fn info_step(s: Step, text: string): Step
+  match s
+    Wait(_) => Wait(text)
+    _ => s
+  end
+end
+
+--- Why an attempt failed: the error that the helper gave in it (a finger that was not read in time), else a wrong password when
+--- an answer was being checked. `answer` empties the error, so it is never the one of an earlier answer.
+fn failure_text(a: Asked): string
+  if a.error != "" then
+    a.error
+  elseif a.busy then
+    "the password is wrong"
+  else
+    "the authentication failed"
+  end
+end
+
+--- A failed attempt: the question is told so and a new conversation starts, unless it was the last try.
 fn wrong_password(a: Asked)
   let failures = a.failures + 1
   change(a.id, fn(x) {x with failures = failures} end)
@@ -290,8 +343,10 @@ fn wrong_password(a: Asked)
   else
     stop_raw(a.talk)
     change(a.id, fn(x) {x with talk = -1} end)
-    let _ = open_talk(a.id)
-    set_error(a.id, "the password is wrong")
+    match open_talk(a.id)
+      Some(_) => ()
+      None => set_error(a.id, failure_text(a))
+    end
   end
 end
 
@@ -299,7 +354,7 @@ end
 --- answer starts a new conversation. It does not restart by itself, so a helper that always fails does not loop.
 fn helper_gone(id: int, tag: string, text: string)
   let reason = if tag == "END" then "polkit's helper ends without an answer (status {text})" else "polkit's helper says what it must not" end
-  change(id, fn(x) {x with talk = -1, awaiting = false, busy = false, error = reason} end)
+  change(id, fn(x) {x with talk = -1, awaiting = false, busy = false, error = reason, step = Wait("")} end)
 end
 
 --- Answers question `id` with the password. The helper checks it; the result comes as events, and a wrong password is told in
@@ -318,7 +373,7 @@ pub fn answer(id: int, password: string): Option[Problem]
     elseif not a.awaiting then
       Some(fault(Refused, "polkit's helper asks for nothing yet"))
     elseif send_raw(a.talk, password) then
-      change(id, fn(x) {x with awaiting = false, busy = true, error = ""} end)
+      change(id, fn(x) {x with awaiting = false, busy = true, error = "", note = "", step = Wait("")} end)
       None
     else
       Some(fault(Refused, "the answer has a line end or a NUL"))
@@ -330,6 +385,29 @@ end
 --- nothing.
 pub fn cancel(id: int): ()
   end_question(id, cancelled())
+end
+
+--- Chooses account `uid` for question `id`, one of the accounts that polkit named: the helper that runs now ends, and a new one
+--- starts for that account; the errors, the note and the wrong passwords start again. None when it starts; the problem when
+--- polkit did not name the account. It works in any step, also while the helper waits (a fingerprint).
+pub fn choose(id: int, uid: int): Option[Problem]
+  match find_asked(id)
+    None => None
+    Some(a) => choose_from(a, uid)
+  end
+end
+
+fn choose_from(a: Asked, uid: int): Option[Problem]
+  match array.find(a.users, fn(u) u.uid == uid end)
+    None => Some(fault(Refused, "polkit did not name this account"))
+    Some(u) => switch_to(a, u)
+  end
+end
+
+fn switch_to(a: Asked, u: User): Option[Problem]
+  if a.talk >= 0 then stop_raw(a.talk) end
+  change(a.id, fn(x) {x with uid = u.uid, user = u.name, failures = 0, error = "", note = "", busy = false, talk = -1} end)
+  open_talk(a.id)
 end
 
 --- Whether polkit is on the system bus.

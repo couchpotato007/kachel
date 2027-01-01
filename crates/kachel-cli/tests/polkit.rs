@@ -61,6 +61,8 @@ struct Polkit {
     begun: Vec<String>,
     /// The cookies that the stand-in has cancelled with `CancelAuthentication`, in order.
     cancels: Vec<String>,
+    /// The user ids that polkit names in a `BeginAuthentication` (in polkit's order); none means the own user only.
+    identities: Vec<u32>,
 }
 
 type Shared = Arc<Mutex<Polkit>>;
@@ -205,8 +207,12 @@ fn ask(own: &Connection, shared: &Shared, agent: Option<String>, cookie: String)
                 ("polkit.caller-pid".to_string(), "1".to_string()),
                 ("polkit.subject-pid".to_string(), std::process::id().to_string()),
             ]);
-            let identities: Vec<(String, HashMap<String, Value<'static>>)> =
-                vec![("unix-user".to_string(), HashMap::from([("uid".to_string(), Value::from(own_uid()))]))];
+            let named = shared.lock().expect("the state is free").identities.clone();
+            let named = if named.is_empty() { vec![own_uid()] } else { named };
+            let identities: Vec<(String, HashMap<String, Value<'static>>)> = named
+                .into_iter()
+                .map(|uid| ("unix-user".to_string(), HashMap::from([("uid".to_string(), Value::from(uid))])))
+                .collect();
             let args = (
                 "org.example.test".to_string(),
                 "Make a change".to_string(),
@@ -255,16 +261,42 @@ struct Setup {
     helper: String,
 }
 
-/// Writes the stand-in helper program: it reads the cookie, records it, prompts for the password as polkit's helper does,
-/// and answers `SUCCESS` for the right password only.
+/// The scenario that the stand-in helper plays back on each start: a line of the helper as it is (`PAM_...`), a prompt line
+/// (`PAM_PROMPT_...`) that waits for one answer, `RESULT` (`SUCCESS` when every answer was the right password, else `FAILURE`),
+/// or nothing more: then the helper waits, as a fingerprint does, until polkit closes it. Without a scenario the helper asks
+/// for the password once.
+const DEFAULT_SCENARIO: &str = "PAM_PROMPT_ECHO_OFF Password: \nRESULT\n";
+
+/// Writes the stand-in helper program: it reads the cookie, records it and the user it was started for, then plays back the
+/// scenario (`DEFAULT_SCENARIO` unless the test writes another). Each answer is recorded as `ok` or `wrong`, never as text.
 fn write_helper(dir: &Path) -> PathBuf {
     let helper = dir.join("helper.sh");
-    let script = format!(
-        "#!/bin/sh\nread cookie\nprintf '%s\\n' \"$cookie\" > \"{dir}/cookie.txt\"\n\
-         echo x >> \"{dir}/attempts.txt\"\necho 'PAM_PROMPT_ECHO_OFF Password: '\nread password\n\
-         if [ \"$password\" = \"{RIGHT}\" ]; then echo SUCCESS; exit 0; fi\necho FAILURE\nexit 1\n",
-        dir = dir.display()
-    );
+    let script = r#"#!/bin/sh
+read cookie
+printf '%s\n' "$cookie" > "@DIR@/cookie.txt"
+printf '%s\n' "$1" >> "@DIR@/users.txt"
+echo x >> "@DIR@/attempts.txt"
+ok=1
+exec 3< "@DIR@/scenario.txt"
+while IFS= read -r line <&3; do
+  case "$line" in
+    RESULT)
+      if [ "$ok" = 1 ]; then echo SUCCESS; exit 0; fi
+      echo FAILURE; exit 1 ;;
+    SUCCESS) echo SUCCESS; exit 0 ;;
+    FAILURE) echo FAILURE; exit 1 ;;
+    GO) while [ ! -e "@DIR@/go" ]; do sleep 0.05; done ;;
+    PAM_PROMPT_*)
+      echo "$line"
+      read -r answer
+      if [ "$answer" = "@RIGHT@" ]; then echo ok >> "@DIR@/answers.txt"; else ok=0; echo wrong >> "@DIR@/answers.txt"; fi ;;
+    *) echo "$line" ;;
+  esac
+done
+read -r waiting
+"#
+    .replace("@DIR@", &dir.display().to_string())
+    .replace("@RIGHT@", RIGHT);
     std::fs::write(&helper, script).expect("the helper is written");
     std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755)).expect("the helper is executable");
     helper
@@ -291,23 +323,56 @@ fn serve_socket(path: PathBuf, dir: PathBuf) {
     });
 }
 
+/// Appends one line to a record file of the stand-in (`answers.txt`, `users.txt`, `attempts.txt`).
+fn record(dir: &Path, file: &str, line: &str) {
+    let mut out = std::fs::OpenOptions::new().create(true).append(true).open(dir.join(file)).expect("a record file");
+    out.write_all(format!("{line}\n").as_bytes()).expect("the record is written");
+}
+
+/// Plays the scenario on a socket connection (the same as the program helper): the user comes first, then the cookie.
 fn talk_socket(stream: UnixStream, dir: &Path) {
     let mut writer = stream.try_clone().expect("the socket can be cloned");
     let mut reader = BufReader::new(stream);
-    let mut line = String::new();
-    // The user comes first, then the cookie.
-    reader.read_line(&mut line).expect("the user line is read");
-    line.clear();
-    reader.read_line(&mut line).expect("the cookie line is read");
-    std::fs::write(dir.join("cookie.txt"), line.trim_end()).expect("the cookie is recorded");
-    let mut attempts =
-        std::fs::OpenOptions::new().create(true).append(true).open(dir.join("attempts.txt")).expect("a file");
-    attempts.write_all(b"x\n").expect("the attempt is recorded");
-    writer.write_all(b"PAM_PROMPT_ECHO_OFF Password: \n").expect("the prompt is written");
-    line.clear();
-    reader.read_line(&mut line).expect("the password line is read");
-    let answer: &[u8] = if line.trim_end() == RIGHT { b"SUCCESS\n" } else { b"FAILURE\n" };
-    let _ = writer.write_all(answer);
+    let mut user = String::new();
+    reader.read_line(&mut user).expect("the user line is read");
+    let mut cookie = String::new();
+    reader.read_line(&mut cookie).expect("the cookie line is read");
+    std::fs::write(dir.join("cookie.txt"), cookie.trim_end()).expect("the cookie is recorded");
+    record(dir, "users.txt", user.trim_end());
+    record(dir, "attempts.txt", "x");
+    let scenario = std::fs::read_to_string(dir.join("scenario.txt")).expect("the scenario is written");
+    let mut ok = true;
+    for line in scenario.lines() {
+        if line == "RESULT" {
+            let _ = writer.write_all(if ok { b"SUCCESS\n" } else { b"FAILURE\n" });
+            return;
+        }
+        if line == "GO" {
+            while !dir.join("go").exists() {
+                thread::sleep(Duration::from_millis(50));
+            }
+            continue;
+        }
+        if line == "SUCCESS" || line == "FAILURE" {
+            let _ = writer.write_all(format!("{line}\n").as_bytes());
+            return;
+        }
+        if writer.write_all(format!("{line}\n").as_bytes()).is_err() {
+            return;
+        }
+        if line.starts_with("PAM_PROMPT_") {
+            let mut answer = String::new();
+            if reader.read_line(&mut answer).unwrap_or(0) == 0 {
+                return;
+            }
+            let right = answer.trim_end() == RIGHT;
+            ok &= right;
+            record(dir, "answers.txt", if right { "ok" } else { "wrong" });
+        }
+    }
+    // Nothing more: the helper waits until polkit closes the conversation.
+    let mut rest = String::new();
+    let _ = reader.read_line(&mut rest);
 }
 
 fn setup(name: &str, mode: Mode, refuse_next: usize) -> Setup {
@@ -318,6 +383,7 @@ fn setup(name: &str, mode: Mode, refuse_next: usize) -> Setup {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("polkit_{name}_{mode:?}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("the directory is made");
+    std::fs::write(dir.join("scenario.txt"), DEFAULT_SCENARIO).expect("the scenario is written");
     let helper = match mode {
         Mode::Program => write_helper(&dir).display().to_string(),
         Mode::Socket => {
@@ -327,6 +393,42 @@ fn setup(name: &str, mode: Mode, refuse_next: usize) -> Setup {
         }
     };
     Setup { bus, shared, test, dir, helper }
+}
+
+/// Sets the scenario of the stand-in helper for the next start (the lines of `scenario`, see `DEFAULT_SCENARIO`).
+fn scenario(s: &Setup, lines: &[&str]) {
+    let mut text = lines.join("\n");
+    text.push('\n');
+    // A new file takes the place of the old one: a helper that still runs goes on with the one it has open.
+    std::fs::write(s.dir.join("scenario.new"), text).expect("the scenario is written");
+    std::fs::rename(s.dir.join("scenario.new"), s.dir.join("scenario.txt")).expect("the scenario takes its place");
+}
+
+/// The user ids that polkit names in its questions, in polkit's order.
+fn identities(s: &Setup, uids: &[u32]) {
+    s.shared.lock().expect("the state is free").identities = uids.to_vec();
+}
+
+/// The accounts that the helper was started for, in order (the name given as its argument).
+fn users_started(s: &Setup) -> Vec<String> {
+    std::fs::read_to_string(s.dir.join("users.txt")).map_or(Vec::new(), |t| t.lines().map(str::to_string).collect())
+}
+
+/// The answers of the helper in order: `ok` for the right password, `wrong` for any other text.
+fn answers(s: &Setup) -> Vec<String> {
+    std::fs::read_to_string(s.dir.join("answers.txt")).map_or(Vec::new(), |t| t.lines().map(str::to_string).collect())
+}
+
+/// The name of the user `uid` in `/etc/passwd`: the test names the own account by it.
+fn user_name_of(uid: u32) -> String {
+    let passwd = std::fs::read_to_string("/etc/passwd").expect("the passwd file is read");
+    passwd
+        .lines()
+        .find_map(|l| {
+            let f: Vec<&str> = l.split(':').collect();
+            (f.len() > 2 && f[2].parse::<u32>().ok() == Some(uid)).then(|| f[0].to_string())
+        })
+        .expect("the own account has a name")
 }
 
 /// Calls a method of the stand-in's test interface (`org.kachel.Test`) and waits for its answer.
@@ -362,10 +464,25 @@ fn cancel_open()
   end
 end
 
+fn step_text(s: polkit.Step): string
+  match s
+    polkit.Secret(t) => "secret '{t}'"
+    polkit.Shown(t) => "shown '{t}'"
+    polkit.Wait(t) => "wait '{t}'"
+  end
+end
+
 fn question_text(): string
   match polkit.question()
-    Some(q) => "question {q.id} {q.program} {q.user} waiting {q.waiting} prompt '{q.prompt}' error {q.error}"
+    Some(q) => "question {q.id} {q.program} {q.user} waiting {q.waiting} step {step_text(q.step)} error {q.error} note {q.note} accounts {len(q.users)}"
     None => "no question"
+  end
+end
+
+fn choose_uid(uid: int)
+  match polkit.question()
+    Some(q) => print("choose {outcome(polkit.choose(q.id, uid))}")
+    None => print("choose none")
   end
 end
 
@@ -388,6 +505,10 @@ component Bar()
       Text { text = "newline" } },
     Box { id = "cancel-button", width = 120px, height = 24px, on_click = fn() cancel_open() end,
       Text { text = "cancel" } },
+    Box { id = "choose-root", width = 120px, height = 24px, on_click = fn() choose_uid(0) end,
+      Text { text = "root" } },
+    Box { id = "choose-unknown", width = 120px, height = 24px, on_click = fn() choose_uid(4242) end,
+      Text { text = "unknown" } },
   }
 end
 
@@ -499,7 +620,7 @@ fn assert_no_password(live: &Live, what: &str) {
 fn asked_and_prompting(s: &Setup, live: &Live, cookie: &str) {
     test_call(s, "Begin", &(cookie.to_string(),));
     shows(live, "question");
-    shows(live, "prompt 'Password: '");
+    shows(live, "step secret 'Password: '");
     // The helper waits for its answer, and the clock still moves: a conversation does not hold the fake clock (#351).
     live.call("clock.advance", json!({"by": 1000}));
 }
@@ -545,7 +666,7 @@ fn wrong_then_right(mode: Mode) {
     printed(&live, "answer sent");
     shows(&live, "error the password is wrong");
     // A new conversation with the helper prompts again; until it does, the answer would be refused.
-    shows(&live, "prompt 'Password: '");
+    shows(&live, "step secret 'Password: '");
     assert!(s.shared.lock().expect("the state is free").begun.is_empty(), "the question is still open");
     live.click("answer-right");
     printed(&live, "answer sent");
@@ -564,7 +685,7 @@ fn three_wrong_passwords_end_the_question(mode: Mode) {
         if attempt < 3 {
             // The helper starts again after each failure: its start is waited for, then its prompt.
             until(&live, || attempts(&s) == attempt + 1, "polkit starts the helper again");
-            shows(&live, "prompt 'Password: '");
+            shows(&live, "step secret 'Password: '");
         }
     }
     begun(&s, &live, &format!("c10 err {FAILED}"));
@@ -579,7 +700,7 @@ fn an_answer_with_a_line_end_is_refused(mode: Mode) {
     asked_and_prompting(&s, &live, "c11");
     live.click("answer-newline");
     printed(&live, "answer err the answer has a line end or a NUL");
-    shows(&live, "prompt 'Password: '");
+    shows(&live, "step secret 'Password: '");
     assert!(s.shared.lock().expect("the state is free").begun.is_empty(), "the question is still open");
     assert_no_password(&live, "a refused answer");
 }
@@ -623,7 +744,7 @@ fn several_questions_wait_in_order(mode: Mode) {
     begun(&s, &live, "c5 ok");
     // The second question has its own conversation, which prompts when it is shown.
     shows(&live, "question 2");
-    shows(&live, "prompt 'Password: '");
+    shows(&live, "step secret 'Password: '");
     live.click("answer-right");
     begun(&s, &live, "c6 ok");
 }
@@ -697,6 +818,154 @@ fn until_begun_any(s: &Setup, cookie: &str) {
         assert!(Instant::now() < deadline, "polkit gets an answer for {cookie} after the end of the shell");
         thread::sleep(Duration::from_millis(20));
     }
+}
+
+fn two_accounts_the_own_one_first_and_a_choice_starts_the_helper_for_the_other(mode: Mode) {
+    let s = setup("accounts", mode, 0);
+    // polkit names root first, and twice: the own account comes first in the dialog and is the one asked for, and root is once.
+    identities(&s, &[0, own_uid(), 0]);
+    let live = start(&s, &program());
+    agent_registered(&s, &live);
+    test_call(&s, "Begin", &("a1".to_string(),));
+    let own = user_name_of(own_uid());
+    shows(&live, &format!(" {own} waiting 0"));
+    shows(&live, "accounts 2");
+    shows(&live, "step secret 'Password: '");
+    until(&live, || users_started(&s) == vec![own.clone()], "the helper starts for the own account");
+    // A choice of another account ends the helper of the own one: a new helper starts for root.
+    live.click("choose-root");
+    printed(&live, "choose sent");
+    shows(&live, " root waiting 0");
+    until(&live, || users_started(&s) == vec![own.clone(), "root".to_string()], "the helper starts for root");
+    // An account that polkit did not name is refused, and the conversation stays.
+    live.click("choose-unknown");
+    printed(&live, "choose err polkit did not name this account");
+    shows(&live, " root waiting 0");
+    shows(&live, "step secret 'Password: '");
+    live.click("answer-right");
+    begun(&s, &live, "a1 ok");
+    assert_eq!(answers(&s), vec!["ok".to_string()], "the right password answers root's helper");
+    assert_no_password(&live, "a choice of accounts");
+}
+
+fn a_fingerprint_succeeds_without_a_field(mode: Mode) {
+    let s = setup("finger_ok", mode, 0);
+    scenario(&s, &["PAM_TEXT_INFO Place your finger on the reader", "GO", "SUCCESS"]);
+    let live = start(&s, &program());
+    agent_registered(&s, &live);
+    test_call(&s, "Begin", &("f1".to_string(),));
+    shows(&live, "step wait 'Place your finger on the reader'");
+    // No field and no click: the finger is read (the helper goes on when the test lets it), and its success ends the question.
+    std::fs::write(s.dir.join("go"), "").expect("the finger is read");
+    begun(&s, &live, "f1 ok");
+    shows(&live, "no question");
+    assert_no_password(&live, "a fingerprint");
+}
+
+fn a_failed_fingerprint_goes_on_to_the_password_with_its_error_and_note(mode: Mode) {
+    let s = setup("finger_fail", mode, 0);
+    scenario(
+        &s,
+        &[
+            "PAM_TEXT_INFO Place your finger on the reader",
+            "PAM_ERROR_MSG Failed to read the fingerprint",
+            "PAM_PROMPT_ECHO_OFF Password: ",
+            "RESULT",
+        ],
+    );
+    let live = start(&s, &program());
+    agent_registered(&s, &live);
+    test_call(&s, "Begin", &("f2".to_string(),));
+    // The error and the note of the helper are shown, and the password prompt is the step.
+    shows(&live, "note Place your finger on the reader");
+    shows(&live, "error Failed to read the fingerprint");
+    shows(&live, "step secret 'Password: '");
+    live.click("answer-right");
+    begun(&s, &live, "f2 ok");
+    assert_no_password(&live, "a fingerprint that failed and a password");
+}
+
+fn a_fingerprint_that_ends_as_failed_is_told_with_the_text_of_the_helper(mode: Mode) {
+    let s = setup("finger_end", mode, 0);
+    scenario(
+        &s,
+        &["PAM_TEXT_INFO Place your finger on the reader", "PAM_ERROR_MSG Verification timed out", "GO", "FAILURE"],
+    );
+    let live = start(&s, &program());
+    agent_registered(&s, &live);
+    test_call(&s, "Begin", &("f3".to_string(),));
+    shows(&live, "error Verification timed out");
+    // The helper starts again, now with a password prompt: nobody has typed one, so the error is not "the password is wrong".
+    scenario(&s, &["PAM_PROMPT_ECHO_OFF Password: ", "RESULT"]);
+    std::fs::write(s.dir.join("go"), "").expect("the finger is not read in time");
+    shows(&live, "step secret 'Password: ' error Verification timed out");
+    live.click("answer-wrong");
+    shows(&live, "step secret 'Password: ' error the password is wrong");
+    live.click("answer-right");
+    begun(&s, &live, "f3 ok");
+    assert_no_password(&live, "a fingerprint that ended as failed");
+}
+
+fn a_code_after_the_password_is_asked_and_shown(mode: Mode) {
+    let s = setup("code", mode, 0);
+    scenario(&s, &["PAM_PROMPT_ECHO_OFF Password: ", "PAM_PROMPT_ECHO_ON Code: ", "RESULT"]);
+    let live = start(&s, &program());
+    agent_registered(&s, &live);
+    test_call(&s, "Begin", &("k1".to_string(),));
+    shows(&live, "step secret 'Password: '");
+    live.click("answer-right");
+    // The second prompt has its own answer, and its input is shown (not secret).
+    shows(&live, "step shown 'Code: '");
+    live.click("answer-right");
+    begun(&s, &live, "k1 ok");
+    assert_eq!(answers(&s), vec!["ok".to_string(), "ok".to_string()], "each prompt got its own answer");
+    assert_no_password(&live, "a password and a code with shown input");
+}
+
+fn a_cancel_in_a_wait_ends_the_question(mode: Mode) {
+    let s = setup("wait_cancel", mode, 0);
+    scenario(&s, &["PAM_TEXT_INFO Place your finger on the reader"]);
+    let live = start(&s, &program());
+    agent_registered(&s, &live);
+    test_call(&s, "Begin", &("w1".to_string(),));
+    shows(&live, "step wait 'Place your finger on the reader'");
+    live.click("cancel-button");
+    begun(&s, &live, &format!("w1 err {CANCELLED}"));
+    shows(&live, "no question");
+}
+
+fn a_choice_during_a_wait_starts_the_helper_for_the_other_account(mode: Mode) {
+    let s = setup("wait_choice", mode, 0);
+    identities(&s, &[0, own_uid()]);
+    scenario(&s, &["PAM_TEXT_INFO Place your finger on the reader"]);
+    let live = start(&s, &program());
+    agent_registered(&s, &live);
+    test_call(&s, "Begin", &("w2".to_string(),));
+    shows(&live, "step wait 'Place your finger on the reader'");
+    let own = user_name_of(own_uid());
+    until(&live, || users_started(&s) == vec![own.clone()], "the helper starts for the own account");
+    live.click("choose-root");
+    until(&live, || users_started(&s) == vec![own.clone(), "root".to_string()], "the helper starts for root");
+    shows(&live, " root waiting 0");
+    live.click("cancel-button");
+    begun(&s, &live, &format!("w2 err {CANCELLED}"));
+}
+
+fn a_hot_reload_in_a_wait_ends_the_question_and_registers_again(mode: Mode) {
+    let s = setup("wait_reload", mode, 0);
+    scenario(&s, &["PAM_TEXT_INFO Place your finger on the reader"]);
+    let live = start(&s, &program());
+    agent_registered(&s, &live);
+    test_call(&s, "Begin", &("w3".to_string(),));
+    shows(&live, "step wait 'Place your finger on the reader'");
+    live.reload_after(&program());
+    until_begun_any(&s, "w3");
+    let answers: Vec<String> =
+        s.shared.lock().expect("the state is free").begun.iter().filter(|b| b.starts_with("w3 ")).cloned().collect();
+    assert_eq!(answers.len(), 1, "one answer to the open question: {answers:?}");
+    assert!(answers[0].starts_with("w3 err "), "the open question is refused: {answers:?}");
+    until(&live, || s.shared.lock().expect("the state is free").registrations.len() == 2, "the agent registers again");
+    agent_registered(&s, &live);
 }
 
 /// Each scenario runs with the stand-in program and with the stand-in socket of polkit's helper.
@@ -774,4 +1043,36 @@ both_helpers!(
     the_session_comes_from_logind_when_the_environment_has_none,
     session_from_logind_by_program,
     session_from_logind_by_socket
+);
+both_helpers!(
+    two_accounts_the_own_one_first_and_a_choice_starts_the_helper_for_the_other,
+    two_accounts_by_program,
+    two_accounts_by_socket
+);
+both_helpers!(a_fingerprint_succeeds_without_a_field, fingerprint_ok_by_program, fingerprint_ok_by_socket);
+both_helpers!(
+    a_failed_fingerprint_goes_on_to_the_password_with_its_error_and_note,
+    fingerprint_fail_by_program,
+    fingerprint_fail_by_socket
+);
+both_helpers!(
+    a_fingerprint_that_ends_as_failed_is_told_with_the_text_of_the_helper,
+    fingerprint_end_by_program,
+    fingerprint_end_by_socket
+);
+both_helpers!(
+    a_code_after_the_password_is_asked_and_shown,
+    code_after_password_by_program,
+    code_after_password_by_socket
+);
+both_helpers!(a_cancel_in_a_wait_ends_the_question, wait_cancel_by_program, wait_cancel_by_socket);
+both_helpers!(
+    a_choice_during_a_wait_starts_the_helper_for_the_other_account,
+    wait_choice_by_program,
+    wait_choice_by_socket
+);
+both_helpers!(
+    a_hot_reload_in_a_wait_ends_the_question_and_registers_again,
+    wait_reload_by_program,
+    wait_reload_by_socket
 );

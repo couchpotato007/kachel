@@ -956,6 +956,7 @@ Integration branch `m16-system-services`, one ticket after another.
 - M17 (#334) is specified: settled with the user in a grilling session (2027-01-01), ADR 0124, ADR 0125 and the amendments in ADR 0025, 0113, 0114 and 0121.
 - The tickets of M17 are #337 (M17-01) and #338 to #356 (M17-02 to M17-20), sub-issues of #334 with native "blocked by" dependencies.
 - M17 in progress:
+  - #352 is done (branch `m17-352`, ADR 0121 "Built (#352)", proposed): `kachel/polkit` asks for the account when several may answer (`users`, `choose`), and its `step` is a hidden password, a shown code, or a wait with the helper's text (a fingerprint, no field); errors and notes of the helper are shown. Guide `docs/guides/polkit.md`; the stand-in tests `tests/polkit.rs` and golden `inspect/polkit` on both backends. Not checked on real hardware: a real fingerprint reader, the real helper.
   - #337 is done (branch `m17-337`, ADR 0110 "Measured in #337", proposed): a bigger standard library costs the start no time any more. The built-in packages are
     checked side by side, a run leaves out the texts of the queries and lowers only what it reaches, once, and equal types are one value. First frame of the
     sample bar 296 ms (end of M16 477, M15 284), reload 152 ms (270, 200), at rest 173 MB (204, 164). A new built-in package that the program does not import

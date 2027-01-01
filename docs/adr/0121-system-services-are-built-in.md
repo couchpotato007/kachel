@@ -481,6 +481,42 @@ Status: proposed (decided by Claude, for review).
 - **Left out:** the real helper (not run here); the typed password in the golden (`type`, secret dots); the choice of accounts
   (#352); the answer of the dialog's own buttons in a golden (the integration test does them).
 
+## Built (#352): `kachel/polkit`, accounts and further steps
+Status: proposed (decided by Claude, for review).
+
+- **The accounts.** `Question` gets `users: [User]` (`{uid, name, label}`), the accounts that polkit named in the identities:
+  the own account first when it is among them, then polkit's order. Groups and unknown kinds of identity are left out, a double one is there once. The
+  label is the name, or "uid N" for an account without one (such an account is kept, with the name ""). `user` stays: the
+  account the helper is started for, at first the first of `users` (the own account when it is among them; root when it is not;
+  the own user when there is none).
+- **`choose(id, uid): Option[Problem]`.** The helper that runs ends, and a new one starts for the named account. The error, the
+  note, the wrong passwords and the busy check start again. An account that polkit did not name is refused (`Refused`, "polkit
+  did not name this account"), and the conversation stays. It works in any step, also while a `Wait` runs, and choosing the
+  account that is already chosen restarts the helper (the way back after an `END`). Decided: a choice during a check ends the
+  check; its answer is lost, and the password is not sent again.
+- **`Step`.** `Secret(text)` is a hidden prompt (`PAM_PROMPT_ECHO_OFF`), `Shown(text)` a shown one (`PAM_PROMPT_ECHO_ON`), and
+  `Wait(text)` no field at all. `Wait("")` is the step before the helper says anything, and the step while an answer is checked.
+  `prompt` is gone from `Question` (M17 is not released: the sample bar and the guide follow the change).
+- **The helper's lines.** `PAM_TEXT_INFO` sets `note`; while the step is a `Wait` it is also the step's text, so a fingerprint
+  shows its text without a field. `PAM_ERROR_MSG` sets `error`. Both stay until the user's next answer or the choice of another
+  account; neither takes the question off the screen, and a later line of the same kind replaces the earlier one. A prompt sets the
+  step. `SUCCESS` ends the question (also in a `Wait`: a fingerprint needs no answer); `FAILURE` starts the helper again, as
+  before; the error is the helper's own text of this attempt where it gave one, else "the password is wrong" after an answer, else "the authentication failed".
+  A failed fingerprint that goes on to a password in the same conversation shows its error and note before the prompt.
+- **Several prompts.** Each prompt waits for its own answer (`awaiting`). An answer without an open prompt goes nowhere (`Refused`).
+- **One line.** A text of the helper is one line: a control character becomes a space, and the text is cut at 300 characters
+  (`talk::one_line`, in the reading of the line, so every text of the helper is cut).
+- **Secrets.** An answer with shown input is a secret as well: the same path as the password, and it is in no state except the
+  program's typed field (the tests check the bar, the tree, `state.get`, the log and the output after the answers).
+- **Tests.** `tests/polkit.rs` on the stand-in helper (both a program and a socket): two accounts and a change between them, an
+  unnamed account refused, a fingerprint that succeeds without a field, a fingerprint that fails and goes on to the password (its
+  error and note), a password and a code with shown input, a cancel and a choice during a `Wait`, and a reload in a `Wait`. The
+  stand-in plays back a scenario file (`Wait`, prompts, `SUCCESS`, `FAILURE`). The golden `inspect/polkit` shows the dialog with
+  a second account (uid 4242, without a name) and no field while the helper is not there.
+- **Left out:** a real fingerprint reader and the real helper (not run here; the fingerprint is not checked on real hardware, and
+  the guide says so). No new compile diagnostic: the new refusals are runtime `Problem`s with a text, as the other ones of this
+  package.
+
 ## Built (#353)
 Status: proposed (decided by Claude, for review)
 
