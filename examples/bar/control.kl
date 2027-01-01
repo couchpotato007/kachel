@@ -3,6 +3,7 @@ import "kachel/brightness"
 import "kachel/niri"
 import "kachel/notifications"
 import "kachel/bluetooth"
+import "flight"
 import "kachel/network"
 import "kachel/power"
 import "session"
@@ -102,6 +103,9 @@ state network_dns_text: string = ""
 state network_dns_only: bool = false
 state network_dns_problem: string = ""
 state network_dns_note: string = ""
+-- What waits for the answer to a switch-off that would cut a keyboard, a mouse or a tablet (#331): "" for none, "flight" for
+-- flight mode, else the id of the adapter. The question's text is derived from it and the devices; it goes when none is cut.
+state cut_ask: string = ""
 
 --- The password line of a network closes, and the password goes with it (#303).
 fn network_password_close()
@@ -116,6 +120,7 @@ fn control_close()
   control_open_on = None
   control_page = ""
   control_ask = ""
+  cut_ask = ""
   control_problem = ""
   network_more = ""
   bluetooth_more = ""
@@ -251,6 +256,7 @@ end
 --- A question goes away, on a click on another tile or session button, and on a page change.
 fn control_clear_ask()
   control_ask = ""
+  cut_ask = ""
 end
 
 --- Shows the page `page` ("" for the tiles, "power" for the profiles, "network" for the networks). A change of page takes the
@@ -258,6 +264,7 @@ end
 fn control_go(page: string)
   let leaving = control_page == "network" and page != "network"
   control_ask = ""
+  cut_ask = ""
   control_problem = ""
   network_more = ""
   network_chosen = ""
@@ -298,6 +305,9 @@ end
 fn control_key(name: string): bool
   if name != "Escape" then
     false
+  elseif cut_ask != "" then
+    cut_ask = ""
+    true
   elseif control_page == "bluetooth" and option.is_some(bluetooth.pairing()) then
     bluetooth.refuse()
     true
@@ -791,8 +801,13 @@ fn bluetooth_switch(a: bluetooth.Adapter, tile: bool)
   control_clear_ask()
   bluetooth_more = ""
   if not a.blocked then
-    bluetooth_begin()
-    bluetooth.set_on(a.id, not a.on, fn(r) bluetooth_switched(a.id, tile, r) end)
+    -- Switching off a keyboard, a mouse or a tablet asks first (#331); switching on never asks.
+    if a.on and cuts([a.id]) then
+      cut_ask = a.id
+    else
+      bluetooth_begin()
+      bluetooth.set_on(a.id, not a.on, fn(r) bluetooth_switched(a.id, tile, r) end)
+    end
   end
 end
 
@@ -2297,6 +2312,7 @@ component ControlBluetooth({})
           color = if on then theme.colors.on_accent else theme.colors.text end ~ theme.glide },
       } end,
     },
+    if cut_text() != "" then CutQuestion {} end,
     if many then
       Column { id = "bluetooth-adapters", gap = 4px, align_self = Stretch,
         for a in bluetooth.adapters() key a.id do
@@ -2355,6 +2371,98 @@ component ControlBluetooth({})
   }
 end
 
+--- The adapters that the question's switch-off switches off: every one that is on for flight mode, else the one asked about.
+fn cut_adapters(): [string]
+  if cut_ask == "" then
+    []
+  elseif cut_ask == "flight" then
+    flight.on_ids(bluetooth.adapters())
+  else
+    [cut_ask]
+  end
+end
+
+--- Whether switching off the adapters `ids` cuts a keyboard, a mouse or a tablet now (#331).
+fn cuts(ids: [string]): bool
+  len(flight.cutting(bluetooth.devices(), ids)) > 0
+end
+
+--- The names joined with ", ".
+fn names_joined(names: [string]): string
+  array.fold(names, "", fn(acc, n) if acc == "" then n else acc .. ", " .. n end end)
+end
+
+--- The question's text: "NAME is ..." for one device, "A, B are ..." for several; "" when the switch-off cuts none now (#331).
+fn cut_text(): string
+  let names = array.map(flight.cutting(bluetooth.devices(), cut_adapters()), fn(d) d.name end)
+  if len(names) == 0 then
+    ""
+  elseif len(names) == 1 then
+    "{names[0]} is connected over Bluetooth and will stop working."
+  else
+    "{names_joined(names)} are connected over Bluetooth and will stop working."
+  end
+end
+
+--- The question is over when no device is cut any more: its state goes too, so that it does not come back with a device (#331).
+--- Checked at the start as well, since a reload keeps the state.
+fn cut_changed(text: string)
+  if text == "" then cut_ask = "" end
+end
+
+--- "Switch off" does what was asked: flight mode on its adapters, or the adapter that was asked about.
+fn cut_yes()
+  let asked = cut_ask
+  let tile = control_page == ""
+  cut_ask = ""
+  if asked == "flight" then
+    flight.set(true, flight_failed)
+  elseif asked != "" then
+    bluetooth_off_now(asked, tile)
+  end
+end
+
+fn cut_cancel()
+  cut_ask = ""
+end
+
+fn bluetooth_off_now(id: string, tile: bool)
+  bluetooth_begin()
+  bluetooth.set_on(id, false, fn(r) bluetooth_switched(id, tile, r) end)
+end
+
+--- The flight tile: flight mode goes off at once; on, it asks first when a keyboard, a mouse or a tablet would be cut (#331).
+fn flight_press()
+  control_clear_ask()
+  control_problem = ""
+  bluetooth_more = ""
+  if flight.on() then
+    flight.set(false, flight_failed)
+  elseif cuts(flight.on_ids(bluetooth.adapters())) then
+    cut_ask = "flight"
+  else
+    flight.set(true, flight_failed)
+  end
+end
+
+fn flight_failed(text: string)
+  control_show(text)
+end
+
+--- The question of a switch-off that cuts a keyboard, a mouse or a tablet (#331): its text and its two buttons. It is shown below
+--- the tiles and below the heading of the Bluetooth page.
+component CutQuestion({})
+  derived question = cut_text()
+  Column { id = "cut-question", gap = 8px, align_self = Stretch,
+    Text { id = "bluetooth-off-question", text = question, size = 12px, color = theme.colors.text ~ theme.glide,
+      max_width = pix(control_inner_w), min_width = 0px, shrink = 1 },
+    Row { gap = 8px, align_self = Stretch,
+      ControlButton { id = "bluetooth-off-yes", label = "Switch off", w = 154, asking = false, press = fn() cut_yes() end },
+      ControlButton { id = "bluetooth-off-no", label = "Cancel", w = 154, asking = false, press = fn() cut_cancel() end },
+    },
+  }
+end
+
 --- The control center: a `Panel` as the sound panel is, under the top right corner, a keyboard surface of its own (OnDemand).
 --- The card shows the first page (the tiles) or the page of the power profiles, and the last error below it.
 component ControlPanel({close})
@@ -2374,6 +2482,7 @@ component ControlPanel({close})
   derived has_bluetooth = bluetooth_present()
   derived bt_on = bluetooth_on()
   derived bt_detail = bluetooth_detail()
+  derived has_flight = has_wifi or has_bluetooth
   Panel {
     position = panel_corner(), keyboard = OnDemand, on_dismiss = close, on_key = fn(k) control_key(k.name) end,
     padding_top = panel_pad_top(8px, 40px), padding_right = 8px, padding_bottom = panel_pad_bottom(8px, 40px), padding_left = 24px,
@@ -2399,6 +2508,11 @@ component ControlPanel({close})
             -- "Keep awake" (#312, `stages/stages.kl`): lit while on; the stages of idleness wait while it is.
             ControlTile { id = "control-awake", title = "Keep awake", detail = if awake then "On" else "Off" end, on = awake,
               press = fn() stages.set_keep_awake(not stages.keep_awake()) end, open = None },
+            -- Flight mode (#331, `flight/flight.kl`) goes after "Keep awake" and is there with Wi-Fi or a Bluetooth adapter.
+            if has_flight then
+              ControlTile { id = "control-flight", title = "Flight mode", detail = if flight.on() then "On" else "Off" end, on = flight.on(),
+                press = fn() flight_press() end, open = None },
+            end,
             if has_wifi then
               ControlTile { id = "control-wifi", title = "Wi-Fi", detail = wifi_detail, on = wifi_on,
                 press = fn() network_toggle_wifi() end, open = Some(fn() control_go("network") end) }
@@ -2416,6 +2530,7 @@ component ControlPanel({close})
                 press = fn() control_go("power") end, open = Some(fn() control_go("power") end) }
             end,
           },
+          if cut_text() != "" then CutQuestion {} end,
           ControlSound {},
           if has_brightness then ControlBrightness {} end,
           -- Hibernate is there only where logind says the machine can do it (ADR 0121). Five buttons do not fit into one row of

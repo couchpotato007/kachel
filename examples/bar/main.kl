@@ -80,6 +80,9 @@ pub fn main()
   bluetooth_allow_sync(bluetooth_wants_allow())
   -- A new pairing (or none) empties the typed code of the question (#322).
   shell.on_change(fn() bluetooth_pairing_id() end, fn(id) bluetooth_pairing_changed() end)
+  -- The question of a switch-off that cuts an input device ends when the device goes, and a reload does not bring it back (#331).
+  cut_changed(cut_text())
+  shell.on_change(fn() cut_text() end, fn(t) cut_changed(t) end)
   -- A toast is held while the pointer is on it. The focus moving to another output, or a toast leaving the five, takes it
   -- away without a leave, so the hold is given back here (#269).
   shell.on_change(fn() focused end, fn(o) release_held() end)

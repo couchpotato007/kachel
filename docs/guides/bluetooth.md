@@ -398,6 +398,49 @@ pub fn main()
 end
 ```
 
+## Before Bluetooth goes off
+
+Switching off a Bluetooth adapter cuts every device that is connected over it. A keyboard, a mouse or a tablet that goes
+leaves the user without input, so a program asks first when one of them is connected: a device is a keyboard, a mouse or a
+tablet by its `kind`; a gamepad or a headset does not count. Switching on never asks.
+
+```kachel check
+import "kachel/bluetooth"
+import "std/array"
+import "std/time"
+
+-- The names of the devices that switching off the adapter `id` would cut: an input device that is connected.
+fn cut_by(id: string): [string]
+  let inputs = array.filter(bluetooth.devices(), fn(d) d.connected and d.adapter == id end)
+  array.map(array.filter(inputs, fn(d) d.kind == "keyboard" or d.kind == "mouse" or d.kind == "tablet" end), fn(d) d.name end)
+end
+
+fn report(r: Result[(), bluetooth.Problem])
+  match r
+    Ok(_) => ()
+    Err(p) => print(p.text)
+  end
+end
+
+fn switch_off(id: string)
+  let names = cut_by(id)
+  if len(names) > 0 then
+    print("{names[0]} is connected over Bluetooth and will stop working.")
+  else
+    bluetooth.set_on(id, false, report)
+  end
+end
+
+pub fn main()
+  bluetooth.start()
+  time.after(500ms, fn() switch_off("/org/bluez/hci0") end)
+end
+```
+
+The check is done by the program, before the call: nothing is sent while it asks. A program that asks keeps the question
+until the answer, and drops it when the device goes. The example above prints the question; a panel shows it with "Switch off"
+and "Cancel" buttons.
+
 ## A reload
 
 A hot reload runs `main` again. `start` sets the handlers again and reads again, and it ends what the old run still had open:

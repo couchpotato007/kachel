@@ -298,6 +298,102 @@ added to the list, it is not replaced).** It takes effect at the next connect of
 The bar's network page shows the DNS servers of the active connection in the details of a connected adapter, with "Only these"
 and Save (both families: an entry that the profile has in IPv4 stays in IPv4, a new one with a colon goes to IPv6).
 
+## Flight mode
+
+Flight mode switches Wi-Fi and every Bluetooth adapter off, and brings back what was on when it is switched off. It is not
+part of the package: a program writes it over `network` and `bluetooth`, and remembers in a file what was on, so that a
+restart of the program still brings it back. Nothing is sent at the start: NetworkManager and BlueZ keep their own state.
+
+```kachel check
+import "kachel/bluetooth"
+import "kachel/network"
+import "std/array"
+import "std/fs"
+import "std/json"
+import "std/time"
+
+-- Flight mode: whether it is on, whether Wi-Fi was on when it began, and the ids of the Bluetooth adapters that were on.
+type Record = {on: bool, wifi: bool, bluetooth: [string]}
+
+let file = "{fs.state_dir()}/my-shell/flight.json"
+let none: Record = {on = false, wifi = false, bluetooth = []}
+
+-- The record of the last run, read before the first frame; a missing or broken file is flight mode off.
+let remembered: Record = recall(fs.read(file))
+state record: Record = remembered
+
+fn recall(text: Result[string, string]): Record
+  match text
+    Ok(t) => decoded(t)
+    Err(_) => none
+  end
+end
+
+fn decoded(t: string): Record
+  let r: Result[Record, string] = json.decode(t)
+  match r
+    Ok(v) => v
+    Err(_) => none
+  end
+end
+
+fn remember()
+  fs.write(file, json.encode(record), written)
+end
+
+fn written(r: Result[(), string])
+  match r
+    Ok(_) => ()
+    Err(why) => print("the flight mode is not remembered: {why}")
+  end
+end
+
+fn report_net(r: Result[(), network.Problem])
+  match r
+    Ok(_) => ()
+    Err(p) => print(p.text)
+  end
+end
+
+fn report_bt(r: Result[(), bluetooth.Problem])
+  match r
+    Ok(_) => ()
+    Err(p) => print(p.text)
+  end
+end
+
+-- Flight mode on remembers what is on and writes it first; off brings back what was remembered and is off now.
+fn flight_set(on: bool)
+  if on != record.on then
+    if on then
+      let ids = array.map(array.filter(bluetooth.adapters(), fn(a) a.on end), fn(a) a.id end)
+      record = {on = true, wifi = network.wifi_on(), bluetooth = ids}
+      remember()
+      if record.wifi then network.set_wifi(false, report_net) end
+      for id in ids do bluetooth.set_on(id, false, report_bt) end
+    else
+      record = {on = false, wifi = record.wifi, bluetooth = record.bluetooth}
+      remember()
+      if record.wifi and not network.wifi_on() then network.set_wifi(true, report_net) end
+      for a in bluetooth.adapters() do
+        if not a.on and array.contains(record.bluetooth, a.id) then bluetooth.set_on(a.id, true, report_bt) end
+      end
+    end
+  end
+end
+
+pub fn main()
+  network.start()
+  bluetooth.start()
+  time.after(100ms, fn() flight_set(true) end)
+  time.after(1000ms, fn() flight_set(false) end)
+end
+```
+
+The record is written before the calls are sent, so a shell that ends in between still knows what was on. A switch that is
+refused is printed here; a real program shows it. Flight mode stays on when the user switches Wi-Fi on by hand meanwhile: that
+radio then stays as it is when flight mode goes off.
+
 ## What it does not do
 
 - It does not ask for a password by itself: NetworkManager asks its secret agent, and only a program with `on_question` answers

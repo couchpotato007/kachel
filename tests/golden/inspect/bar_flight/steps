@@ -1,0 +1,40 @@
+# Flight mode (#331, `examples/bar/flight/flight.kl`, `control.kl`) on the fake NetworkManager and BlueZ (`dbus.json`): Wi-Fi on; Laptop (hci0) on with
+# its Keyboard connected; Desk (hci1) off with its Headset. The fake does not apply a Set: the events at 1.1 s, 3.1 s and 4.9 s are BlueZ and NetworkManager
+# answering the switches, and the keyboard goes at 6 s.
+
+ready: inspect --socket {socket} --json wait
+open: inspect --socket {socket} click surface=bar-DP-1 node=#control-button
+tiles: inspect --socket {socket} --json tree surface=panel-1
+# The flight tile is after "Keep awake"; it is off.
+ask1: inspect --socket {socket} click surface=panel-1 node=#control-flight
+ask1_tree: inspect --socket {socket} --json tree surface=panel-1
+# Cancel: the question goes, and nothing is sent.
+cancel1: inspect --socket {socket} click surface=panel-1 node=#bluetooth-off-no
+cancel1_log: inspect --socket {socket} --json fake.log service=dbus match="method":"Set"
+# The second press asks again; Switch off sends exactly two calls: Wi-Fi off, then Laptop's adapter off (Desk is off and stays out).
+ask2: inspect --socket {socket} click surface=panel-1 node=#control-flight
+yes1: inspect --socket {socket} click surface=panel-1 node=#bluetooth-off-yes
+yes1_log: inspect --socket {socket} --json fake.log service=dbus match="method":"Set"
+adv1: inspect --socket {socket} clock.advance by=1200
+on_tree: inspect --socket {socket} --json tree surface=panel-1
+# Flight mode off brings back exactly these two: Wi-Fi on and Laptop on. Desk stays off.
+off1: inspect --socket {socket} click surface=panel-1 node=#control-flight
+adv2: inspect --socket {socket} clock.advance by=2000
+off_tree: inspect --socket {socket} --json tree surface=panel-1
+# The Bluetooth tile asks too: Laptop is on again, its Keyboard is connected. Cancel first.
+bt_ask1: inspect --socket {socket} click surface=panel-1 node=#control-bluetooth
+bt_ask1_tree: inspect --socket {socket} --json tree surface=panel-1
+bt_cancel: inspect --socket {socket} click surface=panel-1 node=#bluetooth-off-no
+bt_cancel_tree: inspect --socket {socket} --json tree surface=panel-1
+# The page asks too: the Laptop's switch, after its line is chosen by the page. Switch off sends one Set on hci0.
+bt_open: inspect --socket {socket} click surface=panel-1 node=#control-bluetooth-open
+page_ask: inspect --socket {socket} click surface=panel-1 node=#bluetooth-adapter-switch-hci0
+page_tree: inspect --socket {socket} --json tree surface=panel-1
+page_yes: inspect --socket {socket} click surface=panel-1 node=#bluetooth-off-yes
+page_log: inspect --socket {socket} --json fake.log service=dbus match="method":"Set"
+adv3: inspect --socket {socket} clock.advance by=1800
+# Laptop is on again (the event at 4.9 s). Its switch asks; the keyboard goes at 6 s, and the question goes with it.
+keyboard_ask: inspect --socket {socket} click surface=panel-1 node=#bluetooth-adapter-switch-hci0
+keyboard_tree: inspect --socket {socket} --json tree surface=panel-1
+adv4: inspect --socket {socket} clock.advance by=1200
+gone_tree: inspect --socket {socket} --json tree surface=panel-1

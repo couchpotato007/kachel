@@ -176,6 +176,18 @@ Status: proposed (decided by Claude, for review).
   goldens `run/network_profile` and `run/network_profile_refused` (both backends) and `inspect/bar_network_dns` (fake NM with the settings of one connection).
   Not checked on real hardware: a real NM's answer to `Update`, and a connection with addresses and routes that NM has set by DHCP.
 
+## Built (#331)
+- **Flight mode is program code over `kachel/network` and `kachel/bluetooth`** (`examples/bar/flight/flight.kl`; the guide `docs/guides/network.md`, "Flight mode",
+  has a whole program). It remembers in `kachel-bar/flight.json` what was on (Wi-Fi, and the ids of the adapters that were on): the record is written before the calls
+  are sent, and it is read once at the start, without any call. Switching on a turn's switch-offs that all fail puts flight mode back to off; an answer of an older turn changes nothing.
+- **The warning of ADR 0122, point 5, is program code** (`flight.cutting`, and `control.kl`'s question): a keyboard, a mouse or a tablet that is connected over an adapter
+  which a switch-off would turn off. The question is one state (`cut_ask`: "", "flight" or an adapter id) with the text derived from it and the devices; it goes when no such device
+  is left, and the state goes with it. Switching on never asks. The guide `docs/guides/bluetooth.md` has "Before Bluetooth goes off" with the check by `kind`.
+- **Not done by the package (decided by Claude, for review):** the fake D-Bus does not apply a `Set` of a call, so the golden case `inspect/bar_flight` scripts the answers of BlueZ and
+  NetworkManager as `set` events of its file. Golden `inspect/bar_flight` (both radios, the question of the tile, of the page and of the flight tile, the keyboard that goes),
+  `inspect/bar_flight_remembered` (a restart: the file says on, both radios are off); `inspect/bar_bluetooth_adapters` (Desk's switch, no device connected to it, no question).
+  Not checked on real hardware: a real keyboard that a switch-off drops, and the order of the calls in NetworkManager and BlueZ.
+
 ## Alternatives
 - **In Rust:** faster to start and hidden from the reader. Nothing in these services needs it, and a user could no longer read and copy them.
 - **Leaving them in the example:** each shell copies about 2700 lines and fixes the same faults again.

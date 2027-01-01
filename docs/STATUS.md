@@ -912,4 +912,9 @@ Integration branch `m16-system-services`, one ticket after another.
   "Addresses, DNS and routes". Golden `run/network_profile`, `run/network_profile_refused`, `inspect/bar_network_dns`; `crates/kachel-cli/tests/network.rs`,
   `network_agent.rs` (two reloads during and after a save). Not checked on real hardware: a real NetworkManager's answer to `Update`.
   The change is not applied to a running connection: that is #326.
-- Next: the other M16 tickets: #331, #326 (applies a saved profile, with the undo) and #328 first.
+- Done: #331 (branch `m16-331`): flight mode is program code of the sample bar (`examples/bar/flight/flight.kl`): Wi-Fi and the Bluetooth adapters go off and
+  come back on leaving, also after a restart (`kachel-bar/flight.json`). With a keyboard, a mouse or a tablet connected, a switch-off asks first, on the flight tile,
+  the Bluetooth tile and its page (`bluetooth-off-question`). ADR 0121 "Built (#331)"; the guides `docs/guides/network.md` ("Flight mode") and
+  `docs/guides/bluetooth.md` ("Before Bluetooth goes off"). Golden `inspect/bar_flight`, `inspect/bar_flight_remembered`, `test/bar_theme` (the package tests).
+  Not checked on real hardware: a keyboard that a real switch-off drops.
+- Next: the other M16 tickets: #326 (applies a saved profile, with the undo) and #328 first.

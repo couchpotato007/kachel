@@ -1,0 +1,8 @@
+# Flight mode after a restart (#331, `flight/flight.kl`): the file of the last run says on, with Wi-Fi and Laptop on. Both radios are off now,
+# and the tile shows the mode at the first frame. Nothing is sent at the start; one press brings both back, and nothing else.
+
+step:tiles #control-flight-detail props.text = "On"
+step:tiles #control-flight-title props.text = "Flight mode"
+step:start_log . . = []
+step:back #control-flight-detail props.text = "Off"
+step:back_log . . = [{"DbusCall":{"bus":"system","service":"org.freedesktop.NetworkManager","path":"/org/freedesktop/NetworkManager","interface":"org.freedesktop.DBus.Properties","method":"Set","args":[{"Str":"org.freedesktop.NetworkManager"},{"Str":"WirelessEnabled"},{"Variant":{"Bool":true}}]}},{"DbusCall":{"bus":"system","service":"org.bluez","path":"/org/bluez/hci0","interface":"org.freedesktop.DBus.Properties","method":"Set","args":[{"Str":"org.bluez.Adapter1"},{"Str":"Powered"},{"Variant":{"Bool":true}}]}}]
