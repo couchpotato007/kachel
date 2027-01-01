@@ -927,4 +927,12 @@ Integration branch `m16-system-services`, one ticket after another.
   Review fixes (second commit): reload and recovery rules, countdown from the checkpoint, rollback result checked, late answers guarded by the trial's token,
   the bar's strip and the DNS line after a trial. Tests added: the fake trial tests in `network.rs` (call order, refusals, a failed way back) and
   `network_agent.rs` (reload with and without a checkpoint, a shell killed during a trial).
-- Next: the other M16 tickets: #328 first.
+- Done: #328 (branch `m16-328`): `kachel/network` has a hotspot (ADR 0121, "Built (#328)", proposed): `hotspot_ability` (`Able`, `EndsWifi`, `Unable` with a
+  reason), `hotspot_bands`, `hotspot`, `open_hotspot` (a saved hotspot is updated, the password is not stored), `close_hotspot`; `hotspot.kl` is the file, and
+  `network.kl` does the rest (a saved access point is no known network, a hotspot is no link). The sample bar has the "Hotspot" row at the end of the Wi-Fi page.
+  The guide is `docs/guides/network.md` ("Hotspot"). Golden `run/network_hotspot` (fake NetworkManager), `inspect/bar_hotspot`; `crates/kachel-cli/tests/network_hotspot.rs`
+  (the fake's log: the close during an unanswered `Update`, the close and the reload of a starting hotspot, the second adapter, the password in bytes, the uuid,
+  the `Update` arguments, the secret, the permission `no`, the known network). Review fixes (third commit): a close deactivates only our connection, no
+  `Device.Disconnect` (autoconnect), ours by uuid, a second adapter refused, the password counted in bytes. Not covered: the bar's password placeholder (the
+  inspector does not show it). Not checked on real hardware.
+- Next: the other M16 tickets.
