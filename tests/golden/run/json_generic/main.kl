@@ -1,0 +1,54 @@
+-- json.decode in generic functions (ADR 0124): a generic function decodes into its own type variable, and the type
+-- comes from the call that knows it, through two generic functions, across packages, and for a generic function used
+-- as a value where its type is known.
+import "std/json"
+import "std/array"
+import "store"
+
+type Workspace = {id: int, label: Option[string]}
+
+enum Mode
+  Fast
+  Slow(int)
+end
+
+-- No part of the program builds a `Speed`, or names it beside this record: only the decoded type holds it.
+enum Speed
+  Walk
+  Run(float)
+end
+
+type Trip = {speed: Option[Speed]}
+
+-- A generic function between the call and the decode in the package `store`.
+fn read(text: string, default: a): a where serde a
+  store.load(text, default)
+end
+
+-- A generic function used as a value: the type of its result comes from the array it fills.
+fn decode_as(text: string): Result[a, string] where serde a
+  json.decode(text)
+end
+
+pub fn main()
+  -- A record with an option field, and an enum: the wrapper decodes both.
+  let workspace: Workspace = read("\{\"id\": 3, \"label\": \"main\"}", {id = 0, label = None})
+  print("workspace: {show(workspace)}")
+  let mode: Mode = read("\{\"Slow\": 5}", Fast)
+  print("mode: {show(mode)}")
+  -- An enum that only the decoded type holds is there at run time too.
+  let trip: Trip = read("\{\"speed\": \{\"Run\": 2.5}}", {speed = None})
+  print("trip: {show(trip)}")
+  -- A text that does not decode gives the default.
+  let fallback: Mode = read("[1,", Fast)
+  print("fallback: {show(fallback)}")
+  -- The same wrappers decode at a second type in the same program.
+  let numbers: [int] = read("[1, 2, 3]", [])
+  print("numbers: {show(numbers)}")
+  -- A generic function used as a value, where its type is known from the annotation.
+  let parsed: [Result[int, string]] = array.map(["1", "\"two\""], decode_as)
+  print("parsed: {show(parsed)}")
+  -- The error of a wrong field names the path of the value.
+  let bad: Result[Workspace, string] = decode_as("\{\"id\": \"x\", \"label\": null}")
+  print("bad: {show(bad)}")
+end

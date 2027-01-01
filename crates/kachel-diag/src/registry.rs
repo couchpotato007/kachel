@@ -2764,11 +2764,32 @@ Corrected: the function returns an `Option`.
 E0323: the type decoded by json.decode must be known here; annotate it
 
 `json.decode(s)` builds a value of the type the call expects, so the checker needs that type at the call (ADR 0020).
-The type must have no unknown part when the enclosing function is checked. A generic function that decodes into
-its own type variable has no such type: write the concrete type, for example with an annotation of the result
-(`let r: Result[Config, string] = json.decode(s)`).
+The type must be known where the call is checked. It can be a type that is written, or a type variable of the enclosing
+function that is in the function's own type, for example in its result: then each use of the function must give that
+variable a type (ADR 0124). A variable that is in no type of the function is fixed nowhere, and the call is an error.
+The same error is given where a use of such a function does not fix its variable.
 
-Wrong: the function does not say what it decodes, so the type is unknown.
+Wrong: the variable of the call is in no type of the function, so nothing fixes it.
+
+    fn check(s: string): int
+      let r = json.decode(s)
+      match r
+        Ok(_) => 1
+        Err(_) => 0
+      end
+    end
+
+Corrected: the call gets a type from its annotation.
+
+    fn check(s: string): int
+      let r: Result[int, string] = json.decode(s)
+      match r
+        Ok(_) => 1
+        Err(_) => 0
+      end
+    end
+
+Wrong: `parse` decodes into the variable of its result, and `main` does not fix it.
 
     fn parse(s: string)
       json.decode(s)
@@ -2778,10 +2799,10 @@ Wrong: the function does not say what it decodes, so the type is unknown.
       print(parse(\"1\"))
     end
 
-Corrected: the call gets a type from its annotation.
+Corrected: the use gives the type, with an annotation.
 
     pub fn main()
-      let r: Result[int, string] = json.decode(\"1\")
+      let r: Result[int, string] = parse(\"1\")
       print(r)
     end
 ",

@@ -7,8 +7,8 @@ use crate::signal::{Host, NodeId, Signals};
 use crate::signature::{self, bind, builtin_signature, instantiate, solve, type_vars, Signature};
 use crate::words::{self};
 use crate::{
-    BinOp, Builtin, Child, ElementKind, Expr, ExprKind, FnId, Literal, MatchPat, Native, PathStep, Program, Stmt,
-    StrPart, Ty,
+    BinOp, Builtin, Child, ElementKind, Expr, ExprKind, FnId, JsonSchema, Literal, MatchPat, Native, PathStep, Program,
+    Stmt, StrPart, Ty,
 };
 use kachel_diag::Span;
 use kachel_rt::subst::{self, Subst};
@@ -20,6 +20,7 @@ use kachel_std::{
 use serde::Serialize;
 use std::borrow::Cow;
 use std::cell::RefCell;
+use std::collections::HashMap;
 
 use std::io::Write;
 use std::rc::Rc;
@@ -298,6 +299,8 @@ pub(crate) struct Machine<'a> {
     /// The frames below this machine's first frame: none for the interpreter's own run, the frames of the compiled code
     /// for a call from it (`call_from_compiled`). E0506 counts both kinds of frame (ADR 0050, Amendment, point 3).
     depth: usize,
+    /// The schema of each type that a `json.decode` in a generic function decodes into, made once per type (ADR 0124).
+    schemas: HashMap<Ty, Rc<JsonSchema>>,
 }
 
 /// The state of the session a machine runs with: its own, or the state of the compiled code that called the machine
@@ -408,7 +411,15 @@ impl<'a> Parts<'a> {
     /// The interpreter as the evaluator of these parts: the state, the globals and the output go on.
     pub fn into_interpreter(self) -> Box<dyn Evaluator<'a> + 'a> {
         let Parts { program, out, state, globals } = self;
-        Box::new(Machine { program, out, globals, stack: Vec::new(), st: SessionSlot::Owned(state), depth: 0 })
+        Box::new(Machine {
+            program,
+            out,
+            globals,
+            stack: Vec::new(),
+            st: SessionSlot::Owned(state),
+            depth: 0,
+            schemas: HashMap::new(),
+        })
     }
 }
 
@@ -460,10 +471,10 @@ impl<'a> Evaluator<'a> for Machine<'a> {
     }
 
     fn into_parts(self: Box<Self>) -> Result<Parts<'a>, Box<dyn Evaluator<'a> + 'a>> {
-        let Machine { program, out, globals, stack, st, depth } = *self;
+        let Machine { program, out, globals, stack, st, depth, schemas } = *self;
         match st {
             SessionSlot::Owned(state) if stack.is_empty() => Ok(Parts { program, out, state, globals }),
-            st => Err(Box::new(Machine { program, out, globals, stack, st, depth })),
+            st => Err(Box::new(Machine { program, out, globals, stack, st, depth, schemas })),
         }
     }
 }
@@ -510,7 +521,15 @@ pub fn call_from_compiled<'a>(
     subst: Subst,
     args: Vec<Owned>,
 ) -> Result<Owned, Panic> {
-    let mut machine = Machine { program, out, globals, stack: Vec::new(), st: SessionSlot::Borrowed(st), depth };
+    let mut machine = Machine {
+        program,
+        out,
+        globals,
+        stack: Vec::new(),
+        st: SessionSlot::Borrowed(st),
+        depth,
+        schemas: HashMap::new(),
+    };
     machine.invoke(func, args, subst, &[], None).map_err(into_panic)
 }
 
@@ -919,6 +938,7 @@ impl<'a> Machine<'a> {
             stack: Vec::new(),
             st: SessionSlot::Owned(st),
             depth: 0,
+            schemas: HashMap::new(),
         })
     }
 
@@ -1353,7 +1373,26 @@ impl<'a> Machine<'a> {
         };
         let arg = self.eval_owned(arg, locals)?;
         let Some(text) = words::text_of(&arg) else { unreachable!("sema checks that json.decode takes a string") };
-        Ok(crate::json::decode(self.program, schema, text))
+        match schema {
+            Some(schema) => Ok(crate::json::decode(self.program, schema, text)),
+            None => {
+                let schema = self.instance_schema(&e.ty);
+                Ok(crate::json::decode(self.program, &schema, text))
+            }
+        }
+    }
+
+    /// The schema of the type that a `json.decode` of type `ty` (a `Result[a, string]` with variables of the frame's
+    /// function) decodes into in this frame: made once per type (ADR 0124).
+    fn instance_schema(&mut self, ty: &Ty) -> Rc<JsonSchema> {
+        let concrete = concrete_in(self.frame(), ty);
+        if let Some(schema) = self.schemas.get(&concrete) {
+            return schema.clone();
+        }
+        let Ty::Enum { args, .. } = &concrete else { unreachable!("json.decode has the type Result[a, string]") };
+        let schema = Rc::new(crate::json::schema_of(self.program, &args[0]));
+        self.schemas.insert(concrete, schema.clone());
+        schema
     }
 
     /// Evaluates `ExprKind::Native`, called by `eval`. Separate methods keep the frame of `eval` small: a debug build reserves

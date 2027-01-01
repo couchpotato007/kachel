@@ -1560,7 +1560,7 @@ impl<'a> Lowerer<'a> {
         let decode = Expr {
             ty: decoded_ty.into(),
             span: *span,
-            kind: ExprKind::JsonDecode { schema: args.clone(), arg: Box::new(text) },
+            kind: ExprKind::JsonDecode { schema: Some(args.clone()), arg: Box::new(text) },
         };
         let arms = vec![
             Arm {

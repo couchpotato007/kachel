@@ -199,8 +199,9 @@ pub struct Model {
     pub init_order: Vec<usize>,
     /// The texts the queries show (`kachel query`), computed once by the checker.
     pub texts: Texts,
-    /// Per `json.decode` call (its node id): the schema of the type the call expects (ADR 0020).
-    pub json: HashMap<NodeId, JsonSchema>,
+    /// Per `json.decode` call (its node id): the schema of the type the call expects (ADR 0020). `None` when that type has
+    /// the variables of the enclosing function: the schema is made for each instance of the function (ADR 0124).
+    pub json: HashMap<NodeId, Option<JsonSchema>>,
     /// Per `calls.offer` call (its node id): the types of the function it offers (ADR 0111).
     pub offers: HashMap<NodeId, OfferSchema>,
     /// Per component of the package (its global item id): the schema of its props record, if every prop satisfies

@@ -1,0 +1,7 @@
+workspace: {id = 3, label = Some("main")}
+mode: Slow(5)
+trip: {speed = Some(Run(2.5))}
+fallback: Fast
+numbers: [1, 2, 3]
+parsed: [Ok(1), Err("$: expected int, got string")]
+bad: Err("$.id: expected int, got string")

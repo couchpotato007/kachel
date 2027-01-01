@@ -7,8 +7,35 @@ Connections to the outside: `std/json`, `std/re`, `std/time`, `std/proc`, `std/f
 `serde` holds for numbers, `bool`, `string`, `()`, `Length`, `Duration`, `Color`, tuples, records, arrays, maps with
 string keys and enums; functions, ranges and other map keys do not (`E0310`). `json.encode(v)` is compact JSON.
 `json.decode(s): Result[a, string]` takes its type from the expected type, which must be known (`E0323`) and must be a
-call (`E0324`). Records are objects; a `None` field is left out; enums are tagged by name (`{"Circle": 1.5}`). A wrong
+call (`E0324`). A function with `where serde a` may decode into its own `a`: the type comes from each call of the
+function, also through other generic functions and packages; a variable that nothing fixes, or a use that does not fix
+the variable of the function, is `E0323` (ADR 0124). Records are objects; a `None` field is left out; enums are tagged by name (`{"Circle": 1.5}`). A wrong
 shape is `Err` with the JSON path (ADR 0020).
+
+A function with `where serde a` decodes into `a`, and each call fixes `a`:
+
+```kachel run
+import "std/json"
+
+fn load(text: string, default: a): a where serde a
+  match json.decode(text)
+    Ok(value) => value
+    Err(_) => default
+  end
+end
+
+pub fn main()
+  let n: int = load("7", 0)
+  let names: [string] = load("[\"ann\", \"bo\"]", [])
+  print([n, len(names)])
+  print(load("not json", "none"))
+end
+```
+
+```output
+[7, 2]
+none
+```
 
 ```kachel run
 import "std/json"
