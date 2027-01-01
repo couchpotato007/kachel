@@ -1,0 +1,16 @@
+# The two settings of the details (#333) on the cable `Cable`: "Connect automatically" shows On (the profile's default), "Metered"
+# shows Guess. Each button saves the profile as it was read with its one change, so the typed DNS text is not written (the
+# `Update`s below carry the profile's other fields as they are).
+step:shown #network-autoconnect-title props.text = "Connect automatically"
+step:shown #network-autoconnect-label props.text = "On"
+step:shown #network-metered-label props.text = "Guess"
+# "Connect automatically" off: the connection gets `autoconnect = false` (the first key of the connection setting, after its three).
+step:auto_log . [0].DbusCall.args[0].Dict[2][0][1].Dict[2][3] = [{"Str":"autoconnect"},{"Variant":{"Bool":false}}]
+step:auto_tree #network-dns-note props.text = "Takes effect at the next connect"
+# "Metered" from Guess to Yes: `metered` is 1 in the connection setting; `autoconnect` is not written while it is the default.
+step:metered_log . [1].DbusCall.args[0].Dict[2][0][1].Dict[2][3] = [{"Str":"metered"},{"Variant":{"Int32":1}}]
+step:metered_log . [1].DbusCall.args[0].Dict[2][0][1].Dict[2][4] = absent
+# A second "Connect automatically" press, after the first save has been read again, is sent (not refused as changed) with the
+# profile as read: the fake applies no Update, so it is `autoconnect` false again. The typed DNS text is not saved and stays.
+step:dns_kept #network-dns-field props.text = "9.9.9.9, 1.1.1.1,8.8.8.8"
+step:auto2_log . [2].DbusCall.args[0].Dict[2][0][1].Dict[2][3] = [{"Str":"autoconnect"},{"Variant":{"Bool":false}}]

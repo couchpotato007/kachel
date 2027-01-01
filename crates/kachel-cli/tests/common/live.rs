@@ -84,6 +84,21 @@ impl Live {
         )
     }
 
+    /// As `start_on_buses`, on a fake clock (`--fake time=clock.json`): the test advances the timers and the debounce of a
+    /// reload itself. The buses are the ones of the test (`session`, `system`), as in `start_on_buses`.
+    #[allow(dead_code)]
+    pub fn start_on_buses_fake_clock(dir: &Path, program: &str, session: &str, system: &str) -> Live {
+        fs::write(dir.join("main.kl"), program).expect("the program is written");
+        fs::write(dir.join("clock.json"), CLOCK).expect("the clock is written");
+        Live::spawn(
+            dir,
+            None,
+            &["--real", "dbus", "--fake", "time=clock.json"],
+            &[("DBUS_SESSION_BUS_ADDRESS", session), ("DBUS_SYSTEM_BUS_ADDRESS", system)],
+            ".",
+        )
+    }
+
     fn spawn(dir: &Path, change: Option<&str>, run_args: &[&str], env: &[(&str, &str)], program: &str) -> Live {
         let socket = dir.join("s.sock");
         let mut command = super::kachel();

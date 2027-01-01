@@ -1,4 +1,4 @@
-import "network"
+import "kachel/network"
 import "std/color"
 import "std/math"
 import "std/option"

@@ -3,7 +3,7 @@
 //! the frame that runs (`Caller`) and the evaluator that runs the closures and thunks (`ServiceHost`), so the semantics live
 //! here once.
 
-use crate::audio::Setting;
+use crate::audio::{Plug, Route, Setting};
 use crate::brightness::service::Begin;
 use crate::dbus::value::Value;
 use crate::dbus::{self, watch::Target, watch::Watched};
@@ -463,6 +463,15 @@ pub fn calls_op<H: ServiceHost>(
     }
 }
 
+/// The text of an address of 4 bytes (IPv4) or 16 bytes (IPv6), written as Rust writes it; `None` for any other length.
+fn address_text_of(payload: &[u8]) -> Option<String> {
+    match payload.len() {
+        4 => Some(std::net::Ipv4Addr::from(<[u8; 4]>::try_from(payload).ok()?).to_string()),
+        16 => Some(std::net::Ipv6Addr::from(<[u8; 16]>::try_from(payload).ok()?).to_string()),
+        _ => None,
+    }
+}
+
 /// The operations of `kachel/dbus` (ADR 0102, #262). `bytes_len` reads a value; `call_raw` is an action whose answer comes
 /// later as a handler. The values of the answer have the type `[Value]` of the enum `kachel/dbus` declares.
 pub fn dbus_op<H: ServiceHost>(
@@ -489,6 +498,16 @@ pub fn dbus_op<H: ServiceHost>(
             Ok(words::owned_str(std::str::from_utf8(payload).unwrap_or("")))
         }
         DbusOp::BytesOf => Ok(Owned::new(vec![rt::bytes_new(text(&args[0]).as_bytes())], rt::type_info(&Ty::Bytes))),
+        DbusOp::AddressOk => {
+            // SAFETY: the word is the argument of type `Bytes`, a live object while `args` lives.
+            let payload = unsafe { rt::bytes_get(args[0].words()[0]) };
+            Ok(words::owned_bool(address_text_of(payload).is_some()))
+        }
+        DbusOp::Address => {
+            // SAFETY: the word is the argument of type `Bytes`, a live object while `args` lives.
+            let payload = unsafe { rt::bytes_get(args[0].words()[0]) };
+            Ok(words::owned_str(&address_text_of(payload).unwrap_or_default()))
+        }
         DbusOp::Property => {
             let cell = match open_source(h, caller, &args, span) {
                 Some(cell) => cell,
@@ -1060,9 +1079,21 @@ fn object_path(id: &str) -> String {
 /// The value of the listing of `kachel/audio`: a tuple of whether PipeWire answers, the devices and the streams, as
 /// `listing_raw` gives them (ADR 0113). The volumes are floats, as their bits.
 pub fn audio_value(listing: &crate::audio::Listing) -> Owned {
-    let device_ty = Ty::Tuple(vec![Ty::Int, Ty::Str, Ty::Str, Ty::Bool, Ty::Float, Ty::Bool, Ty::Bool]);
-    let stream_ty =
-        Ty::Tuple(vec![Ty::Int, Ty::Str, Ty::Str, Ty::Str, Ty::Str, Ty::Float, Ty::Bool, Ty::Bool, Ty::Bool]);
+    let device_ty =
+        Ty::Tuple(vec![Ty::Int, Ty::Str, Ty::Str, Ty::Bool, Ty::Float, Ty::Bool, Ty::Bool, Ty::Bool, Ty::Float]);
+    let stream_ty = Ty::Tuple(vec![
+        Ty::Int,
+        Ty::Str,
+        Ty::Str,
+        Ty::Str,
+        Ty::Str,
+        Ty::Float,
+        Ty::Bool,
+        Ty::Bool,
+        Ty::Bool,
+        Ty::Int,
+        Ty::Bool,
+    ]);
     let devices: Vec<Vec<u64>> = listing
         .devices
         .iter()
@@ -1077,6 +1108,8 @@ pub fn audio_value(listing: &crate::audio::Listing) -> Owned {
                     vec![d.volume.to_bits()],
                     vec![u64::from(d.muted)],
                     vec![u64::from(d.default)],
+                    vec![u64::from(d.balance.is_some())],
+                    vec![d.balance.unwrap_or(0.0).to_bits()],
                 ],
             )
         })
@@ -1097,6 +1130,8 @@ pub fn audio_value(listing: &crate::audio::Listing) -> Owned {
                     vec![u64::from(s.muted)],
                     vec![u64::from(s.recording)],
                     vec![u64::from(s.listens)],
+                    vec![(s.device.map_or(-1, i64::from)) as u64],
+                    vec![u64::from(s.follows)],
                 ],
             )
         })
@@ -1108,6 +1143,110 @@ pub fn audio_value(listing: &crate::audio::Listing) -> Owned {
     let devices = rt::build::array(rt::type_info(&devices_ty), devices);
     let streams = rt::build::array(rt::type_info(&streams_ty), streams);
     Owned::new(rt::build::tuple(info, vec![vec![u64::from(listing.connected)], devices, streams]), info)
+}
+
+/// The value of the cards of `kachel/audio` (ADR 0113, #330), as `cards_raw` gives them: the cards by title then id, with their
+/// profiles (id, name, title, available), and per device its card (-1 for none) and its ports (index, name, title, plug (0
+/// plugged, 1 unplugged, 2 unknown), chosen).
+pub fn cards_value(listing: &crate::audio::Listing) -> Owned {
+    let profile_ty = Ty::Tuple(vec![Ty::Int, Ty::Str, Ty::Str, Ty::Bool]);
+    let card_ty = Ty::Tuple(vec![Ty::Int, Ty::Str, Ty::Str, Ty::Int, Ty::Array(Box::new(profile_ty.clone()))]);
+    let port_ty = Ty::Tuple(vec![Ty::Int, Ty::Str, Ty::Str, Ty::Int, Ty::Bool]);
+    let route_ty = Ty::Tuple(vec![Ty::Int, Ty::Int, Ty::Array(Box::new(port_ty.clone()))]);
+    let cards: Vec<Vec<u64>> = listing
+        .cards
+        .iter()
+        .map(|c| {
+            let profiles: Vec<Vec<u64>> = c
+                .profiles
+                .iter()
+                .map(|p| {
+                    rt::build::tuple(
+                        rt::type_info(&profile_ty),
+                        vec![
+                            vec![u64::from(p.index)],
+                            vec![rt::str_new(&p.name)],
+                            vec![rt::str_new(&p.title)],
+                            vec![u64::from(p.available)],
+                        ],
+                    )
+                })
+                .collect();
+            let profiles_ty = Ty::Array(Box::new(profile_ty.clone()));
+            rt::build::tuple(
+                rt::type_info(&card_ty),
+                vec![
+                    vec![u64::from(c.id)],
+                    vec![rt::str_new(&c.name)],
+                    vec![rt::str_new(&c.title)],
+                    vec![(c.profile.map_or(-1, i64::from)) as u64],
+                    rt::build::array(rt::type_info(&profiles_ty), profiles),
+                ],
+            )
+        })
+        .collect();
+    let routes: Vec<Vec<u64>> = listing
+        .devices
+        .iter()
+        .map(|d| {
+            let ports: Vec<Vec<u64>> = d
+                .ports
+                .iter()
+                .map(|p| {
+                    let plug = match p.plug {
+                        Plug::Plugged => 0,
+                        Plug::Unplugged => 1,
+                        Plug::Unknown => 2,
+                    };
+                    rt::build::tuple(
+                        rt::type_info(&port_ty),
+                        vec![
+                            vec![u64::from(p.index)],
+                            vec![rt::str_new(&p.name)],
+                            vec![rt::str_new(&p.title)],
+                            vec![plug],
+                            vec![u64::from(p.chosen)],
+                        ],
+                    )
+                })
+                .collect();
+            let ports_ty = Ty::Array(Box::new(port_ty.clone()));
+            rt::build::tuple(
+                rt::type_info(&route_ty),
+                vec![
+                    vec![u64::from(d.id)],
+                    vec![(d.card.map_or(-1, i64::from)) as u64],
+                    rt::build::array(rt::type_info(&ports_ty), ports),
+                ],
+            )
+        })
+        .collect();
+    let cards_ty = Ty::Array(Box::new(card_ty.clone()));
+    let routes_ty = Ty::Array(Box::new(route_ty.clone()));
+    let whole = Ty::Tuple(vec![cards_ty.clone(), routes_ty.clone()]);
+    let info = rt::type_info(&whole);
+    let cards = rt::build::array(rt::type_info(&cards_ty), cards);
+    let routes = rt::build::array(rt::type_info(&routes_ty), routes);
+    Owned::new(rt::build::tuple(info, vec![cards, routes]), info)
+}
+
+/// Writes the cells that show the listing, and the cards to their cells when the cards changed, with the listing as it is now
+/// (after an action, so that a reading later in the same handler gives the new value).
+fn write_audio_now<H: ServiceHost>(h: &mut H) {
+    let (latest, cells, card_cells, cards_changed) = {
+        let mut sched = h.state().sched.borrow_mut();
+        let latest = sched.audio.latest();
+        let changed = sched.audio.cards_changed(&latest);
+        (latest, sched.audio.cells().to_vec(), sched.audio.card_cells().to_vec(), changed)
+    };
+    for cell in cells {
+        h.state().signals.clone().write(cell, audio_value(&latest));
+    }
+    if cards_changed {
+        for cell in card_cells {
+            h.state().signals.clone().write(cell, cards_value(&latest));
+        }
+    }
 }
 
 /// The operations of `kachel/audio` (ADR 0113, #287). `Listing` is a source: the cell of the listing is written when a
@@ -1157,13 +1296,58 @@ pub fn audio_op<H: ServiceHost>(
             if result.is_ok() {
                 // A reading later in this handler gives the new value, so the cells are written now, as the thread's
                 // listings write them (no borrow of the scheduler is held while they are written).
-                let (latest, cells) = {
-                    let sched = h.state().sched.borrow();
-                    (sched.audio.latest(), sched.audio.cells().to_vec())
-                };
-                for cell in cells {
-                    h.state().signals.clone().write(cell, audio_value(&latest));
+                write_audio_now(h);
+            }
+            Ok(words::owned_str(&result.err().unwrap_or_default()))
+        }
+        AudioOp::Cards => {
+            let cell = match open_source(h, caller, &args, span) {
+                Some(cell) => cell,
+                None => {
+                    let latest = {
+                        let mut sched = h.state().sched.borrow_mut();
+                        sched.audio.ensure_started();
+                        sched.audio.latest()
+                    };
+                    let cell = h.state().signals.clone().cell(cards_value(&latest));
+                    {
+                        let mut sched = h.state().sched.borrow_mut();
+                        sched.audio.cards_changed(&latest);
+                        sched.audio.subscribe_cards(cell);
+                    }
+                    record_source(h, caller, args, span, "source audio.cards()".to_string(), cell);
+                    cell
                 }
+            };
+            read_source(h, cell)
+        }
+        AudioOp::Route => {
+            // The setters of a card, a device and a stream: `what` 0 a profile (`id` the card, `other` the profile), 1 a port
+            // (`id` the device, `other` the port), 2 a balance (`id` the device, `value`), 3 the device of a stream (`id` the
+            // stream, `other` the device, -1 for the default).
+            let what = args[0].words()[0] as i64;
+            let id = args[1].words()[0] as i64;
+            let other = args[2].words()[0] as i64;
+            let value = f64::from_bits(args[3].words()[0]);
+            let (name, route) = match what {
+                0 => ("audio.set_profile", Route::Profile { card: id, profile: other }),
+                1 => ("audio.set_port", Route::Port { device: id, port: other }),
+                2 => ("audio.set_balance", Route::Balance { device: id, balance: value }),
+                _ => (
+                    "audio.set_stream_device",
+                    Route::StreamDevice { stream: id, device: (other >= 0).then_some(other) },
+                ),
+            };
+            if let Some(panic) = action_in_computation(caller, name, span) {
+                return Err(panic);
+            }
+            let result = {
+                let mut sched = h.state().sched.borrow_mut();
+                sched.audio.ensure_started();
+                sched.audio.route(route)
+            };
+            if result.is_ok() {
+                write_audio_now(h);
             }
             Ok(words::owned_str(&result.err().unwrap_or_default()))
         }

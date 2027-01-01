@@ -142,6 +142,11 @@ pub enum DbusOp {
     Text,
     /// `bytes_raw(text: string): Bytes`: the UTF-8 bytes of the text (#301).
     BytesOf,
+    /// `address_ok_raw(b: Bytes): bool`: whether the payload has the length of an address, 4 (IPv4) or 16 (IPv6) bytes.
+    AddressOk,
+    /// `address_raw(b: Bytes): string`: the text of an address of 4 or 16 bytes, empty for any other length; `address_text`
+    /// asks `address_ok_raw` first.
+    Address,
     /// `property_raw(bus, service, path, interface, name): [a]`: a source, with the value of the property as zero or one
     /// element (#263).
     Property,
@@ -227,6 +232,11 @@ pub enum AudioOp {
     /// `set_raw(what, id, value): string`: what to set (0 a volume, 1 a mute with 1.0 or 0.0, 2 the default with 0.0), the id
     /// and the value; the result is `""` or the error.
     Set,
+    /// `cards_raw(): ([...], [...])`: the cards with their profiles, and per device its card and its ports (ADR 0113, #330).
+    Cards,
+    /// `set_route_raw(what, id, other, value): string`: what to set (0 a card's profile, 1 a device's port, 2 a device's balance,
+    /// 3 a stream's device, -1 for the default), the id, the other id and the value; the result is `""` or the error.
+    Route,
 }
 
 /// The operations of `kachel/brightness` (ADR 0114, #291). `Listing` is a source: the displays, sorted, with their value and
@@ -594,6 +604,25 @@ pub const PACKAGES: &[StdPackage] = &[
     StdPackage { path: "kachel/shell", files: &[("shell.kl", include_str!("../kachel/shell/shell.kl"))] },
     StdPackage { path: "kachel/lock", files: &[("lock.kl", include_str!("../kachel/lock/lock.kl"))] },
     StdPackage { path: "kachel/dbus", files: &[("dbus.kl", include_str!("../kachel/dbus/dbus.kl"))] },
+    StdPackage { path: "kachel/power", files: &[("power.kl", include_str!("../kachel/power/power.kl"))] },
+    StdPackage {
+        path: "kachel/bluetooth",
+        files: &[("bluetooth.kl", include_str!("../kachel/bluetooth/bluetooth.kl"))],
+    },
+    StdPackage {
+        path: "kachel/network",
+        files: &[
+            ("network.kl", include_str!("../kachel/network/network.kl")),
+            ("address.kl", include_str!("../kachel/network/address.kl")),
+            ("profile.kl", include_str!("../kachel/network/profile.kl")),
+            ("trial.kl", include_str!("../kachel/network/trial.kl")),
+            ("enterprise.kl", include_str!("../kachel/network/enterprise.kl")),
+            ("wireguard.kl", include_str!("../kachel/network/wireguard.kl")),
+            ("vpn.kl", include_str!("../kachel/network/vpn.kl")),
+            ("settings.kl", include_str!("../kachel/network/settings.kl")),
+            ("hotspot.kl", include_str!("../kachel/network/hotspot.kl")),
+        ],
+    },
     StdPackage { path: "kachel/icons", files: &[("icons.kl", include_str!("../kachel/icons/icons.kl"))] },
     StdPackage { path: "kachel/apps", files: &[("apps.kl", include_str!("../kachel/apps/apps.kl"))] },
     StdPackage { path: "kachel/audio", files: &[("audio.kl", include_str!("../kachel/audio/audio.kl"))] },
@@ -724,10 +753,26 @@ pub const INTRINSICS: &[Intrinsic] = &[
     Intrinsic {
         package: "kachel/audio",
         name: "listing_raw",
-        signature: "fn() -> (bool, [(int, string, string, bool, float, bool, bool)], [(int, string, string, string, string, float, bool, bool, bool)])",
+        signature: "fn() -> (bool, [(int, string, string, bool, float, bool, bool, bool, float)], [(int, string, string, string, string, float, bool, bool, bool, int, bool)])",
         native: Native::Audio(AudioOp::Listing),
         public: false,
-        doc: "The source of `connected`, `outputs`, `microphones`, `output`, `microphone` and `streams`: whether PipeWire answers, the devices (id, name, title, input flag, volume, muted, default) by title then id, and the streams (id, app, title, binary, icon, volume, muted, recording, listens) by id. Empty and false while PipeWire is away.",
+        doc: "The source of `connected`, `outputs`, `microphones`, `output`, `microphone`, `streams`, `balance`, `stream_device` and `follows_default`: whether PipeWire answers, the devices (id, name, title, input flag, volume, muted, default, has a balance, balance) by title then id, and the streams (id, app, title, binary, icon, volume, muted, recording, listens, device (-1 for none), follows) by id. Empty and false while PipeWire is away.",
+    },
+    Intrinsic {
+        package: "kachel/audio",
+        name: "cards_raw",
+        signature: "fn() -> ([(int, string, string, int, [(int, string, string, bool)])], [(int, int, [(int, string, string, int, bool)])])",
+        native: Native::Audio(AudioOp::Cards),
+        public: false,
+        doc: "The source of `cards`, `card_of` and `ports`: the cards (id, name, title, the active profile (-1 for none), the profiles (index, name, title, available)) by title then id, and per device (id, its card (-1 for none), its ports (index, name, title, plug 0 plugged / 1 unplugged / 2 unknown, chosen)). Its cell is written only when they change.",
+    },
+    Intrinsic {
+        package: "kachel/audio",
+        name: "set_route_raw",
+        signature: "fn(int, int, int, float) -> string",
+        native: Native::Audio(AudioOp::Route),
+        public: false,
+        doc: "Sends one route set: `what` 0 a card's profile (`id` the card, `other` the profile), 1 a device's port (`id` the device, `other` the port), 2 a device's balance (`id` the device, `value`), 3 a stream's device (`id` the stream, `other` the device, -1 for the default). The result is `\"\"` or the error text; the package checks the action context.",
     },
     Intrinsic {
         package: "kachel/audio",
@@ -1040,6 +1085,22 @@ pub const INTRINSICS: &[Intrinsic] = &[
         native: Native::Dbus(DbusOp::BytesOf),
         public: false,
         doc: "The UTF-8 bytes of a text, as a `Bytes` value (`bytes_of`).",
+    },
+    Intrinsic {
+        package: "kachel/dbus",
+        name: "address_ok_raw",
+        signature: "fn(Bytes) -> bool",
+        native: Native::Dbus(DbusOp::AddressOk),
+        public: false,
+        doc: "Whether the payload of a `Bytes` value is an address: 4 or 16 bytes (`address_text`).",
+    },
+    Intrinsic {
+        package: "kachel/dbus",
+        name: "address_raw",
+        signature: "fn(Bytes) -> string",
+        native: Native::Dbus(DbusOp::Address),
+        public: false,
+        doc: "The text of an address of 4 or 16 bytes; empty for any other length (`address_text`).",
     },
     Intrinsic {
         package: "std/color",

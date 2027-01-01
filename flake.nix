@@ -8,9 +8,14 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     crane.url = "github:ipetkov/crane";
+    # Claude Code in a bubblewrap sandbox (`nix run .#jailed-claude-code`).
+    jailed-agents = {
+      url = "github:andersonjoseph/jailed-agents";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
-  outputs = { self, nixpkgs, rust-overlay, crane }:
+  outputs = { self, nixpkgs, rust-overlay, crane, jailed-agents }:
     let
       systems = [ "x86_64-linux" "aarch64-linux" ];
       forAllSystems = f: nixpkgs.lib.genAttrs systems (system:
@@ -74,6 +79,40 @@
             mkdir -p $out/parser
             cp ${grammar}/parser $out/parser/kachel.so
           '';
+        };
+      # Claude Code in a sandbox (docs/agents/jailed-claude-code.md). It sees the folder it is started in, `~/.claude`, the Nix
+      # daemon and a home of its own, which keeps cargo's and Kachel's caches between runs; nothing else of the real home.
+      # `enableNix` is a parameter because the bind of the daemon's socket fails on a machine without a daemon.
+      jailed-claude-code = pkgs: { enableNix ? true }:
+        let
+          agents = jailed-agents.lib.${pkgs.stdenv.hostPlatform.system};
+          inherit (agents.internals.jail.combinators) add-runtime noescape persist-home ro-bind try-readonly;
+        in
+        agents.makeJailedClaudeCode {
+          inherit enableNix;
+          enableGitWorktrees = { enable = true; mountGitConfig = true; };
+          extraPkgs = [ pkgs.gh pkgs.python3 ];
+          extraJailOptions = [
+            (persist-home "kachel")
+            # The first line of the repo's scripts.
+            (ro-bind "${pkgs.coreutils}/bin/env" "/usr/bin/env")
+            (try-readonly (noescape "~/.config/git"))
+            # The binds of `~/.claude` and `~/.claude.json` fail on a machine where Claude Code has never run.
+            (add-runtime ''
+              mkdir -p ~/.claude
+              [ -e ~/.claude.json ] || echo '{}' > ~/.claude.json
+            '')
+          ];
+          # The token is given at the start. The SSH keys stay outside, so git reaches GitHub over HTTPS with the token.
+          fwdEnv = [ "GH_TOKEN" "COLORTERM" ];
+          env = {
+            NIX_CONFIG = "experimental-features = nix-command flakes";
+            GIT_CONFIG_COUNT = "2";
+            GIT_CONFIG_KEY_0 = "url.https://github.com/.insteadOf";
+            GIT_CONFIG_VALUE_0 = "git@github.com:";
+            GIT_CONFIG_KEY_1 = "credential.https://github.com.helper";
+            GIT_CONFIG_VALUE_1 = "!gh auth git-credential";
+          };
         };
     in
     {
@@ -147,6 +186,7 @@
         default = kachel pkgs;
         kachel = kachel pkgs;
         kachel-nvim = kachel-nvim pkgs;
+        jailed-claude-code = jailed-claude-code pkgs { };
       });
     };
 }

@@ -1,0 +1,5 @@
+{
+ "services": {
+  "org.freedesktop.login1": {"bus": "system", "running": false, "objects": {"/org/freedesktop/login1": {"org.freedesktop.login1.Manager": {"methods": {"Inhibit": {"answer": [{"Fd": 0}]}}}}}}
+ }
+}

@@ -59,6 +59,16 @@ fn bytes_answer(target: dbus.Target, result: Result[[dbus.Value], dbus.Error])
   end
 end
 
+fn show_kind(name: string)
+  let text = match dbus.failure({name = name, message = "m"})
+    dbus.Missing => "missing"
+    dbus.NotAllowed => "not allowed"
+    dbus.TimedOut => "timed out"
+    dbus.Refused => "refused"
+  end
+  print("failure {name} {text}")
+end
+
 pub fn main()
   let target = {bus = dbus.Session, service = "org.example.A", path = "/org/example/A", interface = "org.example.Iface"}
   -- Text and bytes (#301): the UTF-8 of a text comes back as the same text, the empty text too; `bytes_of` has the
@@ -66,6 +76,24 @@ pub fn main()
   print("text {shown(dbus.text_of(dbus.bytes_of("héllo🙂")))}")
   print("text {shown(dbus.text_of(dbus.bytes_of("")))}")
   print("length {dbus.bytes_len(dbus.bytes_of("é🙂"))}")
+  -- An address in bytes (#323): 4 bytes are IPv4, 16 bytes IPv6, and any other length is None.
+  assert(dbus.address_text(dbus.bytes_of("\u{1}\u{2}\u{3}\u{4}")) == Some("1.2.3.4"))
+  assert(dbus.address_text(dbus.bytes_of("\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{1}")) == Some("::1"))
+  assert(dbus.address_text(dbus.bytes_of("\u{1}\u{2}\u{3}\u{4}\u{5}")) == None)
+  assert(dbus.address_text(dbus.bytes_of("")) == None)
+  -- The kind of an error by its name (ADR 0121): the names of the bus, of a service, of Kachel's own limit and of a policy.
+  show_kind("org.freedesktop.DBus.Error.ServiceUnknown")
+  show_kind("org.freedesktop.DBus.Error.NameHasNoOwner")
+  show_kind("org.freedesktop.DBus.Error.Disconnected")
+  show_kind("org.freedesktop.DBus.Error.AccessDenied")
+  show_kind("org.freedesktop.DBus.Error.AuthFailed")
+  show_kind("org.freedesktop.DBus.Error.InteractiveAuthorizationRequired")
+  show_kind("org.freedesktop.PolicyKit1.Error.Failed")
+  show_kind("org.freedesktop.DBus.Error.NoReply")
+  show_kind("org.freedesktop.DBus.Error.Timeout")
+  show_kind("org.freedesktop.DBus.Error.TimedOut")
+  show_kind("org.example.Error.Busy")
+  show_kind("org.freedesktop.DBus.Error.LimitsExceeded")
   -- Every kind as an answer, and the empty containers keep their signatures.
   dbus.call(target, "Kinds", [], fn(r) show("kinds", r) end)
   dbus.call(target, "Empty", [], fn(r) show("empty", r) end)

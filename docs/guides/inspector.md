@@ -10,7 +10,7 @@ of `examples/bar`: its `cmd` starts the shell, its `steps` file runs one request
 
 - `kachel inspect [--socket PATH | --pid PID] METHOD [key=value ...] [--out FILE] [--json]`: without a socket the only
   one in the directory is used (`E0011` if none, `E0012` if several). A value is JSON, else a string.
-- `tree [surface=NAME]`: the scene of each open surface, named `bar-OUTPUT` (a background is `background-OUTPUT`), as an outline; the JSON gives each surface its `frames` and its `layout` (`full`, or `reused` when the last frame kept the previous layout, ADR 0064).
+- `tree [surface=NAME]`: the scene of each open surface, named `bar-OUTPUT` (a background is `background-OUTPUT`), as an outline; the JSON gives each surface its `frames` and its `layout` (`full`, or `reused` when the last frame kept the previous layout, ADR 0064). The first frame is there when the socket answers: on a fake clock the tree has `frames` 1 without a `clock.advance`; a change, such as a click, presents another frame.
 - `state.get path=P` and `state.set path=P name=N value=JSON`: the `state` and `derived` values of the component at `P`,
   or of a package (`path=theme`, `path=main` for the root package). A `derived` value cannot be set (`E0008`).
 - `screenshot surface=NAME [node=P] --out FILE.png`: the frame, or the part a node covers. A node path is `0` (the
@@ -38,6 +38,8 @@ of `examples/bar`: its `cmd` starts the shell, its `steps` file runs one request
   answered by the program before the next (the surfaces guide, Text fields). The reply has `text`, the text of the field now,
   and `cursor`, in clusters. It is refused with an error when no field of the surface has the focus (click the field or send
   Tab with `key` first), and for a control character: send Return or Tab with `key`. `text=5` is the string `5`. (#254)
+- A `click` on a `TextField` focuses it: the tree marks the field `focused`, and the reply has `clicked` null, since a field has no
+  `on_click`. A `type` after it types into the field.
 - Selection (#255): `key surface=NAME key=Right mods=shift` moves the cursor of the focused field one cluster and keeps
   its anchor, so the selection grows; `mods=shift` with Left, Home or End works the same way. `key key=a mods=ctrl`
   selects the whole text, and `key key=c mods=ctrl` copies the selection. In `tree`, the field's `selection` is null, or

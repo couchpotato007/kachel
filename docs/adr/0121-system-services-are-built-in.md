@@ -1,0 +1,283 @@
+# 0121: The system services are built in, and reach every setting
+
+Date: 2026-12-31 · Status: accepted (decided by the user in the M16 grilling session). The points under "Details" are proposed (decided by
+Claude, for review). Amends ADR 0089 ("Amended for M15") and extends ADR 0113, point 2.
+
+## Context
+In M15 NetworkManager, BlueZ, UPower and the power profiles became packages of `examples/bar`, with the rule that a package moves into Kachel
+when a second shell would have to copy it. The validation shell (ADR 0123) is that second shell. The packages also cover daily use only: a
+fixed address, an enterprise network or a second adapter still needs another program.
+
+## Decision
+1. **`kachel/network`, `kachel/bluetooth` and `kachel/power` are built in**, written in Kachel over `kachel/dbus`. Rust is added only where
+   Kachel cannot reach. `examples/bar` uses them, and its own packages go.
+2. **Their interfaces are designed anew**, not moved as they are.
+3. **The measure is that no other settings program is needed** for networks, Bluetooth, power and sound (`nm-connection-editor`, `blueman`,
+   `pavucontrol`). These choices are the *system settings* (GLOSSARY).
+4. **`kachel/audio` gains cards, profiles and ports.** The codec of a Bluetooth headset is a profile of its card.
+5. **What the system manages is not worked around.** A value that a service refuses to change or that the configuration of the system fixes
+   (NixOS) is shown as read-only, with the reason.
+6. **`kachel/settings` is built in (M17):** the file of a program's own settings, that is reading, checking, watching, writing, and the last good
+   values of a broken file. Fields and windows stay program code. This takes back a part of "No settings system" of ADR 0089.
+7. **M17 adds** `kachel/system`, `kachel/nightlight`, `kachel/polkit`, `std/http`, external monitors in `kachel/brightness`, and time zone,
+   language and keyboard layout.
+
+Not included: printers, user accounts, firmware updates, mobile broadband, file transfer over Bluetooth, iwd and systemd-networkd without
+NetworkManager.
+
+## Details (proposed by Claude, for review)
+- Every list names all adapters. An action takes the adapter or the device by its identity; a short form acts on the first one.
+- A package does nothing until the program starts it, and it is silent on a machine without its service.
+- What is a matter of taste stays program code: the battery warnings and their levels, tiles and pages.
+- Flight mode is program code over `kachel/network` and `kachel/bluetooth`, since it only switches both and remembers what was on.
+- The charge limit is the one of UPower: on or off, with the limits the hardware reports. A machine without it shows none.
+- logind reads its handling of the lid and the power key from a file. A program that wants its own holds logind's block for that key
+  (ADR 0116) and acts itself. When the shell ends, the block ends and logind's own rule holds again.
+
+### The pattern of a service (#317)
+`kachel/power`, `kachel/bluetooth` and `kachel/network` look the same from outside:
+- `start()` is called once in `main`; a second call does nothing. Before it the package reads and sends nothing.
+- `available(): bool` tells whether the service is on the bus. Without it every list is empty, every value is `None` or `false`, and nothing is
+  printed.
+- What the service knows is a function without side effects, which a binding follows (`battery()`, `devices()`). An item of a list has its identity as
+  a field, and an action takes that identity.
+- An action has its callback last, `fn(Result[(), Problem]) -> ()`, and runs it exactly once, also when the service is not there or goes.
+- `Problem` is `{kind: Kind, text: string}`. `Kind` is an enum of the package, for the program to match; `text` is one line, fit to show. Every package has
+  `Missing` (no such service), `NotAllowed` (the system or its permissions refuse), `TimedOut` and `Refused` (any other answer), and adds its own.
+- `kachel/dbus` sorts an error once for all of them: `dbus.failure(error)` gives the enum `Failure` with these four.
+- What ends later than its action, such as a connection that fails after it was accepted, is a field or a source of the package, not a second call
+  of the callback.
+- A question to the user (secret, code) is a source that is `Some` while it is open, with functions to answer and to refuse it.
+- Words, warnings, formats of a time and thresholds are program code.
+
+`kachel/power` after #317: `battery()`, `on_battery()`, `profiles()`, `profile()`, `set_profile(name, callback)`, the enum `Step` (`Suspend`, `Hibernate`, `Restart`,
+`PowerOff`) with `can(step)` and `run(step, callback)`. Logging out ends niri and not the machine, so it stays in the program.
+
+## Built (#317)
+- `can` is kept in the package: logind is asked at `start` and each time it appears on the bus; while it is gone, `can` is false.
+- `set_profile` without the profiles service is `Missing` and sends nothing, since no profile is known then.
+- `examples/bar`: the warnings of the battery are its package `warnings`, logging out is in `session`. Hibernate acts at once, as Suspend does; with it the
+  session buttons take two rows.
+- Measured before and after (release builds side by side, `examples/bar` of each, medians with ranges):
+
+| | before | after |
+|---|---|---|
+| first frame, nested niri, 10 runs, ms | 790 (757 to 955) | 796 (760 to 1710) |
+| reload of a bar line to the first frame, headless, 10 reloads, ms | 197 (186 to 226) | 211 (204 to 228) |
+| reload of a bar line to the compiled code, ms | 366 (348 to 410) | 396 (375 to 427) |
+| VmRSS at rest, 3 runs, MB | 141 (140 to 144) | 143 (143 to 145) |
+| RssAnon at rest, MB | 97 (96 to 97) | 98 (96 to 98) |
+
+## Built (#318)
+- **`start` runs again after a hot reload.** The state of a package is kept and its handlers are not (ADR 0090, point 4), so a guard such as `if not started` leaves a
+  reloaded program without signals. `start` therefore sets every handler and reads again on each call, and ends what a page had asked for. That holds for every service. A
+  program that watches something while a page is open starts that watch in `main` when the page is open already: `shell.on_change` tells only later changes.
+- `batteries()` are the power supplies of type battery that are present and have a percentage; `peripherals()` are the other devices with a battery. A value that UPower
+  does not know (0, or a threshold of 0 or above 100) is None.
+- The charge limit is UPower's `EnableChargeThreshold`: on or off. The thresholds themselves are the system's.
+- logind has no signal for the list of its inhibitors, so `blockers()` is asked every 5 s, and only while `watch_blockers(true)` is on. It is empty while logind is gone.
+- `kachel call` answers at once and logind does not, so the bar shows the blockers on its power page and not as a call.
+
+## Built (#319)
+- **`take` is a wish that outlives logind.** `take(what)` asks logind for `Inhibit("handle-lid-switch" | "handle-power-key", "Kachel", why, "block")` (`man logind.conf`: a block on these makes logind do
+  nothing for the switch; `org.freedesktop.login1.policy` gives an active local user `allow_active` "yes" for both, and `allow_any` "no", so a normal user may take them) and holds the
+  descriptor with `dbus.hold`. A wanted switch stays wanted: when logind goes the descriptor is released and forgotten, `take_problem` says `Missing`, and when logind comes back
+  each wanted switch is asked again, once. An answer that comes after `give_back`, or after a later take, is not held (a generation of the take).
+- **`start` forgets the blocks of the old run** (wanted, descriptor, problem), and it releases nothing: a reload closes the descriptors of the old program (ADR 0116, "a hot reload
+  of the edited source closes the held descriptors"; `examples/bar/sleep/sleep.kl` says the same of its delay), and the new `main` takes them anew.
+- **`lid_closed()` reads `dbus.property`**, a source that follows logind. On a real bus its first value comes after `start`, so a program that acts on a closing remembers the last value and acts only
+  on the change from `Some(false)` to `Some(true)`: None to `Some(true)` is the start or logind's return. `shell.on_change` does not tell the value it starts with.
+- **niri takes the power key itself** (`src/main.rs` and `src/input/mod.rs` of niri, its own block on `handle-power-key` at its start, before the binds). Only with
+  `input { disable-power-key-handling }` the key reaches a bind, such as `XF86PowerOff allow-when-locked=true { spawn "kachel" "call" "power" "key"; }`; without the block
+  logind would power off, so the shell takes the block when it wants the key. The guide (`docs/guides/power.md`) has the lines.
+- The bar's settings `lid` and `power_key` (`"system"`, `"nothing"`, `"lock"`, `"suspend"`): `system` gives the switch back, the other words take it. A closed lid acts once
+  per closing, and only while the block is held; the start and logind's return are not a closing.
+
+## Built (#320)
+- **The agent is registered only while a pairing runs.** `pair` serves the agent object `/org/kachel/bluetooth/agent` and calls `RegisterAgent` (`DisplayYesNo`); the pairing's end
+  calls `UnregisterAgent`. Opening the Bluetooth page registers nothing, and the watch of the bar that did it is gone.
+- **Reload, first rule: the clean-up in `start` does not wait for the bus names.** After a reload `dbus.names` is still empty, so `start` ends the old pairing (`CancelPairing`,
+  `UnregisterAgent`) and the old searches (`StopDiscovery`) without the test "BlueZ is on the bus". The state that notes them is the condition: `gone` clears both when BlueZ goes.
+- **Reload, second rule: a state that `start` needs holds no function (ADR 0053).** The searches and the pairing are kept in states whose types hold no callback (`Search`, `Pend`);
+  the callbacks live in `works` and `waiting`, which `start` only clears. A reload keeps the notes, and the open actions lose their callbacks.
+- **`Canceled` is a kind.** The user refused the pairing (`refuse`): the callback gets `Canceled` with "the pairing was refused", which a program shows as nothing. Any other reason of
+  ours to end a pairing is `PairingFailed`.
+- **The bar's page has one line per adapter.** The chosen adapter is named by its id in `search`, `stop_search` and `set_on`; a device shows the name of its adapter. With one adapter the
+  page looks as before.
+
+## Built (#321)
+- **Visibility is two calls of BlueZ, and the timeout is 0 for no limit.** `set_visible` with `Always` or `For(d)` first sets `DiscoverableTimeout` (0 gives no limit, so `Always` is 0),
+  then `Discoverable` true; a failure of the first ends it. `For` rounds up to whole seconds; a time of zero or less is `Refused` with `no time given`, nothing sent. A second
+  visibility of the same adapter while one is open is `Busy`, because a `Hidden` between the two calls would be undone by the second.
+- **A blocked device is listed, unpaired or not.** `devices()` lists the paired devices and the blocked ones, so that a program can unblock an unpaired one; `found()` leaves
+  blocked devices out, and `connect` and `pair` refuse them with `Blocked` (`the device is blocked`) without a call.
+- **`signal` is BlueZ's `RSSI`, and only while a search sees the device.** An invalidated `RSSI` (a `PropertiesChanged` that names it without a value) is no signal.
+- **The limit of a visible computer.** The package registers its agent only while a pairing of its own runs. A pairing that another device starts finds no agent of this program,
+  and BlueZ decides it; the package does not answer it. This is not tested against a real BlueZ.
+- **The bar's detail part (decided by Claude, for review).** One device's detail part is open at a time, below its row; "Details" in the line of buttons opens it. It holds the kind, the
+  address, the battery, Trusted as a switch (a paired device only), and Block or Unblock. It closes when the page is left and when BlueZ forgets the device, by a watch of `main`;
+  a device that comes back does not open it again. A blocked device has no Connect; a device that is not paired has only Unblock. Renaming is not in the bar.
+- **The bar's visibility button (decided by Claude, for review).** It acts on the chosen adapter: "Visible for 3 min" is `For(180s)`, and "Visible" while the adapter is visible hides it.
+
+## Built (#322)
+- **`Question` says what the user does.** A pairing's `asks` is `Nothing`, `ConfirmCode`, `Allow`, `TypePin` or `TypePasskey` (was a bool). A typed code goes to `enter`, which checks it
+  (a PIN of 1 to 16 characters, a passkey of up to six digits) before anything is sent; an invalid one is refused and the question stays open.
+- **Pairings from outside are off by default.** `allow_pairing` makes the agent the default agent of BlueZ, and only while it is on is a request of a device that is not ours asked; else it
+  is refused without a question. A second device while a pairing of ours runs is refused.
+- **One owner of the agent's registration.** The agent is registered while the allowing is on or a pairing of ours runs, and unregistered when the last need ends, so each
+  registration has one `UnregisterAgent`. A reload ends the allowing and what is open; a failed allowing ends the allowing.
+- **Services only after the yes, trust after `Paired`.** A pairing from outside is trusted only when BlueZ has paired the device and the user said yes, typed a code, or a code was
+  shown and not refused. A question ends after 30 s (55 s for a typed code), a pairing after 60 s without a request; BlueZ's `Cancel` and the end of the device end it too.
+- **A pairing code is not a secret (decided by Claude, for review).** It stands on the other device, the user compares or types it there, and it is good once. So the
+  field of the bar is not `secret`, and the inspector shows the code that is typed. A program that wants it hidden sets `secret = true` on its field (ADR 0119).
+- **The bar decides in one place (decided by Claude, for review).** The allowing is wanted while the Bluetooth page is open and the chosen adapter is visible, or a pairing from outside
+  is shown; a change of that value calls `allow_pairing`, once more at a start. A program that lets devices find it uses `set_visible` and `allow_pairing` both.
+
+## Built (#323)
+- **The network page lists the adapters.** With two or more adapters (wired ones included, even unplugged) the page has a line per adapter; a click chooses it, and the
+  networks, join, connect, disconnect, cancel and scan act on it through the `_on` forms. Nothing chosen means the first Wi-Fi adapter. A cable can be chosen: its page shows
+  the details and Disconnect. Details are a row for the chosen connected adapter, closed at first, last in the page. With one adapter there are no lines;
+  without a Wi-Fi adapter the details are those of the first connected one. An adapter gets its line once its name is read.
+- **One open action per adapter or VPN.** A new action ends the open one of its adapter only (a join that is not connected is undone). `cancel_join_on` ends only a join.
+  Callbacks of ended calls run after the new action has registered its call, so a callback that starts an action loses nothing.
+- **Reload: `start` drops the open calls without running their callbacks**, and undoes the joins that are not connected; the limit: a join whose answer was not
+  there when the reload came cannot be undone, since its connection path is not known.
+- **New refusals are values of `Kind`, not diagnostic codes**, as in #320: `Missing`, `NoAdapter`, `NotFound`, `Password`, `Unsupported`, `Canceled`, plus the
+  sorted `NotAllowed`, `TimedOut`, `Refused`. Their text is given by `Problem.text`.
+- **`scan` has no callback**: a refusal has nothing to show.
+- **The bar's issue is shown on its adapter only**; a VPN's issue always.
+- **Tests and limits**: the tests use the fake NetworkManager of the golden cases and `kachel test`; no private bus is used for `kachel/network`. The old package
+  `examples/bar/network/` is deleted; its run cases go on as `run/network_calls`, `_failures`, `_join`, `_join_refused`, `_link`, `_list` and `_stop`.
+
+## Built (#325)
+Status: proposed (decided by Claude, for review).
+- **A saved connection is a record.** `kachel/network` reads a connection's settings as `Profile` (addresses, gateway, DNS servers, search domains, routes,
+  the two "ignore automatic" flags, the method, the MTU) and writes the profile back as a whole with `save_profile`. The record never holds the raw settings;
+  `stamp` is made from the known fields and compared at the save, so a change of another program is not overwritten (`Changed`). `profile_on(adapter)` gives the
+  active connection's path. Files: `kachel/network/address.kl` (texts to addresses, the rules of `check_profile`, the refusals of a faulty profile) and
+  `kachel/network/profile.kl` (reading, the dictionary that is written, `save_profile`).
+- **What is written keeps what is not known.** The dictionary is the one of the save's own read, with only the known fields changed: every other setting, key and
+  type stays (an address's `label`, a route's `table`, an unknown setting). Facts this rests on (NetworkManager 1.48.0 source): `GetSettings` has no secrets and
+  `Update` replaces all settings, but keeps stored secrets when the argument has none; in `ipv4` and `ipv6` NM sends `addresses`/`address-data`, `routes`/`route-data`
+  and `dns`/`dns-data` twice, and when both come back NM takes the old ones, so the written dictionary has only the new fields (without this, every change is lost).
+  Before NM 1.42 only `dns` is sent: an old `dns` field is kept when the profile has no DNS list and only another field changes.
+- **A save that has ended writes nothing.** The callback runs once; a `GetSettings` answer that comes after the end (NM leaving, a reload) sends no `Update`.
+  Two saves of one connection at once: the second is `Canceled` at once. A save that changes nothing sends no `Update`.
+- **Access is a value.** `MayChange`, `AsksAdmin` (NM asks for an administrator's password itself) or `ReadOnly(reason)`: the permission `no`, or the external flag
+  (bit 8 of `Flags`, made by another program). Without an answer to `GetPermissions` the save is tried and NM decides.
+- **Faults are checked before anything is sent.** `check_profile` names a fault by a stable field (`ipv4.dns.2`, `mtu`) and a line of text. A DNS server or search
+  domain that the profile already had is not checked again by its syntax, so NM's own values are not refused while the form is open; a new one is.
+- **A change takes effect at the next connect.** `Update` does not change a running connection; this package does not apply it, and #326 adds the apply and the undo.
+- **The bar's details show a DNS line** for the active connection: servers and "Only these" (the flag of IPv4; IPv6 keeps its own until the button is pressed, then both get the same), Save, a fault under the field while typing, the note
+  "Takes effect at the next connect". The form holds its typed text while the profile is read again; the profile is read when the details open, after a save, and every
+  15 s while the details are open, where a new active connection is read and the form takes its servers (the typed text is kept otherwise).
+- **Tests**: package tests in `kachel/network` (`test` blocks), `crates/kachel-cli/tests/network.rs` (the argument of `Update`, each refusal, the ends of a save),
+  `network_agent.rs` on a private bus (`a_reload_during_a_save_sends_no_second_update_and_the_next_save_works`, `a_reload_after_a_save_keeps_the_package_working`),
+  goldens `run/network_profile` and `run/network_profile_refused` (both backends) and `inspect/bar_network_dns` (fake NM with the settings of one connection).
+  Not checked on real hardware: a real NM's answer to `Update`, and a connection with addresses and routes that NM has set by DHCP.
+
+## Built (#331)
+- **Flight mode is program code over `kachel/network` and `kachel/bluetooth`** (`examples/bar/flight/flight.kl`; the guide `docs/guides/network.md`, "Flight mode",
+  has a whole program). It remembers in `kachel-bar/flight.json` what was on (Wi-Fi, and the ids of the adapters that were on): the record is written before the calls
+  are sent, and it is read once at the start, without any call. When every switch-off is refused, flight mode is off again. While calls are not answered a further press does nothing and the tile says "Switching": the radios' states are not true yet, and a quick off after on would leave them off.
+- **The warning of ADR 0122, point 5, is program code** (`flight.cutting`, and `control.kl`'s question): a keyboard, a mouse or a tablet that is connected over an adapter
+  which a switch-off would turn off. The question is one state (`cut_ask`: "", "flight" or an adapter id) with the text derived from it and the devices; it goes when no such device
+  is left, and the state goes with it. Switching on never asks. The guide `docs/guides/bluetooth.md` has "Before Bluetooth goes off" with the check by `kind`.
+- **Not done by the package (decided by Claude, for review):** the fake D-Bus does not apply a `Set` of a call, so the golden case `inspect/bar_flight` scripts the answers of BlueZ and
+  NetworkManager as `set` events of its file. Golden `inspect/bar_flight` (both radios, the question of the tile, of the page and of the flight tile, the keyboard that goes),
+  `inspect/bar_flight_remembered` (a restart: the file says on, both radios are off); `inspect/bar_bluetooth_adapters` (Desk's switch, no device connected to it, no question).
+  Not checked on real hardware: a real keyboard that a switch-off drops, and the order of the calls in NetworkManager and BlueZ.
+
+## Alternatives
+- **In Rust:** faster to start and hidden from the reader. Nothing in these services needs it, and a user could no longer read and copy them.
+- **Leaving them in the example:** each shell copies about 2700 lines and fixes the same faults again.
+
+## Built (#328)
+Status: proposed (decided by Claude, for review).
+- **A hotspot is one saved connection of this package.** It is found by its fixed uuid (`spot_uuid`), not by its id: the id is the name the connection was given (`Kachel hotspot` when it is made, set
+  only on creation), so a renamed hotspot stays ours and a copy (another uuid) is not. `open_hotspot` only
+  makes or updates it: the settings are read, the fields of the hotspot are changed (`ipv4` shared, `ipv6` ignored, the access point, the band, the
+  security), and every other key stays. An update without a password that changes nothing sends no `Update`; with a password it always does, since the
+  stored password cannot be compared. Another access point of the machine is not a hotspot of this package and is not a known Wi-Fi network.
+- **One radio, one role.** A hotspot on an adapter ends its Wi-Fi client (`EndsWifi(name)`, shown before Start), and a running hotspot is not a link to a
+  network: `link()` is the cable or the client of another adapter, else offline. Only one hotspot runs at a time: another adapter is refused while one runs.
+- **Ability is a value without a call.** `hotspot_ability` gives `Able`, `EndsWifi` or `Unable(reason)`, and the checks come in a fixed order, the first
+  that applies is the reason. The permission `wifi.share.protected` is read by `GetPermissions` at start and when NetworkManager comes back, and again on
+  `CheckPermissions`; until it is read the reason is "the permissions are not read yet", never `Able`.
+- **Open twice and close while starting (decided by Claude).** A second open while the hotspot starts is refused (`Refused`, "already starting"); an open
+  while it is on updates it and activates it again. A close while it starts ends the open action: a call with no answer yet gets `Canceled`, and its late
+  answer undoes the connection (a new one is deleted, an activated one is deactivated). A close of a started one is `DeactivateConnection` of its connection, and only of the device's active connection when that one is
+  ours: the user's Wi-Fi on the same adapter is not touched, also while an `Update` of the hotspot is unanswered.
+- **A reload undoes a starting hotspot** like a join: its new connection is deleted, and its active connection is deactivated
+  (`DeactivateConnection` of the work's active path). The device is not disconnected: `Device.Disconnect` would block NetworkManager's autoconnect,
+  so the user's Wi-Fi would not come back after a close, a failure or a reload. A hotspot that is on is not touched by a reload.
+- **Sharing that fails** (device reasons 18 and 19) is the issue of the adapter, with "sharing the connection failed"; a first hotspot that failed is deleted.
+- **The password is an argument of the calls only.** It is in no state, problem, issue or print; the bar's field is the one state that holds it, cleared on
+  Start and when the page is left. The secret field of the bar shows dots.
+- **Tests:** `crates/kachel-cli/tests/network_hotspot.rs` checks the close during an unanswered `Update`, the close and the reload of a starting hotspot,
+  the second adapter, the password in bytes, the uuid identity, the `Update` arguments, the password in no output or error, the permission `no`, and
+  a saved hotspot in range as no known network. Not covered: the placeholder of the bar's password field (the inspector does not show it), and the
+  password in the inspector's answers (only the bar golden checks its field).
+- **Not checked on real hardware:** a hotspot that a phone joins, the RSN or WPA proto of a real adapter, and the sharing with dnsmasq and the firewall.
+
+## Built (#327)
+Status: proposed (decided by Claude, for review).
+- **Hidden and enterprise networks are joins of `network/enterprise.kl`**, with the `Work` and the calls of `network.kl`: `join_hidden(adapter, name,
+  security, callback)` and `join_enterprise(adapter, name, login, callback)`. `""` is the first Wi-Fi adapter. A second join while one is unanswered
+  and a cancel during it behave as with `join`, and a test shows it for an enterprise join.
+- **The security of a hidden network is the user's choice**, as no access point tells it: `Security` has `NoPassword`, `WpaPassword`, `SaePassword` and
+  `Login`. The variant names avoid those of `Key` and `Kind` of the package (`Sae` and `Password` are taken there).
+- **`Login` has the fields of NetworkManager's 802-1x** (`private_key`, since `key` is a word of the language). The file paths are `file://` and the path
+  with one trailing 0 byte (`\u{0}` in a string).
+- **Faults and warnings are pure.** `login_problems` has the fields `user`, `password`, `certificate`, `key`, `authority` and `inner`; a missing password is
+  `Password`, the other faults `Invalid`. `login_warnings` has "The server is not checked" for `Unchecked` and for the system's authorities without a domain.
+- **Decided by Claude, for review: NetworkManager's reasons for a failure.** From `handle_8021x_or_psk_auth_fail` (NetworkManager 1.58.1): 7 (no secrets) and
+  8 (disconnected) and 11 (supplicant timeout) of a login are `Password` with "the user name, password or certificate is wrong", since NetworkManager does not
+  tell a certificate apart; 9 and 10 are `Refused` with "could not connect"; 53 is `NotFound` for a hidden or an enterprise join. No new kind.
+- **`join` of an enterprise network** is still `Unsupported`, with the text that names `join_enterprise`.
+- **The secret agent refuses a question of an enterprise join** as it does for WPA-PSK: the join's connection path is the one of its `Work`.
+- **The bar (decided by Claude, for review).** A click on an enterprise network opens its line: a user name field above the password, the warnings of the
+  login below it, Connect and Cancel. The row "Hidden network" is the last row of the list. Connect closes the line and clears the password; the user name
+  stays for a second try. The hidden row clears its password on the join and its name once NetworkManager took it, and a second press
+  meanwhile does nothing: without the password it would join an open network of that name.
+- **Not checked on real hardware:** a real 802.1X login (PEAP, TTLS or TLS) with a real server, the certificate reasons of a real supplicant, and a hidden
+  network that a real adapter finds.
+
+## Built (#333)
+Status: proposed (decided by Claude, for review).
+- **The fields.** `Profile` gains `autoconnect`, `priority`, `metered`, `hardware` (an Option: None for a type without one) and `proxy`; `name` is written
+  (not empty). A default is written by dropping the key. `assigned-mac-address` is read first, and `cloned-mac-address` only where it is absent (NetworkManager
+  1.58.1 reads the deprecated key as a missing-key fallback); a write drops `cloned-mac-address`. `OtherHardware` and `OtherProxy` keep a text the package does not
+  know (`preserve`, a PAC script) as it is. A proxy is a method of 1 with a PAC address (`Script`), else `Discover`; NetworkManager has no fixed host and port.
+- **Trials.** `try_profile` starts a trial only when a field that touches the link changed (addresses, DNS, routes, MTU, hardware: `reapply`). A name,
+  a priority, `autoconnect`, `metered` or a proxy is a plain save. Decided by Claude, as the simplest rule that keeps ADR 0122's trial for the link only.
+- **Copy, remove, add, password.** One open call with the owner "connection settings" serves all four: a second one while the first is unanswered is `Canceled` at
+  once, and so is a change of a connection that is being saved or tried. The copy gets a new `connection.uuid` from `/proc/sys/kernel/random/uuid`, since NetworkManager
+  refuses a connection without one; a copy with the uuid of a hotspot is not a hotspot (it has another uuid), and a renamed one keeps its uuid and stays one.
+  `set_password` reads the raw settings right before its `Update` (no stamp: the password is not part of the profile), refuses a connection without a WPA-PSK or
+  SAE key, and writes `psk-flags` 0 (as "Save" of a question does): with a flag of 1 or 2 NetworkManager would keep nothing of the new password. Its length is
+  `password_fault` (bytes, as for a hotspot). A save or a trial of a profile is `Canceled` while a change of connections is open, so an older read cannot overwrite
+  the password's write.
+- **Connect by kind.** `connect_with` sends a VPN by its path (the adapter is ignored), a cable or Wi-Fi network to its adapter, and our hotspot as a hotspot
+  action (`mark_spot`, the same checks and failure rules as `open_hotspot`).
+- **The list.** `connections()` reads the saved connections: cable, Wi-Fi, hotspot (from #328, by its uuid) and VPN. The `name` of each is its connection id
+  (not the SSID); the path is `id`. A hotspot of another program is not listed.
+- **Tests.** Package tests in `address.kl`, `profile.kl` (the write-back keeps unknown keys, drops `cloned-mac-address`) and `settings.kl` (a renamed hotspot stays
+  one, a copy is not one). Golden `run/network_settings` (fake; refusals, the double copy, copy, remove, add cable, the save of the new fields, the list) and
+  `inspect/bar_network_settings` (the two rows of the details; the `Update` arguments in the fake's log). The sample bar shows "Connect automatically" (On or Off) and
+  "Metered" (cycles Guess, Yes, No: it has three values, so it is not a switch).
+- **Review fixes (same ticket).** The name is the connection id for every kind; a press on the bar's "Connect automatically" or "Metered" waits for the profile's
+  re-read (`network_setting_busy`), so a second press is not sent with the profile from before the first.
+- **Not done:** the bar's "Connect automatically" and "Metered" are not in the cable page of a hotspot.
+  Not checked on real hardware: whether NetworkManager accepts `assigned-mac-address` `stable-ssid` on a cable.
+
+## Built (#329)
+
+WireGuard and OpenVPN are in `kachel/network` (`wireguard.kl`, `vpn.kl`). A WireGuard file is read the way NetworkManager reads a
+wg-quick file, and a save writes the record into the stored connection. The OpenVPN import is the one program that the package
+asks for: nmcli, which only the real bus backend starts, and only in a run that is not headless. The call goes to the service
+`org.kachel.Nmcli`; the fake answers it from its file. The kinds `NoPlugin` and `NoProgram` are new. Golden `run/network_wireguard`,
+`run/network_openvpn`, `inspect/bar_vpn_import`; `crates/kachel-cli/tests/network_vpn.rs` (the fake log holds the kept secrets and no
+output does; a fake bus, no bus and a headless run never start nmcli); the package tests of the file reader and of the save.
+Not checked on real hardware: a WireGuard tunnel, an OpenVPN connection with its plugin, and a password question of a VPN.
+Status: proposed (decided by Claude, for review).

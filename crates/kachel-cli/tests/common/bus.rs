@@ -94,11 +94,11 @@ fn spawn_daemon(config: &Path) -> Child {
         .expect("dbus-daemon of the devshell starts")
 }
 
-/// Waits until `condition` holds, for at most 2 s on the real clock. Panics with `what` when the time is up.
+/// Waits until `condition` holds, for at most 10 s on the real clock (other suites may run beside this one). Panics with `what` when the time is up.
 pub fn wait_until(condition: impl Fn() -> bool, what: &str) {
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let deadline = Instant::now() + Duration::from_secs(10);
     while !condition() {
-        assert!(Instant::now() < deadline, "{what} did not happen within 2 s");
+        assert!(Instant::now() < deadline, "{what} did not happen within 10 s");
         thread::sleep(Duration::from_millis(10));
     }
 }

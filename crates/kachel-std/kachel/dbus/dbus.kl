@@ -6,6 +6,7 @@
 
 import "std/array"
 import "std/option"
+import "std/str"
 
 --- The bus a call goes to: the session bus of the user, or the system bus.
 pub enum Bus
@@ -39,6 +40,45 @@ end
 
 --- An error of a call: the name, such as `org.freedesktop.DBus.Error.NoReply`, and the message.
 pub type Error = {name: string, message: string}
+
+--- The kind of a failed call (ADR 0121): `Missing` when the bus or the service is not there, `NotAllowed` when the system or its
+--- permissions refuse, `TimedOut` at a limit (the bus's or Kachel's own), `Refused` for any other answer.
+pub enum Failure
+  Missing
+  NotAllowed
+  TimedOut
+  Refused
+end
+
+--- The names of the errors of a missing bus or service: the bus's, and the one Kachel gives when a bus is not connected.
+fn missing_name(name: string): bool
+  array.contains(["org.freedesktop.DBus.Error.ServiceUnknown", "org.freedesktop.DBus.Error.NameHasNoOwner",
+    "org.freedesktop.DBus.Error.Disconnected"], name)
+end
+
+--- Whether `name` starts with `prefix`.
+fn starts_with(name: string, prefix: string): bool
+  match str.find(name, prefix)
+    Some(0) => true
+    _ => false
+  end
+end
+
+--- The kind of an error, by its name: the four kinds of `Failure`. An error this table does not know is `Refused`.
+pub fn failure(e: Error): Failure
+  let name = e.name
+  if missing_name(name) then
+    Missing
+  elseif array.contains(["org.freedesktop.DBus.Error.AccessDenied", "org.freedesktop.DBus.Error.AuthFailed",
+    "org.freedesktop.DBus.Error.InteractiveAuthorizationRequired"], name) or starts_with(name, "org.freedesktop.PolicyKit1.Error.") then
+    NotAllowed
+  elseif array.contains(["org.freedesktop.DBus.Error.NoReply", "org.freedesktop.DBus.Error.Timeout",
+    "org.freedesktop.DBus.Error.TimedOut"], name) then
+    TimedOut
+  else
+    Refused
+  end
+end
 
 --- The object of a call: the bus, the service name, the object path and the interface.
 pub type Target = {bus: Bus, service: string, path: string, interface: string}
@@ -372,4 +412,10 @@ fn method_handler(handle: fn(Call) -> Result[[Value], Error]): fn(string, [Value
       Err(e) => (if e.name == "" then "org.freedesktop.DBus.Error.Failed" else e.name end, e.message, [])
     end
   end
+end
+
+--- The text of an address in `Bytes`: 4 bytes are an IPv4 address (`192.168.1.5`), 16 bytes an IPv6 address (`::1`), written as
+--- Rust writes them. Any other length is `None`. NetworkManager sends its addresses like this.
+pub fn address_text(b: Bytes): Option[string]
+  if address_ok_raw(b) then Some(address_raw(b)) else None end
 end

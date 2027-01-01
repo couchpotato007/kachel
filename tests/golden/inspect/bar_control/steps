@@ -73,7 +73,7 @@ restart_hover: inspect --socket {socket} pointer surface=panel-1 node=#control-r
 restart_ask: inspect --socket {socket} click surface=panel-1 node=#control-restart
 a_restart_ask: inspect --socket {socket} clock.advance by=300
 restart_asked: inspect --socket {socket} --json tree surface=panel-1
-reboot_none: inspect --socket {socket} --json fake.log service=dbus match=Reboot
+reboot_none: inspect --socket {socket} --json fake.log service=dbus match="method":"Reboot"
 # Four seconds later the question is taken back, and the label says "Restart" again.
 a_restart_hold: inspect --socket {socket} clock.advance by=4000
 restart_expired: inspect --socket {socket} --json tree surface=panel-1
@@ -81,7 +81,7 @@ restart_expired: inspect --socket {socket} --json tree surface=panel-1
 restart_ask2: inspect --socket {socket} click surface=panel-1 node=#control-restart
 restart_act: inspect --socket {socket} click surface=panel-1 node=#control-restart
 a_restart_act: inspect --socket {socket} clock.advance by=300
-reboot_log: inspect --socket {socket} --json fake.log service=dbus match=Reboot
+reboot_log: inspect --socket {socket} --json fake.log service=dbus match="method":"Reboot"
 # The control center closed after the action. The call opens it again, on a new surface.
 call_open: call --socket {socket} control toggle
 a_call_open: inspect --socket {socket} clock.advance by=300
@@ -94,13 +94,13 @@ poweroff_cleared: inspect --socket {socket} --json tree surface=panel-2
 poweroff_ask2: inspect --socket {socket} click surface=panel-2 node=#control-power-off
 poweroff_act: inspect --socket {socket} click surface=panel-2 node=#control-power-off
 a_poweroff: inspect --socket {socket} clock.advance by=300
-poweroff_log: inspect --socket {socket} --json fake.log service=dbus match=PowerOff
+poweroff_log: inspect --socket {socket} --json fake.log service=dbus match="method":"PowerOff"
 # Suspend acts at the first click; the panel closes with it.
 call_open2: call --socket {socket} control toggle
 a_call_open2: inspect --socket {socket} clock.advance by=300
 suspend_click: inspect --socket {socket} click surface=panel-3 node=#control-suspend
 a_suspend: inspect --socket {socket} clock.advance by=300
-suspend_log: inspect --socket {socket} --json fake.log service=dbus match=Suspend
+suspend_log: inspect --socket {socket} --json fake.log service=dbus match="method":"Suspend"
 # "Log out" asks; this is its only click here. The question goes away after 4 s.
 call_open3: call --socket {socket} control toggle
 a_call_open3: inspect --socket {socket} clock.advance by=300

@@ -1,8 +1,11 @@
 import "kachel/dbus"
 import "kachel/lock"
+import "kachel/power"
 import "kachel/shell"
 import "std/array"
 import "std/option"
+import "std/proc"
+import "std/str"
 
 import "std/time"
 
@@ -93,4 +96,42 @@ pub fn start()
   shell.on_change(fn() array.contains(dbus.names(dbus.System), "org.freedesktop.login1") end, fn(present) if present then find() end end)
   dbus.on_signal({bus = dbus.System, service = "org.freedesktop.login1", path = "", interface = "org.freedesktop.login1.Session", name = "Lock"},
     fn(signal) if path != "" and signal.path == path then lock_session() end end)
+end
+
+--- The first line of a text (the whole text when it has none).
+fn first_line(s: string): string
+  let lines = str.split(s, "\n")
+  if len(lines) == 0 then "" else lines[0] end
+end
+
+--- Why niri refused: the first line of its stderr, else its exit code.
+fn quit_refused(out: proc.Output): string
+  let line = first_line(out.stderr)
+  if line == "" then "niri ended with {out.status}" else line end
+end
+
+fn quit_answered(res: Result[proc.Output, string], callback: fn(Result[(), power.Problem]) -> ())
+  match res
+    Ok(out) => if out.status == 0 then callback(Ok(())) else callback(Err({kind = power.Refused, text = quit_refused(out)})) end
+    Err(reason) => callback(Err({kind = power.Missing, text = reason}))
+  end
+end
+
+--- Ends the session: `niri msg action quit`, since `kachel/niri` has no quit action. The callback runs once; a refusal is the
+--- first line of niri's stderr.
+pub fn log_out(callback: fn(Result[(), power.Problem]) -> ()): ()
+  proc.spawn(["niri", "msg", "action", "quit", "--skip-confirmation"], {stdin = "", env = [], cwd = ""},
+    fn(res) quit_answered(res, callback) end)
+end
+
+--- Runs the action of a session button: `restart` or `power_off` through `kachel/power`, else `log_out`. Its answer goes to
+--- `callback`. The control center asks first (`control.kl`); `suspend` and `hibernate` are not run here (they ask nothing).
+pub fn run_session(name: string, callback: fn(Result[(), power.Problem]) -> ())
+  if name == "restart" then
+    power.run(power.Restart, callback)
+  elseif name == "power_off" then
+    power.run(power.PowerOff, callback)
+  else
+    log_out(callback)
+  end
 end

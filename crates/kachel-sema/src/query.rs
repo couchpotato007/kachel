@@ -1225,17 +1225,35 @@ fn doc_text(line: &str) -> &str {
 fn signature_of(text: &str, start: usize, kind: &str, ty: Option<&str>) -> Option<String> {
     match kind {
         "enum" => ty.map(str::to_string),
-        "fn" | "let" | "state" | "derived" | "type" => {
+        "fn" | "type" => Some(declaration_lines(text.get(start..)?)),
+        "let" | "state" | "derived" => {
             let line = text.get(start..)?.lines().next()?.trim_end();
-            let line = if matches!(kind, "let" | "state" | "derived") {
-                line.split(" = ").next().unwrap_or(line)
-            } else {
-                line
-            };
-            Some(line.to_string())
+            Some(line.split(" = ").next().unwrap_or(line).to_string())
         }
         _ => None,
     }
+}
+
+/// The lines of a declaration from its first line to the line where its brackets close (a record type or a signature that
+/// spans lines); a declaration that closes on its first line is that line.
+fn declaration_lines(rest: &str) -> String {
+    let mut depth: i32 = 0;
+    let mut lines = Vec::new();
+    for line in rest.lines() {
+        let line = line.trim_end();
+        for c in line.chars() {
+            match c {
+                '(' | '[' | '{' => depth += 1,
+                ')' | ']' | '}' => depth -= 1,
+                _ => {}
+            }
+        }
+        lines.push(line);
+        if depth <= 0 {
+            break;
+        }
+    }
+    lines.join("\n")
 }
 
 /// The package doc of one file (SPEC 11.1, `kachel doc`): the first block of `---` lines that is followed by a blank
@@ -1325,6 +1343,21 @@ mod tests {
     fn a_doc_block_directly_above_an_item_is_not_a_package_doc() {
         let text = "--- Item doc.\npub fn f(): int\n  1\nend\n";
         assert_eq!(file_package_doc(text), None);
+    }
+
+    #[test]
+    fn a_declaration_that_spans_lines_is_printed_up_to_the_line_that_closes_it() {
+        let record =
+            "pub type Device = {id: string, known: bool,\n  connected: bool, battery: Option[int]}\n\nfn next(): int\n";
+        assert_eq!(
+            signature_of(record, 0, "type", None).as_deref(),
+            Some("pub type Device = {id: string, known: bool,\n  connected: bool, battery: Option[int]}")
+        );
+        let f = "pub fn join(name: string,\n  password: string): ()\n  print(name)\nend\n";
+        assert_eq!(
+            signature_of(f, 0, "fn", None).as_deref(),
+            Some("pub fn join(name: string,\n  password: string): ()")
+        );
     }
 
     #[test]

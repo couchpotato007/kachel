@@ -1,6 +1,6 @@
 # Status
 
-Last update: 2026-12-31
+Last update: 2027-01-01
 
 ## Where we are
 M1 to M6 are done and merged into `main` (M6 "Look and motion", #130, PR #148). The test overhaul (#150, tickets
@@ -407,7 +407,7 @@ niri test `the_control_center_opens_and_closes_on_a_nested_niri`. The guide is `
 Done: #301 (branch `m15-301`): the sample bar has the network: the package `examples/bar/network` (NetworkManager on the system bus:
 the link, the Wi-Fi networks, the saved VPNs, their actions and the problem of the last one), the bar's network button, the Wi-Fi tile
 and the network page of the control center. Known networks connect with a click, the "..." line disconnects and forgets, VPNs switch.
-The golden cases are `inspect/bar_network`, `_bare` and `_switch`, the run cases `run/bar_network_*` and `test/bar_network`. Kachel
+The golden cases are `inspect/bar_network`, `_bare` and `_switch`, the run cases `run/bar_network_*` and `test/bar_network` (since #323 `run/network_*`, for the built-in `kachel/network`). Kachel
 gained `text_of` and `bytes_of` in `kachel/dbus` (ADR 0089, "Built (#301)"). A compile that the shell waits for (`turn:N`, `ask`) runs at the shell's priority (ADR 0110). The guide is `docs/guides/network.md`. Not in it: joining
 new networks (#303).
 
@@ -839,3 +839,124 @@ its first frame: the bar at rest needs 15 MB less than at the end of M14 (goal: 
 `docs/guides/widgets.md` (a foreign widget as a package). The user went through the list on the laptop and accepted M15.
 Found there and fixed (branch `m15-unlock-red`): the screen flashed red on each unlock. A lock surface is now drawn on opaque black (ADR 0117,
 "A lock screen is on opaque black"). Next: the user merges the pull request of M15 to `main`.
+
+## M16 to M18 planned
+Settled with the user in a grilling session (2026-12-31); ADR 0121 to 0123, SPEC 10.15 and 13. Spec issues: M16 #316 (tickets #317 to #333), M17
+#334, M18 #335. The specs of M17 and M18 are drafts: the user reviews them in a grilling session after M16, and the tickets come after that.
+- **M16 "System services":** network, Bluetooth and power are built in with all their system settings; cards and profiles in `kachel/audio`.
+- **M17 "System capabilities":** `kachel/system`, `kachel/nightlight`, `kachel/polkit`, `kachel/settings`, `std/http`, DDC/CI, time and language.
+- **M18 "Validation shell":** `prompt/`, written from the documentation alone. Scope and look:
+  - Bar (one per monitor, top or bottom, may hide, modules chosen and ordered in the settings), dock (off by default), launcher (programs, windows,
+    calculator, emoji, commands, files), control center, one searchable window for the settings of the shell and the system.
+  - Notifications with rules per program, media, tray, OSD (also Caps Lock and layout), clipboard with pinned entries, calendar, weather (Open-Meteo, a
+    place typed by hand), wallpaper with transitions, monitors, desktop widgets, audio visualizer, system monitor with processes, overview of the
+    workspaces, screenshots, lock screen, idle, session menu, polkit dialog.
+  - Everything works by mouse and by keyboard (arrows or `hjkl`, `/`, `?`, Escape); each panel shows its keys in a status line.
+  - Themes are terminal palettes of 16 colors, or come from the wallpaper; light and dark, also by the time of day. The shell writes a color file of
+    its own for foot, kitty, ghostty and alacritty and for niri's borders. Look settings: panels attached or floating, corners, density,
+    transparency, glow, CRT, amount of motion, font; 3 to 4 presets.
+  - Not in it: greeter, plugins, other compositors, side bars, screen time, calendar accounts, image editor, Tailscale.
+- The user has for the acceptance of M16: Bluetooth headphones, a Bluetooth keyboard, a battery without a charge limit, a WireGuard VPN. The rest is marked in the guides as not checked on real hardware.
+- Prepared, untracked, in `.agent-notes/`: `wo-look.md` for the three drafts of the look (`lazy`, `glow`, `soft`), not begun.
+
+## M16 in progress
+Integration branch `m16-system-services`, one ticket after another.
+- Done: #317 (branch `m16-317`): `kachel/power` is built in and sets the pattern of a service (ADR 0121): `start`, `available`, values without side effects,
+  actions with one answer, `Problem` with a `Kind`, and `dbus.failure`, which sorts the errors. `examples/bar/power` is gone: the battery warnings are the
+  package `warnings` of the bar, logging out is in `session`. The control center has "Hibernate" where logind allows it. ADR 0121 "Built (#317)", guide
+  `docs/guides/power.md`; golden `run/power`, `run/power_none`, `inspect/bar_control_hibernate`.
+- Done: #318 (branch `m16-318`): all batteries with health, cycles and power, the batteries of mouse, keyboard and headset, the charge limit, the reason of a limited
+  profile, the holds and the programs that keep the machine awake, on the power page of the control center. Fixed on the way: after a hot reload `power.start` did nothing
+  (now a rule for every service, ADR 0121 "Built (#318)"). Golden `run/power`, `inspect/bar_power`; `a_reload_keeps_the_power_package_working` in `hot_reload.rs`.
+- Done: #319 (branch `m16-319`): a program takes logind's block on the lid and the power key (`kachel/power`: `take`, `give_back`, `taken`, `take_problem`, `lid_closed`);
+  the block is a wish that outlives logind, and `start` forgets the old run's (ADR 0121 "Built (#319)"). The bar's settings "Closing the lid" and "Power key" (`system`,
+  `nothing`, `lock`, `suspend`) and `kachel call power key`; a closing acts once while the block is held. The guide `docs/guides/power.md` has the lines for niri. Golden `run/power_switches*`, `inspect/bar_power_switches*`; dbus tests
+  `a_take_holds_the_lid_block_under_logind_name_and_a_give_back_closes_it`, `a_block_ends_when_the_process_is_killed`, `a_reload_takes_the_block_anew_and_the_old_one_is_closed`.
+- Done: #320 (branch `m16-320`): `kachel/bluetooth` is built in (ADR 0121, "Built (#320)"): every adapter with its devices, actions on a device or an adapter,
+  search per adapter, pairing with a code (`pairing`, `pair`, `confirm`, `refuse`; 30 s for an answer), the kind `Canceled` for a refused pairing, and a reload that ends
+  the old searches and pairing in BlueZ. The sample bar uses it, lists two adapters on its Bluetooth page, and its package `examples/bar/bluetooth` is gone. The guide
+  is `docs/guides/bluetooth.md`. Golden `run/bluetooth_*` (fakes, both backends), `inspect/bar_bluetooth*`, `inspect/bar_bluetooth_adapters`, `test/bar_theme`;
+  `crates/kachel-cli/tests/bluetooth.rs` on a private bus, with `a_reload_*`. Not checked on real hardware: two adapters, a real pairing and a real search.
+- Done: #321 (branch `m16-321`): `kachel/bluetooth` has the visibility (`set_visible` with `Hidden`, `Always`, `For`), the names (`set_name`, `rename`), trust and block
+  (`set_trusted`, `set_blocked`), the device `kind`, `address`, `trusted`, `blocked`, `signal` (RSSI while a search sees it), and the adapter `visible` (ADR 0121 "Built (#321)").
+  The bar's Bluetooth page has a visibility button per chosen adapter, a detail part per device (one at a time, closed when it goes), the signal of a found device. The guide is
+  `docs/guides/bluetooth.md`. Golden `inspect/bar_bluetooth_settings` (fakes, a device that goes and comes back), `run/bluetooth_settings`; `crates/kachel-cli/tests/bluetooth.rs`
+  for the bus (a rename and a block that BlueZ signals, a refused timeout, an adapter that goes between the two calls). Not checked on real hardware: a visible adapter as other
+  devices see it, a block of a connected device, and a pairing that another device starts.
+- Done: #322 (branch `m16-322`): `kachel/bluetooth` types the code of a device that asks for a PIN or a passkey (`enter`, `Question`), and takes a pairing that
+  another device starts while the program allows it (`allow_pairing`, `pairing_allowed`; off at the start). The sample bar allows it while its Bluetooth page is open and
+  the chosen adapter is visible; the question is at the top of the page (ADR 0121 "Built (#322)"). The guide is `docs/guides/bluetooth.md`. Golden
+  `inspect/bar_bluetooth_outside` and `inspect/bar_bluetooth_typed` (fakes), `run/bluetooth_pairing` (a PIN), `crates/kachel-cli/tests/bluetooth.rs` on a private bus
+  (typing, outside answers, the ends of a pairing from outside, reloads). Not checked on real hardware: a pairing that a real device starts, and a PIN of a real device.
+- Done: #323 (branch `m16-323`): `kachel/network` is built in (ADR 0121, "Built (#323)"): every wired and Wi-Fi adapter with its status, the networks of each
+  Wi-Fi adapter, joins, connects and disconnects on the chosen adapter (`_on` forms), `issue()` with its adapter, the details of a connected adapter (address,
+  gateway, DNS, speed, signal, band, hardware). The sample bar uses the package; with two or more adapters the page lists them, and the details are a row at its
+  end. The guide is `docs/guides/network.md`. Golden `inspect/bar_network_adapters` (fake NetworkManager with four adapters), `run/network_values`, and the
+  package tests. `inspect/bar_network_cable` (one cable, no Wi-Fi: its details are there).
+  The old package `examples/bar/network/` and `test/bar_network` are deleted; its run cases are `run/network_calls`, `_failures`, `_join`,
+  `_join_refused`, `_link`, `_list` and `_stop`. Not checked on real hardware.
+- Done: #324 (branch `m16-324`): `kachel/network` is NetworkManager's secret agent (ADR 0122, "Built (#324)"): `on_question` registers `kachel.network`;
+  a question has its fields, subject, message and `again`; `answer` hands the values over with `Save` or `AskEachTime`, `refuse` ends it; several wait in
+  order; a reload, `stop_questions` and 115 s end the open one; a choice is an `Update` after the activation. The sample bar's control
+  center shows the question on its network page. The guide has "Questions for a password" in `docs/guides/network.md`. Golden `run/network_questions*`,
+  `inspect/bar_network_question` (fake NetworkManager with two questions, a panel closed by a click); `crates/kachel-cli/tests/network_agent.rs` on a private bus.
+  Not checked on real hardware: a real NetworkManager's questions, and the secret in the real store.
+- Done: #330 (branch `m16-330`): `kachel/audio` has the cards with their profiles (`cards`, `card_of`, `set_profile`), the ports of a device (`ports`,
+  `set_port`), the balance (`balance`, `set_balance`) and the device of a stream (`stream_device`, `follows_default`, `set_stream_device`); the
+  volume is that of the loudest channel. The private PipeWire tests run a test card (`crates/kachel-ir/tests/test_card.c`). The sample bar shows the ports,
+  the profiles, the balance and the cards that are off. Guide `docs/guides/audio.md`; goldens `inspect/audio_cards` and `inspect/bar_sound_cards`
+  (ADR 0113, "Built (#330)"). Not checked on real hardware: a headset's codec change, a balance on a real surround device.
+- Done: #325: `kachel/network` reads a saved connection as a `Profile` (addresses, gateway, DNS, search,
+  routes, the flags, the MTU), checks it (`check_profile`) and writes it back as a whole (`save_profile`), keeping every setting and key it does not know
+  (ADR 0121 "Built (#325)", proposed). The sample bar's details show a DNS line with "Only these" and Save. The guide is `docs/guides/network.md`,
+  "Addresses, DNS and routes". Golden `run/network_profile`, `run/network_profile_refused`, `inspect/bar_network_dns`; `crates/kachel-cli/tests/network.rs`,
+  `network_agent.rs` (two reloads during and after a save). Not checked on real hardware: a real NetworkManager's answer to `Update`.
+  The change is not applied to a running connection: that is #326.
+- Done: #331 (branch `m16-331`): flight mode is program code of the sample bar (`examples/bar/flight/flight.kl`): Wi-Fi and the Bluetooth adapters go off and
+  come back on leaving, also after a restart (`kachel-bar/flight.json`). With a keyboard, a mouse or a tablet connected, a switch-off asks first, on the flight tile,
+  the Bluetooth tile and its page (`bluetooth-off-question`). ADR 0121 "Built (#331)"; the guides `docs/guides/network.md` ("Flight mode") and
+  `docs/guides/bluetooth.md` ("Before Bluetooth goes off"). Golden `inspect/bar_flight`, `inspect/bar_flight_remembered`, `test/bar_theme` (the package tests).
+  Not checked on real hardware: a keyboard that a real switch-off drops.
+- Done: #326 (branch `m16-326`): `kachel/network` tries a change of an active connection (`try_profile`): it is applied and goes back after 15 s
+  unless `keep_trial` keeps it, `take_back` undoes it now; `trial()` counts down, `trial_problem()` keeps a failed way back. With NetworkManager's checkpoint
+  (permission `checkpoint-rollback` = `yes`) the change goes back even when the shell ends; without it the old settings are written back
+  (ADR 0122 "Built (#326)"; the permission facts are there). The sample bar has "Apply" in the DNS line and the strip "Keep these settings? Back in N s"
+  above the network page's questions. The guide has "Trials: a change that goes back". Golden `run/network_trial`, `run/network_trial_auth` (both fakes; the
+  call order was checked in the fake's log by hand), `inspect/bar_network_trial`.
+  Not checked on real hardware: a checkpoint of a real NetworkManager, and the polkit rule of NixOS.
+  Review fixes (second commit): reload and recovery rules, countdown from the checkpoint, rollback result checked, late answers guarded by the trial's token,
+  the bar's strip and the DNS line after a trial. Tests added: the fake trial tests in `network.rs` (call order, refusals, a failed way back) and
+  `network_agent.rs` (reload with and without a checkpoint, a shell killed during a trial).
+- Done: #328 (branch `m16-328`): `kachel/network` has a hotspot (ADR 0121, "Built (#328)", proposed): `hotspot_ability` (`Able`, `EndsWifi`, `Unable` with a
+  reason), `hotspot_bands`, `hotspot`, `open_hotspot` (a saved hotspot is updated, the password is not stored), `close_hotspot`; `hotspot.kl` is the file, and
+  `network.kl` does the rest (a saved access point is no known network, a hotspot is no link). The sample bar has the "Hotspot" row at the end of the Wi-Fi page.
+  The guide is `docs/guides/network.md` ("Hotspot"). Golden `run/network_hotspot` (fake NetworkManager), `inspect/bar_hotspot`; `crates/kachel-cli/tests/network_hotspot.rs`
+  (the fake's log: the close during an unanswered `Update`, the close and the reload of a starting hotspot, the second adapter, the password in bytes, the uuid,
+  the `Update` arguments, the secret, the permission `no`, the known network). Review fixes (third commit): a close deactivates only our connection, no
+  `Device.Disconnect` (autoconnect), ours by uuid, a second adapter refused, the password counted in bytes. Not covered: the bar's password placeholder (the
+  inspector does not show it). Not checked on real hardware.
+- Done: #327 (branch `m16-327`): `kachel/network` joins a hidden network (`join_hidden`, with the security the user chose) and an enterprise network with an
+  802.1X login (`join_enterprise`, PEAP, TTLS or TLS, `login_problems`, `login_warnings`), in `network/enterprise.kl` (ADR 0121, "Built (#327)", proposed). The sample
+  bar has the login line of an enterprise network and the row "Hidden network". The guide `docs/guides/network.md` has "Hidden networks" and "Enterprise networks".
+  Golden `run/network_enterprise`, `run/network_hidden`, `inspect/bar_network_enterprise`; `crates/kachel-cli/tests/network.rs` checks the arguments of each login and
+  the agent's refusal. Not checked on real hardware: a real 802.1X server and a hidden network of a real adapter.
+- Done: #333 (branch `m16-333`): `kachel/network` has the other settings of a connection: `autoconnect`, `priority`, `metered`, the hardware address, the proxy
+  and the name are in `Profile` and written back with the rest (`profile.kl`); `connections()`, `copy_connection`, `remove_connection`, `add_cable`, `add_cable_on`,
+  `connect_with` and `set_password` are in `settings.kl` (ADR 0121 "Built (#333)", proposed). The sample bar's details have "Connect automatically" and "Metered".
+  The guide is `docs/guides/network.md` ("Other settings of a connection"). Golden `run/network_settings`, `inspect/bar_network_settings`; the package tests of
+  `address.kl`, `profile.kl`, `settings.kl`. Not checked on real hardware: a copy's connection with a real secret agent.
+- Done: #332 (branch `m16-332`): the whole milestone was reviewed in four parts (network, secrets and VPN, Bluetooth and power, sound and flight mode), by reading
+  and by runs on fakes on both backends. Fixed: `import_wireguard` splits `DNS` and `Address` at white space too; two peers with one public key, an empty DNS
+  server and an empty search domain are faults; a PIN is at most 16 bytes; a save keeps NetworkManager's own guess of `metered`; `kachel doc` prints a
+  declaration of several lines whole. Four tests hold a WireGuard add and save, a hidden and an enterprise join open and show that the inspector and the output
+  hold no secret (`network_agent.rs`). Measured against M15 in ADR 0110, "Measured in #332": the first frame of the sample bar under niri 325 to 535 ms, a reload
+  116 to 176 ms, memory at rest 194 to 236 MB; the way to get it back is #337 (built-in packages are analysed again at every start).
+  A fresh agent built a network, Bluetooth and power panel from `kachel doc` alone; what it misread is fixed in the guides ("A fake to start from", the fake file in `dbus.md`).
+- M16 is done: the user went through the list on the laptop on 2027-01-01 (Bluetooth headphones and keyboard, battery, WireGuard, the undo after 15 s) and accepted it. Merged into `main`.
+- Next: M17 (#334) and M18 (#335) are drafts for a grilling session with the user.
+- Done: #329 (branch `m16-329`): WireGuard and OpenVPN (ADR 0121 "Built (#329)", ADR 0122 "Built (#329): the secrets of a save"). `kachel/network`
+  reads a WireGuard file as NetworkManager does, adds, reads and saves WireGuard connections, and imports an OpenVPN file through the service
+  `org.kachel.Nmcli` (nmcli, started only by a real, non-headless bus); the kinds `NoPlugin` and `NoProgram` are new. The sample bar has the row
+  "Import a VPN" at the end of its network page. Golden `run/network_wireguard`, `run/network_openvpn`, `inspect/bar_vpn_import`, `test/bar_theme`;
+  `crates/kachel-cli/tests/network_vpn.rs`; the package tests of the reader. Not checked on real hardware: a WireGuard tunnel, an OpenVPN
+  connection with its plugin, and a VPN password question. The guide is `docs/guides/network.md`, "VPN".

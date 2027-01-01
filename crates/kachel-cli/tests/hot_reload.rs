@@ -1229,8 +1229,9 @@ fn virtual_time_goes_on_across_a_reload(backend: &str) {
     assert_eq!(shell.texts(), vec!["04".to_string()], "the clock goes on after the reload");
 }
 
-/// The reload time of one file of the example bar (ADR 0053, point 2): `reload.status` gives it in ms, and it is under a
-/// second. The number is printed (run with `--nocapture`).
+/// The reload time of one file of the example bar (ADR 0053, point 2, "Amended (#322)"): `reload.status` gives it in ms. The
+/// first reload also does work that later ones find done, so it has 1.5 s in this build, and the second one is under a
+/// second. The numbers are printed (run with `--nocapture`).
 fn a_reload_of_one_file_of_the_example_bar_is_fast(backend: &str) {
     let dir = scratch("example_bar", backend);
     fs::write(dir.join("bar.kl"), EXAMPLE_BAR).expect("bar.kl is written");
@@ -1255,12 +1256,18 @@ fn a_reload_of_one_file_of_the_example_bar_is_fast(backend: &str) {
 
     let ms = status["ms"].as_u64().unwrap_or_else(|| panic!("the reload has a time: {status}"));
     println!("reload of examples/bar/bar.kl on {backend}: {ms} ms");
-    assert!(ms < 1000, "the reload took {ms} ms, which is over 1 s: {status}");
+    assert!(ms < 1500, "the first reload took {ms} ms, which is over 1.5 s: {status}");
     assert!(
         shell.texts().iter().any(|text| text.matches(':').count() == 2),
         "the clock shows seconds now: {:?}",
         shell.texts()
     );
+
+    fs::write(dir.join("bar.kl"), EXAMPLE_BAR).expect("the edit is taken back");
+    let status = shell.reload();
+    let ms = status["ms"].as_u64().unwrap_or_else(|| panic!("the reload has a time: {status}"));
+    println!("second reload of examples/bar/bar.kl on {backend}: {ms} ms");
+    assert!(ms < 1000, "the second reload took {ms} ms, which is over 1 s: {status}");
 }
 
 /// The JIT keeps its compiled code across reloads (ADR 0053, point 5): `reload.status` gives the instances the reload
@@ -1476,6 +1483,162 @@ fn a_volume_set_by_a_click_and_the_audio_log_go_on_across_a_reload(backend: &str
     );
 }
 
+/// A bar of `kachel/audio` cards (#330): a click chooses the port `Front` of the headset output (41), and the text shows the
+/// chosen port as it is read.
+const AUDIO_CARD_BAR: &str = r#"import "kachel/shell"
+import "kachel/audio"
+import "std/array"
+
+component Bar()
+  state last = "-"
+  Column {
+    Box {
+      id = "up", width = 300px, height = 30px,
+      on_click = fn()
+        last = match audio.set_port(41, 1) Ok(_) => "ok" Err(reason) => reason end
+      end,
+      Text { id = "up_label", text = "up {last}" },
+    },
+    Text { text = chosen_text() },
+  }
+end
+
+fn chosen_text(): string
+  match array.find(audio.ports(41), fn(p) p.chosen end)
+    Some(p) => "chosen {p.title}"
+    None => "none"
+  end
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {})
+end
+"#;
+
+/// The fake file of `AUDIO_CARD_BAR`: a headset card on its profile 1, and its output with two ports, Analog chosen.
+const AUDIO_CARD_FAKE: &str = r#"{
+  "cards": [{"id": 30, "name": "headset", "profile": 1, "profiles": [{"index": 1, "name": "a2dp"}]}],
+  "devices": [{"id": 41, "name": "headset-out", "title": "Headset", "card": 30, "profiles": [1],
+               "ports": [{"index": 0, "name": "analog", "title": "Analog"}, {"index": 1, "name": "front", "title": "Front"}],
+               "port": 0}]
+}
+"#;
+
+/// A port that a click chooses (#330) goes on across a reload: the new generation reads it, and the fake log keeps the set.
+fn a_port_chosen_by_a_click_goes_on_across_a_reload(backend: &str) {
+    let dir = scratch("audio_port_across", backend);
+    fs::write(dir.join("audio.json"), AUDIO_CARD_FAKE).expect("the fake audio file is written");
+    let shell =
+        Shell::start_with(&dir, AUDIO_CARD_BAR, backend, &["--fake", "audio=audio.json", "--fake-log", "audio.log"]);
+    assert_eq!(shell.texts(), vec!["up -".to_string(), "chosen Analog".to_string()], "Analog is chosen at the start");
+
+    click_id(&shell, "bar-HEADLESS-1", "up");
+    shell.wait_for(|| shell.texts()[1] == "chosen Front", "the click chooses Front, and the reading after it shows it");
+    assert_eq!(shell.texts()[0], "up ok", "{backend}: the set is answered ok");
+
+    shell.reload_after(&format!("{AUDIO_CARD_BAR}-- an edit\n"));
+    assert_eq!(shell.status()["generation"], 2, "the reload ran");
+    assert_eq!(shell.texts()[1], "chosen Front", "{backend}: the new generation keeps the port");
+
+    let log = shell.call("fake.log", json!({"service": "audio"}));
+    assert_eq!(log, json!([{"AudioPort": {"id": 41, "port": 1}}]), "{backend}: the set is in the fake log: {log}");
+}
+
+/// The fake file of `AUDIO_SETS_BAR`: the headset card with two profiles, its output 41 listed on both, and a playing stream 50.
+const AUDIO_SETS_FAKE: &str = r#"{
+  "cards": [{"id": 30, "name": "headset", "profile": 1, "profiles": [{"index": 1, "name": "a2dp"}, {"index": 2, "name": "hsp"}]}],
+  "devices": [{"id": 41, "name": "headset-out", "title": "Headset", "card": 30, "profiles": [1, 2],
+               "ports": [{"index": 0, "name": "analog", "title": "Analog"}], "port": 0}],
+  "streams": [{"id": 50, "app": "Player", "title": "A song"}]
+}
+"#;
+
+/// A bar with three clicks: a balance of 5.0 (limited to 1), a profile (2), and the device of a stream (41). Its texts show the
+/// last result, the balance of 41 and the device of 50.
+const AUDIO_SETS_BAR: &str = r#"import "kachel/shell"
+import "kachel/audio"
+
+component Bar()
+  state last = "-"
+  Column {
+    Box {
+      id = "balance", width = 300px, height = 30px,
+      on_click = fn()
+        last = result_text(audio.set_balance(41, 5.0))
+      end,
+      Text { text = "balance" },
+    },
+    Box {
+      id = "profile", width = 300px, height = 30px,
+      on_click = fn()
+        last = result_text(audio.set_profile(30, 2))
+      end,
+      Text { text = "profile" },
+    },
+    Box {
+      id = "stream", width = 300px, height = 30px,
+      on_click = fn()
+        last = result_text(audio.set_stream_device(50, Some(41)))
+      end,
+      Text { text = "stream" },
+    },
+    Text { text = "last {last}" },
+    Text { text = balance_text() },
+    Text { text = stream_text() },
+  }
+end
+
+fn result_text(r: Result[(), string]): string
+  match r Ok(_) => "ok" Err(reason) => reason end
+end
+
+fn balance_text(): string
+  match audio.balance(41) Some(b) => "balance {b}" None => "balance none" end
+end
+
+fn stream_text(): string
+  match audio.stream_device(50) Some(d) => "stream {d.title}" None => "stream none" end
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 200px}, Bar {})
+end
+"#;
+
+/// The balance, the profile and the device of a stream that a bar sets (#330) go on across a reload: the texts after it are the
+/// same, and the fake log keeps each set once.
+fn the_sets_of_a_bar_go_on_across_a_reload(backend: &str) {
+    let dir = scratch("audio_sets_across", backend);
+    fs::write(dir.join("audio.json"), AUDIO_SETS_FAKE).expect("the fake audio file is written");
+    let shell =
+        Shell::start_with(&dir, AUDIO_SETS_BAR, backend, &["--fake", "audio=audio.json", "--fake-log", "audio.log"]);
+    let text = |prefix: &str| shell.texts().into_iter().find(|t| t.starts_with(prefix)).unwrap_or_default();
+
+    click_id(&shell, "bar-HEADLESS-1", "balance");
+    shell.wait_for(|| text("balance ").starts_with("balance 1"), "the balance of 5.0 is shown as 1");
+    assert_eq!(text("last "), "last ok", "{backend}: the balance is answered ok");
+    click_id(&shell, "bar-HEADLESS-1", "profile");
+    shell.wait_for(|| text("last ") == "last ok", "the profile is answered ok");
+    click_id(&shell, "bar-HEADLESS-1", "stream");
+    shell.wait_for(|| text("stream ") == "stream Headset", "the stream is on the headset");
+    let before = shell.texts();
+
+    shell.reload_after(&format!("{AUDIO_SETS_BAR}-- an edit\n"));
+    assert_eq!(shell.status()["generation"], 2, "the reload ran");
+    assert_eq!(shell.texts(), before, "{backend}: the new generation shows the same");
+
+    let log = shell.call("fake.log", json!({"service": "audio"}));
+    assert_eq!(
+        log,
+        json!([
+            {"AudioBalance": {"id": 41, "balance": 1.0}},
+            {"AudioProfile": {"card": 30, "profile": 2}},
+            {"AudioStreamDevice": {"id": 50, "device": 41}}
+        ]),
+        "{backend}: each set is in the fake log once: {log}"
+    );
+}
+
 /// A program of `--fake fs=DIR` (ADR 0093): each generation prints what it reads first, then writes `one` to a note.
 const FS_NOTE: &str = r#"import "kachel/shell"
 import "std/fs"
@@ -1564,6 +1727,8 @@ fn a_reload_from_the_jit_to_the_interpreter_keeps_the_state() {
 fn a_reload_from_the_interpreter_to_the_jit_keeps_the_state() {
     let dir = scratch("switch_to_jit", "default");
     let shell = Shell::start(&dir, &refused_state_bar("state count = 0", "one"), "default");
+    // The change to the JIT runs in the background (ADR 0110): its refusal, W0011, is printed when it fails.
+    shell.wait_for(|| shell.backend_change() == "failed", "the change of the refused first generation fails");
     assert_eq!(shell.w0011_count(), 1, "the interpreter runs the refused first generation");
     shell.call("state.set", json!({"path": "Bar/Counter", "name": "count", "value": 2}));
 
@@ -1571,6 +1736,7 @@ fn a_reload_from_the_interpreter_to_the_jit_keeps_the_state() {
 
     assert_eq!(shell.texts(), vec!["counter".to_string(), "two".to_string()], "the edit is shown");
     assert_eq!(shell.state("Bar/Counter", "count"), json!(2), "the state is kept across the switch to the JIT");
+    shell.wait_for(|| shell.backend_change() == "done", "the second generation changes to the JIT");
     assert_eq!(shell.w0011_count(), 1, "the JIT compiles the second generation: no new warning");
 }
 
@@ -2549,10 +2715,308 @@ fn a_bar_the_program_opens_at_top_after_a_move_is_one_bar_at_top(backend: &str) 
     assert_eq!(bar_y(&shell), 38.0, "{backend}: the bar the program opened is at the top");
 }
 
+/// A bar of a program that uses `kachel/power` (#318): its text is the number of peripherals and of blockers the package
+/// gives, and `main` starts the package and watches the blockers, as a page of the control center does.
+const POWER_BAR: &str = r#"import "kachel/power"
+import "kachel/shell"
+
+component Bar()
+  derived held = len(power.peripherals())
+  derived kept = len(power.blockers())
+  Text { text = "{held} {kept}" }
+end
+
+pub fn main()
+  power.start()
+  power.watch_blockers(true)
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Bar {})
+end
+"#;
+
+/// The fake D-Bus of `POWER_BAR`: UPower has a phone and a headset (`EnumerateDevices`), and adds a mouse at 1200 ms. logind has
+/// one inhibitor lock, and stops at 2000 ms and starts again at 2500 ms.
+const POWER_DBUS: &str = r#"{
+ "services": {
+  "org.freedesktop.UPower": {"bus": "system", "objects": {
+   "/org/freedesktop/UPower": {"org.freedesktop.UPower": {"methods": {"EnumerateDevices": {"answer": [{"Array": ["o", [{"Path": "/org/freedesktop/UPower/devices/phone_1"}, {"Path": "/org/freedesktop/UPower/devices/headset_1"}]]}]}}}},
+   "/org/freedesktop/UPower/devices/phone_1": {"org.freedesktop.UPower.Device": {"properties": {"Model": {"Str": "Phone"}, "Type": {"UInt32": 8}, "PowerSupply": {"Bool": false}, "IsPresent": {"Bool": true}}}},
+   "/org/freedesktop/UPower/devices/headset_1": {"org.freedesktop.UPower.Device": {"properties": {"Model": {"Str": "Headset"}, "Type": {"UInt32": 17}, "PowerSupply": {"Bool": false}, "IsPresent": {"Bool": true}}}},
+   "/org/freedesktop/UPower/devices/mouse_1": {"org.freedesktop.UPower.Device": {"properties": {"Model": {"Str": "Mouse"}, "Type": {"UInt32": 5}, "PowerSupply": {"Bool": false}, "IsPresent": {"Bool": true}}}}
+  }},
+  "org.freedesktop.login1": {"bus": "system", "objects": {"/org/freedesktop/login1": {"org.freedesktop.login1.Manager": {"methods": {"ListInhibitors": {"answer": [{"Array": ["(ssssuu)", [{"Struct": [{"Str": "sleep"}, {"Str": "Editor"}, {"Str": "saving"}, {"Str": "block"}, {"UInt32": 1000}, {"UInt32": 42}]}]]}]}}}}}}
+ },
+ "events": [
+  {"after_ms": 1200, "signal": {"service": "org.freedesktop.UPower", "path": "/org/freedesktop/UPower", "interface": "org.freedesktop.UPower", "name": "DeviceAdded", "args": [{"Path": "/org/freedesktop/UPower/devices/mouse_1"}]}},
+  {"after_ms": 2000, "stop": "org.freedesktop.login1"},
+  {"after_ms": 2500, "start": "org.freedesktop.login1"}
+ ]
+}
+"#;
+
+/// A reload of a program that uses `kachel/power` (#318) starts the package again (ADR 0090, point 4 keeps its state but not the
+/// handlers of the old run): the devices are listed again, the watched blockers are asked again, a device added after the
+/// reload is listed, and the blockers are emptied while logind is gone and asked again when it is back.
+fn a_reload_keeps_the_power_package_working(backend: &str) {
+    let dir = scratch("power_reload", backend);
+    fs::write(dir.join("dbus.json"), POWER_DBUS).expect("the fake D-Bus is written");
+    let shell = Shell::start_env(&dir, POWER_BAR, backend, &["--fake", "dbus=dbus.json"], true, &[]);
+    shell.call("clock.advance", json!({"by": 50}));
+    assert_eq!(shell.texts(), vec!["2 1".to_string()], "{backend}: two devices and one blocker at the start");
+
+    shell.reload_after(&format!("-- edited\n{POWER_BAR}"));
+    // The new `main` lists the devices and asks the blockers again; the answers come on the next passes of the loop.
+    shell.call("clock.advance", json!({"by": 10}));
+    assert_eq!(shell.texts(), vec!["2 1".to_string()], "{backend}: after the reload the devices are listed again");
+
+    shell.call("clock.advance", json!({"by": 1100}));
+    assert_eq!(shell.texts(), vec!["3 1".to_string()], "{backend}: a device added after the reload is listed");
+
+    shell.call("clock.advance", json!({"by": 800}));
+    assert_eq!(shell.texts(), vec!["3 0".to_string()], "{backend}: the blockers are empty while logind is gone");
+
+    shell.call("clock.advance", json!({"by": 500}));
+    assert_eq!(shell.texts(), vec!["3 1".to_string()], "{backend}: the watched blockers are asked when logind is back");
+}
+
+/// A bar of a program that uses `kachel/bluetooth` (#320): its text is the number of devices and the answer of the last click,
+/// which counts the clicks and starts `disconnect` of the Keyboard (`dev_AA`). `main` starts the package, as a page does.
+const BLUETOOTH_BAR: &str = r#"import "kachel/bluetooth"
+import "kachel/shell"
+
+fn text_of(r: Result[(), bluetooth.Problem]): string
+  match r
+    Ok(_) => "ok"
+    Err(_) => "err"
+  end
+end
+
+component Bar()
+  state clicks = 0
+  state answer = "none"
+  derived held = len(bluetooth.devices())
+  Box {
+    id = "disconnect", width = 300px, height = 30px,
+    on_click = fn()
+      clicks = clicks + 1
+      bluetooth.disconnect("/org/bluez/hci0/dev_AA", fn(r) answer = "{clicks} {text_of(r)}" end)
+    end,
+    Text { text = "{held} {answer}" },
+  }
+end
+
+pub fn main()
+  bluetooth.start()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Bar {})
+end
+"#;
+
+/// The fake BlueZ of `BLUETOOTH_BAR`: the Keyboard and the Speaker are known, the Keyboard disconnects, and the Speaker goes
+/// at 1100 ms (`InterfacesRemoved`).
+const BLUETOOTH_DBUS: &str = r#"{
+ "services": {
+  "org.bluez": {"bus": "system", "objects": {
+   "/": {"org.freedesktop.DBus.ObjectManager": {"methods": {"GetManagedObjects": {"answer": [{"Dict": ["o", "a{sa{sv}}", [[{"Path": "/org/bluez/hci0"}, {"Dict": ["s", "a{sv}", [[{"Str": "org.bluez.Adapter1"}, {"Dict": ["s", "v", []]}]]]}], [{"Path": "/org/bluez/hci0/dev_AA"}, {"Dict": ["s", "a{sv}", [[{"Str": "org.bluez.Device1"}, {"Dict": ["s", "v", []]}]]]}], [{"Path": "/org/bluez/hci0/dev_BB"}, {"Dict": ["s", "a{sv}", [[{"Str": "org.bluez.Device1"}, {"Dict": ["s", "v", []]}]]]}]]]}]}}}},
+   "/org/bluez/hci0": {"org.bluez.Adapter1": {"properties": {"Powered": {"Bool": true}, "PowerState": {"Str": "on"}, "Discovering": {"Bool": false}}}},
+   "/org/bluez/hci0/dev_AA": {"org.bluez.Device1": {"properties": {"Address": {"Str": "00:11:22:33:44:55"}, "Alias": {"Str": "Keyboard"}, "Icon": {"Str": "input-keyboard"}, "Paired": {"Bool": true}, "Connected": {"Bool": true}}, "methods": {"Disconnect": {"answer": []}}}},
+   "/org/bluez/hci0/dev_BB": {"org.bluez.Device1": {"properties": {"Address": {"Str": "00:11:22:33:44:56"}, "Alias": {"Str": "Speaker"}, "Icon": {"Str": "audio-card"}, "Paired": {"Bool": true}, "Connected": {"Bool": false}}}}
+  }}
+ },
+ "events": [
+  {"after_ms": 1100, "signal": {"service": "org.bluez", "path": "/", "interface": "org.freedesktop.DBus.ObjectManager", "name": "InterfacesRemoved", "args": [{"Path": "/org/bluez/hci0/dev_BB"}, {"Array": ["s", [{"Str": "org.bluez.Device1"}]]}]}}
+ ]
+}
+"#;
+
+/// A reload of a program that uses `kachel/bluetooth` (#320) starts the package again (ADR 0090, point 4 keeps its state but
+/// not the handlers): the devices are listed again, a device that goes after the reload is taken off the list, and a click
+/// after the reload starts an action whose answer comes to the bar (the count of the clicks goes on from the one before).
+fn a_reload_keeps_the_bluetooth_package_working(backend: &str) {
+    let dir = scratch("bluetooth_reload", backend);
+    fs::write(dir.join("dbus.json"), BLUETOOTH_DBUS).expect("the fake D-Bus is written");
+    let shell = Shell::start_env(&dir, BLUETOOTH_BAR, backend, &["--fake", "dbus=dbus.json"], true, &[]);
+    shell.call("clock.advance", json!({"by": 50}));
+    assert_eq!(shell.texts(), vec!["2 none".to_string()], "{backend}: two devices at the start");
+
+    shell.call("click", json!({"surface": "bar-HEADLESS-1", "x": 2, "y": 2}));
+    shell.call("clock.advance", json!({"by": 10}));
+    assert_eq!(shell.texts(), vec!["2 1 ok".to_string()], "{backend}: the action answers before the reload");
+
+    shell.reload_after(&format!("-- edited\n{BLUETOOTH_BAR}"));
+    // The new `main` lists the devices again: the list is still the two devices.
+    shell.call("clock.advance", json!({"by": 10}));
+    assert_eq!(shell.texts(), vec!["2 1 ok".to_string()], "{backend}: after the reload the devices are listed again");
+
+    shell.call("clock.advance", json!({"by": 1100}));
+    assert_eq!(
+        shell.texts(),
+        vec!["1 1 ok".to_string()],
+        "{backend}: a device that goes after the reload is taken off the list"
+    );
+
+    shell.call("click", json!({"surface": "bar-HEADLESS-1", "x": 2, "y": 2}));
+    shell.call("clock.advance", json!({"by": 10}));
+    assert_eq!(
+        shell.texts(),
+        vec!["1 2 ok".to_string()],
+        "{backend}: a click after the reload starts an action and answers"
+    );
+}
+
+/// A bar of a program that uses `kachel/network` (#323): a click joins `Shop` on the first Wi-Fi adapter and writes the answer
+/// (its clicks, and `ok` or `err`); `main` starts the package, as a page does.
+const NETWORK_BAR: &str = r#"import "kachel/network"
+import "kachel/shell"
+
+fn text_of(r: Result[(), network.Problem]): string
+  match r
+    Ok(_) => "ok"
+    Err(_) => "err"
+  end
+end
+
+component Bar()
+  state clicks = 0
+  state answer = "none"
+  Box {
+    id = "join", width = 300px, height = 30px,
+    on_click = fn()
+      clicks = clicks + 1
+      network.join("Shop", "password1", fn(r) answer = "{clicks} {text_of(r)}" end)
+    end,
+    Text { text = answer },
+  }
+end
+
+pub fn main()
+  network.start()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Bar {})
+end
+"#;
+
+/// The fake NetworkManager of `NETWORK_BAR`: one Wi-Fi adapter with `Shop` (WPA-PSK) around. A join is answered after 50 ms
+/// with the connection `Settings/5`; the adapter is connecting at 150 ms (state 40) and connected at 400 ms (state 100).
+const NETWORK_DBUS: &str = r#"{
+ "services": {
+  "org.freedesktop.NetworkManager": {"bus": "system", "objects": {
+   "/org/freedesktop/NetworkManager": {"org.freedesktop.NetworkManager": {"properties": {"WirelessEnabled": {"Bool": true}, "WirelessHardwareEnabled": {"Bool": true}, "Devices": {"Array": ["o", [{"Path": "/org/freedesktop/NetworkManager/Devices/1"}]]}, "ActiveConnections": {"Array": ["o", []]}, "PrimaryConnectionType": {"Str": ""}}, "methods": {"AddAndActivateConnection": {"answer": [{"Path": "/org/freedesktop/NetworkManager/Settings/5"}, {"Path": "/org/freedesktop/NetworkManager/ActiveConnection/5"}], "after_ms": 50}}}},
+   "/org/freedesktop/NetworkManager/Devices/1": {"org.freedesktop.NetworkManager.Device": {"properties": {"DeviceType": {"UInt32": 2}, "State": {"UInt32": 30}, "ActiveConnection": {"Path": "/"}}, "methods": {"Disconnect": {"answer": []}}}, "org.freedesktop.NetworkManager.Device.Wireless": {"properties": {"AccessPoints": {"Array": ["o", [{"Path": "/org/freedesktop/NetworkManager/AccessPoints/1"}]]}, "ActiveAccessPoint": {"Path": "/"}}}},
+   "/org/freedesktop/NetworkManager/AccessPoints/1": {"org.freedesktop.NetworkManager.AccessPoint": {"properties": {"Ssid": {"Bytes": "U2hvcA=="}, "Strength": {"Byte": 60}, "Flags": {"UInt32": 1}, "WpaFlags": {"UInt32": 0}, "RsnFlags": {"UInt32": 256}}}},
+   "/org/freedesktop/NetworkManager/Settings": {"org.freedesktop.NetworkManager.Settings": {"properties": {"Connections": {"Array": ["o", []]}}}},
+   "/org/freedesktop/NetworkManager/Settings/5": {"org.freedesktop.NetworkManager.Settings.Connection": {"methods": {"Delete": {"answer": []}}}}
+  }}
+ },
+ "events": [
+  {"after_ms": 150, "set": {"service": "org.freedesktop.NetworkManager", "path": "/org/freedesktop/NetworkManager/Devices/1", "interface": "org.freedesktop.NetworkManager.Device", "name": "State", "value": {"UInt32": 40}}},
+  {"after_ms": 150, "signal": {"service": "org.freedesktop.NetworkManager", "path": "/org/freedesktop/NetworkManager/Devices/1", "interface": "org.freedesktop.NetworkManager.Device", "name": "StateChanged", "args": [{"UInt32": 40}, {"UInt32": 30}, {"UInt32": 0}]}},
+  {"after_ms": 400, "set": {"service": "org.freedesktop.NetworkManager", "path": "/org/freedesktop/NetworkManager/Devices/1", "interface": "org.freedesktop.NetworkManager.Device", "name": "State", "value": {"UInt32": 100}}},
+  {"after_ms": 400, "signal": {"service": "org.freedesktop.NetworkManager", "path": "/org/freedesktop/NetworkManager/Devices/1", "interface": "org.freedesktop.NetworkManager.Device", "name": "StateChanged", "args": [{"UInt32": 100}, {"UInt32": 40}, {"UInt32": 0}]}}
+ ]
+}
+"#;
+
+/// The lines of the fake log of `kachel/network` that delete a connection (`Delete` sent to NetworkManager).
+fn network_deletes(dir: &Path) -> Vec<String> {
+    fs::read_to_string(dir.join("network.log"))
+        .unwrap_or_default()
+        .lines()
+        .filter(|line| line.contains("\"method\":\"Delete\""))
+        .map(str::to_string)
+        .collect()
+}
+
+/// A reload of a program that uses `kachel/network` (#323) starts the package again (ADR 0090, point 4 keeps its state but not
+/// the handlers). A join that is open at the reload (answered, its adapter connecting) is undone by the new `start`: NetworkManager
+/// receives `Delete` of its connection. A join that is connected at the reload is kept, and nothing is deleted.
+fn a_reload_keeps_the_network_package_working(backend: &str) {
+    let dir = scratch("network_reload", backend);
+    fs::write(dir.join("dbus.json"), NETWORK_DBUS).expect("the fake D-Bus is written");
+    let shell =
+        Shell::start_with(&dir, NETWORK_BAR, backend, &["--fake", "dbus=dbus.json", "--fake-log", "network.log"]);
+    shell.call("clock.advance", json!({"by": 50}));
+    click_id(&shell, "bar-HEADLESS-1", "join");
+    shell.call("clock.advance", json!({"by": 60}));
+    assert_eq!(shell.texts(), vec!["1 ok".to_string()], "{backend}: the join is answered");
+
+    shell.call("clock.advance", json!({"by": 90}));
+    shell.reload_after(&format!("-- edited\n{NETWORK_BAR}"));
+    shell.call("clock.advance", json!({"by": 10}));
+    let deletes = network_deletes(&dir);
+    assert_eq!(deletes.len(), 1, "{backend}: the open join is undone once: {deletes:?}");
+    assert!(
+        deletes[0].contains("/org/freedesktop/NetworkManager/Settings/5"),
+        "{backend}: the connection of the join: {deletes:?}"
+    );
+
+    click_id(&shell, "bar-HEADLESS-1", "join");
+    shell.call("clock.advance", json!({"by": 60}));
+    assert_eq!(shell.texts(), vec!["2 ok".to_string()], "{backend}: a join after the reload is answered");
+    shell.call("clock.advance", json!({"by": 180}));
+
+    shell.reload_after(&format!("-- edited again\n{NETWORK_BAR}"));
+    shell.call("clock.advance", json!({"by": 10}));
+    assert_eq!(
+        network_deletes(&dir).len(),
+        1,
+        "{backend}: the connected join is kept: nothing is deleted at the second reload"
+    );
+}
+
+/// A bar whose join writes the answer into a program `state`, which a reload keeps (ADR 0053): a callback of the old program
+/// that runs after the reload would show in the bar.
+const NETWORK_LATE_BAR: &str = r#"import "kachel/network"
+import "kachel/shell"
+
+state last = "none"
+
+fn text_of(r: Result[(), network.Problem]): string
+  match r
+    Ok(_) => "ok"
+    Err(_) => "err"
+  end
+end
+
+component Bar()
+  Box {
+    id = "join", width = 300px, height = 30px,
+    on_click = fn()
+      network.join("Shop", "password1", fn(r) last = text_of(r) end)
+    end,
+    Text { text = last },
+  }
+end
+
+pub fn main()
+  network.start()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Bar {})
+end
+"#;
+
+/// A reload while a join is open (#323, F5): the new `start` drops the open calls without running their callbacks, so the
+/// old callback writes nothing into the bar. The fake NetworkManager of `NETWORK_BAR` answers after 300 ms here: a reload
+/// advances the clock by 100 ms, so an answer of 50 ms would come during the reload.
+fn a_reload_drops_the_callback_of_an_open_join(backend: &str) {
+    let dir = scratch("network_reload_open", backend);
+    let slow = NETWORK_DBUS.replace("\"after_ms\": 50}", "\"after_ms\": 300}");
+    assert_ne!(slow, NETWORK_DBUS, "the answer of AddAndActivateConnection is slowed");
+    fs::write(dir.join("dbus.json"), slow).expect("the fake D-Bus is written");
+    let shell =
+        Shell::start_with(&dir, NETWORK_LATE_BAR, backend, &["--fake", "dbus=dbus.json", "--fake-log", "network.log"]);
+    shell.call("clock.advance", json!({"by": 50}));
+    click_id(&shell, "bar-HEADLESS-1", "join");
+    shell.call("clock.advance", json!({"by": 10}));
+    shell.reload_after(&format!("-- edited\n{NETWORK_LATE_BAR}"));
+    shell.call("clock.advance", json!({"by": 300}));
+    assert_eq!(shell.texts(), vec!["none".to_string()], "{backend}: the old callback writes nothing");
+}
+
 on_both_backends!(
+    a_reload_drops_the_callback_of_an_open_join,
+    a_reload_keeps_the_network_package_working,
+    a_reload_keeps_the_bluetooth_package_working,
     a_moved_bar_keeps_its_edge_across_a_reload,
     a_bar_the_program_opens_at_top_after_a_move_is_one_bar_at_top,
     an_edit_of_a_text_shows_in_the_next_tree,
+    a_reload_keeps_the_power_package_working,
     apps_follow_the_directories_and_keep_the_list_over_a_reload,
     a_change_after_a_reload_runs_the_new_handler_once,
     a_click_that_writes_a_state_runs_the_change_handler_once,
@@ -2590,6 +3054,8 @@ on_both_backends!(
     scripted_niri_events_and_the_fake_log_go_on_across_a_reload,
     scripted_audio_events_go_on_across_a_reload,
     a_volume_set_by_a_click_and_the_audio_log_go_on_across_a_reload,
+    a_port_chosen_by_a_click_goes_on_across_a_reload,
+    the_sets_of_a_bar_go_on_across_a_reload,
     scripted_brightness_and_a_set_go_on_across_a_reload,
     a_clipboard_history_and_its_ids_go_on_across_a_reload,
     a_write_before_a_reload_is_read_after_it,

@@ -1,0 +1,28 @@
+# The trial of a change (#326, ADR 0122) on a fake without a checkpoint (`auth`): the change is applied by `Update`, `Reapply` is
+# refused and the connection is activated (`ActivateConnection`); keep sends nothing, take back and the time write the old settings
+# back and apply them. The connection that is not active is a plain save, with no trial.
+stdout . [0].step = "apply"
+stdout . [0].outcome = "ok"
+# The trial runs at once with 15 whole seconds left; without a checkpoint it does not survive the shell.
+stdout . [0].trial = "15 s, survives false"
+# Three seconds later the countdown shows 12 s.
+stdout . [1].trial = "12 s, survives false"
+# Keep: nothing is sent, the trial is over.
+stdout . [2].step = "keep"
+stdout . [2].outcome = "ok"
+stdout . [2].trial = "none"
+# A second change, taken back: the checkpoint is rolled back.
+stdout . [3].outcome = "ok"
+stdout . [3].trial = "15 s, survives false"
+stdout . [4].step = "take back"
+stdout . [4].outcome = "ok"
+stdout . [4].trial = "none"
+# A third change runs out: after 15 s the old settings are written back and applied again.
+stdout . [5].outcome = "ok"
+stdout . [5].trial = "15 s, survives false"
+stdout . [6].step = "time over"
+stdout . [6].trial = "none"
+# The connection `Settings/8` is not active on any adapter: its change is a plain save, no trial.
+stdout . [7].step = "inactive"
+stdout . [7].outcome = "ok"
+stdout . [7].trial = "none"

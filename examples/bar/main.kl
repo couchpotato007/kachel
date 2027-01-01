@@ -5,9 +5,11 @@ import "kachel/media"
 import "kachel/niri"
 import "kachel/tray"
 import "monitors"
-import "bluetooth"
-import "network"
-import "power"
+import "kachel/bluetooth"
+import "flight"
+import "kachel/network"
+import "kachel/power"
+import "warnings"
 import "session"
 import "settings"
 import "sleep"
@@ -36,7 +38,7 @@ pub fn main()
   monitors.start()
   -- The settings come first: the services below that need a value read it. A broken file is told here, once.
   settings.read()
-  power.set_levels(settings.current().battery_low, settings.current().battery_very_low)
+  warnings.set_levels(settings.current().battery_low, settings.current().battery_very_low)
   notifications.start(notification_options())
   -- A broken file is told once the notifications are there: the bar owns their name, so a call before them is lost.
   settings.follow(fn(reason) preferences_notify_broken(reason) end)
@@ -44,6 +46,9 @@ pub fn main()
   tray.start()
   media.start()
   power.start()
+  -- The lid and the power key (#319, `switches.kl`): the settings say whether the bar takes the switches of logind.
+  switches_start()
+  warnings.start()
   -- The session follows logind (#310, `session/session.kl`): the lock of the session starts `kachel lock`.
   session.start()
   -- The stages of idleness (#312, `stages/stages.kl`): lock, screens off and suspend after their times, when the user turns them on.
@@ -52,17 +57,39 @@ pub fn main()
   sleep.start()
   -- A new toast time is for the toasts that come; the ones on the screen keep their end.
   shell.on_change(fn() settings.current().toast_seconds end, fn(_) notifications.start(notification_options()) end)
+  shell.on_change(fn() network.trial_open() end, fn(open) network_trial_changed(open) end)
   shell.on_change(fn() settings.current().bar end, fn(_) move_bars(bar_anchor()) end)
+  -- The blockers are watched while the power page of the control center is open, and only then (#318).
+  -- `on_change` tells only later changes: after a reload with the page open the watch is started here.
+  if control_on_power_page() then power.watch_blockers(true) end
+  shell.on_change(control_on_power_page, fn(on) power.watch_blockers(on) end)
   shell.on_change(fn()[settings.current().battery_low, settings.current().battery_very_low] end,
-    fn(l) power.set_levels(l[0], l[1]) end)
+    fn(l) warnings.set_levels(l[0], l[1]) end)
   -- The networks follow NetworkManager (#301, `network/network.kl`); the page of them goes back to the tiles when it goes.
   network.start()
+  -- A reload keeps the states and drops the answer of an open save: its wait ends here (#333).
+  network_setting_busy = false
+  -- The same for the import of a VPN (#329): its answer is dropped by a reload, so the row is no longer busy.
+  vpn_importing = false
   shell.on_change(fn() option.is_some(network.link()) end, fn(present) network_presence(present) end)
-  -- The Bluetooth follows BlueZ (#304, `bluetooth/bluetooth.kl`); the page of it goes back to the tiles when the adapter goes.
+  -- NetworkManager asks for a password (#324): the panel shows the question; its typed values go when it ends from outside.
+  network.on_question(network_question_show)
+  shell.on_change(network_question_id, network_question_gone)
+  -- The Bluetooth follows BlueZ (#304, now the package `kachel/bluetooth`); the page of it goes back to the tiles when the adapter goes.
   bluetooth.start()
-  shell.on_change(fn() bluetooth.has_adapter() end, fn(present) bluetooth_presence(present) end)
-  -- The agent of the Bluetooth page (#305) is open while the page is shown on the panel: one watch for every way out.
-  shell.on_change(fn() control_bluetooth_shown() end, fn(shown) control_bluetooth_agent(shown) end)
+  shell.on_change(fn() bluetooth_present() end, fn(present) bluetooth_presence(present) end)
+  -- The detail part of a Bluetooth device closes when the device goes (#321).
+  shell.on_change(fn() bluetooth_detail_listed() end, fn(listed) bluetooth_detail_check(listed) end)
+  -- Pairings from outside are allowed while the page is open and the adapter is visible (#322); a change of the wish calls the
+  -- package, and the start does it once, for a page that is open at a reload.
+  shell.on_change(fn() bluetooth_wants_allow() end, fn(on) bluetooth_allow_sync(on) end)
+  bluetooth_allow_sync(bluetooth_wants_allow())
+  -- A new pairing (or none) empties the typed code of the question (#322).
+  shell.on_change(fn() bluetooth_pairing_id() end, fn(id) bluetooth_pairing_changed() end)
+  -- The question of a switch-off that cuts an input device ends when the device goes, and a reload does not bring it back (#331).
+  cut_changed(cut_text())
+  flight.start()
+  shell.on_change(fn() cut_text() end, fn(t) cut_changed(t) end)
   -- A toast is held while the pointer is on it. The focus moving to another output, or a toast leaving the five, takes it
   -- away without a leave, so the hold is given back here (#269).
   shell.on_change(fn() focused end, fn(o) release_held() end)
@@ -90,12 +117,15 @@ pub fn main()
   calls.offer("session", "keep_awake", stages.toggle_keep_awake)
   -- `kachel call brightness change +5|-5` steps the backlight by 5 % (#291, `brightness.kl`).
   calls.offer("brightness", "change", brightness_change)
-  -- `kachel call power profile NAME|suspend|restart|power_off|log_out` acts on the power (#299, `battery.kl`).
+  -- `kachel call power profile NAME|suspend|hibernate|restart|power_off|log_out` acts on the power (#299, `battery.kl`).
   calls.offer("power", "profile", power_profile)
   calls.offer("power", "suspend", power_suspend)
+  calls.offer("power", "hibernate", power_hibernate)
   calls.offer("power", "restart", power_restart)
   calls.offer("power", "power_off", power_off)
   calls.offer("power", "log_out", power_log_out)
+  -- `kachel call power key` does what the setting "Power key" says (#319, `switches.kl`).
+  calls.offer("power", "key", press_power_key)
   -- `kachel call control toggle` opens the control center on the focused output (#300, `control.kl`).
   calls.offer("control", "toggle", control_toggle)
   -- Another panel of the bar opens: the control center closes (#300). It is watched here, so no opener of the others changes.

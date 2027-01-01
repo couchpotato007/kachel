@@ -1,0 +1,44 @@
+pairing Phone code [123456] asks ConfirmCode
+pair Other err Busy busy
+pairing Phone code [] asks Nothing
+pair Phone ok
+pairing none
+pairing none
+pair Tablet err Canceled the pairing was refused
+pairing none
+pairing Watch code [111111] asks ConfirmCode
+pairing Watch code [111111] asks ConfirmCode
+pairing Watch code [] asks Nothing
+pair Watch err PairingFailed nobody confirmed the code
+pairing none
+pairing Headset code [000042] asks Nothing
+pairing Headset code [000042] asks Nothing
+pair Headset ok
+pairing none
+pairing Pad code [] asks TypePin
+enter err Refused a PIN has 1 to 16 characters
+enter ok
+pair Pad err PairingFailed the pairing failed
+pairing none
+pairing Mouse code [] asks Nothing
+pair Mouse err PairingFailed the device cancelled the pairing
+pairing none
+pair Speaker2 err Unreachable not in range or switched off
+pairing none
+pairing none
+pairing none
+pairing Headset2 code [555555] asks ConfirmCode
+pairing Headset2 code [] asks Nothing
+pair Headset2 ok
+pairing none
+pairing Lamp code [123123] asks ConfirmCode
+pair Lamp err Missing no Bluetooth adapter
+pairing none
+allow ok
+pairing Phone code [246810] asks ConfirmCode
+pairing none
+pairing none
+pairing Watch code [000042] asks Nothing
+stop ok
+pairing none
+pairing none

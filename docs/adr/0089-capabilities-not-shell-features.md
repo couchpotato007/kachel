@@ -2,7 +2,7 @@
 
 Date: 2026-12-24 · Status: accepted (decided by the user in the M10 grilling session). Amended on 2026-12-26 by
 the user in the M13 grilling session ("Amended for M13"): point 1 was too strict. Amended on 2026-12-29 by the user in the M15 grilling
-session ("Amended for M15").
+session ("Amended for M15"), and on 2026-12-31 in the M16 grilling session (ADR 0121).
 
 ## Context
 M10 was planned as "Theming": palettes from the wallpaper as a reactive source, and theme templates. The first draft had a theme
@@ -35,6 +35,10 @@ Points 2 to 4 stay as they are.
   kinds that SPEC 12 planned is dropped.
 - **No settings system.** The planned TOML file with a second file of overrides is dropped. A program keeps a `serde` record as JSON with
   `std/fs`; `examples/bar` shows it with a window.
+
+## Amended for M16
+The validation shell (ADR 0123) is the second shell, so network, Bluetooth and power are built in, and so is the file of a program's own
+settings: ADR 0121. The rule itself stays.
 
 ## Consequences
 - The theme service became package state (ADR 0090), the remembered choice became `std/fs` (ADR 0093).
@@ -88,7 +92,7 @@ Points 2 to 4 stay as they are.
 - The network is the package `examples/bar/network` (NetworkManager over `kachel/dbus`), the bar's button `examples/bar/network.kl`,
   and the Wi-Fi tile and the network page in `control.kl`. Nothing was added to Kachel for it except the two functions of
   `kachel/dbus` below. Its guide is `docs/guides/network.md`; cases: `inspect/bar_network`, `_bare`, `_switch`, the run cases
-  `run/bar_network_*` and `test/bar_network`.
+  `run/bar_network_*` and `test/bar_network`. Since #323 the package is the built-in `kachel/network` (ADR 0121) and the run cases are `run/network_*`.
 - What the example had to work around:
   - The saved connections give their values only by the method `GetSettings`, not as properties, so each one is read by a call.
   - `shell.on_change` tells only the changes after its registration: `start` reads the saved connections once, then follows them.

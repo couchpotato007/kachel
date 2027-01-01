@@ -300,3 +300,30 @@ after eleven reloads of the bar of M15, 163 MB for M14.
 
 **Time: the start and the reload grew with the bar, not with the runtime.** The same binary is as fast as M14 with the bar of M14. The goal of
 a reload under 100 ms is still not met.
+
+## Measured in #332
+The end of M16 (fd1ee764) against the end of M15 (8c6b76c6), release builds, with no system bus. The machine is not the one of #294 and #314,
+and other work ran on it (load average 5 to 19), so compare the columns, not the sections. The three setups take turns. The bar has as many
+lines as before (11,574 instead of 11,607), but the built-in packages that it uses grew: all of `kachel-std` has 16,196 lines instead of
+5,604. Medians with ranges.
+
+| | M15, own bar | M16, bar of M15 | M16, own bar |
+|---|---|---|---|
+| first frame, nested niri, 10 runs, ms | 325 (318 to 941) | 336 (319 to 460) | 535 (509 to 663) |
+| first reload, headless, 1 run, ms | 299 | 231 | 386 |
+| reload of a bar line to the first frame, headless, 10 reloads, ms | 116 (107 to 163) | 108 (105 to 146) | 176 (170 to 210) |
+| reload of a bar line to the compiled code, ms | 353 (315 to 448) | 317 (310 to 396) | 456 (448 to 504) |
+| VmRSS at rest, nested niri, 3 runs, MB | 194 (194 to 195) | 195 (194 to 196) | 236 (236 to 236) |
+| RssAnon at rest, MB | 98 (98 to 99) | 98 (98 to 99) | 139 (139 to 139) |
+| CPU in 30 s at rest, ms | 10 (10 to 10) | 0 (0 to 10) | 10 (0 to 10) |
+| VmRSS after 11 reloads, headless, MB | 203 | 212 | 324 |
+
+The stripped binary grows from 43.2 MB to 45.4 MB.
+
+**The runtime is as fast and as small as in M15; the start, the reload and the memory grew with the built-in packages.** They are analysed
+and compiled with every program that imports them. `kachel check` of the bar alone takes 0.73 s instead of 0.35 s, which is most of the
+difference at the start. The tests in the packages are not the reason: they are less than a tenth of the lines of `network`, `bluetooth`,
+`power` and `audio`. What would help is to keep the result of the analysis of the built-in packages, which cannot change while the binary
+stays the same; that is a change of the compiler and not part of M16.
+
+Sixty reloads in a row add about 1 MB each, in M15 as in M16. This matters only while a program is being edited.

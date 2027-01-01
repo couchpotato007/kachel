@@ -56,3 +56,13 @@ LANGUAGE.md keeps the language.
 ## Consequences (amendment)
 - An agent loads LANGUAGE.md for the language and reads a feature guide with one command.
 - The guide summaries are goldens (`tests/golden/doc/guides`), so a change of a guide's first sentence is a visible diff.
+
+## Amendment (2027-01-01): the language reference is a guide
+
+Status: proposed (decided by Claude, for review). In #332 an agent that had only `kachel doc` could not find the rules of the
+language: LANGUAGE.md was not in the binary.
+
+1. `docs/LANGUAGE.md` is the first guide, `language`. The HTML comment at its top is for the block harness and is not printed.
+   Its blocks are checked once, as LANGUAGE.md.
+2. `kachel doc` without arguments ends with a line that names `kachel doc guides` and `kachel doc guide NAME`. The JSON form is
+   unchanged.

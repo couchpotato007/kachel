@@ -76,5 +76,33 @@ fn every_guide_file_is_embedded() {
         .iter()
         .map(|g| g["name"].as_str().expect("a name").to_string())
         .collect();
-    assert_eq!(guide_files(), embedded, "docs/guides and `kachel doc guides` name different guides");
+    // `language` is docs/LANGUAGE.md, the block harness checks it above, so it is not a file of docs/guides.
+    let mut expected = guide_files();
+    expected.insert("language".to_string());
+    assert_eq!(expected, embedded, "docs/guides and `kachel doc guides` name different guides");
+}
+
+/// The stdout of `kachel doc ARGS` (text form), which must succeed.
+fn doc_stdout(args: &[&str]) -> String {
+    let output = common::kachel().arg("doc").args(args).output().expect("kachel runs");
+    assert!(output.status.success(), "`kachel doc {}` failed", args.join(" "));
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+#[test]
+fn the_language_reference_is_the_first_guide_and_its_comment_is_not_printed() {
+    let text = doc_stdout(&["guides"]);
+    let first = text.lines().next().expect("a first guide");
+    assert!(first.starts_with("language") && first.contains("The compact reference for Kachel"), "first line: {first}");
+    let shown = doc_stdout(&["guide", "language"]);
+    assert!(shown.starts_with("# Kachel language reference"), "the guide starts with its title, not its comment");
+    assert!(!shown.contains("Code blocks in this file"), "the HTML comment of LANGUAGE.md is printed");
+    assert!(!shown.contains("<!--"), "the HTML comment of LANGUAGE.md is printed");
+}
+
+#[test]
+fn kachel_doc_ends_with_a_line_that_names_the_guides() {
+    let text = doc_stdout(&[]);
+    let last = text.lines().last().expect("a last line");
+    assert!(last.contains("kachel doc guide language") && last.contains("kachel doc guides"), "last line: {last}");
 }

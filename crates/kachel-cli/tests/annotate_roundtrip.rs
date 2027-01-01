@@ -32,7 +32,7 @@ fn copy_dir(src: &Path, dst: &Path) {
     for entry in fs::read_dir(src).expect("read case directory") {
         let entry = entry.expect("directory entry");
         let target = dst.join(entry.file_name());
-        // A case may link to a package of an example (`run/bar_network_*`): the link is followed, and its files are copied.
+        // A case may link to a package of an example (`run/bar_settings`): the link is followed, and its files are copied.
         if entry.path().is_dir() {
             copy_dir(&entry.path(), &target);
         } else {

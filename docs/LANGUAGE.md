@@ -115,7 +115,7 @@ end
 ```
 
 `float(i)` and `int(f)` convert between numeric types; `int(f)` panics (`E0507`) for NaN or an out-of-range value.
-`show(x)` gives any value's text; interpolation uses it.
+`show(x)` gives any value's text; interpolation uses it, so an `Option` shows as `Some(80)`.
 
 ## Units and colors
 
@@ -350,8 +350,8 @@ number of arguments (`E0315`); an unknown type name is `E0215`. A bare variant n
 your own package shadows a prelude variant of the same name.
 
 `match` gives the value of the first arm that matches. An arm is a pattern, an optional `if` guard and `=>` with one
-expression; patterns are `_`, a name (binds), an int (`-1` too), string or bool literal, a tuple, a record, or a variant
-with sub-patterns (a float literal is `E0404`). All arms have one type. The match must cover every value (`E0401`, with a
+expression (an assignment such as `n = 5` is no arm body, `E0101`); patterns are `_`, a name (binds), an int (`-1` too), string or bool literal, a tuple, a record, or a variant
+with sub-patterns (a float literal is `E0404`; a list is no pattern, `[a, b]` is `E0101`). All arms have one type. The match must cover every value (`E0401`, with a
 missing value such as `Rect(_, _)`); infinite types need a `_` or name arm, and guarded arms do not count.
 
 A negative int literal is a pattern. An int match needs a `_` or name arm, since int literals never cover `int`:
@@ -680,7 +680,7 @@ Reference: `kachel doc std/str`, `std/math`, `std/array`, `std/map`, `std/option
 
 A `component` is a function from a closed props record to an `Element` (ADR 0022). `Name { ... }` builds one, a
 built-in one or one of the package; an imported `pub` one is `pkg.Name { ... }`. A named entry sets a prop
-(`name = value`, or `name` alone); other entries are children. `Element` has no `==` and no ordering.
+(`name = value`, or `name` alone); other entries are children. The props record has no type annotations (`{text: string}` is `E0101`). `Element` has no `==` and no ordering.
 
 ```kachel check
 component Label({text = "default", color = #00ff00, size = 20px})
@@ -692,7 +692,7 @@ component Greeting({name = "world"})
 end
 ```
 
-Children may be control flow: `if`, `match` (no commas between arms), `for ... key k`. A call giving an element is made
+Children may be control flow: `if`, `match` (no commas between arms), `for ... key k` (a `for` places one element per item). A call giving an element is made
 again when an argument changes; a component body that is an `if` or `match` follows its state (ADR 0108). The key is
 required (`E0112`), `eq` and `hash`, and unique (`E0508` at run time). A property inside control flow is `E0113`.
 

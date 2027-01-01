@@ -30,6 +30,8 @@ step:bb_done #bluetooth-state-dev_BB props.text = "Connected"
 
 # Mouse: the adapter is off, the text is below its row.
 step:ee_tree #bluetooth-problem-dev_EE props.text = "Bluetooth is off"
+# The next action (the search) takes the problem of the last one away.
+step:found_tree #bluetooth-problem-dev_EE . = absent
 
 # Search: the Phone is found (named, not paired); Stop sends StopDiscovery at once.
 step:found_tree #bluetooth-found-name-dev_CC props.text = "Phone"

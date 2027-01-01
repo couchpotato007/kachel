@@ -2398,6 +2398,8 @@ Corrected: an annotation gives the type.
       let none: Option[int] = None
       print(none == None)
     end
+
+A state that starts with an empty list takes the same annotation: `state names: [string] = []`.
 ",
     },
     CodeInfo {

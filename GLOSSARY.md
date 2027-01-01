@@ -12,6 +12,8 @@
   a dependency changes. Only this meaning: the connection to a system component is a *service*, not a binding.
 - **Bytes**: the opaque type of a payload that is an array of bytes (`ay` on the bus), with its length, and its text when it is UTF-8
   (`dbus.text_of`): not `Array[int]` and not a string. Services make one, and `dbus.bytes_of` makes one from a text; `Regex` is the same kind of type.
+- **Card**: a piece of sound hardware or a connected headset, with *profiles* (which devices it offers and in which quality or codec) and *ports* (such as
+  speakers or headphones). Not a *sound output*, which is one device that a card offers.
 - **Clipboard history**: the texts and pictures that were on the clipboard, kept in memory while the shell runs (ADR 0115); `kachel/clipboard`
   lists and changes it. Not the *clipboard*, which is the one current content.
 - **Component**: a named, reusable piece of UI that takes props and produces an element tree, with its own scope.
@@ -40,6 +42,7 @@
 - **Fallback lock**: the plain password screen that Kachel brings and shows when the program of a *session lock* cannot be loaded or fails.
 - **Film strip**: one picture with the frames of a recorded animation side by side, each with its time. Not "snapshot", which is one
   frame.
+- **Flight mode**: the state in which a shell has switched Wi-Fi and Bluetooth off together, and knows what to switch on again.
 - **Font fallback**: taking the characters that the chosen font does not have from a system font. Not the bundled font that stands in
   for an unknown font name.
 - **Frame clock**: the one time base every running animation advances on; fake time when headless, the compositor's frame
@@ -116,6 +119,8 @@
 - **Session lock**: the state in which the compositor shows only the surfaces of the locking program until the password is right. The *lock screen* is
   what that program shows.
 - **Settings**: the choices of a user about their shell, kept by the program in a file of its own. Not a *theme*, and not the state of the machine.
+- **Secret agent**: the part of a shell that a network service asks for a missing password, and that hands the question to the user. Not the agent of a
+  Bluetooth pairing, and not a store of passwords.
 - **Shell call**: running a function that a running shell offers, by `kachel call TARGET FUNCTION` (ADR 0111). Not a D-Bus call.
 - **Shader**: a program for the GPU that gives the color of each pixel of an element, used as a paint or as an effect; written as a
   shader function or as a WGSL file.
@@ -132,6 +137,8 @@
 - **Tray**: the icons that running programs offer to the shell, each with its clicks, its tooltip and often a menu. Not the part of a bar
   that shows them.
 - **TextField**: one line of text the user edits. Its text is the program's (`text`, `on_change`); its cursor and offset are the render side's (ADR 0101).
+- **System settings**: the choices about the machine that its system services keep, such as networks, paired devices, power profiles and the time
+  zone; a shell shows and changes them through *services*. Not the *settings*, which are about the shell itself.
 - **Theme**: the colors a shell shows at a time, named by their use; written by the program, not a part of Kachel. Not a "palette", which
   is a collection of colors without a use.
 - **Wallpaper**: the picture shown behind all windows of an output, by the shell or by another program. Not the surface it is shown on.

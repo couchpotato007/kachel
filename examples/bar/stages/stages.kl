@@ -1,7 +1,7 @@
 import "kachel/idle"
 import "kachel/niri"
 import "kachel/shell"
-import "power"
+import "kachel/power"
 import "session"
 
 import "settings"
@@ -51,10 +51,10 @@ end
 
 --- Follows the three stages of the settings, in the order lock, screens off and suspend. `suspended` gets the answer of the
 --- suspend. Call it in `main`, after `session.start()`.
-pub fn start(suspended: fn(Result[(), string]) -> ())
+pub fn start(suspended: fn(Result[(), power.Problem]) -> ())
   shell.on_change(fn() past(settings.BatteryLock, settings.MainsLock) end, fn(p) if p then lock_now() end end)
   shell.on_change(fn() past(settings.BatteryScreens, settings.MainsScreens) end,
     fn(p) if p then niri.power_off_monitors() end end)
   shell.on_change(fn() past(settings.BatterySuspend, settings.MainsSuspend) end,
-    fn(p) if p then power.suspend(suspended) end end)
+    fn(p) if p then power.run(power.Suspend, suspended) end end)
 end

@@ -1,0 +1,50 @@
+device Keyboard connected free
+device Mouse idle free
+device Pad idle free
+device Speaker idle busy
+connect Speaker err Busy busy
+connect Speaker ok
+disconnect Keyboard err Refused could not disconnect
+device Keyboard connected free
+device Mouse idle free
+device Pad idle free
+device Speaker idle free
+connect Mouse err Refused Bluetooth is off
+device Keyboard connected free
+device Mouse idle free
+device Pad idle free
+device Speaker idle free
+remove Speaker ok
+device Keyboard connected free
+device Mouse idle free
+device Pad idle free
+device Speaker idle free
+device Keyboard connected free
+device Mouse idle free
+device Pad idle free
+device Keyboard connected free
+device Mouse idle free
+device Pad idle busy
+device Keyboard connected free
+device Mouse idle free
+device Pad idle free
+device Speaker idle free
+device Keyboard connected free
+device Mouse idle free
+device Speaker idle free
+disconnect Keyboard err Refused could not disconnect
+device Keyboard connected free
+device Mouse idle free
+device Speaker idle free
+remove Keyboard ok
+device Keyboard connected free
+device Mouse idle free
+device Speaker idle free
+set_on false err NotAllowed could not switch off
+set_on true err Blocked blocked by a switch or rfkill
+set_on true err Refused no such adapter
+disconnect ZZ err Refused no such device
+set_on true err NotAllowed could not switch on
+device Keyboard connected free
+device Mouse idle free
+device Speaker idle free

@@ -1,0 +1,29 @@
+# The trial of a change (#326, ADR 0122) on a fake with a checkpoint (`yes`): a change of the active connection `Cable` is applied
+# (`CheckpointCreate`, `Update`, `Reapply`), runs 15 s and counts down a second at a time, and ends by keeping it (the checkpoint is
+# destroyed), by taking it back (the checkpoint is rolled back) or by the time (NetworkManager rolls back: nothing is sent). A
+# connection that is not active is saved as a plain save, with no trial.
+stdout . [0].step = "apply"
+stdout . [0].outcome = "ok"
+# The trial is running at once, with 15 whole seconds left, and its change survives the shell (a checkpoint).
+stdout . [0].trial = "15 s, survives true"
+# Three seconds later the countdown shows 12 s.
+stdout . [1].trial = "12 s, survives true"
+# Keep: the checkpoint is destroyed, the trial is over.
+stdout . [2].step = "keep"
+stdout . [2].outcome = "ok"
+stdout . [2].trial = "none"
+# A second change, taken back: the checkpoint is rolled back.
+stdout . [3].outcome = "ok"
+stdout . [3].trial = "15 s, survives true"
+stdout . [4].step = "take back"
+stdout . [4].outcome = "ok"
+stdout . [4].trial = "none"
+# A third change runs out: after 15 s the trial is over, and nothing is sent by the program.
+stdout . [5].outcome = "ok"
+stdout . [5].trial = "15 s, survives true"
+stdout . [6].step = "time over"
+stdout . [6].trial = "none"
+# The connection `Settings/8` is not active on any adapter: its change is a plain save, no trial.
+stdout . [7].step = "inactive"
+stdout . [7].outcome = "ok"
+stdout . [7].trial = "none"

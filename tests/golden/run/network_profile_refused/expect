@@ -1,0 +1,16 @@
+# The refusals of a save (#325, ADR 0121), each in its own step; the steps run one after another on one profile.
+# A fault is named by its field in words, and it is refused before any call: a mask of 40 is not an IPv4 address mask.
+stdout . [0].step = "invalid mask"
+stdout . [0].outcome = "err Invalid [IPv4 address 1: the mask 40 is not between 1 and 32]"
+# A profile whose stamp is not the connection's (another program changed it meanwhile) is refused with `Changed`; no `Update`.
+stdout . [1].step = "changed meanwhile"
+stdout . [1].outcome = "err Changed [another program changed the connection meanwhile]"
+# The profile as it was read, with nothing changed: `Ok` at once, and no `Update` is sent.
+stdout . [2].step = "unchanged"
+stdout . [2].outcome = "ok"
+# A valid change that NetworkManager refuses: the refusal is the answer of the call, as `Refused`.
+stdout . [3].step = "refused update"
+stdout . [3].outcome = "err Refused [the connection refused: not allowed]"
+# A connection that another program made (flag 8) is read-only: `NotAllowed` with its reason, and no call.
+stdout . [4].step = "read only"
+stdout . [4].outcome = "err NotAllowed [another program made this connection]"

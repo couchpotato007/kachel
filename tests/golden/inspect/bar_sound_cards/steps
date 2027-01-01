@@ -1,0 +1,30 @@
+# The sample bar's sound with cards (#330): a card of the default output with its profiles (the codec of the headset is one
+# of them, and one is not available), the ports of the output (the second is not plugged in), its balance (right, 0.5), a
+# card that is off (`usb`, profile "off": it has no device, so it is in the list of the cards), and a stream of Firefox that
+# plays on the speakers (fixed, not following the default). The fake clock moves only by `clock.advance`.
+ready: inspect --socket {socket} --json wait
+open: inspect --socket {socket} click surface=bar-DP-1 node=#sound-button
+a_open: inspect --socket {socket} clock.advance by=300
+panel: inspect --socket {socket} --json tree surface=panel-1
+# A click on the second port (not plugged in) chooses it: the fake logs it, and the panel marks the chosen one.
+port_click: inspect --socket {socket} click surface=panel-1 node=#sound-port-41-1
+port_tree: inspect --socket {socket} --json tree surface=panel-1
+# The second profile of the headset card (not available, as PipeWire says): it can be chosen, and it is shown as chosen.
+profile_click: inspect --socket {socket} click surface=panel-1 node=#sound-profile-30-2
+profile_tree: inspect --socket {socket} --json tree surface=panel-1
+# The card that is off gets its profile: its device appears in the list of the outputs.
+card_on: inspect --socket {socket} click surface=panel-1 node=#sound-profile-31-1
+card_tree: inspect --socket {socket} --json tree surface=panel-1
+# The stream plays on the speakers: a click moves it to the next output (the headset), and the next click back to the default.
+balance_tree: inspect --socket {socket} --json tree surface=panel-1
+# The balance line of the headset is at x 68 to 248 (y 241 to 257, the volume lines' column). A press at its middle (x 158, the
+# balance now is right of it, but a press sets nothing), a move to the quarter (x 113: -0.5, left), and the release there.
+balance_down: inspect --socket {socket} pointer surface=panel-1 x=158 y=249 action=down
+balance_move: inspect --socket {socket} pointer surface=panel-1 x=113 y=249 action=move
+balance_up: inspect --socket {socket} pointer surface=panel-1 x=113 y=249 action=up
+balance_tree2: inspect --socket {socket} --json tree surface=panel-1
+stream_click: inspect --socket {socket} click surface=panel-1 node=#sound-stream-device-70
+stream_tree: inspect --socket {socket} --json tree surface=panel-1
+stream_click2: inspect --socket {socket} click surface=panel-1 node=#sound-stream-device-70
+stream_tree2: inspect --socket {socket} --json tree surface=panel-1
+log: inspect --socket {socket} --json fake.log service=audio

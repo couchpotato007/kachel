@@ -8,3 +8,5 @@ step:opened #control-sound-away props.text = "PipeWire is not connected"
 # The power tile: no profile is known, so it says so and is not lit.
 step:opened #control-power-detail props.text = "Unknown"
 step:opened #control-power props.paint[0].Fill = "#313244ff"
+# No `CanHibernate` answer from logind: Hibernate is not in the panel (ADR 0121).
+step:opened #control-hibernate . = absent

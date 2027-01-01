@@ -1,0 +1,46 @@
+# The settings of the Bluetooth page (#321, `examples/bar/control.kl`) on the fake BlueZ (`dbus.json`): Laptop (hci0, chosen first) with
+# Keyboard (connected), Phone (new, RSSI -62) and Speaker (blocked, not paired); Desk (hci1, visible from the start) with Headset.
+ready: inspect --socket {socket} --json wait
+open: inspect --socket {socket} click surface=bar-DP-1 node=#control-button
+bt_page: inspect --socket {socket} click surface=panel-1 node=#control-bluetooth-open
+adv0: inspect --socket {socket} clock.advance by=100
+page: inspect --socket {socket} --json tree surface=panel-1
+# a: the chosen adapter (Laptop) is not visible: "Visible for 3 min" starts it for 180 s (two Sets, the timeout first).
+vis_on: inspect --socket {socket} click surface=panel-1 node=#bluetooth-visible-hci0
+adv1: inspect --socket {socket} clock.advance by=200
+# b: a click on the Keyboard's "..." and then its "Details" opens the detail part; the line of buttons closes.
+more_aa: inspect --socket {socket} click surface=panel-1 node=#bluetooth-more-dev_AA
+details_aa: inspect --socket {socket} click surface=panel-1 node=#bluetooth-details-dev_AA
+detail_aa: inspect --socket {socket} --json tree surface=panel-1
+trust_aa: inspect --socket {socket} click surface=panel-1 node=#bluetooth-trusted-dev_AA
+adv2: inspect --socket {socket} clock.advance by=200
+block_aa: inspect --socket {socket} click surface=panel-1 node=#bluetooth-block-dev_AA
+adv3: inspect --socket {socket} clock.advance by=200
+# c: the Headset's detail replaces the Keyboard's: at most one detail part is open.
+more_hh: inspect --socket {socket} click surface=panel-1 node=#bluetooth-more-dev_HH
+details_hh: inspect --socket {socket} click surface=panel-1 node=#bluetooth-details-dev_HH
+detail_hh: inspect --socket {socket} --json tree surface=panel-1
+# d: the Speaker is blocked and not paired: no Connect, no Remove; its detail has only "Unblock".
+more_cc: inspect --socket {socket} click surface=panel-1 node=#bluetooth-more-dev_CC
+details_cc: inspect --socket {socket} click surface=panel-1 node=#bluetooth-details-dev_CC
+detail_cc: inspect --socket {socket} --json tree surface=panel-1
+unblock_cc: inspect --socket {socket} click surface=panel-1 node=#bluetooth-block-dev_CC
+adv4: inspect --socket {socket} clock.advance by=200
+# BlueZ forgets the Speaker: the event is at 9 s on the fake clock, after the detail part is open.
+adv_gone: inspect --socket {socket} clock.advance by=9000
+gone: inspect --socket {socket} --json tree surface=panel-1
+# BlueZ lists the Speaker again (an event at 30 s): its row is back, and no detail part opens by itself.
+adv_back: inspect --socket {socket} clock.advance by=25000
+back: inspect --socket {socket} --json tree surface=panel-1
+# e: BlueZ forgets the Speaker (an event at 9 s): its row and its open detail part go, with the device.
+# e: a search on Laptop lists the Phone with its signal; the blocked Speaker is not offered.
+search: inspect --socket {socket} click surface=panel-1 node=#bluetooth-search
+adv5: inspect --socket {socket} clock.advance by=200
+found: inspect --socket {socket} --json tree surface=panel-1
+# f: Desk is chosen: it is visible, so "Visible" and a press hides it (Discoverable false, and no timeout).
+choose_desk: inspect --socket {socket} click surface=panel-1 node=#bluetooth-adapter-hci1
+desk: inspect --socket {socket} --json tree surface=panel-1
+hide_desk: inspect --socket {socket} click surface=panel-1 node=#bluetooth-visible-hci1
+adv6: inspect --socket {socket} clock.advance by=200
+# g: every Set that the page sent, in order.
+set_log: inspect --socket {socket} --json fake.log service=dbus match="method":"Set"

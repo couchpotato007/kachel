@@ -1,4 +1,4 @@
-//! `power.log_out` of the sample bar (#299) at the CLI seam. Kachel has no quit action in `kachel/niri`, so the package runs
+//! `session.log_out` of the sample bar (#299, #317) at the CLI seam. Kachel has no quit action in `kachel/niri`, so the package runs
 //! `niri msg action quit --skip-confirmation` as a process. Each test puts ONE directory on `PATH`, with a script `niri` that
 //! writes its arguments to a file (and, in the second test, ends with 1 and a line on stderr). `NIRI_SOCKET` is removed, so a
 //! real niri is never reached. A golden case cannot do this: it has no fake for processes.
@@ -13,36 +13,38 @@ use std::process::Command;
 use common::bus::{line_starting, run_streaming, PrivateBus};
 use common::NO_BUS;
 
-/// The package `power` of the sample bar, as the program imports it: the file itself, not a copy kept by hand.
-const POWER: &str = include_str!("../../../examples/bar/power/power.kl");
+/// The package `session` of the sample bar, which holds the log out (#317): the file itself, not a copy kept by hand.
+const SESSION: &str = include_str!("../../../examples/bar/session/session.kl");
 
 /// The program: it asks for the end of the session and prints the answer.
-const PROGRAM: &str = r#"import "power"
+const PROGRAM: &str = r#"import "kachel/power"
+import "session"
 
-fn show(r: Result[(), string])
+fn show(r: Result[(), power.Problem])
   match r
     Ok(_) => print("answer ok")
-    Err(reason) => print("answer {reason}")
+    Err(reason) => print("answer {reason.text}")
   end
 end
 
 pub fn main()
-  power.log_out(show)
+  session.log_out(show)
 end
 "#;
 
 /// The program of the session button "Log out" of the control center after its question (#300).
-const PROGRAM_SESSION: &str = r#"import "power"
+const PROGRAM_SESSION: &str = r#"import "kachel/power"
+import "session"
 
-fn show(r: Result[(), string])
+fn show(r: Result[(), power.Problem])
   match r
     Ok(_) => print("answer ok")
-    Err(reason) => print("answer {reason}")
+    Err(reason) => print("answer {reason.text}")
   end
 end
 
 pub fn main()
-  power.run_session("log_out", show)
+  session.run_session("log_out", show)
 end
 "#;
 
@@ -57,8 +59,8 @@ fn setup_program(name: &str, script: &str, program: &str) -> (PathBuf, PathBuf) 
     let _ = fs::remove_dir_all(&dir);
     let bin = dir.join("bin");
     fs::create_dir_all(&bin).expect("the bin directory");
-    fs::create_dir_all(dir.join("power")).expect("the package directory");
-    fs::write(dir.join("power/power.kl"), POWER).expect("the package is written");
+    fs::create_dir_all(dir.join("session")).expect("the package directory");
+    fs::write(dir.join("session/session.kl"), SESSION).expect("the package is written");
     fs::write(dir.join("main.kl"), program).expect("the program is written");
     let niri = bin.join("niri");
     fs::write(&niri, script).expect("the script is written");
@@ -124,7 +126,7 @@ fn log_out_with_a_failing_niri_answers_its_first_stderr_line() {
 #[test]
 fn setting_a_profile_without_the_service_answers_the_reason() {
     let (dir, bin) = setup("no_profiles", "#!/bin/sh\nexit 1\n");
-    fs::write(dir.join("main.kl"), PROGRAM.replace("power.log_out(show)", "power.set_profile(\"balanced\", show)"))
+    fs::write(dir.join("main.kl"), PROGRAM.replace("session.log_out(show)", "power.set_profile(\"balanced\", show)"))
         .expect("the program is written");
     fs::write(dir.join("dbus.json"), "{}").expect("the fake is written");
     let output = Command::new(env!("CARGO_BIN_EXE_kachel"))
@@ -134,10 +136,7 @@ fn setting_a_profile_without_the_service_answers_the_reason() {
         .current_dir(&dir)
         .output()
         .expect("kachel runs");
-    assert_eq!(
-        String::from_utf8_lossy(&output.stdout),
-        "answer power profile refused: no service `org.freedesktop.UPower.PowerProfiles` on the system bus\n"
-    );
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "answer power profiles: no service on the system bus\n");
 }
 
 /// The shell is the notification service itself, so a warning is a call of the shell to its own object. The fake does not

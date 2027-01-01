@@ -1,0 +1,14 @@
+# The start: the card 30 is on its off profile, so its output is hidden; the card 31 has no profile.
+start: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# Act: a card gets a profile (its device appears), a port and a balance are set, a stream is refused on an output it
+# plays, and then moved to the headset.
+click_act: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#act
+tree_act: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# Follow: the stream follows the default output again.
+click_follow: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#follow
+tree_follow: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# Refuse: every refusal of the package, as texts.
+click_refuse: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#refuse
+tree_refuse: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# The fake log: the accepted actions in order; the refused ones are not in it.
+log: inspect --socket {socket} --json fake.log service=audio

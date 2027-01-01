@@ -13,6 +13,7 @@ found_a: inspect --socket {socket} --json tree surface=panel-1
 # a: a click on the found Phone pairs it; the question comes with the code. A Return key answers nothing.
 click_a: inspect --socket {socket} click surface=panel-1 node=#bluetooth-found-dev_CC
 adv_a2: inspect --socket {socket} clock.advance by=300
+reg_a: inspect --socket {socket} --json fake.log service=dbus match=RegisterAgent
 pair_a: inspect --socket {socket} --json tree surface=panel-1
 ret: inspect --socket {socket} key surface=panel-1 key=Return
 ret_log: inspect --socket {socket} --json fake.log service=dbus match=DbusReply
@@ -23,7 +24,7 @@ adv_b1: inspect --socket {socket} clock.advance by=100
 conf_log: inspect --socket {socket} --json fake.log service=dbus match=DbusReply
 conf_tree: inspect --socket {socket} --json tree surface=panel-1
 adv_b2: inspect --socket {socket} clock.advance by=2800
-trust_log: inspect --socket {socket} --json fake.log service=dbus match=Trusted
+trust_log: inspect --socket {socket} --json fake.log service=dbus match="method":"Set"
 connect_log: inspect --socket {socket} --json fake.log service=dbus match=Connect"
 row_b: inspect --socket {socket} --json tree surface=panel-1
 # c: Refuse answers Rejected; the Tablet keeps no problem text when BlueZ then says the pairing was refused.

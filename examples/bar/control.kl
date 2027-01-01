@@ -2,11 +2,13 @@ import "kachel/audio"
 import "kachel/brightness"
 import "kachel/niri"
 import "kachel/notifications"
-import "bluetooth"
-import "network"
-import "power"
+import "kachel/bluetooth"
+import "flight"
+import "kachel/network"
+import "kachel/power"
 import "session"
 import "stages"
+import "warnings"
 import "std/array"
 import "std/color"
 import "std/math"
@@ -53,6 +55,9 @@ state control_ask: string = ""
 state control_n: int = 0
 -- What the panel shows of an error of its last action (empty when there is none).
 state control_problem: string = ""
+
+-- The refusal of the last charge limit switch (#318), shown under the battery that has the limit.
+state control_limit_problem: string = ""
 -- The network whose line of buttons is open ("" for none, #301).
 state network_more: string = ""
 -- The number of the newest opening of the network page: a scan loop of an older opening stops (#301).
@@ -66,14 +71,67 @@ state network_password: string = ""
 state network_join_n: int = 0
 -- The device whose line of buttons ("...") is open on the Bluetooth page ("" for none, #304).
 state bluetooth_more: string = ""
+-- The subject of the last failed Bluetooth action (a device id, or the adapter id) and its text, shown below it (#320).
+state bluetooth_problem_of: string = ""
+state bluetooth_problem_text: string = ""
+-- The adapter that the page acts on (its id, `""` for the first one): a click on its line chooses it (#320).
+state bluetooth_chosen: string = ""
+-- The device whose detail part is open below its row (its id, `""` for none, #321). One at a time; it closes when the page is left or the device goes.
+state bluetooth_detail_of: string = ""
+-- The code that the user types for a question of the agent (a PIN or a passkey, #322), and the text that `enter` refused.
+-- Emptied when the pairing ends. A pairing code is not a secret: the user compares it with the device.
+state bluetooth_typed: string = ""
+state bluetooth_type_problem: string = ""
 -- The text below the row `network_note_name` (a join refused here, or a network that is not supported) (#303).
 state network_note_name: string = ""
 state network_note: string = ""
+--- The user name of an 802.1X login, typed above its password (#327). A name is not a secret; the password is `network_password`.
+state network_user: string = ""
+--- The name and the password of a hidden network, typed in the row "Hidden network" (#327). The password is cleared on the join.
+state network_hidden_name: string = ""
+state network_hidden_password: string = ""
+-- The adapter whose networks the page shows: the id of its line's click ("" for the first Wi-Fi adapter, #323).
+state network_chosen: string = ""
+-- Whether the details of the chosen adapter are open (closed at first, #323).
+state network_details: bool = false
+-- The hotspot row (#328): whether its form is open, the typed name, the typed password (the one state of the password, it is
+-- cleared on Start and when the page is left), and the problem of the last start or close ("" for none).
+state hotspot_open: bool = false
+state hotspot_name_text: string = ""
+state hotspot_pass_text: string = ""
+state hotspot_problem_text: string = ""
+-- The row "Import a VPN" (#329): the typed path, whether an import runs (a press while it runs does nothing), and the fault or
+-- the name of the last import. A reload drops the answer of an import: `main` ends its wait (as for a save).
+state vpn_path_text: string = ""
+state vpn_importing: bool = false
+state vpn_import_text: string = ""
+-- The values typed in the question of a password (#324), one per field of the question; emptied when the question ends.
+state question_values: [string] = []
+-- The choice of the question: true keeps the secrets (Save), false asks each time. Starts as the question says (`saves`).
+state question_save: bool = true
+-- The problem of the last answer (NetworkManager's question stays open): the text of `network.Problem`, or "".
+state question_problem: string = ""
+-- The DNS line of the details (#325): `network_dns_path` is the settings path of the connection shown, `network_dns_profile` what
+-- NetworkManager gave for it (None until it answers); the rest is what the form holds. Plain values only.
+state network_dns_path: string = ""
+state network_dns_profile: Option[network.Profile] = None
+--- A change of the settings (#333) is saved and its profile read again: presses wait until that read lands (or fails), so a
+--- second press is never sent with the profile from before the first.
+state network_setting_busy: bool = false
+state network_dns_text: string = ""
+state network_dns_only: bool = false
+state network_dns_problem: string = ""
+state network_dns_note: string = ""
+-- What waits for the answer to a switch-off that would cut a keyboard, a mouse or a tablet (#331): "" for none, "flight" for
+-- flight mode, else the id of the adapter. The question's text is derived from it and the devices; it goes when none is cut.
+state cut_ask: string = ""
 
 --- The password line of a network closes, and the password goes with it (#303).
 fn network_password_close()
   network_join = ""
   network_password = ""
+  network_user = ""
+  network_hidden_password = ""
   network_note_name = ""
   network_note = ""
 end
@@ -83,11 +141,14 @@ fn control_close()
   control_open_on = None
   control_page = ""
   control_ask = ""
+  cut_ask = ""
   control_problem = ""
   network_more = ""
   bluetooth_more = ""
-  bluetooth.stop_search()
+  bluetooth_leave()
   network_password_close()
+  -- A question that is open is refused last: the reset above comes first, and the next question may open the panel again.
+  network_question_refuse()
 end
 
 --- Opens the control center on `output`. The history, the sound panel, the launcher and the clipboard history close: one
@@ -129,8 +190,13 @@ end
 pub fn control_toggle()
   match control_open_on
     Some(_) => control_close()
-    None => control_open(option.unwrap_or(option.or_else(focused_output(), fn() option.map(array.first(niri.outputs), fn(o) o.name end) end), ""))
+    None => control_open(control_default_output())
   end
+end
+
+--- The output the control center opens on: the focused one, else the first (`""` when there is none).
+fn control_default_output(): string
+  option.unwrap_or(option.or_else(focused_output(), fn() option.map(array.first(niri.outputs), fn(o) o.name end) end), "")
 end
 
 -- The symbol of a lock in the 10 x 12 px box: a body, and a shackle above it.
@@ -184,39 +250,50 @@ fn control_question(what: string): bool
   end
 end
 
---- A click on a session button (`suspend`, `log_out`, `restart`, `power_off`): "suspend" acts at once, the others ask first.
---- Their answer goes to `control_answered`.
+--- A click on a session button (`suspend`, `hibernate`, `log_out`, `restart`, `power_off`): "suspend" and "hibernate" act at
+--- once, the others ask first. Their answer goes to `control_answered`.
 fn control_session(name: string)
   control_problem = ""
   if name == "suspend" then
     control_ask = ""
-    power.suspend(control_answered)
+    power.run(power.Suspend, control_answered)
+  elseif name == "hibernate" then
+    control_ask = ""
+    power.run(power.Hibernate, control_answered)
   elseif control_question(name) then
-    power.run_session(name, control_answered)
+    session.run_session(name, control_answered)
   end
 end
 
 --- The answer of a session action: the panel closes on success. A refusal is shown in the panel, or printed when the panel
 --- is closed by now, as the power package prints it.
-fn control_answered(r: Result[(), string])
+fn control_answered(r: Result[(), power.Problem])
   match r
     Ok(_) => control_close()
-    Err(reason) => if option.is_some(control_open_on) then control_show(reason) else print("power: {reason}") end
+    Err(problem) => if option.is_some(control_open_on) then control_show(problem.text) else print("power: {problem.text}") end
   end
 end
 
 --- A question goes away, on a click on another tile or session button, and on a page change.
 fn control_clear_ask()
   control_ask = ""
+  cut_ask = ""
 end
 
 --- Shows the page `page` ("" for the tiles, "power" for the profiles, "network" for the networks). A change of page takes the
 --- question and the open line of a network away. The page of the networks scans at once, and then every 15 s while it is shown.
 fn control_go(page: string)
+  let leaving = control_page == "network" and page != "network"
   control_ask = ""
+  cut_ask = ""
   control_problem = ""
   network_more = ""
-  if page != "bluetooth" then bluetooth.stop_search() end
+  network_chosen = ""
+  network_details = false
+  network_dns_close()
+  network_trial_note = ""
+  hotspot_close()
+  if page != "bluetooth" then bluetooth_leave() end
   bluetooth_more = ""
   control_page = page
   network_password_close()
@@ -224,13 +301,19 @@ fn control_go(page: string)
     network_scan_n = network_scan_n + 1
     network_scan_tick(network_scan_n)
   end
+  -- The page of the networks is left: the question of a password that is open is refused (#324).
+  if leaving then network_question_refuse() end
 end
 
 --- One scan of the network page, and the next one in 15 s. A loop stops when the page is shown no more, or when a newer opening
 --- of it has started.
 fn network_scan_tick(n: int)
   if control_page == "network" and network_scan_n == n then
-    network.scan()
+    match network_chosen_adapter()
+      Some(a) => if a.wifi then network.scan_on(a.id) end
+      None => ()
+    end
+    network_dns_sync()
     time.after(network_scan_every, fn() network_scan_tick(n) end)
   end
 end
@@ -245,8 +328,14 @@ end
 fn control_key(name: string): bool
   if name != "Escape" then
     false
+  elseif cut_ask != "" then
+    cut_ask = ""
+    true
   elseif control_page == "bluetooth" and option.is_some(bluetooth.pairing()) then
     bluetooth.refuse()
+    true
+  elseif control_page == "network" and option.is_some(network.question()) then
+    network_question_refuse()
     true
   elseif control_ask != "" then
     control_ask = ""
@@ -257,7 +346,7 @@ fn control_key(name: string): bool
   elseif network_more != "" then
     network_more = ""
     true
-  elseif array.any(bluetooth.devices(), fn(d) d.path == bluetooth_more end) then
+  elseif array.any(bluetooth.devices(), fn(d) d.id == bluetooth_more end) then
     bluetooth_more = ""
     true
   elseif control_page != "" then
@@ -273,10 +362,18 @@ fn control_profiles_changed(n: int)
   if n == 0 and control_page == "power" then control_back() end
 end
 
+--- The text of a failed power action, for the panel.
+fn problem_text(r: Result[(), power.Problem]): Result[(), string]
+  match r
+    Ok(_) => Ok(())
+    Err(problem) => Err(problem.text)
+  end
+end
+
 --- Sets the power profile `name`; a refusal is shown in the panel.
 fn control_set_profile(name: string)
   control_problem = ""
-  power.set_profile(name, control_result)
+  power.set_profile(name, fn(r) control_result(problem_text(r)) end)
 end
 
 --- The power profile as the tile and the list name it: the words of the profile, and its name as it is when it is unknown.
@@ -292,7 +389,7 @@ end
 --- The battery as its detail line: the time left when UPower knows it, and the state in words.
 fn control_battery_detail(b: power.Battery): string
   let t = battery_left(b)
-  match power.state_word(b)
+  match state_word(b)
     "charging" => if t != "" then "Charging, {t} to full" else "Charging" end
     "discharging" => if t != "" then "{t} left" else "On battery" end
     "full" => "Full"
@@ -339,8 +436,8 @@ component ControlBattery({})
   derived b = power.battery()
   derived pct = option.unwrap_or(option.map(b, fn(x) x.percent end), 0)
   derived fill = option.unwrap_or(option.map(b, fn(x) float(x.percent) / 100.0 end), 0.0)
-  derived charging = option.unwrap_or(option.map(b, fn(x) power.is_charging(x) end), false)
-  derived urgent = option.unwrap_or(option.map(b, fn(x) power.is_low(x) end), false)
+  derived charging = option.unwrap_or(option.map(b, fn(x) is_charging(x) end), false)
+  derived urgent = option.unwrap_or(option.map(b, fn(x) warnings.is_low(x) end), false)
   derived detail = option.unwrap_or(option.map(b, control_battery_detail), "")
   Row {
     id = "control-battery", gap = 8px, align = Center,
@@ -399,8 +496,8 @@ component ControlTile({id, title, detail, on, press, open})
 end
 
 --- A button of a row `w` px wide, `h` px high: its label, lit as the urgent colour while `asking` (it waits for its second click).
---- The four session buttons of a row share the inner width: 74, 75, 74 and 75 px with gaps of 6 px make the 316 px of it. A
---- button of a network line (#301) is the same.
+--- The four session buttons of a row share the inner width: 74, 75, 74 and 75 px with gaps of 6 px make the 316 px of it. With
+--- Hibernate, the five buttons take two rows (see the session row of the first page). A button of a network line (#301) is the same.
 component ControlButton({id, label, w, asking, press})
   derived fill = if asking then theme.colors.urgent else theme.colors.button end
   derived hover_fill = if asking then color.lighter(theme.colors.urgent, 0.12) else color.lighter(theme.colors.button, 0.12) end
@@ -499,12 +596,121 @@ component ControlProfileRow({name})
   }
 end
 
+--- The state of a battery in words, for the power page.
+fn control_charge_words(c: power.Charge): string
+  match c
+    power.Charging => "charging"
+    power.Discharging => "discharging"
+    power.Full => "full"
+    power.Waiting => "waiting"
+  end
+end
+
+--- Sets the charge limit of the battery `id` to `on`; a refusal is shown under the switch.
+fn control_set_limit(id: string, on: bool)
+  control_limit_problem = ""
+  power.set_limit(id, on, fn(r) control_limit_answered(r) end)
+end
+
+fn control_limit_answered(r: Result[(), power.Problem])
+  control_limit_problem = match r
+    Ok(_) => ""
+    Err(problem) => problem.text
+  end
+end
+
+--- The thresholds of a charge limit as the page writes them: "40 to 80 %" with both, "up to 80 %" with only the stop, "from 40 %"
+--- with only the start, and "" when neither is set.
+fn limit_range_text(start: Option[int], stop: Option[int]): string
+  match start
+    Some(a) => match stop
+      Some(b) => "{a} to {b} %"
+      None => "from {a} %"
+    end
+    None => match stop
+      Some(b) => "up to {b} %"
+      None => ""
+    end
+  end
+end
+
+fn control_limit_range(l: Option[power.Limit]): string
+  match l
+    Some(v) => limit_range_text(v.start, v.stop)
+    None => ""
+  end
+end
+
+--- A blocker the page names (#318): strict, and keeping the sleep or the idle.
+fn kept_awake(b: power.Blocker): bool
+  b.strict and (array.contains(b.what, "sleep") or array.contains(b.what, "idle"))
+end
+
+--- Whether the control center is open on its power page: the only time the blockers are watched (#318).
+fn control_on_power_page(): bool
+  option.is_some(control_open_on) and control_page == "power"
+end
+
+--- A program that holds the power profile (#318): "Held by APP: REASON", quiet, wrapped inside the width.
+component ControlHoldRow({hold})
+  Text { id = "control-holds-{hold.app}", text = "Held by {hold.app}: {hold.reason}", size = 12px,
+    color = theme.colors.quiet ~ theme.glide, max_width = pix(control_inner_w), min_width = 0px, shrink = 1, padding_x = 8px }
+end
+
+--- A program that keeps the machine awake (#318): "Kept awake by WHO: WHY", quiet, wrapped inside the width.
+component ControlBlockerRow({blocker})
+  Text { id = "control-blocker-{blocker.who}", text = "Kept awake by {blocker.who}: {blocker.why}", size = 12px,
+    color = theme.colors.quiet ~ theme.glide, max_width = pix(control_inner_w), min_width = 0px, shrink = 1, padding_x = 8px }
+end
+
+--- A battery of the power page (#318): its name, its percentage and its state in words. With a charge limit, a switch
+--- "Charge limit" at its right, and the refusal of the switch below it.
+component ControlPackRow({pack})
+  derived limit_on = option.unwrap_or(option.map(pack.limit, fn(l) l.on end), false)
+  Column { gap = 2px, align_self = Stretch,
+    Row { height = pix(26), align = Center, align_self = Stretch, padding_x = 8px, gap = 8px,
+      Text { text = pack.name, size = 12px, color = theme.colors.text ~ theme.glide, max_width = pix(control_inner_w),
+        min_width = 0px, shrink = 1 },
+      Text { id = "control-pack-{pack.name}", text = "{pack.percent}% {control_charge_words(pack.charge)}", size = 12px,
+        color = theme.colors.quiet ~ theme.glide },
+    },
+    if option.is_some(pack.limit) then
+      Row { align = Center, align_self = Stretch, padding_x = 8px, gap = 8px, justify = Between,
+        Text { text = "Charge limit", size = 12px, color = theme.colors.text ~ theme.glide },
+        Text { id = "control-limit-range", text = control_limit_range(pack.limit), size = 12px, color = theme.colors.quiet ~ theme.glide },
+        Box {
+          id = "control-limit-switch", width = pix(44), height = pix(22), radius = 4px, justify = Center, align = Center,
+          focusable = true,
+          paint = [Fill(if limit_on then theme.colors.accent else theme.colors.button end)] ~ theme.glide,
+          on_click = fn() control_set_limit(pack.id, not limit_on) end,
+          Text { id = "control-limit-label", text = if limit_on then "On" else "Off" end, size = 12px,
+            color = if limit_on then theme.colors.on_accent else theme.colors.text end ~ theme.glide },
+        },
+      }
+    end,
+    if option.is_some(pack.limit) and control_limit_problem != "" then
+      Text { id = "control-limit-problem", text = control_limit_problem, size = 12px, color = theme.colors.urgent ~ theme.glide,
+        max_width = pix(control_inner_w), min_width = 0px, shrink = 1, padding_x = 8px }
+    end,
+  }
+end
+
+--- A peripheral of the power page (#318): its name and its percentage when UPower knows it.
+component ControlPeripheralRow({peripheral})
+  derived pct = option.unwrap_or(option.map(peripheral.percent, fn(p) "{p}%" end), "")
+  Row { height = pix(26), align = Center, align_self = Stretch, padding_x = 8px, gap = 8px,
+    Text { text = peripheral.name, size = 12px, color = theme.colors.text ~ theme.glide, max_width = pix(control_inner_w),
+      min_width = 0px, shrink = 1 },
+    Text { id = "control-peripheral-{peripheral.name}", text = pct, size = 12px, color = theme.colors.quiet ~ theme.glide },
+  }
+end
+
 --- The Bluetooth tile's detail: blocked, off, "On" with no device connected, the name of the one connected, or the count.
 fn bluetooth_detail(): string
   let c = array.filter(bluetooth.devices(), fn(d) d.connected end)
-  if bluetooth.blocked() then
+  if bluetooth_blocked() then
     "Blocked"
-  elseif not bluetooth.on() then
+  elseif not bluetooth_on() then
     "Off"
   elseif len(c) == 0 then
     "On"
@@ -515,12 +721,53 @@ fn bluetooth_detail(): string
   end
 end
 
---- The problem of the last Bluetooth action for the device `path`; `""` for the adapter (below the heading of the page).
-fn bluetooth_problem_for(path: string): string
-  match bluetooth.problem()
-    Some(p) => if p.subject == path then p.text else "" end
-    None => ""
-  end
+--- The problem of the last Bluetooth action on `subject` (a device id, or the adapter id): `""` when there is none.
+fn bluetooth_problem_for(subject: string): string
+  if bluetooth_problem_of == subject then bluetooth_problem_text else "" end
+end
+
+--- The id of the adapter (`""` without one): the subject of its switch, its search and its heading problem.
+fn bluetooth_adapter_id(): string
+  bluetooth_chosen_id()
+end
+
+--- The chosen adapter: the one with the id `bluetooth_chosen`, else the first one; None without an adapter.
+fn bluetooth_chosen_adapter(): Option[bluetooth.Adapter]
+  let all = bluetooth.adapters()
+  let mine = array.filter(all, fn(a) a.id == bluetooth_chosen end)
+  if len(mine) > 0 then Some(mine[0]) else array.first(all) end
+end
+
+fn bluetooth_chosen_id(): string
+  option.unwrap_or(option.map(bluetooth_chosen_adapter(), fn(a) a.id end), "")
+end
+
+--- Whether BlueZ has two or more adapters: the page then lists a line per adapter.
+fn bluetooth_many(): bool
+  len(bluetooth.adapters()) > 1
+end
+
+--- The name of the adapter `id` (`""` when it is not there).
+fn bluetooth_adapter_name(id: string): string
+  let mine = array.filter(bluetooth.adapters(), fn(a) a.id == id end)
+  if len(mine) > 0 then mine[0].name else "" end
+end
+
+fn bluetooth_on(): bool
+  option.unwrap_or(option.map(bluetooth_chosen_adapter(), fn(a) a.on end), false)
+end
+
+fn bluetooth_blocked(): bool
+  option.unwrap_or(option.map(bluetooth_chosen_adapter(), fn(a) a.blocked end), false)
+end
+
+fn bluetooth_searching(): bool
+  option.unwrap_or(option.map(bluetooth_chosen_adapter(), fn(a) a.searching end), false)
+end
+
+--- Whether BlueZ has an adapter: the tile and the page are shown only then.
+fn bluetooth_present(): bool
+  option.is_some(bluetooth.adapter())
 end
 
 --- The last part of a device path (`dev_AA` of `/org/bluez/hci0/dev_AA`): the id of its row.
@@ -539,29 +786,103 @@ fn last_slash(path: string, i: int): int
   end
 end
 
---- The result of a Bluetooth action: the page shows its failures from `bluetooth.problem()`, so the answer is not read here.
-fn bluetooth_answered(r: Result[(), string])
+--- A new Bluetooth action begins: the problem of the last one goes.
+fn bluetooth_begin()
+  bluetooth_problem_of = ""
+  bluetooth_problem_text = ""
+end
+
+fn bluetooth_failed(subject: string, text: string)
+  bluetooth_problem_of = subject
+  bluetooth_problem_text = text
+end
+
+--- The answer of an action on `subject`: a failure is shown below its row (or the heading). The
+--- refusal of the user's own pairing is no failure: the question is answered, nothing is shown (as before).
+fn bluetooth_answered(subject: string, r: Result[(), bluetooth.Problem])
   match r
     Ok(_) => ()
-    Err(_) => ()
+    Err(p) =>
+      match p.kind
+        bluetooth.Canceled => ()
+        _ => bluetooth_failed(subject, p.text)
+      end
   end
 end
 
---- Switches the adapter on or off, from its state now; a switch that is blocked does nothing. The tile shows a failure in the
---- panel (`control_result`), the page below its heading.
-fn bluetooth_toggle(answered: fn(Result[(), string]) -> ())
+--- Switches the adapter on or off, from its state now; a switch that is blocked does nothing. The tile (`tile`) also shows a
+--- failure in the panel (`control_result`).
+fn bluetooth_toggle(tile: bool)
+  match bluetooth_chosen_adapter()
+    Some(a) => bluetooth_switch(a, tile)
+    None => ()
+  end
+end
+
+--- Switches the adapter `a` on or off; a blocked one does nothing.
+fn bluetooth_switch(a: bluetooth.Adapter, tile: bool)
   control_clear_ask()
   bluetooth_more = ""
-  if not bluetooth.blocked() then
-    bluetooth.set_on(not bluetooth.on(), answered)
+  if not a.blocked then
+    -- Switching off a keyboard, a mouse or a tablet asks first (#331); switching on never asks.
+    if a.on and cuts([a.id]) then
+      cut_ask = a.id
+    else
+      bluetooth_begin()
+      bluetooth.set_on(a.id, not a.on, fn(r) bluetooth_switched(a.id, tile, r) end)
+    end
   end
 end
 
---- Starts the search, or stops it when it runs.
+--- A click on the line of an adapter: it is the chosen one, the page acts on it.
+fn bluetooth_choose(id: string)
+  control_clear_ask()
+  bluetooth_more = ""
+  bluetooth_chosen = id
+end
+
+fn bluetooth_switched(subject: string, tile: bool, r: Result[(), bluetooth.Problem])
+  bluetooth_answered(subject, r)
+  if tile then
+    match r
+      Ok(_) => control_result(Ok(()))
+      Err(p) => control_result(Err(p.text))
+    end
+  end
+end
+
+--- Starts the search of the adapter, or stops it when it runs.
 fn bluetooth_search_toggle()
   control_clear_ask()
   bluetooth_more = ""
-  if bluetooth.searching() then bluetooth.stop_search() else bluetooth.search() end
+  if bluetooth_searching() then bluetooth_stop_searches() else bluetooth_search_start() end
+end
+
+fn bluetooth_search_start()
+  bluetooth_begin()
+  match bluetooth_chosen_adapter()
+    Some(a) => bluetooth.search(a.id, fn(r) bluetooth_answered(a.id, r) end)
+    None => ()
+  end
+end
+
+--- Stops the search of the adapter, when it runs one (one StopDiscovery).
+fn bluetooth_stop_searches()
+  bluetooth_stop_from(bluetooth.adapters(), 0)
+end
+
+fn bluetooth_stop_from(all: [bluetooth.Adapter], i: int)
+  if i < len(all) then
+    if all[i].searching then bluetooth.stop_search(all[i].id) end
+    bluetooth_stop_from(all, i + 1)
+  end
+end
+
+--- The page is left or the panel closed: a search stops, and a pairing of ours is refused (the agent went with the page before).
+fn bluetooth_leave()
+  bluetooth_detail_of = ""
+  bluetooth_stop_searches()
+  if option.is_some(bluetooth.pairing()) then bluetooth.refuse() end
 end
 
 --- A click on a device row: a known one that is not connected connects; a connected one does nothing (its line has the
@@ -569,7 +890,65 @@ end
 fn bluetooth_pick(d: bluetooth.Device)
   control_clear_ask()
   bluetooth_more = ""
-  if d.known and not d.connected and not d.busy then bluetooth.connect(d.path, bluetooth_answered) end
+  if d.known and not d.connected and not d.blocked and not d.busy then bluetooth_connect(d.id) end
+end
+
+--- The visibility button of the chosen adapter: visible for 3 minutes (`For(180s)`), or hidden when it is visible (#321).
+fn bluetooth_visible_press()
+  control_clear_ask()
+  bluetooth_more = ""
+  match bluetooth_chosen_adapter()
+    Some(a) => bluetooth_visibility(a)
+    None => ()
+  end
+end
+
+fn bluetooth_visibility(a: bluetooth.Adapter)
+  bluetooth_begin()
+  if a.visible then
+    bluetooth.set_visible(a.id, bluetooth.Hidden, fn(r) bluetooth_answered(a.id, r) end)
+  else
+    bluetooth.set_visible(a.id, bluetooth.For(180s), fn(r) bluetooth_answered(a.id, r) end)
+  end
+end
+
+--- Whether the chosen adapter is visible to other devices.
+fn bluetooth_visible(): bool
+  option.unwrap_or(option.map(bluetooth_chosen_adapter(), fn(a) a.visible end), false)
+end
+
+--- The detail part of a device opens (one at a time), and its line of buttons closes (#321).
+fn bluetooth_details(path: string)
+  control_clear_ask()
+  bluetooth_more = ""
+  bluetooth_detail_of = path
+end
+
+fn bluetooth_details_close()
+  bluetooth_detail_of = ""
+end
+
+--- Trusts or untrusts a paired device (#321); the problem of it shows under its row.
+fn bluetooth_set_trusted(path: string, on: bool)
+  control_clear_ask()
+  bluetooth_begin()
+  bluetooth.set_trusted(path, on, fn(r) bluetooth_answered(path, r) end)
+end
+
+--- Blocks or unblocks a device (#321); the problem of it shows under its row.
+fn bluetooth_set_blocked(path: string, on: bool)
+  control_clear_ask()
+  bluetooth_begin()
+  bluetooth.set_blocked(path, on, fn(r) bluetooth_answered(path, r) end)
+end
+
+--- Whether the device of the open detail part is still listed (`""`: no part is open). The part closes when it is not.
+fn bluetooth_detail_listed(): bool
+  bluetooth_detail_of == "" or array.any(bluetooth.devices(), fn(d) d.id == bluetooth_detail_of end)
+end
+
+fn bluetooth_detail_check(listed: bool)
+  if not listed then bluetooth_detail_of = "" end
 end
 
 --- The "..." of a device: its line of buttons opens, or closes when it is open.
@@ -582,20 +961,23 @@ end
 fn bluetooth_remove(path: string)
   if control_question("remove:{path}") then
     bluetooth_more = ""
-    bluetooth.remove(path, bluetooth_answered)
+    bluetooth_begin()
+    bluetooth.remove(path, fn(r) bluetooth_answered(path, r) end)
   end
 end
 
 fn bluetooth_disconnect(path: string)
   control_clear_ask()
   bluetooth_more = ""
-  bluetooth.disconnect(path, bluetooth_answered)
+  bluetooth_begin()
+  bluetooth.disconnect(path, fn(r) bluetooth_answered(path, r) end)
 end
 
 fn bluetooth_connect(path: string)
   control_clear_ask()
   bluetooth_more = ""
-  bluetooth.connect(path, bluetooth_answered)
+  bluetooth_begin()
+  bluetooth.connect(path, fn(r) bluetooth_answered(path, r) end)
 end
 
 --- BlueZ is gone or the adapter with it: the page of Bluetooth goes back to the tiles.
@@ -603,26 +985,97 @@ fn bluetooth_presence(present: bool)
   if not present and control_page == "bluetooth" then control_back() end
 end
 
---- The Bluetooth page is shown on an open panel: the watch in `main.kl` opens or closes the agent with it (#305).
-fn control_bluetooth_shown(): bool
-  control_page == "bluetooth" and option.is_some(control_open_on)
-end
-
---- The agent of the Bluetooth page: it is open while the page is shown, and closed when the page goes (every way out).
-fn control_bluetooth_agent(shown: bool)
-  if shown then bluetooth.open_agent() else bluetooth.close_agent() end
-end
-
 --- A click on a new device: it is paired (the question of the agent comes on the page, below its row).
 fn bluetooth_pair_pick(d: bluetooth.Device)
   control_clear_ask()
   bluetooth_more = ""
-  if not d.known then bluetooth.pair(d.path, bluetooth_answered) end
+  if not d.known then
+    bluetooth_begin()
+    bluetooth.pair(d.id, fn(r) bluetooth_answered(d.id, r) end)
+  end
 end
 
---- Whether the pairing of ours is the device `path`.
+--- Whether the pairing of ours is the device `path` (a pairing from outside is not ours: its question is at the top, #322).
 fn pairing_is(path: string): bool
-  option.unwrap_or(option.map(bluetooth.pairing(), fn(p) p.path == path end), false)
+  option.unwrap_or(option.map(bluetooth.pairing(), fn(p) p.id == path and not p.outside end), false)
+end
+
+--- Whether a pairing that another device started is shown (#322).
+fn bluetooth_outside_shown(): bool
+  option.unwrap_or(option.map(bluetooth.pairing(), fn(p) p.outside end), false)
+end
+
+--- Whether the pairing asks for a code that the user types (a PIN or a passkey, #322).
+fn bluetooth_types_question(q: bluetooth.Question): bool
+  q == bluetooth.TypePin or q == bluetooth.TypePasskey
+end
+
+--- What the field of a typed code says, for the question `q`.
+fn bluetooth_type_hint(q: bluetooth.Question): string
+  if q == bluetooth.TypePin then "Type the PIN that the device asks for:" else "Type the passkey that the device asks for:" end
+end
+
+--- The name of a device that asks: its name, else its address, else "A device".
+fn bluetooth_who(p: bluetooth.Pairing): string
+  if p.name != "" then p.name else bluetooth_address_of(p.id) end
+end
+
+fn bluetooth_address_of(path: string): string
+  let mine = array.filter(bluetooth.devices(), fn(d) d.id == path end)
+  if len(mine) > 0 then mine[0].address else "A device" end
+end
+
+--- The id of the pairing that is shown ("" for none): a change of it empties the typed code (#322).
+fn bluetooth_pairing_id(): string
+  option.unwrap_or(option.map(bluetooth.pairing(), fn(p) p.id end), "")
+end
+
+fn bluetooth_pairing_changed()
+  bluetooth_typed = ""
+  bluetooth_type_problem = ""
+end
+
+--- Whether pairings from outside are wanted: the Bluetooth page is open, and the chosen adapter is visible or a pairing from
+--- outside is shown (so that the end of the three minutes does not cut off its question, #322).
+fn bluetooth_wants_allow(): bool
+  control_page == "bluetooth" and (bluetooth_visible() or bluetooth_outside_shown())
+end
+
+--- Allows or refuses pairings from outside when the wish changes, and once after a start (#322). The package answers once.
+fn bluetooth_allow_sync(on: bool)
+  if on != bluetooth.pairing_allowed() then
+    bluetooth.allow_pairing(on, fn(r) bluetooth_allow_answered(r) end)
+  end
+end
+
+fn bluetooth_allow_answered(r: Result[(), bluetooth.Problem])
+  match r
+    Ok(_) => ()
+    Err(p) => bluetooth_allow_failed(p.text)
+  end
+end
+
+--- A failure of the allowing is shown below the chosen adapter while the page still wants it; one that comes when the page
+--- was left is no news.
+fn bluetooth_allow_failed(text: string)
+  if bluetooth_wants_allow() then bluetooth_failed(bluetooth_adapter_id(), text) end
+end
+
+--- Sends the typed code to `enter`: a refusal stays below the field, and the text stays with it (#322).
+fn bluetooth_enter()
+  match bluetooth.enter(bluetooth_typed)
+    Ok(_) => bluetooth_entered()
+    Err(p) => bluetooth_type_failed(p.text)
+  end
+end
+
+fn bluetooth_entered()
+  bluetooth_typed = ""
+  bluetooth_type_problem = ""
+end
+
+fn bluetooth_type_failed(text: string)
+  bluetooth_type_problem = text
 end
 
 -- The Wi-Fi tile's detail: the network it is connected to, its join, or what keeps it from one (#301).
@@ -653,13 +1106,13 @@ fn network_toggle_wifi()
   control_clear_ask()
   control_problem = ""
   if not network.wifi_blocked() then
-    network.set_wifi(not network.wifi_on(), control_result)
+    network.set_wifi(not network.wifi_on(), network_result)
   end
 end
 
---- The text of a network the package does not join, for a click on its row (#303).
+--- The text of a network the package does not join, for a click on its row (#303). An enterprise network has its login line (#327).
 fn unsupported_text(n: network.Network): string
-  if n.enterprise then "needs a user name, which is not supported" else "its encryption is too old" end
+  "its encryption is too old"
 end
 
 --- A click on a network row (#303): a known network that is not connected is connected; a new network that is open is
@@ -670,10 +1123,12 @@ fn network_pick(n: network.Network)
   network_password_close()
   if network_password_problem_any() then network.cancel_join() end
   if n.known and not n.connected and not n.joining then
-    network.connect(n.name, control_result)
+    network.connect_on(network_chosen_id(), n.name, network_result)
   elseif not n.known and not n.joining and not n.connected then
     network_more = ""
-    if not n.supported then
+    if n.enterprise then
+      network_join = n.name
+    elseif not n.supported then
       network_note_name = n.name
       network_note = unsupported_text(n)
     elseif n.min_password == 0 then
@@ -692,10 +1147,29 @@ fn network_more_toggle(name: string)
   network_more = if network_more == name then "" else name end
 end
 
+--- Whether a network problem is a wrong or missing password (#303, #323: the kind `Password`).
+fn is_password(p: network.Problem): bool
+  match p.kind
+    network.Password => true
+    _ => false
+  end
+end
+
+--- The answer of a network action for the panel: its text; a cancelled action (another one ended it) shows nothing (#323).
+fn network_result(r: Result[(), network.Problem])
+  match r
+    Ok(_) => control_result(Ok(()))
+    Err(p) => match p.kind
+      network.Canceled => ()
+      _ => control_result(Err(p.text))
+    end
+  end
+end
+
 --- Whether the failure of the last action is one with a password: its line opens again (#303).
 fn network_password_problem_any(): bool
-  match network.problem()
-    Some(p) => p.password
+  match network_issue_here()
+    Some(i) => is_password(i.problem)
     None => false
   end
 end
@@ -706,8 +1180,8 @@ fn join_open(name: string): bool
   if network_join != "" then
     network_join == name
   else
-    match network.problem()
-      Some(p) => p.password and p.subject == name
+    match network_issue_here()
+      Some(i) => is_password(i.problem) and i.subject == name
       None => false
     end
   end
@@ -715,12 +1189,7 @@ end
 
 --- Whether our join of `name` is running (from its call to its end).
 fn network_joining_is(name: string): bool
-  option.unwrap_or(option.map(network.joining(), fn(j) j == name end), false)
-end
-
---- A password, or none, is a text about the password (its line opens again when it is refused here).
-fn about_password(text: string): bool
-  option.is_some(str.find(text, "password"))
+  option.unwrap_or(option.map(network.joining_on(network_chosen_id()), fn(j) j == name end), false)
 end
 
 --- Starts a join of `name` with the password (`""` for an open network). The answer of this join is the one that counts
@@ -729,21 +1198,21 @@ fn network_start_join(name: string, password: string)
   network_join_n = network_join_n + 1
   let n = network_join_n
   network_password_close()
-  network.join(name, password, fn(r) network_joined(n, name, r) end)
+  network.join_on(network_chosen_id(), name, password, fn(r) network_joined(n, name, r) end)
 end
 
 --- The answer of a join: a password failure opens the line again, below its text; another refusal goes to the panel. A
 --- join that was cancelled or replaced is ignored, even when its answer ("join cancelled") comes late.
-fn network_joined(n: int, name: string, r: Result[(), string])
+fn network_joined(n: int, name: string, r: Result[(), network.Problem])
   if n == network_join_n then
     match r
       Ok(_) => ()
-      Err(text) => if about_password(text) then
+      Err(p) => if is_password(p) then
         network_join = name
         network_note_name = name
-        network_note = text
+        network_note = p.text
       else
-        control_result(r)
+        network_result(r)
       end
     end
   end
@@ -757,7 +1226,61 @@ end
 
 --- Connect: the password is handed to `join` when it has the length the network takes; else nothing happens.
 fn network_join_connect(net: network.Network)
-  if network_password_fits(net) then network_start_join(net.name, network_password) end
+  if net.enterprise then
+    if network_login_fits() then network_start_enterprise(net.name) end
+  elseif network_password_fits(net) then
+    network_start_join(net.name, network_password)
+  end
+end
+
+--- The login that the line of an enterprise network holds: the user name and the password typed (#327).
+fn network_login(): network.Login
+  {network.login with user = network_user, password = network_password}
+end
+
+--- The warnings of the login, one line: each warning, then the next after a full stop (#327).
+fn login_warning_text(): string
+  array.fold(network.login_warnings(network_login()), "", fn(acc, w) if acc == "" then w else "{acc}. {w}" end end)
+end
+
+fn network_login_fits(): bool
+  len(network.login_problems(network_login())) == 0
+end
+
+--- Whether the line of `net` can join: a login whose fields fit (enterprise), or a password that fits (the others).
+fn network_line_fits(net: network.Network): bool
+  if net.enterprise then network_login_fits() else network_password_fits(net) end
+end
+
+--- Starts an enterprise join of `name` with the login of its line. The password is handed over and cleared here, and the line closes;
+--- the user name stays, so that a wrong password, which opens the line again, asks for the password only.
+fn network_start_enterprise(name: string)
+  network_join_n = network_join_n + 1
+  let n = network_join_n
+  let login = network_login()
+  let user = network_user
+  network_password_close()
+  network_user = user
+  network.join_enterprise(network_chosen_id(), name, login, fn(r) network_joined(n, name, r) end)
+end
+
+--- Joins a hidden network with the name and the password of its row (#327); the password is cleared as the join is sent, and the
+--- name once NetworkManager took it. A second press meanwhile does nothing: without the password it would join an open network.
+fn network_hidden_connect()
+  let name = network_hidden_name
+  if not network_joining_is(name) then
+    let security = if network_hidden_password == "" then network.NoPassword else network.WpaPassword(network_hidden_password) end
+    control_problem = ""
+    network_hidden_password = ""
+    network.join_hidden(network_chosen_id(), name, security, fn(r) network_hidden_answered(name, r) end)
+  end
+end
+
+fn network_hidden_answered(name: string, r: Result[(), network.Problem])
+  match r
+    Ok(_) => if network_hidden_name == name then network_hidden_name = "" end
+    Err(_) => network_result(r)
+  end
 end
 
 --- Closes the password line, for its Cancel and Escape: the one of a click, else the one of a failure with its problem. A
@@ -770,7 +1293,7 @@ end
 --- Cancel of a running join: it is undone and its answer is ignored. The password line of another network stays.
 fn network_join_cancel()
   network_join_n = network_join_n + 1
-  network.cancel_join()
+  network.cancel_join_on(network_chosen_id())
 end
 
 --- Disconnects the Wi-Fi network; the line of buttons closes.
@@ -778,7 +1301,7 @@ fn network_disconnect()
   network_more = ""
   control_clear_ask()
   control_problem = ""
-  network.disconnect(control_result)
+  network.disconnect_on(network_chosen_id(), network_result)
 end
 
 --- Forgets a known network: the first click asks, the second deletes its saved connections.
@@ -786,7 +1309,7 @@ fn network_forget(name: string)
   control_problem = ""
   if control_question("forget:{name}") then
     network_more = ""
-    network.forget(name, control_result)
+    network.forget(name, network_result)
   end
 end
 
@@ -794,13 +1317,13 @@ end
 fn network_set_vpn(v: network.Vpn)
   control_clear_ask()
   control_problem = ""
-  network.set_vpn(v.id, not (v.on or v.joining), control_result)
+  network.set_vpn(v.id, not (v.on or v.joining), network_result)
 end
 
 --- The problem of the last network action, when it belongs to the name `name` (a network or a VPN); else "".
 fn network_problem_text(name: string): string
-  match network.problem()
-    Some(p) => if p.subject == name then p.text else "" end
+  match network_issue_here()
+    Some(i) => if i.subject == name then i.problem.text else "" end
     None => ""
   end
 end
@@ -813,8 +1336,8 @@ end
 
 --- The problem of the last network action when its row is gone (out of range, or no longer saved): "{name}: {text}", else "".
 fn network_orphan(nets: [network.Network], vpns: [network.Vpn]): string
-  match network.problem()
-    Some(p) => if network_listed(p.subject, nets, vpns) then "" else "{p.subject}: {p.text}" end
+  match network_issue_here()
+    Some(i) => if network_listed(i.subject, nets, vpns) then "" else "{i.subject}: {i.problem.text}" end
     None => ""
   end
 end
@@ -824,6 +1347,720 @@ fn network_presence(present: bool)
   if not present and control_page == "network" then
     control_go("")
   end
+end
+
+--- The chosen adapter (#323): the one a click on its line chose, else the first Wi-Fi adapter; None without one.
+fn network_chosen_adapter(): Option[network.Adapter]
+  let mine = array.filter(network.adapters(), fn(a) a.id == network_chosen end)
+  if len(mine) > 0 then Some(mine[0]) else array.first(array.filter(network.adapters(), fn(a) a.wifi end)) end
+end
+
+--- The id of the chosen adapter (`""` for none).
+fn network_chosen_id(): string
+  option.unwrap_or(option.map(network_chosen_adapter(), fn(a) a.id end), "")
+end
+
+--- Whether the chosen adapter is a cable: the page then shows it, not a list of networks. Only a click chooses a cable.
+fn network_cable_shown(): bool
+  match network_chosen_adapter()
+    Some(a) => not a.wifi
+    None => false
+  end
+end
+
+--- Whether an adapter is connected.
+fn network_connected(a: network.Adapter): bool
+  match a.status
+    network.Connected => true
+    _ => false
+  end
+end
+
+--- Whether the chosen adapter is connected (its Disconnect shows then).
+fn network_cable_connected(): bool
+  match network_chosen_adapter()
+    Some(a) => network_connected(a)
+    None => false
+  end
+end
+
+--- The networks of the chosen Wi-Fi adapter (none for a cable or without one).
+fn network_nets(): [network.Network]
+  match network_chosen_adapter()
+    Some(a) => if a.wifi then network.networks_on(a.id) else [] end
+    None => []
+  end
+end
+
+--- The adapters that get a line: those whose name is read. Before that a line would have an empty name and an id twice.
+fn network_named(): [network.Adapter]
+  array.filter(network.adapters(), fn(a) a.name != "" end)
+end
+
+--- Whether the page lists a line per adapter: two or more adapters (#323).
+fn network_many(): bool
+  len(network_named()) > 1
+end
+
+--- Chooses the adapter of a line: its networks are listed; the open line, the open details and a password line close.
+fn network_choose(id: string)
+  network_chosen = id
+  network_more = ""
+  network_details = false
+  network_dns_close()
+  network_password_close()
+end
+
+--- The issue of the last network action, when it is about the chosen adapter or a VPN: an issue is shown only on its adapter.
+fn network_issue_here(): Option[network.Issue]
+  match network.issue()
+    Some(i) => if i.adapter == "" or i.adapter == network_chosen_id() then Some(i) else None end
+    None => None
+  end
+end
+
+--- The status of an adapter as a word.
+fn network_status_text(s: network.AdapterStatus): string
+  match s
+    network.Unmanaged => "Unmanaged"
+    network.Unavailable => "Unavailable"
+    network.Idle => "Idle"
+    network.Connecting => "Connecting"
+    network.Connected => "Connected"
+  end
+end
+
+--- The adapter of the details: the chosen one, else (a computer without Wi-Fi) the first connected one.
+fn network_details_adapter(): Option[network.Adapter]
+  option.or_else(network_chosen_adapter(), fn() array.find(network.adapters(), network_connected) end)
+end
+
+--- The details of the chosen adapter, when it is connected: none otherwise (#323).
+fn network_details_list(): [network.Details]
+  match network_details_adapter()
+    Some(a) => if network_connected(a) then option.unwrap_or(option.map(network.details(a.id), fn(d)[d] end), []) else [] end
+    None => []
+  end
+end
+
+--- The details to show now: those of the chosen adapter, while the details are open.
+fn network_detail_rows(): [network.Details]
+  if network_details then network_details_list() else [] end
+end
+
+--- One value list of a detail: a text, or none.
+fn one_value(o: Option[string]): [string]
+  option.unwrap_or(option.map(o, fn(t)[t] end), [])
+end
+
+--- An adapter of the page, with two or more (#323): its name (bold when it is chosen; a click on the line chooses it), its kind,
+--- its status as a word, and its connection at the right.
+component NetworkAdapterLine({a})
+  derived chosen = a.id == network_chosen_id()
+  Row {
+    id = "network-adapter-{a.name}", height = pix(26), align = Center, align_self = Stretch, padding_x = 8px, gap = 8px, radius = 4px,
+    focusable = true,
+    hover = { paint = [Fill(color.lighter(theme.colors.button, 0.12))] },
+    focused = { paint = [Border(2px, theme.colors.text)] },
+    on_click = fn() network_choose(a.id) end,
+    Text { id = "network-adapter-name-{a.name}", text = a.name, size = 12px, weight = if chosen then 700 else 400 end,
+      color = theme.colors.text ~ theme.glide, max_width = pix(70), min_width = 0px, shrink = 1 },
+    Text { id = "network-adapter-kind-{a.name}", text = if a.wifi then "Wi-Fi" else "Cable" end, size = 11px,
+      color = theme.colors.quiet ~ theme.glide },
+    Box { grow = 1, height = pix(1) },
+    Text { id = "network-adapter-status-{a.name}", text = network_status_text(a.status), size = 11px,
+      color = theme.colors.quiet ~ theme.glide },
+    if a.connection != "" then
+      Text { id = "network-adapter-connection-{a.name}", text = a.connection, size = 11px, color = theme.colors.quiet ~ theme.glide,
+        max_width = pix(110), min_width = 0px, shrink = 1 }
+    end,
+  }
+end
+
+--- One line of the details: its label, and its values, one below the other when there are several (#323).
+component NetworkDetailLine({what, label, values})
+  Row { id = "network-detail-{what}-line", gap = 8px, align_self = Stretch,
+    Text { text = label, size = 12px, color = theme.colors.quiet ~ theme.glide, min_width = pix(64) },
+    if len(values) == 1 then
+      Text { id = "network-detail-{what}", text = values[0], size = 12px, color = theme.colors.text ~ theme.glide }
+    else
+      Column { id = "network-detail-{what}", gap = 2px,
+        for v in values key v do
+          Text { text = v, size = 12px, color = theme.colors.text ~ theme.glide },
+        end,
+      }
+    end,
+  }
+end
+
+--- The lines of one detail set: a line for each value that the adapter has; a missing value has no line.
+component NetworkDetailLines({d})
+  Column { gap = 4px, align_self = Stretch,
+    if len(d.addresses) > 0 then NetworkDetailLine { what = "address", label = "Address", values = d.addresses } end,
+    if len(d.gateways) > 0 then NetworkDetailLine { what = "gateway", label = "Gateway", values = d.gateways } end,
+    if len(d.dns) > 0 then NetworkDetailLine { what = "dns", label = "DNS", values = d.dns } end,
+    if option.is_some(d.speed) then
+      NetworkDetailLine { what = "speed", label = "Speed",
+        values = one_value(option.map(d.speed, fn(s) "{s} Mbit/s" end)) }
+    end,
+    if option.is_some(d.signal) then
+      NetworkDetailLine { what = "signal", label = "Signal", values = one_value(option.map(d.signal, fn(s) "{s} %" end)) }
+    end,
+    if option.is_some(d.band) then
+      NetworkDetailLine { what = "band", label = "Band", values = one_value(d.band) }
+    end,
+    if d.hardware != "" then NetworkDetailLine { what = "hardware", label = "Hardware", values = [d.hardware] } end,
+  }
+end
+
+--- The details of the chosen adapter (#323), the last part of the page: a row "Details" while it is connected, closed at first;
+--- open, the lines of its values.
+component NetworkDetails({})
+  derived all = network_details_list()
+  Column { id = "network-details", gap = 6px, align_self = Stretch,
+    if len(all) > 0 then
+      ControlButton { id = "network-details-toggle", label = "Details", w = 92, asking = false,
+        press = fn() network_details_toggle() end }
+    end,
+    Column { gap = 6px, align_self = Stretch,
+      for d in network_detail_rows() key d.hardware do
+        NetworkDetailLines { d = d },
+      end,
+    },
+    if network_details and network_dns_loaded_now() then
+      NetworkDns {},
+      NetworkSettingsRows {},
+    end,
+  }
+end
+
+--- Opening or closing the details. Opening looks at the connection again and reads its profile (the typed text stays).
+fn network_details_toggle()
+  network_details = not network_details
+  network_dns_close()
+  if network_details then
+    network_dns_sync()
+    network_dns_read(network_dns_path)
+  end
+end
+
+--- The details close, or the page changes: the problem and the note of the DNS line go.
+fn network_dns_close()
+  network_dns_problem = ""
+  network_dns_note = ""
+end
+
+--- The settings path of the connection the details show ("" without one).
+fn network_dns_path_now(): string
+  match network_details_adapter()
+    Some(a) => network.profile_on(a.id)
+    None => ""
+  end
+end
+
+--- While the details are open, a new active connection is read and the form takes its servers. The typed text is replaced only then.
+fn network_dns_sync()
+  if network_details then
+    let path = network_dns_path_now()
+    if path != network_dns_path then
+      network_dns_path = path
+      network_dns_profile = None
+      network_setting_busy = false
+      network_dns_text = ""
+      network_dns_close()
+      network_dns_read(path)
+    end
+  end
+end
+
+fn network_dns_read(path: string)
+  if path != "" then
+    network.read_profile(path, fn(r) network_dns_loaded(path, r) end)
+  end
+end
+
+fn network_dns_loaded(path: string, r: Result[network.Profile, network.Problem])
+  match r
+    Ok(p) => network_dns_show(path, p)
+    Err(e) => network_dns_failed(path, e.text)
+  end
+end
+
+--- A profile that came back for the connection shown. The form takes its servers and "Only these" only when it has none yet,
+--- so a read after a save keeps what is typed.
+fn network_dns_show(path: string, p: network.Profile)
+  if path == network_dns_path then
+    if not option.is_some(network_dns_profile) then
+      network_dns_text = network_dns_servers(p)
+      network_dns_only = p.ipv4.ignore_auto_dns
+    end
+    network_dns_profile = Some(p)
+    network_setting_busy = false
+  end
+end
+
+fn network_dns_failed(path: string, text: string)
+  if path == network_dns_path then
+    network_dns_problem = text
+    network_dns_note = ""
+    network_setting_busy = false
+  end
+end
+
+fn network_dns_done(path: string)
+  if path == network_dns_path then
+    network_dns_problem = ""
+    network_dns_note = "Takes effect at the next connect"
+  end
+  network_dns_read(path)
+end
+
+fn network_dns_loaded_now(): bool
+  option.is_some(network_dns_profile)
+end
+
+--- The servers of a profile as the form shows them: IPv4 first, then IPv6, separated by commas.
+fn network_dns_servers(p: network.Profile): string
+  array.fold(array.concat(p.ipv4.dns, p.ipv6.dns), "", fn(acc, s) if acc == "" then s else "{acc}, {s}" end end)
+end
+
+--- The family of a server of the form: the one it has in the profile; a new server is IPv6 when it has a colon.
+fn network_dns_v6(p: network.Profile, s: string): bool
+  if array.contains(p.ipv4.dns, s) then
+    false
+  elseif array.contains(p.ipv6.dns, s) then
+    true
+  else
+    str.contains(s, ":")
+  end
+end
+
+--- The profile with the servers and "Only these" of the form. The button shows the flag of IPv4; IPv6 keeps its own until the
+--- button is pressed, then both families get the same. Nothing else changes.
+fn network_dns_with(p: network.Profile, text: string, only: bool): network.Profile
+  let only6 = if only == p.ipv4.ignore_auto_dns then p.ipv6.ignore_auto_dns else only end
+  let servers = array.filter(array.map(str.split(text, ","), fn(s) str.trim(s) end), fn(s) s != "" end)
+  let v4 = array.filter(servers, fn(s) not network_dns_v6(p, s) end)
+  let v6 = array.filter(servers, fn(s) network_dns_v6(p, s) end)
+  {p with
+    ipv4 = {method = p.ipv4.method, addresses = p.ipv4.addresses, gateway = p.ipv4.gateway, dns = v4, search = p.ipv4.search,
+      routes = p.ipv4.routes, ignore_auto_dns = only, ignore_auto_routes = p.ipv4.ignore_auto_routes},
+    ipv6 = {method = p.ipv6.method, addresses = p.ipv6.addresses, gateway = p.ipv6.gateway, dns = v6, search = p.ipv6.search,
+      routes = p.ipv6.routes, ignore_auto_dns = only6, ignore_auto_routes = p.ipv6.ignore_auto_routes}}
+end
+
+--- The first fault of a DNS server, as one line; "" for none. Shown under the field while typing.
+fn network_dns_fault(p: network.Profile, text: string, only: bool): string
+  match array.find(network.check_profile(network_dns_with(p, text, only)), fn(f) str.contains(f.field, "dns") end)
+    Some(f) => f.text
+    None => ""
+  end
+end
+
+fn network_dns_fault_now(): string
+  match network_dns_profile
+    Some(p) => network_dns_fault(p, network_dns_text, network_dns_only)
+    None => ""
+  end
+end
+
+--- Why the connection cannot be changed here, as one line; "" when it can.
+fn network_dns_reason(): string
+  match network_dns_profile
+    Some(p) => access_reason(p.access)
+    None => ""
+  end
+end
+
+fn access_reason(a: network.Access): string
+  match a
+    network.ReadOnly(r) => r
+    _ => ""
+  end
+end
+
+--- Save: the form's values go to NetworkManager (`save_profile` checks them and writes them back as a whole).
+fn network_dns_save()
+  match network_dns_profile
+    Some(p) => network_dns_send(p)
+    None => network_dns_failed(network_dns_path, "")
+  end
+end
+
+--- Apply (#326): the servers are written and tried; the trial strip on the page asks to keep them, else they go back in 15 s.
+fn network_dns_apply()
+  match network_dns_profile
+    Some(p) => network_dns_try(p)
+    None => network_dns_failed(network_dns_path, "")
+  end
+end
+
+fn network_dns_try(p: network.Profile)
+  network_dns_problem = ""
+  network_dns_note = ""
+  network_trial_note = ""
+  let path = network_dns_path
+  network.try_profile(network_dns_with(p, network_dns_text, network_dns_only), fn(r) network_dns_tried(path, r) end)
+end
+
+--- A trial that ends (kept, taken back or run out) leaves the DNS line with the servers it tried: the line reads the connection
+--- again, so the form has the servers and the stamp that NetworkManager has, and the next Apply is not refused as changed (#326).
+fn network_trial_changed(open: bool)
+  if not open and network_dns_path != "" then
+    network_dns_profile = None
+    network_dns_text = ""
+    network_dns_close()
+    network_dns_read(network_dns_path)
+  end
+end
+
+fn network_dns_tried(path: string, r: Result[(), network.Problem])
+  match r
+    Ok(_) => network_dns_read(path)
+    Err(e) => network_dns_failed(path, e.text)
+  end
+end
+
+fn network_dns_send(p: network.Profile)
+  network_dns_problem = ""
+  network_dns_note = ""
+  let path = network_dns_path
+  network.save_profile(network_dns_with(p, network_dns_text, network_dns_only), fn(r) network_dns_saved(path, r) end)
+end
+
+fn network_dns_saved(path: string, r: Result[(), network.Problem])
+  match r
+    Ok(_) => network_dns_done(path)
+    Err(e) => network_dns_failed(path, e.text)
+  end
+end
+
+--- The trial of a change (#326, ADR 0122): above the page, "Keep these settings? Back in N s" with "Keep" and "Take back"; a
+--- way back that failed, or a keep that NetworkManager refused, is said under them.
+state network_trial_note: string = ""
+
+fn network_trial_text(): string
+  match network.trial()
+    Some(t) => "Keep these settings? Back in {t.left} s"
+    None => ""
+  end
+end
+
+fn network_trial_problem(): string
+  match network.trial_problem()
+    Some(p) => p.text
+    None => network_trial_note
+  end
+end
+
+fn network_trial_ended(r: Result[(), network.Problem])
+  match r
+    Ok(_) => set_trial_note("")
+    Err(e) => set_trial_note(e.text)
+  end
+end
+
+fn set_trial_note(text: string)
+  network_trial_note = text
+end
+
+component NetworkTrial({})
+  derived text = network_trial_text()
+  derived problem = network_trial_problem()
+  Column { id = "network-trial", gap = 6px, align_self = Stretch,
+    if text != "" then
+      Column { gap = 6px, align_self = Stretch,
+        Text { id = "network-trial-text", text = text, size = 12px, weight = 700, color = theme.colors.text ~ theme.glide,
+          max_width = pix(control_inner_w), min_width = 0px, shrink = 1 },
+        Row { gap = 6px, align = Center,
+          ControlButton { id = "network-trial-keep", label = "Keep", w = 92, asking = false,
+            press = fn() network.keep_trial(fn(r) network_trial_ended(r) end) end },
+          ControlButton { id = "network-trial-take-back", label = "Take back", w = 92, asking = false,
+            press = fn() network.take_back(fn(r) network_trial_ended(r) end) end },
+        },
+      },
+    end,
+    if problem != "" then
+      Text { id = "network-trial-problem", text = problem, size = 12px, color = theme.colors.urgent ~ theme.glide,
+        max_width = pix(control_inner_w), min_width = 0px, shrink = 1 }
+    end,
+  }
+end
+
+--- The two settings of the connection (#333): the change of one field is saved with the profile as it was read, so the typed DNS
+--- text is not written. "Metered" cycles through Guess, Yes and No, since it has three values.
+fn network_setting_save(p: network.Profile)
+  network_dns_problem = ""
+  network_dns_note = ""
+  let path = network_dns_path
+  network_setting_busy = true
+  network.save_profile(p, fn(r) network_dns_saved(path, r) end)
+end
+
+fn network_autoconnect_press()
+  match network_dns_profile
+    Some(p) => if not network_setting_busy then network_setting_save({p with autoconnect = not p.autoconnect}) end
+    None => network_dns_failed(network_dns_path, "")
+  end
+end
+
+fn network_metered_next(m: network.Metered): network.Metered
+  match m
+    network.Guess => network.Yes
+    network.Yes => network.No
+    network.No => network.Guess
+  end
+end
+
+fn network_metered_press()
+  match network_dns_profile
+    Some(p) => if not network_setting_busy then network_setting_save({p with metered = network_metered_next(p.metered)}) end
+    None => network_dns_failed(network_dns_path, "")
+  end
+end
+
+fn network_metered_text(m: network.Metered): string
+  match m
+    network.Guess => "Guess"
+    network.Yes => "Yes"
+    network.No => "No"
+  end
+end
+
+--- The rows "Connect automatically" (On or Off) and "Metered" of the details, shown when the connection may be changed.
+component NetworkSettingsRows({})
+  derived reason = network_dns_reason()
+  derived auto = option.unwrap_or(option.map(network_dns_profile, fn(p) p.autoconnect end), true)
+  derived metered = option.unwrap_or(option.map(network_dns_profile, fn(p) network_metered_text(p.metered) end), "Guess")
+  Column { id = "network-settings", gap = 6px, align_self = Stretch,
+    if reason == "" then
+      Row { gap = 6px, align = Center,
+        Text { id = "network-autoconnect-title", text = "Connect automatically", size = 12px, color = theme.colors.text ~ theme.glide },
+        ControlButton { id = "network-autoconnect", label = if auto then "On" else "Off" end, w = 64, asking = false,
+          press = fn() network_autoconnect_press() end },
+      },
+    end,
+    if reason == "" then
+      Row { gap = 6px, align = Center,
+        Text { id = "network-metered-title", text = "Metered", size = 12px, color = theme.colors.text ~ theme.glide },
+        ControlButton { id = "network-metered", label = metered, w = 64, asking = false,
+          press = fn() network_metered_press() end },
+      },
+    end,
+  }
+end
+
+--- The DNS line of the details (#325): the servers of the active connection, "Only these" (it ignores the servers that DHCP
+--- gives), and Save. While typing, a fault shows under the field. A connection that may not be changed shows its reason and no field.
+component NetworkDns({})
+  derived reason = network_dns_reason()
+  derived fault = network_dns_fault_now()
+  Column { id = "network-dns", gap = 6px, align_self = Stretch,
+    Text { id = "network-dns-label", text = "DNS", size = 12px, weight = 700, color = theme.colors.text ~ theme.glide },
+    if reason != "" then
+      Text { id = "network-dns-reason", text = reason, size = 12px, color = theme.colors.quiet ~ theme.glide,
+        max_width = pix(control_inner_w), min_width = 0px, shrink = 1 }
+    end,
+    if reason == "" then
+      TextField {
+        id = "network-dns-field", text = network_dns_text, placeholder = "Servers, separated by commas",
+        align_self = Stretch, grow = 1, height = pix(control_session_h), padding_x = 6px, padding_y = 6px, radius = 4px, size = 12px,
+        color = theme.colors.text, cursor_color = theme.colors.accent,
+        selection_color = color.opacity(theme.colors.accent, 0.35),
+        paint = [Fill(theme.colors.button)] ~ theme.glide,
+        focused = { paint = [Fill(color.lighter(theme.colors.button, 0.12)), Border(1px, theme.colors.accent)] },
+        on_change = fn(t) network_dns_text = t end,
+        on_submit = fn(t) network_dns_save() end,
+      }
+    end,
+    if fault != "" then
+      Text { id = "network-dns-fault", text = fault, size = 12px, color = theme.colors.urgent ~ theme.glide,
+        max_width = pix(control_inner_w), min_width = 0px, shrink = 1 }
+    end,
+    if reason == "" then
+      Row { gap = 6px, align = Center,
+        ControlButton { id = "network-dns-only", label = if network_dns_only then "* Only these" else "Only these" end, w = 120,
+          asking = false, press = fn() network_dns_only = not network_dns_only end },
+        ControlButton { id = "network-dns-apply", label = "Apply", w = 92, asking = false, press = fn() network_dns_apply() end },
+        ControlButton { id = "network-dns-save", label = "Save", w = 92, asking = false, press = fn() network_dns_save() end },
+      },
+    end,
+    if network_dns_problem != "" then
+      Text { id = "network-dns-problem", text = network_dns_problem, size = 12px, color = theme.colors.urgent ~ theme.glide,
+        max_width = pix(control_inner_w), min_width = 0px, shrink = 1 }
+    end,
+    if network_dns_note != "" then
+      Text { id = "network-dns-note", text = network_dns_note, size = 12px, color = theme.colors.quiet ~ theme.glide,
+        max_width = pix(control_inner_w), min_width = 0px, shrink = 1 }
+    end,
+  }
+end
+
+--- The Wi-Fi adapter of the hotspot row: the chosen one when it is Wi-Fi, else `""` (a cable has no hotspot row).
+fn network_hotspot_adapter(): string
+  match network_chosen_adapter()
+    Some(a) => if a.wifi then a.id else "" end
+    None => ""
+  end
+end
+
+--- Whether the row shows at all: a Wi-Fi adapter whose capabilities are read (an old fake or an unread adapter has no row).
+fn network_hotspot_shown(): bool
+  if network_hotspot_adapter() == "" then
+    false
+  else
+    match network.hotspot_ability(network_hotspot_adapter())
+      network.Unable(reason) => reason != "the adapter is not read yet"
+      _ => true
+    end
+  end
+end
+
+--- Whether a hotspot of this computer is on or starting.
+fn network_hotspot_running(): bool
+  match network.hotspot()
+    Some(h) => h.on or h.starting
+    None => false
+  end
+end
+
+--- The state of the hotspot as a word: its name when it is on, "starting" while it starts, else "off".
+fn network_hotspot_state(): string
+  match network.hotspot()
+    Some(h) => if h.starting then "starting {h.name}" elseif h.on then "on: {h.name}" else "off" end
+    None => "off"
+  end
+end
+
+--- Closes the form and forgets what it holds (the typed password too): on leaving the page, and after a close.
+fn hotspot_close()
+  hotspot_open = false
+  hotspot_pass_text = ""
+  hotspot_problem_text = ""
+end
+
+fn hotspot_toggle()
+  hotspot_open = not hotspot_open
+  hotspot_pass_text = ""
+  hotspot_problem_text = ""
+  -- A saved hotspot fills the name with its own name, so that Start takes that name again.
+  let saved_name = option.map(network.hotspot(), fn(h) h.name end)
+  if hotspot_open and option.is_some(saved_name) then
+    hotspot_name_text = option.unwrap_or(saved_name, "")
+  end
+end
+
+--- Whether a hotspot of this computer is saved (it keeps its password when the password field is empty).
+fn network_hotspot_saved(): bool
+  option.is_some(network.hotspot())
+end
+
+fn hotspot_ended()
+  hotspot_open = false
+end
+
+fn hotspot_failed(text: string)
+  hotspot_problem_text = text
+end
+
+--- The answer of a start: an accepted start closes the form; a refusal keeps its text (a cancel has none).
+fn hotspot_started(r: Result[(), network.Problem])
+  match r
+    Ok(_) => hotspot_ended()
+    Err(p) => hotspot_failed(p.text)
+  end
+end
+
+--- Starts the hotspot on the chosen Wi-Fi adapter with the typed name and password. The password field is cleared at once.
+fn hotspot_start()
+  let name = hotspot_name_text
+  let password = hotspot_pass_text
+  hotspot_pass_text = ""
+  hotspot_problem_text = ""
+  network.open_hotspot(network_hotspot_adapter(), {name = name, password = password, band = network.Any},
+    fn(r) hotspot_started(r) end)
+end
+
+fn hotspot_stopped(r: Result[(), network.Problem])
+  match r
+    Ok(_) => hotspot_ended()
+    Err(p) => hotspot_failed(p.text)
+  end
+end
+
+--- The hotspot row (#328, ADR 0121): its state, Open or Close, the reason it cannot be opened, the form (name, and the password
+--- as a secret field) with Start, and the problem of the last start or close. Nothing shows while the adapter is not read.
+component NetworkHotspot({})
+  derived shown = network_hotspot_shown()
+  derived ability = network.hotspot_ability(network_hotspot_adapter())
+  derived running = network_hotspot_running()
+  -- Derived, so that it follows the hotspot on each change and not only when `running` changes.
+  derived state_text = network_hotspot_state()
+  derived has_saved = network_hotspot_saved()
+  derived ends = match ability
+    network.EndsWifi(name) => name
+    _ => ""
+  end
+  derived reason = match ability
+    network.Unable(text) => text
+    _ => ""
+  end
+  derived able = match ability
+    network.Unable(text) => false
+    _ => true
+  end
+  Column { id = "network-hotspot", gap = 6px, align_self = Stretch,
+    if shown then
+      Row { gap = 8px, align = Center, align_self = Stretch,
+        Text { id = "network-hotspot-label", text = "Hotspot", size = 12px, weight = 700, color = theme.colors.text ~ theme.glide },
+        Text { id = "network-hotspot-state", text = state_text, size = 12px, color = theme.colors.quiet ~ theme.glide },
+        Box { grow = 1, height = pix(1) },
+        if running then
+          ControlButton { id = "network-hotspot-close", label = "Close", w = 92, asking = false,
+            press = fn() network.close_hotspot(fn(r) hotspot_stopped(r) end) end }
+        elseif able then
+          ControlButton { id = "network-hotspot-open", label = if hotspot_open then "Hide" else "Open" end, w = 92, asking = false,
+            press = fn() hotspot_toggle() end }
+        end,
+      },
+    end,
+    if shown and reason != "" then
+      Text { id = "network-hotspot-reason", text = reason, size = 12px, color = theme.colors.quiet ~ theme.glide,
+        max_width = pix(control_inner_w), min_width = 0px, shrink = 1 }
+    end,
+    if shown and hotspot_open and able then
+      Column { id = "network-hotspot-form", gap = 6px, align_self = Stretch,
+        if ends != "" then
+          Text { id = "network-hotspot-ends", text = "Ends the connection to {ends}", size = 12px,
+            color = theme.colors.quiet ~ theme.glide, max_width = pix(control_inner_w), min_width = 0px, shrink = 1 }
+        end,
+        TextField {
+          id = "network-hotspot-name", text = hotspot_name_text, placeholder = "Name",
+          align_self = Stretch, grow = 1, height = pix(control_session_h), padding_x = 6px, padding_y = 6px, radius = 4px, size = 12px,
+          color = theme.colors.text, cursor_color = theme.colors.accent,
+          selection_color = color.opacity(theme.colors.accent, 0.35),
+          paint = [Fill(theme.colors.button)] ~ theme.glide,
+          focused = { paint = [Fill(color.lighter(theme.colors.button, 0.12)), Border(1px, theme.colors.accent)] },
+          on_change = fn(t) hotspot_name_text = t end,
+        },
+        TextField {
+          id = "network-hotspot-password", text = hotspot_pass_text, placeholder = if has_saved then "Empty keeps the password" else "Password, 8 to 63 bytes" end, secret = true,
+          align_self = Stretch, grow = 1, height = pix(control_session_h), padding_x = 6px, padding_y = 6px, radius = 4px, size = 12px,
+          color = theme.colors.text, cursor_color = theme.colors.accent,
+          selection_color = color.opacity(theme.colors.accent, 0.35),
+          paint = [Fill(theme.colors.button)] ~ theme.glide,
+          focused = { paint = [Fill(color.lighter(theme.colors.button, 0.12)), Border(1px, theme.colors.accent)] },
+          on_change = fn(t) hotspot_pass_text = t end,
+          on_submit = fn(t) hotspot_start() end,
+        },
+        ControlButton { id = "network-hotspot-start", label = "Start", w = 92, asking = false, press = fn() hotspot_start() end },
+      },
+    end,
+    if shown and hotspot_problem_text != "" then
+      Text { id = "network-hotspot-problem", text = hotspot_problem_text, size = 12px, color = theme.colors.urgent ~ theme.glide,
+        max_width = pix(control_inner_w), min_width = 0px, shrink = 1 }
+    end,
+  }
 end
 
 --- The bars of a network row: four Wi-Fi bars, `bars` of them filled.
@@ -847,6 +2084,17 @@ end
 component JoinLine({net})
   Row {
     id = "network-join-{net.name}", gap = 6px, align = Center, padding_left = 8px, align_self = Stretch,
+    if net.enterprise then
+      TextField {
+        id = "network-user", text = network_user, placeholder = "User name",
+        grow = 1, height = pix(control_session_h), padding_x = 6px, padding_y = 6px, radius = 4px, size = 12px,
+        color = theme.colors.text, cursor_color = theme.colors.accent,
+        selection_color = color.opacity(theme.colors.accent, 0.35),
+        paint = [Fill(theme.colors.button)] ~ theme.glide,
+        focused = { paint = [Fill(color.lighter(theme.colors.button, 0.12)), Border(1px, theme.colors.accent)] },
+        on_change = fn(t) network_user = t end,
+      },
+    end,
     TextField {
       id = "network-password", text = network_password, placeholder = "Password", secret = true, autofocus = true,
       grow = 1, height = pix(control_session_h), padding_x = 6px, padding_y = 6px, radius = 4px, size = 12px,
@@ -857,12 +2105,42 @@ component JoinLine({net})
       on_change = fn(t) network_password = t end,
       on_submit = fn(t) network_join_connect(net) end,
     },
-    Box { opacity = if network_password_fits(net) then 1.0 else 0.5 end ~ theme.glide,
+    Box { opacity = if network_line_fits(net) then 1.0 else 0.5 end ~ theme.glide,
       ControlButton { id = "network-join-connect", label = "Connect", w = 74, asking = false,
         press = fn() network_join_connect(net) end },
     },
     ControlButton { id = "network-join-cancel", label = "Cancel", w = 74, asking = false,
       press = fn() network_line_close() end },
+  }
+end
+
+--- The row "Hidden network" (#327): a name and a password for a network that does not send its name. The password is cleared on the join.
+component HiddenNetwork({})
+  Column { id = "network-hidden", gap = 4px, align_self = Stretch,
+    Text { text = "Hidden network", size = 12px, weight = 700, color = theme.colors.quiet ~ theme.glide },
+    Row { gap = 6px, align = Center,
+      TextField {
+        id = "network-hidden-name", text = network_hidden_name, placeholder = "Name",
+        grow = 1, height = pix(control_session_h), padding_x = 6px, padding_y = 6px, radius = 4px, size = 12px,
+        color = theme.colors.text, cursor_color = theme.colors.accent,
+        selection_color = color.opacity(theme.colors.accent, 0.35),
+        paint = [Fill(theme.colors.button)] ~ theme.glide,
+        focused = { paint = [Fill(color.lighter(theme.colors.button, 0.12)), Border(1px, theme.colors.accent)] },
+        on_change = fn(t) network_hidden_name = t end,
+      },
+      TextField {
+        id = "network-hidden-password", text = network_hidden_password, placeholder = "Password", secret = true,
+        grow = 1, height = pix(control_session_h), padding_x = 6px, padding_y = 6px, radius = 4px, size = 12px,
+        color = theme.colors.text, cursor_color = theme.colors.accent,
+        selection_color = color.opacity(theme.colors.accent, 0.35),
+        paint = [Fill(theme.colors.button)] ~ theme.glide,
+        focused = { paint = [Fill(color.lighter(theme.colors.button, 0.12)), Border(1px, theme.colors.accent)] },
+        on_change = fn(t) network_hidden_password = t end,
+        on_submit = fn(t) network_hidden_connect() end,
+      },
+      ControlButton { id = "network-hidden-connect", label = "Join", w = 74, asking = false,
+        press = fn() network_hidden_connect() end },
+    },
   }
 end
 
@@ -897,7 +2175,7 @@ component NetworkRow({net})
   derived joining_here = network_joining_is(net.name)
   derived line_open = not net.known and not net.connected and join_open(net.name)
   derived problem = if network_note_name == net.name and network_note != "" then network_note else network_problem_text(net.name) end
-  derived shown = if net.connected then "Connected" elseif net.joining or joining_here then "Joining" elseif not net.supported and not net.known then "Not supported" else "" end
+  derived shown = if net.connected then "Connected" elseif net.joining or joining_here then "Joining" elseif not net.supported and not net.enterprise and not net.known then "Not supported" else "" end
   Column { align_self = Stretch, gap = 2px,
     Row {
       id = "network-row-{net.name}", height = pix(26), align = Center, align_self = Stretch, padding_x = 8px, gap = 8px, radius = 4px,
@@ -930,6 +2208,10 @@ component NetworkRow({net})
     if more_open then NetworkLine { net = net } end,
     if joining_here then JoiningLine { net = net } end,
     if line_open and not joining_here then JoinLine { net = net } end,
+    if line_open and not joining_here and net.enterprise then
+      Text { id = "network-warning-{net.name}", text = login_warning_text(), size = 12px, color = theme.colors.quiet ~ theme.glide,
+        max_width = pix(control_inner_w), min_width = 0px, shrink = 1, padding_left = 8px },
+    end,
     if problem != "" then
       Text { id = "network-problem", text = problem, size = 12px, color = theme.colors.urgent ~ theme.glide,
         max_width = pix(control_inner_w), min_width = 0px, shrink = 1 }
@@ -961,20 +2243,216 @@ component VpnRow({vpn})
   }
 end
 
+--- The question of a password that NetworkManager asks (#324), at the top of the page: its subject, the server's message, "The
+--- password was wrong" after a wrong one, a secret field per value with its label, the choice, Connect and Cancel. Enter
+--- connects; Escape refuses (`control_key`).
+component NetworkQuestion({q})
+  Column { id = "network-question", gap = 6px, align_self = Stretch,
+    Text { id = "network-question-subject", text = q.subject, size = 12px, weight = 700,
+      color = theme.colors.text ~ theme.glide, max_width = pix(control_inner_w), min_width = 0px, shrink = 1 },
+    if q.message != "" then
+      Text { id = "network-question-message", text = q.message, size = 12px, color = theme.colors.text ~ theme.glide,
+        max_width = pix(control_inner_w), min_width = 0px, shrink = 1 }
+    end,
+    if q.again then
+      Text { id = "network-question-again", text = "The password was wrong", size = 12px, color = theme.colors.urgent ~ theme.glide }
+    end,
+    for r in array.map(array.enumerate(q.fields), field_row) key r.n do
+      QuestionField { q = q, n = r.n, f = r.f },
+    end,
+    if question_problem != "" then
+      Text { id = "network-question-problem", text = question_problem, size = 12px, color = theme.colors.urgent ~ theme.glide,
+        max_width = pix(control_inner_w), min_width = 0px, shrink = 1 }
+    end,
+    Row { gap = 6px, align = Center,
+      ControlButton { id = "network-question-save", label = if question_save then "* Save" else "Save" end, w = 92,
+        asking = false, press = fn() question_save = true end },
+      ControlButton { id = "network-question-ask", label = if question_save then "Ask every time" else "* Ask every time" end,
+        w = 120, asking = false, press = fn() question_save = false end },
+    },
+    Row { gap = 6px, align = Center,
+      ControlButton { id = "network-question-connect", label = "Connect", w = 92, asking = false,
+        press = fn() network_question_connect(q) end },
+      ControlButton { id = "network-question-cancel", label = "Cancel", w = 92, asking = false,
+        press = fn() network_question_refuse_id(q.id) end },
+    },
+  }
+end
+
+--- One field of the question: its label, and a secret field (dots on the screen) that holds the value `n` of the question.
+component QuestionField({q, n, f})
+  Column { gap = 4px, align_self = Stretch,
+    Text { id = "network-question-label-{n}", text = f.label, size = 12px, color = theme.colors.text ~ theme.glide },
+    TextField {
+      id = "network-question-field-{n}", text = option.unwrap_or(array.get(question_values, n), ""), placeholder = f.label,
+      secret = true, autofocus = n == 0, align_self = Stretch,
+      grow = 1, height = pix(control_session_h), padding_x = 6px, padding_y = 6px, radius = 4px, size = 12px,
+      color = theme.colors.text, cursor_color = theme.colors.accent,
+      selection_color = color.opacity(theme.colors.accent, 0.35),
+      paint = [Fill(theme.colors.button)] ~ theme.glide,
+      focused = { paint = [Fill(color.lighter(theme.colors.button, 0.12)), Border(1px, theme.colors.accent)] },
+      on_change = fn(t) question_values = array.set(question_values, n, t) end,
+      on_submit = fn(t) network_question_connect(q) end,
+    },
+  }
+end
+
+--- A field of the question with its number (the `n` of the values of the question).
+fn field_row(p: (int, network.Field)): {n: int, f: network.Field}
+  let (n, f) = p
+  {n = n, f = f}
+end
+
+--- The open question of a password, as a list for the page (empty when none is open).
+fn network_asked(): [network.Question]
+  option.unwrap_or(option.map(network.question(), fn(q)[q] end), [])
+end
+
+--- The id of the open question, 0 when none is open.
+fn network_question_id(): int
+  option.unwrap_or(option.map(network.question(), fn(q) q.id end), 0)
+end
+
+--- A question that NetworkManager asks: the panel opens on the network page of its output (or goes to that page when it is
+--- open already). Without an output nothing opens, and the question waits for its end.
+fn network_question_show(q: network.Question)
+  question_values = array.repeat("", len(q.fields))
+  question_problem = ""
+  question_save = q.saves
+  if option.is_some(control_open_on) then
+    control_go("network")
+  else
+    control_open_page(control_default_output(), "network")
+  end
+end
+
+--- The question has ended from outside (its id is 0 now): the typed values go.
+fn network_question_gone(id: int)
+  if id == 0 then network_question_ends() end
+end
+
+--- The typed values and the problem go with the question.
+fn network_question_ends()
+  question_values = []
+  question_problem = ""
+end
+
+fn network_question_problem_set(text: string)
+  question_problem = text
+end
+
+--- The answer of the dialog: NetworkManager gets the values with the choice. A problem stays on the question.
+fn network_question_connect(q: network.Question)
+  let keep = if question_save then network.Save else network.AskEachTime end
+  network.answer(q.id, question_values, keep, fn(r) network_question_result(r) end)
+end
+
+fn network_question_result(r: Result[(), network.Problem])
+  match r
+    Ok(_) => network_question_ends()
+    Err(p) => network_question_problem_set(p.text)
+  end
+end
+
+--- Refuses the question `id`: the typed values go first, then NetworkManager gets `UserCanceled`.
+fn network_question_refuse_id(id: int)
+  network_question_ends()
+  network.refuse(id)
+end
+
+--- Refuses the open question, if there is one (closing the panel, leaving the page, Escape).
+fn network_question_refuse()
+  match network.question()
+    Some(q) => network_question_refuse_id(q.id)
+    None => network_question_ends()
+  end
+end
+
+--- The name of a VPN connection from its file: the file's name without `.ovpn` or `.conf`.
+fn vpn_import_name(path: string): string
+  let file = option.unwrap_or(array.last(str.split(path, "/")), "")
+  if str.ends_with(file, ".ovpn") or str.ends_with(file, ".conf") then str.slice(file, 0, str.len(file) - 5) else file end
+end
+
+--- Starts the import of the typed path. While one runs, nothing more happens.
+fn vpn_import_start()
+  if not vpn_importing then
+    vpn_importing = true
+    vpn_import_text = ""
+    let path = vpn_path_text
+    network.import_vpn(path, fn(r) vpn_import_done(path, r) end)
+  end
+end
+
+fn vpn_import_done(path: string, r: Result[string, network.Problem])
+  vpn_importing = false
+  match r
+    Ok(_) => vpn_import_shown("Imported {vpn_import_name(path)}")
+    Err(p) => vpn_import_refused(p)
+  end
+end
+
+fn vpn_import_shown(text: string)
+  vpn_import_text = text
+end
+
+--- A refused import shows its text, except a cancel (another change of connections ended it: nothing to show).
+fn vpn_import_refused(p: network.Problem)
+  match p.kind
+    network.Canceled => ()
+    _ => vpn_import_shown(p.text)
+  end
+end
+
+--- The row "Import a VPN" under the VPNs (#329): a path field and "Import" (it reads "Importing" while one runs); the fault, or
+--- "Imported NAME", below.
+component VpnImport({})
+  derived busy = vpn_importing
+  Column { id = "network-vpn-import", gap = 6px, align_self = Stretch,
+    Text { id = "network-vpn-import-title", text = "Import a VPN", size = 12px, weight = 700, color = theme.colors.quiet ~ theme.glide },
+    Row { gap = 6px, align = Center,
+      TextField {
+        id = "network-vpn-path", text = vpn_path_text, placeholder = "Path of a .ovpn or .conf file",
+        align_self = Stretch, grow = 1, height = pix(control_session_h), padding_x = 6px, padding_y = 6px, radius = 4px, size = 12px,
+        color = theme.colors.text, cursor_color = theme.colors.accent,
+        selection_color = color.opacity(theme.colors.accent, 0.35),
+        paint = [Fill(theme.colors.button)] ~ theme.glide,
+        focused = { paint = [Fill(color.lighter(theme.colors.button, 0.12)), Border(1px, theme.colors.accent)] },
+        on_change = fn(t) vpn_path_text = t end,
+        on_submit = fn(t) vpn_import_start() end,
+      },
+      ControlButton { id = "network-vpn-import-button", label = if busy then "Importing" else "Import" end, w = 92,
+        asking = false, press = fn() vpn_import_start() end },
+    },
+    if vpn_import_text != "" then
+      Text { id = "network-vpn-import-text", text = vpn_import_text, size = 12px, color = theme.colors.text ~ theme.glide,
+        max_width = pix(control_inner_w), min_width = 0px, shrink = 1 }
+    end,
+  }
+end
+
 --- The page of the networks (#301): the header with the Wi-Fi switch at its right, then the list of the networks, or the reason
 --- there is none, and the VPNs when there are any.
 component ControlNetwork({})
   derived has_wifi = network.has_wifi()
   derived blocked = network.wifi_blocked()
   derived wifi_on = network.wifi_on()
-  derived nets = network.networks()
+  derived nets = network_nets()
   derived vpns = network.vpns()
+  derived many = network_many()
+  derived cable = network_cable_shown()
+  derived cable_on = network_cable_connected()
   derived hover_fill = if wifi_on then color.lighter(theme.colors.accent, 0.12) else color.lighter(theme.colors.button, 0.12) end
   derived orphan = network_orphan(nets, vpns)
+  derived trial_open = network_trial_text() != "" or network_trial_problem() != ""
   Column { id = "control-page-network", gap = 10px, align_self = Stretch,
     starting = { opacity = 0.0, translate_x = 24px },
     exiting = { opacity = 0.0, translate_x = 24px },
     translate_x = 0px ~ Ease(180ms), opacity = 1.0 ~ Ease(180ms),
+    if trial_open then NetworkTrial {} end,
+    for q in network_asked() key q.id do
+      NetworkQuestion { q = q },
+    end,
     Row { align_self = Stretch, justify = Between, align = Center,
       ControlHeader { title = "Network" },
       if has_wifi then
@@ -990,7 +2468,23 @@ component ControlNetwork({})
         }
       end,
     },
-    if not has_wifi then
+    if many then
+      Column { id = "network-adapters", gap = 4px, align_self = Stretch,
+        for a in network_named() key a.id do
+          NetworkAdapterLine { a = a },
+        end,
+      }
+    end,
+    if cable then
+      Row { id = "network-cable", gap = 8px, align = Center, align_self = Stretch,
+        Text { id = "network-cable-state", text = if cable_on then "Connected" else "Not connected" end, size = 12px,
+          color = theme.colors.text ~ theme.glide },
+        if cable_on then
+          ControlButton { id = "network-disconnect-cable", label = "Disconnect", w = 92, asking = false,
+            press = fn() network_disconnect() end }
+        end,
+      }
+    elseif not has_wifi then
       Text { id = "network-none", text = "No Wi-Fi adapter", size = 12px, color = theme.colors.text ~ theme.glide }
     elseif blocked then
       Text { id = "network-blocked", text = "Blocked by a switch", size = 12px, color = theme.colors.text ~ theme.glide }
@@ -1022,6 +2516,10 @@ component ControlNetwork({})
       Text { id = "network-orphan", text = orphan, size = 12px, color = theme.colors.urgent ~ theme.glide,
         max_width = pix(control_inner_w), min_width = 0px, shrink = 1 }
     end,
+    NetworkDetails {},
+    NetworkHotspot {},
+    if has_wifi then HiddenNetwork {} end,
+    VpnImport {},
   }
 end
 
@@ -1029,10 +2527,12 @@ end
 --- right "Connected" or "Connecting". A click connects it when it is not connected; the "..." opens its line of buttons; the
 --- problem of its last action is shown below it.
 component BluetoothRow({dev})
-  derived rid = last_segment(dev.path)
-  derived more_open = bluetooth_more == dev.path
-  derived problem = bluetooth_problem_for(dev.path)
-  derived shown = if dev.connected then "Connected" elseif dev.busy then "Connecting" else "" end
+  derived rid = last_segment(dev.id)
+  derived more_open = bluetooth_more == dev.id
+  derived problem = bluetooth_problem_for(dev.id)
+  derived shown = if dev.blocked then "Blocked" elseif dev.connected then "Connected" elseif dev.busy then "Connecting" else "" end
+  derived detail_open = bluetooth_detail_of == dev.id
+  derived many = bluetooth_many()
   derived battery = option.unwrap_or(option.map(dev.battery, fn(p) "{p} %" end), "")
   Column { align_self = Stretch, gap = 2px,
     Row {
@@ -1043,6 +2543,9 @@ component BluetoothRow({dev})
       on_click = fn() bluetooth_pick(dev) end,
       Text { id = "bluetooth-name-{rid}", text = dev.name, size = 12px, weight = if dev.connected then 700 else 400 end,
         color = theme.colors.text ~ theme.glide, max_width = pix(170), min_width = 0px, shrink = 1 },
+      if many then
+        Text { id = "bluetooth-via-{rid}", text = bluetooth_adapter_name(dev.adapter), size = 11px, color = theme.colors.quiet ~ theme.glide }
+      end,
       Box { grow = 1, height = pix(1) },
       if battery != "" then
         Text { id = "bluetooth-battery-{rid}", text = battery, size = 11px, color = theme.colors.quiet ~ theme.glide }
@@ -1057,11 +2560,12 @@ component BluetoothRow({dev})
         paint = [Fill(theme.colors.button)] ~ theme.glide,
         hover = { paint = [Fill(color.lighter(theme.colors.button, 0.12))] },
         focused = { paint = [Border(2px, theme.colors.text)] },
-        on_click = fn() bluetooth_more_toggle(dev.path) end,
+        on_click = fn() bluetooth_more_toggle(dev.id) end,
         Text { id = "bluetooth-more-{rid}-label", text = "…", size = 12px, color = theme.colors.text ~ theme.glide },
       },
     },
     if more_open then BluetoothLine { dev = dev } end,
+    if detail_open then BluetoothDetail { dev = dev } end,
     if problem != "" then
       Text { id = "bluetooth-problem-{rid}", text = problem, size = 12px, color = theme.colors.urgent ~ theme.glide,
         max_width = pix(control_inner_w), min_width = 0px, shrink = 1 }
@@ -1069,30 +2573,72 @@ component BluetoothRow({dev})
   }
 end
 
---- The line below a known device: Disconnect (when it is connected) or Connect, and Remove, which asks first.
+--- The line below a device: Disconnect (when it is connected) or Connect (not for a blocked one), Remove (for a paired one, which
+--- asks first), and Details, which opens the detail part (#321).
 component BluetoothLine({dev})
-  derived rid = last_segment(dev.path)
-  derived asking = control_ask == "remove:{dev.path}"
+  derived rid = last_segment(dev.id)
+  derived asking = control_ask == "remove:{dev.id}"
   Row {
     id = "bluetooth-line-{rid}", gap = 6px, align = Center, padding_left = 8px, align_self = Stretch,
-    if dev.connected then
-      ControlButton { id = "bluetooth-disconnect-{rid}", label = "Disconnect", w = 92, asking = false,
-        press = fn() bluetooth_disconnect(dev.path) end }
-    else
-      ControlButton { id = "bluetooth-connect-{rid}", label = "Connect", w = 92, asking = false,
-        press = fn() bluetooth_connect(dev.path) end }
+    if not dev.blocked then
+      if dev.connected then
+        ControlButton { id = "bluetooth-disconnect-{rid}", label = "Disconnect", w = 92, asking = false,
+          press = fn() bluetooth_disconnect(dev.id) end }
+      else
+        ControlButton { id = "bluetooth-connect-{rid}", label = "Connect", w = 92, asking = false,
+          press = fn() bluetooth_connect(dev.id) end }
+      end
     end,
-    ControlButton { id = "bluetooth-remove-{rid}", label = if asking then "Sure?" else "Remove" end, w = 74, asking = asking,
-      press = fn() bluetooth_remove(dev.path) end },
+    if dev.known then
+      ControlButton { id = "bluetooth-remove-{rid}", label = if asking then "Sure?" else "Remove" end, w = 74, asking = asking,
+        press = fn() bluetooth_remove(dev.id) end }
+    end,
+    ControlButton { id = "bluetooth-details-{rid}", label = "Details", w = 74, asking = false,
+      press = fn() bluetooth_details(dev.id) end },
+  }
+end
+
+--- The detail part of a device, below its line (#321): its kind, its address, its battery when BlueZ reports one, Trusted as a
+--- switch (a paired device only), and Block or Unblock. A device that is not paired has only Unblock. Close shuts the part.
+component BluetoothDetail({dev})
+  derived rid = last_segment(dev.id)
+  derived battery = option.unwrap_or(option.map(dev.battery, fn(p) "Battery: {p} %" end), "")
+  Column { id = "bluetooth-detail-{rid}", gap = 6px, align_self = Stretch, padding_left = 8px,
+    Text { id = "bluetooth-kind-{rid}", text = "Kind: {dev.kind}", size = 12px, color = theme.colors.text ~ theme.glide },
+    Text { id = "bluetooth-address-{rid}", text = "Address: {dev.address}", size = 12px, color = theme.colors.text ~ theme.glide },
+    if battery != "" then
+      Text { id = "bluetooth-detail-battery-{rid}", text = battery, size = 12px, color = theme.colors.text ~ theme.glide }
+    end,
+    if dev.known then
+      Row { gap = 6px, align = Center,
+        Text { text = "Trusted", size = 12px, color = theme.colors.text ~ theme.glide },
+        Box {
+          id = "bluetooth-trusted-{rid}", width = pix(44), height = pix(22), radius = 4px, justify = Center, align = Center,
+          focusable = true,
+          paint = [Fill(if dev.trusted then theme.colors.accent else theme.colors.button end)] ~ theme.glide,
+          hover = { paint = [Fill(color.lighter(if dev.trusted then theme.colors.accent else theme.colors.button end, 0.12))] },
+          on_click = fn() bluetooth_set_trusted(dev.id, not dev.trusted) end,
+          Text { id = "bluetooth-trusted-{rid}-label", text = if dev.trusted then "On" else "Off" end, size = 12px,
+            color = if dev.trusted then theme.colors.on_accent else theme.colors.text end ~ theme.glide },
+        },
+      },
+    end,
+    Row { gap = 6px, align = Center,
+      ControlButton { id = "bluetooth-block-{rid}", label = if dev.blocked then "Unblock" else "Block" end, w = 92, asking = false,
+        press = fn() bluetooth_set_blocked(dev.id, not dev.blocked) end },
+      ControlButton { id = "bluetooth-detail-close-{rid}", label = "Close", w = 74, asking = false,
+        press = fn() bluetooth_details_close() end },
+    },
   }
 end
 
 --- A new device of the search: its name, quiet. A click pairs it (#305): "Pairing" at its right while it is ours, the block of
 --- the pairing below it, and the problem of its last action under that.
 component BluetoothFound({dev})
-  derived rid = last_segment(dev.path)
-  derived mine = pairing_is(dev.path)
-  derived problem = bluetooth_problem_for(dev.path)
+  derived rid = last_segment(dev.id)
+  derived mine = pairing_is(dev.id)
+  derived problem = bluetooth_problem_for(dev.id)
+  derived signal = option.unwrap_or(option.map(dev.signal, fn(s) "{s} dBm" end), "")
   Column { align_self = Stretch, gap = 2px,
     Row {
       id = "bluetooth-found-{rid}", height = pix(26), align = Center, align_self = Stretch, padding_x = 8px, gap = 8px, radius = 4px,
@@ -1103,6 +2649,9 @@ component BluetoothFound({dev})
       Text { id = "bluetooth-found-name-{rid}", text = dev.name, size = 12px, color = theme.colors.quiet ~ theme.glide,
         max_width = pix(170), min_width = 0px, shrink = 1 },
       Box { grow = 1, height = pix(1) },
+      if signal != "" then
+        Text { id = "bluetooth-signal-{rid}", text = signal, size = 11px, color = theme.colors.quiet ~ theme.glide }
+      end,
       if mine then
         Text { id = "bluetooth-state-{rid}", text = "Pairing", size = 11px, color = theme.colors.quiet ~ theme.glide }
       end,
@@ -1115,14 +2664,80 @@ component BluetoothFound({dev})
   }
 end
 
+--- The field of a code that the user types (#322): not a secret (the user compares it with the device). Return and Pair send
+--- it to `enter`; a refusal stays below the field, with the text.
+component TypeLine({input_id, pair_id, problem_id, hint})
+  Column { gap = 6px, align_self = Stretch,
+    Text { text = hint, size = 12px, color = theme.colors.text ~ theme.glide },
+    Row { gap = 6px, align = Center, align_self = Stretch,
+      TextField {
+        id = input_id, text = bluetooth_typed, placeholder = "Code", autofocus = true,
+        grow = 1, height = pix(control_session_h), padding_x = 6px, padding_y = 6px, radius = 4px, size = 12px,
+        color = theme.colors.text, cursor_color = theme.colors.accent,
+        selection_color = color.opacity(theme.colors.accent, 0.35),
+        paint = [Fill(theme.colors.button)] ~ theme.glide,
+        focused = { paint = [Fill(color.lighter(theme.colors.button, 0.12)), Border(1px, theme.colors.accent)] },
+        on_change = fn(t) bluetooth_typed = t end,
+        on_submit = fn(t) bluetooth_enter() end,
+      },
+      ControlButton { id = pair_id, label = "Pair", w = 74, asking = false, press = fn() bluetooth_enter() end },
+    },
+    if bluetooth_type_problem != "" then
+      Text { id = problem_id, text = bluetooth_type_problem, size = 12px, color = theme.colors.urgent ~ theme.glide,
+        max_width = pix(control_inner_w), min_width = 0px, shrink = 1 }
+    end,
+  }
+end
+
+--- The question of a pairing that another device started (#322), at the top of the page: its name, and what it asks. With a
+--- code the code is large (Confirm, or Refuse when it asks no more); a PIN or a passkey has the field (`TypeLine`); Refuse
+--- is always there. After the yes the question is gone, while BlueZ goes on with the pairing.
+component BluetoothOutside({})
+  derived pr = bluetooth.pairing()
+  derived who = option.unwrap_or(option.map(pr, fn(p) bluetooth_who(p) end), "")
+  derived asks = option.unwrap_or(option.map(pr, fn(p) p.asks end), bluetooth.Nothing)
+  derived code = option.unwrap_or(option.map(pr, fn(p) p.code end), "")
+  derived types = bluetooth_types_question(asks)
+  Column { id = "bluetooth-outside", gap = 6px, align_self = Stretch,
+    Text { id = "bluetooth-outside-text", text = "{who} wants to pair", size = 12px, weight = 700,
+      color = theme.colors.text ~ theme.glide, max_width = pix(control_inner_w), min_width = 0px, shrink = 1 },
+    if asks == bluetooth.ConfirmCode then
+      Text { id = "bluetooth-outside-ask", text = "Does the device show this code?", size = 12px,
+        color = theme.colors.text ~ theme.glide }
+    elseif code != "" then
+      Text { id = "bluetooth-outside-hint", text = "Type this code on the device:", size = 12px,
+        color = theme.colors.text ~ theme.glide }
+    end,
+    if code != "" then
+      Text { id = "bluetooth-outside-code", text = code, size = 20px, weight = 700, color = theme.colors.text ~ theme.glide }
+    end,
+    if types then
+      TypeLine { input_id = "bluetooth-outside-input", pair_id = "bluetooth-outside-yes", problem_id = "bluetooth-outside-problem",
+        hint = bluetooth_type_hint(asks) }
+    end,
+    Row { gap = 6px, align = Center,
+      if asks == bluetooth.ConfirmCode or asks == bluetooth.Allow then
+        ControlButton { id = "bluetooth-outside-yes", label = if asks == bluetooth.Allow then "Allow" else "Confirm" end, w = 92,
+          asking = false, press = fn() bluetooth.confirm() end }
+      end,
+      ControlButton { id = "bluetooth-outside-no", label = "Refuse", w = 92, asking = false, press = fn() bluetooth.refuse() end },
+    },
+  }
+end
+
 --- The pairing of ours, below its found device: with `asks`, the code that the device shows and Confirm and Refuse; with a code
 --- and no question, the code to type on the device and Cancel; without a code, only Cancel. The code is never cut.
 component BluetoothPair({dev})
-  derived rid = last_segment(dev.path)
+  derived rid = last_segment(dev.id)
   derived pr = bluetooth.pairing()
   derived code = option.unwrap_or(option.map(pr, fn(p) p.code end), "")
-  derived asks = option.unwrap_or(option.map(pr, fn(p) p.asks end), false)
+  derived asks = option.unwrap_or(option.map(pr, fn(p) p.asks == bluetooth.ConfirmCode end), false)
+  derived types = bluetooth_types_question(option.unwrap_or(option.map(pr, fn(p) p.asks end), bluetooth.Nothing))
   Column { id = "bluetooth-pair-{rid}", gap = 6px, align_self = Stretch, padding_left = 8px,
+    if types then
+      TypeLine { input_id = "bluetooth-pair-input-{rid}", pair_id = "bluetooth-pair-enter-{rid}",
+        problem_id = "bluetooth-pair-problem-{rid}", hint = bluetooth_type_hint(option.unwrap_or(option.map(pr, fn(p) p.asks end), bluetooth.Nothing)) }
+    end,
     if asks then
       Text { id = "bluetooth-pair-text-{rid}", text = "Does the device show this code?", size = 12px,
         color = theme.colors.text ~ theme.glide }
@@ -1138,9 +2753,42 @@ component BluetoothPair({dev})
         ControlButton { id = "bluetooth-pair-confirm-{rid}", label = "Confirm", w = 92, asking = false,
           press = fn() bluetooth.confirm() end }
       end,
-      ControlButton { id = "bluetooth-pair-refuse-{rid}", label = if asks then "Refuse" else "Cancel" end, w = 92, asking = false,
+      ControlButton { id = "bluetooth-pair-refuse-{rid}", label = if asks or types then "Refuse" else "Cancel" end, w = 92, asking = false,
         press = fn() bluetooth.refuse() end },
     },
+  }
+end
+
+--- An adapter of the page, with two or more (#320): its name (bold when it is chosen; a click on the line chooses it), its
+--- switch at the right, and the problem of its last action under it.
+component BluetoothAdapterLine({a})
+  derived arid = last_segment(a.id)
+  derived chosen = a.id == bluetooth_chosen_id()
+  derived problem = bluetooth_problem_for(a.id)
+  Column { align_self = Stretch, gap = 2px,
+    Row {
+      id = "bluetooth-adapter-{arid}", height = pix(26), align = Center, align_self = Stretch, padding_x = 8px, gap = 8px, radius = 4px,
+      focusable = true,
+      hover = { paint = [Fill(color.lighter(theme.colors.button, 0.12))] },
+      focused = { paint = [Border(2px, theme.colors.text)] },
+      on_click = fn() bluetooth_choose(a.id) end,
+      Text { id = "bluetooth-adapter-name-{arid}", text = a.name, size = 12px, weight = if chosen then 700 else 400 end,
+        color = theme.colors.text ~ theme.glide, max_width = pix(170), min_width = 0px, shrink = 1 },
+      Box { grow = 1, height = pix(1) },
+      Box {
+        id = "bluetooth-adapter-switch-{arid}", width = pix(44), height = pix(22), radius = 4px, justify = Center, align = Center,
+        focusable = true,
+        paint = [Fill(if a.on then theme.colors.accent else theme.colors.button end)] ~ theme.glide,
+        hover = { paint = [Fill(color.lighter(theme.colors.button, 0.12))] },
+        on_click = fn() bluetooth_switch(a, false) end,
+        Text { id = "bluetooth-adapter-switch-{arid}-label", text = if a.on then "On" else "Off" end, size = 12px,
+          color = if a.on then theme.colors.on_accent else theme.colors.text end ~ theme.glide },
+      },
+    },
+    if problem != "" then
+      Text { id = "bluetooth-adapter-problem-{arid}", text = problem, size = 12px, color = theme.colors.urgent ~ theme.glide,
+        max_width = pix(control_inner_w), min_width = 0px, shrink = 1 }
+    end,
   }
 end
 
@@ -1148,12 +2796,16 @@ end
 --- list; then "New devices" with the button of the search, and the devices found, quiet. The problem of the adapter is below
 --- the heading.
 component ControlBluetooth({})
-  derived on = bluetooth.on()
-  derived blocked = bluetooth.blocked()
+  derived on = bluetooth_on()
+  derived blocked = bluetooth_blocked()
   derived devs = bluetooth.devices()
   derived found = bluetooth.found()
-  derived searching = bluetooth.searching()
-  derived adapter_problem = bluetooth_problem_for("")
+  derived searching = bluetooth_searching()
+  derived adapter_problem = bluetooth_problem_for(bluetooth_adapter_id())
+  derived many = bluetooth_many()
+  derived visible = bluetooth_visible()
+  derived outside = bluetooth_outside_shown()
+  derived cid = last_segment(bluetooth_adapter_id())
   derived hover_fill = if on then color.lighter(theme.colors.accent, 0.12) else color.lighter(theme.colors.button, 0.12) end
   Column { id = "control-page-bluetooth", gap = 10px, align_self = Stretch,
     starting = { opacity = 0.0, translate_x = 24px },
@@ -1161,18 +2813,33 @@ component ControlBluetooth({})
     translate_x = 0px ~ Ease(180ms), opacity = 1.0 ~ Ease(180ms),
     Row { align_self = Stretch, justify = Between, align = Center,
       ControlHeader { title = "Bluetooth" },
-      Box {
+      if not many then Box {
         id = "bluetooth-switch", width = pix(44), height = pix(22), radius = 4px, justify = Center, align = Center,
         focusable = true,
         paint = [Fill(if on then theme.colors.accent else theme.colors.button end)] ~ theme.glide,
         hover = { paint = [Fill(hover_fill)] },
         focused = { paint = [Border(2px, theme.colors.text)] },
-        on_click = fn() bluetooth_toggle(bluetooth_answered) end,
+        on_click = fn() bluetooth_toggle(false) end,
         Text { id = "bluetooth-switch-label", text = if on then "On" else "Off" end, size = 12px,
           color = if on then theme.colors.on_accent else theme.colors.text end ~ theme.glide },
-      },
+      } end,
     },
-    if adapter_problem != "" then
+    if cut_text() != "" then CutQuestion {} end,
+    if many then
+      Column { id = "bluetooth-adapters", gap = 4px, align_self = Stretch,
+        for a in bluetooth.adapters() key a.id do
+          BluetoothAdapterLine { a = a },
+        end,
+      }
+    end,
+    if on and not blocked then
+      Row { id = "bluetooth-visibility", align_self = Stretch, gap = 8px, align = Center,
+        ControlButton { id = "bluetooth-visible-{cid}", label = if visible then "Visible" else "Visible for 3 min" end, w = 150,
+          asking = false, press = fn() bluetooth_visible_press() end },
+      },
+    end,
+    if outside then BluetoothOutside {} end,
+    if not many and adapter_problem != "" then
       Text { id = "bluetooth-problem", text = adapter_problem, size = 12px, color = theme.colors.urgent ~ theme.glide,
         max_width = pix(control_inner_w), min_width = 0px, shrink = 1 }
     end,
@@ -1188,7 +2855,7 @@ component ControlBluetooth({})
         bar_width = 4px ~ theme.glide,
         bar_color = theme.colors.accent ~ theme.glide,
         Column { gap = 2px, align_self = Stretch,
-          for d in devs key d.path do
+          for d in devs key d.id do
             BluetoothRow { dev = d },
           end,
         },
@@ -1206,13 +2873,115 @@ component ControlBluetooth({})
           bar_width = 4px ~ theme.glide,
           bar_color = theme.colors.accent ~ theme.glide,
           Column { gap = 2px, align_self = Stretch,
-            for d in found key d.path do
+            for d in found key d.id do
               BluetoothFound { dev = d },
             end,
           },
         },
       }
     end,
+  }
+end
+
+--- The adapters that the question's switch-off switches off: every one that is on for flight mode, else the one asked about.
+fn cut_adapters(): [string]
+  if cut_ask == "" then
+    []
+  elseif cut_ask == "flight" then
+    flight.on_ids(bluetooth.adapters())
+  else
+    [cut_ask]
+  end
+end
+
+--- Whether switching off the adapters `ids` cuts a keyboard, a mouse or a tablet now (#331).
+fn cuts(ids: [string]): bool
+  len(flight.cutting(bluetooth.devices(), ids)) > 0
+end
+
+--- The names joined with ", ".
+fn names_joined(names: [string]): string
+  array.fold(names, "", fn(acc, n) if acc == "" then n else acc .. ", " .. n end end)
+end
+
+--- The question's text: "NAME is ..." for one device, "A, B are ..." for several; "" when the switch-off cuts none now (#331).
+fn cut_text(): string
+  let names = array.map(flight.cutting(bluetooth.devices(), cut_adapters()), fn(d) d.name end)
+  if len(names) == 0 then
+    ""
+  elseif len(names) == 1 then
+    "{names[0]} is connected over Bluetooth and will stop working."
+  else
+    "{names_joined(names)} are connected over Bluetooth and will stop working."
+  end
+end
+
+--- The question is over when no device is cut any more: its state goes too, so that it does not come back with a device (#331).
+--- Checked at the start as well, since a reload keeps the state.
+fn cut_changed(text: string)
+  if text == "" then cut_ask = "" end
+end
+
+--- "Switch off" does what was asked: flight mode on its adapters, or the adapter that was asked about.
+fn cut_yes()
+  let asked = cut_ask
+  let tile = control_page == ""
+  cut_ask = ""
+  if asked == "flight" then
+    flight.set(true, flight_failed)
+  elseif asked != "" then
+    bluetooth_off_now(asked, tile)
+  end
+end
+
+fn cut_cancel()
+  cut_ask = ""
+end
+
+fn bluetooth_off_now(id: string, tile: bool)
+  bluetooth_begin()
+  bluetooth.set_on(id, false, fn(r) bluetooth_switched(id, tile, r) end)
+end
+
+--- The flight tile: flight mode goes off at once; on, it asks first when a keyboard, a mouse or a tablet would be cut (#331).
+fn flight_press()
+  control_clear_ask()
+  control_problem = ""
+  bluetooth_more = ""
+  if flight.on() then
+    flight.set(false, flight_failed)
+  elseif cuts(flight.on_ids(bluetooth.adapters())) then
+    cut_ask = "flight"
+  else
+    flight.set(true, flight_failed)
+  end
+end
+
+fn flight_detail(): string
+  if flight.busy() then
+    "Switching"
+  elseif flight.on() then
+    "On"
+  else
+    "Off"
+  end
+end
+
+fn flight_failed(text: string)
+  control_show(text)
+end
+
+--- The question of a switch-off that cuts a keyboard, a mouse or a tablet (#331): its text and its two buttons. It is shown below
+--- the tiles and below the heading of the Bluetooth page.
+component CutQuestion({})
+  derived question = cut_text()
+  Column { id = "cut-question", gap = 8px, align_self = Stretch,
+    Text { id = "bluetooth-off-question", text = question, size = 12px, color = theme.colors.text ~ theme.glide,
+      max_width = pix(control_inner_w), min_width = 0px, shrink = 1 },
+    Row { gap = 8px, align_self = Stretch,
+      ControlButton { id = "bluetooth-off-yes", label = "Switch off", w = 154, asking = false, press = fn() cut_yes() end },
+      ControlButton { id = "bluetooth-off-no", label = "Cancel", w = 154, asking = false, press = fn() cut_cancel() end },
+    },
   }
 end
 
@@ -1232,9 +3001,10 @@ component ControlPanel({close})
   derived wifi_on = network.wifi_on()
   derived wifi_detail = network_wifi_detail()
   derived cable_detail = network_cable_detail()
-  derived has_bluetooth = bluetooth.has_adapter()
-  derived bt_on = bluetooth.on()
+  derived has_bluetooth = bluetooth_present()
+  derived bt_on = bluetooth_on()
   derived bt_detail = bluetooth_detail()
+  derived has_flight = has_wifi or has_bluetooth
   Panel {
     position = panel_corner(), keyboard = OnDemand, on_dismiss = close, on_key = fn(k) control_key(k.name) end,
     padding_top = panel_pad_top(8px, 40px), padding_right = 8px, padding_bottom = panel_pad_bottom(8px, 40px), padding_left = 24px,
@@ -1260,13 +3030,18 @@ component ControlPanel({close})
             -- "Keep awake" (#312, `stages/stages.kl`): lit while on; the stages of idleness wait while it is.
             ControlTile { id = "control-awake", title = "Keep awake", detail = if awake then "On" else "Off" end, on = awake,
               press = fn() stages.set_keep_awake(not stages.keep_awake()) end, open = None },
+            -- Flight mode (#331, `flight/flight.kl`) goes after "Keep awake" and is there with Wi-Fi or a Bluetooth adapter.
+            if has_flight then
+              ControlTile { id = "control-flight", title = "Flight mode", detail = flight_detail(), on = flight.on(),
+                press = fn() flight_press() end, open = None },
+            end,
             if has_wifi then
               ControlTile { id = "control-wifi", title = "Wi-Fi", detail = wifi_detail, on = wifi_on,
                 press = fn() network_toggle_wifi() end, open = Some(fn() control_go("network") end) }
             end,
             if has_bluetooth then
               ControlTile { id = "control-bluetooth", title = "Bluetooth", detail = bt_detail, on = bt_on,
-                press = fn() bluetooth_toggle(control_result) end, open = Some(fn() control_go("bluetooth") end) }
+                press = fn() bluetooth_toggle(true) end, open = Some(fn() control_go("bluetooth") end) }
             end,
             if has_nm and not has_wifi then
               ControlTile { id = "control-network", title = "Network", detail = cable_detail, on = false,
@@ -1277,14 +3052,33 @@ component ControlPanel({close})
                 press = fn() control_go("power") end, open = Some(fn() control_go("power") end) }
             end,
           },
+          if cut_text() != "" then CutQuestion {} end,
           ControlSound {},
           if has_brightness then ControlBrightness {} end,
-          Row { id = "control-session", gap = 6px, align_self = Stretch,
-            ControlSession { id = "control-suspend", name = "suspend", label = "Suspend", w = 74 },
-            ControlSession { id = "control-log-out", name = "log_out", label = "Log out", w = 75 },
-            ControlSession { id = "control-restart", name = "restart", label = "Restart", w = 74 },
-            ControlSession { id = "control-power-off", name = "power_off", label = "Power off", w = 75 },
-          },
+          -- Hibernate is there only where logind says the machine can do it (ADR 0121). Five buttons do not fit into one row of
+          -- 316 px, so with Hibernate they take two rows: Suspend and Hibernate, then the other three. Without it the one row
+          -- stays as it was.
+          if power.can(power.Hibernate) then
+            Column { id = "control-session-rows", gap = 6px, align_self = Stretch,
+              Row { id = "control-session-1", gap = 6px, align_self = Stretch,
+                ControlSession { id = "control-suspend", name = "suspend", label = "Suspend", w = 155 },
+                ControlSession { id = "control-hibernate", name = "hibernate", label = "Hibernate", w = 155 },
+              },
+              Row { id = "control-session-2", gap = 6px, align_self = Stretch,
+                ControlSession { id = "control-log-out", name = "log_out", label = "Log out", w = 101 },
+                ControlSession { id = "control-restart", name = "restart", label = "Restart", w = 102 },
+                ControlSession { id = "control-power-off", name = "power_off", label = "Power off", w = 101 },
+              },
+            },
+          end,
+          if not power.can(power.Hibernate) then
+            Row { id = "control-session", gap = 6px, align_self = Stretch,
+              ControlSession { id = "control-suspend", name = "suspend", label = "Suspend", w = 74 },
+              ControlSession { id = "control-log-out", name = "log_out", label = "Log out", w = 75 },
+              ControlSession { id = "control-restart", name = "restart", label = "Restart", w = 74 },
+              ControlSession { id = "control-power-off", name = "power_off", label = "Power off", w = 75 },
+            },
+          end,
           -- The row under the session buttons (#310): "Lock" locks the session at once and closes this panel; "Settings" opens
           -- the settings window (#306, `preferences.kl`) and closes it too. The two share the 316 px with a gap of 6 px.
           Row { id = "control-buttons", gap = 6px, align_self = Stretch,
@@ -1310,6 +3104,27 @@ component ControlPanel({close})
                 ControlProfileRow { name = name },
               end,
             },
+          },
+          -- The batteries and the peripherals UPower knows (#318), each line only when there are any; the reason the
+          -- computer is held to its profile, when it is.
+          Column { gap = 4px, align_self = Stretch,
+            for p in power.batteries() key p.id do
+              ControlPackRow { pack = p },
+            end,
+            for q in power.peripherals() key q.id do
+              ControlPeripheralRow { peripheral = q },
+            end,
+            for h in power.holds() key h.app do
+              ControlHoldRow { hold = h },
+            end,
+            for b in array.filter(power.blockers(), kept_awake) key b.who do
+              ControlBlockerRow { blocker = b },
+            end,
+            if option.is_some(power.limited()) then
+              Text { id = "control-limited", text = option.unwrap_or(power.limited(), ""), size = 12px,
+                color = theme.colors.quiet ~ theme.glide, max_width = pix(control_inner_w), min_width = 0px, shrink = 1,
+                padding_x = 8px }
+            end,
           },
         },
       end,
@@ -1346,4 +3161,23 @@ component Control({output})
       ControlPanel { close = fn() control_close() end }
     end,
   }
+end
+
+test "a blocker that is strict and keeps the sleep or the idle is named on the power page"
+  let sleeping = {who = "Editor", why = "saving", what = ["sleep", "shutdown"], strict = true, pid = 42}
+  let idle = {who = "Video", why = "playing", what = ["idle"], strict = true, pid = 7}
+  let delay = {who = "Player", why = "playing", what = ["sleep"], strict = false, pid = 9}
+  let other = {who = "Backup", why = "copying", what = ["handle-lid-switch"], strict = true, pid = 11}
+  assert(kept_awake(sleeping))
+  assert(kept_awake(idle))
+  assert(not kept_awake(delay))
+  assert(not kept_awake(other))
+end
+
+test "a charge limit with both thresholds, with one of them, or with none, is written in words"
+  assert(limit_range_text(Some(40), Some(80)) == "40 to 80 %")
+  assert(limit_range_text(None, Some(80)) == "up to 80 %")
+  assert(limit_range_text(Some(40), None) == "from 40 %")
+  assert(limit_range_text(None, None) == "")
+  assert(control_limit_range(None) == "")
 end

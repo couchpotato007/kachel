@@ -1,0 +1,47 @@
+import "kachel/network"
+import "std/time"
+
+fn kind_text(k: network.QuestionKind): string
+  match k
+    network.WifiSecret => "wifi"
+    network.EnterpriseSecret => "enterprise"
+    network.VpnSecret => "vpn"
+  end
+end
+
+fn outcome(r: Result[(), network.Problem]): string
+  match r
+    Ok(_) => "ok"
+    Err(p) => "refused: {p.text}"
+  end
+end
+
+fn show_fields(fs: [network.Field], i: int)
+  if i < len(fs) then
+    print("field {fs[i].name} {fs[i].label}")
+    show_fields(fs, i + 1)
+  end
+end
+
+--- Home and Nope are kept by "ask every time"; the other networks are saved by NetworkManager.
+fn show(q: network.Question)
+  print("question {q.id} {kind_text(q.kind)} {q.subject} again {q.again} saves {q.saves}")
+  print("message [{q.message}]")
+  show_fields(q.fields, 0)
+  let keep = if q.subject == "Home" or q.subject == "Nope" then network.AskEachTime else network.Save end
+  network.answer(q.id, ["made-up-secret-7Q"], keep, fn(r) print("answer {outcome(r)}") end)
+end
+
+fn show_issue(i: Option[network.Issue])
+  match i
+    Some(x) => print("issue {x.subject} {x.problem.text}")
+    None => print("issue none")
+  end
+end
+
+pub fn main()
+  network.start()
+  network.on_question(show)
+  time.after(500ms, fn() print("registered {network.answers_questions()}") end)
+  time.after(600ms, fn() show_issue(network.issue()) end)
+end

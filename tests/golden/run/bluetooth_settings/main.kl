@@ -1,0 +1,124 @@
+import "kachel/bluetooth"
+import "std/time"
+
+-- The settings of `kachel/bluetooth` (ADR 0121, #321): the name of an adapter and of a device; the visibility of an adapter
+-- (hidden, always, for 90 s, for 1500 ms, which is 2 s, and refused times); the trust and the block of a device; the new
+-- values of the adapter and the device (kind, address, trust, block, signal); and the refusals: an adapter that is off, a
+-- blocked device that cannot be connected or paired, and unknown ids. The arguments that BlueZ gets are checked on the private
+-- bus, in `crates/kachel-cli/tests/bluetooth.rs`. Each scenario is one `time.after` of `main`; the events of `dbus.json`
+-- change the state of BlueZ meanwhile.
+
+fn kind_text(k: bluetooth.Kind): string
+  match k
+    bluetooth.Missing => "Missing"
+    bluetooth.NotAllowed => "NotAllowed"
+    bluetooth.TimedOut => "TimedOut"
+    bluetooth.Refused => "Refused"
+    bluetooth.Blocked => "Blocked"
+    bluetooth.Busy => "Busy"
+    bluetooth.Unreachable => "Unreachable"
+    bluetooth.PairingFailed => "PairingFailed"
+    bluetooth.Canceled => "Canceled"
+  end
+end
+
+fn outcome(r: Result[(), bluetooth.Problem]): string
+  match r
+    Ok(_) => "ok"
+    Err(p) => "err {kind_text(p.kind)} {p.text}"
+  end
+end
+
+fn signal_text(s: Option[int]): string
+  match s
+    Some(n) => "{n} dBm"
+    None => "no signal"
+  end
+end
+
+fn device_text(d: bluetooth.Device): string
+  "{d.name} {d.kind} {d.address} trusted {d.trusted} blocked {d.blocked} {signal_text(d.signal)}"
+end
+
+fn show_devices(xs: [bluetooth.Device], i: int)
+  if i < len(xs) then
+    print("device {device_text(xs[i])}")
+    show_devices(xs, i + 1)
+  end
+end
+
+fn show_devices_all()
+  show_devices(bluetooth.devices(), 0)
+end
+
+fn show_adapter()
+  match bluetooth.adapter()
+    Some(a) => print("adapter {a.name} on {a.on} visible {a.visible}")
+    None => print("adapter none")
+  end
+end
+
+fn dev(n: string): string
+  "/org/bluez/hci0/dev_{n}"
+end
+
+fn set_name(adapter: string, name: string)
+  bluetooth.set_name(adapter, name, fn(r) print("name {outcome(r)}") end)
+end
+
+fn set_visible(adapter: string, how: bluetooth.Visible)
+  bluetooth.set_visible(adapter, how, fn(r) print("visible {outcome(r)}") end)
+end
+
+fn rename(path: string, name: string)
+  bluetooth.rename(path, name, fn(r) print("rename {outcome(r)}") end)
+end
+
+fn set_trusted(path: string, on: bool)
+  bluetooth.set_trusted(path, on, fn(r) print("trust {on} {outcome(r)}") end)
+end
+
+fn set_blocked(path: string, on: bool)
+  bluetooth.set_blocked(path, on, fn(r) print("block {on} {outcome(r)}") end)
+end
+
+fn connect(path: string)
+  bluetooth.connect(path, fn(r) print("connect {outcome(r)}") end)
+end
+
+fn pair(path: string)
+  bluetooth.pair(path, fn(r) print("pair {outcome(r)}") end)
+end
+
+pub fn main()
+  bluetooth.start()
+  -- the names: the adapter's own name back for "" (BlueZ sets an empty alias), an unknown adapter is refused
+  time.after(ms(100), fn() show_adapter() end)
+  time.after(ms(200), fn() set_name("", "Desk Two") end)
+  time.after(ms(300), fn() set_name("", "") end)
+  time.after(ms(400), fn() set_name("ZZ", "Lost") end)
+  -- the visibility: 90 s, 1500 ms (2 s), always, hidden; a time of zero or less is refused without a call
+  time.after(ms(500), fn() set_visible("", bluetooth.For(90s)) end)
+  time.after(ms(600), fn() set_visible("", bluetooth.For(ms(1500))) end)
+  time.after(ms(700), fn() set_visible("", bluetooth.Always) end)
+  time.after(ms(800), fn() set_visible("", bluetooth.Hidden) end)
+  time.after(ms(900), fn() set_visible("", bluetooth.For(0ms)) end)
+  time.after(ms(1000), fn() set_visible("", bluetooth.For(ms(-5))) end)
+  time.after(ms(1100), fn() set_visible("ZZ", bluetooth.Hidden) end)
+  time.after(ms(1120), fn() set_visible("", bluetooth.Always) end)
+  -- an adapter that is off (from 1.05 s to 1.2 s) refuses the visibility without a call
+  time.after(ms(1300), fn() show_adapter() end)
+  time.after(ms(1500), fn() set_visible("", bluetooth.Always) end)
+  time.after(ms(1600), fn() show_adapter() end)
+  time.after(ms(1700), fn() set_visible("", bluetooth.Hidden) end)
+  -- a device: its name, its trust, its block and the unblock; a device that is blocked cannot be connected or paired
+  time.after(ms(1800), fn() rename(dev("AA"), "Keys") end)
+  time.after(ms(1900), fn() set_trusted(dev("AA"), false) end)
+  time.after(ms(2000), fn() set_blocked(dev("AA"), true) end)
+  time.after(ms(2100), fn() set_blocked(dev("AA"), false) end)
+  time.after(ms(2200), fn() connect(dev("CC")) end)
+  time.after(ms(2300), fn() pair(dev("CC")) end)
+  time.after(ms(2400), fn() set_trusted(dev("ZZ"), true) end)
+  time.after(ms(2500), fn() rename(dev("ZZ"), "Lost") end)
+  time.after(ms(2600), fn() show_devices_all() end)
+end

@@ -1,0 +1,143 @@
+-- kachel/network, VPN connections (#329, ADR 0121): an OpenVPN file is imported by the service `org.kachel.Nmcli` (nmcli, in
+-- the Rust backend), a WireGuard file by `wireguard.kl`, and a refused activation of a VPN whose plugin is missing is named
+-- `NoPlugin`. The file is never printed: a problem names the file's fault, never the text of the file.
+
+import "kachel/dbus"
+import "std/fs"
+import "std/option"
+import "std/str"
+
+--- The text of a missing OpenVPN plugin, and of a missing nmcli.
+fn openvpn_plugin_text(): string
+  "the OpenVPN plugin of NetworkManager is not installed (networkmanager-openvpn)"
+end
+
+fn nmcli_text(): string
+  "nmcli is not installed"
+end
+
+fn nmcli(): dbus.Target
+  {bus = dbus.System, service = "org.kachel.Nmcli", path = "/", interface = "org.kachel.Nmcli"}
+end
+
+--- The path of a file as nmcli needs it: `~/` is the home directory, any other path is kept.
+fn absolute_path(path: string): string
+  if str.starts_with(path, "~/") then "{fs.home_dir()}/{str.slice(path, 2, str.len(path))}" else path end
+end
+
+--- Imports a file by its ending: `.ovpn` is an OpenVPN connection, `.conf` a WireGuard one. Another ending is `Invalid`.
+pub fn import_vpn(path: string, callback: fn(Result[string, Problem]) -> ()): ()
+  if str.ends_with(path, ".ovpn") then
+    import_openvpn(path, callback)
+  elseif str.ends_with(path, ".conf") then
+    import_wireguard(path, callback)
+  else
+    callback(Err(problem(Invalid, "the file must end in .ovpn (OpenVPN) or .conf (WireGuard)")))
+  end
+end
+
+--- Imports an OpenVPN file (`.ovpn`, or `.conf` for a file that nmcli reads as OpenVPN): nmcli adds the connection (not
+--- activated), and the callback gets its settings path. A missing plugin is `NoPlugin`, a missing nmcli `NoProgram`, and a file
+--- that nmcli refuses is `Refused` with its first line. A second change of connections while one is open is `Canceled`.
+pub fn import_openvpn(path: string, callback: fn(Result[string, Problem]) -> ()): ()
+  if not (str.ends_with(path, ".ovpn") or str.ends_with(path, ".conf")) then
+    callback(Err(problem(Invalid, "the file must end in .ovpn or .conf")))
+  elseif not available() then
+    callback(Err(missing()))
+  elseif settings_busy() then
+    callback(Err(problem(Canceled, "another change of connections is open")))
+  else
+    import_open(absolute_path(path), callback)
+  end
+end
+
+fn import_open(path: string, callback: fn(Result[string, Problem]) -> ())
+  let token = open_call(settings_owner(), true, false, path, fn(r) import_ended(r, callback) end)
+  dbus.call(nmcli(), "ImportOpenVpn", [dbus.Str(path)], fn(res) imported(res, token, callback) end)
+end
+
+fn import_ended(r: Result[(), Problem], callback: fn(Result[string, Problem]) -> ())
+  match r
+    Ok(_) => ()
+    Err(p) => callback(Err(p))
+  end
+end
+
+fn imported(res: Result[[dbus.Value], dbus.Error], token: int, callback: fn(Result[string, Problem]) -> ())
+  if call_open(token) then
+    match res
+      Ok(vs) => found_by_uuid(token, answer_path(vs), callback)
+      Err(e) => answer_call(token, Err(import_refusal(e)))
+    end
+  end
+end
+
+--- The new connection is found by the UUID that nmcli printed: its settings path is the answer.
+fn found_by_uuid(token: int, uuid: string, callback: fn(Result[string, Problem]) -> ())
+  if uuid == "" then
+    answer_call(token, Err(problem(Refused, "nmcli gave no connection id")))
+  else
+    dbus.call(settings_at(), "GetConnectionByUuid", [dbus.Str(uuid)], fn(res) by_uuid(res, token, callback) end)
+  end
+end
+
+fn by_uuid(res: Result[[dbus.Value], dbus.Error], token: int, callback: fn(Result[string, Problem]) -> ())
+  if call_open(token) then
+    match res
+      Ok(vs) => added_ok(token, answer_path(vs), callback)
+      Err(e) => answer_call(token, Err(refusal(e, "finding the connection")))
+    end
+  end
+end
+
+--- The problem of a failed import: the service's errors by their names, anything else as `refusal`.
+fn import_refusal(e: dbus.Error): Problem
+  if e.name == "org.kachel.Nmcli.NoPlugin" then
+    problem(NoPlugin, openvpn_plugin_text())
+  elseif e.name == "org.kachel.Nmcli.NoProgram" then
+    problem(NoProgram, nmcli_text())
+  elseif e.name == "org.kachel.Nmcli.Failed" then
+    problem(Refused, e.message)
+  else
+    refusal(e, "importing the file")
+  end
+end
+
+--- The name of the plugin that a refused activation names: `'org.freedesktop.NetworkManager.NAME' was not installed`.
+fn plugin_named(message: string): Option[string]
+  let prefix = "'org.freedesktop.NetworkManager."
+  if not str.contains(message, "was not installed") then
+    None
+  else
+    match str.find(message, prefix)
+      Some(i) => plugin_end(str.slice(message, i + str.len(prefix), str.len(message)))
+      None => None
+    end
+  end
+end
+
+fn plugin_end(rest: string): Option[string]
+  match str.find(rest, "'")
+    Some(j) => if j > 0 then Some(str.slice(rest, 0, j)) else None end
+    None => None
+  end
+end
+
+--- A refused activation: a VPN whose plugin is not installed is `NoPlugin`, named by the plugin; anything else is `refusal`.
+pub fn activation_refusal(e: dbus.Error): Problem
+  match plugin_named(e.message)
+    Some(name) => problem(NoPlugin, "the {name} plugin of NetworkManager is not installed (networkmanager-{name})")
+    None => refusal(e, "connection")
+  end
+end
+
+test "a refused activation names its plugin only when the service says one is not installed"
+  let text = "The VPN service 'org.freedesktop.NetworkManager.openvpn' was not installed."
+  assert(option.unwrap_or(plugin_named(text), "") == "openvpn")
+  assert(option.is_none(plugin_named("The connection is not active.")))
+end
+
+test "a path with ~/ is the home directory's, and any other path is kept"
+  assert(absolute_path("/etc/corp.ovpn") == "/etc/corp.ovpn")
+  assert(str.ends_with(absolute_path("~/corp.ovpn"), "/corp.ovpn") and not str.starts_with(absolute_path("~/corp.ovpn"), "~"))
+end

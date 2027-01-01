@@ -1,0 +1,54 @@
+# The pairings from outside (#322): what the user sees at the top of the Bluetooth page, and what the agent answers to BlueZ.
+# The replies of the agent (`DbusReply`) are the answers to BlueZ's requests; the calls are the package's calls (`DbusCall`).
+
+# a: Desk is chosen; the page allows pairings from outside: the agent is registered and the default agent is asked.
+step:none_tree #bluetooth-outside . = absent
+step:none_tree #bluetooth-adapter-name-hci1 props.weight = 700
+
+# b: the Phone asks with a code: its name, the code large, Confirm and Refuse; there is no field.
+step:phone_tree #bluetooth-outside-text props.text = "Phone wants to pair"
+step:phone_tree #bluetooth-outside-code props.text = "123456"
+step:phone_tree #bluetooth-outside-yes-label props.text = "Confirm"
+step:phone_tree #bluetooth-outside-no-label props.text = "Refuse"
+step:phone_tree #bluetooth-outside-input . = absent
+# After the yes the question is gone: the pairing goes on until BlueZ ends it, and `pairing()` shows none (the package's rule).
+step:confirm_tree #bluetooth-outside . = absent
+
+# c: BlueZ cancels the Phone: the question is gone.
+step:cancel_tree #bluetooth-outside . = absent
+
+# d: the Pad asks for a PIN: a field, Pair and Refuse, and no code; an empty PIN is refused and the text stays below the field.
+step:pin_tree #bluetooth-outside-text props.text = "Pad wants to pair"
+step:pin_tree #bluetooth-outside-code . = absent
+step:pin_tree #bluetooth-outside-input field.text = ""
+step:pin_tree #bluetooth-outside-yes-label props.text = "Pair"
+step:pin_problem_tree #bluetooth-outside-problem props.text = "a PIN has 1 to 16 characters"
+step:pin_problem_tree #bluetooth-outside-input field.text = ""
+# After the valid PIN the question is gone, as after the yes.
+step:pin_done_tree #bluetooth-outside . = absent
+
+# e: BlueZ cancels the Pad.
+step:pad_gone_tree #bluetooth-outside . = absent
+
+# f: the Watch's code is refused.
+step:watch_tree #bluetooth-outside-text props.text = "Watch wants to pair"
+step:watch_tree #bluetooth-outside-code props.text = "654321"
+step:watch_tree #bluetooth-outside-no-label props.text = "Refuse"
+step:watch_tree #bluetooth-outside-yes-label props.text = "Confirm"
+
+# g: the Tablet asks for an authorization: Allow and Refuse, no code; the page is left, and the question goes with it.
+step:tablet_tree #bluetooth-outside-text props.text = "Tablet wants to pair"
+step:tablet_tree #bluetooth-outside-code . = absent
+step:tablet_tree #bluetooth-outside-yes-label props.text = "Allow"
+step:left_tree #control-page-bluetooth . = absent
+step:left_tree #bluetooth-outside . = absent
+# The fake log, cumulative in order: the agent is registered and asked for the default (a), each answer to BlueZ (`DbusReply`)
+# and each call of the package (`DbusCall`). The first answer after the Watch is a refusal of the code, the Tablet is refused
+# when the page is left, and the agent is unregistered then. The PIN sent is "1234": the empty one was never sent.
+step:allow_log . . = [{"DbusCall":{"bus":"system","service":"org.bluez","path":"/org/bluez","interface":"org.bluez.AgentManager1","method":"RequestDefaultAgent","args":[{"Path":"/org/kachel/bluetooth/agent"}]}}]
+step:reg_log . . = [{"DbusCall":{"bus":"system","service":"org.bluez","path":"/org/bluez","interface":"org.bluez.AgentManager1","method":"RegisterAgent","args":[{"Path":"/org/kachel/bluetooth/agent"},{"Str":"KeyboardDisplay"}]}}]
+step:confirm_log . . = [{"DbusReply":{"bus":"System","sender":":1.100","path":"/org/kachel/bluetooth/agent","interface":"org.bluez.Agent1","method":"RequestConfirmation","values":[]}}]
+step:pin_log . . = [{"DbusReply":{"bus":"System","sender":":1.100","path":"/org/kachel/bluetooth/agent","interface":"org.bluez.Agent1","method":"RequestConfirmation","values":[]}},{"DbusReply":{"bus":"System","sender":":1.100","path":"/org/kachel/bluetooth/agent","interface":"org.bluez.Agent1","method":"Cancel","values":[]}},{"DbusReply":{"bus":"System","sender":":1.100","path":"/org/kachel/bluetooth/agent","interface":"org.bluez.Agent1","method":"RequestPinCode","values":[{"Str":"1234"}]}}]
+step:refuse_log . . = [{"DbusReply":{"bus":"System","sender":":1.100","path":"/org/kachel/bluetooth/agent","interface":"org.bluez.Agent1","method":"RequestConfirmation","values":[]}},{"DbusReply":{"bus":"System","sender":":1.100","path":"/org/kachel/bluetooth/agent","interface":"org.bluez.Agent1","method":"Cancel","values":[]}},{"DbusReply":{"bus":"System","sender":":1.100","path":"/org/kachel/bluetooth/agent","interface":"org.bluez.Agent1","method":"RequestPinCode","values":[{"Str":"1234"}]}},{"DbusReply":{"bus":"System","sender":":1.100","path":"/org/kachel/bluetooth/agent","interface":"org.bluez.Agent1","method":"Cancel","values":[]}},{"DbusReply":{"bus":"System","sender":":1.100","path":"/org/kachel/bluetooth/agent","interface":"org.bluez.Agent1","method":"RequestConfirmation","error":{"name":"org.bluez.Error.Rejected","message":"not for the device of the user"}}}]
+step:left_log . . = [{"DbusReply":{"bus":"System","sender":":1.100","path":"/org/kachel/bluetooth/agent","interface":"org.bluez.Agent1","method":"RequestConfirmation","values":[]}},{"DbusReply":{"bus":"System","sender":":1.100","path":"/org/kachel/bluetooth/agent","interface":"org.bluez.Agent1","method":"Cancel","values":[]}},{"DbusReply":{"bus":"System","sender":":1.100","path":"/org/kachel/bluetooth/agent","interface":"org.bluez.Agent1","method":"RequestPinCode","values":[{"Str":"1234"}]}},{"DbusReply":{"bus":"System","sender":":1.100","path":"/org/kachel/bluetooth/agent","interface":"org.bluez.Agent1","method":"Cancel","values":[]}},{"DbusReply":{"bus":"System","sender":":1.100","path":"/org/kachel/bluetooth/agent","interface":"org.bluez.Agent1","method":"RequestConfirmation","error":{"name":"org.bluez.Error.Rejected","message":"not for the device of the user"}}},{"DbusReply":{"bus":"System","sender":":1.100","path":"/org/kachel/bluetooth/agent","interface":"org.bluez.Agent1","method":"RequestAuthorization","error":{"name":"org.bluez.Error.Rejected","message":"not for the device of the user"}}}]
+step:unreg_log . . = [{"DbusCall":{"bus":"system","service":"org.bluez","path":"/org/bluez","interface":"org.bluez.AgentManager1","method":"UnregisterAgent","args":[{"Path":"/org/kachel/bluetooth/agent"}]}}]

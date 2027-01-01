@@ -1,1 +1,1 @@
-test --json ../../../../examples/bar/power/power.kl
+test --json ../../../../examples/bar/warnings/warnings.kl

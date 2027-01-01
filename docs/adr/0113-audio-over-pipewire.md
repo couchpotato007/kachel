@@ -7,7 +7,7 @@ Claude, for review).
 1. **The service speaks to PipeWire through `libpipewire`** in Rust. It is loaded at the first use of `kachel/audio`: Kachel starts without
    it, and a shell without audio pays nothing.
 2. **Scope:** volume and mute of outputs and microphones, the choice of the default output and microphone, and volume and mute per program.
-   No device profiles, no level meters, no free routing.
+   No level meters, no free routing.
 3. **A volume may be set up to 150 %.** The sliders of the example end at 100 %. A higher value from outside is shown as it is.
 4. **The example:** a symbol in the bar; the wheel changes the volume, the middle click mutes, a click opens a panel with output, microphone,
    the choice of devices and the programs.
@@ -105,3 +105,22 @@ Status of the points below: proposed (decided by Claude, for review).
 - There is no slider element: line, drag, keys and focus ring are about 60 lines of the example.
 - `focused` and `hover` replace the whole `paint`, so a symbol that is painted by a shader is repeated in each of them.
 - `Text` has no `width`; a fixed width is `min_width` and `max_width`.
+
+## Built (#330): cards, profiles, ports, balance and the device of a stream
+
+Status of the points below: proposed (decided by Claude, for review).
+
+- **The params of a device are read as whole lists.** On each info whose flags of `Route`, `EnumRoute`, `Profile` or `EnumProfile` differ from
+  the last flags seen, the four params are read again with a sync; at its `done` the list replaces the old one, an empty list too (a card that is
+  off has no Route). Answers of an older sequence are dropped. The flags last seen are kept per device, because SERIAL is a toggle: a change that
+  comes during a refresh is read after it.
+- **The volume of a node is the volume of its loudest channel**, not of its first one. A balance is the ratio of the loudest channel of each side,
+  taken as cube roots as a volume is. A side is a group of channels (front, side, rear and their like); the channels of no side stay as they are.
+- **Setting a balance** turns the quieter side down to `(1 - |balance|)` times the louder one's level on the volume scale, with the channels of a side
+  keeping their ratio. A volume and a balance that wait together are one set of channel volumes, made from both: the balance first, then scaled to the
+  volume. A balance at volume zero sends nothing; it is shown, and the next volume keeps it.
+- **The device of a stream** is fixed when the stream has a `target.object` (the object serial of the device, set in the `default` metadata) and
+  follows the default when it has none. A wanted device is shown until the links say so, at most 500 ms.
+- **A profile that is not available can be chosen.** WirePlumber may then go back to the profile it chose: on the private PipeWire the headset of the
+  test card reverted to analog after the set. Kachel shows the profile that PipeWire reports, and a wanted profile is shown for at most 5 s.
+- **Cards that are off** are listed with their profiles and no devices; a port can be chosen while it is unplugged.
