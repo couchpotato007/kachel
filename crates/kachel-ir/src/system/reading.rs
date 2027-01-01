@@ -36,6 +36,28 @@ pub struct Memory {
     pub swap_used: i64,
 }
 
+/// The text of a file, trimmed; None when the file is missing.
+pub fn read_trimmed(path: &Path) -> Option<String> {
+    fs::read_to_string(path).ok().map(|text| text.trim().to_string())
+}
+
+/// The number in a file, None when the file is missing or is not a number.
+pub fn read_int(path: &Path) -> Option<i64> {
+    read_trimmed(path)?.parse().ok()
+}
+
+/// Gives each name that occurs more than once a number, in order: `Fan`, `Fan` become `Fan 1`, `Fan 2`.
+pub fn number_duplicates(names: &mut [String]) {
+    let originals = names.to_vec();
+    for (i, name) in originals.iter().enumerate() {
+        let total = originals.iter().filter(|other| *other == name).count();
+        if total > 1 {
+            let nth = originals[..=i].iter().filter(|other| *other == name).count();
+            names[i] = format!("{name} {nth}");
+        }
+    }
+}
+
 /// Reads the counters of `dir/stat`, or None when the file is missing or broken.
 pub fn read_counters(dir: &Path) -> Option<Counters> {
     parse_stat(&fs::read_to_string(dir.join("stat")).ok()?)

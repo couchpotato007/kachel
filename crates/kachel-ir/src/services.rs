@@ -1528,7 +1528,104 @@ pub fn system_value(value: &SystemValue) -> Owned {
             fields_words.extend(fields.iter().map(|f| vec![*f as u64]));
             Owned::new(rt::build::tuple(rt::type_info(&ty), fields_words), rt::type_info(&ty))
         }
+        SystemValue::Graphics(cards) => {
+            // (name, driver, load is there, load, total is there, total, used is there, used)
+            let ty = Ty::Tuple(vec![Ty::Str, Ty::Str, Ty::Bool, Ty::Float, Ty::Bool, Ty::Int, Ty::Bool, Ty::Int]);
+            let items: Vec<Vec<u64>> = cards
+                .iter()
+                .map(|g| {
+                    rt::build::tuple(
+                        rt::type_info(&ty),
+                        vec![
+                            vec![rt::str_new(&g.name)],
+                            vec![rt::str_new(&g.driver)],
+                            vec![g.load.is_some() as u64],
+                            vec![g.load.unwrap_or(0.0).to_bits()],
+                            vec![g.memory_total.is_some() as u64],
+                            vec![g.memory_total.unwrap_or(0) as u64],
+                            vec![g.memory_used.is_some() as u64],
+                            vec![g.memory_used.unwrap_or(0) as u64],
+                        ],
+                    )
+                })
+                .collect();
+            list_value(&ty, items)
+        }
+        SystemValue::Temperatures(sensors) => {
+            // (name, part, celsius, high is there, high, critical is there, critical)
+            let ty = Ty::Tuple(vec![Ty::Str, Ty::Str, Ty::Float, Ty::Bool, Ty::Float, Ty::Bool, Ty::Float]);
+            let items: Vec<Vec<u64>> = sensors
+                .iter()
+                .map(|t| {
+                    rt::build::tuple(
+                        rt::type_info(&ty),
+                        vec![
+                            vec![rt::str_new(&t.name)],
+                            vec![rt::str_new(&t.part)],
+                            vec![t.celsius.to_bits()],
+                            vec![t.high.is_some() as u64],
+                            vec![t.high.unwrap_or(0.0).to_bits()],
+                            vec![t.critical.is_some() as u64],
+                            vec![t.critical.unwrap_or(0.0).to_bits()],
+                        ],
+                    )
+                })
+                .collect();
+            list_value(&ty, items)
+        }
+        SystemValue::Fans(fans) => {
+            let ty = Ty::Tuple(vec![Ty::Str, Ty::Str, Ty::Int]);
+            let items: Vec<Vec<u64>> = fans
+                .iter()
+                .map(|f| {
+                    rt::build::tuple(
+                        rt::type_info(&ty),
+                        vec![vec![rt::str_new(&f.name)], vec![rt::str_new(&f.part)], vec![f.rpm as u64]],
+                    )
+                })
+                .collect();
+            list_value(&ty, items)
+        }
+        SystemValue::Traffic(rates) => {
+            let ty = Ty::Tuple(vec![Ty::Str, Ty::Float, Ty::Float]);
+            let items: Vec<Vec<u64>> = rates
+                .iter()
+                .map(|r| {
+                    rt::build::tuple(
+                        rt::type_info(&ty),
+                        vec![vec![rt::str_new(&r.adapter)], vec![r.received.to_bits()], vec![r.sent.to_bits()]],
+                    )
+                })
+                .collect();
+            list_value(&ty, items)
+        }
+        SystemValue::Disks(disks) => {
+            let ty = Ty::Tuple(vec![Ty::Str, Ty::Str, Ty::Str, Ty::Int, Ty::Int, Ty::Int]);
+            let items: Vec<Vec<u64>> = disks
+                .iter()
+                .map(|d| {
+                    rt::build::tuple(
+                        rt::type_info(&ty),
+                        vec![
+                            vec![rt::str_new(&d.path)],
+                            vec![rt::str_new(&d.device)],
+                            vec![rt::str_new(&d.kind)],
+                            vec![d.total as u64],
+                            vec![d.used as u64],
+                            vec![d.available as u64],
+                        ],
+                    )
+                })
+                .collect();
+            list_value(&ty, items)
+        }
     }
+}
+
+/// An array of the tuples `items` (each built for the type `item_ty`).
+fn list_value(item_ty: &Ty, items: Vec<Vec<u64>>) -> Owned {
+    let info = rt::type_info(&Ty::Array(Box::new(item_ty.clone())));
+    Owned::new(rt::build::array(info, items), info)
 }
 
 /// The operations of `kachel/system` (ADR 0121, #344). `Cpu` and `Memory` are sources: a reader opens one cell for its call
@@ -1544,6 +1641,11 @@ pub fn system_op<H: ServiceHost>(
     let kind = match op {
         SystemOp::Cpu => Kind::Cpu,
         SystemOp::Memory => Kind::Memory,
+        SystemOp::Graphics => Kind::Graphics,
+        SystemOp::Temperatures => Kind::Temperatures,
+        SystemOp::Fans => Kind::Fans,
+        SystemOp::Traffic => Kind::Traffic,
+        SystemOp::Disks => Kind::Disks,
     };
     let key = Key::new(kind, args[0].words()[0] as i64);
     let cell = match open_source(h, caller, &args, span) {
@@ -1578,6 +1680,11 @@ fn kind_name(kind: Kind) -> &'static str {
     match kind {
         Kind::Cpu => "cpu",
         Kind::Memory => "memory",
+        Kind::Graphics => "graphics",
+        Kind::Temperatures => "temperatures",
+        Kind::Fans => "fans",
+        Kind::Traffic => "traffic",
+        Kind::Disks => "disks",
     }
 }
 
