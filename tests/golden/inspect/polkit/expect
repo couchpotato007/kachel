@@ -4,10 +4,15 @@
 # a: before the first question the dialog is not open (its surface is not there).
 step:before . error.code = -32602
 
-# b: polkit asks at 1 s: the message, who asks and whose password (root: the own user is not among the identities), one field.
+# b: polkit asks at 1 s: the message, who asks and whose password (root: the own user is not among the identities). Two accounts
+# (root, and uid 4242 without a name) are named, so each has a button of the dialog. No helper is
+# there, so the step is a wait without text: no field, and the error of the helper says why.
 step:c1_message . matches[0].text = "Make a change"
 step:c1_who . matches[0].text = "A program wants the password of root"
-step:c1_field . matches[0].type = "TextField"
+step:c1_field . matches = []
+step:c1_error . matches[0].text = "polkit's helper is not here"
+step:c1_account_root . matches[0].type = "Box"
+step:c1_account_other . matches[0].type = "Box"
 step:c1_waiting . matches = []
 
 # c: the second question waits behind the first at 2 s: the dialog says so, and it is not shown yet.

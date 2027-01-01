@@ -8,6 +8,9 @@ adv1: inspect --socket {socket} clock.advance by=1100
 c1_message: inspect --socket {socket} --json find surface=panel-1 id=polkit-message
 c1_who: inspect --socket {socket} --json find surface=panel-1 id=polkit-who
 c1_field: inspect --socket {socket} --json find surface=panel-1 id=polkit-password
+c1_error: inspect --socket {socket} --json find surface=panel-1 id=polkit-error
+c1_account_root: inspect --socket {socket} --json find surface=panel-1 id=polkit-account-0
+c1_account_other: inspect --socket {socket} --json find surface=panel-1 id=polkit-account-4242
 c1_waiting: inspect --socket {socket} --json find surface=panel-1 id=polkit-waiting
 adv2: inspect --socket {socket} clock.advance by=1000
 c2_waiting: inspect --socket {socket} --json find surface=panel-1 id=polkit-waiting

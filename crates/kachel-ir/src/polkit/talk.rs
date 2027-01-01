@@ -141,8 +141,17 @@ pub fn wipe(bytes: &mut [u8]) {
     }
 }
 
-/// The meaning of one line of the helper: its tag, and its text (C-unescaped). A line that is none of the tags has the tag
-/// `UNKNOWN` and no text, as the helper itself ends the conversation on it.
+/// The most characters of a text of the helper that is shown.
+pub const TEXT_LIMIT: usize = 300;
+
+/// A text of the helper as one line to show: each control character becomes a space, and the text is cut at `TEXT_LIMIT`
+/// characters.
+pub fn one_line(text: &str) -> String {
+    text.chars().map(|c| if c.is_control() { ' ' } else { c }).take(TEXT_LIMIT).collect()
+}
+
+/// The meaning of one line of the helper: its tag, and its text (C-unescaped, `one_line`). A line that is none of the tags has
+/// the tag `UNKNOWN` and no text, as the helper itself ends the conversation on it.
 pub fn parse(line: &str) -> (&'static str, String) {
     const PROMPTS: [(&str, &str); 4] = [
         ("PAM_PROMPT_ECHO_OFF ", "ECHO_OFF"),
@@ -152,7 +161,7 @@ pub fn parse(line: &str) -> (&'static str, String) {
     ];
     for (prefix, tag) in PROMPTS {
         if let Some(rest) = line.strip_prefix(prefix) {
-            return (tag, unescape(rest));
+            return (tag, one_line(&unescape(rest)));
         }
     }
     match line {
@@ -262,6 +271,14 @@ mod tests {
             std::env::set_var(super::super::HELPER_VARIABLE, value);
         }
         assert!(none, "a headless run has no helper unless the variable names one");
+    }
+
+    #[test]
+    fn a_text_of_the_helper_is_one_line_and_cut() {
+        assert_eq!(parse(r"PAM_TEXT_INFO one\ntwo"), ("INFO", "one two".to_string()));
+        assert_eq!(parse("PAM_ERROR_MSG a\tb\x07c"), ("ERROR", "a b c".to_string()));
+        let long = format!("PAM_PROMPT_ECHO_ON {}", "x".repeat(400));
+        assert_eq!(parse(&long).1.chars().count(), TEXT_LIMIT);
     }
 
     #[test]
