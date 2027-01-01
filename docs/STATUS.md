@@ -963,6 +963,10 @@ Integration branch `m16-system-services`, one ticket after another.
 - M17 (#334) is specified: settled with the user in a grilling session (2027-01-01), ADR 0124, ADR 0125 and the amendments in ADR 0025, 0113, 0114 and 0121.
 - The tickets of M17 are #337 (M17-01) and #338 to #356 (M17-02 to M17-20), sub-issues of #334 with native "blocked by" dependencies.
 - M17 in progress:
+  - #337 is done (branch `m17-337`, ADR 0110 "Measured in #337", proposed): a bigger standard library costs the start no time any more. The built-in packages are
+    checked side by side, a run leaves out the texts of the queries and lowers only what it reaches, once, and equal types are one value. First frame of the
+    sample bar 296 ms (end of M16 477, M15 284), reload 152 ms (270, 200), at rest 173 MB (204, 164). A new built-in package that the program does not import
+    costs nothing.
   - #338 is done (branch `m17-338`): the clock follows the zone of the system (ADR 0025, "Built (#338)"): without `TZ` the zone of `/etc/localtime` is used, and a change of it reaches every shown time while the run goes on. `TZ` comes first; the guide `docs/guides/services.md` says how it is now.
 - Next: #337, which most others wait for. M18 (#335) is still a draft for a grilling session with the user.
 - Done: #329 (branch `m16-329`): WireGuard and OpenVPN (ADR 0121 "Built (#329)", ADR 0122 "Built (#329): the secrets of a save"). `kachel/network`

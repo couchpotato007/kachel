@@ -757,7 +757,7 @@ mod tests {
     }
 
     fn expr(ty: Ty, kind: ExprKind) -> Expr {
-        Expr { ty, span: span(), kind }
+        Expr { ty: ty.into(), span: span(), kind }
     }
 
     fn int(n: i64) -> Expr {
@@ -779,12 +779,12 @@ mod tests {
     }
 
     fn block(stmts: Vec<Stmt>, tail: Option<Expr>) -> Expr {
-        expr(tail.as_ref().map_or(Ty::Unit, |t| t.ty.clone()), ExprKind::Block { stmts, tail: tail.map(Box::new) })
+        expr(tail.as_ref().map_or(Ty::Unit, |t| t.ty.to_ty()), ExprKind::Block { stmts, tail: tail.map(Box::new) })
     }
 
     fn function(name: &str, params: usize, ret: Ty, body: Expr) -> Function {
         let mut body = body;
-        body.ty = ret.clone();
+        body.ty = ret.clone().into();
         Function {
             name: name.into(),
             file: "t.kl".into(),
@@ -857,7 +857,7 @@ mod tests {
 
     fn negate(x: Expr) -> Expr {
         let ty = x.ty.clone();
-        expr(ty, ExprKind::Neg(Box::new(x)))
+        expr(ty.to_ty(), ExprKind::Neg(Box::new(x)))
     }
 
     #[test]
@@ -1159,7 +1159,7 @@ mod tests {
     /// A function of string parameters (`string_function`): its type, its parameter and local slots.
     fn string_function(name: &str, params: Vec<Ty>, slots: usize, ret: Ty, body: Expr) -> Function {
         let mut body = body;
-        body.ty = ret.clone();
+        body.ty = ret.clone().into();
         Function {
             name: name.into(),
             file: "t.kl".into(),
@@ -1461,7 +1461,7 @@ mod tests {
         Function {
             name: "<lambda>".into(),
             file: "t.kl".into(),
-            ty: Ty::Fn(vec![Ty::Int; params], Box::new(ret)),
+            ty: Ty::Fn(vec![Ty::Int; params], Box::new(ret.to_ty())),
             params,
             slots,
             captures,
@@ -1657,7 +1657,7 @@ mod tests {
         Function {
             name: "<lambda>".into(),
             file: "t.kl".into(),
-            ty: Ty::Fn(params.clone(), Box::new(ret)),
+            ty: Ty::Fn(params.clone(), Box::new(ret.to_ty())),
             params: params.len(),
             slots,
             captures,
@@ -1922,13 +1922,13 @@ mod tests {
     }
 
     fn tuple_of(items: Vec<Expr>) -> Expr {
-        let tys = items.iter().map(|item| item.ty.clone()).collect();
+        let tys = items.iter().map(|item| item.ty.to_ty()).collect();
         expr(Ty::Tuple(tys), ExprKind::Tuple(items))
     }
 
     fn record_of(fields: Vec<(&str, Expr)>) -> Expr {
         let mut tys: Vec<(String, Ty)> =
-            fields.iter().map(|(label, item)| (label.to_string(), item.ty.clone())).collect();
+            fields.iter().map(|(label, item)| (label.to_string(), item.ty.to_ty())).collect();
         tys.sort_by(|a, b| a.0.cmp(&b.0));
         let fields = fields.into_iter().map(|(label, item)| (label.into(), item)).collect();
         expr(Ty::Record(tys, None), ExprKind::Record(fields))
@@ -1945,7 +1945,7 @@ mod tests {
     fn update_of(base: Expr, fields: Vec<(&str, Expr)>) -> Expr {
         let ty = base.ty.clone();
         let fields = fields.into_iter().map(|(label, item)| (label.into(), item)).collect();
-        expr(ty, ExprKind::RecordUpdate { base: Box::new(base), fields })
+        expr(ty.to_ty(), ExprKind::RecordUpdate { base: Box::new(base), fields })
     }
 
     /// Tuples and records of every size, nested, updated, passed to a function, captured by a closure and shown. Its
