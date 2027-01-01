@@ -61,7 +61,7 @@ A run without a display (`--headless`, no `--fake nightlight=FILE`) is Missing a
 `follow(plan, day, night, over)` makes the temperature follow a plan from now on (ADR 0121, #348). The plan is a `Plan`:
 `Place(latitude, longitude)` (degrees, east positive) follows the sun of the place, with its rise and set; `Times(start, end)` is the
 night from `start` to `end`, in minutes after midnight of the local time, over midnight too (`Times(1320, 360)` is 22:00 to 06:00).
-`day` and `night` are the temperatures of the two parts, in Kelvin; 6500 or more means off, and then the colours are given back.
+`day` and `night` are the temperatures of the two parts, in Kelvin; 6500 or more means off, and then the colours are given back (after the glide).
 At a change the colours glide over `over`. At the start, after a sleep and after a jump of the clock the right temperature is there
 at once, without the glide.
 
@@ -79,8 +79,8 @@ component Panel()
 end
 ```
 
-- `unfollow()` ends the follow and leaves the colours as they are. Called again with the same plan (a reload, or `start` again) it
-  changes nothing that shows.
+- `unfollow()` ends the follow (and a hold) and leaves the colours as they are. Called again with the same plan (a reload, or `start` again) it
+  changes nothing that shows, and a hold stays.
 - `following(): bool` is true while the plan is in charge. `until(): Option[Time]` is the time up to which a `set` or `off` of the
   program holds the temperature.
 - **The user's switch wins until the next change.** A `set` or `off` of the program during a follow holds the temperature until the

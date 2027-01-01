@@ -1720,7 +1720,7 @@ impl<'a> Runtime<'a> {
             crate::idle::Backend::None | crate::idle::Backend::Real(_) => Vec::new(),
         };
         sched.idle.set_backend(idle);
-        let start = sched.now_ms();
+        let start = sched.timer_now();
         sched.idle_sweep_pending = !fakes.idle_watches.is_empty();
         sched.idle.start(fakes.idle_watches, start);
         for ms in idle_inputs {
@@ -2078,7 +2078,7 @@ impl<'a> Runtime<'a> {
             sched.dbus.record_line(&line);
             drop(held.descriptor);
         }
-        let now = sched.now_ms();
+        let now = sched.timer_now();
         let clock = match &sched.fake {
             Some(fake) => Clock::Fake(fake.carried(now)),
             None => Clock::Real,
@@ -4173,6 +4173,30 @@ end
         let replies: Vec<&String> = log.iter().filter(|l| l.starts_with(r#"{"DbusReply""#)).collect();
         assert_eq!(replies.len(), 1, "the call is answered once, by the next generation: {log:?}");
         assert!(replies[0].contains(r#""method":"Ok""#) && replies[0].contains(r#""values":[]"#), "{}", replies[0]);
+    }
+
+    #[test]
+    fn a_reload_after_a_jump_of_the_fake_clock_starts_at_the_virtual_time_and_keeps_the_wall_clock() {
+        let program = empty_program();
+        let mut out = Vec::new();
+        let mut clock = Fake::new(0, 60_000, None);
+        clock.events = vec![ClockEvent { at: 100, to: Some(1_000_000), zone: None }];
+        let text = r#"{"services": {"org.example.A": {"objects": {}}}, "events": [{"after_ms": 300, "stop": "org.example.A"}]}"#;
+        let file = crate::dbus::fake::parse_fake_dbus(text).expect("a valid script");
+        let dbus = FakeDbus { file, log: None, recorded: Vec::new(), names: Default::default() };
+        let fakes = ServiceFakes { dbus: Some(dbus), ..ServiceFakes::default() };
+        let mut runtime = Runtime::with_niri(&program, &mut out, Clock::Fake(clock), fakes).expect("a runtime");
+        runtime.advance(150).expect("a fake clock");
+        assert_eq!((runtime.clock_ms(), runtime.now_ms()), (150, 1_000_050));
+        let (clock, services) = runtime.take_fakes();
+        assert_eq!(
+            services.dbus.expect("the fake comes back").file.events[0].after_ms,
+            150,
+            "the stop is still to come"
+        );
+        let mut out = Vec::new();
+        let next = Runtime::with_niri(&program, &mut out, clock, ServiceFakes::default()).expect("the next generation");
+        assert_eq!((next.clock_ms(), next.now_ms()), (150, 1_000_050));
     }
 
     #[test]

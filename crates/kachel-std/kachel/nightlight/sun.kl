@@ -25,10 +25,11 @@ end
 
 let day_ms: int = 86400000
 
--- The sun of one UTC day at a place, in UTC milliseconds since the epoch: a rise and a set, or the day without one.
+-- The sun of one day at a place, in UTC milliseconds since the epoch: a rise and a set, a day of light around its solar noon, or a
+-- day without light.
 enum Day
   Lit(int, int)
-  Light
+  Light(int)
   Dark
 end
 
@@ -108,15 +109,15 @@ fn day_of(day: int, latitude: float, longitude: float, offset: int): Day
   let eqt = 4.0 * (series - 0.5 * vy * vy * math.sin(4.0 * l0r) - 1.25 * e * e * math.sin(2.0 * m)) / rad
   let lat = latitude * rad
   let cos_ha = math.cos(90.833 * rad) / (math.cos(lat) * math.cos(decl)) - math.tan(lat) * math.tan(decl)
+  let noon0 = 720.0 - 4.0 * longitude - eqt
+  let turns = math.round((720.0 - float(offset) - noon0) / 1440.0)
+  let noon = noon0 + 1440.0 * turns
   if cos_ha > 1.0 then
     Dark
   elseif cos_ha < -1.0 then
-    Light
+    Light(day * day_ms + int(math.round(noon * 60000.0)))
   else
     let ha = math.atan2(math.sqrt(1.0 - cos_ha * cos_ha), cos_ha) / rad
-    let noon0 = 720.0 - 4.0 * longitude - eqt
-    let turns = math.round((720.0 - float(offset) - noon0) / 1440.0)
-    let noon = noon0 + 1440.0 * turns
     let rise = day * day_ms + int(math.round((noon - 4.0 * ha) * 60000.0))
     let set = day * day_ms + int(math.round((noon + 4.0 * ha) * 60000.0))
     Lit(rise, set)
@@ -128,7 +129,8 @@ fn lit_at(u: int, day: int, latitude: float, longitude: float, offset: int): boo
   array.any([day - 1, day, day + 1], fn(d: int)
     match day_of(d, latitude, longitude, offset)
       Lit(rise, set) => rise <= u and u < set
-      _ => false
+      Light(noon) => noon - day_ms / 2 <= u and u < noon + day_ms / 2
+      Dark => false
     end
   end)
 end
@@ -173,7 +175,7 @@ pub fn sun(at: Time, latitude: float, longitude: float): Sun
   let (u, offset) = clock_of(at)
   match day_of(floor_div(u + offset, day_ms), latitude, longitude, offset / 60000)
     Lit(rise, set) => Rises(time_near(at, u, rise), time_near(at, u, set))
-    Light => AlwaysUp
+    Light(_) => AlwaysUp
     Dark => AlwaysDown
   end
 end
@@ -223,7 +225,7 @@ fn near_option(at: Time, u: int, x: Option[int]): Option[Time]
   end
 end
 
---- The UTC milliseconds of a civil date and a local clock time with an offset in hours (for tests).
+-- The UTC milliseconds of a civil date and a local clock time with an offset in hours (for tests).
 fn utc_ms(y: int, m: int, d: int, hour: int, minute: int, offset_hours: int): int
   days_from_civil(y, m, d) * day_ms + (hour * 60 + minute - offset_hours * 60) * 60000
 end
@@ -232,7 +234,7 @@ end
 fn day_kind(d: Day): int
   match d
     Lit(_, _) => 0
-    Light => 1
+    Light(_) => 1
     Dark => 2
   end
 end
@@ -286,6 +288,16 @@ test "Tromsø at 69 degrees: the sun stays up on the solstice in June and down i
   assert(check_rise_set(2026, 3, 20, 69.65, 18.96, 1 * 60, utc_ms(2026, 3, 20, 5, 44, 1), utc_ms(2026, 3, 20, 18, 1, 1)))
   assert(day_kind(day_of(days_from_civil(2026, 6, 21), 69.65, 18.96, 120)) == 1)
   assert(day_kind(day_of(days_from_civil(2026, 12, 21), 69.65, 18.96, 60)) == 2)
+end
+
+test "Tromsø: under the midnight sun it is day at every hour, and in the polar night it is night at noon"
+  let june = days_from_civil(2026, 6, 21)
+  assert(array.all([0, 1, 6, 12, 18, 23], fn(h: int) lit_at(utc_ms(2026, 6, 21, h, 30, 2), june, 69.65, 18.96, 120) end))
+  assert(not lit_at(utc_ms(2026, 12, 21, 12, 0, 1), days_from_civil(2026, 12, 21), 69.65, 18.96, 60))
+  -- The next change is the first rise or set after the midnight sun, weeks later.
+  let now = utc_ms(2026, 6, 21, 12, 0, 2)
+  let next = option.unwrap_or(next_sun(now, june - 1, june + 400, 69.65, 18.96, 120), 0)
+  assert(next > now + 20 * day_ms and next < now + 60 * day_ms)
 end
 
 test "Taveuni at 180 degrees: east and west of the line give the same rise and set"

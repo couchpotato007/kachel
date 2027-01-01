@@ -380,16 +380,22 @@ Decisions (by Claude):
   `timerfd` source would remove the minute check (not planned here: a new native part, to be reported first).
 - **The same generation rule**: each check arms its timer with the generation of its `follow`; an `unfollow` or a `follow` with another plan
   ends the older timers (`generation`).
+- **The set temperature is the truth**: the plan compares what it wants with `temperature()` and sets only a difference. Off (6500 K or more) is
+  reached by a glide to 6500 K, and the colours are given back at its end.
+- **The midnight sun**: a day without a set is light for the twelve hours on both sides of its solar noon, so it is never night in it.
 - **A follow with the same plan** (a reload, `start` again) starts a new generation and applies only a change; the light does not flash.
 - **Fake clock events** (ADR 0025, "Built (#348)"): the clock of a golden can jump (`to`) and change its zone (`tz`).
 
+The sample bar: `kachel call bar sun` follows the sun at Berlin, and the control center's tile says "By the sun", or "Off until 15:53" after
+a click on it (golden `inspect/bar_sun`).
+
 Golden `inspect/nightlight_follow` (both backends): the start at 19:00 UTC in Berlin, the sunset at 19:34 (glide over 2 s, the check of the next
 minute found it), the user's set at 19:40 that holds until the sunrise at 02:43, the jump of the wall clock to 20:30 at 04:00 (night at once, no glide),
-the zone change to Asia/Tokyo at 04:10 (the held time is shown in it at once), and the sunrise of the next day (the glide back).
+the zone change to Asia/Tokyo at 04:10 (the held time is shown in it at once), and the sunrise of the next day (the glide to 6500 K, then the give-back).
 
 Not done or not checked: a `Times` plan across a change of summer time is not tested (the conversion of a local minute to an instant is
 written and read, the golden uses a UTC zone); a hot reload that carries the jump and the zone is a unit test of `Fake::carried`, not a
-golden; the sample bar has no demo yet (see the report of #348); nothing on a real display or on a real sleep.
+golden; nothing on a real display or on a real sleep.
 
 ## Built (#345)
 Status: proposed (decided by Claude, for review).

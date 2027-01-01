@@ -2,6 +2,14 @@
 ready: inspect --socket {socket} --json wait
 follow_call: call --socket {socket} bar sun
 log_follow: inspect --socket {socket} --json fake.log service=nightlight
-# A second call ends the follow and leaves the colours as they are: nothing is logged.
+# The tile of the control center shows it; a click on it switches the light off until the next change, the sunset.
+open_call: call --socket {socket} control toggle
+a_open: inspect --socket {socket} clock.advance by=300
+by_sun: inspect --socket {socket} --json tree surface=panel-1
+click_off: inspect --socket {socket} click surface=panel-1 node=#control-nightlight
+a_off: inspect --socket {socket} clock.advance by=300
+held: inspect --socket {socket} --json tree surface=panel-1
+# A second call ends the follow and leaves the colours as they are: nothing more is logged.
 unfollow_call: call --socket {socket} bar sun
 log_unfollow: inspect --socket {socket} --json fake.log service=nightlight
+ended: inspect --socket {socket} --json tree surface=panel-1

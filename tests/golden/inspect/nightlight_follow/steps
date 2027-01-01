@@ -1,4 +1,4 @@
-# 19:00 UTC: the plan is followed, and the day temperature is there at once.
+# 19:00 UTC: the plan is followed, and by day the light is off.
 start: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
 log_start: inspect --socket {socket} --json fake.log service=nightlight
 # 19:34 UTC, a minute after the sunset: the night temperature glides over 2 s, the check of the next minute found the change.
@@ -8,7 +8,7 @@ log_sunset: inspect --socket {socket} --json fake.log service=nightlight
 to_1940: advance 360000ms
 click_user: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#user
 tree_user: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
-# 03:00 UTC: the sunrise has passed, the hold has ended, and the day temperature glides back over 2 s.
+# 03:00 UTC: the sunrise has passed, the hold has ended, and the colours glide to 6500 K and are given back.
 to_morning: advance 26400000ms
 tree_morning: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
 # 04:00 UTC the wall clock jumps to 20:30 UTC (a sleep, say). At 04:05 the night temperature is there at once, without a glide.
@@ -20,7 +20,7 @@ tree_again: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
 # 04:10 UTC the zone becomes Asia/Tokyo: the shown time of the hold follows at once (the label is read again).
 to_zone: advance 600000ms
 tree_zone: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
-# 03:00 UTC the next day: the hold ends at the sunrise, and the day temperature glides back.
+# 03:00 UTC the next day: the hold ends at the sunrise, and the colours glide to 6500 K and are given back.
 to_end: advance 81900000ms
 tree_end: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
 log: inspect --socket {socket} --json fake.log service=nightlight

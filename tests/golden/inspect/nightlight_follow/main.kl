@@ -6,7 +6,7 @@ import "kachel/nightlight"
 import "std/time"
 
 pub fn main()
-  nightlight.follow(nightlight.Place(52.52, 13.405), 5500, 3000, 2s)
+  nightlight.follow(nightlight.Place(52.52, 13.405), 6500, 3000, 2s)
   shell.bar({output = "HEADLESS-1", anchor = Top, height = 200px}, Panel {})
 end
 

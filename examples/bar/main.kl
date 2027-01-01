@@ -160,7 +160,7 @@ end
 -- The sun demo (#348): the night light follows the sun at Berlin (an example place) at 6000 K by day and 4000 K by night, gliding
 -- over 2 s at a change. A second call ends the follow and leaves the colours as they are.
 fn toggle_sun()
-  if nightlight.following() then
+  if nightlight.following() or option.is_some(nightlight.until()) then
     nightlight.unfollow()
   else
     nightlight.follow(nightlight.Place(52.52, 13.405), 6000, 4000, 2s)
