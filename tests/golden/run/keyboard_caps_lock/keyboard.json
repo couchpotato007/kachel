@@ -1,0 +1,7 @@
+{
+  "caps_lock": false,
+  "events": [
+    {"after_ms": 100, "caps_lock": true},
+    {"after_ms": 500, "caps_lock": false}
+  ]
+}

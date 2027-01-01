@@ -982,6 +982,11 @@ Integration branch `m16-system-services`, one ticket after another.
     output in `output` (ADR 0114, amended for M17). The sample bar's control panel names the output in the brightness heading when there are two displays.
     ADR 0114 "Built (#349)", proposed. Golden `inspect/brightness` (kinds and outputs) and `inspect/bar_control` (the heading); `crates/kachel-cli/tests/brightness.rs`;
     the unit tests of `sysfs.rs`. Not checked on real hardware: the output of the user's panel and of the desktop's backlights. The guide is `docs/guides/brightness.md`.
+  - #354 is done (branch `m17-354`, ADR 0121 "Built (#354)", proposed): `kachel/niri` lists the keyboard layouts and switches to one, followed by niri's
+    events; `kachel/keyboard` reads Caps Lock (the kernel's LEDs, polled only while a program follows them, W0033); the sample bar's OSD shows a layout and
+    Caps Lock. Golden `run/keyboard_layouts`, `run/keyboard_caps_lock`, `inspect/bar_keyboard`; the guide is `docs/guides/keyboard.md`, and the layouts are in
+    the niri section of `docs/guides/services.md`. A first switch waits for niri's layouts (socket tests). The fake's action log of a switch is tested
+    (`niri_fake.rs`). Cost of the Caps Lock polling: 1 clock tick (10 ms) in 30 s against 0 without, alone, release, nested niri (ADR 0121). Not checked on real hardware.
   - #347 is done (branch `m17-347`, ADR 0121 "Built (#347)", proposed): `kachel/nightlight` sets the colour temperature of the displays
     through `zwlr-gamma-control-unstable-v1`: `set(kelvin, over)` glides, `off()` gives the colours back at once, and `temperature()` and
     `problem()` (Missing, Taken) show the state. A monitor that is plugged in later gets it; a reload keeps it. Golden `inspect/nightlight`,

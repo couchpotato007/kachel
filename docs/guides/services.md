@@ -239,6 +239,14 @@ on a connection of their own. Without the variable there is no backend (`W0002`)
 nothing. A lost connection is reported once (`W0004`) and retried after 1s, doubling to 30s; a refused action is
 `W0005`; an unusable line is skipped with `W0006`.
 
+`niri.keyboard_layouts()` lists the configured keyboard layouts (ADR 0121, #354): `index`, the name as niri gives it (such as `English (US)`) and
+`current`. It follows niri's events, so it changes when a layout is switched by a key or by another program. `niri.switch_keyboard_layout(INDEX,
+callback)` switches to the layout at INDEX. The callback runs once: with `Ok` when the switch was sent, or with `Err`: `there is no keyboard
+layout N` (nothing is sent), `niri has no keyboard layouts` (there is no connection to niri), or `the connection to niri ended before it
+reported its keyboard layouts`. A switch called before niri has reported its layouts waits for them, so the first switch of a program is
+sent. niri's own answer to the switch is not waited for, so a refusal of niri is only logged (`W0005`). The configuration of niri is not
+edited: a layout that is not configured cannot be added here.
+
 `niri.change_monitor(NAME, CHANGES, callback)` changes a monitor at runtime (ADR 0094). The changes are the enum `Change`:
 `TurnOn`, `TurnOff`, `SetMode` (one of the monitor's `modes`), `SetScale`, `SetTransform`, `MoveTo`, `SetVrr`, and `AutoMode`,
 `AutoScale`, `AutoPosition` to let niri choose. They are applied in order, the first refusal ends the list, and what was

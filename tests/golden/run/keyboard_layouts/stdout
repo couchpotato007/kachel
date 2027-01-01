@@ -1,0 +1,6 @@
+start 0English (US)* 1German- 2French- 
+switch ok
+after 0English (US)- 1German* 2French- 
+missing there is no keyboard layout 7
+third ok
+last 0English (US)- 1German- 2French* 

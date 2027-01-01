@@ -1,0 +1,9 @@
+{
+  "outputs": {},
+  "workspaces": [],
+  "windows": [],
+  "keyboard_layouts": {
+    "names": ["English (US)", "German", "French"],
+    "current_idx": 0
+  }
+}

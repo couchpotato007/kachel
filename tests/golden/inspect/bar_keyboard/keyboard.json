@@ -1,0 +1,13 @@
+{
+ "caps_lock": false,
+ "events": [
+  {
+   "after_ms": 4000,
+   "caps_lock": true
+  },
+  {
+   "after_ms": 9000,
+   "caps_lock": false
+  }
+ ]
+}

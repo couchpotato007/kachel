@@ -32,6 +32,7 @@ pub const GUIDES: &[(&str, &str)] = &[
     ("bluetooth", include_str!("../../../docs/guides/bluetooth.md")),
     ("polkit", include_str!("../../../docs/guides/polkit.md")),
     ("brightness", include_str!("../../../docs/guides/brightness.md")),
+    ("keyboard", include_str!("../../../docs/guides/keyboard.md")),
     ("idle", include_str!("../../../docs/guides/idle.md")),
     ("system", include_str!("../../../docs/guides/system.md")),
     ("nightlight", include_str!("../../../docs/guides/nightlight.md")),

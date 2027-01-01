@@ -282,6 +282,48 @@ output does; a fake bus, no bus and a headless run never start nmcli); the packa
 Not checked on real hardware: a WireGuard tunnel, an OpenVPN connection with its plugin, and a password question of a VPN.
 Status: proposed (decided by Claude, for review).
 
+## Built (#354)
+Status: proposed (decided by Claude, for review).
+- **The layouts are niri's.** `kachel/niri` lists `keyboard_layouts()` (index, name as niri gives it, such as `English (US)`, and the
+  current one), and follows niri's `KeyboardLayoutsChanged` and `KeyboardLayoutSwitched`, which were refused before.
+  `switch_keyboard_layout(index, callback)` sends `SwitchLayout` with `Index`; an index niri does not list is refused with nothing sent.
+  A call made before niri has reported its layouts waits for them (the first switch of a program is sent, not lost), and the callback
+  gets `the connection to niri ended before it reported its keyboard layouts` when the connection ends first, or `niri has no keyboard
+  layouts` when there is no connection. The callback runs exactly once. niri's answer to a switch is not waited for (a refusal is
+  `W0005`), which is a limit. The configuration of niri is not edited.
+- **Caps Lock is read from the kernel's LEDs, polled only while followed.** The source is
+  `/sys/class/leds/*::capslock/brightness`, which needs no rights. Waiting without polling was checked in the kernel's sysfs ABI
+  (`Documentation/ABI/testing/sysfs-class-led`): the `brightness` attribute has no `poll()` and no uevent; only `brightness_hw_changed`
+  supports `poll()`, for hardware-driven changes of some LEDs, and it is not the Caps Lock LED's. The input-LED document could not be
+  read (HTTP 404), so the check rests on the ABI alone. Hence: a thread reads the LEDs every 150 ms and lists them again every 2 s
+  (a keyboard that is plugged in or out is found within 2 s), and it reports only a change to the loop. The first cell that follows the
+  light reads it once and starts the thread; the last one ends it (`kachel-ir/src/keyboard/service.rs`). A run without a follower reads
+  nothing and polls nothing; a unit test shows that. Several keyboards are one light: on when any is on.
+- **Cost (CPU of one run):** measured alone (`q.py --alone`), a release build, in the nested niri (`scripts/nested-niri.sh`), not headless,
+  with `KACHEL_LEDS_DIR` of two lights. A bar that shows Caps Lock and a `shell.on_change` on it, against the same bar without the package;
+  CPU time (utime plus stime, `/proc/PID/stat`) from 5 s to 35 s: 1 clock tick (10 ms) with the package, 0 without. The run with the package
+  had 38 threads, the one without 37 (the poller), was alive at 35 s, and printed `light on` and `light off` at the two changes of the file.
+  The resolution is 10 ms, so the cost is at most about 0.03 % of one core; it is one run, and a longer window would give a finer number.
+  The measurement is `scratchpad` only (not in the repo).
+- **The fake and the stand-in.** `--fake keyboard=FILE` gives `{"caps_lock": bool}` (absent or null: no keyboard light) and scripted
+  changes in `events` (`after_ms`). `KACHEL_LEDS_DIR` names a stand-in directory of LEDs. A hot reload carries the light and the steps of
+  the fake that still wait, as `kachel/brightness` does (ADR 0114). `--real keyboard` does not exist: a run that is not headless reads
+  the LEDs of the machine by default, and a headless run reads none unless a fake is given.
+- **The bar's OSD shows both (decided by Claude, for review).** A change of the layout's name shows it when niri lists two or more layouts;
+  a change of Caps Lock shows "Caps Lock on" or "Caps Lock off". Neither shows at the start. The note replaces the track and the
+  symbol of the OSD's row (their width is 0 then), so the row's one `Text` carries the text. The note is 120 px wide; `English (US)` is
+  estimated at about 80 px at 12 px type, not measured (the tree shows the box, not the text).
+- **Diagnostic `W0033`** (`W0032` belongs to #347): the system refuses the polling thread; the light then stays as it was.
+- **Tests**: unit tests in `kachel-ir/src/keyboard` (stand-in directories: none, one, two keyboards, one that comes, one that goes, broken
+  content; the thread reports a change and a keyboard that comes later; nothing is read or polled without a follower; a fake's light).
+  Socket tests in `crates/kachel-cli/tests/niri_socket.rs` against the mock niri: the first switch waits for the layouts and is sent
+  (red before the fix, with the waiting switched off: `niri has no keyboard layouts`); a switch without a socket gets its error at once;
+  a connection that ends first gives one error. The fake log (`niri_fake.rs`): an accepted switch is logged, a refused index is not.
+  Golden cases: `run/keyboard_layouts` and `run/keyboard_caps_lock` (fakes), `inspect/bar_keyboard` (the OSD with a layout switch, Caps
+  Lock on and off, and the switch back to `English (US)`). A reload keeps the light and its waiting step
+  (`hot_reload.rs`, `caps_lock_and_its_waiting_step_go_on_across_a_reload`, both backends).
+- **Not checked on real hardware**: a real keyboard's LEDs on the user's machines, and niri's own answer to a layout switch.
+
 ## Built (#344)
 Status: proposed (decided by Claude, for review).
 - **`kachel/system` is two sources, `cpu(every)` and `memory(every)`**, returning `Cpu` (`load` and `cores`, 0.0 to 1.0) and `Memory` (bytes; `used` is

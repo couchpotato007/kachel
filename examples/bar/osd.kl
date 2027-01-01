@@ -1,5 +1,6 @@
 import "kachel/audio"
 import "kachel/brightness"
+import "kachel/keyboard"
 import "kachel/niri"
 import "kachel/shell"
 import "std/array"
@@ -19,6 +20,8 @@ let osd_hold = 1500ms
 let osd_track_w = 200
 let osd_track_h = 6
 let osd_label_w = 44
+-- A note (the layout's name, or Caps Lock on or off) takes the label's place and is this wide (#354).
+let osd_note_w = 120
 
 -- The symbols are 18 px boxes, drawn with the shapes of `sound.kl` (the speaker) and below (the microphone).
 let osd_symbol_px = 18
@@ -32,6 +35,11 @@ state osd_n: int = 0
 state osd_prev_out: Option[(string, int, bool)] = None
 state osd_prev_mic: Option[(string, int, bool)] = None
 state osd_prev_bri: Option[(string, int, bool)] = None
+-- The name of the keyboard layout and the Caps Lock light as they were last seen, and the text of a note: the layout's name, or
+-- "Caps Lock on" and "Caps Lock off" (#354). A note kind has no track: its row is the text alone.
+state osd_prev_layout: Option[string] = None
+state osd_prev_caps: Option[bool] = None
+state osd_text: string = ""
 
 --- The value of a device as the OSD compares it: its id as text, its volume in percent and its mute; None without a device.
 fn osd_value(d: Option[audio.Device]): Option[(string, int, bool)]
@@ -41,6 +49,22 @@ end
 --- The value of the backlight as the OSD compares it: the name of the first display, its percent and no mute; None without a display.
 fn osd_bri_value(): Option[(string, int, bool)]
   option.map(brightness.display(), fn(d)(d.name, sound_percent(d.value), false) end)
+end
+
+--- The name of the current keyboard layout, when niri lists two or more layouts; None otherwise.
+fn osd_layout_value(): Option[string]
+  let all = niri.keyboard_layouts()
+  if len(all) < 2 then None else option.map(array.find(all, fn(l) l.current end), fn(l) l.name end) end
+end
+
+--- Whether the keyboard layout changed between two names, both known (the first names show nothing).
+fn osd_layout_changed(old: Option[string], new: Option[string]): bool
+  option.is_some(old) and option.is_some(new) and option.unwrap_or(old, "") != option.unwrap_or(new, "")
+end
+
+--- Whether the Caps Lock light changed between two values, both known.
+fn osd_caps_changed(old: Option[bool], new: Option[bool]): bool
+  option.is_some(old) and option.is_some(new) and option.unwrap_or(old, false) != option.unwrap_or(new, false)
 end
 
 --- Whether two values of one device differ in their percent or their mute, and are the same device.
@@ -109,6 +133,24 @@ pub fn osd_start()
   osd_prev_out = osd_value(audio.output())
   osd_prev_mic = osd_value(audio.microphone())
   osd_prev_bri = osd_bri_value()
+  osd_prev_layout = osd_layout_value()
+  osd_prev_caps = keyboard.caps_lock()
+  shell.on_change(fn() osd_layout_value() end, fn(v)
+    let old = osd_prev_layout
+    osd_prev_layout = v
+    if osd_layout_changed(old, v) then
+      osd_text = option.unwrap_or(v, "")
+      osd_show("layout")
+    end
+  end)
+  shell.on_change(fn() keyboard.caps_lock() end, fn(v)
+    let old = osd_prev_caps
+    osd_prev_caps = v
+    if osd_caps_changed(old, v) then
+      osd_text = if option.unwrap_or(v, false) then "Caps Lock on" else "Caps Lock off" end
+      osd_show("caps")
+    end
+  end)
   shell.on_change(fn() osd_value(audio.output()) end, fn(v)
     let old = osd_prev_out
     osd_prev_out = v
@@ -178,6 +220,7 @@ component Osd()
   else option.unwrap_or(option.map(dev, fn(d) d.volume end), 0.0) end
   derived fill = if muted then color.opacity(theme.colors.text, 0.4) elseif vol > 1.0 then theme.colors.urgent else theme.colors.accent end
   derived label = if muted then "Muted" else "{pct}%" end
+  derived note = kind == "layout" or kind == "caps"
   Panel {
     id = "osd", position = BottomCenter, margin = 48px, keyboard = Never, click_through = true,
     padding = 24px,
@@ -185,13 +228,13 @@ component Osd()
     starting = { opacity = 0.0 },
     exiting = { opacity = 0.0 ~ Ease(150ms) },
     Row {
-      id = "osd-{kind}", padding = 10px, gap = 10px, align = Center, radius = 8px,
+      id = "osd-{kind}", padding = 10px, gap = if note then 0px else 10px end, align = Center, radius = 8px,
       paint = [
         Shadow({x = 0px, y = 8px, blur = 10px, spread = -6px, color = #0000001a}),
         Shadow({x = 0px, y = 20px, blur = 25px, spread = -5px, color = #0000001a}),
         Gradient(Down, [theme.colors.card, theme.colors.card_end]),
       ] ~ theme.glide,
-      Box { id = "osd-symbol", width = pix(osd_symbol_px), height = pix(osd_symbol_px),
+      Box { id = "osd-symbol", width = pix(if note then 0 else osd_symbol_px end), height = pix(osd_symbol_px),
         opacity = if muted then 0.5 else 1.0 end,
         paint = if bri then
           [Shader(osd_sun_shape, {color = theme.colors.text})]
@@ -201,13 +244,15 @@ component Osd()
           [Shader(sound_shape, {color = theme.colors.text,
             waves = sound_waves(pct), crossed = if muted or pct == 0 then 1.0 else 0.0 end})]
         end },
-      Box { id = "osd-track", width = pix(osd_track_w), height = pix(osd_track_h), radius = 3px,
+      Box { id = "osd-track", width = pix(if note then 0 else osd_track_w end), height = pix(osd_track_h), radius = 3px,
         paint = [Fill(theme.colors.button)] ~ theme.glide,
         Box { id = "osd-fill", width = pix(osd_fill_px(vol)) ~ Ease(100ms), height = pix(osd_track_h), radius = 3px,
           paint = [Fill(fill)] ~ theme.glide,
           opacity = if muted then 0.4 else 1.0 end },
       },
-      Text { id = "osd-label", text = label, size = 12px, min_width = pix(osd_label_w), max_width = pix(osd_label_w),
+      Text { id = "osd-label", text = if note then osd_text else label end,
+        size = 12px, min_width = pix(if note then osd_note_w else osd_label_w end),
+        max_width = pix(if note then osd_note_w else osd_label_w end),
         color = theme.colors.text ~ theme.glide, opacity = if muted then 0.5 else 1.0 end },
     },
   }
