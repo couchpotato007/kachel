@@ -1,8 +1,10 @@
 --- The load of the processor and the memory (ADR 0121, #344): the whole processor and each core, and the memory and swap. The
---- values are read natively (`kachel-ir/src/system`): a reader gets a value at its own interval, and the readers with one interval
---- share one measurement. A time under 100 ms counts as 100 ms. Without `/proc` (or in a headless run without `--fake system=FILE`)
---- a value is None.
+--- graphics cards, the temperatures, the fans, the traffic of the network adapters and the space of the disks come with #345.
+--- The values are read natively (`kachel-ir/src/system`): a reader gets a value at its own interval, and the readers with one
+--- interval share one measurement. A time under 100 ms counts as 100 ms. Without the files (or in a headless run without
+--- `--fake system=FILE`) a value is None, or a list is empty.
 
+import "std/array"
 import "std/option"
 
 --- The processor: `load` is the share of the time that was busy since the last sample, from 0.0 to 1.0, and `cores` the same for
@@ -23,4 +25,137 @@ end
 pub fn memory(every: Duration): Option[Memory]
   let (present, total, used, available, swap_total, swap_used) = memory_raw(every)
   if present then Some({total, used, available, swap_total, swap_used}) else None end
+end
+
+--- A process, identified by its number and its start: a number that a new process took is another process (ADR 0121, #346).
+pub type ProcessId = {pid: int, start: int}
+
+--- A process of the list (ADR 0121, #346): its identity, its name, its command line (`command`, empty for a kernel thread, which the
+--- list leaves out), its user (the name from `/etc/passwd`, or the number), `cpu` its share of the machine's time since the last sample
+--- (0.0 to 1.0, 1.0 is every core busy; 0.0 in the first sample), and `memory` its resident size in bytes. A command line may hold a
+--- secret of the program that started it: the package shows it to the program that asks and writes it to no log.
+pub type Process = {id: ProcessId, name: string, command: string, user: string, cpu: float, memory: int}
+
+--- Why an action failed: `Gone` (the process has ended or its number was taken by another one, or it is a zombie), `NotAllowed` (pid 1,
+--- this program's own process, or the system refuses it), `Refused` (any other answer of the system).
+pub enum Kind
+  Gone
+  NotAllowed
+  Refused
+end
+
+--- A failed action: its kind, and its text as one line, fit to show.
+pub type Problem = {kind: Kind, text: string}
+
+--- The processes, by number, sampled every `every` (at least 500 ms). Readers with the same interval share one measurement. The list
+--- is empty when the system has no `/proc` (or in a headless run without `--fake system=FILE`). Nothing is measured without a reader.
+pub fn processes(every: Duration): [Process]
+  array.map(processes_raw(every), process_of)
+end
+
+--- Sends SIGTERM to the process. The callback runs once, at once: `Ok(())` when the signal was sent (that the process is gone shows in
+--- the list, at its next sample), or `Err` with a `Problem`. The first step of ending a process: offer `force` when it is still in the list.
+--- Not allowed in a binding or `derived` value (E0510).
+pub fn stop(id: ProcessId, done: fn(Result[(), Problem]) -> ()): ()
+  let (code, text) = stop_raw(id.pid, id.start)
+  answered(id, code, text, done)
+end
+
+--- Sends SIGKILL to the process, for a process that is still on the list after `stop`. The callback and the errors are those of `stop`.
+--- Not allowed in a binding or `derived` value (E0510).
+pub fn force(id: ProcessId, done: fn(Result[(), Problem]) -> ()): ()
+  let (code, text) = force_raw(id.pid, id.start)
+  answered(id, code, text, done)
+end
+
+fn answered(id: ProcessId, code: int, text: string, done: fn(Result[(), Problem]) -> ()): ()
+  if code == 0 then done(Ok(()))
+  elseif code == 1 then done(Err({kind = Gone, text = "process {id.pid} has ended"}))
+  elseif code == 2 then done(Err({kind = NotAllowed, text = "process {id.pid} may not be signalled"}))
+  else done(Err({kind = Refused, text = text}))
+  end
+end
+
+fn process_of(raw: (int, int, string, string, string, float, int)): Process
+  let (pid, start, name, command, user, cpu, memory) = raw
+  {id = {pid, start}, name, command, user, cpu, memory}
+end
+
+--- A graphics card: its name, the driver's name (`amdgpu`, `i915`, ...), its load from 0.0 to 1.0, and its memory in bytes
+--- (`memory_total`, `memory_used`). None where the driver does not tell: an Intel card has no load to a normal user, and a card
+--- that sleeps is not woken, so its load and memory are None.
+pub type Graphics = {name: string, driver: string, load: Option[float], memory_total: Option[int], memory_used: Option[int]}
+
+--- A temperature: its name (`Processor`, `Graphics`, `SSD`, or the label of the sensor), the part it belongs to (`processor`,
+--- `graphics`, `disk`, `memory`, `network`, `battery`, `board` or `other`), its value in degrees Celsius, and its high and critical
+--- limits (None when the sensor gives none).
+pub type Temperature = {name: string, part: string, celsius: float, high: Option[float], critical: Option[float]}
+
+--- A fan: its name, the part it belongs to (as a temperature), and its speed in revolutions per minute (0 when it stands still).
+pub type Fan = {name: string, part: string, rpm: int}
+
+--- A network adapter's traffic in bytes per second. The loopback is not part of it; an adapter that is new has no rate until its
+--- next sample, so it is not in the list yet.
+pub type Traffic = {adapter: string, received: float, sent: float}
+
+--- A disk: its mount point, its device (`/dev/nvme0n1p2`, or the source of a network file system), its file system type, and its
+--- space in bytes: the total, the used and the available.
+pub type Disk = {path: string, device: string, kind: string, total: int, used: int, available: int}
+
+--- The graphics cards, sampled every `every`. An empty list when there is no card.
+pub fn graphics(every: Duration): [Graphics]
+  array.map(graphics_raw(every), graphic_of)
+end
+
+--- The temperatures of the sensors, sampled every `every`. Values that cannot be true are left out.
+pub fn temperatures(every: Duration): [Temperature]
+  array.map(temperatures_raw(every), temperature_of)
+end
+
+--- The fans, sampled every `every`.
+pub fn fans(every: Duration): [Fan]
+  array.map(fans_raw(every), fan_of)
+end
+
+--- The traffic of the network adapters as rates, sampled every `every`.
+pub fn traffic(every: Duration): [Traffic]
+  array.map(traffic_raw(every), traffic_of)
+end
+
+--- The real file systems, sampled every `every`. A disk that does not answer within a second is left out of the list.
+pub fn disks(every: Duration): [Disk]
+  array.map(disks_raw(every), disk_of)
+end
+
+fn graphic_of(g: (string, string, bool, float, bool, int, bool, int)): Graphics
+  let (name, driver, load_there, load, total_there, total, used_there, used) = g
+  {name, driver, load = float_if(load_there, load), memory_total = int_if(total_there, total), memory_used = int_if(used_there, used)}
+end
+
+fn temperature_of(t: (string, string, float, bool, float, bool, float)): Temperature
+  let (name, part, celsius, high_there, high, critical_there, critical) = t
+  {name, part, celsius, high = float_if(high_there, high), critical = float_if(critical_there, critical)}
+end
+
+fn fan_of(f: (string, string, int)): Fan
+  let (name, part, rpm) = f
+  {name, part, rpm}
+end
+
+fn traffic_of(r: (string, float, float)): Traffic
+  let (adapter, received, sent) = r
+  {adapter, received, sent}
+end
+
+fn disk_of(d: (string, string, string, int, int, int)): Disk
+  let (path, device, kind, total, used, available) = d
+  {path, device, kind, total, used, available}
+end
+
+fn float_if(there: bool, x: float): Option[float]
+  if there then Some(x) else None end
+end
+
+fn int_if(there: bool, x: int): Option[int]
+  if there then Some(x) else None end
 end

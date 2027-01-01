@@ -503,7 +503,7 @@ end
 "#;
 
 fn fake_clock() -> Clock {
-    Clock::Fake(kachel_ir::Fake { start: 0, until: 60_000, zone: None })
+    Clock::Fake(kachel_ir::Fake::new(0, 60_000, None))
 }
 
 /// The functions a session calls for the components of `program`: each component's body and its prop defaults.

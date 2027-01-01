@@ -287,6 +287,10 @@ pub(crate) fn compile(
     let closure_table = closure_table(&unit, mono, &keys);
     if std::env::var_os(CROSS_CHECK).is_some() {
         if let Err(e) = cross_check(mono, &roots, &globals, session) {
+            // A compile that is cancelled during the check (a reload, or the end of the program) is no failure of the check.
+            if crate::pending::cancelled() {
+                return Err(JitError::Cancelled);
+            }
             kachel_ir::logged_eprintln!("warning[W0012]: the aarch64 cross check failed: {e}");
         }
     }
@@ -1778,7 +1782,12 @@ impl<'c, 'p, 'f, M: Module> FnCompiler<'c, 'p, 'f, M> {
             ExprKind::Instance(instance) => self.function_value(*instance),
             ExprKind::Builtin(builtin) => self.builtin_value(e, *builtin),
             ExprKind::Native { native, args, tys } => self.native_expr(e, *native, args, tys),
-            ExprKind::JsonDecode { schema, arg } => self.json_decode(schema, arg),
+            ExprKind::JsonDecode { schema, arg } => {
+                let Some(schema) = schema else {
+                    unreachable!("mono gives every json.decode of an instance its schema (ADR 0124)")
+                };
+                self.json_decode(schema, arg)
+            }
             ExprKind::Str(parts) => self.string(parts),
             ExprKind::Tuple(items) => self.tuple(e, items),
             ExprKind::Record(fields) => self.record(e, fields),
@@ -4574,8 +4583,11 @@ fn is_service(native: Native) -> bool {
         | Native::Idle(_)
         | Native::Keyboard(_)
         | Native::System(_)
+        | Native::Nightlight(_)
         | Native::Lock(_)
-        | Native::Icons(_) => true,
+        | Native::Icons(_)
+        | Native::Http(_)
+        | Native::Polkit(_) => true,
         _ => false,
     }
 }

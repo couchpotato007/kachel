@@ -30,6 +30,7 @@ impl Display {
             "firmware" => 0,
             "platform" => 1,
             "raw" => 2,
+            "ddc" => 4,
             _ => 3,
         }
     }
@@ -46,12 +47,17 @@ pub fn backlight_dir() -> PathBuf {
     std::env::var_os("KACHEL_BACKLIGHT_DIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/sys/class/backlight"))
 }
 
+/// The directory of the I2C devices: `KACHEL_I2C_DIR` when it is set (for the tests), else `/dev`.
+pub fn i2c_dir() -> PathBuf {
+    std::env::var_os("KACHEL_I2C_DIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/dev"))
+}
+
 /// The directory of the connectors: `KACHEL_DRM_DIR` when it is set (for the tests), else `/sys/class/drm`.
 pub fn drm_dir() -> PathBuf {
     std::env::var_os("KACHEL_DRM_DIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/sys/class/drm"))
 }
 
-/// Sorts a listing: by the type (firmware, platform, raw, any other), then by the name.
+/// Sorts a listing: by the type (firmware, platform, raw, any other, then the external monitors), then by the name.
 pub fn sort(displays: &mut [Display]) {
     displays.sort_by(|a, b| a.rank().cmp(&b.rank()).then_with(|| a.name.cmp(&b.name)));
 }
@@ -99,7 +105,7 @@ fn linked_connector(path: &Path) -> Option<String> {
 }
 
 /// The connector of a DRM entry `cardN-CONNECTOR`, such as `eDP-1` for `card0-eDP-1`; None for any other name.
-fn connector_of(entry: &str) -> Option<String> {
+pub(super) fn connector_of(entry: &str) -> Option<String> {
     let (number, connector) = entry.strip_prefix("card")?.split_once('-')?;
     let numbered = !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit());
     (numbered && !connector.is_empty()).then(|| connector.to_string())

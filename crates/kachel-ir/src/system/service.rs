@@ -12,15 +12,22 @@ use std::time::{Duration, Instant};
 
 use calloop::channel::Sender;
 
+use super::disks::{read_disks, read_mounts, statvfs, Busy, Stat};
 use super::fake::{FakeEvent, FakeSystem};
+use super::graphics::{pci_ids, read_graphics};
+use super::processes::{self, Signalled};
 use super::reading::{read_counters, read_memory};
+use super::sensors::read_sensors;
 use super::series::{Key, Kind, Sample, Series, Value};
+use super::traffic::read_counters as read_traffic;
 use crate::signal::NodeId;
 
-/// The real backend: the directory of `stat` and `meminfo` (`/proc`, or `KACHEL_PROC_DIR` in the tests).
+/// The real backend: the directory of `stat`, `meminfo`, `net/dev` and `self/mountinfo` (`/proc`, or `KACHEL_PROC_DIR` in the
+/// tests), and the directory of `class/drm` and `class/hwmon` (`/sys`, or `KACHEL_SYS_DIR` in the tests).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Real {
-    dir: PathBuf,
+    proc: PathBuf,
+    sys: PathBuf,
 }
 
 /// Which backend answers the package in a run.
@@ -29,16 +36,19 @@ pub enum Backend {
     #[default]
     None,
     Real(Real),
-    Fake(FakeSystem),
+    /// Boxed: the fake state is large, and the other variants are small.
+    Fake(Box<FakeSystem>),
 }
 
-/// What the thread shares with the event loop: the keys that are wanted, whether the thread runs, and the number of reads.
+/// What the threads share with the event loop: the keys that are wanted, whether each thread runs, and the number of reads.
+/// The disks have a thread of their own: a `statvfs` that hangs must not hold up the other kinds.
 #[derive(Debug, Default)]
 struct Wanted {
     /// Each key with the number of its opening: a key that ended and came back is a new measurement for the thread too.
     keys: Vec<(Key, u64)>,
     openings: u64,
     running: bool,
+    disks_running: bool,
 }
 
 #[derive(Debug, Default)]
@@ -46,6 +56,8 @@ struct Shared {
     wanted: Mutex<Wanted>,
     wake: Condvar,
     reads: AtomicU64,
+    /// The mount points whose `statvfs` still runs (see `disks`).
+    busy: Busy,
 }
 
 /// One measurement of the event loop: the cells that show it, the value they show, and (fake only) its series.
@@ -72,14 +84,22 @@ pub struct FakeTick {
 }
 
 impl Real {
-    /// The real backend of `/proc`, or of `KACHEL_PROC_DIR` when it is set.
+    /// The real backend of `/proc` and `/sys`, or of `KACHEL_PROC_DIR` and `KACHEL_SYS_DIR` when they are set.
     pub fn new() -> Real {
-        Real::in_dir(std::env::var_os("KACHEL_PROC_DIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/proc")))
+        let dir = |var: &str, default: &str| {
+            std::env::var_os(var).map(PathBuf::from).unwrap_or_else(|| PathBuf::from(default))
+        };
+        Real::in_dirs(dir("KACHEL_PROC_DIR", "/proc"), dir("KACHEL_SYS_DIR", "/sys"))
     }
 
-    /// The real backend that reads the files of `dir`.
+    /// The real backend that reads the `/proc` files of `dir` (and `/sys`).
     pub fn in_dir(dir: PathBuf) -> Real {
-        Real { dir }
+        Real::in_dirs(dir, PathBuf::from("/sys"))
+    }
+
+    /// The real backend that reads the `/proc` files of `proc` and the `/sys` files of `sys`.
+    pub fn in_dirs(proc: PathBuf, sys: PathBuf) -> Real {
+        Real { proc, sys }
     }
 }
 
@@ -103,15 +123,39 @@ impl Service {
     /// The backend, as the run before a hot reload had it: the fake keeps its values and the events that wait.
     pub fn carry(&self, waiting: Vec<FakeEvent>) -> Backend {
         match &self.backend {
-            Backend::Fake(fake) => Backend::Fake(FakeSystem { events: waiting, ..fake.clone() }),
+            Backend::Fake(fake) => Backend::Fake(Box::new(FakeSystem { events: waiting, ..(**fake).clone() })),
             other => other.clone(),
+        }
+    }
+
+    /// The lines of the fake's log (`fake.log service=system`), or None when no fake answers.
+    pub fn fake_log(&self) -> Option<Vec<String>> {
+        match &self.backend {
+            Backend::Fake(fake) => Some(fake.log.clone()),
+            _ => None,
+        }
+    }
+
+    /// A signal to the process `pid` with the start `start` (ADR 0121, #346): SIGTERM, or SIGKILL when `force`. The own process
+    /// and pid 1 are refused without a signal. A run without a backend (a headless run without a fake) refuses; a headless run
+    /// never has the real backend, so it sends nothing.
+    pub fn signal(&mut self, pid: i64, start: i64, force: bool) -> Signalled {
+        if let Some(answer) = processes::guard(pid) {
+            return answer;
+        }
+        match &mut self.backend {
+            Backend::None => {
+                Signalled::Refused("no process service answers in a headless run without a fake".to_string())
+            }
+            Backend::Fake(fake) => fake.signal(pid, start, force),
+            Backend::Real(real) => processes::send(&real.proc, pid, start, force),
         }
     }
 
     /// The fake's state, for the fake clock of a reload (None for another backend).
     pub fn fake(&self) -> Option<&FakeSystem> {
         match &self.backend {
-            Backend::Fake(fake) => Some(fake),
+            Backend::Fake(fake) => Some(fake.as_ref()),
             _ => None,
         }
     }
@@ -136,7 +180,7 @@ impl Service {
         let fake = matches!(self.backend, Backend::Fake(_)).then(|| Series::for_fake(key));
         self.groups.insert(key, Group { cells: vec![cell], shown: Value::none(key.kind), fake });
         if let Backend::Real(real) = &self.backend {
-            self.want(key, real.dir.clone());
+            self.want(key, real.clone());
         }
         true
     }
@@ -202,23 +246,25 @@ impl Service {
         }
     }
 
-    /// Starts the thread for `key`, or wakes it when it runs.
-    fn want(&mut self, key: Key, dir: PathBuf) {
+    /// Starts the thread of `key` (the disks have their own), or wakes it when it runs.
+    fn want(&mut self, key: Key, real: Real) {
+        let disks = key.kind == Kind::Disks;
         let mut wanted = self.shared.wanted.lock().expect("the system lock");
         wanted.openings += 1;
         let opening = wanted.openings;
         wanted.keys.push((key, opening));
         self.shared.wake.notify_all();
-        if wanted.running {
+        let running = if disks { &mut wanted.disks_running } else { &mut wanted.running };
+        if *running {
             return;
         }
-        wanted.running = true;
+        *running = true;
         drop(wanted);
         let Some(sender) = self.sender.clone() else {
             return;
         };
         let shared = Arc::clone(&self.shared);
-        thread::spawn(move || run(dir, sender, shared));
+        thread::spawn(move || run(real, sender, shared, disks));
     }
 }
 
@@ -233,19 +279,26 @@ impl Drop for Service {
 }
 
 /// The thread of the real measurements: it takes the samples that are due, sends the values that changed, and sleeps until the
-/// next one. It ends when no key is wanted.
-fn run(dir: PathBuf, sender: Sender<(Key, Value)>, shared: Arc<Shared>) {
+/// next one. It serves the disks (`disks`) or every other kind. It ends when no key of its kind is wanted.
+fn run(real: Real, sender: Sender<(Key, Value)>, shared: Arc<Shared>, disks: bool) {
     let mut jobs: Vec<(u64, Series, Instant)> = Vec::new();
+    // One buffer for the files of every sample of this thread (the process list reads many small files).
+    let mut buf = Vec::new();
     loop {
         let mut wanted = shared.wanted.lock().expect("the system lock");
         jobs.retain(|(opening, ..)| wanted.keys.iter().any(|(_, o)| o == opening));
         for (key, opening) in &wanted.keys {
-            if !jobs.iter().any(|(o, ..)| o == opening) {
-                jobs.push((*opening, Series::new(*key), Instant::now()));
+            if (key.kind == Kind::Disks) != disks || jobs.iter().any(|(o, ..)| o == opening) {
+                continue;
             }
+            jobs.push((*opening, Series::new(*key), Instant::now()));
         }
         if jobs.is_empty() {
-            wanted.running = false;
+            if disks {
+                wanted.disks_running = false;
+            } else {
+                wanted.running = false;
+            }
             return;
         }
         let now = Instant::now();
@@ -256,7 +309,7 @@ fn run(dir: PathBuf, sender: Sender<(Key, Value)>, shared: Arc<Shared>) {
         }
         drop(wanted);
         for (_, series, due) in jobs.iter_mut().filter(|(.., due)| *due <= now) {
-            let sample = read(&dir, series.key().kind);
+            let sample = read(&real, series.key().kind, &shared.busy, &mut buf);
             shared.reads.fetch_add(1, Ordering::SeqCst);
             if let Some(value) = series.take(sample) {
                 let _ = sender.send((series.key(), value));
@@ -266,17 +319,33 @@ fn run(dir: PathBuf, sender: Sender<(Key, Value)>, shared: Arc<Shared>) {
     }
 }
 
-/// One sample of the real files: None when the file is missing or broken.
-fn read(dir: &std::path::Path, kind: Kind) -> Option<Sample> {
+/// The seconds since the first sample of the program: the clock of the traffic rates (monotonic, shared by the threads).
+fn now_secs() -> f64 {
+    static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    START.get_or_init(Instant::now).elapsed().as_secs_f64()
+}
+
+/// One sample of the real files: None when the file is missing or broken (a list is then empty).
+fn read(real: &Real, kind: Kind, busy: &Busy, buf: &mut Vec<u8>) -> Option<Sample> {
     match kind {
-        Kind::Cpu => read_counters(dir).map(Sample::Counters),
-        Kind::Memory => read_memory(dir).map(Sample::Memory),
+        Kind::Cpu => read_counters(&real.proc).map(Sample::Counters),
+        Kind::Memory => read_memory(&real.proc).map(Sample::Memory),
+        Kind::Processes => processes::read_snapshot(&real.proc, buf).map(Sample::Snapshot),
+        Kind::Graphics => Some(Sample::Graphics(read_graphics(&real.sys, pci_ids()))),
+        Kind::Temperatures => Some(Sample::Temperatures(read_sensors(&real.sys.join("class/hwmon")).0)),
+        Kind::Fans => Some(Sample::Fans(read_sensors(&real.sys.join("class/hwmon")).1)),
+        Kind::Traffic => read_traffic(&real.proc).map(|counters| Sample::Traffic { counters, at: now_secs() }),
+        Kind::Disks => {
+            let stat: Stat = Arc::new(statvfs);
+            read_mounts(&real.proc).map(|mounts| Sample::Disks(read_disks(&mounts, busy, &stat)))
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
     use std::time::Duration as StdDuration;
 
     const MEMINFO: &str = "MemTotal: 1000 kB\nMemAvailable: 400 kB\nSwapTotal: 0 kB\nSwapFree: 0 kB\n";
@@ -396,5 +465,34 @@ mod tests {
     fn a_fake_tick_of_a_measurement_without_a_fake_is_none() {
         let mut service = service(stand_in("fake_none"));
         assert_eq!(service.fake_tick(Key::new(Kind::Cpu, 100)), None);
+    }
+
+    #[test]
+    fn a_disks_reader_gets_the_mounts_of_the_stand_in_table() {
+        // The mount table of the stand-in names `/`, which `statvfs` can answer for in any run.
+        let proc = stand_in("disks");
+        fs::create_dir_all(proc.join("self")).expect("a self directory");
+        fs::write(proc.join("self/mountinfo"), "22 1 259:2 / / rw - ext4 /dev/sda1 rw\n").expect("mountinfo");
+        let (sender, receiver) = calloop::channel::channel::<(Key, Value)>();
+        let mut service = Service::new(sender);
+        service.set_backend(Backend::Real(Real::in_dirs(proc.clone(), proc.clone())));
+        service.subscribe(Key::new(Kind::Disks, 1000), NodeId::from_word(3));
+        let until = Instant::now() + StdDuration::from_secs(5);
+        loop {
+            if let Ok((_, Value::Disks(disks))) = receiver.try_recv() {
+                if !disks.is_empty() {
+                    assert_eq!(
+                        (disks[0].path.as_str(), disks[0].device.as_str(), disks[0].kind.as_str()),
+                        ("/", "/dev/sda1", "ext4")
+                    );
+                    assert!(disks[0].total > 0);
+                    break;
+                }
+            }
+            assert!(Instant::now() < until, "the disks are not answered in five seconds");
+            thread::sleep(StdDuration::from_millis(10));
+        }
+        service.release(&[NodeId::from_word(3)]);
+        let _ = fs::remove_dir_all(&proc);
     }
 }

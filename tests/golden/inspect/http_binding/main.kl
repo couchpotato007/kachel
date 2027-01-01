@@ -1,0 +1,17 @@
+-- `http.get` is an action (E0510 in a binding, ADR 0125): the text of the bar is a binding, and it calls the get, so the bar
+-- shows an error node with the code E0510 and the name of the action.
+import "kachel/shell"
+import "std/http"
+
+component Bar()
+  Text { text = label() }
+end
+
+fn label(): string
+  http.get("https://binding.test/", [], http.limits(), fn(r) end)
+  "x"
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Bar {})
+end

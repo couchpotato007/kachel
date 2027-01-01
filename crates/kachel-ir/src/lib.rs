@@ -10,10 +10,12 @@ mod event;
 mod follow;
 mod fs;
 mod hash;
+pub mod http;
 mod icons;
 pub mod idle;
 mod interp;
 pub mod keyboard;
+mod polkit;
 pub use interp::{shorten_overflow, MAX_DEPTH};
 mod json;
 pub mod lock;
@@ -21,6 +23,7 @@ pub mod log;
 mod lower;
 mod memory;
 mod mono;
+pub mod nightlight;
 mod niri;
 mod niri_change;
 mod niri_socket;
@@ -44,6 +47,8 @@ mod words;
 mod change_tests;
 #[cfg(test)]
 mod event_change_tests;
+#[cfg(test)]
+mod json_tests;
 #[cfg(test)]
 mod leak_tests;
 #[cfg(test)]
@@ -156,6 +161,18 @@ impl Program {
         self.functions
             .iter()
             .any(|function| matches!(&function.body.kind, ExprKind::Native { native: Native::Clipboard(_), .. }))
+    }
+
+    /// Whether the program uses `kachel/nightlight`: an operation of the package is compiled into it, or a file of the program
+    /// imports the package. Static, as `uses_clipboard`: a hot reload gives a carried night light back when this is false.
+    pub fn uses_nightlight(&self) -> bool {
+        self.functions
+            .iter()
+            .any(|function| matches!(&function.body.kind, ExprKind::Native { native: Native::Nightlight(_), .. }))
+            || self
+                .compiled_files
+                .iter()
+                .any(|(_, text)| text.lines().any(|line| line.trim() == "import \"kachel/nightlight\""))
     }
 
     /// Whether the program uses `time.format` (ADR 0025, amended for M17): a run with a real clock then follows the zone of the
@@ -461,9 +478,11 @@ pub enum ExprKind {
         cond: Box<Expr>,
         text: Arc<str>,
     },
-    /// `json.decode(arg)` for the type `schema` describes: `Ok(value)` or `Err(message)` (ADR 0020).
+    /// `json.decode(arg)` for the type `schema` describes: `Ok(value)` or `Err(message)` (ADR 0020). `None` when the type
+    /// has variables of the enclosing function: the type is the first argument of the expression's `Result` type in
+    /// the frame's instance, and the schema is made from it (ADR 0124). Mono gives every instance its schema.
     JsonDecode {
-        schema: JsonSchema,
+        schema: Option<JsonSchema>,
         arg: Box<Expr>,
     },
     /// `match`: the first arm whose pattern matches, and whose guard holds, gives the value.

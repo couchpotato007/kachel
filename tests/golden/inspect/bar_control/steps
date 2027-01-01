@@ -48,6 +48,22 @@ floor_move: inspect --socket {socket} pointer surface=panel-1 x=40 y=235 action=
 floor_up: inspect --socket {socket} pointer surface=panel-1 x=40 y=235 action=up
 a_floor: inspect --socket {socket} clock.advance by=100
 floor_done: inspect --socket {socket} --json tree surface=panel-1
+# The busiest processes (#346, `processes/processes.kl`) stand under the buttons. The first click on "Stop" asks, the second one sends
+# the stop; the stubborn browser stays, and its button is "Force" then. The daemon refuses, and its text is below the list.
+proc_ask: inspect --socket {socket} click surface=panel-1 node=#process-stop-13
+proc_asked: inspect --socket {socket} --json tree surface=panel-1
+proc_none: inspect --socket {socket} --json fake.log service=system
+proc_stop: inspect --socket {socket} click surface=panel-1 node=#process-stop-13
+a_proc_stop: inspect --socket {socket} clock.advance by=1100
+proc_stubborn: inspect --socket {socket} --json tree surface=panel-1
+proc_force_ask: inspect --socket {socket} click surface=panel-1 node=#process-stop-13
+proc_force: inspect --socket {socket} click surface=panel-1 node=#process-stop-13
+a_proc_force: inspect --socket {socket} clock.advance by=1100
+proc_forced: inspect --socket {socket} --json tree surface=panel-1
+proc_daemon_ask: inspect --socket {socket} click surface=panel-1 node=#process-stop-12
+proc_daemon: inspect --socket {socket} click surface=panel-1 node=#process-stop-12
+proc_refused: inspect --socket {socket} --json tree surface=panel-1
+proc_log: inspect --socket {socket} --json fake.log service=system
 # A hover on a tile: it has a hover look of its own.
 dnd_hover: inspect --socket {socket} pointer surface=panel-1 node=#control-dnd action=move
 dnd_hover_tree: inspect --socket {socket} --json tree surface=panel-1

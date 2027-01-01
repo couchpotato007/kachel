@@ -1,0 +1,4 @@
+-- A fake file with a field it does not know is refused, with its place (ADR 0125, #342).
+pub fn main()
+  print("never")
+end

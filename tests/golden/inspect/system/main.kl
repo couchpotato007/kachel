@@ -1,6 +1,8 @@
--- kachel/system (ADR 0121, #344): three readers on the fake processor and memory of `system.json`. `fast` and `same` read the
+-- kachel/system (ADR 0121, #344, #345, #346): three readers on the fake processor and memory of `system.json`, and the list of its
+-- processes with the actions `stop` and `force` (#346), each button showing the answer. The fake log keeps the accepted signals. `fast` and `same` read the
 -- processor every 100 ms from two call sites, so they share one measurement; `slow` has its own interval of 1 s. Each text shows
--- the value its reader gets; `none` is the value that the fake's null gives.
+-- the value its reader gets; `none` is the value that the fake's null gives. The lists of #345 (graphics, temperatures, fans,
+-- traffic, disks) have a text each: the first entry, or `none` for an empty list.
 import "kachel/shell"
 import "kachel/system"
 import "std/option"
@@ -16,6 +18,40 @@ fn cpu_text(c: Option[system.Cpu]): string
   end
 end
 
+fn float_text(x: Option[float]): string
+  match x
+    Some(v) => "{int(v)}"
+    None => "none"
+  end
+end
+
+fn int_text(x: Option[int]): string
+  match x
+    Some(v) => "{v}"
+    None => "none"
+  end
+end
+
+fn gpu_text(gs: [system.Graphics]): string
+  if len(gs) == 0 then "gpu none" else "gpu {gs[0].name} load {float_text(option.map(gs[0].load, fn(l) l * 100.0 end))} used {int_text(gs[0].memory_used)}" end
+end
+
+fn temp_text(ts: [system.Temperature]): string
+  if len(ts) == 0 then "temp none" else "temp {ts[0].name} {int(ts[0].celsius)} high {float_text(ts[0].high)}" end
+end
+
+fn fan_text(fs: [system.Fan]): string
+  if len(fs) == 0 then "fan none" else "fan {fs[0].name} {fs[0].rpm}" end
+end
+
+fn traffic_text(rs: [system.Traffic]): string
+  if len(rs) == 0 then "net none" else "net {rs[0].adapter} {int(rs[0].received)} {int(rs[0].sent)}" end
+end
+
+fn disk_text(ds: [system.Disk]): string
+  if len(ds) == 0 then "disk none" else "disk {ds[0].path} {ds[0].used} of {ds[0].total} {ds[0].device} {ds[0].kind}" end
+end
+
 fn memory_text(m: Option[system.Memory]): string
   match m
     Some(x) => "mem {x.used} of {x.total}"
@@ -23,19 +59,60 @@ fn memory_text(m: Option[system.Memory]): string
   end
 end
 
+fn result_text(r: Result[(), system.Problem]): string
+  match r
+    Ok(_) => "ok"
+    Err(problem) => problem.text
+  end
+end
+
+fn procs_text(list: [system.Process]): string
+  if len(list) == 0 then "procs none" else "procs {len(list)}" end
+end
+
 pub fn main()
-  shell.bar({output = "HEADLESS-1", anchor = Top, height = 200px}, Panel {})
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 600px}, Panel {})
 end
 
 component Panel()
+  state stop_label = "-"
+  state force_label = "-"
+  derived procs = system.processes(500ms)
   derived fast = cpu_text(system.cpu(100ms))
   derived same = cpu_text(system.cpu(100ms))
   derived slow = cpu_text(system.cpu(1s))
   derived memory = memory_text(system.memory(100ms))
+  derived gpu = gpu_text(system.graphics(1s))
+  derived temps = temp_text(system.temperatures(1s))
+  derived fans = fan_text(system.fans(100ms))
+  derived net = traffic_text(system.traffic(100ms))
+  derived disks = disk_text(system.disks(1s))
   Column { align = Stretch, gap = 0px,
     Text { id = "fast", text = fast, size = 12px },
     Text { id = "same", text = same, size = 12px },
     Text { id = "slow", text = slow, size = 12px },
     Text { id = "memory", text = memory, size = 12px },
+    -- The list shows how many processes it has; the answer of a stop or force is the text of the problem or `ok`.
+    Text { id = "procs", text = procs_text(procs), size = 12px },
+    Box { id = "stop_busy", width = 200px, height = 20px, paint = [Fill(#334155ff)],
+      on_click = fn() system.stop({pid = 10, start = 900}, fn(r) stop_label = result_text(r) end) end,
+      Text { id = "stop_label", text = "stop {stop_label}", size = 12px } },
+    Box { id = "stop_protected", width = 200px, height = 20px, paint = [Fill(#334155ff)],
+      on_click = fn() system.stop({pid = 30, start = 902}, fn(r) stop_label = result_text(r) end) end,
+      Text { id = "stop_protected_label", text = "protected", size = 12px } },
+    Box { id = "stop_gone", width = 200px, height = 20px, paint = [Fill(#334155ff)],
+      on_click = fn() system.stop({pid = 20, start = 999}, fn(r) stop_label = result_text(r) end) end,
+      Text { id = "stop_gone_label", text = "gone", size = 12px } },
+    Box { id = "force_stubborn", width = 200px, height = 20px, paint = [Fill(#334155ff)],
+      on_click = fn() system.force({pid = 40, start = 903}, fn(r) force_label = result_text(r) end) end,
+      Text { id = "force_label", text = "force {force_label}", size = 12px } },
+    Box { id = "stop_stubborn", width = 200px, height = 20px, paint = [Fill(#334155ff)],
+      on_click = fn() system.stop({pid = 40, start = 903}, fn(r) stop_label = result_text(r) end) end,
+      Text { id = "stop_stubborn_label", text = "stubborn", size = 12px } },
+    Text { id = "gpu", text = gpu, size = 12px },
+    Text { id = "temps", text = temps, size = 12px },
+    Text { id = "fans", text = fans, size = 12px },
+    Text { id = "net", text = net, size = 12px },
+    Text { id = "disks", text = disks, size = 12px },
   }
 end

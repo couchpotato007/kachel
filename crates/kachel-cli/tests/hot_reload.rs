@@ -847,6 +847,32 @@ end
     assert!(text(&shell).contains("2s idle"), "{backend}: the watch is still idle after the reload");
 }
 
+/// A night light that is on is given back at a reload to a program that no longer uses `kachel/nightlight` (ADR 0121, #347): the
+/// user has no switch for it any more. (That a program which still uses it keeps it is in the golden `inspect/nightlight_reload`.)
+fn a_night_light_is_given_back_when_the_program_no_longer_uses_it(backend: &str) {
+    let dir = scratch("nightlight_reload", backend);
+    fs::write(dir.join("nightlight.json"), r#"{"outputs": ["eDP-1"]}"#).expect("the fake night light is written");
+    let program = r#"import "kachel/shell"
+import "kachel/nightlight"
+
+pub fn main()
+  nightlight.set(4000, 0s)
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 40px}, Bar {})
+end
+
+component Bar()
+  Text { text = "with" }
+end
+"#;
+    let shell = Shell::start_with(&dir, program, backend, &["--fake", "nightlight=nightlight.json"]);
+    let log = || shell.call("fake.log", json!({"service": "nightlight"})).to_string();
+    assert!(log().contains("4000"), "{backend}: the night light is on: {}", log());
+    assert!(!log().contains("off"), "{backend}: nothing is given back yet: {}", log());
+
+    shell.reload_after(&text_bar("without"));
+    assert!(log().contains(r#""off""#), "{backend}: the colours are given back: {}", log());
+}
+
 /// Windows of a bar (`bar_body`) and of `shell.window` (`host_body`), in the column of a component each.
 fn windows_shell(bar_body: &str, host_body: &str) -> String {
     let body = format!(
@@ -973,6 +999,27 @@ fn a_state_is_reset_when_its_type_changes(backend: &str) {
     shell.reload_after(&counter_bar("one", "state count = \"start\""));
 
     assert_eq!(shell.state("Bar/Counter", "count"), json!("start"), "the new type starts from its initializer");
+}
+
+/// A bar whose text is `show` of the value that the generic `load` decodes at the type its call gives it (ADR 0124): an
+/// edit that gives the call another type changes what is decoded.
+fn decoded_bar(call: &str) -> String {
+    bar(
+        &format!(
+            "import \"std/json\"\n\nfn load(text: string, default: a): a where serde a\n  match json.decode(text)\n    Ok(value) => value\n    Err(_) => default\n  end\nend\n\ncomponent Bar()\n  Text {{ text = show({call}) }}\nend\n"
+        ),
+        "Bar {}",
+    )
+}
+
+/// The type of a generic decode is the one its call gives it, also after an edit that changes that type (ADR 0124): the
+/// reload analyses the new call and decodes at its type.
+fn a_generic_decode_follows_the_type_of_its_call_after_an_edit(backend: &str) {
+    let dir = scratch("generic_decode", backend);
+    let shell = Shell::start(&dir, &decoded_bar("load(\"7\", 0)"), backend);
+    assert_eq!(shell.texts(), vec!["7".to_string()], "the int of the first call");
+    shell.reload_after(&decoded_bar("load(\"[1]\", [0])"));
+    assert_eq!(shell.texts(), vec!["[1]".to_string()], "the edit gives the call an array, and the decode follows");
 }
 
 /// A bar whose `Bar` has the state `pos`, of the initial value `init`, and a text that names it.
@@ -3073,10 +3120,12 @@ on_both_backends!(
     an_autofocus_field_takes_the_first_key_and_keeps_its_cursor_across_a_reload,
     a_clipboard_is_kept_across_a_reload,
     an_idle_watch_is_kept_across_a_reload,
+    a_night_light_is_given_back_when_the_program_no_longer_uses_it,
     a_window_keeps_its_surface_its_size_and_its_state_across_a_reload,
     a_state_survives_an_edit_elsewhere,
     a_component_below_a_component_body_if_keeps_its_state_across_an_edit,
     a_state_is_reset_when_its_type_changes,
+    a_generic_decode_follows_the_type_of_its_call_after_an_edit,
     a_vector_state_survives_an_edit_elsewhere,
     a_vector_state_is_reset_when_its_type_changes,
     a_regex_in_state_survives_a_reload,

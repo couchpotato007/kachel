@@ -1,0 +1,33 @@
+# The start: the backlight and the quick monitor are listed at the first read; the silent one is not listed at all.
+start: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# At 200 ms the slow monitor has answered its first read, and it is listed.
+to_200: advance 200ms
+tree_200: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# Three sets of the slow monitor in a row, then one of the quick monitor.
+click_slow1: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#slow1
+click_slow2: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#slow2
+click_slow3: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#slow3
+tree_slow: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+click_quick: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#quick
+# The answer of a zero-delay monitor comes on the next turn of the loop, as the answer of a real worker does.
+quick_settle: advance 0ms
+tree_quick: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# At 400 ms the write of 0.3 is done: its caller is answered, and the write of 0.7 goes on.
+to_400: advance 200ms
+tree_400: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# At 600 ms the write of 0.7 is done: the two callers that waited for it are answered.
+to_600: advance 200ms
+tree_600: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# A set at 600 ms is written at 800 ms, but the monitor is unplugged at 700 ms: the set is answered TimedOut.
+click_open: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#open
+tree_open: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+to_700: advance 100ms
+tree_700: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+to_800: advance 100ms
+tree_800: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+click_dp2: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#dp2
+click_dp3: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#dp3
+tree_end: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# The fake log: the writes that were done, in order. The quick set, then the two writes of the slow monitor; the set that was
+# open at the unplug and the refused ones are not in it.
+log: inspect --socket {socket} --json fake.log service=brightness

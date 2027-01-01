@@ -1,0 +1,114 @@
+-- A light at home (ADR 0125, #343): Home Assistant over plain `http` to its address at home. The token is a file of its own;
+-- the program reads it, and never prints it. The lamp shows the state of the light, switches it on a press, and reads the state
+-- again after the switch. A press while the switch is not answered does nothing.
+import "kachel/shell"
+import "std/fs"
+import "std/http"
+import "std/json"
+import "std/str"
+
+let base = "http://homeassistant.local:8123"
+
+let token_file = "~/.config/kachel/home-assistant.token"
+
+-- The state of the light as the house last said it: "on" or "off", "" before the first answer.
+state light: string = ""
+-- What the lamp shows instead of the state when something went wrong; "" when nothing did.
+state note: string = ""
+-- Whether a switch is on its way: a press meanwhile does nothing.
+state busy: bool = false
+
+fn auth(token: string): [http.Header]
+  [{name = "Authorization", value = "Bearer {token}"}]
+end
+
+-- Reads the state of the light again: at the start, and after each switch.
+fn read_light()
+  match fs.read(token_file)
+    Err(_) => problem("no token file")
+    Ok(token) => http.get("{base}/api/states/light.desk", auth(token), http.limits(), fn(r) light_read(r) end)
+  end
+end
+
+fn light_read(r: Result[http.Response, http.Problem])
+  match r
+    Ok(res) => learn(res.status, res.body)
+    Err(p) => problem(p.text)
+  end
+end
+
+-- The answer of Home Assistant holds the state as `"state":"on"` (compact JSON). A key of a record cannot be `state`, so the
+-- program looks for the text of each state instead of decoding the answer.
+fn learn(status: int, body: string)
+  if status != 200 then
+    problem("status {status}")
+  elseif has(body, "\"state\":\"on\"") then
+    show_light("on")
+  elseif has(body, "\"state\":\"off\"") then
+    show_light("off")
+  else
+    problem("not a light")
+  end
+end
+
+fn has(body: string, text: string): bool
+  match str.find(body, text)
+    Some(_) => true
+    None => false
+  end
+end
+
+fn show_light(value: string)
+  light = value
+  note = ""
+end
+
+fn problem(text: string)
+  note = text
+end
+
+-- A press switches the light, unless a switch is on its way.
+fn press()
+  if busy then
+    ()
+  else
+    match fs.read(token_file)
+      Err(_) => problem("no token file")
+      Ok(token) => switch(token)
+    end
+  end
+end
+
+fn switch(token: string)
+  busy = true
+  http.send(http.Post, "{base}/api/services/light/toggle", auth(token), http.Json(json.encode({entity_id = "light.desk"})), http.limits(), fn(r) switched(r) end)
+end
+
+fn switched(r: Result[http.Response, http.Problem])
+  busy = false
+  match r
+    Ok(_) => read_light()
+    Err(p) => problem(p.text)
+  end
+end
+
+fn label(): string
+  if note != "" then note
+  elseif light == "on" then "On"
+  elseif light == "off" then "Off"
+  else "..."
+  end
+end
+
+component Lamp()
+  Box {
+    id = "lamp", width = 160px, height = 40px, padding = 8px, paint = [Fill(#334155ff)],
+    on_click = fn() press() end,
+    Text { id = "lamp_label", text = label() },
+  }
+end
+
+pub fn main()
+  read_light()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 40px}, Lamp {})
+end

@@ -67,7 +67,7 @@ fn with_program_on<B: SurfaceBackend>(
     let main = program.main.expect("a main");
     let niri = parse_fake_niri(fake).expect("the fake file parses");
     let mut out: Vec<u8> = Vec::new();
-    let clock = Clock::Fake(Fake { start: 0, until: 1_000, zone: None });
+    let clock = Clock::Fake(Fake::new(0, 1_000, None));
     let fake = Some(FakeNiri { file: niri, log: None, recorded: Vec::new() });
     let mut runtime = Runtime::with_niri(&program, &mut out, clock, fake).expect("a runtime");
     let mut shell = Shell::new(&mut runtime, &program, backend);
@@ -104,7 +104,7 @@ fn the_memory_release_runs_after_main_and_after_the_first_frame() {
     let main = program.main.expect("a main");
     let niri = parse_fake_niri(FAKE).expect("the fake file parses");
     let mut out: Vec<u8> = Vec::new();
-    let clock = Clock::Fake(Fake { start: 0, until: 1_000, zone: None });
+    let clock = Clock::Fake(Fake::new(0, 1_000, None));
     let fake = Some(FakeNiri { file: niri, log: None, recorded: Vec::new() });
     let mut runtime = Runtime::with_niri(&program, &mut out, clock, fake).expect("a runtime");
     let mut shell = Shell::new(&mut runtime, &program, Headless::default());
@@ -292,7 +292,7 @@ fn with_reduced_program(program: &str, check: impl FnOnce(&mut Shell<'_, '_, Hea
     let main = program.main.expect("a main");
     let niri = parse_fake_niri(FAKE).expect("the fake file parses");
     let mut out: Vec<u8> = Vec::new();
-    let clock = Clock::Fake(Fake { start: 0, until: 1_000, zone: None });
+    let clock = Clock::Fake(Fake::new(0, 1_000, None));
     let fake = Some(FakeNiri { file: niri, log: None, recorded: Vec::new() });
     let mut runtime = Runtime::with_niri(&program, &mut out, clock, fake).expect("a runtime");
     let mut shell = Shell::new(&mut runtime, &program, Headless::default());
@@ -1930,7 +1930,7 @@ fn with_bar_program(
     let main = program.main.expect("a main");
     let niri = parse_fake_niri(FAKE).expect("the fake file parses");
     let mut out: Vec<u8> = Vec::new();
-    let clock = Clock::Fake(Fake { start: 0, until: 1_000, zone: None });
+    let clock = Clock::Fake(Fake::new(0, 1_000, None));
     let fake = Some(FakeNiri { file: niri, log: None, recorded: Vec::new() });
     let mut runtime = Runtime::with_niri(&program, &mut out, clock, fake).expect("a runtime");
     let mut shell = Shell::new(&mut runtime, &program, Headless::default());
@@ -7113,7 +7113,7 @@ fn with_reload(
     assert!(analysis.diagnostics.is_empty(), "the program checks: {:?}", analysis.diagnostics);
     let program = lower(&analysis);
     let main = program.main.expect("a main");
-    let clock = || Clock::Fake(Fake { start: 0, until: 1_000, zone: None });
+    let clock = || Clock::Fake(Fake::new(0, 1_000, None));
     let niri = || {
         Some(FakeNiri { file: parse_fake_niri(FAKE).expect("the fake file parses"), log: None, recorded: Vec::new() })
     };
@@ -7299,7 +7299,7 @@ end
     let main = program.main.expect("a main");
     let niri = parse_fake_niri(FAKE).expect("the fake file parses");
     let mut out: Vec<u8> = Vec::new();
-    let clock = Clock::Fake(Fake { start: 0, until: 1_000, zone: None });
+    let clock = Clock::Fake(Fake::new(0, 1_000, None));
     let fake = Some(FakeNiri { file: niri, log: None, recorded: Vec::new() });
     let mut runtime = Runtime::with_niri(&program, &mut out, clock, fake).expect("a runtime");
     let mut shell = Shell::new(&mut runtime, &program, Headless::default());

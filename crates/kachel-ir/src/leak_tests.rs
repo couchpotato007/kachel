@@ -113,7 +113,7 @@ fn compile(name: &str, src: &str) -> Program {
 }
 
 fn clock() -> Clock {
-    Clock::Fake(Fake { start: 0, until: 60_000, zone: None })
+    Clock::Fake(Fake::new(0, 60_000, None))
 }
 
 #[test]

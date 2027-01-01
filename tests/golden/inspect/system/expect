@@ -15,3 +15,38 @@ step:tree_650 #slow props.text = "cpu 25 core0 50 cores 2"
 step:tree_650 #memory props.text = "mem 800 of 1000"
 # The 1 s reader has its tick at 1000 ms, and sees the none then.
 step:tree_1050 #slow props.text = "cpu none"
+# kachel/system of #345: the first values of the fake's lists come at the start, each reader with its own interval.
+# The graphics card has its load and its used memory; the processor of the temperatures is 61.5 degrees, shown as 61.
+step:start #gpu props.text = "gpu AMD graphics 0 load 25 used 100"
+step:start #temps props.text = "temp Processor 61 high 70"
+step:start #fans props.text = "fan Fan 1 900"
+step:start #net props.text = "net wlan0 1500 250"
+step:start #disks props.text = "disk / 400 of 1000 /dev/nvme0n1p2 ext4"
+# The traffic changes at 350 ms; the 100 ms reader sees it at 400 ms. The 1 s readers keep their values.
+step:tree_450 #net props.text = "net wlan0 3000 500"
+step:tree_450 #fans props.text = "fan Fan 1 900"
+step:tree_450 #gpu props.text = "gpu AMD graphics 0 load 25 used 100"
+# The fans are an empty list at 550 ms, so the 100 ms reader has none at 600 ms.
+step:tree_650 #fans props.text = "fan none"
+step:tree_650 #net props.text = "net wlan0 3000 500"
+# At 1000 ms the 1 s readers see the graphics card busier and the disks gone (both changed at 550 ms).
+step:tree_1050 #gpu props.text = "gpu AMD graphics 0 load 75 used 800"
+step:tree_1050 #disks props.text = "disk none"
+step:tree_1050 #temps props.text = "temp Processor 61 high 70"
+# The list (#346) has the four processes of the file at the start, sampled at once; its interval is 500 ms.
+step:start #procs props.text = "procs 4"
+# A stop of the busy process is sent at once: the answer is ok. The list shows it at its next sample (at 1500 ms), not before.
+step:tree_stop #stop_label props.text = "stop ok"
+step:tree_stop #procs props.text = "procs 4"
+step:tree_1550 #procs props.text = "procs 3"
+# A protected process is refused with the text of the answer; a number that is not on the list (or another start) is gone.
+step:tree_protected #stop_label props.text = "stop process 30 may not be signalled"
+step:tree_gone #stop_label props.text = "stop process 20 has ended"
+# A stubborn process stays after stop: the answer is ok, and the list still has it at its next sample.
+step:tree_stubborn #stop_label props.text = "stop ok"
+step:tree_stubborn #procs props.text = "procs 3"
+# Force removes it; the list shows it without it at 2000 ms.
+step:tree_force #force_label props.text = "force ok"
+step:tree_2050 #procs props.text = "procs 2"
+# The log has the accepted signals in order: the busy one's stop, the stubborn one's stop and its force. The refused and gone ones are not in it.
+step:log . . = [{"Process":{"pid":10,"start":900,"signal":"TERM"}},{"Process":{"pid":40,"start":903,"signal":"TERM"}},{"Process":{"pid":40,"start":903,"signal":"KILL"}}]

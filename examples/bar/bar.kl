@@ -7,6 +7,7 @@ import "std/option"
 import "std/time"
 import "kachel/network"
 import "kachel/power"
+import "kachel/region"
 import "settings"
 import "stages"
 import "theme"
@@ -182,6 +183,18 @@ fn halo(input, p: {amount: float})
   c + vec4(0.25, 0.55, 1.0, 1.0) * ((1.0 - c.w) * near * near * 0.5 * p.amount)
 end
 
+--- The zone and the network time of the system, as one line (`kachel/region`, #353); empty while timedate1 is not there.
+fn region_line(): string
+  if region.available() then "{region.zone()}, network time {if region.network_time() then "on" else "off" end}" else "" end
+end
+
+--- The long date, and below it the zone line when the system has one.
+fn long_date_text(): string
+  let date = time.format(time.now(1s), "%A, %d %B %Y")
+  let line = region_line()
+  if line == "" then date else "{date}\n{line}" end
+end
+
 -- The long date in a tooltip below the clock while the pointer is over it (#118): a popup without on_dismiss, so it does
 -- not grab. It anchors to the clock's Row, the nearest element around it.
 component LongDate()
@@ -190,7 +203,7 @@ component LongDate()
     effect = Shader(halo, {amount = 1.0}, {margin = 8px}),
     starting = { effect = Shader(halo, {amount = 0.0}, {margin = 8px}) ~ Ease(300ms) },
     Text {
-      text = time.format(time.now(1s), "%A, %d %B %Y"), size = 12px, padding = 8px, radius = 6px,
+      text = long_date_text(), size = 12px, padding = 8px, radius = 6px,
       color = theme.colors.text ~ theme.glide,
       paint = [
         Shadow({x = 0px, y = 2px, blur = 4px, spread = -2px, color = #0000001a}),
@@ -311,5 +324,7 @@ component Bar({output})
     if clip_on(output) then ClipHistory { output = output } end,
     -- The OSD of the volume and the microphone, on the focused output only; it takes no click (#290, `osd.kl`).
     if osd_on(output) then Osd {} end,
+    -- The question of polkit for a password, on the focused output (#351, `polkit.kl`).
+    if polkit_on(output) then PolkitDialog { output = output } end,
   }
 end

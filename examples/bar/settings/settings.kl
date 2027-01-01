@@ -23,10 +23,12 @@ pub enum Which
 end
 
 --- The settings in use: the clock format, the edge of the bar, the time of a toast, the two battery levels in per cent, the six
---- stages of idleness, and whether the session is locked before a suspend (#313, ADR 0118).
+--- stages of idleness, whether the session is locked before a suspend (#313, ADR 0118), and whether the calendar shows the
+--- weather of the demo (`examples/bar/weather.kl`, #342). The weather is set in the file only, not in the preferences. `lamp`
+--- is the address of a plug at home for the lamp of the control center (`examples/bar/lamp.kl`, #343); "" is none.
 pub type Settings = {clock: string, bar: string, toast_seconds: int, battery_low: int, battery_very_low: int,
   battery_lock: Stage, battery_screens: Stage, battery_suspend: Stage, mains_lock: Stage, mains_screens: Stage,
-  mains_suspend: Stage, lock_before_suspend: bool, lid: string, power_key: string}
+  mains_suspend: Stage, lock_before_suspend: bool, lid: string, power_key: string, weather: bool, lamp: string}
 
 --- The defaults: a 24 hour clock, the bar at the top, toasts for 5 s, the low battery at 20 % and the very low one at 10 %.
 --- The stages are all off; on battery the lock comes after 5 min, the screens after 6 and the suspend after 15; on mains
@@ -36,7 +38,7 @@ pub fn defaults(): Settings
     battery_lock = {on = false, minutes = 5}, battery_screens = {on = false, minutes = 6},
     battery_suspend = {on = false, minutes = 15}, mains_lock = {on = false, minutes = 10},
     mains_screens = {on = false, minutes = 15}, mains_suspend = {on = false, minutes = 30},
-    lock_before_suspend = false, lid = "system", power_key = "system" }
+    lock_before_suspend = false, lid = "system", power_key = "system", weather = false, lamp = "" }
 end
 
 -- The fields of the file, each optional: a field that is missing or null has its default.
@@ -45,7 +47,8 @@ type Raw = {clock: Option[string], bar: Option[string], toast_seconds: Option[in
   battery_screens_off: Option[bool], battery_screens_off_minutes: Option[int], battery_suspend: Option[bool],
   battery_suspend_minutes: Option[int], mains_lock: Option[bool], mains_lock_minutes: Option[int],
   mains_screens_off: Option[bool], mains_screens_off_minutes: Option[int], mains_suspend: Option[bool],
-  mains_suspend_minutes: Option[int], lock_before_suspend: Option[bool], lid: Option[string], power_key: Option[string]}
+  mains_suspend_minutes: Option[int], lock_before_suspend: Option[bool], lid: Option[string], power_key: Option[string],
+  weather: Option[bool], lamp: Option[string]}
 
 -- The text of the file: a JSON object with one field per line, indented by two spaces, in the order of the fields. A field
 -- that has its default is left out, so the file holds only what the user changed.
@@ -66,6 +69,8 @@ pub fn text_of(s: Settings): string
     stage_lines("mains_screens_off", s.mains_screens, d.mains_screens),
     stage_lines("mains_suspend", s.mains_suspend, d.mains_suspend),
     [field_line("lock_before_suspend", s.lock_before_suspend != d.lock_before_suspend, bool_text(s.lock_before_suspend))],
+    [field_line("weather", s.weather != d.weather, bool_text(s.weather))],
+    [field_line("lamp", s.lamp != d.lamp, json_string(s.lamp))],
     [field_line("lid", s.lid != d.lid, json_string(s.lid)), field_line("power_key", s.power_key != d.power_key, json_string(s.power_key))],
   ]
   let all = array.fold(stages, base, fn(acc, l) array.concat(acc, l) end)
@@ -147,7 +152,8 @@ fn checked(r: Raw): Result[Settings, string]
       mains_lock = stage_of(r.mains_lock, r.mains_lock_minutes, d.mains_lock),
       mains_screens = stage_of(r.mains_screens_off, r.mains_screens_off_minutes, d.mains_screens),
       mains_suspend = stage_of(r.mains_suspend, r.mains_suspend_minutes, d.mains_suspend),
-      lock_before_suspend = option.unwrap_or(r.lock_before_suspend, d.lock_before_suspend), lid = lid, power_key = power_key})
+      lock_before_suspend = option.unwrap_or(r.lock_before_suspend, d.lock_before_suspend), lid = lid, power_key = power_key,
+      weather = option.unwrap_or(r.weather, d.weather), lamp = option.unwrap_or(r.lamp, d.lamp)})
   end
 end
 
@@ -544,6 +550,21 @@ test "lock before suspend is written only when it is on, and read back"
   assert(text_of(s) == "\{\n  \"lock_before_suspend\": true\n}\n")
   assert(read_settings(text_of(s)) == Ok(s))
   assert(read_settings("\{\"lock_before_suspend\": true}") == Ok(s))
+end
+
+test "the lamp has no address by default, and is written only when it has one"
+  assert(defaults().lamp == "")
+  let s = {defaults() with lamp = "http://192.168.1.20"}
+  assert(text_of(s) == "\{\n  \"lamp\": \"http://192.168.1.20\"\n}\n")
+  assert(read_settings(text_of(s)) == Ok(s))
+end
+
+test "the weather is off by default, and written only when it is on"
+  assert(defaults().weather == false)
+  let s = {defaults() with weather = true}
+  assert(text_of(s) == "\{\n  \"weather\": true\n}\n")
+  assert(read_settings(text_of(s)) == Ok(s))
+  assert(read_settings("\{\"weather\": true}") == Ok(s))
 end
 
 test "a stage is set by its name, on and minutes, and the minutes stay from 1 to 240"

@@ -1,0 +1,322 @@
+--- The sun and the fixed times of the night light (ADR 0121, #348): the pure part. Every function takes the instant and works
+--- out the local day and the local minute from the zone of the clock (`time.format`). The sun is the formula of NOAA's solar
+--- calculator: rise and set (not the twilight), with the zenith 90.833 degrees, accurate to about 2 minutes for latitudes up to
+--- 72 degrees. The core works in UTC milliseconds of the day (`bounds`), so that its tests do not depend on a zone.
+
+import "std/array"
+import "std/math"
+import "std/option"
+import "std/str"
+import "std/time"
+
+--- The sun of the local day of an instant at a place: the rise and the set, or that the sun is always up or always down there.
+pub enum Sun
+  Rises(Time, Time)
+  AlwaysUp
+  AlwaysDown
+end
+
+--- When the night light is on: `Place(latitude, longitude)` (degrees, east positive) between the set and the rise of the sun, or
+--- `Times(start, end)` (minutes after midnight, local; over midnight too) from the start to the end. The same start and end is never night.
+pub enum Plan
+  Place(float, float)
+  Times(int, int)
+end
+
+let day_ms: int = 86400000
+
+-- The sun of one day at a place, in UTC milliseconds since the epoch: a rise and a set, a day of light around its solar noon, or a
+-- day without light.
+enum Day
+  Lit(int, int)
+  Light(int)
+  Dark
+end
+
+-- The integer of a text of digits (and a sign); 0 when it is none.
+fn number(s: string): int
+  option.unwrap_or(str.parse_int(s), 0)
+end
+
+-- Days since 1970-01-01 of a civil date (Howard Hinnant's algorithm; the years from 1970 on).
+fn days_from_civil(y: int, m: int, d: int): int
+  let yy = if m <= 2 then y - 1 else y end
+  let era = yy / 400
+  let yoe = yy - era * 400
+  let mp = (m + 9) % 12
+  let doy = (153 * mp + 2) / 5 + d - 1
+  let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+  era * 146097 + doe - 719468
+end
+
+-- The integer division that rounds down, also for negative numbers.
+fn floor_div(a: int, b: int): int
+  if a >= 0 then a / b else 0 - ((0 - a + b - 1) / b) end
+end
+
+-- The instant of `at` as its UTC milliseconds since the epoch, and the offset of the zone in milliseconds (to the millisecond).
+fn clock_of(at: Time): (int, int)
+  let parts = str.split(time.format(at, "%Y-%m-%d %H:%M:%S%.3f %z"), " ")
+  let date = str.split(parts[0], "-")
+  let clock = str.split(parts[1], ":")
+  let seconds = str.split(clock[2], ".")
+  let zone = parts[2]
+  let sign = if str.starts_with(zone, "-") then -1 else 1 end
+  let offset = sign * (number(str.slice(zone, 1, 3)) * 60 + number(str.slice(zone, 3, 5))) * 60000
+  let wall = days_from_civil(number(date[0]), number(date[1]), number(date[2])) * day_ms + (number(clock[0]) * 3600 + number(clock[1]) * 60 + number(seconds[0])) * 1000 + number(seconds[1])
+  (wall - offset, offset)
+end
+
+-- The time `x` (UTC milliseconds) as a `Time`, given the instant `at` whose UTC milliseconds are `u`.
+fn time_near(at: Time, u: int, x: int): Time
+  time.plus(at, ms(x - u))
+end
+
+-- The offset of the zone at the UTC milliseconds `x`, near the instant `at` of `u`.
+fn offset_at(at: Time, u: int, x: int): int
+  let (_, offset) = clock_of(time_near(at, u, x))
+  offset
+end
+
+-- The UTC milliseconds of the local time `minute` (minutes after midnight) of the local day `day`, in the zone of `at`.
+fn local_instant(at: Time, u: int, day: int, minute: int): int
+  let guess = day * day_ms + minute * 60000
+  let first = guess - offset_at(at, u, guess)
+  guess - offset_at(at, u, first)
+end
+
+-- The sun of one local day (`day` since the epoch, in the zone of `offset` minutes east of UTC) at a place: NOAA's formulas, with
+-- the angles in radians where they are trigonometric. The solar noon that is taken is the one nearest to the local noon, so that
+-- a place at 180 degrees gets the local day and not the UTC day next to it.
+fn day_of(day: int, latitude: float, longitude: float, offset: int): Day
+  let rad = math.pi / 180.0
+  let t = (float(day) + 0.5 + 2440587.5 - 2451545.0) / 36525.0
+  let l0_raw = 280.46646 + t * (36000.76983 + t * 0.0003032)
+  let l0 = l0_raw - 360.0 * math.floor(l0_raw / 360.0)
+  let m = (357.52911 + t * (35999.05029 - 0.0001537 * t)) * rad
+  let e = 0.016708634 - t * (0.000042037 + 0.0000001267 * t)
+  let centre = math.sin(m) * (1.914602 - t * (0.004817 + 0.000014 * t)) + math.sin(2.0 * m) * (0.019993 - 0.000101 * t) + math.sin(3.0 * m) * 0.000289
+  let omega = (125.04 - 1934.136 * t) * rad
+  let apparent = (l0 + centre - 0.00569 - 0.00478 * math.sin(omega)) * rad
+  let obliquity0 = 23.0 + (26.0 + (21.448 - t * (46.815 + t * (0.00059 - t * 0.001813))) / 60.0) / 60.0
+  let obliquity = (obliquity0 + 0.00256 * math.cos(omega)) * rad
+  let sin_decl = math.sin(obliquity) * math.sin(apparent)
+  let decl = math.atan2(sin_decl, math.sqrt(1.0 - sin_decl * sin_decl))
+  let tan_half = math.tan(obliquity / 2.0)
+  let vy = tan_half * tan_half
+  let l0r = l0 * rad
+  let series = vy * math.sin(2.0 * l0r) - 2.0 * e * math.sin(m) + 4.0 * e * vy * math.sin(m) * math.cos(2.0 * l0r)
+  let eqt = 4.0 * (series - 0.5 * vy * vy * math.sin(4.0 * l0r) - 1.25 * e * e * math.sin(2.0 * m)) / rad
+  let lat = latitude * rad
+  let cos_ha = math.cos(90.833 * rad) / (math.cos(lat) * math.cos(decl)) - math.tan(lat) * math.tan(decl)
+  let noon0 = 720.0 - 4.0 * longitude - eqt
+  let turns = math.round((720.0 - float(offset) - noon0) / 1440.0)
+  let noon = noon0 + 1440.0 * turns
+  if cos_ha > 1.0 then
+    Dark
+  elseif cos_ha < -1.0 then
+    Light(day * day_ms + int(math.round(noon * 60000.0)))
+  else
+    let ha = math.atan2(math.sqrt(1.0 - cos_ha * cos_ha), cos_ha) / rad
+    let rise = day * day_ms + int(math.round((noon - 4.0 * ha) * 60000.0))
+    let set = day * day_ms + int(math.round((noon + 4.0 * ha) * 60000.0))
+    Lit(rise, set)
+  end
+end
+
+-- Whether the sun is up at the UTC milliseconds `u` at the place: the days around the local day are looked at.
+fn lit_at(u: int, day: int, latitude: float, longitude: float, offset: int): bool
+  array.any([day - 1, day, day + 1], fn(d: int)
+    match day_of(d, latitude, longitude, offset)
+      Lit(rise, set) => rise <= u and u < set
+      Light(noon) => noon - day_ms / 2 <= u and u < noon + day_ms / 2
+      Dark => false
+    end
+  end)
+end
+
+-- The first UTC milliseconds after `u` at which the sun rises or sets, searched from the day `k` up to `last` (exclusive).
+fn next_sun(u: int, k: int, last: int, latitude: float, longitude: float, offset: int): Option[int]
+  if k >= last then None else
+    match day_of(k, latitude, longitude, offset)
+      Lit(rise, set) => match earliest_after(u, rise, set)
+        Some(x) => Some(x)
+        None => next_sun(u, k + 1, last, latitude, longitude, offset)
+      end
+      _ => next_sun(u, k + 1, last, latitude, longitude, offset)
+    end
+  end
+end
+
+-- The earlier of two UTC milliseconds that are after `u`, or None when neither is.
+fn earliest_after(u: int, a: int, b: int): Option[int]
+  if a > u and (b <= u or a <= b) then Some(a)
+  elseif b > u then Some(b)
+  else None end
+end
+
+-- The local minute of the day of `u` (UTC milliseconds) in the zone with the offset `offset`.
+fn minute_of(u: int, offset: int): int
+  ((u + offset) - floor_div(u + offset, day_ms) * day_ms) / 60000
+end
+
+-- Whether a local minute is in the night from `start` to `end` (minutes after midnight, over midnight too).
+fn in_night(minute: int, from_min: int, to_min: int): bool
+  let s = from_min % 1440
+  let e = to_min % 1440
+  if s == e then false
+  elseif s < e then s <= minute and minute < e
+  else minute >= s or minute < e end
+end
+
+--- The sun of the local day of `at` at a place (latitude and longitude in degrees, east positive): its rise and set, or that it
+--- is always up or always down there (`AlwaysUp` and `AlwaysDown`: the sun does not rise or does not set on that day).
+pub fn sun(at: Time, latitude: float, longitude: float): Sun
+  let (u, offset) = clock_of(at)
+  match day_of(floor_div(u + offset, day_ms), latitude, longitude, offset / 60000)
+    Lit(rise, set) => Rises(time_near(at, u, rise), time_near(at, u, set))
+    Light(_) => AlwaysUp
+    Dark => AlwaysDown
+  end
+end
+
+--- Whether the night light is on at `at` for the plan.
+pub fn night(at: Time, plan: Plan): bool
+  let (u, offset) = clock_of(at)
+  match plan
+    Place(latitude, longitude) => not lit_at(u, floor_div(u + offset, day_ms), latitude, longitude, offset / 60000)
+    Times(from_min, to_min) => in_night(minute_of(u, offset), from_min, to_min)
+  end
+end
+
+--- The next time after `at` at which the night light changes for the plan: the next sunrise or sunset, or the next start or end.
+--- None when it does not change: a `Times` plan with the same start and end, or a place where the sun does not rise or set for
+--- more than about a year.
+pub fn next_change(at: Time, plan: Plan): Option[Time]
+  let (u, offset) = clock_of(at)
+  let day = floor_div(u + offset, day_ms)
+  match plan
+    Place(latitude, longitude) => near_option(at, u, next_sun(u, day - 1, day + 400, latitude, longitude, offset / 60000))
+    Times(from_min, to_min) =>
+      if from_min % 1440 == to_min % 1440 then None else
+        near_option(at, u, earliest_list(u, [local_instant(at, u, day, from_min % 1440), local_instant(at, u, day, to_min % 1440),
+          local_instant(at, u, day + 1, from_min % 1440), local_instant(at, u, day + 1, to_min % 1440)]))
+      end
+  end
+end
+
+-- The earliest of the UTC milliseconds in `xs` that are after `u`.
+fn earliest_list(u: int, xs: [int]): Option[int]
+  array.fold(xs, None, fn(best: Option[int], x: int)
+    if x <= u then best else
+      match best
+        Some(b) => if x < b then Some(x) else best end
+        None => Some(x)
+      end
+    end
+  end)
+end
+
+-- The time of an optional instant in UTC milliseconds, as a `Time` near `at`.
+fn near_option(at: Time, u: int, x: Option[int]): Option[Time]
+  match x
+    Some(v) => Some(time_near(at, u, v))
+    None => None
+  end
+end
+
+-- The UTC milliseconds of a civil date and a local clock time with an offset in hours (for tests).
+fn utc_ms(y: int, m: int, d: int, hour: int, minute: int, offset_hours: int): int
+  days_from_civil(y, m, d) * day_ms + (hour * 60 + minute - offset_hours * 60) * 60000
+end
+
+-- 0 for a day with a rise and a set, 1 for a day of light, 2 for a day of dark.
+fn day_kind(d: Day): int
+  match d
+    Lit(_, _) => 0
+    Light(_) => 1
+    Dark => 2
+  end
+end
+
+-- The rise and the set of a day at a place as UTC milliseconds; (-1, -1) for a day of light or of dark.
+fn lit_of(day: int, latitude: float, longitude: float, offset: int): (int, int)
+  match day_of(day, latitude, longitude, offset)
+    Lit(rise, set) => (rise, set)
+    _ => (0 - 1, 0 - 1)
+  end
+end
+
+-- Whether two UTC milliseconds are within 2 minutes: the accuracy of the formula, and of the table they are checked against.
+fn near(a: int, b: int): bool
+  math.abs(a - b) <= 120000
+end
+
+-- The rise and the set of a day at a place are within 2 minutes of the table (`source: USNO`, aa.usno.navy.mil, rise and set,
+-- fetched 2027-01-01, the local times of the table turned into UTC with its offset).
+fn check_rise_set(y: int, m: int, d: int, latitude: float, longitude: float, offset: int, rise: int, set: int): bool
+  let (r, s) = lit_of(days_from_civil(y, m, d), latitude, longitude, offset)
+  near(r, rise) and near(s, set)
+end
+
+test "Berlin at the equinoxes and the solstices: rise and set match the table"
+  assert(check_rise_set(2026, 3, 20, 52.52, 13.405, 1 * 60, utc_ms(2026, 3, 20, 6, 9, 1), utc_ms(2026, 3, 20, 18, 19, 1)))
+  assert(check_rise_set(2026, 6, 21, 52.52, 13.405, 2 * 60, utc_ms(2026, 6, 21, 4, 43, 2), utc_ms(2026, 6, 21, 21, 33, 2)))
+  assert(check_rise_set(2026, 12, 21, 52.52, 13.405, 1 * 60, utc_ms(2026, 12, 21, 8, 15, 1), utc_ms(2026, 12, 21, 15, 54, 1)))
+end
+
+test "Berlin on both changes of summer time: rise and set match the table"
+  assert(check_rise_set(2026, 3, 28, 52.52, 13.405, 1 * 60, utc_ms(2026, 3, 28, 5, 50, 1), utc_ms(2026, 3, 28, 18, 34, 1)))
+  assert(check_rise_set(2026, 3, 29, 52.52, 13.405, 2 * 60, utc_ms(2026, 3, 29, 6, 48, 2), utc_ms(2026, 3, 29, 19, 35, 2)))
+  assert(check_rise_set(2026, 10, 24, 52.52, 13.405, 2 * 60, utc_ms(2026, 10, 24, 7, 48, 2), utc_ms(2026, 10, 24, 17, 53, 2)))
+  assert(check_rise_set(2026, 10, 25, 52.52, 13.405, 1 * 60, utc_ms(2026, 10, 25, 6, 50, 1), utc_ms(2026, 10, 25, 16, 50, 1)))
+  assert(check_rise_set(2027, 1, 15, 52.52, 13.405, 1 * 60, utc_ms(2027, 1, 15, 8, 10, 1), utc_ms(2027, 1, 15, 16, 22, 1)))
+end
+
+test "Sydney, in the southern hemisphere, and its rise falls on the UTC day before the local one"
+  assert(check_rise_set(2026, 3, 20, -33.87, 151.21, 11 * 60, utc_ms(2026, 3, 20, 6, 58, 11), utc_ms(2026, 3, 20, 19, 7, 11)))
+  assert(check_rise_set(2026, 6, 21, -33.87, 151.21, 10 * 60, utc_ms(2026, 6, 21, 7, 0, 10), utc_ms(2026, 6, 21, 16, 54, 10)))
+  assert(check_rise_set(2026, 12, 21, -33.87, 151.21, 11 * 60, utc_ms(2026, 12, 21, 5, 41, 11), utc_ms(2026, 12, 21, 20, 5, 11)))
+end
+
+test "Quito on the equator: the days are as long as the nights"
+  assert(check_rise_set(2026, 3, 20, -0.18, -78.47, -5 * 60, utc_ms(2026, 3, 20, 6, 18, -5), utc_ms(2026, 3, 20, 18, 25, -5)))
+  assert(check_rise_set(2026, 6, 21, -0.18, -78.47, -5 * 60, utc_ms(2026, 6, 21, 6, 12, -5), utc_ms(2026, 6, 21, 18, 19, -5)))
+end
+
+test "Tromsø at 69 degrees: the sun stays up on the solstice in June and down in December"
+  assert(check_rise_set(2026, 3, 20, 69.65, 18.96, 1 * 60, utc_ms(2026, 3, 20, 5, 44, 1), utc_ms(2026, 3, 20, 18, 1, 1)))
+  assert(day_kind(day_of(days_from_civil(2026, 6, 21), 69.65, 18.96, 120)) == 1)
+  assert(day_kind(day_of(days_from_civil(2026, 12, 21), 69.65, 18.96, 60)) == 2)
+end
+
+test "Tromsø: under the midnight sun it is day at every hour, and in the polar night it is night at noon"
+  let june = days_from_civil(2026, 6, 21)
+  assert(array.all([0, 1, 6, 12, 18, 23], fn(h: int) lit_at(utc_ms(2026, 6, 21, h, 30, 2), june, 69.65, 18.96, 120) end))
+  assert(not lit_at(utc_ms(2026, 12, 21, 12, 0, 1), days_from_civil(2026, 12, 21), 69.65, 18.96, 60))
+  -- The next change is the first rise or set after the midnight sun, weeks later.
+  let now = utc_ms(2026, 6, 21, 12, 0, 2)
+  let next = option.unwrap_or(next_sun(now, june - 1, june + 400, 69.65, 18.96, 120), 0)
+  assert(next > now + 20 * day_ms and next < now + 60 * day_ms)
+end
+
+test "Taveuni at 180 degrees: east and west of the line give the same rise and set"
+  assert(check_rise_set(2026, 3, 20, -16.8, 180.0, 12 * 60, utc_ms(2026, 3, 20, 6, 4, 12), utc_ms(2026, 3, 20, 18, 11, 12)))
+  assert(check_rise_set(2026, 6, 21, -16.8, -180.0, 12 * 60, utc_ms(2026, 6, 21, 6, 28, 12), utc_ms(2026, 6, 21, 17, 35, 12)))
+end
+
+test "the civil dates count days from 1970-01-01, also for a negative day"
+  assert(days_from_civil(1970, 1, 1) == 0)
+  assert(days_from_civil(2000, 3, 1) == 11017)
+  assert(floor_div(0 - 1, day_ms) == 0 - 1)
+  assert(floor_div(day_ms, day_ms) == 1)
+end
+
+test "a night from a start to an end in minutes, over midnight too, and the same start and end is never night"
+  assert(in_night(1400, 1320, 360))
+  assert(in_night(100, 1320, 360))
+  assert(not in_night(600, 1320, 360))
+  assert(in_night(90, 60, 120))
+  assert(not in_night(120, 60, 120))
+  assert(not in_night(90, 600, 600))
+end
