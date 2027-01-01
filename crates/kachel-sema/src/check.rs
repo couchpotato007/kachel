@@ -89,6 +89,22 @@ pub(crate) struct IntrinsicIn {
     pub offer: bool,
 }
 
+/// A use of an item whose scheme has variables that it decodes into (ADR 0124): the item that holds the use (`None` for a
+/// test), the span of the use, the item used and the instance of each variable of its scheme at the use (empty for an
+/// item that is still being inferred, whose variables are the use's own).
+struct DecodeUse {
+    from: Option<usize>,
+    span: Range<usize>,
+    target: DecodeTarget,
+    map: HashMap<u32, Ty>,
+}
+
+/// The item a `DecodeUse` names: an item of this package, by index, or the variables of a scheme of another package.
+enum DecodeTarget {
+    Own(usize),
+    Foreign(Vec<u32>),
+}
+
 /// What an importing package can see of a checked package: its files (for labels in them) and its
 /// top-level names.
 pub(crate) struct Export {
@@ -393,6 +409,9 @@ impl Need {
 pub(crate) struct Scheme {
     vars: Vec<(u32, Vec<Need>)>,
     ty: Ty,
+    /// The variables that the function decodes into, directly or through the functions it uses (ADR 0124): a
+    /// `json.decode` of such a variable is made at the type that each use of the function gives it.
+    decodes: Vec<u32>,
 }
 
 /// Why a unification failed.
@@ -872,6 +891,8 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
         pat_tys: HashMap::new(),
         calling: None,
         decode_calls: Vec::new(),
+        cur_item: None,
+        decode_uses: Vec::new(),
         offer_calls: Vec::new(),
         offer_names: HashSet::new(),
     };
@@ -1421,8 +1442,14 @@ struct Checker<'a> {
     pat_tys: HashMap<(usize, usize, usize), Ty>,
     /// The call being checked and its callee (a name): the only place where `json.decode` may appear (E0324).
     calling: Option<(NodeId, NodeId)>,
-    /// The calls of `json.decode` in this package: the call's node and its span. Checked after inference (E0323).
-    decode_calls: Vec<(NodeId, Range<usize>)>,
+    /// The calls of `json.decode` in this package: the call's node, the top-level item it is in and its span. Checked after
+    /// inference (E0323, ADR 0124).
+    decode_calls: Vec<(NodeId, Option<usize>, Range<usize>)>,
+    /// The top-level item whose body is being checked (`None` for a test block): the item a decode or a use is in.
+    cur_item: Option<usize>,
+    /// The uses of a top-level item in this package, and of an item of another package, whose scheme has variables that
+    /// are decoded into (ADR 0124). Checked after inference, with the instances of the uses.
+    decode_uses: Vec<DecodeUse>,
     /// The calls of `calls.offer` in this package: the call's node, the node of its function argument and that argument's
     /// span. Checked after inference (E0349).
     offer_calls: Vec<(NodeId, NodeId, Range<usize>)>,
@@ -1792,7 +1819,7 @@ impl<'a> Checker<'a> {
                     name_span: v.name.span.clone(),
                     fields: fields.len(),
                     payload: fields.clone(),
-                    scheme: Scheme { vars: params.iter().map(|v| (*v, Vec::new())).collect(), ty },
+                    scheme: Scheme { vars: params.iter().map(|v| (*v, Vec::new())).collect(), ty, decodes: Vec::new() },
                 });
             }
             self.type_env.clear();
@@ -2206,6 +2233,7 @@ impl<'a> Checker<'a> {
         }
         for &i in component {
             self.cur_file = self.item_file[i];
+            self.cur_item = Some(i);
             self.ann_scope = self.item_scope[i].clone();
             self.cur_where = self.item_where[i];
             match &items[i] {
@@ -2223,6 +2251,7 @@ impl<'a> Checker<'a> {
             }
             self.ann_scope.clear();
         }
+        self.cur_item = None;
         self.level = 0;
         for &i in component {
             if self.fully[i] {
@@ -2682,7 +2711,7 @@ impl<'a> Checker<'a> {
                         };
                         let spec_props =
                             spec.props.iter().map(|p| (p.name.name.clone(), p.default.is_some())).collect();
-                        (self.item_use(i), spec_props)
+                        (self.item_use(i, name.span.clone()), spec_props)
                     }
                 };
                 let Ty::Fn(params, _) = fn_ty else {
@@ -2891,7 +2920,7 @@ impl<'a> Checker<'a> {
             );
             return None;
         }
-        let ty = self.instantiate_foreign(&scheme);
+        let ty = self.foreign_use(&scheme, name.span.clone());
         Some((global, ty, props))
     }
 
@@ -3536,7 +3565,7 @@ impl<'a> Checker<'a> {
     /// of the package (E0323).
     fn decode_use(&mut self, e: &Expr) {
         match self.calling {
-            Some((call, callee)) if callee == e.id => self.decode_calls.push((call, e.span.clone())),
+            Some((call, callee)) if callee == e.id => self.decode_calls.push((call, self.cur_item, e.span.clone())),
             _ => self.error(
                 "E0324",
                 "json.decode must be called".into(),
@@ -3808,7 +3837,7 @@ impl<'a> Checker<'a> {
                                 vec![],
                             );
                         }
-                        let ty = self.item_use(index);
+                        let ty = self.item_use(index, name.span.clone());
                         self.types[id.0 as usize] = Some(ty.clone());
                         return ty;
                     }
@@ -3833,7 +3862,7 @@ impl<'a> Checker<'a> {
                         vec![],
                         vec![],
                     );
-                    self.item_use(index)
+                    self.item_use(index, name.span.clone())
                 }
                 Some(Top::Intrinsic(k)) => {
                     self.res[id.0 as usize] = Some(Res::Item(self.intrinsics[k].0.global));
@@ -4076,7 +4105,7 @@ impl<'a> Checker<'a> {
             self.quantified.push(v);
             quantified.push((v, self.cons[v as usize].clone()));
         }
-        Scheme { vars: quantified, ty }
+        Scheme { vars: quantified, ty, decodes: Vec::new() }
     }
 
     /// The type of an intrinsic signature. Each lower-case name is a variable, made once per signature.
@@ -4120,13 +4149,31 @@ impl<'a> Checker<'a> {
 
     /// The type of a use of a top-level item: its scheme instance, or its monomorphic type while its
     /// component is being inferred.
-    fn item_use(&mut self, index: usize) -> Ty {
+    fn item_use(&mut self, index: usize, span: Range<usize>) -> Ty {
         if matches!(self.items[index], Item::Fn(f) if f.unfinished) {
             return Ty::Error;
         }
         match self.item_schemes[index].clone() {
-            Some(s) => self.instantiate(&s),
-            None => self.item_tys[index].clone(),
+            Some(s) => {
+                let (ty, map) = self.instantiate_map(&s);
+                self.decode_uses.push(DecodeUse {
+                    from: self.cur_item,
+                    span,
+                    target: DecodeTarget::Own(index),
+                    map,
+                });
+                ty
+            }
+            // Its component is being inferred: the use shares the variables of the item (no instance).
+            None => {
+                self.decode_uses.push(DecodeUse {
+                    from: self.cur_item,
+                    span,
+                    target: DecodeTarget::Own(index),
+                    map: HashMap::new(),
+                });
+                self.item_tys[index].clone()
+            }
         }
     }
 
@@ -4170,7 +4217,7 @@ impl<'a> Checker<'a> {
                     };
                     self.read_state(name, l.reactive, &e.span, declared);
                 }
-                return self.item_use(index);
+                return self.item_use(index, e.span.clone());
             }
             Some(Top::Intrinsic(k)) => {
                 self.res[e.id.0 as usize] = Some(Res::Item(self.intrinsics[k].0.global));
@@ -4437,7 +4484,7 @@ impl<'a> Checker<'a> {
             self.offer_use(e);
         }
         if !shared {
-            return self.instantiate_foreign(&scheme);
+            return self.foreign_use(&scheme, e.span.clone());
         }
         // A monomorphic let of another package: its variables become variables of this package, one
         // instance per item, so that all uses in this package agree on the type.
@@ -4937,7 +4984,7 @@ impl<'a> Checker<'a> {
             self.free_vars(&ty, &mut vars);
             let vars = vars.into_iter().map(|v| (v, self.cons[v as usize].clone())).collect();
             self.item_tys[i] = ty.clone();
-            self.item_schemes[i] = Some(Scheme { vars, ty });
+            self.item_schemes[i] = Some(Scheme { vars, ty, decodes: Vec::new() });
             self.fully[i] = true;
             self.item_scope[i] = std::mem::take(&mut self.ann_scope);
             self.item_where[i] = self.cur_where.take();
@@ -7216,12 +7263,17 @@ impl<'a> Checker<'a> {
             .map(|v| (v, self.cons[v as usize].clone()))
             .collect();
         self.quantified.extend(vars.iter().map(|(v, _)| *v));
-        Scheme { vars, ty: self.zonk(t) }
+        Scheme { vars, ty: self.zonk(t), decodes: Vec::new() }
     }
 
     /// A copy of a scheme with fresh variables (and their constraints) at the current level.
     /// `instantiate` for the scheme of an item of another package, whose variables are numbered there.
     fn instantiate_foreign(&mut self, s: &Scheme) -> Ty {
+        self.instantiate_foreign_map(s).0
+    }
+
+    /// `instantiate_foreign`, with the instance of each variable of the scheme.
+    fn instantiate_foreign_map(&mut self, s: &Scheme) -> (Ty, HashMap<u32, Ty>) {
         let mut map = HashMap::new();
         for (v, needs) in &s.vars {
             let fresh = self.fresh();
@@ -7234,10 +7286,27 @@ impl<'a> Checker<'a> {
             }
             map.insert(*v, fresh);
         }
-        substitute_exported(&s.ty, &map)
+        let ty = substitute_exported(&s.ty, &map);
+        (ty, map)
+    }
+
+    /// The use of a scheme of another package at `span`: its instance, recorded when it decodes into a variable (ADR
+    /// 0124).
+    fn foreign_use(&mut self, s: &Scheme, span: Range<usize>) -> Ty {
+        let (ty, map) = self.instantiate_foreign_map(s);
+        if !s.decodes.is_empty() {
+            let target = DecodeTarget::Foreign(s.decodes.clone());
+            self.decode_uses.push(DecodeUse { from: self.cur_item, span, target, map });
+        }
+        ty
     }
 
     fn instantiate(&mut self, s: &Scheme) -> Ty {
+        self.instantiate_map(s).0
+    }
+
+    /// `instantiate`, with the instance of each variable of the scheme.
+    fn instantiate_map(&mut self, s: &Scheme) -> (Ty, HashMap<u32, Ty>) {
         let mut map = HashMap::new();
         for (v, needs) in &s.vars {
             let fresh = self.fresh();
@@ -7246,7 +7315,8 @@ impl<'a> Checker<'a> {
             }
             map.insert(*v, fresh);
         }
-        self.substitute(&s.ty, &map)
+        let ty = self.substitute(&s.ty, &map);
+        (ty, map)
     }
 
     fn substitute(&self, t: &Ty, map: &HashMap<u32, Ty>) -> Ty {
@@ -7588,11 +7658,21 @@ impl<'a> Checker<'a> {
         })
     }
 
-    /// The checks of `json.decode` calls, once inference of the package is done (ADR 0020): the type each call
-    /// expects must have no variable left (E0323). The shapes of those types are returned by call.
-    fn json_schemas(&mut self) -> HashMap<NodeId, JsonSchema> {
+    /// The checks of `json.decode` calls, once inference of the package is done (ADR 0020, ADR 0124). The type each call
+    /// expects must be known: its variables must be variables of the type of the item it is in, which the item decodes
+    /// into and which its callers fix (E0323). A call whose type has variables has no schema here: the schema is made
+    /// for each instance (`None`). The schemes of the items get the variables they decode into, which is found as a
+    /// fixpoint over the items, since a function that uses another decodes what that one decodes (`decodes`).
+    /// The shapes of the closed types are returned by call.
+    fn json_schemas(&mut self) -> HashMap<NodeId, Option<JsonSchema>> {
+        let items = self.items.len();
+        // The variables of each item's scheme: the only variables an item may decode into.
+        let own: Vec<Vec<u32>> = (0..items)
+            .map(|i| self.item_schemes[i].as_ref().map_or(Vec::new(), |s| s.vars.iter().map(|(v, _)| *v).collect()))
+            .collect();
+        let mut decodes: Vec<Vec<u32>> = vec![Vec::new(); items];
         let mut out = HashMap::new();
-        for (call, span) in std::mem::take(&mut self.decode_calls) {
+        for (call, from, span) in std::mem::take(&mut self.decode_calls) {
             let Some(found) = self.types[call.0 as usize].clone() else {
                 continue;
             };
@@ -7601,19 +7681,93 @@ impl<'a> Checker<'a> {
                 continue;
             };
             let decoded = args[0].clone();
-            if has_var(&decoded) {
+            let mut vars = Vec::new();
+            self.free_vars(&decoded, &mut vars);
+            if vars.is_empty() {
+                let mut enums = Vec::new();
+                let mut memo = Vec::new();
+                let root = self.json_shape(&decoded, &mut enums, &mut memo);
+                out.insert(call, Some(JsonSchema { root, enums }));
+                continue;
+            }
+            let mut fixed = true;
+            for v in vars {
+                match from {
+                    Some(i) if own[i].contains(&v) => {
+                        if !decodes[i].contains(&v) {
+                            decodes[i].push(v);
+                        }
+                    }
+                    _ => fixed = false,
+                }
+            }
+            if !fixed {
                 self.error(
                     "E0323",
-                    "the type decoded by json.decode must be known here; annotate it".into(),
+                    "the type decoded by json.decode must be known here; annotate it, or give the function a type variable in its result with `where serde a`".into(),
                     span.clone(),
                     vec![(span, "the type this call expects is not known".into())],
                 );
                 continue;
             }
-            let mut enums = Vec::new();
-            let mut memo = Vec::new();
-            let root = self.json_shape(&decoded, &mut enums, &mut memo);
-            out.insert(call, JsonSchema { root, enums });
+            out.insert(call, None);
+        }
+        // The uses of the items: the variables each one decodes into are the variables of its instance.
+        let uses = std::mem::take(&mut self.decode_uses);
+        let uses: Vec<(Option<usize>, Range<usize>, DecodeTarget, HashMap<u32, Ty>)> = uses
+            .into_iter()
+            .map(|u| {
+                let map = u.map.iter().map(|(v, t)| (*v, unalias(&self.zonk(t)))).collect();
+                (u.from, u.span, u.target, map)
+            })
+            .collect();
+        let targets = |target: &DecodeTarget, decodes: &[Vec<u32>]| -> Vec<u32> {
+            match target {
+                DecodeTarget::Own(g) => decodes[*g].clone(),
+                DecodeTarget::Foreign(vars) => vars.clone(),
+            }
+        };
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for (from, _, target, map) in &uses {
+                let Some(i) = *from else {
+                    continue;
+                };
+                for w in targets(target, &decodes) {
+                    let inst = map.get(&w).cloned().unwrap_or(Ty::Var(w));
+                    let mut vars = Vec::new();
+                    self.free_vars(&inst, &mut vars);
+                    for v in vars {
+                        if own[i].contains(&v) && !decodes[i].contains(&v) {
+                            decodes[i].push(v);
+                            changed = true;
+                        }
+                    }
+                }
+            }
+        }
+        for (from, span, target, map) in &uses {
+            for w in targets(target, &decodes) {
+                let inst = map.get(&w).cloned().unwrap_or(Ty::Var(w));
+                let mut vars = Vec::new();
+                self.free_vars(&inst, &mut vars);
+                let fixed = vars.is_empty() || from.is_some_and(|i| vars.iter().all(|v| own[i].contains(v)));
+                if !fixed {
+                    self.error(
+                        "E0323",
+                        "the type decoded by the function used here must be known here; annotate the place where the value is used, or give the function a type variable in its result with `where serde a`".into(),
+                        span.clone(),
+                        vec![(span.clone(), "a type this function decodes into is not known here".into())],
+                    );
+                    break;
+                }
+            }
+        }
+        for (i, vars) in decodes.into_iter().enumerate() {
+            if let Some(scheme) = self.item_schemes[i].as_mut() {
+                scheme.decodes = vars;
+            }
         }
         out
     }
@@ -8429,7 +8583,7 @@ impl<'a> Checker<'a> {
         let ty = self.zonk(t);
         let mut vars = Vec::new();
         self.free_vars(&ty, &mut vars);
-        Scheme { vars: vars.into_iter().map(|v| (v, self.cons[v as usize].clone())).collect(), ty }
+        Scheme { vars: vars.into_iter().map(|v| (v, self.cons[v as usize].clone())).collect(), ty, decodes: Vec::new() }
     }
 }
 

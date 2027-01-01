@@ -975,6 +975,27 @@ fn a_state_is_reset_when_its_type_changes(backend: &str) {
     assert_eq!(shell.state("Bar/Counter", "count"), json!("start"), "the new type starts from its initializer");
 }
 
+/// A bar whose text is `show` of the value that the generic `load` decodes at the type its call gives it (ADR 0124): an
+/// edit that gives the call another type changes what is decoded.
+fn decoded_bar(call: &str) -> String {
+    bar(
+        &format!(
+            "import \"std/json\"\n\nfn load(text: string, default: a): a where serde a\n  match json.decode(text)\n    Ok(value) => value\n    Err(_) => default\n  end\nend\n\ncomponent Bar()\n  Text {{ text = show({call}) }}\nend\n"
+        ),
+        "Bar {}",
+    )
+}
+
+/// The type of a generic decode is the one its call gives it, also after an edit that changes that type (ADR 0124): the
+/// reload analyses the new call and decodes at its type.
+fn a_generic_decode_follows_the_type_of_its_call_after_an_edit(backend: &str) {
+    let dir = scratch("generic_decode", backend);
+    let shell = Shell::start(&dir, &decoded_bar("load(\"7\", 0)"), backend);
+    assert_eq!(shell.texts(), vec!["7".to_string()], "the int of the first call");
+    shell.reload_after(&decoded_bar("load(\"[1]\", [0])"));
+    assert_eq!(shell.texts(), vec!["[1]".to_string()], "the edit gives the call an array, and the decode follows");
+}
+
 /// A bar whose `Bar` has the state `pos`, of the initial value `init`, and a text that names it.
 fn vector_state_bar(init: &str, label: &str) -> String {
     bar(&format!("component Bar()\n  state pos = {init}\n  Text {{ text = \"{label}\" }}\nend\n"), "Bar {}")
@@ -3041,6 +3062,7 @@ on_both_backends!(
     a_state_survives_an_edit_elsewhere,
     a_component_below_a_component_body_if_keeps_its_state_across_an_edit,
     a_state_is_reset_when_its_type_changes,
+    a_generic_decode_follows_the_type_of_its_call_after_an_edit,
     a_vector_state_survives_an_edit_elsewhere,
     a_vector_state_is_reset_when_its_type_changes,
     a_regex_in_state_survives_a_reload,

@@ -961,6 +961,9 @@ Integration branch `m16-system-services`, one ticket after another.
     sample bar 296 ms (end of M16 477, M15 284), reload 152 ms (270, 200), at rest 173 MB (204, 164). A new built-in package that the program does not import
     costs nothing.
   - #338 is done (branch `m17-338`): the clock follows the zone of the system (ADR 0025, "Built (#338)"): without `TZ` the zone of `/etc/localtime` is used, and a change of it reaches every shown time while the run goes on. `TZ` comes first; the guide `docs/guides/services.md` says how it is now.
+  - #339 is done (branch `m17-339`, ADR 0124 "Built (#339)", proposed): a function with `where serde a` decodes into `a`; the type comes from
+    the call that knows it, through generic functions, across packages and for a function used as a value. E0323 stays for a variable that
+    nothing fixes, and its text says what to do. The guide `docs/guides/services.md`, LANGUAGE.md and SPEC 8 say how it is now.
 - Next: #337, which most others wait for. M18 (#335) is still a draft for a grilling session with the user.
 - Done: #329 (branch `m16-329`): WireGuard and OpenVPN (ADR 0121 "Built (#329)", ADR 0122 "Built (#329): the secrets of a save"). `kachel/network`
   reads a WireGuard file as NetworkManager does, adds, reads and saves WireGuard connections, and imports an OpenVPN file through the service

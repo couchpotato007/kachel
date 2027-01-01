@@ -830,7 +830,20 @@ impl<'p> Mono<'p> {
             K::Variant { enum_id, tag, args } => K::Variant { enum_id: *enum_id, tag: *tag, args: self.all(args, s) },
             K::Try { operand, ok_tag } => K::Try { operand: self.boxed(operand, s), ok_tag: *ok_tag },
             K::Assert { cond, text } => K::Assert { cond: self.boxed(cond, s), text: text.clone() },
-            K::JsonDecode { schema, arg } => K::JsonDecode { schema: schema.clone(), arg: self.boxed(arg, s) },
+            // A decode whose type has variables gets the schema of its instance's type (ADR 0124): the `Result` of the
+            // expression, closed, gives the decoded type.
+            K::JsonDecode { schema, arg } => {
+                let schema = match schema {
+                    Some(schema) => schema.clone(),
+                    None => {
+                        let Ty::Enum { args, .. } = concrete_ret else {
+                            unreachable!("json.decode has the type Result[a, string]")
+                        };
+                        crate::json::schema_of(self.program, &args[0])
+                    }
+                };
+                K::JsonDecode { schema: Some(schema), arg: self.boxed(arg, s) }
+            }
             K::Match { scrutinee, arms } => K::Match {
                 scrutinee: self.boxed(scrutinee, s),
                 arms: arms

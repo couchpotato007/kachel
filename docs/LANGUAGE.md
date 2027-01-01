@@ -195,7 +195,7 @@ end
 
 A lambda is `fn(PARAMS) [: TYPE] ... end`, typed `fn(int, string) -> bool`. It captures the names around it at creation
 (a captured `var` keeps its value then). Assigning a captured variable is `E0206`; its own `var`s are fine. A function
-value prints as `<fn>`.
+value prints as `<fn>`. A `where serde a` function may decode into `a` (ADR 0124, `kachel doc guide services`).
 
 Functions and `let`s whose value is a lambda or literal are polymorphic (each use gets its own copy of the type); other
 `let`s and `var`s are fixed by first use. A parameter has one type in its body. Top-level functions may come in any

@@ -3,8 +3,9 @@
 //! runtime layout; the interpreter converts them at the call. The error says where the text does not fit.
 
 use crate::words;
-use crate::{Component, EnumDef, JsonSchema, JsonShape, Program};
+use crate::{Component, EnumDef, JsonEnum, JsonSchema, JsonShape, Program};
 use kachel_rt::build::{record, tuple, variant};
+use kachel_rt::subst::{close, Subst};
 use kachel_rt::{array_new, map_new, str_new, type_info, MapEntry, Owned, Part};
 use kachel_sema::Ty;
 use serde_json::Value as Json;
@@ -99,6 +100,66 @@ pub(crate) fn prelude_variant(program: &Program, enum_name: &str, variant: &str)
 }
 
 /// `prelude_variant` over the enum table of a program (the JIT's `MonoProgram` has the same table).
+/// The schema of the closed type `ty` (ADR 0124): the schema the checker makes for a call of `json.decode` of that type
+/// (`json_shape` in kachel-sema), built here at run time for an instance of a generic function. It has the same shape
+/// for the same type: an enum is entered once per instance of its arguments, so a recursive enum refers to itself.
+pub fn schema_of(program: &Program, ty: &Ty) -> JsonSchema {
+    let mut enums = Vec::new();
+    let mut memo = Vec::new();
+    let root = shape_of(program, &close(ty, &Subst::new()), &mut enums, &mut memo);
+    JsonSchema { root, enums }
+}
+
+/// The shape of a closed type, as `schema_of` builds it.
+fn shape_of(program: &Program, t: &Ty, enums: &mut Vec<JsonEnum>, memo: &mut Vec<(usize, Vec<Ty>, usize)>) -> JsonShape {
+    match t {
+        Ty::Int => JsonShape::Int,
+        Ty::Float => JsonShape::Float,
+        Ty::Length => JsonShape::Length,
+        Ty::Duration => JsonShape::Duration,
+        Ty::Time => JsonShape::Time,
+        Ty::Color => JsonShape::Color,
+        Ty::Vec(n) => JsonShape::Vec(*n),
+        Ty::Bool => JsonShape::Bool,
+        Ty::Str => JsonShape::Str,
+        Ty::Unit => JsonShape::Unit,
+        Ty::Tuple(items) => JsonShape::Tuple(items.iter().map(|i| shape_of(program, i, enums, memo)).collect()),
+        Ty::Record(fields, _) => JsonShape::Record(
+            fields.iter().map(|(label, ft)| (label.clone(), shape_of(program, ft, enums, memo))).collect(),
+        ),
+        Ty::Array(item) => JsonShape::Array(Box::new(shape_of(program, item, enums, memo))),
+        Ty::Map(_, v) => JsonShape::Map(Box::new(shape_of(program, v, enums, memo))),
+        Ty::Alias { ty, .. } => shape_of(program, ty, enums, memo),
+        Ty::Enum { id, name, args } => {
+            let Some(def) = program.enums.iter().find(|e| e.id == *id) else {
+                unreachable!("every enum of a type is in the program's enum table")
+            };
+            if def.prelude && def.name == "Option" {
+                return JsonShape::Option(Box::new(shape_of(program, &args[0], enums, memo)));
+            }
+            if let Some((_, _, index)) = memo.iter().find(|(mid, margs, _)| mid == id && margs == args) {
+                return JsonShape::Enum(*index);
+            }
+            let index = enums.len();
+            enums.push(JsonEnum { id: *id, name: name.clone(), variants: Vec::new() });
+            memo.push((*id, args.clone(), index));
+            let map: Subst = def.params.iter().copied().zip(args.iter().cloned()).collect();
+            let mut variants = Vec::new();
+            for (variant, payload) in &def.variants {
+                let shapes = payload.iter().map(|p| shape_of(program, &close(p, &map), enums, memo)).collect();
+                variants.push((variant.clone(), shapes));
+            }
+            enums[index].variants = variants;
+            JsonShape::Enum(index)
+        }
+        // Such a program does not run, so the shape is never used (ADR 0087).
+        Ty::Error => JsonShape::Unit,
+        Ty::Fn(..) | Ty::Range | Ty::Regex | Ty::Bytes | Ty::Element | Ty::Signal | Ty::Var(_) => {
+            unreachable!("serde rejects functions, ranges, regexes, bytes, elements, signals and variables")
+        }
+    }
+}
+
 fn prelude_variant_in(enums: &[EnumDef], enum_name: &str, variant: &str) -> (usize, usize) {
     let id =
         enums.iter().position(|d| d.prelude && d.name == enum_name).expect("the prelude declares Option and Result");

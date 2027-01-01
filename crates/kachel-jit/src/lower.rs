@@ -1778,7 +1778,12 @@ impl<'c, 'p, 'f, M: Module> FnCompiler<'c, 'p, 'f, M> {
             ExprKind::Instance(instance) => self.function_value(*instance),
             ExprKind::Builtin(builtin) => self.builtin_value(e, *builtin),
             ExprKind::Native { native, args, tys } => self.native_expr(e, *native, args, tys),
-            ExprKind::JsonDecode { schema, arg } => self.json_decode(schema, arg),
+            ExprKind::JsonDecode { schema, arg } => {
+                let Some(schema) = schema else {
+                    unreachable!("mono gives every json.decode of an instance its schema (ADR 0124)")
+                };
+                self.json_decode(schema, arg)
+            }
             ExprKind::Str(parts) => self.string(parts),
             ExprKind::Tuple(items) => self.tuple(e, items),
             ExprKind::Record(fields) => self.record(e, fields),

@@ -326,6 +326,10 @@ tickets and documented in `docs/LANGUAGE.md`.
 M2 (normative): `std/json` (encode and decode for `serde` types), `std/re` (regular expressions), `std/time`,
 `std/proc` (section 9.3), `std/fs` (ADR 0093): `read` and `write` as functions and actions, `watch` and `list` as sources.
 
+M17 (normative): `json.decode` in a generic function: a function with `where serde a` may decode into `a`; the type comes from the
+call that knows it, through any number of generic functions, across packages, and for a generic function used as a value where its
+type is known. The syntax does not change; a type variable that nothing fixes is E0323 (ADR 0124, amending ADR 0020).
+
 M14 (normative): `std/fuzzy` (ADR 0112, #284): `search(list, query, texts)` ranks any list by a fuzzy match of the texts of its entries; the matching is native.
 
 M10 (normative): `kachel/material` (`from_color`, ADR 0092) and `std/color` (`mix`, `opacity`, `lighter`, `darker` and `parse`, ADR 0092).

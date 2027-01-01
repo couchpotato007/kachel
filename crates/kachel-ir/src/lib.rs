@@ -45,6 +45,8 @@ mod event_change_tests;
 #[cfg(test)]
 mod leak_tests;
 #[cfg(test)]
+mod json_tests;
+#[cfg(test)]
 mod lower_tests;
 #[cfg(test)]
 mod mono_tests;
@@ -459,9 +461,11 @@ pub enum ExprKind {
         cond: Box<Expr>,
         text: Arc<str>,
     },
-    /// `json.decode(arg)` for the type `schema` describes: `Ok(value)` or `Err(message)` (ADR 0020).
+    /// `json.decode(arg)` for the type `schema` describes: `Ok(value)` or `Err(message)` (ADR 0020). `None` when the type
+    /// has variables of the enclosing function: the type is the first argument of the expression's `Result` type in
+    /// the frame's instance, and the schema is made from it (ADR 0124). Mono gives every instance its schema.
     JsonDecode {
-        schema: JsonSchema,
+        schema: Option<JsonSchema>,
         arg: Box<Expr>,
     },
     /// `match`: the first arm whose pattern matches, and whose guard holds, gives the value.

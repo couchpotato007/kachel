@@ -15,7 +15,8 @@ records to JSON to be decided here.
 2. **Encoding.** `json.encode(v: a): string where serde a` works from the value alone. It prints compact JSON.
 3. **Decoding.** `json.decode(s: string): Result[a, string] where serde a` is type-directed. The checker records the
    type each call expects, and the call is lowered to a decoding with that type. A type that still has a variable
-   after inference of the enclosing function is E0323. `json.decode` used other than as a callee is E0324.
+   after inference of the enclosing function is E0323, unless the variable is one of the enclosing function's own type
+   variables (amended by ADR 0124). `json.decode` used other than as a callee is E0324.
 4. **Mapping.**
    - `int` and `float` are JSON numbers. Decoding an `int` needs an integral number in the range of `i64`; a `float`
      takes any number. A non-finite `float` encodes as `null`; decoding `null` as `float` fails.
@@ -42,7 +43,7 @@ records to JSON to be decided here.
 ## Consequences
 - Codes: E0323 the type decoded by `json.decode` must be known, E0324 `json.decode` must be called.
 - The parser accepts `serde` in `where` clauses; the E0101 message lists it.
-- Generic wrappers around `json.decode` (a function that decodes into its own type variable) are not possible yet:
-  a call inside them is E0323. That needs a way to pass the type, which is a later decision (taken in ADR 0124, for M17).
+- Generic wrappers around `json.decode` (a function that decodes into its own type variable) were refused here (E0323).
+  Amended by ADR 0124 (#339): such a wrapper is possible, and the type is passed along from the call that knows it.
 - A `Map` key of type `string` inside an otherwise unknown type is decided when the call is checked, so a variable key
   becomes `string` at that point.
