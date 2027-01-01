@@ -957,6 +957,7 @@ Integration branch `m16-system-services`, one ticket after another.
 - The tickets of M17 are #337 (M17-01) and #338 to #356 (M17-02 to M17-20), sub-issues of #334 with native "blocked by" dependencies.
 - M17 in progress:
   - #338 is done (branch `m17-338`): the clock follows the zone of the system (ADR 0025, "Built (#338)"): without `TZ` the zone of `/etc/localtime` is used, and a change of it reaches every shown time while the run goes on. `TZ` comes first; the guide `docs/guides/services.md` says how it is now.
+  - #353 is done (branch `m17-353`): `kachel/region` reads and changes the time zone and the network time (systemd's `timedate1`), and reads the language and the formats (`locale1`); a zone that the NixOS configuration sets is `Fixed` without a call (ADR 0121, "Built (#353)"). The guide is `docs/guides/region.md`, the sample bar shows the zone in the clock's date tooltip. Not checked on real hardware: a real zone change, a real polkit question, a real NixOS refusal text.
 - Next: #337, which most others wait for. M18 (#335) is still a draft for a grilling session with the user.
 - Done: #329 (branch `m16-329`): WireGuard and OpenVPN (ADR 0121 "Built (#329)", ADR 0122 "Built (#329): the secrets of a save"). `kachel/network`
   reads a WireGuard file as NetworkManager does, adds, reads and saves WireGuard connections, and imports an OpenVPN file through the service

@@ -289,3 +289,41 @@ Status: proposed (decided by Claude, for review).
 - **The spectrum of the sound** is added (ADR 0113, amended), and the clock follows the system's zone (ADR 0025, amended).
 - **`kachel/settings` rests on ADR 0124**, and `std/http` is ADR 0125.
 - **The cost of the built-in packages comes first (#337):** the sample bar goes back to its M15 values, and a package that a program does not use costs next to nothing.
+
+## Built (#353)
+Status: proposed (decided by Claude, for review)
+
+- **`kachel/region`** is the package for the time zone, the network time and the language (systemd's `timedate1` and `locale1`
+  over `kachel/dbus`, the system bus). It follows the pattern of a service (above): `start()`, `available()`, `Problem` with
+  `Kind`, an action with a callback that runs exactly once.
+- **The values are kept, not read by a property source.** `dbus.property` does not start a service, and it goes to `None` while
+  the service is idle. The package reads with `GetAll` (a call, which starts the service on demand) and keeps the values in
+  states. `available()` is true once timedate1 answered, and stays so when the service stops.
+- **`NTPSynchronized` is read again** at `start`, after a set, and at each `PropertiesChanged` of timedate1 or locale1: it sends
+  no change signal of its own.
+- **A zone that the configuration fixes is known before a call.** On NixOS the zone is set by `time.timeZone`, and the next
+  activation puts the configured zone back, so a change that `SetTimezone` accepts is undone. NixOS writes `FILE.mode` beside each
+  `environment.etc` file that is not a plain link (`nixos/modules/system/etc/etc.nix`); `/etc/localtime` is one. The package looks
+  once, at `start`, for `/etc/static/localtime.mode`. If it exists, `zone_fixed()` gives the reason, and `set_zone` answers
+  `Fixed` without a call, before any question to the user.
+- **The refusals that say the system fixes a value are `Fixed`** (not worked around): a read-only file system (`Read-only file
+  system`, the write of the zone link fails on an immutable `/etc`), `NTP not supported` (systemd's `SetNTP` without an NTP unit),
+  and `not supported on NixOS` (older systems). A network time whose `CanNTP` is false is `Fixed` without a call, once timedate1
+  has answered.
+- **Where this was read.** systemd's `src/timedate/timedated.c` (`SetTimezone` refuses an unknown zone with `INVALID_ARGS`,
+  "Invalid or not installed time zone"; a write failure is "Failed to set time zone: %m"; `SetNTP` refuses with "NTP not
+  supported"; polkit actions `org.freedesktop.timedate1.set-timezone` and `.set-ntp`). NixOS: the `FILE.mode` marker in
+  `nixos/modules/system/etc/etc.nix` and the absence of the old systemd patch, as checked in nixpkgs master with systemd 262 (the
+  coordinator's check, in `.agent-notes/wo-353b.md`). NOT checked here: the exact text of a real NixOS refusal, and any real
+  change: no real `timedate1`, `locale1`, `timedatectl` or `localectl` was reached on this machine, and nothing was checked on
+  real hardware.
+- **The clock follows** (#338): the private-bus test `crates/kachel-cli/tests/region.rs` has a stand-in of timedate1 and locale1 on
+  a private bus. It points the system's zone link (`KACHEL_LOCALTIME`) at the new zone, changes the property and announces
+  `PropertiesChanged`; the clock text and `region.zone()` follow.
+- **Tests.** Golden cases on the fake bus (`run/region`, `run/region_fixed`, `run/region_refused`, `run/region_absent`), with
+  `--fake fs=` for the NixOS marker (present, or absent as in `plain/`); the package's own `test` blocks check the parsing of the
+  locale entries and the refusal texts.
+- **The bar** shows the zone and whether the network time is on, in the date tooltip of the clock (below the date, only while the
+  pointer is over the clock, and only when timedate1 answers). The sample bar calls `region.start()` in `main`.
+- **A diagnostic**: no new code; `Problem` texts only, as in #317 and #322.
+- **Not decided here**: a settings page with the zone list, and setting the language or the formats (both are out of scope).
