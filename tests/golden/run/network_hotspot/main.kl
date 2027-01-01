@@ -1,0 +1,109 @@
+-- The hotspot of `kachel/network` (#328, ADR 0121) on a fake NetworkManager (`dbus.json`): `wlan0` has the saved hotspot
+-- `Kachel` (`Settings/9`, on `wlan0`), `wlan1` is a Wi-Fi client of `Home` (`Settings/10`), and `wlan2` has no access point
+-- capability. Each step is a line of the list; the list is printed as JSON at the end. No password is in the program's output:
+-- the password of the open at 1900 ms is not printed anywhere.
+import "kachel/network"
+import "std/array"
+import "std/json"
+import "std/time"
+
+type Step = {at: string, what: string, result: string}
+
+state steps: [Step] = []
+
+let wlan0 = "/org/freedesktop/NetworkManager/Devices/2"
+let wlan1 = "/org/freedesktop/NetworkManager/Devices/3"
+let wlan2 = "/org/freedesktop/NetworkManager/Devices/4"
+
+fn note(at: string, what: string, result: string)
+  steps = array.concat(steps, [{at = at, what = what, result = result}])
+end
+
+fn ability_text(a: network.HotspotAbility): string
+  match a
+    network.Able => "able"
+    network.EndsWifi(name) => "ends {name}"
+    network.Unable(reason) => "unable: {reason}"
+  end
+end
+
+fn band_text(b: network.Band): string
+  match b
+    network.Any => "any"
+    network.Ghz2 => "2.4"
+    network.Ghz5 => "5"
+  end
+end
+
+fn bands_text(adapter: string): string
+  array.fold(network.hotspot_bands(adapter), "", fn(acc, b) "{acc}{band_text(b)} " end)
+end
+
+fn spot_text(): string
+  match network.hotspot()
+    Some(h) => "{h.name} on {h.on} starting {h.starting}"
+    None => "none"
+  end
+end
+
+fn link_text(): string
+  match network.link()
+    Some(network.Wifi(w)) => "wifi {w.name}"
+    Some(network.Cable) => "cable"
+    Some(network.Joining(name)) => "joining {name}"
+    Some(network.Offline) => "offline"
+    None => "none"
+  end
+end
+
+fn outcome(r: Result[(), network.Problem]): string
+  match r
+    Ok(_) => "ok"
+    Err(p) => "err {p.text}"
+  end
+end
+
+fn issue_text(): string
+  match network.issue()
+    Some(i) => "{i.subject} {i.adapter} {i.problem.text}"
+    None => "none"
+  end
+end
+
+fn ability(at: string, adapter: string)
+  note(at, "ability", ability_text(network.hotspot_ability(adapter)))
+end
+
+fn open(at: string, adapter: string, name: string, password: string)
+  network.open_hotspot(adapter, {name = name, password = password, band = network.Any}, fn(r) note(at, "open {name}", outcome(r)) end)
+end
+
+pub fn main()
+  network.start()
+  time.after(100ms, fn() ability("100 ms", "") end)
+  time.after(700ms, fn()
+    ability("700 ms", "")
+    note("700 ms", "bands", bands_text(""))
+    note("700 ms", "hotspot", spot_text())
+  end)
+  time.after(800ms, fn() ability("800 ms", wlan1) end)
+  time.after(900ms, fn() ability("900 ms", wlan2) end)
+  -- Opened again with a new name and the kept password: an update of the saved hotspot, then its activation.
+  time.after(1000ms, fn() open("1000 ms", "", "Kachel", "") end)
+  time.after(1250ms, fn()
+    note("1250 ms", "hotspot", spot_text())
+    note("1250 ms", "link", link_text())
+  end)
+  -- One hotspot at a time: wlan1 is a client, and the hotspot runs on wlan0.
+  time.after(1300ms, fn() open("1300 ms", wlan1, "Other", "password1") end)
+  time.after(1400ms, fn() network.close_hotspot(fn(r) note("1400 ms", "close", outcome(r)) end) end)
+  time.after(1600ms, fn() network.close_hotspot(fn(r) note("1600 ms", "close again", outcome(r)) end) end)
+  time.after(1700ms, fn() open("1700 ms", "", "Kachel", "short") end)
+  time.after(1800ms, fn() open("1800 ms", "", "", "secret-pass") end)
+  time.after(1900ms, fn() open("1900 ms", "", "Kachel", "secret-pass") end)
+  time.after(2000ms, fn() open("2000 ms", "", "Kachel", "secret-pass") end)
+  time.after(2100ms, fn() note("2100 ms", "issue", issue_text()) end)
+  time.after(2250ms, fn() ability("2250 ms", "") end)
+  time.after(2400ms, fn() ability("2400 ms", "") end)
+  time.after(2500ms, fn() print(json.encode(steps)) end)
+end

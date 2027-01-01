@@ -87,9 +87,9 @@ end
 --- An access point, read: its name (never empty), strength and the three flag words.
 type Ap = {name: string, strength: int, flags: int, wpa: int, rsn: int}
 
---- A saved connection: its settings path, its kind ("wifi", "vpn", "cable", or "" until its settings are read or for another type),
---- its name, its timestamp (the newer one of two with one name is used), and `ap`: a Wi-Fi connection in access point mode.
-type Saved = {path: string, kind: string, name: string, stamp: int, ap: bool}
+--- A saved connection: its settings path, its kind ("wifi", "vpn", "cable", "hotspot" (ours, by its uuid), or "" until its settings
+--- are read or for another type), its name, its timestamp (the newer one of two with one name is used), and the interface and band of a hotspot.
+type Saved = {path: string, kind: string, name: string, stamp: int, iface: string, band: string}
 
 --- An access point with its settings path.
 type ApAt = {path: string, ap: Ap}
@@ -99,11 +99,11 @@ type ApAt = {path: string, ap: Ap}
 --- (`""` until the answer), its device (`/` for a VPN), the new connection of a join (`""` for others), whether it has a
 --- password, and `seen` (a state from 40 to 100 came while it runs). No function here: `start` undoes the joins from it.
 type Work = {owner: string, token: int, subject: string, vpn: bool, joining: bool, active: string, device: string, fresh: string,
-  password: bool, seen: bool}
+  password: bool, seen: bool, hotspot: bool}
 
 --- A call that waits for NetworkManager's answer: its owner, its token, its subject, whether it is a VPN and a join, and the
 --- callback, which runs once, with the answer or with `Canceled`. The callbacks live here, not in `Work`.
-type Call = {owner: string, token: int, subject: string, vpn: bool, joining: bool, callback: fn(Result[(), Problem]) -> ()}
+type Call = {owner: string, token: int, subject: string, vpn: bool, joining: bool, hotspot: bool, callback: fn(Result[(), Problem]) -> ()}
 
 --- The latest issue, with the owner of its adapter or VPN: the next action on that owner clears it.
 type Held = {owner: string, vpn: bool, issue: Issue}
@@ -594,6 +594,11 @@ fn is_wired(dev: string): bool
   device_type(dev) == 1
 end
 
+--- A Wi-Fi adapter that is a client of a network: not one that shares a hotspot (mode 3, an access point).
+fn is_client(dev: string): bool
+  is_wifi(dev) and int_prop(wifi_at(dev), "Mode") != 3
+end
+
 --- The wired and the Wi-Fi adapters are the devices that the package lists.
 fn is_adapter(dev: string): bool
   is_wifi(dev) or is_wired(dev)
@@ -722,8 +727,9 @@ end
 --- The link when none of the primary connection is a cable: the first connected Wi-Fi adapter, else the first joining one,
 --- else a connected cable, else offline.
 fn link_of(devs: [string]): Link
-  let up = array.find(devs, fn(p) is_wifi(p) and device_state(p) == 100 end)
-  let joining = array.find(devs, fn(p) is_wifi(p) and joining_now(p) end)
+  -- A Wi-Fi adapter that shares a hotspot is not a link to a network (hotspot.kl).
+  let up = array.find(devs, fn(p) is_client(p) and device_state(p) == 100 end)
+  let joining = array.find(devs, fn(p) is_client(p) and joining_now(p) end)
   if option.is_some(up) then
     wifi_link(option.unwrap_or(up, ""))
   elseif option.is_some(joining) then
@@ -956,7 +962,12 @@ end
 --- The open actions: a work ends by `undo`, which deletes its new connection; a call ends by `Canceled` (or the given problem).
 fn undo_each(ws: [Work], i: int, ends: fn(Work) -> bool)
   if i < len(ws) then
-    if ends(ws[i]) then discard(ws[i].fresh) end
+    if ends(ws[i]) then
+      discard(ws[i].fresh)
+      -- A hotspot that is undone is deactivated too: its device may still be activating it (hotspot.kl). Not the device's
+      -- Disconnect, which would keep autoconnect from bringing the user's Wi-Fi back.
+      if ws[i].hotspot then deactivate_late(ws[i].active) end
+    end
     undo_each(ws, i + 1, ends)
   end
 end
@@ -1022,7 +1033,8 @@ end
 --- Registers a call that waits for NetworkManager's answer; its token is a new attempt, so no two calls share one.
 fn open_call(owner: string, vpn: bool, joining: bool, subject: string, callback: fn(Result[(), Problem]) -> ()): int
   attempt = attempt + 1
-  calls = array.concat(calls, [{owner = owner, token = attempt, subject = subject, vpn = vpn, joining = joining, callback = callback}])
+  calls = array.concat(calls, [{owner = owner, token = attempt, subject = subject, vpn = vpn, joining = joining, hotspot = false,
+    callback = callback}])
   attempt
 end
 
@@ -1115,7 +1127,7 @@ end
 --- Records an open work of a call that NetworkManager accepted; its callback runs with `Ok` (the call's answer).
 fn open_work(c: Call, active: string, device: string, fresh: string, password: bool)
   works = array.concat(works, [{owner = c.owner, token = c.token, subject = c.subject, vpn = c.vpn, joining = c.joining,
-    active = active, device = device, fresh = fresh, password = password, seen = false}])
+    active = active, device = device, fresh = fresh, password = password, seen = false, hotspot = c.hotspot}])
   finish_call(c, Ok(()))
 end
 
@@ -1407,7 +1419,13 @@ end
 
 --- The step of a device's state for a work: a join reads it with its password and its `seen` flag, a connection by the device alone.
 fn device_step_for(w: Work, code: int, reason: int): Step
-  if w.fresh == "" then device_step(code, reason) else join_step(code, reason, w.password, w.seen) end
+  if w.hotspot then
+    spot_step(code, reason, w.seen)
+  elseif w.fresh == "" then
+    device_step(code, reason)
+  else
+    join_step(code, reason, w.password, w.seen)
+  end
 end
 
 fn arg_int(args: [dbus.Value], i: int): int
@@ -1416,7 +1434,7 @@ end
 
 fn with_seen(w: Work, seen: bool): Work
   { owner = w.owner, token = w.token, subject = w.subject, vpn = w.vpn, joining = w.joining, active = w.active, device = w.device,
-    fresh = w.fresh, password = w.password, seen = seen }
+    fresh = w.fresh, password = w.password, seen = seen, hotspot = w.hotspot }
 end
 
 fn replace_work(w: Work)
@@ -1529,15 +1547,33 @@ fn parse_settings(path: string, value: dbus.Value): Saved
   let stamp = int_at(conn, "timestamp")
   if kind == "802-11-wireless" then
     let ssid = option.unwrap_or(bytes_text_at(dbus.get(value, "802-11-wireless"), "ssid"), "")
-    let ap = text_at(dbus.get(value, "802-11-wireless"), "mode") == "ap"
-    if ssid == "" then {path = path, kind = "", name = "", stamp = 0, ap = false} else {path = path, kind = "wifi", name = ssid, stamp = stamp, ap = ap} end
+    let mode = text_at(dbus.get(value, "802-11-wireless"), "mode")
+    if mode == "ap" then
+      -- Only our own hotspot (by its uuid, not its id: a renamed one stays ours, a copy is not) is a hotspot of this package;
+      -- another access point is not a known network either.
+      if text_at(conn, "uuid") == spot_uuid() then
+        {path = path, kind = "hotspot", name = ssid, stamp = stamp, iface = text_at(conn, "interface-name"),
+          band = text_at(dbus.get(value, "802-11-wireless"), "band")}
+      else
+        no_saved(path)
+      end
+    elseif ssid == "" then
+      no_saved(path)
+    else
+      {path = path, kind = "wifi", name = ssid, stamp = stamp, iface = "", band = ""}
+    end
   elseif kind == "vpn" or kind == "wireguard" then
-    {path = path, kind = "vpn", name = text_at(conn, "id"), stamp = stamp, ap = false}
+    {path = path, kind = "vpn", name = text_at(conn, "id"), stamp = stamp, iface = "", band = ""}
   elseif kind == "802-3-ethernet" then
-    {path = path, kind = "cable", name = text_at(conn, "id"), stamp = stamp, ap = false}
+    {path = path, kind = "cable", name = text_at(conn, "id"), stamp = stamp, iface = "", band = ""}
   else
-    {path = path, kind = "", name = "", stamp = 0, ap = false}
+    no_saved(path)
   end
+end
+
+--- A saved connection that is not one this package knows: its kind is "".
+fn no_saved(path: string): Saved
+  { path = path, kind = "", name = "", stamp = 0, iface = "", band = "" }
 end
 
 fn store_settings(path: string, value: dbus.Value)
@@ -1561,7 +1597,7 @@ end
 fn add_missing(paths: [string], i: int)
   if i < len(paths) then
     if not known_path(paths[i]) then
-      saved = array.concat(saved, [{path = paths[i], kind = "", name = "", stamp = 0, ap = false}])
+      saved = array.concat(saved, [no_saved(paths[i])])
       fetch(paths[i])
     end
     add_missing(paths, i + 1)
@@ -1599,6 +1635,7 @@ fn presence_changed(up: bool)
     nm_gone()
   end
   if up then want_agent() end
+  spot_presence(up)
 end
 
 --- The bus gives NetworkManager's name to another owner. A quick restart can fall between two looks at `present`, which then
@@ -1645,6 +1682,7 @@ pub fn start(): ()
   dbus.on_signal({bus = dbus.System, service = "org.freedesktop.DBus", path = "/org/freedesktop/DBus", interface = "org.freedesktop.DBus",
     name = "NameOwnerChanged"}, fn(sig) owner_changed(sig.args) end)
   trial_started()
+  spot_started()
 end
 
 fn shown_text(v: Option[dbus.Value]): string

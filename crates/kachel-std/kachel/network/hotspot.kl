@@ -1,0 +1,629 @@
+-- kachel/network, hotspot (#328, ADR 0121): the computer shares one Wi-Fi adapter as an access point with a password. The
+-- hotspot is one saved connection, found by its id (`spot_title`), which this package makes or changes and no other. One
+-- radio does one role: a hotspot on an adapter ends the Wi-Fi connection of that adapter (`EndsWifi`). An action of the
+-- hotspot is a call, then a work (`hotspot = true`) until its device is up, with `issue()` and the rules of network.kl. The
+-- password is an argument of `open_hotspot` and of the NetworkManager calls only: no state, problem, issue or print holds it.
+
+import "kachel/dbus"
+import "std/array"
+import "std/option"
+import "std/str"
+
+--- The bands of a hotspot: `Any` lets NetworkManager choose, `Ghz2` is 2.4 GHz, `Ghz5` is 5 GHz.
+pub enum Band
+  Any
+  Ghz2
+  Ghz5
+end
+
+--- Whether a hotspot can be opened on an adapter: `Able`; `EndsWifi(name)`, which is possible but ends the Wi-Fi network `name`
+--- that the adapter is on; `Unable(reason)`, with the reason as one line, fit to show.
+pub enum HotspotAbility
+  Able
+  EndsWifi(string)
+  Unable(string)
+end
+
+--- The hotspot: its settings path (`id`), its adapter (`""` when none is known), its name (the SSID), its band, whether it is on
+--- and whether it is starting.
+pub type Hotspot = {id: string, adapter: string, name: string, band: Band, on: bool, starting: bool}
+
+--- The settings of a hotspot to open: its name (1 to 32 bytes), its password (8 to 63 characters; `""` keeps the password
+--- of the hotspot that exists) and its band.
+pub type HotspotSetup = {name: string, password: string, band: Band}
+
+--- The id of our connection, by which it is found, and its fixed uuid.
+fn spot_title(): string
+  "Kachel hotspot"
+end
+
+fn spot_uuid(): string
+  "6b2d1c3a-5f7e-4a9b-8c0d-1e2f3a4b5c6d"
+end
+
+--- The permission `wifi.share.protected` of NetworkManager (`yes`, `auth` or `no`), from `GetPermissions`; `""` until it is read.
+--- It is read again on NetworkManager's `CheckPermissions` signal, and when NetworkManager comes back.
+state spot_perm: string = ""
+
+--- What a write of the hotspot takes: its name, password, band, the interface name of the adapter, and whether the adapter does
+--- RSN (else WPA).
+type Want = {name: string, password: string, band: Band, iface: string, rsn: bool}
+
+-- The permissions.
+
+fn read_permissions()
+  dbus.call(nm(), "GetPermissions", [], fn(res) permissions_read(res) end)
+end
+
+fn permissions_read(res: Result[[dbus.Value], dbus.Error])
+  spot_perm = protected_text(res)
+end
+
+fn protected_text(res: Result[[dbus.Value], dbus.Error]): string
+  match res
+    Ok(_) => text_at(first_value(res), "org.freedesktop.NetworkManager.wifi.share.protected")
+    Err(_) => ""
+  end
+end
+
+--- Called by `start`: the permission is read, and read again on each `CheckPermissions` signal.
+fn spot_started()
+  read_permissions()
+  dbus.on_signal({bus = dbus.System, service = "org.freedesktop.NetworkManager", path = "", interface = "org.freedesktop.NetworkManager",
+    name = "CheckPermissions"}, fn(sig) read_permissions() end)
+end
+
+--- Called when NetworkManager comes or goes: it comes, and its permission is read; it goes, and the permission is unread.
+fn spot_presence(up: bool)
+  if up then
+    read_permissions()
+  else
+    spot_perm = ""
+  end
+end
+
+-- The adapter, its state and its bands.
+
+--- The adapter of a short form: the first Wi-Fi adapter for `""`, else the adapter given (its id).
+fn spot_device(adapter: string): string
+  if adapter == "" then option.unwrap_or(wifi_device(), "") else adapter end
+end
+
+--- The capability bits of a Wi-Fi adapter (`WirelessCapabilities`); -1 while it is not read.
+fn caps_of(dev: string): int
+  int_prop(wifi_at(dev), "WirelessCapabilities")
+end
+
+--- Whether the adapter is an access point now (mode 3), that is: it shares a hotspot.
+fn in_ap(dev: string): bool
+  int_prop(wifi_at(dev), "Mode") == 3
+end
+
+--- The first reason that keeps a hotspot from this adapter, None when none does. The order is the one of the bar's texts: an adapter
+--- that is not read comes first, then the capabilities, the radio and the permission.
+fn blocker(dev: string): Option[string]
+  -- Nothing is read for no adapter: a property of the path "" would be a warning of the program.
+  if dev == "" or not is_wifi(dev) then
+    Some("no Wi-Fi adapter")
+  else
+    blocker_read(dev)
+  end
+end
+
+fn blocker_read(dev: string): Option[string]
+  let caps = caps_of(dev)
+  if caps < 0 or device_state(dev) < 0 or option.is_none(dbus.property(nm(), "WirelessEnabled")) then
+    Some("the adapter is not read yet")
+  elseif not has_bit(caps, 64) then
+    Some("the adapter cannot be an access point")
+  elseif (not has_bit(caps, 16)) and (not has_bit(caps, 32)) then
+    Some("the adapter cannot do WPA")
+  elseif device_state(dev) == 10 then
+    Some("NetworkManager does not manage the adapter")
+  elseif wifi_blocked() then
+    Some("Wi-Fi is blocked by a switch")
+  elseif not wifi_on() then
+    Some("Wi-Fi is switched off")
+  elseif spot_perm == "" then
+    Some("the permissions are not read yet")
+  elseif spot_perm == "no" then
+    Some("this user may not share a connection")
+  else
+    None
+  end
+end
+
+--- Whether a hotspot on this adapter ends a Wi-Fi network: the adapter is a client that is connected or joining one.
+fn ends_wifi(dev: string): HotspotAbility
+  let live = live_name(dev)
+  if live == "" or in_ap(dev) then Able else EndsWifi(live) end
+end
+
+--- Whether a hotspot can be opened on the adapter (its id, or `""` for the first Wi-Fi adapter). It reads only; it sends nothing.
+pub fn hotspot_ability(adapter: string): HotspotAbility
+  if not available() then
+    Unable("NetworkManager is not on the bus")
+  else
+    match blocker(spot_device(adapter))
+      Some(reason) => Unable(reason)
+      None => ends_wifi(spot_device(adapter))
+    end
+  end
+end
+
+fn named_bands(caps: int): [Band]
+  if has_bit(caps, 256) then
+    array.concat(if has_bit(caps, 512) then [Ghz2] else [] end, if has_bit(caps, 1024) then [Ghz5] else [] end)
+  else
+    []
+  end
+end
+
+--- The bands a hotspot on the adapter may use: `Any` (NetworkManager chooses) and the bands that the capabilities name (their
+--- frequency bits are valid). Empty while the adapter is not read or has no access point capability.
+pub fn hotspot_bands(adapter: string): [Band]
+  let dev = spot_device(adapter)
+  if not available() or dev == "" or not is_wifi(dev) then
+    []
+  else
+    bands_of_caps(caps_of(dev))
+  end
+end
+
+fn bands_of_caps(caps: int): [Band]
+  if caps < 0 or not has_bit(caps, 64) then [] else array.concat([Any], named_bands(caps)) end
+end
+
+fn band_text(b: Band): string
+  match b
+    Any => ""
+    Ghz2 => "bg"
+    Ghz5 => "a"
+  end
+end
+
+fn band_of_text(t: string): Band
+  match t
+    "bg" => Ghz2
+    "a" => Ghz5
+    other => Any
+  end
+end
+
+fn band_name(b: Band): string
+  match b
+    Any => "any band"
+    Ghz2 => "2.4 GHz"
+    Ghz5 => "5 GHz"
+  end
+end
+
+-- Our connection: the saved ones, the active ones and the calls and works that open one.
+
+fn spot_saved(): [Saved]
+  array.filter(saved, fn(s) s.kind == "hotspot" end)
+end
+
+fn newer_spot(best: Option[Saved], s: Saved): Option[Saved]
+  match best
+    Some(b) => if s.stamp > b.stamp then Some(s) else best end
+    None => Some(s)
+  end
+end
+
+--- The newest saved hotspot (the one of the settings' timestamp).
+fn newest_spot(): Option[Saved]
+  array.fold(spot_saved(), None, fn(best, s) newer_spot(best, s) end)
+end
+
+fn wifi_devices(): [string]
+  array.filter(paths_of(nm(), "Devices"), fn(p) is_wifi(p) end)
+end
+
+--- The settings path of the connection that is active on a device, `""` for none.
+fn active_path(dev: string): string
+  let ac = text_prop(dev_at(dev), "ActiveConnection")
+  if real(ac) then text_prop(active_at(ac), "Connection") else "" end
+end
+
+--- The adapter of the open hotspot action (a call or a work), if there is one.
+fn opening_adapter(): Option[string]
+  match array.find(calls, fn(c) c.hotspot end)
+    Some(c) => Some(c.owner)
+    None => option.map(array.find(works, fn(w) w.hotspot end), fn(w) w.owner end)
+  end
+end
+
+--- Whether a hotspot action is open on this adapter (it has no answer yet, or it is not up yet).
+fn spot_opening(dev: string): bool
+  array.any(calls, fn(c) c.hotspot and c.owner == dev end) or array.any(works, fn(w) w.hotspot and w.owner == dev end)
+end
+
+--- The adapter of a saved hotspot: the one that opens it, else the one that has it active, else the one named by its interface.
+fn named_adapter(iface: string): string
+  option.unwrap_or(array.find(wifi_devices(), fn(d) iface != "" and text_prop(dev_at(d), "Interface") == iface end), "")
+end
+
+fn spot_adapter(s: Saved): string
+  match opening_adapter()
+    Some(dev) => dev
+    None => option.unwrap_or(array.find(wifi_devices(), fn(d) active_path(d) == s.path end), named_adapter(s.iface))
+  end
+end
+
+fn spot_view(s: Saved): Hotspot
+  let dev = spot_adapter(s)
+  {id = s.path, adapter = dev, name = s.name, band = band_of_text(s.band), on = is_on(dev, s.path), starting = spot_opening(dev)}
+end
+
+--- Whether the adapter runs this connection and is up; no adapter is never on.
+fn is_on(dev: string, path: string): bool
+  if dev == "" then false else active_path(dev) == path and device_state(dev) == 100 end
+end
+
+fn spot_views(): [Hotspot]
+  array.map(spot_saved(), fn(s) spot_view(s) end)
+end
+
+--- The hotspot: the one that is on or starting, else the newest saved one (`on` false). None without our connection, and
+--- without NetworkManager.
+pub fn hotspot(): Option[Hotspot]
+  if not available() then
+    None
+  else
+    let live = array.find(spot_views(), fn(h) h.on or h.starting end)
+    if option.is_some(live) then live else option.map(newest_spot(), fn(s) spot_view(s) end) end
+  end
+end
+
+--- A hotspot on an adapter other than `dev` that is on or starting: one hotspot at a time.
+fn running_elsewhere(dev: string): Option[Hotspot]
+  array.find(spot_views(), fn(h)(h.on or h.starting) and h.adapter != dev end)
+end
+
+-- Opening.
+
+fn name_fault(name: string): Option[Problem]
+  let n = dbus.bytes_len(dbus.bytes_of(name))
+  if n == 0 then
+    Some(problem(Invalid, "the name is empty"))
+  elseif n > 32 then
+    Some(problem(Invalid, "the name is {n} bytes long: at most 32 bytes"))
+  else
+    None
+  end
+end
+
+--- The password: 8 to 63 bytes (NetworkManager counts bytes), or none when the hotspot that exists keeps its own.
+fn password_fault(password: string, kept: bool): Option[Problem]
+  let n = dbus.bytes_len(dbus.bytes_of(password))
+  if password == "" and kept then
+    None
+  elseif n < 8 or n > 63 then
+    Some(problem(Invalid, "the password needs 8 to 63 bytes"))
+  else
+    None
+  end
+end
+
+fn band_allowed(dev: string, band: Band): bool
+  array.any(hotspot_bands(dev), fn(b) band_text(b) == band_text(band) end)
+end
+
+--- The refusals of the adapter: no Wi-Fi adapter (`NoAdapter`), a reason the adapter cannot do it (`Unsupported`), a band it does not
+--- have, a hotspot that runs elsewhere and a hotspot that is starting here (`Refused`).
+fn device_fault(dev: string, band: Band): Option[Problem]
+  if dev == "" or not is_wifi(dev) then
+    Some(problem(NoAdapter, "no Wi-Fi adapter"))
+  else
+    match blocker(dev)
+      Some(reason) => Some(problem(Unsupported, reason))
+      None => device_fault_later(dev, band)
+    end
+  end
+end
+
+fn device_fault_later(dev: string, band: Band): Option[Problem]
+  if not band_allowed(dev, band) then
+    Some(problem(Unsupported, "the adapter cannot make a hotspot on {band_name(band)}"))
+  elseif spot_opening(dev) then
+    Some(problem(Refused, "the hotspot is already starting"))
+  else
+    match elsewhere_iface(dev)
+      Some(iface) => Some(problem(Refused, "the hotspot runs on {iface}: close it first"))
+      None => None
+    end
+  end
+end
+
+fn iface_of(dev: string): string
+  text_prop(dev_at(dev), "Interface")
+end
+
+--- The interface of a hotspot that runs or starts on another adapter than `dev`: one hotspot at a time. A starting one counts
+--- even before it is saved.
+fn elsewhere_iface(dev: string): Option[string]
+  match opening_adapter()
+    Some(d) => if d != dev then Some(iface_of(d)) else saved_elsewhere(dev) end
+    None => saved_elsewhere(dev)
+  end
+end
+
+fn saved_elsewhere(dev: string): Option[string]
+  option.map(running_elsewhere(dev), fn(h) iface_of(h.adapter) end)
+end
+
+fn setup_fault(dev: string, setup: HotspotSetup): Option[Problem]
+  match name_fault(setup.name)
+    Some(p) => Some(p)
+    None => match password_fault(setup.password, option.is_some(newest_spot()))
+      Some(p) => Some(p)
+      None => device_fault(dev, setup.band)
+    end
+  end
+end
+
+--- Sets a setting's dictionary (`a{sv}`) with `f`, which gets the entries of the setting that is there (none when it is not).
+fn setting_with(es: [(dbus.Value, dbus.Value)], name: string, f: fn([(dbus.Value, dbus.Value)]) -> [(dbus.Value, dbus.Value)]): [(dbus.Value, dbus.Value)]
+  set_entry(es, name, dbus.Dict("s", "v", f(setting_entries(es, name))))
+end
+
+fn setting_entries(es: [(dbus.Value, dbus.Value)], name: string): [(dbus.Value, dbus.Value)]
+  match array.find(es, fn(e) entry_is(e, name) end)
+    Some(e) => dict_entries(entry_value(e))
+    None => []
+  end
+end
+
+fn dict_entries(v: dbus.Value): [(dbus.Value, dbus.Value)]
+  match dbus.unwrap(v)
+    dbus.Dict(kt, vt, xs) => xs
+    other => []
+  end
+end
+
+--- The connection's own settings. `id` and `uuid` are set only when the connection is new: an update keeps the name the user
+--- gave it, and the uuid is what makes it ours (`parse_settings`).
+fn connection_entries(xs: [(dbus.Value, dbus.Value)], w: Want): [(dbus.Value, dbus.Value)]
+  let a = if array.any(xs, fn(e) entry_is(e, "uuid") end) then xs else set_entry(set_entry(xs, "id", dbus.Variant(dbus.Str(spot_title()))), "uuid", dbus.Variant(dbus.Str(spot_uuid()))) end
+  let c = set_entry(a, "type", dbus.Variant(dbus.Str("802-11-wireless")))
+  let d = set_entry(c, "autoconnect", dbus.Variant(dbus.Bool(false)))
+  put_text(d, "interface-name", w.iface)
+end
+
+fn wifi_entries(xs: [(dbus.Value, dbus.Value)], w: Want): [(dbus.Value, dbus.Value)]
+  let a = set_entry(xs, "ssid", dbus.Variant(dbus.Bytes(dbus.bytes_of(w.name))))
+  let b = set_entry(a, "mode", dbus.Variant(dbus.Str("ap")))
+  let c = put_text(b, "band", band_text(w.band))
+  set_entry(c, "security", dbus.Variant(dbus.Str("802-11-wireless-security")))
+end
+
+--- WPA2 with CCMP when the adapter does RSN, else WPA with TKIP (what `nmcli` does for a hotspot).
+fn security_entries(xs: [(dbus.Value, dbus.Value)], w: Want): [(dbus.Value, dbus.Value)]
+  let pair = if w.rsn then "ccmp" else "tkip" end
+  let a = put_text(xs, "key-mgmt", "wpa-psk")
+  let b = put_strings(a, "proto", [if w.rsn then "rsn" else "wpa" end])
+  let c = put_strings(b, "pairwise", [pair])
+  let d = put_strings(c, "group", [pair])
+  put_text(d, "psk", w.password)
+end
+
+fn shared_ip(): Ip
+  { method = Shared, addresses = [], gateway = "", dns = [], search = [], routes = [], ignore_auto_dns = false,
+    ignore_auto_routes = false }
+end
+
+fn ignored_ip(): Ip
+  { method = Ignored, addresses = [], gateway = "", dns = [], search = [], routes = [], ignore_auto_dns = false,
+    ignore_auto_routes = false }
+end
+
+--- The settings of the hotspot written into `es` (the raw settings of an update, or none for a new one). Unknown keys stay, and the
+--- old address, route and DNS fields are dropped (`ip_setting`). A security setting stays as it is when no password is given.
+fn spot_entries(es: [(dbus.Value, dbus.Value)], w: Want): [(dbus.Value, dbus.Value)]
+  let with_conn = setting_with(es, "connection", fn(xs) connection_entries(xs, w) end)
+  let with_wifi = setting_with(with_conn, "802-11-wireless", fn(xs) wifi_entries(xs, w) end)
+  let with_sec = if w.password == "" then with_wifi else setting_with(with_wifi, "802-11-wireless-security", fn(xs) security_entries(xs, w) end) end
+  let with_v4 = ip_setting(with_sec, "ipv4", shared_ip())
+  ip_setting(with_v4, "ipv6", ignored_ip())
+end
+
+--- The settings as NetworkManager takes them (`a{sa{sv}}`): the raw settings of an update, changed; or a new one.
+fn spot_dict(raw: dbus.Value, w: Want): dbus.Value
+  dbus.Dict("s", "a\{sv}", spot_entries(dict_entries(raw), w))
+end
+
+--- The fields that `open_hotspot` compares before an update: a hotspot with the same fields and no password is not written. The
+--- id is not one of them: a renamed hotspot is still ours, and the name it was given is kept.
+fn known_raw(raw: dbus.Value): string
+  let conn = dbus.get(raw, "connection")
+  let wifi = dbus.get(raw, "802-11-wireless")
+  show({ssid = option.unwrap_or(bytes_text_at(wifi, "ssid"), ""), band = text_at(wifi, "band"),
+    iface = text_at(conn, "interface-name"), v4 = text_at(dbus.get(raw, "ipv4"), "method"), v6 = text_at(dbus.get(raw, "ipv6"), "method")})
+end
+
+fn known_want(w: Want): string
+  show({ssid = w.name, band = band_text(w.band), iface = w.iface, v4 = "shared", v6 = "ignore"})
+end
+
+--- Marks the call `token` as an action of a hotspot.
+fn mark_spot(token: int)
+  calls = array.map(calls, fn(c) if c.token == token then {c with hotspot = true} else c end end)
+end
+
+--- Deactivates a connection that was activated after its call ended (the answer came late).
+fn deactivate_late(active: string)
+  if real(active) then
+    dbus.call(nm(), "DeactivateConnection", [dbus.Path(active)], fn(res) ignored(res) end)
+  end
+end
+
+fn spot_refused(e: dbus.Error): Problem
+  refusal(e, "the hotspot")
+end
+
+fn activated_spot(res: Result[[dbus.Value], dbus.Error], mine: int, dev: string)
+  match res
+    Ok(values) => activation_answered_spot(values, mine, dev)
+    Err(e) => answer_call(mine, Err(spot_refused(e)))
+  end
+end
+
+--- The activation of a hotspot that was already saved. A call that ended before the answer undoes it.
+fn activation_answered_spot(values: [dbus.Value], mine: int, dev: string)
+  match call_of(mine)
+    Some(c) => open_work(c, answer_path(values), dev, "", false)
+    None => deactivate_late(answer_path(values))
+  end
+end
+
+fn activate_spot(mine: int, dev: string, path: string)
+  dbus.call(nm(), "ActivateConnection", [dbus.Path(path), dbus.Path(dev), dbus.Path("/")], fn(res) activated_spot(res, mine, dev) end)
+end
+
+fn updated_spot(res: Result[[dbus.Value], dbus.Error], mine: int, dev: string, path: string)
+  match res
+    Ok(_) => if call_open(mine) then activate_spot(mine, dev, path) end
+    Err(e) => answer_call(mine, Err(spot_refused(e)))
+  end
+end
+
+--- The settings are compared with what NetworkManager has: no password and the same fields is no `Update`.
+fn compared_spot(raw: dbus.Value, mine: int, dev: string, path: string, w: Want)
+  if w.password == "" and known_raw(raw) == known_want(w) then
+    activate_spot(mine, dev, path)
+  else
+    dbus.call(conn_at(path), "Update", [spot_dict(raw, w)], fn(res) updated_spot(res, mine, dev, path) end)
+  end
+end
+
+fn read_spot(res: Result[[dbus.Value], dbus.Error], mine: int, dev: string, path: string, w: Want)
+  if call_open(mine) then
+    match res
+      Ok(vs) => if len(vs) > 0 then compared_spot(vs[0], mine, dev, path, w) else answer_call(mine, Err(problem(NotFound, "the hotspot has no settings"))) end
+      Err(e) => answer_call(mine, Err(refusal(e, "reading the hotspot")))
+    end
+  end
+end
+
+fn update_spot(dev: string, s: Saved, w: Want, callback: fn(Result[(), Problem]) -> ())
+  let mine = open_call(dev, false, false, w.name, callback)
+  mark_spot(mine)
+  dbus.call(conn_at(s.path), "GetSettings", [], fn(res) read_spot(res, mine, dev, s.path, w) end)
+end
+
+fn added_spot(res: Result[[dbus.Value], dbus.Error], mine: int, dev: string)
+  match res
+    Ok(values) => added_answered(values, mine, dev)
+    Err(e) => answer_call(mine, Err(spot_refused(e)))
+  end
+end
+
+--- The answer of AddAndActivateConnection: a call that ended before it deletes the new connection, which NetworkManager deactivates.
+fn added_answered(values: [dbus.Value], mine: int, dev: string)
+  match call_of(mine)
+    Some(c) => open_work(c, nth_path(values, 1), dev, answer_path(values), false)
+    None => discard(answer_path(values))
+  end
+end
+
+fn add_spot(dev: string, w: Want, callback: fn(Result[(), Problem]) -> ())
+  let mine = open_call(dev, false, false, w.name, callback)
+  mark_spot(mine)
+  dbus.call(nm(), "AddAndActivateConnection", [dbus.Dict("s", "a\{sv}", spot_entries([], w)), dbus.Path(dev), dbus.Path("/")],
+    fn(res) added_spot(res, mine, dev) end)
+end
+
+fn open_now(dev: string, setup: HotspotSetup, callback: fn(Result[(), Problem]) -> ())
+  begin_key(dev)
+  let w = {name = setup.name, password = setup.password, band = setup.band, iface = text_prop(dev_at(dev), "Interface"),
+    rsn = has_bit(caps_of(dev), 32)}
+  match newest_spot()
+    Some(s) => update_spot(dev, s, w, callback)
+    None => add_spot(dev, w, callback)
+  end
+end
+
+--- Opens the hotspot on an adapter (its id; `""` for the first Wi-Fi adapter) with the setup. The callback runs once. Checks, in
+--- this order, before any call: NetworkManager (`Missing`), the name (1 to 32 bytes, `Invalid`), the password (8 to 63 characters,
+--- or none to keep the one of the hotspot, `Invalid`), the adapter (`NoAdapter`, or `Unsupported` with the reason of
+--- `hotspot_ability`), the band (`Unsupported`), a hotspot that runs on another adapter and a hotspot that is starting here
+--- (`Refused`). Then our connection is updated (an unchanged one is not written) and activated, or added and activated. A
+--- hotspot that fails later is `issue()`; a first one that fails is deleted again.
+pub fn open_hotspot(adapter: string, setup: HotspotSetup, callback: fn(Result[(), Problem]) -> ()): ()
+  if not available() then
+    callback(Err(missing()))
+  else
+    match setup_fault(spot_device(adapter), setup)
+      Some(p) => callback(Err(p))
+      None => open_now(spot_device(adapter), setup, callback)
+    end
+  end
+  flush_ending()
+end
+
+-- Closing.
+
+fn stopped(res: Result[[dbus.Value], dbus.Error], callback: fn(Result[(), Problem]) -> ())
+  match res
+    Ok(_) => callback(Ok(()))
+    Err(e) => callback(Err(spot_refused(e)))
+  end
+end
+
+--- Ends a hotspot on an adapter: its open action ends (a call that has no answer yet is answered `Canceled`, and the answer
+--- that comes later undoes its connection; a work deactivates its own active connection). Only the device's active connection
+--- is deactivated, and only when it is our hotspot's: the user's Wi-Fi on the same adapter stays. The saved connection stays.
+fn stop_spot(dev: string, callback: fn(Result[(), Problem]) -> ())
+  let ac = active_connection_of(dev)
+  let ours = array.any(spot_saved(), fn(s) s.path == active_path(dev) end)
+  let undone = array.any(works, fn(w) w.hotspot and w.owner == dev and w.active == ac end)
+  take_calls(fn(c) c.hotspot and c.owner == dev end)
+  undo_where(fn(w) w.hotspot and w.owner == dev end)
+  if ours and not undone and real(ac) then
+    dbus.call(nm(), "DeactivateConnection", [dbus.Path(ac)], fn(res) stopped(res, callback) end)
+  else
+    callback(Ok(()))
+  end
+end
+
+fn active_connection_of(dev: string): string
+  let ac = text_prop(dev_at(dev), "ActiveConnection")
+  if real(ac) then ac else "" end
+end
+
+--- Ends the hotspot that is on or starting. `NotFound` when none runs. The saved connection stays.
+pub fn close_hotspot(callback: fn(Result[(), Problem]) -> ()): ()
+  if not available() then
+    callback(Err(missing()))
+  else
+    match opening_adapter()
+      Some(dev) => stop_spot(dev, callback)
+      None => close_running(callback)
+    end
+  end
+  flush_ending()
+end
+
+fn close_running(callback: fn(Result[(), Problem]) -> ())
+  match array.find(spot_views(), fn(h) h.on end)
+    Some(h) => stop_spot(h.adapter, callback)
+    None => callback(Err(problem(NotFound, "no hotspot runs")))
+  end
+end
+
+-- The device's state of a hotspot action.
+
+--- The step of a device's state while a hotspot action runs: sharing that fails (reasons 18 and 19), up (100), and before the
+--- device was seen starting, a state 30 is not the end (the old connection is removed first).
+fn spot_step(code: int, reason: int, seen: bool): Step
+  if code == 120 and (reason == 18 or reason == 19) then
+    Failed("sharing the connection failed")
+  elseif code == 100 then
+    Up
+  elseif code == 30 and not seen then
+    Ignore
+  else
+    device_step(code, reason)
+  end
+end

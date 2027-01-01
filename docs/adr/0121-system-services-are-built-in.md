@@ -191,3 +191,31 @@ Status: proposed (decided by Claude, for review).
 ## Alternatives
 - **In Rust:** faster to start and hidden from the reader. Nothing in these services needs it, and a user could no longer read and copy them.
 - **Leaving them in the example:** each shell copies about 2700 lines and fixes the same faults again.
+
+## Built (#328)
+Status: proposed (decided by Claude, for review).
+- **A hotspot is one saved connection of this package.** It is found by its fixed uuid (`spot_uuid`), not by its id: the id is the name the connection was given (`Kachel hotspot` when it is made, set
+  only on creation), so a renamed hotspot stays ours and a copy (another uuid) is not. `open_hotspot` only
+  makes or updates it: the settings are read, the fields of the hotspot are changed (`ipv4` shared, `ipv6` ignored, the access point, the band, the
+  security), and every other key stays. An update without a password that changes nothing sends no `Update`; with a password it always does, since the
+  stored password cannot be compared. Another access point of the machine is not a hotspot of this package and is not a known Wi-Fi network.
+- **One radio, one role.** A hotspot on an adapter ends its Wi-Fi client (`EndsWifi(name)`, shown before Start), and a running hotspot is not a link to a
+  network: `link()` is the cable or the client of another adapter, else offline. Only one hotspot runs at a time: another adapter is refused while one runs.
+- **Ability is a value without a call.** `hotspot_ability` gives `Able`, `EndsWifi` or `Unable(reason)`, and the checks come in a fixed order, the first
+  that applies is the reason. The permission `wifi.share.protected` is read by `GetPermissions` at start and when NetworkManager comes back, and again on
+  `CheckPermissions`; until it is read the reason is "the permissions are not read yet", never `Able`.
+- **Open twice and close while starting (decided by Claude).** A second open while the hotspot starts is refused (`Refused`, "already starting"); an open
+  while it is on updates it and activates it again. A close while it starts ends the open action: a call with no answer yet gets `Canceled`, and its late
+  answer undoes the connection (a new one is deleted, an activated one is deactivated). A close of a started one is `DeactivateConnection` of its connection, and only of the device's active connection when that one is
+  ours: the user's Wi-Fi on the same adapter is not touched, also while an `Update` of the hotspot is unanswered.
+- **A reload undoes a starting hotspot** like a join: its new connection is deleted, and its active connection is deactivated
+  (`DeactivateConnection` of the work's active path). The device is not disconnected: `Device.Disconnect` would block NetworkManager's autoconnect,
+  so the user's Wi-Fi would not come back after a close, a failure or a reload. A hotspot that is on is not touched by a reload.
+- **Sharing that fails** (device reasons 18 and 19) is the issue of the adapter, with "sharing the connection failed"; a first hotspot that failed is deleted.
+- **The password is an argument of the calls only.** It is in no state, problem, issue or print; the bar's field is the one state that holds it, cleared on
+  Start and when the page is left. The secret field of the bar shows dots.
+- **Tests:** `crates/kachel-cli/tests/network_hotspot.rs` checks the close during an unanswered `Update`, the close and the reload of a starting hotspot,
+  the second adapter, the password in bytes, the uuid identity, the `Update` arguments, the password in no output or error, the permission `no`, and
+  a saved hotspot in range as no known network. Not covered: the placeholder of the bar's password field (the inspector does not show it), and the
+  password in the inspector's answers (only the bar golden checks its field).
+- **Not checked on real hardware:** a hotspot that a phone joins, the RSN or WPA proto of a real adapter, and the sharing with dnsmasq and the firewall.
