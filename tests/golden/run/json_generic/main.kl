@@ -12,6 +12,14 @@ enum Mode
   Slow(int)
 end
 
+-- No part of the program builds a `Speed`, or names it beside this record: only the decoded type holds it.
+enum Speed
+  Walk
+  Run(float)
+end
+
+type Trip = {speed: Option[Speed]}
+
 -- A generic function between the call and the decode in the package `store`.
 fn read(text: string, default: a): a where serde a
   store.load(text, default)
@@ -28,6 +36,9 @@ pub fn main()
   print("workspace: {show(workspace)}")
   let mode: Mode = read("\{\"Slow\": 5}", Fast)
   print("mode: {show(mode)}")
+  -- An enum that only the decoded type holds is there at run time too.
+  let trip: Trip = read("\{\"speed\": \{\"Run\": 2.5}}", {speed = None})
+  print("trip: {show(trip)}")
   -- A text that does not decode gives the default.
   let fallback: Mode = read("[1,", Fast)
   print("fallback: {show(fallback)}")

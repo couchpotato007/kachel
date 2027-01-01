@@ -99,7 +99,6 @@ pub(crate) fn prelude_variant(program: &Program, enum_name: &str, variant: &str)
     prelude_variant_in(&program.enums, enum_name, variant)
 }
 
-/// `prelude_variant` over the enum table of a program (the JIT's `MonoProgram` has the same table).
 /// The schema of the closed type `ty` (ADR 0124): the schema the checker makes for a call of `json.decode` of that type
 /// (`json_shape` in kachel-sema), built here at run time for an instance of a generic function. It has the same shape
 /// for the same type: an enum is entered once per instance of its arguments, so a recursive enum refers to itself.
@@ -165,6 +164,7 @@ fn shape_of(
     }
 }
 
+/// `prelude_variant` over the enum table of a program (the JIT's `MonoProgram` has the same table).
 fn prelude_variant_in(enums: &[EnumDef], enum_name: &str, variant: &str) -> (usize, usize) {
     let id =
         enums.iter().position(|d| d.prelude && d.name == enum_name).expect("the prelude declares Option and Result");
