@@ -952,7 +952,7 @@ Integration branch `m16-system-services`, one ticket after another.
   hold no secret (`network_agent.rs`). Measured against M15 in ADR 0110, "Measured in #332": the first frame of the sample bar under niri 325 to 535 ms, a reload
   116 to 176 ms, memory at rest 194 to 236 MB; the way to get it back is #337 (built-in packages are analysed again at every start).
   A fresh agent built a network, Bluetooth and power panel from `kachel doc` alone; what it misread is fixed in the guides ("A fake to start from", the fake file in `dbus.md`).
-- M16 is done: the user went through the list on the laptop on 2027-01-01 (Bluetooth headphones and keyboard, battery, WireGuard, the undo after 15 s) and accepted it. Not merged into `main` yet.
+- M16 is done: the user went through the list on the laptop on 2027-01-01 (Bluetooth headphones and keyboard, battery, WireGuard, the undo after 15 s) and accepted it. Merged into `main`.
 - Next: M17 (#334) and M18 (#335) are drafts for a grilling session with the user.
 - Done: #329 (branch `m16-329`): WireGuard and OpenVPN (ADR 0121 "Built (#329)", ADR 0122 "Built (#329): the secrets of a save"). `kachel/network`
   reads a WireGuard file as NetworkManager does, adds, reads and saves WireGuard connections, and imports an OpenVPN file through the service
