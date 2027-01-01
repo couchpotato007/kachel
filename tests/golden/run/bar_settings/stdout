@@ -15,8 +15,8 @@ limits: 12h bottom toast 9 low 11 very 10
   write 
 limits file: {
   "clock": "12h",
-  "bar": "bottom",
   "toast_seconds": 9,
+  "bar": "bottom",
   "battery_low": 11
 }
 
