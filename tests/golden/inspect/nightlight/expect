@@ -5,13 +5,13 @@ step:start #problem props.text = "problem none"
 step:tree_on #temperature props.text = "wanted 4000 K"
 # At 1000 ms another program controls the colours: the problem is Taken while the night light is on.
 step:after_1000 #problem props.text = "problem the colours of eDP-1 are taken: another program holds them, or the output cannot be set"
-# The refused set changes nothing: the wanted value stays, and the problem stays.
+# The set on the taken output is wanted, as with the thread, and the problem stays Taken.
 step:tree_taken #temperature props.text = "wanted 4000 K"
 step:tree_taken #problem props.text = "problem the colours of eDP-1 are taken: another program holds them, or the output cannot be set"
 # At 1500 ms the problem is gone, and the set of the call is accepted.
 step:tree_free #problem props.text = "problem none"
 # Off gives the colours back and wants nothing.
 step:tree_off #temperature props.text = "wanted off"
-# The log: the accepted sets and the off, in order; the refused set is not in it. The output that came at 2000 ms is logged with the
+# The log: every set, in order (the one on the taken output too), the off. The output that came at 2000 ms is logged with the
 # temperature it got.
-step:log . . = [{"Nightlight":{"set":4000,"over_ms":2000}},{"Nightlight":{"set":4000,"over_ms":2000}},{"Nightlight":{"output":"DP-1","kelvin":4000}},{"Nightlight":"off"}]
+step:log . . = [{"Nightlight":{"set":4000,"over_ms":2000}},{"Nightlight":{"set":4000,"over_ms":2000}},{"Nightlight":{"set":4000,"over_ms":2000}},{"Nightlight":{"output":"DP-1","kelvin":4000}},{"Nightlight":"off"}]

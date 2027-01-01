@@ -1,0 +1,31 @@
+-- kachel/nightlight (ADR 0121, #347): the night light is set from a click only, nothing is set at the start. A hot reload keeps it
+-- on, since the program still uses the package (it imports it and has the operation in a handler).
+import "kachel/shell"
+import "kachel/nightlight"
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 200px}, Panel {})
+end
+
+fn temperature_text(t: Option[int]): string
+  match t
+    Some(k) => "{k} K"
+    None => "off"
+  end
+end
+
+component Panel()
+  Column { align = Stretch, gap = 0px,
+    Row { height = 50px,
+      Text { id = "temperature", text = "wanted {temperature_text(nightlight.temperature())}" },
+    },
+    -- A set to 4000 K over two seconds, only from this handler.
+    Row { height = 50px,
+      Box {
+        id = "on", width = 300px, height = 40px, padding = 8px, paint = [Fill(#334155ff)],
+        on_click = fn() nightlight.set(4000, 2s) end,
+        Text { id = "on_label", text = "on" },
+      },
+    },
+  }
+end

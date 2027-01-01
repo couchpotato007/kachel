@@ -40,7 +40,7 @@ end
   - `Missing`: there is no display to set the colours on, or the compositor offers no `zwlr_gamma_control_manager_v1`. Nothing is set.
   - `Taken`: the compositor refused the colours of an output while the night light is on: another program holds them, or the output
     cannot take a gamma table (sway's headless output does not, and the protocol does not tell which). That output keeps its colours; the
-    other outputs are set. The next `set` asks the compositor again, and the problem goes when the output is free.
+    other outputs are set. The problem stays until the next `set` asks the compositor again: it goes then, if the output is free.
 
 Both actions are not allowed in a binding or a `derived` value (E0510). Read the sources in bindings, and call the actions in handlers.
 
@@ -51,7 +51,8 @@ back. A new output that appears while the night light is on gets the wanted temp
 is therefore warm too.
 
 A hot reload keeps the controls, so the colours do not flash. A reloaded program that does not use the package any more gives the
-colours back, and so does the end of the shell.
+colours back, and so does the end of the shell. A program uses the package when one of its files imports `kachel/nightlight`, or when
+an operation of the package is in it: a program that sets the colours only from a click still keeps them on a reload.
 
 A run without a display (`--headless`, no `--fake nightlight=FILE`) is Missing and touches nothing.
 
@@ -75,12 +76,14 @@ The control panel of `examples/bar` has a switch "Night light", at 4000 K with a
 ```
 
 `taken` says whether another program controls the colours, `missing` whether the compositor has no manager. A set while the fake is
-taken or missing is refused, and a new output gets the wanted temperature and is logged. The fake does not glide; a set shows its
+missing is refused. A set while it is taken is wanted and logged, as with the display: the problem is Taken while the night light is on,
+and it stays until a set finds the output free. A new output gets the wanted temperature and is logged. The fake does not glide; a set shows its
 temperature at once. The actions are in the fake log (`kachel inspect fake.log service=nightlight`), one JSON line each, for example
 `{"Nightlight":{"set":4000,"over_ms":2000}}` and `{"Nightlight":"off"}`. The file is checked when it is read (E0513).
 
 ## On a display
 
-The colours are set through `zwlr-gamma-control-unstable-v1`, which niri and sway offer. When the display cannot be connected, or the
+The colours are set through `zwlr-gamma-control-unstable-v1`. niri offers it on a real display, not when nested (as tested), and sway
+offers it. When the display cannot be connected, or the
 compositor offers no manager, the problem is Missing, and the warning W0032 gives the reason once in the run (`kachel explain W0032`).
 When the compositor refuses the colours of an output, the warning gives the same once. The run goes on, and the exit code does not change.

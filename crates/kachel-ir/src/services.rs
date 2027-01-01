@@ -1662,7 +1662,6 @@ pub fn nightlight_op<H: ServiceHost>(
                 None => {
                     let (cell, name) = {
                         let mut sched = h.state().sched.borrow_mut();
-                        sched.nightlight_touch();
                         let (value, name) = if op == NightlightOp::Temperature {
                             (nightlight_temperature_value(sched.nightlight.temperature()), "source nightlight.temperature()")
                         } else {
@@ -1690,7 +1689,6 @@ pub fn nightlight_op<H: ServiceHost>(
             }
             let changes = {
                 let mut sched = h.state().sched.borrow_mut();
-                sched.nightlight_touch();
                 if op == NightlightOp::Set {
                     let kelvin = args[0].words()[0] as i64;
                     let over_ms = (args[1].words()[0] as i64).max(0) as u64;

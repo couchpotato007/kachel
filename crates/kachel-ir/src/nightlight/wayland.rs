@@ -7,7 +7,7 @@
 //! it changes, as a `Report`. Destroying a gamma control gives the colours of the output back.
 
 use std::fs::File;
-use std::io::Write;
+use std::io::{Seek, SeekFrom, Write};
 use std::os::fd::{AsFd, FromRawFd, OwnedFd};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -319,6 +319,9 @@ fn gamma_file(table: &[u16]) -> std::io::Result<OwnedFd> {
     let mut file = File::from(owned);
     let bytes: Vec<u8> = table.iter().flat_map(|entry| entry.to_ne_bytes()).collect();
     file.write_all(&bytes)?;
+    // The compositor reads the table from the position the descriptor has when it is received: niri reads from there, and
+    // wlroots reads at 0. The table is at the start.
+    file.seek(SeekFrom::Start(0))?;
     Ok(file.into())
 }
 
@@ -531,5 +534,26 @@ impl Dispatch<ZwlrGammaControlV1, u32> for State {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs::File;
+    use std::io::Read;
+
+    use super::gamma_file;
+
+    /// The compositor reads the table from the position the descriptor has when it is received (niri: `read_exact`, wlroots:
+    /// `pread` at 0). The file must therefore hold exactly the table, with the position at its start.
+    #[test]
+    fn the_table_is_read_from_the_start_of_the_file() {
+        let table: Vec<u16> = (0..12).map(|n| n * 1000).collect();
+        let fd = gamma_file(&table).expect("memfd");
+        let mut file = File::from(fd);
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes).expect("read");
+        let expected: Vec<u8> = table.iter().flat_map(|entry| entry.to_ne_bytes()).collect();
+        assert_eq!(bytes, expected);
     }
 }

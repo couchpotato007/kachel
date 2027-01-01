@@ -76,6 +76,8 @@ pub struct FakeNightlight {
     pub taken: bool,
     pub missing: bool,
     pub events: Vec<FakeEvent>,
+    /// The control was refused or lost while the night light is on: shown as Taken until the next set asks again, as the thread does.
+    pub refused: bool,
     /// The actions, one JSON line each (`--fake-log`), for example `{"Nightlight":{"set":4000,"over_ms":2000}}`.
     pub log: Vec<String>,
 }
@@ -83,7 +85,14 @@ pub struct FakeNightlight {
 impl FakeNightlight {
     /// The state of a checked file, with its whole script waiting.
     pub fn new(file: FakeFile) -> FakeNightlight {
-        FakeNightlight { outputs: file.outputs, taken: file.taken, missing: file.missing, events: file.events, log: Vec::new() }
+        FakeNightlight {
+            outputs: file.outputs,
+            taken: file.taken,
+            missing: file.missing,
+            events: file.events,
+            refused: false,
+            log: Vec::new(),
+        }
     }
 
     /// Applies an event: what it names is replaced, nothing else. Returns the outputs that the event adds.

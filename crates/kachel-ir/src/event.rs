@@ -337,10 +337,6 @@ pub(crate) struct Sched {
     pub(crate) idle_sweep_pending: bool,
     /// The service of `kachel/nightlight` (ADR 0121, #347): its backend, the wanted temperature and the cells that show them.
     pub(crate) nightlight: crate::nightlight::Service,
-    /// Whether the program used `kachel/nightlight` in this run (see `nightlight_sweep_pending`).
-    pub(crate) nightlight_used: bool,
-    /// A night light carried by a hot reload is given back after the first iteration, unless this run uses the package.
-    pub(crate) nightlight_sweep_pending: bool,
     /// The service of `kachel lock` (ADR 0117, #307): its checker, the check in progress, and the answers.
     pub(crate) lock: crate::lock::Service,
     /// The virtual time of a fake clock, in ms; it is the start until the clock moves.
@@ -629,8 +625,6 @@ impl Sched {
             idle: crate::idle::Service::with_reports(idle_reports),
             idle_sweep_pending: false,
             nightlight: crate::nightlight::Service::with_reports(nightlight_reports),
-            nightlight_used: false,
-            nightlight_sweep_pending: false,
             lock: crate::lock::Service::default(),
             dbus_ready: false,
             dbus_held: VecDeque::new(),
@@ -687,11 +681,6 @@ impl Sched {
         let delay = event.after_ms;
         let id = self.schedule(delay, Action::NightlightFake { event });
         self.scripted_due.insert(id, due);
-    }
-
-    /// A program used `kachel/nightlight` in this run: a carried night light stays on (see `nightlight_sweep_pending`).
-    pub(crate) fn nightlight_touch(&mut self) {
-        self.nightlight_used = true;
     }
 
     /// Schedules an event of the fake clipboard's script, and remembers its due time (see `scripted_due`).
@@ -1463,8 +1452,12 @@ impl<'a> Runtime<'a> {
             crate::nightlight::Backend::Fake(fake) => std::mem::take(&mut fake.events),
             _ => Vec::new(),
         };
-        sched.nightlight_sweep_pending = nightlight.wanted.is_some();
+        // A carried night light is given back at once unless the loaded program uses the package (static, as `uses_clipboard`).
+        let nightlight_used = program.uses_nightlight();
         sched.nightlight.start(nightlight);
+        if !nightlight_used {
+            sched.nightlight.off();
+        }
         // The history of `kachel/clipboard` starts with the program's use of the package (ADR 0115): a fake's entries are
         // recorded in their order when the run starts, and its events are scheduled.
         let uses_clipboard = program.uses_clipboard();
@@ -1640,17 +1633,6 @@ impl<'a> Runtime<'a> {
             return false;
         }
         self.iterate();
-        let nightlight_sweep = std::mem::take(&mut self.sched.borrow_mut().nightlight_sweep_pending);
-        if nightlight_sweep {
-            let changes = {
-                let mut sched = self.sched.borrow_mut();
-                if !sched.nightlight_used {
-                    sched.nightlight.off();
-                }
-                sched.nightlight.changes()
-            };
-            self.nightlight_answer(changes);
-        }
         let sweep = std::mem::take(&mut self.sched.borrow_mut().idle_sweep_pending);
         if sweep {
             self.sched.borrow_mut().idle_sweep();

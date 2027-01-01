@@ -968,6 +968,12 @@ Integration branch `m16-system-services`, one ticket after another.
     output in `output` (ADR 0114, amended for M17). The sample bar's control panel names the output in the brightness heading when there are two displays.
     ADR 0114 "Built (#349)", proposed. Golden `inspect/brightness` (kinds and outputs) and `inspect/bar_control` (the heading); `crates/kachel-cli/tests/brightness.rs`;
     the unit tests of `sysfs.rs`. Not checked on real hardware: the output of the user's panel and of the desktop's backlights. The guide is `docs/guides/brightness.md`.
+  - #347 is done (branch `m17-347`, ADR 0121 "Built (#347)", proposed): `kachel/nightlight` sets the colour temperature of the displays
+    through `zwlr-gamma-control-unstable-v1`: `set(kelvin, over)` glides, `off()` gives the colours back at once, and `temperature()` and
+    `problem()` (Missing, Taken) show the state. A monitor that is plugged in later gets it; a reload keeps it. Golden `inspect/nightlight`,
+    `inspect/nightlight_no_fake`, `inspect/nightlight_reload`, `inspect/bar_nightlight` on both backends. Checked on nested niri (no manager: Missing)
+    and sway (manager offered, the headless output refused it: Taken). Not checked on a real display: the colours, the glide, a reload on a real display.
+    The guide is `docs/guides/nightlight.md`.
 - Next: the other tickets of M17; #356 (acceptance) is the last. M18 (#335) is still a draft for a grilling session with the user.
 - Done: #329 (branch `m16-329`): WireGuard and OpenVPN (ADR 0121 "Built (#329)", ADR 0122 "Built (#329): the secrets of a save"). `kachel/network`
   reads a WireGuard file as NetworkManager does, adds, reads and saves WireGuard connections, and imports an OpenVPN file through the service

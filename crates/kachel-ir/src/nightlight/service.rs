@@ -110,13 +110,18 @@ impl Service {
         match &mut self.backend {
             Backend::None => {}
             Backend::Fake(fake) => {
-                if fake.missing || fake.taken {
+                if fake.missing {
                     return;
                 }
+                // As the thread: the set is wanted, and asks the compositor again; a taken output refuses it.
                 self.wanted = Some(kelvin);
+                fake.refused = fake.taken;
                 fake.log.push(format!("{{\"Nightlight\":{{\"set\":{kelvin},\"over_ms\":{over_ms}}}}}"));
             }
             Backend::Real(real) => {
+                if self.reported.as_ref().is_some_and(|problem| problem.kind == Kind::Missing) {
+                    return;
+                }
                 if let Some(reports) = &self.reports {
                     self.wanted = Some(kelvin);
                     real.set(reports, kelvin, over_ms);
@@ -145,6 +150,10 @@ impl Service {
     /// A report of the thread: the problem as it is now.
     pub fn report(&mut self, report: Report) {
         let Report::Problem(problem) = report;
+        if problem.as_ref().is_some_and(|problem| problem.kind == Kind::Missing) {
+            // Nothing stays wanted without a compositor (as for a fake).
+            self.wanted = None;
+        }
         if let Some(problem) = &problem {
             if !self.warned {
                 self.warned = true;
@@ -159,6 +168,9 @@ impl Service {
         let wanted = self.wanted;
         if let Backend::Fake(fake) = &mut self.backend {
             let added = fake.apply(event);
+            if wanted.is_some() && fake.taken {
+                fake.refused = true;
+            }
             if let Some(kelvin) = wanted {
                 if !fake.missing && !fake.taken {
                     for name in added {
@@ -241,7 +253,7 @@ fn fake_problem(fake: &FakeNightlight, on: bool) -> Option<Problem> {
     if fake.missing {
         return Some(missing("the compositor offers no zwlr_gamma_control_manager_v1"));
     }
-    if fake.taken && on {
+    if on && (fake.taken || fake.refused) {
         let text = match fake.outputs.first() {
             Some(name) => format!("the colours of {name} are taken: another program holds them, or the output cannot be set"),
             None => "the colours are taken: another program holds them, or the output cannot be set".to_string(),
@@ -290,12 +302,43 @@ mod tests {
     }
 
     #[test]
-    fn a_fake_that_is_taken_refuses_a_set_and_says_so_while_on() {
+    fn a_set_on_a_taken_output_is_wanted_logged_and_shown_as_taken_like_the_thread() {
         let mut service = Service::new();
         service.set_backend(fake(r#"{"outputs": ["eDP-1"], "taken": true}"#));
         service.set(4000, 0);
-        assert_eq!(service.temperature(), None, "a taken display gets no set");
-        assert_eq!(service.problem(), None, "nothing is wanted, so nothing is held");
+        assert_eq!(service.temperature(), Some(4000), "the set is wanted, as with the thread");
+        assert_eq!(service.problem().map(|p| p.kind), Some(Kind::Taken));
+        assert_eq!(service.fake_log(), &["{\"Nightlight\":{\"set\":4000,\"over_ms\":0}}".to_string()]);
+    }
+
+    #[test]
+    fn a_taken_output_stays_a_problem_after_it_is_free_until_the_next_set() {
+        let mut service = Service::new();
+        service.set_backend(fake(r#"{"outputs": ["eDP-1"], "taken": true}"#));
+        service.set(4000, 0);
+        service.fake_event(&FakeEvent { after_ms: 1, outputs: None, taken: Some(false), missing: None });
+        assert_eq!(service.problem().map(|p| p.kind), Some(Kind::Taken), "the control is lost until the next set asks again");
+        service.set(4000, 0);
+        assert_eq!(service.problem(), None, "the next set finds the output free");
+    }
+
+    #[test]
+    fn a_fake_without_the_manager_wants_nothing_and_logs_nothing() {
+        let mut service = Service::new();
+        service.set_backend(fake(r#"{"outputs": ["eDP-1"], "missing": true}"#));
+        service.set(4000, 0);
+        assert_eq!(service.temperature(), None);
+        assert_eq!(service.problem().map(|p| p.kind), Some(Kind::Missing));
+        assert!(service.fake_log().is_empty());
+    }
+
+    #[test]
+    fn a_missing_report_of_the_thread_takes_the_wanted_temperature_away() {
+        let mut service = Service::new();
+        service.set_backend(fake(r#"{"outputs": ["eDP-1"]}"#));
+        service.set(4000, 0);
+        service.report(Report::Problem(Some(Problem { kind: Kind::Missing, text: "gone".into() })));
+        assert_eq!(service.temperature(), None, "nothing stays wanted when the compositor is missing");
     }
 
     #[test]

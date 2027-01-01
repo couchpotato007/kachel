@@ -1,0 +1,8 @@
+# The start: nothing is wanted.
+step:start #temperature props.text = "wanted off"
+# The click wants 4000 K at once.
+step:tree_on #temperature props.text = "wanted 4000 K"
+# The reload keeps the night light on: the handler-only program still uses the package (ADR 0121, #347).
+step:tree_reloaded #temperature props.text = "wanted 4000 K"
+# The log: the one set of the click, and no off: nothing was given back.
+step:log . . = [{"Nightlight":{"set":4000,"over_ms":2000}}]

@@ -5,7 +5,7 @@ tree_on: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
 # At 1000 ms another program takes the colours of the output: the problem shows, since the night light is on.
 to_1000: advance 1000ms
 after_1000: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
-# A set while the output is taken is refused: the wanted value stays, and nothing is logged.
+# A set while the output is taken is wanted and logged, and the problem stays Taken, as with the thread.
 click_taken: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#on
 tree_taken: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
 # At 1500 ms the output is free again: the same set is accepted, and the problem is gone.
