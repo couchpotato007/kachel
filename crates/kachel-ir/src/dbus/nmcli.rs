@@ -81,7 +81,9 @@ pub fn import(program: &OsStr, path: &str, limit: Duration) -> Reply {
         .spawn();
     let mut child = match spawned {
         Ok(child) => child,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Reply::error(NO_PROGRAM, "nmcli is not installed"),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Reply::error(NO_PROGRAM, "nmcli is not installed")
+        }
         Err(e) => return failed(&format!("cannot start nmcli: {e}")),
     };
     let out = read_later(child.stdout.take());
@@ -106,7 +108,12 @@ pub fn import(program: &OsStr, path: &str, limit: Duration) -> Reply {
     let stderr = err.recv_timeout(wait).unwrap_or_default();
     if status.success() {
         match uuid_of(&stdout) {
-            Some(uuid) => Reply { name: String::new(), message: String::new(), values: vec![Value::Str(uuid)], descriptors: Vec::new() },
+            Some(uuid) => Reply {
+                name: String::new(),
+                message: String::new(),
+                values: vec![Value::Str(uuid)],
+                descriptors: Vec::new(),
+            },
             None => failed("nmcli gave no connection id"),
         }
     } else {
@@ -186,7 +193,8 @@ mod tests {
 
     #[test]
     fn a_successful_import_gives_the_uuid_of_the_output() {
-        let program = script("ok", "echo \"Connection 'vpn' (7c1d2e3f-0a1b-4c2d-8e3f-112233445566) successfully added.\"");
+        let program =
+            script("ok", "echo \"Connection 'vpn' (7c1d2e3f-0a1b-4c2d-8e3f-112233445566) successfully added.\"");
         let reply = import(program.as_os_str(), &file(), LIMIT);
         assert_eq!(text_of(&reply).as_deref(), Some("7c1d2e3f-0a1b-4c2d-8e3f-112233445566"), "{reply:?}");
     }
@@ -206,7 +214,11 @@ mod tests {
         let started = Instant::now();
         let reply = import(program.as_os_str(), &file(), Duration::from_millis(300));
         assert_eq!(reply.name, FAILED);
-        assert!(started.elapsed() < Duration::from_secs(10), "the program was stopped at once: {:?}", started.elapsed());
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "the program was stopped at once: {:?}",
+            started.elapsed()
+        );
     }
 
     #[test]

@@ -90,14 +90,40 @@ fn settings(groups: Vec<(&str, Vec<(&str, Value)>)>) -> Value {
 
 /// The stored WireGuard connection `WgKept`: one peer with an endpoint and a preshared key (`GetSecrets` gives that one).
 fn kept_settings() -> Value {
-    let peer = dict(vec![("public-key", s(PEER)), ("endpoint", s("vpn.example.org:51820")),
-        ("allowed-ips", json!({"Array": ["s", [s("10.0.0.0/8")]]})), ("persistent-keepalive", u(25))]);
+    let peer = dict(vec![
+        ("public-key", s(PEER)),
+        ("endpoint", s("vpn.example.org:51820")),
+        ("allowed-ips", json!({"Array": ["s", [s("10.0.0.0/8")]]})),
+        ("persistent-keepalive", u(25)),
+    ]);
     settings(vec![
-        ("connection", vec![("id", s("WgKept")), ("uuid", s("9f1c2d3e-4a5b-4c6d-8e7f-001122334455")), ("type", s("wireguard")),
-            ("interface-name", s("wgkept"))]),
-        ("wireguard", vec![("listen-port", u(51820)), ("private-key-flags", u(1)),
-            ("peers", json!({"Array": ["a{sv}", [peer]]}))]),
-        ("ipv4", vec![("method", s("manual")), ("address-data", json!({"Array": ["a{sv}", [dict(vec![("address", s("10.8.0.2")), ("prefix", u(24))])]]}))]),
+        (
+            "connection",
+            vec![
+                ("id", s("WgKept")),
+                ("uuid", s("9f1c2d3e-4a5b-4c6d-8e7f-001122334455")),
+                ("type", s("wireguard")),
+                ("interface-name", s("wgkept")),
+            ],
+        ),
+        (
+            "wireguard",
+            vec![
+                ("listen-port", u(51820)),
+                ("private-key-flags", u(1)),
+                ("peers", json!({"Array": ["a{sv}", [peer]]})),
+            ],
+        ),
+        (
+            "ipv4",
+            vec![
+                ("method", s("manual")),
+                (
+                    "address-data",
+                    json!({"Array": ["a{sv}", [dict(vec![("address", s("10.8.0.2")), ("prefix", u(24))])]]}),
+                ),
+            ],
+        ),
         ("ipv6", vec![("method", s("ignore"))]),
     ])
 }
@@ -227,9 +253,15 @@ fn import_run(name: &str, extra: &[&str], system_bus: &str) -> (std::process::Ou
     fs::write(dir.join("dbus.json"), r#"{"services": {}, "events": []}"#).expect("the fake D-Bus is written");
     let stub = dir.join("stub").join("nmcli");
     let marker = dir.join("started");
-    let body = format!("#!/bin/sh\ntouch '{}'\necho \"Connection 'vpn' (7c1d2e3f-0a1b-4c2d-8e3f-112233445566) successfully added.\"\n", marker.display());
+    let body = format!(
+        "#!/bin/sh\ntouch '{}'\necho \"Connection 'vpn' (7c1d2e3f-0a1b-4c2d-8e3f-112233445566) successfully added.\"\n",
+        marker.display()
+    );
     fs::write(&stub, body).expect("the stub is written");
-    std::os::unix::fs::PermissionsExt::set_mode(&mut fs::metadata(&stub).expect("the stub exists").permissions(), 0o755);
+    std::os::unix::fs::PermissionsExt::set_mode(
+        &mut fs::metadata(&stub).expect("the stub exists").permissions(),
+        0o755,
+    );
     let mut args = vec!["run"];
     args.extend_from_slice(extra);
     args.push("main.kl");
@@ -246,7 +278,8 @@ fn import_run(name: &str, extra: &[&str], system_bus: &str) -> (std::process::Ou
 
 #[test]
 fn a_fake_bus_never_starts_nmcli() {
-    let (output, started) = import_run("fake", &["--fake", "dbus=dbus.json", "--fake-log", "network.log"], common::NO_BUS);
+    let (output, started) =
+        import_run("fake", &["--fake", "dbus=dbus.json", "--fake-log", "network.log"], common::NO_BUS);
     assert!(output.status.success(), "the run ends: {}", String::from_utf8_lossy(&output.stderr));
     assert!(!started, "nmcli is not started by a fake bus");
 }
@@ -265,7 +298,10 @@ fn a_headless_run_on_a_real_bus_refuses_the_import_and_never_starts_nmcli() {
     let (output, started) = import_run("headless_real", &["--real", "dbus", "--headless"], &bus.address);
     let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
     assert!(output.status.success(), "the run ends: {}", String::from_utf8_lossy(&output.stderr));
-    assert!(stdout.contains("err org.freedesktop.DBus.Error.Disconnected") && stdout.contains("headless"), "refused: {stdout}");
+    assert!(
+        stdout.contains("err org.freedesktop.DBus.Error.Disconnected") && stdout.contains("headless"),
+        "refused: {stdout}"
+    );
     assert!(!started, "nmcli is not started in a headless run");
 }
 
@@ -275,7 +311,10 @@ const SET_CORP: &str = "/org/freedesktop/NetworkManager/Settings/6";
 /// service whose `ImportOpenVpn` answers `import`.
 fn vpn_world(import: Value, activate: Value) -> Value {
     let corp = settings(vec![
-        ("connection", vec![("id", s("Corp")), ("uuid", s("3a4b5c6d-7e8f-4a1b-8c2d-9e0f1a2b3c4d")), ("type", s("vpn"))]),
+        (
+            "connection",
+            vec![("id", s("Corp")), ("uuid", s("3a4b5c6d-7e8f-4a1b-8c2d-9e0f1a2b3c4d")), ("type", s("vpn"))],
+        ),
         ("vpn", vec![("service-type", s("org.freedesktop.NetworkManager.openvpn"))]),
     ]);
     json!({"services": {
@@ -307,7 +346,10 @@ fn an_import_names_a_missing_plugin_a_missing_nmcli_and_a_refused_file() {
     let cases = [
         (error("org.kachel.Nmcli.NoPlugin", "the plugin is missing"), PLUGIN_TEXT.to_string()),
         (error("org.kachel.Nmcli.NoProgram", "not found"), "nmcli is not installed".to_string()),
-        (error("org.kachel.Nmcli.Failed", "the path must be an absolute path of an existing file"), "the path must be an absolute path of an existing file".to_string()),
+        (
+            error("org.kachel.Nmcli.Failed", "the path must be an absolute path of an existing file"),
+            "the path must be an absolute path of an existing file".to_string(),
+        ),
     ];
     for (i, (import, text)) in cases.into_iter().enumerate() {
         let fake = vpn_world(import, answer("unused"));
@@ -318,9 +360,15 @@ fn an_import_names_a_missing_plugin_a_missing_nmcli_and_a_refused_file() {
 
 #[test]
 fn an_activation_of_a_vpn_whose_plugin_is_missing_is_no_plugin_named_by_the_plugin() {
-    let activate = error("org.freedesktop.NetworkManager.UnknownDevice", "The VPN service 'org.freedesktop.NetworkManager.openvpn' was not installed.");
+    let activate = error(
+        "org.freedesktop.NetworkManager.UnknownDevice",
+        "The VPN service 'org.freedesktop.NetworkManager.openvpn' was not installed.",
+    );
     let fake = vpn_world(answer("unused"), activate);
     let body = "  time.after(10ms, fn() network.set_vpn(\"/org/freedesktop/NetworkManager/Settings/6\", true, fn(r) print(\"set {outcome(r)}\") end) end)\n";
     let (stdout, stderr, _) = run_with("set_no_plugin", body, &[], &fake);
-    assert!(stdout.contains("set err the openvpn plugin of NetworkManager is not installed (networkmanager-openvpn)"), "named by the plugin: {stdout} {stderr}");
+    assert!(
+        stdout.contains("set err the openvpn plugin of NetworkManager is not installed (networkmanager-openvpn)"),
+        "named by the plugin: {stdout} {stderr}"
+    );
 }
