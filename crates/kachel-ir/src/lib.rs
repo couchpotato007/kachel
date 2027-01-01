@@ -13,6 +13,7 @@ mod hash;
 mod icons;
 pub mod idle;
 mod interp;
+mod polkit;
 pub use interp::{shorten_overflow, MAX_DEPTH};
 mod json;
 pub mod lock;
@@ -20,6 +21,7 @@ pub mod log;
 mod lower;
 mod memory;
 mod mono;
+pub mod nightlight;
 mod niri;
 mod niri_change;
 mod niri_socket;
@@ -157,6 +159,18 @@ impl Program {
         self.functions
             .iter()
             .any(|function| matches!(&function.body.kind, ExprKind::Native { native: Native::Clipboard(_), .. }))
+    }
+
+    /// Whether the program uses `kachel/nightlight`: an operation of the package is compiled into it, or a file of the program
+    /// imports the package. Static, as `uses_clipboard`: a hot reload gives a carried night light back when this is false.
+    pub fn uses_nightlight(&self) -> bool {
+        self.functions
+            .iter()
+            .any(|function| matches!(&function.body.kind, ExprKind::Native { native: Native::Nightlight(_), .. }))
+            || self
+                .compiled_files
+                .iter()
+                .any(|(_, text)| text.lines().any(|line| line.trim() == "import \"kachel/nightlight\""))
     }
 
     /// Whether the program uses `time.format` (ADR 0025, amended for M17): a run with a real clock then follows the zone of the

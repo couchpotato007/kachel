@@ -136,6 +136,8 @@ pub fn main()
   shell.on_change(fn() len(power.profiles()) end, fn(n) control_profiles_changed(n) end)
   -- The OSD follows the volume and the microphone, whoever changes them (#290, `osd.kl`).
   osd_start()
+  -- The agent of polkit: a question for a password is shown by `polkit.kl` (#351).
+  polkit_start()
   shell.window(Editor {})
   shell.window(Picker {})
   shell.window(Preferences {})

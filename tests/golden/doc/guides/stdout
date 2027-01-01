@@ -22,9 +22,11 @@ fuzzy          `search` finds the entries of any list that match a query, best m
 apps           `kachel/apps` lists the programs that are installed, from their desktop files, and starts them (ADR 0112, #285).
 audio          `kachel/audio` lists the outputs and the microphones of PipeWire, their defaults and volumes, and the streams of the applications (ADR 0113, #287), and sets their volumes, mutes and defaults (#288).
 bluetooth      `kachel/bluetooth` gives the Bluetooth adapters of the computer, their devices, the actions on them (on, visibility, name, connect, trust, block), the search for new devices, and the pairing of one.
+polkit         `kachel/polkit` is the agent of polkit for the session: a program that needs administrator rights asks polkit, and polkit asks this agent for the password.
 brightness     `kachel/brightness` lists the displays that the kernel lists as a backlight (`/sys/class/backlight`), with their value, and sets their level (ADR 0114, #291).
 idle           `kachel/idle` tells whether the user has done nothing for a time (ADR 0118, #311).
 system         `kachel/system` tells the load of the processor, whole and per core, and the memory and swap (ADR 0121, #344).
+nightlight     `kachel/nightlight` makes every display warmer, slowly, and gives the colours back at once.
 clipboard      `kachel/clipboard` keeps the history of what was copied while the shell runs: texts and pictures, newest first, in memory only.
 lock           `kachel lock` locks the session: every monitor shows the lock screen, and only the password of the user opens the session again (ADR 0117).
 control        The example shell `examples/bar` has a control center: a click on the button in the bar (before the clock) opens a panel with the battery, the Wi-Fi, the power profile, the sound, the brightness and the session actions (#300, #301).

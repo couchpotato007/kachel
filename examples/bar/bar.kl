@@ -324,5 +324,7 @@ component Bar({output})
     if clip_on(output) then ClipHistory { output = output } end,
     -- The OSD of the volume and the microphone, on the focused output only; it takes no click (#290, `osd.kl`).
     if osd_on(output) then Osd {} end,
+    -- The question of polkit for a password, on the focused output (#351, `polkit.kl`).
+    if polkit_on(output) then PolkitDialog { output = output } end,
   }
 end

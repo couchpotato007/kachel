@@ -192,8 +192,8 @@ E0010: there is no fake for the service `pipewire`
 
 `--fake SERVICE=FILE` gives the fake of a built-in service, which runs from a file instead of the real system
 (ADR 0025, ADR 0027). The fakes are `time`, `niri`, `fs` (ADR 0093), where `fs=DIR` names a directory that stands for
-`/`, `dbus` (ADR 0102), `audio` (ADR 0113), `brightness` (ADR 0114), `clipboard` (ADR 0115), and `idle` (ADR 0118). The option must have the form SERVICE=FILE, and `--fake-log` needs
-`--fake niri=FILE`, `--fake fs=DIR`, `--fake dbus=FILE`, `--fake audio=FILE`, `--fake brightness=FILE` or `--fake clipboard=FILE`. `--real SERVICE` takes `dbus`,
+`/`, `dbus` (ADR 0102), `audio` (ADR 0113), `brightness` (ADR 0114), `clipboard` (ADR 0115), `idle` (ADR 0118), and `system` (ADR 0121). The option must have the form SERVICE=FILE, and `--fake-log` needs
+`--fake niri=FILE`, `--fake fs=DIR`, `--fake dbus=FILE`, `--fake audio=FILE`, `--fake brightness=FILE`, `--fake clipboard=FILE` or `--fake system=FILE`. `--real SERVICE` takes `dbus`,
 `audio` or `brightness`, and not together with the fake of the same service.
 
 Wrong: `pipewire` has no fake.
@@ -4053,6 +4053,25 @@ Wrong: a compositor that offers no data-control protocol, or a sandbox that hide
 history, which stays empty.
 
 Corrected: run the shell in a session whose compositor offers `ext-data-control-v1` or `wlr-data-control-unstable-v1`.
+",
+    },
+    CodeInfo {
+        code: "W0032",
+        title: "kachel/nightlight cannot set the colours",
+        explain: "\
+W0032: kachel/nightlight cannot set the colours
+
+`kachel/nightlight` sets the gamma tables of the displays (ADR 0121) through `zwlr_gamma_control_manager_v1`. When the compositor \
+offers no such manager, or the display cannot be connected, the reason is Missing. When another program holds the colours of an \
+output while the night light is on, or the compositor refuses the control of an output, the reason is Taken, and that output keeps \
+its colours. The warning gives the reason once for each run. The run goes on, the problem is shown by `nightlight.problem()`, and the \
+exit code is not changed. A run without a display, with `--headless`, touches nothing and gives no warning.
+
+Wrong: a compositor that does not offer `zwlr_gamma_control_manager_v1` (niri does not when nested; niri on a real display does), or \
+a second program, such as another night light tool, that holds the colours: the warm colours never show.
+
+Corrected: run the shell in a session whose compositor offers `zwlr_gamma_control_manager_v1` (niri on a real display does, and sway \
+does), and stop the other night light tool.
 ",
     },
     CodeInfo {

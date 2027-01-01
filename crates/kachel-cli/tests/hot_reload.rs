@@ -847,6 +847,32 @@ end
     assert!(text(&shell).contains("2s idle"), "{backend}: the watch is still idle after the reload");
 }
 
+/// A night light that is on is given back at a reload to a program that no longer uses `kachel/nightlight` (ADR 0121, #347): the
+/// user has no switch for it any more. (That a program which still uses it keeps it is in the golden `inspect/nightlight_reload`.)
+fn a_night_light_is_given_back_when_the_program_no_longer_uses_it(backend: &str) {
+    let dir = scratch("nightlight_reload", backend);
+    fs::write(dir.join("nightlight.json"), r#"{"outputs": ["eDP-1"]}"#).expect("the fake night light is written");
+    let program = r#"import "kachel/shell"
+import "kachel/nightlight"
+
+pub fn main()
+  nightlight.set(4000, 0s)
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 40px}, Bar {})
+end
+
+component Bar()
+  Text { text = "with" }
+end
+"#;
+    let shell = Shell::start_with(&dir, program, backend, &["--fake", "nightlight=nightlight.json"]);
+    let log = || shell.call("fake.log", json!({"service": "nightlight"})).to_string();
+    assert!(log().contains("4000"), "{backend}: the night light is on: {}", log());
+    assert!(!log().contains("off"), "{backend}: nothing is given back yet: {}", log());
+
+    shell.reload_after(&text_bar("without"));
+    assert!(log().contains(r#""off""#), "{backend}: the colours are given back: {}", log());
+}
+
 /// Windows of a bar (`bar_body`) and of `shell.window` (`host_body`), in the column of a component each.
 fn windows_shell(bar_body: &str, host_body: &str) -> String {
     let body = format!(
@@ -3058,6 +3084,7 @@ on_both_backends!(
     an_autofocus_field_takes_the_first_key_and_keeps_its_cursor_across_a_reload,
     a_clipboard_is_kept_across_a_reload,
     an_idle_watch_is_kept_across_a_reload,
+    a_night_light_is_given_back_when_the_program_no_longer_uses_it,
     a_window_keeps_its_surface_its_size_and_its_state_across_a_reload,
     a_state_survives_an_edit_elsewhere,
     a_component_below_a_component_body_if_keeps_its_state_across_an_edit,

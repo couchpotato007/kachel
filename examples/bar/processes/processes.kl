@@ -1,0 +1,63 @@
+import "kachel/system"
+import "std/array"
+import "theme"
+
+-- The busiest processes in the control center (ADR 0121, #346): the five with the largest share of the processor, each with a button
+-- that stops it. The list is read only while the panel is open. The rows change places while a user aims at one, so the first click
+-- only asks ("Sure?"). A process that is still there after the stop has the button "Force". What the system refuses is told below.
+
+--- The share of the processor as whole percent, rounded.
+fn share_percent(share: float): string
+  "{int(share * 100.0 + 0.5)}"
+end
+
+--- Whether there is a list to show (none in a headless run without a fake).
+pub fn any(): bool
+  len(system.processes(1s)) > 0
+end
+
+--- The five busiest processes, each with its share and a button that stops it, and the refusal of the last press.
+pub component ProcessList({})
+  state told = ""
+  state asked: Option[system.ProcessId] = None
+  state stopped: Option[system.ProcessId] = None
+  derived busiest = array.take(array.sort_by(system.processes(1s), fn(a, b) a.cpu > b.cpu end), 5)
+  Column { id = "processes", gap = 4px, align_self = Stretch,
+    Text { text = "Processes", size = 12px, weight = 700, color = theme.colors.quiet ~ theme.glide },
+    for p in busiest key p.id.pid do
+      Row { gap = 8px, align = Center, align_self = Stretch,
+        Text { id = "process-{p.id.pid}", text = "{p.name} {share_percent(p.cpu)} %", size = 12px, grow = 1, min_width = 0px,
+          color = theme.colors.text ~ theme.glide },
+        Box { id = "process-stop-{p.id.pid}", padding_x = 8px, padding_y = 2px, radius = 4px, focusable = true,
+          paint = [Fill(if asked == Some(p.id) then theme.colors.urgent else theme.colors.button end)] ~ theme.glide,
+          focused = { paint = [Border(2px, theme.colors.text)] },
+          on_click = fn()
+            if asked != Some(p.id) then
+              asked = Some(p.id)
+              told = ""
+            elseif stopped == Some(p.id) then
+              asked = None
+              system.force(p.id, fn(r) told = refusal(r) end)
+            else
+              asked = None
+              stopped = Some(p.id)
+              system.stop(p.id, fn(r) told = refusal(r) end)
+            end
+          end,
+          Text { id = "process-stop-{p.id.pid}-label",
+            text = if asked == Some(p.id) then "Sure?" elseif stopped == Some(p.id) then "Force" else "Stop" end, size = 12px,
+            color = if asked == Some(p.id) then theme.colors.on_accent else theme.colors.text end ~ theme.glide } },
+      },
+    end,
+    if told != "" then
+      Text { id = "process-told", text = told, size = 12px, color = theme.colors.urgent ~ theme.glide }
+    end,
+  }
+end
+
+fn refusal(r: Result[(), system.Problem]): string
+  match r
+    Ok(_) => ""
+    Err(problem) => problem.text
+  end
+end

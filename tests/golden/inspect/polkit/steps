@@ -1,0 +1,28 @@
+# The agent of polkit (#351, `examples/bar/polkit.kl`) on the fake polkit of `dbus.json`, without a helper (headless): polkit asks
+# at 1 s ("Make a change"), at 2 s ("Second change", which waits), the user cancels the first, polkit takes the second back at 5 s,
+# and the third ("Third change", at 6 s) is answered: no helper is there, so the answer gives the problem `Missing`.
+# The nodes are looked up by `find`, not by a whole tree.
+ready: inspect --socket {socket} --json wait
+before: ! inspect --socket {socket} --json find surface=panel-1 id=polkit-message
+adv1: inspect --socket {socket} clock.advance by=1100
+c1_message: inspect --socket {socket} --json find surface=panel-1 id=polkit-message
+c1_who: inspect --socket {socket} --json find surface=panel-1 id=polkit-who
+c1_field: inspect --socket {socket} --json find surface=panel-1 id=polkit-password
+c1_error: inspect --socket {socket} --json find surface=panel-1 id=polkit-error
+c1_account_root: inspect --socket {socket} --json find surface=panel-1 id=polkit-account-0
+c1_account_other: inspect --socket {socket} --json find surface=panel-1 id=polkit-account-4242
+c1_waiting: inspect --socket {socket} --json find surface=panel-1 id=polkit-waiting
+adv2: inspect --socket {socket} clock.advance by=1000
+c2_waiting: inspect --socket {socket} --json find surface=panel-1 id=polkit-waiting
+c2_message: inspect --socket {socket} --json find surface=panel-1 id=polkit-message
+cancel: inspect --socket {socket} click surface=panel-1 node=#polkit-cancel
+cancel_log: inspect --socket {socket} --json fake.log service=dbus match=DbusReply
+c2_shown: inspect --socket {socket} --json find surface=panel-1 id=polkit-message
+c2_waiting_gone: inspect --socket {socket} --json find surface=panel-1 id=polkit-waiting
+adv3: inspect --socket {socket} clock.advance by=3000
+c2_gone: ! inspect --socket {socket} --json find surface=panel-1 id=polkit-message
+taken_log: inspect --socket {socket} --json fake.log service=dbus match=DbusReply
+adv4: inspect --socket {socket} clock.advance by=1000
+c3_message: inspect --socket {socket} --json find surface=panel-2 id=polkit-message
+answer: inspect --socket {socket} click surface=panel-2 node=#polkit-authenticate
+missing: inspect --socket {socket} --json find surface=panel-2 id=polkit-error

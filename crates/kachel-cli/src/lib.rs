@@ -978,6 +978,7 @@ fn fakes_of(run: &ShellRun) -> Result<Fakes, Box<Diagnostic>> {
         fakes.services.real_clipboard = true;
         fakes.services.real_idle = true;
         fakes.services.real_system = true;
+        fakes.services.real_nightlight = true;
     }
     Ok(fakes)
 }
@@ -1764,6 +1765,7 @@ fn fake_options(
     let mut clipboard = None;
     let mut idle = None;
     let mut system = None;
+    let mut nightlight = None;
     for fake in fakes {
         let Some((service, file)) = fake.split_once('=') else {
             return Err(Box::new(driver_error("E0010", format!("`--fake` takes SERVICE=FILE, found `{fake}`"), fake)));
@@ -1826,6 +1828,14 @@ fn fake_options(
                     .map_err(|message| Box::new(driver_error("E0513", message, file)))?;
                 system = Some(kachel_ir::system::FakeSystem::new(parsed));
             }
+            "nightlight" => {
+                let text = std::fs::read_to_string(file).map_err(|e| {
+                    Box::new(driver_error("E0513", format!("cannot read the fake nightlight file: {e}"), file))
+                })?;
+                let parsed = kachel_ir::nightlight::parse_fake_nightlight(&text)
+                    .map_err(|message| Box::new(driver_error("E0513", message, file)))?;
+                nightlight = Some(parsed);
+            }
             "idle" => {
                 let text = std::fs::read_to_string(file).map_err(|e| {
                     Box::new(driver_error("E0513", format!("cannot read the fake idle file: {e}"), file))
@@ -1864,14 +1874,17 @@ fn fake_options(
     let mut real_dbus = false;
     let mut real_audio = false;
     let mut real_brightness = false;
+    let mut real_nightlight = false;
     for service in real {
         match service.as_str() {
             "dbus" => real_dbus = true,
             "audio" => real_audio = true,
             "brightness" => real_brightness = true,
+            "nightlight" => real_nightlight = true,
             other => {
-                let message =
-                    format!("there is no real service `{other}`: `--real` takes `dbus`, `audio` or `brightness`");
+                let message = format!(
+                    "there is no real service `{other}`: `--real` takes `dbus`, `audio`, `brightness` or `nightlight`"
+                );
                 return Err(Box::new(driver_error("E0010", message, other)));
             }
         }
@@ -1895,9 +1908,10 @@ fn fake_options(
             && audio.is_none()
             && brightness.is_none()
             && clipboard.is_none()
+            && system.is_none()
             && lock.is_none()
         {
-            let message = "`--fake-log` needs `--fake niri=FILE`, `--fake fs=DIR`, `--fake dbus=FILE`, `--fake audio=FILE`, `--fake brightness=FILE` or `--fake clipboard=FILE`"
+            let message = "`--fake-log` needs `--fake niri=FILE`, `--fake fs=DIR`, `--fake dbus=FILE`, `--fake audio=FILE`, `--fake brightness=FILE`, `--fake clipboard=FILE` or `--fake system=FILE`"
                 .into();
             return Err(Box::new(driver_error("E0010", message, log)));
         }
@@ -1922,6 +1936,9 @@ fn fake_options(
         if let Some(fake) = &mut clipboard {
             fake.log_file = Some(PathBuf::from(log));
         }
+        if let Some(fake) = &mut system {
+            fake.log_file = Some(PathBuf::from(log));
+        }
     }
     if let Some(ms) = advance {
         clock = match clock {
@@ -1942,7 +1959,8 @@ fn fake_options(
             real_audio,
             brightness: brightness.map_or(kachel_ir::brightness::Backend::None, kachel_ir::brightness::Backend::Fake),
             real_brightness,
-            system: system.map_or(kachel_ir::system::Backend::None, kachel_ir::system::Backend::Fake),
+            system: system
+                .map_or(kachel_ir::system::Backend::None, |fake| kachel_ir::system::Backend::Fake(Box::new(fake))),
             real_system: false,
             clipboard: clipboard.map_or(kachel_ir::clipboard::Backend::None, kachel_ir::clipboard::Backend::Fake),
             clipboard_history: Default::default(),
@@ -1950,6 +1968,14 @@ fn fake_options(
             idle: idle.map_or(kachel_ir::idle::Backend::None, kachel_ir::idle::Backend::Fake),
             idle_watches: Vec::new(),
             real_idle: false,
+            nightlight: match nightlight {
+                Some(fake) => kachel_ir::nightlight::Carried {
+                    backend: kachel_ir::nightlight::Backend::Fake(kachel_ir::nightlight::FakeNightlight::new(fake)),
+                    wanted: None,
+                },
+                None => Default::default(),
+            },
+            real_nightlight,
             lock,
         },
     })

@@ -1,0 +1,35 @@
+# The start: the backlight and the quick monitor are listed; the silent one is not, and the slow one is not yet read.
+step:start #displays props.text = "intel_backlight 0.4 of 1000 | ddc:DP-1 0.3 of 100"
+step:start #outputs props.text = "intel_backlight eDP-1 | ddc:DP-1 DP-1"
+step:start #external props.text = "external Ready"
+# At 200 ms the slow monitor is listed with its value.
+step:tree_200 #displays props.text = "intel_backlight 0.4 of 1000 | ddc:DP-1 0.3 of 100 | ddc:DP-2 0.5 of 100"
+# The listing shows the last value asked for while the sets are open (0.7); the labels wait for their answers.
+step:tree_slow #displays props.text = "intel_backlight 0.4 of 1000 | ddc:DP-1 0.3 of 100 | ddc:DP-2 0.7 of 100"
+step:tree_slow #slow1_label props.text = "slow1 -"
+# The quick set is answered on the next turn of the loop, while the slow monitor is still writing.
+step:tree_quick #quick_label props.text = "quick ok"
+step:tree_quick #displays props.text = "intel_backlight 0.4 of 1000 | ddc:DP-1 0.5 of 100 | ddc:DP-2 0.7 of 100"
+step:tree_quick #slow1_label props.text = "slow1 -"
+# At 400 ms the first write is answered; the two others wait for the write of 0.7.
+step:tree_400 #slow1_label props.text = "slow1 ok"
+step:tree_400 #slow2_label props.text = "slow2 -"
+step:tree_400 #slow3_label props.text = "slow3 -"
+# At 600 ms the write of 0.7 is done, and both callers that waited for it are answered.
+step:tree_600 #slow2_label props.text = "slow2 ok"
+step:tree_600 #slow3_label props.text = "slow3 ok"
+step:tree_600 #displays props.text = "intel_backlight 0.4 of 1000 | ddc:DP-1 0.5 of 100 | ddc:DP-2 0.7 of 100"
+# The set of 0.4 shows at once; it is still open.
+step:tree_open #displays props.text = "intel_backlight 0.4 of 1000 | ddc:DP-1 0.5 of 100 | ddc:DP-2 0.4 of 100"
+step:tree_open #open_label props.text = "open -"
+# At 700 ms the monitor is unplugged: the open set is answered TimedOut, and the monitor leaves the list.
+step:tree_700 #open_label props.text = "open TimedOut the monitor does not answer"
+step:tree_700 #displays props.text = "intel_backlight 0.4 of 1000 | ddc:DP-1 0.5 of 100"
+step:tree_700 #outputs props.text = "intel_backlight eDP-1 | ddc:DP-1 DP-1"
+# At 800 ms the write that was due does not happen: the monitor is gone.
+step:tree_800 #displays props.text = "intel_backlight 0.4 of 1000 | ddc:DP-1 0.5 of 100"
+# A monitor that has left is named in the error, and so is the silent one, which was never listed.
+step:tree_end #dp2_label props.text = "dp2 NoDisplay there is no display with the name \"ddc:DP-2\""
+step:tree_end #dp3_label props.text = "dp3 NoDisplay there is no display with the name \"ddc:DP-3\""
+# The log has the writes that were done, in order: the quick one at 200 ms, then the two writes of the slow monitor.
+step:log . . = [{"Brightness":{"name":"ddc:DP-1","level":50}},{"Brightness":{"name":"ddc:DP-2","level":30}},{"Brightness":{"name":"ddc:DP-2","level":70}}]
