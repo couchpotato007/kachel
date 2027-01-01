@@ -1,0 +1,1 @@
+warning[W0032]: kachel/nightlight cannot set the colours: the compositor offers no zwlr_gamma_control_manager_v1

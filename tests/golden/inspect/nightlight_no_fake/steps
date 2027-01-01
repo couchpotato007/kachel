@@ -1,0 +1,4 @@
+# The start: no display, so the problem is Missing.
+start: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+click_on: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#on
+tree_on: inspect --socket {socket} --json tree surface=bar-HEADLESS-1

@@ -10,9 +10,11 @@ use std::cell::{Cell, RefCell};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, VecDeque};
 use std::io::Write;
+use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{self as writes, Sender as WriteSender};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -33,6 +35,7 @@ use crate::interp::{shorten_overflow, Evaluator, Machine, Panic, Session, Sessio
 use crate::niri::{Answer, Backend, FakeNiri, Happening, Niri, Scripted};
 use crate::niri_change::Changes;
 use crate::picture::{Outcome as PictureOutcome, Pictures, Waiting};
+use crate::polkit::talk;
 use crate::proc::{self as process, Credits, Event as ProcEvent, Running, Spec};
 use crate::services;
 use crate::shell::{SurfaceEvent, Surfaces, TokenAsk, Tokens};
@@ -178,6 +181,8 @@ pub(crate) enum Action {
     DbusFake { event: crate::dbus::FakeEvent },
     /// A scripted event of the fake audio happens (`events` of its file, #287): the listing it leaves is sent to the cells.
     AudioFake { event: crate::audio::FakeEvent },
+    /// A frame of the spectrum of `kachel/audio` (ADR 0113, #355): the cells that show its reader get the values.
+    Spectrum(crate::audio::SpectrumFrame),
     /// An update of the watch `id` of `kachel/dbus` (#263): a source's cell is written, or the handler of `on_signal` is
     /// called. It is not a timer.
     DbusUpdate { id: u64, update: crate::dbus::Update },
@@ -202,16 +207,34 @@ pub(crate) enum Action {
     /// carries no value (#288): the handler reads `audio.latest()`, so an older listing that waits in the channel cannot
     /// bring an old value back.
     Audio,
+    /// A scripted event of the fake system happens (`events` of its file, ADR 0121): its values change; the ticks see them.
+    SystemFake { event: crate::system::FakeEvent },
+    /// The timer of a fake measurement of `key` is due: it takes the fake's sample and schedules the next (ADR 0121).
+    SystemTick { key: crate::system::Key },
+    /// A value of the thread of `kachel/system` (ADR 0121, #344): the cells that show the measurement get it when it is new.
+    System { key: crate::system::Key, value: crate::system::Value },
     /// A scripted event of the fake brightness happens (`events` of its file, ADR 0114): the listing it leaves is written.
     BrightnessFake { event: crate::brightness::FakeEvent },
     /// The kernel's socket of `kachel/brightness` has something to read (a backlight event, ADR 0114). It is not a timer.
     Brightness,
+    /// A worker of an external monitor of `kachel/brightness` answered (ADR 0114 as amended for M17, #350).
+    Monitor(crate::brightness::monitors::Reply),
+    /// The timer of a fake monitor of `kachel/brightness` is due: its job is done (#350, on the timers of the loop, no thread).
+    MonitorTick { id: u64 },
+    /// The scan of the external monitors is due: the DRM events of one second are joined into it.
+    MonitorScan,
+    /// Callers of `set` of external monitors are answered (a set that could not wait for its monitor).
+    MonitorAnswers(Vec<crate::brightness::monitors::Answered>),
     /// The timer of the idle watch of `ms` (ADR 0118): the user is idle for it when it is due. It is not a source's timer.
     IdleTimer { ms: u64 },
     /// A scripted input of the fake idle happens (`input_ms` of its file, #311): every watch is active again.
     IdleInput,
     /// A report of the idle thread of a display (ADR 0118): a watch changed, or nothing can be told. It is not a timer.
     IdleReport { report: crate::idle::Report },
+    /// A scripted event of the fake nightlight happens (`events` of its file, ADR 0121): the values it changes are written.
+    NightlightFake { event: crate::nightlight::FakeEvent },
+    /// A report of the gamma thread of `kachel/nightlight` (ADR 0121): the problem changed. It is not a timer.
+    NightlightReport { report: crate::nightlight::Report },
     /// A scripted event of the fake clipboard happens (`events` of its file, ADR 0115): the copy is recorded.
     ClipboardFake { event: crate::clipboard::FakeEvent },
     /// The answer of a check of `kachel lock` comes (ADR 0117): it is applied, and `callback` runs as a handler with it.
@@ -246,8 +269,8 @@ pub(crate) enum Action {
     Host { name: &'static str, callback: Rc<dyn Fn()> },
 }
 
-/// An open process (SPEC 9.3): a one-shot `run` source, an action with a callback, or a `lines` source. `child` is the pid
-/// of the running child; it is None while the process waits for its restart.
+/// An open process (SPEC 9.3): a one-shot `run` source, an action with a callback, a `lines` source, or a conversation with
+/// polkit's helper (ADR 0121). `child` is the pid of the running child; it is None while the process waits for its restart.
 pub(crate) struct ProcEntry {
     kind: ProcKind,
     spec: Spec,
@@ -258,6 +281,22 @@ pub(crate) struct ProcEntry {
     backoff: i64,
 }
 
+impl Drop for ProcEntry {
+    /// A process that is dropped is closed: its waiting worker is freed, a conversation's socket is shut, and its child is
+    /// terminated (the worker reaps it). A reload or the end of the run drops every entry this way.
+    fn drop(&mut self) {
+        if let ProcKind::Lines { credits, .. } | ProcKind::Talk { credits, .. } = &self.kind {
+            credits.close();
+        }
+        if let ProcKind::Talk { socket: Some(socket), .. } = &self.kind {
+            let _ = socket.shutdown(std::net::Shutdown::Both);
+        }
+        if let Some(running) = &self.child {
+            running.terminate();
+        }
+    }
+}
+
 pub(crate) enum ProcKind {
     /// `proc.run`: the cell holds `Pending`, then `Done(result)`.
     Run { cell: NodeId },
@@ -265,6 +304,9 @@ pub(crate) enum ProcKind {
     Spawn { callback: Owned, span: Span },
     /// `proc.lines`: the cell holds the last `keep` lines, which are kept in `lines`. `credits` limits the lines waiting in the loop.
     Lines { cell: NodeId, keep: usize, lines: VecDeque<Arc<str>>, credits: Credits },
+    /// A conversation with polkit's helper (`kachel/polkit`, ADR 0121): each line of the helper calls `callback` with its tag
+    /// and text, then `END` with the status. `writes` takes the answers; `socket` is kept to shut a socket helper.
+    Talk { callback: Owned, span: Span, credits: Credits, writes: WriteSender<Vec<u8>>, socket: Option<UnixStream> },
 }
 
 impl ProcKind {
@@ -272,7 +314,7 @@ impl ProcKind {
     fn cell(&self) -> Option<NodeId> {
         match self {
             ProcKind::Run { cell } | ProcKind::Lines { cell, .. } => Some(*cell),
-            ProcKind::Spawn { .. } => None,
+            ProcKind::Spawn { .. } | ProcKind::Talk { .. } => None,
         }
     }
 }
@@ -319,12 +361,16 @@ pub(crate) struct Sched {
     pub(crate) audio: crate::audio::Service,
     /// The service of `kachel/brightness` (ADR 0114, #291): its backend, the open sets, and the cells that show the listing.
     pub(crate) brightness: crate::brightness::Service,
+    /// The service of `kachel/system` (ADR 0121, #344): its backend, the measurements, and the cells that show them.
+    pub(crate) system: crate::system::Service,
     /// The service of `kachel/clipboard` (ADR 0115, #292): its backend, the history, and the cells that show it.
     pub(crate) clipboard: crate::clipboard::Service,
     /// The service of `kachel/idle` (ADR 0118, #311): its backend and the watches with their cells.
     pub(crate) idle: crate::idle::Service,
     /// Whether the carried watches are to be swept after the first iteration of the run (see `idle_sweep`).
     pub(crate) idle_sweep_pending: bool,
+    /// The service of `kachel/nightlight` (ADR 0121, #347): its backend, the wanted temperature and the cells that show them.
+    pub(crate) nightlight: crate::nightlight::Service,
     /// The service of `kachel lock` (ADR 0117, #307): its checker, the check in progress, and the answers.
     pub(crate) lock: crate::lock::Service,
     /// The service of `std/http` (ADR 0125, #342): its fake, if the run has one.
@@ -477,6 +523,15 @@ impl Sched {
                 }
             })
             .expect("the event loop accepts the channel of the idle reports");
+        let (nightlight_reports, made_nightlight) = channel::channel::<crate::nightlight::Report>();
+        let posted = Rc::clone(&queue);
+        handle
+            .insert_source(made_nightlight, move |event, _, _| {
+                if let channel::Event::Msg(report) = event {
+                    posted.borrow_mut().push_back((None, Action::NightlightReport { report }));
+                }
+            })
+            .expect("the event loop accepts the channel of the nightlight reports");
         let (colors, chosen) = channel::channel::<(u64, PictureOutcome)>();
         let posted = Rc::clone(&queue);
         handle
@@ -504,6 +559,15 @@ impl Sched {
                 }
             })
             .expect("the event loop accepts the channel of the programs");
+        let (system_answers, answered_system) = channel::channel::<(crate::system::Key, crate::system::Value)>();
+        let posted = Rc::clone(&queue);
+        handle
+            .insert_source(answered_system, move |event, _, _| {
+                if let channel::Event::Msg((key, value)) = event {
+                    posted.borrow_mut().push_back((None, Action::System { key, value }));
+                }
+            })
+            .expect("the event loop accepts the channel of the system");
         let (audio_listings, answered_audio) = channel::channel::<crate::audio::Listing>();
         let posted = Rc::clone(&queue);
         handle
@@ -513,6 +577,31 @@ impl Sched {
                 }
             })
             .expect("the event loop accepts the channel of the audio");
+        let (monitor_replies, answered_monitors) = channel::channel::<crate::brightness::monitors::Reply>();
+        let posted = Rc::clone(&queue);
+        handle
+            .insert_source(answered_monitors, move |event, _, _| {
+                if let channel::Event::Msg(reply) = event {
+                    posted.borrow_mut().push_back((None, Action::Monitor(reply)));
+                }
+            })
+            .expect("the event loop accepts the channel of the external monitors");
+        // The workers of the external monitors send through this sink (a mutex makes it shareable between threads).
+        let monitor_replies = std::sync::Mutex::new(monitor_replies);
+        let monitor_sink = crate::brightness::monitors::Sink(Arc::new(move |reply| {
+            if let Ok(tx) = monitor_replies.lock() {
+                let _ = tx.send(reply);
+            }
+        }));
+        let (spectrum_frames, answered_spectrum) = channel::channel::<crate::audio::SpectrumFrame>();
+        let posted = Rc::clone(&queue);
+        handle
+            .insert_source(answered_spectrum, move |event, _, _| {
+                if let channel::Event::Msg(frame) = event {
+                    posted.borrow_mut().push_back((None, Action::Spectrum(frame)));
+                }
+            })
+            .expect("the event loop accepts the channel of the spectrum");
         let (cover_answers, answered_covers) = channel::channel::<covers::Answer>();
         let posted = Rc::clone(&queue);
         handle
@@ -599,11 +688,21 @@ impl Sched {
                     crate::icons::headless(),
                 )
             },
-            audio: crate::audio::Service::new(audio_listings, crate::icons::headless()),
-            brightness: crate::brightness::Service::new(),
+            audio: {
+                let mut audio = crate::audio::Service::new(audio_listings, crate::icons::headless());
+                audio.set_spectrum_sender(spectrum_frames);
+                audio
+            },
+            brightness: {
+                let mut service = crate::brightness::Service::new();
+                service.set_sink(monitor_sink);
+                service
+            },
+            system: crate::system::Service::new(system_answers),
             clipboard: crate::clipboard::Service::new(clipboard_previews, clipboard_reports),
             idle: crate::idle::Service::with_reports(idle_reports),
             idle_sweep_pending: false,
+            nightlight: crate::nightlight::Service::with_reports(nightlight_reports),
             lock: crate::lock::Service::default(),
             http: crate::http::Service::new(http_answers, crate::http::real_runner()),
             dbus_ready: false,
@@ -639,11 +738,27 @@ impl Sched {
         self.scripted_due.insert(id, due);
     }
 
+    /// Schedules an event of the fake system's script, and remembers its due time (see `scripted_due`).
+    pub(crate) fn schedule_system(&mut self, event: crate::system::FakeEvent) {
+        let due = self.now_ms().saturating_add(event.after_ms.max(0));
+        let delay = event.after_ms;
+        let id = self.schedule(delay, Action::SystemFake { event });
+        self.scripted_due.insert(id, due);
+    }
+
     /// Schedules an event of the fake brightness's script, and remembers its due time (see `scripted_due`).
     pub(crate) fn schedule_brightness(&mut self, event: crate::brightness::FakeEvent) {
         let due = self.now_ms().saturating_add(event.after_ms.max(0));
         let delay = event.after_ms;
         let id = self.schedule(delay, Action::BrightnessFake { event });
+        self.scripted_due.insert(id, due);
+    }
+
+    /// Schedules an event of the fake nightlight's script, and remembers its due time (see `scripted_due`).
+    pub(crate) fn schedule_nightlight(&mut self, event: crate::nightlight::FakeEvent) {
+        let due = self.now_ms().saturating_add(event.after_ms.max(0));
+        let delay = event.after_ms;
+        let id = self.schedule(delay, Action::NightlightFake { event });
         self.scripted_due.insert(id, due);
     }
 
@@ -706,7 +821,9 @@ impl Sched {
     /// Starts `kachel/brightness` at its first use (ADR 0114): the displays are read, and the kernel's socket is watched by the
     /// loop. Its readable events queue `Action::Brightness`, which reads the socket. Nothing is started again.
     pub(crate) fn brightness_start(&mut self) {
-        let Some(fd) = self.brightness.ensure_started() else {
+        let fd = self.brightness.ensure_started();
+        self.schedule_monitor_ticks();
+        let Some(fd) = fd else {
             return;
         };
         let queue = Rc::clone(&self.queue);
@@ -715,6 +832,14 @@ impl Sched {
             queue.borrow_mut().push_back((None, Action::Brightness));
             Ok(calloop::PostAction::Continue)
         });
+    }
+
+    /// Schedules the timers that the fake monitors of `kachel/brightness` need: a job is done when its timer is due (ADR 0114 as
+    /// amended for M17). A timer of a monitor that has left does nothing.
+    pub(crate) fn schedule_monitor_ticks(&mut self) {
+        for (delay, id) in self.brightness.take_ticks() {
+            self.schedule(delay.max(0), Action::MonitorTick { id });
+        }
     }
 
     /// Schedules a scripted event of the fake niri, and remembers its due time (see `scripted_due`).
@@ -1031,7 +1156,9 @@ impl Sched {
     /// events are still to come, so the loop waits for them. A connected niri counts too while the run is kept alive
     /// (ADR 0029).
     fn busy(&self) -> bool {
-        self.procs.values().any(|p| p.child.is_some())
+        // A conversation with polkit's helper waits for the user, not the other way round: a fake clock that waited for its
+        // next line would also stop the inspector that gives the answer.
+        self.procs.values().any(|p| p.child.is_some() && !matches!(p.kind, ProcKind::Talk { .. }))
             || self.pictures.busy()
             || self.clipboard.busy()
             || self.niri_inflight > 0
@@ -1089,6 +1216,55 @@ impl Sched {
         id
     }
 
+    /// Opens a conversation with polkit's helper (ADR 0121): `initial` is written first (the lines of the socket, or the
+    /// cookie for a program), and the helper's lines call `callback` on the loop. Returns its id.
+    pub(crate) fn open_talk(&mut self, callback: Owned, span: Span, pipe: talk::Pipe, initial: Vec<Vec<u8>>) -> u64 {
+        let id = self.next_proc;
+        self.next_proc += 1;
+        let (tx_writes, rx_writes) = writes::channel::<Vec<u8>>();
+        for line in initial {
+            let _ = tx_writes.send(line);
+        }
+        let credits = Credits::new(process::LINE_CAPACITY);
+        let reaped = Arc::new(AtomicBool::new(false));
+        let (child, socket) = match &pipe {
+            talk::Pipe::Process(child) => (Some(Running { pid: child.id(), reaped: Arc::clone(&reaped) }), None),
+            talk::Pipe::Socket(stream) => (None, stream.try_clone().ok()),
+        };
+        let spec = Spec { argv: Vec::new(), stdin: String::new(), env: Vec::new(), cwd: None };
+        let kind = ProcKind::Talk { callback, span, credits: credits.clone(), writes: tx_writes, socket };
+        let started = self.now_ms();
+        self.procs.insert(id, ProcEntry { kind, spec, child, started, backoff: BACKOFF_MIN });
+        talk::supervise(pipe, rx_writes, credits, reaped, id, self.tx.clone());
+        id
+    }
+
+    /// Writes `bytes` to the helper of conversation `id`. False when there is no such conversation (or its helper has gone).
+    pub(crate) fn send_talk(&self, id: u64, mut bytes: Vec<u8>) -> bool {
+        match self.procs.get(&id).map(|entry| &entry.kind) {
+            Some(ProcKind::Talk { writes, .. }) => match writes.send(bytes) {
+                Ok(()) => true,
+                Err(mut refused) => {
+                    talk::wipe(&mut refused.0);
+                    false
+                }
+            },
+            _ => {
+                talk::wipe(&mut bytes);
+                false
+            }
+        }
+    }
+
+    /// Ends conversation `id`: its helper is terminated and reaped by its worker. Ending one that is gone changes nothing.
+    pub(crate) fn stop_talk(&mut self, id: u64) {
+        if let Some(entry) = self.procs.get(&id) {
+            if matches!(entry.kind, ProcKind::Talk { .. }) {
+                self.procs.remove(&id);
+            }
+        }
+    }
+
     /// Starts the child of process `id`. A start that fails is queued as `Done(Err)`, like an exit.
     fn launch(&mut self, id: u64) {
         let now = self.now_ms();
@@ -1120,6 +1296,9 @@ impl Sched {
         self.apps.release(cells);
         self.audio.release(cells);
         self.brightness.release(cells);
+        let ended = self.system.release(cells);
+        self.cancel_where(|action| matches!(action, Action::SystemTick { key } if ended.contains(key)));
+        self.nightlight.release(cells);
         self.clipboard.release(cells);
         let ended = self.idle.release(cells);
         self.cancel_where(|action| matches!(action, Action::IdleTimer { ms } if ended.contains(ms)));
@@ -1265,12 +1444,20 @@ pub struct ServiceFakes {
     pub idle_watches: Vec<crate::idle::Watch>,
     /// `--real` idle of a display: the compositor's idle notifications, when no `--fake idle=FILE` answers.
     pub real_idle: bool,
+    /// The backend and the wanted temperature of `kachel/nightlight` (ADR 0121): `--fake nightlight=FILE`, or the thread of a reload.
+    pub nightlight: crate::nightlight::Carried,
+    /// `--real nightlight`: the gamma controls of the displays, from the first set on.
+    pub real_nightlight: bool,
     /// The checker of `kachel lock` (ADR 0117, #307): `--fake lock=FILE`. None outside the lock.
     pub lock: Option<crate::lock::Fake>,
     /// The answers of `std/http` (ADR 0125, #342): `--fake http=FILE`.
     pub http: Option<crate::http::FakeHttp>,
     /// `std/http` may reach the internet: a run that is not headless and has no fake (ADR 0125).
     pub real_http: bool,
+    /// The backend of `kachel/system` (ADR 0121, #344): the fake of `--fake system=FILE`, or none.
+    pub system: crate::system::Backend,
+    /// A run that connects to the real services: the thread reads `/proc` at the first use of the package.
+    pub real_system: bool,
 }
 
 impl From<Option<FakeNiri>> for ServiceFakes {
@@ -1390,6 +1577,30 @@ impl<'a> Runtime<'a> {
             _ => Vec::new(),
         };
         sched.brightness.set_backend(brightness);
+        let mut system = fakes.system;
+        if matches!(system, crate::system::Backend::None) && fakes.real_system {
+            system = crate::system::Backend::Real(crate::system::Real::new());
+        }
+        let system_events = match &mut system {
+            crate::system::Backend::Fake(fake) => std::mem::take(&mut fake.events),
+            _ => Vec::new(),
+        };
+        sched.system.set_backend(system);
+        // `kachel/nightlight` (ADR 0121, #347): the thread, or the fake, is kept from a reload. A carried night light is given
+        // back at once unless the loaded program uses the package (static, as `uses_clipboard`).
+        let mut nightlight = fakes.nightlight;
+        if matches!(nightlight.backend, crate::nightlight::Backend::None) && fakes.real_nightlight {
+            nightlight.backend = crate::nightlight::Backend::Real(crate::nightlight::Real::new());
+        }
+        let nightlight_events = match &mut nightlight.backend {
+            crate::nightlight::Backend::Fake(fake) => std::mem::take(&mut fake.events),
+            _ => Vec::new(),
+        };
+        let nightlight_used = program.uses_nightlight();
+        sched.nightlight.start(nightlight);
+        if !nightlight_used {
+            sched.nightlight.off();
+        }
         // The history of `kachel/clipboard` starts with the program's use of the package (ADR 0115): a fake's entries are
         // recorded in their order when the run starts, and its events are scheduled.
         let uses_clipboard = program.uses_clipboard();
@@ -1447,6 +1658,12 @@ impl<'a> Runtime<'a> {
         }
         for event in brightness_events {
             sched.schedule_brightness(event);
+        }
+        for event in system_events {
+            sched.schedule_system(event);
+        }
+        for event in nightlight_events {
+            sched.schedule_nightlight(event);
         }
         for event in clipboard_events {
             sched.schedule_clipboard(event);
@@ -1841,6 +2058,45 @@ impl<'a> Runtime<'a> {
             })
             .collect();
         let brightness = sched.brightness.carry(brightness_events);
+        let mut waiting: Vec<(i64, crate::system::FakeEvent)> = sched
+            .scripted_due
+            .iter()
+            .filter(|(id, _)| sched.pending.contains_key(id))
+            .filter_map(|(id, due)| match &sched.pending[id].action {
+                Action::SystemFake { event } => Some((*due, event.clone())),
+                _ => None,
+            })
+            .collect();
+        waiting.sort_by_key(|(due, _)| *due);
+        let system_events = waiting
+            .into_iter()
+            .map(|(due, mut event)| {
+                event.after_ms = (due - now).max(0);
+                event
+            })
+            .collect();
+        let system = sched.system.carry(system_events);
+        let mut waiting: Vec<(i64, crate::nightlight::FakeEvent)> = sched
+            .scripted_due
+            .iter()
+            .filter(|(id, _)| sched.pending.contains_key(id))
+            .filter_map(|(id, due)| match &sched.pending[id].action {
+                Action::NightlightFake { event } => Some((*due, event.clone())),
+                _ => None,
+            })
+            .collect();
+        waiting.sort_by_key(|(due, _)| *due);
+        let nightlight_waiting: Vec<crate::nightlight::FakeEvent> = waiting
+            .into_iter()
+            .map(|(due, mut event)| {
+                event.after_ms = (due - now).max(0);
+                event
+            })
+            .collect();
+        let mut nightlight = sched.nightlight.carry();
+        if let crate::nightlight::Backend::Fake(fake) = &mut nightlight.backend {
+            fake.events = nightlight_waiting;
+        }
         let mut waiting: Vec<(i64, crate::clipboard::FakeEvent)> = sched
             .scripted_due
             .iter()
@@ -1891,6 +2147,10 @@ impl<'a> Runtime<'a> {
                 real_audio: false,
                 brightness,
                 real_brightness: false,
+                system,
+                real_system: false,
+                nightlight,
+                real_nightlight: false,
                 clipboard,
                 real_clipboard: false,
                 clipboard_history,
@@ -1914,6 +2174,10 @@ impl<'a> Runtime<'a> {
             "dbus" => sched.dbus.fake_log(),
             "audio" => sched.audio.fake_log(),
             "brightness" => sched.brightness.fake_log(),
+            "nightlight" => match sched.nightlight.backend() {
+                crate::nightlight::Backend::Fake(_) => Some(sched.nightlight.fake_log().to_vec()),
+                _ => None,
+            },
             "clipboard" => sched.clipboard.fake_log(),
             "lock" => sched.lock.fake_log(),
             _ => None,
@@ -2377,7 +2641,9 @@ impl<'a> Runtime<'a> {
                     if let Some(listing) = listing {
                         self.audio_answer(listing);
                     }
+                    self.spectrum_fake_answer();
                 }
+                Action::Spectrum(frame) => self.spectrum_answer(frame),
                 Action::DbusUpdate { id, update } => self.dbus_update(id, update),
                 Action::DbusCalled { bus, token, call } => self.dbus_called(bus, token, call),
                 Action::DbusUnreachable { bus, message } => {
@@ -2408,18 +2674,100 @@ impl<'a> Runtime<'a> {
                     let latest = self.sched.borrow().audio.latest();
                     self.audio_answer(latest);
                 }
+                Action::SystemFake { event } => {
+                    self.sched.borrow_mut().system.fake_event(&event);
+                }
+                Action::SystemTick { key } => {
+                    let tick = self.sched.borrow_mut().system.fake_tick(key);
+                    if let Some(tick) = tick {
+                        if let Some((cells, value)) = tick.changed {
+                            let owned = crate::services::system_value(&value);
+                            for cell in cells {
+                                self.session.write(cell, owned.clone());
+                            }
+                        }
+                        self.sched.borrow_mut().schedule(tick.delay, Action::SystemTick { key });
+                    }
+                }
+                Action::System { key, value } => {
+                    let cells = self.sched.borrow_mut().system.answer(key, value.clone());
+                    let owned = crate::services::system_value(&value);
+                    for cell in cells {
+                        self.session.write(cell, owned.clone());
+                    }
+                }
                 Action::BrightnessFake { event } => {
-                    let changed = self.sched.borrow_mut().brightness.fake_event(&event);
+                    let (changed, answered) = self.sched.borrow_mut().brightness.fake_event(&event);
                     if let Some(listing) = changed {
                         self.brightness_answer(listing);
                     }
+                    self.monitor_answers(answered);
+                    self.sched.borrow_mut().schedule_monitor_ticks();
+                }
+                Action::NightlightFake { event } => {
+                    let changes = {
+                        let mut sched = self.sched.borrow_mut();
+                        sched.nightlight.fake_event(&event);
+                        sched.nightlight.changes()
+                    };
+                    self.nightlight_answer(changes);
+                }
+                Action::NightlightReport { report } => {
+                    let changes = {
+                        let mut sched = self.sched.borrow_mut();
+                        sched.nightlight.report(report);
+                        sched.nightlight.changes()
+                    };
+                    self.nightlight_answer(changes);
                 }
                 Action::Brightness => {
-                    let changed = self.sched.borrow_mut().brightness.on_wake();
+                    let (changed, scan) = self.sched.borrow_mut().brightness.on_wake();
                     if let Some(listing) = changed {
                         self.brightness_answer(listing);
                     }
+                    if scan {
+                        self.brightness_scan_soon();
+                    }
                 }
+                // A worker of an external monitor answered: its callers are answered, and the listing is written.
+                Action::Monitor(reply) => {
+                    let (answered, changed) = {
+                        let mut sched = self.sched.borrow_mut();
+                        let answered = sched.brightness.reply(reply);
+                        (answered, sched.brightness.refresh())
+                    };
+                    if let Some(listing) = changed {
+                        self.brightness_answer(listing);
+                    }
+                    self.monitor_answers(answered);
+                    self.sched.borrow_mut().schedule_monitor_ticks();
+                }
+                Action::MonitorTick { id } => {
+                    let (answered, changed) = {
+                        let mut sched = self.sched.borrow_mut();
+                        let answered = sched.brightness.tick(id);
+                        (answered, sched.brightness.refresh())
+                    };
+                    if let Some(listing) = changed {
+                        self.brightness_answer(listing);
+                    }
+                    self.monitor_answers(answered);
+                    self.sched.borrow_mut().schedule_monitor_ticks();
+                }
+                // The join of the DRM events (one second, ADR 0114 as amended for M17): the monitors are read again.
+                Action::MonitorScan => {
+                    let (answered, changed) = {
+                        let mut sched = self.sched.borrow_mut();
+                        let answered = sched.brightness.scan_due();
+                        (answered, sched.brightness.refresh())
+                    };
+                    if let Some(listing) = changed {
+                        self.brightness_answer(listing);
+                    }
+                    self.monitor_answers(answered);
+                    self.sched.borrow_mut().schedule_monitor_ticks();
+                }
+                Action::MonitorAnswers(answered) => self.monitor_answers(answered),
                 Action::LockWake => {
                     let polled = self.sched.borrow_mut().lock.poll();
                     if let Some((callback, span)) = polled {
@@ -2619,6 +2967,52 @@ impl<'a> Runtime<'a> {
         }
     }
 
+    /// The values of `kachel/nightlight` changed: the cells that show them get the new values (ADR 0121).
+    fn nightlight_answer(&mut self, changes: Vec<(NodeId, crate::nightlight::Change)>) {
+        for (cell, change) in changes {
+            self.session.write(cell, crate::services::nightlight_change_value(&change));
+        }
+    }
+
+    /// Runs the callbacks of the answered sets of external monitors: `(tag, code, text)`, as `finish` of the package reads them.
+    fn monitor_answers(&mut self, answered: Vec<crate::brightness::monitors::Answered>) {
+        for answer in answered {
+            let args = vec![
+                crate::words::owned_int(answer.tag),
+                crate::words::owned_int(answer.code),
+                crate::words::owned_str(&answer.text),
+            ];
+            let span = answer.caller.span;
+            if let Err(panic) = self.session.call_closure(ROOT_OWNER, &answer.caller.callback, args, span) {
+                self.sched.borrow_mut().panics.push(panic);
+            }
+        }
+    }
+
+    /// A DRM event: the scan runs one second later, unless one is already due (the events of one second are joined).
+    fn brightness_scan_soon(&mut self) {
+        let due = self.sched.borrow_mut().brightness.want_scan();
+        if due {
+            self.sched.borrow_mut().schedule(1000, Action::MonitorScan);
+        }
+    }
+
+    /// A frame of the spectrum: every cell that shows its reader gets the values (#355).
+    fn spectrum_answer(&mut self, frame: crate::audio::SpectrumFrame) {
+        let cells = self.sched.borrow().audio.spectrum_cells_of(frame.key);
+        for cell in cells {
+            self.session.write(cell, crate::services::spectrum_value(&frame.values));
+        }
+    }
+
+    /// After a scripted event of the fake: the cells that show its spectrum get the values of its tones now (#355).
+    fn spectrum_fake_answer(&mut self) {
+        let cells = self.sched.borrow().audio.fake_spectrum();
+        for (cell, values) in cells {
+            self.session.write(cell, crate::services::spectrum_value(&values));
+        }
+    }
+
     /// A new listing of `kachel/brightness`: every cell that shows the displays gets it (ADR 0114).
     fn brightness_answer(&mut self, displays: Vec<crate::brightness::Display>) {
         let cells = self.sched.borrow().brightness.cells().to_vec();
@@ -2666,6 +3060,14 @@ impl<'a> Runtime<'a> {
         };
         match event {
             ProcEvent::Line(line) => {
+                if let ProcKind::Talk { callback, span, credits, .. } = &entry.kind {
+                    let (callback, span) = (callback.clone(), *span);
+                    credits.give();
+                    drop(sched);
+                    let (tag, text) = talk::parse(&line);
+                    self.call_talk(&callback, span, tag, &text);
+                    return;
+                }
                 let ProcKind::Lines { cell, keep, lines, credits } = &mut entry.kind else {
                     return;
                 };
@@ -2684,6 +3086,13 @@ impl<'a> Runtime<'a> {
             ProcEvent::Done(outcome) => {
                 entry.child = None;
                 match &entry.kind {
+                    ProcKind::Talk { callback, span, .. } => {
+                        let (callback, span) = (callback.clone(), *span);
+                        sched.procs.remove(&id);
+                        drop(sched);
+                        let status = outcome.map_or(-1, |out| out.status);
+                        self.call_talk(&callback, span, "END", &status.to_string());
+                    }
                     ProcKind::Run { cell } => {
                         let cell = *cell;
                         sched.procs.remove(&id);
@@ -2710,6 +3119,15 @@ impl<'a> Runtime<'a> {
                     }
                 }
             }
+        }
+    }
+
+    /// Calls the callback of a conversation with polkit's helper with a tag and a text (ADR 0121). A panic of the callback
+    /// is kept like the one of a `proc.spawn` callback.
+    fn call_talk(&mut self, callback: &Owned, span: Span, tag: &str, text: &str) {
+        let args = vec![crate::words::owned_str(tag), crate::words::owned_str(text)];
+        if let Err(panic) = self.session.call_closure(ROOT_OWNER, callback, args, span) {
+            self.sched.borrow_mut().panics.push(panic);
         }
     }
 

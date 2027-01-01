@@ -957,15 +957,43 @@ Integration branch `m16-system-services`, one ticket after another.
 - The tickets of M17 are #337 (M17-01) and #338 to #356 (M17-02 to M17-20), sub-issues of #334 with native "blocked by" dependencies.
 - M17 in progress:
   - #342 is done (branch `m17-342`, ADR 0125 "Built (#342)"): `std/http` with `get` over `https`, the worker pool, the owners of requests, the fake `--fake http=FILE` (answers in turn), the inspector `http.requests`, the guide `docs/guides/http.md` with the weather program, and the sample bar's weather under the calendar (`examples/bar/weather.kl`, setting `weather` in the file).
+  - #352 is done (branch `m17-352`, ADR 0121 "Built (#352)", proposed): `kachel/polkit` asks for the account when several may answer (`users`, `choose`), and its `step` is a hidden password, a shown code, or a wait with the helper's text (a fingerprint, no field); errors and notes of the helper are shown. Guide `docs/guides/polkit.md`; the stand-in tests `tests/polkit.rs` and golden `inspect/polkit` on both backends. Not checked on real hardware: a real fingerprint reader, the real helper.
   - #337 is done (branch `m17-337`, ADR 0110 "Measured in #337", proposed): a bigger standard library costs the start no time any more. The built-in packages are
     checked side by side, a run leaves out the texts of the queries and lowers only what it reaches, once, and equal types are one value. First frame of the
     sample bar 296 ms (end of M16 477, M15 284), reload 152 ms (270, 200), at rest 173 MB (204, 164). A new built-in package that the program does not import
     costs nothing.
   - #338 is done (branch `m17-338`): the clock follows the zone of the system (ADR 0025, "Built (#338)"): without `TZ` the zone of `/etc/localtime` is used, and a change of it reaches every shown time while the run goes on. `TZ` comes first; the guide `docs/guides/services.md` says how it is now.
+  - #353 is done (branch `m17-353`): `kachel/region` reads and changes the time zone and the network time (systemd's `timedate1`), and reads the language and the formats (`locale1`); a zone that the NixOS configuration sets is `Fixed` without a call (ADR 0121, "Built (#353)"). The guide is `docs/guides/region.md`, the sample bar shows the zone in the clock's date tooltip. Not checked on real hardware: a real zone change, a real polkit question, a real NixOS refusal text.
+  - #344 is done (branch `m17-344`, ADR 0121 "Built (#344)", proposed): `kachel/system` is built in: `cpu(every)` and `memory(every)` are sources, measured
+    on a thread of their own only while a reader is there. The control panel shows "CPU … RAM …" beside the Sound heading. Guide `docs/guides/system.md`;
+    golden `inspect/system` on both backends. Measured: 50 ms of CPU in 30 s with a reader at one second, none without one.
+  - #345 is done (branch `m17-345`, ADR 0121 "Built (#345)", proposed): `kachel/system` adds `graphics`, `temperatures`, `fans`, `traffic` and `disks`, each a source
+    measured only while it is read (the disks on a thread of their own, with a one-second limit per reading). The control panel shows "GPU … disk …" beside the load. Guide `docs/guides/system.md`;
+    golden `inspect/system` (both backends) and the unit tests of `system::{graphics,sensors,traffic,disks}`.
+  - #350 is done (branch `m17-350`, on `m17-349`): `kachel/brightness` lists the external monitors over DDC/CI as `ddc:CONNECTOR` (ADR 0114, "Built (#350)"):
+    the protocol in `brightness/ddc.rs`, one worker per real monitor (a thread) and fake timers on the event loop in `brightness/monitors.rs`, writes joined to the
+    latest value, `external()` with `Unknown`, `Ready`, `NoBus` and `NoAccess`, and the sample bar's control panel acts on the display of the focused output. Golden
+    `inspect/brightness_external` (quick, slow and silent fake monitors, an unplug with an open set, both backends), `inspect/bar_control_external` (the panel's line on
+    `ddc:DP-1`), `run/brightness_external_nobus`, `run/brightness_external_unknown`; the unit tests of `ddc.rs`, `monitors.rs` and `uevent.rs`. Not checked on real
+    hardware: a DDC monitor, the rights of `/dev/i2c-*`, a slow real monitor. The guide is `docs/guides/brightness.md`, "External monitors".
   - #349 is done (branch `m17-349`): `kachel/brightness` gives the callback of `set` a `Problem` with a `Kind` (ADR 0121), and a display names its niri
     output in `output` (ADR 0114, amended for M17). The sample bar's control panel names the output in the brightness heading when there are two displays.
     ADR 0114 "Built (#349)", proposed. Golden `inspect/brightness` (kinds and outputs) and `inspect/bar_control` (the heading); `crates/kachel-cli/tests/brightness.rs`;
     the unit tests of `sysfs.rs`. Not checked on real hardware: the output of the user's panel and of the desktop's backlights. The guide is `docs/guides/brightness.md`.
+  - #347 is done (branch `m17-347`, ADR 0121 "Built (#347)", proposed): `kachel/nightlight` sets the colour temperature of the displays
+    through `zwlr-gamma-control-unstable-v1`: `set(kelvin, over)` glides, `off()` gives the colours back at once, and `temperature()` and
+    `problem()` (Missing, Taken) show the state. A monitor that is plugged in later gets it; a reload keeps it. Golden `inspect/nightlight`,
+    `inspect/nightlight_no_fake`, `inspect/nightlight_reload`, `inspect/bar_nightlight` on both backends. Checked on nested niri (no manager: Missing)
+    and sway (manager offered, the headless output refused it: Taken). Not checked on a real display: the colours, the glide, a reload on a real display.
+    The guide is `docs/guides/nightlight.md`.
+  - #351 is done (branch `m17-351`): `kachel/polkit` is built in (ADR 0121, "Built (#351)", proposed): the agent of polkit for the session, the question with
+    its program and user, a live conversation with polkit's helper (the socket where it exists, else `polkit-agent-helper-1`), a wrong password that can be
+    tried again, a cancel that reaches polkit, questions in order, `OtherAgent` without a push, and a hot reload or a lost polkit that end the questions. The
+    sample bar has the dialog (`examples/bar/polkit.kl`). Guide `docs/guides/polkit.md`; golden `inspect/polkit`; `crates/kachel-cli/tests/polkit.rs`. Not
+    checked on a real polkit or helper. Next: #352 (accounts and more steps).
+  - #355 (branch `m17-355`): `kachel/audio` gives the spectrum of the default output, `spectrum(bands, rate)` (ADR 0113, "Built (#355): the spectrum"):
+    measured only while a program reads it, and read by the sample bar's sound panel while it is open. Golden `inspect/audio_spectrum`; PipeWire tests
+    in `crates/kachel-ir/tests/audio_pipewire.rs`. Measured cost about 0.8 % of one core with 24 bands at 30 a second (headless, one run, alone).
 - Next: the other tickets of M17; #356 (acceptance) is the last. M18 (#335) is still a draft for a grilling session with the user.
 - Done: #329 (branch `m16-329`): WireGuard and OpenVPN (ADR 0121 "Built (#329)", ADR 0122 "Built (#329): the secrets of a save"). `kachel/network`
   reads a WireGuard file as NetworkManager does, adds, reads and saves WireGuard connections, and imports an OpenVPN file through the service

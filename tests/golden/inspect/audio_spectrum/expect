@@ -1,0 +1,9 @@
+# The spectrum of the default output from the fake's tones. Four bands over 50 Hz to 16 kHz: the edges are about 50, 211, 894,
+# 3783 and 16000 Hz. Before the first tones every band is 0.0. A tone of 1000 Hz at 0.8 is in band 2; at 200 ms two tones make
+# band 0 the loudest of 100 Hz (0.5) and 150 Hz (0.25), and 12000 Hz (1.0) is in band 3. Without tones every band is 0.0 again.
+# `spectrum(2, 100)` has four bands: the bands are kept within 4 to 64, and the rate within 5 to 60.
+step:start #bands props.text = "0.0 0.0 0.0 0.0"
+step:start #clamped props.text = "4"
+step:after_150 #bands props.text = "0.0 0.0 0.8 0.0"
+step:after_250 #bands props.text = "0.5 0.0 0.0 1.0"
+step:after_350 #bands props.text = "0.0 0.0 0.0 0.0"

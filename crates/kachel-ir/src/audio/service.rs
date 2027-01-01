@@ -10,7 +10,7 @@ use calloop::channel::Sender;
 
 use super::fake::{FakeAudio, FakeEvent};
 use super::model::{check_route, CardsView, Route};
-use super::{Audio, Listing};
+use super::{Audio, Listing, SpectrumFrame};
 use crate::signal::NodeId;
 
 /// What a set changes (`set_raw`): a volume, a mute, or the default of the kind of the id.
@@ -44,6 +44,13 @@ pub enum Backend {
     Fake(FakeAudio),
 }
 
+/// A cell that shows the spectrum: its key in the thread (none for the fake), and its number of bands.
+struct SpectrumCell {
+    cell: NodeId,
+    key: Option<u64>,
+    bands: usize,
+}
+
 /// The package's service of one run: the backend, the sender that the listings go to, and the cells that show the listing.
 pub struct Service {
     backend: Backend,
@@ -53,6 +60,8 @@ pub struct Service {
     cells: Vec<NodeId>,
     card_cells: Vec<NodeId>,
     last_cards: Option<CardsView>,
+    spectrum_sender: Option<Sender<SpectrumFrame>>,
+    spectrum_cells: Vec<SpectrumCell>,
 }
 
 impl Service {
@@ -66,7 +75,51 @@ impl Service {
             cells: Vec::new(),
             card_cells: Vec::new(),
             last_cards: None,
+            spectrum_sender: None,
+            spectrum_cells: Vec::new(),
         }
+    }
+
+    /// Where the spectrum's frames of the thread go: the event loop reads them (#355).
+    pub fn set_spectrum_sender(&mut self, sender: Sender<SpectrumFrame>) {
+        self.spectrum_sender = Some(sender);
+    }
+
+    /// Opens a reader of the spectrum for `cell`: `bands` values, `rate` a second. The real thread sends its frames to the
+    /// event loop under the reader's key; the fake's values come from its tones now. Returns the values to show first.
+    pub fn spectrum_open(&mut self, cell: NodeId, bands: usize, rate: u32) -> Vec<f64> {
+        let key = match (&self.backend, &self.spectrum_sender) {
+            (Backend::Real(audio), Some(sender)) => Some(audio.spectrum_listen(bands, rate, sender.clone())),
+            _ => None,
+        };
+        self.spectrum_cells.push(SpectrumCell { cell, key, bands });
+        match &self.backend {
+            Backend::Fake(fake) => fake.spectrum(bands),
+            _ => vec![0.0; bands],
+        }
+    }
+
+    /// The cells that show the reader `key` of the thread.
+    pub fn spectrum_cells_of(&self, key: u64) -> Vec<NodeId> {
+        self.spectrum_cells.iter().filter(|c| c.key == Some(key)).map(|c| c.cell).collect()
+    }
+
+    /// The values of each fake spectrum cell now. Empty for the real thread and for no backend.
+    pub fn fake_spectrum(&self) -> Vec<(NodeId, Vec<f64>)> {
+        match &self.backend {
+            Backend::Fake(fake) => self.spectrum_cells.iter().map(|c| (c.cell, fake.spectrum(c.bands))).collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Ends the readers of the cells `cells` (their sources are released): the thread stops the stream when none is left.
+    pub fn release_spectrum(&mut self, cells: &[NodeId]) {
+        for cell in self.spectrum_cells.iter().filter(|c| cells.contains(&c.cell)) {
+            if let (Some(key), Backend::Real(audio)) = (cell.key, &self.backend) {
+                audio.spectrum_unlisten(key);
+            }
+        }
+        self.spectrum_cells.retain(|c| !cells.contains(&c.cell));
     }
 
     /// Chooses the backend of the run.
@@ -209,10 +262,11 @@ impl Service {
         &self.cells
     }
 
-    /// Forgets the cells that were released.
+    /// Forgets the cells that were released, and ends their spectrum readers.
     pub fn release(&mut self, cells: &[NodeId]) {
         self.cells.retain(|cell| !cells.contains(cell));
         self.card_cells.retain(|cell| !cells.contains(cell));
+        self.release_spectrum(cells);
     }
 
     /// What the next generation takes over: the thread, or the fake with its state and the `waiting` events of its script.
@@ -222,6 +276,14 @@ impl Service {
             Backend::Real(audio) => Backend::Real(audio.clone()),
             Backend::Fake(fake) => Backend::Fake(FakeAudio { events: waiting, ..fake.clone() }),
         }
+    }
+}
+
+impl Drop for Service {
+    /// The readers of a run end with it: a reload opens its own, so the thread stops a stream that nothing reads.
+    fn drop(&mut self) {
+        let cells: Vec<NodeId> = self.spectrum_cells.iter().map(|c| c.cell).collect();
+        self.release_spectrum(&cells);
     }
 }
 

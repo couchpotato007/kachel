@@ -1,0 +1,352 @@
+--- The region of the computer (ADR 0121, #353): the time zone and the network time of systemd's timedate1, and the language
+--- and the formats of its locale1. Every package of the services has the same pattern as `kachel/power`: `start()` is called
+--- once in `main`, and before it nothing is read or sent; `available()` tells whether the service answers; an action takes a
+--- callback that runs exactly once. The services are started by the bus on demand and stop when idle, so what they told is
+--- kept: leaving the bus is not "missing", and the values stay. The values are read again at `start`, after a set, and when
+--- the service says that a property changed (`PropertiesChanged`); `NTPSynchronized` sends no change signal of its own.
+--- Sets ask polkit (`interactive`), so the limit is a minute.
+
+import "kachel/dbus"
+import "std/array"
+import "std/fs"
+import "std/option"
+import "std/str"
+
+--- Why an action failed: `Missing` (the service is not there, or `start` was not called), `NotAllowed` (polkit or the
+--- permissions refuse), `TimedOut` (the answer did not come in time), `Refused` (any other answer), `Fixed` (the system fixes
+--- the value, as NixOS does with `time.timeZone`; the text gives the reason), and `Invalid` (an empty zone).
+pub enum Kind
+  Missing
+  NotAllowed
+  TimedOut
+  Refused
+  Fixed
+  Invalid
+end
+
+--- A failed action: its kind, and its text as one line, fit to show.
+pub type Problem = {kind: Kind, text: string}
+
+--- One setting of the locale (`LC_TIME`, `LC_NUMERIC`, ...) with its value, as locale1 has it (`LC_TIME=de_DE.UTF-8`).
+pub type Format = {name: string, value: string}
+
+-- Whether `start` was called. Every read and every call of the package waits for it.
+state started = false
+
+-- Whether timedate1 answered a read; it stays true while the service is idle.
+state time_known = false
+-- Whether locale1 answered a read.
+state locale_known = false
+
+-- What timedate1 says: the zone, whether the network time can be changed (CanNTP), whether it is on (NTP), and whether the
+-- clock is synchronized (NTPSynchronized).
+state zone_now = ""
+state can_ntp = false
+state ntp_on = false
+state synced = false
+
+-- The names of the zones, as ListTimezones gave them (`load_zones`).
+state zone_list: [string] = []
+
+-- The reason of the last refused zone when the system fixes it; None when it was not refused so.
+state zone_reason: Option[string] = None
+-- The reason the configuration of the system fixes the zone (NixOS writes `/etc/static/localtime.mode`); None otherwise.
+state zone_config: Option[string] = None
+
+-- What locale1 says: the language (`LANG`) and the `LC_*` values that are set.
+state language_now = ""
+state formats_now: [Format] = []
+
+--- The object of timedate1, and of locale1: the bus, the service, the object path and the interface.
+fn timedate(): dbus.Target
+  { bus = dbus.System, service = "org.freedesktop.timedate1", path = "/org/freedesktop/timedate1",
+    interface = "org.freedesktop.timedate1" }
+end
+
+fn locale(): dbus.Target
+  { bus = dbus.System, service = "org.freedesktop.locale1", path = "/org/freedesktop/locale1",
+    interface = "org.freedesktop.locale1" }
+end
+
+--- The properties interface of a target: `GetAll` and `PropertiesChanged` are asked there.
+fn props_of(t: dbus.Target): dbus.Target
+  { bus = t.bus, service = t.service, path = t.path, interface = "org.freedesktop.DBus.Properties" }
+end
+
+fn text_field(d: dbus.Value, name: string): string
+  option.unwrap_or(option.and_then(dbus.get(d, name), dbus.as_string), "")
+end
+
+fn bool_field(d: dbus.Value, name: string): bool
+  option.unwrap_or(option.and_then(dbus.get(d, name), dbus.as_bool), false)
+end
+
+--- The first line of a text (the whole text when it has none).
+fn first_line(s: string): string
+  let lines = str.split(s, "\n")
+  if len(lines) == 0 then "" else lines[0] end
+end
+
+--- Whether a refusal says that the system fixes the value: a read-only file system (the zone is a link in the store of
+--- NixOS, and timedated cannot write it), or a computer without an NTP service.
+fn fixed_message(msg: string): bool
+  let read_only = option.is_some(str.find(msg, "Read-only file system"))
+  let no_ntp = option.is_some(str.find(msg, "NTP not supported"))
+  let old_nixos = option.is_some(str.find(msg, "not supported on NixOS"))
+  read_only or no_ntp or old_nixos
+end
+
+--- The reason of a zone that the configuration of the system sets (NixOS with `time.timeZone`): the zone is the one of the
+--- configuration, and the next activation puts it back, so a change is not tried. NixOS writes `FILE.mode` beside every file of
+--- `environment.etc` that is not a plain link (nixos/modules/system/etc/etc.nix); `/etc/localtime` is one of them.
+fn config_reason(): Option[string]
+  match fs.read("/etc/static/localtime.mode")
+    Ok(_) => Some("the configuration of the system sets the zone (time.timeZone in NixOS)")
+    Err(_) => None
+  end
+end
+
+--- The kind of a failed call: the four kinds of `kachel/dbus`, and `Fixed` for a refusal that says the system fixes it.
+fn kind_of(e: dbus.Error): Kind
+  match dbus.failure(e)
+    dbus.Missing => Missing
+    dbus.NotAllowed => NotAllowed
+    dbus.TimedOut => TimedOut
+    dbus.Refused => if fixed_message(e.message) then Fixed else Refused end
+  end
+end
+
+--- The problem of a failed call: the kind, and the text `what refused: message` (the name when there is no message).
+fn problem(e: dbus.Error, what: string): Problem
+  let text = if e.message == "" then "{what} refused: {e.name}" else "{what} refused: {first_line(e.message)}" end
+  {kind = kind_of(e), text = text}
+end
+
+fn is_fixed(k: Kind): bool
+  match k
+    Fixed => true
+    _ => false
+  end
+end
+
+--- Reads the values of timedate1. A service that is not installed (Missing) makes `available` false.
+fn time_answer(res: Result[[dbus.Value], dbus.Error])
+  match res
+    Ok(values) => if len(values) == 0 then () else time_values(values[0]) end
+    Err(e) => match dbus.failure(e)
+      dbus.Missing => do time_known = false end
+      _ => do end
+    end
+  end
+end
+
+fn time_values(d: dbus.Value)
+  time_known = true
+  zone_now = text_field(d, "Timezone")
+  can_ntp = bool_field(d, "CanNTP")
+  ntp_on = bool_field(d, "NTP")
+  synced = bool_field(d, "NTPSynchronized")
+end
+
+fn read_time()
+  dbus.call(props_of(timedate()), "GetAll", [dbus.Str("org.freedesktop.timedate1")], fn(res) time_answer(res) end)
+end
+
+--- The `KEY=VALUE` of a locale entry: its key and its value (empty when there is no `=`).
+fn entry_key(s: string): string
+  let parts = str.split(s, "=")
+  if len(parts) == 0 then "" else parts[0] end
+end
+
+fn entry_value(s: string): string
+  let parts = str.split(s, "=")
+  if len(parts) < 2 then "" else parts[1] end
+end
+
+fn is_lc(name: string): bool
+  match str.find(name, "LC_")
+    Some(0) => true
+    _ => false
+  end
+end
+
+--- The language and the formats of the entries of locale1's `Locale`, from entry `i` on.
+fn locale_from(entries: [string], i: int)
+  if i < len(entries) then
+    let name = entry_key(entries[i])
+    if name == "LANG" then language_now = entry_value(entries[i]) end
+    if is_lc(name) then formats_now = array.concat(formats_now, [{name = name, value = entry_value(entries[i])}]) end
+    locale_from(entries, i + 1)
+  end
+end
+
+fn locale_values(entries: [string])
+  language_now = ""
+  formats_now = []
+  locale_from(entries, 0)
+end
+
+fn locale_answer(res: Result[[dbus.Value], dbus.Error])
+  match res
+    Ok(values) => if len(values) == 0 then () else locale_dict(values[0]) end
+    Err(e) => match dbus.failure(e)
+      dbus.Missing => do locale_known = false end
+      _ => do end
+    end
+  end
+end
+
+fn locale_dict(d: dbus.Value)
+  locale_known = true
+  locale_values(option.unwrap_or(option.and_then(dbus.get(d, "Locale"), fn(v) dbus.as_list(v, dbus.as_string) end), []))
+end
+
+fn read_locale()
+  dbus.call(props_of(locale()), "GetAll", [dbus.Str("org.freedesktop.locale1")], fn(res) locale_answer(res) end)
+end
+
+--- Whether timedate1 answered the last read, and false before `start`. Without it the zone and the network time are empty.
+pub fn available(): bool
+  if started then time_known else false end
+end
+
+--- The time zone, as `/etc/localtime` names it (`Europe/Berlin`); empty before `start` and until timedate1 answered.
+pub fn zone(): string
+  if started then zone_now else "" end
+end
+
+--- The names of the time zones that the system has, in the order the service gives them; empty until `load_zones` was answered.
+pub fn zones(): [string]
+  if started then zone_list else [] end
+end
+
+--- Whether the network time (NTP) is on.
+pub fn network_time(): bool
+  if started then ntp_on else false end
+end
+
+--- Whether the network time can be changed on this system (`CanNTP`); false when the service has no NTP unit.
+pub fn can_network_time(): bool
+  if started then can_ntp else false end
+end
+
+--- Whether the clock is synchronized with the network time (`NTPSynchronized`).
+pub fn synchronized(): bool
+  if started then synced else false end
+end
+
+--- The reason the zone is fixed by the system, once a change of it was refused that way; None otherwise.
+pub fn zone_fixed(): Option[string]
+  if started then option.or_else(zone_config, fn() zone_reason end) else None end
+end
+
+--- The language of the computer, as locale1 gives it (`de_DE.UTF-8`); empty before `start` and until locale1 answered.
+--- It cannot be set here.
+pub fn language(): string
+  if started then language_now else "" end
+end
+
+--- The formats (the `LC_*` values that are set), as locale1 gives them. They cannot be set here.
+pub fn formats(): [Format]
+  if started then formats_now else [] end
+end
+
+--- Asks timedate1 for the zones it knows. The answer replaces the list; nothing is asked before `start`.
+pub fn load_zones(): ()
+  if started then
+    dbus.call(timedate(), "ListTimezones", [], fn(res) zones_answered(res) end)
+  end
+end
+
+fn zones_answered(res: Result[[dbus.Value], dbus.Error])
+  match res
+    Ok(values) => if len(values) == 0 then () else zone_list = option.unwrap_or(dbus.as_list(values[0], dbus.as_string), []) end
+    Err(_) => ()
+  end
+end
+
+fn zone_answered(res: Result[[dbus.Value], dbus.Error], callback: fn(Result[(), Problem]) -> ())
+  match res
+    Ok(_) => do
+      zone_reason = None
+      read_time()
+      callback(Ok(()))
+    end
+    Err(e) => do
+      let p = problem(e, "time zone")
+      if is_fixed(p.kind) then zone_reason = Some(p.text) end
+      callback(Err(p))
+    end
+  end
+end
+
+--- Sets the time zone to `name` (polkit may ask). The value shown changes when timedate1 sends its change, not here. An empty
+--- name is `Invalid` and sends nothing; before `start` the answer is `Missing`. The callback runs exactly once.
+pub fn set_zone(name: string, callback: fn(Result[(), Problem]) -> ()): ()
+  if not started then
+    callback(Err({kind = Missing, text = "region is not started"}))
+  elseif option.is_some(zone_config) then
+    callback(Err({kind = Fixed, text = "time zone fixed: {option.unwrap(zone_config)}"}))
+  elseif name == "" then
+    callback(Err({kind = Invalid, text = "time zone refused: no zone given"}))
+  else
+    dbus.call_within(timedate(), "SetTimezone", [dbus.Str(name), dbus.Bool(true)], 60s,
+      fn(res) zone_answered(res, callback) end)
+  end
+end
+
+fn ntp_answered(res: Result[[dbus.Value], dbus.Error], callback: fn(Result[(), Problem]) -> ())
+  match res
+    Ok(_) => do
+      read_time()
+      callback(Ok(()))
+    end
+    Err(e) => callback(Err(problem(e, "network time")))
+  end
+end
+
+--- Turns the network time on or off (polkit may ask). A system without an NTP service answers `Fixed`. The callback runs
+--- exactly once; before `start` the answer is `Missing`.
+pub fn set_network_time(on: bool, callback: fn(Result[(), Problem]) -> ()): ()
+  if not started then
+    callback(Err({kind = Missing, text = "region is not started"}))
+  elseif time_known and not can_ntp then
+    callback(Err({kind = Fixed, text = "network time fixed: the system has no NTP service (CanNTP is false)"}))
+  else
+    dbus.call_within(timedate(), "SetNTP", [dbus.Bool(on), dbus.Bool(true)], 60s,
+      fn(res) ntp_answered(res, callback) end)
+  end
+end
+
+--- Starts the package: reads timedate1 and locale1, and follows their changes. Call it once in `main`; a hot reload calls it
+--- again and sets the handlers again, while the values kept stay until the answers come.
+pub fn start(): ()
+  started = true
+  zone_config = config_reason()
+  dbus.on_signal(changes_of(timedate()), fn(sig) read_time() end)
+  dbus.on_signal(changes_of(locale()), fn(sig) read_locale() end)
+  read_time()
+  read_locale()
+end
+
+fn changes_of(t: dbus.Target): dbus.SignalMatch
+  { bus = t.bus, service = t.service, path = t.path, interface = "org.freedesktop.DBus.Properties", name = "PropertiesChanged" }
+end
+
+test "a locale entry splits into its key and its value"
+  assert(entry_key("LC_TIME=de_DE.UTF-8") == "LC_TIME")
+  assert(entry_value("LC_TIME=de_DE.UTF-8") == "de_DE.UTF-8")
+  assert(entry_value("LANG") == "")
+end
+
+test "only the LC_ entries are formats, and LANG is the language"
+  assert(is_lc("LC_TIME"))
+  assert(not is_lc("LANG"))
+  assert(not is_lc("XLC_TIME"))
+end
+
+test "a refusal that names a read-only file system is fixed by the system, any other is refused"
+  assert(fixed_message("Failed to set time zone: Read-only file system"))
+  assert(fixed_message("NTP not supported"))
+  assert(not fixed_message("Invalid or not installed time zone 'X'"))
+end

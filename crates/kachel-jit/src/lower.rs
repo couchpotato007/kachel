@@ -287,6 +287,10 @@ pub(crate) fn compile(
     let closure_table = closure_table(&unit, mono, &keys);
     if std::env::var_os(CROSS_CHECK).is_some() {
         if let Err(e) = cross_check(mono, &roots, &globals, session) {
+            // A compile that is cancelled during the check (a reload, or the end of the program) is no failure of the check.
+            if crate::pending::cancelled() {
+                return Err(JitError::Cancelled);
+            }
             kachel_ir::logged_eprintln!("warning[W0012]: the aarch64 cross check failed: {e}");
         }
     }
@@ -4572,9 +4576,12 @@ fn is_service(native: Native) -> bool {
         | Native::Brightness(_)
         | Native::Clipboard(_)
         | Native::Idle(_)
+        | Native::System(_)
+        | Native::Nightlight(_)
         | Native::Lock(_)
         | Native::Icons(_)
-        | Native::Http(_) => true,
+        | Native::Http(_)
+        | Native::Polkit(_) => true,
         _ => false,
     }
 }
