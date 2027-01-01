@@ -2445,6 +2445,16 @@ fn flight_press()
   end
 end
 
+fn flight_detail(): string
+  if flight.busy() then
+    "Switching"
+  elseif flight.on() then
+    "On"
+  else
+    "Off"
+  end
+end
+
 fn flight_failed(text: string)
   control_show(text)
 end
@@ -2510,7 +2520,7 @@ component ControlPanel({close})
               press = fn() stages.set_keep_awake(not stages.keep_awake()) end, open = None },
             -- Flight mode (#331, `flight/flight.kl`) goes after "Keep awake" and is there with Wi-Fi or a Bluetooth adapter.
             if has_flight then
-              ControlTile { id = "control-flight", title = "Flight mode", detail = if flight.on() then "On" else "Off" end, on = flight.on(),
+              ControlTile { id = "control-flight", title = "Flight mode", detail = flight_detail(), on = flight.on(),
                 press = fn() flight_press() end, open = None },
             end,
             if has_wifi then

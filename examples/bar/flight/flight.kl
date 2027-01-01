@@ -23,83 +23,67 @@ let remembered: Record = recall(fs.read(file))
 
 --- The record as it is: read from the file at the start, then kept by the changes of `set`.
 pub state record: Record = remembered
--- The number of the newest `set` that sends calls; an answer of an older turn changes nothing (#331).
-state turn: int = 0
--- The switch-offs of the newest turn: how many were sent, how many are still open, how many were refused.
+-- The calls of the last `set`: how many were sent, how many are not answered yet, how many were refused.
 state sent: int = 0
 state pending: int = 0
 state refused: int = 0
+
+--- Called by `main`: a reload drops the callbacks of calls that are under way, so none is waited for any more.
+pub fn start()
+  pending = 0
+end
+
+--- Whether the radios are being switched: some call of the last `set` is not answered yet.
+pub fn busy(): bool
+  pending > 0
+end
 
 --- Whether flight mode is on.
 pub fn on(): bool
   record.on
 end
 
---- Switches flight mode on or off; nothing is sent when it already is so. `failed` gets the text of each switch that is refused.
---- Flight mode on switches Wi-Fi off when it is on and every Bluetooth adapter that is on. When all of those were refused,
---- nothing was switched off, and flight mode is off again.
+--- Switches flight mode on or off; nothing is sent when it already is so. While it is `busy` nothing is sent either: what the
+--- services say about the radios is not true yet, and a radio would stay off or come on at the wrong time. `failed` gets the
+--- text of each switch that is refused. Flight mode on switches Wi-Fi off when it is on and every Bluetooth adapter that is on.
+--- When all of those were refused, nothing was switched off, and flight mode is off again.
 pub fn set(on: bool, failed: fn(string) -> ())
-  if on != record.on then
-    turn = turn + 1
-    let n = turn
+  if on != record.on and not busy() then
     if on then
-      begin_on(n, failed)
+      record = {on = true, wifi = network.wifi_on(), bluetooth = on_ids(bluetooth.adapters())}
+      remember()
+      switch(false, record.wifi, record.bluetooth, failed)
     else
-      begin_off(n, failed)
+      record = {on = false, wifi = record.wifi, bluetooth = record.bluetooth}
+      remember()
+      switch(true, record.wifi and not network.wifi_on(), to_switch_on(record.bluetooth, bluetooth.adapters()), failed)
     end
   end
 end
 
---- Remembers what is on, writes it, and then switches it off.
-fn begin_on(n: int, failed: fn(string) -> ())
-  let wifi = network.wifi_on()
-  let ids = array.map(array.filter(bluetooth.adapters(), fn(a) a.on end), fn(a) a.id end)
-  record = {on = true, wifi = wifi, bluetooth = ids}
-  remember()
+--- Sends the switches to `to`: Wi-Fi when `wifi`, and the adapters `ids`. They are counted before the first call.
+fn switch(to: bool, wifi: bool, ids: [string], failed: fn(string) -> ())
   sent = len(ids) + if wifi then 1 else 0 end
   pending = sent
   refused = 0
   if wifi then
-    network.set_wifi(false, fn(r) off_answer(n, failed, network_text(r)) end)
+    network.set_wifi(to, fn(r) answered(failed, network_text(r)) end)
   end
   for id in ids do
-    bluetooth.set_on(id, false, fn(r) off_answer(n, failed, bluetooth_text(r)) end)
+    bluetooth.set_on(id, to, fn(r) answered(failed, bluetooth_text(r)) end)
   end
 end
 
---- One switch-off of the turn `n` is answered: a refusal is reported, and when the last one is answered and all of them were
---- refused, flight mode is off again.
-fn off_answer(n: int, failed: fn(string) -> (), r: Result[(), string])
-  if n == turn then
-    pending = pending - 1
-    if is_refused(r) then
-      refused = refused + 1
-      failed(refusal_text(r))
-    end
-    if pending == 0 and sent > 0 and refused == sent then
-      record = none
-      remember()
-    end
+--- One switch is answered: a refusal is reported. When every switch-off was refused, flight mode is off again.
+fn answered(failed: fn(string) -> (), r: Result[(), string])
+  pending = pending - 1
+  if is_refused(r) then
+    refused = refused + 1
+    failed(refusal_text(r))
   end
-end
-
---- Writes "off" first, then switches on what was remembered and is off now. What was off before stays off.
-fn begin_off(n: int, failed: fn(string) -> ())
-  record = {on = false, wifi = record.wifi, bluetooth = record.bluetooth}
-  remember()
-  if record.wifi and not network.wifi_on() then
-    network.set_wifi(true, fn(r) on_answer(n, failed, network_text(r)) end)
-  end
-  for id in to_switch_on(record.bluetooth, bluetooth.adapters()) do
-    bluetooth.set_on(id, true, fn(r) on_answer(n, failed, bluetooth_text(r)) end)
-  end
-end
-
---- A switch-on of the turn `n` that is refused is reported; nothing else changes.
-fn on_answer(n: int, failed: fn(string) -> (), r: Result[(), string])
-  match r
-    Ok(_) => ()
-    Err(text) => if n == turn then failed(text) end
+  if pending == 0 and refused == sent and record.on then
+    record = none
+    remember()
   end
 end
 

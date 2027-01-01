@@ -321,6 +321,8 @@ let none: Record = {on = false, wifi = false, bluetooth = []}
 -- The record of the last run, read before the first frame; a missing or broken file is flight mode off.
 let remembered: Record = recall(fs.read(file))
 state record: Record = remembered
+-- The switches that are not answered yet.
+state pending: int = 0
 
 fn recall(text: Result[string, string]): Record
   match text
@@ -349,6 +351,7 @@ fn written(r: Result[(), string])
 end
 
 fn report_net(r: Result[(), network.Problem])
+  pending = pending - 1
   match r
     Ok(_) => ()
     Err(p) => print(p.text)
@@ -356,33 +359,48 @@ fn report_net(r: Result[(), network.Problem])
 end
 
 fn report_bt(r: Result[(), bluetooth.Problem])
+  pending = pending - 1
   match r
     Ok(_) => ()
     Err(p) => print(p.text)
   end
 end
 
+-- Counted before the call, since an answer may come at once.
+fn switch_wifi(on: bool)
+  pending = pending + 1
+  network.set_wifi(on, report_net)
+end
+
+fn switch_bluetooth(id: string, on: bool)
+  pending = pending + 1
+  bluetooth.set_on(id, on, report_bt)
+end
+
 -- Flight mode on remembers what is on and writes it first; off brings back what was remembered and is off now.
+-- Nothing is done while switches are under way: what `wifi_on` and the adapters say is not true yet.
 fn flight_set(on: bool)
-  if on != record.on then
+  if on != record.on and pending == 0 then
     if on then
       let ids = array.map(array.filter(bluetooth.adapters(), fn(a) a.on end), fn(a) a.id end)
       record = {on = true, wifi = network.wifi_on(), bluetooth = ids}
       remember()
-      if record.wifi then network.set_wifi(false, report_net) end
-      for id in ids do bluetooth.set_on(id, false, report_bt) end
+      if record.wifi then switch_wifi(false) end
+      for id in ids do switch_bluetooth(id, false) end
     else
       record = {on = false, wifi = record.wifi, bluetooth = record.bluetooth}
       remember()
-      if record.wifi and not network.wifi_on() then network.set_wifi(true, report_net) end
+      if record.wifi and not network.wifi_on() then switch_wifi(true) end
       for a in bluetooth.adapters() do
-        if not a.on and array.contains(record.bluetooth, a.id) then bluetooth.set_on(a.id, true, report_bt) end
+        if not a.on and array.contains(record.bluetooth, a.id) then switch_bluetooth(a.id, true) end
       end
     end
   end
 end
 
 pub fn main()
+  -- A reload drops the callbacks that are under way.
+  pending = 0
   network.start()
   bluetooth.start()
   time.after(100ms, fn() flight_set(true) end)

@@ -15,6 +15,9 @@ step:cancel1_log . . = []
 
 # d: Switch off sends exactly two calls: Wi-Fi off first, then Laptop's adapter off (Desk is off and stays out).
 step:yes1_log . . = [{"DbusCall":{"bus":"system","service":"org.freedesktop.NetworkManager","path":"/org/freedesktop/NetworkManager","interface":"org.freedesktop.DBus.Properties","method":"Set","args":[{"Str":"org.freedesktop.NetworkManager"},{"Str":"WirelessEnabled"},{"Variant":{"Bool":false}}]}},{"DbusCall":{"bus":"system","service":"org.bluez","path":"/org/bluez/hci0","interface":"org.freedesktop.DBus.Properties","method":"Set","args":[{"Str":"org.bluez.Adapter1"},{"Str":"Powered"},{"Variant":{"Bool":false}}]}}]
+# While they are not answered a second press sends nothing: a quick off after on would leave the radios off.
+step:again_tree #control-flight-detail props.text = "Switching"
+step:again_log . . = [{"DbusCall":{"bus":"system","service":"org.freedesktop.NetworkManager","path":"/org/freedesktop/NetworkManager","interface":"org.freedesktop.DBus.Properties","method":"Set","args":[{"Str":"org.freedesktop.NetworkManager"},{"Str":"WirelessEnabled"},{"Variant":{"Bool":false}}]}},{"DbusCall":{"bus":"system","service":"org.bluez","path":"/org/bluez/hci0","interface":"org.freedesktop.DBus.Properties","method":"Set","args":[{"Str":"org.bluez.Adapter1"},{"Str":"Powered"},{"Variant":{"Bool":false}}]}}]
 step:on_tree #control-flight-detail props.text = "On"
 step:on_tree #control-bluetooth-detail props.text = "Off"
 step:on_tree #bluetooth-off-question . = absent

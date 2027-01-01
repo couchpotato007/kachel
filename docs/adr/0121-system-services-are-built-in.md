@@ -179,7 +179,7 @@ Status: proposed (decided by Claude, for review).
 ## Built (#331)
 - **Flight mode is program code over `kachel/network` and `kachel/bluetooth`** (`examples/bar/flight/flight.kl`; the guide `docs/guides/network.md`, "Flight mode",
   has a whole program). It remembers in `kachel-bar/flight.json` what was on (Wi-Fi, and the ids of the adapters that were on): the record is written before the calls
-  are sent, and it is read once at the start, without any call. Switching on a turn's switch-offs that all fail puts flight mode back to off; an answer of an older turn changes nothing.
+  are sent, and it is read once at the start, without any call. When every switch-off is refused, flight mode is off again. While calls are not answered a further press does nothing and the tile says "Switching": the radios' states are not true yet, and a quick off after on would leave them off.
 - **The warning of ADR 0122, point 5, is program code** (`flight.cutting`, and `control.kl`'s question): a keyboard, a mouse or a tablet that is connected over an adapter
   which a switch-off would turn off. The question is one state (`cut_ask`: "", "flight" or an adapter id) with the text derived from it and the devices; it goes when no such device
   is left, and the state goes with it. Switching on never asks. The guide `docs/guides/bluetooth.md` has "Before Bluetooth goes off" with the check by `kind`.
