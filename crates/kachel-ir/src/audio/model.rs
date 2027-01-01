@@ -610,22 +610,6 @@ impl Model {
             }
         }
     }
-
-    /// The wanted values, sent or not (the tests read them; the thread sends [`Model::unsent`]).
-    #[cfg(test)]
-    pub fn wants(&self) -> Vec<Want> {
-        let mut out = Vec::new();
-        out.extend(self.volumes.iter().map(|(&id, w)| Want::Volume { id, volume: w.value }));
-        out.extend(self.mutes.iter().map(|(&id, w)| Want::Mute { id, muted: w.value }));
-        out.extend(self.want_sink.iter().map(|w| Want::Default { input: false, name: w.value.clone() }));
-        out.extend(self.want_source.iter().map(|w| Want::Default { input: true, name: w.value.clone() }));
-        out.extend(self.profiles.iter().map(|(&card, w)| Want::Profile { card, profile: w.value }));
-        out.extend(self.ports.iter().map(|(&device, w)| Want::Port { device, port: w.value }));
-        out.extend(self.balances.iter().map(|(&device, w)| Want::Balance { device, balance: w.value }));
-        out.extend(self.stream_devices.iter().map(|(&stream, w)| Want::StreamDevice { stream, device: w.value }));
-        out
-    }
-
     /// The wanted values that have not been sent yet.
     pub fn unsent(&self) -> Vec<Want> {
         let mut out = Vec::new();
@@ -752,19 +736,6 @@ impl Model {
         props.get("device.id")?.parse().ok()
     }
 
-    #[cfg(test)]
-    /// The linear channel values of a node with a balance (-1.0 left, 0.0 even, 1.0 right), limited to that range: the loudest
-    /// level stays, the side away from the balance is turned down (see [`apply_balance`]). `None` without a left and a right
-    /// channel.
-    pub fn balance_channels(&self, id: u32, balance: f64) -> Option<Vec<f32>> {
-        let params = self.nodes.get(&id)?.params.as_ref()?;
-        let map = params.channel_map.as_deref()?;
-        let volumes: Vec<f64> = params.channel_volumes.as_deref()?.iter().map(|&v| f64::from(v)).collect();
-        balance_of_channels(map, &volumes)?;
-        let balance = balance.clamp(-1.0, 1.0);
-        Some(apply_balance(map, &volumes, balance).into_iter().map(|c| c as f32).collect())
-    }
-
     /// The channel values of a node that the wanted values give (the balance and the volume, each as wanted or, when none is
     /// wanted, as it is now): one set of channels for both. At volume zero the remembered factors are the shape.
     pub fn target_channels(&self, id: u32) -> Option<Vec<f32>> {
@@ -792,25 +763,6 @@ impl Model {
             None => balanced,
         };
         Some(channels.iter().map(|&c| c.clamp(0.0, MAX_LINEAR) as f32).collect())
-    }
-
-    #[cfg(test)]
-    /// The linear channel values that give a volume of `target` (linear) for a node: the balance of its channels is kept
-    /// (each channel times target over the loudest channel), and each channel is limited to [`MAX_LINEAR`]. At a loudest
-    /// channel of zero the factors of its last non-zero loudest channel are used, or every channel gets the target.
-    pub fn balanced_channels(&self, id: u32, target: f64) -> Option<Vec<f32>> {
-        let channels = self.nodes.get(&id)?.params.as_ref()?.channel_volumes.as_ref()?;
-        let count = channels.len();
-        if count == 0 {
-            return None;
-        }
-        let loudest = f64::from(loudest_of(channels)?);
-        let factors: Vec<f64> = if loudest > 0.0 {
-            channels.iter().map(|&c| f64::from(c) / loudest).collect()
-        } else {
-            self.factors.get(&id).filter(|f| f.len() == count).cloned().unwrap_or_else(|| vec![1.0; count])
-        };
-        Some(factors.iter().map(|f| (target * f).clamp(0.0, MAX_LINEAR) as f32).collect())
     }
 
     /// The card profile device of a node (its `card.profile.device`), which is the device index of its Route.
@@ -1193,6 +1145,34 @@ fn default_name(value: &str) -> Option<String> {
 mod tests {
     use super::*;
     use std::time::{Duration, Instant};
+
+    /// The wanted values, sent or not: the tests read them (the thread sends [`Model::unsent`]).
+    fn wants(model: &Model) -> Vec<Want> {
+        let mut out = Vec::new();
+        out.extend(model.volumes.iter().map(|(&id, w)| Want::Volume { id, volume: w.value }));
+        out.extend(model.mutes.iter().map(|(&id, w)| Want::Mute { id, muted: w.value }));
+        out.extend(model.want_sink.iter().map(|w| Want::Default { input: false, name: w.value.clone() }));
+        out.extend(model.want_source.iter().map(|w| Want::Default { input: true, name: w.value.clone() }));
+        out.extend(model.profiles.iter().map(|(&card, w)| Want::Profile { card, profile: w.value }));
+        out.extend(model.ports.iter().map(|(&device, w)| Want::Port { device, port: w.value }));
+        out.extend(model.balances.iter().map(|(&device, w)| Want::Balance { device, balance: w.value }));
+        out.extend(model.stream_devices.iter().map(|(&stream, w)| Want::StreamDevice { stream, device: w.value }));
+        out
+    }
+
+    /// The channels of a node at a volume `target` (linear, as the listing reads it): the wanted volume is its cube root.
+    fn channels_at(model: &Model, id: u32, target: f64) -> Option<Vec<f32>> {
+        let mut model = model.clone();
+        model.want(Want::Volume { id, volume: target.cbrt() });
+        model.target_channels(id)
+    }
+
+    /// The channels of a node with a balance wanted and no volume wanted: the channels as they are, balanced.
+    fn channels_with_balance(model: &Model, id: u32, balance: f64) -> Option<Vec<f32>> {
+        let mut model = model.clone();
+        model.want(Want::Balance { device: id, balance });
+        model.target_channels(id)
+    }
 
     const SINK: &str = "Audio/Sink";
     const SOURCE: &str = "Audio/Source";
@@ -1615,7 +1595,7 @@ mod tests {
         model.apply(props_event(32, Some(linear(0.9)), None, None));
         assert!(close(device(&model.listing(now), 32).volume, 0.45), "PipeWire has not reported the value yet");
         model.apply(props_event(32, Some(linear(0.45)), None, None));
-        assert!(model.wants().is_empty());
+        assert!(wants(&model).is_empty());
         model.apply(props_event(32, Some(linear(0.6)), None, None));
         assert!(close(device(&model.listing(now), 32).volume, 0.6), "the ended value does not come back");
     }
@@ -1658,7 +1638,7 @@ mod tests {
         let (mut model, now) = wanted_model();
         model.want(Want::Volume { id: 32, volume: 0.3 });
         model.want(Want::Volume { id: 32, volume: 0.45 });
-        assert_eq!(model.wants(), vec![Want::Volume { id: 32, volume: 0.45 }]);
+        assert_eq!(wants(&model), vec![Want::Volume { id: 32, volume: 0.45 }]);
         assert!(close(device(&model.listing(now), 32).volume, 0.45));
     }
 
@@ -1677,9 +1657,9 @@ mod tests {
         model.want(Want::Volume { id: 32, volume: 0.45 });
         model.want(Want::Mute { id: 33, muted: true });
         model.apply(Event::Removed { id: 32 });
-        assert_eq!(model.wants(), vec![Want::Mute { id: 33, muted: true }]);
+        assert_eq!(wants(&model), vec![Want::Mute { id: 33, muted: true }]);
         model.apply(Event::Disconnected);
-        assert!(model.wants().is_empty());
+        assert!(wants(&model).is_empty());
         assert_eq!(model.listing(now), Listing::default());
     }
 
@@ -1690,7 +1670,7 @@ mod tests {
         assert!(device(&model.listing(now), 32).muted);
         model.mark_sent(&Want::Mute { id: 32, muted: true }, now);
         model.apply(props_event(32, None, None, Some(true)));
-        assert!(model.wants().is_empty());
+        assert!(wants(&model).is_empty());
     }
 
     #[test]
@@ -1712,17 +1692,20 @@ mod tests {
             key: "default.audio.sink".into(),
             value: Some(r#"{"name": "headphones"}"#.into()),
         });
-        assert!(model.wants().is_empty());
+        assert!(wants(&model).is_empty());
     }
 
     fn stereo(id: u32, first: f32, second: f32) -> Vec<Event> {
-        vec![node(id, SINK, &[("node.name", "speakers")]), props_event(id, None, Some(&[first, second]), None)]
+        vec![
+            node(id, SINK, &[("node.name", "speakers")]),
+            stereo_props(id, &[first, second], &[pod::CHANNEL_FL, pod::CHANNEL_FR]),
+        ]
     }
 
     #[test]
     fn a_volume_keeps_the_balance_of_the_channels() {
         let model = connected_with(stereo(32, 0.8, 0.4));
-        let channels = model.balanced_channels(32, 0.125).expect("the node has channels");
+        let channels = channels_at(&model, 32, 0.125).expect("the node has channels");
         assert!(close(f64::from(channels[0]), 0.125), "{channels:?}");
         assert!(close(f64::from(channels[1]), 0.0625), "{channels:?}");
     }
@@ -1731,7 +1714,7 @@ mod tests {
     fn the_balance_comes_back_after_a_zero_first_channel() {
         let mut model = connected_with(stereo(32, 0.8, 0.4));
         model.apply(props_event(32, None, Some(&[0.0, 0.0]), None));
-        let channels = model.balanced_channels(32, 0.125).expect("the node has channels");
+        let channels = channels_at(&model, 32, 0.125).expect("the node has channels");
         assert!(close(f64::from(channels[0]), 0.125), "{channels:?}");
         assert!(close(f64::from(channels[1]), 0.0625), "the remembered factors are used: {channels:?}");
     }
@@ -1739,13 +1722,13 @@ mod tests {
     #[test]
     fn at_zero_without_a_remembered_balance_every_channel_gets_the_target() {
         let model = connected_with(stereo(32, 0.0, 0.0));
-        assert_eq!(model.balanced_channels(32, 0.125), Some(vec![0.125, 0.125]));
+        assert_eq!(channels_at(&model, 32, 0.125), Some(vec![0.125, 0.125]));
     }
 
     #[test]
     fn each_channel_is_limited_to_one_and_a_half_cubed() {
         let model = connected_with(stereo(32, 1.0, 0.5));
-        let channels = model.balanced_channels(32, 5.0).expect("the node has channels");
+        let channels = channels_at(&model, 32, 5.0).expect("the node has channels");
         assert!(close(f64::from(channels[0]), MAX_LINEAR), "{channels:?}");
         assert!(close(f64::from(channels[1]), 2.5), "{channels:?}");
     }
@@ -1754,7 +1737,7 @@ mod tests {
     fn a_node_without_channel_volumes_has_no_balance() {
         let model =
             connected_with(vec![node(32, SINK, &[("node.name", "speakers")]), props_event(32, Some(0.5), None, None)]);
-        assert_eq!(model.balanced_channels(32, 0.125), None);
+        assert_eq!(channels_at(&model, 32, 0.125), None);
     }
 
     fn routed() -> Model {
@@ -1815,9 +1798,9 @@ mod tests {
         model.want(Want::Volume { id: 32, volume: 0.45 });
         model.mark_sent(&Want::Volume { id: 32, volume: 0.45 }, now);
         model.expire(now + Duration::from_millis(499));
-        assert_eq!(model.wants().len(), 1, "still shown 499 ms after the send");
+        assert_eq!(wants(&model).len(), 1, "still shown 499 ms after the send");
         model.expire(now + WANT_TIMEOUT);
-        assert!(model.wants().is_empty(), "dropped at 500 ms after the send");
+        assert!(wants(&model).is_empty(), "dropped at 500 ms after the send");
         assert!(close(device(&model.listing(now + WANT_TIMEOUT), 32).volume, 0.4), "the listing is PipeWire's again");
     }
 
@@ -1826,7 +1809,7 @@ mod tests {
         let (mut model, now) = wanted_model();
         model.want(Want::Mute { id: 32, muted: true });
         model.expire(now + Duration::from_secs(60));
-        assert_eq!(model.wants(), vec![Want::Mute { id: 32, muted: true }]);
+        assert_eq!(wants(&model), vec![Want::Mute { id: 32, muted: true }]);
     }
 
     #[test]
@@ -1892,7 +1875,7 @@ mod tests {
     fn the_balance_still_answers_after_a_second_object_with_only_a_volume() {
         let mut model = connected_with(stereo(32, 0.8, 0.4));
         model.apply(props_event(32, Some(linear(1.0)), None, None));
-        let channels = model.balanced_channels(32, 0.125).expect("the channels are kept");
+        let channels = channels_at(&model, 32, 0.125).expect("the channels are kept");
         assert!(close(f64::from(channels[0]), 0.125), "{channels:?}");
         assert!(close(f64::from(channels[1]), 0.0625), "{channels:?}");
     }
@@ -1904,9 +1887,9 @@ mod tests {
         model.want(Want::Volume { id: 32, volume: 0.9 });
         model.mark_sent(&Want::Volume { id: 32, volume: 0.9 }, now);
         model.apply(props_event(32, Some(linear(0.9)), None, None));
-        assert!(model.wants().contains(&Want::Volume { id: 32, volume: 0.9 }), "only channel volumes end it");
+        assert!(wants(&model).contains(&Want::Volume { id: 32, volume: 0.9 }), "only channel volumes end it");
         model.apply(props_event(32, None, Some(&[linear(0.9), linear(0.9)]), None));
-        assert!(!model.wants().iter().any(|w| matches!(w, Want::Volume { id: 32, .. })), "the channels end it");
+        assert!(!wants(&model).iter().any(|w| matches!(w, Want::Volume { id: 32, .. })), "the channels end it");
     }
 
     #[test]
@@ -1916,9 +1899,9 @@ mod tests {
         model.want(Want::Mute { id: 32, muted: true });
         model.mark_sent(&Want::Mute { id: 32, muted: true }, now);
         model.apply(props_event(32, None, Some(&[linear(0.4), linear(0.4)]), None));
-        assert!(model.wants().contains(&Want::Mute { id: 32, muted: true }), "an object without mute does not end it");
+        assert!(wants(&model).contains(&Want::Mute { id: 32, muted: true }), "an object without mute does not end it");
         model.apply(props_event(32, None, None, Some(true)));
-        assert!(!model.wants().iter().any(|w| matches!(w, Want::Mute { id: 32, .. })), "the mute ends it");
+        assert!(!wants(&model).iter().any(|w| matches!(w, Want::Mute { id: 32, .. })), "the mute ends it");
     }
 
     /// The second Props object of a real ALSA sink: device, deviceName, cardName, latencyOffsetNsec, iec958Codecs and params,
@@ -1938,12 +1921,13 @@ mod tests {
         let mut model = connected_with(vec![
             node(32, SINK, &[("node.name", "speakers")]),
             props_event(32, Some(linear(0.4)), Some(&[linear(0.4), linear(0.4)]), Some(true)),
+            stereo_props(32, &[linear(0.4), linear(0.4)], &[pod::CHANNEL_FL, pod::CHANNEL_FR]),
         ]);
         model.apply(Event::Props { id: 32, pod: follower_pod() });
         let device = &model.listing(Instant::now()).devices[0];
         assert!(close(device.volume, 0.4), "the volume of the first object stays: {}", device.volume);
         assert!(device.muted, "the mute of the first object stays");
-        assert!(model.balanced_channels(32, 0.2).is_some(), "the channels stay");
+        assert!(channels_at(&model, 32, 0.2).is_some(), "the channels stay");
     }
 
     /// The events of a card (device 57, with the title "Test Card") whose profiles came, with the profile `active`.
@@ -2210,7 +2194,7 @@ mod tests {
         model.apply(Event::ActiveProfile { device: 57, index: Some(1) });
         assert_eq!(model.listing(now).cards[0].profile, Some(2), "an older report is not the answer");
         model.apply(Event::ActiveProfile { device: 57, index: Some(2) });
-        assert!(model.wants().is_empty(), "the report of the profile ends the set");
+        assert!(wants(&model).is_empty(), "the report of the profile ends the set");
         assert_eq!(model.listing(now).cards[0].profile, Some(2));
     }
 
@@ -2224,7 +2208,7 @@ mod tests {
         model.expire(now + Duration::from_millis(4999));
         assert_eq!(model.listing(now + Duration::from_millis(4999)).cards[0].profile, Some(2));
         model.expire(now + Duration::from_secs(5));
-        assert!(model.wants().is_empty());
+        assert!(wants(&model).is_empty());
         assert_eq!(model.listing(now + Duration::from_secs(5)).cards[0].profile, Some(1));
     }
 
@@ -2241,7 +2225,7 @@ mod tests {
         assert!(!ports[0].chosen && ports[1].chosen, "the headphones are chosen at once: {ports:?}");
         model.mark_sent(&want, now);
         model.apply(Event::Routes { device: 57, routes: vec![CurrentRoute { index: 1, device: 0 }] });
-        assert!(model.wants().is_empty(), "the route of the port is reported");
+        assert!(wants(&model).is_empty(), "the route of the port is reported");
         let ports = model.listing(now).devices[0].ports.clone();
         assert!(!ports[0].chosen && ports[1].chosen);
     }
@@ -2275,9 +2259,9 @@ mod tests {
     fn a_volume_keeps_the_channels_relative_to_the_loudest_one() {
         let model = connected_with(vec![
             node(32, SINK, &[("node.name", "speakers")]),
-            props_event(32, None, Some(&[0.4, 0.8]), None),
+            stereo_props(32, &[0.4, 0.8], &[pod::CHANNEL_FL, pod::CHANNEL_FR]),
         ]);
-        let channels = model.balanced_channels(32, 0.125).expect("channels");
+        let channels = channels_at(&model, 32, 0.125).expect("channels");
         assert!(close(f64::from(channels[0]), 0.0625) && close(f64::from(channels[1]), 0.125), "{channels:?}");
     }
 
@@ -2285,10 +2269,10 @@ mod tests {
     fn at_a_volume_of_zero_the_factors_of_the_loudest_channel_are_kept() {
         let mut model = connected_with(vec![
             node(32, SINK, &[("node.name", "speakers")]),
-            props_event(32, None, Some(&[0.8, 0.4]), None),
+            stereo_props(32, &[0.8, 0.4], &[pod::CHANNEL_FL, pod::CHANNEL_FR]),
         ]);
         model.apply(props_event(32, None, Some(&[0.0, 0.0]), None));
-        let channels = model.balanced_channels(32, 0.125).expect("channels");
+        let channels = channels_at(&model, 32, 0.125).expect("channels");
         assert!(close(f64::from(channels[0]), 0.125) && close(f64::from(channels[1]), 0.0625), "{channels:?}");
     }
 
@@ -2336,18 +2320,22 @@ mod tests {
     #[test]
     fn the_balance_channels_turn_the_other_side_down_by_the_cube_of_the_balance() {
         let model = speakers_with(&[1.0, 1.0], &[pod::CHANNEL_FL, pod::CHANNEL_FR]);
-        assert_eq!(model.balance_channels(32, 0.5), Some(vec![0.125, 1.0]), "right: the left is (1 - 0.5)^3 down");
-        assert_eq!(model.balance_channels(32, -1.0), Some(vec![1.0, 0.0]), "left: the right is silent");
-        assert_eq!(model.balance_channels(32, 0.0), Some(vec![1.0, 1.0]), "even");
+        assert_eq!(
+            channels_with_balance(&model, 32, 0.5),
+            Some(vec![0.125, 1.0]),
+            "right: the left is (1 - 0.5)^3 down"
+        );
+        assert_eq!(channels_with_balance(&model, 32, -1.0), Some(vec![1.0, 0.0]), "left: the right is silent");
+        assert_eq!(channels_with_balance(&model, 32, 0.0), Some(vec![1.0, 1.0]), "even");
         let model = speakers_with(&[0.5, 0.5], &[pod::CHANNEL_FL, pod::CHANNEL_FR]);
-        assert_eq!(model.balance_channels(32, -0.5), Some(vec![0.5, 0.0625]), "0.5 times (1 - 0.5)^3");
+        assert_eq!(channels_with_balance(&model, 32, -0.5), Some(vec![0.5, 0.0625]), "0.5 times (1 - 0.5)^3");
     }
 
     #[test]
     fn a_balance_outside_minus_one_to_one_is_limited_in_the_channels_and_the_listing() {
         let mut model = speakers_with(&[1.0, 1.0], &[pod::CHANNEL_FL, pod::CHANNEL_FR]);
-        assert_eq!(model.balance_channels(32, 2.0), Some(vec![0.0, 1.0]), "no negative channel");
-        assert_eq!(model.balance_channels(32, -2.0), Some(vec![1.0, 0.0]));
+        assert_eq!(channels_with_balance(&model, 32, 2.0), Some(vec![0.0, 1.0]), "no negative channel");
+        assert_eq!(channels_with_balance(&model, 32, -2.0), Some(vec![1.0, 0.0]));
         model.want(Want::Balance { device: 32, balance: 5.0 });
         assert_eq!(model.listing(Instant::now()).devices[0].balance, Some(1.0), "shown limited to 1");
         assert_eq!(model.unsent(), vec![Want::Balance { device: 32, balance: 1.0 }], "sent limited to 1");
@@ -2357,20 +2345,24 @@ mod tests {
     fn a_surround_device_turns_down_the_rear_channels_of_its_side() {
         // FL, FR, RL, RR: the rear left channel is a left one, the rear right one a right one.
         let model = speakers_with(&[1.0, 1.0, 1.0, 1.0], &[pod::CHANNEL_FL, pod::CHANNEL_FR, 12, 13]);
-        assert_eq!(model.balance_channels(32, 0.5), Some(vec![0.125, 1.0, 0.125, 1.0]));
+        assert_eq!(channels_with_balance(&model, 32, 0.5), Some(vec![0.125, 1.0, 0.125, 1.0]));
     }
 
     #[test]
     fn a_silent_side_gets_the_level_on_every_channel_and_other_channels_stay() {
         let model = speakers_with(&[0.0, 1.0], &[pod::CHANNEL_FL, pod::CHANNEL_FR]);
         assert_eq!(
-            model.balance_channels(32, 0.5),
+            channels_with_balance(&model, 32, 0.5),
             Some(vec![0.125, 1.0]),
             "the silent left side gets the turned-down level"
         );
-        assert_eq!(model.balance_channels(32, -0.5), Some(vec![1.0, 0.125]), "the silent left side is the loud one");
+        assert_eq!(
+            channels_with_balance(&model, 32, -0.5),
+            Some(vec![1.0, 0.125]),
+            "the silent left side is the loud one"
+        );
         let model = speakers_with(&[1.0, 1.0, 0.5], &[pod::CHANNEL_FL, pod::CHANNEL_FR, 6]);
-        assert_eq!(model.balance_channels(32, 0.5), Some(vec![0.125, 1.0, 0.5]), "LFE is of no side");
+        assert_eq!(channels_with_balance(&model, 32, 0.5), Some(vec![0.125, 1.0, 0.5]), "LFE is of no side");
     }
 
     #[test]
@@ -2383,9 +2375,9 @@ mod tests {
         assert_eq!(model.unsent(), vec![want.clone()]);
         model.mark_sent(&want, now);
         model.apply(stereo_props(32, &[1.0, 1.0], &[pod::CHANNEL_FL, pod::CHANNEL_FR]));
-        assert!(!model.wants().is_empty(), "the old channels are not the answer");
+        assert!(!wants(&model).is_empty(), "the old channels are not the answer");
         model.apply(stereo_props(32, &[0.125, 1.0], &[pod::CHANNEL_FL, pod::CHANNEL_FR]));
-        assert!(model.wants().is_empty(), "the channels that hold the balance end the set");
+        assert!(wants(&model).is_empty(), "the channels that hold the balance end the set");
     }
 
     #[test]
@@ -2405,7 +2397,7 @@ mod tests {
         let mut model = speakers_with(&[0.0, 0.0], &[pod::CHANNEL_FL, pod::CHANNEL_FR]);
         model.want(Want::Balance { device: 32, balance: 0.5 });
         // The left side is the turned-down one: 0.125 of the right; a volume of 0.5 (0.125 linear) keeps that.
-        let channels = model.balanced_channels(32, 0.125).expect("channels");
+        let channels = channels_at(&model, 32, 0.125).expect("channels");
         assert!(close(f64::from(channels[0]), 0.015625) && close(f64::from(channels[1]), 0.125), "{channels:?}");
     }
 
@@ -2491,7 +2483,7 @@ mod tests {
         model.apply(link(63, 40, 32));
         assert_eq!(stream_of(&model, 40).device, Some(33), "still shown: the link to the wanted device has not come");
         model.apply(link(64, 40, 33));
-        assert!(model.wants().is_empty(), "the link to the wanted device ends the set");
+        assert!(wants(&model).is_empty(), "the link to the wanted device ends the set");
         // PipeWire removes the link to the old device when the stream moves.
         model.apply(Event::Removed { id: 63 });
         assert_eq!(stream_of(&model, 40).device, Some(33));
@@ -2511,7 +2503,7 @@ mod tests {
         assert!(stream_of(&model, 40).follows, "shown at once: it follows the default");
         model.mark_sent(&want, now);
         model.apply(target(40, "target.object", None));
-        assert!(model.wants().is_empty(), "the metadata without the target ends the set");
+        assert!(wants(&model).is_empty(), "the metadata without the target ends the set");
     }
 
     #[test]
@@ -2552,7 +2544,7 @@ mod tests {
         model.want(Want::Balance { device: 32, balance: 0.5 });
         model.want(Want::StreamDevice { stream: 40, device: Some(33) });
         model.apply(Event::Disconnected);
-        assert!(model.wants().is_empty(), "no wanted value is kept");
+        assert!(wants(&model).is_empty(), "no wanted value is kept");
         model.apply(Event::Connected);
         assert!(model.listing(Instant::now()).streams.is_empty());
         assert_eq!(stream_of_or_none(&model, 40), None, "no link and no target survive the disconnect");

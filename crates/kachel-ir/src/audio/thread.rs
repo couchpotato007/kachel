@@ -170,6 +170,13 @@ impl ParamChanges {
     }
 }
 
+/// Notes an info of a device in `changes`, also while a refresh of the device runs (`refreshing`): a change that came then is
+/// read after the refresh. Returns whether the params are to be read now.
+fn note_info(changes: &mut ParamChanges, device: u32, flags: &[(u32, u32)], refreshing: bool) -> bool {
+    changes.seen(device, flags, &DEVICE_PARAMS);
+    !refreshing
+}
+
 /// A refresh of a device's params: the device, the params it enumerates, the sync that ends it, and the answers so far (param
 /// id, POD bytes).
 struct Refresh {
@@ -780,8 +787,7 @@ impl Session {
         if !self.devices.contains_key(&id) {
             return;
         }
-        self.changes.seen(id, flags, &DEVICE_PARAMS);
-        if shared.enums().in_flight.contains_key(&id) {
+        if !note_info(&mut self.changes, id, flags, shared.enums().in_flight.contains_key(&id)) {
             // Read when the refresh under way is done: its changes are kept in `changes` until then.
             shared.enums().again.insert(id);
             return;
@@ -2062,6 +2068,17 @@ mod tests {
         changes.take(3);
         changes.seen(3, &flags, &DEVICE_PARAMS);
         assert!(changes.take(3).is_empty());
+    }
+
+    #[test]
+    fn an_info_during_a_refresh_is_noted_and_its_change_is_read_after_it() {
+        let mut changes = ParamChanges::default();
+        let read = ffi::PARAM_INFO_READ;
+        assert!(note_info(&mut changes, 3, &[(ffi::PARAM_ROUTE, read)], false), "no refresh: read now");
+        assert_eq!(changes.take(3), vec![ffi::PARAM_ROUTE]);
+        // A refresh of the device runs while its SERIAL flag is toggled: the change is noted, not read now.
+        assert!(!note_info(&mut changes, 3, &[(ffi::PARAM_ROUTE, read | ffi::PARAM_INFO_SERIAL)], true));
+        assert_eq!(changes.take(3), vec![ffi::PARAM_ROUTE], "the change is kept for the read after the refresh");
     }
 
     #[test]

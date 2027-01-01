@@ -888,4 +888,9 @@ Integration branch `m16-system-services`, one ticket after another.
   the chosen adapter is visible; the question is at the top of the page (ADR 0121 "Built (#322)"). The guide is `docs/guides/bluetooth.md`. Golden
   `inspect/bar_bluetooth_outside` and `inspect/bar_bluetooth_typed` (fakes), `run/bluetooth_pairing` (a PIN), `crates/kachel-cli/tests/bluetooth.rs` on a private bus
   (typing, outside answers, the ends of a pairing from outside, reloads). Not checked on real hardware: a pairing that a real device starts, and a PIN of a real device.
+- Done: #330 (branch `m16-330`): `kachel/audio` has the cards with their profiles (`cards`, `card_of`, `set_profile`), the ports of a device (`ports`,
+  `set_port`), the balance (`balance`, `set_balance`) and the device of a stream (`stream_device`, `follows_default`, `set_stream_device`); the
+  volume is that of the loudest channel. The private PipeWire tests run a test card (`crates/kachel-ir/tests/test_card.c`). The sample bar shows the ports,
+  the profiles, the balance and the cards that are off. Guide `docs/guides/audio.md`; goldens `inspect/audio_cards` and `inspect/bar_sound_cards`
+  (ADR 0113, "Built (#330)"). Not checked on real hardware: a headset's codec change, a balance on a real surround device.
 - Next: #323.

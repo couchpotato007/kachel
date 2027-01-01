@@ -1541,11 +1541,7 @@ fn a_port_chosen_by_a_click_goes_on_across_a_reload(backend: &str) {
     assert_eq!(shell.texts()[1], "chosen Front", "{backend}: the new generation keeps the port");
 
     let log = shell.call("fake.log", json!({"service": "audio"}));
-    assert_eq!(
-        log,
-        json!([{"AudioPort": {"id": 41, "port": 1}}]),
-        "{backend}: the set is in the fake log: {log}"
-    );
+    assert_eq!(log, json!([{"AudioPort": {"id": 41, "port": 1}}]), "{backend}: the set is in the fake log: {log}");
 }
 
 /// The fake file of `AUDIO_SETS_BAR`: the headset card with two profiles, its output 41 listed on both, and a playing stream 50.
