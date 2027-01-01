@@ -111,7 +111,12 @@ pub fn schema_of(program: &Program, ty: &Ty) -> JsonSchema {
 }
 
 /// The shape of a closed type, as `schema_of` builds it.
-fn shape_of(program: &Program, t: &Ty, enums: &mut Vec<JsonEnum>, memo: &mut Vec<(usize, Vec<Ty>, usize)>) -> JsonShape {
+fn shape_of(
+    program: &Program,
+    t: &Ty,
+    enums: &mut Vec<JsonEnum>,
+    memo: &mut Vec<(usize, Vec<Ty>, usize)>,
+) -> JsonShape {
     match t {
         Ty::Int => JsonShape::Int,
         Ty::Float => JsonShape::Float,

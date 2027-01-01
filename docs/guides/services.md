@@ -9,7 +9,8 @@ string keys and enums; functions, ranges and other map keys do not (`E0310`). `j
 `json.decode(s): Result[a, string]` takes its type from the expected type, which must be known (`E0323`) and must be a
 call (`E0324`). A function with `where serde a` may decode into its own `a`: the type comes from each call of the
 function, also through other generic functions and packages; a variable that nothing fixes, or a use that does not fix
-the variable of the function, is `E0323` (ADR 0124).
+the variable of the function, is `E0323` (ADR 0124). Records are objects; a `None` field is left out; enums are tagged by name (`{"Circle": 1.5}`). A wrong
+shape is `Err` with the JSON path (ADR 0020).
 
 A function with `where serde a` decodes into `a`, and each call fixes `a`:
 
@@ -34,8 +35,7 @@ end
 ```output
 [7, 2]
 none
-``` Records are objects; a `None` field is left out; enums are tagged by name (`{"Circle": 1.5}`). A wrong
-shape is `Err` with the JSON path (ADR 0020).
+```
 
 ```kachel run
 import "std/json"

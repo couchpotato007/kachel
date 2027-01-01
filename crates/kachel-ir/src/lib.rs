@@ -44,9 +44,9 @@ mod change_tests;
 #[cfg(test)]
 mod event_change_tests;
 #[cfg(test)]
-mod leak_tests;
-#[cfg(test)]
 mod json_tests;
+#[cfg(test)]
+mod leak_tests;
 #[cfg(test)]
 mod lower_tests;
 #[cfg(test)]

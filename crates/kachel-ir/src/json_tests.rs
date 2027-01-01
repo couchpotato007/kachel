@@ -22,9 +22,7 @@ fn program(tag: &str, src: &str) -> Program {
 fn decodes<'a>(e: &'a Expr, out: &mut Vec<(Option<&'a JsonSchema>, Ty)>) {
     if let ExprKind::JsonDecode { schema, .. } = &e.kind {
         let ty: &Ty = &e.ty;
-        let Ty::Enum { args, .. } = ty else {
-            panic!("json.decode has a Result type, found {ty}")
-        };
+        let Ty::Enum { args, .. } = ty else { panic!("json.decode has a Result type, found {ty}") };
         out.push((schema.as_ref(), args[0].clone()));
     }
     for child in crate::mono::children(e) {

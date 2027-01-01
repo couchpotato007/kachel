@@ -4156,12 +4156,7 @@ impl<'a> Checker<'a> {
         match self.item_schemes[index].clone() {
             Some(s) => {
                 let (ty, map) = self.instantiate_map(&s);
-                self.decode_uses.push(DecodeUse {
-                    from: self.cur_item,
-                    span,
-                    target: DecodeTarget::Own(index),
-                    map,
-                });
+                self.decode_uses.push(DecodeUse { from: self.cur_item, span, target: DecodeTarget::Own(index), map });
                 ty
             }
             // Its component is being inferred: the use shares the variables of the item (no instance).
@@ -7713,12 +7708,11 @@ impl<'a> Checker<'a> {
             out.insert(call, None);
         }
         // The uses of the items: the variables each one decodes into are the variables of its instance.
-        let uses = std::mem::take(&mut self.decode_uses);
-        let uses: Vec<(Option<usize>, Range<usize>, DecodeTarget, HashMap<u32, Ty>)> = uses
+        let uses: Vec<DecodeUse> = std::mem::take(&mut self.decode_uses)
             .into_iter()
             .map(|u| {
                 let map = u.map.iter().map(|(v, t)| (*v, unalias(&self.zonk(t)))).collect();
-                (u.from, u.span, u.target, map)
+                DecodeUse { map, ..u }
             })
             .collect();
         let targets = |target: &DecodeTarget, decodes: &[Vec<u32>]| -> Vec<u32> {
@@ -7730,12 +7724,12 @@ impl<'a> Checker<'a> {
         let mut changed = true;
         while changed {
             changed = false;
-            for (from, _, target, map) in &uses {
-                let Some(i) = *from else {
+            for u in &uses {
+                let Some(i) = u.from else {
                     continue;
                 };
-                for w in targets(target, &decodes) {
-                    let inst = map.get(&w).cloned().unwrap_or(Ty::Var(w));
+                for w in targets(&u.target, &decodes) {
+                    let inst = u.map.get(&w).cloned().unwrap_or(Ty::Var(w));
                     let mut vars = Vec::new();
                     self.free_vars(&inst, &mut vars);
                     for v in vars {
@@ -7747,18 +7741,19 @@ impl<'a> Checker<'a> {
                 }
             }
         }
-        for (from, span, target, map) in &uses {
-            for w in targets(target, &decodes) {
-                let inst = map.get(&w).cloned().unwrap_or(Ty::Var(w));
+        for u in &uses {
+            for w in targets(&u.target, &decodes) {
+                let inst = u.map.get(&w).cloned().unwrap_or(Ty::Var(w));
                 let mut vars = Vec::new();
                 self.free_vars(&inst, &mut vars);
-                let fixed = vars.is_empty() || from.is_some_and(|i| vars.iter().all(|v| own[i].contains(v)));
+                let fixed = vars.is_empty() || u.from.is_some_and(|i| vars.iter().all(|v| own[i].contains(v)));
                 if !fixed {
+                    let span = u.span.clone();
                     self.error(
                         "E0323",
                         "the type decoded by the function used here must be known here; annotate the place where the value is used, or give the function a type variable in its result with `where serde a`".into(),
                         span.clone(),
-                        vec![(span.clone(), "a type this function decodes into is not known here".into())],
+                        vec![(span, "a type this function decodes into is not known here".into())],
                     );
                     break;
                 }

@@ -1,0 +1,14 @@
+import "std/json"
+
+-- A generic function that decodes into its own type variable: a query shows its types as it shows those of any function.
+fn load(text: string, default: a): a where serde a
+  match json.decode(text)
+    Ok(value) => value
+    Err(_) => default
+  end
+end
+
+pub fn main()
+  let n: int = load("7", 0)
+  print(n)
+end

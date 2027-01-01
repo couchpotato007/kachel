@@ -521,8 +521,15 @@ pub fn call_from_compiled<'a>(
     subst: Subst,
     args: Vec<Owned>,
 ) -> Result<Owned, Panic> {
-    let mut machine =
-        Machine { program, out, globals, stack: Vec::new(), st: SessionSlot::Borrowed(st), depth, schemas: HashMap::new() };
+    let mut machine = Machine {
+        program,
+        out,
+        globals,
+        stack: Vec::new(),
+        st: SessionSlot::Borrowed(st),
+        depth,
+        schemas: HashMap::new(),
+    };
     machine.invoke(func, args, subst, &[], None).map_err(into_panic)
 }
 
@@ -1380,9 +1387,7 @@ impl<'a> Machine<'a> {
         if let Some(schema) = self.schemas.get(&concrete) {
             return schema.clone();
         }
-        let Ty::Enum { args, .. } = &concrete else {
-            unreachable!("json.decode has the type Result[a, string]")
-        };
+        let Ty::Enum { args, .. } = &concrete else { unreachable!("json.decode has the type Result[a, string]") };
         let schema = Rc::new(crate::json::schema_of(self.program, &args[0]));
         self.schemas.insert(concrete, schema.clone());
         schema
