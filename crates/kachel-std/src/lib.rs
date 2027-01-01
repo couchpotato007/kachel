@@ -32,6 +32,7 @@ pub enum Native {
     Clipboard(ClipboardOp),
     Lock(LockOp),
     Idle(IdleOp),
+    System(SystemOp),
 }
 
 impl Native {
@@ -249,6 +250,16 @@ pub enum BrightnessOp {
     Begin,
     /// `done_raw(name)`: an answer of logind for `name`, whatever it was; the last one reads the displays again.
     Done,
+}
+
+/// The operations of `kachel/system` (ADR 0121, #344). Both are sources: `cpu_raw` and `memory_raw` take the interval.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SystemOp {
+    /// `cpu_raw(every: Duration): (bool, float, [float])`: whether a value is there, the load, and the load of each core.
+    Cpu,
+    /// `memory_raw(every: Duration): (bool, int, int, int, int, int)`: whether a value is there, then total, used, available,
+    /// swap total and swap used, in bytes.
+    Memory,
 }
 
 /// The operations of `kachel/clipboard` (ADR 0115, #292). `Entries` is a source: the history, newest first, as tuples of id, kind
@@ -627,6 +638,7 @@ pub const PACKAGES: &[StdPackage] = &[
     StdPackage { path: "kachel/apps", files: &[("apps.kl", include_str!("../kachel/apps/apps.kl"))] },
     StdPackage { path: "kachel/audio", files: &[("audio.kl", include_str!("../kachel/audio/audio.kl"))] },
     StdPackage { path: "kachel/idle", files: &[("idle.kl", include_str!("../kachel/idle/idle.kl"))] },
+    StdPackage { path: "kachel/system", files: &[("system.kl", include_str!("../kachel/system/system.kl"))] },
     StdPackage {
         path: "kachel/clipboard",
         files: &[("clipboard.kl", include_str!("../kachel/clipboard/clipboard.kl"))],
@@ -654,6 +666,22 @@ pub const PACKAGES: &[StdPackage] = &[
 
 /// The intrinsics of all standard packages.
 pub const INTRINSICS: &[Intrinsic] = &[
+    Intrinsic {
+        package: "kachel/system",
+        name: "cpu_raw",
+        signature: "fn(Duration) -> (bool, float, [float])",
+        native: Native::System(SystemOp::Cpu),
+        public: false,
+        doc: "The source of `cpu`: whether the load is there, the load of the processor, and the load of each online core (ADR 0121). A time under 100 ms counts as 100 ms.",
+    },
+    Intrinsic {
+        package: "kachel/system",
+        name: "memory_raw",
+        signature: "fn(Duration) -> (bool, int, int, int, int, int)",
+        native: Native::System(SystemOp::Memory),
+        public: false,
+        doc: "The source of `memory`: whether the memory is there, then total, used, available, swap total and swap used, in bytes (ADR 0121). A time under 100 ms counts as 100 ms.",
+    },
     Intrinsic {
         package: "std/fs",
         name: "read_raw",

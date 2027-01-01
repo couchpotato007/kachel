@@ -282,6 +282,36 @@ output does; a fake bus, no bus and a headless run never start nmcli); the packa
 Not checked on real hardware: a WireGuard tunnel, an OpenVPN connection with its plugin, and a password question of a VPN.
 Status: proposed (decided by Claude, for review).
 
+## Built (#344)
+Status: proposed (decided by Claude, for review).
+- **`kachel/system` is two sources, `cpu(every)` and `memory(every)`**, returning `Cpu` (`load` and `cores`, 0.0 to 1.0) and `Memory` (bytes; `used` is
+  `MemTotal - MemAvailable`, `swap_used` is `SwapTotal - SwapFree`). Files: `kachel/system/system.kl`, the native side in `kachel-ir/src/system`.
+- **No `start` and no `available()`.** The pattern of the services does not fit a reading: it has no bus that can be absent. A source opens by its first
+  reader, and None says that there is nothing: no backend (a headless run without `--fake system=FILE` or `--real system`), a missing or broken file.
+- **Measurements are shared by key** (kind and interval; an interval under 100 ms counts as 100 ms). Two readers with one interval read the same samples; another
+  interval has its own previous sample, so each load is over its own interval.
+- **One thread, only while a reader is there.** It starts at the first reader, sleeps on a condition variable until the next sample is due, and ends when no key is
+  wanted. The event loop gets `(key, value)` from a channel and writes the cells only when the value differs from the one shown.
+- **The processor's samples.** None until two samples exist; the second comes after the interval or 250 ms, whichever is shorter, then the interval. A failed read, a
+  counter that ran backwards (a suspend) or a change in the number of cores starts the processor again, so that sample is None. A load is clamped to 0.0 to 1.0.
+  `iowait` counts as idle; `guest` is already inside `user`. The memory has its value with the first sample.
+- **The fake**: `--fake system=FILE` has `cpu` and `memory` with scripted events as `--fake brightness=FILE` has them. The readers see the values at their own
+  interval under the fake clock, and the first sample of a fake reader comes when it opens (the 250 ms rule is for the kernel's counters only). A reload keeps the
+  values and the waiting events. `KACHEL_PROC_DIR=PATH` names the stand-in for `/proc` (`stat`, `meminfo`).
+- **The real reading is the default of a run that is not headless**, like the other real services. A headless run without a fake gives None; `--real`
+  takes no `system` (its message lists the services and is an expectation of the golden cases).
+- **Diagnostics**: none is new. A broken `/proc` gives None without output; the fake file uses E0513, as the brightness file does.
+- **Decided by Claude, for review**: the bar's line "CPU 12 %  RAM 41 %" is `ControlLoad` in its own part of `examples/bar/control.kl` and reads the sources
+  only while the control panel is open (it is built with the panel).
+- **Cost (measured)**: a release build of `kachel-cli`, one headless run of a bar that reads `cpu(1s)` and `memory(1s)`, for 30 s: 5 ticks of CPU (utime 1,
+  stime 4; 50 ms, about 0.2 % of a core). The same run without any reader: 0 ticks. One measurement, with the startup of the run inside it. The
+  run used the real reading through `--real system`, which was taken out again afterwards (the code path is the same; the default run reads the same files).
+- **Tests**: `kachel-ir` units in `system::reading` (the two files, loads, counter resets, broken values), `system::series` (None until two samples, the
+  250 ms gap, a value only when it changes, a failed read), `system::fake` (the file and its checks), `system::service` (the thread reads a stand-in
+  directory and its changes; no reader, no read; a reader starts the thread and its end stops it; a key is shared by its interval). Golden `inspect/system`
+  (a fake with two intervals, a null, a change of memory) on both backends.
+- **Not checked on real hardware**: the processor's load against `top` on a machine that suspends, and a real bar with the panel open for a long time.
+
 ## Settled for M17 (decided by the user in the grilling session of 2027-01-01)
 - **Language and formats are shown, not changed.** This takes back a part of point 7. The time zone and the network time can be changed where the system allows it.
 - **Another polkit agent is not pushed out.** A session has one agent; when there is one already, the package says so as a `Kind` of its own.

@@ -5,6 +5,7 @@ import "kachel/notifications"
 import "kachel/bluetooth"
 import "flight"
 import "kachel/network"
+import "kachel/system"
 import "kachel/power"
 import "session"
 import "stages"
@@ -539,7 +540,11 @@ component ControlSound({})
   derived vol = option.unwrap_or(option.map(out, fn(d) d.volume end), 0.0)
   derived muted = option.unwrap_or(option.map(out, fn(d) d.muted end), false)
   Column { gap = 4px,
-    Text { text = "Sound", size = 12px, weight = 700, color = theme.colors.quiet ~ theme.glide },
+    -- The load (ADR 0121) sits beside the heading: a line of the same height, so the panel keeps its size.
+    Row { gap = 8px, align = Center,
+      Text { text = "Sound", size = 12px, weight = 700, color = theme.colors.quiet ~ theme.glide },
+      ControlLoad {},
+    },
     if option.is_some(out) then
       Slider { prefix = "control", part = "sound", volume = vol, muted = muted, symbol = "mute", line_w = control_line_w,
         on_set = fn(v) control_set_volume(sid, v) end,
@@ -552,6 +557,22 @@ component ControlSound({})
 end
 
 --- The brightness of the first display: a heading, and its slider with the sun.
+--- The load of the processor and the memory, read only while the panel is open (ADR 0121): "CPU 12 %  RAM 41 %".
+component ControlLoad({})
+  derived cpu = option.map(system.cpu(1s), fn(c) c.load end)
+  derived ram = option.map(system.memory(1s), fn(m) float(m.used) / float(m.total) end)
+  Text { id = "control-load", text = "CPU {load_percent(cpu)} %  RAM {load_percent(ram)} %", size = 12px,
+    color = theme.colors.quiet ~ theme.glide }
+end
+
+--- A share from 0.0 to 1.0 as whole percent, or "-" when there is no value yet.
+fn load_percent(share: Option[float]): string
+  match share
+    Some(x) => "{int(x * 100.0 + 0.5)}"
+    None => "-"
+  end
+end
+
 component ControlBrightness({})
   derived d = brightness.display()
   derived name = option.unwrap_or(option.map(d, fn(x) x.name end), "")
