@@ -102,7 +102,7 @@ A `Problem` is `{kind: Kind, text: string}`. The `text` is one line, fit to show
 
 `Canceled` is a choice of the user, not a failure. A program shows nothing for it, as the program above does.
 
-The texts above are the ones of the package; the rules are checked by the `test`s of `kachel/bluetooth` itself.
+The texts above are the ones of the package, never the message of BlueZ (its message is only read to tell a page timeout); the rules are checked by the `test`s of `kachel/bluetooth` itself.
 
 ```
 match problem.kind
@@ -451,6 +451,28 @@ A hot reload runs `main` again. `start` sets the handlers again and reads again,
 - a pairing of the old run is cancelled in BlueZ (`CancelPairing`), and its agent is unregistered.
 
 Right after a reload the package does not know yet whether BlueZ is on the bus, so the clean-up does not wait for that. The state that notes the searches and the pairing holds no callback (ADR 0053), so a reload keeps those notes.
+
+## A fake to start from
+
+The least fake of `kachel/bluetooth` is BlueZ on the system bus: `ObjectManager` at `/` answers `GetManagedObjects`
+with the adapters and devices (the lists come from it), and each adapter and device has its own object with its properties. A
+paired device is one of `devices()`. Pairing needs more: the package registers its agent with `org.bluez.AgentManager1`
+at `/org/bluez`, so that interface has `RegisterAgent` and `RequestDefaultAgent`; a device's `Pair` is answered by
+the file or by a `call` event (BlueZ calls the agent). The file below lists one adapter and one device; the golden case
+`run/bluetooth_pairing` has the pairing.
+
+```json
+{"services": {"org.bluez": {"bus": "system", "objects": {
+  "/": {"org.freedesktop.DBus.ObjectManager": {"methods": {"GetManagedObjects": {"answer": [{"Dict": ["o", "a{sa{sv}}", [
+    [{"Path": "/org/bluez/hci0"}, {"Dict": ["s", "a{sv}", [[{"Str": "org.bluez.Adapter1"}, {"Dict": ["s", "v", []]}]]]}],
+    [{"Path": "/org/bluez/hci0/dev_CC"}, {"Dict": ["s", "a{sv}", [[{"Str": "org.bluez.Device1"}, {"Dict": ["s", "v", []]}]]]}]
+  ]]}]}}}},
+  "/org/bluez/hci0": {"org.bluez.Adapter1": {"properties": {"Powered": {"Bool": true}, "Address": {"Str": "00:11:22:33:44:55"}}}},
+  "/org/bluez/hci0/dev_CC": {"org.bluez.Device1": {"properties": {"Address": {"Str": "AA:BB:CC:DD:EE:FF"},
+    "Alias": {"Str": "Phone"}, "Paired": {"Bool": true}, "Connected": {"Bool": false}}}},
+  "/org/bluez": {"org.bluez.AgentManager1": {"methods": {"RegisterAgent": {"answer": []}, "RequestDefaultAgent": {"answer": []}}}}
+}}}}
+```
 
 ## Trying it without a Bluetooth adapter
 

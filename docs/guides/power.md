@@ -266,6 +266,28 @@ end
 
 Without logind nothing is sent for the blockers, and the list stays empty.
 
+## A fake to start from
+
+The least fake of `kachel/power` is UPower on the system bus: its root answers `EnumerateDevices` with the battery
+paths (`ao`), and a battery has `Type` 2 and its `Percentage`. The charge limit is four properties of the battery,
+`ChargeThresholdSupported`, `ChargeThresholdEnabled`, `ChargeStartThreshold` and `ChargeEndThreshold`, and the
+method `EnableChargeThreshold`, which `set_limit` calls. The file below has one battery with a limit; a program that calls
+`set_limit` on it gets its answer. The golden case `run/power` has the full fake.
+
+```json
+{"services": {"org.freedesktop.UPower": {"bus": "system", "objects": {
+  "/org/freedesktop/UPower": {"org.freedesktop.UPower": {
+    "properties": {"OnBattery": {"Bool": false}},
+    "methods": {"EnumerateDevices": {"answer": [{"Array": ["o", [{"Path": "/org/freedesktop/UPower/devices/battery_BAT0"}]]}]}}}},
+  "/org/freedesktop/UPower/devices/battery_BAT0": {"org.freedesktop.UPower.Device": {
+    "properties": {"Model": {"Str": "Laptop battery"}, "NativePath": {"Str": "BAT0"}, "Type": {"UInt32": 2},
+      "PowerSupply": {"Bool": true}, "IsPresent": {"Bool": true}, "Percentage": {"Double": 84.0}, "State": {"UInt32": 2},
+      "ChargeThresholdSupported": {"Bool": true}, "ChargeThresholdEnabled": {"Bool": false},
+      "ChargeStartThreshold": {"UInt32": 40}, "ChargeEndThreshold": {"UInt32": 80}},
+    "methods": {"EnableChargeThreshold": {"answer": []}}}}
+}}}}
+```
+
 ## The lid and the power key
 
 logind does what the lid and the power key say unless a program holds a block on the switch: `take(what)` asks logind for

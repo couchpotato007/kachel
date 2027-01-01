@@ -735,6 +735,46 @@ kachel run --headless --fake time=tests/golden/inspect/bar_network_adapters/cloc
   --fake dbus=tests/golden/inspect/bar_network_adapters/dbus.json examples/bar
 ```
 
+## A fake to start from
+
+The least fake of `kachel/network` is NetworkManager on the system bus: its root with `Devices` and the active
+connection, one Wi-Fi device in state 100 (`State`) with its `ActiveAccessPoint`, and the access point and the active
+connection that name it. `link()` needs that active access point. With `network.start()` and one tick, the file below
+makes `link wifi Home 3`. The golden cases `run/network_link` (events, more networks) and `run/network_wireguard`
+have the full fakes.
+
+```json
+{"services": {"org.freedesktop.NetworkManager": {"bus": "system", "objects": {
+  "/org/freedesktop/NetworkManager": {
+    "org.freedesktop.NetworkManager": {"properties": {
+      "WirelessEnabled": {"Bool": true},
+      "Devices": {"Array": ["o", [{"Path": "/org/freedesktop/NetworkManager/Devices/1"}]]},
+      "ActiveConnections": {"Array": ["o", [{"Path": "/org/freedesktop/NetworkManager/ActiveConnection/1"}]]},
+      "PrimaryConnection": {"Path": "/org/freedesktop/NetworkManager/ActiveConnection/1"},
+      "PrimaryConnectionType": {"Str": "802-11-wireless"}}},
+    "org.freedesktop.DBus.Properties": {"methods": {"Set": {"answer": []}}}
+  },
+  "/org/freedesktop/NetworkManager/Devices/1": {
+    "org.freedesktop.NetworkManager.Device": {"properties": {
+      "DeviceType": {"UInt32": 2}, "State": {"UInt32": 100},
+      "ActiveConnection": {"Path": "/org/freedesktop/NetworkManager/ActiveConnection/1"}}},
+    "org.freedesktop.NetworkManager.Device.Wireless": {"properties": {
+      "AccessPoints": {"Array": ["o", [{"Path": "/org/freedesktop/NetworkManager/AccessPoints/1"}]]},
+      "ActiveAccessPoint": {"Path": "/org/freedesktop/NetworkManager/AccessPoints/1"}}}
+  },
+  "/org/freedesktop/NetworkManager/AccessPoints/1": {
+    "org.freedesktop.NetworkManager.AccessPoint": {"properties": {
+      "Ssid": {"Bytes": "SG9tZQ=="}, "Strength": {"Byte": 70}, "Flags": {"UInt32": 1},
+      "WpaFlags": {"UInt32": 0}, "RsnFlags": {"UInt32": 256}}}
+  },
+  "/org/freedesktop/NetworkManager/ActiveConnection/1": {
+    "org.freedesktop.NetworkManager.Connection.Active": {"properties": {
+      "Id": {"Str": "Home"}, "Type": {"Str": "802-11-wireless"},
+      "Connection": {"Path": "/org/freedesktop/NetworkManager/Settings/1"}, "State": {"UInt32": 2}}}
+  }
+}}}}
+```
+
 ## What is not checked on real hardware
 
 The golden cases and the package tests use the fake only: no real NetworkManager, no real adapter, and no private bus. The
