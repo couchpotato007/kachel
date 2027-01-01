@@ -513,15 +513,6 @@ fn path_of(v: dbus.Value): string
   end
 end
 
---- The call guard's owners: one add at a time, and one save per connection.
-fn wg_add_owner(): string
-  "wireguard add"
-end
-
-fn wg_save_owner(id: string): string
-  "wireguard save {id}"
-end
-
 --- Why a connection cannot be added, as the first problem; None when it may go on. A saved connection of the same name is refused.
 fn refused_as_new(w: WireGuard): Option[Problem]
   let faults = check_wireguard(w)
@@ -533,8 +524,8 @@ fn refused_as_new(w: WireGuard): Option[Problem]
     Some(problem(Invalid, "{faults[0].field}: {faults[0].text}"))
   elseif array.any(saved, fn(s) s.name == w.name end) then
     Some(problem(Refused, "the connection {w.name} exists already"))
-  elseif array.any(calls, fn(c) c.owner == wg_add_owner() end) then
-    Some(problem(Canceled, "another add of a WireGuard connection is open"))
+  elseif settings_busy() then
+    Some(problem(Canceled, "another change of connections is open"))
   else
     None
   end
@@ -545,7 +536,7 @@ end
 pub fn add_wireguard(w: WireGuard, callback: fn(Result[string, Problem]) -> ()): ()
   match refused_as_new(w)
     Some(p) => callback(Err(p))
-    None => match wg_uuid()
+    None => match new_uuid()
       Ok(uuid) => add_open(w, uuid, callback)
       Err(p) => callback(Err(p))
     end
@@ -554,7 +545,7 @@ end
 
 --- The call of an add is open until NetworkManager answers; its callback gets the refusal that ends it.
 fn add_open(w: WireGuard, uuid: string, callback: fn(Result[string, Problem]) -> ())
-  let token = open_call(wg_add_owner(), true, false, w.name, fn(r) add_ended(r, callback) end)
+  let token = open_call(settings_owner(), true, false, w.name, fn(r) add_ended(r, callback) end)
   dbus.call(settings_at(), "AddConnection", [write_settings(new_settings(w.name, uuid), w, w.private_key, [])], fn(res) added(res, token, callback) end)
 end
 
@@ -577,14 +568,6 @@ end
 fn added_ok(token: int, path: string, callback: fn(Result[string, Problem]) -> ())
   drop_call(token)
   callback(Ok(path))
-end
-
---- A new UUID from the kernel, as NetworkManager wants one for a connection.
-fn wg_uuid(): Result[string, Problem]
-  match fs.read("/proc/sys/kernel/random/uuid")
-    Ok(t) => Ok(str.trim(t))
-    Err(e) => Err(problem(Refused, "no new connection id: {e}"))
-  end
 end
 
 --- Reads a WireGuard connection. Its secrets are not read: the private key and the preshared keys are empty in the record.
@@ -627,15 +610,20 @@ fn psk_of_item(item: dbus.Value): Psk
   {peer_key = text_at(Some(item), "public-key"), psk = text_at(Some(item), "preshared-key")}
 end
 
---- The refusals of a save before any call: NetworkManager must be there, a save of this connection that is open is `Canceled`,
---- the connection must be down (its addresses, DNS and routes may not change under it), and the record must keep the rules.
+--- The refusals of a save before any call: NetworkManager must be there, and no change of connections (or save of this one) may be
+--- open (`connection_refused`: `Canceled`); the connection must be down (its addresses, DNS and routes may not change under it),
+--- and the record must keep the rules.
 fn wg_save_refused(id: string, w: WireGuard): Option[Problem]
   let faults = check_wireguard(w)
-  if not available() then
-    Some(missing())
-  elseif array.any(calls, fn(c) c.owner == wg_save_owner(id) end) then
-    Some(problem(Canceled, "another save of this connection is open"))
-  elseif option.is_some(active_of(id)) then
+  match connection_refused(id)
+    Some(r) => Some(r)
+    None => wg_state_refused(id, faults)
+  end
+end
+
+--- The refusals of a save that are about the connection's state: it must be down, and the record must keep the rules.
+fn wg_state_refused(id: string, faults: [Fault]): Option[Problem]
+  if option.is_some(active_of(id)) then
     Some(problem(Refused, "the connection is up: take it down to change it"))
   elseif len(faults) > 0 then
     Some(problem(Invalid, "{faults[0].field}: {faults[0].text}"))
@@ -657,7 +645,7 @@ pub fn save_wireguard(id: string, w: WireGuard, callback: fn(Result[(), Problem]
 end
 
 fn save_open(id: string, w: WireGuard, callback: fn(Result[(), Problem]) -> ())
-  let token = open_call(wg_save_owner(id), true, false, id, callback)
+  let token = open_call(settings_owner(), true, false, id, callback)
   dbus.call(conn_at(id), "GetSettings", [], fn(res) save_read(res, token, id, w) end)
 end
 
@@ -883,8 +871,8 @@ test "a file with CRLF line ends reads like one with LF: no value keeps a CR"
 end
 
 test "the UUID of a new connection is the kernel's: 36 characters in five groups, and another one each time"
-  let a = option.unwrap_or(result.ok(wg_uuid()), "")
-  let b = option.unwrap_or(result.ok(wg_uuid()), "")
+  let a = option.unwrap_or(result.ok(new_uuid()), "")
+  let b = option.unwrap_or(result.ok(new_uuid()), "")
   assert(str.len(a) == 36 and str.slice(a, 8, 9) == "-" and str.slice(a, 13, 14) == "-" and str.slice(a, 18, 19) == "-" and str.slice(a, 23, 24) == "-")
   assert(a != b)
 end

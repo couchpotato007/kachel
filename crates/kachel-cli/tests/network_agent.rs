@@ -32,6 +32,8 @@ const NM_IF: &str = "org.freedesktop.NetworkManager";
 const AGENT_MANAGER_IF: &str = "org.freedesktop.NetworkManager.AgentManager";
 const AGENT: &str = "/org/freedesktop/NetworkManager/SecretAgent";
 const AGENT_IF: &str = "org.freedesktop.NetworkManager.SecretAgent";
+const SETTINGS: &str = "/org/freedesktop/NetworkManager/Settings";
+const SETTINGS_IF: &str = "org.freedesktop.NetworkManager.Settings";
 const SET6: &str = "/org/freedesktop/NetworkManager/Settings/6";
 /// The cable: a device that is active with `Home` (`SET6`) on the active connection `AC6`.
 const DEV: &str = "/org/freedesktop/NetworkManager/Devices/2";
@@ -78,6 +80,8 @@ struct Nm {
     auth: bool,
     /// Set by a test: each `Update` is kept unanswered, until `ReleaseUpdate` answers the kept ones.
     hold_update: bool,
+    /// Set by a test before the start: `Connections` of the settings lists the saved connection (#333).
+    saved_listed: bool,
     held: Vec<zbus::Message>,
 }
 
@@ -135,6 +139,9 @@ fn serve_nm(address: String, shared: Shared) {
 /// The value of a property of the stand-in, or `None` when it has none.
 fn property(nm: &Nm, path: &str, interface: &str, name: &str) -> Option<Value<'static>> {
     match (path, interface, name) {
+        (SETTINGS, SETTINGS_IF, "Connections") if nm.saved_listed => {
+            Some(Value::Array(Array::from(vec![ObjectPath::try_from(SET6).expect("a path").into_owned()])))
+        }
         (ROOT, NM_IF, "Devices") => {
             Some(Value::Array(Array::from(vec![ObjectPath::try_from(DEV).expect("a path").into_owned()])))
         }
@@ -967,6 +974,49 @@ fn a_reload_during_a_save_sends_no_second_update_and_the_next_save_works() {
     assert!(
         !live.lines().iter().any(|l| l.starts_with("first saved")),
         "the old save's callback does not run: {:?}",
+        live.lines()
+    );
+}
+
+/// A program that sets the Wi-Fi password of `Home` (`Settings/6`) to `secret` once, and prints `LABEL password ...` (#333).
+fn password_program(label: &str, secret: &str) -> String {
+    let funcs = r#"fn password_done(r: Result[(), network.Problem])
+  match r
+    Ok(_) => print("LABEL password ok")
+    Err(p) => if p.kind == network.Missing or p.kind == network.NotFound then time.after(50ms, fn() set_it() end) else print("LABEL password err {p.text}") end
+  end
+end
+
+fn set_it()
+  network.set_password("/org/freedesktop/NetworkManager/Settings/6", "SECRET", fn(r) password_done(r) end)
+end
+"#;
+    let main = "  network.start()\n  time.after(10ms, fn() set_it() end)\n  print(\"started\")\n";
+    program(&funcs.replace("LABEL", label).replace("SECRET", secret), main)
+}
+
+/// A new password is in no channel of the inspector and in no output, while its `Update` is open and after it; and a reload
+/// while a change of connections is open does not block the next change (#333).
+#[test]
+fn a_set_password_is_in_no_answer_of_the_inspector_and_a_reload_during_it_does_not_block_the_next() {
+    let s = setup("reload_during_password", 0);
+    s.shared.lock().expect("the state is free").saved_listed = true;
+    test_call(&s, "HoldUpdate", &true);
+    let live = start(&s, &password_program("first", SECRET));
+    until(&live, || updates_of(&s).len() == 1, "the first password sends its Update");
+    assert_inspector_clean(&live, "while the password's Update is open");
+    test_call(&s, "HoldUpdate", &false);
+    live.reload_after(&password_program("second", OLD_SECRET));
+    printed(&live, "second password ok");
+    test_call(&s, "ReleaseUpdate", &());
+    settle(&live);
+    assert_inspector_clean(&live, "after both passwords");
+    let updates = updates_of(&s);
+    assert_eq!(updates.len(), 2, "one Update for each password: {updates:?}");
+    assert!(updates[0].contains(SECRET) && updates[1].contains(OLD_SECRET), "both passwords are sent: {updates:?}");
+    assert!(
+        !live.lines().iter().any(|l| l.starts_with("first password")),
+        "the old callback does not run: {:?}",
         live.lines()
     );
 }

@@ -87,9 +87,10 @@ end
 --- An access point, read: its name (never empty), strength and the three flag words.
 type Ap = {name: string, strength: int, flags: int, wpa: int, rsn: int}
 
---- A saved connection: its settings path, its kind ("wifi", "vpn", or "" until its settings are read or for another type),
---- its name, and its timestamp (the newer one of two with one name is used).
-type Saved = {path: string, kind: string, name: string, stamp: int, iface: string, band: string}
+--- A saved connection: its settings path, its kind ("wifi", "vpn", "cable", "hotspot" (ours, by its uuid), or "" until its settings are read or for another type),
+--- its name (a Wi-Fi's SSID, else its id), its id (`connection.id`, the name the user gave it), its timestamp (the newer one of two with one
+--- name is used), and the interface and band of a hotspot.
+type Saved = {path: string, kind: string, name: string, id: string, stamp: int, iface: string, band: string}
 
 --- An access point with its settings path.
 type ApAt = {path: string, ap: Ap}
@@ -1552,7 +1553,7 @@ fn parse_settings(path: string, value: dbus.Value): Saved
       -- Only our own hotspot (by its uuid, not its id: a renamed one stays ours, a copy is not) is a hotspot of this package;
       -- another access point is not a known network either.
       if text_at(conn, "uuid") == spot_uuid() then
-        {path = path, kind = "hotspot", name = ssid, stamp = stamp, iface = text_at(conn, "interface-name"),
+        {path = path, kind = "hotspot", name = ssid, id = text_at(conn, "id"), stamp = stamp, iface = text_at(conn, "interface-name"),
           band = text_at(dbus.get(value, "802-11-wireless"), "band")}
       else
         no_saved(path)
@@ -1560,10 +1561,12 @@ fn parse_settings(path: string, value: dbus.Value): Saved
     elseif ssid == "" then
       no_saved(path)
     else
-      {path = path, kind = "wifi", name = ssid, stamp = stamp, iface = "", band = ""}
+      {path = path, kind = "wifi", name = ssid, id = text_at(conn, "id"), stamp = stamp, iface = "", band = ""}
     end
   elseif kind == "vpn" or kind == "wireguard" then
-    {path = path, kind = "vpn", name = text_at(conn, "id"), stamp = stamp, iface = "", band = ""}
+    {path = path, kind = "vpn", name = text_at(conn, "id"), id = text_at(conn, "id"), stamp = stamp, iface = "", band = ""}
+  elseif kind == "802-3-ethernet" then
+    {path = path, kind = "cable", name = text_at(conn, "id"), id = text_at(conn, "id"), stamp = stamp, iface = "", band = ""}
   else
     no_saved(path)
   end
@@ -1571,7 +1574,7 @@ end
 
 --- A saved connection that is not one this package knows: its kind is "".
 fn no_saved(path: string): Saved
-  { path = path, kind = "", name = "", stamp = 0, iface = "", band = "" }
+  { path = path, kind = "", name = "", id = "", stamp = 0, iface = "", band = "" }
 end
 
 fn store_settings(path: string, value: dbus.Value)
@@ -1613,7 +1616,7 @@ fn refresh_saved(paths: [string])
   end
 end
 
-fn connections(): [string]
+fn saved_paths(): [string]
   paths_of(settings_at(), "Connections")
 end
 
@@ -1642,7 +1645,7 @@ fn owner_changed(args: [dbus.Value])
   if len(args) == 3 and arg_text(args, 0) == "org.freedesktop.NetworkManager" then
     if arg_text(args, 1) != "" then presence_changed(false) end
     if arg_text(args, 2) != "" and present() then
-      refresh_saved(connections())
+      refresh_saved(saved_paths())
       want_agent()
     end
   end
@@ -1673,8 +1676,8 @@ pub fn start(): ()
   dbus.on_signal({bus = dbus.System, service = "org.freedesktop.NetworkManager", path = "", interface = "org.freedesktop.NetworkManager.Connection.Active", name = "StateChanged"},
     fn(sig) active_changed(sig.path, sig.args) end)
   -- `on_change` tells only the changes after its registration, so the list is read once first (as `power.kl` does).
-  refresh_saved(connections())
-  shell.on_change(connections, refresh_saved)
+  refresh_saved(saved_paths())
+  shell.on_change(saved_paths, refresh_saved)
   -- The list of saved connections does not change when NetworkManager leaves with none saved, so its presence is watched too.
   shell.on_change(present, presence_changed)
   dbus.on_signal({bus = dbus.System, service = "org.freedesktop.DBus", path = "/org/freedesktop/DBus", interface = "org.freedesktop.DBus",

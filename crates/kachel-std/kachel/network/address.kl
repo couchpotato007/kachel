@@ -38,10 +38,42 @@ pub enum Access
   ReadOnly(string)
 end
 
+--- Whether NetworkManager counts a connection as metered. `Guess` is NetworkManager's own guess (its setting is absent).
+pub enum Metered
+  Guess
+  Yes
+  No
+end
+
+--- The hardware address of a connection (`assigned-mac-address`): `Default` is NetworkManager's choice (the key is absent),
+--- `Real` the adapter's own address, `Random` a new one each time, `Stable` one per connection and `PerNetwork` one per Wi-Fi
+--- network (Wi-Fi only), `Address` a fixed one. `OtherHardware` keeps a text this package does not know (`preserve`), as it is.
+pub enum Hardware
+  Default
+  Real
+  Random
+  Stable
+  PerNetwork
+  Address(string)
+  OtherHardware(string)
+end
+
+--- The proxy of a connection: `NoProxy`, `Discover` (automatic, by WPAD), `Script` (automatic with a PAC address) or
+--- `OtherProxy` for a PAC script, which this package keeps as it is. NetworkManager has no fixed host and port.
+pub enum Proxy
+  NoProxy
+  Discover
+  Script(string)
+  OtherProxy
+end
+
 --- A saved connection as this package shows and changes it. `id` is the settings path, `name` its `connection.id`, `kind`
---- its `connection.type`. `mtu` is None for a type without one, and 0 is automatic. `stamp` is made from the known fields
---- (not from `access`) and checked by `save_profile`. The record never holds the raw settings.
-pub type Profile = {id: string, name: string, kind: string, ipv4: Ip, ipv6: Ip, mtu: Option[int], access: Access, stamp: string}
+--- its `connection.type`. `mtu` is None for a type without one, and 0 is automatic. `autoconnect` is NetworkManager's default
+--- when the setting is absent, `priority` 0 is its default; `hardware` is None for a type without one. `stamp` is made from
+--- the known fields (not from `access`) and checked by `save_profile`. `reapply` is made from the fields that touch the link
+--- (addresses, DNS, routes, MTU, hardware): only those need a trial. The record never holds the raw settings.
+pub type Profile = {id: string, name: string, kind: string, ipv4: Ip, ipv6: Ip, mtu: Option[int], autoconnect: bool,
+  priority: int, metered: Metered, hardware: Option[Hardware], proxy: Proxy, access: Access, stamp: string, reapply: string}
 
 --- A rule that a profile breaks: the `field` (a stable name such as `ipv4.addresses.1`) and the `text` as one line.
 pub type Fault = {field: string, text: string}
@@ -471,13 +503,63 @@ fn is_off_or_ignored(m: Method): bool
   end
 end
 
+fn has_hardware(kind: string): bool
+  kind == "802-3-ethernet" or kind == "802-11-wireless"
+end
+
+fn is_hex_char(c: string): bool
+  str.contains("0123456789abcdefABCDEF", c)
+end
+
+--- A hardware address: six groups of two hex digits, separated by colons.
+fn is_mac(s: string): bool
+  let gs = str.split(s, ":")
+  len(gs) == 6 and array.all(gs, fn(g) str.len(g) == 2 and array.all(str.chars(g), fn(c) is_hex_char(c) end) end)
+end
+
+fn name_faults(p: Profile): [Fault]
+  if str.trim(p.name) == "" then [fault("name", "the name is empty")] else [] end
+end
+
+fn priority_faults(p: Profile): [Fault]
+  if p.priority >= -999 and p.priority <= 999 then
+    []
+  else
+    [fault("priority", "priority {p.priority} is not between -999 and 999")]
+  end
+end
+
+fn hardware_faults(p: Profile, h: Hardware): [Fault]
+  match h
+    Address(a) => if is_mac(a) or read_before(p.stamp, a) then [] else [fault("hardware", "hardware address {a} is not six pairs of hex digits with colons")] end
+    PerNetwork => if p.kind == "802-11-wireless" then [] else [fault("hardware", "stable-ssid is for Wi-Fi only")] end
+    OtherHardware(_) => []
+    _ => []
+  end
+end
+
+fn hardware_type_faults(p: Profile): [Fault]
+  match p.hardware
+    None => []
+    Some(h) => if has_hardware(p.kind) then hardware_faults(p, h) else [fault("hardware", "this connection type has no hardware address")] end
+  end
+end
+
+fn proxy_faults(p: Profile): [Fault]
+  match p.proxy
+    Script(u) => if str.trim(u) == "" then [fault("proxy", "the PAC address is empty")] else [] end
+    _ => []
+  end
+end
+
 --- Every rule that the profile breaks, as faults in the order of the fields. Empty when the profile may be saved.
 pub fn check_profile(p: Profile): [Fault]
   let mtu_fs = match p.mtu
     None => []
     Some(m) => mtu_faults(p, m)
   end
-  let groups = [check_ip("ipv4", false, p.ipv4, p.stamp), check_ip("ipv6", true, p.ipv6, p.stamp), mtu_fs]
+  let groups = [name_faults(p), check_ip("ipv4", false, p.ipv4, p.stamp), check_ip("ipv6", true, p.ipv6, p.stamp), mtu_fs,
+    priority_faults(p), hardware_type_faults(p), proxy_faults(p)]
   array.fold(groups, [], fn(acc, g) array.concat(acc, g) end)
 end
 
@@ -488,7 +570,8 @@ fn plain_ip(): Ip
 end
 
 fn sample_profile(): Profile
-  { id = "/org/freedesktop/NetworkManager/Settings/1", name = "Wired", kind = "802-3-ethernet", ipv4 = plain_ip(), ipv6 = plain_ip(), mtu = None, access = MayChange, stamp = "" }
+  { id = "/org/freedesktop/NetworkManager/Settings/1", name = "Wired", kind = "802-3-ethernet", ipv4 = plain_ip(), ipv6 = plain_ip(), mtu = None,
+    autoconnect = true, priority = 0, metered = Guess, hardware = None, proxy = NoProxy, access = MayChange, stamp = "", reapply = "" }
 end
 
 fn read_text(s: string): string
@@ -703,4 +786,33 @@ test "a DNS server or a search domain that the profile had when it was read is n
   assert(fault_line(typed) == "ipv4.dns.1: IPv4 DNS server 1: dns+tls://1.1.1.1 is not an IPv4 address | ipv4.search.1: IPv4 search domain 1: ~a..b is not a valid domain name")
   let added = {read with ipv4 = {read.ipv4 with dns = ["dns+tls://1.1.1.1", "bad"]}}
   assert(fault_line(added) == "ipv4.dns.2: IPv4 DNS server 2: bad is not an IPv4 address")
+end
+
+test "the name is not empty and the priority is -999 to 999"
+  let p = {sample_profile() with name = "  "}
+  assert(fault_line(p) == "name: the name is empty")
+  let q = {sample_profile() with priority = 1000}
+  assert(fault_line(q) == "priority: priority 1000 is not between -999 and 999")
+  let r = {sample_profile() with priority = -999}
+  assert(fault_line(r) == "")
+end
+
+test "a hardware address is six pairs of hex digits with colons, and stable-ssid is for Wi-Fi only"
+  let p = {sample_profile() with kind = "802-11-wireless", mtu = None, hardware = Some(Address("aa:bb:cc:dd:ee:0f"))}
+  assert(fault_line(p) == "")
+  let q = {sample_profile() with kind = "802-11-wireless", mtu = None, hardware = Some(Address("aa-bb-cc-dd-ee-0f"))}
+  assert(fault_line(q) == "hardware: hardware address aa-bb-cc-dd-ee-0f is not six pairs of hex digits with colons")
+  let r = {sample_profile() with hardware = Some(PerNetwork)}
+  assert(fault_line(r) == "hardware: stable-ssid is for Wi-Fi only")
+  let s = {sample_profile() with kind = "vpn", mtu = None, hardware = Some(Random)}
+  assert(fault_line(s) == "hardware: this connection type has no hardware address")
+end
+
+test "a proxy script address is not empty, and a hardware text read before is no fault"
+  let p = {sample_profile() with proxy = Script("  ")}
+  assert(fault_line(p) == "proxy: the PAC address is empty")
+  let q = {sample_profile() with proxy = Script("http://wpad.example/x.pac")}
+  assert(fault_line(q) == "")
+  let r = with_stamp({sample_profile() with hardware = Some(Address("preserve-me"))})
+  assert(fault_line(r) == "")
 end

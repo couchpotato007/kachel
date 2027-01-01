@@ -29,6 +29,6 @@ stdout . [8].step = "import crlf.conf"
 stdout . [8].outcome = "ok /org/freedesktop/NetworkManager/Settings/9"
 # Two presses of Add in one go: the second is refused while the first is open (`Canceled`); the first one is added.
 stdout . [9].step = "add twice again"
-stdout . [9].outcome = "err another add of a WireGuard connection is open"
+stdout . [9].outcome = "err another change of connections is open"
 stdout . [10].step = "add twice"
 stdout . [10].outcome = "ok /org/freedesktop/NetworkManager/Settings/9"

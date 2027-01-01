@@ -935,4 +935,9 @@ Integration branch `m16-system-services`, one ticket after another.
   the `Update` arguments, the secret, the permission `no`, the known network). Review fixes (third commit): a close deactivates only our connection, no
   `Device.Disconnect` (autoconnect), ours by uuid, a second adapter refused, the password counted in bytes. Not covered: the bar's password placeholder (the
   inspector does not show it). Not checked on real hardware.
+- Done: #333 (branch `m16-333`): `kachel/network` has the other settings of a connection: `autoconnect`, `priority`, `metered`, the hardware address, the proxy
+  and the name are in `Profile` and written back with the rest (`profile.kl`); `connections()`, `copy_connection`, `remove_connection`, `add_cable`, `add_cable_on`,
+  `connect_with` and `set_password` are in `settings.kl` (ADR 0121 "Built (#333)", proposed). The sample bar's details have "Connect automatically" and "Metered".
+  The guide is `docs/guides/network.md` ("Other settings of a connection"). Golden `run/network_settings`, `inspect/bar_network_settings`; the package tests of
+  `address.kl`, `profile.kl`, `settings.kl`. Not checked on real hardware: a copy's connection with a real secret agent.
 - Next: the other M16 tickets.
