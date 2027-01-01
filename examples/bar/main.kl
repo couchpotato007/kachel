@@ -57,6 +57,7 @@ pub fn main()
   sleep.start()
   -- A new toast time is for the toasts that come; the ones on the screen keep their end.
   shell.on_change(fn() settings.current().toast_seconds end, fn(_) notifications.start(notification_options()) end)
+  shell.on_change(fn() network.trial_open() end, fn(open) network_trial_changed(open) end)
   shell.on_change(fn() settings.current().bar end, fn(_) move_bars(bar_anchor()) end)
   -- The blockers are watched while the power page of the control center is open, and only then (#318).
   -- `on_change` tells only later changes: after a reload with the page open the watch is started here.

@@ -19,13 +19,19 @@ keep: inspect --socket {socket} click surface=panel-1 node=#network-trial-keep
 a_keep: inspect --socket {socket} clock.advance by=300
 kept_tree: inspect --socket {socket} --json tree surface=panel-1
 kept_log: inspect --socket {socket} --json fake.log service=dbus match="method":"CheckpointDestroy"
+again_field: inspect --socket {socket} click surface=panel-1 node=#network-dns-field
+type_again: inspect --socket {socket} type surface=panel-1 text=,8.8.8.8
 apply_again: inspect --socket {socket} click surface=panel-1 node=#network-dns-apply
 a_again: inspect --socket {socket} clock.advance by=300
 take_back: inspect --socket {socket} click surface=panel-1 node=#network-trial-take-back
 a_take: inspect --socket {socket} clock.advance by=300
 taken_tree: inspect --socket {socket} --json tree surface=panel-1
+taken_dns: inspect --socket {socket} --json tree surface=panel-1
 rolled_log: inspect --socket {socket} --json fake.log service=dbus match="method":"CheckpointRollback"
+last_field: inspect --socket {socket} click surface=panel-1 node=#network-dns-field
+type_last: inspect --socket {socket} type surface=panel-1 text=,8.8.8.8
 apply_last: inspect --socket {socket} click surface=panel-1 node=#network-dns-apply
 a_last: inspect --socket {socket} clock.advance by=300
+last_tree: inspect --socket {socket} --json tree surface=panel-1
 a_out: inspect --socket {socket} clock.advance by=15000
 out_tree: inspect --socket {socket} --json tree surface=panel-1

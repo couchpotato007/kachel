@@ -14,20 +14,24 @@ pub type Trial = {id: string, name: string, left: int, survives: bool}
 
 --- The trial's state. `phase` is 0 while the change is being applied, 1 while the trial runs, 2 while a keep or a way back is
 --- sent. `old` is the raw settings before the change (no secrets in them), `checkpoint` the checkpoint's path (`""` for none),
---- `devices` the adapters on which the connection is active.
-type Running = {id: string, name: string, devices: [string], old: Option[dbus.Value], checkpoint: string, left: int, phase: int}
+--- `devices` the adapters on which the connection is active, `token` the call of the try (its identity while it is open).
+type Running = {id: string, name: string, devices: [string], old: Option[dbus.Value], checkpoint: string, left: int, phase: int,
+  token: int}
 
 state running: Option[Running] = None
 state trial_issue: Option[Problem] = None
 -- Every countdown tick carries the number of its arming: a tick of an older arming (before a reload) does nothing.
 state trial_seq: int = 0
+-- A reload found NetworkManager not yet on the bus: the trial is recovered when it is back, once.
+state resume_pending: bool = false
 
 --- The seconds a trial lasts.
 fn trial_seconds(): int
   15
 end
 
-fn trial_open(): bool
+--- Whether a trial is open, also while it is being applied: a program watches it to read the connection again when it ends.
+pub fn trial_open(): bool
   option.is_some(running)
 end
 
@@ -35,6 +39,14 @@ end
 fn trial_of(id: string): bool
   match running
     Some(t) => t.id == id
+    None => false
+  end
+end
+
+--- Whether the trial of `token` is the open one (it may have ended, or another trial may be open).
+fn trial_is(token: int): bool
+  match running
+    Some(t) => t.token == token
     None => false
   end
 end
@@ -58,6 +70,13 @@ fn checkpoint_now(): string
   match running
     Some(t) => t.checkpoint
     None => ""
+  end
+end
+
+fn running_devices(): [string]
+  match running
+    Some(t) => t.devices
+    None => []
   end
 end
 
@@ -98,8 +117,9 @@ fn try_checked(p: Profile, callback: fn(Result[(), Problem]) -> ())
   if len(devices) == 0 or stamp_of(p) == p.stamp then
     save_profile(p, callback)
   else
-    running = Some({id = p.id, name = p.name, devices = devices, old = None, checkpoint = "", left = trial_seconds(), phase = 0})
     let token = open_call(save_owner(p.id), false, false, p.name, callback)
+    running = Some({id = p.id, name = p.name, devices = devices, old = None, checkpoint = "", left = trial_seconds(), phase = 0,
+      token = token})
     dbus.call(nm(), "GetPermissions", [], fn(res) permission_read(res, p, token) end)
   end
 end
@@ -117,18 +137,17 @@ fn permission_read(res: Result[[dbus.Value], dbus.Error], p: Profile, token: int
   end
 end
 
-fn running_devices(): [string]
-  match running
-    Some(t) => t.devices
-    None => []
-  end
-end
-
---- A refused checkpoint is the way without one: the change goes on as it would without a trial.
+--- A checkpoint starts the countdown: NetworkManager's own timer starts with it, so the program's does too. A refused
+--- checkpoint is the way without one: the change goes on as it would without a trial, and its countdown starts after the apply.
 fn checkpoint_made(res: Result[[dbus.Value], dbus.Error], p: Profile, token: int)
   let cp = checkpoint_of(res)
-  with_running(fn(t) {t with checkpoint = cp} end)
-  if call_open(token) then read_old(p, token) end
+  if call_open(token) then
+    if cp != "" then
+      with_running(fn(t) {t with checkpoint = cp, left = trial_seconds()} end)
+      arm_tick()
+    end
+    read_old(p, token)
+  end
 end
 
 fn read_old(p: Profile, token: int)
@@ -155,9 +174,11 @@ fn compare_old(raw: dbus.Value, p: Profile, token: int)
 end
 
 fn updated_try(res: Result[[dbus.Value], dbus.Error], p: Profile, token: int)
-  match res
-    Ok(_) => apply_new(token)
-    Err(e) => abort_try(token, save_refusal(e, p.access))
+  if call_open(token) then
+    match res
+      Ok(_) => apply_new(token)
+      Err(e) => abort_try(token, save_refusal(e, p.access))
+    end
   end
 end
 
@@ -171,8 +192,9 @@ fn abort_try(token: int, p: Problem)
   end
 end
 
+--- Ends a try that is still open, with its answer. A try that has ended (a time-out of the applying) answers nothing more.
 fn finish_try(token: int, r: Result[(), Problem])
-  running = None
+  if trial_is(token) then running = None end
   answer_call(token, r)
 end
 
@@ -186,15 +208,30 @@ fn apply_new(token: int)
 end
 
 fn applied_new(r: Result[(), Problem], token: int)
-  match r
-    Ok(_) => trial_started_now(token)
-    Err(p) => undo(fn(r2) finish_try(token, Err(p)) end)
+  if call_open(token) then
+    match r
+      Ok(_) => trial_started_now(token)
+      Err(p) => undo(fn(r2) undo_after_failed_apply(r2, token, p) end)
+    end
   end
 end
 
+--- The way back after a change that did not apply: a failed way back is kept as the trial's issue, the try gets its own problem.
+fn undo_after_failed_apply(r: Result[(), Problem], token: int, p: Problem)
+  match r
+    Ok(_) => ()
+    Err(p2) => set_issue(p2)
+  end
+  finish_try(token, Err(p))
+end
+
 fn trial_started_now(token: int)
-  with_running(fn(t) {t with phase = 1, left = trial_seconds()} end)
-  arm_tick()
+  with_running(fn(t) {t with phase = 1} end)
+  -- Without a checkpoint the countdown starts now; with one it started at the checkpoint.
+  if checkpoint_now() == "" then
+    with_running(fn(t) {t with left = trial_seconds()} end)
+    arm_tick()
+  end
   answer_call(token, Ok(()))
 end
 
@@ -241,10 +278,22 @@ fn undo_of(t: Running, done: fn(Result[(), Problem]) -> ())
   end
 end
 
+--- `CheckpointRollback` answers a device's result for each device: 0 is rolled back; any other result is a way back that failed.
 fn rolled(res: Result[[dbus.Value], dbus.Error], done: fn(Result[(), Problem]) -> ())
   match res
-    Ok(_) => done(Ok(()))
+    Ok(vs) => if rollback_done(vs) then done(Ok(())) else done(Err(problem(Refused, "the checkpoint was not rolled back"))) end
     Err(e) => done(Err(refusal(e, "the way back")))
+  end
+end
+
+fn rollback_done(vs: [dbus.Value]): bool
+  if len(vs) == 0 then true else rollback_dict(vs[0]) end
+end
+
+fn rollback_dict(v: dbus.Value): bool
+  match dbus.unwrap(v)
+    dbus.Dict(kt, vt, es) => not array.any(es, fn(e) option.unwrap_or(dbus.as_int(entry_value(e)), 1) != 0 end)
+    other => false
   end
 end
 
@@ -255,7 +304,8 @@ fn restored(res: Result[[dbus.Value], dbus.Error], t: Running, done: fn(Result[(
   end
 end
 
---- The trial's countdown: one tick a second. Ticks of an older arming do nothing.
+--- The trial's countdown: one tick a second, in the applying (with a checkpoint) and in the running phase. Ticks of an older
+--- arming do nothing.
 fn arm_tick()
   trial_seq = trial_seq + 1
   let s = trial_seq
@@ -265,7 +315,7 @@ end
 fn tick(s: int)
   if s == trial_seq then
     match running
-      Some(t) => if t.phase == 1 then tick_running(t) end
+      Some(t) => if t.phase == 0 or t.phase == 1 then tick_running(t) end
       None => ()
     end
   end
@@ -280,21 +330,27 @@ fn tick_running(t: Running)
   end
 end
 
---- At 0: a checkpoint is NetworkManager's to roll back, so nothing is sent; else the way back is sent.
+--- At 0: a try that is still applying ends with a problem (its checkpoint rolls back in NetworkManager); a checkpoint is
+--- NetworkManager's to roll back, so nothing is sent; else the way back is sent.
 fn time_over(t: Running)
-  if t.checkpoint != "" then
+  if t.phase == 0 then
+    running = None
+    answer_call(t.token, Err(problem(TimedOut, "the change was not applied in 15 s")))
+  elseif t.checkpoint != "" then
     running = None
   else
     running = Some({t with phase = 2, left = 0})
-    undo(fn(r) ended_by_itself(r) end)
+    undo(fn(r) ended_by_itself(r, t.token) end)
   end
 end
 
-fn ended_by_itself(r: Result[(), Problem])
-  running = None
-  match r
-    Ok(_) => ()
-    Err(p) => set_issue(p)
+fn ended_by_itself(r: Result[(), Problem], token: int)
+  if trial_is(token) then
+    running = None
+    match r
+      Ok(_) => ()
+      Err(p) => set_issue(p)
+    end
   end
 end
 
@@ -323,13 +379,13 @@ pub fn keep_trial(callback: fn(Result[(), Problem]) -> ()): ()
       callback(Ok(()))
     else
       with_running(fn(x) {x with phase = 2} end)
-      dbus.call(nm(), "CheckpointDestroy", [dbus.Path(t.checkpoint)], fn(res) keep_done(res, callback) end)
+      dbus.call(nm(), "CheckpointDestroy", [dbus.Path(t.checkpoint)], fn(res) keep_done(res, t.token, callback) end)
     end
   end
 end
 
-fn keep_done(res: Result[[dbus.Value], dbus.Error], callback: fn(Result[(), Problem]) -> ())
-  running = None
+fn keep_done(res: Result[[dbus.Value], dbus.Error], token: int, callback: fn(Result[(), Problem]) -> ())
+  if trial_is(token) then running = None end
   match res
     Ok(_) => callback(Ok(()))
     Err(e) => callback(Err(refusal(e, "keeping the change")))
@@ -345,49 +401,64 @@ pub fn take_back(callback: fn(Result[(), Problem]) -> ()): ()
       callback(Err(problem(Canceled, "the trial is being applied or ended")))
     else
       with_running(fn(x) {x with phase = 2} end)
-      undo_of(t, fn(r) taken_back(r, callback) end)
+      undo_of(t, fn(r) taken_back(r, t.token, callback) end)
     end
   end
 end
 
-fn taken_back(r: Result[(), Problem], callback: fn(Result[(), Problem]) -> ())
-  running = None
-  match r
-    Ok(_) => ()
-    Err(p) => set_issue(p)
+fn taken_back(r: Result[(), Problem], token: int, callback: fn(Result[(), Problem]) -> ())
+  if trial_is(token) then
+    running = None
+    match r
+      Ok(_) => ()
+      Err(p) => set_issue(p)
+    end
   end
   callback(r)
 end
 
--- A reload keeps the state without its callbacks (`start`): a trial that runs goes on with its countdown; one that was being
--- applied or ended is undone. Without a checkpoint NetworkManager's connection is the one that must be put back.
+-- A reload keeps the state without its callbacks (`start`). A trial that runs goes on with its countdown; with a checkpoint a
+-- trial that was applying or ending is rolled back (NetworkManager would do it at the end of its timer anyway); without one
+-- the old settings are written back. NetworkManager must be on the bus for that: a reload finds it unread for a moment, so the
+-- recovery waits for its presence (`trial_presence_up`, once).
 
 fn trial_started()
   match running
-    Some(t) => recover(t)
+    Some(t) => if available() then recover(t) else resume_pending = true end
     None => ()
   end
 end
 
-fn recover(t: Running)
-  if t.checkpoint != "" then
-    running = None
-  elseif not available() then
-    running = None
-    trial_issue = Some(problem(Missing, "NetworkManager is not on the bus: the new settings stay"))
-  elseif t.phase == 1 then
-    arm_tick()
-  else
-    running = Some({t with phase = 2})
-    undo(fn(r) ended_by_itself(r) end)
+--- NetworkManager is on the bus again: a trial that a reload left waiting is recovered, once.
+fn trial_presence_up()
+  if resume_pending then
+    resume_pending = false
+    match running
+      Some(t) => recover(t)
+      None => ()
+    end
   end
 end
 
---- NetworkManager left: a trial ends. Without a checkpoint the new settings stay, and the program is told so.
+fn recover(t: Running)
+  if t.phase == 1 then
+    arm_tick()
+  elseif t.phase == 2 and t.checkpoint != "" then
+    running = None
+  elseif t.checkpoint == "" and not option.is_some(t.old) then
+    running = None
+  else
+    running = Some({t with phase = 2})
+    undo(fn(r) ended_by_itself(r, t.token) end)
+  end
+end
+
+--- NetworkManager left the bus: a trial ends. Without a checkpoint the new settings stay, and the program is told so.
 fn trial_gone()
+  resume_pending = false
   match running
     Some(t) => if option.is_some(t.old) and t.checkpoint == "" then
-      trial_issue = Some(problem(Missing, "NetworkManager left during a trial: the new settings stay"))
+      set_issue(problem(Missing, "NetworkManager left during a trial: the new settings stay"))
     end
     None => ()
   end

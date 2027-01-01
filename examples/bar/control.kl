@@ -270,6 +270,7 @@ fn control_go(page: string)
   network_chosen = ""
   network_details = false
   network_dns_close()
+  network_trial_note = ""
   if page != "bluetooth" then bluetooth_leave() end
   bluetooth_more = ""
   control_page = page
@@ -1616,8 +1617,20 @@ end
 fn network_dns_try(p: network.Profile)
   network_dns_problem = ""
   network_dns_note = ""
+  network_trial_note = ""
   let path = network_dns_path
   network.try_profile(network_dns_with(p, network_dns_text, network_dns_only), fn(r) network_dns_tried(path, r) end)
+end
+
+--- A trial that ends (kept, taken back or run out) leaves the DNS line with the servers it tried: the line reads the connection
+--- again, so the form has the servers and the stamp that NetworkManager has, and the next Apply is not refused as changed (#326).
+fn network_trial_changed(open: bool)
+  if not open and network_dns_path != "" then
+    network_dns_profile = None
+    network_dns_text = ""
+    network_dns_close()
+    network_dns_read(network_dns_path)
+  end
 end
 
 fn network_dns_tried(path: string, r: Result[(), network.Problem])
@@ -2012,7 +2025,7 @@ component ControlNetwork({})
   derived cable_on = network_cable_connected()
   derived hover_fill = if wifi_on then color.lighter(theme.colors.accent, 0.12) else color.lighter(theme.colors.button, 0.12) end
   derived orphan = network_orphan(nets, vpns)
-  derived trial_open = network_trial_text() != ""
+  derived trial_open = network_trial_text() != "" or network_trial_problem() != ""
   Column { id = "control-page-network", gap = 10px, align_self = Stretch,
     starting = { opacity = 0.0, translate_x = 24px },
     exiting = { opacity = 0.0, translate_x = 24px },

@@ -10,6 +10,11 @@ step:kept_log . [0].DbusCall.method = "CheckpointDestroy"
 # Take back: the checkpoint is rolled back, and the strip is gone.
 step:taken_tree #network-trial-text . = absent
 step:rolled_log . [0].DbusCall.method = "CheckpointRollback"
+# Take back reads the connection again: the DNS line has the servers of the connection, not the tried ones, so the next Apply is
+# on the stamp of NetworkManager.
+step:taken_dns #network-dns-field props.text = "9.9.9.9, 1.1.1.1"
+# The second Apply starts a trial of its own.
+step:last_tree #network-trial-text props.text = "Keep these settings? Back in 15 s"
 # The trial that runs out: 15 s later the strip is gone, and the program has sent nothing more.
 step:out_tree #network-trial-text . = absent
 step:out_tree #network-trial-problem . = absent

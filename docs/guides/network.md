@@ -319,9 +319,18 @@ How the change goes back depends on the permission of NetworkManager's checkpoin
 - Without a checkpoint the old settings are kept, and they are written back and applied again when the trial ends or is taken back.
   A program that ends within the 15 s leaves the new settings in place.
 
+A reload of the program (`network.start` again) does not end a trial. A trial that runs goes on with what is left of its 15 s. With a
+checkpoint a trial that was still being applied is rolled back at once, and one that was being kept or taken back is only ended (NetworkManager
+has its own timer for the checkpoint). Without a checkpoint a trial that was being applied or ended writes the old settings back. While
+NetworkManager is not yet on the bus after the reload, this waits for it, once. A NetworkManager that leaves during a trial ends it; without a
+checkpoint the new settings stay, and `trial_problem()` says so.
+
 A change that cannot be applied leaves nothing changed: the callback gets the problem, and a checkpoint is destroyed. When
 NetworkManager refuses a keep, its checkpoint is already gone, so it has rolled the change back: the trial ends and `keep_trial`
 gets the refusal.
+
+The example below really changes the DNS servers of the connection on `Settings/7` when it runs without `--headless`: the change
+is applied, and it goes back after 15 s unless the program keeps it (it keeps it after 2 s).
 
 ```kachel check
 import "kachel/network"

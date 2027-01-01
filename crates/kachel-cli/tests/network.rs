@@ -1664,3 +1664,346 @@ end"#,
         assert!(!ipv4.contains_key("dns-data"), "no new DNS field is invented: {ipv4:?}");
     });
 }
+
+// The trials of `try_profile` (#326, ADR 0122): the calls that change the connection, in order, on the fake. The cable
+// (`DEV2`) is active with `SET6`; its settings hold a known change and keys that the package does not know.
+
+const SET6_AT: &str = "/org/freedesktop/NetworkManager/Settings/6";
+const CP: &str = "/org/freedesktop/NetworkManager/Checkpoint/1";
+/// The clock of the trials: 30 s, so a trial runs out and the program can look after it.
+const TRIAL_CLOCK: &str = r#"{"start": "2026-12-19T10:00:00Z", "until": "2026-12-19T10:00:30Z"}"#;
+/// The methods that change a connection or its checkpoints.
+const CHANGES: [&str; 6] =
+    ["CheckpointCreate", "CheckpointDestroy", "CheckpointRollback", "Update", "Reapply", "ActivateConnection"];
+
+/// The settings of the cable `SET6`: a manual IPv4 with a gateway, an unknown IPv4 key of type uint, an unknown setting.
+fn cable_settings() -> Value {
+    json!({"Dict": ["s", "a{sv}", [
+        [{"Str": "connection"}, {"Dict": ["s", "v", [
+            [{"Str": "type"}, {"Variant": {"Str": "802-3-ethernet"}}],
+            [{"Str": "id"}, {"Variant": {"Str": "Cable"}}]]]}],
+        [{"Str": "ipv4"}, {"Dict": ["s", "v", [
+            [{"Str": "method"}, {"Variant": {"Str": "manual"}}],
+            [{"Str": "address-data"}, {"Variant": {"Array": ["a{sv}", [{"Dict": ["s", "v", [
+                [{"Str": "address"}, {"Variant": {"Str": "192.168.1.5"}}],
+                [{"Str": "prefix"}, {"Variant": {"UInt32": 24}}]]]}]]}}],
+            [{"Str": "gateway"}, {"Variant": {"Str": "192.168.1.1"}}],
+            [{"Str": "route-metric"}, {"Variant": {"UInt32": 7}}]]]}],
+        [{"Str": "x-extra"}, {"Dict": ["s", "v", [[{"Str": "flag"}, {"Variant": {"Bool": true}}]]]}]]]})
+}
+
+/// The fake of a trial: the cable is active with `SET6`, the permission of a checkpoint is `permission`, and every method
+/// answers with success at once, except where a test changes it.
+fn trial_world(permission: &str) -> Value {
+    let mut w = world();
+    w["services"][NM]["objects"][DEV2][DEVICE]["properties"]["ActiveConnection"] = json!({"Path": AC6});
+    w["services"][NM]["objects"][AC6] = json!({ACTIVE: {"properties": {"Connection": {"Path": SET6_AT}, "Id": {"Str": "Cable"}, "State": {"UInt32": 2}}}});
+    w["services"][NM]["objects"][SET6_AT] = json!({SETTINGS_CONN: {"methods": {
+        "GetSettings": {"answer": [cable_settings()]}, "Update": {"answer": []}}}});
+    reply(
+        &mut w,
+        ROOT,
+        NM,
+        "GetPermissions",
+        json!({"answer": [{"Dict": ["s", "s", [
+        [{"Str": "org.freedesktop.NetworkManager.settings.modify.system"}, {"Str": "yes"}],
+        [{"Str": "org.freedesktop.NetworkManager.checkpoint-rollback"}, {"Str": permission}]]]}]}),
+    );
+    reply(&mut w, ROOT, NM, "CheckpointCreate", json!({"answer": [{"Path": CP}]}));
+    reply(&mut w, ROOT, NM, "CheckpointDestroy", json!({"answer": []}));
+    reply(&mut w, ROOT, NM, "CheckpointRollback", json!({"answer": [{"Dict": ["s", "u", []]}]}));
+    reply(&mut w, DEV2, DEVICE, "Reapply", json!({"answer": []}));
+    w
+}
+
+/// The functions of a trial program: the trial's state, a change of the gateway, and the outcome of each step.
+const TRIAL_FUNCS: &str = r#"
+fn left(): string
+  match network.trial()
+    Some(t) => "{t.left} {t.survives}"
+    None => "none"
+  end
+end
+
+fn changed(p: network.Profile): network.Profile
+  {p with ipv4 = {p.ipv4 with gateway = "192.168.1.254"}}
+end
+
+fn applied(label: string, r: Result[(), network.Problem])
+  print("{label} {outcome(r)} left {left()}")
+end
+
+fn tried(r: Result[network.Profile, network.Problem])
+  match r
+    Ok(p) => network.try_profile(changed(p), fn(r2) applied("apply", r2) end)
+    Err(e) => print("read err {e.text}")
+  end
+end
+
+fn again(r: Result[network.Profile, network.Problem])
+  match r
+    Ok(p) => network.try_profile(changed(p), fn(r2) print("try {outcome(r2)}") end)
+    Err(e) => print("read err {e.text}")
+  end
+end
+
+fn saved_during(r: Result[network.Profile, network.Problem])
+  match r
+    Ok(p) => network.save_profile(changed(p), fn(r2) print("save {outcome(r2)}") end)
+    Err(e) => print("read err {e.text}")
+  end
+end
+
+fn problem_text(): string
+  match network.trial_problem()
+    Some(p) => "{kind_text(p.kind)} [{p.text}]"
+    None => "none"
+  end
+end
+"#;
+
+/// A trial program: it reads the cable and tries a change at once; `main_body` is the rest of `main`.
+fn trial_program(main_body: &str) -> String {
+    format!(
+        "{HEADER}{TRIAL_FUNCS}\npub fn main()\n  network.start()\n  time.after(10ms, fn() network.read_profile(\"{SET6_AT}\", fn(r) tried(r) end) end)\n{main_body}\nend\n"
+    )
+}
+
+/// The change methods the package sent, in order.
+fn changes_sent(log: &[String]) -> Vec<String> {
+    log.iter()
+        .filter(|line| line.contains("\"DbusCall\""))
+        .filter_map(|line| {
+            CHANGES.iter().find(|m| line.contains(&format!("\"method\":\"{m}\""))).map(|m| m.to_string())
+        })
+        .collect()
+}
+
+/// The args of the `n`th call of `method`, as JSON.
+fn args_of(log: &[String], method: &str, n: usize) -> Value {
+    let line = log
+        .iter()
+        .filter(|line| line.contains(&format!("\"method\":\"{method}\"")))
+        .nth(n)
+        .unwrap_or_else(|| panic!("no call {n} of {method}: {log:?}"));
+    let json: Value = serde_json::from_str(line).expect("the call is JSON");
+    json["DbusCall"]["args"].clone()
+}
+
+/// Runs a trial program on both backends: its stdout is `expected`, and `log_check` passes on each fake log.
+fn check_trial(name: &str, main_body: &str, dbus: &Value, expected: &str, log_check: impl Fn(&[String])) {
+    let program = trial_program(main_body);
+    for backend in [None, Some("interp")] {
+        let (stdout, log, _) = run_full(name, &program, dbus, backend, TRIAL_CLOCK);
+        assert_eq!(stdout, expected, "{name} ({}): the output", backend.unwrap_or("jit"));
+        log_check(&log);
+    }
+}
+
+const MAIN_KEEP: &str = r#"  time.after(3500ms, fn() print("at 3.5 s left {left()}") end)
+  time.after(4s, fn() network.keep_trial(fn(r) print("keep {outcome(r)}") end) end)
+  time.after(5s, fn() print("after {left()}") end)"#;
+
+const MAIN_TAKE_BACK: &str = r#"  time.after(3500ms, fn() print("at 3.5 s left {left()}") end)
+  time.after(4s, fn() network.take_back(fn(r) print("take back {outcome(r)}") end) end)
+  time.after(5s, fn() print("after {left()}") end)"#;
+
+const MAIN_RUN_OUT: &str = r#"  time.after(3500ms, fn() print("at 3.5 s left {left()}") end)
+  time.after(20s, fn() print("after {left()}") end)"#;
+
+#[test]
+fn a_trial_with_a_checkpoint_is_kept_by_destroying_it() {
+    // With `yes` the checkpoint of the cable is made with 15 s and 0, then the settings are written and applied.
+    check_trial(
+        "trial_keep_yes",
+        MAIN_KEEP,
+        &trial_world("yes"),
+        "apply ok left 15 true\nat 3.5 s left 12 true\nkeep ok\nafter none\n",
+        |log| {
+            assert_eq!(changes_sent(log), ["CheckpointCreate", "Update", "Reapply", "CheckpointDestroy"], "{log:?}");
+            assert_eq!(
+                args_of(log, "CheckpointCreate", 0),
+                json!([{"Array": ["o", [{"Path": DEV2}]]}, {"UInt32": 15}, {"UInt32": 0}])
+            );
+        },
+    );
+}
+
+#[test]
+fn a_trial_with_a_checkpoint_is_taken_back_by_rolling_it_back() {
+    check_trial(
+        "trial_take_yes",
+        MAIN_TAKE_BACK,
+        &trial_world("yes"),
+        "apply ok left 15 true\nat 3.5 s left 12 true\ntake back ok\nafter none\n",
+        |log| {
+            assert_eq!(changes_sent(log), ["CheckpointCreate", "Update", "Reapply", "CheckpointRollback"], "{log:?}");
+        },
+    );
+}
+
+#[test]
+fn a_trial_with_a_checkpoint_that_runs_out_sends_nothing_more() {
+    check_trial(
+        "trial_out_yes",
+        MAIN_RUN_OUT,
+        &trial_world("yes"),
+        "apply ok left 15 true\nat 3.5 s left 12 true\nafter none\n",
+        |log| {
+            assert_eq!(changes_sent(log), ["CheckpointCreate", "Update", "Reapply"], "{log:?}");
+        },
+    );
+}
+
+#[test]
+fn a_trial_without_a_checkpoint_keeps_the_old_settings_and_keeps_nothing_sent() {
+    // With `auth` there is no checkpoint: the change is an `Update` and a `Reapply`, and a keep sends nothing.
+    check_trial(
+        "trial_keep_auth",
+        MAIN_KEEP,
+        &trial_world("auth"),
+        "apply ok left 15 false\nat 3.5 s left 12 false\nkeep ok\nafter none\n",
+        |log| {
+            assert_eq!(changes_sent(log), ["Update", "Reapply"], "{log:?}");
+        },
+    );
+}
+
+#[test]
+fn a_take_back_without_a_checkpoint_writes_the_old_settings_back_with_every_unknown_key() {
+    check_trial(
+        "trial_take_auth",
+        MAIN_TAKE_BACK,
+        &trial_world("auth"),
+        "apply ok left 15 false\nat 3.5 s left 12 false\ntake back ok\nafter none\n",
+        |log| {
+            assert_eq!(changes_sent(log), ["Update", "Reapply", "Update", "Reapply"], "{log:?}");
+            // The second `Update` is the settings as NetworkManager gave them, unknown keys and types included.
+            assert_eq!(args_of(log, "Update", 1)[0], cable_settings(), "the old settings");
+        },
+    );
+}
+
+#[test]
+fn a_trial_without_a_checkpoint_that_runs_out_writes_the_old_settings_back() {
+    check_trial(
+        "trial_out_auth",
+        MAIN_RUN_OUT,
+        &trial_world("auth"),
+        "apply ok left 15 false\nat 3.5 s left 12 false\nafter none\n",
+        |log| {
+            assert_eq!(changes_sent(log), ["Update", "Reapply", "Update", "Reapply"], "{log:?}");
+        },
+    );
+}
+
+#[test]
+fn a_refused_update_destroys_the_checkpoint_and_applies_nothing() {
+    let mut dbus = trial_world("yes");
+    reply(
+        &mut dbus,
+        SET6_AT,
+        SETTINGS_CONN,
+        "Update",
+        json!({"error": {"name": "org.freedesktop.NetworkManager.Settings.Failed", "message": "not written"}}),
+    );
+    check_trial("trial_update_refused", MAIN_KEEP, &dbus, "apply err Refused [the connection refused: not written] left none\nat 3.5 s left none\nkeep err NotFound [no trial is open]\nafter none\n", |log| {
+        assert_eq!(changes_sent(log), ["CheckpointCreate", "Update", "CheckpointDestroy"], "{log:?}");
+    });
+}
+
+#[test]
+fn a_refused_reapply_activates_the_connection_and_a_refused_activation_rolls_back() {
+    let mut dbus = trial_world("yes");
+    reply(
+        &mut dbus,
+        DEV2,
+        DEVICE,
+        "Reapply",
+        json!({"error": {"name": "org.freedesktop.NetworkManager.Failed", "message": "cannot reapply"}}),
+    );
+    check_trial(
+        "trial_reapply_refused",
+        MAIN_KEEP,
+        &dbus,
+        "apply ok left 15 true\nat 3.5 s left 12 true\nkeep ok\nafter none\n",
+        |log| {
+            assert_eq!(
+                changes_sent(log),
+                ["CheckpointCreate", "Update", "Reapply", "ActivateConnection", "CheckpointDestroy"],
+                "{log:?}"
+            );
+        },
+    );
+    reply(
+        &mut dbus,
+        ROOT,
+        NM,
+        "ActivateConnection",
+        json!({"error": {"name": "org.freedesktop.NetworkManager.Failed", "message": "no activation"}}),
+    );
+    check_trial("trial_activate_refused", MAIN_KEEP, &dbus, "apply err Refused [the connection refused: no activation] left none\nat 3.5 s left none\nkeep err NotFound [no trial is open]\nafter none\n", |log| {
+        assert_eq!(changes_sent(log), ["CheckpointCreate", "Update", "Reapply", "ActivateConnection", "CheckpointRollback"], "{log:?}");
+    });
+}
+
+#[test]
+fn a_rollback_that_does_not_roll_back_is_a_problem_of_the_trial() {
+    let mut dbus = trial_world("yes");
+    reply(
+        &mut dbus,
+        ROOT,
+        NM,
+        "CheckpointRollback",
+        json!({"answer": [{"Dict": ["s", "u", [[{"Str": "/org/freedesktop/NetworkManager/Devices/2"}, {"UInt32": 1}]]]}]}),
+    );
+    let main = r#"  time.after(3500ms, fn() print("at 3.5 s left {left()}") end)
+  time.after(4s, fn() network.take_back(fn(r) print("take back {outcome(r)}") end) end)
+  time.after(5s, fn() print("problem {problem_text()}") end)"#;
+    check_trial("trial_rollback_fault", main, &dbus, "apply ok left 15 true\nat 3.5 s left 12 true\ntake back err Refused [the checkpoint was not rolled back]\nproblem Refused [the checkpoint was not rolled back]\n", |log| {
+        assert_eq!(changes_sent(log), ["CheckpointCreate", "Update", "Reapply", "CheckpointRollback"], "{log:?}");
+    });
+}
+
+#[test]
+fn a_second_trial_and_a_save_of_the_same_connection_during_a_trial_are_canceled_and_send_nothing() {
+    let main = r#"  time.after(2s, fn() network.read_profile("/org/freedesktop/NetworkManager/Settings/6", fn(r) again(r) end) end)
+  time.after(2500ms, fn() network.read_profile("/org/freedesktop/NetworkManager/Settings/6", fn(r) saved_during(r) end) end)
+  time.after(4s, fn() network.keep_trial(fn(r) print("keep {outcome(r)}") end) end)"#;
+    check_trial("trial_canceled", main, &trial_world("yes"),
+        "apply ok left 15 true\ntry err Canceled [another trial is open: keep or take back the change first]\nsave err Canceled [a trial of this connection is open: keep or take it back first]\nkeep ok\n", |log| {
+        assert_eq!(changes_sent(log), ["CheckpointCreate", "Update", "Reapply", "CheckpointDestroy"], "{log:?}");
+    });
+}
+
+#[test]
+fn a_change_that_does_not_apply_and_whose_way_back_fails_keeps_the_way_back_problem() {
+    // The apply is refused (Reapply, then ActivateConnection), so the change is undone: the rollback is refused too, and the
+    // trial keeps that problem for the program (`trial_problem`), next to the refusal of the try.
+    let mut dbus = trial_world("yes");
+    reply(
+        &mut dbus,
+        DEV2,
+        DEVICE,
+        "Reapply",
+        json!({"error": {"name": "org.freedesktop.NetworkManager.Failed", "message": "cannot reapply"}}),
+    );
+    reply(
+        &mut dbus,
+        ROOT,
+        NM,
+        "ActivateConnection",
+        json!({"error": {"name": "org.freedesktop.NetworkManager.Failed", "message": "no activation"}}),
+    );
+    reply(
+        &mut dbus,
+        ROOT,
+        NM,
+        "CheckpointRollback",
+        json!({"error": {"name": "org.freedesktop.NetworkManager.Failed", "message": "no rollback"}}),
+    );
+    let main = r#"  time.after(3500ms, fn() print("problem {problem_text()}") end)"#;
+    check_trial("trial_undo_refused", main, &dbus, "apply err Refused [the connection refused: no activation] left none\nproblem Refused [the way back refused: no rollback]\n", |log| {
+        assert_eq!(changes_sent(log), ["CheckpointCreate", "Update", "Reapply", "ActivateConnection", "CheckpointRollback"], "{log:?}");
+    });
+}

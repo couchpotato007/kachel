@@ -1490,7 +1490,6 @@ fn nm_gone()
   works = []
   agent_gone()
   held = None
-  trial_gone()
   let pending = calls
   calls = []
   fail_calls(pending, 0)
@@ -1593,9 +1592,13 @@ fn presence_changed(up: bool)
     saved = []
     -- NetworkManager numbers its paths anew when it comes back: a kept note could change another connection.
     notes = []
+    trial_gone()
     nm_gone()
   end
-  if up then want_agent() end
+  if up then
+    want_agent()
+    trial_presence_up()
+  end
 end
 
 --- The bus gives NetworkManager's name to another owner. A quick restart can fall between two looks at `present`, which then

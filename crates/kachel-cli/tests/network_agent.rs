@@ -33,6 +33,10 @@ const AGENT_MANAGER_IF: &str = "org.freedesktop.NetworkManager.AgentManager";
 const AGENT: &str = "/org/freedesktop/NetworkManager/SecretAgent";
 const AGENT_IF: &str = "org.freedesktop.NetworkManager.SecretAgent";
 const SET6: &str = "/org/freedesktop/NetworkManager/Settings/6";
+/// The cable: a device that is active with `Home` (`SET6`) on the active connection `AC6`.
+const DEV: &str = "/org/freedesktop/NetworkManager/Devices/2";
+const DEVICE_IF: &str = "org.freedesktop.NetworkManager.Device";
+const CHECKPOINT: &str = "/org/freedesktop/NetworkManager/Checkpoint/1";
 const AC6: &str = "/org/freedesktop/NetworkManager/ActiveConnection/6";
 const ACTIVE_IF: &str = "org.freedesktop.NetworkManager.Connection.Active";
 const SETTINGS_CONN_IF: &str = "org.freedesktop.NetworkManager.Settings.Connection";
@@ -67,6 +71,11 @@ struct Nm {
     listed: bool,
     /// The number of `GetSettings` of the saved connection.
     get_settings: usize,
+    /// The change calls of the program, in order: a checkpoint, an `Update`, a `Reapply`, an activation, and the ends of a
+    /// checkpoint (`Calls` of the test interface returns them).
+    calls: Vec<String>,
+    /// Set by a test: the permission of a checkpoint is `auth` (not `yes`).
+    auth: bool,
     /// Set by a test: each `Update` is kept unanswered, until `ReleaseUpdate` answers the kept ones.
     hold_update: bool,
     held: Vec<zbus::Message>,
@@ -126,7 +135,15 @@ fn serve_nm(address: String, shared: Shared) {
 /// The value of a property of the stand-in, or `None` when it has none.
 fn property(nm: &Nm, path: &str, interface: &str, name: &str) -> Option<Value<'static>> {
     match (path, interface, name) {
-        (ROOT, NM_IF, "Devices") => Some(Value::Array(Array::new(&Signature::try_from("o").expect("a signature")))),
+        (ROOT, NM_IF, "Devices") => {
+            Some(Value::Array(Array::from(vec![ObjectPath::try_from(DEV).expect("a path").into_owned()])))
+        }
+        (DEV, DEVICE_IF, "DeviceType") => Some(Value::I32(1)),
+        (DEV, DEVICE_IF, "Interface") => Some(Value::from("eth0".to_string())),
+        (DEV, DEVICE_IF, "State") => Some(Value::U32(100)),
+        (DEV, DEVICE_IF, "ActiveConnection") => {
+            Some(Value::ObjectPath(ObjectPath::try_from(AC6).expect("a path").into_owned()))
+        }
         (ROOT, NM_IF, "ActiveConnections") => {
             if nm.listed {
                 Some(Value::Array(Array::from(vec![ObjectPath::try_from(AC6).expect("a path").into_owned()])))
@@ -208,6 +225,7 @@ async fn handle(connection: &Connection, shared: &Shared, message: zbus::Message
                 let mut nm = shared.lock().expect("the state is free");
                 let state = nm.state;
                 nm.updates.push(format!("{path} state={state} {body:?}"));
+                nm.calls.push("Update".to_string());
                 if nm.hold_update {
                     nm.held.push(message.clone());
                 }
@@ -315,6 +333,59 @@ async fn handle(connection: &Connection, shared: &Shared, message: zbus::Message
             }
             connection.reply(&header, &()).await.expect("ReleaseUpdate is answered");
         }
+        (NM_IF, "GetPermissions") => {
+            let auth = shared.lock().expect("the state is free").auth;
+            let permissions = HashMap::from([
+                ("org.freedesktop.NetworkManager.settings.modify.system".to_string(), "yes".to_string()),
+                (
+                    "org.freedesktop.NetworkManager.checkpoint-rollback".to_string(),
+                    if auth { "auth" } else { "yes" }.to_string(),
+                ),
+            ]);
+            connection.reply(&header, &permissions).await.expect("GetPermissions is answered");
+        }
+        (NM_IF, "CheckpointCreate") => {
+            let (devices, timeout, flags): (Vec<OwnedObjectPath>, u32, u32) =
+                message.body().deserialize().expect("CheckpointCreate takes (ao, u, u)");
+            let devices: Vec<String> = devices.iter().map(|d| d.to_string()).collect();
+            shared
+                .lock()
+                .expect("the state is free")
+                .calls
+                .push(format!("CheckpointCreate {devices:?} {timeout} {flags}"));
+            connection
+                .reply(&header, &(ObjectPath::try_from(CHECKPOINT).expect("a path"),))
+                .await
+                .expect("CheckpointCreate is answered");
+        }
+        (NM_IF, "CheckpointDestroy") => {
+            shared.lock().expect("the state is free").calls.push("CheckpointDestroy".to_string());
+            connection.reply(&header, &()).await.expect("CheckpointDestroy is answered");
+        }
+        (NM_IF, "CheckpointRollback") => {
+            shared.lock().expect("the state is free").calls.push("CheckpointRollback".to_string());
+            connection.reply(&header, &HashMap::<String, u32>::new()).await.expect("CheckpointRollback is answered");
+        }
+        (NM_IF, "ActivateConnection") => {
+            shared.lock().expect("the state is free").calls.push("ActivateConnection".to_string());
+            connection
+                .reply(&header, &(ObjectPath::try_from(AC6).expect("a path"),))
+                .await
+                .expect("ActivateConnection is answered");
+        }
+        (DEVICE_IF, "Reapply") => {
+            shared.lock().expect("the state is free").calls.push("Reapply".to_string());
+            connection.reply(&header, &()).await.expect("Reapply is answered");
+        }
+        (TEST_IF, "Calls") => {
+            let calls = shared.lock().expect("the state is free").calls.clone();
+            connection.reply(&header, &calls).await.expect("Calls is answered");
+        }
+        (TEST_IF, "SetAuth") => {
+            let auth: bool = message.body().deserialize().expect("SetAuth takes b");
+            shared.lock().expect("the state is free").auth = auth;
+            connection.reply(&header, &()).await.expect("SetAuth is answered");
+        }
         (TEST_IF, "RefuseNext") => {
             let count: u32 = message.body().deserialize().expect("RefuseNext takes u");
             shared.lock().expect("the state is free").refuse_next = count as usize;
@@ -419,6 +490,11 @@ import "std/time"
 
 component Bar()
   state typed: string = ""
+  -- A binding reads the adapters, as the bar does: the source of the list is kept on the bus.
+  derived adapter_count = len(network.adapters())
+  -- The connection on the cable is read the same way: its sources are kept on the bus by it too.
+  derived cable_owner = network.profile_on("/org/freedesktop/NetworkManager/Devices/2")
+  Text {{ id = "adapter-count", text = "{{adapter_count}} {{cable_owner}}" }}
   TextField {{ id = "secret-field", secret = true, text = typed, on_change = fn(t) typed = t end }}
 end
 
@@ -899,4 +975,125 @@ fn a_reload_after_a_save_keeps_the_package_working() {
     settle(&live);
     assert_eq!(updates_of(&s).len(), 2, "one Update for each save: {:?}", updates_of(&s));
     assert_eq!(live.lines().iter().filter(|l| l.starts_with("first saved")).count(), 1, "the first save answered once");
+}
+
+/// The change calls the stand-in has seen, in order (`Calls` of the test interface).
+fn trial_calls(s: &Setup) -> Vec<String> {
+    let dest = s.shared.lock().expect("the state is free").own.clone();
+    let reply = zbus::block_on(s.test.call_method(Some(dest.as_str()), TEST, Some(TEST_IF), "Calls", &()))
+        .expect("the stand-in answers");
+    reply.body().deserialize().expect("the calls are a list of text")
+}
+
+/// Waits until the program has printed a line that starts with `prefix`, and gives it.
+fn wait_line(live: &Live, prefix: &str) -> String {
+    until(
+        live,
+        || live.lines().iter().any(|l| l.starts_with(prefix)),
+        &format!("the program prints a line `{prefix}`"),
+    );
+    live.lines().into_iter().find(|l| l.starts_with(prefix)).expect("the line is there")
+}
+
+/// The functions of a trial program: it reads the cable (`Settings/6`, active on `eth0`) and tries a change of its DNS.
+const TRIAL_SHOW: &str = r#"fn left(): string
+  match network.trial()
+    Some(t) => "{t.left} {t.survives}"
+    None => "none"
+  end
+end
+
+fn outcome(r: Result[(), network.Problem]): string
+  match r
+    Ok(_) => "ok"
+    Err(p) => "err {p.text}"
+  end
+end
+
+fn tried(r: Result[network.Profile, network.Problem])
+  match r
+    Ok(p) => try_it(p)
+    Err(e) => print("read err {e.text}")
+  end
+end
+
+fn try_it(p: network.Profile)
+  network.try_profile({p with ipv4 = {p.ipv4 with dns = ["9.9.9.9"]}}, fn(r2) print("apply {outcome(r2)} left {left()}") end)
+end
+
+fn read_cable()
+  network.read_profile("/org/freedesktop/NetworkManager/Settings/6", fn(r) tried(r) end)
+end
+
+fn keep()
+  network.keep_trial(fn(r) print("keep {outcome(r)}") end)
+end
+
+fn take_back()
+  network.take_back(fn(r) print("take back {outcome(r)}") end)
+end
+"#;
+
+/// The adapters are read by the program's bindings: the first read starts their source, the trial waits for the list.
+/// The bus answers a source on later reads (the first read starts it), so the program asks for the cable early.
+const WARM: &str = "fn warm()\n  print(\"warm {len(network.adapters())} [{network.profile_on(\"/org/freedesktop/NetworkManager/Devices/2\")}]\")\nend\n";
+
+fn trial_show() -> String {
+    format!("{TRIAL_SHOW}{WARM}")
+}
+
+const MAIN_TRIAL: &str = "  network.start()\n  time.after(10ms, fn() warm() end)\n  time.after(1s, fn() warm() end)\n  time.after(2s, fn() warm() end)\n  time.after(3s, fn() warm() end)\n  time.after(4s, fn() read_cable() end)\n  print(\"started\")\n";
+
+/// After a reload: the trial is still there (`reloaded`), and the program keeps it.
+const MAIN_KEEP_RELOADED: &str = "  network.start()\n  time.after(10ms, fn() print(\"adapters {len(network.adapters())}\") end)\n  time.after(10ms, fn() print(\"reloaded {left()}\") end)\n  time.after(20ms, fn() keep() end)\n  print(\"started\")\n";
+
+const MAIN_TAKE_RELOADED: &str = "  network.start()\n  time.after(10ms, fn() print(\"adapters {len(network.adapters())}\") end)\n  time.after(10ms, fn() print(\"reloaded {left()}\") end)\n  time.after(20ms, fn() take_back() end)\n  print(\"started\")\n";
+
+/// A reload during a trial with a checkpoint: the trial is still there and goes on, its keep destroys the checkpoint, and
+/// the checkpoint was made with 15 s before the change was written.
+#[test]
+fn a_reload_during_a_trial_with_a_checkpoint_keeps_the_trial() {
+    let s = setup("trial_reload_checkpoint", 0);
+    let live = start(&s, &program(&trial_show(), MAIN_TRIAL));
+    assert!(wait_line(&live, "apply").starts_with("apply ok left "), "the trial runs");
+    live.reload_after(&program(&trial_show(), MAIN_KEEP_RELOADED));
+    assert!(
+        wait_line(&live, "reloaded").starts_with("reloaded ") && !wait_line(&live, "reloaded").contains("none"),
+        "the trial is still there"
+    );
+    assert_eq!(wait_line(&live, "keep"), "keep ok", "the keep of the reloaded program");
+    let calls = trial_calls(&s);
+    assert_eq!(
+        calls,
+        [format!("CheckpointCreate [\"{DEV}\"] 15 0"), "Update".into(), "Reapply".into(), "CheckpointDestroy".into()]
+    );
+}
+
+/// A reload during a trial without a checkpoint: the trial is still there, and its take back writes the old settings back
+/// (the second `Update` has no DNS of the trial) and applies them.
+#[test]
+fn a_reload_during_a_trial_without_a_checkpoint_takes_back_the_old_settings() {
+    let s = setup("trial_reload_auth", 0);
+    test_call(&s, "SetAuth", &true);
+    let live = start(&s, &program(&trial_show(), MAIN_TRIAL));
+    assert_eq!(wait_line(&live, "apply"), "apply ok left 15 false", "the trial runs without a checkpoint");
+    live.reload_after(&program(&trial_show(), MAIN_TAKE_RELOADED));
+    assert_eq!(wait_line(&live, "take back"), "take back ok", "the take back of the reloaded program");
+    assert_eq!(trial_calls(&s), ["Update", "Reapply", "Update", "Reapply"]);
+    let updates = updates_of(&s);
+    assert!(
+        updates[0].contains("9.9.9.9") && !updates[1].contains("9.9.9.9"),
+        "the old settings come back: {updates:?}"
+    );
+}
+
+/// A shell killed during a trial with a checkpoint: the checkpoint was made (15 s) before the change was written, and the
+/// killed shell sends nothing more; the checkpoint is NetworkManager's to roll back.
+#[test]
+fn a_shell_killed_during_a_trial_with_a_checkpoint_sends_nothing_more() {
+    let s = setup("trial_kill", 0);
+    let live = start(&s, &program(&trial_show(), MAIN_TRIAL));
+    assert!(wait_line(&live, "apply").starts_with("apply ok left "), "the trial runs");
+    drop(live);
+    assert_eq!(trial_calls(&s), [format!("CheckpointCreate [\"{DEV}\"] 15 0"), "Update".into(), "Reapply".into()]);
 }
