@@ -190,7 +190,7 @@ impl Covers {
     /// A load that failed: the warning, once for each address in the run, and the time for the next ask.
     fn fail(&mut self, url: &str, reason: String, now: Instant) {
         if self.warned.insert(url.to_string()) {
-            crate::logged_eprintln!("warning[W0024]: media cover `{url}` is not shown: {reason}");
+            crate::logged_eprintln!("{}", warning_text(url, &reason));
         }
         self.known.insert(url.to_string(), Known::Failed(now));
     }
@@ -318,6 +318,11 @@ fn percent_decode(text: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
+/// The text of W0024: the address as `shown`, so a password, a query and a fragment stay out of the log.
+fn warning_text(url: &str, reason: &str) -> String {
+    format!("warning[W0024]: media cover `{}` is not shown: {reason}", kachel_http::shown(url))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -388,6 +393,15 @@ mod tests {
         assert_eq!(late, vec![(old_cell, "/cache/old.png".to_string())]);
         let fresh = covers.answered(Answer { url: new_url.to_string(), outcome: Ok("/cache/new.png".into()) }, now);
         assert_eq!(fresh, vec![(new_cell, "/cache/new.png".to_string())]);
+    }
+
+    #[test]
+    fn the_warning_shows_the_address_without_its_password_query_or_fragment() {
+        let text = warning_text("https://user:PWSECRET/ONE?TWO#THREE@cdn.example.org/a.png?key=KEY", "too large");
+        assert_eq!(text, "warning[W0024]: media cover `https://cdn.example.org/a.png?...` is not shown: too large");
+        for secret in ["PWSECRET", "ONE", "TWO", "THREE", "KEY"] {
+            assert!(!text.contains(secret), "{secret} is in {text}");
+        }
     }
 
     #[test]

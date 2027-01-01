@@ -10,8 +10,16 @@ use std::process::Command;
 use common::live::Live;
 use serde_json::json;
 
-const SECRETS: [&str; 7] =
-    ["KEY-SECRET", "FRAG-SECRET", "HEADER-SECRET", "USER-SECRET", "MISSING-SECRET", "PANIC-SECRET", "BODY-SECRET"];
+const SECRETS: [&str; 8] = [
+    "KEY-SECRET",
+    "FRAG-SECRET",
+    "HEADER-SECRET",
+    "USER-SECRET",
+    "MISSING-SECRET",
+    "PANIC-SECRET",
+    "BODY-SECRET",
+    "PW/ONE?TWO#THREE",
+];
 
 #[test]
 fn a_secret_of_a_request_is_in_no_output_of_a_run() {
@@ -21,7 +29,7 @@ fn a_secret_of_a_request_is_in_no_output_of_a_run() {
 
 pub fn main()
   http.get("https://weather.test/now?key=KEY-SECRET#FRAG-SECRET", [{name = "X-Token", value = "HEADER-SECRET"}], http.limits(), fn(r) show("ok", r) end)
-  http.get("https://user:USER-SECRET@refused.test/x", [], http.limits(), fn(r) show("refused", r) end)
+  http.get("https://user:PW/ONE?TWO#THREE@refused.test/x", [], http.limits(), fn(r) show("refused", r) end)
   http.get("https://missing.test/x?key=MISSING-SECRET", [], http.limits(), fn(r) show("missing", r) end)
   http.get("https://weather.test/now?key=PANIC-SECRET", [], http.limits(), fn(r) panic("the callback of the answer") end)
   http.send(http.Post, "https://weather.test/set?key=KEY-SECRET#FRAG-SECRET", [{name = "X-Token", value = "HEADER-SECRET"}], http.Text("BODY-SECRET"), http.limits(), fn(r) show("sent", r) end)
@@ -78,7 +86,7 @@ import "std/http"
 
 component Bar()
   http.get("https://weather.test/now?key=KEY-SECRET#FRAG-SECRET", [{name = "X-Token", value = "HEADER-SECRET"}], http.limits(), fn(r) show("ok", r) end)
-  http.get("https://user:USER-SECRET@refused.test/x", [], http.limits(), fn(r) show("refused", r) end)
+  http.get("https://user:PW/ONE?TWO#THREE@refused.test/x", [], http.limits(), fn(r) show("refused", r) end)
   http.get("https://missing.test/x?key=MISSING-SECRET", [], http.limits(), fn(r) show("missing", r) end)
   http.get("https://weather.test/now?key=PANIC-SECRET", [], http.limits(), fn(r) panic("the callback of the answer") end)
   http.send(http.Post, "https://weather.test/set?key=KEY-SECRET#FRAG-SECRET", [{name = "X-Token", value = "HEADER-SECRET"}], http.Text("BODY-SECRET"), http.limits(), fn(r) show("sent", r) end)

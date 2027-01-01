@@ -285,7 +285,9 @@ A request that has no answer gives a `Problem` with its `kind` and a `text` that
 - `NotText`: the body is not UTF-8.
 
 The text never holds a header value or a query. A header value is a token often, and a query may hold a key: neither is in a log,
-a problem, or the inspector.
+a problem, or the inspector. The address is shown without its user part (a password), its query and its fragment. A token in the
+path, as in a Telegram address (`https://api.telegram.org/bot<token>/getMe`), is shown: the address must stay recognisable, so a
+secret belongs into a header.
 
 ## Who owns a request
 

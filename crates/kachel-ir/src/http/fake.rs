@@ -226,6 +226,7 @@ mod tests {
         let mut fake = parse_fake_http(text, Path::new(".")).expect("the file parses");
         let request = Request {
             method: Method::Get,
+            method_known: true,
             body: None,
             url: "https://t.test/x".to_string(),
             headers: Vec::new(),
@@ -253,13 +254,21 @@ mod tests {
             format!("https://h.test/bad?key={KEY}"),
             format!("https://h.test/none?key={KEY}"),
         ] {
-            let request =
-                Request { method: Method::Get, body: None, url, headers: headers.clone(), time_ms: 1000, size: 1000 };
+            let request = Request {
+                method: Method::Get,
+                method_known: true,
+                body: None,
+                url,
+                headers: headers.clone(),
+                time_ms: 1000,
+                size: 1000,
+            };
             let (reply, _) = fake.answer(&request);
             seen.push(format!("{reply:?}"));
         }
         let refused = Request {
             method: Method::Get,
+            method_known: true,
             body: None,
             url: format!("http://h.test/?key={KEY}"),
             headers: headers.clone(),
@@ -279,6 +288,7 @@ mod tests {
     fn request_of(method: Method, url: &str, body: Option<&str>) -> Request {
         Request {
             method,
+            method_known: true,
             url: url.to_string(),
             headers: vec![("Content-Type".to_string(), "text/plain; charset=utf-8".to_string())],
             body: body.map(str::to_string),

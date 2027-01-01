@@ -56,15 +56,34 @@ impl Kind {
 }
 
 /// A request of the program, its limits cut to the most (`MAX_TIME_MS`, `MAX_SIZE`). `body` is the text that is sent (`None`
-/// for no body); its `Content-Type` is among the headers when the program did not give one.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// for no body); its `Content-Type` is among the headers when the program did not give one. `method_known` is false when
+/// the code of the method is none of the five: such a request is refused (`method` is then `GET`, and never sent).
+#[derive(Clone, PartialEq, Eq)]
 pub struct Request {
     pub method: Method,
+    pub method_known: bool,
     pub url: String,
     pub headers: Vec<(String, String)>,
     pub body: Option<String>,
     pub time_ms: i64,
     pub size: i64,
+}
+
+/// The debug text of a request holds the address as `shown`, the header names and the size of the body: never a header
+/// value, a password, a query or the body text (ADR 0125).
+impl std::fmt::Debug for Request {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let names: Vec<&str> = self.headers.iter().map(|(name, _)| name.as_str()).collect();
+        f.debug_struct("Request")
+            .field("method", &self.method)
+            .field("method_known", &self.method_known)
+            .field("url", &kachel_http::shown(&self.url))
+            .field("header names", &names)
+            .field("body", &self.body.as_ref().map(|body| format!("{} bytes", body.len())))
+            .field("time_ms", &self.time_ms)
+            .field("size", &self.size)
+            .finish()
+    }
 }
 
 /// The answer of a request as the callback gets it: `code` is 0 for an answer (`Ok`), else the code of its `Kind`.
@@ -139,8 +158,10 @@ pub fn request_of(args: &[Owned]) -> Request {
             Some(words::text_of(body).unwrap_or_default().to_string())
         }
     };
+    let method_code = Method::from_code(method.words()[0] as i64);
     Request {
-        method: Method::from_code(method.words()[0] as i64).unwrap_or(Method::Get),
+        method: method_code.unwrap_or(Method::Get),
+        method_known: method_code.is_some(),
         url: words::text_of(url).unwrap_or_default().to_string(),
         headers,
         body,
@@ -151,6 +172,9 @@ pub fn request_of(args: &[Owned]) -> Request {
 
 /// The refusal of a request before anything is sent: the one rule of `kachel_http::check`, as a `Reply` with its text.
 fn refusal(req: &Request) -> Option<Reply> {
+    if !req.method_known {
+        return Some(Reply::failed(Kind::Invalid));
+    }
     match kachel_http::check(&req.url, &req.headers) {
         Ok(()) => None,
         Err(kachel_http::Failure::Invalid(_)) => Some(Reply::failed(Kind::Invalid)),
@@ -417,6 +441,7 @@ mod tests {
         let url = format!("https://user:{PASSWORD}@h.test/x?key=KEY");
         let request = Request {
             method: Method::Get,
+            method_known: true,
             url: url.clone(),
             headers: Vec::new(),
             body: None,
@@ -439,6 +464,31 @@ mod tests {
         }
         let log = faked.fake.as_ref().map(|f| f.log.clone()).unwrap_or_default();
         assert!(!format!("{log:?}").contains(PASSWORD), "the password is in the log: {log:?}");
+    }
+
+    /// A method code that is none of the five is refused before anything is sent: it is not sent as a `GET`. The debug text of
+    /// the request holds no password, header value or body.
+    #[test]
+    fn an_unknown_method_is_refused_and_the_request_has_no_secret_in_its_debug_text() {
+        let (tx, _rx) = calloop::channel::channel();
+        let runner: Runner = Arc::new(|_: &Request, _: &AtomicBool| Reply::failed(Kind::NoConnection));
+        let request = Request {
+            method: Method::Get,
+            method_known: false,
+            url: "https://h.test/x?key=KEY".to_string(),
+            headers: vec![("X-Token".to_string(), "HEADER-SECRET".to_string())],
+            body: Some("BODY-SECRET".to_string()),
+            time_ms: 1000,
+            size: 1000,
+        };
+        let mut service = Service::new(tx, runner);
+        match service.plan(&request) {
+            Plan::Answer(reply, _) => assert_eq!(reply.code, Kind::Invalid as i64),
+            Plan::Pool => panic!("a request with an unknown method is sent"),
+        }
+        let text = format!("{request:?}");
+        assert!(!text.contains("KEY") && !text.contains("HEADER-SECRET") && !text.contains("BODY-SECRET"), "{text}");
+        assert!(text.contains("https://h.test/x?..."), "{text}");
     }
 
     /// A request whose owner ends before its answer is handled gives no callback, and is cancelled; the other request

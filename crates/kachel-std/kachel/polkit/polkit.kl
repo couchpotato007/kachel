@@ -224,12 +224,22 @@ fn reply_and_take(r: Asking, res: Result[[dbus.Value], dbus.Error])
   send(res)
 end
 
---- Ends every open and waiting question with `res`. The lists are emptied first, so no next question is shown in between.
+--- Ends every open and waiting question with `res`. The lists are emptied first, so no next question is shown in between. The
+--- conversations of the open questions are stopped too, so no helper goes on asking for a password that nobody answers.
 fn end_all(res: Result[[dbus.Value], dbus.Error])
   let rs = replies
+  let pending = asked
   replies = []
   asked = []
+  stop_talks(pending, 0)
   reply_each(rs, res, 0)
+end
+
+fn stop_talks(xs: [Asked], i: int)
+  if i < len(xs) then
+    if xs[i].talk >= 0 then stop_raw(xs[i].talk) end
+    stop_talks(xs, i + 1)
+  end
 end
 
 fn reply_each(rs: [Asking], res: Result[[dbus.Value], dbus.Error], i: int)
