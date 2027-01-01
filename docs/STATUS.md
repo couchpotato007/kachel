@@ -906,4 +906,10 @@ Integration branch `m16-system-services`, one ticket after another.
   volume is that of the loudest channel. The private PipeWire tests run a test card (`crates/kachel-ir/tests/test_card.c`). The sample bar shows the ports,
   the profiles, the balance and the cards that are off. Guide `docs/guides/audio.md`; goldens `inspect/audio_cards` and `inspect/bar_sound_cards`
   (ADR 0113, "Built (#330)"). Not checked on real hardware: a headset's codec change, a balance on a real surround device.
-- Next: the other M16 tickets, #325 first.
+- Done: #325: `kachel/network` reads a saved connection as a `Profile` (addresses, gateway, DNS, search,
+  routes, the flags, the MTU), checks it (`check_profile`) and writes it back as a whole (`save_profile`), keeping every setting and key it does not know
+  (ADR 0121 "Built (#325)", proposed). The sample bar's details show a DNS line with "Only these" and Save. The guide is `docs/guides/network.md`,
+  "Addresses, DNS and routes". Golden `run/network_profile`, `run/network_profile_refused`, `inspect/bar_network_dns`; `crates/kachel-cli/tests/network.rs`,
+  `network_agent.rs` (two reloads during and after a save). Not checked on real hardware: a real NetworkManager's answer to `Update`.
+  The change is not applied to a running connection: that is #326.
+- Next: the other M16 tickets: #331, #326 (applies a saved profile, with the undo) and #328 first.

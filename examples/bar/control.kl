@@ -94,6 +94,14 @@ state question_values: [string] = []
 state question_save: bool = true
 -- The problem of the last answer (NetworkManager's question stays open): the text of `network.Problem`, or "".
 state question_problem: string = ""
+-- The DNS line of the details (#325): `network_dns_path` is the settings path of the connection shown, `network_dns_profile` what
+-- NetworkManager gave for it (None until it answers); the rest is what the form holds. Plain values only.
+state network_dns_path: string = ""
+state network_dns_profile: Option[network.Profile] = None
+state network_dns_text: string = ""
+state network_dns_only: bool = false
+state network_dns_problem: string = ""
+state network_dns_note: string = ""
 
 --- The password line of a network closes, and the password goes with it (#303).
 fn network_password_close()
@@ -254,6 +262,7 @@ fn control_go(page: string)
   network_more = ""
   network_chosen = ""
   network_details = false
+  network_dns_close()
   if page != "bluetooth" then bluetooth_leave() end
   bluetooth_more = ""
   control_page = page
@@ -274,6 +283,7 @@ fn network_scan_tick(n: int)
       Some(a) => if a.wifi then network.scan_on(a.id) end
       None => ()
     end
+    network_dns_sync()
     time.after(network_scan_every, fn() network_scan_tick(n) end)
   end
 end
@@ -1303,6 +1313,7 @@ fn network_choose(id: string)
   network_chosen = id
   network_more = ""
   network_details = false
+  network_dns_close()
   network_password_close()
 end
 
@@ -1415,13 +1426,226 @@ component NetworkDetails({})
   Column { id = "network-details", gap = 6px, align_self = Stretch,
     if len(all) > 0 then
       ControlButton { id = "network-details-toggle", label = "Details", w = 92, asking = false,
-        press = fn() network_details = not network_details end }
+        press = fn() network_details_toggle() end }
     end,
     Column { gap = 6px, align_self = Stretch,
       for d in network_detail_rows() key d.hardware do
         NetworkDetailLines { d = d },
       end,
     },
+    if network_details and network_dns_loaded_now() then
+      NetworkDns {}
+    end,
+  }
+end
+
+--- Opening or closing the details. Opening looks at the connection again and reads its profile (the typed text stays).
+fn network_details_toggle()
+  network_details = not network_details
+  network_dns_close()
+  if network_details then
+    network_dns_sync()
+    network_dns_read(network_dns_path)
+  end
+end
+
+--- The details close, or the page changes: the problem and the note of the DNS line go.
+fn network_dns_close()
+  network_dns_problem = ""
+  network_dns_note = ""
+end
+
+--- The settings path of the connection the details show ("" without one).
+fn network_dns_path_now(): string
+  match network_details_adapter()
+    Some(a) => network.profile_on(a.id)
+    None => ""
+  end
+end
+
+--- While the details are open, a new active connection is read and the form takes its servers. The typed text is replaced only then.
+fn network_dns_sync()
+  if network_details then
+    let path = network_dns_path_now()
+    if path != network_dns_path then
+      network_dns_path = path
+      network_dns_profile = None
+      network_dns_text = ""
+      network_dns_close()
+      network_dns_read(path)
+    end
+  end
+end
+
+fn network_dns_read(path: string)
+  if path != "" then
+    network.read_profile(path, fn(r) network_dns_loaded(path, r) end)
+  end
+end
+
+fn network_dns_loaded(path: string, r: Result[network.Profile, network.Problem])
+  match r
+    Ok(p) => network_dns_show(path, p)
+    Err(e) => network_dns_failed(path, e.text)
+  end
+end
+
+--- A profile that came back for the connection shown. The form takes its servers and "Only these" only when it has none yet,
+--- so a read after a save keeps what is typed.
+fn network_dns_show(path: string, p: network.Profile)
+  if path == network_dns_path then
+    if not option.is_some(network_dns_profile) then
+      network_dns_text = network_dns_servers(p)
+      network_dns_only = p.ipv4.ignore_auto_dns
+    end
+    network_dns_profile = Some(p)
+  end
+end
+
+fn network_dns_failed(path: string, text: string)
+  if path == network_dns_path then
+    network_dns_problem = text
+    network_dns_note = ""
+  end
+end
+
+fn network_dns_done(path: string)
+  if path == network_dns_path then
+    network_dns_problem = ""
+    network_dns_note = "Takes effect at the next connect"
+  end
+  network_dns_read(path)
+end
+
+fn network_dns_loaded_now(): bool
+  option.is_some(network_dns_profile)
+end
+
+--- The servers of a profile as the form shows them: IPv4 first, then IPv6, separated by commas.
+fn network_dns_servers(p: network.Profile): string
+  array.fold(array.concat(p.ipv4.dns, p.ipv6.dns), "", fn(acc, s) if acc == "" then s else "{acc}, {s}" end end)
+end
+
+--- The family of a server of the form: the one it has in the profile; a new server is IPv6 when it has a colon.
+fn network_dns_v6(p: network.Profile, s: string): bool
+  if array.contains(p.ipv4.dns, s) then
+    false
+  elseif array.contains(p.ipv6.dns, s) then
+    true
+  else
+    str.contains(s, ":")
+  end
+end
+
+--- The profile with the servers and "Only these" of the form. The button shows the flag of IPv4; IPv6 keeps its own until the
+--- button is pressed, then both families get the same. Nothing else changes.
+fn network_dns_with(p: network.Profile, text: string, only: bool): network.Profile
+  let only6 = if only == p.ipv4.ignore_auto_dns then p.ipv6.ignore_auto_dns else only end
+  let servers = array.filter(array.map(str.split(text, ","), fn(s) str.trim(s) end), fn(s) s != "" end)
+  let v4 = array.filter(servers, fn(s) not network_dns_v6(p, s) end)
+  let v6 = array.filter(servers, fn(s) network_dns_v6(p, s) end)
+  {id = p.id, name = p.name, kind = p.kind,
+    ipv4 = {method = p.ipv4.method, addresses = p.ipv4.addresses, gateway = p.ipv4.gateway, dns = v4, search = p.ipv4.search,
+      routes = p.ipv4.routes, ignore_auto_dns = only, ignore_auto_routes = p.ipv4.ignore_auto_routes},
+    ipv6 = {method = p.ipv6.method, addresses = p.ipv6.addresses, gateway = p.ipv6.gateway, dns = v6, search = p.ipv6.search,
+      routes = p.ipv6.routes, ignore_auto_dns = only6, ignore_auto_routes = p.ipv6.ignore_auto_routes},
+    mtu = p.mtu, access = p.access, stamp = p.stamp}
+end
+
+--- The first fault of a DNS server, as one line; "" for none. Shown under the field while typing.
+fn network_dns_fault(p: network.Profile, text: string, only: bool): string
+  match array.find(network.check_profile(network_dns_with(p, text, only)), fn(f) str.contains(f.field, "dns") end)
+    Some(f) => f.text
+    None => ""
+  end
+end
+
+fn network_dns_fault_now(): string
+  match network_dns_profile
+    Some(p) => network_dns_fault(p, network_dns_text, network_dns_only)
+    None => ""
+  end
+end
+
+--- Why the connection cannot be changed here, as one line; "" when it can.
+fn network_dns_reason(): string
+  match network_dns_profile
+    Some(p) => access_reason(p.access)
+    None => ""
+  end
+end
+
+fn access_reason(a: network.Access): string
+  match a
+    network.ReadOnly(r) => r
+    _ => ""
+  end
+end
+
+--- Save: the form's values go to NetworkManager (`save_profile` checks them and writes them back as a whole).
+fn network_dns_save()
+  match network_dns_profile
+    Some(p) => network_dns_send(p)
+    None => network_dns_failed(network_dns_path, "")
+  end
+end
+
+fn network_dns_send(p: network.Profile)
+  network_dns_problem = ""
+  network_dns_note = ""
+  let path = network_dns_path
+  network.save_profile(network_dns_with(p, network_dns_text, network_dns_only), fn(r) network_dns_saved(path, r) end)
+end
+
+fn network_dns_saved(path: string, r: Result[(), network.Problem])
+  match r
+    Ok(_) => network_dns_done(path)
+    Err(e) => network_dns_failed(path, e.text)
+  end
+end
+
+--- The DNS line of the details (#325): the servers of the active connection, "Only these" (it ignores the servers that DHCP
+--- gives), and Save. While typing, a fault shows under the field. A connection that may not be changed shows its reason and no field.
+component NetworkDns({})
+  derived reason = network_dns_reason()
+  derived fault = network_dns_fault_now()
+  Column { id = "network-dns", gap = 6px, align_self = Stretch,
+    Text { id = "network-dns-label", text = "DNS", size = 12px, weight = 700, color = theme.colors.text ~ theme.glide },
+    if reason != "" then
+      Text { id = "network-dns-reason", text = reason, size = 12px, color = theme.colors.quiet ~ theme.glide,
+        max_width = pix(control_inner_w), min_width = 0px, shrink = 1 }
+    end,
+    if reason == "" then
+      TextField {
+        id = "network-dns-field", text = network_dns_text, placeholder = "Servers, separated by commas",
+        align_self = Stretch, grow = 1, height = pix(control_session_h), padding_x = 6px, padding_y = 6px, radius = 4px, size = 12px,
+        color = theme.colors.text, cursor_color = theme.colors.accent,
+        selection_color = color.opacity(theme.colors.accent, 0.35),
+        paint = [Fill(theme.colors.button)] ~ theme.glide,
+        focused = { paint = [Fill(color.lighter(theme.colors.button, 0.12)), Border(1px, theme.colors.accent)] },
+        on_change = fn(t) network_dns_text = t end,
+        on_submit = fn(t) network_dns_save() end,
+      }
+    end,
+    if fault != "" then
+      Text { id = "network-dns-fault", text = fault, size = 12px, color = theme.colors.urgent ~ theme.glide,
+        max_width = pix(control_inner_w), min_width = 0px, shrink = 1 }
+    end,
+    if reason == "" then
+      Row { gap = 6px, align = Center,
+        ControlButton { id = "network-dns-only", label = if network_dns_only then "* Only these" else "Only these" end, w = 120,
+          asking = false, press = fn() network_dns_only = not network_dns_only end },
+        ControlButton { id = "network-dns-save", label = "Save", w = 92, asking = false, press = fn() network_dns_save() end },
+      },
+    end,
+    if network_dns_problem != "" then
+      Text { id = "network-dns-problem", text = network_dns_problem, size = 12px, color = theme.colors.urgent ~ theme.glide,
+        max_width = pix(control_inner_w), min_width = 0px, shrink = 1 }
+    end,
+    if network_dns_note != "" then
+      Text { id = "network-dns-note", text = network_dns_note, size = 12px, color = theme.colors.quiet ~ theme.glide,
+        max_width = pix(control_inner_w), min_width = 0px, shrink = 1 }
+    end,
   }
 end
 

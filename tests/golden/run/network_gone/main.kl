@@ -16,6 +16,8 @@ fn kind_text(k: network.Kind): string
     network.Password => "Password"
     network.Unsupported => "Unsupported"
     network.Canceled => "Canceled"
+    network.Invalid => "Invalid"
+    network.Changed => "Changed"
   end
 end
 
