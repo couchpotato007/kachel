@@ -127,7 +127,7 @@ end
 
 fn question_text(): string
   match polkit.question()
-    Some(q) => "{q.message}, for {q.program}, password of {q.user}"
+    Some(q) => "{q.message}, for {q.program}, password of {q.user} {q.error}"
     None => "no question"
   end
 end
