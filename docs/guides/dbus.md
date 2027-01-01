@@ -490,6 +490,53 @@ the connection and the address it tried. The sources of that bus are `None`, or 
 `kachel render` and `kachel test` never connect unless they get `--real dbus`. A run that keeps a source or a match open
 waits for it, as it waits for a followed file, and its output is written before it waits.
 
+### A fake file, step by step
+
+The file of `--fake dbus=FILE` is one JSON object. The smallest one that answers a call is a service, with its bus, its object,
+its interface and the method:
+
+```json fake=dbus
+{"services": {"org.example.A": {"bus": "session", "objects": {"/org/example/A": {
+  "org.example.Iface": {
+    "properties": {"Title": {"Str": "first"}},
+    "methods": {
+      "Echo": {"answer": [{"Str": "x"}]},
+      "Blob": {"answer": [{"Bytes": "AQID"}]},
+      "Refuse": {"error": {"name": "org.example.A.Refused", "message": "not now"}},
+      "Hang": {"hangs": true}
+    }
+  },
+  "org.freedesktop.DBus.Properties": {"methods": {"Set": {"answer": []}}}
+}}}}}
+```
+
+```kachel run fake=dbus
+import "kachel/dbus"
+
+pub fn main()
+  let target = {bus = dbus.Session, service = "org.example.A", path = "/org/example/A", interface = "org.example.Iface"}
+  dbus.call(target, "Echo", [], fn(r) print("echo answered") end)
+end
+```
+
+```output
+echo answered
+```
+
+- `services` names the services; each has a `bus` (`session`, or `system`; `session` when left out) and its `objects`, by path.
+  An object has its interfaces by name, and an interface has `methods` and `properties`.
+- A method has exactly one of `answer` (the values), `error` (`name` and `message`, the message is optional) and `hangs: true`,
+  which never answers. `after_ms` delays an answer or an error on the loop's clock; a method that hangs has no `after_ms`.
+- Values are written as `json.encode` tags them: `{"Str": "x"}`, `{"Int32": 4}`. Bytes are standard base64 with padding, so
+  `{"Bytes": "AQID"}` is the three bytes 1, 2 and 3.
+- A call never changes a property: only a `set` event of `events` does. `Properties.Get` and `GetAll` are answered from the
+  properties by themselves, but `Properties.Set` is answered only when the interface `org.freedesktop.DBus.Properties` of the
+  object has its own method `Set`, as above.
+- With `--inspect-socket` the clock stands still until the inspector sends `clock.advance`, so an answer with `after_ms` waits
+  for it (`inspector` guide).
+- `--fake-log` writes the calls that the shell makes as `DbusCall`. `DbusReply` is logged only for the answers to calls of other
+  programs to the shell (`call` events).
+
 ### The OpenVPN import: the service `org.kachel.Nmcli`
 
 `kachel/network` imports an OpenVPN file by the method `ImportOpenVpn` of the service `org.kachel.Nmcli`, on the system bus, with one
