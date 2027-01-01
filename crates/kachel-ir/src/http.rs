@@ -168,6 +168,8 @@ struct Pending {
     /// What the inspector shows of the request: its address without the secrets, and the names of its headers.
     address: String,
     names: Vec<String>,
+    /// Whether the pool asks the network for it: its answer comes from a thread, and no timer stands for it.
+    pooled: bool,
 }
 
 /// An answered request, as the inspector keeps it: the newest last, the last `FINISHED_KEEP` of them.
@@ -220,9 +222,20 @@ impl Service {
         self.real
     }
 
-    /// The number of requests that wait for their answer (the loop waits for them, as for a process).
+    /// The number of requests that wait for their answer.
     pub fn open_count(&self) -> usize {
         self.requests.len()
+    }
+
+    /// Whether an answer is still to come from a thread of the pool: the loop waits for it, as for a process. It asks the
+    /// table and not the pool, so a request counts until its callback is taken. An answer with a time is a pending timer.
+    pub fn busy(&self) -> bool {
+        self.requests.values().any(|pending| pending.pooled)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_runner(&mut self, runner: Runner) {
+        self.pool.set_runner(runner);
     }
 
     fn plan(&mut self, req: &Request) -> Plan {
@@ -304,8 +317,12 @@ impl Sched {
         let cancel = Arc::new(AtomicBool::new(false));
         let address = kachel_http::shown(&request.url);
         let names = request.headers.iter().map(|(name, _)| name.clone()).collect();
-        self.http.requests.insert(id, Pending { owner, callback, span, cancel: Arc::clone(&cancel), address, names });
-        match self.http.plan(&request) {
+        let plan = self.http.plan(&request);
+        let pooled = matches!(plan, Plan::Pool);
+        self.http
+            .requests
+            .insert(id, Pending { owner, callback, span, cancel: Arc::clone(&cancel), address, names, pooled });
+        match plan {
             Plan::Answer(reply, after) => {
                 self.schedule(after, Action::HttpAnswer { id, reply });
             }
@@ -386,6 +403,7 @@ mod tests {
             cancel: Arc::clone(cancel),
             address: "https://h.test/x".to_string(),
             names: Vec::new(),
+            pooled: false,
         };
         svc.requests.insert(7, pending(3, &gone_cancel));
         svc.requests.insert(8, pending(4, &Arc::new(AtomicBool::new(false))));

@@ -52,6 +52,11 @@ impl Pool {
         Pool { state: Arc::new(Mutex::new(State::default())), answers, runner }
     }
 
+    #[cfg(test)]
+    pub(super) fn set_runner(&mut self, runner: Runner) {
+        self.runner = runner;
+    }
+
     /// The ids of the requests in the order the pool started them (tests: the order of the pool, not of the threads).
     #[cfg(test)]
     fn dispatched(&self) -> Vec<u64> {

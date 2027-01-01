@@ -44,7 +44,8 @@ Claude, for review). Takes up the general client that ADR 0104, point 3, left op
   problem. Answers come back through a channel to the loop (`Action::HttpAnswer`), and the callback runs in the handler that takes the
   request out of the table, so an owner that has ended gets no call.
 - **Decided**: owners. The end of a component or a branch ends its requests (callback dropped, cancel flag set); a request of a handler or
-  a callback ends with the generation: a hot reload ends every request of the old program. A request with no answer counts as open work.
+  a callback ends with the generation: a hot reload ends every request of the old program. A request with no answer counts as open work:
+  the loop waits for an answer of the pool (`Sched::busy`), and an answer of a fake is a pending timer.
 - **Decided**: a run that is not headless and has no fake asks the network (`ServiceFakes::real_http`); a headless run has no connection.
 - **Fake**: `--fake http=FILE` (unknown fields are E0513) and `--fake-log FILE`. Only `GET` is answered. An answer over the time limit is
   `TimedOut` at that limit; a body over the size limit is `TooLarge`; a body that is not UTF-8 is `NotText`.

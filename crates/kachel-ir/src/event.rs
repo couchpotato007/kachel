@@ -1152,7 +1152,8 @@ impl Sched {
         !self.dbus_names.is_empty() || !self.served.iter().all(|served| served.is_empty())
     }
 
-    /// Whether a child is running, the color of a picture is still to come, or a request to niri is unanswered: their
+    /// Whether a child is running, the color of a picture or the answer of a web request is still to come, or a request to
+    /// niri is unanswered: their
     /// events are still to come, so the loop waits for them. A connected niri counts too while the run is kept alive
     /// (ADR 0029).
     fn busy(&self) -> bool {
@@ -1161,6 +1162,7 @@ impl Sched {
         self.procs.values().any(|p| p.child.is_some() && !matches!(p.kind, ProcKind::Talk { .. }))
             || self.pictures.busy()
             || self.clipboard.busy()
+            || self.http.busy()
             || self.niri_inflight > 0
             || (self.keep_sources && self.niri_connected())
             || self.background.as_ref().is_some_and(|jobs| jobs.load(Ordering::SeqCst) > 0)
@@ -3388,6 +3390,49 @@ mod tests {
         assert_eq!(files[0].path, path);
         assert!(!files[0].written(), "a deleted file is not written");
         fs::remove_dir_all(&dir).expect("the test directory is removed");
+    }
+
+    /// A program that only waits for an answer of the network stays alive until it has come, and an ended request holds
+    /// nothing (ADR 0125). The runner stands for the network: it answers when the test lets it.
+    #[test]
+    fn a_request_to_the_network_keeps_the_run_alive_until_its_answer_or_its_end() {
+        let program = empty_program();
+        let mut out = Vec::new();
+        let runtime = Runtime::new(&program, &mut out, Clock::Real).expect("a runtime");
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let wait = std::sync::Mutex::new(wait);
+        let mut sched = runtime.sched.borrow_mut();
+        sched.http.set_real(true);
+        sched.http.set_runner(std::sync::Arc::new(move |_, _| {
+            let _ = wait.lock().expect("one runner at a time").recv();
+            crate::http::Reply::failed(crate::http::Kind::TimedOut)
+        }));
+        let span = Span { start: kachel_diag::pos_at("", 0), end: kachel_diag::pos_at("", 0) };
+        let request = || crate::http::Request {
+            url: "https://h.test/".to_string(),
+            headers: Vec::new(),
+            time_ms: 1000,
+            size: 1000,
+        };
+        assert!(sched.idle(), "nothing is open at first");
+        sched.http_get(request(), unit(), span, 1);
+        assert!(!sched.idle(), "the loop waits for the answer");
+        go.send(()).expect("the runner waits");
+        drop(sched);
+        let mut runtime = runtime;
+        while runtime.sched.borrow().queue.borrow().is_empty() {
+            runtime.dispatch_blocking();
+        }
+        let mut sched = runtime.sched.borrow_mut();
+        let answer = sched.queue.borrow_mut().pop_front();
+        let Some((_, Action::HttpAnswer { id, reply })) = answer else { panic!("the answer is queued") };
+        assert!(!sched.idle(), "the callback has not run yet");
+        assert!(sched.http.take_callback(id, &reply).is_some());
+        assert!(sched.idle(), "the answered request holds nothing");
+        sched.http_get(request(), unit(), span, 1);
+        assert!(!sched.idle());
+        sched.http.release_where(|owner| owner == 1);
+        assert!(sched.idle(), "a request whose owner ended holds nothing");
     }
 
     #[test]
