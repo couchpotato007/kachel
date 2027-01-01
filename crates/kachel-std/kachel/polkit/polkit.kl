@@ -415,17 +415,19 @@ fn present(): bool
   option.is_some(dbus.property(authority(), "BackendName"))
 end
 
---- Whether the package is started and polkit is on the system bus. False before `start`.
+--- Whether the package is started and polkit is on the system bus. False before `start`. A source: a binding
+--- that reads it follows it.
 pub fn available(): bool
   if started then present() else false end
 end
 
---- Whether polkit has accepted the agent.
+--- Whether polkit has accepted the agent. A source, as `available`.
 pub fn registered(): bool
   agent_reg == 2
 end
 
 --- Why the agent is not registered, when it was refused or could not be registered; None when it is registered or not yet asked.
+--- A source, as `available`.
 pub fn problem(): Option[Problem]
   registration
 end

@@ -492,6 +492,10 @@ Corrected:
       let x = 1
       print(x)
     end
+
+Two more places where it is met often: a call or an assignment at the top level of a file goes into a
+function, such as `pub fn main()`; and an assignment as the body of a match arm goes into a block:
+`Some(x) => do n = x end`.
 ",
     },
     CodeInfo {

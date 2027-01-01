@@ -132,6 +132,14 @@ signals are in `--fake-log` and in `fake.log service=system`. Its `events` are a
 has `after_ms` and the values it replaces, and `null` clears one of them. The readers see the values at their own interval, under the
 fake clock. The file is checked as a whole when it is read: an error is E0513.
 
+```json
+{"cpu": {"load": 0.35, "cores": [0.4, 0.3]},
+ "memory": {"total": 16000000000, "used": 4000000000, "available": 12000000000, "swap_total": 0, "swap_used": 0},
+ "processes": [
+  {"pid": 101, "start": 5000, "name": "firefox", "command": "firefox --new-window", "user": "alice", "cpu": 0.21, "memory": 900000000}],
+ "events": [{"after_ms": 3000, "cpu": {"load": 0.9, "cores": [0.9, 0.9]}}]}
+```
+
 ## The real files
 
 The real reading reads `/proc/PID` (`stat`, `statm`, `status`, `cmdline`), `/etc/passwd`, `/proc/stat`, `/proc/meminfo`, `/proc/net/dev` and `/proc/self/mountinfo`, and `/sys/class/drm` and

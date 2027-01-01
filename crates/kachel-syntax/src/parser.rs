@@ -776,7 +776,11 @@ impl<'a> Parser<'a> {
         } else if had_vis {
             Err(self.unexpected("`fn`, `let`, `state`, `derived`, `enum` or `type`"))
         } else {
-            Err(self.unexpected("item"))
+            let mut error = self.unexpected("item");
+            if matches!(self.kind(), Kind::Ident) {
+                error.message.push_str("; a call or an assignment goes into a function, such as `pub fn main()`");
+            }
+            Err(error)
         }
     }
 
@@ -2487,6 +2491,12 @@ impl<'a> Parser<'a> {
         let first = self.pos;
         let before = (self.prev_end, self.errors.len(), self.error_pos, self.item_failed, self.lost);
         let body = parse(self)?;
+        if !self.lost && self.at_assign_op() && !self.toks[self.pos].newline_before {
+            let span = self.peek().span.clone();
+            let message = "an assignment is no arm body; write it in `do ... end`".into();
+            self.fail(SyntaxError { code: "E0101", message, span });
+            return Ok(None);
+        }
         if self.pos == first || !(self.at_punct("=>") || self.at_kw("if")) {
             return Ok(Some(body));
         }
