@@ -1,13 +1,13 @@
-import "network"
+import "kachel/network"
 import "std/option"
 import "std/time"
 
 -- A join that NetworkManager refuses: the answer is an error, nothing is joining, no problem is set.
 
-fn outcome(r: Result[(), string]): string
+fn outcome(r: Result[(), network.Problem]): string
   match r
     Ok(_) => "ok"
-    Err(text) => "err {text}"
+    Err(p) => "err {p.text}"
   end
 end
 
@@ -18,9 +18,9 @@ fn joining_text(j: Option[string]): string
   end
 end
 
-fn problem_text(p: Option[network.Problem]): string
-  match p
-    Some(problem) => "problem {problem.subject}: {problem.text}"
+fn issue_text(i: Option[network.Issue]): string
+  match i
+    Some(x) => "problem {x.subject}: {x.problem.text}"
     None => "problem none"
   end
 end
@@ -30,7 +30,7 @@ fn join_shop()
 end
 
 fn check_after()
-  print(problem_text(network.problem()))
+  print(issue_text(network.issue()))
   print(joining_text(network.joining()))
 end
 

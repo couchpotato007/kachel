@@ -1,8 +1,8 @@
--- The values of the `network` package (#301) on a fake NetworkManager (`dbus.json`): the link, the Wi-Fi networks
+-- The values of `kachel/network` (#301, #323) on a fake NetworkManager (`dbus.json`): the link, the Wi-Fi networks
 -- (each name once, the strongest access point, a hidden one and a name that is not UTF-8 left out, the known one first, then
 -- connected, the order by bars), the VPN, the actions (a network that is not saved is refused, a saved one is accepted), and
 -- the problem that the device reports after the action. The values are read after the sources have their answers.
-import "network"
+import "kachel/network"
 import "std/option"
 import "std/time"
 
@@ -38,16 +38,16 @@ fn show_vpns(xs: [network.Vpn], i: int)
   end
 end
 
-fn shown(r: Result[(), string]): string
+fn shown(r: Result[(), network.Problem]): string
   match r
     Ok(_) => "ok"
-    Err(text) => "refused: {text}"
+    Err(p) => "refused: {p.text}"
   end
 end
 
-fn problem_text(p: Option[network.Problem]): string
-  match p
-    Some(problem) => "{problem.subject}: {problem.text}"
+fn issue_text(i: Option[network.Issue]): string
+  match i
+    Some(x) => "{x.subject}: {x.problem.text}"
     None => "none"
   end
 end
@@ -62,7 +62,7 @@ fn values()
 end
 
 fn later()
-  print("problem {problem_text(network.problem())}")
+  print("problem {issue_text(network.issue())}")
 end
 
 pub fn main()

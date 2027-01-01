@@ -1,4 +1,4 @@
-# The network of NetworkManager (#301, `examples/bar/network`) on the sample bar's fake: a Wi-Fi adapter with five access
+# The network of NetworkManager (#301, `kachel/network`) on the sample bar's fake: a Wi-Fi adapter with five access
 # points (two named Home, one hidden, the strongest of the hidden one is left out) and a cable adapter that is not connected.
 # The saved connections: Home (id "Home 1", so its name is the SSID), Cafe, and the VPN Work. The state changes come as
 # events of the file, at their time from the start of the run: they happen during the clock steps named here.

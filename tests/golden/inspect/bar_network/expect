@@ -1,4 +1,4 @@
-# The network button and the page (#301, `examples/bar/network/network.kl`, `examples/bar/network.kl`, `control.kl`), on a fake
+# The network button and the page (#301, `kachel/network`, `examples/bar/network.kl`, `control.kl`), on a fake
 # NetworkManager with a Wi-Fi adapter. Each network is one row; a name with two access points is listed once, with the
 # strongest one; the hidden access point is left out.
 

@@ -147,7 +147,7 @@ NetworkManager.
 - **`scan` has no callback**: a refusal has nothing to show.
 - **The bar's issue is shown on its adapter only**; a VPN's issue always.
 - **Tests and limits**: the tests use the fake NetworkManager of the golden cases and `kachel test`; no private bus is used for `kachel/network`. The old package
-  `examples/bar/network/` stays until its old goldens are moved (a later ticket).
+  `examples/bar/network/` is deleted; its run cases go on as `run/network_calls`, `_failures`, `_join`, `_join_refused`, `_link`, `_list` and `_stop`.
 
 ## Alternatives
 - **In Rust:** faster to start and hidden from the reader. Nothing in these services needs it, and a user could no longer read and copy them.

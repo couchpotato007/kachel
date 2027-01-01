@@ -15,6 +15,6 @@ problem none
 vpn Office joining
 vpn off ok
 connect Home ok
-forget Cafe ok
-problem none
+forget Cafe refused: no saved network named Cafe
+problem Home: the password is missing or wrong
 vpn Office off

@@ -1,4 +1,4 @@
-import "network"
+import "kachel/network"
 import "std/option"
 import "std/time"
 
@@ -34,22 +34,22 @@ fn show_vpns(xs: [network.Vpn], i: int)
   end
 end
 
-fn shown(r: Result[(), string]): string
+fn shown(r: Result[(), network.Problem]): string
   match r
     Ok(_) => "ok"
-    Err(text) => "refused: {text}"
+    Err(p) => "refused: {p.text}"
   end
 end
 
-fn problem_text(p: Option[network.Problem]): string
-  match p
-    Some(problem) => "{problem.subject}: {problem.text}"
+fn issue_text(i: Option[network.Issue]): string
+  match i
+    Some(x) => "{x.subject}: {x.problem.text}"
     None => "none"
   end
 end
 
 fn status()
-  print("wifi {network.has_wifi()} on {network.wifi_on()} blocked {network.wifi_blocked()} link {link_text(network.link())} problem {problem_text(network.problem())}")
+  print("wifi {network.has_wifi()} on {network.wifi_on()} blocked {network.wifi_blocked()} link {link_text(network.link())} problem {issue_text(network.issue())}")
 end
 
 fn settings2(): string
@@ -58,12 +58,12 @@ end
 
 pub fn main()
   network.start()
-  time.after(ms(100), fn() network.set_wifi(false, fn(r) print("wifi off {shown(r)}") end) end)
-  time.after(ms(200), fn() network.disconnect(fn(r) print("disconnect {shown(r)}") end) end)
-  time.after(ms(300), fn() network.forget("Home", fn(r) print("forget Home {shown(r)}") end) end)
-  time.after(ms(400), fn() network.scan() end)
-  time.after(ms(500), fn() network.set_vpn(settings2(), true, fn(r) print("vpn on {shown(r)}") end) end)
-  time.after(ms(700), fn() show_vpns(network.vpns(), 0) end)
-  time.after(ms(800), fn() network.set_vpn(settings2(), false, fn(r) print("vpn off {shown(r)}") end) end)
-  time.after(ms(1000), fn() show_vpns(network.vpns(), 0) end)
+  time.after(ms(100), fn() print("link {link_text(network.link())}") end)
+  time.after(ms(300), fn() print("link {link_text(network.link())}") end)
+  time.after(ms(500), fn() print("link {link_text(network.link())}") end)
+  time.after(ms(500), fn() show_networks(network.networks(), 0) end)
+  time.after(ms(700), fn() print("link {link_text(network.link())}") end)
+  time.after(ms(700), fn() show_networks(network.networks(), 0) end)
+  time.after(ms(900), fn() print("link {link_text(network.link())}") end)
+  time.after(ms(1100), fn() print("link {link_text(network.link())}") end)
 end

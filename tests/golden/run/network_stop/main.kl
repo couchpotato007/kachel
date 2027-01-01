@@ -1,4 +1,4 @@
-import "network"
+import "kachel/network"
 import "std/option"
 import "std/time"
 
@@ -34,22 +34,22 @@ fn show_vpns(xs: [network.Vpn], i: int)
   end
 end
 
-fn shown(r: Result[(), string]): string
+fn shown(r: Result[(), network.Problem]): string
   match r
     Ok(_) => "ok"
-    Err(text) => "refused: {text}"
+    Err(p) => "refused: {p.text}"
   end
 end
 
-fn problem_text(p: Option[network.Problem]): string
-  match p
-    Some(problem) => "{problem.subject}: {problem.text}"
+fn issue_text(i: Option[network.Issue]): string
+  match i
+    Some(x) => "{x.subject}: {x.problem.text}"
     None => "none"
   end
 end
 
 fn status()
-  print("wifi {network.has_wifi()} on {network.wifi_on()} blocked {network.wifi_blocked()} link {link_text(network.link())} problem {problem_text(network.problem())}")
+  print("wifi {network.has_wifi()} on {network.wifi_on()} blocked {network.wifi_blocked()} link {link_text(network.link())} problem {issue_text(network.issue())}")
 end
 
 fn settings2(): string
@@ -62,7 +62,7 @@ pub fn main()
   time.after(ms(250), fn() status() end)
   time.after(ms(450), fn() status() end)
   time.after(ms(500), fn() network.connect("Home", fn(r) print("connect Home {shown(r)}") end) end)
-  time.after(ms(600), fn() print("problem {problem_text(network.problem())}") end)
+  time.after(ms(600), fn() print("problem {issue_text(network.issue())}") end)
   time.after(ms(750), fn() status() end)
   time.after(ms(900), fn() status() end)
   time.after(ms(900), fn() show_networks(network.networks(), 0) end)

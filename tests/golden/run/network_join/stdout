@@ -7,8 +7,8 @@ joining none
 join Shop ok
 problem Shop: wrong password password true
 joining none
+join Shop err 
 cancelled, joining none
-join Shop err join cancelled
 problem none
 join Shop ok
 cancel after answer, joining none

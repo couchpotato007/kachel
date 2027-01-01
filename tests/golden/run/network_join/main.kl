@@ -1,8 +1,8 @@
-import "network"
+import "kachel/network"
 import "std/option"
 import "std/time"
 
--- The join of a new network (#303): each scenario is one `time.after` of `main`, in the order of the clock.
+-- The join of a new network (#303) with `kachel/network` (#323); `Canceled` has no text: nothing to show. Each scenario is one `time.after` of `main`, in the order of the clock.
 
 fn flags_text(n: network.Network): string
   let secured = if n.secured then "secured" else "open" end
@@ -18,10 +18,10 @@ fn show_shop(xs: [network.Network], i: int)
   end
 end
 
-fn outcome(r: Result[(), string]): string
+fn outcome(r: Result[(), network.Problem]): string
   match r
     Ok(_) => "ok"
-    Err(text) => "err {text}"
+    Err(p) => "err {p.text}"
   end
 end
 
@@ -32,9 +32,9 @@ fn joining_text(j: Option[string]): string
   end
 end
 
-fn problem_text(p: Option[network.Problem]): string
-  match p
-    Some(problem) => "problem {problem.subject}: {problem.text} password {problem.password}"
+fn issue_text(i: Option[network.Issue]): string
+  match i
+    Some(x) => "problem {x.subject}: {x.problem.text} password {x.problem.kind == network.Password}"
     None => "problem none"
   end
 end
@@ -50,12 +50,12 @@ end
 
 fn check_connected()
   show_shop(network.networks(), 0)
-  print(problem_text(network.problem()))
+  print(issue_text(network.issue()))
   print(joining_text(network.joining()))
 end
 
 fn check_failed()
-  print(problem_text(network.problem()))
+  print(issue_text(network.issue()))
   print(joining_text(network.joining()))
 end
 
@@ -70,7 +70,7 @@ fn cancel_after_answer()
 end
 
 fn check_problem()
-  print(problem_text(network.problem()))
+  print(issue_text(network.issue()))
 end
 
 fn disconnect_now()
@@ -78,7 +78,7 @@ fn disconnect_now()
 end
 
 fn check_disconnected()
-  print(problem_text(network.problem()))
+  print(issue_text(network.issue()))
   print(joining_text(network.joining()))
 end
 
@@ -112,7 +112,7 @@ end
 
 fn check_joining_b()
   print(joining_text(network.joining()))
-  print(problem_text(network.problem()))
+  print(issue_text(network.issue()))
 end
 
 fn check_joined_b()

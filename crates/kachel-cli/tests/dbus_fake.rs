@@ -221,11 +221,11 @@ fn calls_of<'a>(log: &'a str, method: &str) -> Vec<&'a str> {
     log.lines().filter(|line| line.contains(&wanted)).collect()
 }
 
-/// The actions of the Wi-Fi and VPN package (#301, points 11): each one is a call with its argument, in the order of the case.
+/// The actions of the network package (#301, #323): each one is a call with its argument, in the order of the case.
 #[test]
 fn the_network_actions_send_their_calls() {
     for backend in PROGRAM_BACKENDS {
-        let log = network_calls("bar_network_actions", backend);
+        let log = network_calls("network_calls", backend);
         let set = calls_of(&log, "Set");
         assert_eq!(set.len(), 1, "{backend}: one Set");
         assert!(set[0].contains("\"Bool\":false"), "{backend}: WirelessEnabled goes off: {}", set[0]);
@@ -249,7 +249,7 @@ fn the_network_actions_send_their_calls() {
 #[test]
 fn the_network_failures_send_their_calls_and_stop_at_a_refusal() {
     for backend in PROGRAM_BACKENDS {
-        let log = network_calls("bar_network_failures", backend);
+        let log = network_calls("network_failures", backend);
         let deletes = calls_of(&log, "Delete");
         assert_eq!(deletes.len(), 1, "{backend}: the refused first Delete stops the forget");
         assert!(deletes[0].contains("/Settings/1\""), "{backend}: {}", deletes[0]);

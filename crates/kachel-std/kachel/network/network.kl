@@ -640,9 +640,15 @@ fn live_name(dev: string): string
   end
 end
 
---- Whether a saved Wi-Fi connection has this name.
+--- Whether a join that has not ended makes a network of this name, on any adapter.
+fn join_makes(name: string): bool
+  array.any(calls, fn(c) c.joining and c.subject == name end) or array.any(works, fn(w) w.joining and w.subject == name end)
+end
+
+--- Whether a saved Wi-Fi connection has this name. A network that a join is making is not known until the join connects: its
+--- connection is listed before that, and it is deleted again when the join fails.
 fn known_wifi(name: string): bool
-  array.any(saved, fn(s) s.kind == "wifi" and s.name == name end)
+  not join_makes(name) and array.any(saved, fn(s) s.kind == "wifi" and s.name == name end)
 end
 
 fn network_of(a: Ap, dev: string): Network
