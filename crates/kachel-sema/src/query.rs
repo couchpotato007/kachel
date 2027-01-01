@@ -1347,13 +1347,17 @@ mod tests {
 
     #[test]
     fn a_declaration_that_spans_lines_is_printed_up_to_the_line_that_closes_it() {
-        let record = "pub type Device = {id: string, known: bool,\n  connected: bool, battery: Option[int]}\n\nfn next(): int\n";
+        let record =
+            "pub type Device = {id: string, known: bool,\n  connected: bool, battery: Option[int]}\n\nfn next(): int\n";
         assert_eq!(
             signature_of(record, 0, "type", None).as_deref(),
             Some("pub type Device = {id: string, known: bool,\n  connected: bool, battery: Option[int]}")
         );
         let f = "pub fn join(name: string,\n  password: string): ()\n  print(name)\nend\n";
-        assert_eq!(signature_of(f, 0, "fn", None).as_deref(), Some("pub fn join(name: string,\n  password: string): ()"));
+        assert_eq!(
+            signature_of(f, 0, "fn", None).as_deref(),
+            Some("pub fn join(name: string,\n  password: string): ()")
+        );
     }
 
     #[test]
