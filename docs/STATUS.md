@@ -859,6 +859,13 @@ Settled with the user in a grilling session (2026-12-31); ADR 0121 to 0123, SPEC
 - The user has for the acceptance of M16: Bluetooth headphones, a Bluetooth keyboard, a battery without a charge limit, a WireGuard VPN. The rest is marked in the guides as not checked on real hardware.
 - Prepared, untracked, in `.agent-notes/`: `wo-look.md` for the three drafts of the look (`lazy`, `glow`, `soft`), not begun.
 
+## M17 in progress
+
+- Done: #349 (branch `m17-349`): `kachel/brightness` gives the callback of `set` a `Problem` with a `Kind` (ADR 0121), and a display names its niri
+  output in `output` (ADR 0114, amended for M17). The sample bar's control panel names the output in the brightness heading when there are two displays.
+  ADR 0114 "Built (#349)", proposed. Golden `inspect/brightness` (kinds and outputs) and `inspect/bar_control` (the heading); `crates/kachel-cli/tests/brightness.rs`;
+  the unit tests of `sysfs.rs`. Not checked on real hardware: the output of the user's panel and of the desktop's backlights. The guide is `docs/guides/brightness.md`.
+
 ## M16 in progress
 Integration branch `m16-system-services`, one ticket after another.
 - Done: #317 (branch `m16-317`): `kachel/power` is built in and sets the pattern of a service (ADR 0121): `start`, `available`, values without side effects,

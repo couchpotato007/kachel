@@ -143,7 +143,7 @@ fn a_listing_of_the_audio_that_changes_leaves_no_object_alive_on_either_backend(
 fn a_brightness_listing_and_its_sets_leave_no_object_alive_on_either_backend() {
     let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("leak_check_brightness");
     fs::create_dir_all(&dir).expect("the test directory can be created");
-    let program = "import \"kachel/brightness\"\n\nfn show(r: Result[(), string])\n  match r\n    Ok(_) => print(\"ok\")\n    Err(reason) => print(reason)\n  end\nend\n\npub fn main()\n  print(\"displays {len(brightness.displays())}\")\n  match brightness.display()\n    Some(d) => print(\"first {d.name} {d.value}\")\n    None => print(\"none\")\n  end\n  brightness.set(\"intel_backlight\", 0.25, show)\n  brightness.set(\"nothing\", 0.25, show)\nend\n";
+    let program = "import \"kachel/brightness\"\n\nfn show(r: Result[(), brightness.Problem])\n  match r\n    Ok(_) => print(\"ok\")\n    Err(reason) => print(reason.text)\n  end\nend\n\npub fn main()\n  print(\"displays {len(brightness.displays())}\")\n  match brightness.display()\n    Some(d) => print(\"first {d.name} {d.value}\")\n    None => print(\"none\")\n  end\n  brightness.set(\"intel_backlight\", 0.25, show)\n  brightness.set(\"nothing\", 0.25, show)\nend\n";
     fs::write(dir.join("main.kl"), program).expect("the program can be written");
     fs::write(
         dir.join("brightness.json"),

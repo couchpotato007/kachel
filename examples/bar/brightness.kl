@@ -48,17 +48,17 @@ fn brightness_change(n: int): Result[string, string]
   end
 end
 
---- The answer of a set: a refusal of logind is one line of the program log.
-fn bri_answered(r: Result[(), string])
+--- The answer of a set: a refusal is one line of the program log.
+fn bri_answered(r: Result[(), brightness.Problem])
   match r
     Ok(_) => ()
-    Err(reason) => print("brightness: {reason}")
+    Err(problem) => print("brightness: {problem.text}")
   end
 end
 
 --- Sets the display one step: a set only when the target differs from the value, so a call that moves nothing sends nothing.
 --- The answer of the set goes to `callback`: the call keeps `bri_answered`, the control center shows its refusal.
-fn bri_move(d: brightness.Display, n: int, callback: fn(Result[(), string]) -> ())
+fn bri_move(d: brightness.Display, n: int, callback: fn(Result[(), brightness.Problem]) -> ())
   let target = bri_target(d.value, d.levels, n)
   if target != d.value then
     brightness.set(d.name, target, callback)
