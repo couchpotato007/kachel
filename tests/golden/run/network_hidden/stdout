@@ -1,5 +1,5 @@
-name missing err Invalid the name of the network is missing
-name long err Invalid the name of the network is longer than 32 characters
+name missing err Invalid the name is empty
+name long err Invalid the name is 33 bytes long: at most 32 bytes
 wpa short err Password the password needs at least 8 characters
 sae empty err Password the password is missing
 login relative err Invalid the certificate path is not absolute

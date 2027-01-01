@@ -7,7 +7,16 @@ step:line #network-warning-Office props.text = "The server is not checked. Any c
 step:opened #network-hidden-connect-label props.text = "Join"
 step:type_user . text = "anna"
 step:type_pw . text = "•••••••"
-# Connect sends the login: the password is cleared, the user name and the join stay.
+# Connect sends the login: the password is cleared, the user name stays, and the line closes.
 step:state . state.network_password = ""
 step:state . state.network_user = "anna"
-step:state . state.network_join = "Office"
+step:state . state.network_join = ""
+step:log . [0].DbusCall.args[1].Path = "/org/freedesktop/NetworkManager/Devices/1"
+step:log . [1] = absent
+# The hidden row: the password is gone as the join is sent, the name stays until the answer. The second press sends nothing (it
+# would join an open network, as the password is gone): one call more, with the root as its access point.
+step:hidden_sent . state.network_hidden_password = ""
+step:hidden_sent . state.network_hidden_name = "Attic"
+step:hidden_log . [1].DbusCall.args[2].Path = "/"
+step:hidden_log . [2] = absent
+step:hidden_state . state.network_hidden_name = ""

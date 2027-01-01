@@ -115,6 +115,13 @@ tab_2: inspect --socket {socket} key surface=panel-2 key=Tab
 tab_2_tree: inspect --socket {socket} --json tree surface=panel-2
 tab_3: inspect --socket {socket} key surface=panel-2 key=Tab
 tab_3_tree: inspect --socket {socket} --json tree surface=panel-2
+# The row "Hidden network" (#327) has three stops: its name, its password and Join.
+tab_hidden_name: inspect --socket {socket} key surface=panel-2 key=Tab
+tab_hidden_name_tree: inspect --socket {socket} --json tree surface=panel-2
+tab_hidden_password: inspect --socket {socket} key surface=panel-2 key=Tab
+tab_hidden_password_tree: inspect --socket {socket} --json tree surface=panel-2
+tab_hidden_connect: inspect --socket {socket} key surface=panel-2 key=Tab
+tab_hidden_connect_tree: inspect --socket {socket} --json tree surface=panel-2
 # The page ends with the row "Import a VPN" (#329): its path field and its button are two stops before the page starts again.
 tab_path: inspect --socket {socket} key surface=panel-2 key=Tab
 tab_path_tree: inspect --socket {socket} --json tree surface=panel-2

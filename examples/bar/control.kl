@@ -1252,20 +1252,35 @@ fn network_line_fits(net: network.Network): bool
   if net.enterprise then network_login_fits() else network_password_fits(net) end
 end
 
---- Starts an enterprise join of `name` with the login of its line. The password is handed over and cleared here; the user name stays.
+--- Starts an enterprise join of `name` with the login of its line. The password is handed over and cleared here, and the line closes;
+--- the user name stays, so that a wrong password, which opens the line again, asks for the password only.
 fn network_start_enterprise(name: string)
   network_join_n = network_join_n + 1
   let n = network_join_n
   let login = network_login()
-  network_password = ""
+  let user = network_user
+  network_password_close()
+  network_user = user
   network.join_enterprise(network_chosen_id(), name, login, fn(r) network_joined(n, name, r) end)
 end
 
---- Joins a hidden network with the name and the password of its row (#327); the password is cleared as the join is sent.
+--- Joins a hidden network with the name and the password of its row (#327); the password is cleared as the join is sent, and the
+--- name once NetworkManager took it. A second press meanwhile does nothing: without the password it would join an open network.
 fn network_hidden_connect()
-  let security = if network_hidden_password == "" then network.NoPassword else network.WpaPassword(network_hidden_password) end
-  network_hidden_password = ""
-  network.join_hidden(network_chosen_id(), network_hidden_name, security, network_result)
+  let name = network_hidden_name
+  if not network_joining_is(name) then
+    let security = if network_hidden_password == "" then network.NoPassword else network.WpaPassword(network_hidden_password) end
+    control_problem = ""
+    network_hidden_password = ""
+    network.join_hidden(network_chosen_id(), name, security, fn(r) network_hidden_answered(name, r) end)
+  end
+end
+
+fn network_hidden_answered(name: string, r: Result[(), network.Problem])
+  match r
+    Ok(_) => if network_hidden_name == name then network_hidden_name = "" end
+    Err(_) => network_result(r)
+  end
 end
 
 --- Closes the password line, for its Cancel and Escape: the one of a click, else the one of a failure with its problem. A

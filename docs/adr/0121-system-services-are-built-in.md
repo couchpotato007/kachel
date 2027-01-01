@@ -221,6 +221,7 @@ Status: proposed (decided by Claude, for review).
 - **Not checked on real hardware:** a hotspot that a phone joins, the RSN or WPA proto of a real adapter, and the sharing with dnsmasq and the firewall.
 
 ## Built (#327)
+Status: proposed (decided by Claude, for review).
 - **Hidden and enterprise networks are joins of `network/enterprise.kl`**, with the `Work` and the calls of `network.kl`: `join_hidden(adapter, name,
   security, callback)` and `join_enterprise(adapter, name, login, callback)`. `""` is the first Wi-Fi adapter. A second join while one is unanswered
   and a cancel during it behave as with `join`, and a test shows it for an enterprise join.
@@ -236,10 +237,12 @@ Status: proposed (decided by Claude, for review).
 - **`join` of an enterprise network** is still `Unsupported`, with the text that names `join_enterprise`.
 - **The secret agent refuses a question of an enterprise join** as it does for WPA-PSK: the join's connection path is the one of its `Work`.
 - **The bar (decided by Claude, for review).** A click on an enterprise network opens its line: a user name field above the password, the warnings of the
-  login below it, Connect and Cancel. The row "Hidden network" is the last row of the list. The user name stays while the line is open; both passwords are
-  cleared on the join and on leaving the page.
+  login below it, Connect and Cancel. The row "Hidden network" is the last row of the list. Connect closes the line and clears the password; the user name
+  stays for a second try. The hidden row clears its password on the join and its name once NetworkManager took it, and a second press
+  meanwhile does nothing: without the password it would join an open network of that name.
 - **Not checked on real hardware:** a real 802.1X login (PEAP, TTLS or TLS) with a real server, the certificate reasons of a real supplicant, and a hidden
   network that a real adapter finds.
+
 ## Built (#333)
 Status: proposed (decided by Claude, for review).
 - **The fields.** `Profile` gains `autoconnect`, `priority`, `metered`, `hardware` (an Option: None for a type without one) and `proxy`; `name` is written

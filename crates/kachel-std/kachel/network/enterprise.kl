@@ -138,10 +138,6 @@ fn path_bytes(path: string): dbus.Value
   dbus.Bytes(dbus.bytes_of("file://{path}\u{0}"))
 end
 
-fn method_text(): string
-  "wpa-eap"
-end
-
 fn authority_entries(l: Login): [(dbus.Value, dbus.Value)]
   let ca = match l.authority
     System => [entry("system-ca-certs", dbus.Bool(true))]
@@ -160,7 +156,7 @@ fn method_entries(l: Login): [(dbus.Value, dbus.Value)]
     Tls => [entry("client-cert", path_bytes(l.certificate)), entry("private-key", path_bytes(l.private_key))]
     _ => [entry("password", dbus.Str(l.password)), entry("phase2-auth", dbus.Str(inner_name(l.inner)))]
   end
-  let key_password = if l.key_password == "" then [] else [entry("private-key-password", dbus.Str(l.key_password))] end
+  let key_password = if l.key_password == "" or l.method != Tls then [] else [entry("private-key-password", dbus.Str(l.key_password))] end
   array.concat(array.concat(array.concat(eap, identity), array.concat(anonymous, tunnel)),
     array.concat(key_password, authority_entries(l)))
 end
@@ -172,7 +168,7 @@ fn security_groups(s: Security): [(dbus.Value, dbus.Value)]
     NoPassword => []
     WpaPassword(p) => [group("802-11-wireless-security", [entry("key-mgmt", dbus.Str("wpa-psk")), entry("psk", dbus.Str(p))])]
     SaePassword(p) => [group("802-11-wireless-security", [entry("key-mgmt", dbus.Str("sae")), entry("psk", dbus.Str(p))])]
-    Login(l) => [group("802-11-wireless-security", [entry("key-mgmt", dbus.Str(method_text()))]),
+    Login(l) => [group("802-11-wireless-security", [entry("key-mgmt", dbus.Str("wpa-eap"))]),
       group("802-1x", method_entries(l))]
   end
 end
@@ -184,17 +180,6 @@ fn security_problem(s: Security): Option[Problem]
     WpaPassword(p) => password_problem(Psk, p)
     SaePassword(p) => password_problem(Key.Sae, p)
     Login(l) => login_problem(l)
-  end
-end
-
---- The network name of a hidden network: 1 to 32 bytes.
-fn hidden_name_problem(name: string): Option[Problem]
-  if name == "" then
-    Some(problem(Invalid, "the name of the network is missing"))
-  elseif str.len(name) > 32 then
-    Some(problem(Invalid, "the name of the network is longer than 32 characters"))
-  else
-    None
   end
 end
 
@@ -227,7 +212,7 @@ end
 
 fn hidden_now(dev: string, name: string, s: Security, callback: fn(Result[(), Problem]) -> ())
   begin_key(dev)
-  match option.or_else(hidden_name_problem(name), fn() security_problem(s) end)
+  match option.or_else(name_fault(name), fn() security_problem(s) end)
     Some(p) => callback(Err(p))
     None => send_added(dev, name, "/", hidden_settings(name, s), has_secret(s), true, is_login(s), callback)
   end

@@ -703,20 +703,17 @@ of a VPN.
 - It applies a change to a running connection only as a trial (`try_profile`) that goes back unless it is kept. `save_profile` takes
   effect at the next connect. Addresses, routes and the MTU are read and saved by `save_profile` and `try_profile`, but the bar's page
   changes only the DNS servers and "Only these".
-- It writes a saved connection only in these two ways: `save_profile` (see "Addresses, DNS and routes") and the flag that asks
-  for a secret in "Questions for a password". It never deletes a setting or a key that it does not know.
 - It does not join a WEP network, and it does not store or change the login of an enterprise network: a join with `join_enterprise` keeps
   its connection only once it has connected, and `join` of an enterprise network is `Unsupported` (see "Enterprise networks"). A saved
   enterprise network connects as any other.
 - It writes a saved connection only in these ways: `save_profile` (see "Addresses, DNS and routes"), the flag that asks
   for a secret in "Questions for a password", `set_password`, and `copy_connection`, `add_cable` and `remove_connection` (see "Other settings
   of a connection"). It never deletes a setting or a key that it does not know.
-- It does not join an enterprise network (802.1X with a user name) or a WEP network: they are `Unsupported`. A saved one connects
-  as any other.
 - The length of a password is counted in bytes (`dbus.bytes_len`), as NetworkManager counts it; a multi-byte password is
   checked by its bytes. A Wi-Fi password is written with `psk-flags` 0 (see "Other settings of a connection").
 - Another program that asks NetworkManager for the same network (nm-applet, say) is not known to this package.
-- Hidden networks (no name) and networks whose name is not UTF-8 are left out of the list.
+- Nothing of "Hidden networks" and "Enterprise networks" is checked on real hardware: no 802.1X server and no hidden access point.
+- Hidden networks (no name; `join_hidden` joins one) and networks whose name is not UTF-8 are left out of the list.
 - `scan` has no callback: a refusal is not reported.
 - The bar's network button is there only while `network.link()` is known, so a machine without NetworkManager shows no button.
 
