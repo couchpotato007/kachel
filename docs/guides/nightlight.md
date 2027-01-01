@@ -58,7 +58,7 @@ A run without a display (`--headless`, no `--fake nightlight=FILE`) is Missing a
 
 ## In the sample bar
 
-The control panel of `examples/bar` has a switch "Night light", at 4000 K with a glide of 2 s. Its problem text is shown below it.
+The sample bar's control panel has a switch "Night light", at 4000 K with a glide of 2 s. Its problem text is shown below it.
 
 ## The fake
 
