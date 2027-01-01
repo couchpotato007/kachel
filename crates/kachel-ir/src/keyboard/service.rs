@@ -58,10 +58,10 @@ impl Service {
 
     /// Chooses the backend of the run. A fake's light is its first value.
     pub fn set_backend(&mut self, backend: Backend) {
+        // A real LED is read only when a program follows it (`start_following`): a run without one reads nothing.
         self.value = match &backend {
-            Backend::None => None,
+            Backend::None | Backend::Real(_) => None,
             Backend::Fake(fake) => fake.caps_lock,
-            Backend::Real(dir) => read_caps_lock(dir),
         };
         self.backend = backend;
     }
@@ -71,44 +71,41 @@ impl Service {
         std::mem::take(&mut self.backend)
     }
 
-    /// The light now, read from the backend when a real one is set. A source that is opened takes this value first.
-    pub fn current(&self) -> Option<bool> {
-        match &self.backend {
-            Backend::Real(dir) => read_caps_lock(dir),
-            _ => self.value,
-        }
-    }
-
     /// Whether the thread polls the LEDs now.
     pub fn polling(&self) -> bool {
         self.poller.is_some()
     }
 
-    /// A cell follows the light. The first one starts the polling of a real backend; the light is read at once.
-    pub fn open(&mut self, cell: NodeId) {
-        let first = self.cells.is_empty();
+    /// A new cell is about to follow the light: returns the light that the cell takes, and the first follower starts the
+    /// polling of a real backend. The light is read once, here; the cell is then added with `follow`.
+    pub fn start_following(&mut self) -> Option<bool> {
+        if self.cells.is_empty() {
+            if let Backend::Real(dir) = &self.backend {
+                self.value = read_caps_lock(dir);
+                if let Some(reports) = self.reports.clone() {
+                    let stop = Arc::new(AtomicBool::new(false));
+                    let flag = Arc::clone(&stop);
+                    let dir = dir.clone();
+                    let last = self.value;
+                    let spawned = std::thread::Builder::new()
+                        .name("kachel-keyboard".to_string())
+                        .spawn(move || poll(&dir, last, |value| reports.send(value).is_ok(), &flag));
+                    match spawned {
+                        Ok(_) => self.poller = Some(stop),
+                        Err(error) => {
+                            crate::logged_eprintln!("warning[W0033]: kachel/keyboard cannot poll the LEDs: {error}")
+                        }
+                    }
+                }
+            }
+        }
+        self.value
+    }
+
+    /// The cell follows the light from now on (see `start_following`).
+    pub fn follow(&mut self, cell: NodeId) {
         if !self.cells.contains(&cell) {
             self.cells.push(cell);
-        }
-        if !first {
-            return;
-        }
-        if let Backend::Real(dir) = &self.backend {
-            self.value = read_caps_lock(dir);
-            let Some(reports) = self.reports.clone() else {
-                return;
-            };
-            let stop = Arc::new(AtomicBool::new(false));
-            let flag = Arc::clone(&stop);
-            let dir = dir.clone();
-            let last = self.value;
-            let spawned = std::thread::Builder::new()
-                .name("kachel-keyboard".to_string())
-                .spawn(move || poll(&dir, last, |value| reports.send(value).is_ok(), &flag));
-            match spawned {
-                Ok(_) => self.poller = Some(stop),
-                Err(error) => crate::logged_eprintln!("warning[W0032]: kachel/keyboard cannot poll the LEDs: {error}"),
-            }
         }
     }
 
@@ -229,7 +226,7 @@ mod tests {
     fn a_fake_has_its_light_from_the_start_and_reports_only_changes() {
         let mut service = Service::new();
         service.set_backend(Backend::Fake(FakeKeyboard { caps_lock: Some(false), events: Vec::new() }));
-        assert_eq!(service.current(), Some(false));
+        assert_eq!(service.start_following(), Some(false));
         assert!(service.report(Some(false)).is_empty(), "the same light changes nothing");
         assert!(service.report(Some(true)).is_empty(), "no cell follows it yet");
         assert_eq!(service.value(), Some(true));
@@ -244,10 +241,10 @@ mod tests {
         let mut service = Service::with_reports(sender);
         service.set_backend(Backend::Real(dir.clone()));
         assert!(!service.polling(), "no cell, no thread");
-        assert_eq!(service.current(), Some(true), "the light is read when it is asked for");
-        assert!(!service.polling());
+        assert_eq!(service.value(), None, "nothing is read without a follower");
         service.release(&[]);
         assert!(!service.polling());
+        assert_eq!(service.value(), None, "still nothing is read");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -259,9 +256,11 @@ mod tests {
         let (sender, _channel) = calloop::channel::channel::<Report>();
         let mut service = Service::with_reports(sender);
         service.set_backend(Backend::Real(dir.clone()));
-        service.open(cell(1));
+        assert_eq!(service.start_following(), Some(false), "the light is read once, for the cell");
+        service.follow(cell(1));
         assert!(service.polling(), "a followed light is polled");
-        service.open(cell(2));
+        assert_eq!(service.start_following(), Some(false));
+        service.follow(cell(2));
         service.release(&[cell(1)]);
         assert!(service.polling(), "one cell is still there");
         service.release(&[cell(2)]);

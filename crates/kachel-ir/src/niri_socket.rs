@@ -81,6 +81,7 @@ impl SocketBackend {
     /// Records a failed connection: the warning is printed once per outage, and the next try is scheduled on the loop.
     fn failed(&mut self, sched: &mut Sched, message: &str) {
         self.connected = false;
+        sched.fail_layout_switches();
         if !self.outage {
             self.outage = true;
             crate::logged_eprintln!("warning[W0004]: niri: {message}; retrying");
@@ -107,6 +108,10 @@ impl Backend for SocketBackend {
     }
 
     fn connected(&self) -> bool {
+        self.connected
+    }
+
+    fn layouts_to_come(&self) -> bool {
         self.connected
     }
 

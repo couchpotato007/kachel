@@ -2568,6 +2568,42 @@ fn scripted_brightness_and_a_set_go_on_across_a_reload(backend: &str) {
     );
 }
 
+/// The light of `kachel/keyboard` goes on across a reload (ADR 0121, ADR 0053): the light that is shown is kept by the new
+/// generation, and a step of the fake that waited at the reload arrives in it.
+const KEYBOARD_FAKE: &str = r#"{"caps_lock": false, "events": [{"after_ms": 3000, "caps_lock": true}]}"#;
+
+/// A bar that shows the light of Caps Lock as `caps on`, `caps off` or `caps none`.
+const KEYBOARD_BAR: &str = r#"import "kachel/shell"
+import "kachel/keyboard"
+
+fn show(light: Option[bool]): string
+  match light
+    Some(true) => "on"
+    Some(false) => "off"
+    None => "none"
+  end
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Column { Text { text = "caps {show(keyboard.caps_lock())}" } })
+end
+"#;
+
+/// The step of the fake that waits at the reload arrives in the new generation, and the light it sets is shown (#354).
+fn caps_lock_and_its_waiting_step_go_on_across_a_reload(backend: &str) {
+    let dir = scratch("keyboard_across", backend);
+    fs::write(dir.join("keyboard.json"), KEYBOARD_FAKE).expect("the fake keyboard file is written");
+    let shell = Shell::start_with(&dir, KEYBOARD_BAR, backend, &["--fake", "keyboard=keyboard.json"]);
+    assert_eq!(shell.texts(), vec!["caps off".to_string()], "the light starts off");
+
+    shell.reload_after(&format!("{KEYBOARD_BAR}-- an edit\n"));
+    assert_eq!(shell.status()["generation"], 2, "the reload ran");
+    assert_eq!(shell.texts(), vec!["caps off".to_string()], "{backend}: the new generation keeps the light");
+
+    shell.call("clock.advance", json!({"by": 3500}));
+    shell.wait_for(|| shell.texts() == vec!["caps on".to_string()], "the step that waited at the reload arrived");
+}
+
 /// The fake clipboard of the test (ADR 0115, #292): two copies at the start, `first` (id 0) and `second` (id 1), and a copy of
 /// `waited` at 2000 ms, which waits across the reload.
 const CLIPBOARD_FAKE: &str = r#"{
@@ -3057,6 +3093,7 @@ on_both_backends!(
     a_port_chosen_by_a_click_goes_on_across_a_reload,
     the_sets_of_a_bar_go_on_across_a_reload,
     scripted_brightness_and_a_set_go_on_across_a_reload,
+    caps_lock_and_its_waiting_step_go_on_across_a_reload,
     a_clipboard_history_and_its_ids_go_on_across_a_reload,
     a_write_before_a_reload_is_read_after_it,
     a_save_between_the_compile_and_the_watch_is_reloaded,

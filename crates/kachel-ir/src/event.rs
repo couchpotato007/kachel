@@ -176,6 +176,8 @@ pub(crate) enum Action {
     DbusFake { event: crate::dbus::FakeEvent },
     /// A scripted event of the fake audio happens (`events` of its file, #287): the listing it leaves is sent to the cells.
     AudioFake { event: crate::audio::FakeEvent },
+    /// A frame of the spectrum of `kachel/audio` (ADR 0113, #355): the cells that show its reader get the values.
+    Spectrum(crate::audio::SpectrumFrame),
     /// An update of the watch `id` of `kachel/dbus` (#263): a source's cell is written, or the handler of `on_signal` is
     /// called. It is not a timer.
     DbusUpdate { id: u64, update: crate::dbus::Update },
@@ -200,6 +202,12 @@ pub(crate) enum Action {
     /// carries no value (#288): the handler reads `audio.latest()`, so an older listing that waits in the channel cannot
     /// bring an old value back.
     Audio,
+    /// A scripted event of the fake system happens (`events` of its file, ADR 0121): its values change; the ticks see them.
+    SystemFake { event: crate::system::FakeEvent },
+    /// The timer of a fake measurement of `key` is due: it takes the fake's sample and schedules the next (ADR 0121).
+    SystemTick { key: crate::system::Key },
+    /// A value of the thread of `kachel/system` (ADR 0121, #344): the cells that show the measurement get it when it is new.
+    System { key: crate::system::Key, value: crate::system::Value },
     /// A scripted event of the fake brightness happens (`events` of its file, ADR 0114): the listing it leaves is written.
     BrightnessFake { event: crate::brightness::FakeEvent },
     /// The kernel's socket of `kachel/brightness` has something to read (a backlight event, ADR 0114). It is not a timer.
@@ -321,6 +329,8 @@ pub(crate) struct Sched {
     pub(crate) audio: crate::audio::Service,
     /// The service of `kachel/brightness` (ADR 0114, #291): its backend, the open sets, and the cells that show the listing.
     pub(crate) brightness: crate::brightness::Service,
+    /// The service of `kachel/system` (ADR 0121, #344): its backend, the measurements, and the cells that show them.
+    pub(crate) system: crate::system::Service,
     /// The service of `kachel/clipboard` (ADR 0115, #292): its backend, the history, and the cells that show it.
     pub(crate) clipboard: crate::clipboard::Service,
     /// The service of `kachel/idle` (ADR 0118, #311): its backend and the watches with their cells.
@@ -371,6 +381,9 @@ pub(crate) struct Sched {
     pub(crate) niri_inflight: usize,
     /// The callbacks of the calls of `change_monitor` that wait for their answer, and where each was called.
     niri_callbacks: BTreeMap<u64, (Owned, Span)>,
+    /// The switches of layouts that wait for niri's keyboard layouts, which the connection has not reported yet: the id of
+    /// the call and the index. They are answered when the layouts come, or all with an error when the connection ends (#354).
+    layout_waiting: Vec<(u64, i64)>,
     next_niri_callback: u64,
     /// The open calls of `kachel/dbus` (ADR 0102): each is answered once, by its answer or by its limit.
     pub(crate) dbus: crate::dbus::Calls,
@@ -506,6 +519,15 @@ impl Sched {
                 }
             })
             .expect("the event loop accepts the channel of the programs");
+        let (system_answers, answered_system) = channel::channel::<(crate::system::Key, crate::system::Value)>();
+        let posted = Rc::clone(&queue);
+        handle
+            .insert_source(answered_system, move |event, _, _| {
+                if let channel::Event::Msg((key, value)) = event {
+                    posted.borrow_mut().push_back((None, Action::System { key, value }));
+                }
+            })
+            .expect("the event loop accepts the channel of the system");
         let (audio_listings, answered_audio) = channel::channel::<crate::audio::Listing>();
         let posted = Rc::clone(&queue);
         handle
@@ -515,6 +537,15 @@ impl Sched {
                 }
             })
             .expect("the event loop accepts the channel of the audio");
+        let (spectrum_frames, answered_spectrum) = channel::channel::<crate::audio::SpectrumFrame>();
+        let posted = Rc::clone(&queue);
+        handle
+            .insert_source(answered_spectrum, move |event, _, _| {
+                if let channel::Event::Msg(frame) = event {
+                    posted.borrow_mut().push_back((None, Action::Spectrum(frame)));
+                }
+            })
+            .expect("the event loop accepts the channel of the spectrum");
         let (cover_answers, answered_covers) = channel::channel::<covers::Answer>();
         let posted = Rc::clone(&queue);
         handle
@@ -573,6 +604,7 @@ impl Sched {
             niri_started: false,
             niri_inflight: 0,
             niri_callbacks: BTreeMap::new(),
+            layout_waiting: Vec::new(),
             next_niri_callback: 0,
             dbus: crate::dbus::Calls::new(Box::new(crate::dbus::NoBus)),
             real_dbus: false,
@@ -601,8 +633,13 @@ impl Sched {
                     crate::icons::headless(),
                 )
             },
-            audio: crate::audio::Service::new(audio_listings, crate::icons::headless()),
+            audio: {
+                let mut audio = crate::audio::Service::new(audio_listings, crate::icons::headless());
+                audio.set_spectrum_sender(spectrum_frames);
+                audio
+            },
             brightness: crate::brightness::Service::new(),
+            system: crate::system::Service::new(system_answers),
             clipboard: crate::clipboard::Service::new(clipboard_previews, clipboard_reports),
             idle: crate::idle::Service::with_reports(idle_reports),
             keyboard: crate::keyboard::Service::with_reports(keyboard_reports),
@@ -643,7 +680,17 @@ impl Sched {
 
     /// Schedules a step of the fake keyboard's script: the light is `value` after `after_ms` (#354).
     pub(crate) fn schedule_keyboard(&mut self, after_ms: i64, value: Option<bool>) {
-        self.schedule(after_ms, Action::KeyboardReport { value });
+        let due = self.now_ms().saturating_add(after_ms.max(0));
+        let id = self.schedule(after_ms, Action::KeyboardReport { value });
+        self.scripted_due.insert(id, due);
+    }
+
+    /// Schedules an event of the fake system's script, and remembers its due time (see `scripted_due`).
+    pub(crate) fn schedule_system(&mut self, event: crate::system::FakeEvent) {
+        let due = self.now_ms().saturating_add(event.after_ms.max(0));
+        let delay = event.after_ms;
+        let id = self.schedule(delay, Action::SystemFake { event });
+        self.scripted_due.insert(id, due);
     }
 
     /// Schedules an event of the fake brightness's script, and remembers its due time (see `scripted_due`).
@@ -789,13 +836,24 @@ impl Sched {
         self.with_backend(|backend, sched| backend.change_monitor(sched, id, name.to_string(), changes));
     }
 
-    /// Switches to the keyboard layout `index` (#354). An index that niri does not list, or a niri without layouts, is an error of
-    /// the call: nothing is sent, and the callback gets the error. Otherwise the switch is sent and the callback gets `Ok`.
+    /// Switches to the keyboard layout `index` (#354). An index that niri does not list is an error of the call: nothing is
+    /// sent, and the callback gets the error. A connection that has not reported its layouts yet makes the call wait for them,
+    /// so the first switch of a program is not lost to the connection (ADR 0029); a connection that ends first, or none, is an
+    /// error of the call. The callback runs exactly once.
     pub(crate) fn switch_keyboard_layout(&mut self, index: i64, callback: Owned, span: Span) {
         self.niri_start();
         let id = self.next_niri_callback;
         self.next_niri_callback += 1;
         self.niri_callbacks.insert(id, (callback, span));
+        if self.niri.keyboard_layouts().is_none() && self.niri_backend.as_ref().is_some_and(|b| b.layouts_to_come()) {
+            self.layout_waiting.push((id, index));
+        } else {
+            self.answer_layout_switch(id, index);
+        }
+    }
+
+    /// Answers a switch of a layout once niri's layouts are known: the index is checked, and the switch is sent or refused.
+    fn answer_layout_switch(&mut self, id: u64, index: i64) {
         let known = match self.niri.keyboard_layouts() {
             None => Err("niri has no keyboard layouts".to_string()),
             Some(_) => u8::try_from(index)
@@ -815,6 +873,29 @@ impl Sched {
             Err(error) => {
                 self.schedule(0, Action::LayoutAnswer { id, error });
             }
+        }
+    }
+
+    /// Answers the waiting switches of layouts, once niri has reported its layouts (#354).
+    pub(crate) fn resolve_layout_switches(&mut self) {
+        if self.niri.keyboard_layouts().is_none() || self.layout_waiting.is_empty() {
+            return;
+        }
+        for (id, index) in std::mem::take(&mut self.layout_waiting) {
+            self.answer_layout_switch(id, index);
+        }
+    }
+
+    /// The connection ended before niri reported its layouts: the waiting switches get an error (#354).
+    pub(crate) fn fail_layout_switches(&mut self) {
+        for (id, _) in std::mem::take(&mut self.layout_waiting) {
+            self.schedule(
+                0,
+                Action::LayoutAnswer {
+                    id,
+                    error: "the connection to niri ended before it reported its keyboard layouts".to_string(),
+                },
+            );
         }
     }
 
@@ -1157,6 +1238,8 @@ impl Sched {
         self.audio.release(cells);
         self.brightness.release(cells);
         self.keyboard.release(cells);
+        let ended = self.system.release(cells);
+        self.cancel_where(|action| matches!(action, Action::SystemTick { key } if ended.contains(key)));
         self.clipboard.release(cells);
         let ended = self.idle.release(cells);
         self.cancel_where(|action| matches!(action, Action::IdleTimer { ms } if ended.contains(ms)));
@@ -1308,6 +1391,10 @@ pub struct ServiceFakes {
     pub real_keyboard: bool,
     /// The checker of `kachel lock` (ADR 0117, #307): `--fake lock=FILE`. None outside the lock.
     pub lock: Option<crate::lock::Fake>,
+    /// The backend of `kachel/system` (ADR 0121, #344): the fake of `--fake system=FILE`, or none.
+    pub system: crate::system::Backend,
+    /// A run that connects to the real services: the thread reads `/proc` at the first use of the package.
+    pub real_system: bool,
 }
 
 impl From<Option<FakeNiri>> for ServiceFakes {
@@ -1440,6 +1527,15 @@ impl<'a> Runtime<'a> {
         for event in keyboard_events {
             sched.schedule_keyboard(event.after_ms.max(0), event.caps_lock);
         }
+        let mut system = fakes.system;
+        if matches!(system, crate::system::Backend::None) && fakes.real_system {
+            system = crate::system::Backend::Real(crate::system::Real::new());
+        }
+        let system_events = match &mut system {
+            crate::system::Backend::Fake(fake) => std::mem::take(&mut fake.events),
+            _ => Vec::new(),
+        };
+        sched.system.set_backend(system);
         // The history of `kachel/clipboard` starts with the program's use of the package (ADR 0115): a fake's entries are
         // recorded in their order when the run starts, and its events are scheduled.
         let uses_clipboard = program.uses_clipboard();
@@ -1495,6 +1591,9 @@ impl<'a> Runtime<'a> {
         }
         for event in brightness_events {
             sched.schedule_brightness(event);
+        }
+        for event in system_events {
+            sched.schedule_system(event);
         }
         for event in clipboard_events {
             sched.schedule_clipboard(event);
@@ -1889,6 +1988,24 @@ impl<'a> Runtime<'a> {
             })
             .collect();
         let brightness = sched.brightness.carry(brightness_events);
+        let mut waiting: Vec<(i64, crate::system::FakeEvent)> = sched
+            .scripted_due
+            .iter()
+            .filter(|(id, _)| sched.pending.contains_key(id))
+            .filter_map(|(id, due)| match &sched.pending[id].action {
+                Action::SystemFake { event } => Some((*due, event.clone())),
+                _ => None,
+            })
+            .collect();
+        waiting.sort_by_key(|(due, _)| *due);
+        let system_events = waiting
+            .into_iter()
+            .map(|(due, mut event)| {
+                event.after_ms = (due - now).max(0);
+                event
+            })
+            .collect();
+        let system = sched.system.carry(system_events);
         let mut waiting: Vec<(i64, crate::clipboard::FakeEvent)> = sched
             .scripted_due
             .iter()
@@ -1923,11 +2040,25 @@ impl<'a> Runtime<'a> {
             other => other,
         };
         let idle_watches = sched.idle.carry(now);
+        // The fake's light goes on from the carry, and so do its steps that wait (as brightness's do, ADR 0114).
         let keyboard_light = sched.keyboard.value();
+        let mut keyboard_waiting: Vec<(i64, Option<bool>)> = sched
+            .scripted_due
+            .iter()
+            .filter(|(id, _)| sched.pending.contains_key(id))
+            .filter_map(|(id, due)| match &sched.pending[id].action {
+                Action::KeyboardReport { value } => Some((*due, *value)),
+                _ => None,
+            })
+            .collect();
+        keyboard_waiting.sort_by_key(|(due, _)| *due);
         let keyboard = match sched.keyboard.take_backend() {
             crate::keyboard::Backend::Fake(_) => crate::keyboard::Backend::Fake(crate::keyboard::FakeKeyboard {
                 caps_lock: keyboard_light,
-                events: Vec::new(),
+                events: keyboard_waiting
+                    .into_iter()
+                    .map(|(due, caps_lock)| crate::keyboard::FakeEvent { after_ms: (due - now).max(0), caps_lock })
+                    .collect(),
             }),
             other => other,
         };
@@ -1945,6 +2076,8 @@ impl<'a> Runtime<'a> {
                 real_audio: false,
                 brightness,
                 real_brightness: false,
+                system,
+                real_system: false,
                 clipboard,
                 real_clipboard: false,
                 clipboard_history,
@@ -2417,7 +2550,9 @@ impl<'a> Runtime<'a> {
                     if let Some(listing) = listing {
                         self.audio_answer(listing);
                     }
+                    self.spectrum_fake_answer();
                 }
+                Action::Spectrum(frame) => self.spectrum_answer(frame),
                 Action::DbusUpdate { id, update } => self.dbus_update(id, update),
                 Action::DbusCalled { bus, token, call } => self.dbus_called(bus, token, call),
                 Action::DbusUnreachable { bus, message } => {
@@ -2447,6 +2582,28 @@ impl<'a> Runtime<'a> {
                 Action::Audio => {
                     let latest = self.sched.borrow().audio.latest();
                     self.audio_answer(latest);
+                }
+                Action::SystemFake { event } => {
+                    self.sched.borrow_mut().system.fake_event(&event);
+                }
+                Action::SystemTick { key } => {
+                    let tick = self.sched.borrow_mut().system.fake_tick(key);
+                    if let Some(tick) = tick {
+                        if let Some((cells, value)) = tick.changed {
+                            let owned = crate::services::system_value(&value);
+                            for cell in cells {
+                                self.session.write(cell, owned.clone());
+                            }
+                        }
+                        self.sched.borrow_mut().schedule(tick.delay, Action::SystemTick { key });
+                    }
+                }
+                Action::System { key, value } => {
+                    let cells = self.sched.borrow_mut().system.answer(key, value.clone());
+                    let owned = crate::services::system_value(&value);
+                    for cell in cells {
+                        self.session.write(cell, owned.clone());
+                    }
                 }
                 Action::BrightnessFake { event } => {
                     let changed = self.sched.borrow_mut().brightness.fake_event(&event);
@@ -2519,7 +2676,10 @@ impl<'a> Runtime<'a> {
                     }
                 }
                 Action::Picture { id, outcome } => self.picture_event(id, outcome),
-                Action::Niri(event) => self.niri_event(event),
+                Action::Niri(event) => {
+                    self.niri_event(event);
+                    self.sched.borrow_mut().resolve_layout_switches();
+                }
                 Action::KeyboardReport { value } => self.keyboard_report(value),
                 Action::LayoutAnswer { id, error } => self.niri_callback(id, error),
                 Action::NiriPlug(plug) => self.niri_plug(plug),
@@ -2530,6 +2690,7 @@ impl<'a> Runtime<'a> {
                 Action::NiriAsk => self.sched.borrow_mut().ask_outputs(),
                 Action::NiriRetry => {
                     self.sched.borrow_mut().with_backend(|backend, sched| backend.retry(sched));
+                    self.sched.borrow_mut().resolve_layout_switches();
                     self.session.refresh_niri();
                 }
                 Action::NiriLost => {
@@ -2669,6 +2830,22 @@ impl<'a> Runtime<'a> {
             for cell in card_cells {
                 self.session.write(cell, crate::services::cards_value(&listing));
             }
+        }
+    }
+
+    /// A frame of the spectrum: every cell that shows its reader gets the values (#355).
+    fn spectrum_answer(&mut self, frame: crate::audio::SpectrumFrame) {
+        let cells = self.sched.borrow().audio.spectrum_cells_of(frame.key);
+        for cell in cells {
+            self.session.write(cell, crate::services::spectrum_value(&frame.values));
+        }
+    }
+
+    /// After a scripted event of the fake: the cells that show its spectrum get the values of its tones now (#355).
+    fn spectrum_fake_answer(&mut self) {
+        let cells = self.sched.borrow().audio.fake_spectrum();
+        for (cell, values) in cells {
+            self.session.write(cell, crate::services::spectrum_value(&values));
         }
     }
 

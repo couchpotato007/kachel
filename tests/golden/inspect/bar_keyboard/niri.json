@@ -78,12 +78,20 @@
      "idx": 1
     }
    }
+  },
+  {
+   "after_ms": 12000,
+   "event": {
+    "KeyboardLayoutSwitched": {
+     "idx": 0
+    }
+   }
   }
  ],
  "keyboard_layouts": {
   "names": [
-   "us",
-   "de"
+   "English (US)",
+   "German"
   ],
   "current_idx": 0
  }

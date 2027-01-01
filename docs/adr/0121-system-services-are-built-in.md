@@ -284,33 +284,75 @@ Status: proposed (decided by Claude, for review).
 
 ## Built (#354)
 Status: proposed (decided by Claude, for review).
-- **The layouts are niri's.** `kachel/niri` lists `keyboard_layouts()` (index, XKB name, current one), and follows niri's
-  `KeyboardLayoutsChanged` and `KeyboardLayoutSwitched`, which were refused before. `switch_keyboard_layout(index, callback)` sends
-  `SwitchLayout` with `Index`; an index niri does not list is refused with nothing sent. The configuration of niri is not edited.
-  The callback runs when the switch is sent: niri's answer is not waited for (a refusal is `W0005`), which is a limit.
+- **The layouts are niri's.** `kachel/niri` lists `keyboard_layouts()` (index, name as niri gives it, such as `English (US)`, and the
+  current one), and follows niri's `KeyboardLayoutsChanged` and `KeyboardLayoutSwitched`, which were refused before.
+  `switch_keyboard_layout(index, callback)` sends `SwitchLayout` with `Index`; an index niri does not list is refused with nothing sent.
+  A call made before niri has reported its layouts waits for them (the first switch of a program is sent, not lost), and the callback
+  gets `the connection to niri ended before it reported its keyboard layouts` when the connection ends first, or `niri has no keyboard
+  layouts` when there is no connection. The callback runs exactly once. niri's answer to a switch is not waited for (a refusal is
+  `W0005`), which is a limit. The configuration of niri is not edited.
 - **Caps Lock is read from the kernel's LEDs, polled only while followed.** The source is
   `/sys/class/leds/*::capslock/brightness`, which needs no rights. Waiting without polling was checked in the kernel's sysfs ABI
   (`Documentation/ABI/testing/sysfs-class-led`): the `brightness` attribute has no `poll()` and no uevent; only `brightness_hw_changed`
   supports `poll()`, for hardware-driven changes of some LEDs, and it is not the Caps Lock LED's. The input-LED document could not be
   read (HTTP 404), so the check rests on the ABI alone. Hence: a thread reads the LEDs every 150 ms and lists them again every 2 s
   (a keyboard that is plugged in or out is found within 2 s), and it reports only a change to the loop. The first cell that follows the
-  light starts the thread, the last one ends it (`kachel-ir/src/keyboard/service.rs`). Nothing polls without a follower; a unit test shows that.
-  Several keyboards are one light: on when any is on.
-- **Cost: not measured yet.** The two attempts were invalid: the first ran on a shared binary and was not run alone, and the later
-  one used a CLI without the `--real keyboard` option (removed again, because it changed the golden help text), so both processes exited at once. The cost stays
-  open until a run that is not headless, alone on the machine, can be measured (`q.py --alone`).
+  light reads it once and starts the thread; the last one ends it (`kachel-ir/src/keyboard/service.rs`). A run without a follower reads
+  nothing and polls nothing; a unit test shows that. Several keyboards are one light: on when any is on.
+- **Cost (CPU of one run):** measured alone (`q.py --alone`), a release build, in the nested niri (`scripts/nested-niri.sh`), not headless,
+  with `KACHEL_LEDS_DIR` of two lights. A bar that shows Caps Lock and a `shell.on_change` on it, against the same bar without the package;
+  CPU time (utime plus stime, `/proc/PID/stat`) from 5 s to 35 s: 1 clock tick (10 ms) with the package, 0 without. The run with the package
+  had 38 threads, the one without 37 (the poller), was alive at 35 s, and printed `light on` and `light off` at the two changes of the file.
+  The resolution is 10 ms, so the cost is at most about 0.03 % of one core; it is one run, and a longer window would give a finer number.
+  The measurement is `scratchpad` only (not in the repo).
 - **The fake and the stand-in.** `--fake keyboard=FILE` gives `{"caps_lock": bool}` (absent or null: no keyboard light) and scripted
-  changes in `events` (`after_ms`). `KACHEL_LEDS_DIR` names a stand-in directory of LEDs. A hot reload keeps the light of the fake but not
-  the fake's script still to come (a limit).
+  changes in `events` (`after_ms`). `KACHEL_LEDS_DIR` names a stand-in directory of LEDs. A hot reload carries the light and the steps of
+  the fake that still wait, as `kachel/brightness` does (ADR 0114). `--real keyboard` does not exist: a run that is not headless reads
+  the LEDs of the machine by default, and a headless run reads none unless a fake is given.
 - **The bar's OSD shows both (decided by Claude, for review).** A change of the layout's name shows it when niri lists two or more layouts;
   a change of Caps Lock shows "Caps Lock on" or "Caps Lock off". Neither shows at the start. The note replaces the track and the
-  symbol of the OSD's row (their width is 0 then), so the row's one `Text` carries the text.
-- **Diagnostic `W0032`**: the system refuses the polling thread; the light then stays as it was.
+  symbol of the OSD's row (their width is 0 then), so the row's one `Text` carries the text. The note is 120 px wide; `English (US)` is
+  estimated at about 80 px at 12 px type, not measured (the tree shows the box, not the text).
+- **Diagnostic `W0033`** (`W0032` belongs to #347): the system refuses the polling thread; the light then stays as it was.
 - **Tests**: unit tests in `kachel-ir/src/keyboard` (stand-in directories: none, one, two keyboards, one that comes, one that goes, broken
-  content; the thread reports a change and a keyboard that comes later; nothing polls without a follower; a fake's light). Golden cases:
-  `run/keyboard_layouts` and `run/keyboard_caps_lock` (fakes; the fake niri, the light), `inspect/bar_keyboard` (the OSD with a layout
-  switch and Caps Lock on and off). The fake niri's log of actions is not checked by a golden case (a limit of this ticket).
+  content; the thread reports a change and a keyboard that comes later; nothing is read or polled without a follower; a fake's light).
+  Socket tests in `crates/kachel-cli/tests/niri_socket.rs` against the mock niri: the first switch waits for the layouts and is sent
+  (red before the fix, with the waiting switched off: `niri has no keyboard layouts`); a switch without a socket gets its error at once;
+  a connection that ends first gives one error. The fake log (`niri_fake.rs`): an accepted switch is logged, a refused index is not.
+  Golden cases: `run/keyboard_layouts` and `run/keyboard_caps_lock` (fakes), `inspect/bar_keyboard` (the OSD with a layout switch, Caps
+  Lock on and off, and the switch back to `English (US)`). A reload keeps the light and its waiting step
+  (`hot_reload.rs`, `caps_lock_and_its_waiting_step_go_on_across_a_reload`, both backends).
 - **Not checked on real hardware**: a real keyboard's LEDs on the user's machines, and niri's own answer to a layout switch.
+
+## Built (#344)
+Status: proposed (decided by Claude, for review).
+- **`kachel/system` is two sources, `cpu(every)` and `memory(every)`**, returning `Cpu` (`load` and `cores`, 0.0 to 1.0) and `Memory` (bytes; `used` is
+  `MemTotal - MemAvailable`, `swap_used` is `SwapTotal - SwapFree`). Files: `kachel/system/system.kl`, the native side in `kachel-ir/src/system`.
+- **No `start` and no `available()`.** The pattern of the services does not fit a reading: it has no bus that can be absent. A source opens by its first
+  reader, and None says that there is nothing: no backend (a headless run without `--fake system=FILE`), a missing or broken file.
+- **Measurements are shared by key** (kind and interval; an interval under 100 ms counts as 100 ms). Two readers with one interval read the same samples; another
+  interval has its own previous sample, so each load is over its own interval.
+- **One thread, only while a reader is there.** It starts at the first reader, sleeps on a condition variable until the next sample is due, and ends when no key is
+  wanted or its run is gone (a hot reload). The event loop gets `(key, value)` from a channel and writes the cells only when the value differs from the one shown.
+- **The processor's samples.** None until two samples exist; the second comes after the interval or 250 ms, whichever is shorter, then the interval. A failed read, a
+  counter that ran backwards (a suspend) or a change in the number of cores starts the processor again, so that sample is None. A load is clamped to 0.0 to 1.0.
+  `iowait` counts as idle; `guest` is already inside `user`. The memory has its value with the first sample.
+- **The fake**: `--fake system=FILE` has `cpu` and `memory` with scripted events as `--fake brightness=FILE` has them. The readers see the values at their own
+  interval under the fake clock, and the first sample of a fake reader comes when it opens (the 250 ms rule is for the kernel's counters only). A reload keeps the
+  values and the waiting events. `KACHEL_PROC_DIR=PATH` names the stand-in for `/proc` (`stat`, `meminfo`).
+- **The real reading is the default of a run that is not headless**, like the other real services. A headless run without a fake gives None; `--real`
+  takes no `system` (its message lists the services and is an expectation of the golden cases).
+- **Diagnostics**: none is new. A broken `/proc` gives None without output; the fake file uses E0513, as the brightness file does.
+- **Decided by Claude, for review**: the bar's line "CPU 12 %  RAM 41 %" is `ControlLoad` in its own part of `examples/bar/control.kl` and reads the sources
+  only while the control panel is open (it is built with the panel).
+- **Cost (measured)**: a release build of `kachel-cli`, one headless run of a bar that reads `cpu(1s)` and `memory(1s)`, for 30 s: 5 ticks of CPU (utime 1,
+  stime 4; 50 ms, about 0.2 % of a core). The same run without any reader: 0 ticks. One measurement, with the startup of the run inside it. The
+  run used the real reading through a switch that only the measuring build had; a run that is not headless takes the same path.
+- **Tests**: `kachel-ir` units in `system::reading` (the two files, loads, counter resets, broken values), `system::series` (None until two samples, the
+  250 ms gap, a value only when it changes, a failed read), `system::fake` (the file and its checks), `system::service` (the thread reads a stand-in
+  directory and its changes; no reader, no read; a reader starts the thread and its end stops it; a key is shared by its interval). Golden `inspect/system`
+  (a fake with two intervals, a null, a change of memory) on both backends.
+- **Not checked on real hardware**: the processor's load against `top` on a machine that suspends, and a real bar with the panel open for a long time.
 
 ## Settled for M17 (decided by the user in the grilling session of 2027-01-01)
 - **Language and formats are shown, not changed.** This takes back a part of point 7. The time zone and the network time can be changed where the system allows it.

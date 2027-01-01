@@ -120,6 +120,10 @@ pub(crate) trait Backend {
     fn connected(&self) -> bool {
         false
     }
+    /// Whether the backend will report its keyboard layouts later on (#354): an open connection does, the fake does not.
+    fn layouts_to_come(&self) -> bool {
+        false
+    }
     /// Makes an action. The fake applies it and returns the events niri reports for it; the socket sends it on a worker
     /// thread, and its answer comes to the loop later.
     fn act(&mut self, sched: &mut Sched, action: Action) -> Vec<Event>;

@@ -317,3 +317,45 @@ fn a_power_off_of_the_monitors_is_logged_as_niri_sees_it() {
         assert_eq!(recorded, "{\"PowerOffMonitors\":{}}\n", "{backend}: the action is logged once");
     }
 }
+
+#[test]
+fn a_layout_switch_is_logged_when_it_is_sent_and_a_refused_index_is_not() {
+    for backend in PROGRAM_BACKENDS {
+        let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("niri_fake_layout_{backend}"));
+        fs::create_dir_all(&dir).expect("a directory");
+        // Layout 1 exists and is sent; layout 7 does not, so niri is not asked for it and the log has no line for it.
+        let program = r#"import "kachel/niri"
+import "std/time"
+
+pub fn main()
+  time.after(10ms, fn()
+    niri.switch_keyboard_layout(1, fn(r) print("one") end)
+    niri.switch_keyboard_layout(7, fn(r) print("seven") end)
+  end)
+end
+"#;
+        fs::write(dir.join("main.kl"), program).expect("the program is written");
+        let fake = FAKE.replace(
+            "\"events\": []",
+            r#""keyboard_layouts": {"names": ["English (US)", "German"], "current_idx": 0}, "events": []"#,
+        );
+        fs::write(dir.join("fake.json"), fake).expect("the fake is written");
+        let log = dir.join("actions.jsonl");
+        let _ = fs::remove_file(&log);
+        let output = common::kachel()
+            .args(["run"])
+            .with_backend(backend)
+            .args(["--fake", "niri=fake.json", "--fake-log", "actions.jsonl", "main.kl"])
+            .current_dir(&dir)
+            .output()
+            .expect("kachel runs");
+        assert!(output.status.success(), "{backend}: the run succeeds: {}", String::from_utf8_lossy(&output.stderr));
+        let recorded = fs::read_to_string(&log).expect("the log exists");
+        assert_eq!(
+            recorded, "{\"SwitchLayout\":{\"layout\":{\"Index\":1}}}\n",
+            "{backend}: the sent switch is logged, the refused one is not"
+        );
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert_eq!(stdout, "one\nseven\n", "{backend}: both callbacks run, in order");
+    }
+}

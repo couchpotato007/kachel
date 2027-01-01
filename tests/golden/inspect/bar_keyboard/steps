@@ -1,4 +1,4 @@
-# The sample bar's OSD for the keyboard (#354, ADR 0121): niri switches the layout to "de" at 2.0 s (two layouts are listed), and
+# The sample bar's OSD for the keyboard (#354, ADR 0121): niri switches the layout to "German" at 2.0 s and back to "English (US)" at 12.0 s (two layouts are listed), and
 # the Caps Lock light is on at 4.0 s and off at 9.0 s (keyboard.json). The fake clock moves only by `clock.advance`.
 start: inspect --socket {socket} --json tree
 adv_quiet: inspect --socket {socket} clock.advance by=1500
@@ -11,3 +11,5 @@ adv_caps_gone: inspect --socket {socket} clock.advance by=2000
 caps_gone: inspect --socket {socket} --json tree
 adv_caps_off: inspect --socket {socket} clock.advance by=3500
 caps_off: inspect --socket {socket} --json tree
+adv_back: inspect --socket {socket} clock.advance by=2500
+back: inspect --socket {socket} --json tree

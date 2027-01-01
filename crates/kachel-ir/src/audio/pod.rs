@@ -20,6 +20,9 @@ pub const TYPE_ARRAY: u32 = 13;
 pub const TYPE_OBJECT: u32 = 15;
 /// `SPA_TYPE_OBJECT_Props`: the object of a node's `Props` parameter.
 pub const OBJECT_PROPS: u32 = 0x40002;
+
+/// `SPA_TYPE_OBJECT_Format`: the format of a stream (`spa/param/format.h`).
+pub const OBJECT_FORMAT: u32 = 0x40003;
 /// `SPA_TYPE_OBJECT_ParamRoute`: the object of a device's Route parameter (`SPA_PARAM_Route`, id 13).
 pub const OBJECT_PARAM_ROUTE: u32 = 0x40009;
 /// `SPA_TYPE_OBJECT_ParamProfile`: the object of a card's Profile and EnumProfile parameters.
@@ -220,8 +223,7 @@ pub fn build_int(value: i32) -> Vec<u8> {
     build_pod(TYPE_INT, &value.to_le_bytes())
 }
 
-/// An Id POD (for the tests that read one).
-#[cfg(test)]
+/// An Id POD.
 pub fn build_id(value: u32) -> Vec<u8> {
     build_pod(TYPE_ID, &value.to_le_bytes())
 }

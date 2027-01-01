@@ -3,7 +3,7 @@
   "workspaces": [],
   "windows": [],
   "keyboard_layouts": {
-    "names": ["us", "de", "fr"],
+    "names": ["English (US)", "German", "French"],
     "current_idx": 0
   }
 }

@@ -45,5 +45,5 @@ each `{"after_ms": 500, "caps_lock": false}` (a missing or `null` light is a mac
 nothing. A run that is not headless, such as the shell, reads the LEDs of the machine. The directory of the LEDs can be replaced by
 `KACHEL_LEDS_DIR` for a test, with one directory per LED, each with a `brightness` file.
 
-A broken LED (a `brightness` that is not a number) is not counted. If the system refuses the thread, the warning `W0032` gives the
+A broken LED (a `brightness` that is not a number) is not counted. If the system refuses the thread, the warning `W0033` gives the
 reason, and the light stays as it was.

@@ -1,0 +1,10 @@
+{
+ "devices": [
+  {"id": 40, "name": "speakers", "title": "Speakers", "volume": 0.4, "default": true}
+ ],
+ "spectrum": [
+  {"at_ms": 100, "tones": [{"hz": 1000, "level": 0.8}]},
+  {"at_ms": 200, "tones": [{"hz": 100, "level": 0.5}, {"hz": 12000, "level": 1.0}, {"hz": 150, "level": 0.25}]},
+  {"at_ms": 300, "tones": []}
+ ]
+}
