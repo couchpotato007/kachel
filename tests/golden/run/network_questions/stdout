@@ -1,0 +1,14 @@
+question 1 wifi Shop again false saves true
+message []
+field psk Password
+answer ok
+question 2 wifi Home again false saves true
+message []
+field psk Password
+answer ok
+question 3 wifi Nope again false saves true
+message []
+field psk Password
+answer ok
+registered true
+issue Nope could not keep the choice

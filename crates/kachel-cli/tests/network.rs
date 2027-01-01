@@ -143,13 +143,25 @@ fn event(world: &mut Value, event: Value) {
 
 /// Runs `program` against `dbus` on one backend (`None` is the JIT, the default): its stdout, and the lines of the fake log.
 fn run(name: &str, program: &str, dbus: &Value, backend: Option<&str>) -> (String, Vec<String>) {
+    let (stdout, log, _) = run_full(name, program, dbus, backend, CLOCK);
+    (stdout, log)
+}
+
+/// Like `run`, with the clock `clock` and the stderr of the run as well.
+fn run_full(
+    name: &str,
+    program: &str,
+    dbus: &Value,
+    backend: Option<&str>,
+    clock: &str,
+) -> (String, Vec<String>, String) {
     let dir: PathBuf =
         Path::new(env!("CARGO_TARGET_TMPDIR")).join("network").join(format!("{name}-{}", backend.unwrap_or("jit")));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).expect("the scratch directory is made");
     fs::write(dir.join("main.kl"), program).expect("the program is written");
     fs::write(dir.join("dbus.json"), dbus.to_string()).expect("the fake D-Bus is written");
-    fs::write(dir.join("clock.json"), CLOCK).expect("the fake clock is written");
+    fs::write(dir.join("clock.json"), clock).expect("the fake clock is written");
     let mut command = kachel();
     command.current_dir(&dir).args([
         "run",
@@ -171,7 +183,11 @@ fn run(name: &str, program: &str, dbus: &Value, backend: Option<&str>) -> (Strin
         String::from_utf8_lossy(&output.stderr)
     );
     let log = fs::read_to_string(dir.join("network.log")).unwrap_or_default();
-    (String::from_utf8_lossy(&output.stdout).into_owned(), log.lines().map(str::to_string).collect())
+    (
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+        log.lines().map(str::to_string).collect(),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    )
 }
 
 /// The fake log lines of one method that the package sent (`"method":"NAME"`).
@@ -446,4 +462,553 @@ pub fn main()
 end
 "#;
     check("vpn_keeps_join", body, &world(), "vpn on ok\njoining Shop\njoin ok\n", |_| {});
+}
+
+// The secret agent (ADR 0122): NetworkManager asks for a secret, and the answers and the sent calls are read from the fake log.
+
+const AGENT: &str = "/org/freedesktop/NetworkManager/SecretAgent";
+const AGENT_MANAGER: &str = "/org/freedesktop/NetworkManager/AgentManager";
+const AGENT_IF: &str = "org.freedesktop.NetworkManager.AgentManager";
+const AGENT_OBJECT: &str = "org.freedesktop.NetworkManager.SecretAgent";
+const WIFI_SECURITY: &str = "802-11-wireless-security";
+const AC6: &str = "/org/freedesktop/NetworkManager/ActiveConnection/6";
+const SET10: &str = "/org/freedesktop/NetworkManager/Settings/10";
+/// The clocks of the run that waits 115 s: it ends at 114 s (no answer yet) and at 116 s (the answer has come).
+const CLOCK_BEFORE: &str = r#"{"start": "2026-12-19T10:00:00Z", "until": "2026-12-19T10:01:54Z"}"#;
+const CLOCK_AFTER: &str = r#"{"start": "2026-12-19T10:00:00Z", "until": "2026-12-19T10:01:56Z"}"#;
+
+/// The fake NetworkManager of the agent tests: `world()`, with the agent manager and the unique name of NetworkManager (`:1.100`).
+fn agent_world() -> Value {
+    let mut dbus = world();
+    dbus["services"][NM]["objects"][AGENT_MANAGER] = json!({AGENT_IF: {"methods": {
+        "RegisterWithCapabilities": {"answer": []}, "Unregister": {"answer": []}}}});
+    dbus["services"]["org.freedesktop.DBus"] = json!({"bus": "system", "objects": {
+        "/org/freedesktop/DBus": {"org.freedesktop.DBus": {"methods": {"GetNameOwner": {"answer": [{"Str": ":1.100"}]}}}}}});
+    dbus
+}
+
+/// A saved Wi-Fi connection with a key management and the flag of its `psk`. `ssid` is the SSID in base64.
+fn secured(id: &str, ssid: &str, key_mgmt: &str, psk_flags: u32) -> Value {
+    json!({"Dict": ["s", "a{sv}", [
+        [{"Str": "connection"}, {"Dict": ["s", "v", [
+            [{"Str": "id"}, {"Variant": {"Str": id}}], [{"Str": "type"}, {"Variant": {"Str": "802-11-wireless"}}]]]}],
+        [{"Str": "802-11-wireless"}, {"Dict": ["s", "v", [[{"Str": "ssid"}, {"Variant": {"Bytes": ssid}}]]]}],
+        [{"Str": WIFI_SECURITY}, {"Dict": ["s", "v", [
+            [{"Str": "key-mgmt"}, {"Variant": {"Str": key_mgmt}}], [{"Str": "psk-flags"}, {"Variant": {"UInt32": psk_flags}}]]]}]]]})
+}
+
+/// A saved enterprise connection with its EAP method (`peap`, `tls` or `leap`).
+fn enterprise(id: &str, ssid: &str, eap: &str) -> Value {
+    json!({"Dict": ["s", "a{sv}", [
+        [{"Str": "connection"}, {"Dict": ["s", "v", [
+            [{"Str": "id"}, {"Variant": {"Str": id}}], [{"Str": "type"}, {"Variant": {"Str": "802-11-wireless"}}]]]}],
+        [{"Str": "802-11-wireless"}, {"Dict": ["s", "v", [[{"Str": "ssid"}, {"Variant": {"Bytes": ssid}}]]]}],
+        [{"Str": "802-1x"}, {"Dict": ["s", "v", [
+            [{"Str": "eap"}, {"Variant": {"Array": ["s", [{"Str": eap}]]}}], [{"Str": "password-flags"}, {"Variant": {"UInt32": 0}}]]]}]]]})
+}
+
+/// A saved VPN named `Work` whose `data` holds the flags `flags` (name, text).
+fn vpn_with_data(flags: &[(&str, &str)]) -> Value {
+    let data: Vec<Value> = flags.iter().map(|(name, text)| json!([{"Str": name}, {"Str": text}])).collect();
+    json!({"Dict": ["s", "a{sv}", [
+        [{"Str": "connection"}, {"Dict": ["s", "v", [
+            [{"Str": "type"}, {"Variant": {"Str": "vpn"}}], [{"Str": "id"}, {"Variant": {"Str": "Work"}}]]]}],
+        [{"Str": "vpn"}, {"Dict": ["s", "v", [
+            [{"Str": "service-type"}, {"Variant": {"Str": "x"}}],
+            [{"Str": "data"}, {"Variant": {"Dict": ["s", "s", data]}}]]]}]]]})
+}
+
+/// A `GetSecrets` call of another program (the agent of NetworkManager), by `sender`, for `connection` at `path`.
+fn secret_call(
+    after_ms: u64,
+    sender: &str,
+    path: &str,
+    setting: &str,
+    hints: &[&str],
+    flags: u32,
+    connection: Value,
+) -> Value {
+    let hints: Vec<Value> = hints.iter().map(|h| json!({"Str": h})).collect();
+    json!({"after_ms": after_ms, "call": {"bus": "system", "path": AGENT, "interface": AGENT_OBJECT,
+        "method": "GetSecrets", "sender": sender,
+        "args": [connection, {"Path": path}, {"Str": setting}, {"Array": ["s", hints]}, {"UInt32": flags}]}})
+}
+
+/// A `CancelGetSecrets` call of NetworkManager for `path` and `setting`.
+fn cancel_call(after_ms: u64, path: &str, setting: &str) -> Value {
+    json!({"after_ms": after_ms, "call": {"bus": "system", "path": AGENT, "interface": AGENT_OBJECT,
+        "method": "CancelGetSecrets", "args": [{"Path": path}, {"Str": setting}]}})
+}
+
+/// A change of a property of an object that the fake announces (`set`).
+fn set_property(after_ms: u64, path: &str, interface: &str, name: &str, value: Value) -> Value {
+    json!({"after_ms": after_ms, "set": {"service": NM, "path": path, "interface": interface, "name": name, "value": value}})
+}
+
+/// The answers of the agent (`DbusReply` of `GetSecrets`) in the log, as their JSON objects.
+fn agent_replies(log: &[String]) -> Vec<Value> {
+    log.iter()
+        .filter(|line| line.contains("\"DbusReply\"") && line.contains("\"method\":\"GetSecrets\""))
+        .map(|line| serde_json::from_str::<Value>(line).expect("a log line is JSON")["DbusReply"].clone())
+        .collect()
+}
+
+/// The short name of an answer's error (`NoSecrets`), or `ok` for an answer with values.
+fn answer_name(reply: &Value) -> String {
+    match reply["error"]["name"].as_str() {
+        Some(name) => name.rsplit('.').next().unwrap_or(name).to_string(),
+        None => "ok".to_string(),
+    }
+}
+
+fn answer_names(log: &[String]) -> Vec<String> {
+    agent_replies(log).iter().map(answer_name).collect()
+}
+
+/// The sent calls of the fake log of one method, as JSON objects (`DbusCall`).
+fn sent_calls(log: &[String], method: &str) -> Vec<Value> {
+    sent(log, method)
+        .iter()
+        .map(|line| serde_json::from_str::<Value>(line).expect("a log line is JSON")["DbusCall"].clone())
+        .collect()
+}
+
+/// The sent calls of one method on one object path.
+fn sent_calls_at(log: &[String], method: &str, path: &str) -> Vec<Value> {
+    sent_calls(log, method).into_iter().filter(|call| call["path"] == path).collect()
+}
+
+/// Checks a run with the agent on both backends: the output is `expected`, and `log_check` passes on the fake log, and the
+/// run writes no warning of the runtime about a second answer (W0023).
+fn check_agent(name: &str, body: &str, dbus: &Value, expected: &str, log_check: impl Fn(&[String])) {
+    let program = format!("{HEADER}{body}");
+    for backend in [None, Some("interp")] {
+        let (stdout, log, stderr) = run_full(name, &program, dbus, backend, CLOCK);
+        assert_eq!(stdout, expected, "{name} ({}): the output", backend.unwrap_or("jit"));
+        assert!(!stderr.contains("W0023"), "{name}: a second answer was sent: {stderr}");
+        log_check(&log);
+    }
+}
+
+const SHOW_LEAVES_OPEN: &str = r#"
+fn show(q: network.Question)
+  print("question {q.id} {q.subject}")
+end
+"#;
+
+#[test]
+fn nm_leaving_ends_the_open_question_and_the_waiting_ones_without_showing_them() {
+    // Point 1: three questions, the first open. NetworkManager leaves: all three end, and the handler runs for the first only.
+    let body = format!("{SHOW_LEAVES_OPEN}\npub fn main()\n  network.start()\n  network.on_question(show)\nend\n");
+    let mut dbus = agent_world();
+    event(&mut dbus, secret_call(100, ":1.100", SET5, WIFI_SECURITY, &[], 1, secured("A", "QQ==", "wpa-psk", 0)));
+    event(&mut dbus, secret_call(110, ":1.100", SET6, WIFI_SECURITY, &[], 1, secured("B", "Qg==", "wpa-psk", 0)));
+    event(&mut dbus, secret_call(120, ":1.100", SET10, WIFI_SECURITY, &[], 1, secured("C", "Qw==", "wpa-psk", 0)));
+    event(&mut dbus, json!({"after_ms": 200, "stop": NM}));
+    check_agent("nm_leaves_three", &body, &dbus, "question 1 A\n", |log| {
+        assert_eq!(answer_names(log), ["NoSecrets", "NoSecrets", "NoSecrets"], "every call ends once: {log:?}");
+    });
+}
+
+#[test]
+fn stop_questions_ends_the_open_question_and_the_waiting_ones_without_showing_them() {
+    // Point 1, second case: the same three questions, and `stop_questions` instead of NetworkManager leaving.
+    let body = format!("{SHOW_LEAVES_OPEN}\npub fn main()\n  network.start()\n  network.on_question(show)\n  time.after(200ms, fn() network.stop_questions() end)\nend\n");
+    let mut dbus = agent_world();
+    event(&mut dbus, secret_call(100, ":1.100", SET5, WIFI_SECURITY, &[], 1, secured("A", "QQ==", "wpa-psk", 0)));
+    event(&mut dbus, secret_call(110, ":1.100", SET6, WIFI_SECURITY, &[], 1, secured("B", "Qg==", "wpa-psk", 0)));
+    event(&mut dbus, secret_call(120, ":1.100", SET10, WIFI_SECURITY, &[], 1, secured("C", "Qw==", "wpa-psk", 0)));
+    check_agent("stop_three", &body, &dbus, "question 1 A\n", |log| {
+        assert_eq!(
+            answer_names(log),
+            ["UserCanceled", "UserCanceled", "UserCanceled"],
+            "every call ends once: {log:?}"
+        );
+    });
+}
+
+#[test]
+fn the_callback_of_an_answer_runs_before_the_next_question_is_shown() {
+    // Point 2: the dialog of A closes itself in the callback of its answer; B, which waits, is shown after that.
+    let body = r#"
+fn answer_a(id: int)
+  network.answer(id, ["made-up-secret-7Q"], network.Save, fn(r) print("callback {outcome(r)}") end)
+end
+
+fn show(q: network.Question)
+  print("question {q.id} {q.subject}")
+  if q.subject == "A" then
+    time.after(300ms, fn() answer_a(q.id) end)
+  end
+end
+
+pub fn main()
+  network.start()
+  network.on_question(show)
+end
+"#;
+    let mut dbus = agent_world();
+    event(&mut dbus, secret_call(100, ":1.100", SET5, WIFI_SECURITY, &[], 1, secured("A", "QQ==", "wpa-psk", 0)));
+    event(&mut dbus, secret_call(150, ":1.100", SET6, WIFI_SECURITY, &[], 1, secured("B", "Qg==", "wpa-psk", 0)));
+    check_agent("callback_order", body, &dbus, "question 1 A\ncallback ok\nquestion 2 B\n", |log| {
+        assert_eq!(answer_names(log), ["ok"], "only A is answered: {log:?}");
+    });
+}
+
+#[test]
+fn a_registration_accepted_after_stop_questions_is_undone_once_and_changes_nothing() {
+    // Point 3: the registration is answered after `stop_questions`. Its acceptance is undone by one `Unregister`, and the
+    // program is not registered.
+    let body = format!("{SHOW_LEAVES_OPEN}\npub fn main()\n  network.start()\n  network.on_question(show)\n  time.after(10ms, fn() network.stop_questions() end)\n  time.after(100ms, fn() print(\"registered {{network.answers_questions()}}\") end)\nend\n");
+    let mut dbus = agent_world();
+    reply(&mut dbus, AGENT_MANAGER, AGENT_IF, "RegisterWithCapabilities", json!({"answer": [], "after_ms": 50}));
+    check_agent("late_registration", &body, &dbus, "registered false\n", |log| {
+        assert_eq!(sent_calls(log, "Unregister").len(), 1, "exactly one Unregister: {log:?}");
+    });
+}
+
+#[test]
+fn a_note_waits_while_its_connection_is_not_activated_and_is_sent_once_when_it_is() {
+    // Point 4, the states: a choice "ask every time" is noted; state 1 and state 3 send nothing; state 2 sends one `Update` with
+    // psk-flags 2, and a second activation sends no other one.
+    let body = r#"
+fn show(q: network.Question)
+  print("question {q.id} {q.subject}")
+  network.answer(q.id, ["made-up-secret-7Q"], network.AskEachTime, fn(r) print("answer {outcome(r)}") end)
+end
+
+pub fn main()
+  network.start()
+  network.on_question(show)
+end
+"#;
+    let mut dbus = agent_world();
+    dbus["services"][NM]["objects"][ROOT][NM]["properties"]["ActiveConnections"] =
+        json!({"Array": ["o", [{"Path": AC6}]]});
+    dbus["services"][NM]["objects"][AC6] =
+        json!({ACTIVE: {"properties": {"Connection": {"Path": SET6}, "State": {"UInt32": 1}}}});
+    reply(&mut dbus, SET6, SETTINGS_CONN, "Update", json!({"answer": []}));
+    reply(
+        &mut dbus,
+        SET6,
+        SETTINGS_CONN,
+        "GetSettings",
+        json!({"answer": [secured("Home", "SG9tZQ==", "wpa-psk", 0)]}),
+    );
+    event(
+        &mut dbus,
+        secret_call(100, ":1.100", SET6, WIFI_SECURITY, &[], 1, secured("Home", "SG9tZQ==", "wpa-psk", 0)),
+    );
+    event(&mut dbus, set_property(200, AC6, ACTIVE, "State", json!({"UInt32": 3})));
+    event(&mut dbus, set_property(300, AC6, ACTIVE, "State", json!({"UInt32": 2})));
+    event(&mut dbus, set_property(400, AC6, ACTIVE, "State", json!({"UInt32": 3})));
+    event(&mut dbus, set_property(500, AC6, ACTIVE, "State", json!({"UInt32": 2})));
+    check_agent("note_states", body, &dbus, "question 1 Home\nanswer ok\n", |log| {
+        let updates = sent_calls(log, "Update");
+        assert_eq!(updates.len(), 1, "exactly one Update: {log:?}");
+        let text = updates[0].to_string();
+        assert!(text.contains("psk-flags"), "the flag is set: {text}");
+        assert!(text.contains("\"UInt32\":2"), "the flag is 2 (ask every time): {text}");
+        assert!(!text.contains("made-up-secret-7Q"), "no secret in the Update: {text}");
+        assert_eq!(
+            sent_calls_at(log, "GetSettings", SET6).len(),
+            1,
+            "the settings of the connection are read once: {log:?}"
+        );
+    });
+}
+
+#[test]
+fn a_note_is_set_when_its_active_connection_vanishes_without_a_state_four() {
+    // Point 4, the vanished connection: NetworkManager drops the active connection from its list, and no state 4 comes.
+    let body = r#"
+fn show(q: network.Question)
+  print("question {q.id} {q.subject}")
+  network.answer(q.id, ["made-up-secret-7Q"], network.AskEachTime, fn(r) print("answer {outcome(r)}") end)
+end
+
+pub fn main()
+  network.start()
+  network.on_question(show)
+end
+"#;
+    let mut dbus = agent_world();
+    dbus["services"][NM]["objects"][ROOT][NM]["properties"]["ActiveConnections"] =
+        json!({"Array": ["o", [{"Path": AC6}]]});
+    dbus["services"][NM]["objects"][AC6] =
+        json!({ACTIVE: {"properties": {"Connection": {"Path": SET6}, "State": {"UInt32": 2}}}});
+    reply(&mut dbus, SET6, SETTINGS_CONN, "Update", json!({"answer": []}));
+    reply(
+        &mut dbus,
+        SET6,
+        SETTINGS_CONN,
+        "GetSettings",
+        json!({"answer": [secured("Home", "SG9tZQ==", "wpa-psk", 0)]}),
+    );
+    event(
+        &mut dbus,
+        secret_call(100, ":1.100", SET6, WIFI_SECURITY, &[], 1, secured("Home", "SG9tZQ==", "wpa-psk", 0)),
+    );
+    event(&mut dbus, set_property(300, ROOT, NM, "ActiveConnections", json!({"Array": ["o", []]})));
+    check_agent("note_vanished", body, &dbus, "question 1 Home\nanswer ok\n", |log| {
+        assert_eq!(sent_calls(log, "Update").len(), 1, "exactly one Update: {log:?}");
+        assert_eq!(
+            sent_calls_at(log, "GetSettings", SET6).len(),
+            1,
+            "exactly one GetSettings of the connection: {log:?}"
+        );
+    });
+}
+
+#[test]
+fn a_choice_that_equals_the_flags_sends_no_update() {
+    // Point 4: the request has psk-flags 2 already, and the choice is "ask every time": no note, no `Update`.
+    let body = r#"
+fn show(q: network.Question)
+  print("question {q.id} {q.subject}")
+  network.answer(q.id, ["made-up-secret-7Q"], network.AskEachTime, fn(r) print("answer {outcome(r)}") end)
+end
+
+pub fn main()
+  network.start()
+  network.on_question(show)
+end
+"#;
+    let mut dbus = agent_world();
+    dbus["services"][NM]["objects"][ROOT][NM]["properties"]["ActiveConnections"] =
+        json!({"Array": ["o", [{"Path": AC6}]]});
+    dbus["services"][NM]["objects"][AC6] =
+        json!({ACTIVE: {"properties": {"Connection": {"Path": SET6}, "State": {"UInt32": 1}}}});
+    reply(&mut dbus, SET6, SETTINGS_CONN, "Update", json!({"answer": []}));
+    event(
+        &mut dbus,
+        secret_call(100, ":1.100", SET6, WIFI_SECURITY, &[], 1, secured("Home", "SG9tZQ==", "wpa-psk", 2)),
+    );
+    event(&mut dbus, set_property(300, AC6, ACTIVE, "State", json!({"UInt32": 2})));
+    check_agent("note_equal", body, &dbus, "question 1 Home\nanswer ok\n", |log| {
+        assert!(sent_calls(log, "Update").is_empty(), "no Update: {log:?}");
+        assert!(sent_calls_at(log, "GetSettings", SET6).is_empty(), "no settings of the connection are read: {log:?}");
+    });
+}
+
+#[test]
+fn a_vpn_choice_sets_the_flag_of_its_data_to_2() {
+    // Point 4, a VPN: its `password-flags` in `data` is the text "2" after the activation.
+    let body = r#"
+fn show(q: network.Question)
+  print("question {q.id} {q.subject}")
+  network.answer(q.id, ["made-up-vpn-9Z"], network.AskEachTime, fn(r) print("answer {outcome(r)}") end)
+end
+
+pub fn main()
+  network.start()
+  network.on_question(show)
+end
+"#;
+    let mut dbus = agent_world();
+    reply(
+        &mut dbus,
+        SET9,
+        SETTINGS_CONN,
+        "GetSettings",
+        json!({"answer": [vpn_with_data(&[("password-flags", "0")])]}),
+    );
+    reply(&mut dbus, SET9, SETTINGS_CONN, "Update", json!({"answer": []}));
+    event(
+        &mut dbus,
+        secret_call(100, ":1.100", SET9, "vpn", &["password"], 1, vpn_with_data(&[("password-flags", "0")])),
+    );
+    event(&mut dbus, set_property(300, AC9, ACTIVE, "State", json!({"UInt32": 3})));
+    event(&mut dbus, set_property(400, AC9, ACTIVE, "State", json!({"UInt32": 2})));
+    check_agent("note_vpn", body, &dbus, "question 1 Work\nanswer ok\n", |log| {
+        let updates = sent_calls(log, "Update");
+        assert_eq!(updates.len(), 1, "exactly one Update: {log:?}");
+        let text = updates[0].to_string();
+        assert!(text.contains("[{\"Str\":\"password-flags\"},{\"Str\":\"2\"}]"), "the data flag is the text 2: {text}");
+        assert!(!text.contains("made-up-vpn-9Z"), "no secret in the Update: {text}");
+    });
+}
+
+#[test]
+fn a_second_start_answers_the_open_question_once_with_user_canceled() {
+    // Point 6: `start` again while a question is open. Its call is answered once, with `UserCanceled`, and no warning of a
+    // second answer is written.
+    let body = format!("{SHOW_LEAVES_OPEN}\npub fn main()\n  network.start()\n  network.on_question(show)\n  time.after(100ms, fn() network.start() end)\nend\n");
+    let mut dbus = agent_world();
+    event(&mut dbus, secret_call(50, ":1.100", SET5, WIFI_SECURITY, &[], 1, secured("A", "QQ==", "wpa-psk", 0)));
+    check_agent("second_start", &body, &dbus, "question 1 A\n", |log| {
+        assert_eq!(answer_names(log), ["UserCanceled"], "the open call is answered once: {log:?}");
+    });
+}
+
+#[test]
+fn the_sent_answers_are_checked_from_the_fake_log() {
+    // Point 7, the refusals: another sender, flags 0, WEP, LEAP (each `NoSecrets` or `PermissionDenied`); nothing is shown.
+    let body = format!("{SHOW_LEAVES_OPEN}\npub fn main()\n  network.start()\n  network.on_question(show)\nend\n");
+    let mut dbus = agent_world();
+    event(&mut dbus, secret_call(50, ":1.200", SET5, WIFI_SECURITY, &[], 1, secured("A", "QQ==", "wpa-psk", 0)));
+    event(&mut dbus, secret_call(60, ":1.100", SET5, WIFI_SECURITY, &[], 0, secured("A", "QQ==", "wpa-psk", 0)));
+    event(&mut dbus, secret_call(70, ":1.100", SET6, WIFI_SECURITY, &[], 1, secured("W", "Vw==", "none", 0)));
+    event(&mut dbus, secret_call(80, ":1.100", SET10, "802-1x", &[], 1, enterprise("L", "TA==", "leap")));
+    check_agent("refusals", &body, &dbus, "", |log| {
+        assert_eq!(
+            answer_names(log),
+            ["PermissionDenied", "NoSecrets", "NoSecrets", "NoSecrets"],
+            "the replies: {log:?}"
+        );
+    });
+}
+
+#[test]
+fn a_refusal_is_answered_with_user_canceled() {
+    let body = r#"
+fn show(q: network.Question)
+  print("question {q.id} {q.subject}")
+  network.refuse(q.id)
+end
+
+pub fn main()
+  network.start()
+  network.on_question(show)
+end
+"#;
+    let mut dbus = agent_world();
+    event(&mut dbus, secret_call(100, ":1.100", SET5, WIFI_SECURITY, &[], 1, secured("A", "QQ==", "wpa-psk", 0)));
+    check_agent("refused", body, &dbus, "question 1 A\n", |log| {
+        assert_eq!(answer_names(log), ["UserCanceled"], "the replies: {log:?}");
+    });
+}
+
+#[test]
+fn a_cancel_of_networkmanager_ends_the_open_question_with_agent_canceled() {
+    let body = format!("{SHOW_LEAVES_OPEN}\npub fn main()\n  network.start()\n  network.on_question(show)\nend\n");
+    let mut dbus = agent_world();
+    event(&mut dbus, secret_call(50, ":1.100", SET5, WIFI_SECURITY, &[], 1, secured("A", "QQ==", "wpa-psk", 0)));
+    event(&mut dbus, cancel_call(200, SET5, WIFI_SECURITY));
+    check_agent("nm_cancel", &body, &dbus, "question 1 A\n", |log| {
+        assert_eq!(answer_names(log), ["AgentCanceled"], "the replies: {log:?}");
+    });
+}
+
+#[test]
+fn the_same_connection_asked_again_cancels_the_old_call() {
+    // The old call gets `AgentCanceled`; the new one takes its place and is shown.
+    let body = format!("{SHOW_LEAVES_OPEN}\npub fn main()\n  network.start()\n  network.on_question(show)\nend\n");
+    let mut dbus = agent_world();
+    event(&mut dbus, secret_call(50, ":1.100", SET5, WIFI_SECURITY, &[], 1, secured("A", "QQ==", "wpa-psk", 0)));
+    event(&mut dbus, secret_call(100, ":1.100", SET5, WIFI_SECURITY, &[], 1, secured("A", "QQ==", "wpa-psk", 0)));
+    check_agent("asked_again", &body, &dbus, "question 1 A\nquestion 2 A\n", |log| {
+        assert_eq!(answer_names(log), ["AgentCanceled"], "the old call is answered once: {log:?}");
+    });
+}
+
+#[test]
+fn an_unanswered_question_ends_with_no_secrets_after_115_seconds() {
+    // The question arrives at 0.1 s and is kept open; NetworkManager gets `NoSecrets` at 115.1 s, and nothing before.
+    let body = format!("{SHOW_LEAVES_OPEN}\npub fn main()\n  network.start()\n  network.on_question(show)\nend\n");
+    let mut dbus = agent_world();
+    event(&mut dbus, secret_call(100, ":1.100", SET5, WIFI_SECURITY, &[], 1, secured("A", "QQ==", "wpa-psk", 0)));
+    let program = format!("{HEADER}{body}");
+    for backend in [None, Some("interp")] {
+        let (stdout, log, _) = run_full("timeout_115_before", &program, &dbus, backend, CLOCK_BEFORE);
+        assert_eq!(stdout, "question 1 A\n", "the output before 115 s: {}", backend.unwrap_or("jit"));
+        assert!(answer_names(&log).is_empty(), "no reply before 115 s: {log:?}");
+        let (stdout, log, _) = run_full("timeout_115_after", &program, &dbus, backend, CLOCK_AFTER);
+        assert_eq!(stdout, "question 1 A\n", "the output after 115 s: {}", backend.unwrap_or("jit"));
+        assert_eq!(answer_names(&log), ["NoSecrets"], "the reply after 115 s: {log:?}");
+    }
+}
+
+#[test]
+fn a_wifi_answer_sends_exactly_the_secret_of_the_dialog() {
+    // Point 7: the dictionary that NetworkManager gets: `{802-11-wireless-security: {psk: value}}`, one answer per call.
+    let body = r#"
+fn show(q: network.Question)
+  network.answer(q.id, ["made-up-secret-7Q"], network.Save, fn(r) print("answer {outcome(r)}") end)
+end
+
+pub fn main()
+  network.start()
+  network.on_question(show)
+end
+"#;
+    let mut dbus = agent_world();
+    event(&mut dbus, secret_call(100, ":1.100", SET5, WIFI_SECURITY, &[], 1, secured("A", "QQ==", "wpa-psk", 0)));
+    check_agent("wifi_answer", body, &dbus, "answer ok\n", |log| {
+        let replies = agent_replies(log);
+        assert_eq!(replies.len(), 1, "one answer: {log:?}");
+        assert_eq!(
+            replies[0]["values"],
+            json!([{"Dict": ["s", "a{sv}", [[{"Str": WIFI_SECURITY}, {"Dict": ["s", "v", [
+            [{"Str": "psk"}, {"Variant": {"Str": "made-up-secret-7Q"}}]]]}]]]}]),
+            "the dictionary: {log:?}"
+        );
+    });
+}
+
+#[test]
+fn a_vpn_answer_sends_both_fields_of_the_secrets() {
+    // Point 7: a VPN with two fields answers `{vpn: {secrets: {password, otp}}}`, in the order of the hints.
+    let body = r#"
+fn show(q: network.Question)
+  network.answer(q.id, ["made-up-a", "made-up-b"], network.Save, fn(r) print("answer {outcome(r)}") end)
+end
+
+pub fn main()
+  network.start()
+  network.on_question(show)
+end
+"#;
+    let mut dbus = agent_world();
+    event(
+        &mut dbus,
+        secret_call(100, ":1.100", SET9, "vpn", &["password", "otp"], 1, vpn_with_data(&[("password-flags", "0")])),
+    );
+    check_agent("vpn_answer", body, &dbus, "answer ok\n", |log| {
+        let replies = agent_replies(log);
+        assert_eq!(replies.len(), 1, "one answer: {log:?}");
+        assert_eq!(
+            replies[0]["values"],
+            json!([{"Dict": ["s", "a{sv}", [[{"Str": "vpn"}, {"Dict": ["s", "v", [
+            [{"Str": "secrets"}, {"Variant": {"Dict": ["s", "s", [
+                [{"Str": "password"}, {"Str": "made-up-a"}], [{"Str": "otp"}, {"Str": "made-up-b"}]]]}}]]]}]]]}]),
+            "the dictionary: {log:?}"
+        );
+    });
+}
+
+#[test]
+fn a_question_during_a_join_of_the_same_network_is_no_secrets() {
+    // Point 8: a join of `Shop` is in progress; NetworkManager's question for `Shop` gets `NoSecrets`, no handler runs, and the
+    // join goes on.
+    let body = format!("{SHOW_LEAVES_OPEN}\nfn joining_text(j: Option[string]): string\n  match j\n    Some(name) => \"joining {{name}}\"\n    None => \"joining none\"\n  end\nend\n\npub fn main()\n  network.start()\n  network.on_question(show)\n  network.join(\"Shop\", \"password1\", fn(r) print(\"join {{outcome(r)}}\") end)\n  time.after(40ms, fn() print(joining_text(network.joining())) end)\nend\n");
+    let mut dbus = agent_world();
+    event(&mut dbus, secret_call(30, ":1.100", SET5, WIFI_SECURITY, &[], 1, secured("Shop", "U2hvcA==", "wpa-psk", 0)));
+    check_agent("join_question", &body, &dbus, "joining Shop\njoin ok\n", |log| {
+        assert_eq!(answer_names(log), ["NoSecrets"], "the reply: {log:?}");
+    });
+}
+
+#[test]
+fn a_short_password_and_a_wrong_count_are_refused_and_the_question_stays_open() {
+    // Point 8: a PSK of 7 characters and two values for one field are refused with `Password`; the question is still open and a
+    // right answer works.
+    let body = r#"
+fn show(q: network.Question)
+  print("question {q.id} {q.subject}")
+  network.answer(q.id, ["short77"], network.Save, fn(r) print("answer {outcome(r)}") end)
+  network.answer(q.id, ["a", "b"], network.Save, fn(r) print("answer {outcome(r)}") end)
+  network.answer(q.id, ["made-up-secret-7Q"], network.Save, fn(r) print("answer {outcome(r)}") end)
+end
+
+pub fn main()
+  network.start()
+  network.on_question(show)
+end
+"#;
+    let mut dbus = agent_world();
+    event(&mut dbus, secret_call(100, ":1.100", SET5, WIFI_SECURITY, &[], 1, secured("A", "QQ==", "wpa-psk", 0)));
+    check_agent("password_refused", body, &dbus, "question 1 A\nanswer err Password [the password needs at least 8 characters]\nanswer err Password [the answer has 2 values, and the question asks for 1]\nanswer ok\n", |log| {
+        assert_eq!(answer_names(log), ["ok"], "one answer reaches NetworkManager: {log:?}");
+    });
 }

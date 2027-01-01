@@ -1,0 +1,8 @@
+import "kachel/network"
+import "std/time"
+
+--- Without a handler nothing is served or registered: NetworkManager's call finds no object, and no question is shown.
+pub fn main()
+  network.start()
+  time.after(500ms, fn() print("registered {network.answers_questions()}") end)
+end

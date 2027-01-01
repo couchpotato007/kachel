@@ -7,6 +7,7 @@ import "kachel/shell"
 import "std/array"
 import "std/option"
 import "std/str"
+import "std/time"
 
 --- The status of an adapter: `Unmanaged` (NetworkManager does not manage it), `Unavailable` (no cable, or the radio is off),
 --- `Idle` (not connected, or disconnecting, or failed), `Connecting` (it is joining a network), `Connected`.
@@ -116,6 +117,24 @@ state attempt: int = 0
 
 fn has_bit(n: int, bit: int): bool
   (n / bit) % 2 == 1
+end
+
+--- Whether NetworkManager's flags of a secret request allow a dialog: 1 (interaction allowed) or 2 (a new secret wanted).
+--- Without them no dialog may be shown, so the question is refused at once.
+fn dialog_allowed(flags: int): bool
+  has_bit(flags, 1) or has_bit(flags, 2)
+end
+
+--- The label of a secret field, from the key NetworkManager names: the passwords are "Password" (`psk`, `password`), the
+--- key of a certificate is "Key password"; any other key is shown as it is.
+fn secret_label(field: string): string
+  if field == "psk" or field == "password" then
+    "Password"
+  elseif field == "private-key-password" then
+    "Key password"
+  else
+    field
+  end
 end
 
 --- The status of an adapter from the number of NetworkManager: 10 is unmanaged, 0 and 20 unavailable, 30, 110 and 120 idle,
@@ -1464,6 +1483,7 @@ end
 
 fn nm_gone()
   works = []
+  agent_gone()
   held = None
   let pending = calls
   calls = []
@@ -1566,12 +1586,22 @@ fn presence_changed(up: bool)
     saved = []
     nm_gone()
   end
+  if up then want_agent() end
 end
 
 --- Follows NetworkManager: the saved connections (the list of the source, also at the start) and their updates. Call it once in
 --- `main`; a reload runs it again, and it sets its handlers and reads again. Before it nothing is read.
 pub fn start(): ()
   started = true
+  -- The agent: every call that is still open is answered once with `UserCanceled` (after a reload of an edited source the runtime
+  -- has answered them already, and their callbacks are not kept); the handler is forgotten, and the old registration is undone.
+  -- `on_question` registers again. The notes are due by one rule, followed by `shell.on_change` and checked once here.
+  end_all(denied("UserCanceled"))
+  on_handler = None
+  drop_agent()
+  notes = array.map(notes, unsent_of)
+  shell.on_change(note_inputs, check_notes)
+  check_notes(note_inputs())
   -- A reload keeps the state without its callbacks: the open joins are undone here, and the open calls are dropped without
   -- their callbacks, which belong to the old program.
   undo_where(fn(w) true end)
@@ -1588,6 +1618,832 @@ pub fn start(): ()
   shell.on_change(connections, refresh_saved)
   -- The list of saved connections does not change when NetworkManager leaves with none saved, so its presence is watched too.
   shell.on_change(present, presence_changed)
+end
+
+fn shown_text(v: Option[dbus.Value]): string
+  match v
+    Some(dbus.Str(x)) => x
+    Some(dbus.UInt32(n)) => "{n}"
+    Some(other) => "other"
+    None => "none"
+  end
+end
+
+fn setting_text(s: dbus.Value, setting: string, name: string): string
+  match dbus.get(s, setting)
+    Some(inner) => shown_text(dbus.get(inner, name))
+    None => "none"
+  end
+end
+
+fn data_text(s: dbus.Value, name: string): string
+  match dbus.get(s, "vpn")
+    Some(inner) => match dbus.get(inner, "data")
+      Some(d) => shown_text(dbus.get(d, name))
+      None => "none"
+    end
+    None => "none"
+  end
+end
+
+-- The questions of NetworkManager's secret agent (ADR 0122): the rules that turn a request into a question.
+
+--- The kind of a question: a Wi-Fi password, the secret of an enterprise network, or a VPN's secret.
+pub enum QuestionKind
+  WifiSecret
+  EnterpriseSecret
+  VpnSecret
+end
+
+--- A field of a question: the key that NetworkManager names (`psk`, `password`, or a VPN's name), and its label on the dialog.
+pub type Field = {name: string, label: string}
+
+--- A question that the program answers or refuses: its id, its kind, its subject (the network's name or the VPN's name), its
+--- fields, the server's message (`""` for none), `again` (the last secret was wrong) and `saves` (NetworkManager stores the
+--- secrets of this connection now, as the start value of the choice).
+pub type Question = {id: int, kind: QuestionKind, subject: string, fields: [Field], message: string, again: bool, saves: bool}
+
+--- The choice for a secret: NetworkManager stores it (`Save`), or it is asked every time (`AskEachTime`).
+pub enum Keep
+  Save
+  AskEachTime
+end
+
+--- The kind of a question of a setting; none for a setting that this package does not ask about.
+fn question_kind(setting: string): Option[QuestionKind]
+  if setting == "802-11-wireless-security" then
+    Some(WifiSecret)
+  elseif setting == "802-1x" then
+    Some(EnterpriseSecret)
+  elseif setting == "vpn" then
+    Some(VpnSecret)
+  else
+    None
+  end
+end
+
+--- Whether a secret of this setting and key is one this package answers: `psk` of WPA-PSK or SAE; `password` and
+--- `private-key-password` of 802-1x, where `mgmt` is the EAP method and LEAP is not answered; any key of a VPN. WEP and the
+--- other keys are not answered.
+fn known_key(setting: string, mgmt: string, field: string): bool
+  if setting == "802-11-wireless-security" then
+    (mgmt == "wpa-psk" or mgmt == "sae") and field == "psk"
+  elseif setting == "802-1x" then
+    mgmt != "leap" and (field == "password" or field == "private-key-password")
+  elseif setting == "vpn" then
+    true
+  else
+    false
+  end
+end
+
+--- Whether `s` begins with `prefix`.
+fn starts_with(s: string, prefix: string): bool
+  match str.find(s, prefix)
+    Some(i) => i == 0
+    None => false
+  end
+end
+
+--- The key that a question asks for when the hints name none: `psk` for Wi-Fi, the private key's password for a certificate
+--- (`tls`), else `password`.
+fn default_key(setting: string, tls: bool): string
+  if setting == "802-11-wireless-security" then
+    "psk"
+  elseif tls then
+    "private-key-password"
+  else
+    "password"
+  end
+end
+
+--- The VPN names that a question asks for without hints: those whose flag lacks bit 4 (not required); `password` when none.
+fn vpn_names(data: [(string, int)]): [string]
+  let asked = array.filter(data, fn(p) let (_, f) = p not has_bit(f, 4) end)
+  if len(asked) == 0 then
+    ["password"]
+  else
+    array.map(asked, fn(p) let (n, _) = p n end)
+  end
+end
+
+--- The keys that a question asks for: the hints that are not `x-` hints, else the key of the setting (for a VPN its
+--- `data`, see `vpn_names`).
+fn names_of(setting: string, tls: bool, hints: [string], data: [(string, int)]): [string]
+  let keys = array.filter(hints, fn(h) not starts_with(h, "x-") end)
+  if len(keys) > 0 then
+    keys
+  elseif setting == "vpn" then
+    vpn_names(data)
+  else
+    [default_key(setting, tls)]
+  end
+end
+
+--- The fields of a question, with their labels. `data` holds each VPN name with its flag (without `-flags`).
+fn fields_of(setting: string, tls: bool, hints: [string], data: [(string, int)]): [Field]
+  array.map(names_of(setting, tls, hints, data), fn(n) let l = secret_label(n) {name = n, label = l} end)
+end
+
+--- The message of the server: the rest of the `x-vpn-message:` hint, or `""` when there is none.
+fn message_of(hints: [string]): string
+  let prefix = "x-vpn-message:"
+  match array.find(hints, fn(h) starts_with(h, prefix) end)
+    Some(h) => array.fold(array.drop(str.chars(h), str.len(prefix)), "", fn(acc, c) "{acc}{c}" end)
+    None => ""
+  end
+end
+
+--- Whether the last secret was wrong: flag 2 of the request.
+fn again_of(flags: int): bool
+  has_bit(flags, 2)
+end
+
+--- Whether NetworkManager stores the secrets of the connection now: every wanted secret has flag 0.
+fn saves_of(flags: [int]): bool
+  array.all(flags, fn(f) f == 0 end)
+end
+
+--- A flag of NetworkManager as text (a decimal number); none or a text that is no number is 0.
+fn flag_of_text(text: string): int
+  match str.parse_int(text)
+    Some(n) => n
+    None => 0
+  end
+end
+
+--- Why a value of a secret is not sent, before the call: a WPA-PSK or SAE key by the rules of `password_problem`; any other
+--- secret must not be empty.
+fn value_problem(setting: string, mgmt: string, field: string, value: string): Option[Problem]
+  if setting == "802-11-wireless-security" then
+    if mgmt == "sae" then password_problem(Sae, value) else password_problem(Psk, value) end
+  elseif value == "" then
+    Some(problem(Password, "the secret is missing"))
+  else
+    None
+  end
+end
+
+--- Whether an entry of a dict has this string key.
+fn entry_is(e: (dbus.Value, dbus.Value), k: string): bool
+  let (ek, _) = e
+  match dbus.unwrap(ek)
+    dbus.Str(s) => s == k
+    other => false
+  end
+end
+
+fn entry_value(e: (dbus.Value, dbus.Value)): dbus.Value
+  let (_, ev) = e
+  ev
+end
+
+fn replaced(e: (dbus.Value, dbus.Value), v: dbus.Value): (dbus.Value, dbus.Value)
+  let (ek, _) = e
+  (ek, v)
+end
+
+--- A flag as NetworkManager writes it: a UInt32 in a setting (`a{sv}`), text in the VPN's `data` (`a{ss}`).
+fn flag_value(plain: bool, flag: int): dbus.Value
+  if plain then dbus.Variant(dbus.UInt32(flag)) else dbus.Str("{flag}") end
+end
+
+--- The entries with the flag `<name>-flags` set to `flag`: replaced where it is, added at the end where it is missing.
+fn set_flag(entries: [(dbus.Value, dbus.Value)], name: string, plain: bool, flag: int): [(dbus.Value, dbus.Value)]
+  let k = "{name}-flags"
+  if array.any(entries, fn(e) entry_is(e, k) end) then
+    array.map(entries, fn(e) if entry_is(e, k) then replaced(e, flag_value(plain, flag)) else e end end)
+  else
+    array.concat(entries, [(dbus.Str(k), flag_value(plain, flag))])
+  end
+end
+
+fn set_flags(entries: [(dbus.Value, dbus.Value)], names: [string], plain: bool, flag: int): [(dbus.Value, dbus.Value)]
+  array.fold(names, entries, fn(acc, n) set_flag(acc, n, plain, flag) end)
+end
+
+--- The `data` of a VPN (its value is a variant of `a{ss}`) with the flags changed.
+fn data_changed(v: dbus.Value, names: [string], flag: int): dbus.Value
+  match dbus.unwrap(v)
+    dbus.Dict(kt, vt, es) => dbus.Variant(dbus.Dict(kt, vt, set_flags(es, names, false, flag)))
+    other => v
+  end
+end
+
+fn vpn_entries(es: [(dbus.Value, dbus.Value)], names: [string], flag: int): [(dbus.Value, dbus.Value)]
+  array.map(es, fn(e) if entry_is(e, "data") then replaced(e, data_changed(entry_value(e), names, flag)) else e end end)
+end
+
+--- The dict of one setting (`a{sv}`) with the flags changed: a VPN's flags are in its `data`.
+fn setting_changed(v: dbus.Value, setting: string, names: [string], flag: int): dbus.Value
+  match dbus.unwrap(v)
+    dbus.Dict(kt, vt, es) => if setting == "vpn" then dbus.Dict(kt, vt, vpn_entries(es, names, flag)) else dbus.Dict(kt, vt, set_flags(es, names, true, flag)) end
+    other => v
+  end
+end
+
+--- The settings of a connection (`a{sa{sv}}`, as `GetSettings` gives them, without secrets) with only the flags of the named
+--- secrets of one setting changed. Every other value stays as it is; the settings are not changed.
+fn keep_flags(settings: dbus.Value, setting: string, names: [string], flag: int): dbus.Value
+  match dbus.unwrap(settings)
+    dbus.Dict(kt, vt, es) => dbus.Dict(kt, vt, array.map(es, fn(e) if entry_is(e, setting) then replaced(e, setting_changed(entry_value(e), setting, names, flag)) else e end end))
+    other => settings
+  end
+end
+
+-- The secret agent (ADR 0122): NetworkManager asks it for a secret, the program answers or refuses. A question is a `Question`
+-- (no value in it); the answer callbacks of NetworkManager's calls are kept apart, in `replies`.
+
+--- A question that is open or waits, with what the answer needs: its connection's path and setting, and its key management
+--- (`mgmt`: the WPA key management, or `leap` for a LEAP network, else "").
+type Asked = {q: Question, path: string, setting: string, mgmt: string, flags: [int]}
+
+--- The callback that answers NetworkManager's call of a question `id`.
+type Asking = {id: int, answer: fn(Result[[dbus.Value], dbus.Error]) -> ()}
+
+state asked: [Asked] = []
+state replies: [Asking] = []
+state on_handler: Option[fn(Question) -> ()] = None
+state open_id: int = 0
+state agent_reg: int = 0
+state agent_owner: string = ""
+state ask_seq: int = 0
+state reg_id: int = 0
+
+fn agent_path(): string
+  "/org/freedesktop/NetworkManager/SecretAgent"
+end
+
+fn agent_manager(): dbus.Target
+  { bus = dbus.System, service = "org.freedesktop.NetworkManager", path = "/org/freedesktop/NetworkManager/AgentManager",
+    interface = "org.freedesktop.NetworkManager.AgentManager" }
+end
+
+fn bus_owner(): dbus.Target
+  { bus = dbus.System, service = "org.freedesktop.DBus", path = "/org/freedesktop/DBus", interface = "org.freedesktop.DBus" }
+end
+
+--- The error of a refusal of the agent: `PermissionDenied`, `NoSecrets`, `UserCanceled`, `AgentCanceled`.
+fn denied(what: string): Result[[dbus.Value], dbus.Error]
+  Err({name = "org.freedesktop.NetworkManager.SecretAgent.{what}", message = ""})
+end
+
+fn agent_interface(): dbus.Interface
+  { name = "org.freedesktop.NetworkManager.SecretAgent", methods = [
+    {name = "CancelGetSecrets", takes = [("connection_path", "o"), ("setting_name", "s")], gives = [], handle = cancel_secrets},
+    {name = "SaveSecrets", takes = [("connection", "a\{sa\{sv}}"), ("connection_path", "o")], gives = [], handle = keep_nothing},
+    {name = "DeleteSecrets", takes = [("connection", "a\{sa\{sv}}"), ("connection_path", "o")], gives = [], handle = keep_nothing}],
+    properties = [], signals = [] }
+end
+
+fn agent_later(): [dbus.LaterMethod]
+  [{name = "GetSecrets", takes = [("connection", "a\{sa\{sv}}"), ("connection_path", "o"), ("setting_name", "s"), ("hints", "as"),
+    ("flags", "u")], gives = [("secrets", "a\{sa\{sv}}")], handle = get_secrets}]
+end
+
+--- Saving and deleting are done by NetworkManager's store, not by this program: the answer is empty.
+fn keep_nothing(c: dbus.Call): Result[[dbus.Value], dbus.Error]
+  Ok([])
+end
+
+--- The text of argument `i`, or "" when it is not text.
+fn arg_text(args: [dbus.Value], i: int): string
+  option.unwrap_or(dbus.as_string(args[i]), "")
+end
+
+--- The subject of a connection: the VPN's id, the SSID of a Wi-Fi, or the id of a connection without an SSID (802.1x by cable).
+fn subject_of(conn: dbus.Value, setting: string): string
+  if setting == "vpn" then
+    text_at(dbus.get(conn, "connection"), "id")
+  else
+    let ssid = option.unwrap_or(bytes_text_at(dbus.get(conn, "802-11-wireless"), "ssid"), "")
+    if ssid == "" then text_at(dbus.get(conn, "connection"), "id") else ssid end
+  end
+end
+
+--- The key management of a connection's Wi-Fi: `leap` for a LEAP network, else the key management of its security setting.
+fn mgmt_of(conn: dbus.Value, setting: string): string
+  if setting == "802-1x" then
+    if array.contains(eap_of(conn), "leap") then "leap" else "" end
+  else
+    text_at(dbus.get(conn, "802-11-wireless-security"), "key-mgmt")
+  end
+end
+
+--- The EAP methods of a connection's 802-1x setting.
+fn eap_of(conn: dbus.Value): [string]
+  match dbus.get(conn, "802-1x")
+    Some(v) => match dbus.get(v, "eap")
+      Some(list) => option.unwrap_or(dbus.as_list(list, dbus.as_string), [])
+      None => []
+    end
+    None => []
+  end
+end
+
+fn has_handler(): bool
+  match on_handler
+    Some(_) => true
+    None => false
+  end
+end
+
+--- The text of the first `len` characters of `s`.
+fn head_of(s: string, len_kept: int): string
+  array.fold(array.take(str.chars(s), len_kept), "", fn(acc, c) "{acc}{c}" end)
+end
+
+--- The last `n` characters of `s`.
+fn tail_of(s: string, n: int): string
+  array.fold(array.drop(str.chars(s), str.len(s) - n), "", fn(acc, c) "{acc}{c}" end)
+end
+
+fn ends_with(s: string, suffix: string): bool
+  let n = str.len(suffix)
+  str.len(s) >= n and tail_of(s, n) == suffix
+end
+
+--- The flag of a VPN's entry or of a setting's `<name>-flags` (0 when missing).
+fn flag_for(conn: dbus.Value, setting: string, name: string): int
+  let flag_key = "{name}-flags"
+  if setting == "vpn" then
+    flag_of_text(data_text(conn, flag_key))
+  else
+    flag_of_text(setting_text(conn, setting, flag_key))
+  end
+end
+
+--- The VPN's data entries ending in `-flags`, as (name, flag). A VPN only has them.
+fn flag_pair(acc: [(string, int)], e: (dbus.Value, dbus.Value)): [(string, int)]
+  let (k, v) = e
+  match dbus.unwrap(k)
+    dbus.Str(s) => if ends_with(s, "-flags") then array.concat(acc, [(head_of(s, str.len(s) - 6), flag_of_text(option.unwrap_or(dbus.as_string(v), "")))]) else acc end
+    other => acc
+  end
+end
+
+fn data_pairs(conn: dbus.Value): [(string, int)]
+  match dbus.get(conn, "vpn")
+    Some(inner) => match dbus.get(inner, "data")
+      Some(d) => match dbus.unwrap(d)
+        dbus.Dict(_, _, es) => array.fold(es, [], fn(acc, e) flag_pair(acc, e) end)
+        other => []
+      end
+      None => []
+    end
+    None => []
+  end
+end
+
+fn arg_strings(args: [dbus.Value], i: int): [string]
+  option.unwrap_or(dbus.as_list(args[i], dbus.as_string), [])
+end
+
+--- The question of a request, or None when this package does not answer it: a setting it does not ask about, a key it does not
+--- know, or a join of this package that makes the network (its own password line answers that).
+fn asked_of(conn: dbus.Value, path: string, setting: string, hints: [string], flags: int, id: int): Option[Asked]
+  let kind = question_kind(setting)
+  let subject = subject_of(conn, setting)
+  let mgmt = mgmt_of(conn, setting)
+  let tls = array.contains(eap_of(conn), "tls")
+  let fields = fields_of(setting, tls, hints, data_pairs(conn))
+  let wanted = array.all(fields, fn(f) known_key(setting, mgmt, f.name) end)
+  let flag_list = array.map(fields, fn(f) flag_for(conn, setting, f.name) end)
+  match kind
+    Some(k) => if wanted and not (setting != "vpn" and join_makes(subject)) then
+      Some({q = {id = id, kind = k, subject = subject, fields = fields, message = message_of(hints), again = again_of(flags),
+        saves = saves_of(flag_list)}, path = path, setting = setting, mgmt = mgmt, flags = flag_list})
+    else
+      None
+    end
+    None => None
+  end
+end
+
+fn get_secrets(c: dbus.Call, reply: fn(Result[[dbus.Value], dbus.Error]) -> ())
+  if c.sender != agent_owner or agent_owner == "" then
+    reply(denied("PermissionDenied"))
+  elseif not has_handler() or not dialog_allowed(arg_int(c.args, 4)) then
+    reply(denied("NoSecrets"))
+  else
+    ask_seq = ask_seq + 1
+    let id = ask_seq
+    let found = asked_of(c.args[0], arg_text(c.args, 1), arg_text(c.args, 2), arg_strings(c.args, 3), arg_int(c.args, 4), id)
+    match found
+      Some(a) => enqueue(a, reply)
+      None => reply(denied("NoSecrets"))
+    end
+  end
+end
+
+--- A question of the same connection and setting that is open or waits is cancelled: its call gets `AgentCanceled`, and the new
+--- one takes its place at the end.
+fn enqueue(a: Asked, reply: fn(Result[[dbus.Value], dbus.Error]) -> ())
+  cancel_same(a.path, a.setting)
+  replies = array.concat(replies, [{id = a.q.id, answer = reply}])
+  asked = array.concat(asked, [a])
+  time.after(115s, fn() end_question(a.q.id, denied("NoSecrets")) end)
+  open_next()
+end
+
+fn cancel_same(path: string, setting: string)
+  match array.find(asked, fn(x) x.path == path and x.setting == setting end)
+    Some(old) => end_question(old.q.id, denied("AgentCanceled"))
+    None => ()
+  end
+end
+
+--- The answer of NetworkManager's `CancelGetSecrets`: the open call of that connection and setting gets `AgentCanceled`.
+fn cancel_secrets(c: dbus.Call): Result[[dbus.Value], dbus.Error]
+  let path = arg_text(c.args, 0)
+  let setting = arg_text(c.args, 1)
+  match array.find(asked, fn(x) x.path == path and x.setting == setting end)
+    Some(a) => end_question(a.q.id, denied("AgentCanceled"))
+    None => ()
+  end
+  Ok([])
+end
+
+--- Ends the call of question `id` with `res` (once), and opens the next waiting question.
+fn end_question(id: int, res: Result[[dbus.Value], dbus.Error])
+  match array.find(replies, fn(r) r.id == id end)
+    Some(r) => reply_and_open(r, res)
+    None => ()
+  end
+end
+
+fn reply_and_open(r: Asking, res: Result[[dbus.Value], dbus.Error])
+  take_out(r)
+  send_reply(r, res)
+  open_next()
+end
+
+--- Removes a question from the queue: it is no longer open, nor waiting.
+fn take_out(r: Asking)
+  replies = array.filter(replies, fn(x) x.id != r.id end)
+  asked = array.filter(asked, fn(x) x.q.id != r.id end)
+  if open_id == r.id then open_id = 0 end
+end
+
+fn send_reply(r: Asking, res: Result[[dbus.Value], dbus.Error])
+  let send = r.answer
+  send(res)
+end
+
+--- Ends every open and waiting question with `res`. The lists are emptied first, so no next question is shown in between.
+fn end_all(res: Result[[dbus.Value], dbus.Error])
+  let rs = replies
+  replies = []
+  asked = []
+  open_id = 0
+  reply_each(rs, res, 0)
+end
+
+fn reply_each(rs: [Asking], res: Result[[dbus.Value], dbus.Error], i: int)
+  if i < len(rs) then
+    send_reply(rs[i], res)
+    reply_each(rs, res, i + 1)
+  end
+end
+
+--- Shows the first waiting question to the handler, once: the open one is the first of `asked`.
+fn open_next()
+  if len(asked) > 0 and asked[0].q.id != open_id then
+    open_id = asked[0].q.id
+    show(asked[0].q)
+  end
+end
+
+fn show(q: Question)
+  match on_handler
+    Some(f) => f(q)
+    None => ()
+  end
+end
+
+--- The secret of a question as NetworkManager takes it: `{setting: {name: value}}`, or `{vpn: {secrets: {name: value}}}` for a VPN.
+fn plain_pair(p: (Field, string)): (dbus.Value, dbus.Value)
+  let (f, v) = p
+  (dbus.Str(f.name), dbus.Variant(dbus.Str(v)))
+end
+
+fn vpn_pair(p: (Field, string)): (dbus.Value, dbus.Value)
+  let (f, v) = p
+  (dbus.Str(f.name), dbus.Str(v))
+end
+
+fn secrets_of(a: Asked, values: [string]): dbus.Value
+  let pairs = array.zip(a.q.fields, values)
+  if a.setting == "vpn" then
+    dbus.Dict("s", "a\{sv}", [(dbus.Str("vpn"), dbus.Dict("s", "v",
+      [(dbus.Str("secrets"), dbus.Variant(dbus.Dict("s", "s", array.map(pairs, vpn_pair))))]))])
+  else
+    dbus.Dict("s", "a\{sv}", [(dbus.Str(a.setting), dbus.Dict("s", "v", array.map(pairs, plain_pair)))])
+  end
+end
+
+fn pair_problem(a: Asked, p: (Field, string)): Option[Problem]
+  let (f, v) = p
+  value_problem(a.setting, a.mgmt, f.name, v)
+end
+
+fn first_of(acc: Option[Problem], next: Option[Problem]): Option[Problem]
+  match acc
+    Some(_) => acc
+    None => next
+  end
+end
+
+--- Why the values do not fit the fields of the question: their count, then each value.
+fn values_problem(a: Asked, values: [string]): Option[Problem]
+  if len(values) != len(a.q.fields) then
+    Some(problem(Password, "the answer has {len(values)} values, and the question asks for {len(a.q.fields)}"))
+  else
+    array.fold(array.zip(a.q.fields, values), None, fn(acc, p) first_of(acc, pair_problem(a, p)) end)
+  end
+end
+
+fn answer_open(a: Asked, values: [string], keep: Keep, callback: fn(Result[(), Problem]) -> ())
+  match values_problem(a, values)
+    Some(p) => callback(Err(p))
+    None => answered(a, values, keep, callback)
+  end
+end
+
+fn owner_known(id: int, name: string)
+  if name == "" then
+    agent_refused()
+  else
+    agent_owner = name
+    dbus.call(agent_manager(), "RegisterWithCapabilities", [dbus.Str("kachel.network"), dbus.UInt32(1)],
+      fn(res) registered(id, res) end)
+  end
+end
+
+fn owner_answered(id: int, res: Result[[dbus.Value], dbus.Error])
+  if id == reg_id then
+    match res
+      Ok(vs) => if len(vs) > 0 then owner_known(id, arg_text(vs, 0)) else agent_refused() end
+      Err(_) => agent_refused()
+    end
+  end
+end
+
+--- The answer of a registration. One that is not the current registration (the program stopped, NetworkManager left, or a
+--- newer registration began) changes nothing, except an acceptance: that agent is undone, once, with `Unregister`.
+fn registered(id: int, res: Result[[dbus.Value], dbus.Error])
+  if id == reg_id then
+    match res
+      Ok(_) => accepted()
+      Err(_) => agent_refused()
+    end
+  else
+    match res
+      Ok(_) => undo_stale()
+      Err(_) => ()
+    end
+  end
+end
+
+fn undo_stale()
+  if agent_reg == 0 then unregister_agent() end
+end
+
+fn accepted()
+  agent_reg = 2
+end
+
+--- NetworkManager refuses the agent, or is not there: no agent is registered, and it is not tried again until NetworkManager
+--- comes back or `on_question` is called again.
+fn agent_refused()
+  agent_reg = 0
+end
+
+fn register_agent()
+  agent_reg = 1
+  reg_id = reg_id + 1
+  let id = reg_id
+  dbus.serve_on(dbus.System, agent_path(), agent_interface(), agent_later())
+  dbus.call(bus_owner(), "GetNameOwner", [dbus.Str("org.freedesktop.NetworkManager")], fn(res) owner_answered(id, res) end)
+end
+
+fn unregister_agent()
+  dbus.call(agent_manager(), "Unregister", [], fn(res) ignored(res) end)
+end
+
+--- Unregisters the agent when it is accepted; a registration still in flight is undone by its answer (`registered`). The
+--- number of the registration goes up, so the answers of the old one change nothing. The state says so, so a reload does it too.
+fn drop_agent()
+  let was = agent_reg
+  agent_reg = 0
+  agent_owner = ""
+  reg_id = reg_id + 1
+  if was == 2 then unregister_agent() end
+end
+
+--- Registers the agent when the program has a handler and NetworkManager is there; otherwise nothing is registered.
+fn want_agent()
+  if started and has_handler() and agent_reg == 0 and present() then register_agent() end
+end
+
+--- NetworkManager left: its agent is gone, and the open questions end without an answer.
+fn agent_gone()
+  agent_reg = 0
+  agent_owner = ""
+  reg_id = reg_id + 1
+  end_all(denied("NoSecrets"))
+end
+
+--- Calls `f` with each question, once, when it becomes the open one. A second call replaces `f`. Before `start` it does nothing.
+pub fn on_question(f: fn(Question) -> ()): ()
+  on_handler = Some(f)
+  want_agent()
+end
+
+--- Stops the questions: the open ones are refused, and the agent is unregistered.
+pub fn stop_questions(): ()
+  end_all(denied("UserCanceled"))
+  on_handler = None
+  drop_agent()
+end
+
+--- The open question, for the dialog: the first of the questions that wait, when its handler has been called.
+pub fn question(): Option[Question]
+  if len(asked) > 0 and asked[0].q.id == open_id then Some(asked[0].q) else None end
+end
+
+--- Whether NetworkManager has accepted the agent.
+pub fn answers_questions(): bool
+  agent_reg == 2
+end
+
+--- Answers the question `id` with one value per field, in order. `Ok` once the secrets are handed to NetworkManager; `NotFound`
+--- when the question has ended; `Password` when a value does not fit (the question stays open). `keep` is the choice.
+pub fn answer(id: int, values: [string], keep: Keep, callback: fn(Result[(), Problem]) -> ()): ()
+  match array.find(asked, fn(x) x.q.id == id end)
+    Some(a) => answer_open(a, values, keep, callback)
+    None => callback(Err(problem(NotFound, "the question has ended")))
+  end
+end
+
+--- Refuses the question `id`: NetworkManager gets `UserCanceled`. A question that has ended does nothing.
+pub fn refuse(id: int): ()
+  end_question(id, denied("UserCanceled"))
+end
+
+-- The choice of a secret (ADR 0122): NetworkManager stores a secret (flag 0), or an agent is asked for it every time (flag 2).
+-- A choice that differs from the flags is noted, and it is set once the connection has been activated (or is gone): the note
+-- is kept in a state without callbacks, so a reload keeps it.
+
+--- A choice that is noted, until its flags are set: the connection's settings path, the setting, the fields' keys, the flag,
+--- the subject (for an issue) and whether it is a VPN.
+type Note = {path: string, setting: string, names: [string], flag: int, subject: string, vpn: bool, sent: bool}
+
+state notes: [Note] = []
+
+fn keep_flag(keep: Keep): int
+  match keep
+    Save => 0
+    AskEachTime => 2
+  end
+end
+
+fn note_choice(a: Asked, flag: int)
+  let n = {path = a.path, setting = a.setting, names = array.map(a.q.fields, fn(f) f.name end), flag = flag, subject = a.q.subject,
+    vpn = a.setting == "vpn", sent = false}
+  notes = array.concat(array.filter(notes, fn(x) not (x.path == a.path and x.setting == a.setting) end), [n])
+end
+
+fn same_note(x: Note, n: Note): bool
+  x.path == n.path and x.setting == n.setting
+end
+
+fn drop_note(n: Note)
+  notes = array.filter(notes, fn(x) not same_note(x, n) end)
+end
+
+--- The settings path of an active connection that NetworkManager has read; `?` while it is unread.
+fn read_path(a: string): string
+  match dbus.property(active_at(a), "Connection")
+    Some(v) => option.unwrap_or(dbus.as_string(v), "?")
+    None => "?"
+  end
+end
+
+--- The state of an active connection, -1 while it is unread.
+fn state_of(a: string): int
+  match dbus.property(active_at(a), "State")
+    Some(v) => option.unwrap_or(dbus.as_int(v), -1)
+    None => -1
+  end
+end
+
+--- What the notes wait for: whether NetworkManager's active connections are read, and for each one its settings path and its
+--- state (`?` while unread). `shell.on_change` follows them.
+fn note_inputs(): [string]
+  let listed = option.is_some(dbus.property(nm(), "ActiveConnections"))
+  array.concat(["listed {listed}"], array.map(paths_of(nm(), "ActiveConnections"), fn(a) "{a} {read_path(a)} {state_of(a)}" end))
+end
+
+--- Whether every active connection has its settings path and its state read.
+fn entries_read(): bool
+  array.all(paths_of(nm(), "ActiveConnections"), fn(a) read_path(a) != "?" and state_of(a) != -1 end)
+end
+
+--- Whether the connection of the note is not active, or is active with state 2 (activated).
+fn path_settled(p: string): bool
+  match array.find(paths_of(nm(), "ActiveConnections"), fn(a) read_path(a) == p end)
+    Some(a) => state_of(a) == 2
+    None => true
+  end
+end
+
+--- A note is due when the active connections are read, and its connection is gone or activated.
+fn note_due(n: Note): bool
+  option.is_some(dbus.property(nm(), "ActiveConnections")) and entries_read() and path_settled(n.path)
+end
+
+fn check_notes(inputs: [string])
+  send_due(notes, 0)
+end
+
+--- Sends the due notes, each once: a note is marked as sent before its `GetSettings` goes out.
+fn send_due(ns: [Note], i: int)
+  if i < len(ns) then
+    if not ns[i].sent and note_due(ns[i]) then
+      let copy = sent_of(ns[i])
+      mark_sent(copy)
+      apply_note(copy)
+    end
+    send_due(ns, i + 1)
+  end
+end
+
+fn sent_of(x: Note): Note
+  { path = x.path, setting = x.setting, names = x.names, flag = x.flag, subject = x.subject, vpn = x.vpn, sent = true }
+end
+
+fn unsent_of(x: Note): Note
+  { path = x.path, setting = x.setting, names = x.names, flag = x.flag, subject = x.subject, vpn = x.vpn, sent = false }
+end
+
+fn mark_sent(n: Note)
+  notes = array.map(notes, fn(x) if same_note(x, n) then sent_of(x) else x end end)
+end
+
+fn apply_note(n: Note)
+  dbus.call(conn_at(n.path), "GetSettings", [], fn(res) noted(res, n) end)
+end
+
+fn noted(res: Result[[dbus.Value], dbus.Error], n: Note)
+  match res
+    Ok(vs) => if len(vs) > 0 then note_settings(vs[0], n) else drop_note(n) end
+    Err(e) => note_failed(e, n)
+  end
+end
+
+--- The flags of the note are set when they differ, with one `Update` that has no secret in it; otherwise nothing is sent.
+fn note_settings(settings: dbus.Value, n: Note)
+  if array.all(n.names, fn(x) flag_for(settings, n.setting, x) == n.flag end) then
+    drop_note(n)
+  else
+    dbus.call(conn_at(n.path), "Update", [keep_flags(settings, n.setting, n.names, n.flag)], fn(res) note_updated(res, n) end)
+  end
+end
+
+fn note_updated(res: Result[[dbus.Value], dbus.Error], n: Note)
+  match res
+    Ok(_) => drop_note(n)
+    Err(e) => note_failed(e, n)
+  end
+end
+
+--- A choice that could not be kept is an issue of its subject; the note is gone.
+fn note_failed(e: dbus.Error, n: Note)
+  drop_note(n)
+  held = Some({owner = "", vpn = n.vpn, issue = {subject = n.subject, adapter = "",
+    problem = {kind = kind_of(dbus.failure(e)), text = "could not keep the choice"}}})
+end
+
+--- The answer of a question that is open: its secrets go to NetworkManager, the question ends, the choice is noted, the callback
+--- runs, and then the next question is shown.
+fn answered(a: Asked, values: [string], keep: Keep, callback: fn(Result[(), Problem]) -> ())
+  match array.find(replies, fn(r) r.id == a.q.id end)
+    Some(r) => answered_with(r, a, values, keep, callback)
+    None => callback(Err(problem(NotFound, "the question has ended")))
+  end
+end
+
+fn answered_with(r: Asking, a: Asked, values: [string], keep: Keep, callback: fn(Result[(), Problem]) -> ())
+  take_out(r)
+  send_reply(r, Ok([secrets_of(a, values)]))
+  note_if_differs(a, keep)
+  callback(Ok(()))
+  open_next()
+end
+
+fn note_if_differs(a: Asked, keep: Keep)
+  if array.any(a.flags, fn(f) f != keep_flag(keep) end) then note_choice(a, keep_flag(keep)) end
 end
 
 -- The tests of the rules.
@@ -1732,4 +2588,125 @@ test "a failed call is sorted by the kinds of kachel/dbus: a missing service, a 
   assert(problem_text(Some(refusal({name = "org.freedesktop.DBus.Error.AccessDenied", message = "no"}, "join"))) == "NotAllowed join refused: no")
   assert(problem_text(Some(refusal({name = "org.freedesktop.DBus.Error.NoReply", message = ""}, "join"))) == "TimedOut join refused: org.freedesktop.DBus.Error.NoReply")
   assert(problem_text(Some(refusal({name = "org.freedesktop.NetworkManager.Error.UnknownDevice", message = "x"}, "join"))) == "Refused join refused: x")
+end
+
+test "a secret may be asked for by a dialog only when the flags allow interaction (1) or a new secret (2); no flag or another bit asks nothing"
+  assert(dialog_allowed(1))
+  assert(dialog_allowed(2))
+  assert(dialog_allowed(3))
+  assert(not dialog_allowed(0))
+  assert(not dialog_allowed(4))
+  assert(not dialog_allowed(8))
+end
+
+test "the label of a secret field: psk and password are Password, private-key-password is Key password, another name stays as it is"
+  assert(secret_label("psk") == "Password")
+  assert(secret_label("password") == "Password")
+  assert(secret_label("private-key-password") == "Key password")
+  assert(secret_label("token") == "token")
+end
+
+-- The helpers of the tests of the questions.
+
+fn kind_text(k: Option[QuestionKind]): string
+  match k
+    Some(WifiSecret) => "WifiSecret"
+    Some(EnterpriseSecret) => "EnterpriseSecret"
+    Some(VpnSecret) => "VpnSecret"
+    None => "none"
+  end
+end
+
+fn names_text(fs: [Field]): string
+  array.fold(fs, "", fn(acc, f) let n = f.name "{acc}{n};" end)
+end
+
+fn labels_text(fs: [Field]): string
+  array.fold(fs, "", fn(acc, f) let l = f.label "{acc}{l};" end)
+end
+
+test "the kind of a secret follows its setting: 802-11-wireless-security is a WifiSecret, 802-1x an EnterpriseSecret, vpn a VpnSecret, and another setting none"
+  assert(kind_text(question_kind("802-11-wireless-security")) == "WifiSecret")
+  assert(kind_text(question_kind("802-1x")) == "EnterpriseSecret")
+  assert(kind_text(question_kind("vpn")) == "VpnSecret")
+  assert(kind_text(question_kind("ipv4")) == "none")
+end
+
+test "a key is known only for WPA-PSK and SAE (psk), 802-1x without LEAP (password, private-key-password) and a VPN; WEP and other keys are not"
+  assert(known_key("802-11-wireless-security", "wpa-psk", "psk"))
+  assert(known_key("802-11-wireless-security", "sae", "psk"))
+  assert(not known_key("802-11-wireless-security", "none", "psk"))
+  assert(not known_key("802-11-wireless-security", "none", "wep-key0"))
+  assert(not known_key("802-11-wireless-security", "ieee8021x", "psk"))
+  assert(known_key("802-1x", "tls", "private-key-password"))
+  assert(known_key("802-1x", "peap", "password"))
+  assert(not known_key("802-1x", "leap", "password"))
+  assert(not known_key("802-1x", "tls", "ca-cert-password"))
+  assert(known_key("vpn", "", "password"))
+  assert(not known_key("ipv4", "", "password"))
+end
+
+test "the fields are the hinted keys that are not x- hints; without a hint the key of the setting; a VPN without hints asks each <name>-flags without bit 4, and password when none"
+  assert(names_text(fields_of("802-11-wireless-security", false, [], [])) == "psk;")
+  assert(names_text(fields_of("802-1x", false, [], [])) == "password;")
+  assert(names_text(fields_of("802-1x", true, [], [])) == "private-key-password;")
+  assert(names_text(fields_of("vpn", false, ["password", "x-vpn-message:Enter"], [])) == "password;")
+  assert(names_text(fields_of("vpn", false, [], [("password", 0), ("otp", 4)])) == "password;")
+  assert(names_text(fields_of("vpn", false, [], [("otp", 1), ("pin", 2)])) == "otp;pin;")
+  assert(names_text(fields_of("vpn", false, [], [("x", 4)])) == "password;")
+end
+
+test "the labels of the fields: psk and password are Password, private-key-password is Key password, a VPN's other names stay"
+  assert(labels_text(fields_of("802-11-wireless-security", false, [], [])) == "Password;")
+  assert(labels_text(fields_of("802-1x", true, [], [])) == "Key password;")
+  assert(labels_text(fields_of("vpn", false, [], [("otp", 1)])) == "otp;")
+end
+
+test "the message of a VPN is the rest of its x-vpn-message: hint; without one it is empty"
+  assert(message_of(["password", "x-vpn-message:Enter the code"]) == "Enter the code")
+  assert(message_of(["password"]) == "")
+end
+
+test "again is flag 2 of the request; saves is true when every wanted secret has flag 0; the flag text is a decimal number, and empty is 0"
+  assert(again_of(2))
+  assert(again_of(3))
+  assert(not again_of(1))
+  assert(saves_of([0, 0]))
+  assert(not saves_of([0, 2]))
+  assert(not saves_of([1]))
+  assert(flag_of_text("4") == 4)
+  assert(flag_of_text("") == 0)
+end
+
+test "the value of a secret is checked before the answer: psk by the rules of WPA-PSK (8 characters) or SAE, other secrets must not be empty"
+  assert(option.is_some(value_problem("802-11-wireless-security", "wpa-psk", "psk", "")))
+  assert(option.is_some(value_problem("802-11-wireless-security", "wpa-psk", "psk", "short")))
+  assert(option.is_none(value_problem("802-11-wireless-security", "wpa-psk", "psk", "made-up-secret-7Q")))
+  assert(option.is_none(value_problem("802-11-wireless-security", "sae", "psk", "a")))
+  assert(option.is_some(value_problem("vpn", "", "password", "")))
+  assert(option.is_none(value_problem("vpn", "", "password", "x")))
+end
+
+test "a choice changes only the flags: a plain setting's <name>-flags (UInt32, added when missing) and a VPN's data entry (text); the other values stay"
+  let s = dbus.Dict("s", "a\{sa\{sv}}", [(dbus.Str("802-11-wireless-security"), dbus.Dict("s", "v",
+    [(dbus.Str("key-mgmt"), dbus.Variant(dbus.Str("wpa-psk"))), (dbus.Str("psk-flags"), dbus.Variant(dbus.UInt32(0)))]))])
+  let t = keep_flags(s, "802-11-wireless-security", ["psk"], 2)
+  assert(setting_text(t, "802-11-wireless-security", "psk-flags") == "2")
+  assert(setting_text(t, "802-11-wireless-security", "key-mgmt") == "wpa-psk")
+  assert(setting_text(s, "802-11-wireless-security", "psk-flags") == "0")
+  let u = dbus.Dict("s", "a\{sa\{sv}}", [(dbus.Str("802-11-wireless-security"), dbus.Dict("s", "v",
+    [(dbus.Str("key-mgmt"), dbus.Variant(dbus.Str("wpa-psk")))]))])
+  assert(setting_text(keep_flags(u, "802-11-wireless-security", ["psk"], 0), "802-11-wireless-security", "psk-flags") == "0")
+  let v = dbus.Dict("s", "a\{sa\{sv}}", [(dbus.Str("vpn"), dbus.Dict("s", "v",
+    [(dbus.Str("service-type"), dbus.Variant(dbus.Str("x"))),
+      (dbus.Str("data"), dbus.Variant(dbus.Dict("s", "s", [(dbus.Str("password-flags"), dbus.Str("0")), (dbus.Str("otp-flags"), dbus.Str("1"))])))]))])
+  let w = keep_flags(v, "vpn", ["password"], 2)
+  assert(data_text(w, "password-flags") == "2")
+  assert(data_text(w, "otp-flags") == "1")
+  assert(data_text(v, "password-flags") == "0")
+end
+
+test "a connection without an SSID (802.1x by cable) is named by the id of its connection"
+  let conn = dbus.Dict("s", "a\{sv}", [(dbus.Str("connection"), dbus.Dict("s", "v", [(dbus.Str("id"), dbus.Variant(dbus.Str("Cable")))]))])
+  assert(subject_of(conn, "802-1x") == "Cable")
 end
