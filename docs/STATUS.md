@@ -923,6 +923,11 @@ Integration branch `m16-system-services`, one ticket after another.
   (ADR 0122 "Built (#326)"; the permission facts are there). The sample bar has "Apply" in the DNS line and the strip "Keep these settings? Back in N s"
   above the network page's questions. The guide has "Trials: a change that goes back". Golden `run/network_trial`, `run/network_trial_auth` (both fakes; the
   call order was checked in the fake's log by hand), `inspect/bar_network_trial`.
+- Done: #328 (branch `m16-328`): `kachel/network` has a hotspot (ADR 0121, "Built (#328)", proposed): `hotspot_ability` (`Able`, `EndsWifi`, `Unable` with a
+  reason), `hotspot_bands`, `hotspot`, `open_hotspot` (a saved hotspot is updated, the password is not stored), `close_hotspot`; `hotspot.kl` is the file, and
+  `network.kl` does the rest (a saved access point is no known network, a hotspot is no link). The sample bar has the "Hotspot" row at the end of the Wi-Fi page.
+  The guide is `docs/guides/network.md` ("Hotspot"). Golden `run/network_hotspot` (fake NetworkManager), `inspect/bar_hotspot`. Not done: a reload test on the
+  private bus, the permission `no` in the golden cases. Not checked on real hardware.
   Not checked on real hardware: a checkpoint of a real NetworkManager, and the polkit rule of NixOS.
   Review fixes (second commit): reload and recovery rules, countdown from the checkpoint, rollback result checked, late answers guarded by the trial's token,
   the bar's strip and the DNS line after a trial. Tests added: the fake trial tests in `network.rs` (call order, refusals, a failed way back) and

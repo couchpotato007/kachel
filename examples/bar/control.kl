@@ -89,6 +89,12 @@ state network_note: string = ""
 state network_chosen: string = ""
 -- Whether the details of the chosen adapter are open (closed at first, #323).
 state network_details: bool = false
+-- The hotspot row (#328): whether its form is open, the typed name, the typed password (the one state of the password, it is
+-- cleared on Start and when the page is left), and the problem of the last start or close ("" for none).
+state hotspot_open: bool = false
+state hotspot_name_text: string = ""
+state hotspot_pass_text: string = ""
+state hotspot_problem_text: string = ""
 -- The values typed in the question of a password (#324), one per field of the question; emptied when the question ends.
 state question_values: [string] = []
 -- The choice of the question: true keeps the secrets (Save), false asks each time. Starts as the question says (`saves`).
@@ -271,6 +277,7 @@ fn control_go(page: string)
   network_details = false
   network_dns_close()
   network_trial_note = ""
+  hotspot_close()
   if page != "bluetooth" then bluetooth_leave() end
   bluetooth_more = ""
   control_page = page
@@ -1752,6 +1759,162 @@ component NetworkDns({})
   }
 end
 
+--- The Wi-Fi adapter of the hotspot row: the chosen one when it is Wi-Fi, else `""` (a cable has no hotspot row).
+fn network_hotspot_adapter(): string
+  match network_chosen_adapter()
+    Some(a) => if a.wifi then a.id else "" end
+    None => ""
+  end
+end
+
+--- Whether the row shows at all: a Wi-Fi adapter whose capabilities are read (an old fake or an unread adapter has no row).
+fn network_hotspot_shown(): bool
+  if network_hotspot_adapter() == "" then
+    false
+  else
+    match network.hotspot_ability(network_hotspot_adapter())
+      network.Unable(reason) => reason != "the adapter is not read yet"
+      _ => true
+    end
+  end
+end
+
+--- Whether a hotspot of this computer is on or starting.
+fn network_hotspot_running(): bool
+  match network.hotspot()
+    Some(h) => h.on or h.starting
+    None => false
+  end
+end
+
+--- The state of the hotspot as a word: its name when it is on, "starting" while it starts, else "off".
+fn network_hotspot_state(): string
+  match network.hotspot()
+    Some(h) => if h.starting then "starting {h.name}" elseif h.on then "on: {h.name}" else "off" end
+    None => "off"
+  end
+end
+
+--- Closes the form and forgets what it holds (the typed password too): on leaving the page, and after a close.
+fn hotspot_close()
+  hotspot_open = false
+  hotspot_pass_text = ""
+  hotspot_problem_text = ""
+end
+
+fn hotspot_toggle()
+  hotspot_open = not hotspot_open
+  hotspot_pass_text = ""
+  hotspot_problem_text = ""
+end
+
+fn hotspot_ended()
+  hotspot_open = false
+end
+
+fn hotspot_failed(text: string)
+  hotspot_problem_text = text
+end
+
+--- The answer of a start: an accepted start closes the form; a refusal keeps its text (a cancel has none).
+fn hotspot_started(r: Result[(), network.Problem])
+  match r
+    Ok(_) => hotspot_ended()
+    Err(p) => hotspot_failed(p.text)
+  end
+end
+
+--- Starts the hotspot on the chosen Wi-Fi adapter with the typed name and password. The password field is cleared at once.
+fn hotspot_start()
+  let name = hotspot_name_text
+  let password = hotspot_pass_text
+  hotspot_pass_text = ""
+  hotspot_problem_text = ""
+  network.open_hotspot(network_hotspot_adapter(), {name = name, password = password, band = network.Any},
+    fn(r) hotspot_started(r) end)
+end
+
+fn hotspot_stopped(r: Result[(), network.Problem])
+  match r
+    Ok(_) => hotspot_ended()
+    Err(p) => hotspot_failed(p.text)
+  end
+end
+
+--- The hotspot row (#328, ADR 0121): its state, Open or Close, the reason it cannot be opened, the form (name, and the password
+--- as a secret field) with Start, and the problem of the last start or close. Nothing shows while the adapter is not read.
+component NetworkHotspot({})
+  derived shown = network_hotspot_shown()
+  derived ability = network.hotspot_ability(network_hotspot_adapter())
+  derived running = network_hotspot_running()
+  -- Derived, so that it follows the hotspot on each change and not only when `running` changes.
+  derived state_text = network_hotspot_state()
+  derived ends = match ability
+    network.EndsWifi(name) => name
+    _ => ""
+  end
+  derived reason = match ability
+    network.Unable(text) => text
+    _ => ""
+  end
+  derived able = match ability
+    network.Unable(text) => false
+    _ => true
+  end
+  Column { id = "network-hotspot", gap = 6px, align_self = Stretch,
+    if shown then
+      Row { gap = 8px, align = Center, align_self = Stretch,
+        Text { id = "network-hotspot-label", text = "Hotspot", size = 12px, weight = 700, color = theme.colors.text ~ theme.glide },
+        Text { id = "network-hotspot-state", text = state_text, size = 12px, color = theme.colors.quiet ~ theme.glide },
+        Box { grow = 1, height = pix(1) },
+        if running then
+          ControlButton { id = "network-hotspot-close", label = "Close", w = 92, asking = false,
+            press = fn() network.close_hotspot(fn(r) hotspot_stopped(r) end) end }
+        elseif able then
+          ControlButton { id = "network-hotspot-open", label = if hotspot_open then "Hide" else "Open" end, w = 92, asking = false,
+            press = fn() hotspot_toggle() end }
+        end,
+      },
+    end,
+    if shown and reason != "" then
+      Text { id = "network-hotspot-reason", text = reason, size = 12px, color = theme.colors.quiet ~ theme.glide,
+        max_width = pix(control_inner_w), min_width = 0px, shrink = 1 }
+    end,
+    if shown and hotspot_open and able then
+      Column { id = "network-hotspot-form", gap = 6px, align_self = Stretch,
+        if ends != "" then
+          Text { id = "network-hotspot-ends", text = "Ends the connection to {ends}", size = 12px,
+            color = theme.colors.quiet ~ theme.glide, max_width = pix(control_inner_w), min_width = 0px, shrink = 1 }
+        end,
+        TextField {
+          id = "network-hotspot-name", text = hotspot_name_text, placeholder = "Name",
+          align_self = Stretch, grow = 1, height = pix(control_session_h), padding_x = 6px, padding_y = 6px, radius = 4px, size = 12px,
+          color = theme.colors.text, cursor_color = theme.colors.accent,
+          selection_color = color.opacity(theme.colors.accent, 0.35),
+          paint = [Fill(theme.colors.button)] ~ theme.glide,
+          focused = { paint = [Fill(color.lighter(theme.colors.button, 0.12)), Border(1px, theme.colors.accent)] },
+          on_change = fn(t) hotspot_name_text = t end,
+        },
+        TextField {
+          id = "network-hotspot-password", text = hotspot_pass_text, placeholder = "Password, 8 to 63 characters", secret = true,
+          align_self = Stretch, grow = 1, height = pix(control_session_h), padding_x = 6px, padding_y = 6px, radius = 4px, size = 12px,
+          color = theme.colors.text, cursor_color = theme.colors.accent,
+          selection_color = color.opacity(theme.colors.accent, 0.35),
+          paint = [Fill(theme.colors.button)] ~ theme.glide,
+          focused = { paint = [Fill(color.lighter(theme.colors.button, 0.12)), Border(1px, theme.colors.accent)] },
+          on_change = fn(t) hotspot_pass_text = t end,
+          on_submit = fn(t) hotspot_start() end,
+        },
+        ControlButton { id = "network-hotspot-start", label = "Start", w = 92, asking = false, press = fn() hotspot_start() end },
+      },
+    end,
+    if shown and hotspot_problem_text != "" then
+      Text { id = "network-hotspot-problem", text = hotspot_problem_text, size = 12px, color = theme.colors.urgent ~ theme.glide,
+        max_width = pix(control_inner_w), min_width = 0px, shrink = 1 }
+    end,
+  }
+end
+
 --- The bars of a network row: four Wi-Fi bars, `bars` of them filled.
 component NetworkBars({id, bars, quiet})
   Box {
@@ -2098,6 +2261,7 @@ component ControlNetwork({})
         max_width = pix(control_inner_w), min_width = 0px, shrink = 1 }
     end,
     NetworkDetails {},
+    NetworkHotspot {},
   }
 end
 

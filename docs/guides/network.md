@@ -489,6 +489,59 @@ The record is written before the calls are sent, so a shell that ends in between
 refused is printed here; a real program shows it. Flight mode stays on when the user switches Wi-Fi on by hand meanwhile: that
 radio then stays as it is when flight mode goes off.
 
+## Hotspot
+
+The computer can share one Wi-Fi adapter as an access point with a password: `hotspot_ability(adapter)` tells whether it can, and
+`open_hotspot(adapter, {name, password, band}, cb)` starts it. `adapter` is the adapter's id (`""` for the first Wi-Fi adapter).
+`hotspot()` is the hotspot: the one that is on or starting, else the saved one, with `{id, adapter, name, band, on, starting}`.
+`close_hotspot(cb)` ends it; the saved connection stays. `hotspot_bands(adapter)` lists `Any`, `Ghz2` and `Ghz5` for the bands the
+adapter names.
+
+`hotspot_ability` gives `Able`, `EndsWifi(name)` (it can, but the adapter is on the Wi-Fi network `name`, which ends: one radio does one
+role), or `Unable(reason)` with the reason as one line. It reads only and sends nothing. Before the adapter and the permission are read
+it is `Unable`, never `Able`.
+
+`open_hotspot` checks before any call, in this order: the name is 1 to 32 bytes; the password is 8 to 63 characters (`""` keeps the
+password of the saved hotspot); the adapter is a Wi-Fi one that `hotspot_ability` allows (else `Unsupported` with the reason); the band
+is one of the adapter's; no hotspot runs on another adapter, and none is starting on this one. A second press while it starts is
+refused ("the hotspot is already starting"); a press while it is on changes the name or password and starts it again. The saved hotspot
+is one connection of this package, found by its id `Kachel hotspot`: it is updated and activated, or added and activated. A failure
+after NetworkManager accepted it is `issue()`; a first hotspot that failed is deleted again. `close_hotspot` while it starts cancels the
+open action: a call without an answer yet gets `Canceled`, and its late answer is undone.
+
+The password is an argument only: no state, problem, issue or print holds it. The permission to share is `wifi.share.protected`
+(`GetPermissions`): with `no`, the ability is `Unable`.
+
+```kachel check
+import "kachel/network"
+
+fn opened(r: Result[(), network.Problem])
+  match r
+    Ok(_) => print("the hotspot is up")
+    Err(p) => print("no hotspot: {p.text}")
+  end
+end
+
+pub fn main()
+  network.start()
+  match network.hotspot_ability("")
+    network.Able => network.open_hotspot("", {name = "Kachel", password = "a long secret", band = network.Any}, fn(r) opened(r) end)
+    network.EndsWifi(name) => print("this would end the Wi-Fi network {name}")
+    network.Unable(reason) => print("no hotspot: {reason}")
+  end
+end
+```
+
+**Without `--headless` this program really opens a hotspot on the first Wi-Fi adapter.**
+
+The sample bar's Wi-Fi page has a "Hotspot" row at its end, for the chosen Wi-Fi adapter: Open shows the name and the password field
+(a secret field), and Start. "Ends the connection to NAME" shows above Start when it ends a network; a reason shows in place of the
+button when the adapter cannot. The row is hidden while the adapter does not report its capabilities.
+
+Not checked on real hardware: a phone that joins the hotspot, the RSN or WPA settings of a real adapter, and the sharing (dnsmasq and
+the firewall) on a real machine. The golden cases are `run/network_hotspot` (a fake NetworkManager with the hotspot, the reasons, a
+sharing failure and a close) and `inspect/bar_hotspot` (the row).
+
 ## What it does not do
 
 - It does not ask for a password by itself: NetworkManager asks its secret agent, and only a program with `on_question` answers

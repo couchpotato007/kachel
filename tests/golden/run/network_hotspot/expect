@@ -1,0 +1,36 @@
+# The hotspot (#328, ADR 0121) on a fake NetworkManager: `wlan0` has the saved hotspot `Kachel`, `wlan1` is a client of `Home`,
+# `wlan2` has no access point capability. The permission is read after 500 ms, so the first ability is unread.
+# Until the permission is read the ability is `Unable` (never `Able`): the reason says so.
+stdout . [0].what = "ability"
+stdout . [0].result = "unable: the permissions are not read yet"
+# Read: the adapter can share, and it does not end a network.
+stdout . [1].result = "able"
+# The bands of the adapter: any, 2.4 GHz and 5 GHz (its capabilities name both).
+stdout . [2].result = "any 2.4 5 "
+# The saved hotspot is not a known Wi-Fi network: it is `Kachel`, off, with no start.
+stdout . [3].result = "Kachel on false starting false"
+# A client of `Home` on `wlan1`: the ability names the network that ends.
+stdout . [4].result = "ends Home"
+# `wlan2` has no access point capability: the reason is one line.
+stdout . [5].result = "unable: the adapter cannot be an access point"
+# Opened again with the kept password: an update of the saved hotspot and its activation, then the work is starting.
+stdout . [6].result = "ok"
+# On: the hotspot is on, and the link is the client `Home`: a running hotspot is not a connected Wi-Fi.
+stdout . [7].result = "Kachel on true starting false"
+stdout . [8].result = "wifi Home"
+# One hotspot at a time: `wlan1` is refused while `wlan0` runs it.
+stdout . [9].result = "err the hotspot runs on wlan0: close it first"
+# Closing ends it; a second close has nothing to end.
+stdout . [10].result = "ok"
+stdout . [11].result = "err no hotspot runs"
+# Checks before any call: the password needs 8 to 63 characters, the name is not empty.
+stdout . [12].result = "err the password needs 8 to 63 characters"
+stdout . [13].result = "err the name is empty"
+# A new hotspot with a password: an update, then activation. A second press while it starts is refused.
+stdout . [14].result = "ok"
+stdout . [15].result = "err the hotspot is already starting"
+# Sharing failed (reason 18): the failure is the issue of the adapter, with its text.
+stdout . [16].result = "Kachel /org/freedesktop/NetworkManager/Devices/2 sharing the connection failed"
+# The radio: switched off, and blocked by a switch, each is its reason.
+stdout . [17].result = "unable: Wi-Fi is switched off"
+stdout . [18].result = "unable: Wi-Fi is blocked by a switch"

@@ -616,6 +616,7 @@ pub const PACKAGES: &[StdPackage] = &[
             ("address.kl", include_str!("../kachel/network/address.kl")),
             ("profile.kl", include_str!("../kachel/network/profile.kl")),
             ("trial.kl", include_str!("../kachel/network/trial.kl")),
+            ("hotspot.kl", include_str!("../kachel/network/hotspot.kl")),
         ],
     },
     StdPackage { path: "kachel/icons", files: &[("icons.kl", include_str!("../kachel/icons/icons.kl"))] },

@@ -1,0 +1,13 @@
+# The hotspot row of the bar's network page (#328, ADR 0121). Before the permission is read the row is hidden-free but its ability is
+# unread; after 600 ms it shows "off" and the Open button. Start takes the form away; the fake activates the hotspot (starting, then on,
+# with Close). Close takes it down again. The typed password is a secret field (dots), and it is cleared when the form is opened again.
+step:f_state_off . matches[0].text = "off"
+step:f_open_off . matches[0].text = "Open"
+# The password is shown as dots only: 13 characters typed, 13 dots.
+step:f_pass_typed . matches[0].text = "•••••••••••••"
+# Start closes the form at once.
+step:f_form_gone . matches = []
+# The start is under way (the device never comes up in this fake): the state says "starting", and Close is there.
+step:f_state_starting . matches[0].text = "starting Kachel"
+step:f_close_on . matches[0].text = "Close"
+step:f_state_closed . matches[0].text = "off"
