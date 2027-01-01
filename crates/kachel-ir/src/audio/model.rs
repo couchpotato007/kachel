@@ -4,7 +4,8 @@
 //! Volumes: a volume is the number that `wpctl get-volume` shows. WirePlumber's mixer (`modules/module-mixer-api.c`, the
 //! `SCALE_CUBIC` that `wpctl` selects, `src/tools/wpctl.c`) reports `cbrt` of the first channel of `channelVolumes`, and of the
 //! `volume` property when there are no channel volumes; a node without a `volume` is at 1.0. So a volume is the cube root of
-//! the linear value, with the first channel taken, and it is not limited above (a linear 2.744 shows as 1.4).
+//! the linear value, with the loudest channel taken (ADR 0113, #330: a balance to the right leaves the first channel silent),
+//! and it is not limited above (a linear 2.744 shows as 1.4).
 //!
 //! Streams that listen (`listens`): a monitor stream, which records what a sink plays (`stream.monitor = true`, documented in
 //! `pipewire/keys.h`), or a capture of a sink (`stream.capture.sink = true`, the same header). No other property is taken as a sign.
@@ -16,6 +17,8 @@ use super::pod;
 
 /// How long a set value is shown after it was sent, when PipeWire has not reported it: 500 ms after the send.
 pub const WANT_TIMEOUT: Duration = Duration::from_millis(500);
+/// How long a profile is shown after it was sent: a headset needs seconds to change its codec (ADR 0113, #330).
+pub const PROFILE_TIMEOUT: Duration = Duration::from_secs(5);
 /// A volume that PipeWire reports this close to a set value is that value (it is the value that was set).
 const VOLUME_EPSILON: f64 = 0.001;
 
@@ -35,13 +38,34 @@ pub enum Want {
         input: bool,
         name: String,
     },
+    /// The active profile of a card (its id, which is the id of its device).
+    Profile {
+        card: u32,
+        profile: u32,
+    },
+    /// The port of a device (the id of the device in the listing): the route of the port on its card.
+    Port {
+        device: u32,
+        port: u32,
+    },
+    /// The balance of a device (-1.0 left, 0.0 even, 1.0 right), set on its channel volumes.
+    Balance {
+        device: u32,
+        balance: f64,
+    },
+    /// The device of a stream: a listed device, or None to follow the default again (ADR 0113, #330).
+    StreamDevice {
+        stream: u32,
+        device: Option<u32>,
+    },
 }
 
-/// A wanted value with the time it was sent; `None` while it waits to be sent.
+/// A wanted value with the time it was sent; `None` while it waits to be sent. It is shown for `limit` after the send.
 #[derive(Debug, Clone, PartialEq)]
 struct Wanted<T> {
     value: T,
     sent: Option<Instant>,
+    limit: Duration,
 }
 
 impl Wanted<String> {
@@ -63,7 +87,7 @@ impl<T: Clone> Wanted<T> {
 
     /// Whether the value was sent [`WANT_TIMEOUT`] ago or more.
     fn expired(&self, now: Instant) -> bool {
-        self.sent.is_some_and(|sent| now >= sent + WANT_TIMEOUT)
+        self.sent.is_some_and(|sent| now >= sent + self.limit)
     }
 }
 
@@ -85,7 +109,7 @@ pub struct Card {
     pub name: String,
     /// `device.description`, else `device.nick`, else `name`.
     pub title: String,
-    /// The index of the active profile; None when the card has none (it is off).
+    /// The index of the active profile (off is an ordinary profile, with its index); None until PipeWire has said which one it is.
     pub profile: Option<u32>,
     pub profiles: Vec<Profile>,
 }
@@ -97,6 +121,28 @@ pub struct Profile {
     pub name: String,
     pub title: String,
     pub available: bool,
+}
+
+/// A route that a device can take (its EnumRoute parameter), as the model keeps it until it builds a port of it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EnumRoute {
+    pub index: u32,
+    pub name: String,
+    pub title: String,
+    /// True for an output route, false for an input one.
+    pub output: bool,
+    pub plug: Plug,
+    /// The card profile devices that the route belongs to.
+    pub devices: Vec<u32>,
+    /// The profiles the route is for; None when it is for every profile.
+    pub profiles: Option<Vec<u32>>,
+}
+
+/// A device's current route (its Route parameter): the index, and the card profile device it is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CurrentRoute {
+    pub index: u32,
+    pub device: u32,
 }
 
 /// The plug state of a port, as PipeWire says it.
@@ -281,8 +327,20 @@ pub enum Event {
     Client { id: u32, props: Vec<(String, String)> },
     /// A node's `Props` parameter, as the POD bytes that PipeWire gives.
     Props { id: u32, pod: Vec<u8> },
-    /// A Route of a device (`index` is the route's index, `profile_device` the card profile device it belongs to).
-    Route { device: u32, index: u32, profile_device: u32 },
+    /// The info of a device (a card): its properties. Sent again when they change.
+    DeviceInfo { id: u32, props: Vec<(String, String)> },
+    /// A link between two nodes (its global): the output node and the input node.
+    Link { id: u32, output: u32, input: u32 },
+    /// A `target.object` or `target.node` of a stream (a metadata subject other than the global one); None when it is removed.
+    Target { subject: u32, key: String, value: Option<String> },
+    /// The whole list of a device's profiles (its EnumProfile parameter); an empty list is a card without profiles.
+    Profiles { device: u32, profiles: Vec<Profile> },
+    /// The active profile of a device (its Profile parameter); None when PipeWire has none.
+    ActiveProfile { device: u32, index: Option<u32> },
+    /// The whole list of a device's routes (its EnumRoute parameter).
+    EnumRoutes { device: u32, routes: Vec<EnumRoute> },
+    /// The whole list of a device's current routes (its Route parameter); empty for a card that is off.
+    Routes { device: u32, routes: Vec<CurrentRoute> },
     /// A node went away (or a device, whose routes go with it).
     Removed { id: u32 },
     /// A key of the `default` metadata: `default.audio.sink` or `default.audio.source`, with the JSON value `{"name": ...}`, or
@@ -297,6 +355,8 @@ struct Params {
     volume: Option<f32>,
     /// Never empty when it is set: an empty array counts as absent.
     channel_volumes: Option<Vec<f32>>,
+    /// The channel of each channel volume, as `SPA_AUDIO_CHANNEL_*`; never empty when it is set.
+    channel_map: Option<Vec<u32>>,
     muted: Option<bool>,
 }
 
@@ -319,10 +379,33 @@ pub struct Model {
     mutes: BTreeMap<u32, Wanted<bool>>,
     want_sink: Option<Wanted<String>>,
     want_source: Option<Wanted<String>>,
-    /// Per node: the channel factors (channel / first channel) of its last non-zero first channel, for a balance at zero.
+    /// Per card: the profile that was set, shown until PipeWire reports it (at most [`PROFILE_TIMEOUT`] after the send).
+    profiles: BTreeMap<u32, Wanted<u32>>,
+    /// Per device node: the port that was set, shown until the route is reported (at most [`WANT_TIMEOUT`] after the send).
+    ports: BTreeMap<u32, Wanted<u32>>,
+    /// Per device: the balance that was set, shown until its channels report it (at most [`WANT_TIMEOUT`] after the send).
+    balances: BTreeMap<u32, Wanted<f64>>,
+    /// Per stream: the device that was set, shown until the links say so (at most [`WANT_TIMEOUT`] after the send).
+    stream_devices: BTreeMap<u32, Wanted<Option<u32>>>,
+    /// Per link (its global id): the output node and the input node.
+    links: BTreeMap<u32, (u32, u32)>,
+    /// Per stream (the subject of the metadata): its `target.object` and `target.node` values that are set.
+    targets: BTreeMap<u32, BTreeMap<String, String>>,
+    /// Per node: the channel factors (channel / loudest channel) of its last non-zero loudest channel, for a balance at zero.
     factors: BTreeMap<u32, Vec<f64>>,
-    /// Per device (its `device.id`) and profile device: the index of its Route, for the set of a volume.
-    routes: BTreeMap<(u32, u32), u32>,
+    /// Per device (a card, its global id): what its parameters say.
+    devices: BTreeMap<u32, DeviceState>,
+}
+
+/// What the events say about one device: its properties, profiles, active profile, routes and current routes.
+#[derive(Debug, Clone, PartialEq, Default)]
+struct DeviceState {
+    props: Option<BTreeMap<String, String>>,
+    /// The profiles, once their list came: a device with a list is a card.
+    profiles: Option<Vec<Profile>>,
+    active: Option<u32>,
+    enum_routes: Vec<EnumRoute>,
+    routes: Vec<CurrentRoute>,
 }
 
 /// The largest linear value of one channel: a volume of 1.5 cubed.
@@ -359,13 +442,21 @@ impl Model {
                     if incoming.channel_volumes.is_some() {
                         stored.channel_volumes = incoming.channel_volumes.clone();
                     }
+                    if incoming.channel_map.is_some() {
+                        stored.channel_map = incoming.channel_map.clone();
+                    }
                     if incoming.muted.is_some() {
                         stored.muted = incoming.muted;
                     }
                     let merged = stored.clone();
+                    if let (Some(wanted), Some(balance)) = (self.balances.get(&id), balance_now(&merged, None)) {
+                        if wanted.sent.is_some() && (balance - wanted.value).abs() < VOLUME_EPSILON {
+                            self.balances.remove(&id);
+                        }
+                    }
                     // A wanted volume ends only with an object that tells it: its channels, or a volume while no channels are known.
                     let reported = match (&incoming.channel_volumes, &merged.channel_volumes, incoming.volume) {
-                        (Some(channels), _, _) => Some(volume_of(channels[0])),
+                        (Some(channels), _, _) => loudest_of(channels).map(volume_of),
                         (None, None, Some(volume)) => Some(volume_of(volume)),
                         _ => None,
                     };
@@ -379,25 +470,80 @@ impl Model {
                             self.mutes.remove(&id);
                         }
                     }
-                    if let Some(&first) =
-                        incoming.channel_volumes.as_ref().and_then(|c| c.first()).filter(|&&f| f > 0.0)
+                    if let Some(loudest) = incoming.channel_volumes.as_deref().and_then(loudest_of).filter(|&f| f > 0.0)
                     {
                         let channels = incoming.channel_volumes.as_deref().unwrap_or_default();
-                        let factors = channels.iter().map(|&c| f64::from(c) / f64::from(first)).collect();
+                        let factors = channels.iter().map(|&c| f64::from(c) / f64::from(loudest)).collect();
                         self.factors.insert(id, factors);
                     }
                 }
             }
-            Event::Route { device, index, profile_device } => {
-                self.routes.insert((device, profile_device), index);
+            Event::DeviceInfo { id, props } => {
+                self.devices.entry(id).or_default().props = Some(props.into_iter().collect());
+            }
+            Event::Profiles { device, profiles } => {
+                self.devices.entry(device).or_default().profiles = Some(profiles);
+            }
+            Event::ActiveProfile { device, index } => {
+                self.devices.entry(device).or_default().active = index;
+                // A profile that was set ends when PipeWire reports it; an older report is not the answer.
+                if self.profiles.get(&device).is_some_and(|w| w.sent.is_some() && index == Some(w.value)) {
+                    self.profiles.remove(&device);
+                }
+            }
+            Event::EnumRoutes { device, routes } => {
+                self.devices.entry(device).or_default().enum_routes = routes;
+            }
+            Event::Routes { device, routes } => {
+                // A port that was set ends when its route is reported on its card.
+                let reported: Vec<u32> = self
+                    .ports
+                    .iter()
+                    .filter(|(node, w)| {
+                        w.sent.is_some()
+                            && self.card_and_profile_of(**node).is_some_and(|(card, profile)| {
+                                card == device && routes.iter().any(|r| r.device == profile && r.index == w.value)
+                            })
+                    })
+                    .map(|(&node, _)| node)
+                    .collect();
+                for node in reported {
+                    self.ports.remove(&node);
+                }
+                self.devices.entry(device).or_default().routes = routes;
+            }
+            Event::Link { id, output, input } => {
+                self.links.insert(id, (output, input));
+                self.end_stream_devices();
+            }
+            Event::Target { subject, key, value } => {
+                let entry = self.targets.entry(subject).or_default();
+                match value {
+                    Some(value) => {
+                        entry.insert(key, value);
+                    }
+                    None => {
+                        entry.remove(&key);
+                    }
+                }
+                if entry.is_empty() {
+                    self.targets.remove(&subject);
+                }
+                self.end_stream_devices();
             }
             Event::Removed { id } => {
                 self.nodes.remove(&id);
                 self.clients.remove(&id);
                 self.volumes.remove(&id);
                 self.mutes.remove(&id);
+                self.profiles.remove(&id);
+                self.ports.remove(&id);
+                self.balances.remove(&id);
+                self.stream_devices.remove(&id);
+                self.links.remove(&id);
+                self.targets.remove(&id);
                 self.factors.remove(&id);
-                self.routes.retain(|&(device, _), _| device != id);
+                self.devices.remove(&id);
             }
             Event::Default { key, value } => {
                 let name = value.as_deref().and_then(default_name);
@@ -424,14 +570,43 @@ impl Model {
     pub fn want(&mut self, want: Want) {
         match want {
             Want::Volume { id, volume } => {
-                self.volumes.insert(id, Wanted { value: volume, sent: None });
+                self.volumes.insert(id, Wanted { value: volume, sent: None, limit: WANT_TIMEOUT });
             }
             Want::Mute { id, muted } => {
-                self.mutes.insert(id, Wanted { value: muted, sent: None });
+                self.mutes.insert(id, Wanted { value: muted, sent: None, limit: WANT_TIMEOUT });
             }
             Want::Default { input, name } => {
                 let slot = if input { &mut self.want_source } else { &mut self.want_sink };
-                *slot = Some(Wanted { value: name, sent: None });
+                *slot = Some(Wanted { value: name, sent: None, limit: WANT_TIMEOUT });
+            }
+            Want::Profile { card, profile } => {
+                self.profiles.insert(card, Wanted { value: profile, sent: None, limit: PROFILE_TIMEOUT });
+            }
+            Want::Port { device, port } => {
+                self.ports.insert(device, Wanted { value: port, sent: None, limit: WANT_TIMEOUT });
+            }
+            Want::Balance { device, balance } => {
+                let balance = balance.clamp(-1.0, 1.0);
+                let params = self.nodes.get(&device).and_then(|n| n.params.as_ref());
+                let at_zero = params
+                    .and_then(|p| p.channel_volumes.as_deref())
+                    .and_then(loudest_of)
+                    .is_some_and(|loudest| loudest == 0.0);
+                let map = params.and_then(|p| p.channel_map.clone());
+                match map {
+                    // At volume zero nothing is sent: the balance is the remembered factors, shown and kept for the next volume.
+                    Some(map) if at_zero => {
+                        self.balances.remove(&device);
+                        let ones = vec![1.0; map.len()];
+                        self.factors.insert(device, apply_balance(&map, &ones, balance));
+                    }
+                    _ => {
+                        self.balances.insert(device, Wanted { value: balance, sent: None, limit: WANT_TIMEOUT });
+                    }
+                }
+            }
+            Want::StreamDevice { stream, device } => {
+                self.stream_devices.insert(stream, Wanted { value: device, sent: None, limit: WANT_TIMEOUT });
             }
         }
     }
@@ -444,6 +619,10 @@ impl Model {
         out.extend(self.mutes.iter().map(|(&id, w)| Want::Mute { id, muted: w.value }));
         out.extend(self.want_sink.iter().map(|w| Want::Default { input: false, name: w.value.clone() }));
         out.extend(self.want_source.iter().map(|w| Want::Default { input: true, name: w.value.clone() }));
+        out.extend(self.profiles.iter().map(|(&card, w)| Want::Profile { card, profile: w.value }));
+        out.extend(self.ports.iter().map(|(&device, w)| Want::Port { device, port: w.value }));
+        out.extend(self.balances.iter().map(|(&device, w)| Want::Balance { device, balance: w.value }));
+        out.extend(self.stream_devices.iter().map(|(&stream, w)| Want::StreamDevice { stream, device: w.value }));
         out
     }
 
@@ -468,6 +647,30 @@ impl Model {
                 .filter(|w| w.sent.is_none())
                 .map(|w| Want::Default { input: true, name: w.value.clone() }),
         );
+        out.extend(
+            self.profiles
+                .iter()
+                .filter(|(_, w)| w.sent.is_none())
+                .map(|(&card, w)| Want::Profile { card, profile: w.value }),
+        );
+        out.extend(
+            self.ports
+                .iter()
+                .filter(|(_, w)| w.sent.is_none())
+                .map(|(&device, w)| Want::Port { device, port: w.value }),
+        );
+        out.extend(
+            self.balances
+                .iter()
+                .filter(|(_, w)| w.sent.is_none())
+                .map(|(&device, w)| Want::Balance { device, balance: w.value }),
+        );
+        out.extend(
+            self.stream_devices
+                .iter()
+                .filter(|(_, w)| w.sent.is_none())
+                .map(|(&stream, w)| Want::StreamDevice { stream, device: w.value }),
+        );
         out
     }
 
@@ -490,6 +693,26 @@ impl Model {
                     stamp(w, w.value == *name, now);
                 }
             }
+            Want::Profile { card, profile } => {
+                if let Some(w) = self.profiles.get_mut(card) {
+                    stamp(w, w.value == *profile, now);
+                }
+            }
+            Want::Port { device, port } => {
+                if let Some(w) = self.ports.get_mut(device) {
+                    stamp(w, w.value == *port, now);
+                }
+            }
+            Want::Balance { device, balance } => {
+                if let Some(w) = self.balances.get_mut(device) {
+                    stamp(w, w.value == *balance, now);
+                }
+            }
+            Want::StreamDevice { stream, device } => {
+                if let Some(w) = self.stream_devices.get_mut(stream) {
+                    stamp(w, w.value == *device, now);
+                }
+            }
         }
     }
 
@@ -503,6 +726,10 @@ impl Model {
         if self.want_source.as_ref().is_some_and(|w| w.expired(now)) {
             self.want_source = None;
         }
+        self.profiles.retain(|_, w| !w.expired(now));
+        self.ports.retain(|_, w| !w.expired(now));
+        self.balances.retain(|_, w| !w.expired(now));
+        self.stream_devices.retain(|_, w| !w.expired(now));
     }
 
     /// When the first of the sent wanted values expires; `None` when no wanted value was sent.
@@ -513,7 +740,10 @@ impl Model {
             .map(|w| w.sent)
             .chain(self.mutes.values().map(|w| w.sent))
             .chain([self.want_sink.as_ref().and_then(|w| w.sent), self.want_source.as_ref().and_then(|w| w.sent)]);
-        sent.flatten().map(|sent| sent + WANT_TIMEOUT).min()
+        let limits = self.profiles.values().chain(self.ports.values()).filter_map(|w| Some(w.sent? + w.limit));
+        let limits = limits.chain(self.balances.values().filter_map(|w| Some(w.sent? + w.limit)));
+        let limits = limits.chain(self.stream_devices.values().filter_map(|w| Some(w.sent? + w.limit)));
+        sent.flatten().map(|sent| sent + WANT_TIMEOUT).chain(limits).min()
     }
 
     /// The `device.id` of a node: the device that its Route belongs to. `None` for a node without one.
@@ -522,18 +752,61 @@ impl Model {
         props.get("device.id")?.parse().ok()
     }
 
+    #[cfg(test)]
+    /// The linear channel values of a node with a balance (-1.0 left, 0.0 even, 1.0 right), limited to that range: the loudest
+    /// level stays, the side away from the balance is turned down (see [`apply_balance`]). `None` without a left and a right
+    /// channel.
+    pub fn balance_channels(&self, id: u32, balance: f64) -> Option<Vec<f32>> {
+        let params = self.nodes.get(&id)?.params.as_ref()?;
+        let map = params.channel_map.as_deref()?;
+        let volumes: Vec<f64> = params.channel_volumes.as_deref()?.iter().map(|&v| f64::from(v)).collect();
+        balance_of_channels(map, &volumes)?;
+        let balance = balance.clamp(-1.0, 1.0);
+        Some(apply_balance(map, &volumes, balance).into_iter().map(|c| c as f32).collect())
+    }
+
+    /// The channel values of a node that the wanted values give (the balance and the volume, each as wanted or, when none is
+    /// wanted, as it is now): one set of channels for both. At volume zero the remembered factors are the shape.
+    pub fn target_channels(&self, id: u32) -> Option<Vec<f32>> {
+        let params = self.nodes.get(&id)?.params.as_ref()?;
+        let map = params.channel_map.as_deref()?;
+        let current = params.channel_volumes.as_deref()?;
+        let shape: Vec<f64> = if loudest_of(current)? > 0.0 {
+            current.iter().map(|&v| f64::from(v)).collect()
+        } else {
+            self.factors.get(&id).filter(|f| f.len() == map.len()).cloned().unwrap_or_else(|| vec![1.0; map.len()])
+        };
+        let balanced = match self.balances.get(&id) {
+            Some(wanted) => apply_balance(map, &shape, wanted.value.clamp(-1.0, 1.0)),
+            None => shape,
+        };
+        let loudest = balanced.iter().copied().fold(0.0, f64::max);
+        let channels = match self.volumes.get(&id) {
+            Some(wanted) => {
+                let target = wanted.value * wanted.value * wanted.value;
+                balanced
+                    .iter()
+                    .map(|&c| if loudest > 0.0 { c * target / loudest } else { target })
+                    .collect::<Vec<f64>>()
+            }
+            None => balanced,
+        };
+        Some(channels.iter().map(|&c| c.clamp(0.0, MAX_LINEAR) as f32).collect())
+    }
+
+    #[cfg(test)]
     /// The linear channel values that give a volume of `target` (linear) for a node: the balance of its channels is kept
-    /// (each channel times target over the first channel), and each channel is limited to [`MAX_LINEAR`]. At a first channel
-    /// of zero the factors of its last non-zero first channel are used, or every channel gets the target.
+    /// (each channel times target over the loudest channel), and each channel is limited to [`MAX_LINEAR`]. At a loudest
+    /// channel of zero the factors of its last non-zero loudest channel are used, or every channel gets the target.
     pub fn balanced_channels(&self, id: u32, target: f64) -> Option<Vec<f32>> {
         let channels = self.nodes.get(&id)?.params.as_ref()?.channel_volumes.as_ref()?;
         let count = channels.len();
         if count == 0 {
             return None;
         }
-        let first = f64::from(channels[0]);
-        let factors: Vec<f64> = if first > 0.0 {
-            channels.iter().map(|&c| f64::from(c) / first).collect()
+        let loudest = f64::from(loudest_of(channels)?);
+        let factors: Vec<f64> = if loudest > 0.0 {
+            channels.iter().map(|&c| f64::from(c) / loudest).collect()
         } else {
             self.factors.get(&id).filter(|f| f.len() == count).cloned().unwrap_or_else(|| vec![1.0; count])
         };
@@ -546,13 +819,147 @@ impl Model {
         props.get("card.profile.device")?.parse().ok()
     }
 
+    /// The card of a node (its `device.id`) and its card profile device: where its port is set. `None` without either.
+    pub fn card_and_profile_of(&self, node: u32) -> Option<(u32, u32)> {
+        Some((self.device_of(node)?, self.profile_device_of(node)?))
+    }
+
     /// The Route that a node's volume is set on, as `(device, index)`: the node's device and its route for the node's card
     /// profile device. `None` when the node has no device or no Route for its profile device.
     pub fn route_of(&self, id: u32) -> Option<(u32, u32)> {
         let device = self.device_of(id)?;
         let props = self.nodes.get(&id)?.props.as_ref()?;
         let profile: u32 = props.get("card.profile.device")?.parse().ok()?;
-        self.routes.get(&(device, profile)).map(|&index| (device, index))
+        let current = self.devices.get(&device)?.routes.iter().find(|r| r.device == profile)?;
+        Some((device, current.index))
+    }
+
+    /// The cards: the devices of the class `Audio/Device` whose profiles came, by title then id. A profile that was set and is
+    /// still shown is the active one.
+    fn cards(&self, now: Instant) -> Vec<Card> {
+        let mut cards: Vec<Card> = self
+            .devices
+            .iter()
+            .filter_map(|(&id, state)| {
+                let props = state.props.as_ref()?;
+                if props.get("media.class").map(String::as_str) != Some("Audio/Device") {
+                    return None;
+                }
+                let name = props.get("device.name").cloned().unwrap_or_default();
+                let title = ["device.description", "device.nick"]
+                    .iter()
+                    .find_map(|key| props.get(*key).filter(|value| !value.is_empty()).cloned())
+                    .unwrap_or_else(|| name.clone());
+                let profile = self.profiles.get(&id).and_then(|w| w.shown(now)).or(state.active);
+                Some(Card { id, name, title, profile, profiles: state.profiles.clone()? })
+            })
+            .collect();
+        cards.sort_by(|a, b| a.title.cmp(&b.title).then(a.id.cmp(&b.id)));
+        cards
+    }
+
+    /// The ports of a card's profile device `profile`, for an output or an input: the routes of the card that belong to that
+    /// device and to its active profile (a route without profiles counts for every one). `chosen` is the Route of that device,
+    /// or the port that was set and is still shown (`shown`).
+    fn ports_on(&self, card: u32, profile: u32, output: bool, shown: Option<u32>) -> Vec<Port> {
+        let Some(state) = self.devices.get(&card) else {
+            return Vec::new();
+        };
+        state
+            .enum_routes
+            .iter()
+            .filter(|route| route.output == output && route.devices.contains(&profile))
+            .filter(|route| {
+                route.profiles.as_ref().is_none_or(|profiles| state.active.is_some_and(|a| profiles.contains(&a)))
+            })
+            .map(|route| Port {
+                index: route.index,
+                name: route.name.clone(),
+                title: route.title.clone(),
+                plug: route.plug,
+                chosen: match shown {
+                    Some(index) => route.index == index,
+                    None => {
+                        state.routes.iter().any(|current| current.device == profile && current.index == route.index)
+                    }
+                },
+            })
+            .collect()
+    }
+
+    /// Whether a stream has a target object or node of its own (`-1` and an empty value are none): it does not follow the default.
+    fn has_target(&self, stream: u32) -> bool {
+        self.targets.get(&stream).is_some_and(|keys| {
+            ["target.object", "target.node"]
+                .iter()
+                .any(|key| keys.get(*key).is_some_and(|value| !value.is_empty() && value != "-1"))
+        })
+    }
+
+    /// Whether a node is a stream that records (its class is `Stream/Input/Audio`).
+    fn is_recording(&self, stream: u32) -> bool {
+        self.nodes
+            .get(&stream)
+            .and_then(|n| n.props.as_ref()?.get("media.class"))
+            .is_some_and(|c| c == "Stream/Input/Audio")
+    }
+
+    /// Whether a node is a listed device: one of the device classes, with its parameters.
+    fn is_listed_device(&self, id: u32) -> bool {
+        self.nodes.get(&id).is_some_and(|n| {
+            n.params.is_some()
+                && n.props.as_ref().and_then(|p| p.get("media.class")).is_some_and(|c| {
+                    matches!(c.as_str(), "Audio/Sink" | "Audio/Duplex" | "Audio/Source" | "Audio/Source/Virtual")
+                })
+        })
+    }
+
+    /// The listed device that the links of a stream say it is on: the node at its link's input when it plays, at its link's
+    /// output when it records.
+    fn link_device(&self, stream: u32, recording: bool) -> Option<u32> {
+        self.linked_devices(stream, recording).next()
+    }
+
+    /// The listed devices that the links of a stream name, in the order of the links.
+    fn linked_devices(&self, stream: u32, recording: bool) -> impl Iterator<Item = u32> + '_ {
+        self.links
+            .values()
+            .filter_map(move |&(output, input)| {
+                if recording && input == stream {
+                    Some(output)
+                } else if !recording && output == stream {
+                    Some(input)
+                } else {
+                    None
+                }
+            })
+            .filter(|&node| self.is_listed_device(node))
+    }
+
+    /// The object serial of a device, which a stream's target object is set to.
+    pub fn serial_of(&self, device: u32) -> Option<u32> {
+        self.nodes.get(&device)?.props.as_ref()?.get("object.serial")?.parse().ok()
+    }
+
+    /// Whether the links (or, for the default, the targets) show a stream's device set.
+    fn stream_reported(&self, stream: u32, device: Option<u32>) -> bool {
+        match device {
+            Some(device) => self.linked_devices(stream, self.is_recording(stream)).any(|linked| linked == device),
+            None => !self.has_target(stream),
+        }
+    }
+
+    /// Ends the wanted devices of the streams that the links or the targets now show.
+    fn end_stream_devices(&mut self) {
+        let done: Vec<u32> = self
+            .stream_devices
+            .iter()
+            .filter(|(&stream, w)| w.sent.is_some() && self.stream_reported(stream, w.value))
+            .map(|(&stream, _)| stream)
+            .collect();
+        for stream in done {
+            self.stream_devices.remove(&stream);
+        }
     }
 
     /// The listing as it is at `now`: a wanted value that is still shown replaces the one that PipeWire reports.
@@ -588,7 +995,11 @@ impl Model {
                         muted,
                         card: None,
                         ports: Vec::new(),
-                        balance: None,
+                        balance: self
+                            .balances
+                            .get(&id)
+                            .and_then(|w| w.shown(now))
+                            .or_else(|| balance_now(params, self.factors.get(&id))),
                     });
                 }
                 Some(class @ ("Stream/Output/Audio" | "Stream/Input/Audio")) => {
@@ -596,6 +1007,8 @@ impl Model {
                     let own =
                         |key: &str| get(key).or_else(|| client?.get(key).filter(|value| !value.is_empty()).cloned());
                     let flag = |key: &str| props.get(key).is_some_and(|value| value == "true");
+                    let recording = class == "Stream/Input/Audio";
+                    let wanted_device = self.stream_devices.get(&id).and_then(|w| w.shown(now));
                     streams.push(Stream {
                         id,
                         app: own("application.name").or_else(|| get("node.name")).unwrap_or_default(),
@@ -606,15 +1019,31 @@ impl Model {
                         muted,
                         recording: class == "Stream/Input/Audio",
                         listens: flag("stream.monitor") || flag("stream.capture.sink"),
-                        device: None,
-                        follows: true,
+                        device: wanted_device.flatten().or_else(|| self.link_device(id, recording)),
+                        follows: match wanted_device {
+                            Some(Some(_)) => false,
+                            Some(None) => true,
+                            None => !self.has_target(id),
+                        },
                     });
                 }
                 _ => {}
             }
         }
+        let cards = self.cards(now);
+        for device in &mut devices {
+            // The card of a node is its `device.id`, when that is a listed card; its ports are on the card profile device.
+            let Some(card) = self.device_of(device.id).filter(|card| cards.iter().any(|c| c.id == *card)) else {
+                continue;
+            };
+            device.card = Some(card);
+            if let Some(profile) = self.profile_device_of(device.id) {
+                let shown = self.ports.get(&device.id).and_then(|w| w.shown(now));
+                device.ports = self.ports_on(card, profile, !device.input, shown);
+            }
+        }
         devices.sort_by(|a, b| a.title.cmp(&b.title).then(a.id.cmp(&b.id)));
-        Listing { connected: self.connected, devices, streams, cards: Vec::new() }
+        Listing { connected: self.connected, devices, streams, cards }
     }
 }
 
@@ -633,12 +1062,98 @@ fn stamp<T>(wanted: &mut Wanted<T>, sent_value: bool, now: Instant) {
     }
 }
 
-/// The volume of a node in the listing's numbers: its first channel, else its `volume`, else 1.
+/// The volume of a node in the listing's numbers: its loudest channel, else its `volume`, else 1.
 fn node_volume(params: &Params) -> f64 {
-    match params.channel_volumes.as_ref().and_then(|c| c.first()) {
-        Some(&first) => volume_of(first),
+    match params.channel_volumes.as_deref().and_then(loudest_of) {
+        Some(loudest) => volume_of(loudest),
         None => volume_of(params.volume.unwrap_or(1.0)),
     }
+}
+
+/// Which side of a balance a channel is on: `Some(true)` for the left, `Some(false)` for the right, `None` for no side.
+fn side_of(channel: u32) -> Option<bool> {
+    if pod::LEFT_CHANNELS.contains(&channel) {
+        Some(true)
+    } else if pod::RIGHT_CHANNELS.contains(&channel) {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+/// The balance (-1.0 left, 0.0 even, 1.0 right) of channel values (linear) with their channel map. Each side is the cube root of
+/// its loudest channel: the quieter side is the one away from the balance, as a ratio. `None` without a channel of each side.
+fn balance_of_channels(map: &[u32], values: &[f64]) -> Option<f64> {
+    let side_max = |left: bool| {
+        map.iter().zip(values).filter(|(&c, _)| side_of(c) == Some(left)).map(|(_, &v)| v).reduce(f64::max)
+    };
+    let left = side_max(true)?.cbrt();
+    let right = side_max(false)?.cbrt();
+    Some(if right > left {
+        1.0 - left / right
+    } else if left > right {
+        right / left - 1.0
+    } else {
+        0.0
+    })
+}
+
+/// The channel values of a balance `balance` (already limited to -1.0..1.0) on channel values with their channel map: the side
+/// away from the balance is turned down to `(1 - |balance|)` cubed of the loudest channel (its level in linear values), the
+/// other side is at the loudest level. The channels of a side keep their ratio; a silent side gets the level on every channel.
+/// The channels of no side stay as they are.
+fn apply_balance(map: &[u32], values: &[f64], balance: f64) -> Vec<f64> {
+    let loudest = values.iter().copied().fold(0.0, f64::max);
+    let level = |left: bool| {
+        if left {
+            if balance > 0.0 {
+                loudest * (1.0 - balance).powi(3)
+            } else {
+                loudest
+            }
+        } else if balance < 0.0 {
+            loudest * (1.0 + balance).powi(3)
+        } else {
+            loudest
+        }
+    };
+    let side_max = |left: bool| {
+        map.iter().zip(values).filter(|(&c, _)| side_of(c) == Some(left)).map(|(_, &v)| v).fold(0.0, f64::max)
+    };
+    let (left_max, right_max) = (side_max(true), side_max(false));
+    map.iter()
+        .zip(values)
+        .map(|(&channel, &value)| match side_of(channel) {
+            Some(left) => {
+                let (max, target) = if left { (left_max, level(true)) } else { (right_max, level(false)) };
+                if max > 0.0 {
+                    value * target / max
+                } else {
+                    target
+                }
+            }
+            None => value,
+        })
+        .collect()
+}
+
+/// The balance that a node's channels show now: from its channel volumes, or at volume zero from the remembered factors (none:
+/// even).
+fn balance_now(params: &Params, factors: Option<&Vec<f64>>) -> Option<f64> {
+    let map = params.channel_map.as_deref()?;
+    let volumes = params.channel_volumes.as_deref()?;
+    if loudest_of(volumes)? > 0.0 {
+        let values: Vec<f64> = volumes.iter().map(|&v| f64::from(v)).collect();
+        balance_of_channels(map, &values)
+    } else {
+        let values = factors.filter(|f| f.len() == map.len()).cloned().unwrap_or_else(|| vec![1.0; map.len()]);
+        balance_of_channels(map, &values)
+    }
+}
+
+/// The loudest of some channel values (linear); `None` for no channels.
+fn loudest_of(channels: &[f32]) -> Option<f32> {
+    channels.iter().copied().reduce(f32::max)
 }
 
 /// The parameters of a node from its `Props` POD; `None` when the bytes are not a Props object.
@@ -653,6 +1168,7 @@ fn parse_params(bytes: &[u8]) -> Option<Params> {
         match prop.key {
             pod::PROP_VOLUME => params.volume = pod::float(prop.value),
             pod::PROP_CHANNEL_VOLUMES => params.channel_volumes = pod::floats(prop.value).filter(|c| !c.is_empty()),
+            pod::PROP_CHANNEL_MAP => params.channel_map = pod::ids(prop.value).filter(|c| !c.is_empty()),
             pod::PROP_MUTE => params.muted = pod::bool(prop.value),
             _ => {}
         }
@@ -663,7 +1179,7 @@ fn parse_params(bytes: &[u8]) -> Option<Params> {
 impl Params {
     /// Whether the object had none of the fields.
     fn is_empty(&self) -> bool {
-        self.volume.is_none() && self.channel_volumes.is_none() && self.muted.is_none()
+        self.volume.is_none() && self.channel_volumes.is_none() && self.channel_map.is_none() && self.muted.is_none()
     }
 }
 
@@ -1245,7 +1761,7 @@ mod tests {
         connected_with(vec![
             node(32, SINK, &[("node.name", "speakers"), ("device.id", "7"), ("card.profile.device", "3")]),
             props_event(32, Some(1.0), None, None),
-            Event::Route { device: 7, index: 5, profile_device: 3 },
+            Event::Routes { device: 7, routes: vec![CurrentRoute { index: 5, device: 3 }] },
         ])
     }
 
@@ -1255,21 +1771,22 @@ mod tests {
     }
 
     #[test]
-    fn a_later_route_for_the_same_profile_device_replaces_the_index() {
+    fn a_later_list_of_routes_replaces_the_one_before() {
         let mut model = routed();
-        model.apply(Event::Route { device: 7, index: 9, profile_device: 3 });
+        model.apply(Event::Routes { device: 7, routes: vec![CurrentRoute { index: 9, device: 3 }] });
         assert_eq!(model.route_of(32), Some((7, 9)));
     }
 
     #[test]
     fn no_route_for_the_profile_device_means_no_route() {
         let mut model = routed();
-        model.apply(Event::Route { device: 7, index: 5, profile_device: 4 });
-        model.apply(Event::Route { device: 7, index: 5, profile_device: 3 });
+        model.apply(Event::Routes { device: 7, routes: vec![CurrentRoute { index: 5, device: 4 }] });
+        assert_eq!(model.route_of(32), None, "the route is for another profile device");
+        model.apply(Event::Routes { device: 7, routes: vec![CurrentRoute { index: 5, device: 3 }] });
         let model2 = connected_with(vec![
             node(32, SINK, &[("node.name", "speakers"), ("device.id", "7"), ("card.profile.device", "8")]),
             props_event(32, Some(1.0), None, None),
-            Event::Route { device: 7, index: 5, profile_device: 3 },
+            Event::Routes { device: 7, routes: vec![CurrentRoute { index: 5, device: 3 }] },
         ]);
         assert_eq!(model2.route_of(32), None);
         assert_eq!(model.route_of(32), Some((7, 5)));
@@ -1287,7 +1804,7 @@ mod tests {
         let model = connected_with(vec![
             node(32, SINK, &[("node.name", "speakers")]),
             props_event(32, Some(1.0), None, None),
-            Event::Route { device: 7, index: 5, profile_device: 3 },
+            Event::Routes { device: 7, routes: vec![CurrentRoute { index: 5, device: 3 }] },
         ]);
         assert_eq!(model.route_of(32), None);
     }
@@ -1427,5 +1944,621 @@ mod tests {
         assert!(close(device.volume, 0.4), "the volume of the first object stays: {}", device.volume);
         assert!(device.muted, "the mute of the first object stays");
         assert!(model.balanced_channels(32, 0.2).is_some(), "the channels stay");
+    }
+
+    /// The events of a card (device 57, with the title "Test Card") whose profiles came, with the profile `active`.
+    fn card_events(active: Option<u32>) -> Vec<Event> {
+        let mut events = vec![Event::DeviceInfo {
+            id: 57,
+            props: props(&[
+                ("media.class", "Audio/Device"),
+                ("device.name", "test_card"),
+                ("device.description", "Test Card"),
+            ]),
+        }];
+        events.push(Event::Profiles {
+            device: 57,
+            profiles: vec![
+                Profile { index: 0, name: "off".into(), title: "Off".into(), available: true },
+                Profile { index: 1, name: "analog".into(), title: "Analog".into(), available: true },
+                Profile { index: 2, name: "headset".into(), title: "Headset".into(), available: false },
+            ],
+        });
+        events.push(Event::ActiveProfile { device: 57, index: active });
+        events
+    }
+
+    /// The routes of the card: speaker (index 0, for profile 1, unknown plug) and headphones (index 1, for every profile, unplugged).
+    fn card_routes() -> Vec<Event> {
+        vec![
+            Event::EnumRoutes {
+                device: 57,
+                routes: vec![
+                    EnumRoute {
+                        index: 0,
+                        name: "speaker".into(),
+                        title: "Speaker".into(),
+                        output: true,
+                        plug: Plug::Unknown,
+                        devices: vec![0],
+                        profiles: Some(vec![1]),
+                    },
+                    EnumRoute {
+                        index: 1,
+                        name: "headphones".into(),
+                        title: "Headphones".into(),
+                        output: true,
+                        plug: Plug::Unplugged,
+                        devices: vec![0],
+                        profiles: None,
+                    },
+                ],
+            },
+            Event::Routes { device: 57, routes: vec![CurrentRoute { index: 0, device: 0 }] },
+        ]
+    }
+
+    /// A sink of the card: node 32, device 57, card profile device 0, with its Props.
+    fn card_sink() -> Vec<Event> {
+        vec![
+            node(32, SINK, &[("node.name", "card_sink"), ("device.id", "57"), ("card.profile.device", "0")]),
+            props_event(32, Some(1.0), None, None),
+        ]
+    }
+
+    #[test]
+    fn a_card_is_listed_once_its_profiles_came() {
+        let mut model = connected_with(vec![Event::DeviceInfo {
+            id: 57,
+            props: props(&[
+                ("media.class", "Audio/Device"),
+                ("device.name", "test_card"),
+                ("device.description", "Test Card"),
+            ]),
+        }]);
+        assert!(model.listing(Instant::now()).cards.is_empty(), "no profiles yet");
+        model.apply(Event::Profiles {
+            device: 57,
+            profiles: vec![Profile { index: 1, name: "analog".into(), title: "Analog".into(), available: true }],
+        });
+        let listing = model.listing(Instant::now());
+        assert_eq!(listing.cards.len(), 1);
+        let card = &listing.cards[0];
+        assert_eq!((card.id, card.name.as_str(), card.title.as_str()), (57, "test_card", "Test Card"));
+        assert_eq!(card.profile, None, "no Profile param came yet");
+        assert_eq!(card.profiles.len(), 1);
+    }
+
+    #[test]
+    fn a_card_that_is_off_is_listed_with_its_off_profile() {
+        let model = connected_with(card_events(Some(0)));
+        let card = &model.listing(Instant::now()).cards[0];
+        assert_eq!(card.profile, Some(0));
+        assert_eq!(
+            card.profiles[2],
+            Profile { index: 2, name: "headset".into(), title: "Headset".into(), available: false }
+        );
+    }
+
+    #[test]
+    fn cards_are_sorted_by_title_then_id() {
+        let mut events = card_events(Some(1));
+        events.push(Event::DeviceInfo {
+            id: 70,
+            props: props(&[("media.class", "Audio/Device"), ("device.name", "b"), ("device.description", "A")]),
+        });
+        events.push(Event::Profiles { device: 70, profiles: vec![] });
+        events.push(Event::DeviceInfo {
+            id: 50,
+            props: props(&[("media.class", "Audio/Device"), ("device.name", "c"), ("device.description", "Test Card")]),
+        });
+        events.push(Event::Profiles { device: 50, profiles: vec![] });
+        let model = connected_with(events);
+        let ids: Vec<u32> = model.listing(Instant::now()).cards.iter().map(|c| c.id).collect();
+        assert_eq!(ids, vec![70, 50, 57]);
+    }
+
+    #[test]
+    fn a_device_of_a_card_has_the_card_and_its_ports() {
+        let mut events = card_events(Some(1));
+        events.extend(card_routes());
+        events.extend(card_sink());
+        let model = connected_with(events);
+        let listing = model.listing(Instant::now());
+        let device = &listing.devices[0];
+        assert_eq!(device.card, Some(57));
+        let ports: Vec<(u32, &str, Plug, bool)> =
+            device.ports.iter().map(|p| (p.index, p.name.as_str(), p.plug, p.chosen)).collect();
+        assert_eq!(ports, vec![(0, "speaker", Plug::Unknown, true), (1, "headphones", Plug::Unplugged, false)]);
+        assert_eq!(device.ports[0].title, "Speaker");
+    }
+
+    #[test]
+    fn a_port_of_another_profile_device_or_direction_is_left_out() {
+        let mut events = card_events(Some(1));
+        events.push(Event::EnumRoutes {
+            device: 57,
+            routes: vec![
+                EnumRoute {
+                    index: 0,
+                    name: "for_headset".into(),
+                    title: "H".into(),
+                    output: true,
+                    plug: Plug::Plugged,
+                    devices: vec![0],
+                    profiles: Some(vec![2]),
+                },
+                EnumRoute {
+                    index: 1,
+                    name: "other_device".into(),
+                    title: "O".into(),
+                    output: true,
+                    plug: Plug::Plugged,
+                    devices: vec![1],
+                    profiles: None,
+                },
+                EnumRoute {
+                    index: 2,
+                    name: "input".into(),
+                    title: "I".into(),
+                    output: false,
+                    plug: Plug::Plugged,
+                    devices: vec![0],
+                    profiles: None,
+                },
+                EnumRoute {
+                    index: 3,
+                    name: "kept".into(),
+                    title: "K".into(),
+                    output: true,
+                    plug: Plug::Plugged,
+                    devices: vec![0],
+                    profiles: None,
+                },
+            ],
+        });
+        events.extend(card_sink());
+        let model = connected_with(events);
+        let ports = &model.listing(Instant::now()).devices[0].ports;
+        let names: Vec<&str> = ports.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, vec!["kept"]);
+    }
+
+    #[test]
+    fn the_chosen_port_is_the_route_of_the_profile_device() {
+        let mut events = card_events(Some(1));
+        events.extend(card_routes());
+        events.push(Event::Routes { device: 57, routes: vec![CurrentRoute { index: 1, device: 0 }] });
+        events.extend(card_sink());
+        let model = connected_with(events);
+        let ports = &model.listing(Instant::now()).devices[0].ports;
+        assert!(!ports[0].chosen && ports[1].chosen, "{ports:?}");
+    }
+
+    #[test]
+    fn a_device_without_a_card_profile_device_has_no_ports_and_no_card() {
+        let mut events = card_events(Some(1));
+        events.extend(card_routes());
+        events.push(node(32, SINK, &[("node.name", "card_sink"), ("device.id", "57")]));
+        events.push(props_event(32, Some(1.0), None, None));
+        let model = connected_with(events);
+        let device = &model.listing(Instant::now()).devices[0];
+        assert!(device.ports.is_empty());
+        assert_eq!(device.card, Some(57));
+    }
+
+    #[test]
+    fn a_device_of_a_virtual_card_has_no_card() {
+        let model = connected_with(vec![node(32, SINK, &[("node.name", "speakers"), ("device.id", "99")])]);
+        assert_eq!(model.listing(Instant::now()).devices.len(), 0, "no Props yet");
+        let mut model = connected_with(vec![node(32, SINK, &[("node.name", "speakers"), ("device.id", "99")])]);
+        model.apply(Event::Props { id: 32, pod: props_pod(Some(0.5), None, None) });
+        assert_eq!(model.listing(Instant::now()).devices[0].card, None);
+    }
+
+    #[test]
+    fn route_of_uses_the_routes_of_the_device_and_none_when_there_are_none() {
+        let mut events = card_events(Some(1));
+        events.extend(card_routes());
+        events.extend(card_sink());
+        events.push(Event::Props { id: 32, pod: props_pod(Some(0.5), None, None) });
+        let mut model = connected_with(events);
+        assert_eq!(model.route_of(32), Some((57, 0)));
+        model.apply(Event::Routes { device: 57, routes: vec![] });
+        assert_eq!(model.route_of(32), None, "an off card has no route");
+    }
+
+    #[test]
+    fn a_removed_card_goes_with_its_ports() {
+        let mut events = card_events(Some(1));
+        events.extend(card_routes());
+        events.extend(card_sink());
+        let mut model = connected_with(events);
+        model.apply(Event::Removed { id: 57 });
+        let listing = model.listing(Instant::now());
+        assert!(listing.cards.is_empty());
+        assert!(listing.devices.iter().all(|d| d.card.is_none() && d.ports.is_empty()));
+    }
+
+    #[test]
+    fn a_list_of_profiles_replaces_the_one_before() {
+        let mut model = connected_with(card_events(Some(1)));
+        model.apply(Event::Profiles { device: 57, profiles: vec![] });
+        assert!(model.listing(Instant::now()).cards[0].profiles.is_empty());
+    }
+
+    #[test]
+    fn with_the_off_profile_active_only_the_routes_for_every_profile_are_ports() {
+        let mut events = card_events(Some(0));
+        events.extend(card_routes());
+        events.extend(card_sink());
+        let model = connected_with(events);
+        let listing = model.listing(Instant::now());
+        let ports: Vec<&str> = listing.devices[0].ports.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(ports, vec!["headphones"], "the speaker is for the analog profile only");
+    }
+
+    #[test]
+    fn a_profile_set_is_shown_at_once_and_ends_when_pipewire_reports_it() {
+        let mut model = connected_with(card_events(Some(1)));
+        let now = Instant::now();
+        let want = Want::Profile { card: 57, profile: 2 };
+        model.want(want.clone());
+        assert_eq!(model.listing(now).cards[0].profile, Some(2), "shown at once");
+        assert_eq!(model.unsent(), vec![want.clone()]);
+        model.mark_sent(&want, now);
+        model.apply(Event::ActiveProfile { device: 57, index: Some(1) });
+        assert_eq!(model.listing(now).cards[0].profile, Some(2), "an older report is not the answer");
+        model.apply(Event::ActiveProfile { device: 57, index: Some(2) });
+        assert!(model.wants().is_empty(), "the report of the profile ends the set");
+        assert_eq!(model.listing(now).cards[0].profile, Some(2));
+    }
+
+    #[test]
+    fn a_profile_set_that_is_not_reported_is_shown_for_five_seconds_then_the_listing_is_pipewires() {
+        let mut model = connected_with(card_events(Some(1)));
+        let now = Instant::now();
+        let want = Want::Profile { card: 57, profile: 2 };
+        model.want(want.clone());
+        model.mark_sent(&want, now);
+        model.expire(now + Duration::from_millis(4999));
+        assert_eq!(model.listing(now + Duration::from_millis(4999)).cards[0].profile, Some(2));
+        model.expire(now + Duration::from_secs(5));
+        assert!(model.wants().is_empty());
+        assert_eq!(model.listing(now + Duration::from_secs(5)).cards[0].profile, Some(1));
+    }
+
+    #[test]
+    fn a_port_set_is_chosen_at_once_and_ends_when_the_route_is_reported() {
+        let mut events = card_events(Some(1));
+        events.extend(card_routes());
+        events.extend(card_sink());
+        let mut model = connected_with(events);
+        let now = Instant::now();
+        let want = Want::Port { device: 32, port: 1 };
+        model.want(want.clone());
+        let ports = model.listing(now).devices[0].ports.clone();
+        assert!(!ports[0].chosen && ports[1].chosen, "the headphones are chosen at once: {ports:?}");
+        model.mark_sent(&want, now);
+        model.apply(Event::Routes { device: 57, routes: vec![CurrentRoute { index: 1, device: 0 }] });
+        assert!(model.wants().is_empty(), "the route of the port is reported");
+        let ports = model.listing(now).devices[0].ports.clone();
+        assert!(!ports[0].chosen && ports[1].chosen);
+    }
+
+    #[test]
+    fn a_port_set_that_is_not_reported_is_shown_for_500_ms() {
+        let mut events = card_events(Some(1));
+        events.extend(card_routes());
+        events.extend(card_sink());
+        let mut model = connected_with(events);
+        let now = Instant::now();
+        let want = Want::Port { device: 32, port: 1 };
+        model.want(want.clone());
+        model.mark_sent(&want, now);
+        model.expire(now + WANT_TIMEOUT);
+        let ports = model.listing(now + WANT_TIMEOUT).devices[0].ports.clone();
+        assert!(ports[0].chosen && !ports[1].chosen, "back to PipeWire's route: {ports:?}");
+    }
+
+    #[test]
+    fn the_volume_of_a_node_is_its_loudest_channel_not_its_first() {
+        let model = connected_with(vec![
+            node(32, SINK, &[("node.name", "speakers")]),
+            props_event(32, None, Some(&[0.0, 0.729]), None),
+        ]);
+        let listing = model.listing(Instant::now());
+        assert!(close(listing.devices[0].volume, 0.9), "{:?}", listing.devices[0]);
+    }
+
+    #[test]
+    fn a_volume_keeps_the_channels_relative_to_the_loudest_one() {
+        let model = connected_with(vec![
+            node(32, SINK, &[("node.name", "speakers")]),
+            props_event(32, None, Some(&[0.4, 0.8]), None),
+        ]);
+        let channels = model.balanced_channels(32, 0.125).expect("channels");
+        assert!(close(f64::from(channels[0]), 0.0625) && close(f64::from(channels[1]), 0.125), "{channels:?}");
+    }
+
+    #[test]
+    fn at_a_volume_of_zero_the_factors_of_the_loudest_channel_are_kept() {
+        let mut model = connected_with(vec![
+            node(32, SINK, &[("node.name", "speakers")]),
+            props_event(32, None, Some(&[0.8, 0.4]), None),
+        ]);
+        model.apply(props_event(32, None, Some(&[0.0, 0.0]), None));
+        let channels = model.balanced_channels(32, 0.125).expect("channels");
+        assert!(close(f64::from(channels[0]), 0.125) && close(f64::from(channels[1]), 0.0625), "{channels:?}");
+    }
+
+    /// A node's Props with its channel volumes and channel map, as PipeWire sends them.
+    fn stereo_props(id: u32, channels: &[f32], map: &[u32]) -> Event {
+        let body = pod::build_object(
+            pod::OBJECT_PROPS,
+            2,
+            &[
+                (pod::PROP_CHANNEL_VOLUMES, pod::build_float_array(channels)),
+                (pod::PROP_CHANNEL_MAP, pod::build_id_array(map)),
+            ],
+        );
+        Event::Props { id, pod: body }
+    }
+
+    fn speakers_with(channels: &[f32], map: &[u32]) -> Model {
+        connected_with(vec![node(32, SINK, &[("node.name", "speakers")]), stereo_props(32, channels, map)])
+    }
+
+    #[test]
+    fn the_balance_of_a_device_is_read_from_the_cube_roots_of_its_sides() {
+        // The cube root of 0.5 is 0.794, of 1.0 is 1: the right side is louder, 1 - 0.794 = 0.206.
+        let model = speakers_with(&[0.5, 1.0], &[pod::CHANNEL_FL, pod::CHANNEL_FR]);
+        let listing = model.listing(Instant::now());
+        assert_eq!(listing.devices[0].balance.map(|b| (b * 1000.0).round()), Some(206.0), "{:?}", listing.devices[0]);
+        // 0.125 is the cube of 0.5: the left side is half as loud as the right one in the listing's numbers.
+        let model = speakers_with(&[0.125, 1.0], &[pod::CHANNEL_FL, pod::CHANNEL_FR]);
+        assert_eq!(model.listing(Instant::now()).devices[0].balance.map(|b| (b * 1000.0).round()), Some(500.0));
+        let model = speakers_with(&[0.5, 0.5], &[pod::CHANNEL_FL, pod::CHANNEL_FR]);
+        assert_eq!(model.listing(Instant::now()).devices[0].balance, Some(0.0), "even");
+    }
+
+    #[test]
+    fn a_mono_device_has_no_balance() {
+        let model = speakers_with(&[1.0], &[pod::CHANNEL_MONO]);
+        assert_eq!(model.listing(Instant::now()).devices[0].balance, None);
+        let route = Route::Balance { device: 32, balance: 0.5 };
+        assert_eq!(
+            check_route(&model.listing(Instant::now()), &route),
+            Err("the device 32 has no left and right channel".to_string())
+        );
+    }
+
+    #[test]
+    fn the_balance_channels_turn_the_other_side_down_by_the_cube_of_the_balance() {
+        let model = speakers_with(&[1.0, 1.0], &[pod::CHANNEL_FL, pod::CHANNEL_FR]);
+        assert_eq!(model.balance_channels(32, 0.5), Some(vec![0.125, 1.0]), "right: the left is (1 - 0.5)^3 down");
+        assert_eq!(model.balance_channels(32, -1.0), Some(vec![1.0, 0.0]), "left: the right is silent");
+        assert_eq!(model.balance_channels(32, 0.0), Some(vec![1.0, 1.0]), "even");
+        let model = speakers_with(&[0.5, 0.5], &[pod::CHANNEL_FL, pod::CHANNEL_FR]);
+        assert_eq!(model.balance_channels(32, -0.5), Some(vec![0.5, 0.0625]), "0.5 times (1 - 0.5)^3");
+    }
+
+    #[test]
+    fn a_balance_outside_minus_one_to_one_is_limited_in_the_channels_and_the_listing() {
+        let mut model = speakers_with(&[1.0, 1.0], &[pod::CHANNEL_FL, pod::CHANNEL_FR]);
+        assert_eq!(model.balance_channels(32, 2.0), Some(vec![0.0, 1.0]), "no negative channel");
+        assert_eq!(model.balance_channels(32, -2.0), Some(vec![1.0, 0.0]));
+        model.want(Want::Balance { device: 32, balance: 5.0 });
+        assert_eq!(model.listing(Instant::now()).devices[0].balance, Some(1.0), "shown limited to 1");
+        assert_eq!(model.unsent(), vec![Want::Balance { device: 32, balance: 1.0 }], "sent limited to 1");
+    }
+
+    #[test]
+    fn a_surround_device_turns_down_the_rear_channels_of_its_side() {
+        // FL, FR, RL, RR: the rear left channel is a left one, the rear right one a right one.
+        let model = speakers_with(&[1.0, 1.0, 1.0, 1.0], &[pod::CHANNEL_FL, pod::CHANNEL_FR, 12, 13]);
+        assert_eq!(model.balance_channels(32, 0.5), Some(vec![0.125, 1.0, 0.125, 1.0]));
+    }
+
+    #[test]
+    fn a_silent_side_gets_the_level_on_every_channel_and_other_channels_stay() {
+        let model = speakers_with(&[0.0, 1.0], &[pod::CHANNEL_FL, pod::CHANNEL_FR]);
+        assert_eq!(
+            model.balance_channels(32, 0.5),
+            Some(vec![0.125, 1.0]),
+            "the silent left side gets the turned-down level"
+        );
+        assert_eq!(model.balance_channels(32, -0.5), Some(vec![1.0, 0.125]), "the silent left side is the loud one");
+        let model = speakers_with(&[1.0, 1.0, 0.5], &[pod::CHANNEL_FL, pod::CHANNEL_FR, 6]);
+        assert_eq!(model.balance_channels(32, 0.5), Some(vec![0.125, 1.0, 0.5]), "LFE is of no side");
+    }
+
+    #[test]
+    fn a_balance_set_is_shown_at_once_and_ends_when_the_channels_report_it() {
+        let mut model = speakers_with(&[1.0, 1.0], &[pod::CHANNEL_FL, pod::CHANNEL_FR]);
+        let now = Instant::now();
+        let want = Want::Balance { device: 32, balance: 0.5 };
+        model.want(want.clone());
+        assert_eq!(model.listing(now).devices[0].balance.map(|b| (b * 1000.0).round()), Some(500.0), "shown at once");
+        assert_eq!(model.unsent(), vec![want.clone()]);
+        model.mark_sent(&want, now);
+        model.apply(stereo_props(32, &[1.0, 1.0], &[pod::CHANNEL_FL, pod::CHANNEL_FR]));
+        assert!(!model.wants().is_empty(), "the old channels are not the answer");
+        model.apply(stereo_props(32, &[0.125, 1.0], &[pod::CHANNEL_FL, pod::CHANNEL_FR]));
+        assert!(model.wants().is_empty(), "the channels that hold the balance end the set");
+    }
+
+    #[test]
+    fn a_balance_at_volume_zero_is_not_refused_is_shown_at_once_and_stays_shown() {
+        let mut model = speakers_with(&[0.0, 0.0], &[pod::CHANNEL_FL, pod::CHANNEL_FR]);
+        let route = Route::Balance { device: 32, balance: 0.5 };
+        assert_eq!(check_route(&model.listing(Instant::now()), &route), Ok(()), "a silent device can have a balance");
+        model.want(Want::Balance { device: 32, balance: 0.5 });
+        let now = Instant::now();
+        assert_eq!(model.listing(now).devices[0].balance, Some(0.5), "shown at once");
+        assert!(model.unsent().is_empty(), "nothing is sent at volume zero");
+        assert_eq!(model.listing(now + Duration::from_secs(10)).devices[0].balance, Some(0.5), "and stays shown");
+    }
+
+    #[test]
+    fn the_next_volume_uses_the_balance_kept_at_volume_zero() {
+        let mut model = speakers_with(&[0.0, 0.0], &[pod::CHANNEL_FL, pod::CHANNEL_FR]);
+        model.want(Want::Balance { device: 32, balance: 0.5 });
+        // The left side is the turned-down one: 0.125 of the right; a volume of 0.5 (0.125 linear) keeps that.
+        let channels = model.balanced_channels(32, 0.125).expect("channels");
+        assert!(close(f64::from(channels[0]), 0.015625) && close(f64::from(channels[1]), 0.125), "{channels:?}");
+    }
+
+    #[test]
+    fn at_volume_zero_the_balance_is_the_remembered_one() {
+        let mut model = speakers_with(&[0.125, 1.0], &[pod::CHANNEL_FL, pod::CHANNEL_FR]);
+        model.apply(stereo_props(32, &[0.0, 0.0], &[pod::CHANNEL_FL, pod::CHANNEL_FR]));
+        assert_eq!(model.listing(Instant::now()).devices[0].balance, Some(0.5), "the factors of the last sound");
+    }
+
+    /// A speaker (node 32, serial 77), a microphone (33, serial 78), a playing stream (40) and a recording one (41), all with
+    /// their parameters.
+    fn devices_and_streams() -> Vec<Event> {
+        vec![
+            node(32, SINK, &[("node.name", "speakers"), ("object.serial", "77")]),
+            props_event(32, Some(1.0), None, None),
+            node(33, SOURCE, &[("node.name", "mic"), ("object.serial", "78")]),
+            props_event(33, Some(1.0), None, None),
+            node(40, "Stream/Output/Audio", &[("node.name", "player")]),
+            props_event(40, Some(1.0), None, None),
+            node(41, "Stream/Input/Audio", &[("node.name", "recorder")]),
+            props_event(41, Some(1.0), None, None),
+        ]
+    }
+
+    fn link(id: u32, output: u32, input: u32) -> Event {
+        Event::Link { id, output, input }
+    }
+
+    fn target(subject: u32, key: &str, value: Option<&str>) -> Event {
+        Event::Target { subject, key: key.to_string(), value: value.map(str::to_string) }
+    }
+
+    fn stream_of(model: &Model, id: u32) -> Stream {
+        model.listing(Instant::now()).streams.into_iter().find(|s| s.id == id).expect("the stream is listed")
+    }
+
+    #[test]
+    fn a_playing_stream_is_on_the_device_at_its_link_input() {
+        let model = connected_with(devices_and_streams().into_iter().chain([link(60, 40, 32)]).collect());
+        let stream = stream_of(&model, 40);
+        assert_eq!(stream.device, Some(32));
+        assert!(stream.follows, "no target: it follows the default");
+    }
+
+    #[test]
+    fn a_recording_stream_is_on_the_device_at_its_link_output() {
+        let model = connected_with(devices_and_streams().into_iter().chain([link(61, 33, 41)]).collect());
+        assert_eq!(stream_of(&model, 41).device, Some(33));
+    }
+
+    #[test]
+    fn a_link_to_a_node_that_is_no_listed_device_is_no_device() {
+        let model = connected_with(devices_and_streams().into_iter().chain([link(62, 40, 99)]).collect());
+        assert_eq!(stream_of(&model, 40).device, None);
+    }
+
+    #[test]
+    fn a_stream_with_a_target_object_does_not_follow_the_default_and_minus_one_does() {
+        let model = connected_with(
+            devices_and_streams()
+                .into_iter()
+                .chain([link(60, 40, 32), target(40, "target.object", Some("77"))])
+                .collect(),
+        );
+        assert!(!stream_of(&model, 40).follows, "a target object is set");
+        let model = connected_with(
+            devices_and_streams().into_iter().chain([target(40, "target.object", Some("-1"))]).collect(),
+        );
+        assert!(stream_of(&model, 40).follows, "-1 is none");
+    }
+
+    #[test]
+    fn a_stream_device_set_is_shown_at_once_and_ends_when_the_link_is_made() {
+        let mut model = connected_with(devices_and_streams());
+        let now = Instant::now();
+        let want = Want::StreamDevice { stream: 40, device: Some(33) };
+        model.want(want.clone());
+        let shown = stream_of(&model, 40);
+        assert_eq!((shown.device, shown.follows), (Some(33), false), "shown at once");
+        assert_eq!(model.unsent(), vec![want.clone()]);
+        model.mark_sent(&want, now);
+        model.apply(link(63, 40, 32));
+        assert_eq!(stream_of(&model, 40).device, Some(33), "still shown: the link to the wanted device has not come");
+        model.apply(link(64, 40, 33));
+        assert!(model.wants().is_empty(), "the link to the wanted device ends the set");
+        // PipeWire removes the link to the old device when the stream moves.
+        model.apply(Event::Removed { id: 63 });
+        assert_eq!(stream_of(&model, 40).device, Some(33));
+    }
+
+    #[test]
+    fn a_stream_device_set_to_the_default_ends_when_the_target_is_gone() {
+        let mut model = connected_with(
+            devices_and_streams()
+                .into_iter()
+                .chain([link(60, 40, 32), target(40, "target.object", Some("77"))])
+                .collect(),
+        );
+        let now = Instant::now();
+        let want = Want::StreamDevice { stream: 40, device: None };
+        model.want(want.clone());
+        assert!(stream_of(&model, 40).follows, "shown at once: it follows the default");
+        model.mark_sent(&want, now);
+        model.apply(target(40, "target.object", None));
+        assert!(model.wants().is_empty(), "the metadata without the target ends the set");
+    }
+
+    #[test]
+    fn a_stream_device_set_that_is_not_reported_is_shown_for_500_ms() {
+        let mut model = connected_with(devices_and_streams());
+        let now = Instant::now();
+        let want = Want::StreamDevice { stream: 40, device: Some(33) };
+        model.want(want.clone());
+        model.mark_sent(&want, now);
+        model.expire(now + WANT_TIMEOUT);
+        assert_eq!(stream_of(&model, 40).device, None, "back to what the links say");
+    }
+
+    #[test]
+    fn a_removed_link_or_stream_takes_its_device_and_target_with_it() {
+        let mut model = connected_with(
+            devices_and_streams()
+                .into_iter()
+                .chain([link(60, 40, 32), target(40, "target.object", Some("77"))])
+                .collect(),
+        );
+        model.apply(Event::Removed { id: 60 });
+        assert_eq!(stream_of(&model, 40).device, None);
+        model.apply(Event::Removed { id: 40 });
+        assert!(!model.listing(Instant::now()).streams.iter().any(|s| s.id == 40), "the stream is gone");
+    }
+
+    #[test]
+    fn a_disconnect_empties_the_wants_the_links_and_the_targets() {
+        let mut model = connected_with(
+            devices_and_streams()
+                .into_iter()
+                .chain([link(60, 40, 32), target(40, "target.object", Some("77"))])
+                .collect(),
+        );
+        model.want(Want::Profile { card: 57, profile: 2 });
+        model.want(Want::Port { device: 32, port: 1 });
+        model.want(Want::Balance { device: 32, balance: 0.5 });
+        model.want(Want::StreamDevice { stream: 40, device: Some(33) });
+        model.apply(Event::Disconnected);
+        assert!(model.wants().is_empty(), "no wanted value is kept");
+        model.apply(Event::Connected);
+        assert!(model.listing(Instant::now()).streams.is_empty());
+        assert_eq!(stream_of_or_none(&model, 40), None, "no link and no target survive the disconnect");
+    }
+
+    fn stream_of_or_none(model: &Model, id: u32) -> Option<Stream> {
+        model.listing(Instant::now()).streams.into_iter().find(|s| s.id == id)
     }
 }

@@ -24,9 +24,10 @@ pub enum Setting {
 /// The error of a set while PipeWire is away (or no backend answers).
 const NOT_CONNECTED: &str = "PipeWire is not connected";
 
-/// The error of a valid route (a profile, a port, a balance, a stream's device) on the real thread, until run b of #330 sends
-/// it: the checks come first, so only a valid route gets this text.
-const NOT_BUILT: &str = "this setting is not built on PipeWire yet";
+/// The id of a checked route's value: `check_route` has found it in the listing, so it is a valid id.
+fn id_of(value: i64) -> Result<u32, String> {
+    u32::try_from(value).map_err(|_| format!("there is no id {value}"))
+}
 
 /// How long a headless run waits for the first connection before it shows the listing as it is (the wait is for a
 /// deterministic first frame). A missing library ends the wait at once, with its warning; a PipeWire that does not
@@ -153,14 +154,21 @@ impl Service {
     }
 
     /// Sets a card's profile, a device's port or balance, or a stream's device (`route`), after the checks of `check_route` on
-    /// the listing as it is now. The fake applies it; the real thread does not send these yet, so a valid one is refused with
-    /// `NOT_BUILT` (run b of #330).
+    /// the listing as it is now. The fake applies it. The real thread sends all of them (ADR 0113, #330).
     pub fn route(&mut self, route: Route) -> Result<(), String> {
         match &mut self.backend {
             Backend::None => Err(NOT_CONNECTED.to_string()),
             Backend::Real(audio) => {
                 check_route(&audio.listing(), &route)?;
-                Err(NOT_BUILT.to_string())
+                match route {
+                    Route::Profile { card, profile } => audio.set_profile(id_of(card)?, id_of(profile)?),
+                    Route::Port { device, port } => audio.set_port(id_of(device)?, id_of(port)?),
+                    Route::Balance { device, balance } => audio.set_balance(id_of(device)?, balance),
+                    Route::StreamDevice { stream, device } => {
+                        let device = device.map(id_of).transpose()?;
+                        audio.set_stream_device(id_of(stream)?, device)
+                    }
+                }
             }
             Backend::Fake(fake) => fake.set_route(route),
         }

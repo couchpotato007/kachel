@@ -1548,6 +1548,101 @@ fn a_port_chosen_by_a_click_goes_on_across_a_reload(backend: &str) {
     );
 }
 
+/// The fake file of `AUDIO_SETS_BAR`: the headset card with two profiles, its output 41 listed on both, and a playing stream 50.
+const AUDIO_SETS_FAKE: &str = r#"{
+  "cards": [{"id": 30, "name": "headset", "profile": 1, "profiles": [{"index": 1, "name": "a2dp"}, {"index": 2, "name": "hsp"}]}],
+  "devices": [{"id": 41, "name": "headset-out", "title": "Headset", "card": 30, "profiles": [1, 2],
+               "ports": [{"index": 0, "name": "analog", "title": "Analog"}], "port": 0}],
+  "streams": [{"id": 50, "app": "Player", "title": "A song"}]
+}
+"#;
+
+/// A bar with three clicks: a balance of 5.0 (limited to 1), a profile (2), and the device of a stream (41). Its texts show the
+/// last result, the balance of 41 and the device of 50.
+const AUDIO_SETS_BAR: &str = r#"import "kachel/shell"
+import "kachel/audio"
+
+component Bar()
+  state last = "-"
+  Column {
+    Box {
+      id = "balance", width = 300px, height = 30px,
+      on_click = fn()
+        last = result_text(audio.set_balance(41, 5.0))
+      end,
+      Text { text = "balance" },
+    },
+    Box {
+      id = "profile", width = 300px, height = 30px,
+      on_click = fn()
+        last = result_text(audio.set_profile(30, 2))
+      end,
+      Text { text = "profile" },
+    },
+    Box {
+      id = "stream", width = 300px, height = 30px,
+      on_click = fn()
+        last = result_text(audio.set_stream_device(50, Some(41)))
+      end,
+      Text { text = "stream" },
+    },
+    Text { text = "last {last}" },
+    Text { text = balance_text() },
+    Text { text = stream_text() },
+  }
+end
+
+fn result_text(r: Result[(), string]): string
+  match r Ok(_) => "ok" Err(reason) => reason end
+end
+
+fn balance_text(): string
+  match audio.balance(41) Some(b) => "balance {b}" None => "balance none" end
+end
+
+fn stream_text(): string
+  match audio.stream_device(50) Some(d) => "stream {d.title}" None => "stream none" end
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 200px}, Bar {})
+end
+"#;
+
+/// The balance, the profile and the device of a stream that a bar sets (#330) go on across a reload: the texts after it are the
+/// same, and the fake log keeps each set once.
+fn the_sets_of_a_bar_go_on_across_a_reload(backend: &str) {
+    let dir = scratch("audio_sets_across", backend);
+    fs::write(dir.join("audio.json"), AUDIO_SETS_FAKE).expect("the fake audio file is written");
+    let shell =
+        Shell::start_with(&dir, AUDIO_SETS_BAR, backend, &["--fake", "audio=audio.json", "--fake-log", "audio.log"]);
+    let text = |prefix: &str| shell.texts().into_iter().find(|t| t.starts_with(prefix)).unwrap_or_default();
+
+    click_id(&shell, "bar-HEADLESS-1", "balance");
+    shell.wait_for(|| text("balance ").starts_with("balance 1"), "the balance of 5.0 is shown as 1");
+    assert_eq!(text("last "), "last ok", "{backend}: the balance is answered ok");
+    click_id(&shell, "bar-HEADLESS-1", "profile");
+    shell.wait_for(|| text("last ") == "last ok", "the profile is answered ok");
+    click_id(&shell, "bar-HEADLESS-1", "stream");
+    shell.wait_for(|| text("stream ") == "stream Headset", "the stream is on the headset");
+    let before = shell.texts();
+
+    shell.reload_after(&format!("{AUDIO_SETS_BAR}-- an edit\n"));
+    assert_eq!(shell.status()["generation"], 2, "the reload ran");
+    assert_eq!(shell.texts(), before, "{backend}: the new generation shows the same");
+
+    let log = shell.call("fake.log", json!({"service": "audio"}));
+    assert_eq!(
+        log,
+        json!([
+            {"AudioBalance": {"id": 41, "balance": 1.0}},
+            {"AudioProfile": {"card": 30, "profile": 2}},
+            {"AudioStreamDevice": {"id": 50, "device": 41}}
+        ]),
+        "{backend}: each set is in the fake log once: {log}"
+    );
+}
+
 /// A program of `--fake fs=DIR` (ADR 0093): each generation prints what it reads first, then writes `one` to a note.
 const FS_NOTE: &str = r#"import "kachel/shell"
 import "std/fs"
@@ -2812,6 +2907,7 @@ on_both_backends!(
     scripted_audio_events_go_on_across_a_reload,
     a_volume_set_by_a_click_and_the_audio_log_go_on_across_a_reload,
     a_port_chosen_by_a_click_goes_on_across_a_reload,
+    the_sets_of_a_bar_go_on_across_a_reload,
     scripted_brightness_and_a_set_go_on_across_a_reload,
     a_clipboard_history_and_its_ids_go_on_across_a_reload,
     a_write_before_a_reload_is_read_after_it,

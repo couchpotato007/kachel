@@ -10,6 +10,10 @@ pub const TYPE_BOOL: u32 = 2;
 pub const TYPE_INT: u32 = 4;
 /// `SPA_TYPE_Float`.
 pub const TYPE_FLOAT: u32 = 6;
+/// `SPA_TYPE_String`: the bytes, and a NUL at the end.
+pub const TYPE_STRING: u32 = 8;
+/// `SPA_TYPE_Id`: an enum value, such as a direction or an availability.
+pub const TYPE_ID: u32 = 3;
 /// `SPA_TYPE_Array`.
 pub const TYPE_ARRAY: u32 = 13;
 /// `SPA_TYPE_Object`.
@@ -18,6 +22,20 @@ pub const TYPE_OBJECT: u32 = 15;
 pub const OBJECT_PROPS: u32 = 0x40002;
 /// `SPA_TYPE_OBJECT_ParamRoute`: the object of a device's Route parameter (`SPA_PARAM_Route`, id 13).
 pub const OBJECT_PARAM_ROUTE: u32 = 0x40009;
+/// `SPA_TYPE_OBJECT_ParamProfile`: the object of a card's Profile and EnumProfile parameters.
+pub const OBJECT_PARAM_PROFILE: u32 = 0x40007;
+/// `SPA_PARAM_PROFILE_index` (Int) and `SPA_PARAM_PROFILE_name` (String), with `_description`, `_available` and `_save`.
+pub const PROFILE_INDEX: u32 = 1;
+pub const PROFILE_NAME: u32 = 2;
+pub const PROFILE_DESCRIPTION: u32 = 3;
+pub const PROFILE_AVAILABLE: u32 = 5;
+/// The keys of a route (`SPA_PARAM_ROUTE_*`), as the EnumRoute and Route parameters have them.
+pub const ROUTE_DIRECTION: u32 = 2;
+pub const ROUTE_NAME: u32 = 4;
+pub const ROUTE_DESCRIPTION: u32 = 5;
+pub const ROUTE_AVAILABLE: u32 = 7;
+pub const ROUTE_PROFILES: u32 = 9;
+pub const ROUTE_DEVICES: u32 = 11;
 /// `SPA_PARAM_ROUTE_index`: an Int, the index of the route.
 pub const ROUTE_INDEX: u32 = 1;
 /// `SPA_PARAM_ROUTE_device`: an Int, the card profile device of the route.
@@ -26,12 +44,28 @@ pub const ROUTE_DEVICE: u32 = 3;
 pub const ROUTE_PROPS: u32 = 10;
 /// `SPA_PARAM_ROUTE_save`: a Bool; WirePlumber remembers the route when it is true.
 pub const ROUTE_SAVE: u32 = 13;
+/// `SPA_PARAM_PROFILE_save`: a Bool; WirePlumber remembers the profile when it is true.
+pub const PROFILE_SAVE: u32 = 8;
 /// `SPA_PROP_volume`: a Float, the linear volume of the whole device or stream.
 pub const PROP_VOLUME: u32 = 0x10003;
 /// `SPA_PROP_mute`: a Bool.
 pub const PROP_MUTE: u32 = 0x10004;
 /// `SPA_PROP_channelVolumes`: an Array of Float, one linear volume per channel.
 pub const PROP_CHANNEL_VOLUMES: u32 = 0x10008;
+/// `SPA_PROP_channelMap`: an Array of Id (`SPA_AUDIO_CHANNEL_*`), one per channel.
+pub const PROP_CHANNEL_MAP: u32 = 0x1000b;
+/// `SPA_AUDIO_CHANNEL_MONO`: a device with one channel has no balance.
+#[cfg(test)]
+pub const CHANNEL_MONO: u32 = 2;
+/// `SPA_AUDIO_CHANNEL_FL` and `SPA_AUDIO_CHANNEL_FR`: the front left and right channels (the tests name them).
+#[cfg(test)]
+pub const CHANNEL_FL: u32 = 3;
+#[cfg(test)]
+pub const CHANNEL_FR: u32 = 4;
+/// The channels of the left side of a balance: front, side, rear, front centre, top front and rear, rear centre, front wide.
+pub const LEFT_CHANNELS: [u32; 8] = [3, 7, 9, 12, 15, 18, 21, 23];
+/// The channels of the right side of a balance, as `LEFT_CHANNELS` (the right ones of each).
+pub const RIGHT_CHANNELS: [u32; 8] = [4, 8, 10, 13, 17, 20, 22, 24];
 
 /// One POD: its type and its body (without the header and the padding).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -116,6 +150,59 @@ pub fn floats(pod: Pod<'_>) -> Option<Vec<f32>> {
     Some(elements.as_chunks::<4>().0.iter().map(|chunk| f32::from_le_bytes(*chunk)).collect())
 }
 
+/// The value of an Int POD.
+pub fn int(pod: Pod<'_>) -> Option<i32> {
+    if pod.kind != TYPE_INT {
+        return None;
+    }
+    Some(i32::from_le_bytes(pod.body.get(0..4)?.try_into().ok()?))
+}
+
+/// The value of an Id POD (an enum value, as `SPA_DIRECTION_OUTPUT` or `SPA_PARAM_AVAILABILITY_yes`).
+pub fn id(pod: Pod<'_>) -> Option<u32> {
+    if pod.kind != TYPE_ID {
+        return None;
+    }
+    Some(u32::from_le_bytes(pod.body.get(0..4)?.try_into().ok()?))
+}
+
+/// The text of a String POD: UTF-8 with the NUL at its end. `None` without the NUL or for bytes that are not UTF-8.
+pub fn string(pod: Pod<'_>) -> Option<String> {
+    if pod.kind != TYPE_STRING {
+        return None;
+    }
+    let text = pod.body.strip_suffix(&[0])?;
+    std::str::from_utf8(text).ok().map(str::to_owned)
+}
+
+/// The values of an Array POD whose elements are Ints.
+pub fn ints(pod: Pod<'_>) -> Option<Vec<i32>> {
+    if pod.kind != TYPE_ARRAY || pod.body.len() < 8 {
+        return None;
+    }
+    let child_size = u32::from_le_bytes(pod.body[0..4].try_into().ok()?) as usize;
+    let child_kind = u32::from_le_bytes(pod.body[4..8].try_into().ok()?);
+    let elements = &pod.body[8..];
+    if child_kind != TYPE_INT || child_size != 4 || !elements.len().is_multiple_of(4) {
+        return None;
+    }
+    Some(elements.as_chunks::<4>().0.iter().map(|chunk| i32::from_le_bytes(*chunk)).collect())
+}
+
+/// The values of an Array POD whose elements are Ids (the channel map of a node).
+pub fn ids(pod: Pod<'_>) -> Option<Vec<u32>> {
+    if pod.kind != TYPE_ARRAY || pod.body.len() < 8 {
+        return None;
+    }
+    let child_size = u32::from_le_bytes(pod.body[0..4].try_into().ok()?) as usize;
+    let child_kind = u32::from_le_bytes(pod.body[4..8].try_into().ok()?);
+    let elements = &pod.body[8..];
+    if child_kind != TYPE_ID || child_size != 4 || !elements.len().is_multiple_of(4) {
+        return None;
+    }
+    Some(elements.as_chunks::<4>().0.iter().map(|chunk| u32::from_le_bytes(*chunk)).collect())
+}
+
 /// A POD of `kind` with `body`, padded to 8 bytes: the header is the body's size and the type.
 fn build_pod(kind: u32, body: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(8 + body.len() + 7);
@@ -131,6 +218,44 @@ fn build_pod(kind: u32, body: &[u8]) -> Vec<u8> {
 /// An Int POD.
 pub fn build_int(value: i32) -> Vec<u8> {
     build_pod(TYPE_INT, &value.to_le_bytes())
+}
+
+/// An Id POD (for the tests that read one).
+#[cfg(test)]
+pub fn build_id(value: u32) -> Vec<u8> {
+    build_pod(TYPE_ID, &value.to_le_bytes())
+}
+
+/// A String POD: the text with its NUL (for the tests that read one).
+#[cfg(test)]
+pub fn build_string(text: &str) -> Vec<u8> {
+    let mut body = text.as_bytes().to_vec();
+    body.push(0);
+    build_pod(TYPE_STRING, &body)
+}
+
+/// An Array POD of Ints.
+/// An Array of Id PODs (a channel map), for the tests that read one.
+#[cfg(test)]
+pub fn build_id_array(values: &[u32]) -> Vec<u8> {
+    let mut body = Vec::new();
+    body.extend_from_slice(&4u32.to_le_bytes());
+    body.extend_from_slice(&TYPE_ID.to_le_bytes());
+    for value in values {
+        body.extend_from_slice(&value.to_le_bytes());
+    }
+    build_pod(TYPE_ARRAY, &body)
+}
+
+#[cfg(test)]
+pub fn build_int_array(values: &[i32]) -> Vec<u8> {
+    let mut body = Vec::new();
+    body.extend_from_slice(&4u32.to_le_bytes());
+    body.extend_from_slice(&TYPE_INT.to_le_bytes());
+    for value in values {
+        body.extend_from_slice(&value.to_le_bytes());
+    }
+    build_pod(TYPE_ARRAY, &body)
 }
 
 /// A Bool POD.
@@ -169,6 +294,21 @@ pub fn build_object(kind: u32, id: u32, props: &[(u32, Vec<u8>)]) -> Vec<u8> {
 
 /// The Route parameter that sets a device's route: its index, its device, its Props (`props`, a Props object POD) and
 /// whether WirePlumber saves it (`save`), as `SPA_PARAM_Route` takes it.
+/// A Profile set of a card (`SPA_PARAM_Profile`): the index of the profile, and whether it is saved.
+pub fn build_profile_set(index: i32, save: bool) -> Vec<u8> {
+    build_object(OBJECT_PARAM_PROFILE, 9, &[(PROFILE_INDEX, build_int(index)), (PROFILE_SAVE, build_bool(save))])
+}
+
+/// A Route set of a device (`SPA_PARAM_Route`) without props: the port, on its card profile device, and whether it is saved.
+/// The device keeps the volumes of the port as they are.
+pub fn build_route_set(index: i32, device: i32, save: bool) -> Vec<u8> {
+    build_object(
+        OBJECT_PARAM_ROUTE,
+        13,
+        &[(ROUTE_INDEX, build_int(index)), (ROUTE_DEVICE, build_int(device)), (ROUTE_SAVE, build_bool(save))],
+    )
+}
+
 pub fn build_route(index: i32, device: i32, props: Vec<u8>, save: bool) -> Vec<u8> {
     build_object(
         OBJECT_PARAM_ROUTE,
@@ -381,5 +521,92 @@ mod tests {
         let bytes = pod(TYPE_OBJECT, &body);
         let (pod_value, _) = split(&bytes).unwrap();
         assert_eq!(object(pod_value), None);
+    }
+
+    #[test]
+    fn int_id_and_string_read_their_values() {
+        let (int_bytes, id_bytes) = (build_int(-3), build_id(2));
+        let (string_bytes, empty_bytes) = (build_string("speaker"), build_string(""));
+        assert_eq!(int(split(&int_bytes).unwrap().0), Some(-3));
+        assert_eq!(id(split(&id_bytes).unwrap().0), Some(2));
+        assert_eq!(string(split(&string_bytes).unwrap().0), Some("speaker".to_string()));
+        assert_eq!(string(split(&empty_bytes).unwrap().0), Some(String::new()));
+    }
+
+    #[test]
+    fn a_reader_of_the_wrong_type_gives_none() {
+        let int_bytes = build_int(1);
+        let int_pod = split(&int_bytes).unwrap().0;
+        assert_eq!((id(int_pod), string(int_pod), float(int_pod), ints(int_pod)), (None, None, None, None));
+        let string_bytes = build_string("x");
+        assert_eq!(int(split(&string_bytes).unwrap().0), None);
+    }
+
+    #[test]
+    fn ints_read_an_array_of_ints_and_refuse_other_elements() {
+        let (ints_bytes, none_bytes, floats_bytes) =
+            (build_int_array(&[0, 2, -1]), build_int_array(&[]), channel_array(&[0.5]));
+        assert_eq!(ints(split(&ints_bytes).unwrap().0), Some(vec![0, 2, -1]));
+        assert_eq!(ints(split(&none_bytes).unwrap().0), Some(vec![]));
+        assert_eq!(ints(split(&floats_bytes).unwrap().0), None);
+    }
+
+    #[test]
+    fn a_string_without_its_terminating_nul_or_not_utf8_is_refused() {
+        let no_nul_bytes = pod(TYPE_STRING, b"abc");
+        assert_eq!(string(split(&no_nul_bytes).unwrap().0), None);
+        let bad_utf8_bytes = pod(TYPE_STRING, &[0xff, 0xfe, 0]);
+        assert_eq!(string(split(&bad_utf8_bytes).unwrap().0), None);
+    }
+
+    #[test]
+    fn a_cut_string_or_array_does_not_panic() {
+        for bytes in [build_string("speaker"), build_int_array(&[1, 2, 3])] {
+            for cut in 0..bytes.len() {
+                let mut shortened = bytes[..cut].to_vec();
+                if shortened.len() >= 4 {
+                    let len = (shortened.len().saturating_sub(8)) as u32;
+                    shortened[0..4].copy_from_slice(&len.to_le_bytes());
+                }
+                if let Some((value, _)) = split(&shortened) {
+                    let _ = string(value);
+                    let _ = ints(value);
+                    let _ = id(value);
+                }
+            }
+        }
+    }
+
+    /// The bytes that `spa_pod_builder` makes for a Profile set (index 2, save true): `.agent-notes/layout/set_probe.c`.
+    const PROFILE_SET_FROM_HEADERS: &str = "380000000f0000000700040009000000010000000000000004000000040000000200000000000000080000000000000004000000020000000100000000000000";
+    /// The bytes that `spa_pod_builder` makes for a Route set without props (index 1, device 0, save true).
+    const ROUTE_SET_FROM_HEADERS: &str = "500000000f000000090004000d0000000100000000000000040000000400000001000000000000000300000000000000040000000400000000000000000000000d0000000000000004000000020000000100000000000000";
+
+    #[test]
+    fn a_profile_set_is_built_as_spa_pod_builder_builds_it() {
+        assert_eq!(build_profile_set(2, true), hex(PROFILE_SET_FROM_HEADERS));
+    }
+
+    #[test]
+    fn a_route_set_without_props_is_built_as_spa_pod_builder_builds_it() {
+        assert_eq!(build_route_set(1, 0, true), hex(ROUTE_SET_FROM_HEADERS));
+    }
+
+    #[test]
+    fn an_array_of_ids_reads_its_channel_map() {
+        let bytes = build_id_array(&[CHANNEL_FL, CHANNEL_FR]);
+        let (value, _) = split(&bytes).expect("a POD");
+        assert_eq!(ids(value), Some(vec![3, 4]));
+    }
+
+    #[test]
+    fn an_array_of_ints_or_a_cut_array_of_ids_is_not_a_channel_map() {
+        let ints_bytes = build_int_array(&[3, 4]);
+        let (value, _) = split(&ints_bytes).expect("a POD");
+        assert_eq!(ids(value), None);
+        // The body of two Ids cut by three bytes: the elements are no whole Ids.
+        let bytes = build_id_array(&[3, 4]);
+        let value = Pod { kind: TYPE_ARRAY, body: &bytes[8..bytes.len() - 3] };
+        assert_eq!(ids(value), None);
     }
 }
