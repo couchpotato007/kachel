@@ -38,6 +38,7 @@ use crate::services;
 use crate::shell::{SurfaceEvent, Surfaces, TokenAsk, Tokens};
 use crate::signal::NodeId;
 use crate::watch::{FileEvent, FileWatch};
+use crate::zone::ZoneWatch;
 use crate::{EnumDef, FnId, Program};
 use kachel_rt::{array_new, str_new, time, type_info, Owned};
 use kachel_sema::Ty;
@@ -240,6 +241,8 @@ pub(crate) enum Action {
     NiriLost,
     /// The answer of a request to niri, posted by its worker thread (ADR 0029).
     NiriAnswer(Answer),
+    /// The file that names the zone of the system may have changed (ADR 0025, amended for M17). It is not a timer.
+    Zone,
     /// A callback of the shell itself, such as the reload that waits for the edits to settle (ADR 0034). The name
     /// identifies the timer for `debounce`.
     Host { name: &'static str, callback: Rc<dyn Fn()> },
@@ -284,6 +287,14 @@ fn queue_files(queue: &RefCell<Queue>) {
     let mut queue = queue.borrow_mut();
     if !queue.iter().any(|(_, action)| matches!(action, Action::Files)) {
         queue.push_back((None, Action::Files));
+    }
+}
+
+/// Queues a look at the zone of the system, if none is queued.
+fn queue_zone(queue: &RefCell<Queue>) {
+    let mut queue = queue.borrow_mut();
+    if !queue.iter().any(|(_, action)| matches!(action, Action::Zone)) {
+        queue.push_back((None, Action::Zone));
     }
 }
 
@@ -346,6 +357,10 @@ pub(crate) struct Sched {
     follow_token: Option<RegistrationToken>,
     /// Whether a timer runs that looks at the files again (`Follow::changes`).
     follow_again: Rc<Cell<bool>>,
+    /// The watch of the zone of the system, for a real clock whose program shows times (ADR 0025, amended for M17), and the
+    /// zone that is installed now.
+    zone_watch: Option<ZoneWatch>,
+    zone_now: Option<Tz>,
     /// The niri service of the run: its state (ADR 0027).
     pub(crate) niri: Niri,
     /// The backend of the niri service, set by the runtime. It is taken out while it runs (see `with_backend`).
@@ -551,6 +566,8 @@ impl Sched {
             follow: Follow::default(),
             follow_token: None,
             follow_again: Rc::default(),
+            zone_watch: None,
+            zone_now: None,
             niri: Niri::empty(),
             niri_backend: None,
             niri_started: false,
@@ -826,12 +843,50 @@ impl Sched {
         }
     }
 
-    /// The zone of `time.format`: the one of the fake clock (UTC if it names none), else the one of `TZ` (UTC if none).
+    /// The zone of `time.format`: the one of the fake clock (UTC if it names none), else the one of `TZ` when it is set, else
+    /// the zone of the system (ADR 0025, amended for M17). UTC if none of them names a zone.
     pub(crate) fn zone(&self) -> Option<Tz> {
         match &self.fake {
             Some(fake) => fake.zone,
-            None => time::zone_from_env(),
+            None => time::zone_of_clock(&time::localtime_path()),
         }
+    }
+
+    /// Follows the zone of the system for a real clock, when the program uses `time.format` and no `TZ` is set (ADR 0025,
+    /// amended for M17). The watch wakes the loop when the file that names the zone changes, and nothing at rest. A fake
+    /// clock follows nothing.
+    pub(crate) fn follow_zone(&mut self, uses_time_format: bool) {
+        if !uses_time_format || self.fake.is_some() || std::env::var_os("TZ").is_some() {
+            return;
+        }
+        match ZoneWatch::new(time::localtime_path()) {
+            Ok(watch) => {
+                let queue = Rc::clone(&self.queue);
+                let source =
+                    calloop::generic::Generic::new(watch.descriptor(), calloop::Interest::READ, calloop::Mode::Level);
+                let _ = self.handle.insert_source(source, move |_, _, _| {
+                    queue_zone(&queue);
+                    Ok(calloop::PostAction::Continue)
+                });
+                self.zone_now = self.zone();
+                self.zone_watch = Some(watch);
+            }
+            Err(e) => crate::logged_eprintln!("warning[W0010]: kachel/time cannot watch the zone of the system: {e}"),
+        }
+    }
+
+    /// The zone of the system, read again after its file changed: the new zone when it is another than the installed one
+    /// (ADR 0025, amended for M17), else None. The caller installs it.
+    pub(crate) fn zone_changes(&mut self) -> Option<Option<Tz>> {
+        if !self.zone_watch.as_mut()?.changed() {
+            return None;
+        }
+        let zone = self.zone();
+        if zone == self.zone_now {
+            return None;
+        }
+        self.zone_now = zone;
+        Some(zone)
     }
 
     /// `shell.activation_token` (ADR 0103, point 5): asks for a token. In an input handler, when a UI takes the
@@ -1401,6 +1456,7 @@ impl<'a> Runtime<'a> {
         };
         sched.clipboard.set_backend(clipboard);
         sched.clipboard.start(uses_clipboard, fakes.clipboard_history);
+        sched.follow_zone(program.uses_time_format());
         sched.lock.set_fake(fakes.lock);
         // `kachel/idle` (ADR 0118, #311): the fake's inputs are timers from the start of the run, and the watches of a reload go on.
         let mut idle = fakes.idle;
@@ -1589,6 +1645,16 @@ impl<'a> Runtime<'a> {
             (change.apply)(&mut self.session);
         } else {
             self.change = Some(change);
+        }
+    }
+
+    /// The zone of the system changed (ADR 0025, amended for M17): the zone is installed on this thread, and every memo and
+    /// binding runs again at the next flush, where an unchanged value goes no further.
+    fn zone_changed(&mut self) {
+        let changed = self.sched.borrow_mut().zone_changes();
+        if let Some(zone) = changed {
+            time::install_zone(zone);
+            self.session.mark_all_stale();
         }
     }
 
@@ -2365,6 +2431,7 @@ impl<'a> Runtime<'a> {
                         self.sched.borrow_mut().schedule(0, answer);
                     }
                 }
+                Action::Zone => self.zone_changed(),
                 Action::Files => {
                     let changed = self.sched.borrow_mut().changed_files();
                     for (cell, value) in changed {

@@ -2517,10 +2517,10 @@ component Bar()
   }
 end
 
-fn answer(r: Result[(), string]): string
+fn answer(r: Result[(), brightness.Problem]): string
   match r
     Ok(_) => "ok"
-    Err(reason) => reason
+    Err(reason) => reason.text
   end
 end
 

@@ -79,6 +79,10 @@ A run ends when `main` has returned and no timer is pending; a live source keeps
 `run` and `render`) replaces the clock with `{"start", "tz", "until"}` (RFC 3339 times, IANA zone; `tz` defaults to UTC,
 `until` to start plus 60s); the loop jumps from timer to timer and stops after `until`. A panic in a callback aborts
 only that callback and is reported; the exit code is 101.
+`time.format(t, format)` shows a time in the local zone. The zone is the one of the `--fake time` file; else the one of `TZ` when
+it is set; else the zone of the system, which `/etc/localtime` links to. A change of the system's zone reaches every shown time
+while the program runs (ADR 0025). UTC is used when none of them names a known zone, and when `/etc/localtime` is a copied file
+and no link. `shell.on_change` calls its handler only when the text it reads is another one in the new zone.
 Reference: `kachel doc std/time`.
 
 ## Processes (`std/proc`)

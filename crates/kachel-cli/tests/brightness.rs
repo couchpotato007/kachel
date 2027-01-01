@@ -96,10 +96,10 @@ fn value(): string
   end
 end
 
-fn show(r: Result[(), string])
+fn show(r: Result[(), brightness.Problem])
   match r
     Ok(_) => print("answer ok {value()}")
-    Err(reason) => print("answer {reason} {value()}")
+    Err(problem) => print("answer {problem.text} {value()}")
   end
 end
 
@@ -134,6 +134,7 @@ fn run(dir: &Path, system: &str, backlight: &Path) -> (String, i32) {
         .env("DBUS_SYSTEM_BUS_ADDRESS", system)
         .env("DBUS_SESSION_BUS_ADDRESS", NO_BUS)
         .env("KACHEL_BACKLIGHT_DIR", backlight)
+        .env("KACHEL_DRM_DIR", dir.join("drm"))
         .env_remove("NIRI_SOCKET")
         .env_remove("WAYLAND_DISPLAY")
         .current_dir(dir)
@@ -221,4 +222,99 @@ fn the_log_file_of_the_fake_has_the_accepted_set() {
         fs::read_to_string(dir.join("sets.log")).expect("the log is there"),
         "{\"Brightness\":{\"name\":\"intel_backlight\",\"level\":500}}\n"
     );
+}
+
+/// The program of the kinds: it sets `value` on the display `name` and prints the kind of the answer, then its text.
+fn kind_program(name: &str, value: &str) -> String {
+    format!(
+        r#"import "kachel/brightness"
+
+fn kind(k: brightness.Kind): string
+  match k
+    brightness.Missing => "Missing"
+    brightness.NotAllowed => "NotAllowed"
+    brightness.TimedOut => "TimedOut"
+    brightness.Refused => "Refused"
+    brightness.NoDisplay => "NoDisplay"
+    brightness.Invalid => "Invalid"
+  end
+end
+
+fn show(r: Result[(), brightness.Problem])
+  match r
+    Ok(_) => print("answer ok")
+    Err(problem) => print("answer {{kind(problem.kind)}} {{problem.text}}")
+  end
+end
+
+pub fn main()
+  brightness.set("{name}", {value}, show)
+end
+"#
+    )
+}
+
+#[test]
+fn each_kind_of_failure_is_the_kind_of_its_answer() {
+    let mut bus = PrivateBus::start();
+    let (dir, backlight) = setup("kinds_missing", Some("400"));
+    let system = bus.address.clone();
+    fs::write(dir.join("main.kl"), kind_program("intel_backlight", "0.5")).expect("the program");
+    let (out, code) = run(&dir, &system, &backlight);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.starts_with("answer Missing logind refused: "), "no logind is Missing: {out}");
+    bus.stop();
+
+    let mut bus = PrivateBus::start();
+    let (dir, backlight) = setup("kinds_denied", Some("400"));
+    start_logind(&bus, Logind::Refuse, backlight.clone(), dir.join("logind.log"));
+    let system = bus.address.clone();
+    fs::write(dir.join("main.kl"), kind_program("intel_backlight", "0.5")).expect("the program");
+    let (out, code) = run(&dir, &system, &backlight);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(out, "answer NotAllowed logind refused: Access denied\n", "a denied call is NotAllowed");
+    bus.stop();
+
+    let mut bus = PrivateBus::start();
+    let (dir, backlight) = setup("kinds_local", Some("400"));
+    let system = bus.address.clone();
+    fs::write(dir.join("main.kl"), kind_program("nothing", "0.5")).expect("the program");
+    let (out, _) = run(&dir, &system, &backlight);
+    assert_eq!(out, "answer NoDisplay there is no display with the name \"nothing\"\n");
+    fs::write(dir.join("main.kl"), kind_program("intel_backlight", "0.0 / 0.0")).expect("the program");
+    let (out, _) = run(&dir, &system, &backlight);
+    assert_eq!(out, "answer Invalid the brightness is not a number\n");
+    bus.stop();
+}
+
+#[test]
+fn a_display_names_the_connector_it_is_linked_to() {
+    let mut bus = PrivateBus::start();
+    let (dir, backlight) = setup("output", Some("400"));
+    std::os::unix::fs::symlink("../../drm/card0-eDP-1", backlight.join("intel_backlight/device")).expect("the link");
+    let system = bus.address.clone();
+    fs::write(
+        dir.join("main.kl"),
+        r#"import "kachel/brightness"
+
+fn output_text(d: brightness.Display): string
+  match d.output
+    Some(o) => "output {o}"
+    None => "output none"
+  end
+end
+
+pub fn main()
+  match brightness.display()
+    Some(d) => print(output_text(d))
+    None => print("none")
+  end
+end
+"#,
+    )
+    .expect("the program");
+    let (out, code) = run(&dir, &system, &backlight);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(out, "output eDP-1\n");
+    bus.stop();
 }
