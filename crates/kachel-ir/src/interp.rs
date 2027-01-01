@@ -15,7 +15,7 @@ use kachel_rt::subst::{self, Subst};
 use kachel_rt::{self as rt, value_ops, NativeFn, OutOfBounds, Owned, RtCtx, Step, TypeInfo, OK, PANIC};
 use kachel_std::{
     AppsOp, AudioOp, BrightnessOp, CallsOp, ClipboardOp, CoverOp, DbusOp, FsOp, IdleOp, LockOp, NightlightOp, NiriOp,
-    PictureOp, ProcOp, ShellOp, SystemOp, TimeOp,
+    PictureOp, PolkitOp, ProcOp, ShellOp, SystemOp, TimeOp,
 };
 use serde::Serialize;
 use std::borrow::Cow;
@@ -1395,6 +1395,7 @@ impl<'a> Machine<'a> {
                 Native::Calls(op) => self.calls_op(*op, words, e.span)?,
                 Native::Cover(op) => self.cover_op(*op, words, e.span)?,
                 Native::Icons(op) => services::icons_op(*op, &words),
+                Native::Polkit(op) => self.polkit_op(*op, words, e.span)?,
                 Native::Apps(op) => self.apps_op(*op, words, e.span)?,
                 Native::Audio(op) => self.audio_op(*op, words, e.span)?,
                 Native::Brightness(op) => self.brightness_op(*op, words, e.span)?,
@@ -1958,6 +1959,12 @@ impl<'a> Machine<'a> {
     fn proc_op(&mut self, op: ProcOp, args: Vec<Owned>, span: Span) -> Result<Owned, Flow> {
         let caller = self.caller();
         services::proc_op(self, caller, op, args, span).map_err(panic_flow)
+    }
+
+    /// The operations of `kachel/polkit` (ADR 0121), called by `eval_native` (`services::polkit_op`).
+    fn polkit_op(&mut self, op: PolkitOp, args: Vec<Owned>, span: Span) -> Result<Owned, Flow> {
+        let caller = self.caller();
+        services::polkit_op(self, caller, op, args, span).map_err(panic_flow)
     }
 }
 

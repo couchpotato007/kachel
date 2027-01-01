@@ -23,7 +23,7 @@ use kachel_diag::Span;
 use kachel_rt::{self as rt, Owned};
 use kachel_std::{
     AppsOp, AudioOp, BrightnessOp, CallsOp, ClipboardOp, CoverOp, DbusOp, FsOp, IconsOp, IdleOp, LockOp, NightlightOp,
-    NiriOp, PictureOp, ProcOp, ShellOp, SystemOp, TimeOp,
+    NiriOp, PictureOp, PolkitOp, ProcOp, ShellOp, SystemOp, TimeOp,
 };
 use niri_ipc::{Action as NiriAction, WorkspaceReferenceArg};
 
@@ -311,6 +311,73 @@ pub fn shell_op<H: ServiceHost>(
             Ok(words::owned_unit())
         }
     }
+}
+
+/// The operations of `kachel/polkit` (ADR 0121, #351): the reads of the user, the names and the session of the run, and the
+/// conversation with polkit's helper. `Talk` opens it (an action: its lines call the callback, and it is -1 when there is no
+/// helper), `Send` answers the open prompt (false when the answer has a line end or a NUL, or there is no such conversation),
+/// and `Stop` ends it. The answer is wiped from the native buffer after its write; it is in no state and no log.
+pub fn polkit_op<H: ServiceHost>(
+    h: &mut H,
+    caller: Caller<'_>,
+    op: PolkitOp,
+    mut args: Vec<Owned>,
+    span: Span,
+) -> Result<Owned, Panic> {
+    Ok(match op {
+        PolkitOp::Uid => words::owned_int(crate::polkit::uid()),
+        PolkitOp::UserName => words::owned_str(&crate::polkit::user_name(args[0].words()[0] as i64)),
+        PolkitOp::Comm => words::owned_str(&crate::polkit::comm(text(&args[0]))),
+        PolkitOp::Session => words::owned_str(&crate::polkit::session()),
+        PolkitOp::Locale => words::owned_str(&crate::polkit::locale()),
+        PolkitOp::Talk => {
+            if let Some(panic) = action_in_computation(caller, "polkit.talk", span) {
+                return Err(panic);
+            }
+            let callback = args.pop().expect("three arguments");
+            let user = text(&args[0]).to_string();
+            let cookie = text(&args[1]).to_string();
+            let Some(link) = crate::polkit::talk::link() else {
+                return Ok(words::owned_int(-1));
+            };
+            match crate::polkit::talk::open(&link, &user) {
+                Err(_) => words::owned_int(-1),
+                Ok(pipe) => {
+                    // The socket gets the user as a line first; the program has it as its argument.
+                    let mut initial = Vec::new();
+                    if matches!(link, crate::polkit::talk::Link::Socket(_)) {
+                        initial.push(format!("{user}\n").into_bytes());
+                    }
+                    initial.push(format!("{cookie}\n").into_bytes());
+                    let id = h.state().sched.borrow_mut().open_talk(callback, span, pipe, initial);
+                    words::owned_int(id as i64)
+                }
+            }
+        }
+        PolkitOp::Send => {
+            if let Some(panic) = action_in_computation(caller, "polkit.send", span) {
+                return Err(panic);
+            }
+            let id = args[0].words()[0] as i64;
+            let line = text(&args[1]);
+            let sent = if id < 0 || line.contains(['\n', '\0']) {
+                false
+            } else {
+                let mut bytes = line.as_bytes().to_vec();
+                bytes.push(b'\n');
+                h.state().sched.borrow().send_talk(id as u64, bytes)
+            };
+            words::owned_bool(sent)
+        }
+        PolkitOp::Stop => {
+            if let Some(panic) = action_in_computation(caller, "polkit.stop", span) {
+                return Err(panic);
+            }
+            let id = args[0].words()[0] as i64;
+            h.state().sched.borrow_mut().stop_talk(id as u64);
+            words::owned_unit()
+        }
+    })
 }
 
 /// The operations of `kachel/icons` (ADR 0106). Both are functions of their arguments and of the files that the lookup
@@ -1578,6 +1645,29 @@ pub fn system_value(value: &SystemValue) -> Owned {
             );
             Owned::new(words, rt::type_info(&ty))
         }
+        SystemValue::Processes(list) => {
+            let item_ty = Ty::Tuple(vec![Ty::Int, Ty::Int, Ty::Str, Ty::Str, Ty::Str, Ty::Float, Ty::Int]);
+            let items: Vec<Vec<u64>> = list
+                .iter()
+                .map(|p| {
+                    rt::build::tuple(
+                        rt::type_info(&item_ty),
+                        vec![
+                            vec![p.pid as u64],
+                            vec![p.start as u64],
+                            vec![rt::str_new(&p.name)],
+                            vec![rt::str_new(&p.command)],
+                            vec![rt::str_new(&p.user)],
+                            vec![p.cpu.to_bits()],
+                            vec![p.memory as u64],
+                        ],
+                    )
+                })
+                .collect();
+            let list_ty = Ty::Array(Box::new(item_ty));
+            let info = rt::type_info(&list_ty);
+            Owned::new(rt::build::array(info, items), info)
+        }
         SystemValue::Memory(memory) => {
             let (present, fields) = match memory {
                 Some(m) => (true, [m.total, m.used, m.available, m.swap_total, m.swap_used]),
@@ -1701,6 +1791,9 @@ pub fn system_op<H: ServiceHost>(
     let kind = match op {
         SystemOp::Cpu => Kind::Cpu,
         SystemOp::Memory => Kind::Memory,
+        SystemOp::Processes => Kind::Processes,
+        SystemOp::Stop => return signal_op(h, caller, false, args, span),
+        SystemOp::Force => return signal_op(h, caller, true, args, span),
         SystemOp::Graphics => Kind::Graphics,
         SystemOp::Temperatures => Kind::Temperatures,
         SystemOp::Fans => Kind::Fans,
@@ -1740,12 +1833,33 @@ fn kind_name(kind: Kind) -> &'static str {
     match kind {
         Kind::Cpu => "cpu",
         Kind::Memory => "memory",
+        Kind::Processes => "processes",
         Kind::Graphics => "graphics",
         Kind::Temperatures => "temperatures",
         Kind::Fans => "fans",
         Kind::Traffic => "traffic",
         Kind::Disks => "disks",
     }
+}
+
+/// The actions `stop` and `force` of `kachel/system` (ADR 0121, #346): a signal to the process with the number and start. The
+/// answer is the code (0 sent, 1 gone, 2 not allowed, 3 refused) and the text of a refusal. Not in a binding (E0510).
+fn signal_op<H: ServiceHost>(
+    h: &mut H,
+    caller: Caller<'_>,
+    force: bool,
+    args: Vec<Owned>,
+    span: Span,
+) -> Result<Owned, Panic> {
+    let name = if force { "processes.force" } else { "processes.stop" };
+    if let Some(panic) = action_in_computation(caller, name, span) {
+        return Err(panic);
+    }
+    let pid = args[0].words()[0] as i64;
+    let start = args[1].words()[0] as i64;
+    let answer = h.state().sched.borrow_mut().system.signal(pid, start, force);
+    let info = rt::type_info(&Ty::Tuple(vec![Ty::Int, Ty::Str]));
+    Ok(Owned::new(vec![answer.code() as u64, rt::str_new(&answer.text())], info))
 }
 
 /// The operations of `kachel/idle` (ADR 0118, #311). `LongerThan` is a source: its cell is opened once for each owner, call

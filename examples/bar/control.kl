@@ -8,6 +8,7 @@ import "kachel/network"
 import "kachel/system"
 import "kachel/nightlight"
 import "kachel/power"
+import "processes"
 import "session"
 import "stages"
 import "warnings"
@@ -3180,6 +3181,8 @@ component ControlPanel({close})
             ControlButton { id = "control-settings", label = "Settings", w = 155, asking = false,
               press = fn() control_settings() end },
           },
+          -- The busiest processes (#346, `processes/processes.kl`) are the last part, so nothing above them moves when the list changes.
+          if processes.any() then processes.ProcessList {} end,
         },
       end,
       if control_page == "power" then

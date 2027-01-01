@@ -2,7 +2,7 @@
 
 `kachel/system` tells the load of the processor, whole and per core, and the memory and swap (ADR 0121, #344). It also tells the graphics
 cards, the temperatures, the fans, the traffic of the network adapters and the space of the disks (#345). Each is a source: a reader
-gets a value at the interval it asks for. Nothing is set, so the package has no actions.
+gets a value at the interval it asks for. The processes (#346) have their own source and two actions, described below.
 
 ```kachel check
 import "kachel/shell"
@@ -33,6 +33,7 @@ end
 - **The traffic is `traffic(every)`**: a list of `Traffic`, each with `adapter` and the rates `received` and `sent` in bytes per second.
 - **The disks are `disks(every)`**: a list of `Disk`, each with `path` (the mount point), `device`, `kind` (the file system's type), and the
   space in bytes: `total`, `used` and `available`.
+- **The processes are `processes(every)`**: see "The processes" below.
 
 ## What a value means
 
@@ -61,16 +62,79 @@ end
 - **None or an empty list means nothing to show.** When a file is missing or broken, the value is `None` or the list is empty, with no message.
 - **A headless run shows none.** Without `--fake system=FILE` every value is `None` and every list is empty.
 
+## The processes
+
+`processes(every)` is a list of `Process`, ordered by number: `id`, `name`, `command` (the command line, cut at 300 characters), `user`,
+`cpu` and `memory` (the resident size in bytes). Sorting and searching are program code:
+
+```kachel check
+import "kachel/shell"
+import "kachel/system"
+import "std/array"
+import "std/fuzzy"
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 200px}, Processes {})
+end
+
+component Processes()
+  state query = ""
+  state told = ""
+  state stopped: Option[system.ProcessId] = None
+  derived found = fuzzy.search(system.processes(2s), query, fn(p) [p.name, p.command] end)
+  derived busiest = array.take(array.sort_by(found, fn(a, b) a.item.cpu > b.item.cpu end), 10)
+  Column {
+    TextField { text = query, on_change = fn(text) query = text end },
+    for m in busiest key m.item.id.pid do
+      Text {
+        text = "{m.item.name} {if stopped == Some(m.item.id) then "force" else "stop" end}",
+        on_click = fn()
+          if stopped == Some(m.item.id) then
+            system.force(m.item.id, fn(r) told = answer(r) end)
+          else
+            stopped = Some(m.item.id)
+            system.stop(m.item.id, fn(r) told = answer(r) end)
+          end
+        end,
+      }
+    end,
+    Text { text = told },
+  }
+end
+
+fn answer(r: Result[(), system.Problem]): string
+  match r
+    Ok(_) => "the signal was sent"
+    Err(problem) => problem.text
+  end
+end
+```
+
+- **`cpu` is a share of the whole machine**, from 0.0 to 1.0, since the last sample: 1.0 is every core busy. One busy core of eight is
+  0.125. The first sample has 0.0 for each process.
+- **The list costs more than the other sources**: each sample reads four small files of each process. A time under 500 ms counts as 500 ms;
+  read the list only while it is shown. Kernel threads and ended processes that wait for their parent are not in it.
+- **A process is its number and its start** (`ProcessId`). The system uses a number again; an action on an `id` whose process has ended never
+  hits the new one, it says `Gone`.
+- **First `stop`, then `force`.** `stop` asks the process to end (SIGTERM), so it can save its work. `force` ends it (SIGKILL). `Ok` means that
+  the signal was sent: that the process is gone shows the list. Offer `force` when it is still there.
+- **A problem has a `kind`**: `Gone`, `NotAllowed` (a process of another user, process 1, or the program itself) or `Refused`, and a `text`.
+- **A command line may hold a secret** that its program got as an argument. The package writes it to no log; show it only where the user
+  asks for it.
+- **A headless run ends no process.** With a fake the signal is logged and the process leaves the fake's list; without one it is `Refused`.
+
 ## The fake
 
 `--fake system=FILE` gives the values of a run. The file has the processor (`cpu`) and the memory (`memory`), and the lists `graphics`,
-`temperatures`, `fans`, `traffic` and `disks` with the field names above (`load` of a card may be null). Its `events` are a script: each
+`temperatures`, `fans`, `traffic` and `disks` with the field names above (`load` of a card may be null), and `processes`, each with `pid`,
+`start`, `name`, `command`, `user`, `cpu` and `memory`: a `stubborn` one stays after `stop`, a `protected` one is `NotAllowed`. The accepted
+signals are in `--fake-log` and in `fake.log service=system`. Its `events` are a script: each
 has `after_ms` and the values it replaces, and `null` clears one of them. The readers see the values at their own interval, under the
 fake clock. The file is checked as a whole when it is read: an error is E0513.
 
 ## The real files
 
-The real reading reads `/proc/stat`, `/proc/meminfo`, `/proc/net/dev` and `/proc/self/mountinfo`, and `/sys/class/drm` and
+The real reading reads `/proc/PID` (`stat`, `statm`, `status`, `cmdline`), `/etc/passwd`, `/proc/stat`, `/proc/meminfo`, `/proc/net/dev` and `/proc/self/mountinfo`, and `/sys/class/drm` and
 `/sys/class/hwmon`. `KACHEL_PROC_DIR` and `KACHEL_SYS_DIR` name stand-in directories for the tests and for agents.
 
 ## The cost

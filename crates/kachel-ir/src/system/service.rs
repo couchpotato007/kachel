@@ -15,6 +15,7 @@ use calloop::channel::Sender;
 use super::disks::{read_disks, read_mounts, statvfs, Busy, Stat};
 use super::fake::{FakeEvent, FakeSystem};
 use super::graphics::{pci_ids, read_graphics};
+use super::processes::{self, Signalled};
 use super::reading::{read_counters, read_memory};
 use super::sensors::read_sensors;
 use super::series::{Key, Kind, Sample, Series, Value};
@@ -35,7 +36,8 @@ pub enum Backend {
     #[default]
     None,
     Real(Real),
-    Fake(FakeSystem),
+    /// Boxed: the fake state is large, and the other variants are small.
+    Fake(Box<FakeSystem>),
 }
 
 /// What the threads share with the event loop: the keys that are wanted, whether each thread runs, and the number of reads.
@@ -121,15 +123,39 @@ impl Service {
     /// The backend, as the run before a hot reload had it: the fake keeps its values and the events that wait.
     pub fn carry(&self, waiting: Vec<FakeEvent>) -> Backend {
         match &self.backend {
-            Backend::Fake(fake) => Backend::Fake(FakeSystem { events: waiting, ..fake.clone() }),
+            Backend::Fake(fake) => Backend::Fake(Box::new(FakeSystem { events: waiting, ..(**fake).clone() })),
             other => other.clone(),
+        }
+    }
+
+    /// The lines of the fake's log (`fake.log service=system`), or None when no fake answers.
+    pub fn fake_log(&self) -> Option<Vec<String>> {
+        match &self.backend {
+            Backend::Fake(fake) => Some(fake.log.clone()),
+            _ => None,
+        }
+    }
+
+    /// A signal to the process `pid` with the start `start` (ADR 0121, #346): SIGTERM, or SIGKILL when `force`. The own process
+    /// and pid 1 are refused without a signal. A run without a backend (a headless run without a fake) refuses; a headless run
+    /// never has the real backend, so it sends nothing.
+    pub fn signal(&mut self, pid: i64, start: i64, force: bool) -> Signalled {
+        if let Some(answer) = processes::guard(pid) {
+            return answer;
+        }
+        match &mut self.backend {
+            Backend::None => {
+                Signalled::Refused("no process service answers in a headless run without a fake".to_string())
+            }
+            Backend::Fake(fake) => fake.signal(pid, start, force),
+            Backend::Real(real) => processes::send(&real.proc, pid, start, force),
         }
     }
 
     /// The fake's state, for the fake clock of a reload (None for another backend).
     pub fn fake(&self) -> Option<&FakeSystem> {
         match &self.backend {
-            Backend::Fake(fake) => Some(fake),
+            Backend::Fake(fake) => Some(fake.as_ref()),
             _ => None,
         }
     }
@@ -256,6 +282,8 @@ impl Drop for Service {
 /// next one. It serves the disks (`disks`) or every other kind. It ends when no key of its kind is wanted.
 fn run(real: Real, sender: Sender<(Key, Value)>, shared: Arc<Shared>, disks: bool) {
     let mut jobs: Vec<(u64, Series, Instant)> = Vec::new();
+    // One buffer for the files of every sample of this thread (the process list reads many small files).
+    let mut buf = Vec::new();
     loop {
         let mut wanted = shared.wanted.lock().expect("the system lock");
         jobs.retain(|(opening, ..)| wanted.keys.iter().any(|(_, o)| o == opening));
@@ -281,7 +309,7 @@ fn run(real: Real, sender: Sender<(Key, Value)>, shared: Arc<Shared>, disks: boo
         }
         drop(wanted);
         for (_, series, due) in jobs.iter_mut().filter(|(.., due)| *due <= now) {
-            let sample = read(&real, series.key().kind, &shared.busy);
+            let sample = read(&real, series.key().kind, &shared.busy, &mut buf);
             shared.reads.fetch_add(1, Ordering::SeqCst);
             if let Some(value) = series.take(sample) {
                 let _ = sender.send((series.key(), value));
@@ -298,10 +326,11 @@ fn now_secs() -> f64 {
 }
 
 /// One sample of the real files: None when the file is missing or broken (a list is then empty).
-fn read(real: &Real, kind: Kind, busy: &Busy) -> Option<Sample> {
+fn read(real: &Real, kind: Kind, busy: &Busy, buf: &mut Vec<u8>) -> Option<Sample> {
     match kind {
         Kind::Cpu => read_counters(&real.proc).map(Sample::Counters),
         Kind::Memory => read_memory(&real.proc).map(Sample::Memory),
+        Kind::Processes => processes::read_snapshot(&real.proc, buf).map(Sample::Snapshot),
         Kind::Graphics => Some(Sample::Graphics(read_graphics(&real.sys, pci_ids()))),
         Kind::Temperatures => Some(Sample::Temperatures(read_sensors(&real.sys.join("class/hwmon")).0)),
         Kind::Fans => Some(Sample::Fans(read_sensors(&real.sys.join("class/hwmon")).1)),

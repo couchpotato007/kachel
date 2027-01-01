@@ -194,8 +194,8 @@ E0010: there is no fake for the service `pipewire`
 
 `--fake SERVICE=FILE` gives the fake of a built-in service, which runs from a file instead of the real system
 (ADR 0025, ADR 0027). The fakes are `time`, `niri`, `fs` (ADR 0093), where `fs=DIR` names a directory that stands for
-`/`, `dbus` (ADR 0102), `audio` (ADR 0113), `brightness` (ADR 0114), `clipboard` (ADR 0115), and `idle` (ADR 0118). The option must have the form SERVICE=FILE, and `--fake-log` needs
-`--fake niri=FILE`, `--fake fs=DIR`, `--fake dbus=FILE`, `--fake audio=FILE`, `--fake brightness=FILE` or `--fake clipboard=FILE`. `--real SERVICE` takes `dbus`,
+`/`, `dbus` (ADR 0102), `audio` (ADR 0113), `brightness` (ADR 0114), `clipboard` (ADR 0115), `idle` (ADR 0118), and `system` (ADR 0121). The option must have the form SERVICE=FILE, and `--fake-log` needs
+`--fake niri=FILE`, `--fake fs=DIR`, `--fake dbus=FILE`, `--fake audio=FILE`, `--fake brightness=FILE`, `--fake clipboard=FILE` or `--fake system=FILE`. `--real SERVICE` takes `dbus`,
 `audio` or `brightness`, and not together with the fake of the same service.
 
 Wrong: `pipewire` has no fake.

@@ -435,6 +435,39 @@ Status: proposed (decided by Claude, for review).
 - **Not checked on real hardware**: the graphics of a desktop with two AMD cards, the temperatures and fans of the user's boards, the traffic of a Wi-Fi adapter
   that sleeps, a network disk that hangs.
 
+## Built (#346)
+Status: proposed (decided by Claude, for review).
+- **`kachel/system` has a third source, `processes(every)`**, returning `[Process]` by number: `id` (`ProcessId = {pid, start}`, with `start` field 22 of
+  `/proc/PID/stat`), `name`, `command`, `user`, `cpu` and `memory` (resident bytes from `statm`). The code is in `kachel-ir/src/system/processes.rs`.
+- **The share is of the machine.** `cpu` is the ticks of the process (user and system) since the last sample over the ticks of the whole machine since then
+  (`stat`'s first line, all processors): 1.0 is every core busy. The first sample has 0.0 and is there at once. The interval is at least 500 ms
+  (`MIN_PROCESSES_MS`); the readers of one interval share one measurement, as for the other sources.
+- **What the list leaves out.** A kernel thread (an empty command line) and a zombie are left out; a process that ends while it is read is left out without
+  a word. `command` is the arguments joined by spaces, cut at 300 characters on a character boundary, control characters shown as `?`. `name` is `comm`, or
+  the file name of the first argument when `comm` is cut at 15 characters. `user` is the name from `/etc/passwd`, or the number.
+- **Stop and force are two actions, `stop(id, done)` (SIGTERM) and `force(id, done)` (SIGKILL).** The name `end` was planned and is not possible: `end` is a
+  reserved word of the language (`KEYWORDS` in `kachel-syntax`), so the action is `stop` (decided by the coordinator of M17 on the report of the ticket).
+  `done` runs at once, once, with `Ok(())` or a `Problem` of kind `Gone`, `NotAllowed` or `Refused`; `Ok` means the signal was sent.
+- **A signal is checked by number and start.** A pidfd is opened first (`pidfd_open`), then the start of `/proc/PID/stat` is read and compared, then
+  `pidfd_send_signal` is called. A different start, or a zombie, is `Gone`. Pid 1, pid 0 and below, and the own process are `NotAllowed` without a signal.
+- **A headless run signals nothing.** Without a fake the answer is `Refused`; the real backend exists only in a run that is not headless (`real_system`).
+  With `--fake system=FILE` the file lists `processes`: a signal to one of them takes it off the list (a `stubborn` one stays after `stop`, a `protected`
+  one is `NotAllowed`), and each accepted signal is logged as `{"Process":{"pid","start","signal"}}` with `--fake-log` and `fake.log service=system`.
+- **Not in a binding (E0510)**, as the other actions. The message of E0010 for `--fake-log` and its explain text name `system` now.
+- **No new diagnostic**: the fake file's errors are E0513, as the rest of the file's.
+- **Sample bar**: `examples/bar/processes/processes.kl`, `ProcessList`, shows the five busiest processes as the last part of the control center, so
+  nothing above it moves. The rows change places while a user aims, so the first click only asks; a process that stays after the stop has
+  "Force". Golden `inspect/bar_control`.
+- **Cost (measured)**: `cargo test` (a debug test build, not a release build) of the reads of `/proc` with the shares worked out, for 30 s on this machine,
+  with 49 to 51 processes: at 1 s, 30 reads and 0.067 s of CPU time (about 0.2 % of one core); at 3 s, 10 reads and 0.023 s (about 0.08 %).
+  The measurement is the ignored test `system::processes::tests::measure_cost` (`cargo test -p kachel-ir measure_cost -- --ignored --nocapture`).
+- **Tests**: `kachel-ir` units in `system::processes` (the stat line from the last bracket, the user, the command and its cut, the name rule, the share,
+  a stand-in directory with a thread and a zombie left out, a real signal only to a `sleep` that the test starts, a start that differs, a zombie,
+  the guards); `system::fake` (the list and its checks, stop and force, a protected one not logged). Golden `inspect/system` (the list of four, the
+  stop, the stubborn stop and force, the refusals, the fake log) on both backends.
+- **Not checked on real hardware**: the list of a real desktop under load against `top`, a stop of a real program that ignores SIGTERM, and the bar
+  panel with the list open for a long time.
+
 ## Settled for M17 (decided by the user in the grilling session of 2027-01-01)
 - **Language and formats are shown, not changed.** This takes back a part of point 7. The time zone and the network time can be changed where the system allows it.
 - **Another polkit agent is not pushed out.** A session has one agent; when there is one already, the package says so as a `Kind` of its own.
@@ -442,6 +475,86 @@ Status: proposed (decided by Claude, for review).
 - **The spectrum of the sound** is added (ADR 0113, amended), and the clock follows the system's zone (ADR 0025, amended).
 - **`kachel/settings` rests on ADR 0124**, and `std/http` is ADR 0125.
 - **The cost of the built-in packages comes first (#337):** the sample bar goes back to its M15 values, and a package that a program does not use costs next to nothing.
+
+## Built (#351): `kachel/polkit`, the question for a password
+Status: proposed (decided by Claude, for review).
+
+- **Package.** `kachel/polkit` (Kachel over `kachel/dbus`) serves `org.freedesktop.PolicyKit1.AuthenticationAgent` at
+  `/org/kachel/polkit/agent` on the system bus and registers it for the session of the run (`unix-session`, the locale). Only
+  calls from polkit's unique name are served (`GetNameOwner`, read by `start`). Questions wait in order; a `BeginAuthentication`
+  is answered when its question has ended: `Cancelled` for a cancel of the user or of polkit, `Failed` after three wrong passwords.
+- **The program of a question** is the process of `polkit.subject-pid` in the details (the program that wants the rights), else the one of
+  `polkit.caller-pid` (the service that asks polkit for it: for `systemctl` that is systemd itself).
+- **Two links to the helper, in this order:** the environment variable `KACHEL_POLKIT_HELPER=PATH` (a socket when the path is one,
+  else a program), then the socket `/run/polkit/agent-helper.socket`, then the programs `polkit-agent-helper-1` in
+  `/run/wrappers/bin`, `/usr/lib/polkit-1` and `/usr/libexec`. A headless run without the variable has no helper: a question is
+  shown, and an answer gives `Missing` ("polkit's helper is not here").
+- **Protocol (from polkit's source, `polkitagenthelper-pam.c` and `polkitagentsession.c`).** The program is started with the user
+  as its argument; its stdin gets the cookie line first, then one line per answer. The socket gets the user line, then the cookie
+  line. The helper prints `PAM_PROMPT_ECHO_OFF <text>`, `PAM_PROMPT_ECHO_ON <text>`, `PAM_ERROR_MSG <text>`, `PAM_TEXT_INFO <text>`
+  (the text is C-escaped, and is unescaped like `g_strcompress`), then `SUCCESS` or `FAILURE`. Each prompt waits for one answer.
+  **Not verified:** the socket's reply lines follow the same format (no real helper was run, and none is to be run in tests).
+- **When a conversation opens.** The conversation with the helper opens when its question is asked (`open_talk`), not at the
+  answer. Each attempt is a new helper, and each of its events carries its attempt number, so an event of an older one changes
+  nothing. The prompt is the helper's text as it came (for PAM this is `Password: `, with the space).
+- **Answers.** An answer is one line. An answer with a line end or a NUL is refused (`Refused`, "the answer has a line end or a
+  NUL"), and the question stays open. An answer before the helper asks is refused ("polkit's helper asks for nothing yet"). The
+  answer is written once; the native buffer is overwritten with zeros after the write, and a refused one is overwritten too.
+- **Three tries.** A `FAILURE` shows "the password is wrong" and starts the helper again; after three wrong passwords the question
+  ends with `Failed`. The helper is stopped when a question ends, and its child is reaped by its worker.
+- **`END`.** A helper that ends without `SUCCESS` or `FAILURE` ends the conversation with the status in a message
+  ("polkit's helper ends without an answer (status ...)"). It is not restarted: the question stays open with that message, and
+  the user can cancel it.
+- **A conversation does not hold the fake clock.** A live talk is not "busy" for the loop: a fake clock that waited for the next line
+  would also stop the inspector that gives the answer. This was the hang that the tests showed (#351, the blocker of part 3).
+- **Session.** `XDG_SESSION_ID` first. When it is empty, logind's `Display` of the user (`(so)`, the id first) is asked with a call
+  (`org.freedesktop.DBus.Properties.Get`); a property read with `dbus.property` is None until it is read, so it cannot answer at the
+  registration. The session the agent registered with is kept for its unregistration.
+- **Problem.** `polkit.problem()` is an `Option[Problem]` in one state. The int detour of the WIP is removed: a state with an enum
+  inside tells its changes (probe `enumprobe`, both backends: "refused same" and "changed refused same").
+- **Secrets.** The password is in the program's typed field and in the call of `answer`, then in the native buffer and the helper's
+  stdin. It is in no output of the program, no bar text, no tree, no `state.get`, no inspector log and no bus log (the test checks
+  these; the golden case types no password). A Kachel string cannot be overwritten: the copy in the program is freed, not wiped.
+- **Decided:** the hot reload undoes the old registration first (`UnregisterAuthenticationAgent`), since polkit keeps it for the bus
+  connection. The open question of the old run is answered by the runtime with one error, as for the network agent.
+- **Left out:** the real helper (not run here); the typed password in the golden (`type`, secret dots); the choice of accounts
+  (#352); the answer of the dialog's own buttons in a golden (the integration test does them).
+
+## Built (#352): `kachel/polkit`, accounts and further steps
+Status: proposed (decided by Claude, for review).
+
+- **The accounts.** `Question` gets `users: [User]` (`{uid, name, label}`), the accounts that polkit named in the identities:
+  the own account first when it is among them, then polkit's order. Groups and unknown kinds of identity are left out, a double one is there once. The
+  label is the name, or "uid N" for an account without one (such an account is kept, with the name ""). `user` stays: the
+  account the helper is started for, at first the first of `users` (the own account when it is among them; root when it is not;
+  the own user when there is none).
+- **`choose(id, uid): Option[Problem]`.** The helper that runs ends, and a new one starts for the named account. The error, the
+  note, the wrong passwords and the busy check start again. An account that polkit did not name is refused (`Refused`, "polkit
+  did not name this account"), and the conversation stays. It works in any step, also while a `Wait` runs, and choosing the
+  account that is already chosen restarts the helper (the way back after an `END`). Decided: a choice during a check ends the
+  check; its answer is lost, and the password is not sent again.
+- **`Step`.** `Secret(text)` is a hidden prompt (`PAM_PROMPT_ECHO_OFF`), `Shown(text)` a shown one (`PAM_PROMPT_ECHO_ON`), and
+  `Wait(text)` no field at all. `Wait("")` is the step before the helper says anything, and the step while an answer is checked.
+  `prompt` is gone from `Question` (M17 is not released: the sample bar and the guide follow the change).
+- **The helper's lines.** `PAM_TEXT_INFO` sets `note`; while the step is a `Wait` it is also the step's text, so a fingerprint
+  shows its text without a field. `PAM_ERROR_MSG` sets `error`. Both stay until the user's next answer or the choice of another
+  account; neither takes the question off the screen, and a later line of the same kind replaces the earlier one. A prompt sets the
+  step. `SUCCESS` ends the question (also in a `Wait`: a fingerprint needs no answer); `FAILURE` starts the helper again, as
+  before; the error is the helper's own text of this attempt where it gave one, else "the password is wrong" after an answer, else "the authentication failed".
+  A failed fingerprint that goes on to a password in the same conversation shows its error and note before the prompt.
+- **Several prompts.** Each prompt waits for its own answer (`awaiting`). An answer without an open prompt goes nowhere (`Refused`).
+- **One line.** A text of the helper is one line: a control character becomes a space, and the text is cut at 300 characters
+  (`talk::one_line`, in the reading of the line, so every text of the helper is cut).
+- **Secrets.** An answer with shown input is a secret as well: the same path as the password, and it is in no state except the
+  program's typed field (the tests check the bar, the tree, `state.get`, the log and the output after the answers).
+- **Tests.** `tests/polkit.rs` on the stand-in helper (both a program and a socket): two accounts and a change between them, an
+  unnamed account refused, a fingerprint that succeeds without a field, a fingerprint that fails and goes on to the password (its
+  error and note), a password and a code with shown input, a cancel and a choice during a `Wait`, and a reload in a `Wait`. The
+  stand-in plays back a scenario file (`Wait`, prompts, `SUCCESS`, `FAILURE`). The golden `inspect/polkit` shows the dialog with
+  a second account (uid 4242, without a name) and no field while the helper is not there.
+- **Left out:** a real fingerprint reader and the real helper (not run here; the fingerprint is not checked on real hardware, and
+  the guide says so). No new compile diagnostic: the new refusals are runtime `Problem`s with a text, as the other ones of this
+  package.
 
 ## Built (#353)
 Status: proposed (decided by Claude, for review)
