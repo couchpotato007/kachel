@@ -21,17 +21,16 @@ pub fn file(name: string): string
   "{fs.config_dir()}/{name}/settings.json"
 end
 
---- The state of one file, in simple values (a state holds no function, and no `Option` that a binding would not see change).
---- `good` is the last text that was good, `saved` the text last seen or written in the file, `trouble` why the file is not used,
---- `write_problem` why the last write failed, `writes` the writes under way (the watch is ignored meanwhile), and `told` whether
---- the program was told of the broken file.
-type FileState = {good: string, good_set: bool, saved: string, trouble: string, trouble_set: bool, write_problem: string,
-  writes: int, told: bool}
+--- The state of one file. A state holds no function. `good` is the last text that was good, `saved` the text last seen or written
+--- in the file, `trouble` why the file is not used, `write_problem` why the last write failed, `writes` the writes under way (the
+--- watch is ignored meanwhile), and `told` whether the program was told of the broken file.
+type FileState = {good: Option[string], saved: string, trouble: Option[string], write_problem: Option[string], writes: int,
+  told: bool}
 
 state files: Map[string, FileState] = map.from([])
 
 fn empty_state(): FileState
-  { good = "", good_set = false, saved = "", trouble = "", trouble_set = false, write_problem = "", writes = 0, told = false }
+  { good = None, saved = "", trouble = None, write_problem = None, writes = 0, told = false }
 end
 
 fn state_of(file: string): FileState
@@ -75,8 +74,8 @@ end
 fn taken(plan: Plan[a], text: string): () where serde a
   let s = state_of(plan.file)
   match read_text(plan, text)
-    Ok(_) => set_state(plan.file, {s with good = text, good_set = true, saved = text, trouble = "", trouble_set = false})
-    Err(why) => set_state(plan.file, {s with saved = text, trouble = why, trouble_set = true})
+    Ok(_) => set_state(plan.file, {s with good = Some(text), saved = text, trouble = None})
+    Err(why) => set_state(plan.file, {s with saved = text, trouble = Some(why)})
   end
 end
 
@@ -84,7 +83,7 @@ end
 fn take(plan: Plan[a], r: Result[string, string]): () where serde a
   match as_text(plan.file, r)
     Ok(text) => taken(plan, text)
-    Err(why) => set_state(plan.file, {state_of(plan.file) with trouble = why, trouble_set = true})
+    Err(why) => set_state(plan.file, {state_of(plan.file) with trouble = Some(why)})
   end
 end
 
@@ -98,22 +97,20 @@ fn answered(plan: Plan[a], r: Result[(), string]): () where serde a
       set_state(plan.file, {s with writes = left})
       if left == 0 then take(plan, fs.read(plan.file)) end
     end
-    Err(why) => set_state(plan.file, {s with writes = left, write_problem = why})
+    Err(why) => set_state(plan.file, {s with writes = left, write_problem = Some(why)})
   end
 end
 
 --- Writes `text` as the file, and keeps it as the good text in use (the write is answered later).
 fn put(plan: Plan[a], text: string): () where serde a
   let s = state_of(plan.file)
-  set_state(plan.file, {s with good = text, good_set = true, trouble = "", trouble_set = false, write_problem = "",
-    writes = s.writes + 1})
+  set_state(plan.file, {s with good = Some(text), trouble = None, write_problem = None, writes = s.writes + 1})
   fs.write(plan.file, text, fn(r) answered(plan, r) end)
 end
 
 --- Why the file is not used, or None when it is good or missing.
 fn trouble_of(file: string): Option[string]
-  let s = state_of(file)
-  if s.trouble_set then Some(s.trouble) else None end
+  state_of(file).trouble
 end
 
 --- Tells `tell_it` once when the file is, or goes from good to broken: `why` is the state of the file now.
@@ -133,11 +130,12 @@ end
 --- Call it in `main`, once for each file.
 pub fn start(plan: Plan[a]): () where serde a
   let s = state_of(plan.file)
-  if s.good_set then
-    match read_text(plan, s.good)
+  match s.good
+    Some(text) => match read_text(plan, text)
       Ok(_) => ()
-      Err(_) => set_state(plan.file, {s with good = "", good_set = false})
+      Err(_) => set_state(plan.file, {s with good = None})
     end
+    None => ()
   end
   set_state(plan.file, {state_of(plan.file) with writes = 0})
   take(plan, fs.read(plan.file))
@@ -146,8 +144,10 @@ end
 
 --- The values in use: the last good ones, and the defaults for what the file does not say or while there is no good text.
 pub fn current(plan: Plan[a]): a where serde a
-  let s = state_of(plan.file)
-  if s.good_set then values_of(plan, s.good) else plan.defaults end
+  match state_of(plan.file).good
+    Some(text) => values_of(plan, text)
+    None => plan.defaults
+  end
 end
 
 --- Why the file is not used: None when it is good or missing. A source.
@@ -157,8 +157,7 @@ end
 
 --- Why the last write failed, or None. It is None again at the next change. A source.
 pub fn write_problem(plan: Plan[a]): Option[string]
-  let s = state_of(plan.file)
-  if s.write_problem == "" then None else Some(s.write_problem) end
+  state_of(plan.file).write_problem
 end
 
 --- Tells `tell_it` the reason once when the file is, or goes from good to broken. A further broken edit does not tell again; a good
@@ -187,7 +186,14 @@ pub fn change(plan: Plan[a], next: a): Result[(), string] where serde a
       Ok(_) => match plan.check(next)
         Err(why) => Err(why)
         Ok(_) => do
-          let before = json.encode(values_of(plan, state_of(plan.file).saved))
+          -- The base of the diff: the text in use when the file has it already (a write of ours has landed, its answer
+          -- has not come), else the text last seen in the file.
+          let s = state_of(plan.file)
+          let base = match s.good
+            Some(good) => if good == text then good else s.saved end
+            None => s.saved
+          end
+          let before = json.encode(values_of(plan, base))
           let written = write_raw(text, before, json.encode(next), json.encode(plan.defaults))
           match read_text(plan, written)
             Err(why) => Err(why)

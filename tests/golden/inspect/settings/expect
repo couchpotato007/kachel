@@ -54,3 +54,14 @@ step:log_big . [10] = absent
 # The next change clears the write problem.
 step:tree_small #write props.text = "write ok"
 step:log_small . [10].WriteFile.text = "{\n  \"toast\": 7\n}\n"
+# A change away from the default and back in one handler: the file is written twice, and the second text has the clock gone again
+# (the toast, set by the program before, stays). The value in use is the default.
+step:tree_there #clock props.text = "24h"
+step:log_there . [11].WriteFile.text = "{\n  \"toast\": 7,\n  \"clock\": \"12h\"\n}\n"
+step:log_there . [12].WriteFile.text = "{\n  \"toast\": 7\n}\n"
+step:log_there . [13] = absent
+# The same after two clicks with no time between them: the second click is based on the first one's text.
+step:tree_fast #clock props.text = "24h"
+step:log_fast . [13].WriteFile.text = "{\n  \"toast\": 7,\n  \"clock\": \"12h\"\n}\n"
+step:log_fast . [14].WriteFile.text = "{\n  \"toast\": 7\n}\n"
+step:log_fast . [15] = absent

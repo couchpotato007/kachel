@@ -80,7 +80,7 @@ missing. A missing file is not a problem: it has the defaults.
 
 While the file is broken, `settings.change` returns `Err` with the reason of the file and writes nothing, so the file stays as
 it is. `settings.replace_broken(plan)` is the one action that writes over a broken file: it writes the last good values, and it
-does nothing when the file is not broken. A program asks the user first, as the sample shells do.
+does nothing when the file is not broken. A program asks the user first before it replaces the file.
 
 ## What a write keeps
 
@@ -112,8 +112,9 @@ end
 
 ## Two changes, and a reload
 
-Two changes in one handler are both in the file: each one is written against the values that the file had before the handler,
-so the second one keeps the first. After a hot reload `settings.start` reads the file again. A good text of the earlier run is
+Two changes in one handler, or two quick ones before the first write is answered, are both in the file: a change is written
+against the text in use when the file still has it (a write of the program that has landed), else against the text last read from
+the file, so the second one keeps the first. After a hot reload `settings.start` reads the file again. A good text of the earlier run is
 dropped when it no longer fits the type or the check of the program; the defaults hold then.
 
 `start`, `change` and `replace_broken` are actions: they are not allowed in a binding or a `derived` value (E0510). `current`,

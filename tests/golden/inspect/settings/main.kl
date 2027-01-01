@@ -66,6 +66,10 @@ component Panel()
     Text { id = "c12", text = "c12", on_click = fn() remember(settings.change(plan, {settings.current(plan) with clock = "12h"})) end },
     Text { id = "c24", text = "c24", on_click = fn() remember(settings.change(plan, {settings.current(plan) with clock = "24h"})) end },
     Text { id = "c9", text = "c9", on_click = fn() remember(settings.change(plan, {settings.current(plan) with clock = "9h"})) end },
+    Text { id = "there", text = "there", on_click = fn()
+      remember(settings.change(plan, {settings.current(plan) with clock = "12h"}))
+      remember(settings.change(plan, {settings.current(plan) with clock = "24h"}))
+    end },
     Text { id = "both", text = "both", on_click = fn()
       remember(settings.change(plan, {settings.current(plan) with clock = "24h"}))
       remember(settings.change(plan, {settings.current(plan) with toast = 9}))

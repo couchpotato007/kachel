@@ -656,9 +656,12 @@ Decided by Claude, for review:
   default before; its file reader is not changed by #340, and #341 decides it.
 - A nested record is one value: it must be complete in the file. The sample bar keeps its stages flat (`battery_lock` and
   `battery_lock_minutes`); a program that wants `{"on": ..., "minutes": ...}` writes the record as a nested value.
-- The state is per file path, in a `Map` of plain values (strings, ints, bools); no function, no `Option`.
-- A changed value is written against what the file had at the last read (`saved`), not against the fresh text: so two changes in one
-  handler are both kept, and an edit by hand that the watch has not told yet is kept where the change does not touch it.
+- The state is per file path, in a `Map` of records of plain values and `Option`s of text (no function in it). A binding follows a
+  `Map` and the `Option` fields of its records: the sample check (a top-level `Option` in a state, read by a binding) shows the change.
+- A changed value is written against the text in use when the file still has it (a write of the program that has landed, whose answer
+  has not come), else against the text last read from the file (`saved`). So two changes in one handler, or two quick clicks, are both
+  kept, and an edit by hand that the watch has not told yet is kept where the change does not touch it. Red first:
+  `inspect/settings`, handler `there` (away from the default and back) and two clicks without an advance.
 - A failed write keeps the values in use; the file text stays as it was, so the next change writes the fields again.
 - A broken file refuses `change` before the check of the new values; `replace_broken` writes over it only on the user's request.
 - The package has no `test` blocks: a standalone test file cannot see the natives. The tests are the Rust table

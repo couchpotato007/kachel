@@ -52,3 +52,14 @@ a13: advance 100ms
 tree_small: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
 log_small: inspect --socket {socket} --json fake.log service=fs
 logs_end: inspect --socket {socket} --json logs
+# Two changes in one handler, one away from the default and back to it: the file and the value in use are the default.
+there: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#there
+a14: advance 100ms
+tree_there: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+log_there: inspect --socket {socket} --json fake.log service=fs
+# Two clicks with no time between them, away from the default and back: the same result.
+fast_up: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#c12
+fast_down: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#c24
+a15: advance 100ms
+tree_fast: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+log_fast: inspect --socket {socket} --json fake.log service=fs
