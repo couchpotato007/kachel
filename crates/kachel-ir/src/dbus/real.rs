@@ -105,6 +105,9 @@ impl RealBus {
 
 impl Backend for RealBus {
     fn call(&mut self, id: u64, request: &Request) -> Outcome {
+        if super::nmcli::is_ours(request) {
+            return super::nmcli::call(id, request, self.news.clone());
+        }
         let bus = usize::from(request.bus != 0);
         let job = Job { id, request: request.clone(), news: self.news.clone() };
         push(bus, Command::Call(job));

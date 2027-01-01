@@ -189,3 +189,77 @@ fn a_wrong_key_in_a_file_is_in_no_output_and_a_right_one_is_sent_only() {
     assert!(adds[0].contains(FILE_KEY), "the right key is sent with the add");
     assert!(!log.iter().any(|l| l.contains(WRONG_KEY)), "the wrong key is sent nowhere");
 }
+
+/// The program that calls `ImportOpenVpn` of the service `org.kachel.Nmcli` with the file `vpn.ovpn` of its directory, and
+/// prints the answer: `ok`, or `err` with the error's name and message.
+const IMPORT_PROGRAM: &str = r#"import "kachel/dbus"
+import "std/time"
+
+fn target(): dbus.Target
+  {bus = dbus.System, service = "org.kachel.Nmcli", path = "/", interface = "org.kachel.Nmcli"}
+end
+
+fn show(r: Result[[dbus.Value], dbus.Error])
+  match r
+    Ok(_) => print("ok")
+    Err(e) => print("err {e.name} {e.message}")
+  end
+end
+
+pub fn main()
+  time.after(10ms, fn() dbus.call(target(), "ImportOpenVpn", [dbus.Str("/proc/self/cwd/vpn.ovpn")], fn(r) show(r) end) end)
+end
+"#;
+
+/// Runs the import program in a directory of its own, with `nmcli` in PATH as a stub that writes the marker file `started`.
+/// Returns its output, and whether the stub started.
+fn import_run(name: &str, extra: &[&str], system_bus: &str) -> (std::process::Output, bool) {
+    let dir: PathBuf = Path::new(env!("CARGO_TARGET_TMPDIR")).join("network_vpn").join(name);
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("stub")).expect("the stub directory is made");
+    fs::write(dir.join("main.kl"), IMPORT_PROGRAM).expect("the program is written");
+    fs::write(dir.join("vpn.ovpn"), "client\n").expect("the file is written");
+    fs::write(dir.join("dbus.json"), r#"{"services": {}, "events": []}"#).expect("the fake D-Bus is written");
+    let stub = dir.join("stub").join("nmcli");
+    let marker = dir.join("started");
+    let body = format!("#!/bin/sh\ntouch '{}'\necho \"Connection 'vpn' (7c1d2e3f-0a1b-4c2d-8e3f-112233445566) successfully added.\"\n", marker.display());
+    fs::write(&stub, body).expect("the stub is written");
+    std::os::unix::fs::PermissionsExt::set_mode(&mut fs::metadata(&stub).expect("the stub exists").permissions(), 0o755);
+    let mut args = vec!["run"];
+    args.extend_from_slice(extra);
+    args.push("main.kl");
+    let output = common::kachel()
+        .current_dir(&dir)
+        .args(&args)
+        .env("PATH", dir.join("stub"))
+        .env("DBUS_SYSTEM_BUS_ADDRESS", system_bus)
+        .env_remove("DBUS_SESSION_BUS_ADDRESS")
+        .output()
+        .expect("kachel runs");
+    (output, marker.exists())
+}
+
+#[test]
+fn a_fake_bus_never_starts_nmcli() {
+    let (output, started) = import_run("fake", &["--fake", "dbus=dbus.json", "--fake-log", "network.log"], common::NO_BUS);
+    assert!(output.status.success(), "the run ends: {}", String::from_utf8_lossy(&output.stderr));
+    assert!(!started, "nmcli is not started by a fake bus");
+}
+
+#[test]
+fn a_run_without_a_bus_never_starts_nmcli() {
+    let (output, started) = import_run("no_bus", &[], common::NO_BUS);
+    assert!(output.status.success(), "the run ends: {}", String::from_utf8_lossy(&output.stderr));
+    assert!(String::from_utf8_lossy(&output.stdout).starts_with("err "), "the call is refused: {:?}", output);
+    assert!(!started, "nmcli is not started without a bus");
+}
+
+#[test]
+fn a_headless_run_on_a_real_bus_refuses_the_import_and_never_starts_nmcli() {
+    let bus = common::bus::PrivateBus::start();
+    let (output, started) = import_run("headless_real", &["--real", "dbus", "--headless"], &bus.address);
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    assert!(output.status.success(), "the run ends: {}", String::from_utf8_lossy(&output.stderr));
+    assert!(stdout.contains("err org.freedesktop.DBus.Error.Disconnected") && stdout.contains("headless"), "refused: {stdout}");
+    assert!(!started, "nmcli is not started in a headless run");
+}

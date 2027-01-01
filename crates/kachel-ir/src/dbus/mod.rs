@@ -6,6 +6,7 @@
 pub mod fake;
 pub mod follow;
 pub mod hint;
+pub mod nmcli;
 pub mod real;
 pub mod serve;
 pub mod state;
