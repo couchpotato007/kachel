@@ -1,0 +1,7 @@
+{"processes": [
+  {"pid": 10, "start": 900, "name": "compiler", "command": "compiler -j 8", "user": "user", "cpu": 0.42, "memory": 900000},
+  {"pid": 11, "start": 901, "name": "idle", "command": "idle", "user": "user", "cpu": 0.0, "memory": 1000},
+  {"pid": 12, "start": 902, "name": "daemon", "command": "daemon", "user": "root", "cpu": 0.05, "memory": 2000, "protected": true},
+  {"pid": 13, "start": 903, "name": "browser", "command": "browser", "user": "user", "cpu": 0.21, "memory": 5000, "stubborn": true},
+  {"pid": 14, "start": 904, "name": "shell", "command": "shell", "user": "user", "cpu": 0.02, "memory": 1000},
+  {"pid": 15, "start": 905, "name": "editor", "command": "editor", "user": "user", "cpu": 0.1, "memory": 1000}]}

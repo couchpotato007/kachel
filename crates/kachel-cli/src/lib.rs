@@ -1908,9 +1908,10 @@ fn fake_options(
             && audio.is_none()
             && brightness.is_none()
             && clipboard.is_none()
+            && system.is_none()
             && lock.is_none()
         {
-            let message = "`--fake-log` needs `--fake niri=FILE`, `--fake fs=DIR`, `--fake dbus=FILE`, `--fake audio=FILE`, `--fake brightness=FILE` or `--fake clipboard=FILE`"
+            let message = "`--fake-log` needs `--fake niri=FILE`, `--fake fs=DIR`, `--fake dbus=FILE`, `--fake audio=FILE`, `--fake brightness=FILE`, `--fake clipboard=FILE` or `--fake system=FILE`"
                 .into();
             return Err(Box::new(driver_error("E0010", message, log)));
         }
@@ -1935,6 +1936,9 @@ fn fake_options(
         if let Some(fake) = &mut clipboard {
             fake.log_file = Some(PathBuf::from(log));
         }
+        if let Some(fake) = &mut system {
+            fake.log_file = Some(PathBuf::from(log));
+        }
     }
     if let Some(ms) = advance {
         clock = match clock {
@@ -1955,7 +1959,8 @@ fn fake_options(
             real_audio,
             brightness: brightness.map_or(kachel_ir::brightness::Backend::None, kachel_ir::brightness::Backend::Fake),
             real_brightness,
-            system: system.map_or(kachel_ir::system::Backend::None, kachel_ir::system::Backend::Fake),
+            system: system
+                .map_or(kachel_ir::system::Backend::None, |fake| kachel_ir::system::Backend::Fake(Box::new(fake))),
             real_system: false,
             clipboard: clipboard.map_or(kachel_ir::clipboard::Backend::None, kachel_ir::clipboard::Backend::Fake),
             clipboard_history: Default::default(),

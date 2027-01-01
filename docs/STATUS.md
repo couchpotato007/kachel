@@ -990,6 +990,10 @@ Integration branch `m16-system-services`, one ticket after another.
     tried again, a cancel that reaches polkit, questions in order, `OtherAgent` without a push, and a hot reload or a lost polkit that end the questions. The
     sample bar has the dialog (`examples/bar/polkit.kl`). Guide `docs/guides/polkit.md`; golden `inspect/polkit`; `crates/kachel-cli/tests/polkit.rs`. Not
     checked on a real polkit or helper. Next: #352 (accounts and more steps).
+  - #346 is done (branch `m17-346`, ADR 0121 "Built (#346)", proposed): `kachel/system` lists the processes (`processes(every)`, by number, with their share of the processor and their
+    memory) and has the actions `stop` (SIGTERM) and `force` (SIGKILL) on a process, named by its number and start. `end` is a keyword, so the action is `stop`. Guide `docs/guides/system.md`;
+    the demo `examples/bar/processes/processes.kl` (the five busiest, with stop and force) is the last part of the control center. Measured: 67 ms of CPU in
+    30 s at one read per second (a debug test build, 50 processes).
   - #355 (branch `m17-355`): `kachel/audio` gives the spectrum of the default output, `spectrum(bands, rate)` (ADR 0113, "Built (#355): the spectrum"):
     measured only while a program reads it, and read by the sample bar's sound panel while it is open. Golden `inspect/audio_spectrum`; PipeWire tests
     in `crates/kachel-ir/tests/audio_pipewire.rs`. Measured cost about 0.8 % of one core with 24 bands at 30 a second (headless, one run, alone).

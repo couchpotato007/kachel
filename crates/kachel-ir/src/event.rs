@@ -2150,6 +2150,7 @@ impl<'a> Runtime<'a> {
             "dbus" => sched.dbus.fake_log(),
             "audio" => sched.audio.fake_log(),
             "brightness" => sched.brightness.fake_log(),
+            "system" => sched.system.fake_log(),
             "nightlight" => match sched.nightlight.backend() {
                 crate::nightlight::Backend::Fake(_) => Some(sched.nightlight.fake_log().to_vec()),
                 _ => None,

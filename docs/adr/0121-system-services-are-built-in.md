@@ -396,6 +396,39 @@ Status: proposed (decided by Claude, for review).
 - **Not checked on real hardware**: the graphics of a desktop with two AMD cards, the temperatures and fans of the user's boards, the traffic of a Wi-Fi adapter
   that sleeps, a network disk that hangs.
 
+## Built (#346)
+Status: proposed (decided by Claude, for review).
+- **`kachel/system` has a third source, `processes(every)`**, returning `[Process]` by number: `id` (`ProcessId = {pid, start}`, with `start` field 22 of
+  `/proc/PID/stat`), `name`, `command`, `user`, `cpu` and `memory` (resident bytes from `statm`). The code is in `kachel-ir/src/system/processes.rs`.
+- **The share is of the machine.** `cpu` is the ticks of the process (user and system) since the last sample over the ticks of the whole machine since then
+  (`stat`'s first line, all processors): 1.0 is every core busy. The first sample has 0.0 and is there at once. The interval is at least 500 ms
+  (`MIN_PROCESSES_MS`); the readers of one interval share one measurement, as for the other sources.
+- **What the list leaves out.** A kernel thread (an empty command line) and a zombie are left out; a process that ends while it is read is left out without
+  a word. `command` is the arguments joined by spaces, cut at 300 characters on a character boundary, control characters shown as `?`. `name` is `comm`, or
+  the file name of the first argument when `comm` is cut at 15 characters. `user` is the name from `/etc/passwd`, or the number.
+- **Stop and force are two actions, `stop(id, done)` (SIGTERM) and `force(id, done)` (SIGKILL).** The name `end` was planned and is not possible: `end` is a
+  reserved word of the language (`KEYWORDS` in `kachel-syntax`), so the action is `stop` (decided by the coordinator of M17 on the report of the ticket).
+  `done` runs at once, once, with `Ok(())` or a `Problem` of kind `Gone`, `NotAllowed` or `Refused`; `Ok` means the signal was sent.
+- **A signal is checked by number and start.** A pidfd is opened first (`pidfd_open`), then the start of `/proc/PID/stat` is read and compared, then
+  `pidfd_send_signal` is called. A different start, or a zombie, is `Gone`. Pid 1, pid 0 and below, and the own process are `NotAllowed` without a signal.
+- **A headless run signals nothing.** Without a fake the answer is `Refused`; the real backend exists only in a run that is not headless (`real_system`).
+  With `--fake system=FILE` the file lists `processes`: a signal to one of them takes it off the list (a `stubborn` one stays after `stop`, a `protected`
+  one is `NotAllowed`), and each accepted signal is logged as `{"Process":{"pid","start","signal"}}` with `--fake-log` and `fake.log service=system`.
+- **Not in a binding (E0510)**, as the other actions. The message of E0010 for `--fake-log` and its explain text name `system` now.
+- **No new diagnostic**: the fake file's errors are E0513, as the rest of the file's.
+- **Sample bar**: `examples/bar/processes/processes.kl`, `ProcessList`, shows the five busiest processes as the last part of the control center, so
+  nothing above it moves. The rows change places while a user aims, so the first click only asks; a process that stays after the stop has
+  "Force". Golden `inspect/bar_control`.
+- **Cost (measured)**: `cargo test` (a debug test build, not a release build) of the reads of `/proc` with the shares worked out, for 30 s on this machine,
+  with 49 to 51 processes: at 1 s, 30 reads and 0.067 s of CPU time (about 0.2 % of one core); at 3 s, 10 reads and 0.023 s (about 0.08 %).
+  The measurement is the ignored test `system::processes::tests::measure_cost` (`cargo test -p kachel-ir measure_cost -- --ignored --nocapture`).
+- **Tests**: `kachel-ir` units in `system::processes` (the stat line from the last bracket, the user, the command and its cut, the name rule, the share,
+  a stand-in directory with a thread and a zombie left out, a real signal only to a `sleep` that the test starts, a start that differs, a zombie,
+  the guards); `system::fake` (the list and its checks, stop and force, a protected one not logged). Golden `inspect/system` (the list of four, the
+  stop, the stubborn stop and force, the refusals, the fake log) on both backends.
+- **Not checked on real hardware**: the list of a real desktop under load against `top`, a stop of a real program that ignores SIGTERM, and the bar
+  panel with the list open for a long time.
+
 ## Settled for M17 (decided by the user in the grilling session of 2027-01-01)
 - **Language and formats are shown, not changed.** This takes back a part of point 7. The time zone and the network time can be changed where the system allows it.
 - **Another polkit agent is not pushed out.** A session has one agent; when there is one already, the package says so as a `Kind` of its own.

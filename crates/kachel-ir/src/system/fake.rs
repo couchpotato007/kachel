@@ -3,10 +3,13 @@
 //! that replace what they name (null clears a list) when their time comes. The readers see the values at their own interval,
 //! under the fake clock. The file is checked as a whole when it is read (E0513).
 
+use std::path::PathBuf;
+
 use serde::{Deserialize, Deserializer};
 
 use super::disks::Disk;
 use super::graphics::Graphic;
+use super::processes::{Process, Signalled};
 use super::reading::{Cpu, Memory};
 use super::sensors::{Fan, Temperature, PARTS};
 use super::series::{Kind, Sample};
@@ -30,8 +33,29 @@ pub struct FakeFile {
     pub traffic: Vec<FakeRate>,
     #[serde(default)]
     pub disks: Vec<FakeDisk>,
+    /// The processes of the list (ADR 0121, #346). A signal that ends one takes it off the list.
+    #[serde(default)]
+    pub processes: Vec<FakeProcess>,
     #[serde(default)]
     pub events: Vec<FakeEvent>,
+}
+
+/// A process of the file: its identity, the values that the list shows, and how its signals go. `protected` refuses every
+/// signal (`NotAllowed`); `stubborn` stays on the list after `stop` (SIGTERM) and goes only on `force` (SIGKILL).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FakeProcess {
+    pub pid: i64,
+    pub start: i64,
+    pub name: String,
+    pub command: String,
+    pub user: String,
+    pub cpu: f64,
+    pub memory: i64,
+    #[serde(default)]
+    pub protected: bool,
+    #[serde(default)]
+    pub stubborn: bool,
 }
 
 /// The processor of the file: the load and the load of each core, from 0.0 to 1.0.
@@ -146,6 +170,17 @@ pub fn parse_fake_system(text: &str) -> Result<FakeFile, String> {
     let fail = |why: String| format!("the fake system file: {why}");
     check(file.cpu.as_ref(), file.memory.as_ref(), "").map_err(fail)?;
     check_lists(&file.graphics, &file.temperatures, &file.fans, &file.traffic, &file.disks, "").map_err(fail)?;
+    for (index, process) in file.processes.iter().enumerate() {
+        if process.pid < 1 {
+            return Err(fail(format!("processes[{index}].pid must be 1 or more, found {}", process.pid)));
+        }
+        if !(0.0..=1.0).contains(&process.cpu) {
+            return Err(fail(format!("processes[{index}].cpu must be 0.0 to 1.0, found {}", process.cpu)));
+        }
+        if process.memory < 0 {
+            return Err(fail(format!("processes[{index}].memory must be zero or more, found {}", process.memory)));
+        }
+    }
     for (index, event) in file.events.iter().enumerate() {
         let place = format!("events[{index}].");
         if event.after_ms < 0 {
@@ -252,7 +287,13 @@ pub struct FakeSystem {
     pub fans: Vec<Fan>,
     pub traffic: Vec<Rate>,
     pub disks: Vec<Disk>,
+    /// The processes that are still on the list.
+    pub processes: Vec<FakeProcess>,
     pub events: Vec<FakeEvent>,
+    /// The accepted signals, one JSON line each (`fake.log service=system`), as `{"Process":{..}}`.
+    pub log: Vec<String>,
+    /// The file of `--fake-log`: each accepted signal is appended to it as well.
+    pub log_file: Option<PathBuf>,
 }
 
 impl FakeSystem {
@@ -266,8 +307,53 @@ impl FakeSystem {
             fans: file.fans.into_iter().map(into_fan).collect(),
             traffic: file.traffic.into_iter().map(into_rate).collect(),
             disks: file.disks.into_iter().map(into_disk).collect(),
+            processes: file.processes,
             events: file.events,
+            log: Vec::new(),
+            log_file: None,
         }
+    }
+
+    /// Answers a signal of the list (ADR 0121, #346): the process with this number and start, unless it is gone. A protected
+    /// one is refused; a stubborn one stays after `stop`. An accepted signal is logged; `force` and a plain process leave
+    /// the list at once.
+    pub fn signal(&mut self, pid: i64, start: i64, force: bool) -> Signalled {
+        let Some(index) = self.processes.iter().position(|p| p.pid == pid && p.start == start) else {
+            return Signalled::Gone;
+        };
+        let process = self.processes[index].clone();
+        if process.protected {
+            return Signalled::NotAllowed;
+        }
+        let signal = if force { "KILL" } else { "TERM" };
+        let line = serde_json::json!({"Process": {"pid": pid, "start": start, "signal": signal}}).to_string();
+        if let Some(path) = &self.log_file {
+            crate::fs::append_log(path, &line);
+        }
+        self.log.push(line);
+        if force || !process.stubborn {
+            self.processes.remove(index);
+        }
+        Signalled::Sent
+    }
+
+    /// The list as the fake shows it now, by number.
+    fn listed(&self) -> Vec<Process> {
+        let mut list: Vec<Process> = self
+            .processes
+            .iter()
+            .map(|p| Process {
+                pid: p.pid,
+                start: p.start,
+                name: p.name.clone(),
+                command: p.command.clone(),
+                user: p.user.clone(),
+                cpu: p.cpu,
+                memory: p.memory,
+            })
+            .collect();
+        list.sort_by_key(|p| p.pid);
+        list
     }
 
     /// Applies an event: what it names is replaced, nothing else.
@@ -295,7 +381,8 @@ impl FakeSystem {
         }
     }
 
-    /// The sample that a reader of `kind` takes now (None for the processor and the memory when the file names none).
+    /// The sample that a reader of `kind` takes now (None for the processor and the memory when the file names none). The list
+    /// of processes is always there, empty when it has no process.
     pub fn sample(&self, kind: Kind) -> Option<Sample> {
         match kind {
             Kind::Cpu => self.cpu.clone().map(Sample::Load),
@@ -305,6 +392,7 @@ impl FakeSystem {
             Kind::Fans => Some(Sample::Fans(self.fans.clone())),
             Kind::Traffic => Some(Sample::Rates(self.traffic.clone())),
             Kind::Disks => Some(Sample::Disks(self.disks.clone())),
+            Kind::Processes => Some(Sample::Listed(self.listed())),
         }
     }
 }
@@ -425,5 +513,53 @@ mod tests {
             "a list that the file does not name is empty"
         );
         assert_eq!(state.sample(Kind::Cpu), None);
+    }
+
+    const LIST: &str = r#"{"processes": [
+        {"pid": 10, "start": 900, "name": "busy", "command": "busy", "user": "tobias", "cpu": 0.6, "memory": 2000},
+        {"pid": 30, "start": 902, "name": "daemon", "command": "daemon", "user": "root", "cpu": 0.0, "memory": 5, "protected": true},
+        {"pid": 40, "start": 903, "name": "stubborn", "command": "stubborn", "user": "tobias", "cpu": 0.2, "memory": 1, "stubborn": true}]}"#;
+
+    #[test]
+    fn the_list_is_read_and_checked() {
+        let state = FakeSystem::new(parse_fake_system(LIST).expect("a valid list"));
+        let Some(Sample::Listed(list)) = state.sample(Kind::Processes) else { panic!("a list") };
+        assert_eq!(list.iter().map(|p| p.pid).collect::<Vec<_>>(), vec![10, 30, 40]);
+        assert_eq!(list[0].cpu, 0.6);
+        let empty = FakeSystem::new(parse_fake_system("{}").expect("no list"));
+        assert!(
+            matches!(empty.sample(Kind::Processes), Some(Sample::Listed(l)) if l.is_empty()),
+            "no process, an empty list"
+        );
+        let cpu = r#"{"processes": [{"pid": 1, "start": 1, "name": "x", "command": "x", "user": "u", "cpu": 1.5, "memory": 0}]}"#;
+        assert!(parse_fake_system(cpu).unwrap_err().contains("processes[0].cpu must be 0.0 to 1.0, found 1.5"));
+        let pid = r#"{"processes": [{"pid": 0, "start": 1, "name": "x", "command": "x", "user": "u", "cpu": 0.0, "memory": 0}]}"#;
+        assert!(parse_fake_system(pid).unwrap_err().contains("processes[0].pid must be 1 or more"));
+    }
+
+    #[test]
+    fn a_signal_ends_a_process_and_a_stubborn_one_stays_until_force() {
+        let mut state = FakeSystem::new(parse_fake_system(LIST).expect("a valid list"));
+        assert_eq!(state.signal(10, 901, false), Signalled::Gone, "another start is another process");
+        assert_eq!(state.signal(10, 900, false), Signalled::Sent);
+        assert_eq!(
+            state.processes.iter().map(|p| p.pid).collect::<Vec<_>>(),
+            vec![30, 40],
+            "stop takes it off the list"
+        );
+        assert_eq!(state.signal(40, 903, false), Signalled::Sent, "a stubborn one takes the stop");
+        assert_eq!(state.processes.len(), 2, "and stays on the list");
+        assert_eq!(state.signal(40, 903, true), Signalled::Sent, "force takes it off");
+        assert_eq!(state.processes.iter().map(|p| p.pid).collect::<Vec<_>>(), vec![30]);
+        assert_eq!(state.log.len(), 3, "the accepted signals only");
+        assert!(state.log[2].contains("\"signal\":\"KILL\""), "the log names the signal: {}", state.log[2]);
+    }
+
+    #[test]
+    fn a_protected_process_is_not_allowed_and_not_logged() {
+        let mut state = FakeSystem::new(parse_fake_system(LIST).expect("a valid list"));
+        assert_eq!(state.signal(30, 902, true), Signalled::NotAllowed);
+        assert_eq!(state.processes.len(), 3, "it stays");
+        assert!(state.log.is_empty(), "a refused signal is not logged");
     }
 }
