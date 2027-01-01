@@ -529,7 +529,7 @@ impl<'p, M: Module> Unit<'p, M> {
         let (params, _) = fn_type(&function.ty, file, span)?;
         let arg_words =
             params.iter().map(|param| leaves(param, file, span).map(|l| l.len())).sum::<Result<usize, JitError>>()?;
-        let ret = function.body.ty.clone();
+        let ret = function.body.ty.to_ty();
         let ret_words = leaves(&ret, file, span)?.len();
         Ok(Entry { shim, arg_words, ret_words, ret })
     }
@@ -1916,7 +1916,7 @@ impl<'c, 'p, 'f, M: Module> FnCompiler<'c, 'p, 'f, M> {
         // passed to a borrowed parameter. Such a call is not a jump (see below).
         let mut frame_releases = false;
         for (i, arg) in args.iter().enumerate() {
-            arg_types.push(arg.ty.clone());
+            arg_types.push(arg.ty.to_ty());
             if sigs[fid].get(i) == Some(&true) {
                 let Some((words, owned)) = self.borrowed(arg)? else {
                     self.pending.truncate(mark);
@@ -1925,7 +1925,7 @@ impl<'c, 'p, 'f, M: Module> FnCompiler<'c, 'p, 'f, M> {
                 let frame_owned = !matches!(arg.kind, ExprKind::Local(slot) if self.is_borrowed_param(slot));
                 if owned {
                     self.hold(&arg.ty, &words);
-                    released.push((arg.ty.clone(), words.clone()));
+                    released.push((arg.ty.to_ty(), words.clone()));
                 }
                 frame_releases |= owned || frame_owned;
                 values.extend(words);
@@ -3109,7 +3109,7 @@ impl<'c, 'p, 'f, M: Module> FnCompiler<'c, 'p, 'f, M> {
         let Some(function) = kachel_rt::natives::native_fn(native) else {
             return Err(self.unsupported("a call of a standard library native (not compiled yet)", &e.span));
         };
-        let params: Vec<Ty> = args.iter().map(|a| a.ty.clone()).collect();
+        let params: Vec<Ty> = args.iter().map(|a| a.ty.to_ty()).collect();
         self.native_call(e, function, &params, &e.ty, args, Some(tys))
     }
 
@@ -3157,7 +3157,7 @@ impl<'c, 'p, 'f, M: Module> FnCompiler<'c, 'p, 'f, M> {
             }
         }
         self.pending.truncate(mark);
-        let arg_tys: Vec<Ty> = args.iter().map(|a| a.ty.clone()).collect();
+        let arg_tys: Vec<Ty> = args.iter().map(|a| a.ty.to_ty()).collect();
         let arg_infos: Vec<&'static TypeInfo> = arg_tys.iter().map(kachel_rt::type_info).collect();
         let ret = leaves(&e.ty, &self.file, &e.span)?;
         let globals = self.unit.interp_globals(&self.file, &e.span)?;
@@ -3245,7 +3245,7 @@ impl<'c, 'p, 'f, M: Module> FnCompiler<'c, 'p, 'f, M> {
             }
         }
         self.pending.truncate(mark);
-        let arg_tys: Vec<Ty> = args.iter().map(|a| a.ty.clone()).collect();
+        let arg_tys: Vec<Ty> = args.iter().map(|a| a.ty.to_ty()).collect();
         let arg_infos: Vec<&'static TypeInfo> = arg_tys.iter().map(kachel_rt::type_info).collect();
         let ret = leaves(&e.ty, &self.file, &e.span)?;
 
@@ -3327,7 +3327,7 @@ impl<'c, 'p, 'f, M: Module> FnCompiler<'c, 'p, 'f, M> {
         let mark = self.pending.len();
         for arg in args {
             leaves(&arg.ty, &self.file, &arg.span)?;
-            arg_tys.push(arg.ty.clone());
+            arg_tys.push(arg.ty.to_ty());
             // A native borrows its arguments: a borrowed local is not retained, and an owned one is released after the call.
             match self.borrowed(arg)? {
                 Some((words, owned)) => {
@@ -3497,7 +3497,7 @@ impl<'c, 'p, 'f, M: Module> FnCompiler<'c, 'p, 'f, M> {
     fn show(&mut self, x: &Expr, values: Vec<Value>) -> Result<Value, JitError> {
         let (params, ret) = builtin_signature(Builtin::Show).expect("show has a signature");
         let native = kachel_rt::natives::builtin_fn(Builtin::Show).expect("show is a native");
-        let arg_tys = [x.ty.clone()];
+        let arg_tys = [x.ty.to_ty()];
         let type_args = native_type_args(&params, &ret, &arg_tys, &Ty::Str);
         match self.native_values(&x.span, &Ty::Str, native, type_args, &[values], &arg_tys, &[true])? {
             Out::Value(v) => Ok(v[0]),

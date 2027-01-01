@@ -826,7 +826,7 @@ mod tests {
     use kachel_ir::{MatchPat, Ty};
 
     fn e(ty: Ty, kind: ExprKind) -> Expr {
-        Expr { ty, span: span_of("", 0..0), kind }
+        Expr { ty: ty.into(), span: span_of("", 0..0), kind }
     }
 
     fn local(slot: usize) -> Expr {

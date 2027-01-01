@@ -308,7 +308,7 @@ fn an_instance_with_an_open_type_variable_is_refused_and_never_compiled_as_unit(
     let mut mono = monomorphize(&program, &[main]);
     let _ = std::fs::remove_dir_all(&dir);
     let instance = mono.entry(main).expect("main has an instance");
-    mono.instances[instance].func.body.ty = Ty::Var(9);
+    mono.instances[instance].func.body.ty = Ty::Var(9).into();
     match Compiled::compile(&mono) {
         Err(JitError::Unsupported { what, .. }) => {
             assert_eq!(what, "an unresolved type in main", "the refusal names the function")

@@ -1365,7 +1365,7 @@ impl<'a> Machine<'a> {
                 let words = self.eval_args_owned(args, locals)?;
                 // The patterns are the expression types (their variables give the natives their type arguments, in
                 // the order of the natives' signatures); the concrete types they are solved against come from the frame.
-                let params: Vec<Ty> = args.iter().map(|a| a.ty.clone()).collect();
+                let params: Vec<Ty> = args.iter().map(|a| a.ty.to_ty()).collect();
                 let arg_tys = self.concrete_args(args);
                 let ret = closed_of(self.frame(), &e.ty).into_owned();
                 let sig = Signature { params: &params, ret: &e.ty };
