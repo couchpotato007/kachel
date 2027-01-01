@@ -260,6 +260,8 @@ pub(crate) enum Action {
     /// The answer of the open call `id` of `kachel/dbus` comes now: a fake's `after_ms` (ADR 0102, point 4). A late
     /// one, after the limit, calls nothing.
     DbusAnswer { id: u64, reply: crate::dbus::Reply },
+    /// The answer of the request `id` of `std/http` comes now: from a fake's `after_ms`, or from a thread of the pool (ADR 0125).
+    HttpAnswer { id: u64, reply: crate::http::Reply },
     /// A scripted event of the fake D-Bus happens (`events` of its file, #263): the updates it causes are queued.
     DbusFake { event: crate::dbus::FakeEvent },
     /// A scripted event of the fake audio happens (`events` of its file, #287): the listing it leaves is sent to the cells.
@@ -456,6 +458,8 @@ pub(crate) struct Sched {
     pub(crate) nightlight: crate::nightlight::Service,
     /// The service of `kachel lock` (ADR 0117, #307): its checker, the check in progress, and the answers.
     pub(crate) lock: crate::lock::Service,
+    /// The service of `std/http` (ADR 0125, #342): its fake, if the run has one.
+    pub(crate) http: crate::http::Service,
     /// The virtual time of a fake clock, in ms; it is the start until the clock moves.
     now: i64,
     /// When the scheduler was made: the origin of `frame_time_ms` on a real clock (ADR 0032).
@@ -577,6 +581,15 @@ impl Sched {
                 }
             })
             .expect("the event loop accepts the channel of the clipboard previews");
+        let (http_answers, made_http) = channel::channel::<(u64, crate::http::Reply)>();
+        let posted = Rc::clone(&queue);
+        handle
+            .insert_source(made_http, move |event, _, _| {
+                if let channel::Event::Msg((id, reply)) = event {
+                    posted.borrow_mut().push_back((None, Action::HttpAnswer { id, reply }));
+                }
+            })
+            .expect("the event loop accepts the channel of the HTTP answers");
         let (clipboard_reports, made_reports) = channel::channel::<crate::clipboard::Report>();
         let posted = Rc::clone(&queue);
         handle
@@ -776,6 +789,7 @@ impl Sched {
             idle_sweep_pending: false,
             nightlight: crate::nightlight::Service::with_reports(nightlight_reports),
             lock: crate::lock::Service::default(),
+            http: crate::http::Service::new(http_answers, crate::http::real_runner()),
             dbus_ready: false,
             dbus_held: VecDeque::new(),
             reply,
@@ -1247,7 +1261,8 @@ impl Sched {
         !self.dbus_names.is_empty() || !self.served.iter().all(|served| served.is_empty())
     }
 
-    /// Whether a child is running, the color of a picture is still to come, or a request to niri is unanswered: their
+    /// Whether a child is running, the color of a picture or the answer of a web request is still to come, or a request to
+    /// niri is unanswered: their
     /// events are still to come, so the loop waits for them. A connected niri counts too while the run is kept alive
     /// (ADR 0029).
     fn busy(&self) -> bool {
@@ -1256,6 +1271,7 @@ impl Sched {
         self.procs.values().any(|p| p.child.is_some() && !matches!(p.kind, ProcKind::Talk { .. }))
             || self.pictures.busy()
             || self.clipboard.busy()
+            || self.http.busy()
             || self.niri_inflight > 0
             || (self.keep_sources && self.niri_connected())
             || self.background.as_ref().is_some_and(|jobs| jobs.load(Ordering::SeqCst) > 0)
@@ -1545,6 +1561,10 @@ pub struct ServiceFakes {
     pub real_nightlight: bool,
     /// The checker of `kachel lock` (ADR 0117, #307): `--fake lock=FILE`. None outside the lock.
     pub lock: Option<crate::lock::Fake>,
+    /// The answers of `std/http` (ADR 0125, #342): `--fake http=FILE`.
+    pub http: Option<crate::http::FakeHttp>,
+    /// `std/http` may reach the internet: a run that is not headless and has no fake (ADR 0125).
+    pub real_http: bool,
     /// The backend of `kachel/system` (ADR 0121, #344): the fake of `--fake system=FILE`, or none.
     pub system: crate::system::Backend,
     /// A run that connects to the real services: the thread reads `/proc` at the first use of the package.
@@ -1710,6 +1730,8 @@ impl<'a> Runtime<'a> {
         sched.clipboard.start(uses_clipboard, fakes.clipboard_history);
         sched.follow_zone(program.uses_time_format());
         sched.lock.set_fake(fakes.lock);
+        sched.http.set_fake(fakes.http);
+        sched.http.set_real(fakes.real_http);
         // `kachel/idle` (ADR 0118, #311): the fake's inputs are timers from the start of the run, and the watches of a reload go on.
         let mut idle = fakes.idle;
         if matches!(idle, crate::idle::Backend::None) && fakes.real_idle {
@@ -2230,6 +2252,8 @@ impl<'a> Runtime<'a> {
             }),
             other => other,
         };
+        // The requests of the program that is replaced end with it, whatever their owner: no callback of them runs (ADR 0125).
+        sched.http.release_where(|_| true);
         let idle_watches = sched.idle.carry(now);
         let clipboard_history = sched.clipboard.carried_history();
         (
@@ -2256,6 +2280,8 @@ impl<'a> Runtime<'a> {
                 idle_watches,
                 real_idle: false,
                 lock: sched.lock.take_fake(),
+                http: sched.http.take_fake(),
+                real_http: sched.http.is_real(),
             },
         )
     }
@@ -2331,6 +2357,11 @@ impl<'a> Runtime<'a> {
     /// Names the reason the built-in fallback replaced the lock program (ADR 0117, #309), for `lock.status`.
     pub fn set_lock_fallback(&mut self, reason: Option<String>) {
         self.sched.borrow_mut().lock.set_fallback(reason);
+    }
+
+    /// The answer of `http.requests` (ADR 0125, #342): the requests of `std/http` that wait, run or ended, with no secret.
+    pub fn http_requests(&self) -> serde_json::Value {
+        self.sched.borrow().http.inspect()
     }
 
     /// The answer of `lock.status` (ADR 0117, #307): None when the run is no lock, which the inspector refuses.
@@ -2718,6 +2749,15 @@ impl<'a> Runtime<'a> {
                     }
                 }
                 Action::DbusAnswer { id, reply } => self.sched.borrow_mut().dbus_answer(id, reply),
+                Action::HttpAnswer { id, reply } => {
+                    // The request ends with its callback: a request whose owner has ended has none, and calls nothing.
+                    let taken = self.sched.borrow_mut().http.take_callback(id, &reply);
+                    if let Some((callback, span)) = taken {
+                        if let Err(panic) = self.session.call_closure(ROOT_OWNER, &callback, reply.args(), span) {
+                            self.sched.borrow_mut().panics.push(panic);
+                        }
+                    }
+                }
                 Action::DbusFake { event } => self.dbus_fake(event),
                 Action::AudioFake { event } => {
                     let listing = self.sched.borrow_mut().audio.fake_event(&event);
@@ -3471,6 +3511,49 @@ mod tests {
         assert_eq!(files[0].path, path);
         assert!(!files[0].written(), "a deleted file is not written");
         fs::remove_dir_all(&dir).expect("the test directory is removed");
+    }
+
+    /// A program that only waits for an answer of the network stays alive until it has come, and an ended request holds
+    /// nothing (ADR 0125). The runner stands for the network: it answers when the test lets it.
+    #[test]
+    fn a_request_to_the_network_keeps_the_run_alive_until_its_answer_or_its_end() {
+        let program = empty_program();
+        let mut out = Vec::new();
+        let runtime = Runtime::new(&program, &mut out, Clock::Real).expect("a runtime");
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let wait = std::sync::Mutex::new(wait);
+        let mut sched = runtime.sched.borrow_mut();
+        sched.http.set_real(true);
+        sched.http.set_runner(std::sync::Arc::new(move |_, _| {
+            let _ = wait.lock().expect("one runner at a time").recv();
+            crate::http::Reply::failed(crate::http::Kind::TimedOut)
+        }));
+        let span = Span { start: kachel_diag::pos_at("", 0), end: kachel_diag::pos_at("", 0) };
+        let request = || crate::http::Request {
+            url: "https://h.test/".to_string(),
+            headers: Vec::new(),
+            time_ms: 1000,
+            size: 1000,
+        };
+        assert!(sched.idle(), "nothing is open at first");
+        sched.http_get(request(), unit(), span, 1);
+        assert!(!sched.idle(), "the loop waits for the answer");
+        go.send(()).expect("the runner waits");
+        drop(sched);
+        let mut runtime = runtime;
+        while runtime.sched.borrow().queue.borrow().is_empty() {
+            runtime.dispatch_blocking();
+        }
+        let mut sched = runtime.sched.borrow_mut();
+        let answer = sched.queue.borrow_mut().pop_front();
+        let Some((_, Action::HttpAnswer { id, reply })) = answer else { panic!("the answer is queued") };
+        assert!(!sched.idle(), "the callback has not run yet");
+        assert!(sched.http.take_callback(id, &reply).is_some());
+        assert!(sched.idle(), "the answered request holds nothing");
+        sched.http_get(request(), unit(), span, 1);
+        assert!(!sched.idle());
+        sched.http.release_where(|owner| owner == 1);
+        assert!(sched.idle(), "a request whose owner ended holds nothing");
     }
 
     #[test]

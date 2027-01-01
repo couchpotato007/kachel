@@ -22,8 +22,8 @@ use crate::{nodes, proc as process, EnumDef, FnId, Panic, Program, Ty};
 use kachel_diag::Span;
 use kachel_rt::{self as rt, Owned};
 use kachel_std::{
-    AppsOp, AudioOp, BrightnessOp, CallsOp, ClipboardOp, CoverOp, DbusOp, FsOp, IconsOp, IdleOp, LockOp, NightlightOp,
-    NiriOp, PictureOp, PolkitOp, ProcOp, ShellOp, SystemOp, TimeOp,
+    AppsOp, AudioOp, BrightnessOp, CallsOp, ClipboardOp, CoverOp, DbusOp, FsOp, HttpOp, IconsOp, IdleOp, LockOp,
+    NightlightOp, NiriOp, PictureOp, PolkitOp, ProcOp, ShellOp, SystemOp, TimeOp,
 };
 use niri_ipc::{Action as NiriAction, WorkspaceReferenceArg};
 
@@ -2249,6 +2249,26 @@ pub fn proc_op<H: ServiceHost>(
             read_source(h, cell)
         }
     }
+}
+
+/// The operations of `std/http` (ADR 0125, #342). `get_raw` is an action: the request waits in the service, and its callback
+/// runs as a handler when its answer comes (the fake's `after_ms`, or a thread of the pool), unless its owner has ended.
+pub fn http_op<H: ServiceHost>(
+    h: &mut H,
+    caller: Caller<'_>,
+    op: HttpOp,
+    args: Vec<Owned>,
+    span: Span,
+) -> Result<Owned, Panic> {
+    let HttpOp::Get = op;
+    if let Some(panic) = action_in_computation(caller, "http.get", span) {
+        return Err(panic);
+    }
+    let request = crate::http::request_of(&args);
+    let callback = args[5].clone();
+    let owner = h.state().owner;
+    h.state().sched.borrow_mut().http_get(request, callback, span, owner);
+    Ok(words::owned_unit())
 }
 
 /// The leading four arguments of a `*_raw` call on the runtime layout (`process::arg_types`), for `process::spec`.

@@ -1,0 +1,11 @@
+started
+plain problem: not allowed: only https, at most three redirects
+missing problem: no connection
+big problem: too large
+text problem: the body is not UTF-8
+status 404 no such page
+password problem: invalid request
+header problem: invalid request
+ok 200 {"temp": 4.5}
+slow problem: timed out
+later problem: timed out

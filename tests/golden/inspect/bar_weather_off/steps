@@ -1,0 +1,6 @@
+# {socket} is the socket of the shell (ADR 0031). The setting `weather` is off (the file is `{}`): the calendar shows no weather and asks nothing.
+ready: inspect --socket {socket} --json wait
+cal_click: inspect --socket {socket} click surface=bar-DP-1 node=0/0/1/6/0/0
+after_open: advance 200ms
+shown_tree: inspect --socket {socket} --json tree surface=panel-1
+requests: inspect --socket {socket} --json http.requests

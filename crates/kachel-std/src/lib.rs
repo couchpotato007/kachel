@@ -26,6 +26,7 @@ pub enum Native {
     Icons(IconsOp),
     Polkit(PolkitOp),
     Cover(CoverOp),
+    Http(HttpOp),
     Calls(CallsOp),
     Apps(AppsOp),
     Audio(AudioOp),
@@ -110,6 +111,15 @@ pub enum ProcOp {
     Lines,
     /// `spawn_raw(argv, stdin, env, cwd, callback)`: an action; the callback runs as a handler when the process exits.
     Spawn,
+}
+
+/// The operations of `std/http` (ADR 0125, #342). `get_raw` is an action: it asks the address and calls the callback
+/// as a handler, with the code of the answer (0 for an answer, else the number of the `Kind`), its status, its headers
+/// as two arrays, its body, and the text of a problem.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum HttpOp {
+    /// `get_raw(url, names, values, time, size, callback)`: a `GET` of `url` with the headers, within the limits.
+    Get,
 }
 
 /// The operations of `kachel/media` (ADR 0104, #274). `cover_raw` is a source: the picture of an address, as a path, or
@@ -732,6 +742,7 @@ pub const PACKAGES: &[StdPackage] = &[
             ("menu.kl", include_str!("../kachel/tray/menu.kl")),
         ],
     },
+    StdPackage { path: "std/http", files: &[("http.kl", include_str!("../std/http/http.kl"))] },
     StdPackage { path: "kachel/media", files: &[("media.kl", include_str!("../kachel/media/media.kl"))] },
     StdPackage { path: "kachel/markup", files: &[("markup.kl", include_str!("../kachel/markup/markup.kl"))] },
     StdPackage { path: PALETTE_PATH, files: &[("palette.kl", include_str!("../kachel/palette/palette.kl"))] },
@@ -1211,6 +1222,14 @@ pub const INTRINSICS: &[Intrinsic] = &[
         native: Native::Dbus(DbusOp::Property),
         public: false,
         doc: "The source of `property`: the value of the property as zero or one element, or none when there is none.",
+    },
+    Intrinsic {
+        package: "std/http",
+        name: "get_raw",
+        signature: "fn(string, [string], [string], Duration, int, fn(int, int, [string], [string], string, string) -> ()) -> ()",
+        native: Native::Http(HttpOp::Get),
+        public: false,
+        doc: "The action of `get`: asks the address with its headers within the limits, and calls the callback once with the answer (code 0) or the problem (codes 1 to 7, in the order of `Kind`), as a handler (ADR 0125, #342).",
     },
     Intrinsic {
         package: "kachel/media",

@@ -1,0 +1,74 @@
+-- std/http (SPEC 9, ADR 0125, #342): requests over `https`. The raw function is native (see the intrinsic table in
+-- `kachel-std/src/lib.rs`); the functions here give it its public types.
+
+import "std/array"
+
+--- Requests over `https`: one `GET` with headers, within a time and a size limit, and one answer or one problem. The answer
+--- is read as text; a JSON body is read with `std/json`. Only a `GET` so far (ADR 0125, #342).
+
+--- A header of a request, or of an answer (its name in lower case).
+pub type Header = {name: string, value: string}
+
+--- An answer: its status (any status; 200 to 299 is the program's to read), its headers, and its body as text.
+pub type Response = {status: int, headers: [Header], body: string}
+
+--- The limits of a request: the time of the whole request, the name lookup included, and the size of the body in bytes.
+pub type Limits = {time: Duration, size: int}
+
+--- Why a request has no answer: `Invalid` (the address or a header is not valid), `NotAllowed` (not `https`, or a redirect that
+--- is not followed), `NoConnection`, `NotTrusted` (the certificate is not trusted), `TimedOut`, `TooLarge`, and `NotText`
+--- (the body is not UTF-8).
+pub enum Kind
+  Invalid
+  NotAllowed
+  NoConnection
+  NotTrusted
+  TimedOut
+  TooLarge
+  NotText
+end
+
+--- A failed request: its kind, and its text as one line, fit to show. A text never holds a header value or a query.
+pub type Problem = {kind: Kind, text: string}
+
+--- The limits of a request: 10 seconds and 1 MiB. The most is 60 seconds and 16 MiB; a larger limit is cut to that.
+pub fn limits(): Limits
+  {time = 10s, size = 1048576}
+end
+
+--- An action: asks `url` with `headers` within `limits`, and calls `callback` once, as a handler, with the answer or the
+--- problem. Not allowed in a binding or `derived` value (E0510).
+pub fn get(url: string, headers: [Header], limits: Limits, callback: fn(Result[Response, Problem]) -> ()): ()
+  let names = array.map(headers, fn(h: Header) h.name end)
+  let values = array.map(headers, fn(h: Header) h.value end)
+  get_raw(url, names, values, limits.time, limits.size, fn(code: int, status: int, hnames: [string], hvalues: [string], body: string, text: string)
+    answer(code, status, hnames, hvalues, body, text, callback)
+  end)
+end
+
+fn answer(code: int, status: int, names: [string], values: [string], body: string, text: string, callback: fn(Result[Response, Problem]) -> ()): ()
+  if code == 0 then
+    callback(Ok({status = status, headers = headers_of(names, values), body = body}))
+  else
+    callback(Err({kind = kind_of(code), text = text}))
+  end
+end
+
+fn headers_of(names: [string], values: [string]): [Header]
+  array.map(array.zip(names, values), fn(pair: (string, string))
+    let (name, value) = pair
+    {name = name, value = value}
+  end)
+end
+
+-- The code of a problem, as the native answers it: 1 to 7, in the order of `Kind`.
+fn kind_of(code: int): Kind
+  if code == 1 then Invalid
+  elseif code == 2 then NotAllowed
+  elseif code == 3 then NoConnection
+  elseif code == 4 then NotTrusted
+  elseif code == 5 then TimedOut
+  elseif code == 6 then TooLarge
+  else NotText
+  end
+end

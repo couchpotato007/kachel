@@ -1,0 +1,13 @@
+# {socket} is the socket of the shell (ADR 0031). The program of the guide (`docs/guides/http.md`) runs as it is; its fake is `http.json`.
+ready: inspect --socket {socket} --json wait
+answer: advance 200ms
+start_tree: inspect --socket {socket} --json tree surface=bar-DP-1
+start_requests: inspect --socket {socket} --json http.requests
+# Half an hour (and the 200 ms of the first answer) later the program asks again: the fake's second turn, no connection. The value stays.
+half_hour: advance 1860s
+half_tree: inspect --socket {socket} --json tree surface=bar-DP-1
+half_requests: inspect --socket {socket} --json http.requests
+# Ten minutes later the value is 40 minutes old: the next ask is half an hour after the problem, so none is due.
+later: advance 600s
+later_tree: inspect --socket {socket} --json tree surface=bar-DP-1
+later_requests: inspect --socket {socket} --json http.requests

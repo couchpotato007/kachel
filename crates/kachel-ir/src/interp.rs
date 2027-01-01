@@ -14,8 +14,8 @@ use kachel_diag::Span;
 use kachel_rt::subst::{self, Subst};
 use kachel_rt::{self as rt, value_ops, NativeFn, OutOfBounds, Owned, RtCtx, Step, TypeInfo, OK, PANIC};
 use kachel_std::{
-    AppsOp, AudioOp, BrightnessOp, CallsOp, ClipboardOp, CoverOp, DbusOp, FsOp, IdleOp, LockOp, NightlightOp, NiriOp,
-    PictureOp, PolkitOp, ProcOp, ShellOp, SystemOp, TimeOp,
+    AppsOp, AudioOp, BrightnessOp, CallsOp, ClipboardOp, CoverOp, DbusOp, FsOp, HttpOp, IdleOp, LockOp, NightlightOp,
+    NiriOp, PictureOp, PolkitOp, ProcOp, ShellOp, SystemOp, TimeOp,
 };
 use serde::Serialize;
 use std::borrow::Cow;
@@ -639,6 +639,7 @@ impl<'a> Session<'a> {
     /// gone takes its sources with it, SPEC 9.1).
     pub fn release_owner(&mut self, owner: usize) {
         let state = self.ev_mut().state_mut();
+        state.sched.borrow_mut().http.release_where(|o| o == owner);
         let cells: Vec<NodeId> = state.sources.iter().filter(|s| s.owner == owner).map(|s| s.cell).collect();
         if cells.is_empty() {
             return;
@@ -656,7 +657,8 @@ impl<'a> Session<'a> {
     /// The number of open processes (SPEC 9.3): one-shot runs and callbacks until they finish, and `lines` sources until
     /// their owner is released.
     pub fn open_procs(&self) -> usize {
-        self.ev().state().sched.borrow().open_proc_count()
+        let sched = self.ev().state().sched.borrow();
+        sched.open_proc_count() + sched.http.open_count()
     }
 
     /// The open sources: their cell, the owner, and the name the scene shows (`time.now(1s)`, with `source` before it).
@@ -1404,6 +1406,7 @@ impl<'a> Machine<'a> {
                 Native::System(op) => self.system_op(*op, words, e.span)?,
                 Native::Nightlight(op) => self.nightlight_op(*op, words, e.span)?,
                 Native::Lock(op) => self.lock_op(*op, words, e.span)?,
+                Native::Http(op) => self.http_op(*op, words, e.span)?,
             };
             owned
         })
@@ -1959,6 +1962,12 @@ impl<'a> Machine<'a> {
     fn proc_op(&mut self, op: ProcOp, args: Vec<Owned>, span: Span) -> Result<Owned, Flow> {
         let caller = self.caller();
         services::proc_op(self, caller, op, args, span).map_err(panic_flow)
+    }
+
+    /// The operations of `std/http` (ADR 0125, #342), called by `eval_native` (`services::http_op`).
+    fn http_op(&mut self, op: HttpOp, args: Vec<Owned>, span: Span) -> Result<Owned, Flow> {
+        let caller = self.caller();
+        services::http_op(self, caller, op, args, span).map_err(panic_flow)
     }
 
     /// The operations of `kachel/polkit` (ADR 0121), called by `eval_native` (`services::polkit_op`).

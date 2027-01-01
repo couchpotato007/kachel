@@ -40,4 +40,5 @@ pub const GUIDES: &[(&str, &str)] = &[
     ("control", include_str!("../../../docs/guides/control.md")),
     ("settings", include_str!("../../../docs/guides/settings.md")),
     ("network", include_str!("../../../docs/guides/network.md")),
+    ("http", include_str!("../../../docs/guides/http.md")),
 ];

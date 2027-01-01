@@ -1,0 +1,81 @@
+import "std/http"
+import "std/json"
+import "std/option"
+import "std/time"
+import "theme"
+
+-- The weather of the sample bar (#342, ADR 0125): the temperature of one place, under the calendar. It is on only when the
+-- setting `weather` of the file is true (`settings/settings.kl`); then the calendar shows it while the calendar is open.
+-- It is a demo of `std/http`: one `GET`, decoded with `std/json`, and a text that is kept while the calendar is closed.
+
+-- The place: its name in the text, and the address of its current temperature (Open-Meteo, no key).
+let place = "Berlin"
+let place_url = "https://api.open-meteo.com/v1/forecast?latitude=52.52&longitude=13.41&current=temperature_2m"
+-- A value older than this is asked again, and its age is shown.
+let stale_minutes = 30
+
+-- The part of the answer that is read.
+type Current = {current: {temperature_2m: float}}
+
+-- The last answer: its temperature and the time it came. It stays while the calendar is closed.
+type Reading = {temp: float, at: Time}
+state last: Option[Reading] = None
+
+--- The whole minutes from `from` to `to`: `time.between` is a Duration in milliseconds.
+fn minutes(from: Time, to: Time): int
+  int(float(time.between(from, to)) / 60000.0)
+end
+
+--- Whether the weather is asked: there is no answer yet, or the last one is 30 minutes old or older.
+fn due(value: Option[Reading], now: Time): bool
+  match value
+    None => true
+    Some(r) => minutes(r.at, now) >= stale_minutes
+  end
+end
+
+--- The text: "Berlin -" before the first answer, "Berlin 4.5 °C" while the answer is young, and the age after it (#342).
+fn label(value: Option[Reading], now: Time): string
+  match value
+    None => "{place} -"
+    Some(r) => shown(r, minutes(r.at, now))
+  end
+end
+
+fn shown(r: Reading, age: int): string
+  if age < stale_minutes then "{place} {r.temp} °C" else "{place} {r.temp} °C, {age} min old" end
+end
+
+fn ask()
+  http.get(place_url, [], http.limits(), fn(r) answered(r) end)
+end
+
+-- A problem changes nothing: the last answer stays, and it is asked again the next time the calendar opens.
+fn answered(r: Result[http.Response, http.Problem])
+  match r
+    Ok(res) => take(res.body)
+    Err(_) => ()
+  end
+end
+
+fn take(body: string)
+  let read: Result[Current, string] = json.decode(body)
+  match read
+    Ok(now) => remember(now.current.temperature_2m)
+    Err(_) => ()
+  end
+end
+
+fn remember(temp: float)
+  last = Some({temp = temp, at = time.current()})
+end
+
+--- The weather under the calendar. It exists while the calendar is open: its body asks when the last answer is missing or
+--- 30 minutes old, and the request ends with the calendar (the owner of a request is the component).
+component Weather()
+  derived now = time.now(60s)
+  if due(last, time.current()) then
+    ask()
+  end
+  Text { id = "weather", text = label(last, now), size = 12px, color = theme.colors.quiet ~ theme.glide }
+end
