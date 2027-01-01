@@ -563,7 +563,7 @@ fn a_timer_started_before_the_change_fires_once_per_tick_after_it() {
     kachel_rt::closures::track(true);
     let mut out = Vec::new();
     {
-        let fake = Clock::Fake(kachel_ir::Fake { start: 0, until: 1_000_000, zone: None });
+        let fake = Clock::Fake(kachel_ir::Fake::new(0, 1_000_000, None));
         let mut runtime = Runtime::new(&program, &mut out, fake).expect("a runtime");
         runtime.session().call(ROOT_OWNER, start, Vec::new()).expect("start runs");
         runtime.advance(25).expect("the clock moves");

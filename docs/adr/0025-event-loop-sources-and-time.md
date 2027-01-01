@@ -75,3 +75,22 @@ Status: proposed (decided by Claude, for review)
   (link replaced by rename, link deleted, link back, and `TZ` set keeps its zone; both backends); golden `run/time_zone_env`
   (`TZ` comes before the file of the system). The golden harness and `common::kachel` set `TZ=UTC` unless a test sets a zone.
 - Not covered: a golden cannot show the system's zone or a missing file, because the harness sets `TZ`; the integration test does.
+
+## Built (#348)
+Status: proposed (decided by Claude, for review)
+
+- **The fake clock has `events`** (`--fake time=FILE`): `{"after_ms": N, "to": RFC 3339}` sets the wall clock at that virtual time, and
+  `{"after_ms": N, "tz": IANA}` changes the zone. An event has one or both; a negative `after_ms`, a bad time or zone, no `to` and no `tz`, and
+  an unknown field are E0009 with the place (`events[1].tz`). `until` and `clock.advance` stay in virtual time, counted from `start`.
+- **The timers run on the virtual time.** A jump of the wall clock moves only `time.current`, `time.now` and `time.format`; a timer
+  of a fake clock is due from the virtual time, as the monotonic clock of a real run does (`Sched::timer_now`). `Runtime::clock_ms` is
+  the virtual time of a fake clock, and the render side (`advance_to`, `settle`, `wait`, `move_clock`) steps on it, so that a jump never
+  moves the frames backwards.
+- **A zone change of a fake clock** is a scheduled `Action::Zone`, the one a real change of `/etc/localtime` uses: the zone is
+  installed, and every memo and binding runs again (`zone_changes`).
+- **A reload carries** the wall clock (`Fake::offset`), the zone at that time and the events that are still to come (`Fake::carried`).
+  `Fake::new(start, until, zone)` builds a clock without events.
+- The `E0009` explain names `events` and their errors; the guide of `kachel/nightlight` shows an example (ADR 0121, #348).
+- **Test**: the unit test `a_fake_clock_jumps_and_changes_its_zone_at_its_events` in `kachel-ir`; the golden `inspect/nightlight_follow`
+  (both backends) moves the clock with a jump and a zone change.
+

@@ -1,0 +1,7 @@
+# The sample bar's sun demo (#348): `kachel call bar sun` makes the night light follow the sun at Berlin, at 6000 K by day.
+ready: inspect --socket {socket} --json wait
+follow_call: call --socket {socket} bar sun
+log_follow: inspect --socket {socket} --json fake.log service=nightlight
+# A second call ends the follow and leaves the colours as they are: nothing is logged.
+unfollow_call: call --socket {socket} bar sun
+log_unfollow: inspect --socket {socket} --json fake.log service=nightlight

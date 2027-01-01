@@ -56,7 +56,55 @@ an operation of the package is in it: a program that sets the colours only from 
 
 A run without a display (`--headless`, no `--fake nightlight=FILE`) is Missing and touches nothing.
 
+## Following the sun, or fixed times
+
+`follow(plan, day, night, over)` makes the temperature follow a plan from now on (ADR 0121, #348). The plan is a `Plan`:
+`Place(latitude, longitude)` (degrees, east positive) follows the sun of the place, with its rise and set; `Times(start, end)` is the
+night from `start` to `end`, in minutes after midnight of the local time, over midnight too (`Times(1320, 360)` is 22:00 to 06:00).
+`day` and `night` are the temperatures of the two parts, in Kelvin; 6500 or more means off, and then the colours are given back.
+At a change the colours glide over `over`. At the start, after a sleep and after a jump of the clock the right temperature is there
+at once, without the glide.
+
+```kachel check
+import "kachel/nightlight"
+import "kachel/shell"
+
+pub fn main()
+  nightlight.follow(nightlight.Place(52.52, 13.405), 6500, 3000, 2s)
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 40px}, Panel {})
+end
+
+component Panel()
+  Text { id = "following", text = if nightlight.following() then "following" else "held" end }
+end
+```
+
+- `unfollow()` ends the follow and leaves the colours as they are. Called again with the same plan (a reload, or `start` again) it
+  changes nothing that shows.
+- `following(): bool` is true while the plan is in charge. `until(): Option[Time]` is the time up to which a `set` or `off` of the
+  program holds the temperature.
+- **The user's switch wins until the next change.** A `set` or `off` of the program during a follow holds the temperature until the
+  next sunrise, sunset or fixed time; then the plan goes on. `following()` is false meanwhile, and `until()` gives that time.
+- A follow sets a timer for the next change, and checks the wall clock at least once a minute (the check is what sees a sleep or a
+  jump of the clock; a monotonic timer does not run while the machine sleeps). So nothing wakes the shell more often than once a
+  minute, and a change is seen within a minute of its time. A change of the zone is seen at the next check too.
+- A place that has no sunset for more than about a year (a polar night or day) has no next change: the temperature stays what it is.
+- The formula is NOAA's (rise and set, not the twilight); it is accurate to about two minutes.
+- `sun(at, latitude, longitude): Sun`, `night(at, plan): bool` and `next_change(at, plan): Option[Time]` are the pure parts: they give
+  the rise and the set of the local day of `at` (`Rises(Time, Time)`, `AlwaysUp` or `AlwaysDown`), whether the night light is on at
+  `at`, and the next change after it. They read the zone of the clock, as `time.format` does.
+
 ## The fake
+
+A fake clock with `events` (`--fake time=FILE`, ADR 0025) can jump the wall clock or change the zone at a time of the run, which is how
+a sleep or a change of the zone is tested:
+
+```json
+{"start": "2026-06-21T19:00:00Z", "events": [{"after_ms": 32400000, "to": "2026-06-22T20:30:00Z"}, {"after_ms": 33000000, "tz": "Asia/Tokyo"}]}
+```
+
+`to` sets the wall clock at that time of the run; the timers go on as the monotonic clock does, so they are not moved. `tz` changes the
+zone. An event has one or both, and a bad time or zone says its place (`events[1].tz`, E0009).
 
 `--fake nightlight=FILE` gives the outputs and the script of the run, on the clock of the run:
 

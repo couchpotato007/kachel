@@ -1939,7 +1939,7 @@ fn fake_options(
     if let Some(ms) = advance {
         clock = match clock {
             Clock::Fake(fake) => Clock::Fake(Fake { until: fake.start.saturating_add(ms), ..fake }),
-            Clock::Real => Clock::Fake(Fake { start: 0, until: ms, zone: None }),
+            Clock::Real => Clock::Fake(Fake::new(0, ms, None)),
         };
     }
     Ok(Fakes {

@@ -1,0 +1,4 @@
+# The call at 10:00 UTC (daytime in Berlin) sets the day temperature at once: one set, no glide.
+step:log_follow . . = [{"Nightlight":{"set":6000,"over_ms":0}}]
+# The second call ends the follow; the colours stay as they are, so the log is the same.
+step:log_unfollow . . = [{"Nightlight":{"set":6000,"over_ms":0}}]

@@ -676,7 +676,10 @@ pub const PACKAGES: &[StdPackage] = &[
     StdPackage { path: "kachel/system", files: &[("system.kl", include_str!("../kachel/system/system.kl"))] },
     StdPackage {
         path: "kachel/nightlight",
-        files: &[("nightlight.kl", include_str!("../kachel/nightlight/nightlight.kl"))],
+        files: &[
+            ("nightlight.kl", include_str!("../kachel/nightlight/nightlight.kl")),
+            ("sun.kl", include_str!("../kachel/nightlight/sun.kl")),
+        ],
     },
     StdPackage {
         path: "kachel/clipboard",

@@ -52,7 +52,7 @@ fn a_scripted_event_runs_only_the_bindings_of_the_items_that_changed() {
     let program = kachel_ir::lower(&analysis);
     let component = program.components.iter().find(|c| c.name == "Workspaces").expect("Workspaces");
     let fake = parse_fake_niri(FAKE).expect("the fake file parses");
-    let clock = Clock::Fake(Fake { start: 0, until: 1_000, zone: None });
+    let clock = Clock::Fake(Fake::new(0, 1_000, None));
     let mut out: Vec<u8> = Vec::new();
     {
         let mut runtime = Runtime::with_niri(

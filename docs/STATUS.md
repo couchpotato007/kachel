@@ -956,6 +956,7 @@ Integration branch `m16-system-services`, one ticket after another.
 - M17 (#334) is specified: settled with the user in a grilling session (2027-01-01), ADR 0124, ADR 0125 and the amendments in ADR 0025, 0113, 0114 and 0121.
 - The tickets of M17 are #337 (M17-01) and #338 to #356 (M17-02 to M17-20), sub-issues of #334 with native "blocked by" dependencies.
 - M17 in progress:
+  - #348 is done (branch `m17-348`, ADR 0121 "Built (#348)" and ADR 0025 "Built (#348)", proposed): `kachel/nightlight` follows the sun at a place (`follow(Place(lat, lon), day, night, over)`, NOAA's formula, checked against the US Naval Observatory's table) or fixed times (`Times`). A user's `set` holds until the next change. The clock checks once a minute (no clock-set source in the runtime: one wake-up a minute at rest). The fake clock has `events` (jumps and zone changes). Guide `docs/guides/nightlight.md`; golden `inspect/nightlight_follow` on both backends; `kachel call bar sun` in the sample bar. Not checked on real hardware: a real sleep, a real zone change, the sun on a real display.
   - #337 is done (branch `m17-337`, ADR 0110 "Measured in #337", proposed): a bigger standard library costs the start no time any more. The built-in packages are
     checked side by side, a run leaves out the texts of the queries and lowers only what it reaches, once, and equal types are one value. First frame of the
     sample bar 296 ms (end of M16 477, M15 284), reload 152 ms (270, 200), at rest 173 MB (204, 164). A new built-in package that the program does not import
