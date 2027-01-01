@@ -352,7 +352,12 @@ impl Monitor {
                 if let Some(vcp) = self.shown.as_mut() {
                     vcp.current = level;
                 }
-                answered.extend(carried.into_iter().map(|caller| Answered { caller, tag: 1, code: 0, text: String::new() }));
+                answered.extend(carried.into_iter().map(|caller| Answered {
+                    caller,
+                    tag: 1,
+                    code: 0,
+                    text: String::new(),
+                }));
             }
             Err(_) => answered.extend(carried.into_iter().map(no_answer)),
         }

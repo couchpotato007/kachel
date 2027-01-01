@@ -16,13 +16,14 @@ use crate::lock::Started;
 use crate::picture::{Outcome, Waiting};
 use crate::shell::{Anchor, Change, Watcher};
 use crate::signal::{self, Host, NodeId};
+use crate::system::{Key, Kind, Value as SystemValue};
 use crate::words;
 use crate::{nodes, proc as process, EnumDef, FnId, Panic, Program, Ty};
 use kachel_diag::Span;
 use kachel_rt::{self as rt, Owned};
 use kachel_std::{
     AppsOp, AudioOp, BrightnessOp, CallsOp, ClipboardOp, CoverOp, DbusOp, FsOp, IconsOp, IdleOp, LockOp, NiriOp,
-    PictureOp, ProcOp, ShellOp, TimeOp,
+    PictureOp, ProcOp, ShellOp, SystemOp, TimeOp,
 };
 use niri_ipc::{Action as NiriAction, WorkspaceReferenceArg};
 
@@ -1351,7 +1352,35 @@ pub fn audio_op<H: ServiceHost>(
             }
             Ok(words::owned_str(&result.err().unwrap_or_default()))
         }
+        AudioOp::Spectrum => {
+            // A reader per call site and arguments (`bands`, `rate`): its cell is written with each frame (ADR 0113, #355).
+            let cell = match open_source(h, caller, &args, span) {
+                Some(cell) => cell,
+                None => {
+                    let bands = args[0].words()[0] as i64 as usize;
+                    let rate = args[1].words()[0] as i64 as u32;
+                    let cell = h.state().signals.clone().cell(spectrum_value(&vec![0.0; bands]));
+                    let first = {
+                        let mut sched = h.state().sched.borrow_mut();
+                        sched.audio.ensure_started();
+                        sched.audio.spectrum_open(cell, bands, rate)
+                    };
+                    h.state().signals.clone().write(cell, spectrum_value(&first));
+                    let name = format!("source audio.spectrum({bands}, {rate})");
+                    record_source(h, caller, args, span, name, cell);
+                    cell
+                }
+            };
+            read_source(h, cell)
+        }
     }
+}
+
+/// The value of a spectrum: a list of the levels of its bands, as floats (ADR 0113, #355).
+pub fn spectrum_value(values: &[f64]) -> Owned {
+    let items: Vec<Vec<u64>> = values.iter().map(|v| vec![v.to_bits()]).collect();
+    let info = rt::type_info(&Ty::Array(Box::new(Ty::Float)));
+    Owned::new(rt::build::array(info, items), info)
 }
 
 /// The value of the listing of `kachel/brightness`: an array of (name, value, maximum level, output), as `listing_raw` gives
@@ -1526,6 +1555,89 @@ pub fn write_clipboard<H: ServiceHost>(h: &mut H) {
             clipboard_value(&sched.clipboard.entries())
         };
         h.state().signals.clone().write(cell, value);
+    }
+}
+
+/// The cell value of a measurement of `kachel/system` (ADR 0121): for the processor `(bool, float, [float])`, the flag that a value
+/// is there, the load, and the load of each core; for the memory `(bool, int, int, int, int, int)`, the flag, then total, used,
+/// available, swap total and swap used in bytes. Without a value the flag is false and the rest is zero.
+pub fn system_value(value: &SystemValue) -> Owned {
+    let float_ty = Ty::Float;
+    match value {
+        SystemValue::Cpu(cpu) => {
+            let (present, load, cores) = match cpu {
+                Some(cpu) => (true, cpu.load, cpu.cores.clone()),
+                None => (false, 0.0, Vec::new()),
+            };
+            let array_info = rt::type_info(&Ty::Array(Box::new(float_ty)));
+            let items: Vec<Vec<u64>> = cores.iter().map(|c| vec![c.to_bits()]).collect();
+            let ty = Ty::Tuple(vec![Ty::Bool, Ty::Float, Ty::Array(Box::new(Ty::Float))]);
+            let words = rt::build::tuple(
+                rt::type_info(&ty),
+                vec![vec![present as u64], vec![load.to_bits()], rt::build::array(array_info, items)],
+            );
+            Owned::new(words, rt::type_info(&ty))
+        }
+        SystemValue::Memory(memory) => {
+            let (present, fields) = match memory {
+                Some(m) => (true, [m.total, m.used, m.available, m.swap_total, m.swap_used]),
+                None => (false, [0; 5]),
+            };
+            let ty = Ty::Tuple(vec![Ty::Bool, Ty::Int, Ty::Int, Ty::Int, Ty::Int, Ty::Int]);
+            let mut fields_words = vec![vec![present as u64]];
+            fields_words.extend(fields.iter().map(|f| vec![*f as u64]));
+            Owned::new(rt::build::tuple(rt::type_info(&ty), fields_words), rt::type_info(&ty))
+        }
+    }
+}
+
+/// The operations of `kachel/system` (ADR 0121, #344). `Cpu` and `Memory` are sources: a reader opens one cell for its call
+/// site and interval, and the measurement of the interval is shared by every reader with it. A new measurement starts its
+/// fake timer at once; the real thread answers on its own.
+pub fn system_op<H: ServiceHost>(
+    h: &mut H,
+    caller: Caller<'_>,
+    op: SystemOp,
+    args: Vec<Owned>,
+    span: Span,
+) -> Result<Owned, Panic> {
+    let kind = match op {
+        SystemOp::Cpu => Kind::Cpu,
+        SystemOp::Memory => Kind::Memory,
+    };
+    let key = Key::new(kind, args[0].words()[0] as i64);
+    let cell = match open_source(h, caller, &args, span) {
+        Some(cell) => cell,
+        None => {
+            let shown = h.state().sched.borrow().system.shown(key);
+            let cell = h.state().signals.clone().cell(system_value(&shown));
+            // A new fake measurement takes its first sample now, so the reader has a value at once; the ticks go on at the interval.
+            let first = {
+                let mut sched = h.state().sched.borrow_mut();
+                if sched.system.subscribe(key, cell) && sched.system.fake().is_some() {
+                    sched.system.fake_tick(key).and_then(|tick| {
+                        sched.schedule(tick.delay, Action::SystemTick { key });
+                        tick.changed.map(|(_, value)| value)
+                    })
+                } else {
+                    None
+                }
+            };
+            if let Some(value) = first {
+                h.state().signals.clone().write(cell, system_value(&value));
+            }
+            let name = format!("source system.{}({})", kind_name(kind), show_of(&args[0]));
+            record_source(h, caller, args, span, name, cell);
+            cell
+        }
+    };
+    read_source(h, cell)
+}
+
+fn kind_name(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Cpu => "cpu",
+        Kind::Memory => "memory",
     }
 }
 

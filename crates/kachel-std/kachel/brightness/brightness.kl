@@ -1,4 +1,4 @@
---- The backlight of the displays (ADR 0114, #291, #350): the displays that the kernel lists as a backlight, their value, and `set`,
+--- The backlight of the displays (ADR 0114, #291): the displays that the kernel lists as a backlight, their value, and `set`,
 --- which sets the level through logind. An external monitor (DDC/CI) is a display too, named `ddc:CONNECTOR`, whose level is
 --- set over its own bus. The reading is native (`kachel-ir/src/brightness`): it follows the kernel's events while the shell runs.
 

@@ -2,8 +2,8 @@
 //! in tail position. The calls are listed in source order (a call before the calls it contains), with their flags.
 
 use crate::mono::children;
-use crate::{lower, Expr, ExprKind, Program};
-use kachel_sema::{analyze, Arg};
+use crate::{lower, lower_for_run, Expr, ExprKind, FnId, Program};
+use kachel_sema::{analyze, Analysis, Arg};
 
 const SRC: &str = r#"fn helper(n)
   n
@@ -91,6 +91,10 @@ fn compile(tag: &str) -> Program {
 }
 
 fn compile_src(tag: &str, src: &str) -> Program {
+    lower(&analysed(tag, src))
+}
+
+fn analysed(tag: &str, src: &str) -> Analysis {
     let dir = std::env::temp_dir().join({
         // One directory per call: the tests run in parallel.
         static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -102,7 +106,7 @@ fn compile_src(tag: &str, src: &str) -> Program {
     std::fs::write(&file, src).expect("the program is written");
     let analysis = analyze(&[Arg { display: format!("{tag}.kl"), path: file }]).expect("the program is read");
     assert!(analysis.diagnostics.is_empty(), "the program checks: {:?}", analysis.diagnostics);
-    lower(&analysis)
+    analysis
 }
 
 /// Walks `e` in source order and records every call of a Kachel function: its callee's name and its tail flag. A
@@ -174,4 +178,112 @@ fn calls_in_loops_operands_arguments_conditions_and_try_are_not_tail_positions()
     assert_eq!(calls(&program, "operand"), expect(&[("helper", false)]));
     assert_eq!(calls(&program, "argument"), expect(&[("helper", true), ("helper", false)]));
     assert_eq!(calls(&program, "tries"), expect(&[("opt", false)]));
+}
+
+/// A program whose functions are reached in each of the ways there are, and one (`unused`, with what only it calls) that
+/// nothing reaches. It imports a large built-in package and uses one function of it.
+const REACHED_SRC: &str = r#"import "std/array"
+import "kachel/network"
+
+fn from_init(): int
+  1
+end
+
+fn from_default(): int
+  2
+end
+
+fn from_handler()
+  print("clicked")
+end
+
+fn from_lambda(n: int): int
+  n
+end
+
+fn as_value(n: int): int
+  n
+end
+
+fn glow(input, p: {s: float})
+  tint(p.s)
+end
+
+fn tint(s: float): Vec4
+  vec4(s, s, s, 1.0)
+end
+
+let top = from_init()
+
+component Label({n = from_default()})
+  Text { text = "{n}", on_click = fn() from_handler() end }
+end
+
+fn unused(): int
+  only_from_unused()
+end
+
+fn only_from_unused(): int
+  3
+end
+
+pub fn main()
+  let f = fn(n) from_lambda(n) end
+  print([1, 2] |> array.map(as_value) |> array.map(f))
+  print(network.available())
+  print(top)
+  Panel { id = "p", Label {}, Box { width = 10px, height = 10px, paint = [Shader(glow, {s = 1.0})] } }
+end
+
+test "the sum"
+  assert(unused() == 3)
+end
+"#;
+
+/// The instances of a run of `program`, by name, each with its body.
+fn instances(program: &Program) -> Vec<(String, String)> {
+    let entries: Vec<FnId> = program.main.into_iter().chain(program.components.iter().map(|c| c.function)).collect();
+    let mono = crate::monomorphize_all_lets(program, &entries);
+    mono.instances.iter().map(|i| (i.name.clone(), crate::body_lines(&i.func.body).join("\n"))).collect()
+}
+
+#[test]
+fn the_program_of_a_run_has_what_the_run_reaches_and_nothing_else() {
+    let analysis = analysed("reached", REACHED_SRC);
+    let (all, run) = (lower(&analysis), lower_for_run(&analysis));
+    let has = |program: &Program, name: &str| program.functions.iter().any(|f| f.name == name);
+    for name in ["from_init", "from_default", "from_handler", "from_lambda", "as_value", "glow", "tint", "main"] {
+        assert!(has(&run, name), "{name} is reached");
+    }
+    for name in ["unused", "only_from_unused"] {
+        assert!(has(&all, name), "{name} is in the whole program");
+        assert!(!has(&run, name), "{name} is not in the program of a run");
+    }
+    assert_eq!((all.tests.len() > 1, run.tests.len()), (true, 0), "a run has no tests");
+    // The items keep their numbers, and what runs is the same.
+    assert_eq!(all.main, run.main);
+    assert_eq!(all.inits, run.inits);
+    assert_eq!(instances(&all), instances(&run));
+}
+
+#[test]
+fn a_built_in_package_costs_the_part_that_the_program_uses() {
+    let analysis = analysed("part", REACHED_SRC);
+    let lowered = |program: &Program| {
+        program
+            .functions
+            .iter()
+            .filter(|f| f.name.starts_with("kachel/network.") || f.name.starts_with("network."))
+            .count()
+    };
+    let (all, run) = (lowered(&lower(&analysis)), lowered(&lower_for_run(&analysis)));
+    assert!(all > 100, "the whole package: {all}");
+    assert!(run * 4 < all, "{run} of {all} functions of the package");
+}
+
+#[test]
+fn a_package_that_is_not_imported_is_not_analysed() {
+    let analysis = analysed("alone", "pub fn main()\n  print(1)\nend\n");
+    let names: Vec<&str> = analysis.packages.iter().map(|p| p.name.as_str()).collect();
+    assert!(!names.iter().any(|n| n.contains("network") || n.contains("bluetooth")), "{names:?}");
 }

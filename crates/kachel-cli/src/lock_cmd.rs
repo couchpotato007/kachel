@@ -13,15 +13,15 @@ use std::time::{Duration, Instant};
 use kachel_ir::pulse::{now_ms, watchdog_reason, Pulse};
 use kachel_ir::{system_bus_address, LockedHint};
 use kachel_lock::Checker;
-use kachel_sema::{analyze_again, Analysis, Arg, Cache, Overlay, Policy};
+use kachel_sema::{analyze_again, Arg, Cache, Overlay, Policy};
 use kachel_ui::Render;
 use kachel_wayland::{BackendError, LockError, WaylandBackend};
 
 use crate::cli::LockArgs;
 use crate::{
     analyse_program, default_backend, driver_error, end_run, eprint_report, execute_run, fakes_of, finish_report,
-    font_policy, inspect_socket_of, lower, on_stack, print_report, render_settings, render_stack, rescue_report,
-    run_shell, Backend, Report, RunEnd, ShellRun, Snapshot,
+    font_policy, inspect_socket_of, on_stack, print_report, render_settings, render_stack, rescue_report, run_shell,
+    Analysed, Backend, Report, RunEnd, ShellRun, Snapshot,
 };
 
 /// The name of the fallback program: its overlay and its diagnostics name it.
@@ -37,9 +37,9 @@ pub(crate) type LockMake = Box<dyn Fn(Arc<dyn Fn() + Send + Sync>) -> Checker + 
 /// text, so it has no errors; a failure to analyse it is a bug of kachel and panics.
 pub(crate) fn fallback_program() -> kachel_ir::Program {
     let mut report = Report { diagnostics: Vec::new(), files_checked: 0 };
-    let analysis = analyse_fallback(font_policy(false, false, false), &mut report).expect("the fallback is read");
+    let mut analysed = analyse_fallback(font_policy(false, false, false), &mut report).expect("the fallback is read");
     assert!(!report.has_errors(), "the built-in lock screen checks");
-    lower(&analysis)
+    analysed.program()
 }
 
 /// `kachel lock`: on a display it checks the password first and locks, else it runs the fallback as a headless lock.
@@ -107,19 +107,19 @@ pub(crate) fn lock_command(args: LockArgs) -> ExitCode {
         return ExitCode::from(1);
     }
     // The program is the one of the path, analysed as `kachel run` analyses it; without a path it is the fallback.
-    let analysis = match &path {
+    let analysed = match &path {
         Some(path) => analyse_program(path, &mut report, fonts),
         None => analyse_fallback(fonts, &mut report),
     };
-    let analysis = match analysis {
-        Ok(analysis) => analysis,
+    let analysed = match analysed {
+        Ok(analysed) => analysed,
         Err(code) => return code,
     };
     if report.has_errors() {
         print_report(&report, json);
         return ExitCode::from(1);
     }
-    execute_run(analysis, report, run, backend, None)
+    execute_run(analysed, report, run, backend, None)
 }
 
 /// The arguments that start the child of a display lock in `mode` (ADR 0117, #309).
@@ -284,11 +284,11 @@ pub fn lock_on_display(
         });
         // A program with errors gave way to the fallback here already: the rescue is for a program that runs (#309).
         // Everything from here on leaves the session locked when it fails: its end is a 3 (ADR 0117, #309).
-        let (analysis, project, lock_program) =
+        let (mut analysed, project, lock_program) =
             match path.as_deref().and_then(|path| display_program(path, &mut report, json)) {
-                Some(analysis) => (analysis, path.clone().unwrap_or_default(), true),
+                Some(analysed) => (analysed, path.clone().unwrap_or_default(), true),
                 None => match read_fallback(font_policy(false, false, false), &mut report) {
-                    Ok(analysis) => (analysis, FALLBACK.to_string(), false),
+                    Ok(analysed) => (analysed, FALLBACK.to_string(), false),
                     Err(message) => {
                         let diagnostic = driver_error("E0023", message, FALLBACK);
                         return Ok((report, Some(RunEnd::Driver(Box::new(diagnostic))), FALLBACK.to_string(), true));
@@ -312,7 +312,7 @@ pub fn lock_on_display(
                 true,
             ));
         }
-        let program = Arc::new(lower(&analysis));
+        let program = Arc::new(analysed.program());
         let run = ShellRun {
             fake_args: Vec::new(),
             fake_log: None,
@@ -329,7 +329,7 @@ pub fn lock_on_display(
             lock_program,
             fallback_reason: RefCell::new(None),
             pulse: pulse.clone(),
-            checked: RefCell::new(Some(analysis)),
+            checked: RefCell::new(Some(analysed.analysis)),
         };
         let end = run_shell(program, &mut std::io::stdout().lock(), &run, render, Backend::Interp);
         // The run is over: the watchdog must not end the process while the outcome is reported (ADR 0117, #309).
@@ -399,20 +399,20 @@ fn watchdog(pulse: Arc<Pulse>, json: bool, project: String) {
 
 /// The program of a display lock at `path`, analysed as `kachel run` analyses it, with its warnings in `report`. None when it
 /// has errors or cannot be read: its report is printed then, and the fallback runs instead (ADR 0117).
-fn display_program(path: &str, report: &mut Report, json: bool) -> Option<Analysis> {
+fn display_program(path: &str, report: &mut Report, json: bool) -> Option<Analysed> {
     let mut program = Report { diagnostics: Vec::new(), files_checked: 0 };
-    let analysis = analyse_program(path, &mut program, font_policy(false, false, false)).ok()?;
+    let analysed = analyse_program(path, &mut program, font_policy(false, false, false)).ok()?;
     if program.has_errors() {
         print_report(&program, json);
         return None;
     }
     report.diagnostics.extend(program.diagnostics);
     report.files_checked = program.files_checked;
-    Some(analysis)
+    Some(analysed)
 }
 
 /// Analyses the fallback program from its text in the binary. Its errors are in `report`; a failure to analyse ends the command.
-fn analyse_fallback(fonts: Policy, report: &mut Report) -> Result<Analysis, ExitCode> {
+fn analyse_fallback(fonts: Policy, report: &mut Report) -> Result<Analysed, ExitCode> {
     read_fallback(fonts, report).map_err(|message| {
         eprintln!("error[E0023]: {message}");
         ExitCode::from(1)
@@ -420,14 +420,14 @@ fn analyse_fallback(fonts: Policy, report: &mut Report) -> Result<Analysis, Exit
 }
 
 /// The fallback analysed from its text, as `analyse_fallback`; a failure is the message of its E0023 (ADR 0117, #309).
-fn read_fallback(fonts: Policy, report: &mut Report) -> Result<Analysis, String> {
+fn read_fallback(fonts: Policy, report: &mut Report) -> Result<Analysed, String> {
     let mut overlay = Overlay::default();
     overlay.insert(Path::new(FALLBACK), FALLBACK_TEXT.to_string());
     let arg = Arg { display: FALLBACK.to_string(), path: PathBuf::from(FALLBACK) };
-    let mut analysis = analyze_again(&[arg], fonts, &overlay, &mut Cache::default())
+    let mut analysis = analyze_again(&[arg], fonts, &overlay, &mut Cache::without_queries())
         .map_err(|e| format!("cannot read a project directory: {e}"))?;
-    finish_report(&mut analysis, report);
-    Ok(analysis)
+    let lowered = finish_report(&mut analysis, report);
+    Ok(Analysed { analysis, lowered })
 }
 
 /// The E0010 of an option that only `--headless` takes, on a display: the first one given, or None when there is none.

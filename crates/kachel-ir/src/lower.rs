@@ -9,7 +9,7 @@ use crate::{
 };
 use kachel_diag::{span_of, Lines, Span};
 use kachel_sema::elements;
-use kachel_sema::{Analysis, Builtin, CheckedIntrinsic, CheckedPackage, ElementRef, Model, Res, Ty};
+use kachel_sema::{Analysis, Builtin, CheckedFile, CheckedIntrinsic, CheckedPackage, ElementRef, Model, Res, Ty};
 use kachel_syntax::ast::{
     Arm as AArm, AssignOp, Block, ElementEntry, Expr as AExpr, ExprKind as AKind, FnItem, Item, LetItem, LitValue,
     NodeId, Pattern, ReactiveKind, Stmt as AStmt, StrPart, UnOp, Visibility,
@@ -30,9 +30,21 @@ struct Global {
     signal: bool,
 }
 
-/// Lowers the checked packages into one program. Functions are numbered by global item id: the items
-/// of the packages in order, then one function per intrinsic. Lambdas follow.
+/// Lowers the checked packages into one program, with every item and every test. Functions are numbered by global item id:
+/// the items of the packages in order, then one function per intrinsic. Lambdas follow.
 pub fn lower(analysis: &Analysis) -> Program {
+    lower_items(analysis, false)
+}
+
+/// The program of a run: only the functions that `main`, an initializer, a component or a shader reaches are lowered, and no
+/// test. The others keep their numbers and have an empty body, so a package that the program uses in part costs that part
+/// (#337).
+pub fn lower_for_run(analysis: &Analysis) -> Program {
+    lower_items(analysis, true)
+}
+
+fn lower_items(analysis: &Analysis, reached_only: bool) -> Program {
+    let _sharing = crate::shared_ty::Sharing::start();
     let json_encode = analysis
         .packages
         .iter()
@@ -142,7 +154,9 @@ pub fn lower(analysis: &Analysis) -> Program {
     }
 
     for (index, pkg) in analysis.packages.iter().enumerate() {
-        lower_package(pkg, &global_of, &enums, &props, json_encode, &item_names, &mut program);
+        for intrinsic in &pkg.intrinsics {
+            program.functions[intrinsic.global] = intrinsic_function(pkg, intrinsic);
+        }
         if Some(index) == analysis.root {
             program.main = find_main(pkg);
         }
@@ -168,6 +182,27 @@ pub fn lower(analysis: &Analysis) -> Program {
         }
     }
     program.shader_functions = crate::wgsl::shader_functions(shader_functions);
+
+    let lines: Vec<Lines> =
+        analysis.packages.iter().flat_map(|pkg| pkg.files.iter()).map(|file| Lines::new(&file.text)).collect();
+    let items = Items {
+        places: places(analysis, &lines),
+        global_of: &global_of,
+        enums: &enums,
+        props: &props,
+        json_encode,
+        item_names: &item_names,
+    };
+    if reached_only {
+        items.lower_reached(&mut program);
+    } else {
+        for g in 0..analysis.item_count {
+            items.lower(g, &mut program);
+        }
+        for pkg in analysis.packages.iter() {
+            items.lower_tests(pkg, &mut program);
+        }
+    }
     // A top-level let whose initializer reads a zero-argument source is a source itself (ADR 0027).
     for &(global, init) in &program.inits {
         if let Some(native) = source_initializer(&program.functions, init) {
@@ -300,8 +335,9 @@ fn build_enums(analysis: &Analysis, program: &mut Program) -> EnumTable {
             }
             let arity = payload.len();
             let span = placeholder("").body.span;
-            let args =
-                (0..arity).map(|slot| Expr { ty: payload[slot].clone(), span, kind: ExprKind::Local(slot) }).collect();
+            let args = (0..arity)
+                .map(|slot| Expr { ty: payload[slot].clone().into(), span, kind: ExprKind::Local(slot) })
+                .collect();
             let id = program.functions.len();
             program.functions.push(Function {
                 name: format!("{}.{name}", def.name),
@@ -313,7 +349,7 @@ fn build_enums(analysis: &Analysis, program: &mut Program) -> EnumTable {
                 capture_tys: Vec::new(),
                 body: Expr {
                     // The enum's type: the variant is built at it (ADR 0036, "Interpreter (M3-08)", G3).
-                    ty: enum_ty.clone(),
+                    ty: enum_ty.clone().into(),
                     span,
                     kind: ExprKind::Variant { enum_id: idx, tag, args },
                 },
@@ -324,108 +360,138 @@ fn build_enums(analysis: &Analysis, program: &mut Program) -> EnumTable {
     table
 }
 
-fn lower_package(
-    pkg: &CheckedPackage,
-    global_of: &[Option<Global>],
-    enums: &EnumTable,
-    props: &PropTable,
-    json_encode: usize,
-    item_names: &[Vec<String>],
-    program: &mut Program,
-) {
-    let mut g = pkg.item_base;
-    for file in &pkg.files {
-        let lines = Lines::new(&file.text);
-        for item in &file.file.items {
-            // An enum has no function of its own: its constructors are made by `build_enums`. An alias has no code.
-            if let Item::Enum(_) | Item::Alias(_) = item {
+/// Where an item is, by its global id.
+#[derive(Clone, Copy)]
+struct Place<'a> {
+    pkg: &'a CheckedPackage,
+    file: &'a CheckedFile,
+    lines: &'a Lines<'a>,
+    item: &'a Item,
+}
+
+/// The place of each item. An intrinsic has none.
+fn places<'a>(analysis: &'a Analysis, lines: &'a [Lines<'a>]) -> Vec<Option<Place<'a>>> {
+    let mut places = vec![None; analysis.item_count];
+    let mut lines = lines.iter();
+    for pkg in analysis.packages.iter() {
+        let mut g = pkg.item_base;
+        for file in &pkg.files {
+            let lines = lines.next().expect("every file has its lines");
+            for item in &file.file.items {
+                places[g] = Some(Place { pkg, file, lines, item });
                 g += 1;
-                continue;
             }
-            let lowerer = Lowerer {
-                path: &file.path,
-                text: &file.text,
-                lines: &lines,
-                model: &pkg.model,
-                json_encode,
-                item_names,
-                global_of,
-                enums,
-                props,
-                ctxs: vec![FrameCtx::default()],
-                functions: &mut program.functions,
-                signal_ids: HashSet::new(),
-                props_param: None,
-            };
-            let mut function = match item {
-                Item::Fn(f) => lowerer.function_item(f),
-                Item::Let(l) => lowerer.initializer(&pkg.name, l),
-                Item::Enum(_) | Item::Alias(_) => unreachable!("enums and aliases are skipped above"),
-            };
-            function.name = qualified(&pkg.name, &function.name);
-            program.functions[g] = function;
-            if let Item::Fn(f) = item {
-                if let Some(spec) = &f.component {
-                    for (prop, (_, default)) in spec.props.iter().zip(&props[&g]) {
-                        let (Some(value), Some((function, _))) = (&prop.default, default) else {
-                            continue;
-                        };
-                        let lowerer = Lowerer {
-                            path: &file.path,
-                            text: &file.text,
-                            lines: &lines,
-                            model: &pkg.model,
-                            json_encode,
-                            item_names,
-                            global_of,
-                            enums,
-                            props,
-                            ctxs: vec![FrameCtx::default()],
-                            functions: &mut program.functions,
-                            signal_ids: HashSet::new(),
-                            props_param: None,
-                        };
-                        let mut default_fn = lowerer.default_item(value);
-                        default_fn.name = qualified(&pkg.name, &format!("{}.{}", f.name.name, prop.name.name));
-                        program.functions[*function] = default_fn;
-                    }
-                }
-            }
-            g += 1;
         }
     }
-    for intrinsic in &pkg.intrinsics {
-        program.functions[intrinsic.global] = intrinsic_function(pkg, intrinsic);
+    places
+}
+
+/// Lowers the items of a program one by one.
+struct Items<'a> {
+    places: Vec<Option<Place<'a>>>,
+    global_of: &'a [Option<Global>],
+    enums: &'a EnumTable,
+    props: &'a PropTable,
+    json_encode: usize,
+    item_names: &'a [Vec<String>],
+}
+
+impl Items<'_> {
+    fn lowerer<'b>(
+        &'b self,
+        pkg: &'b CheckedPackage,
+        file: &'b CheckedFile,
+        lines: &'b Lines<'b>,
+        functions: &'b mut Vec<Function>,
+    ) -> Lowerer<'b> {
+        Lowerer {
+            path: &file.path,
+            text: &file.text,
+            lines,
+            model: &pkg.model,
+            json_encode: self.json_encode,
+            item_names: self.item_names,
+            global_of: self.global_of,
+            enums: self.enums,
+            props: self.props,
+            ctxs: vec![FrameCtx::default()],
+            functions,
+            signal_ids: HashSet::new(),
+            props_param: None,
+        }
     }
-    for file in &pkg.files {
-        let lines = Lines::new(&file.text);
-        for test in &file.file.tests {
-            let function = program.functions.len();
-            program.functions.push(placeholder(&file.path));
-            let lowerer = Lowerer {
-                path: &file.path,
-                text: &file.text,
-                lines: &lines,
-                model: &pkg.model,
-                json_encode,
-                item_names,
-                global_of,
-                enums,
-                props,
-                ctxs: vec![FrameCtx::default()],
-                functions: &mut program.functions,
-                signal_ids: HashSet::new(),
-                props_param: None,
+
+    /// Lowers the item `g`, and the defaults of its props when it is a component. An enum has no function of its own: its
+    /// constructors are made by `build_enums`. An alias has no code, and an intrinsic has its function already.
+    fn lower(&self, g: usize, program: &mut Program) {
+        let Some(Place { pkg, file, lines, item }) = self.places[g] else { return };
+        let lowerer = self.lowerer(pkg, file, lines, &mut program.functions);
+        let mut function = match item {
+            Item::Fn(f) => lowerer.function_item(f),
+            Item::Let(l) => lowerer.initializer(&pkg.name, l),
+            Item::Enum(_) | Item::Alias(_) => return,
+        };
+        function.name = qualified(&pkg.name, &function.name);
+        program.functions[g] = function;
+        let Item::Fn(f) = item else { return };
+        let Some(spec) = &f.component else { return };
+        for (prop, (_, default)) in spec.props.iter().zip(&self.props[&g]) {
+            let (Some(value), Some((function, _))) = (&prop.default, default) else {
+                continue;
             };
-            let mut body = lowerer.test_body(test);
-            body.name = qualified(&pkg.name, &body.name);
-            program.functions[function] = body;
-            program.tests.push(crate::Test {
-                name: test.name.clone(),
-                file: file.path.clone(),
-                span: span_of(&file.text, test.span.clone()),
-                function,
-            });
+            let mut default_fn = self.lowerer(pkg, file, lines, &mut program.functions).default_item(value);
+            default_fn.name = qualified(&pkg.name, &format!("{}.{}", f.name.name, prop.name.name));
+            program.functions[*function] = default_fn;
+        }
+    }
+
+    /// Lowers the items that a run of the program reaches, by the functions that their bodies name.
+    fn lower_reached(&self, program: &mut Program) {
+        let mut reached = vec![false; self.places.len()];
+        let mut todo: Vec<FnId> = program.main.into_iter().collect();
+        todo.extend(program.inits.iter().map(|(_, init)| *init));
+        todo.extend(program.components.iter().map(|component| component.function));
+        todo.extend(program.shader_functions.iter().map(|shader| shader.function));
+        while let Some(g) = todo.pop() {
+            // The functions after the items are constructors, defaults and lambdas, which are lowered with what needs them.
+            if g >= reached.len() || std::mem::replace(&mut reached[g], true) {
+                continue;
+            }
+            let lambdas = program.functions.len();
+            self.lower(g, program);
+            let defaults =
+                self.props.get(&g).into_iter().flatten().filter_map(|(_, default)| Some(default.as_ref()?.0));
+            for function in std::iter::once(g).chain(defaults).chain(lambdas..program.functions.len()) {
+                let mut stack = vec![&program.functions[function].body];
+                while let Some(e) = stack.pop() {
+                    match &e.kind {
+                        ExprKind::Function(callee) => todo.push(*callee),
+                        ExprKind::Element { kind: ElementKind::Component(component), .. } => todo.push(*component),
+                        _ => {}
+                    }
+                    stack.extend(crate::mono::children(e));
+                }
+            }
+        }
+    }
+
+    /// Lowers the tests of a package.
+    fn lower_tests(&self, pkg: &CheckedPackage, program: &mut Program) {
+        for file in &pkg.files {
+            let lines = Lines::new(&file.text);
+            for test in &file.file.tests {
+                let function = program.functions.len();
+                program.functions.push(placeholder(&file.path));
+                let mut body = self.lowerer(pkg, file, &lines, &mut program.functions).test_body(test);
+                body.name = qualified(&pkg.name, &body.name);
+                program.functions[function] = body;
+                program.tests.push(crate::Test {
+                    name: test.name.clone(),
+                    file: file.path.clone(),
+                    span: span_of(&file.text, test.span.clone()),
+                    function,
+                });
+            }
         }
     }
 }
@@ -442,7 +508,7 @@ fn intrinsic_function(pkg: &CheckedPackage, intrinsic: &CheckedIntrinsic) -> Fun
     let args = params
         .iter()
         .enumerate()
-        .map(|(slot, ty)| Expr { ty: ty.clone(), span, kind: ExprKind::Local(slot) })
+        .map(|(slot, ty)| Expr { ty: ty.clone().into(), span, kind: ExprKind::Local(slot) })
         .collect();
     Function {
         name,
@@ -453,7 +519,7 @@ fn intrinsic_function(pkg: &CheckedPackage, intrinsic: &CheckedIntrinsic) -> Fun
         captures: Vec::new(),
         capture_tys: Vec::new(),
         body: Expr {
-            ty: (**ret).clone(),
+            ty: (**ret).clone().into(),
             span,
             kind: ExprKind::Native { native: intrinsic.native, args, tys: Vec::new() },
         },
@@ -490,7 +556,7 @@ fn placeholder(file: &str) -> Function {
         captures: Vec::new(),
         capture_tys: Vec::new(),
         body: Expr {
-            ty: Ty::Unit,
+            ty: Ty::Unit.into(),
             span: Span { start: kachel_diag::Pos { line: 1, col: 1 }, end: kachel_diag::Pos { line: 1, col: 1 } },
             kind: ExprKind::Unit,
         },
@@ -614,7 +680,7 @@ impl<'a> Lowerer<'a> {
         Function {
             name: String::new(),
             file: self.path.to_string(),
-            ty: Ty::Fn(Vec::new(), Box::new(body.ty.clone())),
+            ty: Ty::Fn(Vec::new(), Box::new(body.ty.to_ty())),
             params: 0,
             slots: ctx.next_slot,
             captures: Vec::new(),
@@ -632,7 +698,7 @@ impl<'a> Lowerer<'a> {
             (Some(kind), Pattern::Bind { name, id }) => {
                 let at = self.span(&l.span);
                 Expr {
-                    ty: Ty::Signal,
+                    ty: Ty::Signal.into(),
                     span: at,
                     kind: self.new_signal(kind, state_label(package, &name.name), *id, &l.value, at),
                 }
@@ -643,7 +709,7 @@ impl<'a> Lowerer<'a> {
         Function {
             name,
             file: self.path.to_string(),
-            ty: Ty::Fn(Vec::new(), Box::new(body.ty.clone())),
+            ty: Ty::Fn(Vec::new(), Box::new(body.ty.to_ty())),
             params: 0,
             slots: ctx.next_slot,
             captures: Vec::new(),
@@ -672,14 +738,14 @@ impl<'a> Lowerer<'a> {
     /// read there, as that of a component.
     fn package_signal(&mut self, global: usize, ty: Ty, span: Span) -> ExprKind {
         let (slot, handle) = self.package_handle(global, span);
-        let read = Expr { ty, span, kind: ExprKind::Signal(slot) };
+        let read = Expr { ty: ty.into(), span, kind: ExprKind::Signal(slot) };
         ExprKind::Block { stmts: vec![handle], tail: Some(Box::new(read)) }
     }
 
     /// The statement that puts the handle of package state into a fresh slot, and the slot.
     fn package_handle(&mut self, global: usize, span: Span) -> (usize, Stmt) {
         let slot = self.temp();
-        (slot, Stmt::Let { slot, value: Expr { ty: Ty::Signal, span, kind: ExprKind::Global(global) } })
+        (slot, Stmt::Let { slot, value: Expr { ty: Ty::Signal.into(), span, kind: ExprKind::Global(global) } })
     }
 
     /// The slot with the handle of the signal that the name `e` refers to, if it is a `state` or `derived` value of the
@@ -728,9 +794,9 @@ impl<'a> Lowerer<'a> {
             Pattern::Lit { .. } | Pattern::Variant { .. } => {
                 let span = self.span(&pattern.span());
                 let pat = self.match_pat(pattern);
-                let unit = Expr { ty: Ty::Unit, span, kind: ExprKind::Unit };
+                let unit = Expr { ty: Ty::Unit.into(), span, kind: ExprKind::Unit };
                 out.push(Stmt::Expr(Expr {
-                    ty: Ty::Unit,
+                    ty: Ty::Unit.into(),
                     span,
                     kind: ExprKind::Match {
                         scrutinee: Box::new(value),
@@ -743,7 +809,7 @@ impl<'a> Lowerer<'a> {
                 out.push(Stmt::Let { slot, value });
             }
             Pattern::Tuple { items, span } => {
-                let Ty::Tuple(tys) = value.ty.clone() else {
+                let Ty::Tuple(tys) = value.ty.to_ty() else {
                     unreachable!("sema checks that a tuple pattern matches a tuple");
                 };
                 let tuple_ty = value.ty.clone();
@@ -752,7 +818,7 @@ impl<'a> Lowerer<'a> {
                 for (index, item) in items.iter().enumerate() {
                     let base = Expr { ty: tuple_ty.clone(), span: self.span(span), kind: ExprKind::Local(slot) };
                     let part = Expr {
-                        ty: tys[index].clone(),
+                        ty: tys[index].clone().into(),
                         span: self.span(&item.span()),
                         kind: ExprKind::TupleItem { base: Box::new(base), index },
                     };
@@ -764,13 +830,13 @@ impl<'a> Lowerer<'a> {
                 let slot = self.temp();
                 out.push(Stmt::Let { slot, value });
                 for f in fields {
-                    let Ty::Record(all, _) = &record_ty else {
+                    let Ty::Record(all, _) = &*record_ty else {
                         unreachable!("sema checks that a record pattern matches a record");
                     };
                     let field_ty = field_type(all, &f.name.name);
                     let base = Expr { ty: record_ty.clone(), span: self.span(span), kind: ExprKind::Local(slot) };
                     let part = Expr {
-                        ty: field_ty,
+                        ty: field_ty.into(),
                         span: self.span(&f.pattern.span()),
                         kind: ExprKind::Field { base: Box::new(base), label: f.name.name.as_str().into() },
                     };
@@ -813,7 +879,7 @@ impl<'a> Lowerer<'a> {
                 (ty, ExprKind::Variant { enum_id: index, tag, args: Vec::new() })
             }
         };
-        Expr { ty, span, kind }
+        Expr { ty: ty.into(), span, kind }
     }
 
     /// `Image(PATH)` or `Image(PATH, OPTIONS)` (M7, ADR 0079, #175): the `Paint` variant `Image` with the path and the
@@ -836,12 +902,12 @@ impl<'a> Lowerer<'a> {
                 let mut values: Vec<(Arc<str>, Expr)> = Vec::new();
                 for (name, default) in defaults {
                     let value = self.option_default(default, span.clone());
-                    fields.push((name.to_string(), value.ty.clone()));
+                    fields.push((name.to_string(), value.ty.to_ty()));
                     values.push((label(name), value));
                 }
                 fields.sort_by(|a, b| a.0.cmp(&b.0));
                 let ty = Ty::Record(fields, None);
-                Expr { ty, span: span.clone(), kind: ExprKind::Record(values) }
+                Expr { ty: ty.into(), span: span.clone(), kind: ExprKind::Record(values) }
             }
         };
         ExprKind::Variant { enum_id: self.enums.index[&paint_enum], tag: paint_tag, args: vec![path, record] }
@@ -875,25 +941,25 @@ impl<'a> Lowerer<'a> {
             let field = fields.iter().find(|f| f.name.name == *name).expect("sema checks every parameter");
             let span = self.span(&field.name.span);
             let label = Expr {
-                ty: Ty::Str,
+                ty: Ty::Str.into(),
                 span: span.clone(),
                 kind: ExprKind::Str(vec![crate::StrPart::Text(name.as_str().into())]),
             };
             let value = self.expr(&field.value);
             let kind = ExprKind::Variant { enum_id: arg_enum, tag: *variant, args: vec![label, value] };
-            items.push(Expr { ty: arg_ty.clone(), span, kind });
+            items.push(Expr { ty: arg_ty.clone().into(), span, kind });
         }
         let span = self.span(&e.span);
         // A function is named by its string `fn NAME` (ADR 0083): its name is not a value of the program.
         let path = match &call.function {
             Some(_) => Expr {
-                ty: Ty::Str,
+                ty: Ty::Str.into(),
                 span: span.clone(),
                 kind: ExprKind::Str(vec![crate::StrPart::Text(call.path.as_str().into())]),
             },
             None => self.expr(&args[0]),
         };
-        let list = Expr { ty: Ty::Array(Box::new(arg_ty)), span: span.clone(), kind: ExprKind::Array(items) };
+        let list = Expr { ty: Ty::Array(Box::new(arg_ty)).into(), span: span.clone(), kind: ExprKind::Array(items) };
         let mut fields = vec![path, list];
         if call.use_ == kachel_shader::Use::Effect {
             // The margin is any length expression (#174); a value below 0 counts as 0px (the UI clamps it).
@@ -903,7 +969,7 @@ impl<'a> Lowerer<'a> {
                 }
                 _ => None,
             };
-            fields.push(margin.unwrap_or(Expr { ty: Ty::Length, span, kind: ExprKind::Length(0.0) }));
+            fields.push(margin.unwrap_or(Expr { ty: Ty::Length.into(), span, kind: ExprKind::Length(0.0) }));
         }
         ExprKind::Variant { enum_id: self.enums.index[&paint_enum], tag: paint_tag, args: fields }
     }
@@ -927,7 +993,7 @@ impl<'a> Lowerer<'a> {
                     AssignOp::Set => rhs,
                     AssignOp::Compound(bin) => {
                         let current = Expr {
-                            ty: self.ty(target.id),
+                            ty: self.ty(target.id).into(),
                             span: self.span(&target.span),
                             kind: ExprKind::Signal(slot),
                         };
@@ -953,20 +1019,20 @@ impl<'a> Lowerer<'a> {
                     Some((cell, ..)) => ExprKind::Signal(*cell),
                     None => ExprKind::Local(slot),
                 };
-                let mut current = Expr { ty: root_ty.clone(), span: self.span(&target.span), kind: root };
+                let mut current = Expr { ty: root_ty.clone().into(), span: self.span(&target.span), kind: root };
                 for step in &steps {
                     let kind = match &step.path {
                         PathStep::Field(label) => ExprKind::Field { base: Box::new(current), label: label.clone() },
                         PathStep::Index(temp) => ExprKind::Index {
                             base: Box::new(current),
                             index: Box::new(Expr {
-                                ty: Ty::Int,
+                                ty: Ty::Int.into(),
                                 span: self.span(&target.span),
                                 kind: ExprKind::Local(*temp),
                             }),
                         },
                     };
-                    current = Expr { ty: step.ty.clone(), span: self.span(&target.span), kind };
+                    current = Expr { ty: step.ty.clone().into(), span: self.span(&target.span), kind };
                 }
                 Expr {
                     ty: current.ty.clone(),
@@ -984,7 +1050,7 @@ impl<'a> Lowerer<'a> {
             stmts.push(Stmt::Let { slot: part, value: new_value });
             new_value = Expr { ty: part_ty, span: part_span, kind: ExprKind::Local(part) };
             slot = self.temp();
-            let whole = Expr { ty: ty.clone(), span: self.span(span), kind: ExprKind::Signal(*cell) };
+            let whole = Expr { ty: ty.clone().into(), span: self.span(span), kind: ExprKind::Signal(*cell) };
             stmts.push(Stmt::Let { slot, value: whole });
         }
         if steps.is_empty() {
@@ -993,7 +1059,7 @@ impl<'a> Lowerer<'a> {
             let path = steps.into_iter().map(|s| s.path).collect();
             stmts.push(Stmt::Update { slot, root: root_ty.clone(), path, value: new_value, span: self.span(span) });
             if let Some((state_slot, _, name)) = state {
-                let value = Expr { ty: root_ty, span: self.span(span), kind: ExprKind::Local(slot) };
+                let value = Expr { ty: root_ty.into(), span: self.span(span), kind: ExprKind::Local(slot) };
                 stmts.push(Stmt::WriteState { slot: state_slot, value, name, span: self.span(span) });
             }
         }
@@ -1099,7 +1165,7 @@ impl<'a> Lowerer<'a> {
                     let slot = self.bind(*id);
                     self.signal_ids.insert(*id);
                     // The slot of a signal holds its handle, a word of `Ty::Signal` (ADR 0036, "Signals and UI").
-                    stmts.push(Stmt::Let { slot, value: Expr { ty: Ty::Signal, span: at, kind: made } });
+                    stmts.push(Stmt::Let { slot, value: Expr { ty: Ty::Signal.into(), span: at, kind: made } });
                 }
                 AStmt::Break { .. } => stmts.push(Stmt::Break),
                 AStmt::Continue { .. } => stmts.push(Stmt::Continue),
@@ -1114,7 +1180,7 @@ impl<'a> Lowerer<'a> {
                             let span = self.span(span);
                             self.empty_kids(span)
                         }
-                        (None, _) => Expr { ty: Ty::Unit, span: self.span(span), kind: ExprKind::Unit },
+                        (None, _) => Expr { ty: Ty::Unit.into(), span: self.span(span), kind: ExprKind::Unit },
                     };
                     stmts.push(Stmt::Return(v));
                 }
@@ -1136,7 +1202,7 @@ impl<'a> Lowerer<'a> {
         if matches!(last, Last::Kids) && tail.is_none() {
             tail = Some(Box::new(self.empty_kids(span)));
         }
-        Expr { ty, span, kind: ExprKind::Block { stmts, tail } }
+        Expr { ty: ty.into(), span, kind: ExprKind::Block { stmts, tail } }
     }
 
     /// The last expression of a component's body (ADR 0108, point 3): an `if`, a `match` or a call that returns an
@@ -1148,9 +1214,9 @@ impl<'a> Lowerer<'a> {
         }
         let span = self.span(&x.span);
         let child = self.region_child(x);
-        let kids = Expr { ty: Ty::Array(Box::new(Ty::Element)), span, kind: ExprKind::Children(vec![child]) };
-        let index = Expr { ty: Ty::Int, span, kind: ExprKind::Int(0) };
-        Expr { ty: Ty::Element, span, kind: ExprKind::Index { base: Box::new(kids), index: Box::new(index) } }
+        let kids = Expr { ty: Ty::Array(Box::new(Ty::Element)).into(), span, kind: ExprKind::Children(vec![child]) };
+        let index = Expr { ty: Ty::Int.into(), span, kind: ExprKind::Int(0) };
+        Expr { ty: Ty::Element.into(), span, kind: ExprKind::Index { base: Box::new(kids), index: Box::new(index) } }
     }
 
     /// The children of a branch that is an expression: a block, or one child (ADR 0108).
@@ -1161,13 +1227,13 @@ impl<'a> Lowerer<'a> {
             }
             let span = lw.span(&x.span);
             let child = lw.region_child(x);
-            Expr { ty: Ty::Array(Box::new(Ty::Element)), span, kind: ExprKind::Children(vec![child]) }
+            Expr { ty: Ty::Array(Box::new(Ty::Element)).into(), span, kind: ExprKind::Children(vec![child]) }
         })
     }
 
     /// The children of nothing, as the last branch of a region that has no `else`.
     fn empty_kids(&self, span: Span) -> Expr {
-        Expr { ty: Ty::Array(Box::new(Ty::Element)), span, kind: ExprKind::Children(Vec::new()) }
+        Expr { ty: Ty::Array(Box::new(Ty::Element)).into(), span, kind: ExprKind::Children(Vec::new()) }
     }
 
     /// Whether an expression is a region when it is a component's body or a branch of one (ADR 0108): an `if`, a
@@ -1257,12 +1323,12 @@ impl<'a> Lowerer<'a> {
             let value = if values.len() == 1 {
                 values.remove(0)
             } else {
-                let ty = Ty::Tuple(values.iter().map(|v| v.ty.clone()).collect());
-                Expr { ty, span, kind: ExprKind::Tuple(values) }
+                let ty = Ty::Tuple(values.iter().map(|v| v.ty.to_ty()).collect());
+                Expr { ty: ty.into(), span, kind: ExprKind::Tuple(values) }
             };
-            let pair = Ty::Tuple(vec![Ty::Int, value.ty.clone()]);
-            let index = Expr { ty: Ty::Int, span, kind: ExprKind::Int(0) };
-            Expr { ty: pair, span, kind: ExprKind::Tuple(vec![index, value]) }
+            let pair = Ty::Tuple(vec![Ty::Int, value.ty.to_ty()]);
+            let index = Expr { ty: Ty::Int.into(), span, kind: ExprKind::Int(0) };
+            Expr { ty: pair.into(), span, kind: ExprKind::Tuple(vec![index, value]) }
         });
         let value_ty = selector_value_ty(&select.ty);
         let parts: Vec<Ty> = match &value_ty {
@@ -1272,11 +1338,15 @@ impl<'a> Lowerer<'a> {
         let ret = self.ty(x.id);
         let branch = self.closure_of(vec![value_ty.clone()], span, |lw| {
             let read = |k: usize| {
-                let local = Expr { ty: value_ty.clone(), span, kind: ExprKind::Local(0) };
+                let local = Expr { ty: value_ty.clone().into(), span, kind: ExprKind::Local(0) };
                 if compared.len() == 1 {
                     return local;
                 }
-                Expr { ty: parts[k].clone(), span, kind: ExprKind::TupleItem { base: Box::new(local), index: k } }
+                Expr {
+                    ty: parts[k].clone().into(),
+                    span,
+                    kind: ExprKind::TupleItem { base: Box::new(local), index: k },
+                }
             };
             let call_args: Vec<Expr> = (0..args.len())
                 .map(|i| match compared.iter().position(|&c| c == i) {
@@ -1286,12 +1356,12 @@ impl<'a> Lowerer<'a> {
                 .collect();
             let callee = lw.expr(callee);
             let call = Expr {
-                ty: ret.clone(),
+                ty: ret.clone().into(),
                 span,
                 kind: ExprKind::Call { callee: Box::new(callee), args: call_args, tail: false },
             };
             Expr {
-                ty: Ty::Array(Box::new(Ty::Element)),
+                ty: Ty::Array(Box::new(Ty::Element)).into(),
                 span,
                 kind: ExprKind::Children(vec![Child::One(Box::new(call))]),
             }
@@ -1398,9 +1468,9 @@ impl<'a> Lowerer<'a> {
         let f_value = self.expr(f);
         let adapter =
             self.closure_of(vec![Ty::Str], span, |lw| lw.offer_adapter(f.id, &params, &result, &schema.args, &span));
-        let local = |slot: usize| Expr { ty: Ty::Str, span, kind: ExprKind::Local(slot) };
+        let local = |slot: usize| Expr { ty: Ty::Str.into(), span, kind: ExprKind::Local(slot) };
         let texts = |xs: &[String]| Expr {
-            ty: Ty::Array(Box::new(Ty::Str)),
+            ty: Ty::Array(Box::new(Ty::Str)).into(),
             span,
             kind: ExprKind::Array(xs.iter().map(|x| str_text(x, &span)).collect()),
         };
@@ -1413,7 +1483,7 @@ impl<'a> Lowerer<'a> {
             adapter,
         ];
         let call = Expr {
-            ty: Ty::Unit,
+            ty: Ty::Unit.into(),
             span,
             kind: ExprKind::Native {
                 native: Native::Calls(kachel_std::CallsOp::Offer),
@@ -1441,15 +1511,18 @@ impl<'a> Lowerer<'a> {
         span: &Span,
     ) -> Expr {
         let f_slot = self.local_slot(f, self.top());
-        let callee =
-            Expr { ty: Ty::Fn(params.to_vec(), Box::new(result.clone())), span: *span, kind: ExprKind::Local(f_slot) };
+        let callee = Expr {
+            ty: Ty::Fn(params.to_vec(), Box::new(result.clone())).into(),
+            span: *span,
+            kind: ExprKind::Local(f_slot),
+        };
         let json_encode = self.json_encode;
         let encode = |value: Expr| Expr {
-            ty: Ty::Str,
+            ty: Ty::Str.into(),
             span: *span,
             kind: ExprKind::Call {
                 callee: Box::new(Expr {
-                    ty: Ty::Fn(vec![value.ty.clone()], Box::new(Ty::Str)),
+                    ty: Ty::Fn(vec![value.ty.to_ty()], Box::new(Ty::Str)).into(),
                     span: *span,
                     kind: ExprKind::Function(json_encode),
                 }),
@@ -1459,7 +1532,7 @@ impl<'a> Lowerer<'a> {
         };
         if params.is_empty() {
             let answer = Expr {
-                ty: result.clone(),
+                ty: result.clone().into(),
                 span: *span,
                 kind: ExprKind::Call { callee: Box::new(callee), args: Vec::new(), tail: false },
             };
@@ -1474,18 +1547,18 @@ impl<'a> Lowerer<'a> {
         let call_args: Vec<Expr> = slots
             .iter()
             .zip(params)
-            .map(|(slot, ty)| Expr { ty: ty.clone(), span: *span, kind: ExprKind::Local(*slot) })
+            .map(|(slot, ty)| Expr { ty: ty.clone().into(), span: *span, kind: ExprKind::Local(*slot) })
             .collect();
         let mut pats: Vec<MatchPat> = slots.iter().map(|slot| MatchPat::Bind(*slot)).collect();
         let pat = if pats.len() == 1 { pats.remove(0) } else { MatchPat::Tuple(pats) };
         let answer = Expr {
-            ty: result.clone(),
+            ty: result.clone().into(),
             span: *span,
             kind: ExprKind::Call { callee: Box::new(callee), args: call_args, tail: false },
         };
-        let text = Expr { ty: Ty::Str, span: *span, kind: ExprKind::Local(0) };
+        let text = Expr { ty: Ty::Str.into(), span: *span, kind: ExprKind::Local(0) };
         let decode = Expr {
-            ty: decoded_ty,
+            ty: decoded_ty.into(),
             span: *span,
             kind: ExprKind::JsonDecode { schema: args.clone(), arg: Box::new(text) },
         };
@@ -1497,7 +1570,7 @@ impl<'a> Lowerer<'a> {
             },
             Arm { pat: MatchPat::Wild, guard: None, body: str_text("", span) },
         ];
-        Expr { ty: Ty::Str, span: *span, kind: ExprKind::Match { scrutinee: Box::new(decode), arms } }
+        Expr { ty: Ty::Str.into(), span: *span, kind: ExprKind::Match { scrutinee: Box::new(decode), arms } }
     }
 
     /// A closure of `params` parameters whose body is lowered in a frame of its own (SPEC 10.2): a binding or a region
@@ -1529,7 +1602,7 @@ impl<'a> Lowerer<'a> {
         }
         // A closure is a function value (ADR 0036, G5): its type is the function type of its parameters and its body.
         let params = param_tys.len();
-        let ty = Ty::Fn(param_tys, Box::new(body.ty.clone()));
+        let ty = Ty::Fn(param_tys, Box::new(body.ty.to_ty()));
         self.functions[func] = Function {
             name: "<closure>".to_string(),
             file: self.path.to_string(),
@@ -1540,7 +1613,7 @@ impl<'a> Lowerer<'a> {
             capture_tys,
             body,
         };
-        Expr { ty, span, kind: ExprKind::Lambda { func, captures } }
+        Expr { ty: ty.into(), span, kind: ExprKind::Lambda { func, captures } }
     }
 
     /// A fresh slot in the innermost frame, for a value that no name refers to.
@@ -1555,7 +1628,7 @@ impl<'a> Lowerer<'a> {
     fn prop_binding(&mut self, src: Src, span: Span) -> Expr {
         self.closure(0, span, |lw| match src {
             Src::Ast(e) => lw.expr(e),
-            Src::Lit(ty, kind) => Expr { ty, span, kind },
+            Src::Lit(ty, kind) => Expr { ty: ty.into(), span, kind },
         })
     }
 
@@ -1578,10 +1651,10 @@ impl<'a> Lowerer<'a> {
                 // The pattern binds every name in this frame: the leaf's own slot is the one it reads.
                 let pat = lw.match_pat(pattern);
                 let leaf_slot = lw.local_slot(leaf, top);
-                let value = Expr { ty: leaf_ty.clone(), span, kind: ExprKind::Local(leaf_slot) };
-                let scrutinee = Expr { ty: item.clone(), span, kind: ExprKind::Signal(cell_slot) };
+                let value = Expr { ty: leaf_ty.clone().into(), span, kind: ExprKind::Local(leaf_slot) };
+                let scrutinee = Expr { ty: item.clone().into(), span, kind: ExprKind::Signal(cell_slot) };
                 Expr {
-                    ty: leaf_ty.clone(),
+                    ty: leaf_ty.clone().into(),
                     span,
                     kind: ExprKind::Match {
                         scrutinee: Box::new(scrutinee),
@@ -1594,7 +1667,7 @@ impl<'a> Lowerer<'a> {
             stmts.push(Stmt::Let {
                 slot,
                 value: Expr {
-                    ty: Ty::Signal,
+                    ty: Ty::Signal.into(),
                     span,
                     kind: ExprKind::NewDerived { thunk: Box::new(thunk), name: label(&name) },
                 },
@@ -1609,12 +1682,12 @@ impl<'a> Lowerer<'a> {
     /// value is the array of the children (`nodes::children_words`), so the closure that gives it returns that array.
     fn children_expr(&mut self, entries: &[ElementEntry], span: Span) -> Expr {
         let kids = entries.iter().map(|x| self.child(x)).collect();
-        Expr { ty: Ty::Array(Box::new(Ty::Element)), span, kind: ExprKind::Children(kids) }
+        Expr { ty: Ty::Array(Box::new(Ty::Element)).into(), span, kind: ExprKind::Children(kids) }
     }
 
     /// `match` on the local in slot 0 (the item or value of a closure) with one pattern, whose body is `body`.
     fn match_one(&self, pat: MatchPat, body: Expr, scrutinee_ty: Ty, span: Span) -> Expr {
-        let scrutinee = Expr { ty: scrutinee_ty, span, kind: ExprKind::Local(0) };
+        let scrutinee = Expr { ty: scrutinee_ty.into(), span, kind: ExprKind::Local(0) };
         Expr {
             ty: body.ty.clone(),
             span,
@@ -1627,10 +1700,10 @@ impl<'a> Lowerer<'a> {
     /// The pair has the tuple type of its items (the runtime builds it as a tuple, ADR 0036, "Interpreter (M3-08)").
     fn branch_pair(&self, index: usize, value: ExprKind, value_ty: Ty, span: Span) -> Expr {
         let items = vec![
-            Expr { ty: Ty::Int, span, kind: ExprKind::Int(index as i64) },
-            Expr { ty: value_ty.clone(), span, kind: value },
+            Expr { ty: Ty::Int.into(), span, kind: ExprKind::Int(index as i64) },
+            Expr { ty: value_ty.clone().into(), span, kind: value },
         ];
-        Expr { ty: Ty::Tuple(vec![Ty::Int, value_ty]), span, kind: ExprKind::Tuple(items) }
+        Expr { ty: Ty::Tuple(vec![Ty::Int, value_ty]).into(), span, kind: ExprKind::Tuple(items) }
     }
 
     /// An element (SPEC 10.1). Each prop is a closure of no parameters, a binding of the value given or of the built-in
@@ -1862,7 +1935,7 @@ impl<'a> Lowerer<'a> {
             ElementEntry::For { pattern, iter, key, body } => {
                 let iter_span = self.span(&iter.span);
                 let items = self.closure(0, iter_span, |lw| lw.expr(iter));
-                let Ty::Fn(_, iter_ty) = &items.ty else { unreachable!("a closure has a function type") };
+                let Ty::Fn(_, iter_ty) = &*items.ty else { unreachable!("a closure has a function type") };
                 let item = item_ty(iter_ty);
                 let key_span = self.span(&key.span);
                 let key = self.closure_of(vec![item.clone()], key_span, |lw| {
@@ -1917,14 +1990,14 @@ impl<'a> Lowerer<'a> {
             for (i, (pattern, guard)) in arms.iter().enumerate() {
                 let pat = lw.match_pat(pattern);
                 let guard = guard.map(|g| lw.expr(g));
-                let body = lw.branch_pair(i, ExprKind::Local(slot), value_ty.clone(), span);
+                let body = lw.branch_pair(i, ExprKind::Local(slot), value_ty.to_ty(), span);
                 matched.push(Arm { pat, guard, body });
             }
-            let fallback = lw.branch_pair(n, ExprKind::Local(slot), value_ty.clone(), span);
+            let fallback = lw.branch_pair(n, ExprKind::Local(slot), value_ty.to_ty(), span);
             matched.push(Arm { pat: MatchPat::Wild, guard: None, body: fallback });
-            let pair = Ty::Tuple(vec![Ty::Int, value_ty.clone()]);
+            let pair = Ty::Tuple(vec![Ty::Int, value_ty.to_ty()]);
             let test = Expr {
-                ty: pair.clone(),
+                ty: pair.clone().into(),
                 span,
                 kind: ExprKind::Match {
                     scrutinee: Box::new(Expr { ty: value_ty.clone(), span, kind: ExprKind::Local(slot) }),
@@ -1932,7 +2005,7 @@ impl<'a> Lowerer<'a> {
                 },
             };
             Expr {
-                ty: pair,
+                ty: pair.into(),
                 span,
                 kind: ExprKind::Block { stmts: vec![Stmt::Let { slot, value }], tail: Some(Box::new(test)) },
             }
@@ -1949,7 +2022,7 @@ impl<'a> Lowerer<'a> {
             for (i, cond) in conds.into_iter().enumerate().rev() {
                 let then = lw.branch_pair(i, ExprKind::Unit, Ty::Unit, span);
                 acc = Expr {
-                    ty: Ty::Tuple(vec![Ty::Int, Ty::Unit]),
+                    ty: Ty::Tuple(vec![Ty::Int, Ty::Unit]).into(),
                     span,
                     kind: ExprKind::If { cond: Box::new(cond), then: Box::new(then), els: Box::new(acc) },
                 };
@@ -2197,7 +2270,7 @@ impl<'a> Lowerer<'a> {
                 let then = Box::new(self.block(then, tail));
                 let els = match els {
                     Some(e) => Box::new(self.expr_in(e, tail)),
-                    None => Box::new(Expr { ty: Ty::Unit, span, kind: ExprKind::Unit }),
+                    None => Box::new(Expr { ty: Ty::Unit.into(), span, kind: ExprKind::Unit }),
                 };
                 ExprKind::If { cond, then, els }
             }
@@ -2206,7 +2279,7 @@ impl<'a> Lowerer<'a> {
             }
             AKind::Block(b) => return self.block(b, tail),
         };
-        Expr { ty, span, kind }
+        Expr { ty: ty.into(), span, kind }
     }
 }
 
@@ -2336,5 +2409,5 @@ fn record_binds(pattern: &Pattern) -> Vec<NodeId> {
 
 /// A string constant of the text `text`.
 fn str_text(text: &str, span: &Span) -> Expr {
-    Expr { ty: Ty::Str, span: span.clone(), kind: ExprKind::Str(vec![crate::StrPart::Text(text.into())]) }
+    Expr { ty: Ty::Str.into(), span: span.clone(), kind: ExprKind::Str(vec![crate::StrPart::Text(text.into())]) }
 }
