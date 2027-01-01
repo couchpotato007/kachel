@@ -377,10 +377,17 @@ fn profile_connection_entries(es: [(dbus.Value, dbus.Value)], p: Profile): [(dbu
   let with_prio = if p.priority == 0 then drop_entry(with_auto, "autoconnect-priority")
     else set_entry(with_auto, "autoconnect-priority", dbus.Variant(dbus.Int32(p.priority))) end
   match p.metered
-    Guess => drop_entry(with_prio, "metered")
+    Guess => guessed(with_prio, es)
     Yes => set_entry(with_prio, "metered", dbus.Variant(dbus.Int32(1)))
     No => set_entry(with_prio, "metered", dbus.Variant(dbus.Int32(2)))
   end
+end
+
+--- A guess drops only a stored yes or no (1 or 2). NetworkManager's other values, 3 and 4 (its guesses too), are kept: they
+--- read as a guess here, and a save of another field must not lose them.
+fn guessed(with_prio: [(dbus.Value, dbus.Value)], old: [(dbus.Value, dbus.Value)]): [(dbus.Value, dbus.Value)]
+  let stored = option.unwrap_or(option.and_then(array.find(old, fn(e) entry_is(e, "metered") end), fn(e) dbus.as_int(dbus.unwrap(entry_value(e))) end), 0)
+  if stored == 1 or stored == 2 then drop_entry(with_prio, "metered") else with_prio end
 end
 
 fn profile_connection_value(v: dbus.Value, p: Profile): dbus.Value
@@ -616,6 +623,27 @@ test "the new fields are written and read back, the unknown keys stay and the cl
   assert(written_text(out, "802-3-ethernet", "cloned-mac-address") == "")
   assert(written_text(out, "802-3-ethernet", "assigned-mac-address") == "random")
   assert(written_text(out, "proxy", "pac-url") == "http://wpad.example/x.pac")
+end
+
+fn stored_metered(raw: dbus.Value): int
+  option.unwrap_or(option.and_then(option.and_then(dbus.get(raw, "connection"), fn(c) dbus.get(c, "metered") end), dbus.as_int), 0)
+end
+
+fn with_stored_metered(n: int): dbus.Value
+  dbus.Dict("s", "a\{sv}", [
+    (dbus.Str("connection"), dbus.Dict("s", "v", [(dbus.Str("id"), dbus.Variant(dbus.Str("Cable"))),
+      (dbus.Str("metered"), dbus.Variant(dbus.Int32(n)))]))])
+end
+
+test "a guess keeps NetworkManager's other guesses, 3 and 4, and drops a stored yes or no"
+  let p = profile_of("/x", with_stored_metered(3), MayChange)
+  assert(show(p.metered) == show(Guess))
+  assert(stored_metered(updated_settings(with_stored_metered(3), {p with name = "Office"})) == 3)
+  assert(stored_metered(updated_settings(with_stored_metered(4), {p with name = "Office"})) == 4)
+  assert(stored_metered(updated_settings(with_stored_metered(3), {p with metered = Yes})) == 1)
+  let yes = profile_of("/x", with_stored_metered(1), MayChange)
+  assert(show(yes.metered) == show(Yes))
+  assert(stored_metered(updated_settings(with_stored_metered(1), {yes with metered = Guess})) == 0)
 end
 
 test "the defaults are written by dropping the keys, and a proxy that ends empty is dropped"
