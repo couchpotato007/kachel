@@ -945,14 +945,15 @@ Integration branch `m16-system-services`, one ticket after another.
   `connect_with` and `set_password` are in `settings.kl` (ADR 0121 "Built (#333)", proposed). The sample bar's details have "Connect automatically" and "Metered".
   The guide is `docs/guides/network.md` ("Other settings of a connection"). Golden `run/network_settings`, `inspect/bar_network_settings`; the package tests of
   `address.kl`, `profile.kl`, `settings.kl`. Not checked on real hardware: a copy's connection with a real secret agent.
-- In review: #332 (branch `m16-332`): the whole milestone was reviewed in four parts (network, secrets and VPN, Bluetooth and power, sound and flight mode), by reading
+- Done: #332 (branch `m16-332`): the whole milestone was reviewed in four parts (network, secrets and VPN, Bluetooth and power, sound and flight mode), by reading
   and by runs on fakes on both backends. Fixed: `import_wireguard` splits `DNS` and `Address` at white space too; two peers with one public key, an empty DNS
   server and an empty search domain are faults; a PIN is at most 16 bytes; a save keeps NetworkManager's own guess of `metered`; `kachel doc` prints a
   declaration of several lines whole. Four tests hold a WireGuard add and save, a hidden and an enterprise join open and show that the inspector and the output
   hold no secret (`network_agent.rs`). Measured against M15 in ADR 0110, "Measured in #332": the first frame of the sample bar under niri 325 to 535 ms, a reload
   116 to 176 ms, memory at rest 194 to 236 MB; the way to get it back is #337 (built-in packages are analysed again at every start).
   A fresh agent built a network, Bluetooth and power panel from `kachel doc` alone; what it misread is fixed in the guides ("A fake to start from", the fake file in `dbus.md`).
-- Next: the user's list on the laptop (#332), then #316 closes. M17 and M18 are drafts.
+- M16 is done: the user went through the list on the laptop on 2027-01-01 (Bluetooth headphones and keyboard, battery, WireGuard, the undo after 15 s) and accepted it. Not merged into `main` yet.
+- Next: M17 (#334) and M18 (#335) are drafts for a grilling session with the user.
 - Done: #329 (branch `m16-329`): WireGuard and OpenVPN (ADR 0121 "Built (#329)", ADR 0122 "Built (#329): the secrets of a save"). `kachel/network`
   reads a WireGuard file as NetworkManager does, adds, reads and saves WireGuard connections, and imports an OpenVPN file through the service
   `org.kachel.Nmcli` (nmcli, started only by a real, non-headless bus); the kinds `NoPlugin` and `NoProgram` are new. The sample bar has the row
