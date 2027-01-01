@@ -4035,6 +4035,26 @@ Corrected: run the shell in a session whose compositor offers `ext-data-control-
 ",
     },
     CodeInfo {
+        code: "W0032",
+        title: "kachel/nightlight cannot set the colours",
+        explain: "\
+W0032: kachel/nightlight cannot set the colours: REASON
+
+`kachel/nightlight` sets the gamma tables of the displays (ADR 0121) through `zwlr_gamma_control_manager_v1`. When the compositor
+offers no such manager, or the display cannot be connected, the reason is Missing. When another program holds the colours of an
+output while the night light is on, or the compositor refuses the control of an output, the reason is Taken, and that output keeps its
+colours. The warning gives the reason once for
+each run. The run goes on, the problem is shown by `nightlight.problem()`, and the exit code is not changed. A run without a
+display, with `--headless`, touches nothing and gives no warning.
+
+Wrong: a compositor that does not offer `zwlr_gamma_control_manager_v1` (niri does not offer it, as of the nested test), or a second
+program, such as another night light tool, that holds the colours: the warm colours never show.
+
+Corrected: run the shell in a session whose compositor offers `zwlr_gamma_control_manager_v1` (niri and sway do), and stop the other
+night light tool.
+",
+    },
+    CodeInfo {
         code: "W0031",
         title: "kachel/idle cannot tell when the user is idle",
         explain: "\

@@ -216,6 +216,10 @@ pub(crate) enum Action {
     IdleInput,
     /// A report of the idle thread of a display (ADR 0118): a watch changed, or nothing can be told. It is not a timer.
     IdleReport { report: crate::idle::Report },
+    /// A scripted event of the fake nightlight happens (`events` of its file, ADR 0121): the values it changes are written.
+    NightlightFake { event: crate::nightlight::FakeEvent },
+    /// A report of the gamma thread of `kachel/nightlight` (ADR 0121): the problem changed. It is not a timer.
+    NightlightReport { report: crate::nightlight::Report },
     /// A scripted event of the fake clipboard happens (`events` of its file, ADR 0115): the copy is recorded.
     ClipboardFake { event: crate::clipboard::FakeEvent },
     /// The answer of a check of `kachel lock` comes (ADR 0117): it is applied, and `callback` runs as a handler with it.
@@ -331,6 +335,12 @@ pub(crate) struct Sched {
     pub(crate) idle: crate::idle::Service,
     /// Whether the carried watches are to be swept after the first iteration of the run (see `idle_sweep`).
     pub(crate) idle_sweep_pending: bool,
+    /// The service of `kachel/nightlight` (ADR 0121, #347): its backend, the wanted temperature and the cells that show them.
+    pub(crate) nightlight: crate::nightlight::Service,
+    /// Whether the program used `kachel/nightlight` in this run (see `nightlight_sweep_pending`).
+    pub(crate) nightlight_used: bool,
+    /// A night light carried by a hot reload is given back after the first iteration, unless this run uses the package.
+    pub(crate) nightlight_sweep_pending: bool,
     /// The service of `kachel lock` (ADR 0117, #307): its checker, the check in progress, and the answers.
     pub(crate) lock: crate::lock::Service,
     /// The virtual time of a fake clock, in ms; it is the start until the clock moves.
@@ -472,6 +482,15 @@ impl Sched {
                 }
             })
             .expect("the event loop accepts the channel of the idle reports");
+        let (nightlight_reports, made_nightlight) = channel::channel::<crate::nightlight::Report>();
+        let posted = Rc::clone(&queue);
+        handle
+            .insert_source(made_nightlight, move |event, _, _| {
+                if let channel::Event::Msg(report) = event {
+                    posted.borrow_mut().push_back((None, Action::NightlightReport { report }));
+                }
+            })
+            .expect("the event loop accepts the channel of the nightlight reports");
         let (colors, chosen) = channel::channel::<(u64, PictureOutcome)>();
         let posted = Rc::clone(&queue);
         handle
@@ -609,6 +628,9 @@ impl Sched {
             clipboard: crate::clipboard::Service::new(clipboard_previews, clipboard_reports),
             idle: crate::idle::Service::with_reports(idle_reports),
             idle_sweep_pending: false,
+            nightlight: crate::nightlight::Service::with_reports(nightlight_reports),
+            nightlight_used: false,
+            nightlight_sweep_pending: false,
             lock: crate::lock::Service::default(),
             dbus_ready: false,
             dbus_held: VecDeque::new(),
@@ -657,6 +679,19 @@ impl Sched {
         let delay = event.after_ms;
         let id = self.schedule(delay, Action::BrightnessFake { event });
         self.scripted_due.insert(id, due);
+    }
+
+    /// Schedules an event of the fake nightlight's script, and remembers its due time (see `scripted_due`).
+    pub(crate) fn schedule_nightlight(&mut self, event: crate::nightlight::FakeEvent) {
+        let due = self.now_ms().saturating_add(event.after_ms.max(0));
+        let delay = event.after_ms;
+        let id = self.schedule(delay, Action::NightlightFake { event });
+        self.scripted_due.insert(id, due);
+    }
+
+    /// A program used `kachel/nightlight` in this run: a carried night light stays on (see `nightlight_sweep_pending`).
+    pub(crate) fn nightlight_touch(&mut self) {
+        self.nightlight_used = true;
     }
 
     /// Schedules an event of the fake clipboard's script, and remembers its due time (see `scripted_due`).
@@ -1134,6 +1169,7 @@ impl Sched {
         self.brightness.release(cells);
         let ended = self.system.release(cells);
         self.cancel_where(|action| matches!(action, Action::SystemTick { key } if ended.contains(key)));
+        self.nightlight.release(cells);
         self.clipboard.release(cells);
         let ended = self.idle.release(cells);
         self.cancel_where(|action| matches!(action, Action::IdleTimer { ms } if ended.contains(ms)));
@@ -1279,6 +1315,10 @@ pub struct ServiceFakes {
     pub idle_watches: Vec<crate::idle::Watch>,
     /// `--real` idle of a display: the compositor's idle notifications, when no `--fake idle=FILE` answers.
     pub real_idle: bool,
+    /// The backend and the wanted temperature of `kachel/nightlight` (ADR 0121): `--fake nightlight=FILE`, or the thread of a reload.
+    pub nightlight: crate::nightlight::Carried,
+    /// `--real nightlight`: the gamma controls of the displays, from the first set on.
+    pub real_nightlight: bool,
     /// The checker of `kachel lock` (ADR 0117, #307): `--fake lock=FILE`. None outside the lock.
     pub lock: Option<crate::lock::Fake>,
     /// The backend of `kachel/system` (ADR 0121, #344): the fake of `--fake system=FILE`, or none.
@@ -1413,6 +1453,18 @@ impl<'a> Runtime<'a> {
             _ => Vec::new(),
         };
         sched.system.set_backend(system);
+        // `kachel/nightlight` (ADR 0121, #347): the thread, or the fake, is kept from a reload; a carried night light is given back
+        // after the first iteration unless this run uses the package.
+        let mut nightlight = fakes.nightlight;
+        if matches!(nightlight.backend, crate::nightlight::Backend::None) && fakes.real_nightlight {
+            nightlight.backend = crate::nightlight::Backend::Real(crate::nightlight::Real::new());
+        }
+        let nightlight_events = match &mut nightlight.backend {
+            crate::nightlight::Backend::Fake(fake) => std::mem::take(&mut fake.events),
+            _ => Vec::new(),
+        };
+        sched.nightlight_sweep_pending = nightlight.wanted.is_some();
+        sched.nightlight.start(nightlight);
         // The history of `kachel/clipboard` starts with the program's use of the package (ADR 0115): a fake's entries are
         // recorded in their order when the run starts, and its events are scheduled.
         let uses_clipboard = program.uses_clipboard();
@@ -1471,6 +1523,9 @@ impl<'a> Runtime<'a> {
         }
         for event in system_events {
             sched.schedule_system(event);
+        }
+        for event in nightlight_events {
+            sched.schedule_nightlight(event);
         }
         for event in clipboard_events {
             sched.schedule_clipboard(event);
@@ -1585,6 +1640,17 @@ impl<'a> Runtime<'a> {
             return false;
         }
         self.iterate();
+        let nightlight_sweep = std::mem::take(&mut self.sched.borrow_mut().nightlight_sweep_pending);
+        if nightlight_sweep {
+            let changes = {
+                let mut sched = self.sched.borrow_mut();
+                if !sched.nightlight_used {
+                    sched.nightlight.off();
+                }
+                sched.nightlight.changes()
+            };
+            self.nightlight_answer(changes);
+        }
         let sweep = std::mem::take(&mut self.sched.borrow_mut().idle_sweep_pending);
         if sweep {
             self.sched.borrow_mut().idle_sweep();
@@ -1883,6 +1949,27 @@ impl<'a> Runtime<'a> {
             })
             .collect();
         let system = sched.system.carry(system_events);
+        let mut waiting: Vec<(i64, crate::nightlight::FakeEvent)> = sched
+            .scripted_due
+            .iter()
+            .filter(|(id, _)| sched.pending.contains_key(id))
+            .filter_map(|(id, due)| match &sched.pending[id].action {
+                Action::NightlightFake { event } => Some((*due, event.clone())),
+                _ => None,
+            })
+            .collect();
+        waiting.sort_by_key(|(due, _)| *due);
+        let nightlight_waiting: Vec<crate::nightlight::FakeEvent> = waiting
+            .into_iter()
+            .map(|(due, mut event)| {
+                event.after_ms = (due - now).max(0);
+                event
+            })
+            .collect();
+        let mut nightlight = sched.nightlight.carry();
+        if let crate::nightlight::Backend::Fake(fake) = &mut nightlight.backend {
+            fake.events = nightlight_waiting;
+        }
         let mut waiting: Vec<(i64, crate::clipboard::FakeEvent)> = sched
             .scripted_due
             .iter()
@@ -1933,6 +2020,8 @@ impl<'a> Runtime<'a> {
                 real_brightness: false,
                 system,
                 real_system: false,
+                nightlight,
+                real_nightlight: false,
                 clipboard,
                 real_clipboard: false,
                 clipboard_history,
@@ -1954,6 +2043,10 @@ impl<'a> Runtime<'a> {
             "dbus" => sched.dbus.fake_log(),
             "audio" => sched.audio.fake_log(),
             "brightness" => sched.brightness.fake_log(),
+            "nightlight" => match sched.nightlight.backend() {
+                crate::nightlight::Backend::Fake(_) => Some(sched.nightlight.fake_log().to_vec()),
+                _ => None,
+            },
             "clipboard" => sched.clipboard.fake_log(),
             "lock" => sched.lock.fake_log(),
             _ => None,
@@ -2462,6 +2555,22 @@ impl<'a> Runtime<'a> {
                         self.brightness_answer(listing);
                     }
                 }
+                Action::NightlightFake { event } => {
+                    let changes = {
+                        let mut sched = self.sched.borrow_mut();
+                        sched.nightlight.fake_event(&event);
+                        sched.nightlight.changes()
+                    };
+                    self.nightlight_answer(changes);
+                }
+                Action::NightlightReport { report } => {
+                    let changes = {
+                        let mut sched = self.sched.borrow_mut();
+                        sched.nightlight.report(report);
+                        sched.nightlight.changes()
+                    };
+                    self.nightlight_answer(changes);
+                }
                 Action::Brightness => {
                     let changed = self.sched.borrow_mut().brightness.on_wake();
                     if let Some(listing) = changed {
@@ -2664,6 +2773,13 @@ impl<'a> Runtime<'a> {
             for cell in card_cells {
                 self.session.write(cell, crate::services::cards_value(&listing));
             }
+        }
+    }
+
+    /// The values of `kachel/nightlight` changed: the cells that show them get the new values (ADR 0121).
+    fn nightlight_answer(&mut self, changes: Vec<(NodeId, crate::nightlight::Change)>) {
+        for (cell, change) in changes {
+            self.session.write(cell, crate::services::nightlight_change_value(&change));
         }
     }
 

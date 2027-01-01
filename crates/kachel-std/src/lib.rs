@@ -33,6 +33,7 @@ pub enum Native {
     Lock(LockOp),
     Idle(IdleOp),
     System(SystemOp),
+    Nightlight(NightlightOp),
 }
 
 impl Native {
@@ -285,6 +286,19 @@ pub enum ClipboardOp {
 pub enum IdleOp {
     /// `longer_than_raw(time: Duration): bool`: a source, whether the user has done nothing for `time`.
     LongerThan,
+}
+
+/// The operations of `kachel/nightlight` (ADR 0121, #347). `Temperature` and `Problem` are sources; `Set` and `Off` are actions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum NightlightOp {
+    /// `temperature_raw(): (bool, int)`: whether the night light is on, and the temperature that is wanted.
+    Temperature,
+    /// `problem_raw(): (int, string)`: the kind (-1 none, 0 Missing, 1 Taken) and the text of the problem.
+    Problem,
+    /// `set_raw(kelvin: int, over: Duration)`: an action that glides the colours to the temperature.
+    Set,
+    /// `off_raw()`: an action that gives the colours back at once.
+    Off,
 }
 
 /// The operations of `kachel/lock` (ADR 0117, #307). `Claim`, `Check` and `Linger` are actions that work only in `kachel lock` (E0518);
@@ -641,6 +655,10 @@ pub const PACKAGES: &[StdPackage] = &[
     StdPackage { path: "kachel/idle", files: &[("idle.kl", include_str!("../kachel/idle/idle.kl"))] },
     StdPackage { path: "kachel/system", files: &[("system.kl", include_str!("../kachel/system/system.kl"))] },
     StdPackage {
+        path: "kachel/nightlight",
+        files: &[("nightlight.kl", include_str!("../kachel/nightlight/nightlight.kl"))],
+    },
+    StdPackage {
         path: "kachel/clipboard",
         files: &[("clipboard.kl", include_str!("../kachel/clipboard/clipboard.kl"))],
     },
@@ -818,6 +836,38 @@ pub const INTRINSICS: &[Intrinsic] = &[
         native: Native::Idle(IdleOp::LongerThan),
         public: false,
         doc: "The source of `longer_than`: whether the user has done nothing for the time (ADR 0118). A time under 1 s counts as 1 s.",
+    },
+    Intrinsic {
+        package: "kachel/nightlight",
+        name: "temperature_raw",
+        signature: "fn() -> (bool, int)",
+        native: Native::Nightlight(NightlightOp::Temperature),
+        public: false,
+        doc: "The source of `temperature`: whether the night light is on, and the temperature that is wanted (0 while it is off). Its cell is written when it changes.",
+    },
+    Intrinsic {
+        package: "kachel/nightlight",
+        name: "problem_raw",
+        signature: "fn() -> (int, string)",
+        native: Native::Nightlight(NightlightOp::Problem),
+        public: false,
+        doc: "The source of `problem`: the kind of the problem (-1 none, 0 Missing, 1 Taken) and its text. Its cell is written when it changes.",
+    },
+    Intrinsic {
+        package: "kachel/nightlight",
+        name: "set_raw",
+        signature: "fn(int, Duration) -> ()",
+        native: Native::Nightlight(NightlightOp::Set),
+        public: false,
+        doc: "The action of `set`: glides the colours to the temperature over the time (at once for 0). Not allowed in a binding or `derived` value (E0510).",
+    },
+    Intrinsic {
+        package: "kachel/nightlight",
+        name: "off_raw",
+        signature: "fn() -> ()",
+        native: Native::Nightlight(NightlightOp::Off),
+        public: false,
+        doc: "The action of `off`: gives the colours back at once. Not allowed in a binding or `derived` value (E0510).",
     },
     Intrinsic {
         package: "kachel/clipboard",
