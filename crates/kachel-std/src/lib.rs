@@ -264,6 +264,17 @@ pub enum SystemOp {
     /// `memory_raw(every: Duration): (bool, int, int, int, int, int)`: whether a value is there, then total, used, available,
     /// swap total and swap used, in bytes.
     Memory,
+    /// `graphics_raw(every: Duration)`: the cards, as (name, driver, load is there, load, total is there, total, used is there,
+    /// used), the memory in bytes (ADR 0121, #345).
+    Graphics,
+    /// `temperatures_raw(every: Duration)`: the sensors, as (name, part, celsius, high is there, high, critical is there, critical).
+    Temperatures,
+    /// `fans_raw(every: Duration)`: the fans, as (name, part, rpm).
+    Fans,
+    /// `traffic_raw(every: Duration)`: the adapters, as (name, received bytes per second, sent bytes per second).
+    Traffic,
+    /// `disks_raw(every: Duration)`: the disks, as (mount point, device, file system type, total, used, available), in bytes.
+    Disks,
 }
 
 /// The operations of `kachel/clipboard` (ADR 0115, #292). `Entries` is a source: the history, newest first, as tuples of id, kind
@@ -620,6 +631,7 @@ pub const PACKAGES: &[StdPackage] = &[
     StdPackage { path: "kachel/lock", files: &[("lock.kl", include_str!("../kachel/lock/lock.kl"))] },
     StdPackage { path: "kachel/dbus", files: &[("dbus.kl", include_str!("../kachel/dbus/dbus.kl"))] },
     StdPackage { path: "kachel/power", files: &[("power.kl", include_str!("../kachel/power/power.kl"))] },
+    StdPackage { path: "kachel/region", files: &[("region.kl", include_str!("../kachel/region/region.kl"))] },
     StdPackage {
         path: "kachel/bluetooth",
         files: &[("bluetooth.kl", include_str!("../kachel/bluetooth/bluetooth.kl"))],
@@ -685,6 +697,46 @@ pub const INTRINSICS: &[Intrinsic] = &[
         native: Native::System(SystemOp::Memory),
         public: false,
         doc: "The source of `memory`: whether the memory is there, then total, used, available, swap total and swap used, in bytes (ADR 0121). A time under 100 ms counts as 100 ms.",
+    },
+    Intrinsic {
+        package: "kachel/system",
+        name: "graphics_raw",
+        signature: "fn(Duration) -> [(string, string, bool, float, bool, int, bool, int)]",
+        native: Native::System(SystemOp::Graphics),
+        public: false,
+        doc: "The source of `graphics`: the cards, each as name, driver, whether the load is there and the load, whether the memory total is there and the total, and the same for the used memory (ADR 0121, #345). A time under 100 ms counts as 100 ms.",
+    },
+    Intrinsic {
+        package: "kachel/system",
+        name: "temperatures_raw",
+        signature: "fn(Duration) -> [(string, string, float, bool, float, bool, float)]",
+        native: Native::System(SystemOp::Temperatures),
+        public: false,
+        doc: "The source of `temperatures`: each sensor as name, part, celsius, whether the high limit is there and it, and whether the critical limit is there and it (ADR 0121, #345).",
+    },
+    Intrinsic {
+        package: "kachel/system",
+        name: "fans_raw",
+        signature: "fn(Duration) -> [(string, string, int)]",
+        native: Native::System(SystemOp::Fans),
+        public: false,
+        doc: "The source of `fans`: each fan as name, part and revolutions per minute (ADR 0121, #345). A time under 100 ms counts as 100 ms.",
+    },
+    Intrinsic {
+        package: "kachel/system",
+        name: "traffic_raw",
+        signature: "fn(Duration) -> [(string, float, float)]",
+        native: Native::System(SystemOp::Traffic),
+        public: false,
+        doc: "The source of `traffic`: each adapter as name, received and sent bytes per second; an adapter that is new has none until the next sample (ADR 0121, #345). A time under 100 ms counts as 100 ms.",
+    },
+    Intrinsic {
+        package: "kachel/system",
+        name: "disks_raw",
+        signature: "fn(Duration) -> [(string, string, string, int, int, int)]",
+        native: Native::System(SystemOp::Disks),
+        public: false,
+        doc: "The source of `disks`: each real file system as mount point, device, type, total, used and available bytes (ADR 0121, #345). A time under 100 ms counts as 100 ms.",
     },
     Intrinsic {
         package: "std/fs",
