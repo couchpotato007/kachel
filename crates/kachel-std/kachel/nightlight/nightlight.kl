@@ -2,6 +2,31 @@
 --- warmer, slowly, and ends it at once. The native parts (`kachel-ir/src/nightlight`) hold the gamma controls of the outputs while
 --- the night light is on; without a display nothing is touched and `problem` says Missing.
 
+import "std/option"
+
+import "std/time"
+
+-- The follow of the plan (`follow`): whether it is on, the plan in simple values (kind 0 is `Place`, 1 is `Times`), the two
+-- temperatures and the glide. `giving_back` is on during the glide to 6500 K at whose end the colours are given back; `generation`
+-- ends the timers of an earlier follow; `held` is the `set` or `off` of the program, which holds until `hold_end_at` when `hold_has_end` (the
+-- next change). The hold is kept in simple values: an `Option` in a state does not tell its change to a binding (#351).
+state following_on = false
+state plan_kind = 0
+state plan_latitude = 0.0
+state plan_longitude = 0.0
+state plan_from = 0
+state plan_to = 0
+state day_kelvin = 6500
+state night_kelvin = 6500
+state over_time = 0ms
+state giving_back = false
+state generation = 0
+state held = false
+state hold_has_end = false
+state hold_end_at: Time = time.current()
+state armed_at: Time = time.current()
+state armed_for: Duration = 0ms
+
 --- Why the night light cannot work: `Missing` (no display, or the compositor has no `zwlr_gamma_control_manager_v1`), `Taken`
 --- (the compositor refused the colours of an output: another program holds them, or the output cannot take them).
 pub enum Kind
@@ -27,14 +52,165 @@ end
 --- Glides the colours to the temperature (in Kelvin, kept within 1000 to 10000) over the time; 0 is at once. A second call during a
 --- glide starts from the colour that is shown. Not allowed in a binding or `derived` value (E0510).
 pub fn set(kelvin: int, over: Duration): ()
+  hold_for_user()
   set_raw(kelvin, over)
 end
 
 --- Gives the colours back at once, without a glide. Not allowed in a binding or `derived` value (E0510).
 pub fn off(): ()
+  hold_for_user()
   off_raw()
+end
+
+--- From now on the temperature follows the plan (`kachel/nightlight/sun.kl`): `day` and `night` in Kelvin (6500 or more is off, and
+--- the colours are given back then, after the glide), and at a change the colours glide over `over` (ADR 0121, #348). At the start, after a sleep and
+--- after a jump of the clock the right temperature is there at once. Called again with the same plan it changes nothing visible.
+--- A `set` or `off` of the program holds until the next change. Not allowed in a binding or `derived` value (E0510).
+pub fn follow(plan: Plan, day: int, night: int, over: Duration): ()
+  let (kind, latitude, longitude, from_min, to_min) = plan_fields(plan)
+  let same = following_on and kind == plan_kind and latitude == plan_latitude and longitude == plan_longitude
+    and from_min == plan_from and to_min == plan_to and day == day_kelvin and night == night_kelvin and over == over_time
+  following_on = true
+  plan_kind = kind
+  plan_latitude = latitude
+  plan_longitude = longitude
+  plan_from = from_min
+  plan_to = to_min
+  day_kelvin = day
+  night_kelvin = night
+  over_time = over
+  generation = generation + 1
+  if not same then
+    held = false
+    giving_back = false
+  end
+  -- A reload during the glide to neutral lets it end, and gives the colours back then.
+  let resumed = giving_back
+  apply_plan(time.current(), resumed)
+  if resumed then give_back_later(generation) end
+  arm(generation)
+end
+
+--- Ends the follow and leaves the colours as they are. Not allowed in a binding or `derived` value (E0510).
+pub fn unfollow(): ()
+  following_on = false
+  held = false
+  giving_back = false
+  generation = generation + 1
+end
+
+--- Whether the temperature follows the plan now: it does while `follow` is on and no `set` or `off` of the program holds.
+pub fn following(): bool
+  following_on and not held
+end
+
+--- The time up to which a `set` or `off` of the program holds the temperature: the next change of the plan. None when it holds
+--- on no change, or while the temperature is not held.
+pub fn until(): Option[Time]
+  if held and hold_has_end then Some(hold_end_at) else None end
 end
 
 fn kind_of(tag: int): Kind
   if tag == 0 then Missing else Taken end
+end
+
+-- The plan as its simple values: the kind, the place, the minutes.
+fn plan_fields(plan: Plan): (int, float, float, int, int)
+  match plan
+    Place(latitude, longitude) => (0, latitude, longitude, 0, 0)
+    Times(from_min, to_min) => (1, 0.0, 0.0, from_min, to_min)
+  end
+end
+
+-- The plan that the state holds.
+fn current_plan(): Plan
+  if plan_kind == 0 then Place(plan_latitude, plan_longitude) else Times(plan_from, plan_to) end
+end
+
+-- A `set` or `off` of the program: while the temperature follows the plan, it holds until the next change.
+fn hold_for_user()
+  giving_back = false
+  if following_on then
+    hold_until(next_change(time.current(), current_plan()))
+    held = true
+  end
+end
+
+fn hold_until(next: Option[Time])
+  hold_has_end = option.is_some(next)
+  hold_end_at = option.unwrap_or(next, hold_end_at)
+end
+
+-- The temperature the plan wants at `now`, kept above the lower limit of `set`, so that it can be compared with the one that is set.
+fn wanted(now: Time): int
+  let kelvin = if night(now, current_plan()) then night_kelvin else day_kelvin end
+  if kelvin < 1000 then 1000 else kelvin end
+end
+
+-- Applies the temperature of the plan if it is not the one that is set: at once, or over the glide time when `glide` is set.
+fn apply_plan(now: Time, glide: bool)
+  if following_on and not held then
+    let kelvin = wanted(now)
+    match temperature()
+      None => if kelvin < 6500 then set_raw(kelvin, if glide then over_time else 0ms end) end
+      Some(set_now) =>
+        if kelvin < 6500 then
+          giving_back = false
+          if kelvin != set_now then set_raw(kelvin, if glide then over_time else 0ms end) end
+        elseif giving_back and glide then
+          ()
+        elseif glide and over_time > 0ms and set_now < 6500 then
+          giving_back = true
+          set_raw(6500, over_time)
+          give_back_later(generation)
+        else
+          giving_back = false
+          off_raw()
+        end
+    end
+  end
+end
+
+-- Gives the colours back when the glide to 6500 K has ended, unless something else was set since.
+fn give_back_later(g: int)
+  time.after(over_time, fn()
+    if g == generation and giving_back then
+      giving_back = false
+      off_raw()
+    end
+  end)
+end
+
+-- Sets the timer of the follow: at the next change, or a minute later if that is sooner (the wall clock is read then, so a sleep
+-- and a jump of the clock are seen within a minute). Only the timer of the current generation acts.
+fn arm(g: int)
+  let now = time.current()
+  let delay = match next_change(now, current_plan())
+    Some(at) => if time.between(now, at) < 60s then time.between(now, at) else 60s end
+    None => 60s
+  end
+  armed_at = now
+  armed_for = delay
+  time.after(delay, fn() tick(g) end)
+end
+
+-- A timer of the follow fired: it applies the plan, and arms the next one. A late fire (a sleep or a jump of the clock) is seen as
+-- one: the wall time that passed is not the time of the timer, and then the change is applied at once without the glide.
+fn tick(g: int)
+  if g == generation and following_on then
+    let now = time.current()
+    let passed = time.between(armed_at, now)
+    let jumped = passed < armed_for - 2s or passed > armed_for + 2s
+    if held then
+      let next = next_change(now, current_plan())
+      if hold_has_end and time.between(now, hold_end_at) <= 0ms then
+        held = false
+      elseif not hold_has_end or time.between(option.unwrap_or(next, hold_end_at), hold_end_at) > 0ms then
+        -- The clock went back, or the zone changed: the next change is sooner than it was.
+        hold_until(next)
+      end
+    end
+    apply_plan(now, not jumped)
+    arm(g)
+  end
 end

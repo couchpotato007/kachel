@@ -352,6 +352,51 @@ Checked on the nested compositor (`scripts/nested-niri.sh`, never the user's ses
 Not tested, for the user's acceptance on a real display: real colours on a display, the glide's timing, a hot reload and the give-back of
 the colours, a monitor that is plugged in later, and a real `failed` from another program holding the colours.
 
+## Built (#348)
+Status: proposed (decided by Claude, for review).
+
+`kachel/nightlight` follows the sun or fixed times. The pure part is `crates/kachel-std/kachel/nightlight/sun.kl`: `sun(at, latitude, longitude): Sun`
+(`Rises(Time, Time)`, `AlwaysUp`, `AlwaysDown`), `night(at, plan): bool` and `next_change(at, plan): Option[Time]`, with `Plan = Place(float, float) | Times(int, int)`.
+The sun is NOAA's formula (rise and set, zenith 90.833 degrees); `acos` is `atan2(sqrt(1 - x²), x)`, as `std/math` has no `asin` or `acos`.
+`follow(plan, day, night, over)`, `unfollow()`, `following(): bool` and `until(): Option[Time]` are in `nightlight.kl`.
+
+Decisions (by Claude):
+- **The core works in UTC milliseconds of a day** (`day_of`, the tests' unit), with the offset of the local day passed in. The solar noon that is
+  taken is the one nearest the local noon, so a place at 180 degrees gets the local day. The public functions get the instant's UTC milliseconds
+  and its offset from `time.format(at, "%Y-%m-%d %H:%M:%S%.3f %z")` and return `Time`s by `time.plus` from `at`: Kachel has no constructor
+  of a `Time` from an integer, and the sub-second part is kept, so that a timer and the sun agree to the millisecond.
+- **Tests with values from a published table**: the US Naval Observatory's API (aa.usno.navy.mil, Rise and Set, fetched 2027-01-01), checked
+  within 2 minutes. Berlin, Sydney, Quito, Tromsø (the sun stays up in June and down in December), Taveuni at ±180°, Berlin on both changes of
+  summer time. The times of the table are local; the tests turn them into UTC with the table's offset.
+- **The user's switch holds until the next change**: a `set` or `off` of the program during a follow sets `held` until the next change
+  (`hold_end_at`, with `hold_has_end`). The hold is kept in simple values (bool, Time), because an `Option` in a state did not tell its change to a
+  binding (#351) and `until()` is read by bindings.
+- **A glide only when the timer was on time**: a change glides over `over` when the check runs within 2 s of the time the timer was armed for
+  (`armed_at`, `armed_for`); a sleep or a jump moves the wall clock away from that, and then the right temperature is set at once.
+- **The wake-up (cost)**: a timer is armed for the next change or 60 seconds, whichever is sooner, and only while `follow` is on. Nothing
+  monotonic is a wall-clock source here: the runtime has no `timerfd` on `CLOCK_REALTIME` (checked: `event.rs`, `services.rs`, `zone.rs`, no
+  `CANCEL_ON_SET`), and a monotonic timer does not run in a sleep. So the check of the wall clock runs once a minute. **Cost: one wake-up
+  a minute while a plan is followed**, against one at each change if a clock-set source existed. Not measured on a machine. A later
+  `timerfd` source would remove the minute check (not planned here: a new native part, to be reported first).
+- **The same generation rule**: each check arms its timer with the generation of its `follow`; an `unfollow` or a `follow` with another plan
+  ends the older timers (`generation`).
+- **The set temperature is the truth**: the plan compares what it wants with `temperature()` and sets only a difference. Off (6500 K or more) is
+  reached by a glide to 6500 K, and the colours are given back at its end.
+- **The midnight sun**: a day without a set is light for the twelve hours on both sides of its solar noon, so it is never night in it.
+- **A follow with the same plan** (a reload, `start` again) starts a new generation and applies only a change; the light does not flash.
+- **Fake clock events** (ADR 0025, "Built (#348)"): the clock of a golden can jump (`to`) and change its zone (`tz`).
+
+The sample bar: `kachel call bar sun` follows the sun at Berlin, and the control center's tile says "By the sun", or "Off until 15:53" after
+a click on it (golden `inspect/bar_sun`).
+
+Golden `inspect/nightlight_follow` (both backends): the start at 19:00 UTC in Berlin, the sunset at 19:34 (glide over 2 s, the check of the next
+minute found it), the user's set at 19:40 that holds until the sunrise at 02:43, the jump of the wall clock to 20:30 at 04:00 (night at once, no glide),
+the zone change to Asia/Tokyo at 04:10 (the held time is shown in it at once), and the sunrise of the next day (the glide to 6500 K, then the give-back).
+
+Not done or not checked: a `Times` plan across a change of summer time is not tested (the conversion of a local minute to an instant is
+written and read, the golden uses a UTC zone); a hot reload that carries the jump and the zone is a unit test of `Fake::carried`, not a
+golden; nothing on a real display or on a real sleep.
+
 ## Built (#345)
 Status: proposed (decided by Claude, for review).
 - **Five more sources, the same pattern**: `graphics(every)`, `temperatures(every)`, `fans(every)`, `traffic(every)` and `disks(every)`. Each is an
@@ -395,6 +440,39 @@ Status: proposed (decided by Claude, for review).
   backends. The guide `docs/guides/system.md` has a check block that `doc_examples` runs.
 - **Not checked on real hardware**: the graphics of a desktop with two AMD cards, the temperatures and fans of the user's boards, the traffic of a Wi-Fi adapter
   that sleeps, a network disk that hangs.
+
+## Built (#346)
+Status: proposed (decided by Claude, for review).
+- **`kachel/system` has a third source, `processes(every)`**, returning `[Process]` by number: `id` (`ProcessId = {pid, start}`, with `start` field 22 of
+  `/proc/PID/stat`), `name`, `command`, `user`, `cpu` and `memory` (resident bytes from `statm`). The code is in `kachel-ir/src/system/processes.rs`.
+- **The share is of the machine.** `cpu` is the ticks of the process (user and system) since the last sample over the ticks of the whole machine since then
+  (`stat`'s first line, all processors): 1.0 is every core busy. The first sample has 0.0 and is there at once. The interval is at least 500 ms
+  (`MIN_PROCESSES_MS`); the readers of one interval share one measurement, as for the other sources.
+- **What the list leaves out.** A kernel thread (an empty command line) and a zombie are left out; a process that ends while it is read is left out without
+  a word. `command` is the arguments joined by spaces, cut at 300 characters on a character boundary, control characters shown as `?`. `name` is `comm`, or
+  the file name of the first argument when `comm` is cut at 15 characters. `user` is the name from `/etc/passwd`, or the number.
+- **Stop and force are two actions, `stop(id, done)` (SIGTERM) and `force(id, done)` (SIGKILL).** The name `end` was planned and is not possible: `end` is a
+  reserved word of the language (`KEYWORDS` in `kachel-syntax`), so the action is `stop` (decided by the coordinator of M17 on the report of the ticket).
+  `done` runs at once, once, with `Ok(())` or a `Problem` of kind `Gone`, `NotAllowed` or `Refused`; `Ok` means the signal was sent.
+- **A signal is checked by number and start.** A pidfd is opened first (`pidfd_open`), then the start of `/proc/PID/stat` is read and compared, then
+  `pidfd_send_signal` is called. A different start, or a zombie, is `Gone`. Pid 1, pid 0 and below, and the own process are `NotAllowed` without a signal.
+- **A headless run signals nothing.** Without a fake the answer is `Refused`; the real backend exists only in a run that is not headless (`real_system`).
+  With `--fake system=FILE` the file lists `processes`: a signal to one of them takes it off the list (a `stubborn` one stays after `stop`, a `protected`
+  one is `NotAllowed`), and each accepted signal is logged as `{"Process":{"pid","start","signal"}}` with `--fake-log` and `fake.log service=system`.
+- **Not in a binding (E0510)**, as the other actions. The message of E0010 for `--fake-log` and its explain text name `system` now.
+- **No new diagnostic**: the fake file's errors are E0513, as the rest of the file's.
+- **Sample bar**: `examples/bar/processes/processes.kl`, `ProcessList`, shows the five busiest processes as the last part of the control center, so
+  nothing above it moves. The rows change places while a user aims, so the first click only asks; a process that stays after the stop has
+  "Force". Golden `inspect/bar_control`.
+- **Cost (measured)**: `cargo test` (a debug test build, not a release build) of the reads of `/proc` with the shares worked out, for 30 s on this machine,
+  with 49 to 51 processes: at 1 s, 30 reads and 0.067 s of CPU time (about 0.2 % of one core); at 3 s, 10 reads and 0.023 s (about 0.08 %).
+  The measurement is the ignored test `system::processes::tests::measure_cost` (`cargo test -p kachel-ir measure_cost -- --ignored --nocapture`).
+- **Tests**: `kachel-ir` units in `system::processes` (the stat line from the last bracket, the user, the command and its cut, the name rule, the share,
+  a stand-in directory with a thread and a zombie left out, a real signal only to a `sleep` that the test starts, a start that differs, a zombie,
+  the guards); `system::fake` (the list and its checks, stop and force, a protected one not logged). Golden `inspect/system` (the list of four, the
+  stop, the stubborn stop and force, the refusals, the fake log) on both backends.
+- **Not checked on real hardware**: the list of a real desktop under load against `top`, a stop of a real program that ignores SIGTERM, and the bar
+  panel with the list open for a long time.
 
 ## Settled for M17 (decided by the user in the grilling session of 2027-01-01)
 - **Language and formats are shown, not changed.** This takes back a part of point 7. The time zone and the network time can be changed where the system allows it.

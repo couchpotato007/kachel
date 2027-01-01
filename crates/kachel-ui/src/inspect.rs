@@ -1164,7 +1164,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         // (ADR 0079).
         let ticking = self.render.ticking();
         let runtime = self.tree.runtime();
-        let now = runtime.now_ms();
+        let now = runtime.clock_ms();
         let due = if ticking { runtime.next_timer_due_but_frames() } else { runtime.next_timer_due() };
         due.is_none_or(|due| due > now + FRAME_MS)
     }
@@ -1822,9 +1822,9 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     /// idle. The reply is the fake time that passed; E0035 once `timeout` of fake time has passed without it.
     fn wait_fake(&mut self, params: &Json) -> Result<Json, RpcError> {
         let timeout = wait_timeout(params)?;
-        let start = self.tree.runtime().now_ms();
+        let start = self.tree.runtime().clock_ms();
         loop {
-            let elapsed = self.tree.runtime().now_ms() - start;
+            let elapsed = self.tree.runtime().clock_ms() - start;
             if self.is_idle() {
                 return Ok(json!({"waited": elapsed}));
             }
@@ -1837,7 +1837,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
 
     /// Moves the fake clock forward by `by` ms in frames (see `clock_advance`).
     fn advance_frames(&mut self, ms: i64) -> Result<(), RpcError> {
-        let target = self.tree.runtime().now_ms().saturating_add(ms);
+        let target = self.tree.runtime().clock_ms().saturating_add(ms);
         while let Some(due) = self.tree.runtime().next_due().filter(|due| *due <= target) {
             self.move_clock(due)?;
             self.tree.settle();
@@ -1859,9 +1859,9 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
 
     /// The loop of `settle_transitions`: after each step, `on_step` runs (`record` samples there, ADR 0085).
     fn settle_with(&mut self, mut on_step: impl FnMut(&mut Self) -> Result<(), RpcError>) -> Result<i64, RpcError> {
-        let start = self.tree.runtime().now_ms();
+        let start = self.tree.runtime().clock_ms();
         while self.is(Question::Moving) {
-            if self.tree.runtime().now_ms() - start >= SETTLE_LIMIT_MS {
+            if self.tree.runtime().clock_ms() - start >= SETTLE_LIMIT_MS {
                 return Err(diagnostic("E0032", "the animations did not settle within 60 s".into()));
             }
             self.advance_frames(FRAME_MS)?;
@@ -1873,7 +1873,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             self.advance_frames(0)?;
             on_step(self)?;
         }
-        Ok(self.tree.runtime().now_ms() - start)
+        Ok(self.tree.runtime().clock_ms() - start)
     }
 
     /// Refuses a clock that is real (E0014): nothing could be moved, so an action that waits for the clock cannot run.
@@ -1904,7 +1904,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         self.tree.settle();
         self.frame();
         self.await_pictures();
-        let start = self.tree.runtime().now_ms();
+        let start = self.tree.runtime().clock_ms();
         let mut samples = Samples { kept: Vec::new(), every: 1, steps: 0 };
         let before = self.sample(0)?;
         samples.push(before);
@@ -1915,7 +1915,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         self.frame();
         // What the action asked for is there before the recording starts, or it would end at once: nothing moves yet (#229).
         self.await_pictures();
-        let time = self.tree.runtime().now_ms() - start;
+        let time = self.tree.runtime().clock_ms() - start;
         let after = self.sample(time)?;
         samples.push(after);
         if png {
@@ -1924,7 +1924,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         let mut on_step = |shell: &mut Self| -> Result<(), RpcError> {
             samples.steps += 1;
             if samples.steps % samples.every == 0 {
-                let time = shell.tree.runtime().now_ms() - start;
+                let time = shell.tree.runtime().clock_ms() - start;
                 let sample = shell.sample(time)?;
                 samples.push(sample);
                 if png {
@@ -1940,7 +1940,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             }
         }
         // The frame at rest (or at the end of `for`) is always kept, even when the step left it out.
-        let rest = self.tree.runtime().now_ms() - start;
+        let rest = self.tree.runtime().clock_ms() - start;
         if samples.kept.last().is_none_or(|last| last.time != rest) {
             let sample = self.sample(rest)?;
             samples.push(sample);
@@ -1999,7 +1999,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         mut on_step: impl FnMut(&mut Self) -> Result<(), RpcError>,
     ) -> Result<(), RpcError> {
         loop {
-            let now = self.tree.runtime().now_ms();
+            let now = self.tree.runtime().clock_ms();
             if now >= end {
                 return Ok(());
             }
@@ -2103,7 +2103,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
     /// Moves the fake clock to `time` (running the timers due on the way) and reports the panics of the callbacks.
     fn move_clock(&mut self, time: i64) -> Result<(), RpcError> {
         let runtime = self.tree.runtime();
-        let delta = time - runtime.now_ms();
+        let delta = time - runtime.clock_ms();
         if let Err(message) = runtime.advance(delta) {
             return Err(diagnostic("E0014", message));
         }

@@ -66,6 +66,58 @@ pub struct Fake {
     pub start: i64,
     pub until: i64,
     pub zone: Option<Tz>,
+    /// The wall clock minus the virtual time, as a jump that an earlier run left (a reload carries it). Zero for a new run.
+    pub offset: i64,
+    /// The scripted changes of the clock, in the order of their times (`events` of the file, ADR 0025 amended for M17).
+    pub events: Vec<ClockEvent>,
+}
+
+/// A scripted change of a fake clock at the virtual time `at`: the wall clock is set to `to` (the virtual time goes on, and
+/// the timers run on it as the monotonic clock does), and/or the zone becomes `zone`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClockEvent {
+    pub at: i64,
+    pub to: Option<i64>,
+    pub zone: Option<Tz>,
+}
+
+impl Fake {
+    /// A fake clock without jumps or events: its virtual time starts at `start` and ends at `until`, in `zone` (UTC if none).
+    pub fn new(start: i64, until: i64, zone: Option<Tz>) -> Fake {
+        Fake { start, until, zone, offset: 0, events: Vec::new() }
+    }
+
+    /// The offset of the wall clock at the virtual time `at`: the last jump at or before it, else the carried offset.
+    pub(crate) fn offset_at(&self, at: i64) -> i64 {
+        self.events
+            .iter()
+            .filter(|e| e.at <= at)
+            .filter_map(|e| e.to.map(|to| to - e.at))
+            .next_back()
+            .unwrap_or(self.offset)
+    }
+
+    /// The wall clock at the virtual time `at`, in milliseconds: the virtual time plus the offset of that time.
+    pub(crate) fn now_wall(&self, at: i64) -> i64 {
+        at.saturating_add(self.offset_at(at))
+    }
+
+    /// The zone at the virtual time `at`: the last zone event at or before it, else the zone of the clock.
+    pub(crate) fn zone_at(&self, at: i64) -> Option<Tz> {
+        self.events.iter().filter(|e| e.at <= at).filter_map(|e| e.zone).next_back().or(self.zone)
+    }
+
+    /// The clock a reload starts at the virtual time `now`: the same end, the wall clock and the zone it has then, and the
+    /// changes that have not happened yet.
+    pub(crate) fn carried(&self, now: i64) -> Fake {
+        Fake {
+            start: now,
+            until: self.until,
+            zone: self.zone_at(now),
+            offset: self.offset_at(now),
+            events: self.events.iter().filter(|e| e.at > now).cloned().collect(),
+        }
+    }
 }
 
 /// Reads the `--fake time=FILE` contents: `{"start": RFC 3339, "tz": IANA name (default UTC), "until": RFC 3339 (default
@@ -77,6 +129,14 @@ pub fn parse_fake_time(text: &str) -> Result<Clock, String> {
         start: String,
         tz: Option<String>,
         until: Option<String>,
+        events: Option<Vec<Event>>,
+    }
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Event {
+        after_ms: i64,
+        to: Option<String>,
+        tz: Option<String>,
     }
     let file: File = serde_json::from_str(text).map_err(|e| format!("the fake time file is not valid JSON: {e}"))?;
     let start = time::parse_rfc3339(&file.start)
@@ -91,7 +151,32 @@ pub fn parse_fake_time(text: &str) -> Result<Clock, String> {
         Some(name) => Some(time::parse_zone(name).ok_or_else(|| format!("`tz` is not an IANA time zone: \"{name}\""))?),
         None => None,
     };
-    Ok(Clock::Fake(Fake { start, until, zone }))
+    let mut events = Vec::new();
+    for (index, event) in file.events.unwrap_or_default().iter().enumerate() {
+        if event.after_ms < 0 {
+            return Err(format!("`events[{index}].after_ms` is negative: {}", event.after_ms));
+        }
+        if event.to.is_none() && event.tz.is_none() {
+            return Err(format!("`events[{index}]` has neither `to` nor `tz`"));
+        }
+        let to = match &event.to {
+            Some(text) => Some(
+                time::parse_rfc3339(text)
+                    .ok_or_else(|| format!("`events[{index}].to` is not an RFC 3339 time: \"{text}\""))?,
+            ),
+            None => None,
+        };
+        let zone = match &event.tz {
+            Some(name) => Some(
+                time::parse_zone(name)
+                    .ok_or_else(|| format!("`events[{index}].tz` is not an IANA time zone: \"{name}\""))?,
+            ),
+            None => None,
+        };
+        events.push(ClockEvent { at: start.saturating_add(event.after_ms), to, zone });
+    }
+    events.sort_by_key(|e| e.at);
+    Ok(Clock::Fake(Fake { start, until, zone, offset: 0, events }))
 }
 
 /// The handler of a method that the shell serves (#265), as the loop keeps it: the closure of the program, where it was
@@ -724,7 +809,7 @@ impl Sched {
 
     /// Schedules a scripted event of the fake D-Bus, and remembers its due time (see `scripted_due`).
     pub(crate) fn schedule_dbus(&mut self, event: crate::dbus::FakeEvent) {
-        let due = self.now_ms().saturating_add(event.after_ms.max(0));
+        let due = self.timer_now().saturating_add(event.after_ms.max(0));
         let delay = event.after_ms;
         let id = self.schedule(delay, Action::DbusFake { event });
         self.scripted_due.insert(id, due);
@@ -732,7 +817,7 @@ impl Sched {
 
     /// Schedules an event of the fake audio's script, and remembers its due time (see `scripted_due`).
     pub(crate) fn schedule_audio(&mut self, event: crate::audio::FakeEvent) {
-        let due = self.now_ms().saturating_add(event.after_ms.max(0));
+        let due = self.timer_now().saturating_add(event.after_ms.max(0));
         let delay = event.after_ms;
         let id = self.schedule(delay, Action::AudioFake { event });
         self.scripted_due.insert(id, due);
@@ -740,7 +825,7 @@ impl Sched {
 
     /// Schedules an event of the fake system's script, and remembers its due time (see `scripted_due`).
     pub(crate) fn schedule_system(&mut self, event: crate::system::FakeEvent) {
-        let due = self.now_ms().saturating_add(event.after_ms.max(0));
+        let due = self.timer_now().saturating_add(event.after_ms.max(0));
         let delay = event.after_ms;
         let id = self.schedule(delay, Action::SystemFake { event });
         self.scripted_due.insert(id, due);
@@ -748,7 +833,7 @@ impl Sched {
 
     /// Schedules an event of the fake brightness's script, and remembers its due time (see `scripted_due`).
     pub(crate) fn schedule_brightness(&mut self, event: crate::brightness::FakeEvent) {
-        let due = self.now_ms().saturating_add(event.after_ms.max(0));
+        let due = self.timer_now().saturating_add(event.after_ms.max(0));
         let delay = event.after_ms;
         let id = self.schedule(delay, Action::BrightnessFake { event });
         self.scripted_due.insert(id, due);
@@ -756,7 +841,7 @@ impl Sched {
 
     /// Schedules an event of the fake nightlight's script, and remembers its due time (see `scripted_due`).
     pub(crate) fn schedule_nightlight(&mut self, event: crate::nightlight::FakeEvent) {
-        let due = self.now_ms().saturating_add(event.after_ms.max(0));
+        let due = self.timer_now().saturating_add(event.after_ms.max(0));
         let delay = event.after_ms;
         let id = self.schedule(delay, Action::NightlightFake { event });
         self.scripted_due.insert(id, due);
@@ -764,7 +849,7 @@ impl Sched {
 
     /// Schedules an event of the fake clipboard's script, and remembers its due time (see `scripted_due`).
     pub(crate) fn schedule_clipboard(&mut self, event: crate::clipboard::FakeEvent) {
-        let due = self.now_ms().saturating_add(event.after_ms.max(0));
+        let due = self.timer_now().saturating_add(event.after_ms.max(0));
         let delay = event.after_ms;
         let id = self.schedule(delay, Action::ClipboardFake { event });
         self.scripted_due.insert(id, due);
@@ -772,14 +857,14 @@ impl Sched {
 
     /// Schedules an input of the fake idle at the fake clock's time `due` (see `scripted_due`).
     pub(crate) fn schedule_idle_input(&mut self, due: i64) {
-        let delay = due - self.now_ms();
+        let delay = due - self.timer_now();
         let id = self.schedule(delay, Action::IdleInput);
         self.scripted_due.insert(id, due);
     }
 
     /// Opens the watch of `ms` for `cell` (ADR 0118). A new watch starts its timer on the fake clock.
     pub(crate) fn idle_open(&mut self, ms: u64, cell: NodeId) {
-        let now = self.now_ms();
+        let now = self.timer_now();
         if !self.idle.open(ms, cell, now) {
             return;
         }
@@ -803,13 +888,13 @@ impl Sched {
 
     /// The timer of the watch of `ms` is due: returns the cells that become idle.
     pub(crate) fn idle_timer(&mut self, ms: u64) -> Vec<NodeId> {
-        let now = self.now_ms();
+        let now = self.timer_now();
         self.idle.timer(ms, now)
     }
 
     /// The fake's input happens: every watch is active again, and its timer starts over. Returns the cells that were idle.
     pub(crate) fn idle_input(&mut self) -> Vec<NodeId> {
-        let now = self.now_ms();
+        let now = self.timer_now();
         let (cleared, timers) = self.idle.input(now);
         self.cancel_where(|action| matches!(action, Action::IdleTimer { .. }));
         for (ms, due) in timers {
@@ -844,7 +929,7 @@ impl Sched {
 
     /// Schedules a scripted event of the fake niri, and remembers its due time (see `scripted_due`).
     fn schedule_scripted(&mut self, event: Scripted) {
-        let due = self.now_ms().saturating_add(event.after_ms.max(0));
+        let due = self.timer_now().saturating_add(event.after_ms.max(0));
         let action = match event.what {
             Happening::Event(event) => Action::Niri(event),
             plug => Action::NiriPlug(plug),
@@ -912,10 +997,29 @@ impl Sched {
         self.niri_backend.as_ref().is_some_and(|backend| backend.connected())
     }
 
-    /// The current time in ms: the virtual time of a fake clock, else the real time.
-    pub(crate) fn now_ms(&self) -> i64 {
+    /// Schedules the zone changes of the fake clock's events: each one runs the look at the zone, as a change of the system's zone
+    /// does (`Action::Zone`).
+    fn schedule_clock_zones(&mut self) {
+        let Some(fake) = self.fake.as_ref() else { return };
+        let delays: Vec<i64> = fake.events.iter().filter(|e| e.zone.is_some()).map(|e| e.at - self.now).collect();
+        for delay in delays {
+            self.schedule(delay, Action::Zone);
+        }
+    }
+
+    /// The time that timers are due from, in ms: the virtual time of a fake clock, which a jump of the wall clock does not move
+    /// (the timers run on it as the monotonic clock does, ADR 0025), else the wall clock.
+    fn timer_now(&self) -> i64 {
         match self.fake {
             Some(_) => self.now,
+            None => self.now_ms(),
+        }
+    }
+
+    /// The current time in ms: the virtual time of a fake clock, else the real time.
+    pub(crate) fn now_ms(&self) -> i64 {
+        match &self.fake {
+            Some(fake) => fake.now_wall(self.now),
             None => SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX)),
@@ -935,7 +1039,7 @@ impl Sched {
     /// the zone of the system (ADR 0025, amended for M17). UTC if none of them names a zone.
     pub(crate) fn zone(&self) -> Option<Tz> {
         match &self.fake {
-            Some(fake) => fake.zone,
+            Some(fake) => fake.zone_at(self.now),
             None => time::zone_of_clock(&time::localtime_path()),
         }
     }
@@ -966,7 +1070,12 @@ impl Sched {
     /// The zone of the system, read again after its file changed: the new zone when it is another than the installed one
     /// (ADR 0025, amended for M17), else None. The caller installs it.
     pub(crate) fn zone_changes(&mut self) -> Option<Option<Tz>> {
-        if !self.zone_watch.as_mut()?.changed() {
+        // A fake clock has no watch: its zone changes are the scripted events, and each one asks here.
+        let changed = match self.zone_watch.as_mut() {
+            Some(watch) => watch.changed(),
+            None => self.fake.is_some(),
+        };
+        if !changed {
             return None;
         }
         let zone = self.zone();
@@ -1038,7 +1147,7 @@ impl Sched {
     /// Schedules `action` to be due after `delay` ms (none if it is negative). Returns the id of the timer.
     pub(crate) fn schedule(&mut self, delay: i64, action: Action) -> u64 {
         let delay = delay.max(0);
-        let due = self.now_ms().saturating_add(delay);
+        let due = self.timer_now().saturating_add(delay);
         let id = self.next_id;
         self.next_id += 1;
         let token = if self.fake.is_none() {
@@ -1530,6 +1639,7 @@ impl<'a> Runtime<'a> {
     ) -> Result<Self, Panic> {
         let events = EventLoop::try_new().expect("the event loop starts");
         let mut sched = Sched::new(clock, events.handle());
+        sched.schedule_clock_zones();
         sched.files = Files::new(fakes.fs);
         let (niri, scripted, backend) = Niri::new(fakes.niri);
         sched.niri = niri;
@@ -1632,7 +1742,7 @@ impl<'a> Runtime<'a> {
             crate::idle::Backend::None | crate::idle::Backend::Real(_) => Vec::new(),
         };
         sched.idle.set_backend(idle);
-        let start = sched.now_ms();
+        let start = sched.timer_now();
         sched.idle_sweep_pending = !fakes.idle_watches.is_empty();
         sched.idle.start(fakes.idle_watches, start);
         for ms in idle_inputs {
@@ -1867,6 +1977,16 @@ impl<'a> Runtime<'a> {
         self.sched.borrow().now_ms()
     }
 
+    /// The time that the timers of the fake clock run on, in ms: the virtual time, which a jump of the wall clock does not move.
+    /// The same as `now_ms` on a real clock. `advance` moves this time.
+    pub fn clock_ms(&self) -> i64 {
+        let sched = self.sched.borrow();
+        match sched.fake {
+            Some(_) => sched.now,
+            None => sched.now_ms(),
+        }
+    }
+
     /// The frame time in ms, the clock of motion (ADR 0032): the fake time, or a monotonic time from the runtime's start.
     pub fn frame_time_ms(&self) -> i64 {
         self.sched.borrow().frame_time_ms()
@@ -1980,9 +2100,9 @@ impl<'a> Runtime<'a> {
             sched.dbus.record_line(&line);
             drop(held.descriptor);
         }
-        let now = sched.now_ms();
+        let now = sched.timer_now();
         let clock = match &sched.fake {
-            Some(fake) => Clock::Fake(Fake { start: now, until: fake.until, zone: fake.zone }),
+            Some(fake) => Clock::Fake(fake.carried(now)),
             None => Clock::Real,
         };
         let niri = sched.niri_backend.as_ref().and_then(|backend| backend.fake_log_parts()).map(|(log, recorded)| {
@@ -2176,6 +2296,7 @@ impl<'a> Runtime<'a> {
             "dbus" => sched.dbus.fake_log(),
             "audio" => sched.audio.fake_log(),
             "brightness" => sched.brightness.fake_log(),
+            "system" => sched.system.fake_log(),
             "nightlight" => match sched.nightlight.backend() {
                 crate::nightlight::Backend::Fake(_) => Some(sched.nightlight.fake_log().to_vec()),
                 _ => None,
@@ -3316,7 +3437,7 @@ mod tests {
     }
 
     fn fake(start: i64, until: i64) -> Clock {
-        Clock::Fake(Fake { start, until, zone: None })
+        Clock::Fake(Fake::new(start, until, None))
     }
 
     /// Sets up the project watch of a runtime of `program` (compiled from `compiled`) on `dir`, and returns how many
@@ -3728,6 +3849,38 @@ end
         DbusHandler { callback: handler(runtime, program, name), span, def: value_def(), later: false }
     }
 
+    #[test]
+    fn a_fake_clock_jumps_and_changes_its_zone_at_its_events() {
+        let text = r#"{"start": "2026-06-21T19:00:00Z", "until": "2026-06-23T03:00:00Z", "events": [
+            {"after_ms": 32400000, "to": "2026-06-22T20:30:00Z"},
+            {"after_ms": 33000000, "tz": "Asia/Tokyo"}]}"#;
+        let Clock::Fake(fake) = parse_fake_time(text).expect("a clock") else { panic!("a fake clock") };
+        let at = |t: &str| time::parse_rfc3339(t).expect("a time");
+        // Before the jump the wall clock is the virtual time; at 04:00 UTC it is 20:30 UTC, and the zone is the one of the file.
+        assert_eq!(fake.offset_at(at("2026-06-22T03:59:59Z")), 0);
+        assert_eq!(fake.now_wall(at("2026-06-22T04:05:00Z")), at("2026-06-22T20:35:00Z"));
+        assert!(fake.zone_at(at("2026-06-22T04:05:00Z")).is_none());
+        assert_eq!(fake.zone_at(at("2026-06-22T04:10:00Z")).map(|z| z.to_string()), Some("Asia/Tokyo".into()));
+        // A reload at 04:05 carries the jump and the zone of that time, and only the changes that are still to come.
+        let carried = fake.carried(at("2026-06-22T04:05:00Z"));
+        assert_eq!(carried.start, at("2026-06-22T04:05:00Z"));
+        assert_eq!(carried.now_wall(at("2026-06-22T04:05:00Z")), at("2026-06-22T20:35:00Z"));
+        assert_eq!(carried.events.len(), 1);
+        assert!(carried.zone_at(at("2026-06-22T04:05:00Z")).is_none());
+        assert!(carried.zone_at(at("2026-06-22T04:10:00Z")).is_some());
+        // A file with an event that is not valid says where.
+        let bad = |event: &str| {
+            parse_fake_time(&format!(r#"{{"start": "2026-06-21T19:00:00Z", "events": [{event}]}}"#))
+                .err()
+                .unwrap_or_default()
+        };
+        assert!(bad(r#"{"after_ms": -1, "tz": "Asia/Tokyo"}"#).contains("events[0].after_ms"));
+        assert!(bad(r#"{"after_ms": 5}"#).contains("events[0]"));
+        assert!(bad(r#"{"after_ms": 5, "to": "soon"}"#).contains("events[0].to"));
+        assert!(bad(r#"{"after_ms": 5, "tz": "Mars/Base"}"#).contains("events[0].tz"));
+        assert!(bad(r#"{"after_ms": 5, "speed": 2}"#).contains("not valid JSON"));
+    }
+
     /// Serves `/a` with the interface `org.example.Iface`: `Ok` (no values), `Err`, `Bad` (an error of a name that is
     /// not valid), `Panic`, and `Two` (gives a string, but its handler answers none).
     fn serve_test_object(runtime: &mut Runtime, program: &Program) {
@@ -4103,6 +4256,30 @@ end
         let replies: Vec<&String> = log.iter().filter(|l| l.starts_with(r#"{"DbusReply""#)).collect();
         assert_eq!(replies.len(), 1, "the call is answered once, by the next generation: {log:?}");
         assert!(replies[0].contains(r#""method":"Ok""#) && replies[0].contains(r#""values":[]"#), "{}", replies[0]);
+    }
+
+    #[test]
+    fn a_reload_after_a_jump_of_the_fake_clock_starts_at_the_virtual_time_and_keeps_the_wall_clock() {
+        let program = empty_program();
+        let mut out = Vec::new();
+        let mut clock = Fake::new(0, 60_000, None);
+        clock.events = vec![ClockEvent { at: 100, to: Some(1_000_000), zone: None }];
+        let text = r#"{"services": {"org.example.A": {"objects": {}}}, "events": [{"after_ms": 300, "stop": "org.example.A"}]}"#;
+        let file = crate::dbus::fake::parse_fake_dbus(text).expect("a valid script");
+        let dbus = FakeDbus { file, log: None, recorded: Vec::new(), names: Default::default() };
+        let fakes = ServiceFakes { dbus: Some(dbus), ..ServiceFakes::default() };
+        let mut runtime = Runtime::with_niri(&program, &mut out, Clock::Fake(clock), fakes).expect("a runtime");
+        runtime.advance(150).expect("a fake clock");
+        assert_eq!((runtime.clock_ms(), runtime.now_ms()), (150, 1_000_050));
+        let (clock, services) = runtime.take_fakes();
+        assert_eq!(
+            services.dbus.expect("the fake comes back").file.events[0].after_ms,
+            150,
+            "the stop is still to come"
+        );
+        let mut out = Vec::new();
+        let next = Runtime::with_niri(&program, &mut out, clock, ServiceFakes::default()).expect("the next generation");
+        assert_eq!((next.clock_ms(), next.now_ms()), (150, 1_000_050));
     }
 
     #[test]

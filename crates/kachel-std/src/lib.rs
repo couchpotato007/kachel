@@ -303,6 +303,14 @@ pub enum SystemOp {
     /// `memory_raw(every: Duration): (bool, int, int, int, int, int)`: whether a value is there, then total, used, available,
     /// swap total and swap used, in bytes.
     Memory,
+    /// `processes_raw(every: Duration): [(int, int, string, string, string, float, int)]`: the processes, by number, as number,
+    /// start, name, command, user, share and resident bytes (ADR 0121, #346).
+    Processes,
+    /// `stop_raw(pid: int, start: int): (int, string)`: an action that sends SIGTERM to the process (ADR 0121, #346). The code is
+    /// 0 sent, 1 gone, 2 not allowed, 3 refused (with its text). Not in a binding (E0510).
+    Stop,
+    /// `force_raw(pid: int, start: int): (int, string)`: an action that sends SIGKILL, with the answers of `Stop`.
+    Force,
     /// `graphics_raw(every: Duration)`: the cards, as (name, driver, load is there, load, total is there, total, used is there,
     /// used), the memory in bytes (ADR 0121, #345).
     Graphics,
@@ -710,7 +718,10 @@ pub const PACKAGES: &[StdPackage] = &[
     StdPackage { path: "kachel/system", files: &[("system.kl", include_str!("../kachel/system/system.kl"))] },
     StdPackage {
         path: "kachel/nightlight",
-        files: &[("nightlight.kl", include_str!("../kachel/nightlight/nightlight.kl"))],
+        files: &[
+            ("nightlight.kl", include_str!("../kachel/nightlight/nightlight.kl")),
+            ("sun.kl", include_str!("../kachel/nightlight/sun.kl")),
+        ],
     },
     StdPackage {
         path: "kachel/clipboard",
@@ -747,6 +758,30 @@ pub const INTRINSICS: &[Intrinsic] = &[
         native: Native::System(SystemOp::Cpu),
         public: false,
         doc: "The source of `cpu`: whether the load is there, the load of the processor, and the load of each online core (ADR 0121). A time under 100 ms counts as 100 ms.",
+    },
+    Intrinsic {
+        package: "kachel/system",
+        name: "processes_raw",
+        signature: "fn(Duration) -> [(int, int, string, string, string, float, int)]",
+        native: Native::System(SystemOp::Processes),
+        public: false,
+        doc: "The source of `processes`: the processes by number, as number, start, name, command, user, share and resident bytes (ADR 0121, #346). A time under 500 ms counts as 500 ms.",
+    },
+    Intrinsic {
+        package: "kachel/system",
+        name: "stop_raw",
+        signature: "fn(int, int) -> (int, string)",
+        native: Native::System(SystemOp::Stop),
+        public: false,
+        doc: "The action of `stop`: sends SIGTERM to the process with the number and start, and answers the code (0 sent, 1 gone, 2 not allowed, 3 refused) with its text (ADR 0121, #346).",
+    },
+    Intrinsic {
+        package: "kachel/system",
+        name: "force_raw",
+        signature: "fn(int, int) -> (int, string)",
+        native: Native::System(SystemOp::Force),
+        public: false,
+        doc: "The action of `force`: sends SIGKILL to the process with the number and start, with the answers of `stop_raw` (ADR 0121, #346).",
     },
     Intrinsic {
         package: "kachel/system",

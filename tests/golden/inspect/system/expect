@@ -33,3 +33,20 @@ step:tree_650 #net props.text = "net wlan0 3000 500"
 step:tree_1050 #gpu props.text = "gpu AMD graphics 0 load 75 used 800"
 step:tree_1050 #disks props.text = "disk none"
 step:tree_1050 #temps props.text = "temp Processor 61 high 70"
+# The list (#346) has the four processes of the file at the start, sampled at once; its interval is 500 ms.
+step:start #procs props.text = "procs 4"
+# A stop of the busy process is sent at once: the answer is ok. The list shows it at its next sample (at 1500 ms), not before.
+step:tree_stop #stop_label props.text = "stop ok"
+step:tree_stop #procs props.text = "procs 4"
+step:tree_1550 #procs props.text = "procs 3"
+# A protected process is refused with the text of the answer; a number that is not on the list (or another start) is gone.
+step:tree_protected #stop_label props.text = "stop process 30 may not be signalled"
+step:tree_gone #stop_label props.text = "stop process 20 has ended"
+# A stubborn process stays after stop: the answer is ok, and the list still has it at its next sample.
+step:tree_stubborn #stop_label props.text = "stop ok"
+step:tree_stubborn #procs props.text = "procs 3"
+# Force removes it; the list shows it without it at 2000 ms.
+step:tree_force #force_label props.text = "force ok"
+step:tree_2050 #procs props.text = "procs 2"
+# The log has the accepted signals in order: the busy one's stop, the stubborn one's stop and its force. The refused and gone ones are not in it.
+step:log . . = [{"Process":{"pid":10,"start":900,"signal":"TERM"}},{"Process":{"pid":40,"start":903,"signal":"TERM"}},{"Process":{"pid":40,"start":903,"signal":"KILL"}}]

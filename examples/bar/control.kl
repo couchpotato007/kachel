@@ -8,6 +8,7 @@ import "kachel/network"
 import "kachel/system"
 import "kachel/nightlight"
 import "kachel/power"
+import "processes"
 import "session"
 import "stages"
 import "warnings"
@@ -729,6 +730,16 @@ fn night_text(problem: Option[nightlight.Problem]): string
   match problem
     Some(p) => p.text
     None => ""
+  end
+end
+
+--- The state of the night light's tile (#348): "By the sun" while it follows the sun (`kachel call bar sun`), and until when a click
+--- on the tile holds against the sun.
+fn night_detail(on: bool): string
+  let word = if on then "On" else "Off" end
+  match nightlight.until()
+    Some(at) => "{word} until {time.format(at, "%H:%M")}"
+    None => if nightlight.following() then "By the sun" else word end
   end
 end
 
@@ -3115,7 +3126,7 @@ component ControlPanel({close})
             -- "Night light" (#347, `kachel/nightlight`): 4000 K with a glide of 2 s, given back at once. It is there only where a
             -- display can take the colours: without one (Missing) the tile is not shown.
             if night_shown(night_problem) then
-              ControlTile { id = "control-nightlight", title = "Night light", detail = if night then "On" else "Off" end, on = night,
+              ControlTile { id = "control-nightlight", title = "Night light", detail = night_detail(night), on = night,
                 press = fn() nightlight_toggle() end, open = None },
             end,
             -- Flight mode (#331, `flight/flight.kl`) goes after "Keep awake" and is there with Wi-Fi or a Bluetooth adapter.
@@ -3180,6 +3191,8 @@ component ControlPanel({close})
             ControlButton { id = "control-settings", label = "Settings", w = 155, asking = false,
               press = fn() control_settings() end },
           },
+          -- The busiest processes (#346, `processes/processes.kl`) are the last part, so nothing above them moves when the list changes.
+          if processes.any() then processes.ProcessList {} end,
         },
       end,
       if control_page == "power" then

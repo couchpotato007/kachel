@@ -88,7 +88,7 @@ fn run_headless_until(name: &str, fake: &str, until: i64) -> Vec<(String, u64, u
     let program = lower(&analysis);
     let main = program.main.expect("a main");
     let niri = parse_fake_niri(fake).expect("the fake file parses");
-    let clock = Clock::Fake(Fake { start: 0, until, zone: None });
+    let clock = Clock::Fake(Fake::new(0, until, None));
     let mut out: Vec<u8> = Vec::new();
     let result = {
         let mut runtime = Runtime::with_niri(
@@ -199,7 +199,7 @@ fn run_without_gpu() -> (u64, Option<&'static str>) {
     let program = lower(&analysis);
     let main = program.main.expect("a main");
     let niri = parse_fake_niri(&still()).expect("the fake file parses");
-    let clock = Clock::Fake(Fake { start: 0, until: 5_000, zone: None });
+    let clock = Clock::Fake(Fake::new(0, 5_000, None));
     let mut out: Vec<u8> = Vec::new();
     let result = {
         let mut runtime = Runtime::with_niri(

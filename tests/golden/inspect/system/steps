@@ -6,3 +6,18 @@ to_650: advance 200ms
 tree_650: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
 to_1050: advance 400ms
 tree_1050: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+click_stop_busy: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#stop_busy
+tree_stop: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+to_1550: advance 500ms
+tree_1550: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+click_protected: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#stop_protected
+tree_protected: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+click_gone: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#stop_gone
+tree_gone: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+click_stubborn: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#stop_stubborn
+tree_stubborn: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+click_force: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#force_stubborn
+tree_force: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+to_2050: advance 500ms
+tree_2050: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+log: inspect --socket {socket} --json fake.log service=system

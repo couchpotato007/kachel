@@ -172,8 +172,10 @@ Corrected: name a state of the component.
 E0009: the fake time file cannot be read or parsed
 
 `kachel run` and `kachel render` take `--fake time=FILE`: a JSON file with the start of the clock as an RFC 3339 time,
-an optional zone (an IANA name, UTC by default) and an optional end, `until` (default: start plus 60s). A file that
-cannot be read, is not JSON, has another field, or has a time or a zone that is not valid gives this error.
+an optional zone (an IANA name, UTC by default), an optional end, `until` (default: start plus 60s), and `events`: a list of
+changes of the clock at `after_ms` from the start, each with `to` (an RFC 3339 time: the wall clock jumps to it) or `tz` (an IANA name:
+the zone changes), or both. A file that cannot be read, is not JSON, has another field, or has a time or a zone that is not valid, or
+an event with a negative `after_ms` or with neither `to` nor `tz`, gives this error, and names the place (`events[1].tz`).
 
 Wrong: `start` is not an RFC 3339 time.
 
@@ -192,8 +194,8 @@ E0010: there is no fake for the service `pipewire`
 
 `--fake SERVICE=FILE` gives the fake of a built-in service, which runs from a file instead of the real system
 (ADR 0025, ADR 0027). The fakes are `time`, `niri`, `fs` (ADR 0093), where `fs=DIR` names a directory that stands for
-`/`, `dbus` (ADR 0102), `audio` (ADR 0113), `brightness` (ADR 0114), `clipboard` (ADR 0115), and `idle` (ADR 0118). The option must have the form SERVICE=FILE, and `--fake-log` needs
-`--fake niri=FILE`, `--fake fs=DIR`, `--fake dbus=FILE`, `--fake audio=FILE`, `--fake brightness=FILE` or `--fake clipboard=FILE`. `--real SERVICE` takes `dbus`,
+`/`, `dbus` (ADR 0102), `audio` (ADR 0113), `brightness` (ADR 0114), `clipboard` (ADR 0115), `idle` (ADR 0118), and `system` (ADR 0121). The option must have the form SERVICE=FILE, and `--fake-log` needs
+`--fake niri=FILE`, `--fake fs=DIR`, `--fake dbus=FILE`, `--fake audio=FILE`, `--fake brightness=FILE`, `--fake clipboard=FILE` or `--fake system=FILE`. `--real SERVICE` takes `dbus`,
 `audio` or `brightness`, and not together with the fake of the same service.
 
 Wrong: `pipewire` has no fake.
