@@ -79,12 +79,9 @@ Status of the points below: proposed (decided by Claude, for review).
 - **The stand-in for the tests is a second variable,** `KACHEL_DRM_DIR`, beside `KACHEL_BACKLIGHT_DIR`; both default to the kernel's directories. The CLI tests of
   the real backlight set both, so that no test reads the host's connectors.
 - **The fake:** a display may have `output`; absent is `None`, an empty text is E0513. An existing fake file stays valid.
-- **What `displays()` lists:** a real monitor is listed only once its first read has answered (a monitor that is slow at its first read is not in the list until then; the
-  program does not wait for it). A fake monitor with `delay_ms` is listed after that delay.
 - **The demo:** the sample bar's control panel heading reads "Brightness on eDP-1" when there are two displays and the first one has an output. With one
   display nothing changes, and the OSD is unchanged.
 - **Not in this ticket:** external monitors (DDC/CI, #350). `TimedOut` has no test, since it needs a logind that does not answer within 10 s.
-
 
 ## Built (#350): external monitors over DDC/CI
 
@@ -92,10 +89,12 @@ Status of the points below: proposed (decided by Claude, for review).
 
 - **The list.** `displays()` gets the external monitors after the backlights, sorted by connector. A monitor has `name` `ddc:CONNECTOR` (`ddc:DP-1`),
   `output` the connector, `levels` the maximum that the monitor tells (VCP 0x10) and `value` its level over it. Two monitors of one model are told apart by the connector.
-- **The bus.** For each connected connector that is not internal: its `ddc` link (to `.../i2c-N`), else a directory `i2c-N` below it. The device is
+- **The bus.** For each connected connector that is not internal: the directories `i2c-N` below it, then the target of its `ddc` link; the first that answers is kept.
+  On DisplayPort the directory is the bus over the AUX channel, and amdgpu points the link at the plain bus (`amdgpu_dm.c`, `drm_connector_init_with_ddc`), where only an
+  HDMI or DVI monitor on a passive adapter answers. Two cards whose connectors have the same name (`DP-1` on both) are one display; niri names them alike too. The device is
   `/dev/i2c-N` (`KACHEL_I2C_DIR` replaces `/dev` for the tests). The EDID is never read.
 - **The protocol** (`brightness/ddc.rs`): `I2C_SLAVE` 0x37; a get writes `51 82 01 10 CHK`, waits 40 ms, and reads eleven bytes (the checksum from 0x50, the
-  result code, the maximum and the current value); a set writes `51 84 03 10 HI LO CHK` and pauses 50 ms. Requests are checked from 0x6E. A get is tried three times.
+  result code, the maximum and the current value); a set writes `51 84 03 10 HI LO CHK` and pauses 50 ms. Requests are checked from 0x6E. A get and a set are tried three times.
   The bus is a trait, so the protocol is tested against a stand-in: answers, a wrong checksum, silence, "unsupported", a slow monitor.
 - **One worker per monitor** (`brightness/monitors.rs`): its reads and writes run one after the other, so a slow monitor blocks neither the loop, nor the
   slider, nor another monitor. A real monitor's worker is a thread on the bus. The fake's worker has no thread: its jobs are timers of the event loop under the fake clock
@@ -105,7 +104,8 @@ Status of the points below: proposed (decided by Claude, for review).
   A callback of a set that is answered at once (a zero-delay fake) runs on the next turn of the loop, as a real answer does.
 - **When a monitor is read** (decided by Claude, for review): at the first reader, when the kernel reports a change of the DRM connectors (the uevent socket, subsystem `drm`;
   the events of one second are joined, since a monitor needs time after it was plugged in), and after a failed write. Never at intervals.
-  **Consequence:** a change made with the monitor's own buttons is not seen until the next of these.
+  **Consequence:** a change made with the monitor's own buttons is not seen until the next of these. A monitor that left the list because it slept comes back with the next change of the
+  connectors, not by itself.
 - **No answer:** a monitor that is asleep, silent or has no DDC/CI is not in the list (or leaves it after a failed write), and an open `set` is answered with
   `TimedOut` and the text `the monitor does not answer`. No panic, no blocking.
 - **The rights:** `external(): External` with `Unknown` (this run has not looked: a headless run without `--real brightness` and without a fake), `Ready` (also when no

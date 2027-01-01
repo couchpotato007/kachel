@@ -23,7 +23,7 @@ pub enum External
   NoAccess
 end
 
---- The state of the rights of the external monitors, see `External`.
+--- The state of the rights of the external monitors, see `External`, as it was when the monitors were last looked at.
 pub fn external(): External
   external_of(external_raw())
 end

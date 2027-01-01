@@ -25,7 +25,7 @@ const ANSWER_START: u8 = 0x50;
 /// The length of an answer to a get: the source, the length, the opcode, the result, the feature, its type, the maximum and
 /// the current value, and the checksum.
 const ANSWER_LEN: usize = 11;
-/// How often a get is tried before it gives up.
+/// How often a get or a set is tried before it gives up: a monitor that is busy refuses a transaction now and then.
 pub const TRIES: u32 = 3;
 /// The pause between a get request and its answer.
 const GET_PAUSE_MS: u64 = 40;
@@ -125,7 +125,10 @@ pub fn answer_frame(vcp: Vcp) -> Vec<u8> {
 /// Gets feature `code` from the monitor on `bus`, tried at most `TRIES` times. The last failure is the answer.
 pub fn get<B: Bus + ?Sized>(bus: &mut B, code: u8) -> Result<Vcp, Error> {
     let mut last = Error::Malformed;
-    for _ in 0..TRIES {
+    for attempt in 0..TRIES {
+        if attempt > 0 {
+            bus.pause(SET_PAUSE_MS);
+        }
         if let Err(error) = bus.write(&get_request(code)) {
             last = Error::Io(error);
             continue;
@@ -144,11 +147,64 @@ pub fn get<B: Bus + ?Sized>(bus: &mut B, code: u8) -> Result<Vcp, Error> {
     Err(last)
 }
 
-/// Sets feature `code` to `value` on the monitor on `bus`: one write, then the pause of a set.
+/// Sets feature `code` to `value` on the monitor on `bus`: one write, then the pause of a set. A refused write is tried at
+/// most `TRIES` times.
 pub fn set<B: Bus + ?Sized>(bus: &mut B, code: u8, value: u16) -> Result<(), Error> {
-    bus.write(&set_request(code, value)).map_err(Error::Io)?;
-    bus.pause(SET_PAUSE_MS);
-    Ok(())
+    let mut tries = 1;
+    loop {
+        let written = bus.write(&set_request(code, value));
+        bus.pause(SET_PAUSE_MS);
+        match written {
+            Ok(()) => return Ok(()),
+            Err(error) if tries == TRIES => return Err(Error::Io(error)),
+            Err(_) => tries += 1,
+        }
+    }
+}
+
+/// The buses that a connector may have, tried in turn: a write that one refuses goes to the next one at the next try, until a
+/// read was answered; from then on the bus stays. A DisplayPort connector has two (see `monitors::buses_of`).
+pub struct Buses<B> {
+    buses: Vec<B>,
+    at: usize,
+    found: bool,
+}
+
+impl<B: Bus> Buses<B> {
+    /// The buses in the order they are tried; at least one.
+    pub fn new(buses: Vec<B>) -> Buses<B> {
+        debug_assert!(!buses.is_empty(), "a connector without a bus is not opened");
+        Buses { buses, at: 0, found: false }
+    }
+
+    fn next_unless_found(&mut self) {
+        if !self.found {
+            self.at = (self.at + 1) % self.buses.len();
+        }
+    }
+}
+
+impl<B: Bus> Bus for Buses<B> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
+        let written = self.buses[self.at].write(bytes);
+        if written.is_err() {
+            self.next_unless_found();
+        }
+        written
+    }
+
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let read = self.buses[self.at].read(buf);
+        match &read {
+            Ok(n) if parse_answer(&buf[..*n], BRIGHTNESS).is_ok() => self.found = true,
+            _ => self.next_unless_found(),
+        }
+        read
+    }
+
+    fn pause(&mut self, ms: u64) {
+        self.buses[self.at].pause(ms);
+    }
 }
 
 /// The kernel's I2C device of a monitor, opened with its address set (`I2C_SLAVE` 0x37).
@@ -324,5 +380,45 @@ mod tests {
             fn pause(&mut self, _: u64) {}
         }
         assert!(matches!(set(&mut Gone, BRIGHTNESS, 1), Err(Error::Io(_))));
+    }
+
+    /// A bus that refuses its first writes, and then answers each read with a level of 50 of 100.
+    struct Refusing {
+        refusals: u32,
+        writes: u32,
+    }
+
+    impl Bus for Refusing {
+        fn write(&mut self, _: &[u8]) -> io::Result<()> {
+            self.writes += 1;
+            if self.writes <= self.refusals {
+                return Err(io::ErrorKind::NotFound.into());
+            }
+            Ok(())
+        }
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let frame = answer(50, 100);
+            buf[..frame.len()].copy_from_slice(&frame);
+            Ok(frame.len())
+        }
+        fn pause(&mut self, _: u64) {}
+    }
+
+    #[test]
+    fn a_set_that_is_refused_once_is_tried_again() {
+        let mut bus = Refusing { refusals: 1, writes: 0 };
+        set(&mut bus, BRIGHTNESS, 1).expect("the second try is taken");
+        assert_eq!(bus.writes, 2);
+    }
+
+    #[test]
+    fn the_second_bus_is_used_when_the_first_refuses_and_stays_once_it_answered() {
+        let dead = Refusing { refusals: u32::MAX, writes: 0 };
+        let mut buses = Buses::new(vec![dead, Refusing { refusals: 0, writes: 0 }]);
+        assert_eq!(get(&mut buses, BRIGHTNESS).expect("the second bus answers"), Vcp { current: 50, max: 100 });
+        assert_eq!((buses.buses[0].writes, buses.buses[1].writes), (1, 1));
+        buses.buses[1].refusals = 2;
+        set(&mut buses, BRIGHTNESS, 1).expect("the same bus is tried again");
+        assert_eq!((buses.buses[0].writes, buses.buses[1].writes), (1, 3), "the dead bus is not asked again");
     }
 }

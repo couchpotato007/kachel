@@ -552,6 +552,7 @@ component ControlSound({})
     Row { gap = 8px, align = Center,
       Text { text = "Sound", size = 12px, weight = 700, color = theme.colors.quiet ~ theme.glide },
       ControlLoad {},
+      ControlDevices {},
     },
     if option.is_some(out) then
       Slider { prefix = "control", part = "sound", volume = vol, muted = muted, symbol = "mute", line_w = control_line_w,
@@ -570,6 +571,26 @@ component ControlLoad({})
   derived ram = option.map(system.memory(1s), fn(m) float(m.used) / float(m.total) end)
   Text { id = "control-load", text = "CPU {load_percent(cpu)} %  RAM {load_percent(ram)} %", size = 12px,
     color = theme.colors.quiet ~ theme.glide }
+end
+
+--- The graphics card's load and the first disk's use (ADR 0121, #345), read only while the panel is open: "GPU 25 %  disk 40 %".
+component ControlDevices({})
+  derived graphics = system.graphics(1s)
+  derived disks = system.disks(1s)
+  Text { id = "control-devices", text = devices_text(graphics, disks), size = 12px,
+    color = theme.colors.quiet ~ theme.glide }
+end
+
+fn devices_text(gs: [system.Graphics], ds: [system.Disk]): string
+  "GPU {gpu_share(gs)} %  disk {disk_share(ds)} %"
+end
+
+fn gpu_share(gs: [system.Graphics]): string
+  if len(gs) == 0 then "-" else load_percent(gs[0].load) end
+end
+
+fn disk_share(ds: [system.Disk]): string
+  if len(ds) == 0 then "-" elseif ds[0].total == 0 then "-" else load_percent(Some(float(ds[0].used) / float(ds[0].total))) end
 end
 
 --- A share from 0.0 to 1.0 as whole percent, or "-" when there is no value yet.

@@ -965,6 +965,9 @@ Integration branch `m16-system-services`, one ticket after another.
   - #344 is done (branch `m17-344`, ADR 0121 "Built (#344)", proposed): `kachel/system` is built in: `cpu(every)` and `memory(every)` are sources, measured
     on a thread of their own only while a reader is there. The control panel shows "CPU … RAM …" beside the Sound heading. Guide `docs/guides/system.md`;
     golden `inspect/system` on both backends. Measured: 50 ms of CPU in 30 s with a reader at one second, none without one.
+  - #345 is done (branch `m17-345`, ADR 0121 "Built (#345)", proposed): `kachel/system` adds `graphics`, `temperatures`, `fans`, `traffic` and `disks`, each a source
+    measured only while it is read (the disks on a thread of their own, with a one-second limit per reading). The control panel shows "GPU … disk …" beside the load. Guide `docs/guides/system.md`;
+    golden `inspect/system` (both backends) and the unit tests of `system::{graphics,sensors,traffic,disks}`.
   - #350 is done (branch `m17-350`, on `m17-349`): `kachel/brightness` lists the external monitors over DDC/CI as `ddc:CONNECTOR` (ADR 0114, "Built (#350)"):
     the protocol in `brightness/ddc.rs`, one worker per real monitor (a thread) and fake timers on the event loop in `brightness/monitors.rs`, writes joined to the
     latest value, `external()` with `Unknown`, `Ready`, `NoBus` and `NoAccess`, and the sample bar's control panel acts on the display of the focused output. Golden

@@ -1,6 +1,5 @@
 //! External monitors over DDC/CI (ADR 0114, amended for M17, #350). `candidates` finds the connected connectors that are not
-//! internal and their I2C bus (from the link `ddc` of the connector, else an `i2c-N` directory below it). `open_port` opens
-//! the device `/dev/i2c-N`: a monitor that is connected and has no device is `NoBus`, one the device refuses is `NoAccess`.
+//! internal and their I2C buses (`buses_of`). `open_port` opens the devices `/dev/i2c-N`: a monitor that is connected and has no device is `NoBus`, one the device refuses is `NoAccess`.
 //!
 //! Each monitor has one link to its bus, and the same code joins its writes (ADR 0114 as amended, #350). A real bus has a
 //! worker thread of its own (`Link::Thread`): a slow monitor blocks only that thread. A fake monitor has no thread and no wall
@@ -12,14 +11,14 @@ use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{mpsc, Arc};
 use std::thread;
 
 use kachel_diag::Span;
 use kachel_rt::Owned;
 
-use super::ddc::{self, Bus, Dev, Vcp, BRIGHTNESS};
+use super::ddc::{self, Bus, Buses, Dev, Vcp, BRIGHTNESS};
 use super::sysfs::{connector_of, Display};
 
 /// What the program may do with the external monitors (`external()` in `kachel/brightness`). `Unknown` until the run has
@@ -92,11 +91,11 @@ pub struct Reply {
     pub answer: Answer,
 }
 
-/// A connected connector that is not internal, and its I2C bus (`i2c-N`), when it has one.
+/// A connected connector that is not internal, and its I2C buses (`i2c-N`) in the order they are tried.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Candidate {
     pub connector: String,
-    pub i2c: Option<String>,
+    pub i2c: Vec<String>,
 }
 
 /// The connected external connectors of `drm`, sorted by name.
@@ -113,7 +112,7 @@ pub fn candidates(drm: &Path) -> Vec<Candidate> {
             if internal || status.trim() != "connected" {
                 return None;
             }
-            let i2c = i2c_of(&entry.path());
+            let i2c = buses_of(&entry.path());
             Some(Candidate { connector, i2c })
         })
         .collect();
@@ -121,35 +120,41 @@ pub fn candidates(drm: &Path) -> Vec<Candidate> {
     found
 }
 
-/// The I2C bus of a connector directory: the target of its `ddc` link (`.../i2c-N`), else a directory `i2c-N` below it.
-fn i2c_of(dir: &Path) -> Option<String> {
-    if let Ok(target) = fs::read_link(dir.join("ddc")) {
-        if let Some(name) = target.file_name().and_then(|n| n.to_str()) {
-            if name.starts_with("i2c-") {
-                return Some(name.to_string());
-            }
-        }
-    }
-    fs::read_dir(dir).ok()?.flatten().find_map(|entry| {
-        let name = entry.file_name().to_str()?.to_string();
-        (name.starts_with("i2c-") && entry.path().is_dir()).then_some(name)
-    })
+/// The I2C buses of a connector directory: the directories `i2c-N` below it, then the target of its `ddc` link (`.../i2c-N`).
+/// A DisplayPort connector may have both. The directory is the bus over the AUX channel, which a DisplayPort monitor answers on;
+/// the link is then the plain bus (amdgpu sets it so), which only an HDMI or DVI monitor on a passive adapter answers on.
+fn buses_of(dir: &Path) -> Vec<String> {
+    let is_bus = |name: &str| name.starts_with("i2c-");
+    let mut buses: Vec<String> = fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| entry.path().is_dir())
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| is_bus(name))
+        .collect();
+    buses.sort();
+    let linked = fs::read_link(dir.join("ddc")).ok().and_then(|t| Some(t.file_name()?.to_str()?.to_string()));
+    buses.extend(linked.filter(|name| is_bus(name) && !buses.contains(name)));
+    buses
 }
 
-/// Opens the bus of a candidate: `dev/i2c-N`. No bus or no device is `NoBus`; a device that the kernel refuses is `NoAccess`.
-pub fn open_port(dev: &Path, i2c: Option<&str>) -> Result<Dev, External> {
-    let Some(i2c) = i2c else {
-        return Err(External::NoBus);
-    };
-    let path: PathBuf = dev.join(i2c);
-    if !path.exists() {
-        return Err(External::NoBus);
+/// Opens the buses of a candidate: each `dev/i2c-N` that opens. When none does, a device that the kernel refuses is `NoAccess`,
+/// and no bus or no device is `NoBus`.
+pub fn open_port(dev: &Path, i2c: &[String]) -> Result<Buses<Dev>, External> {
+    let mut opened = Vec::new();
+    let mut why = External::NoBus;
+    for name in i2c {
+        match Dev::open(&dev.join(name)) {
+            Ok(port) => opened.push(port),
+            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => why = External::NoAccess,
+            Err(_) => {}
+        }
     }
-    match Dev::open(&path) {
-        Ok(port) => Ok(port),
-        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => Err(External::NoAccess),
-        Err(_) => Err(External::NoBus),
+    if opened.is_empty() {
+        return Err(why);
     }
+    Ok(Buses::new(opened))
 }
 
 /// One connected external connector as the scan found it: a real bus (a thread), a fake bus (timers, `delay_ms` per job),
@@ -614,7 +619,7 @@ mod tests {
         connector(&drm, "card1-HDMI-A-1", "disconnected");
         connector(&drm, "renderD128", "connected");
         let found = candidates(&drm);
-        assert_eq!(found, vec![Candidate { connector: "DP-1".into(), i2c: Some("i2c-7".into()) }]);
+        assert_eq!(found, vec![Candidate { connector: "DP-1".into(), i2c: vec!["i2c-7".into()] }]);
     }
 
     #[test]
@@ -622,7 +627,17 @@ mod tests {
         let drm = temp("dir");
         let dp = connector(&drm, "card0-DP-2", "connected");
         fs::create_dir_all(dp.join("i2c-9")).expect("the directory of the bus");
-        assert_eq!(candidates(&drm), vec![Candidate { connector: "DP-2".into(), i2c: Some("i2c-9".into()) }]);
+        assert_eq!(candidates(&drm), vec![Candidate { connector: "DP-2".into(), i2c: vec!["i2c-9".into()] }]);
+    }
+
+    #[test]
+    fn a_displayport_connector_with_both_tries_the_directory_before_the_link() {
+        let drm = temp("both");
+        let dp = connector(&drm, "card0-DP-1", "connected");
+        fs::create_dir_all(dp.join("i2c-9")).expect("the bus over the AUX channel");
+        fs::create_dir_all(drm.join("i2c-4")).expect("the plain bus");
+        std::os::unix::fs::symlink("../i2c-4", dp.join("ddc")).expect("the link");
+        assert_eq!(candidates(&drm)[0].i2c, ["i2c-9", "i2c-4"]);
     }
 
     #[test]
@@ -637,10 +652,10 @@ mod tests {
     #[test]
     fn a_monitor_without_a_device_is_no_bus_and_a_refused_one_is_no_access() {
         let dev = temp("dev");
-        assert_eq!(open_port(&dev, None).err(), Some(External::NoBus), "no bus at all");
-        assert_eq!(open_port(&dev, Some("i2c-3")).err(), Some(External::NoBus), "no device file");
+        assert_eq!(open_port(&dev, &[]).err(), Some(External::NoBus), "no bus at all");
+        assert_eq!(open_port(&dev, &["i2c-3".to_string()]).err(), Some(External::NoBus), "no device file");
         fs::write(dev.join("i2c-3"), "").expect("a plain file stands for the device");
-        assert!(open_port(&dev, Some("i2c-3")).is_err(), "a plain file is not a bus");
+        assert!(open_port(&dev, &["i2c-3".to_string()]).is_err(), "a plain file is not a bus");
     }
 
     #[test]

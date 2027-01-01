@@ -180,7 +180,7 @@ impl Service {
             Backend::None => return Vec::new(),
             Backend::Real(real) => monitors::candidates(&real.drm)
                 .into_iter()
-                .map(|candidate| match monitors::open_port(&real.dev, candidate.i2c.as_deref()) {
+                .map(|candidate| match monitors::open_port(&real.dev, &candidate.i2c) {
                     Ok(port) => Found::Port { connector: candidate.connector, bus: Box::new(port) },
                     Err(why) => Found::Missing { connector: candidate.connector, why },
                 })
