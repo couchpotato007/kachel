@@ -3,6 +3,9 @@
 
 import "std/array"
 
+--- Requests over `https`: one `GET` with headers, within a time and a size limit, and one answer or one problem. The answer
+--- is read as text; a JSON body is read with `std/json`. Only a `GET` so far (ADR 0125, #342).
+
 --- A header of a request, or of an answer (its name in lower case).
 pub type Header = {name: string, value: string}
 

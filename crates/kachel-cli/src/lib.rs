@@ -1873,7 +1873,7 @@ fn fake_options(
             && http.is_none()
             && lock.is_none()
         {
-            let message = "`--fake-log` needs `--fake niri=FILE`, `--fake fs=DIR`, `--fake dbus=FILE`, `--fake audio=FILE`, `--fake brightness=FILE` or `--fake clipboard=FILE` or `--fake http=FILE`"
+            let message = "`--fake-log` needs `--fake niri=FILE`, `--fake fs=DIR`, `--fake dbus=FILE`, `--fake audio=FILE`, `--fake brightness=FILE` or `--fake clipboard=FILE`"
                 .into();
             return Err(Box::new(driver_error("E0010", message, log)));
         }
