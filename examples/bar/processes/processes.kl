@@ -1,0 +1,38 @@
+import "kachel/system"
+import "std/array"
+import "theme"
+
+-- The busiest processes in the control center (ADR 0121, #346): the five with the largest share of the processor, each with a button
+-- that stops it. The list is read only while the panel is open. A stop that the system refuses says why in the line below.
+
+--- The share of the processor as whole percent, rounded.
+fn share_percent(share: float): string
+  "{int(share * 100.0 + 0.5)}"
+end
+
+--- The answer of a stop or force, as one line.
+fn stop_text(r: Result[(), system.Problem]): string
+  match r
+    Ok(_) => "stopped"
+    Err(problem) => problem.text
+  end
+end
+
+--- The five busiest processes, each with its share and a stop button (SIGTERM), and the answer of the last press.
+pub component ProcessList({})
+  state told = ""
+  derived busiest = array.take(array.sort_by(system.processes(1s), fn(a, b) a.cpu > b.cpu end), 5)
+  Column { gap = 4px, align_self = Stretch,
+    Text { text = "Processes", size = 12px, weight = 700, color = theme.colors.quiet ~ theme.glide },
+    for p in busiest key p.id.pid do
+      Row { gap = 8px, align = Center,
+        Text { id = "process-{p.id.pid}", text = "{p.name} {share_percent(p.cpu)} %", size = 12px,
+          color = theme.colors.text ~ theme.glide },
+        Box { id = "process-stop-{p.id.pid}", padding = 4px, paint = [Fill(#334155ff)],
+          on_click = fn() system.stop(p.id, fn(r) told = stop_text(r) end) end,
+          Text { text = "Stop", size = 12px, color = theme.colors.text ~ theme.glide } },
+      },
+    end,
+    Text { id = "process-told", text = told, size = 12px, color = theme.colors.quiet ~ theme.glide },
+  }
+end

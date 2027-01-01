@@ -7,6 +7,7 @@
 pub mod disks;
 pub mod fake;
 pub mod graphics;
+pub mod processes;
 pub mod reading;
 pub mod sensors;
 pub mod series;

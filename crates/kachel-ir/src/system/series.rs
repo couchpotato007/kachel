@@ -4,6 +4,7 @@
 
 use super::disks::Disk;
 use super::graphics::Graphic;
+use super::processes::{with_shares, Earlier, Process, Snapshot};
 use super::reading::{load_between, Counters, Cpu, Memory};
 use super::sensors::{Fan, Temperature};
 use super::traffic::{rates_between, Counter, Rate};
@@ -11,11 +12,14 @@ use super::traffic::{rates_between, Counter, Rate};
 /// The shortest interval of a measurement; a shorter one counts as this.
 pub const MIN_MS: i64 = 100;
 
+/// The shortest interval of the process list (ADR 0121, #346): it reads every process directory, so it is not sampled faster.
+pub const MIN_PROCESSES_MS: i64 = 500;
+
 /// The second sample of a processor comes this soon after the first one at most (the rest follows the interval).
 const FIRST_GAP_MS: i64 = 250;
 
 /// What a reader asks for: the processor, the memory, the graphics cards, the temperatures, the fans, the traffic of the
-/// adapters, or the space of the disks.
+/// adapters, the space of the disks, or the list of processes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Kind {
     Cpu,
@@ -25,6 +29,7 @@ pub enum Kind {
     Fans,
     Traffic,
     Disks,
+    Processes,
 }
 
 /// A measurement: its kind and its interval in milliseconds (never below `MIN_MS`). Readers with one key share it.
@@ -37,7 +42,8 @@ pub struct Key {
 impl Key {
     /// The key of a reader that asks for `kind` every `interval_ms`.
     pub fn new(kind: Kind, interval_ms: i64) -> Key {
-        Key { kind, interval: interval_ms.max(MIN_MS) }
+        let min = if kind == Kind::Processes { MIN_PROCESSES_MS } else { MIN_MS };
+        Key { kind, interval: interval_ms.max(min) }
     }
 }
 
@@ -52,6 +58,7 @@ pub enum Value {
     Fans(Vec<Fan>),
     Traffic(Vec<Rate>),
     Disks(Vec<Disk>),
+    Processes(Vec<Process>),
 }
 
 impl Value {
@@ -65,6 +72,7 @@ impl Value {
             Kind::Fans => Value::Fans(Vec::new()),
             Kind::Traffic => Value::Traffic(Vec::new()),
             Kind::Disks => Value::Disks(Vec::new()),
+            Kind::Processes => Value::Processes(Vec::new()),
         }
     }
 }
@@ -80,9 +88,16 @@ pub enum Sample {
     Graphics(Vec<Graphic>),
     Temperatures(Vec<Temperature>),
     Fans(Vec<Fan>),
-    Traffic { counters: Vec<Counter>, at: f64 },
+    Traffic {
+        counters: Vec<Counter>,
+        at: f64,
+    },
     Rates(Vec<Rate>),
     Disks(Vec<Disk>),
+    /// The real list: the ticks of `/proc`, whose shares the series works out from the previous sample.
+    Snapshot(Snapshot),
+    /// The fake's list: the processes as the file gives them, shares included.
+    Listed(Vec<Process>),
 }
 
 /// The series of one key: it remembers the previous counters, the last value it gave, and how many samples it took.
@@ -95,13 +110,23 @@ pub struct Series {
     previous: Option<Counters>,
     /// The adapters' counters of the last sample, and the time they were read.
     traffic: Option<(Vec<Counter>, f64)>,
+    /// The ticks of the previous process list (the real source only).
+    earlier: Option<Earlier>,
     last: Value,
 }
 
 impl Series {
     /// A new series of the kernel's samples that has taken none yet.
     pub fn new(key: Key) -> Series {
-        Series { key, real: true, samples: 0, previous: None, traffic: None, last: Value::none(key.kind) }
+        Series {
+            key,
+            real: true,
+            samples: 0,
+            previous: None,
+            traffic: None,
+            earlier: None,
+            last: Value::none(key.kind),
+        }
     }
 
     /// A new series of the fake's samples: every sample follows the interval, the first one included.
@@ -148,9 +173,16 @@ impl Series {
             }
             (Kind::Traffic, Some(Sample::Rates(rates))) => Value::Traffic(rates),
             (Kind::Disks, Some(Sample::Disks(disks))) => Value::Disks(disks),
+            (Kind::Processes, Some(Sample::Snapshot(now))) => {
+                let (list, next) = with_shares(&now, self.earlier.as_ref());
+                self.earlier = Some(next);
+                Value::Processes(list)
+            }
+            (Kind::Processes, Some(Sample::Listed(list))) => Value::Processes(list),
             (kind, _) => {
                 self.previous = None;
                 self.traffic = None;
+                self.earlier = None;
                 Value::none(kind)
             }
         };

@@ -1,4 +1,5 @@
--- kachel/system (ADR 0121, #344, #345): three readers on the fake processor and memory of `system.json`. `fast` and `same` read the
+-- kachel/system (ADR 0121, #344, #345, #346): three readers on the fake processor and memory of `system.json`, and the list of its
+-- processes with the actions `stop` and `force` (#346), each button showing the answer. The fake log keeps the accepted signals. `fast` and `same` read the
 -- processor every 100 ms from two call sites, so they share one measurement; `slow` has its own interval of 1 s. Each text shows
 -- the value its reader gets; `none` is the value that the fake's null gives. The lists of #345 (graphics, temperatures, fans,
 -- traffic, disks) have a text each: the first entry, or `none` for an empty list.
@@ -58,11 +59,25 @@ fn memory_text(m: Option[system.Memory]): string
   end
 end
 
+fn result_text(r: Result[(), system.Problem]): string
+  match r
+    Ok(_) => "ok"
+    Err(problem) => problem.text
+  end
+end
+
+fn procs_text(list: [system.Process]): string
+  if len(list) == 0 then "procs none" else "procs {len(list)}" end
+end
+
 pub fn main()
-  shell.bar({output = "HEADLESS-1", anchor = Top, height = 300px}, Panel {})
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 600px}, Panel {})
 end
 
 component Panel()
+  state stop_label = "-"
+  state force_label = "-"
+  derived procs = system.processes(500ms)
   derived fast = cpu_text(system.cpu(100ms))
   derived same = cpu_text(system.cpu(100ms))
   derived slow = cpu_text(system.cpu(1s))
@@ -77,6 +92,23 @@ component Panel()
     Text { id = "same", text = same, size = 12px },
     Text { id = "slow", text = slow, size = 12px },
     Text { id = "memory", text = memory, size = 12px },
+    -- The list shows how many processes it has; the answer of a stop or force is the text of the problem or `ok`.
+    Text { id = "procs", text = procs_text(procs), size = 12px },
+    Box { id = "stop_busy", width = 200px, height = 20px, paint = [Fill(#334155ff)],
+      on_click = fn() system.stop({pid = 10, start = 900}, fn(r) stop_label = result_text(r) end) end,
+      Text { id = "stop_label", text = "stop {stop_label}", size = 12px } },
+    Box { id = "stop_protected", width = 200px, height = 20px, paint = [Fill(#334155ff)],
+      on_click = fn() system.stop({pid = 30, start = 902}, fn(r) stop_label = result_text(r) end) end,
+      Text { id = "stop_protected_label", text = "protected", size = 12px } },
+    Box { id = "stop_gone", width = 200px, height = 20px, paint = [Fill(#334155ff)],
+      on_click = fn() system.stop({pid = 20, start = 999}, fn(r) stop_label = result_text(r) end) end,
+      Text { id = "stop_gone_label", text = "gone", size = 12px } },
+    Box { id = "force_stubborn", width = 200px, height = 20px, paint = [Fill(#334155ff)],
+      on_click = fn() system.force({pid = 40, start = 903}, fn(r) force_label = result_text(r) end) end,
+      Text { id = "force_label", text = "force {force_label}", size = 12px } },
+    Box { id = "stop_stubborn", width = 200px, height = 20px, paint = [Fill(#334155ff)],
+      on_click = fn() system.stop({pid = 40, start = 903}, fn(r) stop_label = result_text(r) end) end,
+      Text { id = "stop_stubborn_label", text = "stubborn", size = 12px } },
     Text { id = "gpu", text = gpu, size = 12px },
     Text { id = "temps", text = temps, size = 12px },
     Text { id = "fans", text = fans, size = 12px },

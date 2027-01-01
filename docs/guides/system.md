@@ -2,7 +2,7 @@
 
 `kachel/system` tells the load of the processor, whole and per core, and the memory and swap (ADR 0121, #344). It also tells the graphics
 cards, the temperatures, the fans, the traffic of the network adapters and the space of the disks (#345). Each is a source: a reader
-gets a value at the interval it asks for. Nothing is set, so the package has no actions.
+gets a value at the interval it asks for. The processes (#346) have their own source and two actions, described below.
 
 ```kachel check
 import "kachel/shell"
