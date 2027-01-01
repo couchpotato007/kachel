@@ -1,8 +1,8 @@
 # Requests over `https` (`std/http`)
 
 `std/http` asks an address over `https` and calls a callback with the answer (ADR 0125, #342). A program reads a JSON answer
-with `std/json`; this guide shows the request, the answer, the problems, and how a fake answers it in a headless run. Methods
-other than `GET`, the home network and the bar's weather are not here yet (#343 and later).
+with `std/json`; this guide shows the request, the answer, the problems, a whole program that reads a temperature every 30
+minutes, and how a fake answers it in a headless run. Only `GET` so far.
 
 ## The request
 
@@ -29,6 +29,46 @@ end
   it means), `headers` (names in lower case), and `body` as text.
 - `limits()` gives 10 seconds and 1 MiB. A limit is `{time = ..., size = ...}`; a larger one is cut to 60 seconds and 16 MiB.
   The time covers the whole request, the name lookup included.
+
+## A whole program: the temperature every 30 minutes
+
+This program asks for the temperature of one fixed place (Berlin, from Open-Meteo) when it starts and again 30 minutes after each
+answer or problem. It asks one request at a time, so the next one starts only when the last one has ended.
+
+```kachel check
+import "std/http"
+import "std/json"
+import "std/time"
+
+type Current = {current: {temperature_2m: float}}
+
+fn ask()
+  http.get("https://api.open-meteo.com/v1/forecast?latitude=52.52&longitude=13.41&current=temperature_2m", [], http.limits(), fn(r) answered(r) end)
+end
+
+fn answered(r: Result[http.Response, http.Problem])
+  match r
+    Ok(res) => show(res.body)
+    Err(p) => print("problem: {p.text}")
+  end
+  time.after(1800s, fn() ask() end)
+end
+
+fn show(body: string)
+  let reading: Result[Current, string] = json.decode(body)
+  match reading
+    Ok(now) => print("{now.current.temperature_2m} °C")
+    Err(e) => print("not a reading: {e}")
+  end
+end
+
+pub fn main()
+  ask()
+end
+```
+
+`json.decode` takes its type from the annotation of the `let`, as in `std/json`. A program that keeps the last value for a display
+keeps it in a `state` of a component (a bar or a panel), where the request belongs to the component's body.
 
 ## Problems
 

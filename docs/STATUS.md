@@ -956,7 +956,7 @@ Integration branch `m16-system-services`, one ticket after another.
 - M17 (#334) is specified: settled with the user in a grilling session (2027-01-01), ADR 0124, ADR 0125 and the amendments in ADR 0025, 0113, 0114 and 0121.
 - The tickets of M17 are #337 (M17-01) and #338 to #356 (M17-02 to M17-20), sub-issues of #334 with native "blocked by" dependencies.
 - M17 in progress:
-  - #342 is partly done (branch `m17-342`, ADR 0125 "Built (#342)" and "Built (#342, part 2)"): `std/http` with `get` over `https`, the worker pool, the owners of requests, the fake `--fake http=FILE`, the golden case `run/http`, the guide `docs/guides/http.md`. Not yet: the owner tests on the Kachel level, the weather program and the bar demo.
+  - #342 is done except the bar demo (branch `m17-342`, ADR 0125 "Built (#342)"): `std/http` with `get` over `https`, the worker pool, the owners of requests, the fake `--fake http=FILE`, the inspector `http.requests`, the guide `docs/guides/http.md` with the weather program. Not yet: the bar demo (`examples/bar/weather.kl`).
   - #337 is done (branch `m17-337`, ADR 0110 "Measured in #337", proposed): a bigger standard library costs the start no time any more. The built-in packages are
     checked side by side, a run leaves out the texts of the queries and lowers only what it reaches, once, and equal types are one value. First frame of the
     sample bar 296 ms (end of M16 477, M15 284), reload 152 ms (270, 200), at rest 173 MB (204, 164). A new built-in package that the program does not import

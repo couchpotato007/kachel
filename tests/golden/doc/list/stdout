@@ -22,6 +22,7 @@ std/array             Functions on arrays: lookups, transforms, folds, sorting a
 std/color             Colors made from other colors: `mix`, `opacity`, `lighter`, `darker`, and `parse` for a color written as text.
 std/fs                Small text files: read one directly, write one without leaving half a file, and the usual directories of the user.
 std/fuzzy             Fuzzy search of any list: the entries that match a query, best match first, with the matched positions (ADR 0112).
+std/http              Requests over `https`: one `GET` with headers, within a time and a size limit, and one answer or one problem.
 std/json              Encoding and decoding of `serde` values as JSON.
 std/map               The operations of `Map[k, v]`: lookups, updates, and the keys and values in insertion order.
 std/math              Constants and functions on numbers: `pi`, `e`, the float functions, `abs`, `clamp` and the wrapping integer arithmetic.
