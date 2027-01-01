@@ -3,6 +3,7 @@ import "kachel/notifications"
 import "kachel/shell"
 import "kachel/media"
 import "kachel/niri"
+import "kachel/nightlight"
 import "kachel/tray"
 import "monitors"
 import "kachel/bluetooth"
@@ -100,6 +101,8 @@ pub fn main()
   follow_theme()
   -- `kachel call bar date` shows or hides the date on every bar, from a terminal or a key binding of niri (ADR 0111).
   calls.offer("bar", "date", toggle_date)
+  -- `kachel call bar sun` makes the night light follow the sun at Berlin, an example place, and a second call ends it (#348).
+  calls.offer("bar", "sun", toggle_sun)
   -- `kachel call settings toggle` opens or closes the settings window (#306, `preferences.kl`).
   calls.offer("settings", "toggle", fn() preferences_toggle() end)
   -- `kachel call launcher toggle` opens the launcher on the focused output (#286).
@@ -151,5 +154,15 @@ end
 fn move_bars(to: Anchor)
   for o in niri.outputs do
     shell.move_bar({output = o.name, from = opposite(to), to = to})
+  end
+end
+
+-- The sun demo (#348): the night light follows the sun at Berlin (an example place) at 6000 K by day and 4000 K by night, gliding
+-- over 2 s at a change. A second call ends the follow and leaves the colours as they are.
+fn toggle_sun()
+  if nightlight.following() or option.is_some(nightlight.until()) then
+    nightlight.unfollow()
+  else
+    nightlight.follow(nightlight.Place(52.52, 13.405), 6000, 4000, 2s)
   end
 end

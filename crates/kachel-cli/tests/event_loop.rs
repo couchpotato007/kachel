@@ -64,7 +64,7 @@ fn a_destroyed_component_takes_its_source_and_timer_with_it() {
         let program = kachel_ir::lower(&analysis);
         let host = program.components.iter().find(|c| c.name == "Host").expect("the program has Host");
 
-        let clock = Clock::Fake(Fake { start: 0, until: 60_000, zone: None });
+        let clock = Clock::Fake(Fake::new(0, 60_000, None));
         let mut out = Vec::new();
         let mut runtime = runtime_on(backend, &program, &mut out, clock);
         let mut tree = Tree::new(&mut runtime, &program);
@@ -106,7 +106,7 @@ fn a_destroyed_component_kills_the_process_of_its_lines_source() {
         let program = kachel_ir::lower(&analysis);
         let host = program.components.iter().find(|c| c.name == "Host").expect("the program has Host");
 
-        let clock = Clock::Fake(Fake { start: 0, until: 60_000, zone: None });
+        let clock = Clock::Fake(Fake::new(0, 60_000, None));
         let mut out = Vec::new();
         let mut runtime = runtime_on(backend, &program, &mut out, clock);
         let mut tree = Tree::new(&mut runtime, &program);

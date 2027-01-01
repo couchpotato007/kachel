@@ -172,8 +172,10 @@ Corrected: name a state of the component.
 E0009: the fake time file cannot be read or parsed
 
 `kachel run` and `kachel render` take `--fake time=FILE`: a JSON file with the start of the clock as an RFC 3339 time,
-an optional zone (an IANA name, UTC by default) and an optional end, `until` (default: start plus 60s). A file that
-cannot be read, is not JSON, has another field, or has a time or a zone that is not valid gives this error.
+an optional zone (an IANA name, UTC by default), an optional end, `until` (default: start plus 60s), and `events`: a list of
+changes of the clock at `after_ms` from the start, each with `to` (an RFC 3339 time: the wall clock jumps to it) or `tz` (an IANA name:
+the zone changes), or both. A file that cannot be read, is not JSON, has another field, or has a time or a zone that is not valid, or
+an event with a negative `after_ms` or with neither `to` nor `tz`, gives this error, and names the place (`events[1].tz`).
 
 Wrong: `start` is not an RFC 3339 time.
 
