@@ -1,0 +1,105 @@
+-- WireGuard connections (`kachel/network`, #329, ADR 0121, ADR 0122) on a fake NetworkManager (`dbus.json`). The stored
+-- connection `WgHome` (Settings/7) is read, then saved with a new port and with its secrets kept (`GetSecrets` gives them, and
+-- they are not printed). A file `wg0.conf` is imported (AddConnection gives Settings/9); a bad file, a file that is not named
+-- `.conf` and a missing one are refused, each with its line or reason. The files are read from the case directory through
+-- `/proc/self/cwd`, since `std/fs` takes absolute paths only. A key is shown only as "key given": never its value.
+import "kachel/network"
+import "std/array"
+import "std/json"
+import "std/option"
+import "std/time"
+
+type View = {name: string, port: int, mtu: int, table: int, peer_routes: bool, addresses: [string], dns: [string],
+  search: [string], peers: int, endpoint: string, allowed: [string], keepalive: int, has_key: bool}
+
+type Item = {step: string, outcome: string, view: View}
+
+state items: [Item] = []
+
+fn view_of(w: network.WireGuard): View
+  let first = array.first(w.peers)
+  {name = w.name, port = w.port, mtu = w.mtu, table = w.table, peer_routes = w.peer_routes,
+    addresses = array.map(w.addresses, fn(a) network.address_to(a) end), dns = w.dns, search = w.search,
+    peers = len(w.peers), endpoint = option.unwrap_or(option.map(first, fn(p) p.endpoint end), ""),
+    allowed = option.unwrap_or(option.map(first, fn(p) p.allowed end), []),
+    keepalive = option.unwrap_or(option.map(first, fn(p) p.keepalive end), -1), has_key = w.private_key != ""}
+end
+
+fn record(step: string, outcome: string, w: network.WireGuard)
+  items = array.concat(items, [{step = step, outcome = outcome, view = view_of(w)}])
+end
+
+fn problem_text(p: network.Problem): string
+  "err {p.text}"
+end
+
+fn outcome_of(r: Result[(), network.Problem]): string
+  match r
+    Ok(_) => "ok"
+    Err(p) => problem_text(p)
+  end
+end
+
+fn added_of(r: Result[string, network.Problem]): string
+  match r
+    Ok(path) => "ok {path}"
+    Err(p) => problem_text(p)
+  end
+end
+
+--- The record of `WgHome` as it was read, which every later step starts from.
+fn first(r: Result[network.WireGuard, network.Problem])
+  match r
+    Ok(w) => after_read(w)
+    Err(p) => print("read failed: {p.text}")
+  end
+end
+
+fn after_read(w: network.WireGuard)
+  record("read", "ok", w)
+  step_save(w)
+end
+
+fn step_save(w: network.WireGuard)
+  network.save_wireguard("/org/freedesktop/NetworkManager/Settings/7", {w with port = 51821}, fn(r) saved_port(w, r) end)
+end
+
+fn saved_port(w: network.WireGuard, r: Result[(), network.Problem])
+  record("save port", outcome_of(r), {w with port = 51821})
+  network.save_wireguard("/org/freedesktop/NetworkManager/Settings/7", {w with port = 70000}, fn(r2) saved_bad(w, r2) end)
+end
+
+fn saved_bad(w: network.WireGuard, r: Result[(), network.Problem])
+  record("save port 70000", outcome_of(r), {w with port = 70000})
+  network.add_wireguard({w with private_key = ""}, fn(r2) added_no_key(w, r2) end)
+end
+
+fn added_no_key(w: network.WireGuard, r: Result[string, network.Problem])
+  record("add without a key", added_of(r), w)
+  network.import_wireguard("/proc/self/cwd/wg0.conf", fn(r2) imported(w, r2) end)
+end
+
+fn imported(w: network.WireGuard, r: Result[string, network.Problem])
+  record("import wg0.conf", added_of(r), w)
+  network.import_wireguard("/proc/self/cwd/bad.conf", fn(r2) imported_bad(w, r2) end)
+end
+
+fn imported_bad(w: network.WireGuard, r: Result[string, network.Problem])
+  record("import bad.conf", added_of(r), w)
+  network.import_wireguard("/proc/self/cwd/wg0.txt", fn(r2) imported_name(w, r2) end)
+end
+
+fn imported_name(w: network.WireGuard, r: Result[string, network.Problem])
+  record("import wg0.txt", added_of(r), w)
+  network.import_wireguard("/proc/self/cwd/wg9.conf", fn(r2) imported_missing(w, r2) end)
+end
+
+fn imported_missing(w: network.WireGuard, r: Result[string, network.Problem])
+  record("import wg9.conf", added_of(r), w)
+end
+
+pub fn main()
+  network.start()
+  time.after(10ms, fn() network.read_wireguard("/org/freedesktop/NetworkManager/Settings/7", fn(r) first(r) end) end)
+  time.after(2s, fn() print(json.encode(items)) end)
+end

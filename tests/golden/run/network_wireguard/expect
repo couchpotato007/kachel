@@ -1,0 +1,26 @@
+# The stored connection `WgHome` is read (#329, ADR 0121): its endpoint, keepalive and table come from the file it was made
+# from, its key is not in the record ("has_key" is false: the secrets are not read), and the first save changes the port.
+stdout . [0].step = "read"
+stdout . [0].outcome = "ok"
+stdout . [0].view.name = "WgHome"
+stdout . [0].view.has_key = false
+stdout . [0].view.endpoint = "vpn.example.org:51820"
+stdout . [0].view.keepalive = 25
+stdout . [0].view.table = 1000
+stdout . [0].view.peer_routes = true
+stdout . [0].view.search = ["corp.example"]
+# The save is accepted, and the kept secrets are sent with the change (checked in the fake log, not printed here).
+stdout . [1].outcome = "ok"
+stdout . [1].view.port = 51821
+# A port out of range is refused before any call is made, with the field's name.
+stdout . [2].outcome = "err port: is not from 0 to 65535"
+# A new connection needs its private key: it is refused before the call, and its text names the field.
+stdout . [3].outcome = "err private_key: is missing"
+# The file wg0.conf is imported: its settings path is the new connection's id.
+stdout . [4].outcome = "ok /org/freedesktop/NetworkManager/Settings/9"
+# A bad file is refused at the line of its bad address; the text names the key, not a value of a key.
+stdout . [5].outcome = "err line 7: AllowedIPs: 10.0.0.300/32 is not an address"
+# A file that is not named by an interface and .conf is refused before it is read.
+stdout . [6].outcome = "err the name must be an interface name followed by .conf"
+# A missing file is refused with the reason of the file system.
+stdout . [7].outcome = "err cannot read /proc/self/cwd/wg9.conf: there is no such file"
