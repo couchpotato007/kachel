@@ -38,7 +38,7 @@ end
 -- (`wallpaper.enabled`, ADR 0091).
 pub fn main()
   monitors.start()
-  -- The settings come first: the services below that need a value read it. A broken file is told here, once.
+  -- The settings come first: the services below that need a value read it (`settings.read`, the package's `start`).
   settings.read()
   warnings.set_levels(settings.current().battery_low, settings.current().battery_very_low)
   notifications.start(notification_options())

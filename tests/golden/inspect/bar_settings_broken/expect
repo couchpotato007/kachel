@@ -26,6 +26,5 @@ step:files_12 . [1].WriteFile.text = "{\n  \"clock\": \"12h\"\n}\n"
 # The controls are quiet while the file is broken, and not afterwards.
 step:win_try #settings-rows props.opacity = 0.4
 step:win_good #settings-rows props.opacity = 1.0
-# The reason of a refused write is shown above the rows (the refusal itself is in `run/bar_settings_refused`; here the state is set).
+# A good file has no reason of a refused write (the refusal is in `inspect/bar_settings_refused`).
 step:win_good #settings-write-problem . = absent
-step:win_refused #settings-write-problem children[0].props.text = "refused"
