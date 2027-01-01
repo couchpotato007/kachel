@@ -1,0 +1,12 @@
+# Before the click the night light tile is off, with the fake display that is free.
+step:opened #control-nightlight-title props.text = "Night light"
+step:opened #control-nightlight-detail props.text = "Off"
+# The click turns the colours on: the tile shows On.
+step:on #control-nightlight-detail props.text = "On"
+# At 1000 ms another program takes the output: the line under the tiles names it, and the tile stays On.
+step:taken #control-nightlight-problem props.text = "the colours of eDP-1 are taken: another program holds them, or the output cannot be set"
+step:taken #control-nightlight-detail props.text = "On"
+# The second click turns the night light off at once: the tile shows Off.
+step:off #control-nightlight-detail props.text = "Off"
+# The log: the set of the first click, then the off of the second; nothing in between.
+step:log . . = [{"Nightlight":{"set":4000,"over_ms":2000}},{"Nightlight":"off"}]

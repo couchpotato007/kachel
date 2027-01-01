@@ -1,0 +1,15 @@
+# The sample bar's control center (#347) with a fake display: the night light tile is there, and its click sets the colours.
+ready: inspect --socket {socket} --json wait
+open_call: call --socket {socket} control toggle
+a_open: inspect --socket {socket} clock.advance by=300
+opened: inspect --socket {socket} --json tree surface=panel-1
+click_on: inspect --socket {socket} click surface=panel-1 node=#control-nightlight
+a_on: inspect --socket {socket} clock.advance by=300
+on: inspect --socket {socket} --json tree surface=panel-1
+# At 1000 ms another program takes the colours: the problem is shown under the tiles, and the tile stays lit.
+a_taken: inspect --socket {socket} clock.advance by=1000
+taken: inspect --socket {socket} --json tree surface=panel-1
+# The click turns the night light off, at once, and the problem goes with it being free again at 2000 ms.
+click_off: inspect --socket {socket} click surface=panel-1 node=#control-nightlight
+off: inspect --socket {socket} --json tree surface=panel-1
+log: inspect --socket {socket} --json fake.log service=nightlight

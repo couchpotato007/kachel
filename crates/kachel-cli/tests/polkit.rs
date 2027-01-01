@@ -200,8 +200,11 @@ fn ask(own: &Connection, shared: &Shared, agent: Option<String>, cookie: String)
     let outcome = match agent {
         None => format!("{cookie} err no agent"),
         Some(agent) => {
-            let details: HashMap<String, String> =
-                HashMap::from([("polkit.caller-pid".to_string(), std::process::id().to_string())]);
+            let details: HashMap<String, String> = HashMap::from([
+                // The caller is the service that asks polkit (pid 1 here), the subject the program that wants the rights.
+                ("polkit.caller-pid".to_string(), "1".to_string()),
+                ("polkit.subject-pid".to_string(), std::process::id().to_string()),
+            ]);
             let identities: Vec<(String, HashMap<String, Value<'static>>)> =
                 vec![("unix-user".to_string(), HashMap::from([("uid".to_string(), Value::from(own_uid()))]))];
             let args = (
@@ -408,15 +411,20 @@ fn start(s: &Setup, program: &str) -> Live {
 /// The shell changes to compiled code before the test asks anything (`KACHEL_CHANGE_AT=ask`, then `change_now`): a change drops
 /// the conversations of the interpreter's generation, so a question is asked only on the compiled code here.
 fn start_with_session(s: &Setup, program: &str, session: &str) -> Live {
-    let live = Live::start_on_buses_fake_clock_env(
+    let live = start_interpreted(s, program, session);
+    live.change_now();
+    live
+}
+
+/// Starts the program and leaves it on the interpreter: nobody asks for the change to compiled code.
+fn start_interpreted(s: &Setup, program: &str, session: &str) -> Live {
+    Live::start_on_buses_fake_clock_env(
         &s.dir,
         program,
         &s.bus.address,
         &s.bus.address,
         &[("KACHEL_POLKIT_HELPER", &s.helper), ("XDG_SESSION_ID", session), ("KACHEL_CHANGE_AT", "ask")],
-    );
-    live.change_now();
-    live
+    )
 }
 
 /// The session ids that the registrations of the agent named.
@@ -505,16 +513,27 @@ fn helper_got_cookie(s: &Setup, cookie: &str) {
 fn right(mode: Mode) {
     let s = setup("right", mode, 0);
     let live = start(&s, &program());
-    agent_registered(&s, &live);
-    asked_and_prompting(&s, &live, "c1");
+    the_right_password_answers(&s, &live);
+}
+
+fn right_on_the_interpreter(mode: Mode) {
+    let s = setup("right_interpreted", mode, 0);
+    let live = start_interpreted(&s, &program(), "7");
+    the_right_password_answers(&s, &live);
+}
+
+fn the_right_password_answers(s: &Setup, live: &Live) {
+    agent_registered(s, live);
+    asked_and_prompting(s, live, "c1");
     // The question names the program that asks (the test process) and the user: the own one, which is among the identities.
-    shows(&live, "waiting 0");
+    shows(live, "question 1 polkit-");
+    shows(live, "waiting 0");
     live.click("answer-right");
-    printed(&live, "answer sent");
-    begun(&s, &live, "c1 ok");
-    helper_got_cookie(&s, "c1");
-    assert_eq!(sessions(&s), vec!["7".to_string()], "the registration names the session of the environment");
-    assert_no_password(&live, "the right password");
+    printed(live, "answer sent");
+    begun(s, live, "c1 ok");
+    helper_got_cookie(s, "c1");
+    assert_eq!(sessions(s), vec!["7".to_string()], "the registration names the session of the environment");
+    assert_no_password(live, "the right password");
 }
 
 fn wrong_then_right(mode: Mode) {
@@ -699,6 +718,11 @@ both_helpers!(
     right,
     a_question_is_answered_with_the_right_password_by_program,
     a_question_is_answered_with_the_right_password_by_socket
+);
+both_helpers!(
+    right_on_the_interpreter,
+    the_right_password_answers_on_the_interpreter_by_program,
+    the_right_password_answers_on_the_interpreter_by_socket
 );
 both_helpers!(
     wrong_then_right,

@@ -131,9 +131,13 @@ fn chosen_uid(identities: dbus.Value): int
   if array.contains(uids, own) or len(uids) == 0 then own else uids[0] end
 end
 
---- The program that asks: the name of the process that polkit names in its details, or "" when it is not known.
+--- The program that asks: the name of a process that polkit names in its details, or "" when it is not known. The subject is the
+--- program that wants the rights (`systemctl`); the caller is the service that asks polkit for it (`systemd`), so it comes second.
 fn program_of(details: dbus.Value): string
-  match option.and_then(dbus.get(details, "polkit.caller-pid"), dbus.as_string)
+  let subject = option.and_then(dbus.get(details, "polkit.subject-pid"), dbus.as_string)
+  let caller = option.and_then(dbus.get(details, "polkit.caller-pid"), dbus.as_string)
+  let pid = if option.is_some(subject) then subject else caller end
+  match pid
     Some(pid) => comm_raw(pid)
     None => ""
   end

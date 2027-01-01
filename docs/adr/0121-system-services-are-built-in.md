@@ -312,6 +312,46 @@ Status: proposed (decided by Claude, for review).
   (a fake with two intervals, a null, a change of memory) on both backends.
 - **Not checked on real hardware**: the processor's load against `top` on a machine that suspends, and a real bar with the panel open for a long time.
 
+## Built (#347)
+Status: proposed (decided by Claude, for review).
+
+`kachel/nightlight` is built in: `set(kelvin: int, over: Duration)` (1000 to 10000 K, 6500 K neutral), `off()`,
+`temperature(): Option[int]` and `problem(): Option[Problem]`, with `Problem = {kind: Kind, text: string}` and `Kind = Missing | Taken`.
+The native parts are in `crates/kachel-ir/src/nightlight/` (`ramp.rs`, `wayland.rs`, `service.rs`, `fake.rs`). The guide is
+`docs/guides/nightlight.md`. Golden cases: `inspect/nightlight` (fake, clicks, taken and free outputs), `inspect/nightlight_no_fake`
+(headless: Missing, nothing touched), `inspect/nightlight_reload` (a click's set survives a reload of a program that imports the package; the give-back at a reload without it is in
+`crates/kachel-cli/tests/hot_reload.rs`),
+`inspect/bar_nightlight` (the sample bar's switch and its problem line), all on both backends.
+
+Decisions (by Claude):
+- The white point is a fit of the Tanner Helland curve, with the gains normalised to 1.0 at 6500 K, and the largest gain at 1.0. There is
+  no separate sRGB step: the ramp is the gamma table as it is.
+- The glide is linear in Kelvin in steps of at most 50 ms, and only when the ramp changes. A new `set` starts from the value shown.
+- The thread owns the gamma controls and the glide. It has its own Wayland connection, as `kachel/idle` does, and it exists from the
+  first `set` on. `off` destroys the controls.
+- The gamma table is written to a memory file, and the file is set to position 0 before it is sent: niri reads from the position it
+  receives, and wlroots reads at 0.
+- A control that the compositor fails (`failed`) is `Taken` for that output. The other outputs are set. A `set` while an output is taken
+  is wanted, and the problem stays until a `set` finds the output free. A new output gets the wanted temperature at once.
+- Without a compositor that offers the manager, nothing stays wanted: `temperature()` is None, and the problem is Missing.
+- A hot reload keeps the thread and the controls. A carried night light is given back at once when the reloaded program does not use the
+  package. A program uses it when an operation of the package is compiled into it, or a file of the program imports
+  `kachel/nightlight` (`Program::uses_nightlight`, static as `uses_clipboard`, so a click's set counts too).
+- `--fake nightlight=FILE` gives the outputs, whether another program holds them, whether the manager is missing, and the scripted
+  changes. Its actions are in `kachel inspect fake.log service=nightlight`. `--fake-log` writes no nightlight lines.
+- The warning W0032 gives the reason of a problem once in a run. The sample bar's "Night light" switch (4000 K, glide 2 s) has its problem
+  line below it, and its tile is hidden without a display, so the existing bar goldens do not change.
+
+Checked on the nested compositor (`scripts/nested-niri.sh`, never the user's session):
+- niri, nested: the manager is not offered, so the problem is Missing and W0032 says so. The niri source (`gamma.txt` and
+  `niri.txt` in the scratch folder of #347) registers the manager only for the TTY backend, that is a real display, and leaves out
+  restricted clients: `is_tty && !restricted` in `GammaControlManagerState::new`.
+- sway, which hosts niri: the manager is offered, and its headless output refuses the control at the first `set`. The problem is Taken,
+  and W0032 says so once. The protocol does not tell whether another program holds the colours or the output has no gamma.
+
+Not tested, for the user's acceptance on a real display: real colours on a display, the glide's timing, a hot reload and the give-back of
+the colours, a monitor that is plugged in later, and a real `failed` from another program holding the colours.
+
 ## Built (#345)
 Status: proposed (decided by Claude, for review).
 - **Five more sources, the same pattern**: `graphics(every)`, `temperatures(every)`, `fans(every)`, `traffic(every)` and `disks(every)`. Each is an
@@ -371,6 +411,8 @@ Status: proposed (decided by Claude, for review).
   `/org/kachel/polkit/agent` on the system bus and registers it for the session of the run (`unix-session`, the locale). Only
   calls from polkit's unique name are served (`GetNameOwner`, read by `start`). Questions wait in order; a `BeginAuthentication`
   is answered when its question has ended: `Cancelled` for a cancel of the user or of polkit, `Failed` after three wrong passwords.
+- **The program of a question** is the process of `polkit.subject-pid` in the details (the program that wants the rights), else the one of
+  `polkit.caller-pid` (the service that asks polkit for it: for `systemctl` that is systemd itself).
 - **Two links to the helper, in this order:** the environment variable `KACHEL_POLKIT_HELPER=PATH` (a socket when the path is one,
   else a program), then the socket `/run/polkit/agent-helper.socket`, then the programs `polkit-agent-helper-1` in
   `/run/wrappers/bin`, `/usr/lib/polkit-1` and `/usr/libexec`. A headless run without the variable has no helper: a question is
