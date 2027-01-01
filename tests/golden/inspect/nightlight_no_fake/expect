@@ -1,0 +1,3 @@
+# Without `--fake nightlight=FILE` there is no display: the problem is Missing, and nothing is set.
+step:start #problem props.text = "there is no display to set the colours on"
+step:tree_on #temperature props.text = "off"

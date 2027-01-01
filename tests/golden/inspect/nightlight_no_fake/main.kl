@@ -1,0 +1,34 @@
+-- kachel/nightlight (ADR 0121, #347): a headless run without `--fake nightlight=FILE` has no display: the problem is Missing, the
+-- temperature stays off, and a set touches nothing.
+import "kachel/shell"
+import "kachel/nightlight"
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 120px}, Panel {})
+end
+
+fn problem_text(p: Option[nightlight.Problem]): string
+  match p
+    Some(problem) => problem.text
+    None => "none"
+  end
+end
+
+fn temperature_text(t: Option[int]): string
+  match t
+    Some(k) => "{k} K"
+    None => "off"
+  end
+end
+
+component Panel()
+  Column { align = Stretch, gap = 0px,
+    -- Without a display the problem is Missing, and the text says why.
+    Text { id = "problem", text = problem_text(nightlight.problem()) },
+    Box {
+      id = "on", width = 300px, height = 40px, padding = 8px, paint = [Fill(#334155ff)],
+      on_click = fn() nightlight.set(4000, 0s) end,
+      Text { id = "temperature", text = temperature_text(nightlight.temperature()) },
+    },
+  }
+end

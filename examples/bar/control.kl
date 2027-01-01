@@ -6,6 +6,7 @@ import "kachel/bluetooth"
 import "flight"
 import "kachel/network"
 import "kachel/system"
+import "kachel/nightlight"
 import "kachel/power"
 import "session"
 import "stages"
@@ -710,6 +711,30 @@ end
 component ControlHoldRow({hold})
   Text { id = "control-holds-{hold.app}", text = "Held by {hold.app}: {hold.reason}", size = 12px,
     color = theme.colors.quiet ~ theme.glide, max_width = pix(control_inner_w), min_width = 0px, shrink = 1, padding_x = 8px }
+end
+
+--- The night light's tile is there unless the package says Missing: a machine without a display that can take the colours has none.
+fn night_shown(problem: Option[nightlight.Problem]): bool
+  match problem
+    Some(p) => match p.kind
+      nightlight.Missing => false
+      nightlight.Taken => true
+    end
+    None => true
+  end
+end
+
+--- The text of the night light's problem, or "" without one. A function, not a derived value: the line follows the package at once.
+fn night_text(problem: Option[nightlight.Problem]): string
+  match problem
+    Some(p) => p.text
+    None => ""
+  end
+end
+
+--- Turns the night light on (4000 K, a glide of 2 s) or off (at once), by the temperature that is wanted now.
+fn nightlight_toggle()
+  if option.is_some(nightlight.temperature()) then nightlight.off() else nightlight.set(4000, 2s) end
 end
 
 --- A program that keeps the machine awake (#318): "Kept awake by WHO: WHY", quiet, wrapped inside the width.
@@ -3060,6 +3085,8 @@ component ControlPanel({close})
   derived bt_on = bluetooth_on()
   derived bt_detail = bluetooth_detail()
   derived has_flight = has_wifi or has_bluetooth
+  derived night = option.is_some(nightlight.temperature())
+  derived night_problem = nightlight.problem()
   Panel {
     position = panel_corner(), keyboard = OnDemand, on_dismiss = close, on_key = fn(k) control_key(k.name) end,
     padding_top = panel_pad_top(8px, 40px), padding_right = 8px, padding_bottom = panel_pad_bottom(8px, 40px), padding_left = 24px,
@@ -3085,6 +3112,12 @@ component ControlPanel({close})
             -- "Keep awake" (#312, `stages/stages.kl`): lit while on; the stages of idleness wait while it is.
             ControlTile { id = "control-awake", title = "Keep awake", detail = if awake then "On" else "Off" end, on = awake,
               press = fn() stages.set_keep_awake(not stages.keep_awake()) end, open = None },
+            -- "Night light" (#347, `kachel/nightlight`): 4000 K with a glide of 2 s, given back at once. It is there only where a
+            -- display can take the colours: without one (Missing) the tile is not shown.
+            if night_shown(night_problem) then
+              ControlTile { id = "control-nightlight", title = "Night light", detail = if night then "On" else "Off" end, on = night,
+                press = fn() nightlight_toggle() end, open = None },
+            end,
             -- Flight mode (#331, `flight/flight.kl`) goes after "Keep awake" and is there with Wi-Fi or a Bluetooth adapter.
             if has_flight then
               ControlTile { id = "control-flight", title = "Flight mode", detail = flight_detail(), on = flight.on(),
@@ -3107,6 +3140,11 @@ component ControlPanel({close})
                 press = fn() control_go("power") end, open = Some(fn() control_go("power") end) }
             end,
           },
+          -- The problem of the night light (#347) is shown under the tiles: "Taken" names the output that another program holds.
+          if night_shown(night_problem) and night_text(night_problem) != "" then
+            Text { id = "control-nightlight-problem", text = night_text(night_problem), size = 12px, color = theme.colors.quiet ~ theme.glide,
+              max_width = pix(control_inner_w), min_width = 0px, shrink = 1, padding_x = 8px },
+          end,
           if cut_text() != "" then CutQuestion {} end,
           ControlSound {},
           if has_brightness then ControlBrightness {} end,

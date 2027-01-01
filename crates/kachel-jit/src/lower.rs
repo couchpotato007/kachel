@@ -4573,6 +4573,7 @@ fn is_service(native: Native) -> bool {
         | Native::Clipboard(_)
         | Native::Idle(_)
         | Native::System(_)
+        | Native::Nightlight(_)
         | Native::Lock(_)
         | Native::Icons(_) => true,
         _ => false,

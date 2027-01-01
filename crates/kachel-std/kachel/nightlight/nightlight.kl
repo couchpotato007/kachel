@@ -1,0 +1,40 @@
+--- The night light of `kachel/nightlight` (ADR 0121, #347): the colour temperature of the displays. A shell makes every screen
+--- warmer, slowly, and ends it at once. The native parts (`kachel-ir/src/nightlight`) hold the gamma controls of the outputs while
+--- the night light is on; without a display nothing is touched and `problem` says Missing.
+
+--- Why the night light cannot work: `Missing` (no display, or the compositor has no `zwlr_gamma_control_manager_v1`), `Taken`
+--- (the compositor refused the colours of an output: another program holds them, or the output cannot take them).
+pub enum Kind
+  Missing
+  Taken
+end
+
+--- A problem of the night light: its kind, and its text as one line, fit to show.
+pub type Problem = {kind: Kind, text: string}
+
+--- The temperature that is wanted, in Kelvin, or None while the night light is off. 6500 K is neutral; lower is warmer.
+pub fn temperature(): Option[int]
+  let (on, kelvin) = temperature_raw()
+  if on then Some(kelvin) else None end
+end
+
+--- The problem as it is now, or None when there is none. A problem of `Taken` is shown only while the night light is on.
+pub fn problem(): Option[Problem]
+  let (tag, text) = problem_raw()
+  if tag < 0 then None else Some({kind = kind_of(tag), text}) end
+end
+
+--- Glides the colours to the temperature (in Kelvin, kept within 1000 to 10000) over the time; 0 is at once. A second call during a
+--- glide starts from the colour that is shown. Not allowed in a binding or `derived` value (E0510).
+pub fn set(kelvin: int, over: Duration): ()
+  set_raw(kelvin, over)
+end
+
+--- Gives the colours back at once, without a glide. Not allowed in a binding or `derived` value (E0510).
+pub fn off(): ()
+  off_raw()
+end
+
+fn kind_of(tag: int): Kind
+  if tag == 0 then Missing else Taken end
+end

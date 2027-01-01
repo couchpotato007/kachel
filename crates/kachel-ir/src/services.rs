@@ -22,8 +22,8 @@ use crate::{nodes, proc as process, EnumDef, FnId, Panic, Program, Ty};
 use kachel_diag::Span;
 use kachel_rt::{self as rt, Owned};
 use kachel_std::{
-    AppsOp, AudioOp, BrightnessOp, CallsOp, ClipboardOp, CoverOp, DbusOp, FsOp, IconsOp, IdleOp, LockOp, NiriOp,
-    PictureOp, ProcOp, ShellOp, SystemOp, TimeOp,
+    AppsOp, AudioOp, BrightnessOp, CallsOp, ClipboardOp, CoverOp, DbusOp, FsOp, IconsOp, IdleOp, LockOp, NightlightOp,
+    NiriOp, PictureOp, ProcOp, ShellOp, SystemOp, TimeOp,
 };
 use niri_ipc::{Action as NiriAction, WorkspaceReferenceArg};
 
@@ -1772,6 +1772,104 @@ pub fn idle_op<H: ServiceHost>(
                 }
             };
             read_source(h, cell)
+        }
+    }
+}
+
+/// The value of the temperature of `kachel/nightlight`: (on, Kelvin), the Kelvin 0 while it is off (ADR 0121).
+pub fn nightlight_temperature_value(wanted: Option<i64>) -> Owned {
+    let info = rt::type_info(&Ty::Tuple(vec![Ty::Bool, Ty::Int]));
+    Owned::new(vec![wanted.is_some() as u64, wanted.unwrap_or(0) as u64], info)
+}
+
+/// The value of the problem of `kachel/nightlight`: (kind, text), the kind -1 when there is none (0 Missing, 1 Taken).
+pub fn nightlight_problem_value(problem: Option<&crate::nightlight::Problem>) -> Owned {
+    let info = rt::type_info(&Ty::Tuple(vec![Ty::Int, Ty::Str]));
+    let (tag, text) = match problem {
+        None => (-1, String::new()),
+        Some(p) => {
+            let tag = match p.kind {
+                crate::nightlight::Kind::Missing => 0,
+                crate::nightlight::Kind::Taken => 1,
+            };
+            (tag, p.text.clone())
+        }
+    };
+    Owned::new(vec![tag as u64, rt::str_new(&text)], info)
+}
+
+/// The value that a change of `kachel/nightlight` writes to its cell (ADR 0121).
+pub fn nightlight_change_value(change: &crate::nightlight::Change) -> Owned {
+    match change {
+        crate::nightlight::Change::Temperature(wanted) => nightlight_temperature_value(*wanted),
+        crate::nightlight::Change::Problem(problem) => nightlight_problem_value(problem.as_ref()),
+    }
+}
+
+/// Writes the changed values of `kachel/nightlight` to their cells (ADR 0121).
+pub fn write_nightlight<H: ServiceHost>(h: &mut H, changes: Vec<(NodeId, crate::nightlight::Change)>) {
+    for (cell, change) in changes {
+        h.state().signals.clone().write(cell, nightlight_change_value(&change));
+    }
+}
+
+/// The operations of `kachel/nightlight` (ADR 0121, #347). `Temperature` and `Problem` are sources: each cell is written when its
+/// value changes. `Set` and `Off` check the action context (E0510), then change the wanted temperature and the display.
+pub fn nightlight_op<H: ServiceHost>(
+    h: &mut H,
+    caller: Caller<'_>,
+    op: NightlightOp,
+    args: Vec<Owned>,
+    span: Span,
+) -> Result<Owned, Panic> {
+    match op {
+        NightlightOp::Temperature | NightlightOp::Problem => {
+            let cell = match open_source(h, caller, &args, span) {
+                Some(cell) => cell,
+                None => {
+                    let (cell, name) = {
+                        let mut sched = h.state().sched.borrow_mut();
+                        let (value, name) = if op == NightlightOp::Temperature {
+                            (
+                                nightlight_temperature_value(sched.nightlight.temperature()),
+                                "source nightlight.temperature()",
+                            )
+                        } else {
+                            let problem = sched.nightlight.problem();
+                            (nightlight_problem_value(problem.as_ref()), "source nightlight.problem()")
+                        };
+                        let cell = h.state().signals.clone().cell(value);
+                        if op == NightlightOp::Temperature {
+                            sched.nightlight.subscribe_temperature(cell);
+                        } else {
+                            sched.nightlight.subscribe_problem(cell);
+                        }
+                        (cell, name)
+                    };
+                    record_source(h, caller, args, span, name.to_string(), cell);
+                    cell
+                }
+            };
+            read_source(h, cell)
+        }
+        NightlightOp::Set | NightlightOp::Off => {
+            let name = if op == NightlightOp::Set { "nightlight.set" } else { "nightlight.off" };
+            if let Some(panic) = action_in_computation(caller, name, span) {
+                return Err(panic);
+            }
+            let changes = {
+                let mut sched = h.state().sched.borrow_mut();
+                if op == NightlightOp::Set {
+                    let kelvin = args[0].words()[0] as i64;
+                    let over_ms = (args[1].words()[0] as i64).max(0) as u64;
+                    sched.nightlight.set(kelvin, over_ms);
+                } else {
+                    sched.nightlight.off();
+                }
+                sched.nightlight.changes()
+            };
+            write_nightlight(h, changes);
+            Ok(words::owned_unit())
         }
     }
 }
