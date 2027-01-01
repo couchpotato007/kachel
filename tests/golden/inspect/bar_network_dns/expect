@@ -1,0 +1,16 @@
+# The servers of the connection are read when the details open: the field holds both families, in their order (#325, the form
+# keeps what NetworkManager has). Nothing is wrong, so there is no fault line and no problem.
+step:shown #network-dns-field props.text = "9.9.9.9, 1.1.1.1"
+step:shown #network-dns-fault . = absent
+step:shown #network-dns-problem . = absent
+step:shown #network-dns-reason . = absent
+step:shown #network-dns-only-label props.text = "Only these"
+# A typed server is kept while the profile is read again after the save; the note says that it takes effect at the next connect.
+step:good_tree #network-dns-field props.text = "9.9.9.9, 1.1.1.1,8.8.8.8"
+step:good_tree #network-dns-note props.text = "Takes effect at the next connect"
+# "Only these" is on the button's label when it is set.
+step:only_tree #network-dns-only-label props.text = "* Only these"
+# A server that is wrong shows its fault while typing, and Save refuses it with the same line; the note is gone.
+step:bad_tree #network-dns-fault props.text = "IPv4 DNS server 4: 999.1.1.1 is not an IPv4 address"
+step:bad_done_tree #network-dns-problem props.text = "IPv4 DNS server 4: 999.1.1.1 is not an IPv4 address"
+step:bad_done_tree #network-dns-note . = absent

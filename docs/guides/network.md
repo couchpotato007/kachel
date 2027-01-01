@@ -212,10 +212,101 @@ connected yet are undone (their new connection is deleted), and the open actions
 belong to the program before the reload, and a callback that printed would print in the wrong place. Its limit: a join whose
 `AddAndActivateConnection` was not answered when the reload came cannot be undone, since its connection's path is not known yet.
 
+## Addresses, DNS and routes
+
+A saved connection is read as a `Profile` and written back as a whole. `profile_on(adapter)` gives the settings path of the
+connection that is active on an adapter (`""` without one). `read_profile(id, cb)` reads one: `id` is its settings path,
+`cb` gets `Ok(profile)` or a `Problem`. A profile has `ipv4` and `ipv6`, each an `Ip` with `method` (`Automatic`, `DhcpOnly`
+for IPv6, `Manual`, `LinkLocal`, `Shared`, `Off`, `Ignored` for IPv6, or `OtherMethod(text)` for a method this package does not
+know), `addresses` (`Address` with `address` and `prefix`), `gateway` (`""` for none), `dns`, `search`, `routes` (`Route` with
+`dest`, `prefix`, `next_hop` and `metric`), `ignore_auto_dns` and `ignore_auto_routes`. `mtu` is `None` for a connection type
+without one, and `0` is automatic. `access` says what may change: `MayChange`, `AsksAdmin` (an administrator's password is
+asked for at the save), or `ReadOnly(reason)`, with the reason as one line, for a connection that only an administrator may
+change or that another program made.
+
+`check_profile(p)` gives the faults of a profile as a list of `Fault`s, without any call. `field` is a stable name (`ipv4.dns.2`,
+`ipv6.addresses.1`, `ipv4.gateway`, `mtu`); `text` is one line that names the field in words, such as "IPv4 DNS server 2: 1.2.3
+is not an IPv4 address". Address texts are read by `address_from(text)` (`192.168.1.5/24`, `192.168.1.5 255.255.255.0`, `fd00::5/64`)
+and written by `address_to(a)`.
+
+`save_profile(p, cb)` writes the profile. The callback is called once. It gives `Err` without a call to NetworkManager when:
+
+- the profile is `ReadOnly` (`NotAllowed`, with the reason as the text);
+- `check_profile` has a fault (`Invalid`, with the first fault's text);
+- the connection was changed by another program since it was read (`Changed`: "another program changed the connection
+  meanwhile"). Read the profile again and save the new values again;
+- NetworkManager is not running or `start` was not called (`Missing`), or it leaves during the save;
+- a save of the same connection is still open (`Canceled`, at once).
+
+Otherwise the profile is written and the callback gets `Ok`. Nothing is written when nothing of the profile differs from the
+connection. A save that has ended writes nothing, even when NetworkManager's answer comes late.
+
+What is written: the fields this package knows (addresses, gateway, DNS servers, search domains, routes, the two "ignore
+automatic" flags, the method and the MTU). Everything else stays as NetworkManager gave it: an unknown key in `ipv4` or `ipv6`,
+a setting this package does not know, a route's `table` or an address's `label`. An address or route that was there keeps its
+other entries, as long as its address and prefix (or its destination, prefix and next hop) stay the same. A DNS server or a
+search domain that the profile had is not checked again by its syntax, so a server that NetworkManager accepts is kept.
+
+NetworkManager writes the old fields (`addresses`, `routes`, `dns`) next to the new ones (`address-data`, `route-data`,
+`dns-data`), and takes the old ones when both come. This package writes only the new ones. DNS servers in `dns-data` need
+NetworkManager 1.42 or newer. An older NetworkManager sends only `dns`: when the profile has no DNS list, that old `dns` field
+is kept when only another field changes, so a change of the MTU does not lose the servers.
+
+A change takes effect at the next connect of the connection: `save_profile` does not change a running connection, and this
+package does not apply it (see "What it does not do").
+
+```kachel check
+import "kachel/network"
+import "std/array"
+
+fn on_read(r: Result[network.Profile, network.Problem])
+  match r
+    Ok(p) => add_server(p)
+    Err(e) => print("cannot read: {e.text}")
+  end
+end
+
+fn on_saved(r: Result[(), network.Problem])
+  match r
+    Ok(_) => print("saved: it takes effect at the next connect")
+    Err(e) => print("not saved: {e.text}")
+  end
+end
+
+fn add_server(p: network.Profile)
+  let next = {p with ipv4 = {p.ipv4 with dns = array.concat(p.ipv4.dns, ["9.9.9.9"])}}
+  for f in network.check_profile(next) do
+    print("{f.field}: {f.text}")
+  end
+  network.save_profile(next, fn(r) on_saved(r) end)
+end
+
+pub fn main()
+  network.start()
+  for a in network.adapters() do
+    let id = network.profile_on(a.id)
+    if id != "" then
+      network.read_profile(id, fn(r) on_read(r) end)
+    end
+  end
+end
+```
+
+**Without `--headless` this program really writes the DNS servers of the active connection of every adapter (a new server is
+added to the list, it is not replaced).** It takes effect at the next connect of that connection.
+
+The bar's network page shows the DNS servers of the active connection in the details of a connected adapter, with "Only these"
+and Save (both families: an entry that the profile has in IPv4 stays in IPv4, a new one with a colon goes to IPv6).
+
 ## What it does not do
 
 - It does not ask for a password by itself: NetworkManager asks its secret agent, and only a program with `on_question` answers
   (see "Questions for a password"). It stores no password: NetworkManager does.
+- It does not apply a saved connection's change to a running connection: it takes effect at the next connect (#326 will add an
+  apply and an undo). Addresses, routes and the MTU are read and saved by `save_profile`, but the bar's page changes only the DNS
+  servers and "Only these".
+- It writes a saved connection only in these two ways: `save_profile` (see "Addresses, DNS and routes") and the flag that asks
+  for a secret in "Questions for a password". It never deletes a setting or a key that it does not know.
 - It does not join an enterprise network (802.1X with a user name) or a WEP network: they are `Unsupported`. A saved one connects
   as any other.
 - The length of a password is counted in characters, not bytes (the language has no byte length for strings): a multi-byte

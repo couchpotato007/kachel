@@ -149,6 +149,33 @@ NetworkManager.
 - **Tests and limits**: the tests use the fake NetworkManager of the golden cases and `kachel test`; no private bus is used for `kachel/network`. The old package
   `examples/bar/network/` is deleted; its run cases go on as `run/network_calls`, `_failures`, `_join`, `_join_refused`, `_link`, `_list` and `_stop`.
 
+## Built (#325)
+Status: proposed (decided by Claude, for review).
+- **A saved connection is a record.** `kachel/network` reads a connection's settings as `Profile` (addresses, gateway, DNS servers, search domains, routes,
+  the two "ignore automatic" flags, the method, the MTU) and writes the profile back as a whole with `save_profile`. The record never holds the raw settings;
+  `stamp` is made from the known fields and compared at the save, so a change of another program is not overwritten (`Changed`). `profile_on(adapter)` gives the
+  active connection's path. Files: `kachel/network/address.kl` (texts to addresses, the rules of `check_profile`, the refusals of a faulty profile) and
+  `kachel/network/profile.kl` (reading, the dictionary that is written, `save_profile`).
+- **What is written keeps what is not known.** The dictionary is the one of the save's own read, with only the known fields changed: every other setting, key and
+  type stays (an address's `label`, a route's `table`, an unknown setting). Facts this rests on (NetworkManager 1.48.0 source): `GetSettings` has no secrets and
+  `Update` replaces all settings, but keeps stored secrets when the argument has none; in `ipv4` and `ipv6` NM sends `addresses`/`address-data`, `routes`/`route-data`
+  and `dns`/`dns-data` twice, and when both come back NM takes the old ones, so the written dictionary has only the new fields (without this, every change is lost).
+  Before NM 1.42 only `dns` is sent: an old `dns` field is kept when the profile has no DNS list and only another field changes.
+- **A save that has ended writes nothing.** The callback runs once; a `GetSettings` answer that comes after the end (NM leaving, a reload) sends no `Update`.
+  Two saves of one connection at once: the second is `Canceled` at once. A save that changes nothing sends no `Update`.
+- **Access is a value.** `MayChange`, `AsksAdmin` (NM asks for an administrator's password itself) or `ReadOnly(reason)`: the permission `no`, or the external flag
+  (bit 8 of `Flags`, made by another program). Without an answer to `GetPermissions` the save is tried and NM decides.
+- **Faults are checked before anything is sent.** `check_profile` names a fault by a stable field (`ipv4.dns.2`, `mtu`) and a line of text. A DNS server or search
+  domain that the profile already had is not checked again by its syntax, so NM's own values are not refused while the form is open; a new one is.
+- **A change takes effect at the next connect.** `Update` does not change a running connection; this package does not apply it, and #326 adds the apply and the undo.
+- **The bar's details show a DNS line** for the active connection: servers and "Only these" (both families), Save, a fault under the field while typing, the note
+  "Takes effect at the next connect". The form holds its typed text while the profile is read again; the profile is read when the details open, after a save, and every
+  15 s while the details are open, where a new active connection is read and the form takes its servers (the typed text is kept otherwise).
+- **Tests**: package tests in `kachel/network` (`test` blocks), `crates/kachel-cli/tests/network.rs` (the argument of `Update`, each refusal, the ends of a save),
+  `network_agent.rs` on a private bus (`a_reload_during_a_save_sends_no_second_update_and_the_next_save_works`, `a_reload_after_a_save_keeps_the_package_working`),
+  goldens `run/network_profile` and `run/network_profile_refused` (both backends) and `inspect/bar_network_dns` (fake NM with the settings of one connection).
+  Not checked on real hardware: a real NM's answer to `Update`, and a connection with addresses and routes that NM has set by DHCP.
+
 ## Alternatives
 - **In Rust:** faster to start and hidden from the reader. Nothing in these services needs it, and a user could no longer read and copy them.
 - **Leaving them in the example:** each shell copies about 2700 lines and fixes the same faults again.
