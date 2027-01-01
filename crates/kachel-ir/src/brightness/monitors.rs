@@ -594,6 +594,7 @@ fn worse(a: External, b: External) -> External {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
 
     fn temp(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("kachel-monitors-{}-{name}", std::process::id()));
