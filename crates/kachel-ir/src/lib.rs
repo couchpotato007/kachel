@@ -29,6 +29,7 @@ mod picture;
 mod proc;
 pub mod pulse;
 pub mod services;
+mod shared_ty;
 mod shell;
 pub mod signal;
 mod signature;
@@ -77,19 +78,21 @@ pub use kachel_rt::{fingerprint, holds_closure, reach, Owned, Reach};
 pub use kachel_sema::{Builtin, JsonEnum, JsonSchema, JsonShape, Ty};
 pub use kachel_std::Native;
 pub use kachel_syntax::ast::BinOp;
-pub use lower::lower;
+pub use lower::{lower, lower_for_run};
 pub use memory::release_startup_memory;
 pub use mono::{
     body_lines, body_lines_with, closed_type_args, monomorphize, monomorphize_all_lets, referenced_instances, Instance,
     MonoProgram, RefusalKind, MONO_COMPONENT_BASE,
 };
 pub use niri::{parse_fake_niri, FakeFile, FakeNiri, Happening, Scripted};
+pub use shared_ty::SharedTy;
 pub use shell::{Anchor, SurfaceEvent, SurfaceRequest};
 pub use signal::NodeId;
 pub use signature::{builtin_signature, native_type_args, native_type_tys, runs_on_words};
 pub use watch::FileWatch;
 pub use wgsl::{
-    attach_shader_functions, generate as generate_wgsl, lower_with_shaders, CheckedShaders, Refusal, ShaderFunction,
+    attach_and_lower, attach_shader_functions, generate as generate_wgsl, lower_with_shaders, CheckedShaders, Refusal,
+    ShaderFunction,
 };
 pub use words::{builtin_of_word, install_enum_defs};
 pub use words::{
@@ -315,7 +318,7 @@ pub struct Function {
 
 #[derive(Debug, Clone)]
 pub struct Expr {
-    pub ty: Ty,
+    pub ty: SharedTy,
     pub span: Span,
     pub kind: ExprKind,
 }

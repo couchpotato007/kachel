@@ -18,13 +18,14 @@ use crate::{
 use crate::{ShaderCall, TypeUse};
 use kachel_diag::{span_of, Diagnostic, Edit, Fix, Label, Severity};
 use kachel_shader::{ParamTy, Use};
+use kachel_std::Native;
 use kachel_syntax::ast::*;
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// Where a label or a fix edit is: a file of the package being checked, or a file of an imported
 /// package (`Other(package index, file index)`).
@@ -235,16 +236,16 @@ pub(crate) struct PackageIn<'a> {
     pub syntax_errors: bool,
     pub node_count: usize,
     /// Per file, its imports in source order.
-    pub imports: Vec<Vec<ImportIn>>,
-    /// Per package index, its export (`None` for packages that are not checked).
-    pub exports: &'a [Option<Arc<Export>>],
+    pub imports: &'a [Vec<ImportIn>],
+    /// Per package index, its export, once the package is checked.
+    pub exports: &'a [OnceLock<Arc<Export>>],
     /// The index in `exports` of the prelude, whose enums and variants every package sees (SPEC 8).
     pub prelude: Option<usize>,
     /// The functions with vector forms (ADR 0084, #190), each with the index in `exports` of its package.
     pub vector_forms: &'a [(usize, &'static kachel_std::VectorForms)],
     /// The global id of the package's first item.
     pub base: usize,
-    pub intrinsics: &'a [IntrinsicIn],
+    pub intrinsics: &'a [(IntrinsicIn, Native)],
     /// The shader files of the analysis, and the project root they are relative to, with its display path (ADR 0079).
     pub shaders: &'a RefCell<ShaderFiles>,
     /// The pictures of the analysis, read and decoded for `Image(PATH)` (M7, ADR 0079, #175).
@@ -253,6 +254,8 @@ pub(crate) struct PackageIn<'a> {
     pub fonts: &'a RefCell<FontFiles>,
     pub shader_root: &'a Path,
     pub shader_root_display: &'a str,
+    /// Whether the type texts of the queries and the annotations of `kachel annotate` are made.
+    pub queries: bool,
 }
 
 /// The output of the checker for one package.
@@ -820,7 +823,7 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
         effect_items: std::collections::HashSet::new(),
         top: HashMap::new(),
         local: HashMap::new(),
-        imports: input.imports.clone(),
+        imports: input.imports.to_vec(),
         exports: input.exports,
         shared: HashMap::new(),
         intrinsics: input.intrinsics,
@@ -872,7 +875,7 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
         offer_calls: Vec::new(),
         offer_names: HashSet::new(),
     };
-    let schemes: Vec<Scheme> = input.intrinsics.iter().map(|i| c.intrinsic_scheme(&i.sig, &i.wheres)).collect();
+    let schemes: Vec<Scheme> = input.intrinsics.iter().map(|(i, _)| c.intrinsic_scheme(&i.sig, &i.wheres)).collect();
     c.intrinsic_schemes = schemes;
     c.collect_items();
     c.resolve_aliases();
@@ -909,10 +912,10 @@ pub(crate) fn check_package(input: &PackageIn) -> PackageOut {
     }
     let init_order: Vec<usize> = c.order_inits().into_iter().map(|i| input.base + i).collect();
     let types = c.types.iter().map(|t| t.as_ref().map_or(Ty::Unit, |t| unalias(&c.zonk(t)))).collect();
-    let annotations = c.annotations();
+    let annotations = if input.queries { c.annotations() } else { Vec::new() };
     let intrinsic_tys = c.intrinsic_schemes.iter().map(|s| c.zonk(&s.ty)).collect();
     let export = c.export();
-    let texts = c.texts(input.asts, &export.enums);
+    let texts = if input.queries { c.texts(input.asts, &export.enums) } else { Texts::default() };
     let filled = std::mem::take(&mut c.filled);
     let mut shader_calls = std::mem::take(&mut c.shader_calls);
     for call in shader_calls.values_mut() {
@@ -1321,10 +1324,10 @@ struct Checker<'a> {
     /// The imports of each file, in source order.
     imports: Vec<Vec<ImportIn>>,
     /// The exports of the packages checked before this one.
-    exports: &'a [Option<Arc<Export>>],
+    exports: &'a [OnceLock<Arc<Export>>],
     /// The instance of each shared (monomorphic) import, by global id.
     shared: HashMap<usize, Ty>,
-    intrinsics: &'a [IntrinsicIn],
+    intrinsics: &'a [(IntrinsicIn, Native)],
     /// The scheme of each intrinsic, in the order of `intrinsics`.
     intrinsic_schemes: Vec<Scheme>,
     /// Per item: the monomorphic type while its component is inferred (a function type, or the type
@@ -1471,7 +1474,7 @@ impl<'a> Checker<'a> {
                 }
             }
         }
-        for (k, intrinsic) in self.intrinsics.iter().enumerate() {
+        for (k, (intrinsic, _)) in self.intrinsics.iter().enumerate() {
             self.top.entry(intrinsic.name.clone()).or_insert(Top::Intrinsic(k));
         }
         for file in 0..self.imports.len() {
@@ -1802,7 +1805,7 @@ impl<'a> Checker<'a> {
     }
 
     fn prelude_export(&self) -> Option<&Export> {
-        self.prelude.and_then(|p| self.exports[p].as_deref())
+        self.prelude.and_then(|p| self.exports[p].get().map(|x| &**x))
     }
 
     /// The enum a name refers to in a type or a qualified variant: a package enum, else a prelude enum.
@@ -1890,7 +1893,7 @@ impl<'a> Checker<'a> {
         let Some(target) = import.target else {
             return Err(());
         };
-        let cands: Vec<(EnumExport, usize)> = match self.exports[target].as_ref() {
+        let cands: Vec<(EnumExport, usize)> = match self.exports[target].get() {
             Some(export) => {
                 export.enums.iter().filter_map(|e| e.variant(&name.name).map(|v| (e.clone(), v.tag))).collect()
             }
@@ -2024,7 +2027,7 @@ impl<'a> Checker<'a> {
         };
         let target = import.target?;
         let exports = self.exports;
-        let export = exports[target].as_ref()?;
+        let export = exports[target].get()?;
         if let Some(en) = export.enums.iter().find(|e| e.name == name.name).cloned() {
             if en.vis != Visibility::Pub {
                 self.not_pub_enum(&en, target, name);
@@ -2867,7 +2870,7 @@ impl<'a> Checker<'a> {
         };
         let target = import.target?;
         let exports = self.exports;
-        let export = exports[target].as_ref()?;
+        let export = exports[target].get()?;
         let named = export.names.get(&name.name).map(|n| (n.global, n.vis, n.scheme.clone()));
         let props = export.components.get(&name.name).cloned();
         let (Some((global, vis, scheme)), Some(props)) = (named, props) else {
@@ -3833,7 +3836,7 @@ impl<'a> Checker<'a> {
                     self.item_use(index)
                 }
                 Some(Top::Intrinsic(k)) => {
-                    self.res[id.0 as usize] = Some(Res::Item(self.intrinsics[k].global));
+                    self.res[id.0 as usize] = Some(Res::Item(self.intrinsics[k].0.global));
                     self.error(
                         "E0203",
                         format!("cannot assign to `{}`, which is not a var", name.name),
@@ -3906,7 +3909,7 @@ impl<'a> Checker<'a> {
         let ty = self.member(target, base, name);
         let ExprKind::Name(package) = &base.kind else { unreachable!("a package is a name") };
         let import = self.imports[self.cur_file].iter().find(|i| i.name == *package).and_then(|i| i.target);
-        let Some((at, item)) = import.and_then(|t| Some((t, self.exports[t].as_ref()?.names.get(&name.name)?))) else {
+        let Some((at, item)) = import.and_then(|t| Some((t, self.exports[t].get()?.names.get(&name.name)?))) else {
             return ty;
         };
         let declared = Mark {
@@ -4170,11 +4173,11 @@ impl<'a> Checker<'a> {
                 return self.item_use(index);
             }
             Some(Top::Intrinsic(k)) => {
-                self.res[e.id.0 as usize] = Some(Res::Item(self.intrinsics[k].global));
-                if self.intrinsics[k].decode {
+                self.res[e.id.0 as usize] = Some(Res::Item(self.intrinsics[k].0.global));
+                if self.intrinsics[k].0.decode {
                     self.decode_use(e);
                 }
-                if self.intrinsics[k].offer {
+                if self.intrinsics[k].0.offer {
                     self.offer_use(e);
                 }
                 let scheme = self.intrinsic_schemes[k].clone();
@@ -4298,7 +4301,7 @@ impl<'a> Checker<'a> {
     /// The name of an import of the current file whose package has a `pub` item called `name`.
     fn pub_import_of(&self, name: &str) -> Option<String> {
         self.imports[self.cur_file].iter().find_map(|imp| {
-            let export = self.exports.get(imp.target?)?.as_ref()?;
+            let export = self.exports.get(imp.target?)?.get()?;
             let named = export.names.get(name)?;
             (named.vis == Visibility::Pub).then(|| imp.name.clone())
         })
@@ -4359,7 +4362,7 @@ impl<'a> Checker<'a> {
             // The import did not resolve; that error is reported where the import is.
             return self.fresh();
         };
-        let Some(export) = self.exports[target].as_ref() else {
+        let Some(export) = self.exports[target].get() else {
             return self.fresh();
         };
         let Some(named) = export.names.get(&name.name) else {
@@ -4732,7 +4735,7 @@ impl<'a> Checker<'a> {
             let found = self
                 .exports
                 .get(target)
-                .and_then(|x| x.as_ref())
+                .and_then(OnceLock::get)
                 .is_some_and(|x| x.enums.iter().any(|e| e.global == id));
             if found {
                 return format!("{}.{name}", imp.name);
@@ -6395,7 +6398,7 @@ impl<'a> Checker<'a> {
     fn vector_item(&self, global: usize) -> Option<(usize, &'static kachel_std::VectorForms)> {
         self.vector_forms.iter().copied().find(|&(pkg, form)| {
             self.exports[pkg]
-                .as_ref()
+                .get()
                 .is_some_and(|export| export.names.get(form.name).is_some_and(|n| n.global == global))
         })
     }
@@ -6419,7 +6422,7 @@ impl<'a> Checker<'a> {
     fn vector_form_ty(&mut self, pkg: usize, form: &kachel_std::VectorForms, n: u8) -> Option<(usize, Ty)> {
         let name = form.forms.get(usize::from(n).checked_sub(2)?)?;
         let (global, scheme) = {
-            let named = self.exports[pkg].as_ref()?.names.get(*name)?;
+            let named = self.exports[pkg].get()?.names.get(*name)?;
             (named.global, named.scheme.clone())
         };
         Some((global, self.instantiate_foreign(&scheme)))
@@ -7580,11 +7583,9 @@ impl<'a> Checker<'a> {
     /// the parameters. The enum is an own enum of the package or one of an imported package.
     /// The export of the enum `id` (its global id): an enum of this package or of an imported one.
     fn enum_export(&self, id: usize) -> Option<EnumExport> {
-        self.own_enums
-            .iter()
-            .find(|e| e.global == id)
-            .cloned()
-            .or_else(|| self.exports.iter().flatten().flat_map(|x| x.enums.iter()).find(|e| e.global == id).cloned())
+        self.own_enums.iter().find(|e| e.global == id).cloned().or_else(|| {
+            self.exports.iter().filter_map(OnceLock::get).flat_map(|x| x.enums.iter()).find(|e| e.global == id).cloned()
+        })
     }
 
     /// The checks of `json.decode` calls, once inference of the package is done (ADR 0020): the type each call
@@ -7857,11 +7858,9 @@ impl<'a> Checker<'a> {
     }
 
     fn enum_payloads(&self, id: usize) -> Option<(Vec<u32>, Vec<Vec<Ty>>)> {
-        let en = self
-            .own_enums
-            .iter()
-            .find(|e| e.global == id)
-            .or_else(|| self.exports.iter().flatten().flat_map(|x| x.enums.iter()).find(|e| e.global == id))?;
+        let en = self.own_enums.iter().find(|e| e.global == id).or_else(|| {
+            self.exports.iter().filter_map(OnceLock::get).flat_map(|x| x.enums.iter()).find(|e| e.global == id)
+        })?;
         let params = en.variants.first().map(|v| v.scheme.vars.iter().map(|(p, _)| *p).collect()).unwrap_or_default();
         let payloads = en
             .variants
@@ -8277,7 +8276,7 @@ impl<'a> Checker<'a> {
         match loc {
             Loc::Own(f) => (&files[f].display, &files[f].text),
             Loc::Other(p, f) => {
-                let export: &'a Export = self.exports[p].as_ref().expect("an imported package is exported");
+                let export: &'a Export = self.exports[p].get().expect("an imported package is exported");
                 (&export.files[f].display, &export.files[f].text)
             }
         }
@@ -8343,7 +8342,7 @@ impl<'a> Checker<'a> {
 
     /// Whether the parser skipped `name` in a package that the current file imports.
     fn import_skips(&self, name: &str) -> bool {
-        let mut exports = self.imports[self.cur_file].iter().filter_map(|i| self.exports[i.target?].as_ref());
+        let mut exports = self.imports[self.cur_file].iter().filter_map(|i| self.exports[i.target?].get());
         exports.any(|export| export.skipped.contains(name))
     }
 
@@ -8392,7 +8391,7 @@ impl<'a> Checker<'a> {
             );
         }
         // Only the public intrinsics are exported; the others are helpers of their own package (M1 ticket #13).
-        for (k, intrinsic) in self.intrinsics.iter().enumerate().filter(|(_, i)| i.public) {
+        for (k, (intrinsic, _)) in self.intrinsics.iter().enumerate().filter(|(_, (i, _))| i.public) {
             names.entry(intrinsic.name.clone()).or_insert(Named {
                 global: intrinsic.global,
                 vis: Visibility::Pub,

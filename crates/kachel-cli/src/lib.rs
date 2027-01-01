@@ -11,12 +11,13 @@ use kachel_diag::{
     report_to_json, report_to_text, span_of, to_json_line, Diagnostic, Edit, Label, Pos, Report, Severity, Span,
 };
 use kachel_ir::{
-    lower, parse_fake_niri, run, Clock, Fake, FakeDbus, FakeFs, FakeNiri, FnId, Panic, Program, Runtime, ServiceFakes,
+    lower, lower_for_run, parse_fake_niri, run, Clock, Fake, FakeDbus, FakeFs, FakeNiri, FnId, Panic, Program, Runtime,
+    ServiceFakes,
 };
 use kachel_sema::complete::Completion;
 use kachel_sema::query::{self, Definition, FileRef, Query, Reference, Symbol, TypeAt};
 use kachel_sema::rename::RenameEdit;
-use kachel_sema::{analyze_again, analyze_std, analyze_with, Analysis, Arg, Overlay, Policy};
+use kachel_sema::{analyze_again, analyze_std, Analysis, Arg, Cache, Overlay, Policy};
 use kachel_ui::{Carry, Check, Headless, NoDisplay, Render, RenderSettings, Shell, SurfaceBackend, SurfaceView};
 use kachel_wayland::{BackendError, WaylandBackend};
 pub use lock_cmd::{lock_on_display, supervise, ChildMode};
@@ -108,10 +109,20 @@ fn font_policy(headless: bool, snapshot: bool, fakes: bool) -> Policy {
     }
 }
 
-/// Analyses the paths. An I/O error ends the command with exit code 1.
+/// Analyses the paths, without what only queries read. An I/O error ends the command with exit code 1.
 fn analyse(paths: &[&str], report: &mut Report, fonts: Policy) -> Result<Analysis, ExitCode> {
+    analyse_keeping(paths, report, fonts, &mut Cache::without_queries())
+}
+
+/// `analyse` that makes what `cache` says.
+fn analyse_keeping(
+    paths: &[&str],
+    report: &mut Report,
+    fonts: Policy,
+    cache: &mut Cache,
+) -> Result<Analysis, ExitCode> {
     let args = arguments(paths, report);
-    match analyze_with(&args, fonts) {
+    match analyze_again(&args, fonts, &Overlay::default(), cache) {
         Ok(analysis) => Ok(analysis),
         Err(e) => {
             eprintln!("error[E0023]: cannot read a project directory: {e}");
@@ -122,30 +133,44 @@ fn analyse(paths: &[&str], report: &mut Report, fonts: Policy) -> Result<Analysi
 
 /// The analysis of the program at `path` as `kachel run` and `kachel lock DIR` take it: the checker's diagnostics, the
 /// shader step and the count of files (ADR 0083). Its errors are in `report`; an I/O error ends the command.
-pub(crate) fn analyse_program(path: &str, report: &mut Report, fonts: Policy) -> Result<Analysis, ExitCode> {
+pub(crate) fn analyse_program(path: &str, report: &mut Report, fonts: Policy) -> Result<Analysed, ExitCode> {
     let mut analysis = analyse(&[path], report, fonts)?;
-    finish_report(&mut analysis, report);
-    Ok(analysis)
+    let lowered = finish_report(&mut analysis, report);
+    Ok(Analysed { analysis, lowered })
+}
+
+/// An analysis to be run, and its program if the shader step has lowered it already (#337).
+pub(crate) struct Analysed {
+    pub(crate) analysis: Analysis,
+    pub(crate) lowered: Option<Program>,
+}
+
+impl Analysed {
+    /// The program, as a run needs it.
+    pub(crate) fn program(&mut self) -> Program {
+        self.lowered.take().unwrap_or_else(|| lower_for_run(&self.analysis))
+    }
 }
 
 /// The diagnostics of an analysis as every command reports them: the checker's, then the refusals of its shaders. The
-/// language server (#203) gives the same report as `kachel check`.
-pub(crate) fn finish_report(analysis: &mut Analysis, report: &mut Report) {
+/// language server (#203) gives the same report as `kachel check`. The result is that of `shader_step`.
+pub(crate) fn finish_report(analysis: &mut Analysis, report: &mut Report) -> Option<Program> {
     report.diagnostics.extend(std::mem::take(&mut analysis.diagnostics));
-    shader_step(analysis, report);
+    let lowered = shader_step(analysis, report);
     report.files_checked = analysis.files_checked;
+    lowered
 }
 
 /// The shared step of every command (ADR 0083, M8-07): the shader functions of the analysed program become WGSL shaders,
-/// or their refusals are reported as errors.
-fn shader_step(analysis: &mut Analysis, report: &mut Report) {
+/// or their refusals are reported as errors. The result is the program of a run, if it was lowered for that.
+fn shader_step(analysis: &mut Analysis, report: &mut Report) -> Option<Program> {
     // A program with errors is not lowered: its names may not resolve (ADR 0083). Its errors are reported.
     if report.has_errors() {
-        return;
+        return None;
     }
-    for r in kachel_ir::attach_shader_functions(analysis) {
-        report.diagnostics.push(refusal_diagnostic(&r));
-    }
+    let (refusals, lowered) = kachel_ir::attach_and_lower(analysis);
+    report.diagnostics.extend(refusals.iter().map(refusal_diagnostic));
+    lowered
 }
 
 /// The diagnostic of a refusal of a shader function (one function for every command): the code, the message
@@ -239,9 +264,9 @@ fn run_command(args: RunArgs) -> ExitCode {
     }
 
     let mut report = Report { diagnostics: Vec::new(), files_checked: 0 };
-    let analysis =
+    let analysed =
         match analyse_program(path, &mut report, font_policy(headless, snapshot.is_some(), !fake_args.is_empty())) {
-            Ok(analysis) => analysis,
+            Ok(analysed) => analysed,
             Err(code) => return code,
         };
     if report.has_errors() {
@@ -284,13 +309,13 @@ fn run_command(args: RunArgs) -> ExitCode {
         pulse: None,
         checked: RefCell::new(None),
     };
-    execute_run(analysis, report, run, backend, snapshot_dir)
+    execute_run(analysed, report, run, backend, snapshot_dir)
 }
 
 /// Runs an analysed program with its options: its fakes, its backend, and the exit code of its end. The end of `kachel run` and
 /// of `kachel lock` (ADR 0117): the program is lowered and run, and the report of its panics is printed.
 fn execute_run(
-    analysis: Analysis,
+    mut analysed: Analysed,
     mut report: Report,
     run: ShellRun,
     backend: Backend,
@@ -314,8 +339,8 @@ fn execute_run(
     // A program without a shell runs `main` alone under `both` (ADR 0040): the flags of a shell run mean nothing for it.
     let shell_flags = headless || !matches!(run.snapshot, Snapshot::None) || !run.fake_args.is_empty();
     let outcome = on_stack(render_stack(backend), move || {
-        let program = lower(&analysis);
-        run.checked.replace(Some(analysis));
+        let program = analysed.program();
+        run.checked.replace(Some(analysed.analysis));
         let main = program.main?;
         if backend == Backend::Both {
             if program.is_shell() {
@@ -770,7 +795,8 @@ fn shell_side(path: &str, fake_args: &[String], real: &[String], json: bool, bac
 fn lower_path(path: &str, fonts: Policy) -> Result<Program, Box<Diagnostic>> {
     let mut report = Report { diagnostics: Vec::new(), files_checked: 0 };
     let args = arguments(&[path], &mut report);
-    let mut analysis = analyze_with(&args, fonts).map_err(|e| Box::new(driver_error("E0001", e.to_string(), path)))?;
+    let mut analysis = analyze_again(&args, fonts, &Overlay::default(), &mut Cache::without_queries())
+        .map_err(|e| Box::new(driver_error("E0001", e.to_string(), path)))?;
     // The shader functions are made shaders here too (ADR 0083, M8-07): a refused one stops the run.
     kachel_ir::lower_with_shaders(&mut analysis, &mut Default::default())
         .map_err(|refusals| Box::new(refusal_diagnostic(&refusals[0])))
@@ -969,7 +995,7 @@ fn project_root(path: &str) -> PathBuf {
 }
 
 /// What the check of a reload keeps for the next one (ADR 0097): the checked packages and the checked shader functions.
-type Checked = (kachel_sema::Cache, kachel_ir::CheckedShaders);
+type Checked = (Cache, kachel_ir::CheckedShaders);
 
 /// The check of a project on a hot reload (ADR 0034): the analysis of `kachel run`, and the program when it has no errors
 /// and a `main`. Its report holds the diagnostics of the check. `kept` holds the checked packages from one reload to the
@@ -1041,7 +1067,7 @@ fn run_shell<B: SurfaceBackend>(
     // The compiled code lives across the generations (ADR 0053, point 5): a reload compiles only what the cache lacks.
     let mut cache = kachel_jit::JitCache::default();
     // Empty until the first reload, so a shell that is never edited does not pay for it (ADR 0097).
-    let checked = Rc::new(RefCell::new(Checked::default()));
+    let checked = Rc::new(RefCell::new((Cache::without_queries(), Default::default())));
     loop {
         let main = program.main.expect("a checked program has a main");
         let old = replaced.take();
@@ -2732,13 +2758,12 @@ fn annotate(args: AnnotateArgs) -> ExitCode {
     let path = args.path.as_str();
 
     let mut report = Report { diagnostics: Vec::new(), files_checked: 0 };
-    let mut analysis = match analyse(&[path], &mut report, Policy::Machine) {
+    // The annotations are among what only queries read, so this analysis makes them.
+    let mut analysis = match analyse_keeping(&[path], &mut report, Policy::Machine, &mut Cache::default()) {
         Ok(analysis) => analysis,
         Err(code) => return code,
     };
-    report.diagnostics.extend(std::mem::take(&mut analysis.diagnostics));
-    shader_step(&mut analysis, &mut report);
-    report.files_checked = analysis.files_checked;
+    finish_report(&mut analysis, &mut report);
     if report.has_errors() {
         print_report(&report, json);
         return ExitCode::from(1);
@@ -2909,7 +2934,7 @@ fn query_command(args: QueryArgs) -> ExitCode {
 
 /// The analysis of the project under `root`, with its diagnostics left out. An I/O error ends the command.
 fn project(root: &Path) -> Result<Analysis, ExitCode> {
-    match analyze_with(&[Arg { display: String::new(), path: root.to_path_buf() }], Policy::Machine) {
+    match kachel_sema::analyze(&[Arg { display: String::new(), path: root.to_path_buf() }]) {
         Ok(analysis) => Ok(analysis),
         Err(e) => {
             eprintln!("error[E0023]: cannot read a project directory: {e}");
