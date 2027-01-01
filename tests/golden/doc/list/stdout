@@ -32,3 +32,4 @@ std/re                Regular expressions in the dialect of the Rust `regex` cra
 std/result            Functions on the prelude's `Result`.
 std/str               Functions on strings.
 std/time              The current time and its formatting.
+The feature guides: `kachel doc guides` lists them, `kachel doc guide NAME` prints one, such as `kachel doc guide language`.

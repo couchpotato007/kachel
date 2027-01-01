@@ -1,3 +1,4 @@
+language       The compact reference for Kachel: what the compiler accepts today.
 styles         The look of an element: named properties for layout and text, and a stack of paints for its box.
 theming        One place for the colors of a shell: chosen by the user, computed from a wallpaper, gliding when they change, remembered.
 widgets        Add a widget that somebody else wrote to your shell: copy its package into the project, import it, and place its component.

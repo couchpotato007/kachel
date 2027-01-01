@@ -3189,9 +3189,17 @@ fn doc_command(args: DocArgs) -> ExitCode {
     }
 }
 
+/// A guide's text without the HTML comment that may start it (`docs/LANGUAGE.md` has one): the title line comes first.
+fn without_top_comment(text: &str) -> &str {
+    match text.strip_prefix("<!--") {
+        Some(rest) => rest.split_once("-->").map_or(text, |(_, after)| after.trim_start_matches('\n')),
+        None => text,
+    }
+}
+
 /// The first paragraph after the `# Title` line of a guide, as one sentence (see `summary_of`).
 fn guide_summary(text: &str) -> String {
-    let body = text.split_once('\n').map_or("", |(_, rest)| rest);
+    let body = without_top_comment(text).split_once('\n').map_or("", |(_, rest)| rest);
     let paragraph = body.trim_start().split("\n\n").next().unwrap_or("");
     summary_of(paragraph)
 }
@@ -3230,6 +3238,7 @@ struct GuideText<'a> {
 fn guide_show(name: &str, json: bool) -> ExitCode {
     match guides::GUIDES.iter().find(|(guide, _)| *guide == name) {
         Some((guide, text)) => {
+            let text = without_top_comment(text);
             let answer = GuideText { name: guide, summary: guide_summary(text), text };
             print_answer(&answer, json, |a| a.text.to_string())
         }
@@ -3285,7 +3294,9 @@ fn doc_list(json: bool) -> ExitCode {
     packages.sort_by(|a, b| a.name.cmp(&b.name));
     let width = packages.iter().map(|p| p.name.len()).max().unwrap_or(0) + 2;
     print_answer(&PackageList { packages }, json, |out| {
-        out.packages.iter().map(|p| format!("{:<width$}{}\n", p.name, p.summary)).collect()
+        let mut text: String = out.packages.iter().map(|p| format!("{:<width$}{}\n", p.name, p.summary)).collect();
+        text.push_str("The feature guides: `kachel doc guides` lists them, `kachel doc guide NAME` prints one, such as `kachel doc guide language`.\n");
+        text
     })
 }
 
