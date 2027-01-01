@@ -133,6 +133,22 @@ NetworkManager.
 - **The bar decides in one place (decided by Claude, for review).** The allowing is wanted while the Bluetooth page is open and the chosen adapter is visible, or a pairing from outside
   is shown; a change of that value calls `allow_pairing`, once more at a start. A program that lets devices find it uses `set_visible` and `allow_pairing` both.
 
+## Built (#323)
+- **The network page lists the adapters.** With two or more adapters (wired ones included, even unplugged) the page has a line per adapter; a click chooses it, and the
+  networks, join, connect, disconnect, cancel and scan act on it through the `_on` forms. Nothing chosen means the first Wi-Fi adapter. A cable can be chosen: its page shows
+  the details and Disconnect. Details are a row for the chosen connected adapter, closed at first, last in the page. With one adapter there are no lines;
+  without a Wi-Fi adapter the details are those of the first connected one. An adapter gets its line once its name is read.
+- **One open action per adapter or VPN.** A new action ends the open one of its adapter only (a join that is not connected is undone). `cancel_join_on` ends only a join.
+  Callbacks of ended calls run after the new action has registered its call, so a callback that starts an action loses nothing.
+- **Reload: `start` drops the open calls without running their callbacks**, and undoes the joins that are not connected; the limit: a join whose answer was not
+  there when the reload came cannot be undone, since its connection path is not known.
+- **New refusals are values of `Kind`, not diagnostic codes**, as in #320: `Missing`, `NoAdapter`, `NotFound`, `Password`, `Unsupported`, `Canceled`, plus the
+  sorted `NotAllowed`, `TimedOut`, `Refused`. Their text is given by `Problem.text`.
+- **`scan` has no callback**: a refusal has nothing to show.
+- **The bar's issue is shown on its adapter only**; a VPN's issue always.
+- **Tests and limits**: the tests use the fake NetworkManager of the golden cases and `kachel test`; no private bus is used for `kachel/network`. The old package
+  `examples/bar/network/` stays until its old goldens are moved (a later ticket).
+
 ## Alternatives
 - **In Rust:** faster to start and hidden from the reader. Nothing in these services needs it, and a user could no longer read and copy them.
 - **Leaving them in the example:** each shell copies about 2700 lines and fixes the same faults again.

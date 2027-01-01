@@ -3,7 +3,7 @@ import "kachel/brightness"
 import "kachel/niri"
 import "kachel/notifications"
 import "kachel/bluetooth"
-import "network"
+import "kachel/network"
 import "kachel/power"
 import "session"
 import "stages"
@@ -84,6 +84,10 @@ state bluetooth_type_problem: string = ""
 -- The text below the row `network_note_name` (a join refused here, or a network that is not supported) (#303).
 state network_note_name: string = ""
 state network_note: string = ""
+-- The adapter whose networks the page shows: the id of its line's click ("" for the first Wi-Fi adapter, #323).
+state network_chosen: string = ""
+-- Whether the details of the chosen adapter are open (closed at first, #323).
+state network_details: bool = false
 
 --- The password line of a network closes, and the password goes with it (#303).
 fn network_password_close()
@@ -234,6 +238,8 @@ fn control_go(page: string)
   control_ask = ""
   control_problem = ""
   network_more = ""
+  network_chosen = ""
+  network_details = false
   if page != "bluetooth" then bluetooth_leave() end
   bluetooth_more = ""
   control_page = page
@@ -248,7 +254,10 @@ end
 --- of it has started.
 fn network_scan_tick(n: int)
   if control_page == "network" and network_scan_n == n then
-    network.scan()
+    match network_chosen_adapter()
+      Some(a) => if a.wifi then network.scan_on(a.id) end
+      None => ()
+    end
     time.after(network_scan_every, fn() network_scan_tick(n) end)
   end
 end
@@ -1030,7 +1039,7 @@ fn network_toggle_wifi()
   control_clear_ask()
   control_problem = ""
   if not network.wifi_blocked() then
-    network.set_wifi(not network.wifi_on(), control_result)
+    network.set_wifi(not network.wifi_on(), network_result)
   end
 end
 
@@ -1047,7 +1056,7 @@ fn network_pick(n: network.Network)
   network_password_close()
   if network_password_problem_any() then network.cancel_join() end
   if n.known and not n.connected and not n.joining then
-    network.connect(n.name, control_result)
+    network.connect_on(network_chosen_id(), n.name, network_result)
   elseif not n.known and not n.joining and not n.connected then
     network_more = ""
     if not n.supported then
@@ -1069,10 +1078,29 @@ fn network_more_toggle(name: string)
   network_more = if network_more == name then "" else name end
 end
 
+--- Whether a network problem is a wrong or missing password (#303, #323: the kind `Password`).
+fn is_password(p: network.Problem): bool
+  match p.kind
+    network.Password => true
+    _ => false
+  end
+end
+
+--- The answer of a network action for the panel: its text; a cancelled action (another one ended it) shows nothing (#323).
+fn network_result(r: Result[(), network.Problem])
+  match r
+    Ok(_) => control_result(Ok(()))
+    Err(p) => match p.kind
+      network.Canceled => ()
+      _ => control_result(Err(p.text))
+    end
+  end
+end
+
 --- Whether the failure of the last action is one with a password: its line opens again (#303).
 fn network_password_problem_any(): bool
-  match network.problem()
-    Some(p) => p.password
+  match network_issue_here()
+    Some(i) => is_password(i.problem)
     None => false
   end
 end
@@ -1083,8 +1111,8 @@ fn join_open(name: string): bool
   if network_join != "" then
     network_join == name
   else
-    match network.problem()
-      Some(p) => p.password and p.subject == name
+    match network_issue_here()
+      Some(i) => is_password(i.problem) and i.subject == name
       None => false
     end
   end
@@ -1092,12 +1120,7 @@ end
 
 --- Whether our join of `name` is running (from its call to its end).
 fn network_joining_is(name: string): bool
-  option.unwrap_or(option.map(network.joining(), fn(j) j == name end), false)
-end
-
---- A password, or none, is a text about the password (its line opens again when it is refused here).
-fn about_password(text: string): bool
-  option.is_some(str.find(text, "password"))
+  option.unwrap_or(option.map(network.joining_on(network_chosen_id()), fn(j) j == name end), false)
 end
 
 --- Starts a join of `name` with the password (`""` for an open network). The answer of this join is the one that counts
@@ -1106,21 +1129,21 @@ fn network_start_join(name: string, password: string)
   network_join_n = network_join_n + 1
   let n = network_join_n
   network_password_close()
-  network.join(name, password, fn(r) network_joined(n, name, r) end)
+  network.join_on(network_chosen_id(), name, password, fn(r) network_joined(n, name, r) end)
 end
 
 --- The answer of a join: a password failure opens the line again, below its text; another refusal goes to the panel. A
 --- join that was cancelled or replaced is ignored, even when its answer ("join cancelled") comes late.
-fn network_joined(n: int, name: string, r: Result[(), string])
+fn network_joined(n: int, name: string, r: Result[(), network.Problem])
   if n == network_join_n then
     match r
       Ok(_) => ()
-      Err(text) => if about_password(text) then
+      Err(p) => if is_password(p) then
         network_join = name
         network_note_name = name
-        network_note = text
+        network_note = p.text
       else
-        control_result(r)
+        network_result(r)
       end
     end
   end
@@ -1147,7 +1170,7 @@ end
 --- Cancel of a running join: it is undone and its answer is ignored. The password line of another network stays.
 fn network_join_cancel()
   network_join_n = network_join_n + 1
-  network.cancel_join()
+  network.cancel_join_on(network_chosen_id())
 end
 
 --- Disconnects the Wi-Fi network; the line of buttons closes.
@@ -1155,7 +1178,7 @@ fn network_disconnect()
   network_more = ""
   control_clear_ask()
   control_problem = ""
-  network.disconnect(control_result)
+  network.disconnect_on(network_chosen_id(), network_result)
 end
 
 --- Forgets a known network: the first click asks, the second deletes its saved connections.
@@ -1163,7 +1186,7 @@ fn network_forget(name: string)
   control_problem = ""
   if control_question("forget:{name}") then
     network_more = ""
-    network.forget(name, control_result)
+    network.forget(name, network_result)
   end
 end
 
@@ -1171,13 +1194,13 @@ end
 fn network_set_vpn(v: network.Vpn)
   control_clear_ask()
   control_problem = ""
-  network.set_vpn(v.id, not (v.on or v.joining), control_result)
+  network.set_vpn(v.id, not (v.on or v.joining), network_result)
 end
 
 --- The problem of the last network action, when it belongs to the name `name` (a network or a VPN); else "".
 fn network_problem_text(name: string): string
-  match network.problem()
-    Some(p) => if p.subject == name then p.text else "" end
+  match network_issue_here()
+    Some(i) => if i.subject == name then i.problem.text else "" end
     None => ""
   end
 end
@@ -1190,8 +1213,8 @@ end
 
 --- The problem of the last network action when its row is gone (out of range, or no longer saved): "{name}: {text}", else "".
 fn network_orphan(nets: [network.Network], vpns: [network.Vpn]): string
-  match network.problem()
-    Some(p) => if network_listed(p.subject, nets, vpns) then "" else "{p.subject}: {p.text}" end
+  match network_issue_here()
+    Some(i) => if network_listed(i.subject, nets, vpns) then "" else "{i.subject}: {i.problem.text}" end
     None => ""
   end
 end
@@ -1201,6 +1224,186 @@ fn network_presence(present: bool)
   if not present and control_page == "network" then
     control_go("")
   end
+end
+
+--- The chosen adapter (#323): the one a click on its line chose, else the first Wi-Fi adapter; None without one.
+fn network_chosen_adapter(): Option[network.Adapter]
+  let mine = array.filter(network.adapters(), fn(a) a.id == network_chosen end)
+  if len(mine) > 0 then Some(mine[0]) else array.first(array.filter(network.adapters(), fn(a) a.wifi end)) end
+end
+
+--- The id of the chosen adapter (`""` for none).
+fn network_chosen_id(): string
+  option.unwrap_or(option.map(network_chosen_adapter(), fn(a) a.id end), "")
+end
+
+--- Whether the chosen adapter is a cable: the page then shows it, not a list of networks. Only a click chooses a cable.
+fn network_cable_shown(): bool
+  match network_chosen_adapter()
+    Some(a) => not a.wifi
+    None => false
+  end
+end
+
+--- Whether an adapter is connected.
+fn network_connected(a: network.Adapter): bool
+  match a.status
+    network.Connected => true
+    _ => false
+  end
+end
+
+--- Whether the chosen adapter is connected (its Disconnect shows then).
+fn network_cable_connected(): bool
+  match network_chosen_adapter()
+    Some(a) => network_connected(a)
+    None => false
+  end
+end
+
+--- The networks of the chosen Wi-Fi adapter (none for a cable or without one).
+fn network_nets(): [network.Network]
+  match network_chosen_adapter()
+    Some(a) => if a.wifi then network.networks_on(a.id) else [] end
+    None => []
+  end
+end
+
+--- The adapters that get a line: those whose name is read. Before that a line would have an empty name and an id twice.
+fn network_named(): [network.Adapter]
+  array.filter(network.adapters(), fn(a) a.name != "" end)
+end
+
+--- Whether the page lists a line per adapter: two or more adapters (#323).
+fn network_many(): bool
+  len(network_named()) > 1
+end
+
+--- Chooses the adapter of a line: its networks are listed; the open line, the open details and a password line close.
+fn network_choose(id: string)
+  network_chosen = id
+  network_more = ""
+  network_details = false
+  network_password_close()
+end
+
+--- The issue of the last network action, when it is about the chosen adapter or a VPN: an issue is shown only on its adapter.
+fn network_issue_here(): Option[network.Issue]
+  match network.issue()
+    Some(i) => if i.adapter == "" or i.adapter == network_chosen_id() then Some(i) else None end
+    None => None
+  end
+end
+
+--- The status of an adapter as a word.
+fn network_status_text(s: network.AdapterStatus): string
+  match s
+    network.Unmanaged => "Unmanaged"
+    network.Unavailable => "Unavailable"
+    network.Idle => "Idle"
+    network.Connecting => "Connecting"
+    network.Connected => "Connected"
+  end
+end
+
+--- The adapter of the details: the chosen one, else (a computer without Wi-Fi) the first connected one.
+fn network_details_adapter(): Option[network.Adapter]
+  option.or_else(network_chosen_adapter(), fn() array.find(network.adapters(), network_connected) end)
+end
+
+--- The details of the chosen adapter, when it is connected: none otherwise (#323).
+fn network_details_list(): [network.Details]
+  match network_details_adapter()
+    Some(a) => if network_connected(a) then option.unwrap_or(option.map(network.details(a.id), fn(d)[d] end), []) else [] end
+    None => []
+  end
+end
+
+--- The details to show now: those of the chosen adapter, while the details are open.
+fn network_detail_rows(): [network.Details]
+  if network_details then network_details_list() else [] end
+end
+
+--- One value list of a detail: a text, or none.
+fn one_value(o: Option[string]): [string]
+  option.unwrap_or(option.map(o, fn(t)[t] end), [])
+end
+
+--- An adapter of the page, with two or more (#323): its name (bold when it is chosen; a click on the line chooses it), its kind,
+--- its status as a word, and its connection at the right.
+component NetworkAdapterLine({a})
+  derived chosen = a.id == network_chosen_id()
+  Row {
+    id = "network-adapter-{a.name}", height = pix(26), align = Center, align_self = Stretch, padding_x = 8px, gap = 8px, radius = 4px,
+    focusable = true,
+    hover = { paint = [Fill(color.lighter(theme.colors.button, 0.12))] },
+    focused = { paint = [Border(2px, theme.colors.text)] },
+    on_click = fn() network_choose(a.id) end,
+    Text { id = "network-adapter-name-{a.name}", text = a.name, size = 12px, weight = if chosen then 700 else 400 end,
+      color = theme.colors.text ~ theme.glide, max_width = pix(70), min_width = 0px, shrink = 1 },
+    Text { id = "network-adapter-kind-{a.name}", text = if a.wifi then "Wi-Fi" else "Cable" end, size = 11px,
+      color = theme.colors.quiet ~ theme.glide },
+    Box { grow = 1, height = pix(1) },
+    Text { id = "network-adapter-status-{a.name}", text = network_status_text(a.status), size = 11px,
+      color = theme.colors.quiet ~ theme.glide },
+    if a.connection != "" then
+      Text { id = "network-adapter-connection-{a.name}", text = a.connection, size = 11px, color = theme.colors.quiet ~ theme.glide,
+        max_width = pix(110), min_width = 0px, shrink = 1 }
+    end,
+  }
+end
+
+--- One line of the details: its label, and its values, one below the other when there are several (#323).
+component NetworkDetailLine({what, label, values})
+  Row { id = "network-detail-{what}-line", gap = 8px, align_self = Stretch,
+    Text { text = label, size = 12px, color = theme.colors.quiet ~ theme.glide, min_width = pix(64) },
+    if len(values) == 1 then
+      Text { id = "network-detail-{what}", text = values[0], size = 12px, color = theme.colors.text ~ theme.glide }
+    else
+      Column { id = "network-detail-{what}", gap = 2px,
+        for v in values key v do
+          Text { text = v, size = 12px, color = theme.colors.text ~ theme.glide },
+        end,
+      }
+    end,
+  }
+end
+
+--- The lines of one detail set: a line for each value that the adapter has; a missing value has no line.
+component NetworkDetailLines({d})
+  Column { gap = 4px, align_self = Stretch,
+    if len(d.addresses) > 0 then NetworkDetailLine { what = "address", label = "Address", values = d.addresses } end,
+    if len(d.gateways) > 0 then NetworkDetailLine { what = "gateway", label = "Gateway", values = d.gateways } end,
+    if len(d.dns) > 0 then NetworkDetailLine { what = "dns", label = "DNS", values = d.dns } end,
+    if option.is_some(d.speed) then
+      NetworkDetailLine { what = "speed", label = "Speed",
+        values = one_value(option.map(d.speed, fn(s) "{s} Mbit/s" end)) }
+    end,
+    if option.is_some(d.signal) then
+      NetworkDetailLine { what = "signal", label = "Signal", values = one_value(option.map(d.signal, fn(s) "{s} %" end)) }
+    end,
+    if option.is_some(d.band) then
+      NetworkDetailLine { what = "band", label = "Band", values = one_value(d.band) }
+    end,
+    if d.hardware != "" then NetworkDetailLine { what = "hardware", label = "Hardware", values = [d.hardware] } end,
+  }
+end
+
+--- The details of the chosen adapter (#323), the last part of the page: a row "Details" while it is connected, closed at first;
+--- open, the lines of its values.
+component NetworkDetails({})
+  derived all = network_details_list()
+  Column { id = "network-details", gap = 6px, align_self = Stretch,
+    if len(all) > 0 then
+      ControlButton { id = "network-details-toggle", label = "Details", w = 92, asking = false,
+        press = fn() network_details = not network_details end }
+    end,
+    Column { gap = 6px, align_self = Stretch,
+      for d in network_detail_rows() key d.hardware do
+        NetworkDetailLines { d = d },
+      end,
+    },
+  }
 end
 
 --- The bars of a network row: four Wi-Fi bars, `bars` of them filled.
@@ -1344,8 +1547,11 @@ component ControlNetwork({})
   derived has_wifi = network.has_wifi()
   derived blocked = network.wifi_blocked()
   derived wifi_on = network.wifi_on()
-  derived nets = network.networks()
+  derived nets = network_nets()
   derived vpns = network.vpns()
+  derived many = network_many()
+  derived cable = network_cable_shown()
+  derived cable_on = network_cable_connected()
   derived hover_fill = if wifi_on then color.lighter(theme.colors.accent, 0.12) else color.lighter(theme.colors.button, 0.12) end
   derived orphan = network_orphan(nets, vpns)
   Column { id = "control-page-network", gap = 10px, align_self = Stretch,
@@ -1367,7 +1573,23 @@ component ControlNetwork({})
         }
       end,
     },
-    if not has_wifi then
+    if many then
+      Column { id = "network-adapters", gap = 4px, align_self = Stretch,
+        for a in network_named() key a.id do
+          NetworkAdapterLine { a = a },
+        end,
+      }
+    end,
+    if cable then
+      Row { id = "network-cable", gap = 8px, align = Center, align_self = Stretch,
+        Text { id = "network-cable-state", text = if cable_on then "Connected" else "Not connected" end, size = 12px,
+          color = theme.colors.text ~ theme.glide },
+        if cable_on then
+          ControlButton { id = "network-disconnect-cable", label = "Disconnect", w = 92, asking = false,
+            press = fn() network_disconnect() end }
+        end,
+      }
+    elseif not has_wifi then
       Text { id = "network-none", text = "No Wi-Fi adapter", size = 12px, color = theme.colors.text ~ theme.glide }
     elseif blocked then
       Text { id = "network-blocked", text = "Blocked by a switch", size = 12px, color = theme.colors.text ~ theme.glide }
@@ -1399,6 +1621,7 @@ component ControlNetwork({})
       Text { id = "network-orphan", text = orphan, size = 12px, color = theme.colors.urgent ~ theme.glide,
         max_width = pix(control_inner_w), min_width = 0px, shrink = 1 }
     end,
+    NetworkDetails {},
   }
 end
 

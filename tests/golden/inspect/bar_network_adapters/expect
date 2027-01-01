@@ -1,0 +1,57 @@
+# The adapters of the page (#323): a line per adapter with its name, kind, status word and connection. wlan0 is chosen at
+# first (the first Wi-Fi adapter), so its name is bold; its networks are listed, and Guest (of wlan1) is not.
+step:opened #network-adapter-name-wlan0 props.weight = 700
+step:opened #network-adapter-name-wlan1 props.weight = 400
+step:opened #network-adapter-kind-eth0 props.text = "Cable"
+step:opened #network-adapter-kind-wlan1 props.text = "Wi-Fi"
+step:opened #network-adapter-status-eth1 props.text = "Unavailable"
+step:opened #network-adapter-status-eth0 props.text = "Connected"
+step:opened #network-adapter-connection-eth0 props.text = "Wired connection 1"
+step:opened #network-adapter-connection-wlan1 . = absent
+step:opened #network-row-Home id = "network-row-Home"
+step:opened #network-row-Guest . = absent
+step:opened #network-row-Cafe id = "network-row-Cafe"
+
+# The choice of wlan1: bold, its networks are listed: Guest, and Home (known, idle: the values golden has it on wlan1 too).
+# Cafe, which wlan0 sees, is not on wlan1.
+step:wlan1_tree #network-adapter-name-wlan1 props.weight = 700
+step:wlan1_tree #network-adapter-name-wlan0 props.weight = 400
+step:wlan1_tree #network-row-Guest id = "network-row-Guest"
+step:wlan1_tree #network-row-Home id = "network-row-Home"
+step:wlan1_tree #network-row-Cafe . = absent
+
+# The wrong password: the line of Guest opens again with the problem in red below its row; the problem is on wlan1 only.
+step:bad_tree #network-problem props.text = "wrong password"
+step:bad_tree #network-join-connect-label props.text = "Connect"
+step:bad_del . . = [{"DbusCall": {"bus": "system", "service": "org.freedesktop.NetworkManager", "path": "/org/freedesktop/NetworkManager/Settings/9", "interface": "org.freedesktop.NetworkManager.Settings.Connection", "method": "Delete", "args": []}}]
+
+# eth0 is chosen: a cable has no list of networks, and wlan1's problem is not shown on it. Details are closed at first.
+step:cable #network-adapter-name-eth0 props.weight = 700
+step:cable #network-row-Guest . = absent
+step:cable #network-problem . = absent
+step:cable #network-details-toggle id = "network-details-toggle"
+step:cable #network-detail-speed . = absent
+
+# Open: the cable's values; a cable has no signal and no band line.
+step:cable_open #network-detail-speed props.text = "1000 Mbit/s"
+step:cable_open #network-detail-hardware props.text = "02:00:00:00:00:03"
+step:cable_open #network-detail-address id = "network-detail-address"
+step:cable_open #network-detail-gateway id = "network-detail-gateway"
+step:cable_open #network-detail-dns id = "network-detail-dns"
+step:cable_open #network-detail-signal . = absent
+step:cable_open #network-detail-band . = absent
+
+# Closed again: the values are gone, the toggle stays.
+step:cable_closed #network-detail-speed . = absent
+step:cable_closed #network-details-toggle id = "network-details-toggle"
+
+# wlan0 is connected: its line is bold, its networks are listed, the problem of wlan1 is not shown.
+step:wlan0_tree #network-adapter-name-wlan0 props.weight = 700
+step:wlan0_tree #network-row-Home id = "network-row-Home"
+step:wlan0_tree #network-problem . = absent
+
+# Open on the Wi-Fi adapter: the signal in percent, the band, the speed of the bitrate.
+step:wlan0_open #network-detail-speed props.text = "866 Mbit/s"
+step:wlan0_open #network-detail-signal props.text = "70 %"
+step:wlan0_open #network-detail-band props.text = "5 GHz"
+step:wlan0_open #network-detail-hardware props.text = "02:00:00:00:00:01"

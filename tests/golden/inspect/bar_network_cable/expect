@@ -1,0 +1,11 @@
+# One cable: no line per adapter, the words of the missing Wi-Fi adapter, and "Details", closed at first.
+step:page #network-none props.text = "No Wi-Fi adapter"
+step:page #network-adapter-eth0 . = absent
+step:page #network-details-toggle id = "network-details-toggle"
+step:page #network-detail-speed . = absent
+
+# Open: the values of the cable; it has no signal and no band.
+step:details #network-detail-speed props.text = "1000 Mbit/s"
+step:details #network-detail-hardware props.text = "02:00:00:00:00:02"
+step:details #network-detail-signal . = absent
+step:details #network-detail-band . = absent

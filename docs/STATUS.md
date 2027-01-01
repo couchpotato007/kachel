@@ -888,4 +888,11 @@ Integration branch `m16-system-services`, one ticket after another.
   the chosen adapter is visible; the question is at the top of the page (ADR 0121 "Built (#322)"). The guide is `docs/guides/bluetooth.md`. Golden
   `inspect/bar_bluetooth_outside` and `inspect/bar_bluetooth_typed` (fakes), `run/bluetooth_pairing` (a PIN), `crates/kachel-cli/tests/bluetooth.rs` on a private bus
   (typing, outside answers, the ends of a pairing from outside, reloads). Not checked on real hardware: a pairing that a real device starts, and a PIN of a real device.
-- Next: #323.
+- Done: #323 (branch `m16-323`): `kachel/network` is built in (ADR 0121, "Built (#323)"): every wired and Wi-Fi adapter with its status, the networks of each
+  Wi-Fi adapter, joins, connects and disconnects on the chosen adapter (`_on` forms), `issue()` with its adapter, the details of a connected adapter (address,
+  gateway, DNS, speed, signal, band, hardware). The sample bar uses the package; with two or more adapters the page lists them, and the details are a row at its
+  end. The guide is `docs/guides/network.md`. Golden `inspect/bar_network_adapters` (fake NetworkManager with four adapters), `run/network_values`, and the
+  package tests. `inspect/bar_network_cable` (one cable, no Wi-Fi: its details are there).
+  Expected outputs still to be blessed: `test/bar_theme` (the bar's tests now include the package's 14), `doc/list`, `doc/list_format`, `doc/guides`,
+  `doc/guides_format`. The old package `examples/bar/network/` stays for its old goldens. Not checked on real hardware.
+- Next: M16 tickets after #323.
