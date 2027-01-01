@@ -641,3 +641,35 @@ Status: proposed (decided by Claude, for review)
   pointer is over the clock, and only when timedate1 answers). The sample bar calls `region.start()` in `main`.
 - **A diagnostic**: no new code; `Problem` texts only, as in #317 and #322.
 - **Not decided here**: a settings page with the zone list, and setting the language or the formats (both are out of scope).
+
+## Built (#340): `kachel/settings`
+Point 6 is built as written: `kachel/settings` (`crates/kachel-std/kachel/settings/settings.kl`) takes the reading, checking,
+following, writing and the last good values of a program's file; the API is `Plan`, `file`, `start`, `current`, `change`,
+`broken`, `write_problem`, `on_broken` and `replace_broken`, as the ticket gives it. Two pure natives of `kachel-rt` do the text:
+`merge_raw` (the file over the encoded defaults, unknown fields kept, a text that is no object given back as it is, so that
+`json.decode` reports it) and `write_raw` (the text of a write against the encoded values before and next: unknown fields at every
+depth, an edit by hand the watch has not told yet, and the text of a kept value are kept; a top-level field equal to its default
+goes). Both are shared by the interpreter and the JIT. The decoding is in generic functions (ADR 0124).
+
+Decided by Claude, for review:
+- A `null` is a value: for a field that is not an option it is a mistake that names the field. The sample bar took `null` as the
+  default before; its file reader is not changed by #340, and #341 decides it.
+- A nested record is one value: it must be complete in the file. The sample bar keeps its stages flat (`battery_lock` and
+  `battery_lock_minutes`); a program that wants `{"on": ..., "minutes": ...}` writes the record as a nested value.
+- The state is per file path, in a `Map` of records of plain values and `Option`s of text (no function in it). A binding follows a
+  `Map` and the `Option` fields of its records: the sample check (a top-level `Option` in a state, read by a binding) shows the change.
+- A changed value is written against the text in use when the file still has it (a write of the program that has landed, whose answer
+  has not come), else against the text last read from the file (`saved`). So two changes in one handler, or two quick clicks, are both
+  kept, and an edit by hand that the watch has not told yet is kept where the change does not touch it. Red first:
+  `inspect/settings`, handler `there` (away from the default and back) and two clicks without an advance.
+- A failed write keeps the values in use; the file text stays as it was, so the next change writes the fields again.
+- A broken file refuses `change` before the check of the new values; `replace_broken` writes over it only on the user's request.
+- The package has no `test` blocks: a standalone test file cannot see the natives. The tests are the Rust table
+  (`natives/settings_tests.rs`), the golden cases `inspect/settings`, `inspect/settings_missing` and `inspect/settings_broken` on
+  both backends, and the hot reload test `a_settings_file_is_followed_across_a_reload`.
+- The missing file and the text of the file system's reason are tied by the golden `inspect/settings_missing`: `fs.read` of a file
+  that is not there must give the reason the package tests for.
+
+Not checked: a real editor that writes the file in its own way (a rename, a temporary file), a real config directory, a read-only
+file of a NixOS home (the write problem is shown on the fake file system only).
+

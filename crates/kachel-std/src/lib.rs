@@ -37,6 +37,7 @@ pub enum Native {
     Keyboard(KeyboardOp),
     System(SystemOp),
     Nightlight(NightlightOp),
+    Settings(SettingsOp),
 }
 
 impl Native {
@@ -366,6 +367,19 @@ pub enum KeyboardOp {
 pub enum IdleOp {
     /// `longer_than_raw(time: Duration): bool`: a source, whether the user has done nothing for `time`.
     LongerThan,
+}
+
+/// The operations of `kachel/settings` (ADR 0121, point 6, #340). Both are pure text to text: the package decodes and checks the
+/// text it gets. A text that is no JSON object comes back as it is (`Merge`) or as "" (`Write`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SettingsOp {
+    /// `merge_raw(file: string, defaults: string): string`: the text of the file with each top-level field of the defaults
+    /// that the file does not have added; the fields of the file stay, unknown ones too.
+    Merge,
+    /// `write_raw(file: string, before: string, next: string, defaults: string): string`: the text of the file after a change
+    /// from `before` to `next` (both encoded values): only what changed is written, unknown fields stay, and a top-level field
+    /// equal to its default is left out.
+    Write,
 }
 
 /// The operations of `kachel/nightlight` (ADR 0121, #347). `Temperature` and `Problem` are sources; `Set` and `Off` are actions.
@@ -737,6 +751,7 @@ pub const PACKAGES: &[StdPackage] = &[
     StdPackage { path: "kachel/audio", files: &[("audio.kl", include_str!("../kachel/audio/audio.kl"))] },
     StdPackage { path: "kachel/idle", files: &[("idle.kl", include_str!("../kachel/idle/idle.kl"))] },
     StdPackage { path: "kachel/system", files: &[("system.kl", include_str!("../kachel/system/system.kl"))] },
+    StdPackage { path: "kachel/settings", files: &[("settings.kl", include_str!("../kachel/settings/settings.kl"))] },
     StdPackage {
         path: "kachel/nightlight",
         files: &[
@@ -772,6 +787,22 @@ pub const PACKAGES: &[StdPackage] = &[
 
 /// The intrinsics of all standard packages.
 pub const INTRINSICS: &[Intrinsic] = &[
+    Intrinsic {
+        package: "kachel/settings",
+        name: "merge_raw",
+        signature: "fn(string, string) -> string",
+        native: Native::Settings(SettingsOp::Merge),
+        public: false,
+        doc: "The text of a settings file over its defaults, as an encoded record (ADR 0121, #340). Used by `read`.",
+    },
+    Intrinsic {
+        package: "kachel/settings",
+        name: "write_raw",
+        signature: "fn(string, string, string, string) -> string",
+        native: Native::Settings(SettingsOp::Write),
+        public: false,
+        doc: "The text of a settings file after a change, which writes only what changed (ADR 0121, #340). Used by `change`.",
+    },
     Intrinsic {
         package: "kachel/system",
         name: "cpu_raw",

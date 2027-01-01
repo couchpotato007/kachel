@@ -4559,6 +4559,7 @@ fn native_compiled(native: Native, session: bool) -> bool {
             | Native::Fuzzy(_)
             | Native::Json(_)
             | Native::Time(_)
+            | Native::Settings(_)
     )
 }
 

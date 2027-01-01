@@ -1717,6 +1717,62 @@ fn a_write_before_a_reload_is_read_after_it(backend: &str) {
     assert_eq!(log.as_array().map(Vec::len), Some(2), "both writes are in the fake log: {log}");
 }
 
+/// A program of `kachel/settings` (#340) whose record has the fields `clock` and `toast`, and `fields` more. `main` starts the
+/// settings, makes the change `change` once, and shows the values and the extra field `shown`.
+fn settings_program(fields: &str, extra: &str, change: &str, shown: &str) -> String {
+    format!(
+        r#"import "kachel/settings"
+import "kachel/shell"
+
+type Demo = {{clock: string, toast: int{fields}}}
+
+let plan = {{file = settings.file("demo"), defaults = {{clock = "24h", toast = 5{extra}}},
+  check = fn(s) Ok(()) end}}
+
+pub fn main()
+  settings.start(plan)
+  print("{{settings.change(plan, {{settings.current(plan) with {change}}})}}")
+  shell.bar({{output = "HEADLESS-1", anchor = Top, height = 30px}}, Text {{ text = shown() }})
+end
+
+fn shown(): string
+  "{{settings.current(plan).clock}} {{settings.current(plan).toast}}{shown}"
+end
+"#
+    )
+}
+
+/// The settings of `kachel/settings` are followed across a reload (ADR 0121, point 6; ADR 0053): the file of the first
+/// generation is read by the second, a change made by the first is kept in the file, and a field that the record gets by the
+/// edit has its default, while the fields the file gives stay.
+fn a_settings_file_is_followed_across_a_reload(backend: &str) {
+    let dir = scratch("settings_reload", backend);
+    fs::create_dir_all(dir.join("disk/home/user/.config/demo")).expect("the directory of the fake settings");
+    fs::write(dir.join("disk/home/user/.config/demo/settings.json"), "{\"clock\": \"12h\"}\n")
+        .expect("the settings file");
+    let shell = Shell::start_with(&dir, &settings_program("", "", "toast = 9", ""), backend, &["--fake", "fs=disk"]);
+    assert_eq!(
+        shell.texts(),
+        vec!["12h 9".to_string()],
+        "{backend}: the first generation reads the file and sets the toast"
+    );
+
+    let second =
+        settings_program(", label: string", ", label = \"\"", "label = \"x\"", " {settings.current(plan).label}");
+    shell.reload_after(&second);
+    assert_eq!(shell.status()["generation"], 2, "the reload ran");
+    assert_eq!(
+        shell.texts(),
+        vec!["12h 9 x".to_string()],
+        "{backend}: the second generation reads the file the first one wrote, and its change of the new field is in use"
+    );
+
+    let log = shell.call("fake.log", json!({"service": "fs"}));
+    assert_eq!(log.as_array().map(Vec::len), Some(2), "{backend}: the two changes are in the fake log: {log}");
+    let last = log[1]["WriteFile"]["text"].as_str().unwrap_or_default();
+    assert!(last.contains("\"label\": \"x\"") && last.contains("\"toast\": 9"), "{backend}: the file has both: {last}");
+}
+
 /// A program whose `main` writes `label/label.kl` to `two` before it opens its bar. The program is compiled from the
 /// file as it was before `main` ran, and the bar starts the project watch after `main`: the write is a save the watch
 /// does not see.
@@ -3093,6 +3149,7 @@ fn a_reload_drops_the_callback_of_an_open_join(backend: &str) {
 }
 
 on_both_backends!(
+    a_settings_file_is_followed_across_a_reload,
     a_reload_drops_the_callback_of_an_open_join,
     a_reload_keeps_the_network_package_working,
     a_reload_keeps_the_bluetooth_package_working,

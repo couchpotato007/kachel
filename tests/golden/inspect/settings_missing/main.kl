@@ -1,0 +1,35 @@
+-- kachel/settings with no file (ADR 0121, point 6, #340): the defaults are the values, nothing is broken, and the first change
+-- writes the file with the changed field only. `replace_broken` does nothing when nothing is broken.
+import "kachel/settings"
+import "kachel/shell"
+
+type Demo = {clock: string, toast: int}
+
+let plan = {file = settings.file("demo"), defaults = {clock = "24h", toast = 5},
+  check = fn(s) if s.toast < 1 or s.toast > 60 then Err("toast must be from 1 to 60, not {s.toast}") else Ok(()) end end}
+
+state last = "none"
+
+pub fn main()
+  settings.start(plan)
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Panel {})
+end
+
+component Panel()
+  Column { gap = 4px,
+    Text { id = "clock", text = settings.current(plan).clock },
+    Text { id = "toast", text = "{settings.current(plan).toast}" },
+    Text { id = "problem", text = match settings.broken(plan)
+      Some(why) => "broken: {why}"
+      None => "good"
+    end },
+    Text { id = "last", text = last },
+    Text { id = "c12", text = "c12", on_click = fn()
+      last = match settings.change(plan, {settings.current(plan) with clock = "12h"})
+        Ok(_) => "ok"
+        Err(why) => "refused: {why}"
+      end
+    end },
+    Text { id = "replace", text = "replace", on_click = fn() settings.replace_broken(plan) end },
+  }
+end
