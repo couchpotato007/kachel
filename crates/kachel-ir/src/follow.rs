@@ -358,6 +358,11 @@ impl Inotify {
         self.fd.as_raw_fd()
     }
 
+    /// The descriptor, shared, for the event loop to wait on (the zone watch, `zone.rs`).
+    pub(crate) fn descriptor(&self) -> Arc<InotifyFd> {
+        Arc::clone(&self.fd)
+    }
+
     /// The records that are waiting; never blocks.
     pub(crate) fn read(&mut self) -> Vec<Record> {
         let mut out = Vec::new();

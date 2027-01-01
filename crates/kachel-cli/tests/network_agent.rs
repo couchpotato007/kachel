@@ -1410,6 +1410,10 @@ const JOIN_HIDDEN_FUNCS: &str = r#"fn done(r: Result[(), network.Problem]): stri
   end
 end
 
+fn wait_scan()
+  if len(network.networks()) > 0 then go() else time.after(50ms, fn() wait_scan() end) end
+end
+
 fn go()
   network.join_hidden("", "Office", network.WpaPassword("HIDDEN_PASS"), fn(r) print("join hidden {done(r)}") end)
 end

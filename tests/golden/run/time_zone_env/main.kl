@@ -1,0 +1,7 @@
+import "std/time"
+
+-- TZ is set, so it names the zone: the zone that the file of the system names (Europe/Berlin here, by its link) does not
+-- count (ADR 0025, #338). The zone is Tokyo's, JST, which has no daylight saving time.
+pub fn main()
+  print(time.format(time.current(), "%Z %z"))
+end
