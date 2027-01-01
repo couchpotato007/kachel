@@ -779,4 +779,5 @@ have the full fakes.
 
 The golden cases and the package tests use the fake only: no real NetworkManager, no real adapter, and no private bus. The
 behaviour against a real NetworkManager (its answers to a join of a real network, the reasons it gives for a real failure, and the
-details of a real Wi-Fi adapter) is not checked here.
+details of a real Wi-Fi adapter) is not checked here. Enterprise Wi-Fi (802.1X) against a real RADIUS server, with its login and
+its certificate check, and a hotspot that a real phone joins are not checked either (see "Enterprise networks" and "Hotspot").

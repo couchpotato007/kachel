@@ -600,4 +600,5 @@ The tests run on fakes of BlueZ and on a private bus, never on a real adapter. N
 - the radio kill switch and a switch that blocks an adapter on a real laptop;
 - the visibility of a real adapter: how long BlueZ keeps `Discoverable` with a timeout, and what another device sees;
 - a pairing that another device starts, and the time of its question, against a real device (see "Pairings from outside");
-- a block of a connected device on a real device: that it disconnects, and the rename of a real device.
+- a block of a connected device on a real device: that it disconnects, and the rename of a real device;
+- a real mouse or keyboard: its pairing, and the battery that it reports, as the devices of BlueZ give it.

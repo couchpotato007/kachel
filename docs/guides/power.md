@@ -343,3 +343,9 @@ binds {
 ```
 
 Without these lines niri suspends by itself when the key is pressed, and the bind is never reached.
+
+## What is not checked on real hardware
+
+The tests run on a fake UPower and a fake logind, never on a real battery. Not checked on real hardware: that a real battery
+accepts the charge limit of `EnableChargeThreshold`, which start and end thresholds it takes, and whether the limit is still
+set after a restart of the computer or of UPower.
