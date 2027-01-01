@@ -1,5 +1,5 @@
--- kachel/keyboard (ADR 0121, #354): the keyboard's Caps Lock light. The reading is native (`kachel-ir/src/keyboard`): it reads the
--- LEDs of the kernel while a program follows it, and it is silent on a machine without a keyboard light.
+--- The Caps Lock light of the keyboards (ADR 0121, #354). The reading is native (`kachel-ir/src/keyboard`): it reads the LEDs of the
+--- kernel while a program follows it, and it is None on a machine without a keyboard light.
 
 import "std/option"
 

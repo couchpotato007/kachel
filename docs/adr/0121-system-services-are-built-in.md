@@ -282,6 +282,36 @@ output does; a fake bus, no bus and a headless run never start nmcli); the packa
 Not checked on real hardware: a WireGuard tunnel, an OpenVPN connection with its plugin, and a password question of a VPN.
 Status: proposed (decided by Claude, for review).
 
+## Built (#354)
+Status: proposed (decided by Claude, for review).
+- **The layouts are niri's.** `kachel/niri` lists `keyboard_layouts()` (index, XKB name, current one), and follows niri's
+  `KeyboardLayoutsChanged` and `KeyboardLayoutSwitched`, which were refused before. `switch_keyboard_layout(index, callback)` sends
+  `SwitchLayout` with `Index`; an index niri does not list is refused with nothing sent. The configuration of niri is not edited.
+  The callback runs when the switch is sent: niri's answer is not waited for (a refusal is `W0005`), which is a limit.
+- **Caps Lock is read from the kernel's LEDs, polled only while followed.** The source is
+  `/sys/class/leds/*::capslock/brightness`, which needs no rights. Waiting without polling was checked in the kernel's sysfs ABI
+  (`Documentation/ABI/testing/sysfs-class-led`): the `brightness` attribute has no `poll()` and no uevent; only `brightness_hw_changed`
+  supports `poll()`, for hardware-driven changes of some LEDs, and it is not the Caps Lock LED's. The input-LED document could not be
+  read (HTTP 404), so the check rests on the ABI alone. Hence: a thread reads the LEDs every 150 ms and lists them again every 2 s
+  (a keyboard that is plugged in or out is found within 2 s), and it reports only a change to the loop. The first cell that follows the
+  light starts the thread, the last one ends it (`kachel-ir/src/keyboard/service.rs`). Nothing polls without a follower; a unit test shows that.
+  Several keyboards are one light: on when any is on.
+- **Cost: not measured yet.** The two attempts were invalid: the first ran on a shared binary and was not run alone, and the later
+  one used a CLI without the `--real keyboard` option (removed again, because it changed the golden help text), so both processes exited at once. The cost stays
+  open until a run that is not headless, alone on the machine, can be measured (`q.py --alone`).
+- **The fake and the stand-in.** `--fake keyboard=FILE` gives `{"caps_lock": bool}` (absent or null: no keyboard light) and scripted
+  changes in `events` (`after_ms`). `KACHEL_LEDS_DIR` names a stand-in directory of LEDs. A hot reload keeps the light of the fake but not
+  the fake's script still to come (a limit).
+- **The bar's OSD shows both (decided by Claude, for review).** A change of the layout's name shows it when niri lists two or more layouts;
+  a change of Caps Lock shows "Caps Lock on" or "Caps Lock off". Neither shows at the start. The note replaces the track and the
+  symbol of the OSD's row (their width is 0 then), so the row's one `Text` carries the text.
+- **Diagnostic `W0032`**: the system refuses the polling thread; the light then stays as it was.
+- **Tests**: unit tests in `kachel-ir/src/keyboard` (stand-in directories: none, one, two keyboards, one that comes, one that goes, broken
+  content; the thread reports a change and a keyboard that comes later; nothing polls without a follower; a fake's light). Golden cases:
+  `run/keyboard_layouts` and `run/keyboard_caps_lock` (fakes; the fake niri, the light), `inspect/bar_keyboard` (the OSD with a layout
+  switch and Caps Lock on and off). The fake niri's log of actions is not checked by a golden case (a limit of this ticket).
+- **Not checked on real hardware**: a real keyboard's LEDs on the user's machines, and niri's own answer to a layout switch.
+
 ## Settled for M17 (decided by the user in the grilling session of 2027-01-01)
 - **Language and formats are shown, not changed.** This takes back a part of point 7. The time zone and the network time can be changed where the system allows it.
 - **Another polkit agent is not pushed out.** A session has one agent; when there is one already, the package says so as a `Kind` of its own.

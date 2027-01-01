@@ -104,7 +104,7 @@ impl Service {
             let last = self.value;
             let spawned = std::thread::Builder::new()
                 .name("kachel-keyboard".to_string())
-                .spawn(move || poll(&dir, last, &reports, &flag));
+                .spawn(move || poll(&dir, last, |value| reports.send(value).is_ok(), &flag));
             match spawned {
                 Ok(_) => self.poller = Some(stop),
                 Err(error) => crate::logged_eprintln!("warning[W0032]: kachel/keyboard cannot poll the LEDs: {error}"),
@@ -145,9 +145,9 @@ impl Drop for Service {
     }
 }
 
-/// The thread of the polling: reads the lights every `POLL`, lists the keyboards again every `RELIST`, and reports a change of the
-/// light from `last` on. It ends when the flag is set or the loop is gone.
-fn poll(dir: &std::path::Path, mut last: Report, reports: &Sender<Report>, stop: &AtomicBool) {
+/// The thread of the polling: reads the lights every `POLL`, lists the keyboards again every `RELIST`, and hands a change of the
+/// light from `last` on to `report`, which returns false when the loop is gone. It ends when the flag is set or `report` fails.
+fn poll(dir: &std::path::Path, mut last: Report, mut report: impl FnMut(Report) -> bool, stop: &AtomicBool) {
     let mut leds = caps_lock_leds(dir);
     let mut listed = Instant::now();
     while !stop.load(Ordering::Relaxed) {
@@ -162,10 +162,56 @@ fn poll(dir: &std::path::Path, mut last: Report, reports: &Sender<Report>, stop:
         let value = super::sysfs::combine(leds.iter().map(|led| read_light(led)));
         if value != last {
             last = value;
-            if reports.send(value).is_err() {
+            if !report(value) {
                 break;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod poll_tests {
+    use super::*;
+
+    /// A LED directory for a test, removed when it is dropped.
+    struct Dir(std::path::PathBuf);
+
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn led(dir: &std::path::Path, name: &str, brightness: &str) {
+        let led = dir.join(name);
+        std::fs::create_dir_all(&led).expect("a LED directory");
+        std::fs::write(led.join("brightness"), brightness).expect("a brightness file");
+    }
+
+    #[test]
+    fn the_thread_reports_a_change_and_a_keyboard_that_comes_later() {
+        let dir = Dir(std::env::temp_dir().join(format!("kachel-keyboard-thread-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0).expect("a test directory");
+        led(&dir.0, "input3::capslock", "0");
+        let (sender, reports) = std::sync::mpsc::channel::<Report>();
+        let stop = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&stop);
+        let path = dir.0.clone();
+        let thread = std::thread::spawn(move || poll(&path, Some(false), |value| sender.send(value).is_ok(), &flag));
+
+        // A light that goes on is reported once, after a poll.
+        led(&dir.0, "input3::capslock", "1");
+        assert_eq!(reports.recv_timeout(Duration::from_secs(2)), Ok(Some(true)));
+        // A keyboard that is plugged in, with its light on, is listed again within `RELIST`: the light of the first one goes off
+        // at once, and the new one turns it on again after the listing.
+        led(&dir.0, "input7::capslock", "1");
+        led(&dir.0, "input3::capslock", "0");
+        assert_eq!(reports.recv_timeout(Duration::from_millis(500)), Ok(Some(false)));
+        assert_eq!(reports.recv_timeout(Duration::from_secs(4)), Ok(Some(true)));
+        // The flag ends the thread: nothing more is reported.
+        stop.store(true, Ordering::Relaxed);
+        thread.join().expect("the polling thread ends");
+        assert!(reports.try_recv().is_err(), "nothing is reported after the end");
     }
 }
 

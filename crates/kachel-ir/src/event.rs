@@ -805,9 +805,8 @@ impl Sched {
         };
         match known {
             Ok(idx) => {
-                let events = self.niri_act(niri_ipc::Action::SwitchLayout {
-                    layout: niri_ipc::LayoutSwitchTarget::Index(idx),
-                });
+                let events =
+                    self.niri_act(niri_ipc::Action::SwitchLayout { layout: niri_ipc::LayoutSwitchTarget::Index(idx) });
                 for event in events {
                     self.schedule(0, Action::Niri(event));
                 }
@@ -1926,9 +1925,10 @@ impl<'a> Runtime<'a> {
         let idle_watches = sched.idle.carry(now);
         let keyboard_light = sched.keyboard.value();
         let keyboard = match sched.keyboard.take_backend() {
-            crate::keyboard::Backend::Fake(_) => {
-                crate::keyboard::Backend::Fake(crate::keyboard::FakeKeyboard { caps_lock: keyboard_light, events: Vec::new() })
-            }
+            crate::keyboard::Backend::Fake(_) => crate::keyboard::Backend::Fake(crate::keyboard::FakeKeyboard {
+                caps_lock: keyboard_light,
+                events: Vec::new(),
+            }),
             other => other,
         };
         let clipboard_history = sched.clipboard.carried_history();

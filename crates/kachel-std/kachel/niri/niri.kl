@@ -71,31 +71,6 @@ pub let windows: [Window] = windows_raw()
 --- The focused window, if a window has the focus.
 pub let focused_window: Option[Window] = focused_window_raw()
 
---- A configured keyboard layout of niri (#354): its index, its XKB name (such as `us` or `de`), and whether it is the current one.
-pub type KeyboardLayout = {index: int, name: string, current: bool}
-
---- The configured keyboard layouts, by index, with the current one marked. Followed like `windows`: it changes when niri
---- switches the layout. Empty without niri.
-pub fn keyboard_layouts(): [KeyboardLayout]
-  array.map(keyboard_layouts_raw(), layout_of)
-end
-
---- Switches to the keyboard layout `index`, as it is listed in `keyboard_layouts`. The callback runs exactly once: `Ok(())` when the
---- switch was sent to niri, else `Err` with `there is no keyboard layout N` (nothing is sent) or `niri has no keyboard layouts`
---- (niri has not reported any). niri's answer to the switch is not waited for, so a refusal of niri is only logged. The niri
---- configuration is not edited. Not allowed in a binding or `derived` value (E0510).
-pub fn switch_keyboard_layout(index: int, callback: fn(Result[(), string]) -> ()): ()
-  let answer = fn(error: string)
-    callback(if error == "" then Ok(()) else Err(error) end)
-  end
-  switch_keyboard_layout_raw(index, answer)
-end
-
-fn layout_of(raw: (int, string, bool)): KeyboardLayout
-  let (index, name, current) = raw
-  {index, name, current}
-end
-
 --- An action: changes the monitor `name` (its connector, such as `DP-1`). The changes are sent to niri in order, and the first one
 --- that is refused ends the list; those before it stay. The callback gets `Ok(())` when niri accepted all of them, else the error:
 --- the monitor is not connected or does not report the mode, niri refused, or there is no connection. The new state shows in
@@ -135,4 +110,29 @@ fn transform_tag(t: Transform): int
     Flipped180 => 6
     Flipped270 => 7
   end
+end
+
+--- A configured keyboard layout of niri (#354): its index, its XKB name (such as `us` or `de`), and whether it is the current one.
+pub type KeyboardLayout = {index: int, name: string, current: bool}
+
+--- The configured keyboard layouts, by index, with the current one marked. Followed like `windows`: it changes when niri
+--- switches the layout. Empty without niri.
+pub fn keyboard_layouts(): [KeyboardLayout]
+  array.map(keyboard_layouts_raw(), layout_of)
+end
+
+--- Switches to the keyboard layout `index`, as it is listed in `keyboard_layouts`. The callback runs exactly once: `Ok(())` when the
+--- switch was sent to niri, else `Err` with `there is no keyboard layout N` (nothing is sent) or `niri has no keyboard layouts`
+--- (niri has not reported any). niri's answer to the switch is not waited for, so a refusal of niri is only logged. The niri
+--- configuration is not edited. Not allowed in a binding or `derived` value (E0510).
+pub fn switch_keyboard_layout(index: int, callback: fn(Result[(), string]) -> ()): ()
+  let answer = fn(error: string)
+    callback(if error == "" then Ok(()) else Err(error) end)
+  end
+  switch_keyboard_layout_raw(index, answer)
+end
+
+fn layout_of(raw: (int, string, bool)): KeyboardLayout
+  let (index, name, current) = raw
+  {index, name, current}
 end

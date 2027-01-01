@@ -395,7 +395,7 @@ const TOOLS: &[Tool] = &[
     },
     Tool {
         method: "fake.log",
-        description: "The actions that the fake of `service` (`niri`, `fs`, `dbus`, `audio`, `brightness`, `keyboard`, `clipboard` or `lock`) recorded so far, or with `match` those containing its text. E0010 when the run has no fake of that service.",
+        description: "The actions that the fake of `service` (`niri`, `fs`, `dbus`, `audio`, `brightness`, `clipboard` or `lock`) recorded so far, or with `match` those containing its text. E0010 when the run has no fake of that service.",
         properties: fake_log_props,
         required: &["service"],
     },

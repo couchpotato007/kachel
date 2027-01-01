@@ -1864,17 +1864,14 @@ fn fake_options(
     let mut real_dbus = false;
     let mut real_audio = false;
     let mut real_brightness = false;
-    let mut real_keyboard = false;
     for service in real {
         match service.as_str() {
             "dbus" => real_dbus = true,
             "audio" => real_audio = true,
             "brightness" => real_brightness = true,
-            "keyboard" => real_keyboard = true,
             other => {
-                let message = format!(
-                    "there is no real service `{other}`: `--real` takes `dbus`, `audio`, `brightness` or `keyboard`"
-                );
+                let message =
+                    format!("there is no real service `{other}`: `--real` takes `dbus`, `audio` or `brightness`");
                 return Err(Box::new(driver_error("E0010", message, other)));
             }
         }
@@ -1952,7 +1949,7 @@ fn fake_options(
             idle_watches: Vec::new(),
             real_idle: false,
             keyboard: keyboard.map_or(kachel_ir::keyboard::Backend::None, kachel_ir::keyboard::Backend::Fake),
-            real_keyboard,
+            real_keyboard: false,
             lock,
         },
     })

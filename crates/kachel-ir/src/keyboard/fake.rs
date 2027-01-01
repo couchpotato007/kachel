@@ -74,7 +74,11 @@ mod tests {
     fn a_negative_time_and_a_file_of_another_shape_are_refused() {
         let negative = parse_fake_keyboard(r#"{"events": [{"after_ms": -1, "caps_lock": true}]}"#).unwrap_err();
         assert_eq!(negative, "the fake keyboard file: events[0].after_ms must be zero or more, found -1");
-        assert!(parse_fake_keyboard(r#"{"caps": true}"#).unwrap_err().starts_with("the fake keyboard file is not valid"));
-        assert!(parse_fake_keyboard(r#"{"caps_lock": "on"}"#).unwrap_err().starts_with("the fake keyboard file is not valid"));
+        assert!(parse_fake_keyboard(r#"{"caps": true}"#)
+            .unwrap_err()
+            .starts_with("the fake keyboard file is not valid"));
+        assert!(parse_fake_keyboard(r#"{"caps_lock": "on"}"#)
+            .unwrap_err()
+            .starts_with("the fake keyboard file is not valid"));
     }
 }

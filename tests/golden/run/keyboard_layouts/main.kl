@@ -28,7 +28,7 @@ pub fn main()
     niri.switch_keyboard_layout(7, fn(r) print("missing {result_text(r)}") end)
     niri.switch_keyboard_layout(2, fn(r) print("third {result_text(r)}") end)
   end)
-  time.after(30ms, fn()
+  time.after(300ms, fn()
     print("last {show(niri.keyboard_layouts())}")
   end)
 end

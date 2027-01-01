@@ -41,9 +41,9 @@ end
 ## Testing
 
 `--fake keyboard=FILE` gives a run a light that the file says: `{"caps_lock": true}`, and a file may script changes with `events`,
-each `{"after_ms": 500, "caps_lock": false}` (a missing or `null` light is a machine without one). A run without a fake reads nothing
-when the run is headless. `--real keyboard` reads the LEDs of the machine in a run that is not headless (the default of a shell).
-The directory of the LEDs can be replaced by `KACHEL_LEDS_DIR` for a test, with one directory per LED, each with a `brightness` file.
+each `{"after_ms": 500, "caps_lock": false}` (a missing or `null` light is a machine without one). A headless run without a fake reads
+nothing. A run that is not headless, such as the shell, reads the LEDs of the machine. The directory of the LEDs can be replaced by
+`KACHEL_LEDS_DIR` for a test, with one directory per LED, each with a `brightness` file.
 
 A broken LED (a `brightness` that is not a number) is not counted. If the system refuses the thread, the warning `W0032` gives the
 reason, and the light stays as it was.
