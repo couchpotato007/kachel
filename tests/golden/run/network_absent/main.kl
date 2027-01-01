@@ -1,0 +1,17 @@
+-- `kachel/network` without NetworkManager on the bus: the package is started and prints nothing, and every value is empty,
+-- none or false. The fake file has no service at all.
+import "kachel/network"
+import "std/option"
+import "std/time"
+
+fn values()
+  let device = "/org/freedesktop/NetworkManager/Devices/1"
+  print("available {network.available()} wifi {network.has_wifi()} on {network.wifi_on()} blocked {network.wifi_blocked()}")
+  print("adapters {len(network.adapters())} networks {len(network.networks())} on device {len(network.networks_on(device))}")
+  print("vpns {len(network.vpns())} link none {option.is_none(network.link())} details none {option.is_none(network.details(device))}")
+end
+
+pub fn main()
+  network.start()
+  time.after(200ms, fn() values() end)
+end

@@ -1,0 +1,82 @@
+import "kachel/network"
+import "std/option"
+import "std/time"
+
+fn link_text(l: Option[network.Link]): string
+  match l
+    Some(network.Cable) => "cable"
+    Some(network.Wifi(w)) => "wifi {w.name} {w.bars}"
+    Some(network.Joining(name)) => "joining {name}"
+    Some(network.Offline) => "offline"
+    None => "no network manager"
+  end
+end
+
+fn flags_text(n: network.Network): string
+  let secured = if n.secured then "secured" else "open" end
+  let known = if n.known then "known" else "new" end
+  let live = if n.connected then "connected" elseif n.joining then "joining" else "idle" end
+  "{n.name} bars {n.bars} {secured} {known} {live}"
+end
+
+fn show_networks(xs: [network.Network], i: int)
+  if i < len(xs) then
+    print("network {flags_text(xs[i])}")
+    show_networks(xs, i + 1)
+  end
+end
+
+fn show_vpns(xs: [network.Vpn], i: int)
+  if i < len(xs) then
+    let onoff = if xs[i].on then "on" elseif xs[i].joining then "joining" else "off" end
+    print("vpn {xs[i].name} {onoff}")
+    show_vpns(xs, i + 1)
+  end
+end
+
+fn shown(r: Result[(), network.Problem]): string
+  match r
+    Ok(_) => "ok"
+    Err(p) => "refused: {p.text}"
+  end
+end
+
+fn issue_text(i: Option[network.Issue]): string
+  match i
+    Some(x) => "{x.subject}: {x.problem.text}"
+    None => "none"
+  end
+end
+
+fn status()
+  print("wifi {network.has_wifi()} on {network.wifi_on()} blocked {network.wifi_blocked()} link {link_text(network.link())} problem {issue_text(network.issue())}")
+end
+
+fn settings2(): string
+  "/org/freedesktop/NetworkManager/Settings/2"
+end
+
+pub fn main()
+  network.start()
+  time.after(ms(100), fn() network.forget("Home", fn(r) print("forget Home {shown(r)}") end) end)
+  time.after(ms(200), fn() network.scan() end)
+  time.after(ms(250), fn() print("scan done") end)
+  time.after(ms(300), fn() network.set_vpn(settings2(), true, fn(r) print("vpn on {shown(r)}") end) end)
+  time.after(ms(500), fn() print("problem {issue_text(network.issue())}") end)
+  time.after(ms(600), fn() network.set_vpn(settings2(), true, fn(r) print("vpn on {shown(r)}") end) end)
+  time.after(ms(800), fn() print("problem {issue_text(network.issue())}") end)
+  time.after(ms(900), fn() network.connect("Home", fn(r) print("connect Home {shown(r)}") end) end)
+  time.after(ms(1100), fn() print("problem {issue_text(network.issue())}") end)
+  time.after(ms(1200), fn() network.connect("Home", fn(r) print("connect Home {shown(r)}") end) end)
+  time.after(ms(1500), fn() print("problem {issue_text(network.issue())}") end)
+  time.after(ms(1600), fn() network.connect("Home", fn(r) print("connect Home {shown(r)}") end) end)
+  time.after(ms(1800), fn() print("problem {issue_text(network.issue())}") end)
+  time.after(ms(1900), fn() network.connect("Home", fn(r) print("connect Home {shown(r)}") end) end)
+  time.after(ms(2100), fn() print("problem {issue_text(network.issue())}") end)
+  time.after(ms(2200), fn() show_vpns(network.vpns(), 0) end)
+  time.after(ms(2300), fn() network.set_vpn(settings2(), false, fn(r) print("vpn off {shown(r)}") end) end)
+  time.after(ms(2400), fn() network.connect("Home", fn(r) print("connect Home {shown(r)}") end) end)
+  time.after(ms(2450), fn() network.forget("Cafe", fn(r) print("forget Cafe {shown(r)}") end) end)
+  time.after(ms(2600), fn() print("problem {issue_text(network.issue())}") end)
+  time.after(ms(2700), fn() show_vpns(network.vpns(), 0) end)
+end

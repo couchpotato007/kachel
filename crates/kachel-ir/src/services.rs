@@ -463,6 +463,15 @@ pub fn calls_op<H: ServiceHost>(
     }
 }
 
+/// The text of an address of 4 bytes (IPv4) or 16 bytes (IPv6), written as Rust writes it; `None` for any other length.
+fn address_text_of(payload: &[u8]) -> Option<String> {
+    match payload.len() {
+        4 => Some(std::net::Ipv4Addr::from(<[u8; 4]>::try_from(payload).ok()?).to_string()),
+        16 => Some(std::net::Ipv6Addr::from(<[u8; 16]>::try_from(payload).ok()?).to_string()),
+        _ => None,
+    }
+}
+
 /// The operations of `kachel/dbus` (ADR 0102, #262). `bytes_len` reads a value; `call_raw` is an action whose answer comes
 /// later as a handler. The values of the answer have the type `[Value]` of the enum `kachel/dbus` declares.
 pub fn dbus_op<H: ServiceHost>(
@@ -489,6 +498,16 @@ pub fn dbus_op<H: ServiceHost>(
             Ok(words::owned_str(std::str::from_utf8(payload).unwrap_or("")))
         }
         DbusOp::BytesOf => Ok(Owned::new(vec![rt::bytes_new(text(&args[0]).as_bytes())], rt::type_info(&Ty::Bytes))),
+        DbusOp::AddressOk => {
+            // SAFETY: the word is the argument of type `Bytes`, a live object while `args` lives.
+            let payload = unsafe { rt::bytes_get(args[0].words()[0]) };
+            Ok(words::owned_bool(address_text_of(payload).is_some()))
+        }
+        DbusOp::Address => {
+            // SAFETY: the word is the argument of type `Bytes`, a live object while `args` lives.
+            let payload = unsafe { rt::bytes_get(args[0].words()[0]) };
+            Ok(words::owned_str(&address_text_of(payload).unwrap_or_default()))
+        }
         DbusOp::Property => {
             let cell = match open_source(h, caller, &args, span) {
                 Some(cell) => cell,

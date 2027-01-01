@@ -54,6 +54,8 @@ An integer must fit its D-Bus type: `Byte 256` is `InvalidArgs` and nothing is s
 `int` is the largest `int`. An array of bytes (`ay`) is `Bytes`: a service makes it, or `dbus.bytes_of` makes it from a text.
 `dbus.bytes_len` gives its length, and `dbus.text_of` gives its text when the bytes are UTF-8 (`None` when they are not, such
 as a Wi-Fi name that is not UTF-8: no lossy form).
+`dbus.address_text` gives the text of an address in `Bytes`: 4 bytes are IPv4 (`192.168.1.5`), 16 bytes IPv6 (`::1`), and any
+other length is `None`.
 
 ```kachel run
 import "kachel/dbus"

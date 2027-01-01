@@ -616,7 +616,7 @@ end
 
 --- Starts or stops the watch of the blockers: a page turns it on while it is open, and off when it closes. Stopping
 --- empties the list.
-pub fn watch_blockers(on: bool)
+pub fn watch_blockers(on: bool): ()
   if on then
     if started and not watching then
       watching = true
@@ -754,7 +754,7 @@ end
 
 --- Holds the block of a switch of logind (`Inhibit`, with "block"): logind does nothing for it while it is held. Already
 --- wanted: nothing happens. Before `start` nothing happens either. The answer comes later; `take_problem` tells a refusal.
-pub fn take(what: Switch)
+pub fn take(what: Switch): ()
   if started and not wanted(what) then
     set_state(what, true, None, gen_of(what))
     ask(what)
@@ -802,7 +802,7 @@ fn forget(what: Switch)
 end
 
 --- Gives the block of a switch back: the descriptor is closed and logind's rule holds again. An answer that comes later is not held.
-pub fn give_back(what: Switch)
+pub fn give_back(what: Switch): ()
   match held_of(what)
     Some(v) => dbus.release(v)
     None => ()
@@ -840,7 +840,7 @@ end
 --- gone. Call it once in `main`. A reload runs `main` again: the package state is kept, but the handlers of the old run are
 --- not (ADR 0090, point 4), so `start` sets them again and stops the watch of the blockers, which the page turns on again. A
 --- second call in the same run sets the handlers twice; the answers are the same.
-pub fn start()
+pub fn start(): ()
   started = true
   ping(upower_root())
   ping(profiles_target())

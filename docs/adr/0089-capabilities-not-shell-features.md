@@ -92,7 +92,7 @@ settings: ADR 0121. The rule itself stays.
 - The network is the package `examples/bar/network` (NetworkManager over `kachel/dbus`), the bar's button `examples/bar/network.kl`,
   and the Wi-Fi tile and the network page in `control.kl`. Nothing was added to Kachel for it except the two functions of
   `kachel/dbus` below. Its guide is `docs/guides/network.md`; cases: `inspect/bar_network`, `_bare`, `_switch`, the run cases
-  `run/bar_network_*` and `test/bar_network`.
+  `run/bar_network_*` and `test/bar_network`. Since #323 the package is the built-in `kachel/network` (ADR 0121) and the run cases are `run/network_*`.
 - What the example had to work around:
   - The saved connections give their values only by the method `GetSettings`, not as properties, so each one is read by a call.
   - `shell.on_change` tells only the changes after its registration: `start` reads the saved connections once, then follows them.

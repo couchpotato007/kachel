@@ -407,7 +407,7 @@ niri test `the_control_center_opens_and_closes_on_a_nested_niri`. The guide is `
 Done: #301 (branch `m15-301`): the sample bar has the network: the package `examples/bar/network` (NetworkManager on the system bus:
 the link, the Wi-Fi networks, the saved VPNs, their actions and the problem of the last one), the bar's network button, the Wi-Fi tile
 and the network page of the control center. Known networks connect with a click, the "..." line disconnects and forgets, VPNs switch.
-The golden cases are `inspect/bar_network`, `_bare` and `_switch`, the run cases `run/bar_network_*` and `test/bar_network`. Kachel
+The golden cases are `inspect/bar_network`, `_bare` and `_switch`, the run cases `run/bar_network_*` and `test/bar_network` (since #323 `run/network_*`, for the built-in `kachel/network`). Kachel
 gained `text_of` and `bytes_of` in `kachel/dbus` (ADR 0089, "Built (#301)"). A compile that the shell waits for (`turn:N`, `ask`) runs at the shell's priority (ADR 0110). The guide is `docs/guides/network.md`. Not in it: joining
 new networks (#303).
 
@@ -888,9 +888,16 @@ Integration branch `m16-system-services`, one ticket after another.
   the chosen adapter is visible; the question is at the top of the page (ADR 0121 "Built (#322)"). The guide is `docs/guides/bluetooth.md`. Golden
   `inspect/bar_bluetooth_outside` and `inspect/bar_bluetooth_typed` (fakes), `run/bluetooth_pairing` (a PIN), `crates/kachel-cli/tests/bluetooth.rs` on a private bus
   (typing, outside answers, the ends of a pairing from outside, reloads). Not checked on real hardware: a pairing that a real device starts, and a PIN of a real device.
+- Done: #323 (branch `m16-323`): `kachel/network` is built in (ADR 0121, "Built (#323)"): every wired and Wi-Fi adapter with its status, the networks of each
+  Wi-Fi adapter, joins, connects and disconnects on the chosen adapter (`_on` forms), `issue()` with its adapter, the details of a connected adapter (address,
+  gateway, DNS, speed, signal, band, hardware). The sample bar uses the package; with two or more adapters the page lists them, and the details are a row at its
+  end. The guide is `docs/guides/network.md`. Golden `inspect/bar_network_adapters` (fake NetworkManager with four adapters), `run/network_values`, and the
+  package tests. `inspect/bar_network_cable` (one cable, no Wi-Fi: its details are there).
+  The old package `examples/bar/network/` and `test/bar_network` are deleted; its run cases are `run/network_calls`, `_failures`, `_join`,
+  `_join_refused`, `_link`, `_list` and `_stop`. Not checked on real hardware.
 - Done: #330 (branch `m16-330`): `kachel/audio` has the cards with their profiles (`cards`, `card_of`, `set_profile`), the ports of a device (`ports`,
   `set_port`), the balance (`balance`, `set_balance`) and the device of a stream (`stream_device`, `follows_default`, `set_stream_device`); the
   volume is that of the loudest channel. The private PipeWire tests run a test card (`crates/kachel-ir/tests/test_card.c`). The sample bar shows the ports,
   the profiles, the balance and the cards that are off. Guide `docs/guides/audio.md`; goldens `inspect/audio_cards` and `inspect/bar_sound_cards`
   (ADR 0113, "Built (#330)"). Not checked on real hardware: a headset's codec change, a balance on a real surround device.
-- Next: #323.
+- Next: #324, then the other M16 tickets.

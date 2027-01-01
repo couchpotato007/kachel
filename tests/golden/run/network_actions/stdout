@@ -1,0 +1,25 @@
+before start Shop err Missing [NetworkManager is not on the bus]
+before start available false
+short Shop err Password [the password needs at least 8 characters]
+enterprise Office err Unsupported [needs a user name, which is not supported]
+old Old err Unsupported [its encryption is too old]
+unknown Nope err NotFound [no network named Nope around]
+wired Shop err NoAdapter [no Wi-Fi adapter]
+connect Unknown err NotFound [no saved network named Unknown]
+forget Unknown err NotFound [no saved network named Unknown]
+disconnect /nope err NoAdapter [no such adapter]
+vpn Settings/77 err NotFound [no saved VPN with this id]
+joining Shop
+first Shop ok
+joining none
+issue none
+second Shop err Canceled []
+joining none
+third Shop ok
+joining Shop
+issue Shop /org/freedesktop/NetworkManager/Devices/1 Password [wrong password]
+disconnect ok
+issue none
+forget Home ok
+wifi off ok
+done

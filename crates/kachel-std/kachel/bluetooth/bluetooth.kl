@@ -357,7 +357,7 @@ pub fn found(): [Device]
 end
 
 --- Drops the list of the found devices.
-pub fn clear_found()
+pub fn clear_found(): ()
   listing = []
 end
 
@@ -1005,7 +1005,7 @@ end
 --- the handlers of the old run are not (ADR 0090, point 4), so `start` sets them again and reads again. It drops the actions
 --- that are open, without their callbacks, because a reload leaves no answer for them, and ends the searches and the pairing
 --- of the old run in BlueZ too.
-pub fn start()
+pub fn start(): ()
   started = true
   works = []
   -- Not behind `bluez_up`: a reload runs `main` before the names of the bus are read. A pairing or a search that is still
@@ -1635,7 +1635,7 @@ end
 
 --- The user confirms the code that BlueZ shows (or says yes): the kept answer says Ok, and the question is gone. A question
 --- where the user types a code is not confirmed: nothing is sent, and it stays open.
-pub fn confirm()
+pub fn confirm(): ()
   if option.is_some(kept) and not pend_of().done and confirms(pend_of().asks) then
     let answer = kept_answer()
     kept = None
@@ -1678,7 +1678,7 @@ end
 --- The user refuses the pairing (or its code, or cancels it). A question that is open is answered with a refusal; otherwise
 --- the device is told to cancel. The reason of the pairing is `the pairing was refused`; the callback runs once, when BlueZ
 --- answers `Pair`.
-pub fn refuse()
+pub fn refuse(): ()
   if outside_now() then
     refuse_outside()
   elseif option.is_some(pending) and not pend_of().refused and not pend_of().done then
