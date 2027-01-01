@@ -656,6 +656,46 @@ of connections share one open call. A copy, remove or password of a connection t
 and so is a save or a trial (`save_profile`, `try_profile`) while a password or another change of connections is open: the
 password's read would be overwritten by an older one.
 
+## VPN
+
+A saved VPN is listed under "VPN" on the network page, and `set_vpn(id, on, cb)` switches it; `id` is the connection's settings
+path, as for the other connections. `vpns()` lists the saved VPNs with `on` and `joining`.
+
+An import adds a connection and does not activate it; the callback gets the settings path of the new connection.
+
+- `import_vpn(path, cb)` takes the kind from the ending: `.ovpn` is OpenVPN, `.conf` is WireGuard. Another ending is `Invalid`.
+- `import_openvpn(path, cb)` takes `.ovpn` or `.conf` and lets nmcli import the file. The call goes to the service `org.kachel.Nmcli`
+  (`docs/guides/dbus.md`, "Fakes and the real bus"), which starts `nmcli connection import type openvpn file PATH` only in a run that
+  talks to the real system bus and is not headless; nmcli is stopped after 9 s. `~/` is the home directory. A missing plugin is
+  `NoPlugin`, a missing nmcli is `NoProgram`, and a file that nmcli refuses is `Refused` with nmcli's first line.
+- `import_wireguard(path, cb)` reads a `NAME.conf` file the way NetworkManager reads a wg-quick file: the name is the file's name
+  without `.conf` (at most 15 bytes); keys may be written in any case; `#` comments, several values separated by commas, and
+  `Table`, `PreUp` and the like are read as NetworkManager reads them; an address without a prefix is /32 or /128. A fault names its
+  line, as in `line 7: AllowedIPs: 10.0.0.300/32 is not an address`. A key is in no text, no fault and no problem.
+  `add_wireguard(w, cb)` adds a record; a saved connection of the same name is `Refused`.
+- `read_wireguard(id, cb)` gives the record without its secrets: `private_key` and the preshared keys are `""`.
+  `save_wireguard(id, w, cb)` writes the record into the stored connection: the IP settings, DNS, search domains, route table, MTU,
+  the ports and the peers. Everything the record does not name stays as NetworkManager has it. A connection that is up is `Refused`:
+  take it down to change it. An empty secret keeps the stored one, so a preshared key is removed only by removing its peer, and a
+  changed public key needs its preshared key again. A secret that is given is stored with its flags at 0.
+
+A second import, add or save of a connection while one is open is `Canceled`, and the other changes of connections wait for it (the
+same rule as copies and removals). NetworkManager leaving ends an open one with `Missing`; a reload drops it.
+
+An OpenVPN connection asks for its password through the agent, as a Wi-Fi network does (see "Questions for a password"). The fields of
+a VPN are the names that its `secrets` hints give. A VPN whose plugin is not installed, when it is activated (`set_vpn`, or a connect
+of it), is `NoPlugin`, and its text names the plugin.
+
+The sample bar lists the VPNs on its network page, with a row "Import a VPN": a path to a `.ovpn` or `.conf` file and "Import".
+The golden cases are `run/network_wireguard`, `run/network_openvpn` and `inspect/bar_vpn_import`; the bus is tested in
+`crates/kachel-cli/tests/network_vpn.rs`.
+
+What is not there: no generation of WireGuard keys, no editing of OpenVPN settings, no other VPN types (IPsec, PPTP), and the package
+does not read the certificate or key files that an OpenVPN file names: nmcli decides what it keeps.
+
+Not checked on real hardware: a WireGuard tunnel that comes up, an OpenVPN connection with a real plugin, and a real password question
+of a VPN.
+
 ## What it does not do
 
 - It does not ask for a password by itself: NetworkManager asks its secret agent, and only a program with `on_question` answers

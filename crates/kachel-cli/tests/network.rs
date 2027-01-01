@@ -55,6 +55,8 @@ fn kind_text(k: network.Kind): string
     network.Canceled => "Canceled"
     network.Invalid => "Invalid"
     network.Changed => "Changed"
+    network.NoPlugin => "NoPlugin"
+    network.NoProgram => "NoProgram"
   end
 end
 
@@ -2150,6 +2152,23 @@ fn a_secret_asked_for_an_enterprise_join_is_refused_without_a_question() {
     );
     check_agent("enterprise_join_asks_no_question", &body, &dbus, "enterprise ok\n", |log| {
         assert_eq!(answer_names(log), ["NoSecrets"], "the join's secret is refused: {log:?}");
+    });
+}
+
+#[test]
+fn a_secret_of_another_connection_is_still_asked_during_an_enterprise_join() {
+    // The control of the test above: the same join, but the secret is for a connection that is not the join's (SET6), so the
+    // question reaches the handler. Without it, the refusal above could come from anywhere.
+    let body = format!("{SHOW_LEAVES_OPEN}\npub fn main()\n  network.start()\n  network.on_question(show)\n\
+        \x20 time.after(10ms, fn() network.join_enterprise(\"\", \"Office\", {{network.login with user = \"anna\", password = \"secret1\"}}, fn(r) print(\"enterprise {{outcome(r)}}\") end) end)\n\
+        end\n");
+    let mut dbus = agent_world();
+    event(
+        &mut dbus,
+        secret_call(100, ":1.100", SET6, "802-1x", &["password"], 1, secured("B", "U2hvcA==", "wpa-eap", 0)),
+    );
+    check_agent("enterprise_join_other_question", &body, &dbus, "enterprise ok\nquestion 1 Shop\n", |log| {
+        assert!(answer_names(log).is_empty(), "the other question stays open, unanswered: {log:?}");
     });
 }
 

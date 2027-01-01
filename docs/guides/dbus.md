@@ -490,6 +490,16 @@ the connection and the address it tried. The sources of that bus are `None`, or 
 `kachel render` and `kachel test` never connect unless they get `--real dbus`. A run that keeps a source or a match open
 waits for it, as it waits for a followed file, and its output is written before it waits.
 
+### The OpenVPN import: the service `org.kachel.Nmcli`
+
+`kachel/network` imports an OpenVPN file by the method `ImportOpenVpn` of the service `org.kachel.Nmcli`, on the system bus, with one
+string: the absolute path. The real bus answers that call itself: it starts nmcli (`LC_ALL=C`, no shell, no stdin, stopped after 9 s),
+and it does so only in `kachel run` on the desktop: not headless, without a fake, and never in `kachel render` or `kachel test`, also not with `--real dbus`. A fake bus and a run without a bus never start a program; they answer from their file
+like any other service, and `tests/golden/run/network_openvpn` and `crates/kachel-cli/tests/network_vpn.rs` show it:
+`"org.kachel.Nmcli": {"bus": "system", "objects": {"/": {"org.kachel.Nmcli": {"methods": {"ImportOpenVpn": {"answer":
+[{"Str": "UUID"}]}}}}}}` answers the UUID of the new connection. The errors `org.kachel.Nmcli.NoPlugin`, `org.kachel.Nmcli.NoProgram` and
+`org.kachel.Nmcli.Failed` (with the message) are the ones of the real answer.
+
 ## Making a package from an interface (`kachel dbus`)
 
 `kachel dbus FILE.xml` reads the XML description of one interface (the introspection data of a service) and prints a Kachel

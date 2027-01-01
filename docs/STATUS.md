@@ -947,3 +947,9 @@ Integration branch `m16-system-services`, one ticket after another.
   The guide is `docs/guides/network.md` ("Other settings of a connection"). Golden `run/network_settings`, `inspect/bar_network_settings`; the package tests of
   `address.kl`, `profile.kl`, `settings.kl`. Not checked on real hardware: a copy's connection with a real secret agent.
 - Next: the other M16 tickets.
+- Done: #329 (branch `m16-329`): WireGuard and OpenVPN (ADR 0121 "Built (#329)", ADR 0122 "Built (#329): the secrets of a save"). `kachel/network`
+  reads a WireGuard file as NetworkManager does, adds, reads and saves WireGuard connections, and imports an OpenVPN file through the service
+  `org.kachel.Nmcli` (nmcli, started only by a real, non-headless bus); the kinds `NoPlugin` and `NoProgram` are new. The sample bar has the row
+  "Import a VPN" at the end of its network page. Golden `run/network_wireguard`, `run/network_openvpn`, `inspect/bar_vpn_import`, `test/bar_theme`;
+  `crates/kachel-cli/tests/network_vpn.rs`; the package tests of the reader. Not checked on real hardware: a WireGuard tunnel, an OpenVPN
+  connection with its plugin, and a VPN password question. The guide is `docs/guides/network.md`, "VPN".

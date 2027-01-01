@@ -19,6 +19,8 @@ fn kind_text(k: network.Kind): string
     network.Canceled => "Canceled"
     network.Invalid => "Invalid"
     network.Changed => "Changed"
+    network.NoPlugin => "NoPlugin"
+    network.NoProgram => "NoProgram"
   end
 end
 

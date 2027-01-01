@@ -105,6 +105,9 @@ impl RealBus {
 
 impl Backend for RealBus {
     fn call(&mut self, id: u64, request: &Request) -> Outcome {
+        if super::nmcli::is_ours(request) {
+            return super::nmcli::call(id, request, self.news.clone());
+        }
         let bus = usize::from(request.bus != 0);
         let job = Job { id, request: request.clone(), news: self.news.clone() };
         push(bus, Command::Call(job));
@@ -1161,6 +1164,12 @@ fn dict_of(dict: &Dict<'_, '_>, fds: Option<&mut Vec<Descriptor>>) -> Result<Val
         entries.push((key, item));
     }
     Ok(Value::Dict(key, value, entries))
+}
+
+/// Whether the system bus can be reached: a connection of its own, closed at once. Blocks, so it is called on a thread. The
+/// refusal is the one of a call to a bus that is not there.
+pub fn system_bus_reachable() -> Result<(), Reply> {
+    zbus::block_on(connect(1)).map(drop).map_err(|message| Reply::error(DISCONNECTED, &message))
 }
 
 /// Asks `service` for its introspection XML at `path` on the session bus, or on the system bus with `system`. It has its

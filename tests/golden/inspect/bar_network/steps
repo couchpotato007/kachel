@@ -115,6 +115,11 @@ tab_2: inspect --socket {socket} key surface=panel-2 key=Tab
 tab_2_tree: inspect --socket {socket} --json tree surface=panel-2
 tab_3: inspect --socket {socket} key surface=panel-2 key=Tab
 tab_3_tree: inspect --socket {socket} --json tree surface=panel-2
+# The page ends with the row "Import a VPN" (#329): its path field and its button are two stops before the page starts again.
+tab_path: inspect --socket {socket} key surface=panel-2 key=Tab
+tab_path_tree: inspect --socket {socket} --json tree surface=panel-2
+tab_import: inspect --socket {socket} key surface=panel-2 key=Tab
+tab_import_tree: inspect --socket {socket} --json tree surface=panel-2
 tab_4: inspect --socket {socket} key surface=panel-2 key=Tab
 tab_4_tree: inspect --socket {socket} --json tree surface=panel-2
 tab_5: inspect --socket {socket} key surface=panel-2 key=Tab
