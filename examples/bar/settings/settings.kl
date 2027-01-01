@@ -145,7 +145,7 @@ fn apply(next: Settings)
   end
 end
 
--- The stage of a setting, in the settings given.
+--- The stage of a setting, in the settings given.
 pub fn stage_in(s: Settings, w: Which): Stage
   match w
     BatteryLock => {on = s.battery_lock, minutes = s.battery_lock_minutes}
