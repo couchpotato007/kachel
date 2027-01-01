@@ -695,13 +695,17 @@ fn alive(pid: i32) -> bool {
         .unwrap_or(false)
 }
 
-/// The WirePlumber of the setup in `dir`: the process whose environment has the runtime directory of the setup.
+/// The WirePlumber of the setup in `dir`: the process whose name is `wireplumber` (or whose executable ends in `/wireplumber` or
+/// `/.wireplumber-wrapped`) and whose environment has the runtime directory of the setup. Walks `/proc`: the devshell has no `pgrep`.
 fn wireplumber_pid(dir: &Path) -> Option<i32> {
     let wanted = format!("XDG_RUNTIME_DIR={}", dir.join("run").display());
-    let out = Command::new("pgrep").args(["-x", "wireplumber"]).output().ok()?;
-    String::from_utf8_lossy(&out.stdout).lines().filter_map(|line| line.trim().parse::<i32>().ok()).find(|pid| {
-        std::fs::read(format!("/proc/{pid}/environ"))
-            .is_ok_and(|env| env.split(|&b| b == 0).any(|var| var == wanted.as_bytes()))
+    std::fs::read_dir("/proc").ok()?.filter_map(|entry| entry.ok()?.file_name().to_str()?.parse::<i32>().ok()).find(|&pid| {
+        let comm = std::fs::read_to_string(format!("/proc/{pid}/comm")).unwrap_or_default();
+        let exe = std::fs::read_link(format!("/proc/{pid}/exe")).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+        let named = comm.trim() == "wireplumber" || exe.ends_with("/wireplumber") || exe.ends_with("/.wireplumber-wrapped");
+        named
+            && std::fs::read(format!("/proc/{pid}/environ"))
+                .is_ok_and(|env| env.split(|&b| b == 0).any(|var| var == wanted.as_bytes()))
     })
 }
 
