@@ -84,6 +84,22 @@ impl Live {
         )
     }
 
+    /// As `start_on_buses_fake_clock`, with the environment entries `env` as well (a stand-in helper, for example).
+    #[allow(dead_code)]
+    pub fn start_on_buses_fake_clock_env(
+        dir: &Path,
+        program: &str,
+        session: &str,
+        system: &str,
+        env: &[(&str, &str)],
+    ) -> Live {
+        fs::write(dir.join("main.kl"), program).expect("the program is written");
+        fs::write(dir.join("clock.json"), CLOCK).expect("the clock is written");
+        let mut all = vec![("DBUS_SESSION_BUS_ADDRESS", session), ("DBUS_SYSTEM_BUS_ADDRESS", system)];
+        all.extend_from_slice(env);
+        Live::spawn(dir, None, &["--real", "dbus", "--fake", "time=clock.json"], &all, ".")
+    }
+
     /// As `start_on_buses`, on a fake clock (`--fake time=clock.json`): the test advances the timers and the debounce of a
     /// reload itself. The buses are the ones of the test (`session`, `system`), as in `start_on_buses`.
     #[allow(dead_code)]

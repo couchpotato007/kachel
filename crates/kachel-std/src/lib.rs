@@ -24,6 +24,7 @@ pub enum Native {
     Shell(ShellOp),
     Dbus(DbusOp),
     Icons(IconsOp),
+    Polkit(PolkitOp),
     Cover(CoverOp),
     Calls(CallsOp),
     Apps(AppsOp),
@@ -206,6 +207,24 @@ pub enum IconsOp {
     Png,
     /// `broken_raw(reason): Bytes`: a broken picture with the reason of the program (ADR 0106, #268); the reason is cut.
     Broken,
+}
+
+/// The operations of `kachel/polkit` (ADR 0121, #351). All are plain reads: the helper of polkit, the user of the run, and the
+/// names that polkit's details need.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PolkitOp {
+    /// `helper_raw(): string`: the helper that checks a password, or the empty text (none, or a headless run).
+    Helper,
+    /// `uid_raw(): int`: the user id of the run.
+    Uid,
+    /// `user_name_raw(uid): string`: the name of the user, or the empty text.
+    UserName,
+    /// `comm_raw(pid): string`: the name of the process, or the empty text.
+    Comm,
+    /// `session_raw(): string`: the session of the run, for polkit's subject.
+    Session,
+    /// `locale_raw(): string`: the locale of the messages of polkit.
+    Locale,
 }
 
 /// The operations of `kachel/apps` (ADR 0112, #285). `List` is a source (the list of the programs, empty until the first
@@ -625,6 +644,7 @@ pub const PACKAGES: &[StdPackage] = &[
         ],
     },
     StdPackage { path: "kachel/icons", files: &[("icons.kl", include_str!("../kachel/icons/icons.kl"))] },
+    StdPackage { path: "kachel/polkit", files: &[("polkit.kl", include_str!("../kachel/polkit/polkit.kl"))] },
     StdPackage { path: "kachel/apps", files: &[("apps.kl", include_str!("../kachel/apps/apps.kl"))] },
     StdPackage { path: "kachel/audio", files: &[("audio.kl", include_str!("../kachel/audio/audio.kl"))] },
     StdPackage { path: "kachel/idle", files: &[("idle.kl", include_str!("../kachel/idle/idle.kl"))] },
@@ -694,6 +714,54 @@ pub const INTRINSICS: &[Intrinsic] = &[
         native: Native::Fs(FsOp::Dir),
         public: false,
         doc: "A directory of the user: state 0, config 1, cache 2, home 3.",
+    },
+    Intrinsic {
+        package: "kachel/polkit",
+        name: "helper_raw",
+        signature: "fn() -> string",
+        native: Native::Polkit(PolkitOp::Helper),
+        public: false,
+        doc: "The helper of polkit that checks a password: `KACHEL_POLKIT_HELPER`, else the system's; empty when there is none or the run is headless.",
+    },
+    Intrinsic {
+        package: "kachel/polkit",
+        name: "uid_raw",
+        signature: "fn() -> int",
+        native: Native::Polkit(PolkitOp::Uid),
+        public: false,
+        doc: "The user id of the run.",
+    },
+    Intrinsic {
+        package: "kachel/polkit",
+        name: "user_name_raw",
+        signature: "fn(int) -> string",
+        native: Native::Polkit(PolkitOp::UserName),
+        public: false,
+        doc: "The name of the user with the id, or the empty text.",
+    },
+    Intrinsic {
+        package: "kachel/polkit",
+        name: "session_raw",
+        signature: "fn() -> string",
+        native: Native::Polkit(PolkitOp::Session),
+        public: false,
+        doc: "The session of the run (`XDG_SESSION_ID`, else the audit session), or the empty text.",
+    },
+    Intrinsic {
+        package: "kachel/polkit",
+        name: "locale_raw",
+        signature: "fn() -> string",
+        native: Native::Polkit(PolkitOp::Locale),
+        public: false,
+        doc: "The locale of the messages (`LC_ALL`, `LC_MESSAGES` or `LANG`), else `C`.",
+    },
+    Intrinsic {
+        package: "kachel/polkit",
+        name: "comm_raw",
+        signature: "fn(string) -> string",
+        native: Native::Polkit(PolkitOp::Comm),
+        public: false,
+        doc: "The name of the process with the id, or the empty text when it is gone.",
     },
     Intrinsic {
         package: "kachel/icons",

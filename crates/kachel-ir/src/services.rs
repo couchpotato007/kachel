@@ -22,7 +22,7 @@ use kachel_diag::Span;
 use kachel_rt::{self as rt, Owned};
 use kachel_std::{
     AppsOp, AudioOp, BrightnessOp, CallsOp, ClipboardOp, CoverOp, DbusOp, FsOp, IconsOp, IdleOp, LockOp, NiriOp,
-    PictureOp, ProcOp, ShellOp, TimeOp,
+    PictureOp, PolkitOp, ProcOp, ShellOp, TimeOp,
 };
 use niri_ipc::{Action as NiriAction, WorkspaceReferenceArg};
 
@@ -314,6 +314,18 @@ pub fn shell_op<H: ServiceHost>(
 
 /// The operations of `kachel/icons` (ADR 0106). Both are functions of their arguments and of the files that the lookup
 /// of the run finds; neither is a source nor an action, so neither is refused in a binding.
+/// The reads of `kachel/polkit` (ADR 0121, #351): the helper, the user of the run, and the names of a user and a process.
+pub fn polkit_op(op: PolkitOp, args: &[Owned]) -> Owned {
+    match op {
+        PolkitOp::Helper => words::owned_str(&crate::polkit::helper()),
+        PolkitOp::Uid => words::owned_int(crate::polkit::uid()),
+        PolkitOp::UserName => words::owned_str(&crate::polkit::user_name(args[0].words()[0] as i64)),
+        PolkitOp::Comm => words::owned_str(&crate::polkit::comm(text(&args[0]))),
+        PolkitOp::Session => words::owned_str(&crate::polkit::session()),
+        PolkitOp::Locale => words::owned_str(&crate::polkit::locale()),
+    }
+}
+
 pub fn icons_op(op: IconsOp, args: &[Owned]) -> Owned {
     match op {
         IconsOp::Find => {

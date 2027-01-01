@@ -289,3 +289,30 @@ Status: proposed (decided by Claude, for review).
 - **The spectrum of the sound** is added (ADR 0113, amended), and the clock follows the system's zone (ADR 0025, amended).
 - **`kachel/settings` rests on ADR 0124**, and `std/http` is ADR 0125.
 - **The cost of the built-in packages comes first (#337):** the sample bar goes back to its M15 values, and a package that a program does not use costs next to nothing.
+
+## Built (#351): `kachel/polkit`, the question for a password (proposed, decided by Claude, for review)
+- `kachel/polkit` is written in Kachel over `kachel/dbus`: the agent serves `org.freedesktop.PolicyKit1.AuthenticationAgent` at
+  `/org/kachel/polkit/agent` on the system bus, and registers it with polkit for the session (`unix-session`, the session of the run,
+  the locale). Only calls from polkit's unique name are served. Questions wait in order; a reply to `BeginAuthentication` comes when the
+  question has ended (`Cancelled` for a cancel of the user or of polkit, `Failed` after three wrong passwords).
+- The native part is small (`crates/kachel-ir/src/polkit.rs`, the intrinsics `helper_raw`, `uid_raw`, `user_name_raw`, `comm_raw`,
+  `session_raw`, `locale_raw`): they read the environment, the user database and `/proc`. The talk with the helper is `std/proc`.
+- **The helper (checked in polkit's source, `polkitagenthelper-pam.c` and `polkitagentsession.c`):** the helper is
+  `polkit-agent-helper-1 USER`, found at `/run/wrappers/bin`, `/usr/lib/polkit-1` or `/usr/libexec`. On stdin it reads the cookie line,
+  then one line per prompt (the password). On stdout it prints `PAM_PROMPT_ECHO_OFF <text>`, `PAM_PROMPT_ECHO_ON <text>`,
+  `PAM_ERROR_MSG <text>`, `PAM_TEXT_INFO <text>`, and finally `SUCCESS` or `FAILURE`. The socket variant (`/run/polkit/agent-helper.socket`)
+  takes the user line and then the cookie line first; it is not used yet.
+- **Decided:** each attempt is a new `proc.spawn` with the cookie and the password on stdin, at the moment of the answer. A wrong password
+  gives `FAILURE`, and the question stays open for another attempt (a new process). A second answer while one is checked is refused.
+  A helper that asks a second prompt reads the end of its input and fails, which is the only limit of this choice.
+- **Decided:** `start` asks polkit's owner by `GetNameOwner` and does not read a property first (a property has no value at `start`).
+  A registration that polkit refuses with "already exists" is `OtherAgent`; the other agent is not pushed out.
+- **Decided:** a hot reload undoes the old registration first (`UnregisterAuthenticationAgent`), since polkit keeps it for this bus
+  connection. The open question of the old run is answered by the runtime itself, with one error (not `Cancelled`), as for the
+  network agent.
+- **The password** is in the program's typed field and in the call of `answer`, then in the helper's stdin. It is in no state, log,
+  output or problem text. Kachel strings cannot be overwritten, so the buffer lives until the runtime drops it; the test checks the
+  output, the bar and the inspector, not the memory.
+- **Left out (for this ticket):** the socket of the helper; golden cases on the fake bus (the test is `crates/kachel-cli/tests/polkit.rs`,
+  nine cases on a private bus with a stand-in polkit and a stand-in helper named by `KACHEL_POLKIT_HELPER`); the dialog and the demo in
+  `examples/bar`; the choice of accounts (#352).

@@ -13,6 +13,7 @@ mod hash;
 mod icons;
 pub mod idle;
 mod interp;
+mod polkit;
 pub use interp::{shorten_overflow, MAX_DEPTH};
 mod json;
 pub mod lock;

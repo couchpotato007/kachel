@@ -1395,6 +1395,7 @@ impl<'a> Machine<'a> {
                 Native::Calls(op) => self.calls_op(*op, words, e.span)?,
                 Native::Cover(op) => self.cover_op(*op, words, e.span)?,
                 Native::Icons(op) => services::icons_op(*op, &words),
+                Native::Polkit(op) => services::polkit_op(*op, &words),
                 Native::Apps(op) => self.apps_op(*op, words, e.span)?,
                 Native::Audio(op) => self.audio_op(*op, words, e.span)?,
                 Native::Brightness(op) => self.brightness_op(*op, words, e.span)?,

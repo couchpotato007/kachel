@@ -859,6 +859,13 @@ Settled with the user in a grilling session (2026-12-31); ADR 0121 to 0123, SPEC
 - The user has for the acceptance of M16: Bluetooth headphones, a Bluetooth keyboard, a battery without a charge limit, a WireGuard VPN. The rest is marked in the guides as not checked on real hardware.
 - Prepared, untracked, in `.agent-notes/`: `wo-look.md` for the three drafts of the look (`lazy`, `glow`, `soft`), not begun.
 
+## M17 in progress
+- #351 (branch `m17-351`): `kachel/polkit` is built in (ADR 0121 "Built (#351)"): the agent of polkit for the session, the question with its
+  program and user, a wrong password that can be tried again, a cancel that reaches polkit, questions in order, `OtherAgent` without a push,
+  a hot reload and a lost polkit that end the questions, and the helper as a spawn with the password on stdin (no socket yet). The guide is
+  `docs/guides/polkit.md`. Test `crates/kachel-cli/tests/polkit.rs` (nine cases on a private bus). Not yet: golden cases on the fakes, the
+  dialog and the demo in `examples/bar`, the helper's socket.
+
 ## M16 in progress
 Integration branch `m16-system-services`, one ticket after another.
 - Done: #317 (branch `m16-317`): `kachel/power` is built in and sets the pattern of a service (ADR 0121): `start`, `available`, values without side effects,
