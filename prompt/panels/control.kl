@@ -6,16 +6,11 @@ import "theme"
 
 pub derived control_entry: Entry = {
   name = "control", title = "control", width = theme.sizes.control_w, height = control.height,
-  status = [
-    {keysym = "Up Down", does = "move"},
-    {keysym = "Enter", does = "press"},
-    {keysym = "Esc", does = "close"},
-  ],
   help = [
     {keysym = "Up Down", does = "move, also j k and Tab"},
     {keysym = "Left Right", does = "across tiles and profiles, or a slider, also h l"},
     {keysym = "Home End", does = "the first and the last item"},
-    {keysym = "Enter Space", does = "press a tile, choose a profile"},
+    {keysym = "Enter Space", does = "press a tile, choose a profile, open the settings"},
     {keysym = "m", does = "the settings of the tile"},
     {keysym = "Esc", does = "close"},
     {keysym = "?", does = "every key"},
@@ -23,6 +18,5 @@ pub derived control_entry: Entry = {
   body = fn() control.Control { wait = enter_wait() } end,
   command = control.command,
   on_open = fn() control.opened() end,
-  lines = control.lines,
   keys = fn(k) false end,
 }

@@ -142,7 +142,7 @@ A running shell answers `kachel call TARGET NAME [ARGS]`. `kachel call --list` l
 
 ## Keys
 
-Each surface writes its keys at its foot, as the status line shows them. Every surface also takes `?`, which shows all its keys.
+No surface writes its keys; the settings window and every panel list all of theirs with `?`.
 
 | Surface | Key | What it does |
 |---------|-----|--------------|
@@ -156,8 +156,9 @@ Each surface writes its keys at its foot, as the status line shows them. Every s
 | launcher | `Up Down` | moves the choice |
 | launcher | `Enter` | starts the chosen program |
 | launcher | `Esc` | closes |
-| control panel | `Up Down` | moves |
-| control panel | `Enter` | presses the focused item |
+| control panel | `Up Down` | moves; also `k`, `j` and `Tab` |
+| control panel | `Left Right` | moves across a row, or changes a slider; also `h` and `l` |
+| control panel | `Enter Space` | presses a tile, chooses a profile, opens the settings |
 | control panel | `Esc` | closes |
 
 ## Settings

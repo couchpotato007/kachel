@@ -306,7 +306,7 @@ component Cards()
               on_click = fn() do
                 press({kind = "profile", id = c.id, at = p.index})
               end end,
-              Text { text = p.title, color = if c.profile == Some(p.index) then theme.colors.ground else theme.colors.text end },
+              Text { text = p.title, color = if c.profile == Some(p.index) then theme.solid else theme.colors.text end },
             },
           end,
         },
@@ -328,7 +328,7 @@ component Ports()
           on_click = fn() do
             press({kind = "port", id = d.id, at = p.index})
           end end,
-          Text { text = p.title, color = if p.chosen then theme.colors.ground else theme.colors.text end, max_width = theme.sizes.settings_text },
+          Text { text = p.title, color = if p.chosen then theme.solid else theme.colors.text end, max_width = theme.sizes.settings_text },
         },
       end,
     end,

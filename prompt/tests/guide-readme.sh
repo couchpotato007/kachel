@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The guide `README.md` of the shell: every call in its tables and in the niri block is offered by the running shell, every key
-# of its keys table is on the status line of its surface, the defaults of its settings table are the values in use, the files
+# of its keys table is among the keys that `?` shows on its surface, the defaults of its settings table are the values in use, the files
 # it names are written, and its pictures exist.
 source "$(dirname "$0")/lib.sh"
 
@@ -28,33 +28,25 @@ while IFS= read -r line; do
   expect_eq "the niri key calls $target $name" "$(printf '%s\n' "$CALLS" | grep -cE "^$target $name([(: ]|\$)")" "1"
 done < <(section '```kdl' '```' | grep 'spawn "kachel" "call"')
 
-# Keys: each key of a surface is on its status line while the surface is open.
+# Keys: each key of a surface is in the list that `?` shows; the launcher types a `?`, its keys are in launcher-keys.sh.
 keys_of() { section "## Keys" "## Settings" | grep "^| $1 |" | sed -E 's/^\| [^|]*\| `([^`]*)`.*/\1/'; }
 check_keys() {
   local surface="$1" texts="$2" key
   for key in $(keys_of "$surface" | tr ' ' '_'); do
     key=${key//_/ }
-    expect_in "the $surface shows the key $key on its status line" "$texts" "text=\"$key\""
+    expect_in "the $surface lists the key $key" "$texts" "text=\"$key\""
   done
 }
 
 settings_call settings open look >/dev/null 2>&1; insp wait >/dev/null
 W=$(settings_window)
-# The keys of the page pane, then of the content pane (Return moves into the page).
-SETTINGS_TEXTS=$(insp find surface="$W" type=Text)
-insp key surface="$W" key=Return >/dev/null; insp wait >/dev/null
-SETTINGS_TEXTS="$SETTINGS_TEXTS
-$(insp find surface="$W" type=Text)"
-check_keys "settings window" "$SETTINGS_TEXTS"
+insp key surface="$W" key=question text=? >/dev/null; insp wait >/dev/null
+check_keys "settings window" "$(insp find surface="$W" type=Text)"
 settings_call settings close >/dev/null 2>&1; insp wait >/dev/null
-
-settings_call launcher open >/dev/null 2>&1; insp wait >/dev/null
-LAUNCHER=$(insp --json find id=launcher | grep -oE '"surface":"panel-[0-9]+"' | grep -oE 'panel-[0-9]+' | head -1)
-check_keys "launcher" "$(insp find surface="$LAUNCHER" type=Text)"
-settings_call launcher close >/dev/null 2>&1; insp wait >/dev/null
 
 settings_call panels toggle control >/dev/null 2>&1; insp wait >/dev/null
 CONTROL=$(insp --json find id=tile-do-not-disturb | grep -oE '"surface":"panel-[0-9]+"' | grep -oE 'panel-[0-9]+' | head -1)
+insp key surface="$CONTROL" key=question >/dev/null; insp wait >/dev/null
 check_keys "control panel" "$(insp find surface="$CONTROL" type=Text)"
 settings_call panels close >/dev/null 2>&1; insp wait >/dev/null
 

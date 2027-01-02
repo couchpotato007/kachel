@@ -7,11 +7,6 @@ import "theme"
 
 pub derived sound_entry: Entry = {
   name = "sound", title = "sound", width = theme.sizes.sound_w, height = sound.height,
-  status = [
-    {keysym = "Up Down", does = "move"},
-    {keysym = "Enter", does = "choose"},
-    {keysym = "Esc", does = "close"},
-  ],
   help = [
     {keysym = "Up Down", does = "move, also j k and Tab"},
     {keysym = "Left Right", does = "the volume of the slider, also h l"},
@@ -23,6 +18,5 @@ pub derived sound_entry: Entry = {
   body = fn() sound.Body { wait = enter_wait() } end,
   command = sound.command,
   on_open = fn() sound.opened() end,
-  lines = sound.lines,
   keys = fn(k) false end,
 }

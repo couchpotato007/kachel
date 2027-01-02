@@ -24,6 +24,3 @@ end
 
 --- The height of the panel: what is there, by the rule of `rules.kl`.
 pub derived height: Length = px(panel_height(len(tiles), len(levels), len(profiles) > 0))
-
---- The lines of the content before its line of keys: a line for each row of tiles, the sliders and the profiles.
-pub derived lines: int = rows_of(len(tiles)) + (if len(levels) > 0 then 1 else 0 end) + (if len(profiles) > 0 then 1 else 0 end)

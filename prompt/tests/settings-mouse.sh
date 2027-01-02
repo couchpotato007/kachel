@@ -17,9 +17,9 @@ insp wait >/dev/null
 expect_text "a click on the floating setting turns it to floating" "$W" "floating"
 expect_in "and the file of the user has it" "$(cat "$XDG_CONFIG_HOME/kachel/settings.json")" '"floating": true'
 
-insp click surface="$W" node=#settings-pages-1 >/dev/null
+insp click surface="$W" node=#settings-pages-8 >/dev/null
 insp wait >/dev/null
-expect_text "a click on the about page opens it" "$W" "keys"
+expect_text "a click on the about page opens it" "$W" "move, also k and j"
 
 insp click surface="$W" node=#settings-pages-0 >/dev/null
 insp wait >/dev/null

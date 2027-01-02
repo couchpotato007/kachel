@@ -61,12 +61,12 @@ pub fn section_height(count: int): float
   if rows_of(count) == 0 then line else line + float(theme.sizes.frame_gap) + list_height(count) end
 end
 
---- The height of the whole panel: its padding on both sides, its sections with the gaps between them, and its line of keys.
+--- The height of the whole panel: its padding on both sides, and its sections with the gaps between them.
 pub fn panel_height(outputs: int, has_output: bool, mics: int, has_mic: bool): float
   let gap = float(theme.sizes.frame_gap)
   let shown = (if has_output then 1 else 0 end) + (if has_mic then 1 else 0 end)
   let body = (if has_output then section_height(outputs) else 0.0 end) + (if has_mic then section_height(mics) else 0.0 end)
-  2.0 * float(theme.sizes.frame_pad) + body + gap * float(max(shown - 1, 0)) + gap + float(theme.sizes.control_keys)
+  2.0 * float(theme.sizes.frame_pad) + body + gap * float(max(shown - 1, 0))
 end
 
 --- The items the panel's focus moves over: the output's slider and its rows when there is an output, and the microphone's
@@ -107,15 +107,14 @@ end
 test "the panel is as high as its sections, with the rows of a list up to five"
   let pad: float = float(theme.sizes.frame_pad)
   let gap: float = float(theme.sizes.frame_gap)
-  let keys: float = float(theme.sizes.control_keys)
   let row: float = float(theme.sizes.row)
   let row_gap: float = float(theme.sizes.row_gap)
-  assert(panel_height(0, false, 0, false) == 2.0 * pad + gap + keys)
+  assert(panel_height(0, false, 0, false) == 2.0 * pad)
   assert(list_height(1) == 0.0)
   assert(list_height(2) == 2.0 * row + row_gap)
   assert(list_height(9) == 5.0 * row + 4.0 * row_gap)
   assert(panel_height(9, true, 0, false) == panel_height(5, true, 0, false))
-  assert(panel_height(1, true, 1, true) == 2.0 * pad + 2.0 * section_height(1) + gap + gap + keys)
+  assert(panel_height(1, true, 1, true) == 2.0 * pad + 2.0 * section_height(1) + gap)
 end
 
 test "the panel's focus goes over the sliders and the rows that are shown"

@@ -1,17 +1,10 @@
---- The launcher on its monitor: a floating surface under the bar, with the field, the rows and the status line. It takes the
+--- The launcher on its monitor: a floating surface under the bar, with the field and the rows. It takes the
 --- keyboard while it is open. Up and Down move the choice, Enter starts it, and Escape clears the text first and closes
 --- the launcher when the text is empty. Home and End do not reach the list, as the field takes them (FINDINGS.md).
 
 import "parts"
 import "std/array"
 import "theme"
-
---- The keys of the status line.
-let keys = [
-  {keysym = "Up Down", does = "move"},
-  {keysym = "Enter", does = "start"},
-  {keysym = "Esc", does = "close"},
-]
 
 --- The width of the content: the width of the frame without its padding.
 fn inner(): Length
@@ -62,7 +55,7 @@ fn press(name: string, text: string, ctrl: bool): bool
   end
 end
 
---- The content of the launcher: the field, the rows or "nothing found", a notice when there is one, and the keys.
+--- The content of the launcher: the field, the rows or "nothing found", and a notice when there is one.
 component Body()
   derived rows = array.map(visible, fn(h) {id = h.title, name = h.title, note = h.note, icon = h.icon, sign = h.sign, marks = h.marks} end)
   Column {
@@ -110,7 +103,6 @@ component Body()
         Text { id = "launcher-notice", text = notice, min_width = 0px, shrink = 1 }
       end,
     },
-    parts.Status { id = "launcher-status", keys = keys },
   }
 end
 

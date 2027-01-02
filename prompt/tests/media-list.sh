@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# A long list of players: the panel shows three rows at a time, the window follows the focus, and the status line stays in
+# A long list of players: the panel shows three rows at a time, the window follows the focus, and every text stays in
 # the frame; Enter on the last row chooses that player.
 source "$(dirname "$0")/lib.sh"
 
@@ -12,7 +12,7 @@ insp wait >/dev/null
 expect_node "the first rows of a long list are shown" "$s1" media-players-0
 expect_node "three rows are shown at a time" "$s1" media-players-2
 expect_no_node "the fourth row is not shown" "$s1" media-players-3
-expect_node "the status line stays in the frame" "$s1" status
+expect_eq "every text stays in the frame" "$(texts_outside "$s1" 14)" "0"
 
 insp key surface="$s1" key=End >/dev/null
 insp wait >/dev/null

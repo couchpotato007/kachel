@@ -39,7 +39,7 @@ end
 
 --- The ink of the sign: the ground while the panel is open, the accent while a device is connected, else the dim colour.
 fn ink(open: bool): Color
-  if open then theme.colors.ground else if len(connected) > 0 then theme.colors.accent else theme.colors.dim end end
+  if open then theme.solid else if len(connected) > 0 then theme.colors.accent else theme.colors.dim end end
 end
 
 --- The module's content. `open` says whether its panel is open.

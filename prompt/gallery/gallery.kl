@@ -142,14 +142,6 @@ pub component Gallery()
             Text { id = "readout-typed", text = "typed {typed}" },
           },
           parts.Field { id = "field-filled", text = "kachel", on_change = fn(t)() end, on_submit = fn(t)() end },
-          heading("status: the keys at the foot of a panel"),
-          parts.Status {
-            keys = [
-              {keysym = "Up Down", does = "move"},
-              {keysym = "Enter", does = "choose"},
-              {keysym = "Esc", does = "close"},
-            ],
-          },
           heading("dialog: Tab moves between the buttons, Enter presses one"),
           parts.Frame {
             title = "build",

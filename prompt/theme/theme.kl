@@ -2,6 +2,7 @@
 --- `motions` and `title_weight` from here, its text in the font of `face`, and never a literal. `look` is the state that the user's settings
 --- replace while the shell runs, so every component follows a change of it.
 
+import "std/color"
 import "std/math"
 
 --- The colors, by what they are for.
@@ -14,7 +15,7 @@ pub type Sizes = {
   pill: Length, pill_radius: Length, pill_pad: Length, prompt_width: Length,
   title_max: Length,
   frame_radius: Length, frame_pad: Length, frame_gap: Length, frame_line: Length,
-  title_inset: Length, title_lift: Length, title_pad: Length, title_band: Length,
+  title_inset: Length, title_lift: Length, title_pad: Length, title_h: Length, panel_foot: Length,
   shadow_y: Length, shadow_blur: Length, knob_shadow_y: Length, knob_shadow_blur: Length,
   row: Length, row_pad: Length, row_gap: Length, row_radius: Length, cursor_inset: Length,
   dot: Length, dot_radius: Length, dot_small: Length, dot_small_radius: Length,
@@ -33,7 +34,7 @@ pub type Sizes = {
   osd_bottom: Length, osd_width: Length, osd_track: Length,
   clip_width: Length, clip_thumb: Length, clip_line: Length, clip_pad: Length,
   tray_cell: Length, tray_gap: Length, tray_icon: Length, tray_dot: Length, tray_menu_w: Length, tray_tip_w: Length,
-  tray_row: Length, tray_mark: Length, tray_sep: Length, tray_menu_h: Length, tray_status: Length, tray_list_w: Length, tray_list_h: Length,
+  tray_row: Length, tray_mark: Length, tray_sep: Length, tray_menu_h: Length, tray_list_w: Length, tray_list_h: Length,
   pause_bar_w: Length, pause_bar_h: Length, pause_bar_radius: Length, pause_gap: Length,
   media_w: Length, media_text: Length, media_letter: Length, media_cover: Length, media_cover_radius: Length,
   media_gap: Length, media_time_w: Length, media_slider_w: Length, media_button_w: Length, media_panel_w: Length, media_panel_h: Length,
@@ -45,10 +46,10 @@ pub type Sizes = {
   settings_gutter: Length, dialog_text: Length,
   swatch: Length, swatch_target: Length, swatch_radius: Length, settings_pane: Length, settings_note: Length,
   preview_w: Length, preview_h: Length, preview_gap: Length,
-  toast_w: Length, toast_pic: Length, notif_w: Length, notif_h: Length,
+  toast_w: Length, toast_pic: Length, notif_w: Length,
   load_w: Length, load_bar: Length, load_h: Length, battery_w: Length, battery_body: Length, battery_h: Length,
   signal_w: Length, signal_gap: Length, signal_h: Length,
-  control_line: Length, control_keys: Length,
+  control_line: Length,
   sound_w: Length, sound_sign_w: Length, sound_step_w: Length, sound_step_h: Length,
 }
 
@@ -86,7 +87,7 @@ pub let default_look: Look = {
     pill = 26px, pill_radius = 13px, pill_pad = 10px, prompt_width = 30px,
     title_max = 420px,
     frame_radius = 16px, frame_pad = 14px, frame_gap = 10px, frame_line = 1px,
-    title_inset = 16px, title_lift = 8px, title_pad = 4px, title_band = 24px,
+    title_inset = 16px, title_lift = 8px, title_pad = 6px, title_h = 18px, panel_foot = 10px,
     shadow_y = 4px, shadow_blur = 20px, knob_shadow_y = 1px, knob_shadow_blur = 4px,
     row = 32px, row_pad = 14px, row_gap = 10px, row_radius = 15px, cursor_inset = 1px,
     dot = 7px, dot_radius = 3.5px, dot_small = 3.5px, dot_small_radius = 1.75px,
@@ -99,17 +100,17 @@ pub let default_look: Look = {
     text_size = 13px, note_size = 12px, title_size = 13px,
     gallery_width = 760px, gallery_height = 900px, section_gap = 20px,
     module_w = 48px, clock_w = 64px, control_w = 340px,
-    calendar_w = 280px, calendar_h = 262px, cal_cell = 30px, cal_row = 26px, today_ring = 3px,
+    calendar_w = 280px, calendar_h = 236px, cal_cell = 30px, cal_row = 26px, today_ring = 3px,
     panel_tab = 40px, panel_margin = 8px, seam_join = 30px,
     float_gap = 8px, float_edge = 24px, float_from = 24px, rise_from = 8px,
     osd_bottom = 96px, osd_width = 240px, osd_track = 160px,
     clip_width = 540px, clip_thumb = 48px, clip_line = 18px, clip_pad = 6px,
     tray_cell = 26px, tray_gap = 6px, tray_icon = 16px, tray_dot = 6px, tray_menu_w = 360px, tray_tip_w = 320px,
-    tray_row = 26px, tray_mark = 10px, tray_sep = 9px, tray_menu_h = 260px, tray_status = 18px,
+    tray_row = 26px, tray_mark = 10px, tray_sep = 9px, tray_menu_h = 260px,
     tray_list_w = 420px, tray_list_h = 260px,
     pause_bar_w = 3px, pause_bar_h = 10px, pause_bar_radius = 1px, pause_gap = 4px,
     media_w = 260px, media_text = 220px, media_letter = 36px, media_cover = 96px, media_cover_radius = 16px,
-    media_gap = 12px, media_time_w = 56px, media_slider_w = 208px, media_button_w = 40px, media_panel_w = 360px, media_panel_h = 324px,
+    media_gap = 12px, media_time_w = 56px, media_slider_w = 208px, media_button_w = 40px, media_panel_w = 360px, media_panel_h = 298px,
     icon = 18px, launcher_width = 540px,
     lock_clock = 72px, lock_date = 20px, lock_near = 10px, lock_gap = 32px, lock_field = 300px, lock_margin = 48px, shake = 10px,
     dialog_width = 420px,
@@ -118,9 +119,9 @@ pub let default_look: Look = {
     settings_gutter = 12px, dialog_text = 300px,
     swatch = 8px, swatch_target = 14px, swatch_radius = 4px, settings_pane = 480px, settings_note = 100px,
     preview_w = 160px, preview_h = 90px, preview_gap = 10px,
-    toast_w = 360px, toast_pic = 40px, notif_w = 400px, notif_h = 296px,
+    toast_w = 360px, toast_pic = 40px, notif_w = 400px,
     load_w = 34px, load_bar = 4px, load_h = 16px, battery_w = 72px, battery_body = 28px, battery_h = 12px, signal_w = 4px, signal_gap = 2px, signal_h = 14px,
-    control_line = 17px, control_keys = 16px,
+    control_line = 17px,
     sound_w = 360px, sound_sign_w = 20px, sound_step_w = 3px, sound_step_h = 14px,
   },
   motions = {
@@ -276,12 +277,16 @@ pub let toast_leave = 2s
 --- dim glide (eight steps in 2 s).
 pub let idle_settle = 30s
 pub let dim_step = 250ms
+--- How strong the part of a sign that is not lit is, in the ground colour on the accent of an open module.
+pub let faint_ink = 0.35
 --- How many rows the launcher shows at once; the rest scroll.
 pub let launcher_rows = 8
 --- How long a new wallpaper takes to come up over the last one.
 pub let wallpaper_fade_time = 400ms
 
 pub derived colors = look.colors
+--- The ground without its transparency: the ink on the accent, and what lies under a title that stands in a line.
+pub derived solid = color.opacity(look.colors.ground, 1.0)
 pub derived sizes = look.sizes
 pub derived motions = look.motions
 pub derived title_weight = look.title_weight

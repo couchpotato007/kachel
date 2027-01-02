@@ -152,7 +152,7 @@ fn grid_cell(t: Time, r: int, c: int): Element
     on_click = fn() if day > 0 then calendar_day = day end end,
     Text {
       text = if day == 0 then "" else "{day}" end,
-      color = if day == today then theme.colors.ground else if weekend(c) then theme.colors.dim else theme.colors.text end end,
+      color = if day == today then theme.solid else if weekend(c) then theme.colors.dim else theme.colors.text end end,
     },
   }
 end
@@ -201,18 +201,13 @@ fn grid_cursor(): Element
     radius = theme.sizes.pill_radius,
     translate_x = px(float(cursor_col()) * day_w() + today_inset()) ~ theme.motions.cursor,
     translate_y = px(float(cursor_row()) * float(theme.sizes.cal_row) + today_inset()) ~ theme.motions.cursor,
-    paint = [Border(theme.sizes.focus_line, if on_today() then theme.colors.ground else theme.colors.text end)] ~ theme.motions.colour,
+    paint = [Border(theme.sizes.focus_line, if on_today() then theme.solid else theme.colors.text end)] ~ theme.motions.colour,
   }
 end
 
 --- The entry of the calendar in the table of the panels. It opens on today.
 pub derived calendar_entry: Entry = {
   name = "calendar", title = "calendar", width = theme.sizes.calendar_w, height = theme.sizes.calendar_h,
-  status = [
-    {keysym = "h l", does = "day"},
-    {keysym = "j k", does = "week"},
-    {keysym = "Esc", does = "close"},
-  ],
   help = [
     {keysym = "Left Right", does = "the day, also h l"},
     {keysym = "Up Down", does = "the week, also j k"},
@@ -225,7 +220,6 @@ pub derived calendar_entry: Entry = {
   command = calendar_command,
   keys = fn(k) false end,
   on_open = fn() calendar_day = 0 end,
-  lines = 8,
 }
 
 test "the months have their days, and February has 29 in a leap year"

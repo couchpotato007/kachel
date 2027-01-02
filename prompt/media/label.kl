@@ -18,14 +18,14 @@ pub component Label({open = false})
       if is_playing(p.playback) then
         Text {
           id = "media-mark", text = "▶",
-          color = if open then theme.colors.ground else theme.colors.accent end ~ theme.motions.colour,
+          color = if open then theme.solid else theme.colors.accent end ~ theme.motions.colour,
         }
       else
-        parts.Pause { id = "media-mark", color = if open then theme.colors.ground else theme.colors.text end }
+        parts.Pause { id = "media-mark", color = if open then theme.solid else theme.colors.text end }
       end,
       Text {
         id = "media-text", text = label(p.name, p.title, p.artist), width = theme.sizes.media_text,
-        color = if open then theme.colors.ground else theme.colors.text end ~ theme.motions.colour,
+        color = if open then theme.solid else theme.colors.text end ~ theme.motions.colour,
       },
     }
     None => Box {}

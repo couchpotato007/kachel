@@ -22,12 +22,9 @@ insp clock.advance settle=true >/dev/null
 panel=$(stage_of HEADLESS-1)
 expect_in "the list is open on the stage" "$panel" "panel-"
 
-# The line of keys lies inside the frame of the panel, which is the clipped body of the stage.
+# The view of the list lies inside the frame of the panel, which is the clipped body of the stage.
 frame=$(node_box "$panel" panel-body)
-status=$(node_box "$panel" status)
-expect_in "the line of keys has bounds" "$status" " "
-expect_eq "the line of keys, with Esc close, is inside the frame" "$(inside "$status" "$frame")" "yes"
-expect_text "the line of keys shows Esc close" "$panel" "close"
+expect_eq "the view of the list is inside the frame" "$(inside "$(node_box "$panel" tray-list-scroll)" "$frame")" "yes"
 
 # The cursor goes to the last item: its row, where it is painted, is in the view of the list's scroll.
 insp key surface="$panel" key=End >/dev/null

@@ -21,8 +21,7 @@ panel=$(stage_of HEADLESS-1)
 expect_in "the menu is open on the stage" "$panel" "panel-"
 
 frame=$(node_box "$panel" panel-body)
-status=$(node_box "$panel" status)
-expect_eq "the line of keys is inside the frame at the start" "$(inside "$status" "$frame")" "yes"
+expect_eq "the view of the rows is inside the frame at the start" "$(inside "$(node_box "$panel" tray-menu-rows)" "$frame")" "yes"
 
 insp key surface="$panel" key=End >/dev/null
 insp wait >/dev/null
@@ -31,6 +30,6 @@ view=$(node_box "$panel" tray-menu-rows)
 expect_in "the rows are in a scroll" "$view" " "
 cursor=$(node_box "$panel" tray-menu-cursor)
 expect_eq "the cursor's row is in the view after End" "$(inside "$cursor" "$view")" "yes"
-expect_eq "the line of keys is still inside the frame" "$(inside "$(node_box "$panel" status)" "$frame")" "yes"
+expect_eq "the view of the rows is still inside the frame" "$(inside "$view" "$frame")" "yes"
 
 finish

@@ -29,18 +29,15 @@ fn visible(): [radio.Device]
   array.take(array.drop(devices, row_start()), rows_shown)
 end
 
---- The height of the panel: its padding, the switch, the rows with their gaps, and the line of its keys.
+--- The height of the panel: its padding, the switch, and the rows with their gaps.
 pub derived height: Length = px(2.0 * float(theme.sizes.frame_pad) + float(theme.sizes.control_line)
     + float(theme.sizes.frame_gap) + float(rows_count()) * float(theme.sizes.row)
-    + float(max(rows_count() - 1, 0)) * float(theme.sizes.row_gap) + float(theme.sizes.frame_gap) + float(theme.sizes.control_keys))
+    + float(max(rows_count() - 1, 0)) * float(theme.sizes.row_gap))
 
 --- The rows that the panel takes: the shown devices, or one line for the words of none.
 fn rows_count(): int
   max(min(len(devices), rows_shown), 1)
 end
-
---- The lines of the content before the line of keys: the switch and the rows.
-pub derived lines: int = 1 + rows_count()
 
 --- The content of the panel.
 pub component Body({wait = 0})

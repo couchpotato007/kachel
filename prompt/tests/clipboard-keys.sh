@@ -41,9 +41,9 @@ insp wait >/dev/null
 expect_eq "Ctrl-d deletes the chosen entry" "$(removed "$oldest")" "yes"
 expect_no_text "and the entry is gone from the list" "$S" "oldest"
 
-# Delete deletes the chosen entry when the search field does not have the focus: a click on the status line gives the
-# focus to the body, which takes the keys of the list.
-insp click surface="$S" node=#clip-status >/dev/null
+# Delete deletes the chosen entry when the search field does not have the focus: a click on the prompt sign gives
+# the focus to the body, which takes the keys of the list.
+insp click surface="$S" node=#clip-search-prompt >/dev/null
 insp wait >/dev/null
 insp key surface="$S" key=Delete >/dev/null
 insp wait >/dev/null

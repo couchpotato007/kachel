@@ -12,7 +12,8 @@ import "theme"
 
 --- The frame of a panel, in the logical pixels of its stage: the left and the right side, the top, and the height (the bottom
 --- line of the frame lies at `h`, the line of the bar at 0). An attached frame starts above the stage, so that it joins the
---- line of the bar; a floating one starts `float_gap` below it. The height holds the band of the title under the content.
+--- line of the bar; a floating one starts `float_gap` below it. The height holds `panel_foot`, the room between the content and the
+--- title, which stands in the line away from the bar.
 pub type Shape = {x0: float, x1: float, top: float, h: float}
 
 --- The top of a frame: above the bar when it is attached, and the gap under the bar when it floats.
@@ -21,13 +22,45 @@ fn top_edge(): float
 end
 
 --- The frame of the panel `name` on a stage `width` wide: under its module, which `centre` gives, and kept inside the
---- stage by its margin.
+--- stage. An attached frame with no room for its joint beside it goes to the edge of the screen, and grows out of it as it
+--- grows out of the bar (see `seam`); a floating one keeps its margin.
 pub fn frame_of(name: string, width: float, centre: fn(string, float) -> float): Shape
   let w = float(entry_width(name))
-  let margin = float(theme.sizes.panel_margin)
-  let x0 = math.clamp(centre(name, width) - w / 2.0, margin, width - margin - w)
+  let x0 = side_of(centre(name, width) - w / 2.0, w, width)
   let top = top_edge()
-  {x0 = x0, x1 = x0 + w, top = top, h = float(entry_height(name)) + max(top, 0.0) + float(theme.sizes.title_band)}
+  {x0 = x0, x1 = x0 + w, top = top, h = height_of(name) + max(top, 0.0) + float(theme.sizes.panel_foot)}
+end
+
+--- The left side of a frame `w` wide that would stand at `x` on a stage `width` wide.
+fn side_of(x: float, w: float, width: float): float
+  if theme.floating then
+    let margin = float(theme.sizes.panel_margin)
+    math.clamp(x, margin, width - margin - w)
+  else
+    let room = max(float(theme.sizes.seam_join), float(theme.sizes.panel_margin))
+    if x + w > width - room then width - w else if x < room then 0.0 else x end end
+  end
+end
+
+--- How far the drawn frame reaches past an edge of the screen that it stands at, so that its side and its corners are out of
+--- sight.
+fn over_edge(): float
+  float(theme.sizes.frame_radius) + 4.0
+end
+
+--- The sides of the frame as they are drawn: a side at the edge of the screen is past it.
+fn drawn_left(s: Shape): float
+  if s.x0 <= 0.0 and s.h > 0.0 then -over_edge() else s.x0 end
+end
+
+fn drawn_right(s: Shape, width: float): float
+  if s.x1 >= width and s.h > 0.0 then width + over_edge() else s.x1 end
+end
+
+--- The height of the panel `name`: the one of its entry, or of its keys while `?` shows them.
+fn height_of(name: string): float
+  let own = float(entry_height(name))
+  if help then max(own, keys_height(keys_of(name), inner_width(name))) else own end
 end
 
 --- The frame of a stage with no panel open: a narrow tab at the module of the last panel, with no height.
@@ -103,15 +136,18 @@ end
 --- The seam: the line of the bar (1 px, at the top of the stage, or at its bottom when the bar is at the bottom: then `flip`
 --- mirrors the stage, so the same geometry serves both) and the frame of the open panel hang together as one
 --- shape, joined by fillets. Inside the shape is the ground, except the line of the bar, which is left out under the frame;
---- its outline is 1 px in `line`. The joined shape is a distance `joined`, so the outline is where it is near 0. A soft
+--- its outline is 1 px in `line`. An edge of the screen that the frame reaches past is a third shape, `wall`: the line of the
+--- frame flows into the edge with the same fillet, and no line runs along the edge. The joined shape is a distance `joined`, so the outline is where it is near 0. A soft
 --- shadow lies under the frame, and it fades out as the frame closes. A closed frame leaves the line alone.
-fn seam(input, p: {x0: float, x1: float, top: float, h: float, radius: float, join: float, line: Color, ground: Color, shadow: Color, height: float, flip: float, glow: float, accent: Color, progress: float})
+fn seam(input, p: {x0: float, x1: float, top: float, h: float, radius: float, join: float, line: Color, ground: Color, shadow: Color, height: float, width: float, flip: float, glow: float, accent: Color, progress: float})
   let x = input.pos.x
   let y = if p.flip > 0.5 then p.height - input.pos.y else input.pos.y end
   let frame = frame_distance(x, y, p.x0, p.x1, p.top, p.h, p.radius)
   let strip = math.fabs(y - 0.5) - 0.5
   let fillet = p.join * math.clamp(p.h / 8.0, 0.0, 1.0)
-  let joined = smin(frame, strip, fillet)
+  let hung = smin(frame, strip, fillet)
+  let left = smin(hung, x, fillet * math.clamp(-p.x0 / 16.0, 0.0, 1.0))
+  let joined = smin(left, p.width - x, fillet * math.clamp((p.x1 - p.width) / 16.0, 0.0, 1.0))
   let cover = math.clamp(0.5 - joined, 0.0, 1.0)
   let edge = math.clamp(0.5 - math.fabs(joined), 0.0, 1.0)
   let cx = (p.x0 + p.x1) / 2.0 - x
@@ -143,8 +179,8 @@ component StaticSeam({output, width, height, centre})
   Box {
     place = TopLeft, width = width, height = height,
     paint = [Shader(seam, {
-      x0 = shape_on(output, float(width), centre).x0 ~ side_motion(change, true),
-      x1 = shape_on(output, float(width), centre).x1 ~ side_motion(change, false),
+      x0 = drawn_left(shape_on(output, float(width), centre)) ~ side_motion(change, true),
+      x1 = drawn_right(shape_on(output, float(width), centre), float(width)) ~ side_motion(change, false),
       top = shape_on(output, float(width), centre).top ~ height_motion(change),
       h = shape_on(output, float(width), centre).h ~ height_motion(change),
       radius = float(theme.sizes.frame_radius),
@@ -153,6 +189,7 @@ component StaticSeam({output, width, height, centre})
       ground = theme.colors.ground ~ theme.motions.colour,
       shadow = theme.colors.shadow ~ theme.motions.colour,
       height = float(height),
+      width = float(width),
       flip = if theme.bar_bottom then 1.0 else 0.0 end,
       glow = float(theme.glow_amount) / 100.0,
       accent = theme.colors.accent,
@@ -188,6 +225,7 @@ pub component Stage({output, width, height, centre})
         on_click = fn() end,
         Scroll {
           id = "panel-body",
+          place = if theme.bar_bottom then BottomLeft else TopLeft end,
           width = inner_span_on(output, float(width), centre) ~ side_motion(change, false),
           height = inner_h_on(output, float(width), centre) ~ height_motion(change),
           bar_width = 0px,
@@ -211,14 +249,9 @@ fn shown_on(output: string): [string]
   end
 end
 
---- The content of a panel in its frame: its body, then its status line, which rises after the last line of the body. It
+--- The content of a panel in its frame: its body, or its keys while `?` shows them. It
 --- fades out when it leaves, and it is placed at the top left, so that a leaving and an arriving panel overlap.
 fn panel_column(name: string): Element
-  let wait = enter_wait()
-  let lines = match entry_of(name)
-    Some(e) => e.lines
-    None => 0
-  end
   Column {
     id = "{name}-content",
     place = TopLeft,
@@ -226,7 +259,6 @@ fn panel_column(name: string): Element
     gap = theme.sizes.frame_gap,
     exiting = { opacity = 0.0 ~ theme.motions.panel_fade },
     if help then KeysView { keys = keys_of(name), width = px(inner_width(name)) } else body(name) end,
-    Line { n = lines + 1, wait = wait, body = parts.Status { keys = status_of(name) } },
   }
 end
 
@@ -244,7 +276,7 @@ end
 
 fn inner_h_on(output: string, width: float, centre: fn(string, float) -> float): Length
   let s = shape_on(output, width, centre)
-  px(max(s.h - max(s.top, 0.0) - 2.0 * float(theme.sizes.frame_pad) - float(theme.sizes.title_band), 0.0))
+  px(max(s.h - max(s.top, 0.0) - 2.0 * float(theme.sizes.frame_pad) - float(theme.sizes.panel_foot), 0.0))
 end
 
 --- The sides and the height of the frame on a stage, as lengths for the layout of its box.
@@ -287,8 +319,8 @@ fn entry_title(name: string): string
 end
 
 --- The keys of a panel in `?`: one row for each key, the key in the text colour and what it does beside it. What it does is
---- broken into its words, which wrap inside the width of the panel, so that no word is cut. The rows are a frame's gap apart,
---- so that the whole list and its status line fit the panel.
+--- broken into its words, which wrap inside the width of the panel, so that no word is cut. The panel is as
+--- high as the list needs (`keys_height`).
 component KeysView({keys, width})
   Column {
     id = "panel-keys",
@@ -309,4 +341,38 @@ component KeysView({keys, width})
       },
     end,
   }
+end
+
+--- The height of a panel that shows `keys` in a content `width` wide: its padding, the heading, and the rows, each as many
+--- lines high as its words take beside the key. The width of a letter is taken a little wide, so the height is never too low.
+fn keys_height(keys: [Key], width: float): float
+  let line = float(theme.sizes.control_line)
+  let gap = float(theme.sizes.frame_gap)
+  let room = width - float(theme.sizes.key_w) - float(theme.sizes.key_inner)
+  let letters = int(room / (float(theme.sizes.text_size) * 0.6))
+  let lines = array.fold(keys, 0, fn(n, k) n + lines_in(k.does, letters) end)
+  2.0 * float(theme.sizes.frame_pad) + line * float(lines + 1) + gap * float(len(keys))
+end
+
+--- The number of lines that `text` takes when it is broken between its words into lines of `letters`.
+fn lines_in(text: string, letters: int): int
+  let last = array.fold(str.split(text, " "), {lines = 1, at = 0}, fn(s, w)
+    let n = len(str.chars(w)) + 1
+    if s.at > 0 and s.at + n > letters then {lines = s.lines + 1, at = n} else {lines = s.lines, at = s.at + n} end
+  end)
+  last.lines
+end
+
+test "a text is broken between its words, and a word longer than the line has a line of its own"
+  assert(lines_in("close", 10) == 1)
+  assert(lines_in("move, also j k and Tab", 12) == 2)
+  assert(lines_in("a incomprehensibilities b", 8) == 3)
+end
+
+test "an attached frame without room for its joint goes to the edge of the screen, and another keeps its place"
+  assert(side_of(700.0, 300.0, 1000.0) == 700.0)
+  assert(side_of(690.0, 300.0, 1000.0) == 700.0)
+  assert(side_of(650.0, 300.0, 1000.0) == 650.0)
+  assert(side_of(-40.0, 300.0, 1000.0) == 0.0)
+  assert(side_of(20.0, 300.0, 1000.0) == 0.0)
 end

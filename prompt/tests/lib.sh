@@ -11,6 +11,9 @@
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 FAKES="$ROOT/fakes"
+# A test never sees the session it is started from: without a fake of niri the shell would talk to the real one, and a run
+# with a fake clock would wait for it for ever.
+unset NIRI_SOCKET WAYLAND_DISPLAY
 export KACHEL_FONT_DIRS="${KACHEL_FONT_DIRS:-$ROOT/fonts}"
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/prompt-test.XXXXXX")"
 CHECKS=0
@@ -343,4 +346,35 @@ image_of() {
 # state_of SURFACE: the state of the first picture that a surface draws (ready, loading or failed); "" when none.
 state_of() {
   insp --json tree surface="$1" | grep -oE '"Image":\{[^}]*"state":"[a-z]+"' | head -1 | grep -oE '"state":"[a-z]+"' | cut -d'"' -f4
+}
+
+# texts_outside SURFACE PAD: how many texts of the open panel do not lie PAD px inside its frame. The title is not counted: it
+# stands in the line of the frame. Nothing is counted in a list that scrolls.
+texts_outside() {
+  insp --json tree surface="$1" | python3 -c '
+import json, sys
+pad = float(sys.argv[1]); frame = None; texts = []
+def walk(n, skip):
+    global frame
+    if isinstance(n, list):
+        for c in n: walk(c, skip)
+        return
+    if not isinstance(n, dict): return
+    i = str(n.get("id") or ""); b = n.get("bounds")
+    if i == "panel-frame": frame = b
+    skip = skip or i.startswith("panel-title-")
+    if b and n.get("type") == "Text" and not skip: texts.append(b)
+    for v in n.values():
+        if isinstance(v, (dict, list)): walk(v, skip)
+walk(json.load(sys.stdin), False)
+if not frame or not texts: print("no frame or no text"); sys.exit()
+print(sum(1 for t in texts if t["x"] < frame["x"] + pad - .01 or t["y"] < frame["y"] + pad - .01
+          or t["x"] + t["w"] > frame["x"] + frame["w"] - pad + .01 or t["y"] + t["h"] > frame["y"] + frame["h"] - pad + .01))' "$2"
+}
+
+# title_off SURFACE NAME: how far the middle of the title is from the middle of the line at the foot of the frame, in whole
+# pixels (a title of an even height in a line of 1 px is half a pixel off).
+title_off() {
+  awk -v t="$(bounds_of "$1" "panel-title-$2")" -v f="$(bounds_of "$1" panel-frame)" 'BEGIN {
+    split(t, a, " "); split(f, b, " "); d = (a[2] + a[4] / 2) - (b[2] + b[4] - 0.5); printf "%d", (d < 0 ? -d : d) + 0.49 }'
 }

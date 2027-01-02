@@ -28,6 +28,3 @@ end
 
 --- The height of the panel: what is there, by the rule of `rules.kl`.
 pub derived height: Length = px(panel_height(len(outputs), option.is_some(output), len(microphones), option.is_some(microphone)))
-
---- The lines of the content before its line of keys: one for each section that is there.
-pub derived lines: int = (if option.is_some(output) then 1 else 0 end) + (if option.is_some(microphone) then 1 else 0 end)

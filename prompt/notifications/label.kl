@@ -11,7 +11,7 @@ pub component Label({open = false})
   Text {
     id = "notifications-count",
     text = if unread == 0 then "•" else "• {unread}" end,
-    color = if open then theme.colors.ground else if unread == 0 then theme.colors.dim else theme.colors.accent end end ~ theme.motions.colour,
+    color = if open then theme.solid else if unread == 0 then theme.colors.dim else theme.colors.accent end end ~ theme.motions.colour,
   }
 end
 

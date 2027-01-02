@@ -1,6 +1,6 @@
---- A frame: a ground with one line round it, a soft shadow under it, and a title that stands in a gap of the line, or in a band
---- inside it. `edge` is `Top` (the title at the top left, as the launcher has it) or `Bottom` (at the bottom left, as a panel of
---- the bar has it). `body` is the content. The title is placed from the content's corner, inside the padding.
+--- A frame: a ground with one line round it, a soft shadow under it, and a title that stands in the line. `edge` is `Top` (the
+--- title at the top left, as the launcher has it) or `Bottom` (at the bottom left, as a panel of the bar has it). `body` is the
+--- content. The title is placed from the content's corner, inside the padding.
 
 import "std/array"
 import "std/color"
@@ -9,22 +9,22 @@ import "std/str"
 import "kachel/power"
 import "theme"
 
---- The title of a frame. At the top, its text stands in a gap of the frame's edge line: the gap is the line's own height,
---- painted in the ground, so the line is left out behind the text, and the text is centred on the line. At the bottom, it
---- stands in a band of `title_band` under the content, inside the frame, so that the whole text is inside the frame and the
---- line is not broken. `title` is the text, `edge` is `Top` or `Bottom`, and `id` names the text for `find`. With the drawing
---- in on, its letters type themselves (`TypedTitle`), else it is one text.
+--- The title of a frame. It stands in the line of the frame, centred on it, on a pill of the ground that is as high as the text:
+--- the pill leaves the line out behind the text, and the half of the text that is outside the frame stands on it and not on the
+--- wallpaper, so it is read on any of them. `title` is the text, `edge` is `Top` or `Bottom`, and `id` names the text for `find`.
+--- With the drawing in on, its letters type themselves (`TypedTitle`), else it is one text.
 pub component Title({title, edge = Top, wait = 0, id})
   Row {
     place = if edge == Top then TopLeft else BottomLeft end,
     starting = { opacity = 0.0 ~ theme.rise(0, wait) },
     exiting = { opacity = 0.0 ~ theme.motions.panel_fade },
     x = theme.sizes.title_inset,
-    y = if edge == Top then -theme.sizes.frame_pad else 0px end,
-    height = if edge == Top then theme.sizes.frame_line else theme.sizes.title_band end,
+    y = if edge == Top then -title_reach() else title_reach() end,
+    height = theme.sizes.title_h,
     align = Center,
     padding_x = theme.sizes.title_pad,
-    paint = [Fill(theme.colors.ground)] ~ theme.motions.colour,
+    radius = px(float(theme.sizes.title_h) / 2.0),
+    paint = [Fill(theme.solid)] ~ theme.motions.colour,
     if theme.drawn then
       TypedTitle { title = title, wait = wait, id = id }
     else
@@ -33,6 +33,11 @@ pub component Title({title, edge = Top, wait = 0, id})
       }
     end,
   }
+end
+
+--- How far a title is moved out of the padding, so that its middle is the middle of the frame's line.
+fn title_reach(): Length
+  px(float(theme.sizes.frame_pad) + (float(theme.sizes.title_h) - float(theme.sizes.frame_line)) / 2.0)
 end
 
 --- The letters of a title, each one typed in after the one before it (`theme.type_in`).

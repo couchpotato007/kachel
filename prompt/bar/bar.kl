@@ -59,7 +59,7 @@ component Module({id, name, output, text, width, middle = fn() end, wheel = fn(w
     padding_x = theme.sizes.pill_pad,
     justify = Center,
     align = Center,
-    color = if panels.is_open(name, output) then theme.colors.ground else theme.colors.text end ~ theme.motions.colour,
+    color = if panels.is_open(name, output) then theme.solid else theme.colors.text end ~ theme.motions.colour,
     paint = if panels.is_open(name, output) then [Fill(theme.colors.accent)] else [] end ~ theme.motions.colour,
     hover = { paint = [Fill(if panels.is_open(name, output) then theme.colors.accent else theme.colors.raised end)] },
     on_click = fn() panels.toggle(name, output) end,
@@ -88,7 +88,8 @@ end
 --- The network: the sign of the link in a pill that opens the network panel.
 component Network({output})
   Module {
-    id = "network-pill", name = "network", output = output, width = width_of("network"), text = wifi.Sign {},
+    id = "network-pill", name = "network", output = output, width = width_of("network"),
+    text = wifi.Sign { open = panels.is_open("network", output) },
   }
 end
 
@@ -249,7 +250,7 @@ fn element_of(name: string, output: string, w: float): Element
     "sound" => Module {
       id = "sound-pill", name = "sound", output = output, width = width_of("sound"),
       middle = sound.mute_default, wheel = fn(w) sound.wheel(w.dy < 0px) end,
-      text = sound.Sign {},
+      text = sound.Sign { open = panels.is_open("sound", output) },
     }
     "control" => Control { output = output }
     "network" => Network { output = output }

@@ -22,8 +22,8 @@ key Left
 expect_text "Left lowers the corners" "$W" "14 px"
 
 key Tab
-key Down
-expect_text "Tab goes to the pages, and Down moves to the about page" "$W" "keys"
+for _ in 1 2 3 4 5 6 7 8; do key Down; done
+expect_text "Tab goes to the pages, and Down moves to the about page" "$W" "move, also k and j"
 key Tab
 key Escape
 expect_text "Escape goes back from the settings to the pages" "$W" "about"

@@ -474,12 +474,6 @@ end
 --- The list of the items on the bar: its rows, and its height from their number.
 derived tray_entry: Entry = {
   name = "tray", title = "tray", width = theme.sizes.tray_list_w, height = list_height(),
-  status = [
-    {keysym = "Up Down", does = "move"},
-    {keysym = "Enter", does = "activate"},
-    {keysym = "m", does = "menu"},
-    {keysym = "Esc", does = "close"},
-  ],
   help = [
     {keysym = "Up Down", does = "move, also j k and Tab"},
     {keysym = "Home End", does = "the first and the last item"},
@@ -492,7 +486,6 @@ derived tray_entry: Entry = {
   command = list_command,
   keys = fn(k) false end,
   on_open = fn() end,
-  lines = tray.count(),
 }
 
 --- The height of the rows of the list, and the most of them that the panel shows before its rows scroll.
@@ -500,19 +493,14 @@ fn list_content_h(): float
   min(float(tray.count()) * float(theme.sizes.row), float(theme.sizes.tray_list_h))
 end
 
---- The height of the list: its rows, the gap and the status line, in the frame's padding.
+--- The height of the list: its rows, in the frame's padding.
 fn list_height(): Length
-  px(2.0 * float(theme.sizes.frame_pad) + list_content_h() + float(theme.sizes.frame_gap) + float(theme.sizes.tray_status))
+  px(2.0 * float(theme.sizes.frame_pad) + list_content_h())
 end
 
 --- The menu of one item: its rows, and its height from them, up to the most that it shows.
 derived tray_menu_entry: Entry = {
   name = "tray-menu", title = menu_title(), width = theme.sizes.tray_menu_w, height = menu_height(),
-  status = [
-    {keysym = "Up Down", does = "move"},
-    {keysym = "Enter", does = "choose"},
-    {keysym = "Esc", does = "back"},
-  ],
   help = [
     {keysym = "Up Down", does = "move, also j k and Tab"},
     {keysym = "Right Left", does = "into a submenu, and back"},
@@ -524,11 +512,10 @@ derived tray_menu_entry: Entry = {
   command = menu_command,
   keys = fn(k) false end,
   on_open = fn() end,
-  lines = len(menu_rows()),
 }
 
 fn menu_height(): Length
-  px(2.0 * float(theme.sizes.frame_pad) + menu_content_h() + float(theme.sizes.frame_gap) + float(theme.sizes.tray_status))
+  px(2.0 * float(theme.sizes.frame_pad) + menu_content_h())
 end
 
 --- The keys of the tray from `kachel call tray focus`: the list opens on the focused monitor, and its items are the ones
