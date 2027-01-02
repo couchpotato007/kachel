@@ -7,7 +7,18 @@ source "$(dirname "$0")/lib.sh"
 # fraction of its width, as a mouse does. A click by the inspector is a press for a pick, which a level does not use.
 slide_to() {
   local x y w h px py
-  read -r x y w h <<< "$(bounds_of "$W" "$1")"
+  # The track is the Slider itself: its id is on the level too, whose box is wider (the words come after the track).
+  read -r x y w h <<< "$(insp --json tree surface="$W" | python3 -c '
+import json, sys
+def walk(n):
+    if n.get("type") == "Slider" and n.get("props", {}).get("id") == sys.argv[2]:
+        return n["bounds"]
+    for c in n.get("children", []):
+        r = walk(c)
+        if r:
+            return r
+b = walk(json.load(sys.stdin)["surfaces"][sys.argv[1]]["root"])
+print(b["x"], b["y"], b["w"], b["h"])' "$W" "$1")"
   px=$(awk -v x="$x" -v w="$w" -v f="$2" 'BEGIN { printf "%d", x + w * f }')
   py=$(awk -v y="$y" -v h="$h" 'BEGIN { printf "%d", y + h / 2 }')
   insp pointer surface="$W" x="$px" y="$py" action=move >/dev/null; insp wait >/dev/null

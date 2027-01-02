@@ -7,3 +7,5 @@ lamp 200 {"was_on": true}
 far problem: plain http reaches only this machine and the home network
 literal problem: plain http reaches only this machine and the home network
 ftp problem: only https and http are allowed
+umlaut 200 one town
+codes 200 one port

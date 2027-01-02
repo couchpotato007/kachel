@@ -27,6 +27,9 @@ end
   in a binding or a `derived` value (E0510). The callback runs once, as a handler, with the answer or the problem.
 - An address is `https` (any host), or `http` to an address of the home network (see "A device at home"). An address that is
   neither, or has a user or a password, is refused at once.
+- A space and a letter outside ASCII in the path and the query are sent with their percent codes (`München` as `M%C3%BCnchen`), as
+  a browser does it; codes that are there already stay. A text that the user typed may also hold signs with a meaning in an address:
+  replace `%` by `%25` first, then `&` by `%26`, `+` by `%2B` and `#` by `%23`.
 - A header is a record `{name, value}`. Its name and value must be valid HTTP text; an invalid one is `Invalid`.
 - The answer is a `Response`: `status` (any status: a status outside 200 to 299 is still `Ok`, and the program decides what
   it means), `headers` (names in lower case), and `body` as text.

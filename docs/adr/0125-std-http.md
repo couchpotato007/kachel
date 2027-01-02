@@ -71,6 +71,12 @@ Claude, for review). Takes up the general client that ADR 0104, point 3, left op
   (the setting off: no `#weather` and no request), `inspect/http_weather` (the guide's program on a fake clock: the value, the age 30 and 40
   minutes, the problem changes nothing).
 
+## Letters outside ASCII (#388)
+- **Decided** (Claude, for review): a space and each letter outside ASCII after the host is written with its percent codes before the
+  address is checked (`kachel_http::encoded`), as a browser does it. Before, `?name=München` was `Invalid`, and a program had no way to
+  write the codes, since `std/str` gives no bytes. `&`, `+`, `#` and `%` stay as they are: only the program knows what they mean. The host
+  is left alone: no international names (they need Punycode), they are `Invalid`. The fake compares addresses in this form, so its file may use either.
+
 ## Built (#343)
 - **Decided** (Claude, for review): `send(method, url, headers, body, limits, callback)` with `Method` (`Post`, `Put`, `Patch`, `Delete`)
   and `Body` (`NoBody`, `Text`, `Json`). `get` keeps its API and behaviour. One raw function, `send_raw`, serves both; its method

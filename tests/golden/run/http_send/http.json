@@ -3,5 +3,7 @@
   {"method": "PUT", "url": "https://api.test/items/1", "sent": "{\"name\":\"lamp\",\"on\":true}", "status": 200, "headers": {"X-Kind": "put"}, "body": "replaced", "after_ms": 0},
   {"method": "DELETE", "url": "https://api.test/items/1", "status": 204, "body": "", "after_ms": 0},
   {"method": "POST", "url": "http://lamp.test/rpc/Switch.Toggle", "sent": "{\"id\":0}", "address": "192.168.1.20", "status": 200, "body": "{\"was_on\": true}", "after_ms": 0},
-  {"method": "POST", "url": "http://far.test/x", "address": "8.8.8.8", "status": 200, "body": "far", "after_ms": 0}
+  {"method": "POST", "url": "http://far.test/x", "address": "8.8.8.8", "status": 200, "body": "far", "after_ms": 0},
+  {"method": "GET", "url": "https://api.test/search?name=Bad%20K%C3%B6stritz", "status": 200, "body": "one town", "after_ms": 0},
+  {"method": "GET", "url": "https://api.test/search?name=Ålesund", "status": 200, "body": "one port", "after_ms": 0}
 ]}

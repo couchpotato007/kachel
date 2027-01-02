@@ -88,9 +88,9 @@ component Section({section, title, base, device, devices})
         None => Box {}
       end,
     },
-    match device
-      Some(d) => parts.Slider {
-        id = "sound-{section}", value = option.unwrap_or(held, min(d.volume, 1.0)), current = cursor == base,
+    if option.is_some(device) then
+      parts.Slider {
+        id = "sound-{section}", value = option.unwrap_or(held, min(option.unwrap(device).volume, 1.0)), current = cursor == base,
         managed = true, relative = true, width = px(inner_w()),
         on_pick = fn() do focus = base end end,
         on_hold = fn(h: Option[float]) do held = h end end,
@@ -99,7 +99,8 @@ component Section({section, title, base, device, devices})
           set_section(section, v)
         end end,
       }
-      None => Box {}
+    else
+      Box {}
     end,
     if list_shown(len(devices)) then
       List { section = section, base = base, devices = devices }

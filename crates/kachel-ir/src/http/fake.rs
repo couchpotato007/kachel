@@ -120,7 +120,14 @@ pub fn parse_fake_http(text: &str, dir: &Path) -> Result<FakeHttp, String> {
             }
             _ => return Err(format!("{place}: an answer has either `problem` or `status` with `body` or `file`")),
         };
-        answers.push(Answer { method, url: entry.url, sent: entry.sent, address, outcome, after_ms: entry.after_ms });
+        answers.push(Answer {
+            method,
+            url: kachel_http::encoded(&entry.url),
+            sent: entry.sent,
+            address,
+            outcome,
+            after_ms: entry.after_ms,
+        });
     }
     Ok(FakeHttp { answers, turns: HashMap::new(), log: Vec::new(), log_file: None })
 }

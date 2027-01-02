@@ -26,18 +26,18 @@ for page in themes wallpaper bar network bluetooth sound power day notifications
   expect_eq "the $page page cuts no text" "$(cut_count)" "0"
 done
 
-# The smallest window: its minimum size is 560 by 340.
-insp window surface="$W" action=resize width=560 height=340 >/dev/null; insp wait >/dev/null
+# The smallest window: its minimum size is 640 by 400.
+insp window surface="$W" action=resize width=640 height=400 >/dev/null; insp wait >/dev/null
 expect_eq "the smallest window cuts no text" "$(cut_count)" "0"
 
 page_inside() { awk -v p="$(bounds_of "$W" settings-page)" -v h="$1" 'BEGIN { split(p, a, " "); print (a[4] > 0 && a[2] + a[4] <= h ? "yes" : "no") }'; }
-expect_eq "the page stays inside the smallest window" "$(page_inside 340)" "yes"
+expect_eq "the page stays inside the smallest window" "$(page_inside 400)" "yes"
 small=$(bounds_of "$W" settings-page | cut -d' ' -f4)
 
 # A tall window: the page takes the height that is left.
 insp window surface="$W" action=resize width=720 height=700 >/dev/null; insp wait >/dev/null
 expect_eq "the page is inside the tall window" "$(page_inside 700)" "yes"
 tall=$(bounds_of "$W" settings-page | cut -d' ' -f4)
-expect_num "the page is as much taller as the window" "$(awk -v a="$tall" -v b="$small" 'BEGIN { printf "%.2f", a - b }')" "360.00"
+expect_num "the page is as much taller as the window" "$(awk -v a="$tall" -v b="$small" 'BEGIN { printf "%.2f", a - b }')" "300.00"
 
 finish "the texts of the settings window are not cut"

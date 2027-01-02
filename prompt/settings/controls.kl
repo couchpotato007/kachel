@@ -109,40 +109,98 @@ component PressView({words, run})
 end
 
 --- A level: a slider of the fraction of the value (its keys are the window's), and its value in words in a column of its own.
-component LevelView({id, value, low, high, by, words, set, current})
+--- The payloads of a control, read by the views. A match on the control itself would build a new element at each change of its
+--- value, so the views match `kind_of` (no payload) and read the rest from these, which fall back to an empty control.
+pub fn kind_of(c: Control): string
+  match c
+    Switch(_) => "switch"
+    Choice(_) => "choice"
+    Level(_) => "level"
+    Press(_) => "press"
+    Words(_) => "words"
+    Colors(_) => "colors"
+  end
+end
+
+pub fn switch_in(c: Control): {on: bool, set: fn(bool) -> ()}
+  match c
+    Switch(sw) => sw
+    _ => {on = false, set = fn(b: bool) end}
+  end
+end
+
+pub fn choice_in(c: Control): {options: [{name: string, note: string}], chosen: int, pick: fn(int) -> (), none: string}
+  match c
+    Choice(ch) => ch
+    _ => {options = [], chosen = -1, pick = fn(i: int) end, none = ""}
+  end
+end
+
+pub fn level_in(c: Control): {value: float, low: float, high: float, by: float, words: string, set: fn(float) -> ()}
+  match c
+    Level(lv) => lv
+    _ => {value = 0.0, low = 0.0, high = 1.0, by = 1.0, words = "", set = fn(f: float) end}
+  end
+end
+
+pub fn press_in(c: Control): {words: string, run: fn() -> ()}
+  match c
+    Press(p) => p
+    _ => {words = "", run = fn() end}
+  end
+end
+
+pub fn words_in(c: Control): string
+  match c
+    Words(text) => text
+    _ => ""
+  end
+end
+
+pub fn colors_in(c: Control): {colors: [Color], chosen: int, pick: fn(int) -> ()}
+  match c
+    Colors(co) => co
+    _ => {colors = [], chosen = -1, pick = fn(i: int) end}
+  end
+end
+
+component LevelView({id, c, current})
+  derived lv = level_in(c)
   Row {
     gap = theme.sizes.row_gap, align = Center,
     parts.Slider {
-      id = id, value = fraction(value, low, high), current = current, managed = true, width = theme.sizes.slider_width,
-      on_change = fn(f) set(level_of(f, low, high, by)) end,
+      id = id, value = fraction(lv.value, lv.low, lv.high), current = current, managed = true, width = theme.sizes.settings_slider_w,
+      on_change = fn(f) lv.set(level_of(f, lv.low, lv.high, lv.by)) end,
     },
     Row {
       width = theme.sizes.level_words, justify = End,
-      Text { id = "{id}-words", text = words, color = theme.colors.text, shrink = 0 },
+      Text { id = "{id}-words", text = lv.words, color = theme.colors.text, shrink = 0 },
     },
   }
 end
 
 --- A choice: a dropdown whose trigger is its value. The list of the row is open while `opened` names this setting.
-component ChoiceView({s, options, chosen, none, pick})
+component ChoiceView({s, c})
+  derived ch = choice_in(c)
   parts.Dropdown {
-    id = "{s.id}-choice", entries = options, chosen = chosen, open = opened == s.id, width = theme.sizes.level_words,
-    trigger = ValueView { text = choice_text(options, chosen, none), open = opened == s.id },
+    id = "{s.id}-choice", entries = ch.options, chosen = ch.chosen, open = opened == s.id, width = theme.sizes.level_words,
+    trigger = ValueView { text = choice_text(ch.options, ch.chosen, ch.none), open = opened == s.id },
     on_open = fn() opened = s.id end,
     on_close = fn() opened = "" end,
-    on_pick = fn(i) do opened = "" pick(i) end end,
+    on_pick = fn(i) do opened = "" ch.pick(i) end end,
   }
 end
 
 --- One control of the row of setting `s`; `current` gives a slider the focus ring.
 component ControlView({s, c, current})
-  match c
-    Switch(sw) => SwitchView { id = "{s.id}-switch", on = sw.on, set = sw.set }
-    Choice(ch) => ChoiceView { s = s, options = ch.options, chosen = ch.chosen, none = ch.none, pick = ch.pick }
-    Level(lv) => LevelView { id = "{s.id}-level", value = lv.value, low = lv.low, high = lv.high, by = lv.by, words = lv.words, set = lv.set, current = current }
-    Press(p) => PressView { words = p.words, run = p.run }
-    Words(text) => Text { text = text, color = theme.colors.dim }
-    Colors(co) => parts.Swatches { id = "{s.id}-colors", colors = co.colors, chosen = co.chosen, on_pick = co.pick }
+  match kind_of(c)
+    "switch" => SwitchView { id = "{s.id}-switch", on = switch_in(c).on, set = switch_in(c).set }
+    "choice" => ChoiceView { s = s, c = c }
+    "level" => LevelView { id = "{s.id}-level", c = c, current = current }
+    "press" => PressView { words = press_in(c).words, run = press_in(c).run }
+    "words" => Text { text = words_in(c), color = theme.colors.dim }
+    "colors" => parts.Swatches { id = "{s.id}-colors", colors = colors_in(c).colors, chosen = colors_in(c).chosen, on_pick = colors_in(c).pick }
+    _ => Box {}
   end
 end
 
@@ -159,7 +217,7 @@ pub component SettingRow({s, n, current})
       width = theme.sizes.dot, height = theme.sizes.dot, radius = theme.sizes.dot_radius,
       paint = [Fill(if s.changed then theme.colors.accent else theme.solid end)] ~ theme.motions.colour,
     },
-    Text { id = "{s.id}-name", text = s.label, color = theme.colors.text, grow = 1, min_width = 0px, shrink = 1 },
+    Text { id = "{s.id}-name", text = s.label, color = theme.colors.text, grow = 1, shrink = 0 },
     if s.note != "" then
       Text { id = "{s.id}-note", text = s.note, size = theme.sizes.note_size, color = theme.colors.dim, shrink = 0 }
     end,

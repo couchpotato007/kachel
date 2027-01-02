@@ -256,7 +256,7 @@ component Drop({g})
     justify = Center,
     align = Start,
     paint = if drops_into(g) then [Fill(theme.colors.raised)] else [] end ~ theme.motions.colour,
-    Text { id = "bar-empty-{g}", text = "empty", color = theme.colors.dim, size = theme.sizes.note_size },
+    Text { id = "bar-empty-{g}", text = "empty", color = theme.colors.dim, size = theme.sizes.note_size, margin_left = parts.label_inset() },
   }
 end
 

@@ -49,9 +49,10 @@ end
 
 --- The panel's content: the shown player's, or a short text while none is listed.
 pub component Body({wait = 0})
-  match shown
-    Some(p) => Player { p = p, wait = wait }
-    None => Text { id = "media-none", text = "no players", color = theme.colors.dim }
+  if option.is_some(shown) then
+    Player { p = option.unwrap(shown), wait = wait }
+  else
+    Text { id = "media-none", text = "no players", color = theme.colors.dim }
   end
 end
 
@@ -101,6 +102,7 @@ end
 --- The place of the track: the time, the slider and the length, or "live" for a track without a length. The length is at the
 --- right edge of its column, so that it ends at the padding of the panel.
 component Place({p})
+  state held: Option[float] = None
   if length_ms(p) > 0 then
     Row {
       id = "media-place",
@@ -108,7 +110,9 @@ component Place({p})
       align = Center,
       Text { id = "media-now", text = clock_text(place_ms(p.id)), width = theme.sizes.media_time_w, color = theme.colors.dim },
       parts.Slider {
-        id = "media-slider", value = fraction(place_ms(p.id), length_ms(p)), on_change = fn(v) seek_share(v) end,
+        id = "media-slider", value = option.unwrap_or(held, fraction(place_ms(p.id), length_ms(p))),
+        on_hold = fn(h: Option[float]) do held = h end end,
+        on_change = fn(v) seek_share(v) end,
         current = focus == 3, managed = true, width = theme.sizes.media_slider_w,
       },
       Box {
