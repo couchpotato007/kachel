@@ -14,32 +14,32 @@ pub derived look_page: Page = {
     {
       id = "look.floating", label = "floating", words = "attached float panels bar frame gap",
       note = if look_now.floating then "floating" else "attached" end,
-      changed = option.is_some(own_now.look.floating),
+      changed = option.is_some(own_now.look.floating), dots = [],
     },
     {
       id = "look.corners", label = "corners", words = "radius round square rounded",
-      note = "{look_now.corners} px", changed = option.is_some(own_now.look.corners),
+      note = "{look_now.corners} px", changed = option.is_some(own_now.look.corners), dots = [],
     },
     {
       id = "look.density", label = "density", words = "size spacing height compact roomy",
-      note = look_now.density, changed = option.is_some(own_now.look.density),
+      note = look_now.density, changed = option.is_some(own_now.look.density), dots = [],
     },
     {
       id = "look.transparency", label = "transparency", words = "glass see-through opacity ground",
-      note = "{look_now.transparency} %", changed = option.is_some(own_now.look.transparency),
+      note = "{look_now.transparency} %", changed = option.is_some(own_now.look.transparency), dots = [],
     },
     {
       id = "look.preset", label = "preset", words = "soft sharp float glass theme",
-      note = preset_note(), changed = false,
+      note = preset_note(), changed = false, dots = [],
     },
     {
       id = "look.font", label = "font", words = "typeface family letters text bundled",
       note = look_now.font,
-      changed = option.is_some(own_now.look.font),
+      changed = option.is_some(own_now.look.font), dots = [],
     },
     {
       id = "look.font_size", label = "font size", words = "text letters big small size",
-      note = "{look_now.font_size} px", changed = option.is_some(own_now.look.font_size),
+      note = "{look_now.font_size} px", changed = option.is_some(own_now.look.font_size), dots = [],
     },
   ],
   below = fn() Sample {} end,

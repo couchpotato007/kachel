@@ -1676,3 +1676,120 @@ inline copy, since its own code is not to be renamed or reformatted. Two copies 
     Dialog { for i in ... Box { ...the button look... } }   -- and parts.Button, the same look again
     -- as it should be
     Dialog uses parts.Button for each of its buttons
+
+## 180. A text in a column of a `Scroll` has no box, so it is never cut and it widens the page
+Kind: awkward · Weight: medium · Ticket: #363 · Issue: none
+
+`kachel doc guide styles` says a line is cut to its box, and that the box is the width a `Row` gives a text with `min_width = 0px`
+and `shrink = 1`. A text in a `Column` inside a `Scroll` gets no width at all, so a long line is as wide as its text: the column
+takes the width of the longest line, and the page is pushed out of the window. The settings pane is 502 px at the default
+density (720 px window, 14 px frame, 170 px pages, 20 px gap), and the window's own problem text is capped at `settings_text`
+(520 px), which is wider than the pane. The themes page cuts its long texts with `max_width` (480 px, `theme.sizes.settings_pane`)
+and shortens a long path in its row by hand.
+
+    -- as it is
+    Scroll { Column { Text { text = long_reason, min_width = 0px, shrink = 1 } } }   -- no ellipsis; the window is pushed out
+    -- as it should be
+    the guide says how a text in a Scroll gets its box (a width of the column, or max_width), or Scroll gives its column the width it has
+
+## 182. No program can put a text on the clipboard, so a line that the user should paste cannot be copied by a click
+Kind: missing · Weight: medium · Ticket: #363 · Issue: none
+
+`kachel doc guide clipboard` says `put(id)` puts an entry of the history on the clipboard, and the history holds only what was
+copied. A program that has a text of its own (the include line of the color file for niri on the themes page) has no way to put
+it on the clipboard, so the page shows the line and cannot copy it. The rule of the order was "a click copies it if the clipboard
+guide has a way, else a finding".
+
+    -- as it is
+    clipboard.put(id)          -- only for an entry that is in the history
+    -- as it should be
+    clipboard.copy(text, callback)   -- an action that puts a text on the clipboard, with Ok or Err as a handler
+
+## 183. A fake file cannot change while the run goes on, so a test of a followed change needs the real file system
+Kind: missing · Weight: medium · Ticket: #363 · Issue: none
+
+`kachel doc guide services` says `--fake fs=DIR` gives the files of a directory, that writes stay in memory, and that `DIR` is not
+changed. A palette file that the shell follows (`fs.watch`) can therefore only be changed by the program itself in a headless run.
+The test of the palette file uses the real file system in a folder of the test, with `XDG_STATE_HOME` set to a folder of the test
+and no `--fake fs`; the shell then follows the file that the test writes.
+
+    -- as it is
+    --fake fs=DIR      -- a change of DIR while the run goes on is not seen, and DIR is not changed
+    -- as it should be
+    a fake that answers a change of a file at a time of the fake clock, such as `events` in the fake niri file
+
+## 184. A program in a folder of its own reaches the shared packages only through links, and no guide says so
+Kind: docs · Weight: medium · Ticket: #363 · Issue: none
+
+`lock/` and `gallery/` hold symbolic links to `theme`, `look`, `parts`, `settings` and `fonts`, and a link is needed for every
+package that a linked package imports. The lock imports `settings`, which now imports `themes`; the error is "unknown package
+`themes`, looked for the package in `lock/themes`", and the test of the lock failed until `lock/themes` was linked. The guide for
+widgets says to copy a package into the project, but nothing says that a program's own folder needs a link for each shared package
+and each package below it.
+
+    -- as it is
+    error[E0207]: unknown package `themes` (looked for the package in `lock/themes`)
+    -- as it should be
+    the guide says which packages a program's folder needs (the links of the imports, transitively)
+
+## 185. The language guide has no chain of `else if`, so a third branch needs a nested `if` with an `end` of its own
+Kind: docs · Weight: low · Ticket: #363 · Issue: none
+
+`kachel doc guide language` shows `if ... then ... else ... end` only. A chain of three branches is written as a nested `if` in
+the `else` arm, with one `end` for each `if` (`if a then x else if b then y else z end end`). Without the second `end` the
+compiler says `expected ...` at a place that is not the cause. The form was found by trial.
+
+    -- as it is
+    if a then x else if b then y else z end end
+    -- as it should be
+    the guide shows the chain (an `else if` form, or `elif`), with the `end` count
+
+## 186. A new field of a record type is named in every literal of the type, and the literals of the settings pages each changed
+Kind: awkward · Weight: low · Ticket: #363 · Issue: none
+
+`kachel doc guide language` has records without optional fields (see 100). `Setting` gained `dots: [Color]`, so each of its nine
+literals in `settings/look.kl` and `settings/about.kl` names `dots = []` as well. A default for a field of a record type would let
+a page add a field without changing the pages that do not use it.
+
+    -- as it is
+    {id = "look.floating", ..., changed = ..., dots = []}   -- every literal names the new field
+    -- as it should be
+    a record field may have a default value, or a record may be extended with `with` at the type
+
+## 187. The tints of the soft look are not steps from its ground towards its text, so the one colour function cannot give them exactly
+Kind: awkward · Weight: medium · Ticket: #363 · Issue: none
+
+The order says the shell computes its raised surface, line, dim text and idle mark from the ground and the text, and that
+the soft look has exactly today's colours. Today's tints are not steps of the soft ground (#221f26) towards its text (#ece3dc) in
+OKLab or in sRGB: the closest steps differ by up to 6 of 255 in a channel (the line is #7a7476 as a step, #7d6f7c as today).
+So the soft record carries its four tints as given values (`Tints` in `theme/palettes.kl`), and the other themes derive theirs as
+steps (`derive_tints` in `theme/colors.kl`). The test "the soft look of the table is the look the shell had" compares every
+colour.
+
+    -- as it is
+    line = toward(mix(ground, text, 0.472), pole, ...)   -- #7a7476 for soft, today #7d6f7c
+    -- as it should be
+    the user decides: the given tints for soft, as built, or an accepted change of soft to its steps
+
+## 188. `len` of a text is `str.len`, and the error for the global `len` of a text says only that an array is expected
+Kind: docs · Weight: low · Ticket: #363 · Issue: none
+
+`kachel doc std/str` lists `len: fn(string) -> int`. The global `len` takes an array, and `len(text)` gives `error[E0301]: expected
+[a], found string`, which does not name `str.len`. The guide of the arrays does not say that a text has its own `len`.
+
+    -- as it is
+    len(id)             -- error[E0301]: expected [a], found string
+    -- as it should be
+    the error names str.len for a text (the fix line, as E0201 has it)
+
+## 189. `kachel check` of a folder that is not the project root reports every import of a package as unknown
+Kind: awkward · Weight: low · Ticket: #363 · Issue: none
+
+`kachel check themes` (the folder of a package) reports `unknown package theme`, with `looked for the package in themes/theme`,
+because imports are resolved from the folder that is given. The check of the project root (`kachel check .`) is clean. The
+message does not say that the check must start at the project root.
+
+    -- as it is
+    kachel check themes   -- error[E0207]: unknown package `theme` (looked for the package in `themes/theme`)
+    -- as it should be
+    the message says the check must start at the project root, or the folder of a package is resolved as its own root

@@ -1,0 +1,109 @@
+--- The themes page: one row for each family, with eight dots of its colors, then the mode, the accent (its 16 colors as dots) and
+--- the palette file. Under them: the field of the palette file, the reason when it is broken, and the color file for niri with
+--- the line that the niri configuration needs. The choice and the colors are `themes.kl`; this page only shows and steps them.
+
+import "std/array"
+import "std/option"
+import "std/str"
+import "parts"
+import "theme"
+import "themes"
+
+--- The rows of the page: a family row for each family, the mode, the accent and the palette file.
+pub derived themes_page: Page = {
+  name = "themes",
+  title = "themes",
+  settings = array.concat(array.map(array.enumerate(theme.families), fn(p) family_row(p) end), [
+    {
+      id = "theme.mode", label = "mode", words = "light dark day night",
+      note = mode_note(), changed = not themes.choice.dark, dots = [],
+    },
+    {
+      id = "theme.accent", label = "accent", words = "colour slot highlight accent",
+      note = "color{themes.accent_slot}", changed = option.is_some(themes.choice.accent),
+      dots = theme.slots(themes.in_theme.palette),
+    },
+    {
+      id = "theme.palette", label = "palette file", words = "json colors file import own",
+      note = if themes.choice.palette == "" then "none" else short(themes.choice.palette) end,
+      changed = themes.choice.palette != "", dots = [],
+    },
+  ]),
+  below = fn() ThemeBelow {} end,
+}
+
+--- A family as a row: its name, its eight dots (the background, colors 1 to 6 and the text) in the mode of the choice. The family
+--- in use says so in its note, and has the accent dot when it is not the default one; a family with no light record says so.
+fn family_row(p: (int, string)): Setting
+  let (i, name) = p
+  let t = theme.of(name, themes.choice.dark).palette
+  {
+    id = "theme.family.{i}", label = name, words = "theme colors family {name}",
+    note = if themes.choice.name == name and themes.choice.palette == "" then "in use" else if theme.has_mode(name, false) then "" else "dark only" end end,
+    changed = themes.choice.name == name and name != themes.choice_default.name,
+    dots = [t.background, t.color1, t.color2, t.color3, t.color4, t.color5, t.color6, t.foreground],
+  }
+end
+
+--- The note of the mode row: the mode in use, and "dark kept" when light is chosen for a family that has no light record.
+fn mode_note(): string
+  if themes.choice.dark then "dark"
+  else if theme.has_mode(themes.choice.name, false) then "light"
+  else "dark kept"
+  end
+  end
+end
+
+--- A path that is too long for the note column of a row: its end, with an ellipsis in front; the field below has the whole path.
+fn short(path: string): string
+  if str.len(path) <= 12 then path else "…{str.slice(path, str.len(path) - 11, str.len(path))}" end
+end
+
+--- The part of the page under its rows: the field of the palette file, the reason of a broken palette file, the color file
+--- for niri and the line for its configuration.
+component ThemeBelow()
+  Column {
+    id = "theme-below",
+    gap = theme.sizes.frame_gap,
+    align = Stretch,
+    Row {
+      gap = theme.sizes.key_inner,
+      align = Center,
+      Text { text = "palette", color = theme.colors.text, weight = theme.title_weight },
+      parts.Field {
+        id = "theme-palette", text = themes.choice.palette, placeholder = "path of a palette file",
+        prompt = "/", on_change = fn(t) end, on_submit = fn(t) palette_submitted(t) end,
+        width = theme.sizes.field_width,
+      },
+    },
+    if themes.palette_problem != "" then
+      Text {
+        id = "theme-palette-problem", text = themes.palette_problem, color = theme.colors.dim, size = theme.sizes.note_size,
+        max_width = theme.sizes.settings_pane,
+      }
+    end,
+    if not themes.choice.dark and not theme.has_mode(themes.choice.name, false) then
+      Text {
+        id = "theme-no-light", text = "{themes.choice.name} has no light version: it keeps its dark colors",
+        color = theme.colors.dim, size = theme.sizes.note_size, max_width = theme.sizes.settings_pane,
+      }
+    end,
+    Text { id = "theme-niri", text = "niri: add this line to the configuration", color = theme.colors.text, weight = theme.title_weight },
+    Text { id = "theme-niri-line", text = themes.niri_line, color = theme.colors.dim, max_width = theme.sizes.settings_pane },
+    if themes.niri_problem != "" then
+      Text {
+        id = "theme-niri-problem", text = themes.niri_problem, color = theme.colors.dim, size = theme.sizes.note_size,
+        max_width = theme.sizes.settings_pane,
+      }
+    end,
+  }
+end
+
+--- The palette field: the path is set, and an empty path takes the palette file away. A refusal of the store stays on the
+--- page's own line (`themes.problem`).
+fn palette_submitted(path: string)
+  match themes.set_palette(path)
+    Ok(_) => ()
+    Err(_) => ()
+  end
+end
