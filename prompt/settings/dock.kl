@@ -89,7 +89,8 @@ fn dock_size(): Setting
     changed = dock.own.size != dock.defaults.size,
     controls = [Level({
       value = float(dock.own.size), low = float(dock.size_low), high = float(dock.size_high), by = float(dock.size_step),
-      words = "{dock.own.size} px", set = fn(v) dock.write({dock.own with size = int(v)}) end,
+      words = fn(v: float) "{int(v)} px" end, mute = None,
+      set = fn(v: float) dock.write({dock.own with size = int(v)}) end,
     })],
     reset = fn() dock.write({dock.own with size = dock.defaults.size}) end, press = fn() end,
   }
@@ -102,7 +103,7 @@ fn dock_pin(p: (int, string)): Setting
   let pins = dock.own.pins
   let installed = option.is_some(array.find(apps.list(), fn(a) a.id == id end))
   {
-    id = "dock.pin.{id}", label = id, words = "dock pinned program {id}",
+    id = "dock.pin.{id}", label = if installed then dock.name_of(id) else id end, words = "dock pinned program {id}",
     note = if installed then "" else "not installed" end, changed = true,
     controls = [
       Press({words = "up", run = fn() dock.write({dock.own with pins = dock.moved_pin(pins, id, i - 1)}) end}),

@@ -44,11 +44,26 @@ expect_in "the reason shows in words" "$(insp find type=Text)" 'text="no program
 insp click surface="$d" node=#dock-firefox button=right >/dev/null 2>&1; insp wait >/dev/null
 k=$(dock_surface)
 expect_in "a right click opens the menu with the windows of the program" "$(insp --json find id=dock-menu-0)" '"id":"dock-menu-0"'
+q=$(insp --json find id=dock-menu | grep -oE '"surface":"popup-[0-9]+"' | head -1 | grep -oE 'popup-[0-9]+')
+expect_in "the menu has its ground: the fill and the shadow of the floats" "$(insp --json tree surface="$q")" '"Fill"'
 # the menu rows: the two windows, pin, new window, close all
 for _ in 1 2 3 4; do insp key surface="$k" key=Down >/dev/null; done
 insp key surface="$k" key=Return >/dev/null; insp wait >/dev/null
 expect_in "close all asks first, with more than one window" "$(insp find type=Text)" 'text="close 2 windows?"'
 insp key surface="$k" key=Return >/dev/null; insp wait >/dev/null
 expect_in "a second press closes the windows with niri's own action" "$(fake_log niri Spawn)" 'close-window'
+
+# The signs and the line: the sign of the focused window is an underline at a row, wider than high; the line between the pinned and
+# the running programs is as long as an icon, and the icons keep the same gap on both sides of it and between each other.
+read -r ux uy uw uh <<<"$(bounds_of "$d" dock-sign-firefox-1)"
+expect_eq "the sign of the focused window is an underline, 10 px wide" "$uw" "10.0"
+expect_eq "and 2 px high" "$uh" "2.0"
+read -r fx fy fw fh <<<"$(bounds_of "$d" dock-firefox)"
+read -r ax ay aw ah <<<"$(bounds_of "$d" dock-alacritty)"
+read -r lx ly lw lh <<<"$(bounds_of "$d" dock-pinned-end)"
+read -r hx hy hw hh <<<"$(bounds_of "$d" dock-htop)"
+expect_eq "the line is as long as an icon" "$lh" "$fh"
+expect_eq "the gap between two icons is 8 px" "$(python3 -c "print(round($ax - ($fx + $fw), 1))")" "8.0"
+expect_eq "the gap from the line to the next icon is the same" "$(python3 -c "print(round($hx - ($lx + $lw), 1))")" "8.0"
 
 finish "the dock shows its programs, and a click goes to them"

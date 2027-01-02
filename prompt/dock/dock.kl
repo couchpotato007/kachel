@@ -63,7 +63,7 @@ fn app_of(id: string): Option[apps.App]
 end
 
 --- The name of a program as the dock shows it: its name in the language of the user, else its id.
-fn name_of(id: string): string
+pub fn name_of(id: string): string
   match app_of(id)
     Some(a) => if a.name != "" then a.name else id end
     None => id
@@ -198,6 +198,23 @@ end
 --- Shift they move a pinned program, Enter starts or goes to it and gives the keys back, `p` pins it, `m` or Menu opens its menu.
 --- In the menu Up and Down move, Enter chooses, and Escape closes it. Escape without a menu gives the keys back.
 fn press_key(output: string, name: string, shift: bool): bool
+  if drag_app != "" then
+    do
+      if name == "Escape" then cancel_drag() end
+    end
+    true
+  else
+    press_key_now(output, name, shift)
+  end
+end
+
+--- Ends a drag with nothing written: the program goes back to its place and the line of the drop goes.
+fn cancel_drag()
+  drag_app = ""
+  drag_to = drag_from
+end
+
+fn press_key_now(output: string, name: string, shift: bool): bool
   let es = entries_now()
   if menu_app != "" then
     menu_key(es, name)
@@ -308,12 +325,13 @@ end
 
 --- The thickness of the pill across the edge: the icon, a row of signs and the padding.
 fn thickness(): float
-  float(own.size) + float(theme.sizes.dock_mark) + float(theme.sizes.mark_gap) + 2.0 * float(theme.sizes.pill_pad)
+  float(own.size) + float(theme.sizes.dock_mark) + float(theme.sizes.dock_gap) + 2.0 * float(theme.sizes.pill_pad)
 end
 
---- The room the dock keeps from its edge: its thickness with the shadow round it, when it does not hide itself; none when it hides.
+--- The room the dock keeps from its edge: the pill and the gap to the edge (one shadow's room), when it does not hide itself; none
+--- when it hides. The shadow on the inner side may lie over the windows.
 fn zone(): Length
-  if own.hide then px(0.0) else px(thickness() + 2.0 * float(theme.sizes.shadow_blur)) end
+  if own.hide then px(0.0) else px(thickness() + float(theme.sizes.shadow_blur)) end
 end
 
 --- The size of the panel across the edge: the pill with its shadow, or the strip of a few px while the dock is hidden.
@@ -379,6 +397,21 @@ component Dock({output, width, height})
   end
 end
 
+--- The frame of a popup of the dock (the name, the notice, the menu): the ground, the line and the shadow of the shell's floats, in
+--- the face of the shell, so that the text shows over any window. The popup fades in and out as the dropdowns do.
+fn floating(body: Element): Element
+  theme.face(Box {
+    padding = theme.sizes.pill_pad,
+    radius = theme.sizes.frame_radius,
+    paint = [
+      Shadow({y = theme.sizes.shadow_y, blur = theme.sizes.shadow_blur, color = theme.colors.shadow}),
+      Fill(theme.colors.ground),
+      Border(theme.sizes.frame_line, theme.colors.line),
+    ],
+    body,
+  })
+end
+
 --- The pill: the icons in a row (or a column at a side) that scrolls along the edge, with a line between the pinned and the
 --- running programs. It fades while the dock is hidden.
 component Pill({output, along})
@@ -394,7 +427,7 @@ component Pill({output, along})
       Scroll {
         max_height = along, shrink = 0,
         Column {
-          gap = theme.sizes.mark_gap,
+          gap = theme.sizes.dock_gap,
           align = Center,
           if len(es) == 0 then
             Text { id = "dock-empty-column", text = "no programs", color = theme.colors.dim, size = theme.sizes.note_size }
@@ -408,7 +441,7 @@ component Pill({output, along})
       Scroll {
         horizontal = true, max_width = along, shrink = 0,
         Row {
-          gap = theme.sizes.mark_gap,
+          gap = theme.sizes.dock_gap,
           align = Center,
           if len(es) == 0 then
             Text { id = "dock-empty", text = "no programs", color = theme.colors.dim, size = theme.sizes.note_size }
@@ -421,8 +454,9 @@ component Pill({output, along})
     end,
     if notice != "" then
       Popup {
-        placement = popup_side(), offset = theme.sizes.dock_mark,
-        Text { id = "dock-notice", text = notice, color = theme.colors.warn, size = theme.sizes.note_size, padding = theme.sizes.pill_pad },
+        placement = popup_side(), offset = theme.sizes.dock_mark, padding = theme.sizes.shadow_blur,
+        starting = { opacity = 0.0 ~ theme.motions.float_fade }, exiting = { opacity = 0.0 ~ theme.motions.panel_close },
+        floating(Text { id = "dock-notice", text = notice, color = theme.colors.warn, size = theme.sizes.note_size }),
       },
     end,
   }
@@ -447,14 +481,15 @@ fn drop_place_id(): string
   "dock-drop-place"
 end
 
---- A line of the row (or the column): the end of the pinned programs, or the place where a drag would drop.
+--- A line of the row (or the column): the end of the pinned programs, or the place where a drag would drop. It is as long as an
+--- icon, and it stands with the gap of the icons on both sides.
 component Line({id, drop})
   derived wide: Length = if drop then theme.sizes.focus_line else theme.sizes.frame_line end
-  derived thick: Length = px(thickness())
+  derived long: Length = px(float(own.size))
   Box {
     id = id,
-    width = if vertical() then thick else wide end,
-    height = if vertical() then wide else thick end,
+    width = if vertical() then long else wide end,
+    height = if vertical() then wide else long end,
     paint = [Fill(if drop then theme.colors.accent else theme.colors.line end)] ~ theme.motions.colour,
   }
 end
@@ -468,6 +503,7 @@ component Item({e, output, index, line_before, total})
   if vertical() then
     Column {
       align = Center,
+      gap = theme.sizes.dock_gap,
       if line_before then Line { id = pinned_end_id(), drop = false } end,
       if drop_here then Line { id = drop_place_id(), drop = true } end,
       Item_body { e = e, output = output, index = index, signs = signs, file = file, total = total },
@@ -475,6 +511,7 @@ component Item({e, output, index, line_before, total})
   else
     Row {
       align = Center,
+      gap = theme.sizes.dock_gap,
       if line_before then Line { id = pinned_end_id(), drop = false } end,
       if drop_here then Line { id = drop_place_id(), drop = true } end,
       Item_body { e = e, output = output, index = index, signs = signs, file = file, total = total },
@@ -533,9 +570,9 @@ component Sign_mark({e, i, s, vertical})
   if s.focused then
     Box {
       id = "dock-sign-{e.id}-{i}",
-      width = if vertical then theme.sizes.mark else theme.sizes.focus_line end,
-      height = if vertical then theme.sizes.focus_line else theme.sizes.mark end,
-      radius = theme.sizes.focus_line,
+      width = if vertical then theme.sizes.dock_sign_line else theme.sizes.dock_sign end,
+      height = if vertical then theme.sizes.dock_sign else theme.sizes.dock_sign_line end,
+      radius = theme.sizes.dock_sign_line,
       paint = [Fill(theme.colors.accent)],
     }
   else
@@ -573,18 +610,20 @@ component Icon_box({e, output, index, file, total})
     end,
     if hover_app == e.id and menu_app != e.id and drag_app == "" then
       Popup {
-        placement = popup_side(), offset = theme.sizes.dock_mark,
-        Text { id = "dock-name-{e.id}", text = name_of(e.id), color = theme.colors.text, padding = theme.sizes.pill_pad, size = theme.sizes.note_size },
+        placement = popup_side(), offset = theme.sizes.dock_mark, padding = theme.sizes.shadow_blur,
+        starting = { opacity = 0.0 ~ theme.motions.float_fade }, exiting = { opacity = 0.0 ~ theme.motions.panel_close },
+        floating(Text { id = "dock-name-{e.id}", text = name_of(e.id), color = theme.colors.text, size = theme.sizes.note_size }),
       },
     end,
     if menu_app == e.id and keys_on and keys_output == output then
       Popup {
-        placement = popup_side(), offset = theme.sizes.dock_mark,
+        placement = popup_side(), offset = theme.sizes.dock_mark, padding = theme.sizes.shadow_blur,
+        starting = { opacity = 0.0 ~ theme.motions.float_fade }, exiting = { opacity = 0.0 ~ theme.motions.panel_close },
         on_dismiss = fn() leave_keys() end,
-        parts.List {
+        floating(parts.List {
           id = "dock-menu", items = menu_items(e), chosen = -1, focus = menu_focus, managed = true, width = theme.sizes.dropdown_w,
           on_choose = fn(i) menu_choose(e, menu_items(e)[i].id) end,
-        },
+        }),
       },
     end,
   }
@@ -600,15 +639,16 @@ fn drag_event(e: Entry, index: int, total: int, d: {phase: Drag, dx: Length, dy:
       drag_to = index
     end
   else if d.phase == DragMove then
-    drag_to = drag_place(drag_from, along_way(d), float(own.size) + float(theme.sizes.mark_gap), total)
+    drag_to = drag_place(drag_from, along_way(d), float(own.size) + float(theme.sizes.dock_gap), total)
   else if d.phase == DragEnd then
     do
-      let ids = array.map(entries_now(), fn(x) x.id end)
-      write({own with pins = dropped_order(ids, own.pins, drag_from, drag_to)})
-      drag_app = ""
+      if drag_app != "" and drag_to != drag_from then
+        write({own with pins = dropped_order(array.map(entries_now(), fn(x) x.id end), own.pins, drag_from, drag_to)})
+      end
+      cancel_drag()
     end
   else
-    drag_app = ""
+    cancel_drag()
   end end end
 end
 

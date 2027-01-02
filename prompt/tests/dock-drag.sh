@@ -52,4 +52,32 @@ drag "$p" "$fx" "$fy" "$((fx + 200))" "$fy"
 insp pointer surface="$p" x=$((fx + 200)) y="$fy" action=leave >/dev/null; insp wait >/dev/null; settle
 expect_eq "a drag that leaves the dock writes nothing" "$(cat "$TMP/config/dock/settings.json")" "$before"
 
-finish "the drag of an icon: its place, its drop, and the drag that writes nothing"
+
+# A drag that Escape cancels writes nothing and takes the line of the drop away; a pinned program dropped on its own place writes
+# nothing either (the file keeps its time).
+p=$(dock_surface)
+read -r fx fy <<<"$(centre_of "$p" dock-firefox)"
+read -r ax ay <<<"$(centre_of "$p" dock-alacritty)"
+sleep 1.1
+stamp=$(stat -c %Y "$TMP/config/dock/settings.json")
+insp pointer surface="$p" x="$fx" y="$fy" action=move >/dev/null; insp wait >/dev/null
+insp pointer surface="$p" x="$fx" y="$fy" action=down >/dev/null; insp wait >/dev/null
+insp pointer surface="$p" x=$((fx + 3)) y="$fy" action=move >/dev/null; insp wait >/dev/null
+insp pointer surface="$p" x=$((fx + 4)) y="$fy" action=move >/dev/null; insp wait >/dev/null
+insp pointer surface="$p" x="$fx" y="$fy" action=up >/dev/null; insp wait >/dev/null; settle
+expect_eq "a drag back onto its own place writes nothing" "$(stat -c %Y "$TMP/config/dock/settings.json")" "$stamp"
+
+sleep 1.1
+stamp=$(stat -c %Y "$TMP/config/dock/settings.json")
+before_cancel=$(cat "$TMP/config/dock/settings.json")
+insp pointer surface="$p" x="$ax" y="$ay" action=move >/dev/null; insp wait >/dev/null
+insp pointer surface="$p" x="$ax" y="$ay" action=down >/dev/null; insp wait >/dev/null
+for i in 1 2 3; do insp pointer surface="$p" x=$((ax - 20 * i)) y="$ay" action=move >/dev/null; insp wait >/dev/null; done
+expect_node "during the drag the line of the drop shows" "$p" "dock-drop-place"
+insp key surface="$p" key=Escape >/dev/null; insp wait >/dev/null
+expect_eq "Escape takes the drop line away" "$(insp --json find surface="$p" id=dock-drop-place | grep -c '"matches":\[{')" "0"
+insp pointer surface="$p" x=$((ax - 60)) y="$ay" action=up >/dev/null; insp wait >/dev/null; settle
+expect_eq "a drag cancelled by Escape writes nothing" "$(stat -c %Y "$TMP/config/dock/settings.json")" "$stamp"
+expect_eq "the pins keep their order" "$(cat "$TMP/config/dock/settings.json")" "$before_cancel"
+
+finish "the drag of an icon: its place, its drop, the drag that writes nothing, and the cancel"
