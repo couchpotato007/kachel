@@ -2,7 +2,7 @@
 # A palette file: it is read from the path of the page, a change of the file is followed, and a broken or a missing file is
 # told on the page with its reason while the last good colors stay. Clearing the path goes back to the table.
 source "$(dirname "$0")/lib.sh"
-export XDG_STATE_HOME="$TMP/state"
+export XDG_STATE_HOME="$TMP/state/a-state-directory-with-a-long-name/of-the-user-account/with-the-shell-of-the-test"
 PAL="$TMP/pal"
 mkdir -p "$PAL"
 

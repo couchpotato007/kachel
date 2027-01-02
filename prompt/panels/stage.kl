@@ -5,12 +5,14 @@
 --- click-through and shows the line alone.
 
 import "parts"
+import "std/array"
 import "std/math"
+import "std/str"
 import "theme"
 
 --- The frame of a panel, in the logical pixels of its stage: the left and the right side, the top, and the height (the bottom
 --- line of the frame lies at `h`, the line of the bar at 0). An attached frame starts above the stage, so that it joins the
---- line of the bar; a floating one starts `float_gap` below it.
+--- line of the bar; a floating one starts `float_gap` below it. The height holds the band of the title under the content.
 pub type Shape = {x0: float, x1: float, top: float, h: float}
 
 --- The top of a frame: above the bar when it is attached, and the gap under the bar when it floats.
@@ -25,7 +27,7 @@ pub fn frame_of(name: string, width: float, centre: fn(string, float) -> float):
   let margin = float(theme.sizes.panel_margin)
   let x0 = math.clamp(centre(name, width) - w / 2.0, margin, width - margin - w)
   let top = top_edge()
-  {x0 = x0, x1 = x0 + w, top = top, h = float(entry_height(name)) + max(top, 0.0)}
+  {x0 = x0, x1 = x0 + w, top = top, h = float(entry_height(name)) + max(top, 0.0) + float(theme.sizes.title_band)}
 end
 
 --- The frame of a stage with no panel open: a narrow tab at the module of the last panel, with no height.
@@ -172,7 +174,7 @@ pub component Stage({output, width, height, centre})
           end,
         },
         for n in shown_on(output) key n do
-          parts.Title { title = entry_title(n), edge = Bottom, wait = enter_wait() },
+          parts.Title { id = "panel-title-{n}", title = entry_title(n), edge = Bottom, wait = enter_wait() },
         end,
       },
     }),
@@ -201,7 +203,7 @@ fn panel_column(name: string): Element
     width = px(inner_width(name)),
     gap = theme.sizes.frame_gap,
     exiting = { opacity = 0.0 ~ theme.motions.panel_fade },
-    if help then KeysView { keys = keys_of(name) } else body(name) end,
+    if help then KeysView { keys = keys_of(name), width = px(inner_width(name)) } else body(name) end,
     Line { n = lines + 1, wait = wait, body = parts.Status { keys = status_of(name) } },
   }
 end
@@ -220,7 +222,7 @@ end
 
 fn inner_h_on(output: string, width: float, centre: fn(string, float) -> float): Length
   let s = shape_on(output, width, centre)
-  px(max(s.h - max(s.top, 0.0) - 2.0 * float(theme.sizes.frame_pad), 0.0))
+  px(max(s.h - max(s.top, 0.0) - 2.0 * float(theme.sizes.frame_pad) - float(theme.sizes.title_band), 0.0))
 end
 
 --- The sides and the height of the frame on a stage, as lengths for the layout of its box.
@@ -257,17 +259,26 @@ fn entry_title(name: string): string
   end
 end
 
---- The keys of a panel in `?`: one row for each key, the key in the text colour and what it does beside it.
-component KeysView({keys})
+--- The keys of a panel in `?`: one row for each key, the key in the text colour and what it does beside it. What it does is
+--- broken into its words, which wrap inside the width of the panel, so that no word is cut. The rows are a frame's gap apart,
+--- so that the whole list and its status line fit the panel.
+component KeysView({keys, width})
   Column {
     id = "panel-keys",
-    gap = theme.sizes.key_gap,
+    width = width,
+    gap = theme.sizes.frame_gap,
     Text { text = "keys", weight = theme.title_weight, color = theme.colors.accent },
     for k in keys key k.keysym do
       Row {
+        width = width,
         gap = theme.sizes.key_inner,
-        Text { text = k.keysym, weight = theme.title_weight, color = theme.colors.text, min_width = 120px },
-        Text { text = k.does, color = theme.colors.dim },
+        Text { text = k.keysym, weight = theme.title_weight, color = theme.colors.text, min_width = theme.sizes.key_w },
+        Row {
+          grow = 1, shrink = 1, min_width = 0px, wrap = true,
+          for (i, w) in array.enumerate(str.split(k.does, " ")) key i do
+            Text { text = "{w} ", color = theme.colors.dim },
+          end,
+        },
       },
     end,
   }

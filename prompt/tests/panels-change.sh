@@ -13,7 +13,7 @@ expect_in "the change is recorded as a change" "$reply" '"changed":true'
 frame=$(printf '%s' "$reply" | grep -oE '"id":"panel-frame".{0,600}' | head -1)
 expect_in "the frame is in the course of the change" "$frame" '"w":['
 heights=$(printf '%s' "$frame" | grep -oE '"h":\[[^]]*\]' | head -1)
-expect_in "the frame starts at the height of the control center" "$heights" '"h":[267.0'
+expect_in "the frame starts at the height of the control center" "$heights" '"h":[291.0'
 if printf '%s' "$heights" | grep -qE '(\[|,)0\.0(,|\])'; then
   CHECKS=$((CHECKS + 1)); FAILED+=("the frame falls to no height during the change: $heights")
 else
