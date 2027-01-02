@@ -413,7 +413,7 @@ fn act(o: Ours, what: string)
       "default" => open_file(o.path)
       "open" => open_file(o.path)
       "copy" => copy_path(o.path)
-      "delete" => notify(asks_delete, o.path, "", [("yes", "delete"), ("no", "keep")], true, o.path)
+      "delete" => notify(asks_delete, file_of(o.path), "", [("yes", "delete"), ("no", "keep")], true, o.path)
       _ => ()
     end
   end

@@ -100,6 +100,20 @@ fn without_slash(v: string): string
   if str.len(v) > 1 and str.ends_with(v, "/") then without_slash(str.slice(v, 0, str.len(v) - 1)) else v end
 end
 
+--- The name of the file at `path`: what the question of a delete shows, since the path of a folder would hide it.
+pub fn file_of(path: string): string
+  let parts = str.split(path, "/")
+  match array.get(parts, len(parts) - 1)
+    Some(name) => name
+    None => path
+  end
+end
+
+test "the question of a delete names the file without its folder"
+  assert(file_of("/home/u/Bilder/Screenshots/a.png") == "a.png")
+  assert(file_of("a.png") == "a.png")
+end
+
 --- The folder of the pictures: `$XDG_PICTURES_DIR` when it is set, else the user-dirs file's folder, else `~/Pictures`, and
 --- then `Screenshots` in it. `xdg` is the variable (or ""), `dirs` the text of the user-dirs file (or "").
 pub fn pictures_dir(xdg: string, dirs: string, home: string): string
