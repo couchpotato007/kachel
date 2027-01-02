@@ -106,4 +106,10 @@ Claude, for review). Takes up the general client that ADR 0104, point 3, left op
   `inspect/bar_lamp_off`.
 - **Decided**: a fake `http` name without an `address` counts as at home, so `run/http` gives its `http://plain.test/x` a public one to
   show the refusal.
+- **Amended by the review (#356), proposed**: the user part of an address ends at the last `@` of the whole rest of the address, so a
+  password with `/`, `?` or `#` is hidden too; an `@` in the path counts the same way, so the host is hidden then as well (rather too
+  much than too little). A token in the path is not hidden: the address must stay recognisable, and a secret belongs into a header.
+  `Request` and `Response` have a hand-written `Debug` (the address as `shown`, the header names, the body's size; no value, no text).
+  A method code that is none of the five is refused (`Invalid`), not sent as a `GET`. The limits are cut to the most in `request`.
+  The warning W0024 of a cover shows its address as `shown`.
 - **Found**: a record field cannot be named `state` (a keyword), so Home Assistant's `state` is read by its text, not by `json.decode`.

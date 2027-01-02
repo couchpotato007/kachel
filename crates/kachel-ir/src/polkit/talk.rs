@@ -61,17 +61,19 @@ fn is_socket(path: &str) -> bool {
     std::fs::metadata(path).is_ok_and(|m| m.file_type().is_socket())
 }
 
-/// An open conversation: a started helper program, or a connected socket.
+/// An open conversation: a started helper program, or a connected socket (its reading and its writing half).
 pub enum Pipe {
     Process(Child),
-    Socket(UnixStream),
+    Socket(UnixStream, UnixStream),
 }
 
 /// Starts the helper of `link` for `user`: the program gets the user as its argument; the socket is connected (the user and
 /// the cookie are written by the caller). The error is the text for the program, which says why it failed.
 pub fn open(link: &Link, user: &str) -> Result<Pipe, String> {
     match link {
-        Link::Socket(path) => UnixStream::connect(path).map(Pipe::Socket).map_err(|e| format!("polkit: {path}: {e}")),
+        Link::Socket(path) => UnixStream::connect(path)
+            .and_then(|reader| reader.try_clone().map(|writer| Pipe::Socket(reader, writer)))
+            .map_err(|e| format!("polkit: {path}: {e}")),
         Link::Program(path) => Command::new(path)
             .arg(user)
             .stdin(Stdio::piped())
@@ -102,10 +104,7 @@ pub fn supervise(
             let stdout = child.stdout.take().expect("a piped stdout");
             (Box::new(stdout), Box::new(stdin), Some(child))
         }
-        Pipe::Socket(stream) => {
-            let writer = stream.try_clone().expect("a socket can be cloned");
-            (Box::new(stream), Box::new(writer), None)
-        }
+        Pipe::Socket(reader, writer) => (Box::new(reader), Box::new(writer), None),
     };
     thread::spawn(move || write_each(writer, writes));
     thread::spawn(move || {
@@ -124,12 +123,16 @@ pub fn supervise(
 /// Writes each message to the helper, and wipes it after the write. A failed write ends the writing; the helper then sees
 /// the end of its input.
 fn write_each(mut writer: Box<dyn Write + Send>, writes: Receiver<Vec<u8>>) {
-    for mut bytes in writes {
+    for mut bytes in writes.iter() {
         let written = writer.write_all(&bytes).and_then(|()| writer.flush()).is_ok();
         wipe(&mut bytes);
         if !written {
             break;
         }
+    }
+    // The lines queued behind a failed write are wiped too, not dropped with the channel.
+    for mut bytes in writes.try_iter() {
+        wipe(&mut bytes);
     }
 }
 

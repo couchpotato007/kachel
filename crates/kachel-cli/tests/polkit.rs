@@ -968,6 +968,64 @@ fn a_hot_reload_in_a_wait_ends_the_question_and_registers_again(mode: Mode) {
     agent_registered(&s, &live);
 }
 
+/// The dialog of the sample bar (`examples/bar/polkit.kl`, with its theme) in a small program of its own.
+fn sample_dialog(s: &Setup) -> String {
+    let bar = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/bar");
+    std::fs::copy(bar.join("polkit.kl"), s.dir.join("polkit.kl")).expect("the dialog is copied");
+    for package in ["theme", "catppuccin"] {
+        std::fs::create_dir_all(s.dir.join(package)).expect("the package's directory is made");
+        for file in std::fs::read_dir(bar.join(package)).expect("the package is read") {
+            let file = file.expect("a file of the package");
+            std::fs::copy(file.path(), s.dir.join(package).join(file.file_name())).expect("the package is copied");
+        }
+    }
+    r#"import "kachel/shell"
+
+state focused: Option[string] = Some("HEADLESS-1")
+
+component Bar()
+  Box { if polkit_on("HEADLESS-1") then PolkitDialog { output = "HEADLESS-1" } end }
+end
+
+pub fn main()
+  polkit_start()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Bar {})
+end
+"#
+    .to_string()
+}
+
+/// The right password is typed for the first question, and polkit takes that question back: the second one is shown in the
+/// same dialog, and its button sends nothing of what was typed for the first (#356).
+fn a_text_typed_for_a_question_never_answers_the_next_one(mode: Mode) {
+    let s = setup("typed_for", mode, 0);
+    let live = start(&s, &sample_dialog(&s));
+    agent_registered(&s, &live);
+    test_call(&s, "Begin", &("t1".to_string(),));
+    shows(&live, "wants the password of");
+    test_call(&s, "Begin", &("t2".to_string(),));
+    shows(&live, "1 more waiting");
+    let dialog = || live.surfaces_named("panel-").pop().expect("the dialog is open");
+    let has_field = || live.call("tree", json!({})).to_string().contains("polkit-password");
+    until(&live, has_field, "the first question has its field");
+    live.call("click", json!({"surface": dialog(), "node": "#polkit-password"}));
+    live.call("type", json!({"surface": dialog(), "text": RIGHT}));
+    test_call(&s, "Cancel", &("t1".to_string(),));
+    begun(&s, &live, &format!("t1 err {CANCELLED}"));
+    let waits = || live.texts().iter().any(|t| t.contains("more waiting"));
+    until(&live, || !waits() && has_field(), "the second question has its field");
+    live.call("click", json!({"surface": dialog(), "node": "#polkit-authenticate"}));
+    until(&live, || answers(&s).len() == 1, "the helper of the second question gets an answer");
+    assert_eq!(answers(&s), vec!["wrong".to_string()], "the text of the first question answered the second");
+    // The field still works for its own question.
+    shows(&live, "the password is wrong");
+    until(&live, has_field, "the helper asks again");
+    live.call("click", json!({"surface": dialog(), "node": "#polkit-password"}));
+    live.call("type", json!({"surface": dialog(), "text": RIGHT}));
+    live.call("click", json!({"surface": dialog(), "node": "#polkit-authenticate"}));
+    begun(&s, &live, "t2 ok");
+}
+
 /// Each scenario runs with the stand-in program and with the stand-in socket of polkit's helper.
 macro_rules! both_helpers {
     ($scenario:ident, $by_program:ident, $by_socket:ident) => {
@@ -1075,4 +1133,9 @@ both_helpers!(
     a_hot_reload_in_a_wait_ends_the_question_and_registers_again,
     wait_reload_by_program,
     wait_reload_by_socket
+);
+both_helpers!(
+    a_text_typed_for_a_question_never_answers_the_next_one,
+    a_text_typed_for_a_question_never_answers_the_next_one_by_program,
+    a_text_typed_for_a_question_never_answers_the_next_one_by_socket
 );

@@ -3,3 +3,6 @@ let (a, b) = (1, 2)
 pub fn main()
   print(a)
 end
+
+-- A call at the top level (#356).
+print(1)

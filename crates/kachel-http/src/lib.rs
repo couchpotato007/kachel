@@ -91,11 +91,24 @@ impl Limits {
 }
 
 /// An answer: the status, the headers (names in lower case), and the body as bytes (a picture is not text).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Response {
     pub status: u16,
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
+}
+
+/// The debug text of an answer holds the header names and the size of the body, never a header value or the body: a
+/// header may carry a token.
+impl fmt::Debug for Response {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let names: Vec<&str> = self.headers.iter().map(|(name, _)| name.as_str()).collect();
+        f.debug_struct("Response")
+            .field("status", &self.status)
+            .field("header names", &names)
+            .field("body", &format_args!("{} bytes", self.body.len()))
+            .finish()
+    }
 }
 
 /// Why a request has no answer (`Problem` in `std/http`). The text never holds a header value or a query.
@@ -174,21 +187,18 @@ fn home_v6(ip: Ipv6Addr) -> bool {
 /// The address of a request as it may be written in a log: `https://host/path?...`. The user part, the query and the
 /// fragment are never shown, for any string, a valid address or not; a string with no scheme is not shown at all.
 pub fn shown(url: &str) -> String {
-    let without_fragment = url.split('#').next().unwrap_or("");
-    let (head, query) = match without_fragment.split_once('?') {
-        Some((head, _)) => (head, "?..."),
-        None => (without_fragment, ""),
-    };
-    let Some((scheme, rest)) = head.split_once("://") else {
+    // The user part ends at the last `@` of the whole rest of the address: a password may hold `/`, `?` or `#`. An `@` in
+    // the path is taken for the same mark, so the host is hidden too: rather too much than too little.
+    let Some((scheme, rest)) = url.split_once("://") else {
+        let query = if url.contains('?') { "?..." } else { "" };
         return format!("(not a web address){query}");
     };
-    let (authority, path) = match rest.find('/') {
-        Some(at) => rest.split_at(at),
-        None => (rest, ""),
-    };
-    // The user part ends at the last `@` of the authority; the host is what follows it.
-    let host = authority.rsplit_once('@').map_or(authority, |(_, host)| host);
-    format!("{scheme}://{host}{path}{query}")
+    let after_user = rest.rfind('@').map_or(rest, |at| &rest[at + 1..]);
+    let host_end = after_user.find(['/', '?', '#']).unwrap_or(after_user.len());
+    let (host, tail) = after_user.split_at(host_end);
+    let path_end = tail.find(['?', '#']).unwrap_or(tail.len());
+    let query = if tail[path_end..].starts_with('?') { "?..." } else { "" };
+    format!("{scheme}://{host}{}{query}", &tail[..path_end])
 }
 
 /// The one rule of a request before it is sent: the headers are valid, and the address is allowed (see `parse`). The
@@ -233,6 +243,8 @@ pub fn request(
 ) -> Result<Response, Failure> {
     check(url, headers)?;
     let first = parse(url)?;
+    // A caller's limits are cut to the most here, so no deadline or size overflows.
+    let limits = Limits::clamped(limits.time, limits.size);
     let deadline = Instant::now() + limits.time;
     let mut current = url.to_string();
     let mut hops = 0;
@@ -314,7 +326,7 @@ fn read_body(
     }
     let mut bytes = Vec::new();
     let reader = Watched { inner: response.body_mut().as_reader(), cancel };
-    let read = reader.take(limits.size + 1).read_to_end(&mut bytes);
+    let read = reader.take(limits.size.saturating_add(1)).read_to_end(&mut bytes);
     if let Err(error) = read {
         let timed_out = Instant::now() >= deadline
             || matches!(error.get_ref().and_then(|e| e.downcast_ref::<ureq::Error>()), Some(ureq::Error::Timeout(_)));
@@ -593,11 +605,48 @@ mod tests {
         assert_eq!(shown("https://h.test/x#frag-SECRET"), "https://h.test/x");
         assert_eq!(shown("https://user:PASS@h.test/x?k=1#f"), "https://h.test/x?...");
         assert_eq!(shown("https://user:PASS@h.test"), "https://h.test");
-        assert_eq!(shown("https://h.test/a@b"), "https://h.test/a@b");
         for text in ["", "PASS@h.test?k=KEY", "user:PASS@h.test#KEY", "?KEY=1", "https://"] {
             let out = shown(text);
             assert!(!out.contains("PASS") && !out.contains("KEY"), "{text:?} shown as {out:?}");
         }
+    }
+
+    /// A password may hold `/`, `?` and `#`: the user part ends at the last `@` of the whole rest of the address, so none of
+    /// the three strings is taken for the end of the host. An `@` in the path counts as the same kind of mark, so the host
+    /// is hidden too: rather too much than too little.
+    #[test]
+    fn shown_hides_a_password_with_a_slash_a_question_mark_or_a_hash() {
+        assert_eq!(shown("https://user:PW/ONE@h.test/x"), "https://h.test/x");
+        assert_eq!(shown("https://user:PW?ONE@h.test/x?k=1"), "https://h.test/x?...");
+        assert_eq!(shown("https://user:PW#ONE@h.test/x#f"), "https://h.test/x");
+        let out = shown("https://user:PW/ONE?TWO#THREE@h.test/x?k=KEY");
+        assert_eq!(out, "https://h.test/x?...");
+        assert!(!out.contains("ONE") && !out.contains("TWO") && !out.contains("THREE"), "{out}");
+        assert_eq!(shown("https://h.test/a@b"), "https://b", "an `@` in the path hides the host too");
+    }
+
+    /// The limits of a caller are cut to the most before a deadline is made: a time that is too long for `Instant` panics
+    /// otherwise. The lookup gives no address, so the request ends at once with `NoConnection`.
+    #[test]
+    fn a_limit_too_large_is_cut_before_the_deadline_is_made() {
+        let lookup: Lookup = Arc::new(|_: &str, _: u16| Ok(Vec::new()));
+        let config = Config { lookup: Some(lookup), ..Config::default() };
+        let limits = Limits { time: Duration::MAX, size: u64::MAX };
+        let out = get("https://h.test/", &[], limits, &config);
+        assert!(matches!(out, Err(Failure::NoConnection(_))), "{out:?}");
+    }
+
+    /// The answer shows its header names and the size of its body, never a header value or the body.
+    #[test]
+    fn the_debug_of_an_answer_holds_no_header_value_and_no_body() {
+        let response = Response {
+            status: 200,
+            headers: vec![("x-token".to_string(), "HEADER-SECRET".to_string())],
+            body: b"BODY-SECRET".to_vec(),
+        };
+        let text = format!("{response:?}");
+        assert!(!text.contains("HEADER-SECRET") && !text.contains("BODY-SECRET"), "{text}");
+        assert!(text.contains("x-token") && text.contains("200"), "{text}");
     }
 
     /// `check` is the one rule of an address and its headers: the client and the fake use it.

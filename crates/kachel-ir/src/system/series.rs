@@ -14,6 +14,8 @@ pub const MIN_MS: i64 = 100;
 
 /// The shortest interval of the process list (ADR 0121, #346): it reads every process directory, so it is not sampled faster.
 pub const MIN_PROCESSES_MS: i64 = 500;
+/// The longest interval: a day. A reader that asks for more gets a day (no overflow of the times of the samples).
+pub const MAX_MS: i64 = 86_400_000;
 
 /// The second sample of a processor comes this soon after the first one at most (the rest follows the interval).
 const FIRST_GAP_MS: i64 = 250;
@@ -32,7 +34,7 @@ pub enum Kind {
     Processes,
 }
 
-/// A measurement: its kind and its interval in milliseconds (never below `MIN_MS`). Readers with one key share it.
+/// A measurement: its kind and its interval in milliseconds (never below `MIN_MS`, never above a day). Readers with one key share it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Key {
     pub kind: Kind,
@@ -43,7 +45,7 @@ impl Key {
     /// The key of a reader that asks for `kind` every `interval_ms`.
     pub fn new(kind: Kind, interval_ms: i64) -> Key {
         let min = if kind == Kind::Processes { MIN_PROCESSES_MS } else { MIN_MS };
-        Key { kind, interval: interval_ms.max(min) }
+        Key { kind, interval: interval_ms.clamp(min, MAX_MS) }
     }
 }
 
@@ -203,6 +205,15 @@ impl Series {
 mod tests {
     use super::super::reading::Ticks;
     use super::*;
+
+    /// An interval is kept between its floor and a day: a reader that asks for more than a day gets a day.
+    #[test]
+    fn an_interval_is_between_its_floor_and_a_day() {
+        assert_eq!(Key::new(Kind::Cpu, i64::MAX).interval, MAX_MS);
+        assert_eq!(Key::new(Kind::Cpu, 1).interval, MIN_MS);
+        assert_eq!(Key::new(Kind::Processes, 1).interval, MIN_PROCESSES_MS);
+        assert_eq!(Key::new(Kind::Cpu, 1000).interval, 1000);
+    }
 
     /// Counters with `total` ticks in all, of which `idle` were idle (one core, the same counters).
     fn counters(total: u64, idle: u64) -> Counters {

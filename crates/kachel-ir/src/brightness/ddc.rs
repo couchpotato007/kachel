@@ -31,6 +31,8 @@ pub const TRIES: u32 = 3;
 const GET_PAUSE_MS: u64 = 40;
 /// The pause after a set, before the monitor takes the next command.
 const SET_PAUSE_MS: u64 = 50;
+/// The pause before the next try of a get, after a refused one: a busy monitor needs a moment.
+pub(crate) const RETRY_PAUSE_MS: u64 = 50;
 
 /// The two values of a get: the level the monitor shows, and its maximum.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -127,7 +129,7 @@ pub fn get<B: Bus + ?Sized>(bus: &mut B, code: u8) -> Result<Vcp, Error> {
     let mut last = Error::Malformed;
     for attempt in 0..TRIES {
         if attempt > 0 {
-            bus.pause(SET_PAUSE_MS);
+            bus.pause(RETRY_PAUSE_MS);
         }
         if let Err(error) = bus.write(&get_request(code)) {
             last = Error::Io(error);

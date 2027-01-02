@@ -118,7 +118,8 @@ end
 ```
 
 `type` is `raw` when a display gives none, and `output` is absent when it is not known. A display with `"type": "ddc"` is an external monitor:
-its `name` must be `ddc:` and its `output`, and `delay_ms` is the time of each transaction (a slow monitor, run on the fake clock), and `silent: true` is a monitor that does not answer.
+its `name` must be `ddc:` and its `output`, and `delay_ms` is the time of each transaction (a slow monitor, run on the fake clock), and `silent: true` is a monitor that does not answer. A monitor that misses a read (no answer) is read again 2 s, 10 s and 60 s after
+the miss, and then not again until the next change of the displays; `"silent": 1` in a fake file is one read that misses.
 The top-level `external` is `ready`, `nobus`, `noaccess` or `unknown`, and gives the state of the rights. `refuse` makes every set fail as logind does (`logind refused: busy`), and an event can set
 it again or clear it with `null`. A set is accepted at once: the level changes, and the accepted set is recorded in the fake log
 (`--fake-log FILE`, read with `kachel call` or the inspector as `fake.log service=brightness`), one JSON line each:
@@ -160,3 +161,8 @@ binds {
 ```
 
 A program that answers `kachel call` must be running for the call to answer (see `calls.md`).
+
+## What is not checked on real hardware
+
+The tests run on the fake and on stand-in files, never on a real monitor. Not checked on real hardware: that a real monitor answers over
+DDC/CI (a slow one, and one behind a DisplayPort connection), the rights on a real `/dev/i2c-*`, and a real backlight of a laptop.

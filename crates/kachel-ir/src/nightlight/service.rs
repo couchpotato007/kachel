@@ -121,7 +121,8 @@ impl Service {
                 fake.log.push(format!("{{\"Nightlight\":{{\"set\":{kelvin},\"over_ms\":{over_ms}}}}}"));
             }
             Backend::Real(real) => {
-                if self.reported.as_ref().is_some_and(|problem| problem.kind == Kind::Missing) {
+                // A thread that ended (the connection failed, or there is no manager) is started again by the next set.
+                if self.reported.as_ref().is_some_and(|problem| problem.kind == Kind::Missing) && real.is_running() {
                     return;
                 }
                 if let Some(reports) = &self.reports {

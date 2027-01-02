@@ -1,4 +1,5 @@
 import "kachel/polkit"
+import "kachel/shell"
 import "std/option"
 
 import "theme"
@@ -7,13 +8,45 @@ import "theme"
 -- password, and the dialog shows what is asked for and by which program, the accounts when several may answer, the field of the
 -- helper's step (a password, a code shown as typed, or only the helper's text, as for a fingerprint), the last error and note,
 -- Cancel and Authenticate. It is a plain dialog on the focused output. The password lives in the typed field only: it is
--- cleared after each answer and when another account is chosen.
+-- cleared after each answer, when another account is chosen, and when the question changes (also when polkit ends a question
+-- itself). The text is kept with the id of the question it was typed for, so a text of one question never answers another.
 
 state polkit_password: string = ""
+state polkit_typed_for: int = -1
 
---- Starts the agent of polkit (once in `main`). A reload of the bar starts it again.
+--- Starts the agent of polkit (once in `main`). A reload of the bar starts it again. polkit may end a question by itself (its
+--- caller went away, or polkit took it back): the typed text is then cleared, with `shell.on_change` (which does not call for
+--- the start value).
 pub fn polkit_start()
   polkit.start()
+  shell.on_change(fn() polkit_question_id() end, fn(_) polkit_clear() end)
+end
+
+--- The id of the question that is shown, or -1 when none is open.
+fn polkit_question_id(): int
+  match polkit.question()
+    Some(q) => q.id
+    None => -1
+  end
+end
+
+--- Keeps the text typed for question `id`.
+fn polkit_type(id: int, text: string)
+  polkit_typed_for = id
+  polkit_password = text
+end
+
+--- Forgets the typed text.
+fn polkit_clear()
+  polkit_password = ""
+  polkit_typed_for = -1
+end
+
+--- The text typed for question `id`, or "" when it was typed for another question. Clears the field.
+fn polkit_take(id: int): string
+  let password = if polkit_typed_for == id then polkit_password else "" end
+  polkit_clear()
+  password
 end
 
 --- The dialog is shown while a question is open, on the focused output only.
@@ -23,19 +56,17 @@ end
 
 --- Chooses account `uid` of question `id`: the helper starts again for it, and the typed text (for the other account) is cleared.
 fn polkit_choose(id: int, uid: int)
-  polkit_password = ""
+  polkit_clear()
   let _ = polkit.choose(id, uid)
 end
 
 --- Answers the question with the typed password, and clears the field.
 fn polkit_authenticate(id: int)
-  let password = polkit_password
-  polkit_password = ""
-  let _ = polkit.answer(id, password)
+  let _ = polkit.answer(id, polkit_take(id))
 end
 
 fn polkit_cancel(id: int)
-  polkit_password = ""
+  polkit_clear()
   polkit.cancel(id)
 end
 
@@ -103,12 +134,12 @@ component PolkitDialog({output})
         end,
         if polkit_has_field(q.step) then
           TextField {
-            id = "polkit-password", text = polkit_password, placeholder = polkit_step_text(q.step),
+            id = "polkit-password", text = if polkit_typed_for == q.id then polkit_password else "" end, placeholder = polkit_step_text(q.step),
             secret = polkit_secret(q.step), autofocus = true,
             grow = 1, height = 30px, padding_x = 6px, padding_y = 6px, radius = 4px, size = 12px,
             color = theme.colors.text, cursor_color = theme.colors.accent,
             paint = [Fill(theme.colors.button)],
-            on_change = fn(t) polkit_password = t end,
+            on_change = fn(t) polkit_type(q.id, t) end,
             on_submit = fn(t) polkit_authenticate(q.id) end,
           },
         else

@@ -162,7 +162,7 @@ pub struct RunArgs {
     /// Writes the calls of the fakes to FILE.
     #[arg(long, value_name = "FILE", value_hint = ValueHint::FilePath)]
     pub fake_log: Option<String>,
-    /// Connects the service SERVICE to the real one (repeatable: `dbus` is the session and system buses, `audio` is PipeWire, `brightness` is the backlight).
+    /// Connects the service SERVICE to the real one (repeatable: `dbus` is the session and system buses, `audio` is PipeWire, `brightness` is the backlight, `nightlight` is the gamma of the displays).
     #[arg(long = "real", value_name = "SERVICE")]
     pub real: Vec<String>,
     /// The program to run.
@@ -206,7 +206,7 @@ pub struct RenderArgs {
     /// Writes the calls of the fakes to FILE.
     #[arg(long, value_name = "FILE", value_hint = ValueHint::FilePath)]
     pub fake_log: Option<String>,
-    /// Connects the service SERVICE to the real one (repeatable: `dbus` is the session and system buses, `audio` is PipeWire, `brightness` is the backlight).
+    /// Connects the service SERVICE to the real one (repeatable: `dbus` is the session and system buses, `audio` is PipeWire, `brightness` is the backlight, `nightlight` is the gamma of the displays).
     #[arg(long = "real", value_name = "SERVICE")]
     pub real: Vec<String>,
     /// Advances the fake clock by MS milliseconds before the picture.

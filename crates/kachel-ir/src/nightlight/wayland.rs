@@ -106,11 +106,18 @@ impl Real {
         self.send(Command::Target(reports.clone()));
     }
 
-    /// Ends the thread and waits for it.
+    /// Ends the thread. It is waited for at most a second: a thread that has not ended by then is left to end by itself (the
+    /// closed channel ends it), so a stuck display never holds up the run.
     pub fn stop(&mut self) {
         if let Some(running) = self.thread.take() {
             let _ = running.commands.send(Command::Stop);
-            let _ = running.join.join();
+            let deadline = Instant::now() + Duration::from_secs(1);
+            while !running.join.is_finished() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            if running.join.is_finished() {
+                let _ = running.join.join();
+            }
         }
     }
 
@@ -171,6 +178,8 @@ struct State {
     /// The reason the thread cannot work (no manager): the thread ends with it.
     missing: Option<String>,
     stop: bool,
+    /// The connection to the display failed (not a stop): the thread reports it as Missing before it ends.
+    lost: bool,
 }
 
 impl State {
@@ -194,6 +203,12 @@ impl State {
             self.problem = now.clone();
             let _ = self.reports.send(Report::Problem(now));
         }
+    }
+
+    /// The connection failed: the loop ends, and the end is reported as a problem (see `run`).
+    fn lost(&mut self) {
+        self.lost = true;
+        self.stop = true;
     }
 
     /// Asks the compositor for a control of the output `index`, when the night light is on and none is held.
@@ -366,11 +381,11 @@ fn run(commands: channel::Channel<Command>, reports: Sender<Report>) {
             match guard.read() {
                 Ok(_) => {}
                 Err(WaylandError::Io(error)) if error.kind() == std::io::ErrorKind::WouldBlock => {}
-                Err(_) => state.stop = true,
+                Err(_) => state.lost(),
             }
         }
         if queue.dispatch_pending(state).is_err() {
-            state.stop = true;
+            state.lost();
         }
         Ok(calloop::PostAction::Continue)
     });
@@ -393,7 +408,7 @@ fn run(commands: channel::Channel<Command>, reports: Sender<Report>) {
         }
         let timeout = state.due_in(Instant::now());
         if event_loop.dispatch(timeout, &mut state).is_err() {
-            state.stop = true;
+            state.lost();
         }
         state.tick(Instant::now());
         let _ = state.conn.flush();
@@ -403,6 +418,11 @@ fn run(commands: channel::Channel<Command>, reports: Sender<Report>) {
         state.release(index);
     }
     let _ = state.conn.flush();
+    // An end that is not a stop (nor a closed channel) is a problem: the next set starts the thread again.
+    if state.lost {
+        let text = "the connection to the display ended".to_string();
+        let _ = state.reports.send(Report::Problem(Some(Problem { kind: Kind::Missing, text })));
+    }
 }
 
 /// Connects to the display, reads the globals, and binds the manager and the outputs. A display without the manager is a missing
@@ -424,6 +444,7 @@ fn setup(reports: Sender<Report>) -> Result<(State, EventQueue<State>), String> 
         problem: None,
         missing: None,
         stop: false,
+        lost: false,
     };
     queue.roundtrip(&mut state).map_err(|error| format!("the display failed: {error}"))?;
     if state.manager.is_none() {

@@ -2155,7 +2155,7 @@ pub const INTRINSICS: &[Intrinsic] = &[
         signature: "fn([a], fn(a, a) -> bool) -> [a]",
         native: Native::Array(ArrayOp::SortBy),
         public: true,
-        doc: "The elements in ascending order by `less` (a strict less-than); stable, so equal elements keep their order.",
+        doc: "The elements in the order of `less`: `less(a, b)` is true when `a` comes before `b`, so `fn(a, b) a.size > b.size end` puts the largest first. Stable: equal elements keep their order.",
     },
     Intrinsic {
         package: "std/map",

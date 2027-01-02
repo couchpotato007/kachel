@@ -298,8 +298,6 @@ component SoundDetails({d})
   }
 end
 
---- The panel below the button: the default output with its slider and the list of the outputs; the same for the microphone;
---- the programs with a slider each, when some play; and the last error. Without PipeWire it says so and nothing else.
 --- The height of a bar of the spectrum, in px: at least 1 px, at most the height of the spectrum.
 fn spectrum_px(v: float): int
   1 + int(math.clamp(v, 0.0, 1.0) * float(sound_spectrum_h - 1) + 0.5)
@@ -317,6 +315,8 @@ component SoundSpectrum()
   }
 end
 
+--- The panel below the button: the default output with its slider and the list of the outputs; the same for the microphone;
+--- the programs with a slider each, when some play; and the last error. Without PipeWire it says so and nothing else.
 component SoundPanel({close})
   derived live = audio.connected()
   derived outs = audio.outputs()

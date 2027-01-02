@@ -47,3 +47,8 @@ nothing. A run that is not headless, such as the shell, reads the LEDs of the ma
 
 A broken LED (a `brightness` that is not a number) is not counted. If the system refuses the thread, the warning `W0033` gives the
 reason, and the light stays as it was.
+
+## What is not checked on real hardware
+
+The tests run on the fake and on stand-in files. Not checked on real hardware: the Caps Lock light of a real keyboard, and a keyboard that is
+plugged in or taken away.

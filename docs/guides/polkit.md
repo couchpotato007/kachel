@@ -61,14 +61,15 @@ The session is `XDG_SESSION_ID` when it is set; else logind names the session of
 The conversation opens when the question is shown, so the helper's prompt is there when the user looks. Each prompt takes one
 answer; a wrong password starts a new conversation for the next try.
 
-For tests, `KACHEL_POLKIT_HELPER=PATH` names a stand-in: a socket, or else a program. A headless run talks to no helper unless that
-variable names one, so a test never answers a real question.
+For tests, `KACHEL_POLKIT_HELPER=PATH` names a stand-in: a socket, or else a program ("Testing the dialog" below). A headless run
+talks to no helper unless that variable names one, so a test never answers a real question.
 
 ## Accounts
 
 With one account the dialog has nothing to choose. When polkit names several (for example the own account and root), `users`
 lists them, and `choose(id, uid)` starts the helper for another one. Show the list only when `len(users) > 1`, and clear the typed
-field when the account changes: the text was typed for the other one.
+field when the account changes: the text was typed for the other one. The typed text belongs to the question it was typed for
+(`typed_for` above): a text typed for one question never answers another, and it is cleared when polkit ends a question itself.
 
 ## A dialog
 
@@ -77,11 +78,36 @@ import "kachel/polkit"
 import "kachel/shell"
 
 state typed: string = ""
+state typed_for: int = -1
+
+fn question_id(): int
+  match polkit.question()
+    Some(q) => q.id
+    None => -1
+  end
+end
+
+-- The typed text is kept with the question it was typed for, and forgotten when the question changes (also when polkit
+-- ends it by itself).
+fn forget()
+  typed = ""
+  typed_for = -1
+end
+
+fn type_for(id: int, t: string)
+  typed_for = id
+  typed = t
+end
+
+-- The text typed for question `id` (empty for another question); the field is cleared in the same step.
+fn take_for(id: int): string
+  let password = if typed_for == id then typed else "" end
+  forget()
+  password
+end
 
 fn answer_question(id: int)
-  let password = typed
-  typed = ""
-  let _ = polkit.answer(id, password)
+  let _ = polkit.answer(id, take_for(id))
 end
 
 fn answer_with()
@@ -92,6 +118,7 @@ fn answer_with()
 end
 
 fn cancel_open()
+  forget()
   match polkit.question()
     Some(q) => polkit.cancel(q.id)
     None => ()
@@ -100,7 +127,7 @@ end
 
 fn question_text(): string
   match polkit.question()
-    Some(q) => "{q.message}, for {q.program}, password of {q.user}"
+    Some(q) => "{q.message}, for {q.program}, password of {q.user} {q.error}"
     None => "no question"
   end
 end
@@ -108,8 +135,8 @@ end
 component Bar()
   Column {
     Text { id = "question", text = question_text() },
-    TextField { id = "password", text = typed, secret = true, height = 30px, on_change = fn(t) typed = t end,
-      on_submit = fn(t) answer_with() end },
+    TextField { id = "password", text = if typed_for == question_id() then typed else "" end, secret = true, height = 30px,
+      on_change = fn(t) type_for(question_id(), t) end, on_submit = fn(t) answer_with() end },
     Box { id = "cancel-button", width = 120px, height = 24px, on_click = fn() cancel_open() end,
       Text { text = "cancel" } },
   }
@@ -117,12 +144,61 @@ end
 
 pub fn main()
   polkit.start()
+  shell.on_change(fn() question_id() end, fn(_) forget() end)
   shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Bar {})
 end
 ```
 
 The password is the text of a `TextField` with `secret = true`, handed to `answer` in the click. The package keeps it in no state, no
 log and no problem text. The program keeps it only in its typed field, which it clears after each answer.
+
+## Testing the dialog
+
+A headless run needs two stand-ins: a fake bus with polkit on it, and a helper that asks for the password. Nothing of the system is
+asked. The fake bus (`--fake dbus=dbus.json`, see the dbus guide) has polkit's service, the owner of its name, and the question as a
+`call` in `events`. The question goes to the object of Kachel's agent, `/org/kachel/polkit/agent`, and its `sender` must be the owner
+that `GetNameOwner` answers: a question of anybody else is refused. Its six arguments are the action, the message, an icon, the details,
+the cookie, and the accounts by their user ids.
+
+```json
+{"services": {
+  "org.freedesktop.DBus": {"bus": "system", "objects": {"/org/freedesktop/DBus": {"org.freedesktop.DBus": {"methods": {
+    "GetNameOwner": {"answer": [{"Str": ":1.1"}]}}}}}},
+  "org.freedesktop.PolicyKit1": {"bus": "system", "objects": {"/org/freedesktop/PolicyKit1/Authority": {
+    "org.freedesktop.PolicyKit1.Authority": {"properties": {"BackendName": {"Str": "polkit"}}, "methods": {
+      "RegisterAuthenticationAgent": {"answer": []}, "UnregisterAuthenticationAgent": {"answer": []}}}}}}},
+ "events": [{"after_ms": 1000, "call": {"bus": "system", "path": "/org/kachel/polkit/agent",
+   "interface": "org.freedesktop.PolicyKit1.AuthenticationAgent", "method": "BeginAuthentication", "sender": ":1.1", "args": [
+     {"Str": "org.example.make"}, {"Str": "Make a change"}, {"Str": ""}, {"Dict": ["s", "s", []]}, {"Str": "c1"},
+     {"Array": ["(sa{sv})", [{"Struct": [{"Str": "unix-user"},
+       {"Dict": ["s", "v", [[{"Str": "uid"}, {"Variant": {"UInt32": 0}}]]]}]}]]}]}}]}
+```
+
+The helper speaks in lines. A program gets the user as its argument and the cookie as its first line of input; a socket gets the
+user and then the cookie, each as a line. Then it writes one line per message: `PAM_PROMPT_ECHO_OFF text` (the step `Secret`),
+`PAM_PROMPT_ECHO_ON text` (`Shown`), `PAM_TEXT_INFO text` (the note) or `PAM_ERROR_MSG text` (the error). Each prompt waits for one
+line, the answer. The last line is `SUCCESS` or `FAILURE`. A stand-in that takes the password `right`:
+
+```sh
+#!/bin/sh
+read -r cookie
+echo "PAM_PROMPT_ECHO_OFF Password: "
+read -r answer
+if [ "$answer" = right ]; then echo SUCCESS; else echo "PAM_ERROR_MSG Sorry, try again."; echo FAILURE; fi
+```
+
+```sh
+chmod +x helper.sh
+XDG_SESSION_ID=1 KACHEL_POLKIT_HELPER=$PWD/helper.sh kachel run --headless --fake time=clock.json --fake dbus=dbus.json \
+  --inspect-socket s.sock dialog.kl &
+kachel inspect --socket s.sock clock.advance by=1500
+kachel inspect --socket s.sock click surface=bar-HEADLESS-1 node=#password
+kachel inspect --socket s.sock type surface=bar-HEADLESS-1 text=right
+kachel inspect --socket s.sock key surface=bar-HEADLESS-1 key=Return
+kachel inspect --socket s.sock tree
+```
+
+`clock.json` is `{"start": "2026-01-01T12:00:00Z"}`. `XDG_SESSION_ID` saves the question to logind for the session.
 
 ## What is not here
 

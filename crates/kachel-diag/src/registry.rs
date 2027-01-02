@@ -194,9 +194,11 @@ E0010: there is no fake for the service `pipewire`
 
 `--fake SERVICE=FILE` gives the fake of a built-in service, which runs from a file instead of the real system
 (ADR 0025, ADR 0027). The fakes are `time`, `niri`, `fs` (ADR 0093), where `fs=DIR` names a directory that stands for
-`/`, `dbus` (ADR 0102), `audio` (ADR 0113), `brightness` (ADR 0114), `clipboard` (ADR 0115), `idle` (ADR 0118), and `system` (ADR 0121). The option must have the form SERVICE=FILE, and `--fake-log` needs
-`--fake niri=FILE`, `--fake fs=DIR`, `--fake dbus=FILE`, `--fake audio=FILE`, `--fake brightness=FILE`, `--fake clipboard=FILE` or `--fake system=FILE`. `--real SERVICE` takes `dbus`,
-`audio` or `brightness`, and not together with the fake of the same service.
+`/`, `dbus` (ADR 0102), `audio` (ADR 0113), `brightness` (ADR 0114), `clipboard` (ADR 0115), `idle` (ADR 0118), `system` (ADR 0121),
+`keyboard`, `nightlight` and `http`. The option must have the form SERVICE=FILE, and `--fake-log` needs `--fake niri=FILE`,
+`--fake fs=DIR`, `--fake dbus=FILE`, `--fake audio=FILE`, `--fake brightness=FILE`, `--fake clipboard=FILE`, `--fake system=FILE`
+or `--fake http=FILE`. `--real SERVICE` takes `dbus`, `audio`, `brightness` or `nightlight`, and not together with the fake of the
+same service.
 
 Wrong: `pipewire` has no fake.
 
@@ -492,6 +494,10 @@ Corrected:
       let x = 1
       print(x)
     end
+
+Two more places where it is met often: a call or an assignment at the top level of a file goes into a
+function, such as `pub fn main()`; and an assignment as the body of a match arm goes into a block:
+`Some(x) => do n = x end`.
 ",
     },
     CodeInfo {
@@ -3174,6 +3180,9 @@ give the warning for a directory that they follow: they keep the value they have
 directories of the programs cannot be watched, the warning names the cause; the list is read once and then stays as it was
 read, so a new program needs a restart.
 
+The zone of the system (`/etc/localtime`, ADR 0025) is watched the same way: when its directory cannot be watched, the warning
+names it. `std/fs` warns with the same code when it cannot watch a file it follows (`fs.watch`).
+
 Wrong: a subdirectory of the project cannot be read by the user who runs `kachel run`.
 
     chmod 000 src/old
@@ -4108,6 +4117,21 @@ was first read, the run goes on, and the exit code is not changed.
 Wrong: a system at its limit of threads, and a bar that shows Caps Lock, which never changes.
 
 Corrected: stop other programs, or restart the shell when the limit is the cause.
+",
+    },
+    CodeInfo {
+        code: "W0034",
+        title: "a system thread ended by a panic",
+        explain: "\
+W0034: a system thread ended by a panic
+
+The measurements of `kachel/system` (CPU, memory, disks, processes, and the rest) run on a thread of their own, which a reader
+starts when it is first wanted. When that thread panics, the warning says so and the flag of the thread is cleared, so the next
+reader starts a thread again. The run goes on; the value of the measurement stays as it was.
+
+Wrong: a measurement whose thread panics, and a bar that shows it, which keeps the last value for ever.
+
+Corrected: the next reader of the measurement starts its thread again, and the value is read again at once.
 ",
     },
     CodeInfo {

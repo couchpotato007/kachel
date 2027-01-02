@@ -1430,7 +1430,7 @@ impl Sched {
         let reaped = Arc::new(AtomicBool::new(false));
         let (child, socket) = match &pipe {
             talk::Pipe::Process(child) => (Some(Running { pid: child.id(), reaped: Arc::clone(&reaped) }), None),
-            talk::Pipe::Socket(stream) => (None, stream.try_clone().ok()),
+            talk::Pipe::Socket(reader, _) => (None, reader.try_clone().ok()),
         };
         let spec = Spec { argv: Vec::new(), stdin: String::new(), env: Vec::new(), cwd: None };
         let kind = ProcKind::Talk { callback, span, credits: credits.clone(), writes: tx_writes, socket };
@@ -3680,6 +3680,7 @@ mod tests {
         let span = Span { start: kachel_diag::pos_at("", 0), end: kachel_diag::pos_at("", 0) };
         let request = || crate::http::Request {
             method: kachel_http::Method::Get,
+            method_known: true,
             url: "https://h.test/".to_string(),
             headers: Vec::new(),
             body: None,

@@ -93,7 +93,9 @@ impl Service {
                     match spawned {
                         Ok(_) => self.poller = Some(stop),
                         Err(error) => {
-                            crate::logged_eprintln!("warning[W0033]: kachel/keyboard cannot poll the LEDs: {error}")
+                            crate::logged_eprintln!(
+                                "warning[W0033]: kachel/keyboard cannot poll the Caps Lock light: {error}"
+                            )
                         }
                     }
                 }

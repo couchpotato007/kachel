@@ -158,9 +158,10 @@ fn entry_key(s: string): string
   if len(parts) == 0 then "" else parts[0] end
 end
 
+--- The value is everything after the first `=`: a value may hold `=` too.
 fn entry_value(s: string): string
   let parts = str.split(s, "=")
-  if len(parts) < 2 then "" else parts[1] end
+  if len(parts) < 2 then "" else str.join(array.slice(parts, 1, len(parts)), "=") end
 end
 
 fn is_lc(name: string): bool
@@ -337,6 +338,7 @@ test "a locale entry splits into its key and its value"
   assert(entry_key("LC_TIME=de_DE.UTF-8") == "LC_TIME")
   assert(entry_value("LC_TIME=de_DE.UTF-8") == "de_DE.UTF-8")
   assert(entry_value("LANG") == "")
+  assert(entry_value("LC_ALL=a=b") == "a=b")
 end
 
 test "only the LC_ entries are formats, and LANG is the language"

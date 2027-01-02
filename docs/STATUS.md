@@ -1,6 +1,6 @@
 # Status
 
-Last update: 2027-01-01
+Last update: 2027-01-02
 
 ## Where we are
 M1 to M6 are done and merged into `main` (M6 "Look and motion", #130, PR #148). The test overhaul (#150, tickets
@@ -1014,7 +1014,18 @@ Integration branch `m16-system-services`, one ticket after another.
   - #339 is done (branch `m17-339`, ADR 0124 "Built (#339)", proposed): a function with `where serde a` decodes into `a`; the type comes from
     the call that knows it, through generic functions, across packages and for a function used as a value. E0323 stays for a variable that
     nothing fixes, and its text says what to do. The guide `docs/guides/services.md`, LANGUAGE.md and SPEC 8 say how it is now.
-- Next: the other tickets of M17; #356 (acceptance) is the last. M18 (#335) is still a draft for a grilling session with the user.
+  - #356 (branches `m17-356`, `m17-356b`): the whole milestone was reviewed in three parts (language, network and secrets, hardware) and the findings are fixed.
+    The three that touched secrets: a password with `/`, `?` or `#` in an address was shown (`kachel_http::shown`), the cover warning W0024 showed the
+    whole address, and the sample bar's polkit dialog kept a typed password for the next question (test
+    `a_text_typed_for_a_question_never_answers_the_next_one`, red before the fix). Also: a monitor that misses a read is read again after 2, 10 and 60 s
+    (`inspect/brightness_retry`), a glide has at most one step per kelvin, a lost display connection is a problem of the night light and the next
+    `set` starts it again, a refused spectrum stream is tried again with pauses, and a measuring thread that panics is started again (W0034).
+    Not shown by a test: the lost display connection, the pauses of the spectrum, a thread that the system refuses.
+    A fresh agent built a panel with load, night light, an administrator question and a settings file from `kachel doc` alone; the gaps it found are
+    closed (`polkit.md` "Testing the dialog", a fake for `system.md`, the messages for an assignment in a `match` arm and a call at the top level).
+    Each guide says what was not checked on real hardware. Measured in ADR 0110, "Measured in #356". Open: the user's pass over the acceptance
+    list on the desktop and the laptop; #356 and #334 are closed after it.
+- Next: that pass. M18 (#335) is still a draft for a grilling session with the user.
 - Done: #329 (branch `m16-329`): WireGuard and OpenVPN (ADR 0121 "Built (#329)", ADR 0122 "Built (#329): the secrets of a save"). `kachel/network`
   reads a WireGuard file as NetworkManager does, adds, reads and saves WireGuard connections, and imports an OpenVPN file through the service
   `org.kachel.Nmcli` (nmcli, started only by a real, non-headless bus); the kinds `NoPlugin` and `NoProgram` are new. The sample bar has the row

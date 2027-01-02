@@ -108,6 +108,11 @@ Status of the points below: proposed (decided by Claude, for review).
   connectors, not by itself.
 - **No answer:** a monitor that is asleep, silent or has no DDC/CI is not in the list (or leaves it after a failed write), and an open `set` is answered with
   `TimedOut` and the text `the monitor does not answer`. No panic, no blocking.
+- **Amended by the review (#356), proposed:** a monitor that misses a read is not removed: it is read again 2 s, 10 s and 60 s after
+  the miss (the delays from one miss to the next, on the loop's timers), then not again until a new DRM event (`sync`), which starts
+  the reads again. A monitor whose worker cannot start is a miss at once. A level is kept within 0 to the monitor's maximum. The fake's
+  `silent` is a count of the reads that fail first (`true` is every read). Not done: a wake from sleep (`PrepareForSleep`) is not
+  followed; the DRM events are the only new chance.
 - **The rights:** `external(): External` with `Unknown` (this run has not looked: a headless run without `--real brightness` and without a fake), `Ready` (also when no
   external monitor is connected), `NoBus` (a monitor is connected and has no `/dev/i2c-*`, the kernel module `i2c-dev` is not loaded) and `NoAccess` (the device may not be opened; it is not named `NotAllowed`, because `Kind` has that variant and a bare name in `kachel/brightness` would be ambiguous: E0213).
   The guide says what to do. No diagnostic code: the state is the answer, and the run does not warn about it.

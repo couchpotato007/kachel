@@ -151,6 +151,7 @@ mod tests {
     fn request(url: &str) -> Request {
         Request {
             method: Method::Get,
+            method_known: true,
             url: url.to_string(),
             headers: Vec::new(),
             body: None,
