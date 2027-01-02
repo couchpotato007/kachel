@@ -97,6 +97,18 @@ pub fn moved(list: [Placed], name: string, target: int): [Placed]
   end
 end
 
+--- The arrangement after the module `name` was dropped on the module at place `target`. Within its group it takes that place; in
+--- another group it goes before the module there, so that with `into` (the end of a group) a drop reaches every place.
+pub fn dropped(list: [Placed], name: string, target: int): [Placed]
+  let i = index_in(list, name)
+  let t = math.clamp(target, 0, len(list) - 1)
+  if list[t].group == list[i].group then
+    moved(list, name, t)
+  else
+    array.insert(array.remove(list, i), if i < t then t - 1 else t end, {name = name, group = list[t].group})
+  end
+end
+
 --- The arrangement with the module `name` taken in or out: in, it goes to the end of the bar's groups, in the group `right`;
 --- out, to the start of the modules that are not used. The groups of the rest keep their order.
 pub fn toggled(list: [Placed], name: string): [Placed]
@@ -140,11 +152,6 @@ pub fn into(list: [Placed], name: string, group: string): [Placed]
   let r = rank_of(group)
   let n = len(array.filter(rest, fn(q) rank_of(q.group) <= r end))
   array.insert(rest, n, {name = name, group = group})
-end
-
---- Puts the module `name` into `group` in the file.
-pub fn place_in(name: string, group: string)
-  save(into(layout, name, group))
 end
 
 --- The place of the module `name` in the list, as the rows of the page count them.
@@ -191,6 +198,17 @@ test "a move takes the group of the module it passes, and stays in the list"
   assert(moved(list, "b", 2) == [{name = "a", group = "left"}, {name = "c", group = "right"}, {name = "b", group = "right"}])
   assert(moved(list, "c", 0) == [{name = "c", group = "left"}, {name = "a", group = "left"}, {name = "b", group = "left"}])
   assert(moved(list, "a", -5) == list)
+end
+
+test "a drop on a module takes its place in the group, and goes before it in another group"
+  let list = [{name = "a", group = "left"}, {name = "b", group = "left"}, {name = "c", group = "right"}, {name = "d", group = "right"}]
+  let names = fn(l: [Placed]) array.map(l, fn(p) "{p.name} {p.group}" end) end
+  assert(names(dropped(list, "a", 1)) == ["b left", "a left", "c right", "d right"])
+  assert(names(dropped(list, "a", 2)) == ["b left", "a right", "c right", "d right"])
+  assert(names(dropped(list, "d", 0)) == ["d left", "a left", "b left", "c right"])
+  assert(names(dropped(list, "b", 1)) == names(list))
+  assert(names(into(list, "a", "centre")) == ["b left", "a centre", "c right", "d right"])
+  assert(names(into(list, "a", "right")) == ["b left", "c right", "d right", "a right"])
 end
 
 test "taking a module out puts it first among the unused, and in puts it last among the used"

@@ -154,7 +154,8 @@
         };
       };
     # The shell `prompt` (ADR 0123): the packaged Kachel with the shell's files. `nix run .#prompt` starts it. Its files are in the
-    # store and never change, so nothing watches them. `kachel call` finds the running shell as any other.
+    # store and never change, so nothing watches them. `kachel call` finds the running shell as any other. The folder in the store is named
+    # `prompt`, as the one of the Home Manager module: `prompt/measure.sh --session` finds the shell by it.
     prompt = pkgs: let
       files = pkgs.lib.fileset.toSource {
         root = ./prompt;
@@ -164,7 +165,10 @@
       };
     in
       pkgs.writeShellScriptBin "prompt" ''
-        exec ${kachel pkgs}/bin/kachel run --no-reload ${files} "$@"
+        exec ${kachel pkgs}/bin/kachel run --no-reload ${builtins.path {
+          name = "prompt";
+          path = files;
+        }} "$@"
       '';
   in {
     devShells = forAllSystems (pkgs: {

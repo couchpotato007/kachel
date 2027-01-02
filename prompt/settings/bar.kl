@@ -1,7 +1,7 @@
 --- The bar page: the edge of the bar and whether it hides itself, then the modules of the bar in their groups. Keys and mouse
 --- arrange them: Left and Right, or a click, set the edge and the hiding; Shift with Up and Down moves the focused module within
---- the bar, Shift with Left and Right sends it to the next group, Space takes it out or in, a drag moves its row, and a drag
---- onto an empty group puts it there. `r` puts the modules back to the first start. The arrangement and the edge are kept by
+--- the bar, Shift with Left and Right sends it to the next group, Space takes it out or in, and a drag drops its row on another
+--- row, or on the name of a group or an empty one. `r` puts the modules back to the first start. The arrangement and the edge are kept by
 --- `arrange`. A row's note says why a module is left out, and is empty otherwise.
 
 import "arrange"
@@ -142,42 +142,60 @@ pub fn arrange_key(name: string, shift: bool): bool
   end
 end
 
---- The drag of a module's row. `grabbed` is the module of the press, `grab_at` its place in the arrangement when the press
---- came, and `over` the empty group that the pointer is on now (a drop there puts the module in it).
+--- The drag of a module's row. `grabbed` is the module that is dragged, and `over` the group and `over_row` the place in the
+--- arrangement (-1 for none) that the pointer is on. Nothing moves before the drop: rows that change their places under the
+--- pointer would take the target away from it.
 state grabbed = ""
-state grab_at = 0
 state over = ""
+state over_row = -1
 
---- A drag of the row of `name`, which stood at place `i` of the arrangement. Its place follows the way of the pointer, one row
---- for each row-height of it; at the end it goes into the empty group under the pointer, if there is one.
-fn drag_row(name: string, i: int, phase: Drag, dy: Length)
-  if phase == DragStart then
-    grabbed = name
-    grab_at = i
-  else
-    if phase == DragMove and grabbed == name then
-      let target = math.clamp(grab_at + int(math.round(float(dy) / float(theme.sizes.row))), 0, len(arrange.layout) - 1)
-      save_and_focus(arrange.moved(arrange.layout, name, target), name)
-    else
-      if phase != DragMove and grabbed == name and over != "" then
-        arrange.place_in(name, over)
-        focus = head + arrange.place_of(arrange.layout, name)
+--- The end of a drag: on a row the module goes to that place, on the rest of a group (its name, or the word "empty") to the
+--- end of the group, and elsewhere it stays.
+fn drag_row(name: string, phase: Drag)
+  match phase
+    DragStart => do grabbed = name end
+    DragMove => ()
+    DragCancel => do grabbed = "" end
+    DragEnd => do
+      if grabbed == name then
+        if over_row >= 0 then
+          save_and_focus(arrange.dropped(arrange.layout, name, over_row), name)
+        else
+          if over != "" then save_and_focus(arrange.into(arrange.layout, name, over), name) end
+        end
       end
-      if phase != DragMove then
-        grabbed = ""
-        over = ""
-      end
+      grabbed = ""
     end
   end
 end
 
---- The pointer comes to an empty group (`h` true) or leaves it, during a drag or not.
+--- The pointer comes to a group (`h` true) or leaves it, during a drag or not.
 fn hover_group(g: string, h: bool)
   if h then
     over = g
   else
     if over == g then over = "" end
   end
+end
+
+--- The pointer comes to the module at place `i` (`h` true) or leaves it.
+fn hover_row(i: int, h: bool)
+  if h then
+    over_row = i
+  else
+    if over_row == i then over_row = -1 end
+  end
+end
+
+--- Whether a drop now would go to the end of the group `g`.
+fn drops_into(g: string): bool
+  grabbed != "" and over == g and over_row < 0
+end
+
+--- Whether a drop on the module at place `i` puts the dragged one behind it: only on the way down in its own group.
+fn drops_behind(i: int): bool
+  let from = arrange.place_of(arrange.layout, grabbed)
+  from < i and arrange.layout[from].group == arrange.layout[i].group
 end
 
 --- A row of the edge or the hiding: its dot, its name and its value, and a click turns it.
@@ -195,22 +213,29 @@ component HeadRow({i, s})
 end
 
 --- A row of a module: its dot, its name and the reason it is missing, and the drag that moves it. `i` is its place in the
---- arrangement.
+--- arrangement. While another row is dragged over it, a line shows the side on which a drop would put that one.
 component ArrangeRow({i, p})
   Box {
     id = "bar-row-{p.name}",
     radius = theme.sizes.row_radius,
     paint = if focus == i + head then [Fill(theme.colors.raised)] else [] end ~ theme.motions.colour,
     on_click = fn() focus = i + head end,
-    on_drag = fn(d) drag_row(p.name, i, d.phase, d.dy) end,
+    on_hover = fn(h) hover_row(i, h) end,
+    on_drag = fn(d) drag_row(p.name, d.phase) end,
     parts.RowItem {
       id = "bar-{p.name}", name = title_of(p.name), note = arrange.missing(p.name), chosen = p.group != "off",
       focusable = false, on_click = fn() focus = i + head end,
     },
+    if grabbed != "" and grabbed != p.name and over_row == i then
+      Box {
+        id = "bar-drop-line", place = if drops_behind(i) then BottomLeft else TopLeft end,
+        x = theme.sizes.row_radius, width = theme.sizes.settings_list, height = theme.sizes.focus_line, paint = [Fill(theme.colors.accent)],
+      },
+    end,
   }
 end
 
---- The drop zone of an empty group: the word "empty", which a drag of a module onto it puts the module into.
+--- The row of an empty group: the word "empty". A module that is dropped on it goes into the group.
 component Drop({g})
   Box {
     id = "bar-drop-{g}",
@@ -218,8 +243,7 @@ component Drop({g})
     radius = theme.sizes.row_radius,
     justify = Center,
     align = Start,
-    paint = if over == g then [Fill(theme.colors.raised)] else [] end ~ theme.motions.colour,
-    on_hover = fn(h) hover_group(g, h) end,
+    paint = if drops_into(g) then [Fill(theme.colors.raised)] else [] end ~ theme.motions.colour,
     Text { id = "bar-empty-{g}", text = "empty", color = theme.colors.dim, size = theme.sizes.note_size },
   }
 end
@@ -237,7 +261,8 @@ component Arrange()
       Column {
         id = "bar-group-{g}",
         align = Stretch,
-        Text { id = "bar-heading-{g}", text = group_title(g), color = theme.colors.dim, size = theme.sizes.note_size, margin_top = theme.sizes.row_gap },
+        on_hover = fn(h) hover_group(g, h) end,
+        Text { id = "bar-heading-{g}", text = group_title(g), color = if drops_into(g) then theme.colors.accent else theme.colors.dim end, size = theme.sizes.note_size, margin_top = theme.sizes.row_gap },
         if len(array.filter(arrange.layout, fn(p) p.group == g end)) == 0 then
           Drop { g = g },
         end,
