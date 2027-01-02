@@ -3,6 +3,7 @@
 --- from the right, with the gap of the bar between two of them. The program reads no position of a module, as it has none
 --- to read (FINDINGS.md, 37).
 
+import "media"
 import "panels"
 import "std/array"
 import "theme"
@@ -15,11 +16,16 @@ pub type Module = {name: string, width: Length}
 pub derived modules: [Module] = array.concat([
   {name = "calendar", width = theme.sizes.clock_w},
   {name = "control", width = theme.sizes.module_w},
-], tray_module())
+], array.concat(tray_module(), media_module()))
 
 --- The module of the tray, when an item shows: it is the row of the items, left of the control pill.
 fn tray_module(): [Module]
   if tray.count() > 0 then [{name = "tray", width = tray.width(tray.count())}] else [] end
+end
+
+--- The module of the media, while a player is listed: left of the tray.
+fn media_module(): [Module]
+  if media.is_shown then [{name = "media", width = theme.sizes.media_w}] else [] end
 end
 
 --- The width of the module of a panel, or 0 when no module opens it.

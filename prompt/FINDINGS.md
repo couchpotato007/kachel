@@ -57,6 +57,9 @@ wheel and keys, but a click on its track does nothing.
     -- as it should be
     Box { on_click = fn(p) ... end }            -- p has x and y, as on_drag's press has
 
+Again: media/panel.kl, the place of the media panel. A drag on the track jumps the track; a click on it cannot, as the press
+has no place. The order asked for a click to jump too, and that part is not done.
+
 ## 4. `key` cannot name a parameter or a field: it is a keyword, and the error does not say so
 Kind: awkward · Weight: low · Ticket: #360 · Issue: none
 
@@ -278,6 +281,10 @@ transform moves it and not the bounds.
     The guide says: `bounds` is the layout box, `painted` the box that is drawn after the transforms, and `painted` is
     given only when it differs from `bounds`.
 
+Again: the drag test of the media panel (tests/media-panel-mouse.sh). The slider sits in a frame that the panel moves with
+`translate_x`; the `bounds` of the tree are the layout without that move, so a pointer at the centre of the bounds hits the stage
+background (its `on_click` closes the panel). The test presses the nodes by `node=` instead.
+
 ## 21. `find` gives no bounds, and `tree --json` puts a node's `id` after its children, so a test cannot read a node's box by its id
 Kind: awkward · Weight: medium · Ticket: #360 · Issue: none
 
@@ -291,6 +298,9 @@ test that reads a box would have to carry the same helper.
     insp --json find surface=bar-DP-1 id=prompt     -> {"path":"0/0/0/0/0","type":"Box","id":"prompt"}
     -- as it should be
     insp --json find surface=bar-DP-1 id=prompt     -> {"path":..., "type":..., "id":..., "bounds":{...}, "painted":{...}}
+
+Again: tests/media-panel-mouse.sh: the box of the frame `panel-frame` cannot be read by its id in the JSON (the id comes
+after the children), so the test takes the slider's node and not the frame's box.
 
 ## 22. A child of a box fills the box's width only through its own width, which the styles guide does not say
 Kind: docs · Weight: medium · Ticket: #360 · Issue: none
@@ -437,6 +447,9 @@ and `centre_of` reads it; the panels get the centre as a function prop. Nothing 
     an element that reports its box, e.g. `on_bounds = fn(b) ... end`, or the guide says that a popup anchored to the element
     is placed under it without the program computing a place
 
+Again: bar/modules.kl and bar/bar.kl: the media module is added in two places, the table of the modules (its width, the order
+from the right) and the row of the bar (where it stands). The module is shown only while a player is listed, so the table is derived.
+
 ## 38. A `let` of state in a component is read once, so a cursor that reads the state in a `let` does not move, and no diagnostic says so
 Kind: awkward · Weight: high · Ticket: #361 · Issue: none
 
@@ -453,6 +466,9 @@ follows the state.
     -- as it should be
     a warning (W-code) for a `let` in a component that reads state, naming the prop to write instead, or the `let` is made
     again when the state changes
+
+Again: media/label.kl: a `let ink = ...` of the prop `open` was read once, so the module kept the colour of its first open or
+closed state. The colour is now written in each property.
 
 ## 39. A panel does not take the font of the tree it is written in, and no guide says whether it does
 Kind: docs · Weight: medium · Ticket: #361 · Issue: none
@@ -506,6 +522,9 @@ status line and the frame, so a change of the content shows as a failing test an
     control_h = 267px, calendar_h = 262px   -- measured from the tree, set by hand
     -- as it should be
     a frame that animates to the height its content has (a measured size, or `height = content` while it moves)
+
+Again: panels/media.kl: the height of the panel is 324 px, set by looking at the pictures; the list is a window of three rows
+so that the height holds any number of players, and a panel with one player has a gap below the status line.
 
 ## 43. `insp wait` does not refresh a glide that moves only the paint, so a key's glide is read from a `record`
 Kind: awkward · Weight: low · Ticket: #361 · Issue: none
@@ -935,3 +954,104 @@ stop their shells with the pid of the run. The environment notes do not list the
     pgrep: command not found
     -- as it should be
     the environment notes list the process tools that exist
+## 120. `kachel/media` has no shuffle and no repeat, so the panel leaves out the two buttons that MPRIS has
+Kind: missing · Weight: medium · Ticket: #375 · Issue: none
+
+The order asks for shuffle and repeat "where the player can". `kachel doc kachel/media` and `kachel doc guide media` name
+play, next, previous and seek, and no way to read or set `Shuffle` or `LoopStatus`, and no call does. The panel has no buttons
+for them.
+
+    -- as it is
+    toggle, next, previous, seek; no shuffle, no repeat
+    -- as it should be
+    shuffle and repeat as actions with a mark each (`can_shuffle`, `can_repeat`), or the guide says the service has neither
+
+## 121. The media and D-Bus guides send the reader to files of the repository
+Kind: docs · Weight: low · Ticket: #375 · Issue: none
+
+`kachel doc kachel/media` says the limits of covers are in `docs/guides/media.md`, and `kachel doc guide dbus` names the golden
+case `inspect/bar_media` for a fake player. Neither path is in the binary's documentation of the package; a reader of the
+binary cannot follow them.
+
+    -- as it is
+    "(the limits and the cache: docs/guides/media.md)"; "(the golden case `inspect/bar_media`)"
+    -- as it should be
+    the limits written in the guide itself, and the fake player of the guide written out as a `fake=dbus` block
+
+## 122. `players()` is empty right after `start()`, and no guide says that the players come later
+Kind: docs · Weight: low · Ticket: #375 · Issue: none
+
+`media.start()` takes in the players "that are on the bus", but the names and the properties are read after the call. A program
+that reads `players()` in `main` sees none; with a fake of one player it printed `0` and then `none`, and one read after 300 ms
+of `time.after` gave the player. The bar follows the change, so the module appears later, but the guide does not say this.
+
+    -- as it is
+    media.start(); print(len(media.players()))     -- 0
+    -- as it should be
+    the guide says that the list fills once the reads are answered, and that a binding or `shell.on_change` sees the change
+
+## 123. A headless run that starts `kachel/media` prints `W0021` unless it has a D-Bus fake, and the guide does not say so
+Kind: docs · Weight: medium · Ticket: #375 · Issue: none
+
+The bar of the prompt starts the media service in every run. A headless run without `--fake dbus` prints
+`warning[W0021]: dbus: no D-Bus connection: run with --real dbus or with --fake dbus=FILE`, which is right for a program that uses
+the bus, but the media guide does not say that its headless run needs a fake. The test of the bar without niri expected an empty
+stderr, so it now gives an empty fake bus (`fakes/no-services.json`).
+
+    -- as it is
+    a headless run of a shell with the media module: W0021 on stderr, no text about it in `media`
+    -- as it should be
+    the media guide says that a headless run gives the players of a `--fake dbus` file (an empty one lists none), as the dbus guide does
+
+## 124. The dbus guide names the types of values but not how a fake writes a dictionary, so the form was found by trial
+Kind: docs · Weight: medium · Ticket: #375 · Issue: none
+
+`kachel doc guide dbus`, "Values", names `Dict(key, value, entries)` and `Array(signature, values)`; the fake file takes them "as
+`json.encode` tags them", and `{"Str": "x"}` is shown. The form of a dictionary in the file (`Metadata` of a player, `a{sv}`) and of
+a variant in it is not shown. The fake that worked is `{"Dict": ["s", "v", [[{"Str": "xesam:title"}, {"Variant": {"Str": "Song"}}]]]}`,
+and the `Array` of strings `{"Array": ["s", [{"Str": "Band"}]]}`. Without the names of MPRIS's properties (which the guide leaves to the
+service) a fake player is a guess.
+
+    -- as it is
+    "Values are written as json.encode tags them: {"Str": "x"}, {"Int32": 4}"
+    -- as it should be
+    one example of each container in the fake file: a dictionary of variants, an array of strings, and an int64
+
+## 125. `wait` answers while a repeating timer of the place runs, so a test cannot show that a timer is off with it
+Kind: docs · Weight: medium · Ticket: #375 · Issue: none
+
+`kachel doc guide inspector`: `wait` answers once "no timer of the program is due within a frame", and E0035 when "a repeating
+timer ... keeps the shell busy". The place of a playing player is read on a 500 ms grid (`kachel doc kachel/media`), and with the
+panel open and the player playing, `wait` answered `{"waited": 16}` while the place moved (`clock.advance by=2000` changed
+`0:43` to `0:45`). So `wait` does not show the timer. The test (tests/media-timers.sh) counts the frames that the stage presents
+instead: with the clock moved on, a closed panel and a paused player present none.
+
+    -- as it is
+    wait answers at once with a timer of 500 ms that is not due in the frame
+    -- as it should be
+    the inspector guide says that a timer is busy when it repeats, or it lists the timers that run (their period and owner)
+
+## 126. A list that the program moves cannot use `in_view`, since its cursor glides by a translation (not tried)
+Kind: missing · Weight: low · Ticket: #375 · Issue: none
+
+The surfaces guide: "`in_view = true` ... the element ... its place in the content of its innermost `Scroll` ... changed" scrolls
+the element into view. The cursor of a managed list (`parts.List`) moves by `translate_y` with a glide, and its place in the content
+does not change. The guide does not say whether a translation counts. The media list shows a window of three rows centred on the
+focus instead (`window_start` in media/media.kl). Not tried: a `Scroll` with `in_view` on the focused row.
+
+    -- as it is
+    a managed list's `Scroll` stays where it was, so the focused row can leave the view
+    -- as it should be
+    the guide says whether `in_view` follows an element that glides by `translate_y`, or a `Scroll` can be moved to an element by the program
+
+## 127. A fake D-Bus answers `SetPosition` without a `Seeked` signal, so the place of a track stays where it was after a seek
+Kind: tooling · Weight: low · Ticket: #375 · Issue: none
+
+The real players announce a seek with `Seeked`, and kachel watches it (`DbusWatch` in `--fake-log`). The fake answers the call with
+nothing and sends no signal, so a test that seeks and reads the place gets the old place. The keyboard test checks the direction of a
+jump against the place of the last `SetPosition`, and the fake needs a scripted `signal` event to show the new place.
+
+    -- as it is
+    a `SetPosition` of a fake player changes nothing that a read shows
+    -- as it should be
+    the fake sends the `Seeked` signal of a `SetPosition` or `Seek` unless the file says otherwise, or the dbus guide says it does not

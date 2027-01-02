@@ -57,9 +57,9 @@ pub state help: bool = false
 --- The monitors that the bars are on, in the order they came: the one that a call uses when niri reports no focus.
 pub state outputs_seen: [string] = []
 
---- The panels, in the order of the bar from the left: the tray and its menu, the control center on the pill before the
---- clock, and the calendar on the clock.
-pub derived entries: [Entry] = [tray_entry, tray_menu_entry, control_entry, calendar_entry]
+--- The panels, in the order of the bar from the left: the media, the tray and its menu, the control center on the pill
+--- before the clock, and the calendar on the clock.
+pub derived entries: [Entry] = [media_entry, tray_entry, tray_menu_entry, control_entry, calendar_entry]
 
 --- The place of a panel in `entries`, counted from 0.
 fn index_of(name: string): int
@@ -130,6 +130,14 @@ end
 fn left_panel()
   match opened
     Some(p) => if p.name == "tray-menu" then sni.close_menu() end
+    None => ()
+  end
+end
+
+--- Closes the panel `name` when it is open, on whatever monitor: a panel closes when what it shows has gone.
+pub fn close_if(name: string)
+  match opened
+    Some(p) => if p.name == name then close() end
     None => ()
   end
 end

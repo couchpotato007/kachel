@@ -7,6 +7,7 @@ import "clipboard"
 import "kachel/calls"
 import "kachel/shell"
 import "kachel/tray" as sni
+import "media"
 import "osd"
 import "panels"
 import "std/math"
@@ -18,6 +19,8 @@ pub fn main()
   clipboard.start()
   sni.start()
   panels.watch_tray()
+  media.start()
+  shell.on_change(fn() media.is_shown end, fn(shown) if not shown then panels.close_if("media") end end)
   shell.each_output(fn(o)
     panels.register(o.name)
     shell.bar({output = o.name, anchor = Top, height = theme.sizes.bar_height}, osd.Over {
@@ -36,4 +39,7 @@ pub fn main()
   calls.offer("clipboard", "toggle", clipboard.toggle_focused)
   calls.offer("tray", "focus", panels.focus_call)
   calls.offer("tray", "open", panels.open_call)
+  calls.offer("media", "play-pause", media.play_pause)
+  calls.offer("media", "next", media.next)
+  calls.offer("media", "previous", media.previous)
 end

@@ -535,10 +535,3 @@ fn menu_item_gone(): bool
     None => menu_item != ""
   end
 end
-
-fn close_if(name: string)
-  match opened
-    Some(p) => if p.name == name then close() end
-    None => ()
-  end
-end
