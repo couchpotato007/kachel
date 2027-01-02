@@ -3748,3 +3748,92 @@ say which of the two cuts a text.
     -- as it is: Column { width = px(w), Text { text = long, min_width = 0px, shrink = 1 } }: the text is not cut
     -- as it should be: the guide says that a text is cut by its own width (or by the row it is in), and that a column gives its children its width
 
+## 410. `audio.spectrum` gives levels while PipeWire is away, against the guide
+Kind: bug · Weight: medium · Ticket: #395 · Issue: none
+
+The guide of `audio` says: "While nothing is known, or PipeWire is away, every value is 0.0." A fake with a tone at 1 kHz
+and `{"after_ms": 0, "connected": false}` still answers the tone: band 16 of 32 is 30 px tall. Either the fake does not
+take `connected` for the spectrum, or the service keeps the last levels. `tests/visualizer-panel.sh` has this check; it
+fails until the answer is settled.
+
+    -- as it is: connected false, the tone still gives levels (band 16 of 32 at 30 px)
+    -- as it should be: connected false, every band is 0.0, as the guide says
+
+Fixed in Kachel: the fake answers 0.0 while PipeWire is away; the packaged binary follows when the coordinator merges.
+
+## 411. A pair from `array.enumerate` is read by destructuring, and `p.0` is a parse error
+Kind: docs · Weight: low · Ticket: #395 · Issue: none
+
+`array.map(array.enumerate(levels), fn(p) {i = p.0, level = p.1} end)` is E0101 "expected identifier, found integer `0`".
+The guide lists `enumerate` as "pairs of each element with its index" but does not say how a pair is read. `let (i, level) = p`
+in a named function works.
+
+    -- as it is: expected identifier, found integer `0`
+    -- as it should be: the guide shows how a tuple is read (`let (i, v) = p`, or `p.0` if that is the form)
+
+## 412. A sub-folder of a package is checked on its own, and every sibling import is unknown
+Kind: awkward · Weight: low · Ticket: #395 · Issue: none
+
+`kachel test arrange` and `kachel check visualizer` report E0207 "unknown package `theme`" and "`sound`" for every sibling
+import of the folder, and `kachel check visualizer` ran for more than 120 s before it ended with no output. The check of the
+whole package (`kachel check .`) is the one that means something.
+
+    -- as it is: E0207 for every import of a sibling, and a long wait
+    -- as it should be: a folder that is not the root is named as such ("check the package at the root"), or it resolves its siblings
+
+## 413. A program's folder must link every package it imports, and `kachel check .` at the root does not see the lock
+Kind: missing · Weight: medium · Ticket: #395 · Issue: none
+
+`lock/` is a program of its own: it holds symlinks to the packages it uses. `arrange/modules.kl` now imports `visualizer`, and
+`lock/` had no `visualizer` link, so the lock screen did not start (E0207, `lock-caps`, `lock-screen`, `lock-password`,
+`stage-passwords`, and the Home Manager test). `kachel check .` at the root passed. I added `lock/visualizer -> ../visualizer`
+by hand.
+
+    -- as it is: `kachel check .` is silent; the lock fails when it starts
+    -- as it should be: the check of `.` also checks each program's folder (`lock/`) and names a missing link
+
+## 414. `measure.sh` cannot measure a panel or a module of the bar with a fake of its own
+Kind: missing · Weight: medium · Ticket: #395 · Issue: none
+
+`measure.sh` starts its shell with fixed fakes (`sound-one.json`, `network.json`) and toggles the calendar. The media panel and
+the visualizer module of the bar need a playing player and a spectrum, so their cost cannot be measured with it. I measured
+with a script of my own in a scratch folder, with the same means (`/proc` CPU, the fake clock stepped by `clock.advance`).
+
+    -- as it is: the script has one set of fakes and one panel
+    -- as it should be: the fakes and the panel to toggle are given by arguments (`MEASURE_FAKES`, `MEASURE_PANEL`)
+
+## 415. A panel's height is a fixed length, so a part that adds lines to it changes the entry
+Kind: awkward · Weight: low · Ticket: #395 · Issue: none
+
+`panels/media.kl` gives the media panel `height = theme.sizes.media_panel_h`. The spectrum adds 40 px to the content, so the
+entry now says `if visualizer.visible then ... else ... end`. A panel that follows its content has no way to say so.
+
+    -- as it is: a fixed length in the entry, and an `if` in each panel that grows
+    -- as it should be: the entry takes the height of its content (or a height that is added to it)
+
+## 416. A `set` event of the media fake does not change the player's status in the shell
+Kind: bug · Weight: medium · Ticket: #395 · Issue: #426
+
+`fakes/media-pause-run.json` has `{"after_ms": 1000, "set": {"service": "org.mpris.MediaPlayer2.spotify", "path": "/org/mpris/MediaPlayer2",
+"interface": "org.mpris.MediaPlayer2.Player", "name": "PlaybackStatus", "value": {"Str": "Paused"}}}`. The dbus guide says the set changes
+the property and announces it. In the run the media label still shows the play sign (`▶`) 1.5 s after the set, so the shell never sees the
+pause. `tests/visualizer-run.sh` cannot test a pause during the run until this works.
+
+    -- as it is: PlaybackStatus set to Paused at 1 s; the label still shows `▶` at 1.5 s
+    -- as it should be: the label shows the pause sign at once, and the visualizer sinks
+
+Being fixed in Kachel (#426). Until the new binary, the pause test adds a `PropertiesChanged` signal of the service at the same
+`after_ms`; with it the shell sees the pause.
+
+## 417. A plain `let` in a component body is read once, so the spectrum stayed at its first value
+Kind: docs · Weight: low · Ticket: #395 · Issue: none
+
+`let levels = if reads then audio.spectrum(bands, 30) else ... end` in a component body gave the first levels for the whole run, and
+the bars never moved; the frame count stayed at 2. The guide (`surfaces`, "Still made once") says a plain `let` of a prop or of state
+is read when the component is made, and that a `derived` value follows what it reads. The compiler gives no hint. Declared as
+`derived levels = ...`, the bars follow the tones, and a pause arrives.
+
+    -- as it is
+    let levels = if reads then audio.spectrum(bands, 30) else array.repeat(0.0, bands) end
+    -- as it should be
+    derived levels = if reads then audio.spectrum(bands, 30) else array.repeat(0.0, bands) end

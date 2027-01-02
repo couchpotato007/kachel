@@ -1,0 +1,62 @@
+--- The pure rules of the visualizer: when the bars are read, how far each one rises, where the bands sit and how they fade
+--- from the middle to the edges. The component (`visualizer.kl`) draws what these give it.
+
+import "std/math"
+
+--- Whether the bars are read: a player plays, and the look has its decoration (`full` motion), and the power is not on the
+--- battery. Without one of them nothing is read and no bar is drawn.
+pub fn reading(playing: bool, decorated: bool, on_battery: bool): bool
+  playing and decorated and not on_battery
+end
+
+--- The half height of a bar in pixels for a level from 0 to 1: a thin line at 0, the full half height at 1.
+pub fn half_of(level: float, full: float, thin: float): float
+  thin + (full - thin) * math.clamp(level, 0.0, 1.0)
+end
+
+--- The gap between two bars so that `n` bars of `bar` pixels fill `width`: none for a single bar.
+pub fn gap_of(width: float, n: int, bar: float): float
+  if n <= 1 then 0.0 else max((width - float(n) * bar) / float(n - 1), 0.0) end
+end
+
+--- How far band `i` of `n` lies from the middle band, from 0 in the middle to 1 at the edges: the colour fades along it.
+pub fn edge_of(i: int, n: int): float
+  if n <= 1 then
+    0.0
+  else
+    let d = 2 * i - (n - 1)
+    float(if d < 0 then 0 - d else d end) / float(n - 1)
+  end
+end
+
+test "the bars are read only while a player plays, the decoration is on and the power is not on the battery"
+  assert(reading(true, true, false))
+  assert(not reading(false, true, false))
+  assert(not reading(true, false, false))
+  assert(not reading(true, true, true))
+end
+
+test "a level sinks to the thin line at 0 and reaches the full half height at 1"
+  assert(half_of(0.0, 18.0, 1.0) == 1.0)
+  assert(half_of(1.0, 18.0, 1.0) == 18.0)
+  assert(half_of(0.5, 18.0, 1.0) == 9.5)
+  assert(half_of(3.0, 18.0, 1.0) == 18.0)
+end
+
+test "the gap fills the width with the bars, and a single bar has none"
+  assert(gap_of(40.0, 12, 2.0) == 16.0 / 11.0)
+  assert(gap_of(10.0, 1, 2.0) == 0.0)
+end
+
+test "the gap is never negative, so bars that do not fit share their place and never lie outside the width"
+  assert(gap_of(10.0, 12, 2.0) == 0.0)
+  assert(gap_of(46.0, 12, 2.0) == 2.0)
+end
+
+test "the colour fades from the middle band to the edges"
+  assert(edge_of(0, 1) == 0.0)
+  assert(edge_of(2, 5) == 0.0)
+  assert(edge_of(0, 5) == 1.0)
+  assert(edge_of(4, 5) == 1.0)
+  assert(edge_of(1, 5) == 0.5)
+end

@@ -6,7 +6,7 @@ import "media"
 import "theme"
 
 pub derived media_entry: Entry = {
-  name = "media", title = "media", width = theme.sizes.media_panel_w, height = theme.sizes.media_panel_h,
+  name = "media", title = "media", width = theme.sizes.media_panel_w, height = media.panel_height(),
   help = [
     {keysym = "Up Down", does = "move, also j k and Tab"},
     {keysym = "Left Right", does = "the buttons, or jump 5 s on the place, also h l"},

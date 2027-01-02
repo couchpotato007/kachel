@@ -1,0 +1,65 @@
+--- The spectrum of the player: slim rounded bars that grow from the middle line, in the accent and fading to the line at the
+--- edges. It reads the sound only while it is drawn, a player plays, the look decorates and the power is not on the battery
+--- (`rules.kl`). Paused or stopped, nothing is read and the bars sink to a thin line in `visualizer_sink`. Less motion and the
+--- battery draw nothing at all: the box stays empty, so the module or the panel takes no room.
+
+import "kachel/audio"
+import "kachel/power"
+import "std/array"
+import "std/color"
+import "theme"
+
+--- One bar: its band and its level from 0 to 1.
+type Cell = {i: int, level: float}
+
+--- The cell of a band from its index and its level, read from the pairs of `array.enumerate`.
+fn cell_of(p: (int, float)): Cell
+  let (i, level) = p
+  {i = i, level = level}
+end
+
+--- The motion of the bars: a quick rise while they are read, and the slow sink to the line when they are not.
+fn motion_of(reads: bool): Motion
+  if reads then Ease(theme.visualizer_rise) else Ease(theme.visualizer_sink) end
+end
+
+--- Whether the spectrum is drawn at all: the look decorates and the power is not on the battery. A panel or a module that
+--- would hold it takes no room without it.
+pub derived visible: bool = theme.decorated and not power.on_battery()
+
+--- One bar of `bands`: it stands on the middle line, and its colour fades from the accent to the line at the edges.
+component Bar({id, cell, bands, bar, half, reads, hi, lo})
+  Box {
+    id = id,
+    width = px(bar), height = px(2.0 * half) ~ motion_of(reads), radius = px(bar / 2.0),
+    paint = [Fill(color.mix(hi, lo, edge_of(cell.i, bands)))] ~ theme.motions.colour,
+  }
+end
+
+--- The spectrum of `bands` bars in a box of `width` by `height` pixels, centred on the middle line. The levels are read
+--- (`audio.spectrum`) only while `reads` holds; without it every bar is the thin line.
+pub component Spectrum({id, bands = 12, width, height, playing, open = false})
+  derived reads = reading(playing, theme.decorated, power.on_battery())
+  derived levels = if reads then audio.spectrum(bands, 30) else array.repeat(0.0, bands) end
+  derived bar = theme.sizes.visualizer_bar
+  derived gap = gap_of(float(width), bands, float(bar))
+  --- While the module's panel is open, the pill takes the accent, so the bars take its ink (as the label does).
+  derived hi = if open then theme.solid else theme.colors.accent end
+  derived lo = if open then theme.solid else theme.colors.line end
+  if visible then
+    Row {
+      id = id,
+      width = width, height = height,
+      gap = px(gap),
+      align = Center,
+      for c in array.map(array.enumerate(levels), cell_of) key c.i do
+        Bar {
+          id = "{id}-bar-{c.i}", cell = c, bands = bands, bar = float(bar),
+          half = half_of(c.level, float(height) / 2.0, 1.0), reads = reads, hi = hi, lo = lo,
+        },
+      end,
+    }
+  else
+    Box {}
+  end
+end
