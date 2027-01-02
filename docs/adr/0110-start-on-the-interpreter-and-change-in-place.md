@@ -364,3 +364,21 @@ The three builds take turns on one machine with other work (load average 3 to 12
 **The start is back at the value of M15, and the reload is faster than in M15** (on the scale of #332, where M15 took 116 ms: about 90 ms). At rest 9 MB more
 than M15 remain of 40; on the interpreter alone it is as small as M15 (45 and 46 MB of RssAnon, headless). The rest is on the side of the
 compiled code (81 and 66 MB with the JIT, headless).
+
+## Measured in #356
+Status of this section: proposed (decided by Claude, for review). The end of M17, with the tools and the machine of #337: release builds, each with the
+sample bar of its own milestone, taking turns, with no other build or test at the same time (load average 2 to 4). Medians with ranges.
+
+| | M15, own bar | end of M16 | end of M17 |
+|---|---|---|---|
+| first frame, nested niri, 10 runs, ms | 294 (267 to 699) | 480 (451 to 673) | 321 (293 to 516) |
+| VmRSS at rest (after 6 s), nested niri, 3 runs, MB | 165 (164 to 176) | 206 | 179 (179 to 184) |
+| RssAnon at rest, MB | 95 (94 to 102) | 135 | 108 (108 to 113) |
+| first reload, headless, 1 run, ms | 462 | 534 | 300 |
+| reload of a bar line to the first frame, headless, 10 reloads, ms | 189 (183 to 205) | 287 (267 to 313) | 196 (185 to 220) |
+| VmRSS after 11 reloads, headless, MB | 184 | 297 | 228 |
+
+**The goal of #337 holds:** the first frame is under its 325 ms, the memory at rest under its 194 MB, and a reload is a third faster than in M16. Against M15
+side by side, M17 takes 27 ms more for the first frame, 7 ms more for a reload and 14 MB more at rest. #337 alone had a reload of 152 ms beside 200 ms of M15, so
+the tickets after it cost a part of that gain. What each of them costs was not measured; the bar of M17 also shows more (load, processes, night light, the
+administrator question, the spectrum). The bar of M16 does not run on M17: #349 changed the error of `kachel/brightness` from a text to a `Problem`.
