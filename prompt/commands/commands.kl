@@ -65,6 +65,7 @@ pub derived table: [launcher.Command] = [
   {words = "workspace next", note = "workspaces", choices = [], run = sync(fn(a: string) bar.next() end)},
   {words = "workspace previous", note = "workspaces", choices = [], run = sync(fn(a: string) bar.previous() end)},
   {words = "load", note = "system load", choices = [], run = sync(fn(a: string) panels.open_load() end)},
+  {words = "calendar", note = "calendar and weather", choices = [], run = sync(fn(a: string) panels.toggle_focused("calendar") end)},
   {words = "panel", note = "panels", choices = ["control", "calendar", "media", "load"],
     run = sync(fn(a: string) panels.toggle_focused(a) end)},
   {words = "panel close", note = "panels", choices = [], run = sync(fn(a: string) do panels.close() Ok(()) end end)},

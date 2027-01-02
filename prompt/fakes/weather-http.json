@@ -1,0 +1,27 @@
+{
+ "answers": [
+  {
+   "method": "GET",
+   "url": "https://api.open-meteo.com/v1/forecast?latitude=52.37&longitude=9.73&current=temperature_2m,weather_code,wind_speed_10m,is_day&hourly=temperature_2m,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=5&wind_speed_unit=kmh",
+   "status": 200,
+   "headers": {
+    "Content-Type": "application/json"
+   },
+   "file": "weather/forecast.json"
+  },
+  {
+   "method": "GET",
+   "url": "https://api.open-meteo.com/v1/forecast?latitude=52.37&longitude=9.73&current=temperature_2m,weather_code,wind_speed_10m,is_day&hourly=temperature_2m,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=5&wind_speed_unit=kmh",
+   "problem": "NoConnection"
+  },
+  {
+   "method": "GET",
+   "url": "https://api.open-meteo.com/v1/forecast?latitude=38.10&longitude=-92.00&current=temperature_2m,weather_code,wind_speed_10m,is_day&hourly=temperature_2m,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=5&wind_speed_unit=kmh",
+   "status": 200,
+   "headers": {
+    "Content-Type": "application/json"
+   },
+   "file": "weather/broken.json"
+  }
+ ]
+}

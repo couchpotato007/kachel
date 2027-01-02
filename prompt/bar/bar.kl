@@ -12,6 +12,7 @@ import "kachel/system"
 import "launcher"
 import "media"
 import "visualizer"
+import "weather"
 import "network" as wifi
 import "notifications"
 import "overview"
@@ -280,6 +281,10 @@ fn element_of(name: string, output: string, w: float): Element
     "control" => Control { output = output }
     "network" => Network { output = output }
     "clock" => Clock { output = output }
+    "weather" => Module {
+      id = "weather-pill", name = "calendar", output = output, width = width_of("weather"),
+      text = weather.Short {},
+    }
     _ => Box {}
   end
 end

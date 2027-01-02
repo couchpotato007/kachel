@@ -34,6 +34,7 @@ pub let defaults: [Placed] = [
   {name = "clock", group = "right"},
   {name = "load", group = "off"},
   {name = "visualizer", group = "off"},
+  {name = "weather", group = "off"},
 ]
 
 --- Whether `name` is a module of the table.

@@ -1,48 +1,46 @@
 #!/usr/bin/env bash
-# The cursor of the calendar moves by keys: by a day with the arrows and hl, by a week with jk, and Enter brings it back to
-# today. It is a ring of its own, which is on today too, so it is seen on the accent of today. Each key is recorded once,
-# so the glide of the cursor is read from the first and the last value of the record.
+# The calendar moves by months: Right and Left (and the wheel) change the month, `t` and a click on the title go back to today,
+# and the grid slides in from the side of the change. The calendar opens on today's month whatever it showed last.
 source "$(dirname "$0")/lib.sh"
 
 start_shell "$ROOT" --fake niri="$FAKES/niri-two.json" --fake time="$FAKES/clock.json"
 s1=$(stage_of DP-1)
 
 insp click surface=bar-DP-1 node=#clock-pill >/dev/null
-insp wait >/dev/null
-read -r x0 y0 _ _ <<< "$(painted_of "$s1" calendar-cursor)"
-# a day is a seventh of the grid; the ring of today lies 3 px inside its cell, so it moves 3 px less off today
-day=$(bounds_of "$s1" calendar-grid | awk '{ printf "%.2f", $3 / 7 }')
+settle
+expect_text "the calendar opens on January 2027" "$s1" "january 2027"
 
-# press KEY: records the key, and sets DX and DY to the change of the cursor along each axis, and LX and LY to its last place.
-press() {
-  local rec e xs ys
-  rec=$(insp --json record do=key surface="$s1" key="$1" png=false)
-  e=$(course_of "$rec" calendar-cursor)
-  xs=$(values_of "$e" x)
-  ys=$(values_of "$e" y)
-  read -r DX DY LX LY <<< "$(awk -v x="$xs" -v y="$ys" 'BEGIN {
-    n = split(x, a, ","); m = split(y, b, ",")
-    printf "%.2f %.2f %.2f %.2f", a[n] - a[1], b[m] - b[1], a[n], b[m] }')"
-}
+insp key surface="$s1" key=Right >/dev/null; settle
+expect_text "Right shows the next month" "$s1" "february 2027"
+insp key surface="$s1" key=Left >/dev/null; insp key surface="$s1" key=Left >/dev/null; settle
+expect_text "Left twice shows the month before the last, across the year" "$s1" "december 2026"
+expect_text "the December grid ends the year with its own weeks" "$s1" "53"
+insp key surface="$s1" key=t >/dev/null; settle
+expect_text "t goes back to today" "$s1" "january 2027"
 
-press l
-expect_num "l moves the cursor a day to the right, less the 3 px ring of today" "$DX" "$(awk -v d="$day" 'BEGIN { printf "%.2f", d - 3 }')"
-expect_num "l keeps the cursor in its row, less the 3 px ring of today" "$DY" "-3.00"
+read -r cx cy <<< "$(painted_of "$s1" calendar-grid | awk '{ printf "%d %d", $1 + $3 / 2, $2 + $4 / 2 }')"
+insp scroll surface="$s1" x="$cx" y="$cy" dy=-48 >/dev/null; settle
+expect_text "the wheel down shows the next month" "$s1" "february 2027"
 
-press j
-expect_num "j moves the cursor a week down" "$DY" "26.00"
-expect_num "j keeps the cursor in its column" "$DX" "0.00"
+insp click surface="$s1" node=#calendar-title-press >/dev/null; settle
+expect_text "a click on the title goes back to today" "$s1" "january 2027"
 
-press Return
-expect_num "Enter brings the cursor back to today, in its column" "$(awk -v a="$LX" -v b="$x0" 'BEGIN { printf "%.2f", a - b }')" "0.00"
-expect_num "and to its row" "$(awk -v a="$LY" -v b="$y0" 'BEGIN { printf "%.2f", a - b }')" "0.00"
+# The grid slides in: the first week number of the grid starts beside its place, on the side of the change, and glides back
+# to it. Its centre is compared, since the text of a week is narrower or wider.
+centre_of_week() { read -r x _ w _ <<< "$(painted_of "$s1" calendar-week-0)"; awk -v x="$x" -v w="$w" 'BEGIN { printf "%.1f", x + w / 2 }'; }
+rest=$(centre_of_week)
+insp key surface="$s1" key=Right >/dev/null
+expect_eq "right after a change the grid starts on the side it comes from" "$(awk -v c="$(centre_of_week)" -v r="$rest" 'BEGIN { print (c - r > 50) ? "yes" : "no" }')" "yes"
+for i in 1 2 3 4 5; do insp wait >/dev/null; done
+expect_eq "after the glide the grid is in its place, within a pixel of the text" "$(awk -v c="$(centre_of_week)" -v r="$rest" 'BEGIN { d = c - r; print (d < 1 && d > -1) ? "yes" : "no" }')" "yes"
 
-# The weekend days are dim, as in the draft; today is the ground on its accent; a weekday is the text colour.
-day_color() {
-  insp --json tree surface="$s1" | sed 's/{"type":/\n/g' | grep -F "\"text\":\"$1\"" | head -1 | grep -oE '"color":"[^"]*"' | head -1
-}
-expect_eq "Sunday the 3rd is dim" "$(day_color 3)" '"color":"#9a8d97ff"'
-expect_eq "Monday the 4th is the text colour" "$(day_color 4)" '"color":"#ece3dcff"'
-expect_eq "today, the 2nd, is the ground on the accent" "$(day_color 2)" '"color":"#221f26ff"'
+# The keys that are no month are not taken: the calendar stays on the month it shows.
+insp key surface="$s1" key=Up >/dev/null; settle
+expect_text "Up does not change the month" "$s1" "february 2027"
 
-finish "the cursor of the calendar by keys"
+# Closing and opening again gives today's month.
+kachel call --socket "$SOCK" panels close >/dev/null; settle
+insp click surface=bar-DP-1 node=#clock-pill >/dev/null; settle
+expect_text "the calendar opens on today's month again" "$s1" "january 2027"
+
+finish "the calendar moves by months"

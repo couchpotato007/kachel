@@ -1,258 +1,252 @@
---- The calendar: the month as a grid, with today marked and a cursor on one day. The arrows and `hjkl` move the cursor
---- by a day and by a week, Enter goes back to today, and a click on a day moves the cursor there. Its lines rise one
---- after another: the title 1, the days of the week 2, and the six weeks 3 to 8; the status line comes after them.
+--- The calendar: the month as a grid from Monday, with the week numbers dim at its left, today as a filled accent pill, and the
+--- days of the months before and after dim. Left and Right (or the wheel) change the month, `t` or a click on the title goes
+--- back to today, and the grid slides in from the side of the change. Under the grid is the weather of the place (`weather/`).
+--- Its lines rise one after another when it opens: the title 1, the days of the week 2, the grid 3 and the weather after it.
+--- The dates themselves are in `dates/`.
 
+import "dates"
 import "parts"
-import "std/math"
-import "std/option"
 import "std/str"
 import "std/time"
 import "theme"
+import "weather"
 
---- The day under the cursor of the calendar: 0 stands for today, so the calendar opens on it.
-pub state calendar_day: int = 0
+--- The months from the month of today: 0 is this month, -1 the month before. The calendar opens on 0.
+pub state month_offset: int = 0
 
---- The names of the months, as the calendar writes them.
-pub let month_names = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october",
-  "november", "december"]
-
---- The day names, from Monday.
-pub let day_names = ["m", "t", "w", "t", "f", "s", "s"]
-
---- Whether a year is a leap year.
-pub fn leap(year: int): bool
-  (year % 4 == 0 and year % 100 != 0) or year % 400 == 0
-end
-
---- The days of a month.
-pub fn days_in(year: int, month: int): int
-  if month == 2 then
-    if leap(year) then 29 else 28 end
-  else
-    if month == 4 or month == 6 or month == 9 or month == 11 then 30 else 31 end
-  end
-end
-
---- The weekday of a date, from Monday as 0 to Sunday as 6 (the method of Sakamoto).
-pub fn weekday(year: int, month: int, day: int): int
-  let t = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4]
-  let y = if month < 3 then year - 1 else year end
-  let sunday = (y + y / 4 - y / 100 + y / 400 + t[month - 1] + day) % 7
-  (sunday + 6) % 7
-end
-
---- A number of a text, or 0 when the text is no number.
-fn number(s: string): int
-  option.unwrap_or(str.parse_int(s), 0)
-end
+--- The way the last change went: 1 when the grid slides in from the right (forward), -1 from the left, 0 when it did not move.
+pub state slide: int = 0
 
 --- The year, the month and the day of a time, in the local zone.
 pub fn date_of(t: Time): (int, int, int)
-  (number(time.format(t, "%Y")), number(time.format(t, "%m")), number(time.format(t, "%d")))
+  dates.date_parts(time.format(t, "%Y-%m-%d"))
 end
 
---- The day of the cursor in the month of `t`: today when the cursor is on none.
-pub fn cursor_of(t: Time): int
-  let (year, month, today) = date_of(t)
-  if calendar_day == 0 then today else math.clamp(calendar_day, 1, days_in(year, month)) end
+--- The month that is shown: the month of `t` moved by the offset.
+pub fn shown_of(t: Time): (int, int)
+  let (year, month, day) = date_of(t)
+  dates.shift_month(year, month, month_offset)
 end
 
---- The cell of a day in the grid: its row and its column, with the first day of the month at the column of its weekday.
-pub fn cell_of(year: int, month: int, day: int): (int, int)
-  let at = weekday(year, month, 1) + day - 1
-  (at / 7, at % 7)
+--- Moves the calendar by `by` months, and the grid slides in from the side of the change.
+fn month_by(by: int)
+  slide = by
+  month_offset = month_offset + by
 end
 
---- Moves the cursor by `by` days, and keeps it in the month.
-fn move(by: int): bool
-  let (year, month, today) = date_of(time.current())
-  calendar_day = math.clamp(cursor_of(time.current()) + by, 1, days_in(year, month))
-  true
+--- Goes back to the month of today: the grid slides in from the side it came from.
+fn back_to_today()
+  if month_offset != 0 then do
+    slide = if month_offset > 0 then -1 else 1 end
+    month_offset = 0
+  end end
 end
 
 --- The command of a key in the calendar. It answers whether the key was taken.
 pub fn calendar_command(c: parts.Cmd): bool
   match c
-    parts.Before => move(-1)
-    parts.After => move(1)
-    parts.Prev => move(-7)
-    parts.Next => move(7)
-    parts.First => move(-31)
-    parts.Last => move(31)
+    parts.Before => do
+      month_by(-1)
+      true
+    end
+    parts.After => do
+      month_by(1)
+      true
+    end
     parts.Choose => do
-      calendar_day = 0
+      back_to_today()
       true
     end
     _ => false
   end
 end
 
+--- The keys that are no command: `t` goes back to today.
+pub fn calendar_key(k: string): bool
+  if k == "t" then do
+    back_to_today()
+    true
+  end else false end
+end
+
 --- The month as its title: its name and its year.
-fn title_of(t: Time): string
-  let (year, month, today) = date_of(t)
-  "{month_names[month - 1]} {year}"
+fn title_of(year: int, month: int): string
+  "{dates.month_names[month - 1]} {year}"
 end
 
---- The width of a day: the width of the content, which is the panel less its padding, over the seven days of a week.
-fn day_w(): float
-  (float(theme.sizes.calendar_w) - 2.0 * float(theme.sizes.frame_pad)) / 7.0
+--- The width of a cell of the grid: the content of the calendar, which is the panel less its padding, over the week number and
+--- the seven days.
+fn cell_w(): float
+  (float(theme.sizes.calendar_w) - 2.0 * float(theme.sizes.frame_pad)) / 8.0
 end
 
---- The content of the calendar: its title, its days of the week, and its grid with the cursor and today.
-pub component Calendar()
-  let wait = enter_wait()
+--- The width of the grid: its eight columns.
+fn grid_w(): float
+  8.0 * cell_w()
+end
+
+--- The title, the days of the week and the grid of the month shown. The grid is one block that is built anew for each month,
+--- so that it slides in from the side of the change.
+pub component Calendar({wait})
+  derived now = time.now(theme.calendar_tick)
   Column {
-    width = px(7.0 * day_w()),
+    width = px(grid_w()),
     gap = theme.sizes.frame_gap,
-    Line { n = 1, wait = wait, body = Text {
-      id = "calendar-title", text = title_of(time.now(theme.calendar_tick)), weight = theme.title_weight, color = theme.colors.text,
+    Line { n = 1, wait = wait, body = Box {
+      id = "calendar-title-press", on_click = fn() back_to_today() end,
+      Text {
+        id = "calendar-title", text = title_of(shown_year(now), shown_month(now)),
+        weight = theme.title_weight, color = theme.colors.text,
+      },
     } },
     Line { n = 2, wait = wait, body = Row {
+      Box { width = px(cell_w()) },
       for i in range(0, 7) key i do
         Box {
-          width = px(day_w()), justify = Center, align = Center,
-          Text { text = day_names[i], size = theme.sizes.note_size, color = theme.colors.dim },
+          width = px(cell_w()), justify = Center, align = Center,
+          Text { text = dates.day_names[i], size = theme.sizes.note_size, color = theme.colors.dim },
         },
       end,
     } },
-    Box {
-      id = "calendar-grid",
-      width = px(7.0 * day_w()),
-      height = px(6.0 * float(theme.sizes.cal_row)),
-      for r in range(0, 6) key r do
-        Line { n = 3 + r, wait = wait, body = Row {
-          for c in range(0, 7) key c do
-            grid_cell(time.now(theme.calendar_tick), r, c),
-          end,
-        } },
+    Line { n = 3, wait = wait, body = Column {
+      for k in [month_offset] key k do
+        grid(now),
       end,
-      grid_cursor(),
-    },
+    } },
   }
 end
 
---- The day at a row and a column of the grid, or 0 where no day of the month is.
-fn day_at(t: Time, r: int, c: int): int
-  let (year, month, today) = date_of(t)
-  let day = r * 7 + c - weekday(year, month, 1) + 1
-  if day < 1 or day > days_in(year, month) then 0 else day end
+--- The year of the month shown.
+fn shown_year(now: Time): int
+  let (year, month) = shown_of(now)
+  year
 end
 
---- A cell of the grid: its day, the accent when it is today, and a click moves the cursor to it.
-fn grid_cell(t: Time, r: int, c: int): Element
-  let day = day_at(t, r, c)
-  let (year, month, today) = date_of(t)
+--- The month of the month shown.
+fn shown_month(now: Time): int
+  let (year, month) = shown_of(now)
+  month
+end
+
+--- The six weeks of the month shown, which slide in from the side of the change.
+fn grid(now: Time): Element
+  Column {
+    id = "calendar-grid",
+    width = px(grid_w()),
+    height = px(6.0 * float(theme.sizes.cal_row)),
+    starting = { translate_x = px(float(slide) * grid_w()) ~ theme.motions.panel_side },
+    for r in range(0, 6) key r do
+      week_row(now, r),
+    end,
+  }
+end
+
+--- A row of the grid: its week number, dim, and the seven days of the week.
+fn week_row(now: Time, r: int): Element
+  let (year, month) = shown_of(now)
+  Row {
+    Box {
+      width = px(cell_w()), justify = Center, align = Center,
+      Text { id = "calendar-week-{r}", text = "{week_at(year, month, r)}", size = theme.sizes.note_size, color = theme.colors.dim },
+    },
+    for c in range(0, 7) key c do
+      day_cell(now, r * 7 + c),
+    end,
+  }
+end
+
+--- The week number of row `r` of the grid of a month: the week of its Monday.
+pub fn week_at(year: int, month: int, r: int): int
+  let (y, m, d, inside) = dates.cell_date(year, month, r * 7)
+  dates.week_of(y, m, d)
+end
+
+--- A day of the grid: its number, on the accent pill when it is today, and dim when it is in no month of the grid's month.
+fn day_cell(now: Time, i: int): Element
+  let (year, month) = shown_of(now)
+  let (cy, cm, cd, inside) = dates.cell_date(year, month, i)
+  let (ty, tm, td) = date_of(now)
+  let today = cy == ty and cm == tm and cd == td
   Box {
-    width = px(day_w()),
+    width = px(cell_w()),
     height = theme.sizes.cal_row,
     justify = Center,
     align = Center,
     radius = theme.sizes.pill_radius,
-    paint = if day == today then [Fill(theme.colors.accent)] else [] end,
-    on_click = fn() if day > 0 then calendar_day = day end end,
+    paint = if today then [Fill(theme.colors.accent)] else [] end,
     Text {
-      text = if day == 0 then "" else "{day}" end,
-      color = if day == today then theme.solid else if weekend(c) then theme.colors.dim else theme.colors.text end end,
+      text = "{cd}",
+      color = if today then theme.solid else if inside then theme.colors.text else theme.colors.dim end end,
     },
   }
 end
 
---- The row and the column of the cursor in the grid. They are functions, not lets: a `let` of the state is read once when its
---- component is made, and the cursor must follow the keys.
-fn cursor_row(): int
-  let (row, col) = cursor_cell()
-  row
-end
-
-fn cursor_col(): int
-  let (row, col) = cursor_cell()
-  col
-end
-
-fn cursor_cell(): (int, int)
-  let (year, month, today) = date_of(time.now(theme.calendar_tick))
-  cell_of(year, month, cursor_of(time.now(theme.calendar_tick)))
-end
-
---- How far the ring of the cursor lies inside the cell: on today, where the cell is the accent, and nowhere else.
-fn today_inset(): float
-  if on_today() then float(theme.sizes.today_ring) else 0.0 end
-end
-
---- Whether a column of the grid is a weekend: Saturday and Sunday, the last two columns from Monday.
-pub fn weekend(col: int): bool
-  col >= 5
-end
-
---- Whether the cursor is on today.
-fn on_today(): bool
-  let (year, month, today) = date_of(time.now(theme.calendar_tick))
-  cursor_of(time.now(theme.calendar_tick)) == today
-end
-
---- The cursor: a ring round the day it is on, which glides to the next day. It is drawn over the days. On today the ring is
---- in the ground and drawn a little inside the accent of the day, so that its arcs stay whole.
-fn grid_cursor(): Element
-  Box {
-    id = "calendar-cursor",
-    place = TopLeft,
-    width = px(day_w() - 2.0 * today_inset()),
-    height = px(float(theme.sizes.cal_row) - 2.0 * today_inset()),
-    radius = theme.sizes.pill_radius,
-    translate_x = px(float(cursor_col()) * day_w() + today_inset()) ~ theme.motions.cursor,
-    translate_y = px(float(cursor_row()) * float(theme.sizes.cal_row) + today_inset()) ~ theme.motions.cursor,
-    paint = [Border(theme.sizes.focus_line, if on_today() then theme.solid else theme.colors.text end)] ~ theme.motions.colour,
-  }
-end
-
---- The entry of the calendar in the table of the panels. It opens on today.
+--- The entry of the calendar in the table of the panels. It opens on today, and is as tall as its weather when the place has one.
 pub derived calendar_entry: Entry = {
-  name = "calendar", title = "calendar", width = theme.sizes.calendar_w, height = theme.sizes.calendar_h,
+  name = "calendar", title = "calendar", width = theme.sizes.calendar_w, height = calendar_height(),
   help = [
-    {keysym = "Left Right", does = "the day, also h l"},
-    {keysym = "Up Down", does = "the week, also j k"},
-    {keysym = "Home End", does = "the first and the last day of the month"},
-    {keysym = "Enter Space", does = "back to today"},
+    {keysym = "Left Right", does = "the month, also h l and the wheel"},
+    {keysym = "t", does = "back to today, or a click on the title"},
     {keysym = "Esc", does = "close"},
     {keysym = "?", does = "every key"},
   ],
-  body = fn() Calendar {} end,
+  body = fn() CalendarBody { wait = enter_wait() } end,
   command = calendar_command,
-  keys = fn(k) false end,
-  on_open = fn() calendar_day = 0 end,
+  keys = calendar_key,
+  on_open = fn() opened_calendar() end,
 }
 
-test "the months have their days, and February has 29 in a leap year"
-  assert(days_in(2027, 1) == 31)
-  assert(days_in(2027, 4) == 30)
-  assert(days_in(2027, 2) == 28)
-  assert(days_in(2028, 2) == 29)
-  assert(days_in(1900, 2) == 28)
-  assert(days_in(2000, 2) == 29)
+--- What opens with the calendar: it shows today's month. The weather follows the panel being seen (`main`).
+fn opened_calendar()
+  month_offset = 0
+  slide = 0
 end
 
-test "the first of January 2027 is a Friday, and the weekdays count from Monday"
-  assert(weekday(2027, 1, 1) == 4)
-  assert(weekday(2027, 1, 4) == 0)
-  assert(weekday(2026, 12, 31) == 3)
+--- The height of the calendar: its grid, and the weather under it when the place has one.
+fn calendar_height(): Length
+  if weather.shown() then px(float(theme.sizes.calendar_h) + float(weather.height())) else theme.sizes.calendar_h end
 end
 
-test "the weekend days are the last two columns of the grid"
-  assert(weekend(5) and weekend(6))
-  assert(not weekend(4))
-  let (row, col) = cell_of(2027, 1, 3)
-  assert(weekend(col))
-  let (row2, col2) = cell_of(2027, 1, 4)
-  assert(not weekend(col2))
+--- The content of the panel: the calendar, the wheel that changes the month, and the weather of the place under it.
+pub component CalendarBody({wait})
+  Box {
+    on_wheel = fn(w) month_by(if w.dy < 0px then 1 else -1 end) end,
+    Column {
+      gap = theme.sizes.frame_gap,
+      Calendar { wait = wait },
+      weather.Block {},
+    },
+  }
 end
 
-test "the first day of a month is at the column of its weekday, and the grid has six rows"
-  assert(cell_of(2027, 1, 1) == (0, 4))
-  assert(cell_of(2027, 1, 31) == (4, 6))
-  assert(day_in_grid_range(2027, 1) == true)
+test "the grid slides from the side of the change, and going back to today comes from the other side"
+  month_offset = 0
+  month_by(1)
+  assert(month_offset == 1)
+  assert(slide == 1)
+  back_to_today()
+  assert(month_offset == 0)
+  assert(slide == -1)
+  month_by(-2)
+  back_to_today()
+  assert(slide == 1)
 end
 
-fn day_in_grid_range(year: int, month: int): bool
-  let (row, col) = cell_of(year, month, days_in(year, month))
-  row < 6
+test "the week numbers of a grid row are the weeks of its Mondays, also across the year"
+  assert(week_at(2027, 3, 0) == dates.week_of(2027, 3, 1))
+  assert(week_at(2027, 3, 0) == 9)
+  assert(week_at(2027, 1, 0) == 53)
+  assert(week_at(2027, 1, 1) == 1)
+end
+
+test "the calendar's keys move the month, and t goes back to today"
+  assert(calendar_command(parts.After))
+  assert(month_offset == 1)
+  assert(calendar_command(parts.Before))
+  assert(calendar_command(parts.Before))
+  assert(month_offset == -1)
+  assert(calendar_key("t"))
+  assert(month_offset == 0)
+  assert(not calendar_command(parts.Prev))
+  assert(not calendar_key("x"))
 end
