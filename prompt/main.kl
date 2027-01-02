@@ -18,10 +18,12 @@ import "session"
 import "settings"
 import "std/math"
 import "theme"
+import "wallpaper"
 
 pub fn main()
   power.start()
   settings.start()
+  wallpaper.start()
   shell.window(settings.Windows {})
   osd.start()
   osd.offer_calls()
@@ -49,6 +51,9 @@ pub fn main()
       },
     })
   end)
+  shell.each_output(fn(o) shell.background({output = o.name}, wallpaper.Background {
+    output = o.name, width = px(float(o.width)), height = px(float(o.height)),
+  }) end)
   calls.offer("workspaces", "focus", bar.focus)
   calls.offer("workspaces", "next", bar.next)
   calls.offer("workspaces", "previous", bar.previous)

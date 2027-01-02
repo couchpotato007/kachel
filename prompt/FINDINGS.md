@@ -1676,3 +1676,98 @@ inline copy, since its own code is not to be renamed or reformatted. Two copies 
     Dialog { for i in ... Box { ...the button look... } }   -- and parts.Button, the same look again
     -- as it should be
     Dialog uses parts.Button for each of its buttons
+
+## 245. A picture can only fill or fit its box: there is no tile, and no way to ask a picture's own size
+Kind: missing · Weight: medium · Ticket: #377 · Issue: none
+
+`kachel doc guide styles` gives `fit` as `Stretch`, `Contain` and `Cover`. The wallpaper of the user can be "tile" (the picture
+at its own size, repeated to fill the monitor), and it cannot be drawn: no fit repeats a picture, and a program cannot read the
+size of a picture before it is shown (the `size` is in the scene only). The package has `fill` and `fit`, and no `tile`.
+
+    -- as it is
+    Box { paint = [Image(path, {fit = Cover})] }   -- the fits are Stretch, Contain and Cover; no tile, no natural size in a program
+    -- as it should be
+    a fit that repeats the picture at its own size, or the natural size of a picture as a source (read when it is ready)
+
+## 246. A Scroll does not say where it is, so a window of previews cannot follow the wheel
+Kind: missing · Weight: medium · Ticket: #377 · Issue: none
+
+`kachel doc guide styles` says a computed picture is "read the first time the picture is drawn", and a child cut off by a
+`Scroll` is still drawn: a grid with one `Image` per file read all 300 pictures of the folder. The grid now reads only the
+rows near its cursor (`near_rows` in `wallpaper/picker.kl`: the cursor's row and two above and below, 15 pictures at most), and
+the other places stay empty, so the page keeps its height. What is left: the program cannot read the offset or the visible part
+of a `Scroll`, so the window follows the cursor only. The wheel moves the page (the innermost `Scroll` takes it, and the grid
+never sees it), and the previews it brings into view stay empty until the cursor moves.
+
+    -- as it is
+    wheel over the grid: the page moves, and the previews it shows are empty until the cursor moves
+    -- as it should be
+    a way to read the offset or the visible part of a Scroll, or a picture that is read when its box is in the view of its Scroll
+
+## 247. A page of a settings window cannot take the keys of a grid, because the window takes Tab
+Kind: awkward · Weight: medium · Ticket: #377 · Issue: none
+
+`kachel doc guide surfaces` says a key goes to the `on_key` handlers first and Tab moves the focus when none takes it. The
+settings window's `on_key` takes Tab (it moves between the pages and the settings), so a keyboard user cannot reach a focusable
+grid below the rows of a page by Tab: the focus never moves there. The wallpaper page adds a pane of its own to the window
+(`Grid` in `settings/settings.kl`): Enter on the row of the picture hands the keys to the grid, Escape gives them back.
+
+    -- as it is
+    window on_key = Tab consumed; focusable grid below the rows is unreachable from the keyboard
+    -- as it should be
+    a window whose page has its own keys passes them on first, or Tab moves the focus when the page does not want it
+
+## 249. A picture that is already read shows without its fade, and the guide does not say so
+Kind: docs · Weight: low · Ticket: #377 · Issue: none
+
+`kachel doc guide motion` says "the first value never animates". A computed picture that another element has read before (a
+preview of the page) is ready at the first frame, so `opacity = if ready then 1.0 else 0.0 end ~ Ease(400ms)` shows the picture
+at once. It fades only when it is given a `starting` block with `opacity = 0.0 ~ ...` (the fade then runs from its start). The
+guide of `on_load` says it is called "in the same frame as the picture", which does not say that the first frame can already
+hold it.
+
+    -- as it is
+    Box { opacity = if ready then 1.0 else 0.0 end ~ Ease(400ms), on_load = ... }   -- no fade for a picture read before
+    -- as it should be
+    the guide says what the first frame holds for a picture that is read already, and that `starting` gives the fade
+
+## 251. The fake of niri's plugs and unplugs follows the clock of the inspector, and the guide does not say it
+Kind: docs · Weight: low · Ticket: #377 · Issue: none
+
+`kachel doc guide services` says the fake's `events` are `after_ms` "on the loop's clock". A run that only waits or sleeps does
+not reach the event: a monitor that the fake plugs after 1000 ms is still missing after three seconds of `sleep`. Only
+`insp clock.advance by=1500` moves the clock far enough (as `tests/bar-monitor-follows.sh` does). The guide names neither.
+
+    -- as it is
+    events: [{after_ms: 1000, plug: ...}]   -- the plug never comes while the run only sleeps
+    -- as it should be
+    the guide says the loop's clock moves by `clock.advance` of the inspector, and that a sleep does not move it
+
+## 252. A `Text` in a column that is narrower than the text is not cut at the column, it runs over the next column
+Kind: bug · Weight: medium · Ticket: #377 · Issue: none
+
+`kachel doc guide styles` says a line wider than its box is cut and ends in "…". A `Text` in a `Column` of `width = 160px`,
+which sits in a `Row { wrap = true }`, runs over the next column: the names of the previews overlapped each other until the
+`Text` got `max_width` as well. The guide does not say that the column's width is not the limit of the text.
+
+    -- as it is
+    Column { width = 160px, Text { text = "long-picture-name-01-of-twelve.png" } }   -- the text runs past 160px
+    -- as it should be
+    the text is cut at the width of its column (as the guide says), or the guide says that `max_width` is the limit
+
+## 266. `kachel inspect` panics when an early-closing stdout consumer stops it from writing the whole tree
+Kind: bug · Weight: medium · Ticket: #377 · Issue: #411
+
+A normal `head`, `grep`, or `awk` consumer may close stdout after it has the line or value it wants. The inspector CLI should end
+cleanly in that case. Instead, `kachel inspect ... tree` can panic in Rust stdout I/O: `failed printing to stdout: Broken pipe (os
+error 32)`. In `prompt/tests/wallpaper-grid.sh`, `bounds_of` asks for the text tree and pipes it to `awk`, whose `exit` stops reading
+after it finds the requested node path. The exact same run passes all 18 checks and gives correct bounds, but repeats the panic 15
+times in three runs. It is also test reliability: test helpers pipe large trees into short-lived tools, and the panic is noisy even
+when the assertion passes.
+
+    -- as it is
+    kachel inspect --socket S tree surface=window-1 | awk -v want=P '{ if (p == want) { print s; exit } }'
+    thread 'main' (...) panicked at .../stdio.rs:1209:9: failed printing to stdout: Broken pipe (os error 32)
+    -- as it should be
+    kachel inspect ... ends with success or the CLI's normal pipe-status behavior, and no panic or panic text,
+    because the downstream `awk` process closed its read end after finding the wanted line

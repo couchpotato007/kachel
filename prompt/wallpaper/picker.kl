@@ -1,0 +1,161 @@
+--- The part of the wallpaper page under its rows: the folder of the pictures, the line of what is wrong with it, the search,
+--- and the grid of the previews (160 x 90 in the density). The cursor moves by cells and rows with the arrows, Home and End go
+--- to the ends, Enter chooses the picture for the scope, and `/` searches the names. A click chooses too.
+
+import "parts"
+import "std/array"
+import "std/option"
+import "theme"
+
+--- The number of previews in a row of the grid: two, so that a row fits the page at every density (two of 160 px and the gap).
+pub let grid_cols = 2
+
+--- How many rows of previews around the cursor are read: the cursor's row, and two above and two below it. The rest of the
+--- grid is named, with an empty place for its picture, so that the page keeps its height.
+pub let near_rows = 2
+
+--- Whether the preview at place `i` is in the rows that are read: the rows around the cursor's row at `at`.
+pub fn near(i: int, at: int): bool
+  let r = i / grid_cols - at / grid_cols
+  r >= -near_rows and r <= near_rows
+end
+
+--- The cursor of the grid: the place of the preview that a key moves; whether the search is open, and its text.
+pub state at = 0
+pub state searching = false
+pub state query = ""
+
+--- The names of the pictures that the search finds, in the order of the folder.
+pub derived shown: [string] = matching(pictures, query)
+
+--- The path of the picture of the scope, "" for none.
+pub derived chosen: string = picture_of(now.picks, now.all, scope)
+
+--- The line under the folder: what is missing in the folder, or nothing. A problem of the file is shown before it.
+fn status_text(names: [string]): string
+  if problem != "" then
+    problem
+  else
+    match listing
+      Err(_) => "no folder"
+      Ok(_) => if len(pictures) == 0 then "no pictures" else if len(names) == 0 then "no picture matches" else "" end end
+    end
+  end
+end
+
+--- Moves the cursor to the place `i`.
+fn move_to(i: int): bool
+  at = i
+  true
+end
+
+--- Chooses the picture at place `i` of `names` for the scope, and moves the cursor there. A place that is not in the grid does nothing.
+fn choose_at(i: int, names: [string])
+  if i >= 0 and i < len(names) then
+    at = i
+    choose_picture(path_of(names[i]))
+  end
+end
+
+--- Opens the search, with an empty text and the cursor at the first match.
+fn start_search(): bool
+  searching = true
+  query = ""
+  at = 0
+  true
+end
+
+--- Closes the search.
+fn leave_search(): bool
+  searching = false
+  query = ""
+  at = 0
+  true
+end
+
+--- Keeps the text of the search, and the cursor at its first match.
+fn type_query(t: string)
+  query = t
+  at = 0
+end
+
+--- The keys of the grid: the arrows and hjkl move the cursor by cells (Left and Right) and rows (Up and Down), Home and End go
+--- to the first and the last, Enter chooses, `/` searches, and Escape leaves the search. Other keys are left to the window.
+pub fn grid_key(name: string, text: string, names: [string]): bool
+  let n = len(names)
+  match parts.cmd_of(name, text)
+    parts.Prev => move_to(move(at, n, grid_cols, 0, -1))
+    parts.Next => move_to(move(at, n, grid_cols, 0, 1))
+    parts.Before => move_to(move(at, n, grid_cols, -1, 0))
+    parts.After => move_to(move(at, n, grid_cols, 1, 0))
+    parts.First => move_to(move(at, n, grid_cols, -n, 0))
+    parts.Last => move_to(move(at, n, grid_cols, n, 0))
+    parts.Choose => do choose_at(at, names) true end
+    parts.Search => start_search()
+    parts.Back => if searching then leave_search() else false end
+    _ => false
+  end
+end
+
+--- One preview: its picture in a box of the density, with a ring when the cursor is on it and the ring of the choice
+--- otherwise; and its name under it, cut with an ellipsis. `at` is its place in the grid.
+component Cell({path, name, at, cursor, chosen, read, on_pick})
+  let ring = Border(theme.sizes.focus_line, if cursor then theme.colors.accent else if chosen then theme.colors.text else theme.colors.raised end end)
+  Column {
+    id = "wallpaper-cell-{at}",
+    width = theme.sizes.preview_w, gap = theme.sizes.key_inner,
+    in_view = cursor,
+    on_click = on_pick,
+    Box {
+      width = theme.sizes.preview_w, height = theme.sizes.preview_h, radius = theme.sizes.frame_radius,
+      paint = (if read then
+        [Fill(theme.colors.raised), Image(path, {fit = Cover}), ring]
+      else
+        [Fill(theme.colors.raised), ring]
+      end) ~ theme.motions.colour,
+    },
+    Text {
+      text = name, size = theme.sizes.note_size, max_width = theme.sizes.preview_w,
+      color = if chosen then theme.colors.accent else theme.colors.dim end ~ theme.motions.colour,
+    },
+  }
+end
+
+--- The folder field, the line of what is wrong, the search, and the grid of the pictures of the folder.
+pub component Picker()
+  Column {
+    id = "wallpaper-picker",
+    gap = theme.sizes.frame_gap,
+    align = Stretch,
+    align_self = Stretch,
+    parts.Field {
+      id = "wallpaper-folder", text = now.folder, placeholder = "folder", on_change = fn(t) set_folder(t) end,
+    },
+    if status_text(shown) != "" then
+      Text { id = "wallpaper-status", text = status_text(shown), color = theme.colors.dim, size = theme.sizes.note_size }
+    end,
+    Box {
+      id = "wallpaper-grid", focusable = true, align_self = Stretch,
+      on_key = fn(k) grid_key(k.name, k.text, shown) end,
+      Column {
+        gap = theme.sizes.frame_gap,
+        if searching then
+          parts.Field {
+            id = "wallpaper-search", text = query, placeholder = "search", prompt = "/",
+            on_change = fn(t) type_query(t) end, on_submit = fn(t) choose_at(at, shown) end, autofocus = true,
+          }
+        end,
+        Row {
+          gap = theme.sizes.preview_gap, wrap = true,
+          width = px(float(grid_cols) * float(theme.sizes.preview_w) + float(grid_cols - 1) * float(theme.sizes.preview_gap)),
+          for i in range(0, len(shown)) key shown[i] do
+            Cell {
+              path = path_of(shown[i]), name = shown[i], at = i, cursor = i == at, on_pick = fn() choose_at(i, shown) end,
+              chosen = path_of(shown[i]) == chosen, read = near(i, at),
+            },
+          end,
+        },
+      },
+    },
+  }
+end

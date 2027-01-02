@@ -14,6 +14,7 @@ import "std/math"
 import "look"
 import "parts"
 import "theme"
+import "wallpaper"
 
 --- The settings of the shell in one file: one record for each page.
 pub type Kept = {look: look.Own}
@@ -45,6 +46,7 @@ type Key = {keysym: string, does: string}
 pub enum Pane
   Pages
   Content
+  Grid
 end
 
 --- A setting: `id` names it, `label` is its name, `words` are more words to find it by, `note` is its value in words, and
@@ -58,7 +60,7 @@ pub type Page = {name: string, title: string, settings: [Setting], below: fn() -
 pub type Hit = {page: string, title: string, id: string, label: string, words: string}
 
 --- The pages, in the order of the list on the left.
-pub derived pages: [Page] = [look_page, about_page]
+pub derived pages: [Page] = [look_page, about_page, wallpaper_page]
 
 --- Whether the window is open, and the page it shows; the focused setting of the page, and the pane that has the keys.
 pub state open = false
@@ -234,7 +236,7 @@ fn step(id: string, by: int)
     "look.font" => save({s with font = font_step(s.font, by)})
     "look.font_size" => save({s with font_size = math.clamp(s.font_size + by, look.font_size_min, look.font_size_max)})
     "look.preset" => apply_preset(look.presets[math.clamp(index_of_preset() + by, 0, len(look.presets) - 1)].name)
-    _ => ()
+    _ => wallpaper.step(id, by)
   end
 end
 
@@ -314,6 +316,7 @@ end
 
 fn reset_focus(): bool
   reset(focused_id())
+  wallpaper.reset(focused_id())
   true
 end
 
@@ -337,7 +340,7 @@ fn page_key(name: string, text: string): bool
         parts.Last => if pane == Pages then move_page(100) else move_focus(100) end
         parts.Before => if pane == Content then do step_focus(-1) true end else false end
         parts.After => if pane == Content then do step_focus(1) true end else do pane = Content true end end
-        parts.Choose => if pane == Content then do step_focus(1) true end else do pane = Content true end end
+        parts.Choose => if pane == Content then choose_row() else do pane = Content true end end
         _ => false
       end
     end
@@ -357,12 +360,36 @@ fn search_key(name: string, text: string): bool
   end
 end
 
+--- Enter on a row steps it; on the row of the picture it opens the grid of the wallpaper page, which takes the keys then.
+fn choose_row(): bool
+  if focused_id() == "wallpaper.picture" then
+    do pane = Grid end
+  else
+    step_focus(1)
+  end
+  true
+end
+
+--- The keys of the grid of the wallpaper page: the package moves its cursor and chooses; Escape goes back to the rows.
+fn grid_pane(name: string, text: string): bool
+  if wallpaper.grid_key(name, text, wallpaper.shown) then
+    true
+  else
+    match parts.cmd_of(name, text)
+      parts.Back => do pane = Content true end
+      _ => false
+    end
+  end
+end
+
 --- The key of the window: a key with Ctrl, Alt or Super is not the window's.
 fn press_key(k: {name: string, text: string, ctrl: bool, alt: bool, shift: bool, super: bool}): bool
   if k.ctrl or k.alt or k.super then
     false
   else
-    if searching then search_key(k.name, k.text) else page_key(k.name, k.text) end
+    if searching then search_key(k.name, k.text)
+    else if pane == Grid then grid_pane(k.name, k.text)
+    else page_key(k.name, k.text) end end
   end
 end
 
@@ -372,6 +399,8 @@ fn keys_now(): [Key]
     [{keysym = "Esc", does = "back"}, {keysym = "?", does = "keys"}]
   else if searching then
     [{keysym = "Up Down", does = "move"}, {keysym = "Enter", does = "go"}, {keysym = "Esc", does = "leave search"}]
+  else if pane == Grid then
+    [{keysym = "Arrows", does = "move"}, {keysym = "Enter", does = "choose"}, {keysym = "/", does = "search"}, {keysym = "Esc", does = "back"}]
   else
     if pane == Content then
       [
@@ -385,6 +414,7 @@ fn keys_now(): [Key]
         {keysym = "Esc", does = "close"},
       ]
     end
+  end
   end
   end
 end
