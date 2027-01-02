@@ -1,0 +1,379 @@
+--- The dock: the programs of the user as icons in a pill at the top or the bottom of each monitor (or of the focused one). The
+--- pinned programs come first in their order, then the running ones; a click starts a program or goes to its window, and the
+--- marks under an icon tell how many windows it has and which one has the focus. `rules.kl` says what the row holds and where a
+--- click goes, `state.kl` keeps the settings; this file has the state of the moment, the surface and the keys. Off, it has no
+--- surface and reads no program list.
+
+import "kachel/apps"
+import "kachel/icons"
+import "kachel/niri"
+import "parts"
+import "std/array"
+import "std/option"
+import "theme"
+
+--- Whether the keys are with the dock (after `kachel call dock focus`), and the icon that has them.
+pub state keys_on = false
+pub state cursor = 0
+--- The program whose menu is open, and the monitor it is on: "" for none.
+pub state menu_app = ""
+pub state menu_on = ""
+--- The monitor whose pill the pointer is on ("" for none), and the program under the pointer, which names itself.
+pub state hot_on = ""
+pub state hover_app = ""
+--- The window that each program used last, and the program that was clicked last.
+pub state used: [{app: string, window: int}] = []
+pub state last_app = ""
+--- Why the last start failed, in words; "" when nothing failed. A close all that waits for its second click.
+pub state notice = ""
+pub state asked_close = false
+
+fn text_of(t: Option[string]): string
+  option.unwrap_or(t, "")
+end
+
+--- The windows of the niri state, as the rules read them.
+fn windows_now(): [Win]
+  array.map(niri.windows, fn(w) {id = w.id, app = text_of(w.app_id), focused = w.is_focused, urgent = w.is_urgent} end)
+end
+
+--- The entries the dock shows now.
+fn entries_now(): [Entry]
+  entries_of(own.pins, windows_now())
+end
+
+--- The desktop entry of a program, when it is installed.
+fn app_of(id: string): Option[apps.App]
+  array.find(apps.list(), fn(a) a.id == id end)
+end
+
+--- The name of a program as the dock shows it: its name in the language of the user, else its id.
+fn name_of(id: string): string
+  match app_of(id)
+    Some(a) => if a.name != "" then a.name else id end
+    None => id
+  end
+end
+
+--- The file of the icon of a program at the size of the icons, or "" when the theme has none.
+fn icon_of(id: string): string
+  let name = match app_of(id)
+    Some(a) => if a.icon != "" then a.icon else id end
+    None => id
+  end
+  match icons.find(name, own.size, parts.icon_scale)
+    Some(path) => path
+    None => ""
+  end
+end
+
+--- The title of a window, for the menu: its title, else its app id, else "window".
+fn title_of(id: int): string
+  match array.find(niri.windows, fn(w) w.id == id end)
+    Some(w) => match w.title
+      Some(t) => if t != "" then t else "window" end
+      None => "window"
+    end
+    None => "window"
+  end
+end
+
+--- The window a program used last, or -1 when it has none in the list.
+fn remembered(app: string): int
+  match array.find(used, fn(u) u.app == app end)
+    Some(u) => u.window
+    None => -1
+  end
+end
+
+--- Starts a program, or says in words why it does not start. A program with `Terminal=true` has no terminal here yet.
+fn launch(id: string)
+  match apps.start(id, [])
+    Ok(_) => do notice = "" end
+    Err(why) => do notice = why end
+  end
+end
+
+--- A click on a program: it goes to its window (the last one used, then the next on a second click), or starts it.
+fn activate(e: Entry)
+  match target_of(e.windows, remembered(e.id), e.id == last_app)
+    Some(w) => do
+      niri.focus_window(w)
+      used = array.concat(array.filter(used, fn(u) u.app != e.id end), [{app = e.id, window = w}])
+      last_app = e.id
+      notice = ""
+    end
+    None => launch(e.id)
+  end
+end
+
+--- Pins the program, or unpins it when it is pinned.
+fn pin_toggle(e: Entry)
+  if e.pinned then
+    write({own with pins = pinned_without(own.pins, e.id)})
+  else
+    write({own with pins = pinned_with(own.pins, e.id)})
+  end
+end
+
+--- Moves a pinned program by `by` places in the row.
+fn move_pinned(e: Entry, by: int)
+  match array.index_of(own.pins, e.id)
+    Some(i) => write({own with pins = moved_pin(own.pins, e.id, i + by)})
+    None => ()
+  end
+end
+
+--- Closes the windows of a program with niri's own action. More than one window asks once first, in the menu.
+fn close_all(e: Entry)
+  if len(e.windows) > 1 and not asked_close then
+    asked_close = true
+  else
+    for w in e.windows do
+      niri.spawn(["niri", "msg", "action", "close-window", "--id", "{w.id}"])
+    end
+    asked_close = false
+    menu_app = ""
+  end
+end
+
+fn open_menu(id: string, output: string)
+  menu_app = id
+  menu_on = output
+  asked_close = false
+end
+
+fn close_menu()
+  menu_app = ""
+  menu_on = ""
+  asked_close = false
+end
+
+--- The keys of the dock: Left and Right move the focus over the icons (with Shift they move a pinned program), Enter starts
+--- or goes to it, `p` pins it, `m` or Menu opens its menu, and Escape closes the menu, then gives the keys back.
+fn press_key(output: string, name: string, shift: bool): bool
+  let es = entries_now()
+  match array.get(es, cursor)
+    Some(e) => match name
+      "Left" => step_or_move(e, es, -1, shift)
+      "Right" => step_or_move(e, es, 1, shift)
+      "Return" => do activate(e) true end
+      "KP_Enter" => do activate(e) true end
+      "space" => do activate(e) true end
+      "p" => do pin_toggle(e) true end
+      "m" => do open_menu(e.id, output) true end
+      "Menu" => do open_menu(e.id, output) true end
+      "Escape" => do leave_keys() true end
+      _ => false
+    end
+    None => if name == "Escape" then do leave_keys() true end else false end
+  end
+end
+
+--- Moves the focus by one icon, or a pinned program by one place when Shift is down.
+fn step_or_move(e: Entry, es: [Entry], by: int, shift: bool): bool
+  if shift and e.pinned then
+    do
+      move_pinned(e, by)
+      cursor = step_focus(cursor, len(es), by)
+    end
+  else
+    cursor = step_focus(cursor, len(es), by)
+  end
+  true
+end
+
+--- Gives the keys back: the dock keeps none, and the last window gets them.
+fn leave_keys()
+  if menu_app != "" then
+    close_menu()
+  else
+    keys_on = false
+  end
+end
+
+--- `kachel call dock focus`: the keys go to the dock, with the first icon.
+pub fn focus_call(): Result[(), string]
+  if not own.enabled then
+    Err("the dock is off; switch it on in the settings page dock")
+  else
+    keys_on = true
+    cursor = 0
+    Ok(())
+  end
+end
+
+--- `kachel call dock toggle`: switches the dock on or off, and keeps its pins.
+pub fn toggle_call(): Result[(), string]
+  write({own with enabled = not own.enabled})
+  Ok(())
+end
+
+--- The monitor that has the focus: the output of the focused workspace, when niri has one.
+fn focused_output(): Option[string]
+  match array.find(niri.workspaces, fn(w) w.is_focused end)
+    Some(w) => w.output
+    None => None
+  end
+end
+
+--- Whether the dock is on the monitor `output`: when it is on, and the monitor is the one of the dock's setting.
+fn shown_on(output: string): bool
+  own.enabled and (own.monitors == "all" or focused_output() == Some(output))
+end
+
+--- Whether the pill is out of sight: it hides itself, and neither the pointer nor the keys nor a menu are on it.
+fn is_hidden(output: string): bool
+  own.hide and hot_on != output and not keys_on and menu_app == ""
+end
+
+--- The edge of the dock: the pill lies at the top or the bottom of the monitor.
+fn position_of(): Position
+  if own.edge == "top" then TopCenter else BottomCenter end
+end
+
+--- The pointer comes to the pill or leaves it: a hidden pill comes out at once, and goes back when the pointer leaves.
+fn pointer(output: string, h: bool)
+  if h then
+    hot_on = output
+  else
+    if hot_on == output then hot_on = "" end
+    hover_app = ""
+  end
+end
+
+--- The surface of the dock on each monitor it is on: a panel that takes no room of the bars, at the edge. It holds the pill,
+--- or a strip of 2 px that the pointer comes to when the pill hides itself.
+pub component Host({output, width})
+  Column {
+    if shown_on(output) then
+      Dock { output = output, width = width },
+    end,
+  }
+end
+
+--- The pill of the dock on one monitor.
+component Dock({output, width})
+  derived es: [Entry] = entries_now()
+  derived hidden: bool = is_hidden(output)
+  derived size: Length = px(float(own.size))
+  derived pill: Length = px(float(own.size) + float(theme.sizes.dock_mark) + float(theme.sizes.mark_gap) + 2.0 * float(theme.sizes.pill_pad))
+  Panel {
+    id = "dock-{output}",
+    position = position_of(),
+    keyboard = if keys_on then Exclusive else OnDemand end,
+    on_key = fn(k) press_key(output, k.name, k.shift) end,
+    on_hover = fn(h) pointer(output, h) end,
+    padding = if hidden then 0px else theme.sizes.shadow_blur end,
+    height = if hidden then theme.sizes.dock_mark else px(float(pill) + 2.0 * float(theme.sizes.shadow_blur)) end,
+    Box {
+      id = "dock-pill",
+      padding = theme.sizes.pill_pad,
+      radius = theme.sizes.pill_radius,
+      paint = [Shadow({y = theme.sizes.shadow_y, blur = theme.sizes.shadow_blur, color = theme.colors.shadow}), Fill(theme.colors.ground)] ~ theme.motions.colour,
+      translate_y = (if hidden then (if own.edge == "top" then -pill else pill end) else px(0.0) end) ~ theme.motions.hide,
+      align = Center,
+      Scroll {
+        horizontal = true, max_width = px(float(width) * 0.9), shrink = 0,
+        Row {
+          gap = theme.sizes.mark_gap,
+          align = Center,
+          if len(es) == 0 then
+            Text { id = "dock-empty", text = "no programs", color = theme.colors.dim, size = theme.sizes.note_size }
+          end,
+          for (i, e) in array.enumerate(es) key e.id do
+            Item { e = e, output = output, index = i, size = size },
+          end,
+        },
+      },
+      if notice != "" then
+        Popup {
+          placement = if own.edge == "top" then Below else Above end, offset = theme.sizes.dock_mark,
+          Text { id = "dock-notice", text = notice, color = theme.colors.warn, size = theme.sizes.note_size, padding = theme.sizes.pill_pad },
+        },
+      end,
+    },
+  }
+end
+
+--- One program: its icon (or its first letter), its marks under it, the name above it on hover, and its menu.
+component Item({e, output, index, size})
+  derived marks: Marks = marks_of(e)
+  derived file: string = icon_of(e.id)
+  Column {
+    align = Center,
+    gap = theme.sizes.dock_mark,
+    Box {
+      id = "dock-{e.id}",
+      width = size,
+      height = size,
+      radius = theme.sizes.pill_radius,
+      justify = Center,
+      align = Center,
+      translate_y = px(0.0) ~ theme.motions.cursor,
+      hover = { translate_y = px(-2.0) ~ theme.motions.cursor },
+      paint = [if keys_on and cursor == index then Border(theme.sizes.focus_line, theme.colors.accent) else Fill(theme.colors.raised) end] ~ theme.motions.colour,
+      on_click = fn() activate(e) end,
+      on_middle_click = fn() launch(e.id) end,
+      on_right_click = fn() open_menu(e.id, output) end,
+      on_hover = fn(h) hover_app = if h then e.id else "" end end,
+      if file != "" then
+        Box { width = size, height = size, paint = [Image(file)] }
+      else
+        Text { text = letter_of(name_of(e.id)), color = theme.colors.text, weight = theme.title_weight }
+      end,
+      if hover_app == e.id and menu_app != e.id then
+        Popup {
+          placement = if own.edge == "top" then Below else Above end, offset = theme.sizes.dock_mark,
+          Text { id = "dock-name-{e.id}", text = name_of(e.id), color = theme.colors.text, padding = theme.sizes.pill_pad, size = theme.sizes.note_size },
+        },
+      end,
+      if menu_app == e.id and menu_on == output then
+        Popup {
+          placement = if own.edge == "top" then Below else Above end, offset = theme.sizes.dock_mark,
+          on_dismiss = fn() close_menu() end,
+          Menu { e = e },
+        },
+      end,
+    },
+    Row {
+      gap = theme.sizes.dock_mark,
+      for i in range(0, marks.dots) key i do
+        Box {
+          width = theme.sizes.dock_mark, height = theme.sizes.dock_mark, radius = theme.sizes.dock_mark,
+          paint = [Fill(if marks.urgent then theme.colors.warn else theme.colors.dim end)] ~ theme.motions.colour,
+        },
+      end,
+    },
+    if marks.focused then
+      Box { width = theme.sizes.mark, height = theme.sizes.focus_line, radius = theme.sizes.focus_line, paint = [Fill(theme.colors.accent)] }
+    end,
+  }
+end
+
+--- The menu of a program: its windows by title (a click goes to one), pin or unpin, a new window, and close all.
+component Menu({e})
+  Column {
+    padding = theme.sizes.pill_pad, gap = theme.sizes.dock_mark,
+    for w in e.windows key w.id do
+      MenuRow { id = "dock-menu-win-{w.id}", text = title_of(w.id), run = fn() do niri.focus_window(w.id) close_menu() end end },
+    end,
+    MenuRow { id = "dock-menu-pin", text = if e.pinned then "unpin" else "pin" end, run = fn() do pin_toggle(e) close_menu() end end },
+    MenuRow { id = "dock-menu-new", text = "new window", run = fn() do launch(e.id) close_menu() end end },
+    if len(e.windows) > 0 then
+      MenuRow { id = "dock-menu-close", text = if asked_close then "close {len(e.windows)} windows?" else "close all" end, run = fn() close_all(e) end }
+    end,
+  }
+end
+
+--- One line of the menu: its words, in the text colour, lit while the pointer is on it.
+component MenuRow({id, text, run})
+  Box {
+    id = id,
+    padding_x = theme.sizes.pill_pad, padding_y = px(float(theme.sizes.mark_gap) / 2.0),
+    radius = theme.sizes.pill_radius,
+    on_click = run,
+    hover = { paint = [Fill(theme.colors.accent)] },
+    Text { text = text, color = theme.colors.text, size = theme.sizes.note_size },
+  }
+end

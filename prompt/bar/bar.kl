@@ -5,6 +5,7 @@
 
 import "arrange"
 import "bluetooth"
+import "dock"
 import "kachel/niri"
 import "kachel/power"
 import "kachel/system"
@@ -390,5 +391,6 @@ pub component Bar({output, width, height})
       end,
     },
     overview.Surface { output = output },
+    dock.Host { output = output, width = width },
   })
 end

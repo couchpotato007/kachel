@@ -9,6 +9,7 @@ import "bluetooth"
 import "clipboard"
 import "control"
 import "commands"
+import "dock"
 import "idle"
 import "kachel/calls"
 import "kachel/network"
@@ -65,6 +66,7 @@ pub fn main()
   settings.start()
   wallpaper.start()
   arrange.start()
+  dock.start()
   theme.use_bar_edge(arrange.bottom)
   shell.on_change(fn() arrange.bottom end, fn(b) edge_changed(b) end)
   shell.on_change(fn() arrange.hiding end, fn(h) if not h then bar.forget() end end)
@@ -141,6 +143,8 @@ pub fn main()
   calls.offer("bluetooth", "connect", bluetooth.connect_call)
   calls.offer("bluetooth", "open", bluetooth.open_call)
   calls.offer("load", "open", panels.open_load)
+  calls.offer("dock", "focus", dock.focus_call)
+  calls.offer("dock", "toggle", dock.toggle_call)
   calls.offer("media", "play-pause", media.play_pause)
   calls.offer("media", "next", media.next)
   calls.offer("media", "previous", media.previous)

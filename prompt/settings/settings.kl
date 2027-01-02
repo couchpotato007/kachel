@@ -73,10 +73,10 @@ pub derived pages: [Page] = [
   look_page, themes_page, wallpaper_page, bar_page,
   network_page, bluetooth_page, sound_page,
   power_page, rules_page,
-  about_page,
+  about_page, dock_page,
 ]
 
-pub let page_groups: [parts.Section] = [{title = "", count = 4}, {title = "", count = 3}, {title = "", count = 2}, {title = "", count = 1}]
+pub let page_groups: [parts.Section] = [{title = "", count = 4}, {title = "", count = 3}, {title = "", count = 2}, {title = "", count = 1}, {title = "", count = 1}]
 
 --- Whether the window is open, and the page it shows; the focused setting of the page, and the pane that has the keys.
 pub state open = false

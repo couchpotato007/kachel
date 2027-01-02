@@ -1,0 +1,68 @@
+--- The dock's settings, kept in their own file (`dock/settings.json` of the configuration directory): whether it is on, the
+--- edge it sits at, the monitors it shows on, whether it hides itself, the size of its icons, and the programs the user pinned,
+--- in their order. A file that is missing holds nothing, so the dock is off until the user switches it on. The state of the
+--- moment (the focus of the keys, the open menu) is in `dock.kl`.
+
+import "kachel/settings" as store
+import "std/array"
+import "theme"
+
+--- The file of the dock. `edge` is `bottom` or `top` (the row of icons lies along the edge); `monitors` is `all` or `focused`; `size` is the side of an
+--- icon in px; `pins` are the ids of the pinned programs.
+pub type Own = {enabled: bool, edge: string, monitors: string, hide: bool, size: int, pins: [string]}
+
+--- The smallest and the largest icon, in px, and the step of the size setting.
+pub let size_low = 24
+pub let size_high = 56
+pub let size_step = 4
+
+--- Nothing set: the dock is off, at the bottom of the monitors, on all of them, and shows itself; its icons have the size of the look.
+pub derived defaults: Own = {enabled = false, edge = "bottom", monitors = "all", hide = false, size = int(float(theme.sizes.dock_icon)), pins = []}
+
+--- Whether the values of the file are in their ranges: a known edge and monitors, an icon size between the two ends, and no program
+--- pinned twice.
+fn check(o: Own): Result[(), string]
+  if not array.contains(["top", "bottom"], o.edge) then
+    Err("dock.edge must be top or bottom, not \"{o.edge}\"")
+  else if not array.contains(["all", "focused"], o.monitors) then
+    Err("dock.monitors must be all or focused, not \"{o.monitors}\"")
+  else if o.size < size_low or o.size > size_high then
+    Err("dock.size must be from {size_low} to {size_high} px")
+  else if array.any(o.pins, fn(p) len(array.filter(o.pins, fn(q) q == p end)) > 1 end) then
+    Err("dock.pins names a program twice")
+  else
+    Ok(())
+  end end end end
+end
+
+derived plan = {file = store.file("dock"), defaults = defaults, check = fn(o: Own) check(o) end}
+
+--- The values in use: the file's, or the defaults where it says nothing.
+pub derived own: Own = store.current(plan)
+
+--- Writes the values `next`; a refused write keeps the values in use.
+pub fn write(next: Own)
+  match store.change(plan, next)
+    Ok(_) => ()
+    Err(_) => ()
+  end
+end
+
+--- Reads the file and follows it from now on. Call it in `main`, once.
+pub fn start()
+  store.start(plan)
+end
+
+test "a file with a wrong edge, monitors, size or a pin twice is refused"
+  assert(check(defaults) == Ok(()))
+  assert(check({defaults with edge = "middle"}) != Ok(()))
+  assert(check({defaults with monitors = "some"}) != Ok(()))
+  assert(check({defaults with edge = "left"}) != Ok(()))
+  assert(check({defaults with size = int(float(theme.sizes.dock_icon)) - 30}) != Ok(()))
+  assert(check({defaults with pins = ["firefox", "firefox"]}) != Ok(()))
+end
+
+test "the dock is off at first"
+  assert(defaults.enabled == false)
+  assert(defaults.pins == [])
+end

@@ -1,0 +1,95 @@
+--- The dock page: whether the dock is on, its edge, the monitors it shows on, whether it hides itself, and the size of its icons;
+--- then one row for each pinned program, with its words to move it up or down the row, or to remove it. The values are kept by
+--- `dock` (its own file); a pinned program that is not installed says so in its note and stays in the row.
+
+import "dock"
+import "kachel/apps"
+import "std/array"
+import "std/option"
+import "parts"
+
+--- The page of the dock. A row whose value is the user's is marked by its dot; `r` takes the value back to the default.
+pub derived dock_page: Page = {
+  name = "dock",
+  title = "dock",
+  own_rows = false,
+  sections = [
+    {title = "", settings = [dock_on(), dock_edge(), dock_monitors(), dock_hide(), dock_size()]},
+    {title = "pinned programs", settings = array.map(array.enumerate(dock.own.pins), fn(p) dock_pin(p) end)},
+  ],
+  below = fn() Box {} end,
+}
+
+fn dock_on(): Setting
+  {
+    id = "dock.on", label = "dock", words = "dock icons programs pinned taskbar on off", note = "",
+    changed = dock.own.enabled != dock.defaults.enabled,
+    controls = [Switch({on = dock.own.enabled, set = fn(v) dock.write({dock.own with enabled = v}) end})],
+    reset = fn() dock.write({dock.own with enabled = dock.defaults.enabled}) end, press = fn() end,
+  }
+end
+
+fn dock_edge(): Setting
+  {
+    id = "dock.edge", label = "edge", words = "dock edge top bottom", note = "",
+    changed = dock.own.edge != dock.defaults.edge,
+    controls = [Choice({
+      options = [{name = "bottom", note = ""}, {name = "top", note = ""}],
+      chosen = if dock.own.edge == "top" then 1 else 0 end, none = "bottom",
+      pick = fn(i) dock.write({dock.own with edge = if i == 1 then "top" else "bottom" end}) end,
+    })],
+    reset = fn() dock.write({dock.own with edge = dock.defaults.edge}) end, press = fn() end,
+  }
+end
+
+fn dock_monitors(): Setting
+  {
+    id = "dock.monitors", label = "monitors", words = "dock monitors outputs all focused", note = "",
+    changed = dock.own.monitors != dock.defaults.monitors,
+    controls = [Choice({
+      options = [{name = "all", note = ""}, {name = "focused", note = ""}],
+      chosen = if dock.own.monitors == "focused" then 1 else 0 end, none = "all",
+      pick = fn(i) dock.write({dock.own with monitors = if i == 1 then "focused" else "all" end}) end,
+    })],
+    reset = fn() dock.write({dock.own with monitors = dock.defaults.monitors}) end, press = fn() end,
+  }
+end
+
+fn dock_hide(): Setting
+  {
+    id = "dock.hide", label = "hide itself", words = "dock hide itself slide out away pointer", note = "",
+    changed = dock.own.hide != dock.defaults.hide,
+    controls = [Switch({on = dock.own.hide, set = fn(v) dock.write({dock.own with hide = v}) end})],
+    reset = fn() dock.write({dock.own with hide = dock.defaults.hide}) end, press = fn() end,
+  }
+end
+
+fn dock_size(): Setting
+  {
+    id = "dock.size", label = "icon size", words = "dock icon size", note = "",
+    changed = dock.own.size != dock.defaults.size,
+    controls = [Level({
+      value = float(dock.own.size), low = float(dock.size_low), high = float(dock.size_high), by = float(dock.size_step),
+      words = "{dock.own.size} px", set = fn(v) dock.write({dock.own with size = int(v)}) end,
+    })],
+    reset = fn() dock.write({dock.own with size = dock.defaults.size}) end, press = fn() end,
+  }
+end
+
+--- The row of a pinned program: its name (or its id, with a note when it is not installed), and the words to move it and to
+--- remove it. `p` is the index of the program in the pins and its id.
+fn dock_pin(p: (int, string)): Setting
+  let (i, id) = p
+  let pins = dock.own.pins
+  let installed = option.is_some(array.find(apps.list(), fn(a) a.id == id end))
+  {
+    id = "dock.pin.{id}", label = id, words = "dock pinned program {id}",
+    note = if installed then "" else "not installed" end, changed = true,
+    controls = [
+      Press({words = "up", run = fn() dock.write({dock.own with pins = dock.moved_pin(pins, id, i - 1)}) end}),
+      Press({words = "down", run = fn() dock.write({dock.own with pins = dock.moved_pin(pins, id, i + 1)}) end}),
+      Press({words = "remove", run = fn() dock.write({dock.own with pins = dock.pinned_without(pins, id)}) end}),
+    ],
+    reset = fn() dock.write({dock.own with pins = dock.pinned_without(pins, id)}) end, press = fn() end,
+  }
+end
