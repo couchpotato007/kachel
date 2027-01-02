@@ -1,0 +1,35 @@
+# The theme of the settings (`gtk-4.0/settings.ini`: "mytheme") is searched. An exact size is taken before another one,
+# and the picture box draws that file in the ready state.
+step:rest #theme props.text = "theme: mytheme"
+step:rest #exact props.text = "icons/mytheme/24x24/apps/exact.png"
+step:rest #picture props.paint[0].Image.file = "icons/mytheme/24x24/apps/exact.png"
+step:rest #picture props.paint[0].Image.state = "ready"
+step:rest #picture props.paint[0].Image.size = [24.0, 24.0]
+# A raster picture that is not smaller than the size comes before a smaller one: the 48 px picture, not the 16 px one.
+step:rest #near props.text = "icons/mytheme/48x48/apps/near.png"
+# At scale 2 the SVG of the directory of that scale is taken; at scale 1 the PNG of the size.
+step:rest #scaled props.text = "icons/mytheme/24x24@2x/apps/vector.svg"
+step:rest #plain props.text = "icons/mytheme/24x24/apps/vector.png"
+# The theme inherits from `parent`, and the theme `hicolor` is searched after the inherited themes.
+step:rest #inherited props.text = "icons/parent/16x16/apps/from_parent.png"
+step:rest #hicolor props.text = "icons/hicolor/16x16/apps/fallback.png"
+# A name that no theme has is none: the program shows its own text, and the box is red.
+step:rest #unknown props.text = "none"
+step:rest #fallback props.text = "fallback text"
+# `find_in` looks in the directory `app` of the program: its file is found there.
+step:rest #app props.text = "app/app_only.png"
+# A name with `..` is none, although `exact` is in the theme.
+step:rest #dots props.text = "none"
+# Writing the settings file changes the theme at once: `other` is searched, and its `exact` is the file of `other`.
+step:written #theme props.text = "theme: other"
+step:written #exact props.text = "icons/other/24x24/apps/exact.png"
+step:written #picture props.paint[0].Image.file = "icons/other/24x24/apps/exact.png"
+step:written #near props.text = "none"
+# `set_theme("hicolor")` replaces the theme of the settings: `exact` is not in `hicolor`, its box is red.
+step:picked #theme props.text = "theme: hicolor"
+step:picked #exact props.text = "none"
+step:picked #picture props.paint[0].Fill = "#dc2626ff"
+step:picked #hicolor props.text = "icons/hicolor/16x16/apps/fallback.png"
+# `set_theme("")` gives the theme back to the settings, which name `other` now.
+step:backed #theme props.text = "theme: other"
+step:backed #exact props.text = "icons/other/24x24/apps/exact.png"

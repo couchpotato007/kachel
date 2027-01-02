@@ -1,0 +1,14 @@
+# A settings file with `"lid": "lock"` (#319): the bar takes the lid switch at the start, and each closing of the lid locks the
+# session (`kachel lock`, a spawn on niri), once per closing. The lid is open at the start: no lock then.
+step:log_inhibit_start . [0].DbusCall.method = "Inhibit"
+step:log_inhibit_start . [0].DbusCall.args[0].Str = "handle-lid-switch"
+step:log_lock_0 . [0] = absent
+# The lid closes at 2 s: one lock.
+step:log_lock_1 . [0].Spawn.command[0] = "kachel"
+step:log_lock_1 . [0].Spawn.command[1] = "lock"
+step:log_lock_1 . [1] = absent
+# The lid closes again at 4 s: the second lock, and no other.
+step:log_lock_2 . [1].Spawn.command[1] = "lock"
+step:log_lock_2 . [2] = absent
+# Nothing suspends: the setting is "lock".
+step:log_suspend . [0] = absent

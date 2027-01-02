@@ -1,0 +1,9 @@
+# The control center (#300, ADR 0121) where logind answers `CanHibernate` with "yes": Hibernate stands in the session block,
+# in a row of its own beside Suspend, and the five buttons are inside the panel's width. Its click runs at once, without a question.
+ready: inspect --socket {socket} --json wait
+open_call: call --socket {socket} control toggle
+a_open: inspect --socket {socket} clock.advance by=300
+opened: inspect --socket {socket} --json tree surface=panel-1
+hibernate_click: inspect --socket {socket} click surface=panel-1 node=#control-hibernate
+a_hibernate: inspect --socket {socket} clock.advance by=300
+hibernate_log: inspect --socket {socket} --json fake.log service=dbus match="method":"Hibernate"

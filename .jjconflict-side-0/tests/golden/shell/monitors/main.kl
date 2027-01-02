@@ -1,0 +1,57 @@
+import "kachel/shell"
+import "kachel/niri"
+import "std/array"
+
+fn transform_name(t: niri.Transform): string
+  match t
+    niri.Normal => "normal"
+    niri.Rotated90 => "90"
+    _ => "other"
+  end
+end
+
+-- One line with every field of a `Monitor`: a None reads `-`, and the area of a monitor that is off reads `off`.
+fn describe(m: niri.Monitor): string
+  let serial = match m.serial
+    Some(s) => s
+    None => "-"
+  end
+  let size = match m.physical_size
+    Some(s) => "{s.width}x{s.height} mm"
+    None => "-"
+  end
+  let mode = match m.current_mode
+    Some(c) => "{c.width}x{c.height} at {c.refresh} Hz preferred {c.preferred}"
+    None => "-"
+  end
+  let area = match m.output
+    Some(a) => "{a.x},{a.y} {a.width}x{a.height} scale {a.scale} {transform_name(a.transform)}"
+    None => "off"
+  end
+  let head = "{m.name} {m.make} {m.model} serial {serial} size {size}"
+  let first = "modes {len(m.modes)} first preferred {m.modes[0].preferred} mode {mode}"
+  let rest = "vrr {m.vrr_supported} {m.vrr_enabled} area {area}"
+  "{head} {first} {rest}"
+end
+
+-- One bar per output: its name, then a marker for each workspace of the output (ADR 0030), then the number of outputs.
+-- Only the bar that `list` names holds the monitors, so each monitor's id is on one bar.
+component Bar({output, list})
+  Row {
+    Text { text = output, size = 16px, id = "name" },
+    for ws in niri.workspaces |> array.filter(fn(w) w.output == Some(output) end) key ws.id do
+      Text { text = if ws.is_focused then "*" else "-" end, id = "ws_{ws.id}" }
+    end,
+    for m in niri.monitors |> array.filter(fn(m) list end) key m.name do
+      Text { text = describe(m), id = "m-{m.name}" }
+    end,
+    Text { text = "{len(niri.outputs)}", id = "outputs-{output}" },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o)
+    print(o.name)
+    shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name, list = o.name == "DP-1"})
+  end)
+end

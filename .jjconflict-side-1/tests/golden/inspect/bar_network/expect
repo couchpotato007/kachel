@@ -1,0 +1,176 @@
+# The network button and the page (#301, `kachel/network`, `examples/bar/network.kl`, `control.kl`), on a fake
+# NetworkManager with a Wi-Fi adapter. Each network is one row; a name with two access points is listed once, with the
+# strongest one; the hidden access point is left out.
+
+# The page opened by the bar's button: the title, the switch on, and the rows in their order (the connected first, then the
+# known, then by bars). Home is connected (its saved name is its SSID, though its connection's id is "Home 1").
+step:opened #control-title props.text = "Network"
+step:opened #network-switch-label props.text = "On"
+step:opened #network-row-Home bounds.h = 26
+step:opened #network-state-Home props.text = "Connected"
+step:opened #network-bars-Home props.paint[0].Shader.params.bars = 3
+step:opened #network-lock-Home bounds.w = 10
+# Cafe is known and not connected: no state text, and its "..." part is there. Office is enterprise and unknown: no state text (#327),
+# and no "..." part. Neighbour is unknown and secured: its lock is there, and it has the fewest bars.
+step:opened #network-state-Cafe . = absent
+step:opened #network-more-Cafe-label props.text = "…"
+step:opened #network-bars-Cafe props.paint[0].Shader.params.bars = 3
+step:opened #network-lock-Cafe . = absent
+step:opened #network-state-Office . = absent
+step:opened #network-more-Office . = absent
+step:opened #network-bars-Office props.paint[0].Shader.params.bars = 3
+# An unknown network that is no enterprise one says nothing at its right (review of #301: it was "Not supported").
+step:opened #network-state-Neighbour . = absent
+step:opened #network-bars-Neighbour props.paint[0].Shader.params.bars = 1
+step:opened #network-problem . = absent
+# The VPN of the saved connections: its row and its state, off.
+step:opened #vpn-row-Work bounds.h = 26
+step:opened #vpn-state-Work props.text = "Off"
+
+# The bar's button shows the Wi-Fi bars of the link: Home with 3 bars, not a cable, not offline.
+step:bar_open #network-symbol props.paint[0].Shader.params.bars = 3
+step:bar_open #network-symbol props.paint[0].Shader.params.cable = 0
+step:bar_open #network-symbol props.paint[0].Shader.params.slash = 0
+
+# Thirty-five seconds of the open page: a scan at the opening and at 15 s and 30 s. Three, and no more.
+step:scans35 . [0].DbusCall.method = "RequestScan"
+step:scans35 . [1].DbusCall.method = "RequestScan"
+step:scans35 . [2].DbusCall.method = "RequestScan"
+step:scans35 . [3] = absent
+
+# The Wi-Fi tile on the tiles page: lit, its title, and the network it is connected to.
+step:tiles #control-wifi-title props.text = "Wi-Fi"
+step:tiles #control-wifi-detail props.text = "Home"
+step:tiles #control-wifi props.paint[0].Fill = "#cba6f7ff"
+step:tiles #control-network . = absent
+
+# Closed: the scans have stopped with the page.
+step:scans_closed . [3] = absent
+
+# Opened again: one more scan at once, and the list again.
+step:reopened #network-state-Cafe . = absent
+step:scans_reopen . [3].DbusCall.method = "RequestScan"
+step:scans_reopen . [4] = absent
+
+# Another program raises the strength of Cafe to 80: four bars, at once, and the order stays.
+step:strength_tree #network-bars-Cafe props.paint[0].Shader.params.bars = 4
+step:strength_tree #network-state-Home props.text = "Connected"
+
+# A network goes away: its row goes.
+step:gone_tree #network-row-Neighbour . = absent
+
+# A click on Cafe asks NetworkManager to connect it, once. The device joins, and then it is connected.
+step:connect_log . [0].DbusCall.method = "ActivateConnection"
+step:connect_log . [0].DbusCall.args[0].Path = "/org/freedesktop/NetworkManager/Settings/2"
+step:connect_log . [1] = absent
+step:connect_joining #network-state-Cafe props.text = "Joining"
+step:connect_joining #network-state-Home . = absent
+step:connect_done #network-state-Cafe props.text = "Connected"
+step:connect_done #network-state-Home . = absent
+
+# The switch: Wi-Fi off is asked once (Set of WirelessEnabled), and the event of NetworkManager empties the list.
+step:wifi_off_log . [0].DbusCall.method = "Set"
+step:wifi_off_log . [0].DbusCall.args[1].Str = "WirelessEnabled"
+step:wifi_off_log . [0].DbusCall.args[2].Variant.Bool = false
+step:wifi_off_log . [1] = absent
+step:wifi_off_tree #network-switch-label props.text = "Off"
+step:wifi_off_tree #network-off props.text = "Wi-Fi is off"
+step:wifi_off_tree #network-row-Cafe . = absent
+# On again: the switch is on, and the rows are back.
+step:wifi_on_tree #network-switch-label props.text = "On"
+step:wifi_on_tree #network-off . = absent
+step:wifi_on_tree #network-row-Cafe bounds.h = 26
+
+# The "..." of Cafe opens its line with Disconnect (it is connected) and Forget. Escape takes the line away, and the page stays.
+step:more_tree #network-disconnect-Cafe-label props.text = "Disconnect"
+step:more_tree #network-forget-Cafe-label props.text = "Forget"
+step:esc_line_tree #network-line-Cafe . = absent
+step:esc_line_tree #network-switch-label props.text = "On"
+
+# Disconnect is asked of the Wi-Fi device, once. Our own disconnect is no problem.
+step:disc_log . [0].DbusCall.method = "Disconnect"
+step:disc_log . [0].DbusCall.path = "/org/freedesktop/NetworkManager/Devices/1"
+step:disc_log . [1] = absent
+step:disc_tree #network-state-Cafe . = absent
+step:disc_tree #network-problem . = absent
+step:disc_tree #network-line-Cafe . = absent
+
+# Forget: the first click asks, and nothing is deleted; the second deletes the one saved connection of Cafe, once.
+step:forget1_log . [0] = absent
+step:forget1_tree #network-forget-Cafe-label props.text = "Sure?"
+step:forget_log . [0].DbusCall.method = "Delete"
+step:forget_log . [0].DbusCall.path = "/org/freedesktop/NetworkManager/Settings/2"
+step:forget_log . [1] = absent
+# Cafe is no saved network any more: it is an unknown network, nothing at its right and no "...".
+step:forget_tree #network-state-Cafe . = absent
+step:forget_tree #network-more-Cafe . = absent
+
+# The VPN on: one activation of its saved connection on no device, joining, then on.
+step:vpn_log . [1].DbusCall.method = "ActivateConnection"
+step:vpn_log . [1].DbusCall.args[0].Path = "/org/freedesktop/NetworkManager/Settings/3"
+step:vpn_log . [1].DbusCall.args[1].Path = "/"
+step:vpn_log . [2] = absent
+step:vpn_joining_tree #vpn-state-Work props.text = "Joining"
+step:vpn_on_tree #vpn-state-Work props.text = "On"
+
+# The VPN off: its active connection is deactivated.
+step:deact_log . [0].DbusCall.method = "DeactivateConnection"
+step:deact_log . [0].DbusCall.args[0].Path = "/org/freedesktop/NetworkManager/ActiveConnection/3"
+step:vpn_off_tree #vpn-state-Work props.text = "Off"
+
+# A VPN that fails with reason 9: its text is under its row, in the urgent colour.
+step:vpn_fail_tree #vpn-state-Work props.text = "Off"
+step:vpn_fail_tree #network-problem props.text = "needs a password, which cannot be asked for here"
+step:vpn_fail_tree #network-problem props.color = "#f38ba8ff"
+
+# Our next action takes the text away. The VPN is ended elsewhere (reason 2, the user): no text, and it is off.
+step:vpn_else_tree #network-problem . = absent
+step:vpn_else_tree #vpn-state-Work props.text = "Off"
+
+# NetworkManager stops while the page is open: the page goes back to the tiles, and the tiles and the button go with it.
+step:stop_tree #control-page-network . = absent
+step:stop_tree #control-wifi . = absent
+step:stop_bar #network-button . = absent
+step:stop_tree #control bounds.w = 340
+
+# NetworkManager starts again: the Wi-Fi tile is back, not connected, and the button shows the link as offline.
+step:start_tree #control-wifi-detail props.text = "Not connected"
+step:start_bar #network-symbol props.paint[0].Shader.params.slash = 1
+step:start_bar #network-symbol props.paint[0].Shader.params.bars = 0
+
+# The arrow of the Wi-Fi tile opens the page: the rows are read again, with the VPN.
+step:net_page_tree #control-page-network bounds.w = 316
+step:net_page_tree #network-row-Home bounds.h = 26
+step:net_page_tree #network-state-Home . = absent
+step:net_page_tree #network-state-Cafe . = absent
+step:net_page_tree #vpn-state-Work props.text = "Off"
+
+# Review point 1: a network that is not saved and not an enterprise one says nothing at its right: Neighbour has no state text,
+# Office (enterprise, not saved) says nothing either, since it can be joined (#327), and Cafe after its forget (not saved, open) says nothing.
+step:opened #network-state-Neighbour . = absent
+step:opened #network-state-Office . = absent
+step:net_page_tree #network-state-Cafe . = absent
+# Review point 4: the "..." of Home (known, not connected) opens its line and connects nothing: no ActivateConnection is added.
+step:before_more_home_log . [4] = absent
+step:more_home_log . [4] = absent
+step:more_home_tree #network-forget-Home-label props.text = "Forget"
+step:more_home_tree #network-disconnect-Home . = absent
+# Review point 5: Tab goes over the rows, the VPN, the back button, the switch and the "..." of Home, in the tree's order.
+step:tab_1_tree #network-row-Cafe focused = true
+step:tab_2_tree #network-row-Office focused = true
+step:tab_3_tree #vpn-row-Work focused = true
+step:tab_hidden_name_tree #network-hidden-name focused = true
+step:tab_hidden_password_tree #network-hidden-password focused = true
+step:tab_hidden_connect_tree #network-hidden-connect focused = true
+step:tab_path_tree #network-vpn-path focused = true
+step:tab_import_tree #network-vpn-import-button focused = true
+step:tab_4_tree #control-back focused = true
+step:tab_5_tree #network-switch focused = true
+step:tab_6_tree #network-row-Home focused = true
+step:tab_7_tree #network-more-Home focused = true
+# Review point 5: Return on the focused row of Home connects it: one ActivateConnection more, for Home (its saved connection).
+step:return_log . [4].DbusCall.method = "ActivateConnection"
+step:return_log . [5] = absent
+# Review point 3: the device fails with 53 and the row of Home is gone: its problem is shown at the end of the page, as "{name}: {text}".
+step:orphan_tree #network-row-Home . = absent
+step:orphan_tree #network-orphan props.text = "Home: the network is not in range"

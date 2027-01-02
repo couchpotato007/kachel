@@ -1,0 +1,7 @@
+# `~/pictures/a.png` is the file `disk/home/user/pictures/a.png`: the computed `Image` is `ready` and the source has its scheme.
+step:rest #image props.paint[0].Image.state = "ready"
+step:rest #scheme props.text = "#65558f #cfbdfe"
+# `~/pictures/none.png` is not in the fake: the `Image` fails with no size, and the source is an `Err` with the reason.
+step:rest #gone props.paint[0].Image.state = "failed"
+step:rest #gone props.paint[0].Image.size = absent
+step:rest #missing props.text = "err: the file is missing"

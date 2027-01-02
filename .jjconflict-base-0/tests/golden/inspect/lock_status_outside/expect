@@ -1,0 +1,3 @@
+# The refusal names the command that makes a lock (E0518).
+step:status . error.message = "lock.status: this program does not run as a lock (use `kachel lock`)"
+step:status . error.data.code = "E0518"

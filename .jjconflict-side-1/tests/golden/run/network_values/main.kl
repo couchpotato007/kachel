@@ -1,0 +1,122 @@
+-- The values of `kachel/network` on a fake NetworkManager (`dbus.json`): every adapter with its status (a wired one that is
+-- unplugged too, a bridge that is not listed), the link, the Wi-Fi networks around each Wi-Fi adapter (the strongest access
+-- point of each name, the saved one with its state), the saved VPN, and the details of an adapter, which are `None` for an
+-- idle, an unplugged and an unknown adapter and for one that is not listed. Nothing is read before `start`. The events of the
+-- file change the strength of an access point and the address of the Wi-Fi adapter, and unplug the cable: the values follow.
+import "kachel/network"
+import "std/option"
+import "std/str"
+import "std/time"
+
+fn status_text(s: network.AdapterStatus): string
+  match s
+    network.Unmanaged => "unmanaged"
+    network.Unavailable => "unavailable"
+    network.Idle => "idle"
+    network.Connecting => "connecting"
+    network.Connected => "connected"
+  end
+end
+
+fn link_text(l: Option[network.Link]): string
+  match l
+    Some(network.Cable) => "cable"
+    Some(network.Wifi(w)) => "wifi {w.name} {w.bars}"
+    Some(network.Joining(name)) => "joining {name}"
+    Some(network.Offline) => "offline"
+    None => "no network manager"
+  end
+end
+
+fn int_text(v: Option[int]): string
+  match v
+    Some(n) => "{n}"
+    None => "none"
+  end
+end
+
+fn text_or_none(v: Option[string]): string
+  match v
+    Some(t) => t
+    None => "none"
+  end
+end
+
+fn flags_text(n: network.Network): string
+  let secured = if n.secured then "secured" else "open" end
+  let known = if n.known then "known" else "new" end
+  let live = if n.connected then "connected" elseif n.joining then "joining" else "idle" end
+  "{n.name} bars {n.bars} {secured} {known} {live}"
+end
+
+fn show_adapters(xs: [network.Adapter], i: int)
+  if i < len(xs) then
+    let a = xs[i]
+    let kind = if a.wifi then "wifi" else "wired" end
+    print("adapter {a.name} {kind} {status_text(a.status)} connection [{a.connection}]")
+    show_adapters(xs, i + 1)
+  end
+end
+
+fn show_networks(xs: [network.Network], i: int)
+  if i < len(xs) then
+    print("network {flags_text(xs[i])}")
+    show_networks(xs, i + 1)
+  end
+end
+
+fn show_vpns(xs: [network.Vpn], i: int)
+  if i < len(xs) then
+    let onoff = if xs[i].on then "on" else "off" end
+    print("vpn {xs[i].name} {onoff}")
+    show_vpns(xs, i + 1)
+  end
+end
+
+fn show_details(id: string)
+  match network.details(id)
+    Some(d) => show_some(id, d)
+    None => print("details {id} none")
+  end
+end
+
+fn show_some(id: string, d: network.Details)
+  let addresses = str.join(d.addresses, ", ")
+  let gateways = str.join(d.gateways, ", ")
+  let dns = str.join(d.dns, ", ")
+  print("details {id} addresses [{addresses}] gateways [{gateways}] dns [{dns}]")
+  print("details {id} speed {int_text(d.speed)} signal {int_text(d.signal)} band {text_or_none(d.band)} hardware {d.hardware}")
+end
+
+fn values()
+  print("available {network.available()} wifi {network.has_wifi()} on {network.wifi_on()} blocked {network.wifi_blocked()}")
+  print("link {link_text(network.link())}")
+  show_adapters(network.adapters(), 0)
+  show_networks(network.networks_on("/org/freedesktop/NetworkManager/Devices/1"), 0)
+  show_networks(network.networks_on("/org/freedesktop/NetworkManager/Devices/2"), 0)
+  show_networks(network.networks_on("/org/freedesktop/NetworkManager/Devices/3"), 0)
+  show_vpns(network.vpns(), 0)
+  show_details("/org/freedesktop/NetworkManager/Devices/1")
+  show_details("/org/freedesktop/NetworkManager/Devices/2")
+  show_details("/org/freedesktop/NetworkManager/Devices/3")
+  show_details("/org/freedesktop/NetworkManager/Devices/4")
+  show_details("/org/freedesktop/NetworkManager/Devices/5")
+  show_details("/org/freedesktop/NetworkManager/Devices/9")
+end
+
+fn first()
+  print("at 200 ms")
+  values()
+end
+
+fn later()
+  print("at 700 ms")
+  values()
+end
+
+pub fn main()
+  print("before start available {network.available()} adapters {len(network.adapters())} networks {len(network.networks())}")
+  network.start()
+  time.after(200ms, fn() first() end)
+  time.after(700ms, fn() later() end)
+end

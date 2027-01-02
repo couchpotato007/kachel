@@ -1,0 +1,5 @@
+# --backend=both: the JIT and the interpreter agree, so the case succeeds. The component prints 2 on stderr (the stderr
+# file) and draws the Text "hi" in the 100x20 scene; the scene is written.
+out.json . size = {"w": 100, "h": 20}
+out.json #hi props.text = "hi"
+out.json #hi bounds = {"x": 0, "y": 0, "w": 100, "h": 20}

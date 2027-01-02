@@ -1,0 +1,43 @@
+# The profile of the wired connection `Cable` is read (#325, ADR 0121): its access is `may change` (its one permission is
+# `own`, and `own` is `yes`), and every step of the list is one save of it from the profile as it was read.
+stdout . [0].view.access = "may change"
+stdout . [0].view.kind = "802-3-ethernet"
+# Each save is accepted: the profile is checked and written as a whole, and nothing else of it is lost.
+stdout . [0].outcome = "ok"
+stdout . [1].outcome = "ok"
+stdout . [2].outcome = "ok"
+stdout . [3].outcome = "ok"
+stdout . [4].outcome = "ok"
+stdout . [5].outcome = "ok"
+stdout . [6].outcome = "ok"
+stdout . [7].outcome = "ok"
+stdout . [8].outcome = "ok"
+stdout . [9].outcome = "ok"
+stdout . [10].outcome = "ok"
+stdout . [11].outcome = "ok"
+# IPv4 address: the address is changed, the gateway and the rest of IPv4 stay (the old address of the read is not in the save).
+stdout . [0].view.ipv4.addresses = ["192.168.1.6/24"]
+stdout . [0].view.ipv4.gateway = "192.168.1.1"
+stdout . [0].view.ipv4.dns = ["1.1.1.1"]
+# IPv4 gateway, DNS servers (a name after # is kept), search domains (a leading ~ is kept), and a route with its metric.
+stdout . [1].view.ipv4.gateway = "192.168.1.254"
+stdout . [1].view.ipv4.addresses = ["192.168.1.5/24"]
+stdout . [2].view.ipv4.dns = ["9.9.9.9", "8.8.8.8#dns.example"]
+stdout . [3].view.ipv4.search = ["corp.example", "~lab.example"]
+stdout . [4].view.ipv4.routes = ["172.16.0.0/12 via 192.168.1.1 metric 200"]
+# The MTU of an Ethernet connection; 0 is automatic again.
+stdout . [5].view.mtu = 1300
+stdout . [11].view.mtu = 0
+# IPv6 was automatic and empty: a manual address, then a gateway that needs it, DNS, search domains and a direct route.
+stdout . [6].view.ipv6.method = "manual"
+stdout . [6].view.ipv6.addresses = ["fd00::5/64"]
+stdout . [7].view.ipv6.gateway = "fd00::1"
+stdout . [8].view.ipv6.dns = ["fd00::53"]
+stdout . [9].view.ipv6.search = ["corp.example"]
+stdout . [10].view.ipv6.routes = ["fd10::/48 via none metric auto"]
+stdout . [11].view.ipv6.method = "auto"
+# The last read shows the profile as NetworkManager has it: the fake applies no `Update`, so the first read comes back.
+stdout . [12].view.mtu = 1500
+stdout . [12].view.ipv4.addresses = ["192.168.1.5/24"]
+stdout . [12].view.ipv4.gateway = "192.168.1.1"
+stdout . [12].view.ipv6.method = "auto"

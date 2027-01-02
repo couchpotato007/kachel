@@ -1,0 +1,18 @@
+import "kachel/shell"
+import "kachel/palette" as p
+
+-- Waiting (ADR 0067, 0070): `wait` answers once nothing moves, and an idle shell draws no frame. A hover runs a
+-- colour transition; a second Text is still and draws nothing while time passes.
+component Bar({output})
+  Row { padding = 4px, gap = 4px,
+    Text {
+      id = "fade", text = "fade", padding = 8px, paint = [Fill(p.slate_700)] ~ EaseOut(300ms),
+      hover = { paint = [Fill(p.sky_500)] },
+    },
+    Text { id = "still", text = "idle", padding = 8px, paint = [Fill(p.slate_700)] },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {output = "HEADLESS-1"})
+end

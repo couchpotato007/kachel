@@ -1,0 +1,130 @@
+--- The idle stages of the shell: the screen dims, the session locks, the screens go off and the computer suspends, each
+--- after a time of its own on mains and on battery (settings: `power` page). The stages are decided by `rules.kl` from the
+--- idle sources of `kachel/idle`, the power supply, the settings, the user's "keep awake" and the programs that hold the
+--- machine awake. Nothing runs while the user is active, and a timer runs only while a stage is due or a glide goes on.
+
+import "kachel/brightness"
+import "kachel/calls"
+import "kachel/idle" as sense
+import "kachel/lock"
+import "kachel/niri"
+import "kachel/power"
+import "kachel/shell"
+import "std/array"
+import "std/time"
+import "theme"
+
+--- Whether the user keeps the computer awake: the dim, the screens and the suspend wait. Set by the control center and by
+--- `kachel call idle awake on|off|toggle`. It is not kept from one run to the next.
+pub state awake = false
+
+--- Whether the power supply has been the same for 30 s: a suspend waits for it after a change.
+state settled = true
+state settle_gen = 0
+
+--- The displays of the computer, as `kachel/brightness` lists them.
+pub derived displays_now = brightness.displays()
+
+--- Whether the idle time of each stage is over, from the times in use now.
+derived passed_now: Passed = passed_of()
+
+--- The situation that holds the stages back.
+derived situation_now: Situation = {awake = awake, blocked = blocked(), can_suspend = power.can(power.Suspend), settled = settled}
+
+--- The stages that are due now.
+pub derived dues: Dues = due(passed_now, situation_now)
+
+--- Whether the time of a stage is over. A time of "never" is not read at all.
+fn passes(m: int): bool
+  if m == 0 then false else sense.longer_than(ms(m * 60000)) end
+end
+
+fn passed_of(): Passed
+  let t = times_in_use(plan_now, power.on_battery())
+  {dim = passes(t.dim), lock = passes(t.lock), screens = passes(t.screens), suspend = passes(t.suspend)}
+end
+
+--- Whether a program holds the machine awake: a block of logind that keeps the idle state (`systemd-inhibit --what=idle`).
+fn blocked(): bool
+  len(array.filter(power.blockers(), fn(b) array.contains(b.what, "idle") end)) > 0
+end
+
+--- The names of the programs that keep the machine awake, for the page.
+pub fn kept_awake(): [string]
+  array.map(array.filter(power.blockers(), fn(b) array.contains(b.what, "idle") end), fn(b) "{b.who}: {b.why}" end)
+end
+
+--- The idle time after which the blockers are asked, which is before the first stage, while the user is still idle.
+fn watch_wanted(): bool
+  match watch_after(times_in_use(plan_now, power.on_battery()))
+    Some(s) => sense.longer_than(ms(s * 1000))
+    None => false
+  end
+end
+
+--- A change of the power supply: a suspend waits 30 s after it, so that a plug pulled by accident does not suspend at once.
+fn settle()
+  settle_gen += 1
+  settled = false
+  let g = settle_gen
+  time.after(theme.idle_settle, fn()
+    if g == settle_gen then settled = true end
+  end)
+end
+
+fn suspended(r: Result[(), power.Problem])
+  match r
+    Ok(_) => ()
+    Err(p) => print("idle: suspend: {p.text}")
+  end
+end
+
+fn suspend()
+  power.run(power.Suspend, suspended)
+end
+
+fn lock_now()
+  lock.start("lock")
+end
+
+fn screens_off()
+  niri.power_off_monitors()
+end
+
+--- `kachel call idle awake on|off|toggle`.
+fn awake_call(mode: string): Result[(), string]
+  match mode
+    "on" => do
+      awake = true
+      Ok(())
+    end
+    "off" => do
+      awake = false
+      Ok(())
+    end
+    "toggle" => do
+      awake = not awake
+      Ok(())
+    end
+    _ => Err("awake takes on, off or toggle, not \"{mode}\"")
+  end
+end
+
+--- Turns the keep awake of the user on or off. The control center's tile calls it.
+pub fn toggle_awake()
+  awake = not awake
+end
+
+--- Starts the idle stages: the settings and the dim record of a stopped run, the handlers of the stages, and the calls.
+--- Call it in `main`, after the settings of the shell.
+pub fn start()
+  start_plan()
+  restore_record()
+  shell.on_change(fn() dues.dim end, fn(on) if on then dim_start() else dim_restore() end end)
+  shell.on_change(fn() dues.lock end, fn(on) if on then lock_now() end end)
+  shell.on_change(fn() dues.screens end, fn(on) if on then screens_off() end end)
+  shell.on_change(fn() dues.suspend end, fn(on) if on then suspend() end end)
+  shell.on_change(fn() watch_wanted() end, fn(on) power.watch_blockers(on) end)
+  shell.on_change(fn() power.on_battery() end, fn(_) settle() end)
+  calls.offer("idle", "awake", awake_call)
+end

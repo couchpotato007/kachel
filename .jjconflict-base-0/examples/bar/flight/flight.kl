@@ -1,0 +1,220 @@
+import "kachel/bluetooth"
+import "kachel/network"
+import "std/array"
+import "std/fs"
+import "std/json"
+import "std/option"
+
+-- Flight mode of the sample bar (#331, ADR 0121): Wi-Fi and Bluetooth go off together, and what was on comes back on leaving.
+-- It is program code over `kachel/network` and `kachel/bluetooth`: the package remembers in a file what was on, so that a
+-- restart of the shell brings it back too. Nothing is sent at the start: NetworkManager and BlueZ keep their own state.
+
+-- Flight mode: whether it is on, whether Wi-Fi was on when it began, and the ids of the Bluetooth adapters that were on.
+pub type Record = {on: bool, wifi: bool, bluetooth: [string]}
+
+--- The file of the record.
+pub let file = "{fs.state_dir()}/kachel-bar/flight.json"
+
+-- The record with flight mode off and nothing remembered.
+let none: Record = {on = false, wifi = false, bluetooth = []}
+
+-- Read before the first frame, so the tile shows the mode of the last run.
+let remembered: Record = recall(fs.read(file))
+
+--- The record as it is: read from the file at the start, then kept by the changes of `set`.
+pub state record: Record = remembered
+-- The calls of the last `set`: how many were sent, how many are not answered yet, how many were refused.
+state sent: int = 0
+state pending: int = 0
+state refused: int = 0
+
+--- Called by `main`: a reload drops the callbacks of calls that are under way, so none is waited for any more.
+pub fn start()
+  pending = 0
+end
+
+--- Whether the radios are being switched: some call of the last `set` is not answered yet.
+pub fn busy(): bool
+  pending > 0
+end
+
+--- Whether flight mode is on.
+pub fn on(): bool
+  record.on
+end
+
+--- Switches flight mode on or off; nothing is sent when it already is so. While it is `busy` nothing is sent either: what the
+--- services say about the radios is not true yet, and a radio would stay off or come on at the wrong time. `failed` gets the
+--- text of each switch that is refused. Flight mode on switches Wi-Fi off when it is on and every Bluetooth adapter that is on.
+--- When all of those were refused, nothing was switched off, and flight mode is off again.
+pub fn set(on: bool, failed: fn(string) -> ())
+  if on != record.on and not busy() then
+    if on then
+      record = {on = true, wifi = network.wifi_on(), bluetooth = on_ids(bluetooth.adapters())}
+      remember()
+      switch(false, record.wifi, record.bluetooth, failed)
+    else
+      record = {on = false, wifi = record.wifi, bluetooth = record.bluetooth}
+      remember()
+      switch(true, record.wifi and not network.wifi_on(), to_switch_on(record.bluetooth, bluetooth.adapters()), failed)
+    end
+  end
+end
+
+--- Sends the switches to `to`: Wi-Fi when `wifi`, and the adapters `ids`. They are counted before the first call.
+fn switch(to: bool, wifi: bool, ids: [string], failed: fn(string) -> ())
+  sent = len(ids) + if wifi then 1 else 0 end
+  pending = sent
+  refused = 0
+  if wifi then
+    network.set_wifi(to, fn(r) answered(failed, network_text(r)) end)
+  end
+  for id in ids do
+    bluetooth.set_on(id, to, fn(r) answered(failed, bluetooth_text(r)) end)
+  end
+end
+
+--- One switch is answered: a refusal is reported. When every switch-off was refused, flight mode is off again.
+fn answered(failed: fn(string) -> (), r: Result[(), string])
+  pending = pending - 1
+  if is_refused(r) then
+    refused = refused + 1
+    failed(refusal_text(r))
+  end
+  if pending == 0 and refused == sent and record.on then
+    record = none
+    remember()
+  end
+end
+
+fn is_refused(r: Result[(), string]): bool
+  match r
+    Ok(_) => false
+    Err(_) => true
+  end
+end
+
+fn refusal_text(r: Result[(), string]): string
+  match r
+    Ok(_) => ""
+    Err(text) => text
+  end
+end
+
+fn network_text(r: Result[(), network.Problem]): Result[(), string]
+  match r
+    Ok(_) => Ok(())
+    Err(p) => Err(p.text)
+  end
+end
+
+fn bluetooth_text(r: Result[(), bluetooth.Problem]): Result[(), string]
+  match r
+    Ok(_) => Ok(())
+    Err(p) => Err(p.text)
+  end
+end
+
+--- The adapters that were on and are off now: the ones that flight mode switches on. An adapter that is gone is left out.
+pub fn to_switch_on(remembered_ids: [string], adapters: [bluetooth.Adapter]): [string]
+  array.filter(remembered_ids, fn(id) array.any(adapters, fn(a) a.id == id and not a.on end) end)
+end
+
+--- The ids of the adapters that are on.
+pub fn on_ids(adapters: [bluetooth.Adapter]): [string]
+  array.map(array.filter(adapters, fn(a) a.on end), fn(a) a.id end)
+end
+
+--- The connected devices of the adapters `ids` that switching them off would cut: a keyboard, a mouse or a tablet. A gamepad, a
+--- headset or a device that is not connected does not count (ADR 0122, point 5).
+pub fn cutting(devices: [bluetooth.Device], ids: [string]): [bluetooth.Device]
+  array.filter(devices, fn(d) d.connected and array.contains(ids, d.adapter) and input_kind(d.kind) end)
+end
+
+fn input_kind(kind: string): bool
+  kind == "keyboard" or kind == "mouse" or kind == "tablet"
+end
+
+--- The record of a text of the file. A missing or broken text gives flight mode off; a broken one is printed.
+pub fn recall(text: Result[string, string]): Record
+  match text
+    Ok(text) => decoded(text)
+    Err(_) => none
+  end
+end
+
+fn decoded(text: string): Record
+  let r: Result[Record, string] = json.decode(text)
+  match r
+    Ok(r) => r
+    Err(why) => forget(why)
+  end
+end
+
+fn forget(why: string): Record
+  print("flight: the file of flight mode is not used: {why}")
+  none
+end
+
+--- Writes the record to the file.
+fn remember()
+  fs.write(file, json.encode(record), written)
+end
+
+fn written(r: Result[(), string])
+  match r
+    Ok(_) => ()
+    Err(why) => print("flight: flight mode is not remembered: {why}")
+  end
+end
+
+-- A Bluetooth adapter for the tests: its id and whether it is on.
+fn adapter(id: string, on: bool): bluetooth.Adapter
+  { id = id, name = id, on = on, blocked = false, searching = false, visible = false }
+end
+
+-- A Bluetooth device for the tests: its adapter, its kind and whether it is connected.
+fn device(adapter: string, name: string, kind: string, connected: bool): bluetooth.Device
+  { id = "{adapter}/{name}", adapter = adapter, name = name, icon = "", kind = kind, address = "", known = true,
+    connected = connected, trusted = false, blocked = false, busy = false, battery = None, signal = None }
+end
+
+test "flight mode is remembered by the adapters that are on and are off now"
+  let adapters = [adapter("hci0", false), adapter("hci1", true), adapter("hci2", false)]
+  assert(to_switch_on(["hci0", "hci1"], adapters) == ["hci0"])
+  assert(to_switch_on(["hci1"], adapters) == [])
+  assert(to_switch_on([], adapters) == [])
+end
+
+test "an adapter that is gone is not switched on"
+  assert(to_switch_on(["hci9"], [adapter("hci0", false)]) == [])
+end
+
+test "the adapters that are on are listed, the others not"
+  assert(on_ids([adapter("hci0", false), adapter("hci1", true)]) == ["hci1"])
+end
+
+test "a keyboard, a mouse and a tablet count, a gamepad and a headset do not"
+  let devs = [device("hci0", "Keys", "keyboard", true), device("hci0", "Pad", "gamepad", true),
+    device("hci0", "Phones", "headset", true), device("hci1", "Pen", "tablet", true), device("hci0", "Rat", "mouse", true)]
+  let cut = cutting(devs, ["hci0", "hci1"])
+  assert(array.map(cut, fn(d) d.name end) == ["Keys", "Pen", "Rat"])
+end
+
+test "a device that is not connected, or under an adapter that is not on, is not cut"
+  let devs = [device("hci0", "Keys", "keyboard", false), device("hci1", "Rat", "mouse", true)]
+  assert(cutting(devs, ["hci0"]) == [])
+end
+
+test "a missing file gives flight mode off"
+  assert(recall(Err("no such file")) == none)
+end
+
+test "a broken text gives flight mode off"
+  assert(recall(Ok("this is not json")) == none)
+end
+
+test "a text of the record is read back"
+  let text = json.encode({on = true, wifi = true, bluetooth = ["/org/bluez/hci0"]})
+  assert(recall(Ok(text)) == {on = true, wifi = true, bluetooth = ["/org/bluez/hci0"]})
+end

@@ -1,0 +1,6 @@
+components.kl:4:22: error[E0341]: `Vec2` has no component `z`
+  label at 4:22: the components of `Vec2` are `x`, `y`; a swizzle repeats or reorders them, of 1 to 4 letters
+components.kl:5:24: error[E0341]: `Vec2` has no component `a`
+  label at 5:24: the components of `Vec2` are `x`, `y`; a swizzle repeats or reorders them, of 1 to 4 letters
+components.kl:6:25: error[E0341]: `Vec2` has no component `z`
+  label at 6:25: the components of `Vec2` are `x`, `y`; a swizzle repeats or reorders them, of 1 to 4 letters

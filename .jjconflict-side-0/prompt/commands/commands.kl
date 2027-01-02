@@ -1,0 +1,90 @@
+--- The commands of the shell: `>` narrows the field to them, or a plain query finds them from two letters on. One table, to
+--- which each part adds its own entries. An entry has its words ("volume up"), a note, and a function that runs it with its argument; an entry with choices is
+--- listed once for each of them ("settings themes"). A command that loses work does not run from here: it opens the session
+--- menu, which asks. `main` hands the table to the launcher.
+
+import "bar"
+import "overview"
+import "clipboard"
+import "launcher"
+import "media"
+import "kachel/network"
+import "osd"
+import "panels"
+import "session"
+import "screenshot"
+import "settings"
+import "std/str"
+import "theme"
+import "themes"
+
+--- The session menu, opened on the focused monitor: it is where a command that loses work asks first.
+fn open_session_menu(): Result[(), string]
+  match panels.focused_output()
+    Some(o) => do
+      session.toggle(o)
+      Ok(())
+    end
+    None => Ok(())
+  end
+end
+
+--- The number of a workspace, from its choice.
+fn workspace(arg: string): Result[(), string]
+  match str.parse_int(arg)
+    Some(n) => bar.focus(n)
+    None => Err("not a workspace: {arg}")
+  end
+end
+
+--- Runs a synchronous command with the same completion callback as an asynchronous command.
+fn sync(f: fn(string) -> Result[(), string]): fn(string, fn(Result[(), string]) -> ()) -> ()
+  fn(arg: string, reply: fn(Result[(), string]) -> ())
+    reply(f(arg))
+  end
+end
+
+--- Switches the Wi-Fi radio, and reports NetworkManager's answer to the launcher.
+fn wifi(arg: string, reply: fn(Result[(), string]) -> ())
+  network.set_wifi(arg == "on", fn(r)
+    match r
+      Ok(_) => reply(Ok(()))
+      Err(problem) => reply(Err(problem.text))
+    end
+  end)
+end
+
+--- The table of the commands. A part adds its commands here, in the order of the list.
+pub derived table: [launcher.Command] = [
+  {words = "volume up", note = "volume", choices = [], run = sync(fn(a: string) osd.volume_up() end)},
+  {words = "volume down", note = "volume", choices = [], run = sync(fn(a: string) osd.volume_down() end)},
+  {words = "volume mute", note = "volume", choices = [], run = sync(fn(a: string) osd.volume_mute() end)},
+  {words = "brightness up", note = "brightness", choices = [], run = sync(fn(a: string) osd.brightness_up() end)},
+  {words = "brightness down", note = "brightness", choices = [], run = sync(fn(a: string) osd.brightness_down() end)},
+  {words = "workspace", note = "workspaces", choices = ["1", "2", "3", "4", "5", "6", "7", "8", "9"], run = sync(workspace)},
+  {words = "workspace next", note = "workspaces", choices = [], run = sync(fn(a: string) bar.next() end)},
+  {words = "workspace previous", note = "workspaces", choices = [], run = sync(fn(a: string) bar.previous() end)},
+  {words = "load", note = "system load", choices = [], run = sync(fn(a: string) panels.open_load() end)},
+  {words = "panel", note = "panels", choices = ["control", "calendar", "media", "load"],
+    run = sync(fn(a: string) panels.toggle_focused(a) end)},
+  {words = "panel close", note = "panels", choices = [], run = sync(fn(a: string) do panels.close() Ok(()) end end)},
+  {words = "clipboard", note = "clipboard history", choices = [], run = sync(fn(a: string) clipboard.toggle_focused() end)},
+  {words = "overview", note = "workspaces and windows", choices = [], run = sync(fn(a: string) do overview.toggle_focused() Ok(()) end end)},
+  {words = "media play-pause", note = "media", choices = [], run = sync(fn(a: string) media.play_pause() end)},
+  {words = "media next", note = "media", choices = [], run = sync(fn(a: string) media.next() end)},
+  {words = "media previous", note = "media", choices = [], run = sync(fn(a: string) media.previous() end)},
+  {words = "session menu", note = "session", choices = [], run = sync(fn(a: string) open_session_menu() end)},
+  {words = "power off", note = "opens the session menu", choices = [], run = sync(fn(a: string) open_session_menu() end)},
+  {words = "restart", note = "opens the session menu", choices = [], run = sync(fn(a: string) open_session_menu() end)},
+  {words = "suspend", note = "opens the session menu", choices = [], run = sync(fn(a: string) open_session_menu() end)},
+  {words = "settings", note = "settings page", choices = ["look", "themes", "about"],
+    run = sync(fn(a: string) settings.open_page(a) end)},
+  {words = "theme", note = "theme", choices = theme.families, run = sync(fn(a: string) themes.set_theme(a) end)},
+  {words = "theme mode", note = "theme", choices = ["light", "dark", "toggle"], run = sync(fn(a: string) themes.set_mode(a) end)},
+  {words = "theme reset", note = "theme", choices = [], run = sync(fn(a: string) themes.reset() end)},
+  {words = "wifi", note = "network", choices = ["on", "off"], run = wifi},
+  {words = "screenshot", note = "screenshot menu", choices = [], run = sync(fn(a: string) screenshot.open_call() end)},
+  {words = "screenshot region", note = "screenshot", choices = [], run = sync(fn(a: string) screenshot.shot_call(screenshot.Region) end)},
+  {words = "screenshot window", note = "screenshot", choices = [], run = sync(fn(a: string) screenshot.shot_call(screenshot.Window) end)},
+  {words = "screenshot monitor", note = "screenshot", choices = [], run = sync(fn(a: string) screenshot.shot_call(screenshot.Monitor) end)},
+]

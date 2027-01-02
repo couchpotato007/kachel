@@ -1,0 +1,380 @@
+--- The media part of the shell: the players of the session, the one that the shell shows, the texts of its track, and the
+--- actions that go back to it. The bar shows the module (`media/label.kl`) and the panel the content (`media/panel.kl`); the
+--- panel's entry is in `panels/media.kl`. The service picks the player that comes first (`kachel/media`); this part changes
+--- that pick only when the user has chosen a player.
+
+import "kachel/media" as mpris
+import "parts"
+import "std/array"
+import "std/math"
+import "std/option"
+
+--- The player that the user chose, by its bus name; "" when none is chosen. It stays the shown one while it is listed.
+pub state chosen: string = ""
+
+--- The item of the panel that has the focus: 0 to 2 the buttons (previous, play or pause, next), 3 the place, and from 4
+--- on the rows of the players.
+pub state focus: int = 0
+
+--- The pure rules: the choice of the player, the texts, the clock text, the place and the focus.
+
+--- The player that is shown: `chosen` while it is listed, else `current` while it is listed, else the first listed one.
+--- An empty id stands for none.
+pub fn pick(ids: [string], chosen: string, current: string): string
+  if array.contains(ids, chosen) then
+    chosen
+  else
+    if array.contains(ids, current) then current else option.unwrap_or(array.first(ids), "") end
+  end
+end
+
+--- The text of a player: its title, or its name when it has no title, then the artist after " · " when there is one.
+pub fn label(name: string, title: string, artist: string): string
+  let head = if title == "" then name else title end
+  if artist == "" then head else "{head} · {artist}" end
+end
+
+--- A number of two digits, with a zero in front of a single digit.
+fn two(n: int): string
+  if n < 10 then "0{n}" else "{n}" end
+end
+
+--- A time of the track as `m:ss`, or `h:mm:ss` from an hour on.
+pub fn clock_text(ms: int): string
+  let secs = max(ms, 0) / 1000
+  let h = secs / 3600
+  let m = (secs / 60) % 60
+  if h > 0 then "{h}:{two(m)}:{two(secs % 60)}" else "{m}:{two(secs % 60)}" end
+end
+
+--- The place of the track as a share of its length, from 0 to 1; 0 when the length is unknown.
+pub fn fraction(pos: int, length: int): float
+  if length <= 0 then 0.0 else math.clamp(float(pos) / float(length), 0.0, 1.0) end
+end
+
+--- The place in milliseconds that a share of the slider gives.
+pub fn place_of(share: float, length: int): int
+  int(share * float(length) + 0.5)
+end
+
+--- The place moved by `by` milliseconds, kept between 0 and the length.
+pub fn jump(pos: int, length: int, by: int): int
+  math.clamp(pos + by, 0, length)
+end
+
+--- The item that the focus moves to by `by`, among the buttons, the place and the rows. The place is skipped when the track
+--- has no length: a live stream shows no slider.
+pub fn step_item(at: int, by: int, count: int, has_slider: bool): int
+  let to = parts.step(at, count, by)
+  if to == 3 and not has_slider then
+    if by < 0 then 2 else if count > 4 then 4 else 2 end end
+  else
+    to
+  end
+end
+
+--- The rows of the list that the panel shows at a time; a longer list shows the rows around the focused one.
+pub let rows_shown = 3
+
+--- The first row of the window of `size` rows that holds the row `row` (-1 for none) of `count` rows: centred on it, and
+--- kept inside the list. The list's own scroll cannot follow the focus, so the window is the scroll.
+pub fn window_start(row: int, count: int, size: int): int
+  if row < 0 or count <= size then 0 else math.clamp(row - size / 2, 0, count - size) end
+end
+
+test "the window of the list is centred on the focused row and kept inside the list"
+  assert(window_start(-1, 8, 3) == 0)
+  assert(window_start(0, 8, 3) == 0)
+  assert(window_start(5, 8, 3) == 4)
+  assert(window_start(7, 8, 3) == 5)
+  assert(window_start(2, 2, 3) == 0)
+end
+
+test "the chosen player is kept while it is listed"
+  assert(pick(["a", "b"], "b", "a") == "b")
+end
+
+test "without a choice, or when the choice went, the player that the service has comes next, then the first"
+  assert(pick(["a", "b"], "c", "b") == "b")
+  assert(pick(["a", "b"], "", "") == "a")
+  assert(pick(["a", "b"], "", "zz") == "a")
+  assert(pick([], "a", "") == "")
+end
+
+test "the label is the title, or the name without one, and the artist after a dot"
+  assert(label("Spotify", "Song", "Band") == "Song · Band")
+  assert(label("Spotify", "Song", "") == "Song")
+  assert(label("mpv", "", "") == "mpv")
+end
+
+test "a time is m:ss, and h:mm:ss from an hour on"
+  assert(clock_text(0) == "0:00")
+  assert(clock_text(65000) == "1:05")
+  assert(clock_text(3725000) == "1:02:05")
+  assert(clock_text(-5) == "0:00")
+end
+
+test "the place is a share of the length, and none without a length"
+  assert(fraction(50, 200) == 0.25)
+  assert(fraction(300, 200) == 1.0)
+  assert(fraction(5, 0) == 0.0)
+  assert(place_of(0.5, 200000) == 100000)
+end
+
+test "a jump of 5 s stops at the start and the end of the track"
+  assert(jump(2000, 200000, -5000) == 0)
+  assert(jump(198000, 200000, 5000) == 200000)
+  assert(jump(10000, 200000, 5000) == 15000)
+end
+
+test "the focus skips the place when the track has no length"
+  assert(step_item(2, 1, 7, true) == 3)
+  assert(step_item(2, 1, 7, false) == 4)
+  assert(step_item(0, -1, 7, true) == 0)
+  assert(step_item(6, 1, 7, true) == 6)
+  assert(step_item(4, -1, 7, false) == 2)
+end
+
+--- Whether a playback is the playing one.
+pub fn is_playing(playback: mpris.Playback): bool
+  match playback
+    mpris.Playing => true
+    _ => false
+  end
+end
+
+--- The word of a playback in a list: playing, paused or stopped.
+pub fn word_of(playback: mpris.Playback): string
+  match playback
+    mpris.Playing => "playing"
+    mpris.Paused => "paused"
+    _ => "stopped"
+  end
+end
+
+test "only a playing player counts as playing, and a list says what each one does"
+  assert(is_playing(mpris.Playing))
+  assert(not is_playing(mpris.Paused))
+  assert(not is_playing(mpris.Stopped))
+  assert(word_of(mpris.Paused) == "paused")
+end
+
+--- The players of the session and the one that the shell shows: the bar and the panel follow them.
+
+fn ids_of(ps: [mpris.Player]): [string]
+  array.map(ps, fn(p) p.id end)
+end
+
+fn current_id(): string
+  match mpris.current()
+    Some(p) => p.id
+    None => ""
+  end
+end
+
+--- The bus name of the player that the shell shows, or "" when no player is listed.
+pub derived shown_id: string = pick(ids_of(mpris.players()), chosen, current_id())
+
+--- The player that the shell shows, or None when no player is listed.
+pub derived shown: Option[mpris.Player] = array.find(mpris.players(), fn(p) p.id == shown_id end)
+
+--- Whether a player is listed: the bar shows the module of the media only then.
+pub derived is_shown: bool = option.is_some(shown)
+
+--- The rows of the panel: every player when there are several, else none (one player is shown by its track alone).
+pub derived rows: [mpris.Player] = if len(mpris.players()) > 1 then mpris.players() else [] end
+
+--- Starts the players: called in `main`.
+pub fn start()
+  mpris.start()
+end
+
+--- The user chooses a player from the list of the panel.
+pub fn choose(id: string)
+  chosen = id
+end
+
+--- The panel opens: the focus starts on the first button.
+pub fn opened()
+  focus = 0
+end
+
+--- The shown player's play or pause, as a button, a middle click and the call do it.
+fn toggle_of(p: mpris.Player)
+  if p.can_toggle then mpris.toggle(p.id) end
+end
+
+--- The place of the shown player in milliseconds, 0 when it gives none.
+fn place_ms(id: string): int
+  match mpris.position(id)
+    Some(d) => int(float(d))
+    None => 0
+  end
+end
+
+--- The length of a track in milliseconds, 0 when it has none.
+pub fn length_ms(p: mpris.Player): int
+  match p.length
+    Some(d) => int(float(d))
+    None => 0
+  end
+end
+
+--- Moves the place of a player by `by` milliseconds, when it can seek.
+fn seek_by(p: mpris.Player, by: int)
+  if p.can_seek and length_ms(p) > 0 then
+    mpris.seek(p.id, ms(jump(place_ms(p.id), length_ms(p), by)))
+  end
+end
+
+--- Moves the place of the shown player to a share of its track: the slider's drag and the wheel of its track do it.
+pub fn seek_share(share: float)
+  match shown
+    Some(p) => if p.can_seek then mpris.seek(p.id, ms(place_of(share, length_ms(p)))) end
+    None => ()
+  end
+end
+
+--- Plays or pauses the shown player: `kachel call media play-pause`.
+pub fn play_pause(): Result[(), string]
+  match shown
+    Some(p) => if p.can_toggle then
+      toggle_of(p)
+      Ok(())
+    else
+      Err("{p.name} cannot play or pause")
+    end
+    None => Err("no player")
+  end
+end
+
+--- Goes to the next track of the shown player: `kachel call media next`.
+pub fn next(): Result[(), string]
+  match shown
+    Some(p) => if p.can_next then
+      mpris.next(p.id)
+      Ok(())
+    else
+      Err("{p.name} has no next track")
+    end
+    None => Err("no player")
+  end
+end
+
+--- Goes to the previous track of the shown player: `kachel call media previous`.
+pub fn previous(): Result[(), string]
+  match shown
+    Some(p) => if p.can_previous then
+      mpris.previous(p.id)
+      Ok(())
+    else
+      Err("{p.name} has no previous track")
+    end
+    None => Err("no player")
+  end
+end
+
+--- The middle click on the module: plays or pauses the shown player.
+pub fn middle()
+  match shown
+    Some(p) => toggle_of(p)
+    None => ()
+  end
+end
+
+--- Enter or Space on the focused item: a button acts, the place does nothing, a row chooses its player.
+fn press(p: mpris.Player): bool
+  if focus == 0 then
+    previous_of(p)
+    true
+  else
+    if focus == 1 then
+      toggle_of(p)
+      true
+    else
+      if focus == 2 then
+        next_of(p)
+        true
+      else
+        if focus < 4 then false else do
+          choose_at(focus - 4)
+          true
+        end end
+      end
+    end
+  end
+end
+
+--- The previous and the next track of a player, when its mark says it can go.
+fn previous_of(p: mpris.Player)
+  if p.can_previous then mpris.previous(p.id) end
+end
+
+fn next_of(p: mpris.Player)
+  if p.can_next then mpris.next(p.id) end
+end
+
+--- The first row of the list that the panel shows, for the focus on the rows.
+pub fn row_start(): int
+  window_start(focus - 4, len(rows), rows_shown)
+end
+
+--- Chooses the row `i` of the list: its player is the shown one from now on.
+pub fn choose_at(i: int)
+  match array.get(rows, i)
+    Some(p) => choose(p.id)
+    None => ()
+  end
+end
+
+--- The keys of the panel, for the item that has the focus. It answers whether the key was taken. Left and Right move the
+--- focus along the buttons, and jump 5 s while the place has the focus.
+fn command_of(p: mpris.Player, c: parts.Cmd): bool
+  let count = 4 + len(rows)
+  let has = length_ms(p) > 0
+  match c
+    parts.Prev => do
+      focus = step_item(focus, -1, count, has)
+      true
+    end
+    parts.Next => do
+      focus = step_item(focus, 1, count, has)
+      true
+    end
+    parts.First => do
+      focus = 0
+      true
+    end
+    parts.Last => do
+      focus = step_item(count - 1, 0, count, has)
+      true
+    end
+    parts.Before => side(p, -1, has)
+    parts.After => side(p, 1, has)
+    parts.Choose => press(p)
+    _ => false
+  end
+end
+
+--- Left and Right: on the buttons they move the focus, on the place they jump 5 s, on a row they do nothing.
+fn side(p: mpris.Player, by: int, has: bool): bool
+  if focus < 3 then
+    focus = parts.step(focus, 3, by)
+    true
+  else
+    if focus == 3 and has then
+      seek_by(p, by * 5000)
+      true
+    else
+      false
+    end
+  end
+end
+
+--- The command of a key in the media panel; nothing is taken while no player is listed.
+pub fn command(c: parts.Cmd): bool
+  match shown
+    Some(p) => command_of(p, c)
+    None => false
+  end
+end

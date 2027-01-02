@@ -1,0 +1,42 @@
+import "std/color"
+
+pub fn main()
+  -- mix: 0 gives the first color, 1 the second; 0.5 is the middle in OKLab (black and white give a gray, not #777777)
+  print("mix at 0: {color.mix(#336699ff, #ffffffff, 0.0)}")
+  print("mix at 1: {color.mix(#336699ff, #ffffffff, 1.0)}")
+  print("mix black and white at 0.5: {color.mix(#000000ff, #ffffffff, 0.5)}")
+  print("mix below 0 keeps the first: {color.mix(#336699ff, #ffffffff, -0.5)}")
+  print("mix above 1 gives the second: {color.mix(#336699ff, #ffffffff, 1.5)}")
+  -- a transparent side gives no tint: only the opaque red shows, with half the opacity
+  print("mix with a transparent blue at 0.5: {color.mix(#ff0000ff, #0000ff00, 0.5)}")
+  -- opacity replaces the alpha; out of range is clamped to 0 or 1
+  print("opacity 0: {color.opacity(#336699ff, 0.0)}")
+  print("opacity 0.5: {color.opacity(#336699ff, 0.5)}")
+  print("opacity 1: {color.opacity(#336699ff, 1.0)}")
+  print("opacity -1: {color.opacity(#336699ff, -1.0)}")
+  print("opacity 2: {color.opacity(#336699ff, 2.0)}")
+  -- lighter: 0 changes nothing, 1 gives white, a negative amount changes nothing, the alpha stays
+  print("lighter 0: {color.lighter(#336699ff, 0.0)}")
+  print("lighter 0.1: {color.lighter(#336699ff, 0.1)}")
+  print("lighter 1: {color.lighter(#336699ff, 1.0)}")
+  print("lighter -0.3: {color.lighter(#336699ff, -0.3)}")
+  print("lighter with alpha 0x80: {color.lighter(#33669980, 0.1)}")
+  -- darker: the mirror of lighter; 1 gives black
+  print("darker 0: {color.darker(#336699ff, 0.0)}")
+  print("darker 0.1: {color.darker(#336699ff, 0.1)}")
+  print("darker 1: {color.darker(#336699ff, 1.0)}")
+  print("darker -0.2: {color.darker(#336699ff, -0.2)}")
+  print("darker with alpha 0x80: {color.darker(#33669980, 0.1)}")
+  -- a pipe: the color goes in first
+  print("pipe lighter: {#336699 |> color.lighter(0.1)}")
+  -- parse: both forms, capitals too
+  print("parse 6 digits: {color.parse("#cba6f7")}")
+  print("parse 8 digits: {color.parse("#cba6f780")}")
+  print("parse capitals: {color.parse("#CBA6F7")}")
+  -- parse: five texts that are no colors give an Err with the text
+  print("parse a name: {color.parse("mauve")}")
+  print("parse without #: {color.parse("cba6f7")}")
+  print("parse 3 digits: {color.parse("#fff")}")
+  print("parse 7 digits: {color.parse("#cba6f70")}")
+  print("parse a bad digit: {color.parse("#gba6f7")}")
+end

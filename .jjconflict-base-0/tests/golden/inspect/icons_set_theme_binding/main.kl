@@ -1,0 +1,14 @@
+-- `set_theme` is an action (#266, ADR 0106): called in an element prop it is refused with E0510 at run time, so the bar
+-- is an Error node, and no theme is set. The error hides the rest of the program, which is why the case has its own
+-- process.
+import "kachel/shell"
+import "kachel/icons"
+
+fn writer(): string
+  icons.set_theme("hicolor")
+  "written"
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Text { id = "writer", text = writer() })
+end

@@ -1,0 +1,24 @@
+-- `annotate` writes the vector types of the functions that have none (ADR 0084): a result that is a vector, and a
+-- generic function, which keeps its variable.
+fn pair(x: float, y: float)
+  vec2(x, y)
+end
+
+fn double(v: Vec2)
+  v + v
+end
+
+fn first(v: Vec3)
+  v.x
+end
+
+fn twice(a)
+  a + a
+end
+
+pub fn main()
+  print(show(pair(1.0, 2.0)))
+  print(show(double(vec2(1.0, 2.0))))
+  print(show(first(vec3(1.0, 2.0, 3.0))))
+  print(show(twice(vec4(1.0, 2.0, 3.0, 4.0))))
+end

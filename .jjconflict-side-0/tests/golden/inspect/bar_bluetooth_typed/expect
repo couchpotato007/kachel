@@ -1,0 +1,17 @@
+# A found Mouse that asks for a PIN (#322): the field, Pair and Refuse under its row; no code is shown.
+step:found #bluetooth-found-name-dev_QQ props.text = "Mouse"
+step:pin_tree #bluetooth-pair-input-dev_QQ field.text = ""
+step:pin_tree #bluetooth-pair-enter-dev_QQ-label props.text = "Pair"
+step:pin_tree #bluetooth-pair-refuse-dev_QQ-label props.text = "Refuse"
+step:pin_tree #bluetooth-pair-code-dev_QQ . = absent
+# An empty PIN is refused below the field, and the field stays.
+step:problem_tree #bluetooth-pair-problem-dev_QQ props.text = "a PIN has 1 to 16 characters"
+step:problem_tree #bluetooth-pair-input-dev_QQ field.text = ""
+# The PIN 1234 is sent once, and the empty one never was; the field and its problem go with the question.
+# The fake log: the request is open (`DbusOpen`) and its answer is the PIN 1234 (`DbusReply`); the empty PIN was never sent.
+step:pin_log . . = [{"DbusOpen":{"bus":"System","sender":":1.100","path":"/org/kachel/bluetooth/agent","interface":"org.bluez.Agent1","method":"RequestPinCode"}},{"DbusReply":{"bus":"System","sender":":1.100","path":"/org/kachel/bluetooth/agent","interface":"org.bluez.Agent1","method":"RequestPinCode","values":[{"Str":"1234"}]}}]
+step:done_tree #bluetooth-pair-input-dev_QQ . = absent
+step:done_tree #bluetooth-pair-problem-dev_QQ . = absent
+# BlueZ's Pair fails: its text is under the row, and the field is gone.
+step:err_tree #bluetooth-problem-dev_QQ props.text = "the pairing failed"
+step:err_tree #bluetooth-pair-input-dev_QQ . = absent

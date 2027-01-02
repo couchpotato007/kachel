@@ -1,0 +1,70 @@
+--- The surface of the session menu: a floating surface with its rows, or with the question of the row that asks first, and
+--- the words of a refusal under them. It stands on the bar of one monitor; the menu is there only on the monitor it is open on.
+
+import "kachel/niri"
+import "parts"
+import "std/array"
+import "theme"
+
+--- The rows that the menu shows, as the list takes them: the name of a row and its letter as its note.
+fn items(): [{id: string, name: string, note: string}]
+  array.map(rows(), fn(a) {id = key_of(a), name = name_of(a), note = key_of(a)} end)
+end
+
+--- The rows of the menu: a list with one cursor, managed by `press`; a click on a row runs it.
+component Rows()
+  parts.List {
+    id = "session-list", items = items(), chosen = cursor, focus = cursor, managed = true, on_choose = pick,
+    width = theme.sizes.list_width,
+  }
+end
+
+--- The question of a row that asks first: its text, and two buttons, cancel (the accent, when the focus is on it) and the row.
+component Question({action})
+  Column {
+    gap = theme.sizes.frame_gap,
+    Text { id = "session-question", text = question(action, len(niri.windows)) },
+    Row {
+      gap = theme.sizes.button_gap,
+      parts.Button { id = "session-cancel", text = "cancel", accent = answer == 0, on_click = fn() asking = None end },
+      parts.Button { id = "session-confirm", text = name_of(action), accent = answer == 1, on_click = fn() confirm() end },
+    },
+  }
+end
+
+--- The content of the menu: the rows or the question, and the words of a refusal.
+component Body()
+  Column {
+    gap = theme.sizes.frame_gap,
+    match asking
+      Some(a) => Question { action = a }
+      None => Rows {}
+    end,
+    if note != "" then
+      Text { id = "session-note", text = note, color = theme.colors.dim, width = theme.sizes.list_width },
+    end,
+  }
+end
+
+--- The menu on one monitor: a floating surface titled "session" in the centre, open while the menu is open there.
+component Menu({output})
+  Box {
+    if open == Some(output) then
+      parts.Floating {
+        id = "session-menu", title = "session", spot = parts.Centre, keyboard = Exclusive,
+        on_dismiss = fn() close() end, on_key = fn(k) press(k.name) end,
+        body = Body {},
+      },
+    end,
+  }
+end
+
+--- A bar of one monitor with the session menu laid over it. The menu takes no room in the bar.
+pub component Over({output, body})
+  Box {
+    align = Stretch,
+    justify = Center,
+    body,
+    Menu { output = output },
+  }
+end

@@ -1,0 +1,21 @@
+import "kachel/material"
+import "std/json"
+
+-- The seed color `#6750a4` in the four styles, light and dark: the values of `crates/kachel-rt/reference/material.tsv`
+-- (the expectations check five roles per scheme). The record holds the schemes, so the output is one JSON document.
+pub fn main()
+  let tonal = material.from_color(#6750a4, material.TonalSpot)
+  let vibrant = material.from_color(#6750a4, material.Vibrant)
+  let content = material.from_color(#6750a4, material.Content)
+  let mono = material.from_color(#6750a4, material.Monochrome)
+  -- The opacity of the color does not change its scheme: the same record comes out
+  let same_with_opacity = material.from_color(#6750a480, material.TonalSpot) == tonal
+  -- `with` changes one role and keeps the others of the record
+  let mine = {tonal.dark with primary = #cba6f7}
+  -- Encoded as JSON and decoded again, the scheme is equal to the first one
+  let text = json.encode(content)
+  let back: Result[material.Scheme, string] = json.decode(text)
+  let roundtrip = back == Ok(content)
+  print(json.encode({tonal = tonal, vibrant = vibrant, content = content, mono = mono,
+    same_with_opacity = same_with_opacity, mine = mine, roundtrip = roundtrip}))
+end

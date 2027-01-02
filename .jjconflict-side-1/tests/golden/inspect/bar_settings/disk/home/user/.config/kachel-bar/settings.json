@@ -1,0 +1,7 @@
+{
+  "clock": "12h",
+  "theme": 3,
+  "battery_low": 90,
+  "layout": {"dense": true, "gap": 4},
+  "battery_very_low": 5
+}

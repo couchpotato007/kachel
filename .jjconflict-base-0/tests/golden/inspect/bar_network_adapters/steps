@@ -1,0 +1,31 @@
+# The adapters of the network page with four adapters (#323, `examples/bar/control.kl`, `kachel/network`) on the fake NetworkManager
+# of `run/network_values`, with one more access point: Guest (WPA-PSK, not saved) on the second Wi-Fi adapter wlan1. wlan0 is
+# connected (Home), eth0 is a cable that is connected, eth1 is unplugged, Devices/5 is not listed. The wrong password of the join
+# on wlan1 comes at 1500 ms, the clock of the start is 600 ms, the page opens at 900 ms.
+ready: inspect --socket {socket} --json wait
+open: inspect --socket {socket} click surface=bar-DP-1 node=#network-button
+a_open: inspect --socket {socket} clock.advance by=300
+opened: inspect --socket {socket} --json tree surface=panel-1
+# A click on the line of wlan1 chooses it: its networks are listed, those of wlan0 are not.
+wlan1: inspect --socket {socket} click surface=panel-1 node=#network-adapter-wlan1
+wlan1_tree: inspect --socket {socket} --json tree surface=panel-1
+# Guest is new and secured: its line opens for the password; Connect makes the join on wlan1 (its call has the password: not logged).
+guest: inspect --socket {socket} click surface=panel-1 node=#network-row-Guest
+line: inspect --socket {socket} --json tree surface=panel-1
+type: inspect --socket {socket} --json type surface=panel-1 text=guestpw1
+connect: inspect --socket {socket} click surface=panel-1 node=#network-join-connect
+a_bad: inspect --socket {socket} clock.advance by=700
+bad_tree: inspect --socket {socket} --json tree surface=panel-1
+bad_del: inspect --socket {socket} --json fake.log service=dbus match="method":"Delete"
+# eth0 is a cable: no list of networks, its details, and Disconnect. The problem of wlan1 is not shown on eth0.
+eth0: inspect --socket {socket} click surface=panel-1 node=#network-adapter-eth0
+cable: inspect --socket {socket} --json tree surface=panel-1
+details_open: inspect --socket {socket} click surface=panel-1 node=#network-details-toggle
+cable_open: inspect --socket {socket} --json tree surface=panel-1
+details_close: inspect --socket {socket} click surface=panel-1 node=#network-details-toggle
+cable_closed: inspect --socket {socket} --json tree surface=panel-1
+# wlan0 is connected: its details have the signal and the band; the problem of wlan1 is not shown on wlan0 either.
+wlan0: inspect --socket {socket} click surface=panel-1 node=#network-adapter-wlan0
+wlan0_tree: inspect --socket {socket} --json tree surface=panel-1
+wlan0_details: inspect --socket {socket} click surface=panel-1 node=#network-details-toggle
+wlan0_open: inspect --socket {socket} --json tree surface=panel-1

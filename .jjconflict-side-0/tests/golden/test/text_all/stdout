@@ -1,0 +1,9 @@
+PASS doubles
+FAIL fails with an assert
+    panic[E0504]: assertion failed: double(2) == 5
+      at test "fails with an assert" (main.kl:10:3)
+PASS prints and passes
+FAIL panics after printing
+    panic[E0505]: boom
+      at test "panics after printing" (main.kl:19:3)
+2 passed, 2 failed

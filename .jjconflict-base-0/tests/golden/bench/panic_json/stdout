@@ -1,0 +1,1 @@
+{"benches":[{"name":"panic","backend":"interp","runs":0,"compile_ms":0,"run_ms":null,"panic":{"code":"E0504","message":"assertion failed: len(xs) == 3","file":"panic.kl","line":3}}]}

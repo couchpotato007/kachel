@@ -1,0 +1,6 @@
+# The shell `prompt` (M18, ADR 0123) on a fake niri with two monitors. Its own tests are in prompt/tests; this case keeps it
+# running with the Kachel of the repository, on both backends.
+start: inspect --socket {socket} --json tree surface=bar-DP-1
+other: inspect --socket {socket} --json tree surface=bar-DP-2
+click: inspect --socket {socket} click surface=bar-DP-1 node=#ws-2
+log: inspect --socket {socket} --json fake.log service=niri

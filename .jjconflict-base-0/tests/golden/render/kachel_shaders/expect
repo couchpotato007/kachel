@@ -1,0 +1,6 @@
+# A Kachel function is a paint of the scene by its name: `gloss`, with its strength and its tint (ADR 0083). The box keeps
+# its size, and the paint after the fill is the shader.
+out.json #kachel bounds.w = 120
+out.json #kachel props.paint[1].Shader.function = "gloss"
+out.json #kachel props.paint[1].Shader.params.strength = 0.6
+out.json #kachel props.paint[1].Shader.params.tint = "#38bdf8ff"

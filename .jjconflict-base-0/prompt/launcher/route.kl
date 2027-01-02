@@ -1,0 +1,70 @@
+--- Which sources the launcher asks for a text. One field serves all of them: a prefix narrows it to one kind (`=` the
+--- calculator, `:` emoji, `/` files, `>` commands). Without a prefix, a calculation comes first when the text has an
+--- operator, then the programs and windows, and commands and emoji come from two letters on; files need the prefix.
+
+import "std/str"
+
+--- The text split at its prefix: the prefix (`""` for none) and the text that the source searches, without the space after it.
+pub type Split = {prefix: string, text: string}
+
+--- Splits a query at its prefix.
+pub fn split(query: string): Split
+  let cs = str.chars(query)
+  if len(cs) > 0 and str.contains("=:/>", cs[0]) then
+    {prefix = cs[0], text = str.trim_start(str.slice(query, 1, len(cs)))}
+  else
+    {prefix = "", text = query}
+  end
+end
+
+--- Whether the calculator is asked: with its prefix, always; without one, when the text has an operator.
+pub fn wants_calc(s: Split, has_operator: bool): bool
+  s.prefix == "=" or (s.prefix == "" and has_operator)
+end
+
+--- Whether the programs and windows are asked: only without a prefix.
+pub fn wants_programs(s: Split): bool
+  s.prefix == ""
+end
+
+--- Whether the commands are asked: with their prefix, or without one from two letters on.
+pub fn wants_commands(s: Split): bool
+  s.prefix == ">" or (s.prefix == "" and str.len(s.text) >= 2)
+end
+
+--- Whether the emoji are asked: with their prefix, or without one from two letters on.
+pub fn wants_emoji(s: Split): bool
+  s.prefix == ":" or (s.prefix == "" and str.len(s.text) >= 2)
+end
+
+--- Whether the files are asked: only with their prefix.
+pub fn wants_files(s: Split): bool
+  s.prefix == "/"
+end
+
+test "the prefix is taken off, with the space after it"
+  assert(split("= 2 + 3") == {prefix = "=", text = "2 + 3"})
+  assert(split(":smile") == {prefix = ":", text = "smile"})
+  assert(split("/ notes") == {prefix = "/", text = "notes"})
+  assert(split(">volume up") == {prefix = ">", text = "volume up"})
+  assert(split("firefox") == {prefix = "", text = "firefox"})
+  assert(split("") == {prefix = "", text = ""})
+end
+
+test "a prefix narrows the sources to one kind"
+  let calc = split("= 2")
+  assert(wants_calc(calc, false) and not wants_programs(calc) and not wants_emoji(calc))
+  assert(not wants_commands(calc) and not wants_files(calc))
+  let files = split("/ a")
+  assert(wants_files(files) and not wants_programs(files) and not wants_commands(files))
+  let commands = split("> vo")
+  assert(wants_commands(commands) and not wants_programs(commands))
+end
+
+test "without a prefix: a calculation needs an operator, and commands and emoji need two letters"
+  let plain = split("fi")
+  assert(wants_programs(plain) and wants_commands(plain) and wants_emoji(plain))
+  assert(not wants_files(plain) and not wants_calc(plain, false))
+  assert(wants_calc(split("2+3"), true) and not wants_calc(split("pi"), false))
+  assert(not wants_commands(split("f")) and not wants_emoji(split("f")))
+end

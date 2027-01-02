@@ -1,0 +1,6 @@
+{
+ "devices": [
+  {"id": 40, "name": "speakers"},
+  {"id": 40, "name": "hdmi"}
+ ]
+}

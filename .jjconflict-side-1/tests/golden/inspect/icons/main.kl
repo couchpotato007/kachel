@@ -1,0 +1,64 @@
+-- Icons by name (#266, ADR 0106): the lookup in the theme of the GTK settings, the freedesktop rules and `set_theme`.
+-- The icons are our own files, in `icons/` (`KACHEL_ICON_DIRS`), and `app/` is a directory of the program. Every lookup
+-- is a text (its file, or "none") and a box that draws the file, or a red box when there is none.
+import "kachel/shell"
+import "kachel/icons"
+import "std/fs"
+import "std/option"
+
+fn shown(found: Option[string]): string
+  match found
+    Some(path) => path
+    None => "none"
+  end
+end
+
+fn paint_of(found: Option[string]): Paint
+  match found
+    Some(path) => Image(path)
+    None => Fill(#dc2626ff)
+  end
+end
+
+-- The buttons: `write` changes the settings file (the theme of the settings follows at once), `pick` makes the theme
+-- `hicolor` (set_theme, which replaces the settings), and `back` gives the theme back to the settings.
+fn write_settings()
+  fs.write("~/.config/gtk-4.0/settings.ini", "[Settings]\ngtk-icon-theme-name = \"other\"\n", fn(r) end)
+end
+
+-- The text of the program when its icon is not found, as the program shows it.
+fn fallback_text(): string
+  if option.is_none(icons.find("nothing", 24, 1.0)) then "fallback text" else "found" end
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 200px}, Panel {})
+end
+
+component Panel()
+  Column { gap = 2px,
+    Text { id = "theme", text = "theme: {icons.theme()}" },
+    -- An exact size is taken before another size.
+    Text { id = "exact", text = shown(icons.find("exact", 24, 1.0)) },
+    Box { id = "picture", width = 24px, height = 24px, paint = [paint_of(icons.find("exact", 24, 1.0))] },
+    -- Without an exact size a raster picture that is not smaller than the size is taken first: 48 px, not the nearer 16
+    -- px.
+    Text { id = "near", text = shown(icons.find("near", 24, 1.0)) },
+    -- At scale 2 the SVG of the directory of that scale is taken; at scale 1 the PNG of the size.
+    Text { id = "scaled", text = shown(icons.find("vector", 24, 2.0)) },
+    Text { id = "plain", text = shown(icons.find("vector", 24, 1.0)) },
+    -- The theme inherits from `parent`, and an icon that only `hicolor` has is found there.
+    Text { id = "inherited", text = shown(icons.find("from_parent", 16, 1.0)) },
+    Text { id = "hicolor", text = shown(icons.find("fallback", 16, 1.0)) },
+    -- A name that no theme has: none, and the program shows its own text.
+    Text { id = "unknown", text = shown(icons.find("nothing", 24, 1.0)) },
+    Text { id = "fallback", text = fallback_text() },
+    -- `find_in` looks in the directory of the program first: its files.
+    Text { id = "app", text = shown(icons.find_in("app", "app_only", 24, 1.0)) },
+    -- A name with `..` is none.
+    Text { id = "dots", text = shown(icons.find("../exact", 24, 1.0)) },
+    Text { id = "write", text = "write", on_click = fn() write_settings() end },
+    Text { id = "pick", text = "pick", on_click = fn() icons.set_theme("hicolor") end },
+    Text { id = "back", text = "back", on_click = fn() icons.set_theme("") end },
+  }
+end

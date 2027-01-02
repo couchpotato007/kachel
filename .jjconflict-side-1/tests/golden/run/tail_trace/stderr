@@ -1,0 +1,4 @@
+panic[E0502]: division by zero
+  at divide_down (main.kl:2:18)
+  at outer (main.kl:6:7)
+  at main (main.kl:10:9)

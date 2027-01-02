@@ -1,0 +1,40 @@
+# Flight mode (#331) on the fake NetworkManager and BlueZ (`steps`, `dbus.json`): the question of a Keyboard, the two calls of Switch off, the calls of
+# flight mode off, the Bluetooth tile and the page asking the same way, and the question that goes when the keyboard goes.
+
+# a: the flight tile is after "Keep awake", off, with its title. Its question is not shown yet.
+step:tiles #control-flight-title props.text = "Flight mode"
+step:tiles #control-flight-detail props.text = "Off"
+step:tiles #cut-question . = absent
+
+# b: flight mode on with a Keyboard connected on Laptop asks first: the text names it, and the buttons are there.
+step:ask1_tree #bluetooth-off-question props.text = "Keyboard is connected over Bluetooth and will stop working."
+step:ask1_tree #bluetooth-off-yes-label props.text = "Switch off"
+step:ask1_tree #bluetooth-off-no-label props.text = "Cancel"
+# c: Cancel sends nothing; the question goes.
+step:cancel1_log . . = []
+
+# d: Switch off sends exactly two calls: Wi-Fi off first, then Laptop's adapter off (Desk is off and stays out).
+step:yes1_log . . = [{"DbusCall":{"bus":"system","service":"org.freedesktop.NetworkManager","path":"/org/freedesktop/NetworkManager","interface":"org.freedesktop.DBus.Properties","method":"Set","args":[{"Str":"org.freedesktop.NetworkManager"},{"Str":"WirelessEnabled"},{"Variant":{"Bool":false}}]}},{"DbusCall":{"bus":"system","service":"org.bluez","path":"/org/bluez/hci0","interface":"org.freedesktop.DBus.Properties","method":"Set","args":[{"Str":"org.bluez.Adapter1"},{"Str":"Powered"},{"Variant":{"Bool":false}}]}}]
+# While they are not answered a second press sends nothing: a quick off after on would leave the radios off.
+step:again_tree #control-flight-detail props.text = "Switching"
+step:again_log . . = [{"DbusCall":{"bus":"system","service":"org.freedesktop.NetworkManager","path":"/org/freedesktop/NetworkManager","interface":"org.freedesktop.DBus.Properties","method":"Set","args":[{"Str":"org.freedesktop.NetworkManager"},{"Str":"WirelessEnabled"},{"Variant":{"Bool":false}}]}},{"DbusCall":{"bus":"system","service":"org.bluez","path":"/org/bluez/hci0","interface":"org.freedesktop.DBus.Properties","method":"Set","args":[{"Str":"org.bluez.Adapter1"},{"Str":"Powered"},{"Variant":{"Bool":false}}]}}]
+step:on_tree #control-flight-detail props.text = "On"
+step:on_tree #control-bluetooth-detail props.text = "Off"
+step:on_tree #bluetooth-off-question . = absent
+
+# e: flight mode off brings back exactly Wi-Fi and Laptop; Desk was off and stays off (no Set of hci1).
+step:off_tree #control-flight-detail props.text = "Off"
+step:off_tree #control-bluetooth-detail props.text = "Keyboard"
+
+# f: the Bluetooth tile asks too, as Laptop is on and its Keyboard is connected; Cancel sends nothing.
+step:bt_ask1_tree #bluetooth-off-question props.text = "Keyboard is connected over Bluetooth and will stop working."
+step:bt_cancel_tree #bluetooth-off-question . = absent
+
+# g: the page asks too (the switch of Laptop's line); Switch off sends one Set on hci0.
+step:page_tree #bluetooth-off-question props.text = "Keyboard is connected over Bluetooth and will stop working."
+step:page_log . . = [{"DbusCall":{"bus":"system","service":"org.freedesktop.NetworkManager","path":"/org/freedesktop/NetworkManager","interface":"org.freedesktop.DBus.Properties","method":"Set","args":[{"Str":"org.freedesktop.NetworkManager"},{"Str":"WirelessEnabled"},{"Variant":{"Bool":false}}]}},{"DbusCall":{"bus":"system","service":"org.bluez","path":"/org/bluez/hci0","interface":"org.freedesktop.DBus.Properties","method":"Set","args":[{"Str":"org.bluez.Adapter1"},{"Str":"Powered"},{"Variant":{"Bool":false}}]}},{"DbusCall":{"bus":"system","service":"org.freedesktop.NetworkManager","path":"/org/freedesktop/NetworkManager","interface":"org.freedesktop.DBus.Properties","method":"Set","args":[{"Str":"org.freedesktop.NetworkManager"},{"Str":"WirelessEnabled"},{"Variant":{"Bool":true}}]}},{"DbusCall":{"bus":"system","service":"org.bluez","path":"/org/bluez/hci0","interface":"org.freedesktop.DBus.Properties","method":"Set","args":[{"Str":"org.bluez.Adapter1"},{"Str":"Powered"},{"Variant":{"Bool":true}}]}},{"DbusCall":{"bus":"system","service":"org.bluez","path":"/org/bluez/hci0","interface":"org.freedesktop.DBus.Properties","method":"Set","args":[{"Str":"org.bluez.Adapter1"},{"Str":"Powered"},{"Variant":{"Bool":false}}]}}]
+
+# h: Laptop is on again (its event at 4.9 s): the question asks on the page, and goes when the Keyboard goes at 6 s.
+step:keyboard_tree #bluetooth-off-question props.text = "Keyboard is connected over Bluetooth and will stop working."
+step:gone_tree #bluetooth-off-question . = absent
+step:gone_tree #bluetooth-off-yes . = absent

@@ -1,0 +1,366 @@
+--- The look of the shell in one place: its colors, sizes, font and motion. A component reads `colors`, `sizes`,
+--- `motions` and `title_weight` from here, its text in the font of `face`, and never a literal. `look` is the state that the user's settings
+--- replace while the shell runs, so every component follows a change of it.
+
+import "std/color"
+import "std/math"
+
+--- The colors, by what they are for.
+pub type Colors = {ground: Color, raised: Color, line: Color, text: Color, dim: Color, accent: Color, idle: Color, shadow: Color, warn: Color}
+
+--- The sizes, in logical pixels.
+pub type Sizes = {
+  bar_height: Length, bar_pad: Length, bar_gap: Length,
+  mark: Length, mark_wide: Length, mark_gap: Length, mark_radius: Length,
+  pill: Length, pill_radius: Length, pill_pad: Length, prompt_width: Length,
+  title_max: Length,
+  frame_radius: Length, frame_pad: Length, frame_gap: Length, frame_line: Length,
+  title_inset: Length, title_lift: Length, title_pad: Length, title_h: Length, panel_foot: Length,
+  shadow_y: Length, shadow_blur: Length, knob_shadow_y: Length, knob_shadow_blur: Length,
+  row: Length, row_pad: Length, row_gap: Length, row_radius: Length, cursor_inset: Length,
+  dot: Length, dot_radius: Length, dot_small: Length, dot_small_radius: Length,
+  list_width: Length,
+  tile_width: Length, tile_height: Length, tile_radius: Length, tile_pad: Length,
+  focus_line: Length,
+  track: Length, track_radius: Length, knob: Length, knob_radius: Length, slider_width: Length,
+  field_width: Length, field_radius: Length, field_pad: Length, field_pad_y: Length,
+  key_gap: Length, key_inner: Length, key_w: Length, button_pad_x: Length, button_pad_y: Length, button_gap: Length, button_radius: Length,
+  text_size: Length, note_size: Length, title_size: Length,
+  gallery_width: Length, gallery_height: Length, section_gap: Length,
+  module_w: Length, clock_w: Length, control_w: Length,
+  calendar_w: Length, calendar_h: Length, cal_cell: Length, cal_row: Length, today_ring: Length,
+  panel_tab: Length, panel_margin: Length, seam_join: Length,
+  float_gap: Length, float_edge: Length, float_from: Length, rise_from: Length,
+  osd_bottom: Length, osd_width: Length, osd_track: Length,
+  clip_width: Length, clip_thumb: Length, clip_line: Length, clip_pad: Length,
+  tray_cell: Length, tray_gap: Length, tray_icon: Length, tray_dot: Length, tray_menu_w: Length, tray_tip_w: Length,
+  tray_row: Length, tray_mark: Length, tray_sep: Length, tray_menu_h: Length, tray_list_w: Length, tray_list_h: Length,
+  pause_bar_w: Length, pause_bar_h: Length, pause_bar_radius: Length, pause_gap: Length,
+  media_w: Length, media_text: Length, media_letter: Length, media_cover: Length, media_cover_radius: Length,
+  media_gap: Length, media_time_w: Length, media_slider_w: Length, media_button_w: Length, media_panel_w: Length, media_panel_h: Length,
+  icon: Length, launcher_width: Length,
+  lock_clock: Length, lock_date: Length, lock_near: Length, lock_gap: Length, lock_field: Length, lock_margin: Length, shake: Length,
+  dialog_width: Length,
+  settings_width: Length, settings_height: Length, settings_min_width: Length, settings_min_height: Length,
+  settings_side: Length, settings_list: Length, settings_text: Length, settings_sample: Length, settings_action: Length,
+  settings_gutter: Length, dialog_text: Length,
+  swatch: Length, swatch_target: Length, swatch_radius: Length, settings_pane: Length, settings_note: Length,
+  preview_w: Length, preview_h: Length, preview_gap: Length,
+  toast_w: Length, toast_pic: Length, notif_w: Length,
+  load_w: Length, load_bar: Length, load_h: Length, battery_w: Length, battery_body: Length, battery_h: Length,
+  signal_w: Length, signal_gap: Length, signal_h: Length,
+  control_line: Length,
+  network_w: Length, sound_w: Length, sound_sign_w: Length, sound_step_w: Length, sound_step_h: Length,
+  load_panel_w: Length, load_panel_h: Length, load_graph_h: Length, load_cell_gap: Length, load_row: Length, load_head: Length,
+  load_col_cpu: Length, load_col_mem: Length, load_track_w: Length, load_used_w: Length,
+  overview_label: Length, overview_tile: Length, overview_foot: Length, overview_head: Length,
+}
+
+--- How things move: a spring for the cursor, the marks and the knob, a curve for the colors, and the panels and the
+--- floating surfaces and the short display: the height and the sides of a panel, the change between two panels, the rise of its lines.
+pub type Motions = {
+  cursor: Motion, mark: Motion, knob: Motion, colour: Motion,
+  panel_height: Motion, panel_side: Motion, panel_close: Motion, panel_lead: Motion, panel_follow: Motion,
+  panel_fade: Motion, line_step: Duration, hide: Motion,
+  float_in: Motion, float_fade: Motion, float_out: Motion,
+  osd_fade: Motion, osd_scale: Motion, osd_out: Motion, osd_value: Motion,
+  breath: Motion, shake: Motion, lock_leave: Motion, wallpaper_fade: Motion, veil: Motion,
+}
+
+--- The whole look: what the user can replace.
+pub type Look = {colors: Colors, sizes: Sizes, motions: Motions, title_weight: int, floating: bool, font: string}
+
+--- The fonts that the user can choose: the family in `fonts/`, and the one that Kachel brings, whose name for an element is "".
+--- A font more is its file in `fonts/` and its name here.
+pub let fonts = ["Cascadia Mono", "DejaVu Sans"]
+
+--- How long the launcher waits after the last key before it starts a file search.
+pub let file_search_wait = 150ms
+
+--- The look of the first start.
+pub let default_look: Look = {
+  colors = {
+    ground = #221f26, raised = #332e39, line = #7d6f7c, text = #ece3dc,
+    dim = #9a8d97, accent = #f2b394, idle = #57505c, shadow = #00000042,
+    warn = #e38b6b,
+  },
+  sizes = {
+    bar_height = 36px, bar_pad = 14px, bar_gap = 12px,
+    mark = 10px, mark_wide = 28px, mark_gap = 6px, mark_radius = 5px,
+    pill = 26px, pill_radius = 13px, pill_pad = 10px, prompt_width = 30px,
+    title_max = 420px,
+    frame_radius = 16px, frame_pad = 14px, frame_gap = 10px, frame_line = 1px,
+    title_inset = 16px, title_lift = 8px, title_pad = 6px, title_h = 18px, panel_foot = 10px,
+    shadow_y = 4px, shadow_blur = 20px, knob_shadow_y = 1px, knob_shadow_blur = 4px,
+    row = 32px, row_pad = 14px, row_gap = 10px, row_radius = 15px, cursor_inset = 1px,
+    dot = 7px, dot_radius = 3.5px, dot_small = 3.5px, dot_small_radius = 1.75px,
+    list_width = 280px,
+    tile_width = 128px, tile_height = 56px, tile_radius = 12px, tile_pad = 12px,
+    focus_line = 2px,
+    track = 6px, track_radius = 3px, knob = 18px, knob_radius = 9px, slider_width = 220px,
+    field_width = 280px, field_radius = 15px, field_pad = 12px, field_pad_y = 7px,
+    key_gap = 16px, key_inner = 6px, key_w = 96px, button_pad_x = 12px, button_pad_y = 6px, button_gap = 8px, button_radius = 8px,
+    text_size = 13px, note_size = 12px, title_size = 13px,
+    gallery_width = 760px, gallery_height = 900px, section_gap = 20px,
+    module_w = 48px, clock_w = 64px, control_w = 340px,
+    calendar_w = 280px, calendar_h = 236px, cal_cell = 30px, cal_row = 26px, today_ring = 3px,
+    panel_tab = 40px, panel_margin = 8px, seam_join = 30px,
+    float_gap = 8px, float_edge = 24px, float_from = 24px, rise_from = 8px,
+    osd_bottom = 96px, osd_width = 240px, osd_track = 160px,
+    clip_width = 540px, clip_thumb = 48px, clip_line = 18px, clip_pad = 6px,
+    tray_cell = 26px, tray_gap = 6px, tray_icon = 16px, tray_dot = 6px, tray_menu_w = 360px, tray_tip_w = 320px,
+    tray_row = 26px, tray_mark = 10px, tray_sep = 9px, tray_menu_h = 260px,
+    tray_list_w = 420px, tray_list_h = 260px,
+    pause_bar_w = 3px, pause_bar_h = 10px, pause_bar_radius = 1px, pause_gap = 4px,
+    media_w = 260px, media_text = 220px, media_letter = 36px, media_cover = 96px, media_cover_radius = 16px,
+    media_gap = 12px, media_time_w = 56px, media_slider_w = 208px, media_button_w = 40px, media_panel_w = 360px, media_panel_h = 298px,
+    icon = 18px, launcher_width = 540px,
+    lock_clock = 72px, lock_date = 20px, lock_near = 10px, lock_gap = 32px, lock_field = 300px, lock_margin = 48px, shake = 10px,
+    dialog_width = 420px,
+    settings_width = 720px, settings_height = 480px, settings_min_width = 560px, settings_min_height = 340px,
+    settings_side = 170px, settings_list = 210px, settings_text = 520px, settings_sample = 200px, settings_action = 280px,
+    settings_gutter = 12px, dialog_text = 300px,
+    swatch = 8px, swatch_target = 14px, swatch_radius = 4px, settings_pane = 480px, settings_note = 100px,
+    preview_w = 160px, preview_h = 90px, preview_gap = 10px,
+    toast_w = 360px, toast_pic = 40px, notif_w = 400px,
+    load_w = 34px, load_bar = 4px, load_h = 16px, battery_w = 72px, battery_body = 28px, battery_h = 12px, signal_w = 4px, signal_gap = 2px, signal_h = 14px,
+    control_line = 17px,
+    network_w = 400px, sound_w = 360px, sound_sign_w = 20px, sound_step_w = 3px, sound_step_h = 14px,
+    load_panel_w = 520px, load_panel_h = 560px, load_graph_h = 44px, load_cell_gap = 28px, load_row = 24px, load_head = 18px,
+    load_col_cpu = 52px, load_col_mem = 80px, load_track_w = 150px, load_used_w = 140px,
+    overview_label = 40px, overview_tile = 200px, overview_foot = 4px, overview_head = 16px,
+  },
+  motions = {
+    cursor = Spring({duration = 420ms, bounce = 0.25}),
+    mark = Spring({duration = 380ms, bounce = 0.45}),
+    knob = Spring({duration = 360ms, bounce = 0.3}),
+    colour = Ease(400ms),
+    panel_height = Spring({duration = 480ms, bounce = 0.3}),
+    panel_side = Spring({duration = 420ms, bounce = 0.25}),
+    panel_close = Ease(220ms),
+    panel_lead = Spring({duration = 360ms, bounce = 0.2}),
+    panel_follow = Spring({duration = 560ms, bounce = 0.28}),
+    panel_fade = Ease(fade_time),
+    line_step = 35ms,
+    float_in = Spring({duration = 460ms, bounce = 0.35}),
+    float_fade = Ease(160ms),
+    float_out = Ease(140ms),
+    osd_fade = Ease(160ms),
+    osd_scale = Spring({duration = 460ms, bounce = 0.35}),
+    osd_out = Ease(140ms),
+    osd_value = Spring({duration = 360ms, bounce = 0.3}),
+    breath = Ease(breath_time),
+    shake = Spring({duration = shake_step, bounce = 0.2}),
+    lock_leave = Ease(linger_time),
+    wallpaper_fade = Ease(wallpaper_fade_time),
+    hide = Ease(220ms),
+    veil = Ease(2s),
+  },
+  title_weight = 600,
+  floating = false,
+  font = "Cascadia Mono",
+}
+
+--- The look the shell shows now. The settings of the user replace it.
+pub state look: Look = default_look
+
+--- The decoration choices, kept beside the look so that a change of colours leaves their state untouched: the glow in
+--- percent, the CRT, the drawing in of frames and titles, and the motion (`full`, `less` or `none`).
+pub state glow = 0
+pub state crt_setting = false
+pub state drawn_setting = false
+pub state motion_mode = "full"
+
+--- Sets the look in use. The settings of the user call it, as only this package writes `look`.
+pub fn use_look(l: Look)
+  look = l
+end
+
+--- Sets the decoration choices without replacing the look or its running color motion.
+pub fn use_decoration(g: int, c: bool, d: bool, m: string)
+  glow = g
+  crt_setting = c
+  drawn_setting = d
+  motion_mode = m
+end
+
+--- The fade of the `less` motion, and the time of `none` (every change at once): the two amounts of motion that are not the look.
+pub let less_fade = 120ms
+pub let no_time = 0ms
+--- The run of a drawn-in frame round its line, and the gap between two letters of a title that types itself.
+pub let drawn_time = 420ms
+pub let letter_step = 35
+
+--- How long a line of a panel takes to fade, and how long the old content takes to leave before the new one rises.
+pub let fade_time = 110ms
+
+--- The motion of a line that rises: it waits `wait` ms, and then `line` steps of `line_step` after that, so that the lines
+--- of a panel come one after another, each a step after the one before it.
+pub fn rise(line: int, wait: int): Motion
+  Delay(ms(wait + line * int(float(motions.line_step))), motions.panel_fade)
+end
+
+--- The face of the shell: the font, the size and the colour of every text under it, in one place, so that no surface
+--- can forget them. The font is Cascadia Mono, from the `fonts` folder of the project. until the user
+--- chooses another one. The element it returns fills its surface, as a root element does, and does not grow over it.
+pub fn face(body: Element): Element
+  Row {
+    grow = 1,
+    shrink = 1,
+    min_height = 0px,
+    align_self = Stretch,
+    font = if look.font == "DejaVu Sans" then "" else look.font end,
+    size = sizes.text_size,
+    color = colors.text ~ motions.colour,
+    align = Stretch,
+    body,
+  }
+end
+
+--- How often the load is read: the processor and the memory of the bar share one reading at this interval.
+pub let load_tick = 2s
+
+--- How often the load panel reads its graphs and its sensors, while it is open; its processes every 2 s and its disks every 10 s.
+pub let load_graph_tick = 1s
+pub let load_disk_tick = 10s
+
+--- How long the clock waits between two of its readings.
+pub let clock_tick = 1s
+
+--- How long the calendar waits between two of its readings: the day changes once in a while.
+pub let calendar_tick = 60s
+
+--- How long the pointer rests on a tray item before its tooltip shows.
+pub let tray_tip_wait = 500ms
+--- The weight of the lock screen's clock: a light face, the nearest one that the font has.
+pub let lock_weight = 300
+
+--- The lock screen: the prompt breathes once per `breath_time` while a check runs, a refusal shakes the field in swings of
+--- `shake_step` (five of them), three refusals in a row make the field wait `lock_wait`, and the screen fades for `linger_time` after a
+--- right password (the session opens after it).
+pub let breath_time = 900ms
+pub let shake_step = 60ms
+pub let lock_wait = 3s
+pub let linger_time = 300ms
+
+--- How long the bar waits without the pointer before it slides out, when it hides itself.
+pub let hide_wait = 800ms
+
+--- Whether the bar is at the bottom of its outputs: the panels, the floating surfaces and the popups follow it.
+pub state bar_bottom: bool = false
+
+--- Sets the edge of the bar, as the arrangement of the bar does.
+pub fn use_bar_edge(bottom: bool)
+  bar_bottom = bottom
+end
+
+--- The scale that a floating surface starts from, and returns to.
+pub let float_scale = 0.92
+
+--- How long the launcher waits for the end of a program that it started for an entry, before it closes.
+pub let launcher_wait: Duration = 1s
+
+--- How long the short display stays after the last change, and the scale it starts from when it appears.
+pub let osd_hold = 1500ms
+pub let osd_scale_from = 0.92
+
+--- How long the night light takes to glide to its colour, and back.
+pub let night_glide = 2s
+
+--- How long a refusal of a control stays in the line of its item, in words, before the line shows its state again.
+pub let refusal_hold = 4s
+
+--- How long a failure stands in its row of the network list.
+pub let network_hold = 6s
+
+--- How long a refusal of a Bluetooth action stays in the place where it was asked for, before the state shows again.
+pub let bluetooth_hold = 6s
+
+--- How long the page lets other devices see the adapter for its two timed choices, in seconds.
+pub let bluetooth_visible_short = 60s
+pub let bluetooth_visible_long = 180s
+
+--- How long the clipboard waits between two readings of the time it shows: the ages of its entries change once in a while.
+pub let clipboard_tick = 60s
+--- How long the notifications wait between two readings of the time since each one came: the ages change once in a while.
+pub let notification_tick = 60s
+pub let toast_leave = 2s
+
+--- How long the idle stages wait before a suspend may follow a change of the power supply, and the time between two steps of a
+--- dim glide (eight steps in 2 s).
+pub let idle_settle = 30s
+pub let dim_step = 250ms
+--- How strong the part of a sign that is not lit is, in the ground colour on the accent of an open module.
+pub let faint_ink = 0.35
+--- How many rows the launcher shows at once; the rest scroll.
+pub let launcher_rows = 8
+--- How long a new wallpaper takes to come up over the last one.
+pub let wallpaper_fade_time = 400ms
+
+pub derived colors = look.colors
+--- The ground without its transparency: the ink on the accent, and what lies under a title that stands in a line.
+pub derived solid = color.opacity(look.colors.ground, 1.0)
+pub derived sizes = look.sizes
+pub derived motions = look.motions
+pub derived title_weight = look.title_weight
+pub derived floating = look.floating
+--- Decoration (the glow, the CRT, the drawing in) is on only with full motion: `less` and `none` stop it.
+pub derived decorated = motion_mode == "full"
+pub derived glow_amount = if decorated then glow else 0 end
+--- The CRT lines are on with the decoration.
+pub derived crt = crt_setting and decorated
+--- A frame draws its line round once, and a title types itself, only with the decoration and the switch.
+pub derived drawn = drawn_setting and decorated
+--- The distance that a line rises from, or a panel slides from: none with `less` and `none`, where a line only fades.
+pub derived line_rise = if motion_mode == "full" then sizes.rise_from else 0px end
+--- The distance that a floating surface slides from: none with `less` and `none`, where it only fades.
+pub derived float_slide = if motion_mode == "full" then sizes.float_from else 0px end
+--- The scale that a floating surface starts from: 1 with `less` and `none`, where it does not grow.
+pub derived float_zoom = if motion_mode == "full" then float_scale else 1.0 end
+
+--- The reveal of a frame title, one letter after the other, 35 ms apart, once its row has arrived.
+pub fn type_in(char: int, wait: int): Motion
+  if drawn then Delay(ms(wait + char * letter_step), motions.panel_fade) else rise(0, wait) end
+end
+
+--- The contrast of two colors, from 1 to 21 (WCAG 2): text needs 4.5.
+pub fn contrast(a: Color, b: Color): float
+  let (x, y) = (luminance(a), luminance(b))
+  (max(x, y) + 0.05) / (min(x, y) + 0.05)
+end
+
+fn luminance(c: Color): float
+  let v = vec4(c)
+  0.2126 * linear(v.x) + 0.7152 * linear(v.y) + 0.0722 * linear(v.z)
+end
+
+fn linear(channel: float): float
+  if channel <= 0.04045 then channel / 12.92 else math.pow((channel + 0.055) / 1.055, 2.4) end
+end
+
+test "the text, the dim text and the accent read on the ground"
+  let c = default_look.colors
+  assert(contrast(c.text, c.ground) >= 4.5)
+  assert(contrast(c.accent, c.ground) >= 4.5)
+  assert(contrast(c.dim, c.ground) >= 4.5)
+end
+
+test "the ground and the raised surface differ, so a pill shows on the bar"
+  let c = default_look.colors
+  assert(contrast(c.text, c.raised) >= 4.5)
+end
+
+test "the idle mark is visible on the ground but dimmer than the accent"
+  let c = default_look.colors
+  assert(contrast(c.idle, c.ground) >= 1.5)
+  assert(contrast(c.accent, c.ground) > contrast(c.idle, c.ground))
+end
+
+--- How long a floating surface takes to leave the screen (its exit at the full look, and a frame more): a screenshot is taken
+--- after it, so that the picture does not show the menu.
+pub let float_leave = 200ms
+--- How long a screenshot waits for its file; a region that is left with Escape has none.
+pub let shot_wait = 60s
+--- The ink of the veil: black and no color of the look, as it only takes light away. The ground of the look would lift what is
+--- darker than itself, and the screen would turn grey.
+pub let veil_ink = #000000

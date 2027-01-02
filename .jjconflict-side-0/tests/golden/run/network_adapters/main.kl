@@ -1,0 +1,110 @@
+-- Two Wi-Fi adapters on a fake NetworkManager (`dbus.json`): each adapter has its own open action (`kachel/network` keeps one per
+-- adapter). A join on each at once; a new action on wlan0 (a disconnect) ends its open join and not the join of wlan1; the join
+-- of wlan1 connects; a second join on wlan0 fails with a wrong password, and the issue names wlan0. The next action on wlan1
+-- does not clear that issue: only an action on wlan0 does.
+import "kachel/network"
+import "std/option"
+import "std/time"
+
+fn kind_text(k: network.Kind): string
+  match k
+    network.Missing => "Missing"
+    network.NotAllowed => "NotAllowed"
+    network.TimedOut => "TimedOut"
+    network.Refused => "Refused"
+    network.NoAdapter => "NoAdapter"
+    network.NotFound => "NotFound"
+    network.Password => "Password"
+    network.Unsupported => "Unsupported"
+    network.Canceled => "Canceled"
+    network.Invalid => "Invalid"
+    network.Changed => "Changed"
+    network.NoPlugin => "NoPlugin"
+    network.NoProgram => "NoProgram"
+  end
+end
+
+fn outcome(r: Result[(), network.Problem]): string
+  match r
+    Ok(_) => "ok"
+    Err(p) => "err {kind_text(p.kind)} [{p.text}]"
+  end
+end
+
+fn issue_text(i: Option[network.Issue]): string
+  match i
+    Some(x) => "issue {x.subject} {x.adapter} {kind_text(x.problem.kind)} [{x.problem.text}]"
+    None => "issue none"
+  end
+end
+
+fn joining_text(name: string, j: Option[string]): string
+  match j
+    Some(who) => "{name} joining {who}"
+    None => "{name} joining none"
+  end
+end
+
+fn status_text(s: network.AdapterStatus): string
+  match s
+    network.Unmanaged => "unmanaged"
+    network.Unavailable => "unavailable"
+    network.Idle => "idle"
+    network.Connecting => "connecting"
+    network.Connected => "connected"
+  end
+end
+
+fn show_adapters(xs: [network.Adapter], i: int)
+  if i < len(xs) then
+    let a = xs[i]
+    print("adapter {a.name} {status_text(a.status)} connection [{a.connection}]")
+    show_adapters(xs, i + 1)
+  end
+end
+
+fn wlan0_path(): string
+  "/org/freedesktop/NetworkManager/Devices/1"
+end
+
+fn wlan1_path(): string
+  "/org/freedesktop/NetworkManager/Devices/3"
+end
+
+fn start_joins()
+  network.join_on(wlan0_path(), "Shop", "password2", fn(r) print("wlan0 join Shop {outcome(r)}") end)
+  time.after(10ms, fn() network.join_on(wlan1_path(), "Cafe", "", fn(r) print("wlan1 join Cafe {outcome(r)}") end) end)
+  time.after(20ms, fn() print(joining_text("wlan0", network.joining_on(wlan0_path()))) end)
+  time.after(20ms, fn() print(joining_text("wlan1", network.joining_on(wlan1_path()))) end)
+end
+
+fn disconnect_wlan0()
+  network.disconnect_on(wlan0_path(), fn(r) print("wlan0 disconnect {outcome(r)}") end)
+end
+
+fn settled()
+  print(joining_text("wlan0", network.joining_on(wlan0_path())))
+  print(joining_text("wlan1", network.joining_on(wlan1_path())))
+end
+
+fn second_join()
+  network.join_on(wlan0_path(), "Shop", "password2", fn(r) print("wlan0 join again {outcome(r)}") end)
+  time.after(60ms, fn() print(joining_text("wlan0", network.joining_on(wlan0_path()))) end)
+end
+
+fn other_adapter()
+  network.connect_on(wlan1_path(), "Cafe", fn(r) print("wlan1 connect {outcome(r)}") end)
+  time.after(10ms, fn() print(issue_text(network.issue())) end)
+end
+
+pub fn main()
+  network.start()
+  time.after(100ms, fn() show_adapters(network.adapters(), 0) end)
+  time.after(200ms, fn() start_joins() end)
+  time.after(230ms, fn() disconnect_wlan0() end)
+  time.after(420ms, fn() settled() end)
+  time.after(500ms, fn() second_join() end)
+  time.after(620ms, fn() print(issue_text(network.issue())) end)
+  time.after(650ms, fn() other_adapter() end)
+  time.after(700ms, fn() print("done") end)
+end

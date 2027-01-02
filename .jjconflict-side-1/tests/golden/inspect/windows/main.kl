@@ -1,0 +1,124 @@
+import "kachel/shell"
+import "kachel/palette" as p
+
+-- Windows (ADR 0099) on one bar. A button sets a state, and the window that the state opens is rendered for as long as
+-- the state holds: a window closes when the program stops rendering it, which its `on_close` does by changing the state.
+-- The steps open the windows one by one, so window-N is the N-th window of the run, and they test each behaviour in turn.
+component Bar({output})
+  state heading = "Notes"
+  state notes = false
+  state plain = false
+  state small = false
+  state grown = false
+  state fit = false
+  state refuse = false
+  state input = false
+  state popwin = false
+  state pop = false
+  state menu = false
+  state refusals = 0
+  state typed = ""
+  state hovered = ""
+  state clicked = ""
+  state dragged = ""
+  Row { height = 30px, gap = 4px, padding = 2px,
+    -- The buttons: each sets one state, and the window of it opens (its `if` below).
+    Text { id = "open_notes", text = "notes", on_click = fn() notes = true end },
+    Text { id = "open_plain", text = "plain", on_click = fn() plain = true end },
+    Text { id = "open_small", text = "small", on_click = fn() small = true end },
+    Text { id = "open_grown", text = "grown", on_click = fn() grown = true end },
+    Text { id = "open_fit", text = "fit", on_click = fn() fit = true end },
+    Text { id = "open_refuse", text = "refuse", on_click = fn() refuse = true end },
+    Text { id = "open_input", text = "input", on_click = fn() input = true end },
+    Text { id = "open_popwin", text = "popwin", on_click = fn() popwin = true end },
+    -- A bar popup that grabs, opened by `menu`: a click in a window dismisses it.
+    Box {
+      Text { id = "menu", text = "menu", on_click = fn() menu = true end },
+      if menu then
+        Popup { placement = Below, on_dismiss = fn() menu = false end,
+          Box { width = 80px, height = 30px, paint = [Fill(p.slate_700)] },
+        },
+      end,
+    },
+    Text { id = "state_log", text = clicked },
+    Text { id = "rename", text = "rename", on_click = fn() heading = "Renamed" end },
+    -- The windows of the buttons. They are surfaces of their own, so they take no room in the bar.
+    if notes then
+      Window { title = heading, app_id = "my-shell.notes", width = 480px, height = 320px, min_width = 240px,
+        padding = 12px, paint = [Fill(p.slate_800)],
+        on_close = fn() notes = false end,
+        Text { id = "notes_text", text = "close me like any window" },
+      },
+    end,
+    if plain then
+      -- No size, title or app id: the size is the content and the padding, and the title and app id are the defaults.
+      Window { padding = 8px, on_close = fn() plain = false end,
+        Box { id = "plain_box", width = 100px, height = 50px, paint = [Fill(p.slate_700)] },
+      },
+    end,
+    if small then
+      -- Opens at its smallest width (200 px), since the first width (100 px) is below it.
+      Window { width = 100px, height = 80px, min_width = 200px,
+        on_close = fn() small = false end,
+        Box { id = "small_box", width = 100px, height = 80px, paint = [Fill(p.slate_700)] },
+      },
+    end,
+    if grown then
+      -- A child with `grow` fills the window when the compositor gives it a larger size.
+      Window { width = 300px, height = 200px, min_width = 100px,
+        on_close = fn() grown = false end,
+        Box { id = "fill", grow = 1, align_self = Stretch, paint = [Fill(p.slate_700)] },
+      },
+    end,
+    if fit then
+      -- Its content is 200 x 100: the size without a `width` and `height` is the content.
+      Window { min_width = 100px,
+        on_close = fn() fit = false end,
+        Box { id = "fit_box", width = 200px, height = 100px, paint = [Fill(p.slate_700)],
+          on_click = fn() clicked = clicked .. "f" end,
+        },
+      },
+    end,
+    if refuse then
+      -- Its handler changes a count and nothing that shows the window, so the window stays open.
+      Window { title = "Refuse", width = 160px, height = 100px,
+        on_close = fn() refusals = refusals + 1 end,
+        Text { id = "refuse_text", text = "refuse" },
+      },
+    end,
+    if input then
+      Window { title = "Input", width = 240px, height = 160px,
+        on_close = fn() input = false end,
+        on_key = fn(k)
+          typed = typed .. k.name
+          k.name == "Enter"
+        end,
+        on_hover = fn(h) hovered = if h then "in" else "out" end end,
+        on_drag = fn(d) dragged = dragged .. "{d.phase}" end,
+        Box { id = "input_box", width = 200px, height = 100px, paint = [Fill(p.slate_700)],
+          on_click = fn() clicked = clicked .. "i" end,
+        },
+      },
+    end,
+    if popwin then
+      -- A popup in a window: it is the window's surface and is dismissed by Escape or by a click outside it.
+      Window { title = "Popup", width = 200px, height = 120px,
+        on_close = fn() popwin = false end,
+        Box { id = "anchor", width = 80px, height = 40px, paint = [Fill(p.slate_800)],
+          on_click = fn() pop = true end,
+          if pop then
+            Popup { placement = Below, on_dismiss = fn() pop = false end,
+              Box { id = "pop_box", width = 80px, height = 30px, paint = [Fill(p.slate_700)] },
+            },
+          end,
+        },
+        Box { id = "spacer", height = 60px },
+        Text { id = "other", text = "other", on_click = fn() clicked = clicked .. "o" end },
+      },
+    end,
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Bar {output = "HEADLESS-1"})
+end

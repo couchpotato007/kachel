@@ -1,0 +1,51 @@
+# The launcher (#286, `examples/bar/launcher.kl`): opened by `call launcher toggle` (the binding of niri), the field has the
+# focus without a click. Each opening is a new panel (`panel-N`, counted per run). The counts are kept in the fake disk, so the
+# order changes at the next opening.
+# The first step waits for the shell: in the pass that changes to compiled code it stands still for the compile, which can take
+# longer than the 5 s of `call`.
+ready: inspect --socket {socket} --json wait
+open: call --socket {socket} launcher toggle
+open_wait: inspect --socket {socket} --json wait
+open_tree: inspect --socket {socket} --json tree surface=panel-1
+# Typing `fi`: only Firefox matches, and its title marks the matched letters `Fi` in bold.
+type_fi: inspect --socket {socket} type surface=panel-1 text=fi
+fi_tree: inspect --socket {socket} --json tree surface=panel-1
+# Tab shows the two actions of Firefox under it, and Down moves onto the first one.
+tab: inspect --socket {socket} key surface=panel-1 key=Tab
+tab_tree: inspect --socket {socket} --json tree surface=panel-1
+down: inspect --socket {socket} key surface=panel-1 key=Down
+# Return runs the chosen action: Firefox starts with `--new-window`, and the launcher closes.
+enter: inspect --socket {socket} key surface=panel-1 key=Return
+enter_wait: inspect --socket {socket} --json wait
+log: inspect --socket {socket} --json fake.log service=niri
+closed: ! inspect --socket {socket} --json tree surface=panel-1
+# Opened again (panel-2), Firefox is first: it was chosen once, so its count is 1 and the order puts it first.
+reopen: call --socket {socket} launcher toggle
+reopen_wait: inspect --socket {socket} --json wait
+reopen_tree: inspect --socket {socket} --json tree surface=panel-2
+# Escape closes it.
+escape: inspect --socket {socket} key surface=panel-2 key=Escape
+escape_wait: inspect --socket {socket} --json wait
+escaped: ! inspect --socket {socket} --json tree surface=panel-2
+# A window (panel-3): `inbox` finds the window of Mail, and Return focuses it.
+reopen_win: call --socket {socket} launcher toggle
+win_type: inspect --socket {socket} type surface=panel-3 text=inbox
+win_enter: inspect --socket {socket} key surface=panel-3 key=Return
+win_wait: inspect --socket {socket} --json wait
+win_log: inspect --socket {socket} --json fake.log service=niri
+# Opened again (panel-4), nine Downs go past the eighth row: the list scrolls the chosen entry into view (`in_view`).
+nine_reopen: call --socket {socket} launcher toggle
+nine_down_1: inspect --socket {socket} key surface=panel-4 key=Down
+nine_down_2: inspect --socket {socket} key surface=panel-4 key=Down
+nine_down_3: inspect --socket {socket} key surface=panel-4 key=Down
+nine_down_4: inspect --socket {socket} key surface=panel-4 key=Down
+nine_down_5: inspect --socket {socket} key surface=panel-4 key=Down
+nine_down_6: inspect --socket {socket} key surface=panel-4 key=Down
+nine_down_7: inspect --socket {socket} key surface=panel-4 key=Down
+nine_down_8: inspect --socket {socket} key surface=panel-4 key=Down
+nine_down_9: inspect --socket {socket} key surface=panel-4 key=Down
+nine_wait: inspect --socket {socket} --json wait
+nine_tree: inspect --socket {socket} --json tree surface=panel-4
+# A query without a match says so.
+none_type: inspect --socket {socket} type surface=panel-4 text=qqq
+none_tree: inspect --socket {socket} --json tree surface=panel-4

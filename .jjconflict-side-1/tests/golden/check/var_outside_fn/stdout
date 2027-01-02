@@ -1,0 +1,1 @@
+top.kl:1:1: error[E0106]: `var` outside a function body

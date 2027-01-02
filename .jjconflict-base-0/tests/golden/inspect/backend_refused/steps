@@ -1,0 +1,6 @@
+before: inspect --socket {socket} --json backend
+ask: inspect --socket {socket} --json backend.change
+asked: inspect --socket {socket} --json backend
+click: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#box
+after_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+after: inspect --socket {socket} --json backend

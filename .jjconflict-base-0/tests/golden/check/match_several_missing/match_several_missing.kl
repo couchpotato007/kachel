@@ -1,0 +1,15 @@
+enum Shape
+  Circle(float)
+  Rect(float, float)
+  Dot
+end
+
+fn area(s: Shape): float
+  match s
+    Dot => 0.0
+  end
+end
+
+pub fn main()
+  print(area(Dot))
+end

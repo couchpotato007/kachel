@@ -1,0 +1,1 @@
+render main.kl --component Main --size 300x60 --real niri --out out.png

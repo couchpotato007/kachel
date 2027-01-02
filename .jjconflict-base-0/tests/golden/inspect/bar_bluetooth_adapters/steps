@@ -1,0 +1,19 @@
+# The Bluetooth page with two adapters (#320, `examples/bar/control.kl`): Laptop (hci0, its Keyboard) and Desk (hci1, its Headset).
+# The page lists a line per adapter (name and switch) above the devices, the header switch goes, a device shows its adapter.
+# The chosen adapter (a click on its name) is the one that Search acts on; the search of Desk is stopped by its Stop.
+
+ready: inspect --socket {socket} --json wait
+open: inspect --socket {socket} click surface=bar-DP-1 node=#control-button
+bt_page: inspect --socket {socket} click surface=panel-1 node=#control-bluetooth-open
+page: inspect --socket {socket} --json tree surface=panel-1
+click_desk: inspect --socket {socket} click surface=panel-1 node=#bluetooth-adapter-hci1
+chosen: inspect --socket {socket} --json tree surface=panel-1
+search: inspect --socket {socket} click surface=panel-1 node=#bluetooth-search
+adv1: inspect --socket {socket} clock.advance by=200
+search_log: inspect --socket {socket} --json fake.log service=dbus match=StartDiscovery
+stop: inspect --socket {socket} click surface=panel-1 node=#bluetooth-search
+adv2: inspect --socket {socket} clock.advance by=200
+stop_log: inspect --socket {socket} --json fake.log service=dbus match=StopDiscovery
+switch_desk: inspect --socket {socket} click surface=panel-1 node=#bluetooth-adapter-switch-hci1
+adv3: inspect --socket {socket} clock.advance by=200
+off_log: inspect --socket {socket} --json fake.log service=dbus match="method":"Set"

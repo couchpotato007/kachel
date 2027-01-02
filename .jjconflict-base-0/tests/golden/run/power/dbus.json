@@ -1,0 +1,612 @@
+{
+ "services": {
+  "org.freedesktop.UPower": {
+   "bus": "system",
+   "objects": {
+    "/org/freedesktop/UPower/devices/DisplayDevice": {
+     "org.freedesktop.UPower.Device": {
+      "properties": {
+       "IsPresent": {
+        "Bool": true
+       },
+       "Percentage": {
+        "Double": 84.0
+       },
+       "State": {
+        "UInt32": 2
+       },
+       "TimeToFull": {
+        "Int64": 0
+       },
+       "TimeToEmpty": {
+        "Int64": 7500
+       }
+      }
+     }
+    },
+    "/org/freedesktop/UPower": {
+     "org.freedesktop.UPower": {
+      "properties": {
+       "OnBattery": {
+        "Bool": true
+       },
+       "DaemonVersion": {
+        "Str": "1.2"
+       }
+      },
+      "methods": {
+       "EnumerateDevices": {
+        "answer": [
+         {
+          "Array": [
+           "o",
+           [
+            {
+             "Path": "/org/freedesktop/UPower/devices/battery_BAT0"
+            },
+            {
+             "Path": "/org/freedesktop/UPower/devices/battery_BAT1"
+            },
+            {
+             "Path": "/org/freedesktop/UPower/devices/battery_BAT2"
+            },
+            {
+             "Path": "/org/freedesktop/UPower/devices/line_power_AC"
+            },
+            {
+             "Path": "/org/freedesktop/UPower/devices/mouse_1"
+            },
+            {
+             "Path": "/org/freedesktop/UPower/devices/keyboard_1"
+            },
+            {
+             "Path": "/org/freedesktop/UPower/devices/headset_1"
+            }
+           ]
+          ]
+         }
+        ]
+       }
+      }
+     }
+    },
+    "/org/freedesktop/UPower/devices/battery_BAT0": {
+     "org.freedesktop.UPower.Device": {
+      "properties": {
+       "Model": {
+        "Str": "Laptop"
+       },
+       "NativePath": {
+        "Str": "BAT0"
+       },
+       "Type": {
+        "UInt32": 2
+       },
+       "PowerSupply": {
+        "Bool": true
+       },
+       "IsPresent": {
+        "Bool": true
+       },
+       "Percentage": {
+        "Double": 84.0
+       },
+       "State": {
+        "UInt32": 2
+       },
+       "TimeToFull": {
+        "Int64": 0
+       },
+       "TimeToEmpty": {
+        "Int64": 7500
+       },
+       "Capacity": {
+        "Double": 93.6
+       },
+       "ChargeCycles": {
+        "Int32": 120
+       },
+       "EnergyRate": {
+        "Double": 12.5
+       },
+       "ChargeThresholdSupported": {
+        "Bool": true
+       },
+       "ChargeThresholdEnabled": {
+        "Bool": false
+       },
+       "ChargeStartThreshold": {
+        "UInt32": 40
+       },
+       "ChargeEndThreshold": {
+        "UInt32": 80
+       }
+      },
+      "methods": {
+       "EnableChargeThreshold": {
+        "answer": []
+       }
+      }
+     }
+    },
+    "/org/freedesktop/UPower/devices/battery_BAT1": {
+     "org.freedesktop.UPower.Device": {
+      "properties": {
+       "Model": {
+        "Str": ""
+       },
+       "NativePath": {
+        "Str": "BAT1"
+       },
+       "Type": {
+        "UInt32": 2
+       },
+       "PowerSupply": {
+        "Bool": true
+       },
+       "IsPresent": {
+        "Bool": true
+       },
+       "Percentage": {
+        "Double": 60.0
+       },
+       "State": {
+        "UInt32": 1
+       },
+       "TimeToFull": {
+        "Int64": 1800
+       },
+       "TimeToEmpty": {
+        "Int64": 0
+       },
+       "ChargeCycles": {
+        "Int32": 0
+       },
+       "EnergyRate": {
+        "Double": 0.0
+       }
+      }
+     }
+    },
+    "/org/freedesktop/UPower/devices/battery_BAT2": {
+     "org.freedesktop.UPower.Device": {
+      "properties": {
+       "Model": {
+        "Str": "Spare"
+       },
+       "Type": {
+        "UInt32": 2
+       },
+       "PowerSupply": {
+        "Bool": true
+       },
+       "IsPresent": {
+        "Bool": true
+       },
+       "Percentage": {
+        "Double": 10.0
+       },
+       "State": {
+        "UInt32": 2
+       },
+       "TimeToEmpty": {
+        "Int64": 900
+       },
+       "ChargeThresholdSupported": {
+        "Bool": true
+       },
+       "ChargeThresholdEnabled": {
+        "Bool": false
+       },
+       "ChargeStartThreshold": {
+        "UInt32": 20
+       },
+       "ChargeEndThreshold": {
+        "UInt32": 90
+       }
+      },
+      "methods": {
+       "EnableChargeThreshold": {
+        "error": {
+         "name": "org.freedesktop.DBus.Error.AccessDenied",
+         "message": "denied\nby policy"
+        }
+       }
+      }
+     }
+    },
+    "/org/freedesktop/UPower/devices/line_power_AC": {
+     "org.freedesktop.UPower.Device": {
+      "properties": {
+       "Type": {
+        "UInt32": 1
+       },
+       "PowerSupply": {
+        "Bool": true
+       },
+       "IsPresent": {
+        "Bool": true
+       },
+       "Online": {
+        "Bool": true
+       }
+      }
+     }
+    },
+    "/org/freedesktop/UPower/devices/mouse_1": {
+     "org.freedesktop.UPower.Device": {
+      "properties": {
+       "Model": {
+        "Str": "Mouse"
+       },
+       "Type": {
+        "UInt32": 5
+       },
+       "PowerSupply": {
+        "Bool": false
+       },
+       "IsPresent": {
+        "Bool": true
+       },
+       "Percentage": {
+        "Double": 70.0
+       },
+       "BatteryLevel": {
+        "UInt32": 1
+       }
+      }
+     }
+    },
+    "/org/freedesktop/UPower/devices/keyboard_1": {
+     "org.freedesktop.UPower.Device": {
+      "properties": {
+       "NativePath": {
+        "Str": "kbd0"
+       },
+       "Type": {
+        "UInt32": 6
+       },
+       "PowerSupply": {
+        "Bool": false
+       },
+       "IsPresent": {
+        "Bool": true
+       },
+       "Percentage": {
+        "Double": 0.0
+       },
+       "BatteryLevel": {
+        "UInt32": 0
+       }
+      }
+     }
+    },
+    "/org/freedesktop/UPower/devices/headset_1": {
+     "org.freedesktop.UPower.Device": {
+      "properties": {
+       "Model": {
+        "Str": "Headset"
+       },
+       "Type": {
+        "UInt32": 17
+       },
+       "PowerSupply": {
+        "Bool": false
+       },
+       "IsPresent": {
+        "Bool": true
+       },
+       "Percentage": {
+        "Double": 40.0
+       },
+       "BatteryLevel": {
+        "UInt32": 1
+       }
+      }
+     }
+    },
+    "/org/freedesktop/UPower/devices/phone_1": {
+     "org.freedesktop.UPower.Device": {
+      "properties": {
+       "Model": {
+        "Str": "Phone"
+       },
+       "Type": {
+        "UInt32": 8
+       },
+       "PowerSupply": {
+        "Bool": false
+       },
+       "IsPresent": {
+        "Bool": true
+       },
+       "Percentage": {
+        "Double": 66.4
+       },
+       "State": {
+        "UInt32": 0
+       }
+      }
+     }
+    }
+   }
+  },
+  "org.freedesktop.UPower.PowerProfiles": {
+   "bus": "system",
+   "objects": {
+    "/org/freedesktop/UPower/PowerProfiles": {
+     "org.freedesktop.UPower.PowerProfiles": {
+      "properties": {
+       "ActiveProfile": {
+        "Str": "balanced"
+       },
+       "Profiles": {
+        "Array": [
+         "a{sv}",
+         [
+          {
+           "Dict": [
+            "s",
+            "v",
+            [
+             [
+              {
+               "Str": "Profile"
+              },
+              {
+               "Variant": {
+                "Str": "balanced"
+               }
+              }
+             ]
+            ]
+           ]
+          },
+          {
+           "Dict": [
+            "s",
+            "v",
+            [
+             [
+              {
+               "Str": "Profile"
+              },
+              {
+               "Variant": {
+                "Str": "power-saver"
+               }
+              }
+             ]
+            ]
+           ]
+          }
+         ]
+        ]
+       },
+       "PerformanceDegraded": {
+        "Str": ""
+       },
+       "ActiveProfileHolds": {
+        "Array": [
+         "a{sv}",
+         [
+          {
+           "Dict": [
+            "s",
+            "v",
+            [
+             [
+              {
+               "Str": "ApplicationId"
+              },
+              {
+               "Variant": {
+                "Str": "org.example.Player"
+               }
+              }
+             ],
+             [
+              {
+               "Str": "Profile"
+              },
+              {
+               "Variant": {
+                "Str": "performance"
+               }
+              }
+             ],
+             [
+              {
+               "Str": "Reason"
+              },
+              {
+               "Variant": {
+                "Str": "playing video"
+               }
+              }
+             ]
+            ]
+           ]
+          }
+         ]
+        ]
+       }
+      }
+     },
+     "org.freedesktop.DBus.Properties": {
+      "methods": {
+       "Set": {
+        "answer": []
+       }
+      }
+     }
+    }
+   }
+  },
+  "org.freedesktop.login1": {
+   "bus": "system",
+   "objects": {
+    "/org/freedesktop/login1": {
+     "org.freedesktop.login1.Manager": {
+      "methods": {
+       "CanSuspend": {
+        "answer": [
+         {
+          "Str": "yes"
+         }
+        ]
+       },
+       "CanHibernate": {
+        "answer": [
+         {
+          "Str": "challenge"
+         }
+        ]
+       },
+       "CanReboot": {
+        "answer": [
+         {
+          "Str": "na"
+         }
+        ]
+       },
+       "CanPowerOff": {
+        "answer": [
+         {
+          "Str": "no"
+         }
+        ]
+       },
+       "Suspend": {
+        "error": {
+         "name": "org.example.Error.Busy",
+         "message": "try later\nsecond line"
+        }
+       },
+       "Hibernate": {
+        "error": {
+         "name": "org.freedesktop.DBus.Error.AccessDenied",
+         "message": "not allowed"
+        }
+       },
+       "PowerOff": {
+        "error": {
+         "name": "org.freedesktop.DBus.Error.NoReply",
+         "message": "no answer"
+        }
+       },
+       "Reboot": {
+        "answer": []
+       },
+       "ListInhibitors": {
+        "answer": [
+         {
+          "Array": [
+           "(ssssuu)",
+           [
+            {
+             "Struct": [
+              {
+               "Str": "sleep:shutdown"
+              },
+              {
+               "Str": "Editor"
+              },
+              {
+               "Str": "saving"
+              },
+              {
+               "Str": "block"
+              },
+              {
+               "UInt32": 1000
+              },
+              {
+               "UInt32": 42
+              }
+             ]
+            },
+            {
+             "Struct": [
+              {
+               "Str": "idle"
+              },
+              {
+               "Str": "Player"
+              },
+              {
+               "Str": "playing"
+              },
+              {
+               "Str": "delay"
+              },
+              {
+               "UInt32": 1000
+              },
+              {
+               "UInt32": 7
+              }
+             ]
+            }
+           ]
+          ]
+         }
+        ]
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ "events": [
+  {
+   "after_ms": 250,
+   "signal": {
+    "service": "org.freedesktop.UPower",
+    "path": "/org/freedesktop/UPower",
+    "interface": "org.freedesktop.UPower",
+    "name": "DeviceAdded",
+    "args": [
+     {
+      "Path": "/org/freedesktop/UPower/devices/phone_1"
+     }
+    ]
+   }
+  },
+  {
+   "after_ms": 400,
+   "set": {
+    "service": "org.freedesktop.UPower.PowerProfiles",
+    "path": "/org/freedesktop/UPower/PowerProfiles",
+    "interface": "org.freedesktop.UPower.PowerProfiles",
+    "name": "PerformanceDegraded",
+    "value": {
+     "Str": "lap-detected"
+    }
+   }
+  },
+  {
+   "after_ms": 450,
+   "signal": {
+    "service": "org.freedesktop.UPower",
+    "path": "/org/freedesktop/UPower",
+    "interface": "org.freedesktop.UPower",
+    "name": "DeviceRemoved",
+    "args": [
+     {
+      "Path": "/org/freedesktop/UPower/devices/keyboard_1"
+     }
+    ]
+   }
+  },
+  {
+   "after_ms": 200,
+   "stop": "org.freedesktop.login1"
+  },
+  {
+   "after_ms": 500,
+   "start": "org.freedesktop.login1"
+  }
+ ]
+}

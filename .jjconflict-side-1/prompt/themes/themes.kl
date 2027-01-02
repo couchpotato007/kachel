@@ -1,0 +1,282 @@
+--- The themes of the shell: the choice of the user (a family, light or dark, an accent slot, a palette file), the colors that it
+--- makes, and the color file for niri. The choice is kept in its own file of the user, `themes/settings.json`, through
+--- `kachel/settings`. A palette file is followed while the shell runs: a broken or missing one is told with its reason, and
+--- the last good colors stay. This file has the state and the calls; the table and the colour function are in `theme/`
+--- (`palettes.kl`, `colors.kl`), and the page is `settings/themes.kl`.
+
+import "kachel/calls"
+import "kachel/settings" as store
+import "kachel/shell"
+import "std/array"
+import "std/color"
+import "std/fs"
+import "std/json"
+import "std/math"
+import "std/option"
+import "std/str"
+import "theme"
+
+--- The choice of the user: the family of the theme, whether it is dark, the accent slot that the user picked (None: the
+--- slot of the table), and an optional palette override (None uses the module default, Some("") disables palettes).
+pub type Choice = {name: string, dark: bool, accent: Option[int], palette: Option[string]}
+
+--- The first start: soft, dark, the table's accent, and no explicit palette override.
+pub let choice_default: Choice = {name = "soft", dark = true, accent = None, palette = None}
+
+fn check_choice(c: Choice): Result[(), string]
+  if not array.contains(theme.families, c.name) then
+    Err("theme must be one of {str.join(theme.families, ", ")}, not \"{c.name}\"")
+  else
+    match c.accent
+      Some(i) => if i < 0 or i > 15 then Err("theme.accent must be 0 to 15, not {i}") else Ok(()) end
+      None => Ok(())
+    end
+  end
+end
+
+let plan = {file = store.file("themes"), defaults = choice_default, check = fn(c: Choice) check_choice(c) end}
+
+--- The choice in use now. A broken file keeps the last good one.
+pub derived choice: Choice = store.current(plan)
+
+--- The optional palette installed by Home Manager. It is only a default: the user's explicit choice, including an empty path,
+--- takes precedence and is kept in the theme settings file.
+let module_palette_path = fs.config_dir() .. "/kachel/palette.json"
+state module_palette = ""
+
+--- The path of the palette in use: the user's choice, else Home Manager's file, else none.
+pub derived palette_path: string = match choice.palette
+  Some(path) => path
+  None => module_palette
+end
+
+--- The palette file that the shell reads, as `fs.watch` gives it: an empty text when no file is chosen.
+derived watched: Result[string, string] = if palette_path == "" then Ok("") else fs.watch(palette_path) end
+
+--- The last palette that read well, and the reason why the file in use is not used (`""` when it is).
+pub state palette_good: Option[theme.Palette] = None
+
+pub state palette_problem = ""
+
+--- The last color file that was written for niri, and the reason why it could not be written (`""` when it could).
+state niri_written = ""
+
+pub state niri_problem = ""
+
+--- Reads the palette file when its text changes: a good one is kept, a broken one is told and the last good one stays.
+fn took(r: Result[string, string])
+  if palette_path == "" then
+    do
+      palette_good = None
+      palette_problem = ""
+    end
+  else
+    match r
+      Ok(text) => decoded(text)
+      Err(why) => do palette_problem = "palette file: {why}" end
+    end
+  end
+end
+
+fn decoded(text: string)
+  let p: Result[theme.Palette, string] = json.decode(text)
+  match p
+    Ok(good) => do
+      palette_good = Some(good)
+      palette_problem = ""
+    end
+    Err(why) => do palette_problem = "palette file: {why}" end
+  end
+end
+
+--- The theme that the shell shows: the palette file, when one is in use and has read well, else the table's record of the
+--- family in the mode. A palette file is in the dark or the light mode of the choice, with the accent slot 4 unless it names one.
+pub derived in_theme: theme.Theme = shown_theme()
+
+fn shown_theme(): theme.Theme
+  match palette_good
+    Some(p) => if palette_path == "" then table_theme() else {name = "palette", dark = choice.dark, accent = 4, tints = None, palette = p} end
+    None => table_theme()
+  end
+end
+
+fn table_theme(): theme.Theme
+  theme.of(choice.name, choice.dark)
+end
+
+--- The slot of the accent that the shell uses now: the user's, else the palette file's or the table's.
+pub derived accent_slot: int = match choice.accent
+  Some(i) => i
+  None => in_theme.accent
+end
+
+--- The accent color of the shell now.
+fn accent_color(): Color
+  match choice.accent
+    Some(i) => theme.slots(in_theme.palette)[i]
+    None => match in_theme.palette.accent
+      Some(c) => c
+      None => theme.slots(in_theme.palette)[in_theme.accent]
+    end
+  end
+end
+
+--- The colors of the shell now: the one function of `colors.kl`, on the palette in use.
+pub derived colors: theme.Colors = theme.colors_of(in_theme.palette.background, in_theme.palette.foreground, accent_color(), in_theme.tints)
+
+--- The color file for niri: the accent for the focus ring and the border when they are active, and the line for them when
+--- they are not. niri reads it through an `include` line of its own configuration, which the page shows.
+fn niri_kdl(c: theme.Colors): string
+  "// written by the prompt shell: the colors of the window borders\n"
+    .. "layout \{\n"
+    .. "    focus-ring \{\n        active-color \"{c.accent}\"\n        inactive-color \"{c.line}\"\n    }\n"
+    .. "    border \{\n        active-color \"{c.accent}\"\n        inactive-color \"{c.line}\"\n    }\n"
+    .. "}\n"
+end
+
+--- Where the color file is written: in the state directory of the shell.
+pub let niri_path = "{fs.state_dir()}/prompt/niri-colors.kdl"
+
+--- Writes the color file for niri when its text changes from the last one written.
+fn write_niri(text: string)
+  if text != niri_written then
+    fs.write(niri_path, text, fn(r) written(text, r) end)
+  end
+end
+
+fn written(text: string, r: Result[(), string])
+  match r
+    Ok(_) => do
+      niri_written = text
+      niri_problem = ""
+    end
+    Err(why) => do niri_problem = "not written: {why}" end
+  end
+end
+
+--- The colors file for niri in the text that the colors give.
+pub derived niri_text: string = niri_kdl(colors)
+
+--- The line for the niri configuration that includes the color file.
+pub derived niri_line: string = "include \"{niri_path}\""
+
+--- Starts the themes: reads the choice, reads the palette file, and writes the color file for niri. It follows the palette
+--- file and the colors from now on. Called by `settings.follow`, before the look is made.
+pub fn follow()
+  store.start(plan)
+  match fs.read(module_palette_path)
+    Ok(_) => do module_palette = module_palette_path end
+    Err(_) => do module_palette = "" end
+  end
+  took(watched)
+  write_niri(niri_text)
+  shell.on_change(fn() watched end, fn(r) took(r) end)
+  shell.on_change(fn() niri_text end, fn(t) write_niri(t) end)
+end
+
+--- Sets the family of the theme, and leaves the palette file: a theme is chosen from the table.
+pub fn set_theme(name: string): Result[(), string]
+  store.change(plan, {choice with name = name, palette = Some("")})
+end
+
+--- Sets the light or dark mode: `light`, `dark`, or `toggle`.
+pub fn set_mode(mode: string): Result[(), string]
+  match mode
+    "light" => store.change(plan, {choice with dark = false})
+    "dark" => store.change(plan, {choice with dark = true})
+    "toggle" => store.change(plan, {choice with dark = not choice.dark})
+    _ => Err("theme mode is light, dark or toggle, not \"{mode}\"")
+  end
+end
+
+--- Sets the accent slot, from 0 to 15.
+pub fn set_accent(i: int): Result[(), string]
+  store.change(plan, {choice with accent = Some(i)})
+end
+
+--- Chooses a palette file (`""` takes it away), which is followed from now on.
+pub fn set_palette(path: string): Result[(), string]
+  store.change(plan, {choice with palette = Some(path)})
+end
+
+--- Takes the user's choice away: the first start's theme, mode, accent and palette file.
+pub fn reset(): Result[(), string]
+  store.change(plan, choice_default)
+end
+
+--- Offers the calls of the theme to `kachel call`: `theme set NAME`, `theme mode light|dark|toggle`, `theme accent N`,
+--- `theme palette PATH` and `theme reset`.
+pub fn offer_calls()
+  calls.offer("theme", "set", set_theme)
+  calls.offer("theme", "mode", set_mode)
+  calls.offer("theme", "accent", set_accent)
+  calls.offer("theme", "palette", set_palette)
+  calls.offer("theme", "reset", reset)
+end
+
+--- What the user must read about the theme file: a write that failed, or a broken file; "" when there is nothing to tell.
+pub fn problem(): string
+  match store.write_problem(plan)
+    Some(why) => "theme not saved: {why}"
+    None => match store.broken(plan)
+      Some(why) => "theme file: {why}"
+      None => ""
+    end
+  end
+end
+
+--- The ring of the dots of a row of the theme page: the accent slot on the accent row, else none (-1).
+pub fn dot_chosen(id: string): int
+  if id == "theme.accent" then accent_slot else -1 end
+end
+
+--- A click on a dot of a row of the theme page: the accent row takes the slot of the dot, a family row chooses its family.
+pub fn pick(id: string, j: int): Result[(), string]
+  if id == "theme.accent" then set_accent(j) else step(id, 0) end
+end
+
+--- The step of a row of the theme page by `by`: a family row chooses its family, the mode row toggles, the accent row moves
+--- its slot by `by` (from 0 to 15), and the palette row is changed by its field. Returns what the store said.
+pub fn step(id: string, by: int): Result[(), string]
+  if id == "theme.mode" then
+    set_mode("toggle")
+  else
+    if id == "theme.accent" then
+      set_accent(math.clamp(accent_slot + by, 0, 15))
+    else
+      if str.starts_with(id, "theme.family.") then
+        set_theme(theme.families[family_index(id)])
+      else
+        Ok(())
+      end
+    end
+  end
+end
+
+--- The index of the family of a row id `theme.family.N`.
+fn family_index(id: string): int
+  math.clamp(int_of(str.slice(id, 13, str.len(id))), 0, len(theme.families) - 1)
+end
+
+--- The number that the text spells; 0 for a text that is no number.
+fn int_of(s: string): int
+  option.unwrap_or(str.parse_int(s), 0)
+end
+
+--- Takes the user's value of a row of the theme page away: the family, the mode, the accent or the palette file, as the first
+--- start has it.
+pub fn reset_row(id: string): Result[(), string]
+  if id == "theme.mode" then
+    set_mode("dark")
+  else
+    if id == "theme.accent" then
+      store.change(plan, {choice with accent = None})
+    else
+      if id == "theme.palette" then
+        store.change(plan, {choice with palette = None})
+      else
+        if str.starts_with(id, "theme.family.") then set_theme(choice_default.name) else Ok(()) end
+      end
+    end
+  end
+end

@@ -1,0 +1,6 @@
+# The same program with --settle: the motion has ended, so the target fill is the only paint of the box, and nothing of the
+# motion is left in the scene.
+out.json #fade props.paint = [{"Fill": "#5e81acff"}]
+out.json #fade paint_shown = absent
+out.json #fade paint_run = absent
+out.json #fade animations = absent

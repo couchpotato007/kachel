@@ -1,0 +1,2 @@
+panic[E0505]: boom
+  at <lambda> (main.kl:6:26)

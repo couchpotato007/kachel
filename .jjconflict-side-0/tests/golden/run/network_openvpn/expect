@@ -1,0 +1,13 @@
+# The OpenVPN import (#329, ADR 0121): the service `org.kachel.Nmcli` answers with the new connection's UUID, which is found by
+# `GetConnectionByUuid`; the answer is the settings path. The fake never starts nmcli.
+stdout . items[0].step = "import corp.ovpn"
+stdout . items[0].outcome = "ok /org/freedesktop/NetworkManager/Settings/9"
+# A file with another ending is refused before any call, with its text.
+stdout . items[1].step = "import notes.txt"
+stdout . items[1].outcome = "err the file must end in .ovpn (OpenVPN) or .conf (WireGuard)"
+# The OpenVPN connection Corp asks for its password through the agent: a VPN question, answered, and the answer is not printed.
+stdout . items[2].step = "question"
+stdout . items[2].outcome = "vpn Corp"
+stdout . items[3].step = "answer"
+stdout . items[3].outcome = "ok"
+stdout . registered = true

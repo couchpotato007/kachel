@@ -1,0 +1,4 @@
+path: gloss.wgsl
+args: 2
+strength = 0.5
+tint is a color

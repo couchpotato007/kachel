@@ -1,0 +1,12 @@
+import "kachel/lock"
+
+-- A lock program with a type error (#308): the fallback is drawn, the diagnostic is on stderr, and the password unlocks.
+component Screen({output})
+  Column { id = "lock-{output}", paint = [Fill(#202830)],
+    Text { id = "lock-note", size = 13px, text = 3 } }
+end
+
+pub fn main()
+  let n: int = "not a number"
+  lock.screen(fn(o) Screen { output = o.name } end)
+end

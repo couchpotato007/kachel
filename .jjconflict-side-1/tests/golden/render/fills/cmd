@@ -1,0 +1,1 @@
+render main.kl --component Fills --size 640x260 --out out.png

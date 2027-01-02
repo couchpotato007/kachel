@@ -1,0 +1,10 @@
+# Band 0 to 5 are placed at once: all popups exist in the first tree.
+start: inspect --socket {socket} --json tree
+# A click on the menu text opens its popup, which is a surface of its own; a second click closes it.
+menu_click: inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/4/0/0
+menu_open: inspect --socket {socket} --json tree
+menu_close: inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/4/0/0
+menu_closed: inspect --socket {socket} --json tree
+# A click on the button inside the popup of band 5 runs its handler, and the bar shows the state.
+inside_click: inspect --socket {socket} click surface=popup-11 node=0/0/0
+inside: inspect --socket {socket} --json tree

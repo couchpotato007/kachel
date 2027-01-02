@@ -1,0 +1,30 @@
+std/color: Colors made from other colors: `mix`, `opacity`, `lighter`, `darker`, and `parse` for a color written as text.
+
+fn parse(s: string): Result[Color, string]
+  The color that `s` spells, `#rrggbb` or `#rrggbbaa` with digits in either case, or an error that says what is wrong.
+
+  ```kachel run
+  import "std/color"
+
+  pub fn main()
+    print(color.parse("#cba6f7"))
+    print(color.parse("mauve"))
+  end
+  ```
+  ```output
+  Ok(#cba6f7)
+  Err("not a color, expected #rrggbb or #rrggbbaa: mauve")
+  ```
+
+fn mix: fn(Color, Color, float) -> Color
+  The color `t` of the way from `a` to `b`: `mix(a, b, t)` is `a` at 0 and `b` at 1; `t` is limited to that range. The colors between look evenly spaced (OKLab), and a transparent color gives no tint.
+
+fn opacity: fn(Color, float) -> Color
+  The color with this opacity in place of its own: 0 is transparent, 1 is opaque; other values are limited to that range.
+
+fn lighter: fn(Color, float) -> Color
+  The color with its perceived lightness raised by an amount from 0 to 1, where 1 always gives white. The hue and the opacity stay.
+
+fn darker: fn(Color, float) -> Color
+  The color with its perceived lightness lowered by an amount from 0 to 1, where 1 always gives black. The hue and the opacity stay.
+

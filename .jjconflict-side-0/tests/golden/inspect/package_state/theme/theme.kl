@@ -1,0 +1,7 @@
+-- Package state read by two components of the program: `name` is derived from `dark`, and `toggle` writes it.
+pub state dark = true
+pub derived name = if dark then "dark" else "light" end
+
+pub fn toggle()
+  dark = not dark
+end

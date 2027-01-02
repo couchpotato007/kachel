@@ -1,0 +1,2 @@
+warning[W0017]: cannot show a picture from pixels: the data has 13 bytes, 14 are needed
+warning[W0017]: cannot show a picture from pixels: the bytes were not made by `icons.pixels`

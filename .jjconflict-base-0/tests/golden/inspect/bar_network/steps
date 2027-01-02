@@ -1,0 +1,148 @@
+# The network of NetworkManager (#301, `kachel/network`) on the sample bar's fake: a Wi-Fi adapter with five access
+# points (two named Home, one hidden, the strongest of the hidden one is left out) and a cable adapter that is not connected.
+# The saved connections: Home (id "Home 1", so its name is the SSID), Cafe, and the VPN Work. The state changes come as
+# events of the file, at their time from the start of the run: they happen during the clock steps named here.
+ready: inspect --socket {socket} --json wait
+# Opened by the network button of the bar: the page of the networks; the first scan goes at once.
+open: inspect --socket {socket} click surface=bar-DP-1 node=#network-button
+a_open: inspect --socket {socket} clock.advance by=300
+opened: inspect --socket {socket} --json tree surface=panel-1
+bar_open: inspect --socket {socket} --json tree surface=bar-DP-1
+# Thirty-five seconds: a scan at the opening, and at 15 s and 30 s. Three in all.
+a_35: inspect --socket {socket} clock.advance by=35000
+scans35: inspect --socket {socket} --json fake.log service=dbus match=RequestScan
+# Back to the tiles: the Wi-Fi tile names the network it is connected to.
+back: inspect --socket {socket} click surface=panel-1 node=#control-back
+a_back: inspect --socket {socket} clock.advance by=300
+tiles: inspect --socket {socket} --json tree surface=panel-1
+# Escape closes the panel (no page is open any more). The scans stop with the page.
+esc1: inspect --socket {socket} key surface=panel-1 key=Escape
+a_esc1: inspect --socket {socket} clock.advance by=300
+a_closed: inspect --socket {socket} clock.advance by=30000
+scans_closed: inspect --socket {socket} --json fake.log service=dbus match=RequestScan
+# Opened again by the button: a fourth scan at once, and the list of the page.
+reopen: inspect --socket {socket} click surface=bar-DP-1 node=#network-button
+a_reopen: inspect --socket {socket} clock.advance by=300
+reopened: inspect --socket {socket} --json tree surface=panel-2
+scans_reopen: inspect --socket {socket} --json fake.log service=dbus match=RequestScan
+# Another program raises the strength of Cafe to 80 (its bars go to 4) while the page is open.
+a_strength: inspect --socket {socket} clock.advance by=250
+strength_tree: inspect --socket {socket} --json tree surface=panel-2
+# A network goes away: Neighbour is not around any more, and its row goes.
+a_gone: inspect --socket {socket} clock.advance by=250
+gone_tree: inspect --socket {socket} --json tree surface=panel-2
+# A click on Cafe, a known network: it is asked to connect, once. The device joins, then connects.
+connect: inspect --socket {socket} click surface=panel-2 node=#network-row-Cafe
+connect_log: inspect --socket {socket} --json fake.log service=dbus match=ActivateConnection
+a_connect1: inspect --socket {socket} clock.advance by=250
+connect_joining: inspect --socket {socket} --json tree surface=panel-2
+a_connect2: inspect --socket {socket} clock.advance by=350
+connect_done: inspect --socket {socket} --json tree surface=panel-2
+# Wi-Fi off: the switch asks NetworkManager (Set of WirelessEnabled), and the event of NetworkManager says it is off.
+wifi_off: inspect --socket {socket} click surface=panel-2 node=#network-switch
+a_wifi_off: inspect --socket {socket} clock.advance by=250
+wifi_off_log: inspect --socket {socket} --json fake.log service=dbus match=Variant
+wifi_off_tree: inspect --socket {socket} --json tree surface=panel-2
+wifi_on: inspect --socket {socket} click surface=panel-2 node=#network-switch
+a_wifi_on: inspect --socket {socket} clock.advance by=250
+wifi_on_tree: inspect --socket {socket} --json tree surface=panel-2
+# The "..." of Cafe opens its line; Escape takes the line away first, and the page stays.
+more: inspect --socket {socket} click surface=panel-2 node=#network-more-Cafe
+more_tree: inspect --socket {socket} --json tree surface=panel-2
+esc_line: inspect --socket {socket} key surface=panel-2 key=Escape
+a_esc_line: inspect --socket {socket} clock.advance by=300
+esc_line_tree: inspect --socket {socket} --json tree surface=panel-2
+# Disconnect of Cafe: the device is asked to disconnect; the device goes down and nothing is a problem.
+more2: inspect --socket {socket} click surface=panel-2 node=#network-more-Cafe
+disc: inspect --socket {socket} click surface=panel-2 node=#network-disconnect-Cafe
+a_disc: inspect --socket {socket} clock.advance by=250
+disc_log: inspect --socket {socket} --json fake.log service=dbus match=Disconnect
+disc_tree: inspect --socket {socket} --json tree surface=panel-2
+# Forget of Cafe: the first click asks (no Delete yet); the second deletes its one saved connection, once.
+more3: inspect --socket {socket} click surface=panel-2 node=#network-more-Cafe
+forget1: inspect --socket {socket} click surface=panel-2 node=#network-forget-Cafe
+forget1_tree: inspect --socket {socket} --json tree surface=panel-2
+forget1_log: inspect --socket {socket} --json fake.log service=dbus match=Delete
+forget2: inspect --socket {socket} click surface=panel-2 node=#network-forget-Cafe
+a_forget: inspect --socket {socket} clock.advance by=250
+forget_log: inspect --socket {socket} --json fake.log service=dbus match=Delete
+forget_tree: inspect --socket {socket} --json tree surface=panel-2
+# The VPN Work on: one activation, joining, then on. Its active connection is the answer of the call.
+vpn_on: inspect --socket {socket} click surface=panel-2 node=#vpn-row-Work
+vpn_log: inspect --socket {socket} --json fake.log service=dbus match=ActivateConnection
+a_vpn1: inspect --socket {socket} clock.advance by=250
+vpn_joining_tree: inspect --socket {socket} --json tree surface=panel-2
+a_vpn2: inspect --socket {socket} clock.advance by=250
+vpn_on_tree: inspect --socket {socket} --json tree surface=panel-2
+# The VPN off: DeactivateConnection of its active connection.
+vpn_off: inspect --socket {socket} click surface=panel-2 node=#vpn-row-Work
+a_vpn_off: inspect --socket {socket} clock.advance by=250
+deact_log: inspect --socket {socket} --json fake.log service=dbus match=DeactivateConnection
+vpn_off_tree: inspect --socket {socket} --json tree surface=panel-2
+# A VPN that fails with reason 9 (it needs a password): the text is under its row.
+vpn_fail: inspect --socket {socket} click surface=panel-2 node=#vpn-row-Work
+a_vpn_fail: inspect --socket {socket} clock.advance by=250
+vpn_fail_tree: inspect --socket {socket} --json tree surface=panel-2
+# A new action of ours takes the text away. The VPN is ended elsewhere (reason 2, the user): no text.
+vpn_else_on: inspect --socket {socket} click surface=panel-2 node=#vpn-row-Work
+a_else1: inspect --socket {socket} clock.advance by=250
+a_else2: inspect --socket {socket} clock.advance by=250
+vpn_else_tree: inspect --socket {socket} --json tree surface=panel-2
+# NetworkManager stops while the page is open: the page goes back to the tiles, and the network button goes.
+a_stop: inspect --socket {socket} clock.advance by=600
+stop_tree: inspect --socket {socket} --json tree surface=panel-2
+stop_bar: inspect --socket {socket} --json tree surface=bar-DP-1
+# NetworkManager comes back: the tiles show the Wi-Fi tile again (not connected), the network button too.
+a_start: inspect --socket {socket} clock.advance by=600
+start_tree: inspect --socket {socket} --json tree surface=panel-2
+start_bar: inspect --socket {socket} --json tree surface=bar-DP-1
+# The arrow of the Wi-Fi tile opens the page; the saved VPN and the networks are read again.
+open_net: inspect --socket {socket} click surface=panel-2 node=#control-wifi-open
+a_open_net: inspect --socket {socket} clock.advance by=300
+net_page_tree: inspect --socket {socket} --json tree surface=panel-2
+# Review point 4: the "..." of a known network that is not connected opens its line and connects nothing (no ActivateConnection).
+before_more_home_log: inspect --socket {socket} --json fake.log service=dbus match=ActivateConnection
+more_home: inspect --socket {socket} click surface=panel-2 node=#network-more-Home
+a_more_home: inspect --socket {socket} clock.advance by=300
+more_home_tree: inspect --socket {socket} --json tree surface=panel-2
+more_home_log: inspect --socket {socket} --json fake.log service=dbus match=ActivateConnection
+more_home_close: inspect --socket {socket} click surface=panel-2 node=#network-more-Home
+a_more_home_close: inspect --socket {socket} clock.advance by=300
+# Review point 5: the Tab order of the page, one stop at a time (read from the tree; the expectations name them).
+tab_1: inspect --socket {socket} key surface=panel-2 key=Tab
+tab_1_tree: inspect --socket {socket} --json tree surface=panel-2
+tab_2: inspect --socket {socket} key surface=panel-2 key=Tab
+tab_2_tree: inspect --socket {socket} --json tree surface=panel-2
+tab_3: inspect --socket {socket} key surface=panel-2 key=Tab
+tab_3_tree: inspect --socket {socket} --json tree surface=panel-2
+# The row "Hidden network" (#327) has three stops: its name, its password and Join.
+tab_hidden_name: inspect --socket {socket} key surface=panel-2 key=Tab
+tab_hidden_name_tree: inspect --socket {socket} --json tree surface=panel-2
+tab_hidden_password: inspect --socket {socket} key surface=panel-2 key=Tab
+tab_hidden_password_tree: inspect --socket {socket} --json tree surface=panel-2
+tab_hidden_connect: inspect --socket {socket} key surface=panel-2 key=Tab
+tab_hidden_connect_tree: inspect --socket {socket} --json tree surface=panel-2
+# The page ends with the row "Import a VPN" (#329): its path field and its button are two stops before the page starts again.
+tab_path: inspect --socket {socket} key surface=panel-2 key=Tab
+tab_path_tree: inspect --socket {socket} --json tree surface=panel-2
+tab_import: inspect --socket {socket} key surface=panel-2 key=Tab
+tab_import_tree: inspect --socket {socket} --json tree surface=panel-2
+tab_4: inspect --socket {socket} key surface=panel-2 key=Tab
+tab_4_tree: inspect --socket {socket} --json tree surface=panel-2
+tab_5: inspect --socket {socket} key surface=panel-2 key=Tab
+tab_5_tree: inspect --socket {socket} --json tree surface=panel-2
+tab_6: inspect --socket {socket} key surface=panel-2 key=Tab
+tab_6_tree: inspect --socket {socket} --json tree surface=panel-2
+# Review point 5: Return on the focused row of Home (a known network that is not connected) connects it: one ActivateConnection.
+before_return_log: inspect --socket {socket} --json fake.log service=dbus match=ActivateConnection
+return_home: inspect --socket {socket} key surface=panel-2 key=Return
+a_return: inspect --socket {socket} clock.advance by=300
+return_log: inspect --socket {socket} --json fake.log service=dbus match=ActivateConnection
+# Review point 5: the next Tab of the focused row of Home is its "..." (the row takes no Return of its own button). Before the
+# device fails: the row goes away with its access points.
+tab_7: inspect --socket {socket} key surface=panel-2 key=Tab
+tab_7_tree: inspect --socket {socket} --json tree surface=panel-2
+# Review point 3: the device fails with 53 (out of range) and the access points of Home leave the list, so its row is gone:
+# the problem is then shown at the end of the page, as "Home: the network is not in range".
+a_fail: inspect --socket {socket} clock.advance by=3000
+orphan_tree: inspect --socket {socket} --json tree surface=panel-2

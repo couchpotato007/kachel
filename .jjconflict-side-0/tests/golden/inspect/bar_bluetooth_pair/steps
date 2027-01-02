@@ -1,0 +1,84 @@
+# The pairing of the Bluetooth page (#305) on the fake BlueZ (`dbus.json`): the clock runs in steps (the fake's `after_ms` are
+# on the same clock). Scenarios: a Phone confirmed (b), a Tablet refused (c), a Keyboard whose code is typed (d), a Mouse the
+# device cancels (e), a Pad refused by Escape (f), a Speaker whose question is open when the panel closes (g), a Lamp asked
+# while the panel is closed (h).
+ready: inspect --socket {socket} clock.advance by=100
+open: inspect --socket {socket} click surface=bar-DP-1 node=#control-button
+bt_page: inspect --socket {socket} click surface=panel-1 node=#control-bluetooth-open
+adv_a0: inspect --socket {socket} clock.advance by=100
+reg_log: inspect --socket {socket} --json fake.log service=dbus match=RegisterAgent
+search_a: inspect --socket {socket} click surface=panel-1 node=#bluetooth-search
+adv_a1: inspect --socket {socket} clock.advance by=100
+found_a: inspect --socket {socket} --json tree surface=panel-1
+# a: a click on the found Phone pairs it; the question comes with the code. A Return key answers nothing.
+click_a: inspect --socket {socket} click surface=panel-1 node=#bluetooth-found-dev_CC
+adv_a2: inspect --socket {socket} clock.advance by=300
+reg_a: inspect --socket {socket} --json fake.log service=dbus match=RegisterAgent
+pair_a: inspect --socket {socket} --json tree surface=panel-1
+ret: inspect --socket {socket} key surface=panel-1 key=Return
+ret_log: inspect --socket {socket} --json fake.log service=dbus match=DbusReply
+ret_tree: inspect --socket {socket} --json tree surface=panel-1
+# b: Confirm answers Ok, the question is gone; the pairing ends at 3.2 s, then Trusted and Connect.
+confirm: inspect --socket {socket} click surface=panel-1 node=#bluetooth-pair-confirm-dev_CC
+adv_b1: inspect --socket {socket} clock.advance by=100
+conf_log: inspect --socket {socket} --json fake.log service=dbus match=DbusReply
+conf_tree: inspect --socket {socket} --json tree surface=panel-1
+adv_b2: inspect --socket {socket} clock.advance by=2800
+trust_log: inspect --socket {socket} --json fake.log service=dbus match="method":"Set"
+connect_log: inspect --socket {socket} --json fake.log service=dbus match=Connect"
+row_b: inspect --socket {socket} --json tree surface=panel-1
+# c: Refuse answers Rejected; the Tablet keeps no problem text when BlueZ then says the pairing was refused.
+search_c: inspect --socket {socket} click surface=panel-1 node=#bluetooth-search
+adv_c1: inspect --socket {socket} clock.advance by=200
+click_c: inspect --socket {socket} click surface=panel-1 node=#bluetooth-found-dev_GG
+adv_c2: inspect --socket {socket} clock.advance by=150
+pair_c: inspect --socket {socket} --json tree surface=panel-1
+refuse_c: inspect --socket {socket} click surface=panel-1 node=#bluetooth-pair-refuse-dev_GG
+adv_c3: inspect --socket {socket} clock.advance by=800
+refuse_log: inspect --socket {socket} --json fake.log service=dbus match=DbusReply
+tree_c: inspect --socket {socket} --json tree surface=panel-1
+# d: a passkey is shown, not asked: six digits, and a Cancel that cancels the pairing (CancelPairing).
+click_d: inspect --socket {socket} click surface=panel-1 node=#bluetooth-found-dev_II
+adv_d1: inspect --socket {socket} clock.advance by=200
+pair_d: inspect --socket {socket} --json tree surface=panel-1
+cancel_d: inspect --socket {socket} click surface=panel-1 node=#bluetooth-pair-refuse-dev_II
+adv_d2: inspect --socket {socket} clock.advance by=500
+display_log: inspect --socket {socket} --json fake.log service=dbus match=DbusReply
+cancel_log: inspect --socket {socket} --json fake.log service=dbus match=CancelPairing
+tree_d: inspect --socket {socket} --json tree surface=panel-1
+# e: a code-less pairing shows only Cancel; the device cancels, and its text is under the found row.
+click_e: inspect --socket {socket} click surface=panel-1 node=#bluetooth-found-dev_EE
+adv_e1: inspect --socket {socket} clock.advance by=100
+pair_e: inspect --socket {socket} --json tree surface=panel-1
+adv_e2: inspect --socket {socket} clock.advance by=1000
+tree_e: inspect --socket {socket} --json tree surface=panel-1
+# f: Escape refuses the question, the page stays; the next Escape leaves the page: UnregisterAgent, no CancelPairing.
+click_f: inspect --socket {socket} click surface=panel-1 node=#bluetooth-found-dev_JJ
+adv_f1: inspect --socket {socket} clock.advance by=150
+pair_f: inspect --socket {socket} --json tree surface=panel-1
+esc1: inspect --socket {socket} key surface=panel-1 key=Escape
+adv_f2: inspect --socket {socket} clock.advance by=200
+esc1_log: inspect --socket {socket} --json fake.log service=dbus match=DbusReply
+esc1_tree: inspect --socket {socket} --json tree surface=panel-1
+adv_f3: inspect --socket {socket} clock.advance by=1000
+esc2: inspect --socket {socket} key surface=panel-1 key=Escape
+esc2_tree: inspect --socket {socket} --json tree surface=panel-1
+unreg_log: inspect --socket {socket} --json fake.log service=dbus match=UnregisterAgent
+cancel_log_f: inspect --socket {socket} --json fake.log service=dbus match=CancelPairing
+# g: the page again; the panel closes during a question: the question is Rejected, CancelPairing, UnregisterAgent.
+bt_page_g: inspect --socket {socket} click surface=panel-1 node=#control-bluetooth-open
+adv_g0: inspect --socket {socket} clock.advance by=100
+search_g: inspect --socket {socket} click surface=panel-1 node=#bluetooth-search
+adv_g1: inspect --socket {socket} clock.advance by=100
+click_g: inspect --socket {socket} click surface=panel-1 node=#bluetooth-found-dev_KK
+adv_g2: inspect --socket {socket} clock.advance by=100
+pair_g: inspect --socket {socket} --json tree surface=panel-1
+close_g: inspect --socket {socket} click surface=bar-DP-1 node=#control-button
+close_reply: inspect --socket {socket} --json fake.log service=dbus match=DbusReply
+close_cancel: inspect --socket {socket} --json fake.log service=dbus match=CancelPairing
+close_unreg: inspect --socket {socket} --json fake.log service=dbus match=UnregisterAgent
+state_g: inspect --socket {socket} --json state.get path=main
+# h: a request while the panel is closed is Rejected, and nothing opens.
+adv_h1: inspect --socket {socket} clock.advance by=200
+h_reply: inspect --socket {socket} --json fake.log service=dbus match=DbusReply
+state_h: inspect --socket {socket} --json state.get path=main

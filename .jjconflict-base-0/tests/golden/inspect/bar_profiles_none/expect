@@ -1,0 +1,7 @@
+# a: the start leaves what the user configured, also the monitor that is off.
+step:a_niri . [0] = absent
+# b: a set without a profile turns all its monitors on and leaves their places to niri. No file is written.
+step:b_niri . [0].Output = {"output": "DP-2", "action": "On"}
+step:b_niri . [1].Output = {"output": "HDMI-A-1", "action": "On"}
+step:b_niri . [2] = absent
+step:b_files . [0] = absent

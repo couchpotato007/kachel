@@ -1,0 +1,18 @@
+import "kachel/dbus"
+import "kachel/shell"
+
+-- A secret text that a call sends to a service (ADR 0119, point 8): the fake log of dbus holds the call with the text
+-- hidden while the field shows the text. Once the field is empty, the same call shows its text, since no field holds it.
+component Bar({output})
+  state seen = ""
+  Column { padding = 4px, gap = 4px,
+    TextField { id = "field", text = seen, width = 200px, secret = true, on_change = fn(t) seen = t end },
+    Text { id = "send", text = "send",
+      on_click = fn() dbus.call({bus = dbus.Session, service = "org.example.A", path = "/org/example/A",
+        interface = "org.example.Iface"}, "Echo", [dbus.Str(seen)], fn(r) end) end },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {output = "HEADLESS-1"})
+end

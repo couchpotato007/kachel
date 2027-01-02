@@ -1,0 +1,144 @@
+--- The rules of the workspaces: which ones belong to a monitor, which one has the focus, and which one a number or a
+--- step picks. The actions at the end are what `kachel call workspaces ...` runs. Workspace numbers are the `idx` of
+--- niri, the place of a workspace on its monitor.
+
+import "kachel/niri"
+import "std/array"
+
+--- The workspaces of one monitor, in their order on it.
+pub fn on_output(all: [niri.Workspace], output: string): [niri.Workspace]
+  array.filter(all, fn(w) w.output == Some(output) end)
+end
+
+--- The workspace that has the focus, if one has it.
+pub fn focused_workspace(all: [niri.Workspace]): Option[niri.Workspace]
+  for w in all do
+    if w.is_focused then
+      return Some(w)
+    end
+  end
+  None
+end
+
+--- The monitor of the focused workspace.
+pub fn focused_output(all: [niri.Workspace]): Option[string]
+  match focused_workspace(all)
+    Some(w) => w.output
+    None => None
+  end
+end
+
+--- The workspace with the number `n` on its monitor, or None.
+pub fn with_number(ws: [niri.Workspace], n: int): Option[niri.Workspace]
+  for w in ws do
+    if w.idx == n then
+      return Some(w)
+    end
+  end
+  None
+end
+
+--- The workspace `step` places away from the focused one in `ws` (which is in the order of the monitor), or None
+--- when there is none that far.
+pub fn neighbour(ws: [niri.Workspace], step: int): Option[niri.Workspace]
+  var at = -1
+  for i in range(0, len(ws)) do
+    if ws[i].is_focused then
+      at = i
+    end
+  end
+  let to = at + step
+  if at < 0 or to < 0 or to >= len(ws) then
+    None
+  else
+    Some(ws[to])
+  end
+end
+
+--- The workspaces of the focused monitor, as niri gives them now.
+fn here(): [niri.Workspace]
+  match focused_output(niri.workspaces)
+    Some(output) => on_output(niri.workspaces, output)
+    None => []
+  end
+end
+
+fn go(id: int): Result[(), string]
+  niri.focus_workspace(id)
+  Ok(())
+end
+
+fn step_focus(step: int, none: string): Result[(), string]
+  match neighbour(here(), step)
+    Some(w) => go(w.id)
+    None => Err(none)
+  end
+end
+
+--- Focuses the workspace with the number `n` on the focused monitor.
+pub fn focus(n: int): Result[(), string]
+  match with_number(here(), n)
+    Some(w) => go(w.id)
+    None => Err("there is no workspace {n} on the focused monitor")
+  end
+end
+
+--- Focuses the workspace after the focused one on the focused monitor.
+pub fn next(): Result[(), string]
+  step_focus(1, "there is no next workspace on the focused monitor")
+end
+
+--- Focuses the workspace before the focused one on the focused monitor.
+pub fn previous(): Result[(), string]
+  step_focus(-1, "there is no previous workspace on the focused monitor")
+end
+
+local fn sample(id: int, idx: int, output: string, focused: bool): niri.Workspace
+  { id = id, idx = idx, name = None, output = Some(output), is_urgent = false,
+    is_active = focused, is_focused = focused, active_window_id = None }
+end
+
+test "a monitor has its own workspaces, in order"
+  let all = [sample(1, 1, "DP-1", true), sample(4, 1, "DP-2", false), sample(2, 2, "DP-1", false)]
+  let mine = on_output(all, "DP-1")
+  assert(len(mine) == 2)
+  assert(mine[0].id == 1)
+  assert(mine[1].id == 2)
+end
+
+test "the focused monitor is the one of the focused workspace"
+  let all = [sample(1, 1, "DP-1", false), sample(4, 1, "DP-2", true)]
+  assert(focused_output(all) == Some("DP-2"))
+  assert(focused_output([]) == None)
+end
+
+test "a number picks the workspace with that index, or nothing"
+  let all = [sample(1, 1, "DP-1", true), sample(2, 2, "DP-1", false), sample(3, 3, "DP-1", false)]
+  match with_number(all, 2)
+    Some(w) => assert(w.id == 2)
+    None => panic("workspace 2 is there")
+  end
+  assert(with_number(all, 9) == None)
+  assert(with_number(all, 0) == None)
+end
+
+test "the neighbour is one step away, and there is none past the ends"
+  let all = [sample(1, 1, "DP-1", false), sample(2, 2, "DP-1", true), sample(3, 3, "DP-1", false)]
+  match neighbour(all, 1)
+    Some(w) => assert(w.id == 3)
+    None => panic("there is a workspace after 2")
+  end
+  match neighbour(all, -1)
+    Some(w) => assert(w.id == 1)
+    None => panic("there is a workspace before 2")
+  end
+  let first = [sample(1, 1, "DP-1", true), sample(2, 2, "DP-1", false)]
+  assert(neighbour(first, -1) == None)
+  let last = [sample(1, 1, "DP-1", false), sample(2, 2, "DP-1", true)]
+  assert(neighbour(last, 1) == None)
+end
+
+test "with no focused workspace there is no neighbour"
+  let all = [sample(1, 1, "DP-1", false), sample(2, 2, "DP-1", false)]
+  assert(neighbour(all, 1) == None)
+end

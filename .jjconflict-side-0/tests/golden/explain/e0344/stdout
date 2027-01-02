@@ -1,0 +1,20 @@
+E0344: the size of the vector is not known here
+
+Some functions of `std/math` have a form for each vector size: `length`, `normalize`, `distance` and `dot` take a `Vec2`,
+a `Vec3` or a `Vec4`. The call takes the form of the vector among its arguments. Where no argument is known to be a
+vector, the size is not known, and the call cannot be typed: write the type of the parameter, `v: Vec2`. These functions
+have no number form either, so as a value they stand for nothing: write a function that takes the vector.
+
+Wrong: the parameter `v` has no type, and `length` is used as a value.
+
+    fn size(v)
+      math.length(v)
+    end
+    let f = math.length
+
+Corrected: the parameter has its type, and the value is a function that takes the vector.
+
+    fn size(v: Vec2)
+      math.length(v)
+    end
+    let f = fn(v: Vec2) math.length(v) end

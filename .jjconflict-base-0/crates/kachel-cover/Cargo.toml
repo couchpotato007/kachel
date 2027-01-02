@@ -1,0 +1,18 @@
+[package]
+name = "kachel-cover"
+version = "0.1.0"
+edition = "2021"
+
+# The covers of the media players (#274, ADR 0104): an https address is loaded once into a cache, and the picture is
+# checked with `kachel-image`. Its own crate, so that its web client builds and tests alone.
+[dependencies]
+kachel-image = { path = "../kachel-image" }
+kachel-http = { path = "../kachel-http" }
+# Only the bundled web roots and rustls; the proxies, cookies and platform verifier are off. The provider is ring, given
+# to the agent in its TLS config (no process-wide install); ring is smaller in the binary than aws-lc-rs (ADR 0104).
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+
+[dev-dependencies]
+# The local TLS server of tests/load.rs: a certificate made in the test, served with the provider of ureq.
+rcgen = { version = "0.13", default-features = false, features = ["ring", "pem"] }

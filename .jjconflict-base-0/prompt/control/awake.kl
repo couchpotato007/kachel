@@ -1,0 +1,86 @@
+--- Keep the session awake while the user asks: hold logind's `idle` inhibitor descriptor while the keep awake of the idle
+--- package is on. The inhibitor lasts only while the descriptor is held, so the user's session resumes its own idle policy
+--- when the keep awake goes off, when logind goes, or when the shell ends.
+
+import "idle"
+import "kachel/dbus"
+import "kachel/shell"
+
+import "std/array"
+
+state inhibitor: dbus.Value = dbus.Fd(0)
+
+pub state awake_pending: bool = false
+state request: int = 0
+
+fn logind_here(): bool
+  array.contains(dbus.names(dbus.System), "org.freedesktop.login1")
+end
+
+--- Whether the keep-awake tile has a service to act on.
+pub fn awake_here(): bool
+  logind_here()
+end
+
+--- Follows logind: when it goes, a descriptor that is still held is dropped, and when it is back it is asked again. Follows the
+--- keep awake of the user: the descriptor is asked for while it is on, and given back when it is off.
+pub fn start_awake()
+  shell.on_change(logind_here, fn(here)
+    if not here then
+      drop_awake()
+    else
+      if idle.awake then ask_awake() end
+    end
+  end)
+  shell.on_change(fn() idle.awake end, fn(on)
+    if on then ask_awake() else drop_awake() end
+  end)
+end
+
+--- Gives the descriptor back, and forgets a request that is still on its way.
+fn drop_awake()
+  request = request + 1
+  awake_pending = false
+  dbus.release(inhibitor)
+  inhibitor = dbus.Fd(0)
+end
+
+--- Asks logind for the inhibitor. The tile waits until logind answers.
+fn ask_awake()
+  if not awake_pending then
+    request = request + 1
+    let id = request
+    awake_pending = true
+    dbus.call(
+      {bus = dbus.System, service = "org.freedesktop.login1", path = "/org/freedesktop/login1", interface = "org.freedesktop.login1.Manager"},
+      "Inhibit", [dbus.Str("idle"), dbus.Str("Kachel"), dbus.Str("keep the session awake"), dbus.Str("block")],
+      fn(r) answer_awake(id, r) end,
+    )
+  end
+end
+
+fn answer_awake(id: int, r: Result[[dbus.Value], dbus.Error])
+  if id == request and awake_pending then
+    awake_pending = false
+    match r
+      Ok(values) =>
+        if len(values) > 0 then
+          let fd = values[0]
+          if dbus.hold(fd) then
+            inhibitor = fd
+          else
+            refused_awake("logind did not return an inhibitor")
+          end
+        else
+          refused_awake("logind did not return an inhibitor")
+        end
+      Err(e) => refused_awake(if e.message == "" then e.name else e.message end)
+    end
+  end
+end
+
+--- A refusal of logind: the keep awake goes off, and the tile says why.
+fn refused_awake(why: string)
+  refuse("keep-awake", why)
+  if idle.awake then idle.toggle_awake() end
+end

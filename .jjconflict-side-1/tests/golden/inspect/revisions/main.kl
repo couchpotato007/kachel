@@ -1,0 +1,21 @@
+import "kachel/shell"
+import "std/time"
+
+-- The revision of the tree moves only when the structure changes. Three elements: `go` shows a text that a click
+-- changes, `toggle` adds an element on its click (a new element, so a new structure), and `clock` shows a text that ticks.
+component Bar({output})
+  state label = "a"
+  state shown = false
+  Row {
+    Text { id = "go", text = label, on_click = fn() label = "b" end },
+    Text { id = "toggle", text = "toggle", on_click = fn() shown = true end },
+    if shown then
+      Text { id = "added", text = "shown" },
+    end,
+    Text { id = "clock", text = time.format(time.now(1s), "%S") },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 40px}, Bar {output = "HEADLESS-1"})
+end

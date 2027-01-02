@@ -1,0 +1,2 @@
+tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+log: inspect --socket {socket} --json fake.log service=fs

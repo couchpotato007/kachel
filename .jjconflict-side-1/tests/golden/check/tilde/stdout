@@ -1,0 +1,21 @@
+tilde.kl:4:17: error[E0327]: `~` does not chain
+  label at 4:17: a second `~`
+  note: write one motion: `width = w ~ Bouncy`
+tilde.kl:13:15: error[E0327]: `~` animates a property of an element or an argument of a paint
+  label at 13:15: not the value of an element's property
+  note: write it at the property: `Box { width = w ~ Bouncy }`
+tilde.kl:18:15: error[E0327]: `~` animates a property of an element or an argument of a paint
+  label at 18:15: not the value of an element's property
+  note: write it at the property: `Box { width = w ~ Bouncy }`
+tilde.kl:24:3: error[E0327]: `~` animates a property of an element or an argument of a paint
+  label at 24:3: not the value of an element's property
+  note: write it at the property: `Box { width = w ~ Bouncy }`
+tilde.kl:29:42: error[E0327]: `~` animates a property of an element or an argument of a paint
+  label at 29:42: not the value of an element's property
+  note: write it at the property: `Box { width = w ~ Bouncy }`
+tilde.kl:35:31: error[E0335]: `weight` does not glide
+  label at 35:31: this property is `int`
+  note: lengths, floats, colors and paint stacks glide; other properties change at once
+tilde.kl:40:41: error[E0335]: `weight` does not glide
+  label at 40:41: this property is `int`
+  note: lengths, floats, colors and paint stacks glide; other properties change at once

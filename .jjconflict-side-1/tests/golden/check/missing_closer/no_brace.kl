@@ -1,0 +1,9 @@
+fn brace_a(a: int): int
+  let p = {x = a, y = "b"
+  let c: int = "a"
+  p.z + c
+end
+
+fn brace_b(): int
+  "a"
+end

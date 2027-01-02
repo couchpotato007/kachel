@@ -1,0 +1,56 @@
+# Each output has its own screen: `lock-DP-1` and `lock-HDMI-A-1`, each the size of its output (HDMI-A-1 at scale 2).
+step:start . surfaces.lock-DP-1.kind = "lock"
+step:start . surfaces.lock-HDMI-A-1.kind = "lock"
+step:start . surfaces.lock-DP-1.size = {"w": 320, "h": 180}
+step:start . surfaces.lock-HDMI-A-1.size = {"w": 400, "h": 225}
+step:start . surfaces.lock-HDMI-A-1.scale = 2.0
+# The module's picture (`widgets.Wall`, from `wall.png` in the package) is loaded on each screen.
+step:start_dp #lock-wall props.paint[0].Image.state = "ready"
+step:start_hdmi #lock-wall props.paint[0].Image.state = "ready"
+# The clock is the time of the fake clock (10:00:00, the start of `clock.json`); the niri text names the output and the outputs.
+step:start_dp #lock-clock props.text = "10:00:00"
+step:start_dp #lock-niri props.text = "DP-1 of 2"
+step:start_hdmi #lock-niri props.text = "HDMI-A-1 of 2"
+# The shader paint of the screen is drawn: its function is named, and it is ready (as `shader_function`, #308).
+step:start_dp #lock-shader props.paint[0].Shader.function = "gloss"
+step:start_dp #lock-shader props.paint[0].Shader.state = "ready"
+# The field takes the text and shows dots: the typed text is not in the answer (ADR 0119).
+step:typed . text = "••••"
+step:typed_hdmi #lock-field field.text = "••••"
+# While the check runs the note says so; the screens of both outputs agree.
+step:checking_dp #lock-note props.text = "Checking..."
+step:checking_hdmi #lock-note props.text = "Checking..."
+# The password in the state is hidden while the check runs.
+step:state_wrong . state.typed = "<secret text>"
+# The status while the check runs: `checking` is true, no refusal is counted yet, and nothing is granted.
+step:status_checking . checking = true
+step:status_checking . refusals = 0
+step:status_checking . granted = false
+# The refusal is the note on both screens; the field is empty.
+step:refused_dp #lock-note props.text = "wrong password"
+step:refused_dp #lock-field field.text = ""
+step:refused_hdmi #lock-note props.text = "wrong password"
+step:refused_hdmi #lock-field field.text = ""
+# The status after the refusal: one refusal, its text as `last`, nothing granted; the log has one line that holds no text.
+step:status_refused . checking = false
+step:status_refused . refusals = 1
+step:status_refused . last = "wrong password"
+step:status_refused . granted = false
+step:log_one . . = [{"LockChecked":{"granted":false}}]
+# A full second later the clock shows it: 10:00:01 (the fake clock went on with `advance 1s`).
+step:clock_second #lock-clock props.text = "10:00:01"
+# The record of the right password's Return: the note changes while the check runs, so the record has a change, in the note.
+step:record_check . changed = true
+step:record_check . course[0].id = "lock-note"
+step:record_check . course[0].surface = "lock-DP-1"
+# The typed password is hidden in the state while the check runs (ADR 0119).
+step:state_checking . state.typed = "<secret text>"
+# At 200 ms the check is granted: `granted` is true, and the checking is over.
+step:status_granted . granted = true
+step:status_granted . checking = false
+step:status_granted . refusals = 1
+# 100 ms into the leaving motion the run still answers and says granted; the screen's opacity is between 1.0 (the start) and 0.0 (the end) on a glide of 300 ms: 0.54 here.
+step:status_leaving . granted = true
+step:leaving_dp #lock-DP-1 computed.opacity = 0.54
+step:leaving_dp #lock-DP-1 props.opacity = 0.0
+step:leaving_dp #lock-note props.text = "Welcome"

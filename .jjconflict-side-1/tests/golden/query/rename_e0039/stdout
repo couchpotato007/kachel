@@ -1,0 +1,1 @@
+{"diagnostics": [{"code": "E0039", "severity": "error", "message": "`my-limit` is not a valid name: a name has letters, digits and `_`, and is not a keyword", "file": "../rename_project/main.kl", "span": {"start": {"line": 3, "col": 5}, "end": {"line": 3, "col": 5}}, "labels": [], "notes": [], "fixes": []}], "files_checked": 0}

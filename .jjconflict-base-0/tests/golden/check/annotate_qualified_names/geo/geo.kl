@@ -1,0 +1,4 @@
+pub enum Shape
+  Dot(float)
+  Ring(float)
+end

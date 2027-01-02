@@ -1,0 +1,3 @@
+{"services": {}, "events": [
+  {"after_ms": 100, "call": {"service": "org.example.X", "path": "/x", "interface": "org.example.X", "method": "Echo"}}
+]}

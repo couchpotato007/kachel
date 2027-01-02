@@ -1,0 +1,10 @@
+import "kachel/shell"
+
+component Bar()
+  Text { text = "bar" }
+end
+
+-- A bar of height 0px is not opened (W0009).
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 0px}, Bar {})
+end

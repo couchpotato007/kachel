@@ -1,0 +1,34 @@
+; instance main
+; params: none
+block : ()
+  call tail=true : () ; tail
+    builtin print : fn(int) -> ()
+    call tail=false : int
+      instance 1 : fn(int) -> int
+      int 0 : int
+; exit: drop none
+
+; instance cross
+; params: s0 owned
+block : int
+  let 1 =
+    string : string
+      text "a"
+  call tail=true : int ; tail call
+    instance 2 : fn(string) -> int
+    local 1 : string ; borrow s1
+; exit: drop s0, s1
+
+; instance size
+; params: s0 borrowed
+block : int
+  if : int
+    binary Eq : bool
+      local 0 : string ; borrow s0
+      string : string
+        text "a"
+    block : int
+      int 1 : int
+    block : int
+      int 2 : int
+; exit: drop none

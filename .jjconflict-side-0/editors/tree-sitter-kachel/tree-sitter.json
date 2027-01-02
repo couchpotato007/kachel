@@ -1,0 +1,6 @@
+{
+  "grammars": [
+    { "name": "kachel", "camelcase": "Kachel", "scope": "source.kachel", "path": ".", "file-types": ["kl"] }
+  ],
+  "metadata": { "version": "0.1.0", "description": "Kachel grammar for editors", "license": "MIT" }
+}

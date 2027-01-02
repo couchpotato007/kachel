@@ -1,0 +1,6 @@
+import "std/array"
+
+pub fn main()
+  print(array.slice([1, 2, 3], 0, 2))
+  print(array.slice([1, 2, 3], 2, 1))
+end

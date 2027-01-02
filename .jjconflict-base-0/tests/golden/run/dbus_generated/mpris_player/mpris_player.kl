@@ -1,0 +1,230 @@
+-- Made by `kachel dbus` from the interface org.mpris.MediaPlayer2.Player. Make it again instead of editing it.
+
+import "kachel/dbus"
+
+--- The interface org.mpris.MediaPlayer2.Player of D-Bus services.
+
+--- An object that has the interface: its bus, service and path.
+pub type Object = {bus: dbus.Bus, service: string, path: string}
+
+--- An action: calls `Next` and calls `callback` with the answer. Not allowed in a binding or `derived` value (E0510).
+pub fn next(object: Object, callback: fn(Result[(), dbus.Error]) -> ()): ()
+  dbus.call(target(object), "Next", [], fn(r) callback(answer(r, read_out_none)) end)
+end
+
+--- An action: calls `Previous` and calls `callback` with the answer. Not allowed in a binding or `derived` value
+--- (E0510).
+pub fn previous(object: Object, callback: fn(Result[(), dbus.Error]) -> ()): ()
+  dbus.call(target(object), "Previous", [], fn(r) callback(answer(r, read_out_none)) end)
+end
+
+--- An action: calls `Pause` and calls `callback` with the answer. Not allowed in a binding or `derived` value (E0510).
+pub fn pause(object: Object, callback: fn(Result[(), dbus.Error]) -> ()): ()
+  dbus.call(target(object), "Pause", [], fn(r) callback(answer(r, read_out_none)) end)
+end
+
+--- An action: calls `PlayPause` and calls `callback` with the answer. Not allowed in a binding or `derived` value
+--- (E0510).
+pub fn play_pause(object: Object, callback: fn(Result[(), dbus.Error]) -> ()): ()
+  dbus.call(target(object), "PlayPause", [], fn(r) callback(answer(r, read_out_none)) end)
+end
+
+--- An action: calls `Stop` and calls `callback` with the answer. Not allowed in a binding or `derived` value (E0510).
+pub fn stop(object: Object, callback: fn(Result[(), dbus.Error]) -> ()): ()
+  dbus.call(target(object), "Stop", [], fn(r) callback(answer(r, read_out_none)) end)
+end
+
+--- An action: calls `Play` and calls `callback` with the answer. Not allowed in a binding or `derived` value (E0510).
+pub fn play(object: Object, callback: fn(Result[(), dbus.Error]) -> ()): ()
+  dbus.call(target(object), "Play", [], fn(r) callback(answer(r, read_out_none)) end)
+end
+
+--- An action: calls `Seek` and calls `callback` with the answer. Not allowed in a binding or `derived` value (E0510).
+pub fn seek(object: Object, offset: int, callback: fn(Result[(), dbus.Error]) -> ()): ()
+  dbus.call(target(object), "Seek", [dbus.Int64(offset)], fn(r) callback(answer(r, read_out_none)) end)
+end
+
+--- An action: calls `SetPosition` and calls `callback` with the answer. Not allowed in a binding or `derived` value
+--- (E0510).
+pub fn set_position(object: Object, track_id: string, position_arg: int, callback: fn(Result[(), dbus.Error]) -> ()): ()
+  dbus.call(target(object), "SetPosition", [dbus.Path(track_id), dbus.Int64(position_arg)],
+    fn(r) callback(answer(r, read_out_none)) end)
+end
+
+--- An action: calls `OpenUri` and calls `callback` with the answer. Not allowed in a binding or `derived` value
+--- (E0510).
+pub fn open_uri(object: Object, uri: string, callback: fn(Result[(), dbus.Error]) -> ()): ()
+  dbus.call(target(object), "OpenUri", [dbus.Str(uri)], fn(r) callback(answer(r, read_out_none)) end)
+end
+
+--- A source of the property `PlaybackStatus` (`s`); None while there is none.
+pub fn playback_status(object: Object): Option[string]
+  property_read(dbus.property(target(object), "PlaybackStatus"), dbus.as_string)
+end
+
+--- A source of the property `LoopStatus` (`s`); None while there is none.
+pub fn loop_status(object: Object): Option[string]
+  property_read(dbus.property(target(object), "LoopStatus"), dbus.as_string)
+end
+
+--- An action: sets the property `LoopStatus` (`s`) and calls `callback` with the answer. Not allowed in a binding or
+--- `derived` value (E0510).
+pub fn set_loop_status(object: Object, value: string, callback: fn(Result[(), dbus.Error]) -> ()): ()
+  dbus.call(properties(object), "Set",
+    [dbus.Str("org.mpris.MediaPlayer2.Player"), dbus.Str("LoopStatus"), dbus.Variant(dbus.Str(value))],
+    fn(r) callback(answer(r, read_out_none)) end)
+end
+
+--- A source of the property `Rate` (`d`); None while there is none.
+pub fn rate(object: Object): Option[float]
+  property_read(dbus.property(target(object), "Rate"), dbus.as_float)
+end
+
+--- An action: sets the property `Rate` (`d`) and calls `callback` with the answer. Not allowed in a binding or
+--- `derived` value (E0510).
+pub fn set_rate(object: Object, value: float, callback: fn(Result[(), dbus.Error]) -> ()): ()
+  dbus.call(properties(object), "Set",
+    [dbus.Str("org.mpris.MediaPlayer2.Player"), dbus.Str("Rate"), dbus.Variant(dbus.Double(value))],
+    fn(r) callback(answer(r, read_out_none)) end)
+end
+
+--- A source of the property `Shuffle` (`b`); None while there is none.
+pub fn shuffle(object: Object): Option[bool]
+  property_read(dbus.property(target(object), "Shuffle"), dbus.as_bool)
+end
+
+--- An action: sets the property `Shuffle` (`b`) and calls `callback` with the answer. Not allowed in a binding or
+--- `derived` value (E0510).
+pub fn set_shuffle(object: Object, value: bool, callback: fn(Result[(), dbus.Error]) -> ()): ()
+  dbus.call(properties(object), "Set",
+    [dbus.Str("org.mpris.MediaPlayer2.Player"), dbus.Str("Shuffle"), dbus.Variant(dbus.Bool(value))],
+    fn(r) callback(answer(r, read_out_none)) end)
+end
+
+--- A source of the property `Metadata` (`a{sv}`); None while there is none.
+pub fn metadata(object: Object): Option[dbus.Value]
+  property_read(dbus.property(target(object), "Metadata"), read_a_dsv_f)
+end
+
+--- A source of the property `Volume` (`d`); None while there is none.
+pub fn volume(object: Object): Option[float]
+  property_read(dbus.property(target(object), "Volume"), dbus.as_float)
+end
+
+--- An action: sets the property `Volume` (`d`) and calls `callback` with the answer. Not allowed in a binding or
+--- `derived` value (E0510).
+pub fn set_volume(object: Object, value: float, callback: fn(Result[(), dbus.Error]) -> ()): ()
+  dbus.call(properties(object), "Set",
+    [dbus.Str("org.mpris.MediaPlayer2.Player"), dbus.Str("Volume"), dbus.Variant(dbus.Double(value))],
+    fn(r) callback(answer(r, read_out_none)) end)
+end
+
+--- A source of the property `Position` (`x`); None while there is none. Its changes are not announced, so the source
+--- keeps the value that was read.
+pub fn position(object: Object): Option[int]
+  property_read(dbus.property(target(object), "Position"), dbus.as_int)
+end
+
+--- A source of the property `MinimumRate` (`d`); None while there is none.
+pub fn minimum_rate(object: Object): Option[float]
+  property_read(dbus.property(target(object), "MinimumRate"), dbus.as_float)
+end
+
+--- A source of the property `MaximumRate` (`d`); None while there is none.
+pub fn maximum_rate(object: Object): Option[float]
+  property_read(dbus.property(target(object), "MaximumRate"), dbus.as_float)
+end
+
+--- A source of the property `CanGoNext` (`b`); None while there is none.
+pub fn can_go_next(object: Object): Option[bool]
+  property_read(dbus.property(target(object), "CanGoNext"), dbus.as_bool)
+end
+
+--- A source of the property `CanGoPrevious` (`b`); None while there is none.
+pub fn can_go_previous(object: Object): Option[bool]
+  property_read(dbus.property(target(object), "CanGoPrevious"), dbus.as_bool)
+end
+
+--- A source of the property `CanPlay` (`b`); None while there is none.
+pub fn can_play(object: Object): Option[bool]
+  property_read(dbus.property(target(object), "CanPlay"), dbus.as_bool)
+end
+
+--- A source of the property `CanPause` (`b`); None while there is none.
+pub fn can_pause(object: Object): Option[bool]
+  property_read(dbus.property(target(object), "CanPause"), dbus.as_bool)
+end
+
+--- A source of the property `CanSeek` (`b`); None while there is none.
+pub fn can_seek(object: Object): Option[bool]
+  property_read(dbus.property(target(object), "CanSeek"), dbus.as_bool)
+end
+
+--- A source of the property `CanControl` (`b`); None while there is none. Its changes are not announced, so the source
+--- keeps the value that was read.
+pub fn can_control(object: Object): Option[bool]
+  property_read(dbus.property(target(object), "CanControl"), dbus.as_bool)
+end
+
+--- An action: calls `f` as a handler for each signal `Seeked` of the object; lasts until the program ends, so call it
+--- in main.
+pub fn on_seeked(object: Object, f: fn(int) -> ()): ()
+  dbus.on_signal({bus = object.bus, service = object.service, path = object.path,
+    interface = "org.mpris.MediaPlayer2.Player", name = "Seeked"}, fn(s) signal_args(s, read_out_x, f) end)
+end
+
+fn target(object: Object): dbus.Target
+  { bus = object.bus, service = object.service, path = object.path, interface = "org.mpris.MediaPlayer2.Player" }
+end
+
+fn properties(object: Object): dbus.Target
+  { bus = object.bus, service = object.service, path = object.path, interface = "org.freedesktop.DBus.Properties" }
+end
+
+fn inconsistent(): dbus.Error
+  { name = "org.freedesktop.DBus.Error.InconsistentMessage", message = "the answer does not have the described types" }
+end
+
+fn answer(result: Result[[dbus.Value], dbus.Error], read: fn([dbus.Value]) -> Option[a]): Result[a, dbus.Error]
+  match result
+    Ok(values) => match read(values)
+      Some(x) => Ok(x)
+      None => Err(inconsistent())
+    end
+    Err(error) => Err(error)
+  end
+end
+
+fn property_read(value: Option[dbus.Value], read: fn(dbus.Value) -> Option[a]): Option[a]
+  match value
+    Some(v) => read(v)
+    None => None
+  end
+end
+
+fn signal_args(s: dbus.Signal, read: fn([dbus.Value]) -> Option[a], f: fn(a) -> ()): ()
+  match read(s.args)
+    Some(x) => f(x)
+    None => ()
+  end
+end
+
+fn read_a_dsv_f(value: dbus.Value): Option[dbus.Value]
+  match dbus.unwrap(value)
+    dbus.Dict(_, _, _) => Some(value)
+    other => None
+  end
+end
+
+fn read_out_none(values: [dbus.Value]): Option[()]
+  if len(values) == 0 then Some(()) else None end
+end
+
+fn read_out_x(values: [dbus.Value]): Option[int]
+  if len(values) != 1 then
+    None
+  else
+    let v0 = try dbus.as_int(values[0])
+    Some(v0)
+  end
+end

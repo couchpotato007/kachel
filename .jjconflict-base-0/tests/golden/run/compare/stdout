@@ -1,0 +1,44 @@
+tuples equal: true
+tuples ordered by the second element: true
+records equal in any field order: true
+constructors in declaration order, Red < Green: true
+a nullary constructor below one with a field: true
+constructor fields compared as ints, Blue(2) < Blue(10): true
+equal variants: true
+unequal variants with !=: false
+bool order, false < true: true
+strings compare by bytes, Z before a: true
+non-ASCII text sorts after ASCII: true
+unit equals unit: true
+tuples compare element by element: true
+recursive list equal to a new copy: true
+recursive list with a shorter tail: false
+Cons before Nil: true
+lists ordered by head: true
+recursive list shown: Cons(1, Cons(2, Nil))
+array key found: Some("a")
+array key not found: None
+range key found: Some("r")
+ranges equal: true
+ranges differ: true
+tuple: (1, "a")
+swapped tuple: ("a", 1)
+tuple of float, bool and unit: (1.5, true, ())
+trailing comma sum: 30
+string with an interpolation in a tuple: (7, "10")
+nested tuple destructuring sum: 6
+sort ints: [1, 2, 3]
+sort strings: ["a", "b", "c"]
+sort floats: [-1.0, 2.5]
+sort bools: [false, true]
+sort tuples: [(1, "b"), (2, "a")]
+sort empty array: []
+min ints: 3
+max ints: 7
+min strings: a
+max floats: 1.5
+min tuples: (1, "a")
+max tuples: (1, "z")
+min as a value: 2
+max as a value: 4
+max passed as an argument: 10

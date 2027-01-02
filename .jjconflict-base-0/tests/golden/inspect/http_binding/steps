@@ -1,0 +1,2 @@
+# The bar asks its text in a binding: the error node of the call is E0510 (ADR 0125).
+tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1

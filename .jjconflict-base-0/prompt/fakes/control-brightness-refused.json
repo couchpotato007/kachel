@@ -1,0 +1,13 @@
+{
+ "displays": [
+  {
+   "name": "intel_backlight",
+   "brightness": 400,
+   "max": 1000,
+   "type": "raw",
+   "output": "eDP-1"
+  }
+ ],
+ "refuse": "busy",
+ "events": []
+}

@@ -1,0 +1,60 @@
+--- The menu of the screenshots: a floating surface titled "screenshot" in the centre of the monitor that it is open on, with
+--- the three shots and the choice of where the pictures go. Under the rows, a note says why a row did nothing, or that the
+--- region still saves a file. `screenshot.kl` has the state and the keys.
+
+import "parts"
+import "std/array"
+import "theme"
+
+--- The rows of the menu: region, window and monitor with their letters, then the choice of where the pictures go.
+fn items(): [{id: string, name: string, note: string}]
+  array.concat(array.map([Region, Window, Monitor], fn(t) {id = name_of(t), name = name_of(t), note = key_of(t)} end),
+    [{id = "where", name = where_name(kept.clipboard_only), note = "c"}])
+end
+
+--- The rows: a list with one cursor, managed by `press`; a click on a row runs it.
+component Rows()
+  parts.List {
+    id = "screenshot-list", items = items(), chosen = cursor, focus = cursor, managed = true,
+    on_choose = fn(i) do cursor = i choose(i) end end, width = theme.sizes.list_width,
+  }
+end
+
+--- The words under the rows: a refusal, else the note that the region always saves a file.
+fn words(): string
+  if note != "" then note else if kept.clipboard_only then "the region still saves a file" else "" end end
+end
+
+--- The content of the menu: the rows, and the words under them when there are any.
+component Body()
+  Column {
+    gap = theme.sizes.frame_gap,
+    Rows {},
+    if words() != "" then
+      Text { id = "screenshot-note", text = words(), color = theme.colors.dim, width = theme.sizes.list_width },
+    end,
+  }
+end
+
+--- The menu on one monitor: open while the menu is open there.
+component Menu({output})
+  Box {
+    if open == Some(output) then
+      parts.Floating {
+        id = "screenshot-menu", title = "screenshot", spot = parts.Centre, keyboard = Exclusive,
+        on_dismiss = fn() close() end, on_key = fn(k) press(k.name) end,
+        body = Body {},
+      },
+    end,
+  }
+end
+
+--- A bar of one monitor with the menu laid over it. The menu takes no room in the bar.
+pub component Over({output, body})
+  Box {
+    align = Stretch,
+    justify = Center,
+    body,
+    Menu { output = output },
+  }
+end

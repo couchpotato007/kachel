@@ -1,0 +1,99 @@
+import "kachel/bluetooth"
+import "std/time"
+
+-- The searches of `kachel/bluetooth` (ADR 0121, #320) on one adapter, the checks of the old actions case: a search is
+-- ended by `stop_search` or by its 30 s; the found devices are the new ones with a name that BlueZ has, and
+-- the list stays over the searches until `clear_found`. A search on an adapter that searches is Ok at once. The switched-off adapter (39.0 s) and the blocked one (39.2 s) are refused
+-- without a call.
+
+fn kind_text(k: bluetooth.Kind): string
+  match k
+    bluetooth.Missing => "Missing"
+    bluetooth.NotAllowed => "NotAllowed"
+    bluetooth.TimedOut => "TimedOut"
+    bluetooth.Refused => "Refused"
+    bluetooth.Blocked => "Blocked"
+    bluetooth.Busy => "Busy"
+    bluetooth.Unreachable => "Unreachable"
+    bluetooth.PairingFailed => "PairingFailed"
+    bluetooth.Canceled => "Canceled"
+  end
+end
+
+fn outcome(r: Result[(), bluetooth.Problem]): string
+  match r
+    Ok(_) => "ok"
+    Err(p) => "err {kind_text(p.kind)} {p.text}"
+  end
+end
+
+fn show_found(xs: [bluetooth.Device], i: int)
+  if i < len(xs) then
+    print("found {xs[i].name}")
+    show_found(xs, i + 1)
+  end
+end
+
+fn show_search()
+  match bluetooth.adapter()
+    Some(a) => print("searching {a.searching}")
+    None => print("searching false")
+  end
+  show_found(bluetooth.found(), 0)
+end
+
+fn search(adapter: string)
+  bluetooth.search(adapter, fn(r) print("search {outcome(r)}") end)
+end
+
+fn search_as(label: string)
+  bluetooth.search("", fn(r) print("search {label} {outcome(r)}") end)
+end
+
+pub fn main()
+  bluetooth.start()
+  time.after(ms(2250), fn() search("") end)
+  time.after(ms(2320), fn() show_search() end)
+  time.after(ms(2350), fn() bluetooth.stop_search("") end)
+  time.after(ms(6000), fn() search("") end)
+  time.after(ms(6100), fn() show_search() end)
+  time.after(ms(6400), fn() show_search() end)
+  time.after(ms(7000), fn() bluetooth.stop_search("") end)
+  time.after(ms(7100), fn() show_search() end)
+  -- a search again, which ends by its own 30 s (the first one's 30 s, at 36 s, does nothing now)
+  time.after(ms(8000), fn() search("") end)
+  -- a search while one runs: Ok at once, with no second call and the same limit (38 s)
+  time.after(ms(9000), fn() search("") end)
+  time.after(ms(9100), fn() show_search() end)
+  time.after(ms(36500), fn() show_search() end)
+  time.after(ms(38500), fn() show_search() end)
+  -- the switched-off adapter (39.0 s) and the blocked one (39.2 s): refused without a call
+  time.after(ms(39100), fn() search("") end)
+  time.after(ms(39300), fn() search("") end)
+  time.after(ms(39400), fn() show_search() end)
+  -- a stop without a search does nothing; an unknown adapter is refused without a call
+  time.after(ms(39450), fn() bluetooth.stop_search("") end)
+  time.after(ms(39500), fn() search("/org/bluez/hci9") end)
+  -- the adapter is on again (42 s). A search stopped while its StartDiscovery is unanswered is wanted again, and both
+  -- callbacks get the answer (50 ms). A search while another is unanswered waits for its answer too (A, B).
+  time.after(ms(45000), fn() search_as("A") end)
+  time.after(ms(45020), fn() search_as("B") end)
+  time.after(ms(45060), fn() bluetooth.stop_search("") end)
+  time.after(ms(45100), fn() show_search() end)
+  time.after(ms(45200), fn() search_as("D") end)
+  time.after(ms(45210), fn() bluetooth.stop_search("") end)
+  time.after(ms(45220), fn() search_as("E") end)
+  time.after(ms(45260), fn() show_search() end)
+  -- the 30 s limit of D (75.2 s) does not end the search of E, which was started again at 45.22 s: its own limit (75.22 s) does
+  time.after(ms(75210), fn() show_search() end)
+  time.after(ms(75230), fn() show_search() end)
+  -- `searching` is true from the call on, not from the answer (50 ms). `clear_found` empties the list, also while the search
+  -- runs, and a `search` that joins the running one shows it again.
+  time.after(ms(76000), fn() search_as("F") end)
+  time.after(ms(76010), fn() show_search() end)
+  time.after(ms(76100), fn() bluetooth.clear_found() end)
+  time.after(ms(76110), fn() show_search() end)
+  time.after(ms(76200), fn() search_as("G") end)
+  time.after(ms(76210), fn() show_search() end)
+  time.after(ms(76300), fn() bluetooth.stop_search("") end)
+end

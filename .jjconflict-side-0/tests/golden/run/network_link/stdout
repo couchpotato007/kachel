@@ -1,0 +1,10 @@
+link offline
+link cable
+link joining Home
+network Home bars 3 secured known joining
+network Cafe bars 3 open new idle
+link wifi Home 1
+network Home bars 3 secured known connected
+network Cafe bars 3 open new idle
+link wifi Home 3
+link offline

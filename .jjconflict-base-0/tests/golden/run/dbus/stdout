@@ -1,0 +1,36 @@
+title song
+count 4
+missing none
+inside 4
+not a dict none
+string as int none
+byte 255 uint64 9
+path /a/b signature as
+bool Some(true)
+double Some(1.5) not a double None
+entry int32 4 str song
+sent
+valid org.freedesktop.DBus.Error.Disconnected: no D-Bus connection: run with `--real dbus` or with `--fake dbus=FILE`
+first org.freedesktop.DBus.Error.Disconnected: no D-Bus connection: run with `--real dbus` or with `--fake dbus=FILE`
+second org.freedesktop.DBus.Error.Disconnected: no D-Bus connection: run with `--real dbus` or with `--fake dbus=FILE`
+byte org.freedesktop.DBus.Error.InvalidArgs: argument 1: Byte 256 does not fit: it is 0 to 255
+int32 org.freedesktop.DBus.Error.InvalidArgs: argument 1: Int32 2147483648 does not fit: it is -2147483648 to 2147483647
+uint64 org.freedesktop.DBus.Error.InvalidArgs: argument 1: UInt64 -1 does not fit: it is 0 to 9223372036854775807
+second argument org.freedesktop.DBus.Error.InvalidArgs: argument 2: UInt16 65536 does not fit: it is 0 to 65535
+path org.freedesktop.DBus.Error.InvalidArgs: argument 1: `x` is not an object path
+signature org.freedesktop.DBus.Error.InvalidArgs: argument 1: the signature `a`: a type is missing
+array org.freedesktop.DBus.Error.InvalidArgs: argument 1: element 1 has the signature `s`, not `i` as the array says
+dict org.freedesktop.DBus.Error.InvalidArgs: argument 1: entry 1 has the signature `ii`, not `si` as the dict says
+struct org.freedesktop.DBus.Error.InvalidArgs: argument 1: a struct has at least one field
+fd org.freedesktop.DBus.Error.InvalidArgs: argument 1: a file descriptor cannot be sent
+deep org.freedesktop.DBus.Error.InvalidArgs: the arguments: the signature `(((((((((((((((((((((((((((((((((i)))))))))))))))))))))))))))))))))`: the containers nest too deep (structs at most 32, all containers at most 64)
+deep 31 org.freedesktop.DBus.Error.Disconnected: no D-Bus connection: run with `--real dbus` or with `--fake dbus=FILE`
+service org.freedesktop.DBus.Error.InvalidArgs: `example` is not a bus name
+path name org.freedesktop.DBus.Error.InvalidArgs: `org/a` is not an object path
+interface org.freedesktop.DBus.Error.InvalidArgs: `Iface` is not an interface name
+method org.freedesktop.DBus.Error.InvalidArgs: `1Echo` is not a method name
+limit org.freedesktop.DBus.Error.InvalidArgs: the limit of a call is positive, found 0 ms
+variant 64 org.freedesktop.DBus.Error.Disconnected: no D-Bus connection: run with `--real dbus` or with `--fake dbus=FILE`
+variant 65 org.freedesktop.DBus.Error.InvalidArgs: argument 1: the value nests deeper than 64 levels
+variant 100000 org.freedesktop.DBus.Error.InvalidArgs: argument 1: the value nests deeper than 64 levels
+nested org.freedesktop.DBus.Error.Disconnected: no D-Bus connection: run with `--real dbus` or with `--fake dbus=FILE`

@@ -1,0 +1,171 @@
+--- The screen of one monitor: the clock in the middle, large and light, the date under it in dim, the field with its
+--- prompt under them, and under the field the reason of a refusal. A refusal shakes the field once; three refusals in a row
+--- make the field wait. While a check runs, the prompt breathes. The battery is at the bottom right, where there is one.
+
+import "kachel/keyboard"
+import "kachel/lock"
+import "kachel/niri"
+import "kachel/power"
+import "std/array"
+import "std/str"
+import "std/time"
+import "parts"
+
+import "theme"
+
+--- The password as typed, and the state of the check: whether one runs, whether the session is leaving after a right one.
+state typed = ""
+state checking = false
+state leaving = false
+
+--- The reason under the field, "" for none; the refusals in a row; and whether the field waits after them.
+state reason = ""
+state misses = 0
+state waiting = false
+
+--- The step of the shake of the field (0 at rest, see `shake_offset`), and whether the prompt is bright in its breath (a
+--- check makes it breathe).
+state shake = 0
+state bright = true
+
+--- The number of the check that runs: a breath of an older check ends by itself.
+state beat = 0
+
+--- The monitor with the focus, as niri reports it; None without niri.
+fn focused_output(): Option[string]
+  match array.find(niri.workspaces, fn(w) w.is_focused end)
+    Some(w) => w.output
+    None => None
+  end
+end
+
+--- Whether the field is on the monitor `output`: the focused one, or every one while nothing has the focus.
+fn field_on(output: string): bool
+  match focused_output()
+    Some(o) => o == output
+    None => true
+  end
+end
+
+--- One breath of the prompt: it goes dim and bright while the check of `n` runs, and rests bright when it is over.
+fn breathe(n: int)
+  if checking and n == beat then
+    bright = not bright
+    time.after(theme.breath_time, fn() breathe(n) end)
+  else
+    bright = true
+  end
+end
+
+--- One swing of the shake, and the next one after `shake_step`, until the field is back at rest.
+fn swing(n: int)
+  shake = n
+  if n < 5 then
+    time.after(theme.shake_step, fn() swing(n + 1) end)
+  end
+end
+
+--- A refusal: the field shakes once, and its reason shows; the third in a row makes the field wait.
+fn refused(text: string)
+  misses = misses + 1
+  swing(1)
+  if misses >= refusals_to_wait then
+    misses = 0
+    waiting = true
+    reason = wait_text(int(float(theme.lock_wait)))
+    time.after(theme.lock_wait, fn()
+      waiting = false
+      reason = ""
+    end)
+  else
+    reason = reason_of(text, keyboard.caps_lock() == Some(true))
+  end
+end
+
+--- The answer of the check: a right password leaves the screen; a wrong one is refused, and the field is empty again.
+fn answered(r: Result[(), string])
+  checking = false
+  typed = ""
+  match r
+    Ok(_) => do
+      leaving = true
+      lock.linger(theme.linger_time)
+    end
+    Err(text) => refused(text)
+  end
+end
+
+--- Enter in the field: the password is checked, unless a check runs or the screen leaves. While the field waits, Enter
+--- checks nothing and empties the field, so that the next try starts clean.
+fn submit(t: string)
+  if waiting then
+    typed = ""
+  else if not (checking or leaving) then
+    checking = true
+    reason = ""
+    beat = beat + 1
+    breathe(beat)
+    lock.check(t, answered)
+  end end
+end
+
+--- The battery of the computer at the bottom right: its percent, or nothing without a battery.
+component Battery()
+  match power.battery()
+    Some(b) => Text { id = "lock-battery", text = "{b.percent} %", size = theme.sizes.note_size, color = theme.colors.dim }
+    None => Box {}
+  end
+end
+
+--- The screen of one monitor: the clock, the date, the field (on the focused monitor) and the reason, over the ground. The
+--- ground is solid whatever the transparency is: behind a lock screen there is only black.
+component Screen({output})
+  theme.face(Box {
+    id = "lock-{output}",
+    grow = 1,
+    align = Center,
+    justify = Center,
+    padding = theme.sizes.lock_margin,
+    paint = [Fill(theme.solid)] ~ theme.motions.colour,
+    opacity = if leaving then 0.0 else 1.0 end ~ theme.motions.lock_leave,
+    Column {
+      align = Center,
+      justify = Center,
+      gap = theme.sizes.lock_gap,
+      Column {
+        align = Center,
+        gap = theme.sizes.lock_near,
+        Text {
+          id = "lock-clock",
+          text = time.format(time.now(theme.clock_tick), "%H:%M"),
+          size = theme.sizes.lock_clock,
+          weight = theme.lock_weight,
+          color = theme.colors.text,
+        },
+        Text {
+          id = "lock-date",
+          text = str.lower(time.format(time.now(theme.clock_tick), "%A %d %B")),
+          size = theme.sizes.lock_date,
+          color = theme.colors.dim,
+        },
+      },
+      Column {
+        align = Center,
+        gap = theme.sizes.lock_near,
+        if field_on(output) then
+          parts.Field {
+            id = "password", text = typed, placeholder = "password", width = theme.sizes.lock_field,
+            secret = true, autofocus = true, on_change = fn(t) typed = t end, on_submit = fn(t) submit(t) end,
+            prompt_opacity = if bright then 1.0 else 0.35 end,
+            shift = px(shake_offset(shake)),
+          },
+        end,
+        Text { id = "lock-reason", text = reason, size = theme.sizes.note_size, color = theme.colors.dim },
+      },
+    },
+    Box {
+      place = BottomRight,
+      Battery {},
+    },
+  })
+end

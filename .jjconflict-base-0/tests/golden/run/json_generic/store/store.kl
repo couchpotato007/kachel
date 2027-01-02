@@ -1,0 +1,11 @@
+-- A package of its own: a generic wrapper around `json.decode`. The type it decodes into is the type of the caller's
+-- result, which the package does not know.
+import "std/json"
+
+-- The text, decoded into the type the caller expects; the default stands for a text that does not decode.
+pub fn load(text: string, default: a): a where serde a
+  match json.decode(text)
+    Ok(value) => value
+    Err(_) => default
+  end
+end

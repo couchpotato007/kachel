@@ -1,0 +1,75 @@
+import "included"
+import "kachel/niri"
+import "std/array"
+import "std/str"
+
+--- The arrangement as blocks of niri's configuration (M11, ADR 0095).
+
+--- The `output` blocks of the monitors, with all their settings.
+pub fn blocks(monitors: [niri.Monitor]): string
+  str.join(array.map(monitors, fn(m) block(m, monitors) end), "\n")
+end
+
+-- The name that niri knows a monitor by: its make, model and serial number, so that it is recognised at another connector. The
+-- connector when there is no serial number, or when two monitors have the same.
+fn kdl_name(m: niri.Monitor, monitors: [niri.Monitor]): string
+  let equal = array.filter(monitors, fn(o)(o.make, o.model, o.serial) == (m.make, m.model, m.serial) end)
+  match m.serial
+    Some(serial) if len(equal) == 1 => "{m.make} {m.model} {serial}"
+    _ => m.name
+  end
+end
+
+fn block(m: niri.Monitor, monitors: [niri.Monitor]): string
+  let lines = array.map(settings(setup_of(m)), fn(l) "    {l}\n" end)
+  "output {included.quoted(kdl_name(m, monitors))} \{\n{str.join(lines, "")}}\n"
+end
+
+fn settings(s: Setup): [string]
+  if not s.on then return ["off"] end
+  let mode = match s.mode
+    Some(m) => ["mode \"{m.width}x{m.height}@{m.refresh}\""]
+    None => []
+  end
+  let vrr = if s.vrr == Some(true) then ["variable-refresh-rate"] else [] end
+  let place = ["scale {s.scale}", "transform \"{transform_name(s.transform)}\"", "position x={s.x} y={s.y}"]
+  array.concat(mode, array.concat(place, vrr))
+end
+
+fn transform_name(t: niri.Transform): string
+  let turn = "{quarters(t) * 90}"
+  match (flipped(t), quarters(t))
+    (false, 0) => "normal"
+    (true, 0) => "flipped"
+    (false, _) => turn
+    (true, _) => "flipped-{turn}"
+  end
+end
+
+-- A monitor for the tests: 2560x1440 at 10, 20.
+fn screen(name: string, serial: Option[string], transform: niri.Transform): niri.Monitor
+  let mode: niri.Mode = {width = 2560, height = 1440, refresh = 143.912, preferred = true}
+  {
+    name, make = "Acme \"Inc\"", model = "One", serial, physical_size = None, modes = [mode], current_mode = Some(mode),
+    vrr_supported = true, vrr_enabled = true,
+    output = Some({x = 10, y = 20, width = 2048, height = 1152, scale = 1.25, transform}),
+  }
+end
+
+test "a block has all settings, and the name is escaped"
+  let expected = "output \"Acme \\\"Inc\\\" One A1\" \{\n    mode \"2560x1440@143.912\"\n    scale 1.25\n    transform \"flipped-90\"\n"
+    .. "    position x=10 y=20\n    variable-refresh-rate\n}\n"
+  assert(blocks([screen("DP-1", Some("A1"), niri.Flipped90)]) == expected)
+end
+
+test "equal monitors, and those without a serial number, are named by their connector"
+  let twins = [screen("DP-1", Some("A1"), niri.Normal), screen("DP-2", Some("A1"), niri.Normal)]
+  assert(array.map(twins, fn(m) kdl_name(m, twins) end) == ["DP-1", "DP-2"])
+  let nameless = screen("DP-3", None, niri.Normal)
+  assert(kdl_name(nameless, [nameless]) == "DP-3")
+end
+
+test "a monitor that is off is only off"
+  let off = {screen("DP-1", None, niri.Normal) with output = None, current_mode = None}
+  assert(blocks([off]) == "output \"DP-1\" \{\n    off\n}\n")
+end

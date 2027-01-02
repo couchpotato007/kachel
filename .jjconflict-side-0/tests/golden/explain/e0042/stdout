@@ -1,0 +1,14 @@
+E0042: the compositor decides the size of a window: `resize` needs `--headless`
+
+The inspector method `window` with `action=resize` gives a `Window` another size, as a compositor does (ADR 0099). A shell on
+a display has a compositor, which alone decides the size, so the request is refused and the window is not changed.
+`action=close` works in both.
+
+Wrong: resize a window of a shell that runs on the display.
+
+    kachel inspect window surface=window-1 action=resize width=400 height=300
+
+Corrected: resize it in the compositor, or run the shell headless.
+
+    kachel run --headless --inspect-socket s.sock shell.kl
+    kachel inspect --socket s.sock window surface=window-1 action=resize width=400 height=300

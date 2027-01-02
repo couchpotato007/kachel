@@ -1,0 +1,9 @@
+-- E0336: a fixed SVG that is cut short is reported at its path, as a broken PNG is (M7-11, ADR 0079). A valid SVG is read by
+-- `check` and draws in the program without an error.
+component Valid()
+  Box { paint = [Image("ok.svg")] }
+end
+
+component Broken()
+  Box { paint = [Image("broken.svg")] }
+end

@@ -1,0 +1,8 @@
+# `type` answers the dots of the secret field, one for each letter (ADR 0119, point 5).
+step:type_secret . text = "••••••••"
+step:type_secret . cursor = 8
+# The call with the text is in the fake log while the field shows the text: the text is hidden in its argument.
+step:shown_log . . = [{"DbusCall":{"bus":"session","service":"org.example.A","path":"/org/example/A","interface":"org.example.Iface","method":"Echo","args":[{"Str":"<secret text>"}]}}]
+# The field is empty now: the logged call shows its text, since no field holds it any more (the limit of ADR 0119).
+step:empty_tree #field field.text = ""
+step:empty_log . . = [{"DbusCall":{"bus":"session","service":"org.example.A","path":"/org/example/A","interface":"org.example.Iface","method":"Echo","args":[{"Str":"hunter22"}]}}]

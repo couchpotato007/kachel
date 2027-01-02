@@ -1,0 +1,269 @@
+--- The overview on its monitor: one line per workspace, with its windows as tiles, under the search field when it is shown.
+--- Each monitor has a section with its name above it when there are two or more. The cursor is a ring on its tile or on
+--- the number of its empty workspace; the lines scroll to keep it in view. `overview.kl` has the state and the keys; the keys
+--- are the surface's, so they reach it while nothing in the content has the focus.
+
+import "kachel/icons"
+import "kachel/niri"
+import "parts"
+import "std/array"
+import "theme"
+
+--- The file of the icon of an app id at the size of a tile, or "" when the theme has none.
+fn icon_of(app: string): string
+  if app == "" then "" else match icons.find(app, int(float(theme.sizes.icon)), parts.icon_scale)
+    Some(path) => path
+    None => ""
+  end end
+end
+
+--- The index of the line of workspace `ws` among all lines, or -1.
+fn index_of(ws: int): int
+  var at = 0
+  var out = -1
+  for l in lines do
+    if l.ws == ws and out < 0 then out = at end
+    at += 1
+  end
+  out
+end
+
+--- The keys, as `?` shows them.
+component Keys()
+  Column {
+    gap = theme.sizes.row_gap,
+    Text { text = "left and right: the windows of a line", color = theme.colors.dim, size = theme.sizes.note_size },
+    Text { text = "up and down: the lines", color = theme.colors.dim, size = theme.sizes.note_size },
+    Text { text = "enter: go there; x: close the window", color = theme.colors.dim, size = theme.sizes.note_size },
+    Text { text = "shift up and down: move the window", color = theme.colors.dim, size = theme.sizes.note_size },
+    Text { text = "/: search; ?: these keys; escape: back", color = theme.colors.dim, size = theme.sizes.note_size },
+  }
+end
+
+--- The pick under the cursor, or None.
+fn cursor_pick(): Option[Pick]
+  match current
+    Some(c) => Some(c.pick)
+    None => None
+  end
+end
+
+--- A window as a tile: its icon at the left in the vertical middle, its title beside it and its app id under the title, both
+--- cut with an ellipsis; without an icon the text takes its place. The focused window has the accent line inset from the
+--- corners and a little above the foot; an urgent one the accent dot; the cursor a ring; a search that does not find it dims it.
+component TileBox({t})
+  derived on_cursor = cursor_pick() == Some(Win(t.id))
+  derived lit = not searching or has(hits, Win(t.id))
+  derived has_icon = icon_of(t.app) != ""
+  derived text_w: float = float(theme.sizes.overview_tile) - 2.0 * float(theme.sizes.tile_pad) - (if has_icon then float(theme.sizes.icon) + float(theme.sizes.row_gap) else 0.0 end)
+  Box {
+    id = "overview-win-{t.id}",
+    width = theme.sizes.overview_tile,
+    height = theme.sizes.tile_height,
+    radius = theme.sizes.tile_radius,
+    on_click = fn() click_window(t.id) end,
+    on_drag = fn(d) drag_tile(t.id, d.phase) end,
+    opacity = (if lit then 1.0 else theme.faint_ink end) ~ theme.motions.colour,
+    paint = (if on_cursor then [Fill(theme.colors.raised), Border(theme.sizes.focus_line, theme.colors.text)]
+    else [Fill(theme.colors.raised)] end) ~ theme.motions.colour,
+    Row {
+      width = theme.sizes.overview_tile,
+      height = theme.sizes.tile_height,
+      padding_x = theme.sizes.tile_pad,
+      align = Center,
+      gap = theme.sizes.row_gap,
+      if has_icon then
+        Box {
+          id = "overview-icon-{t.id}",
+          width = theme.sizes.icon, height = theme.sizes.icon, shrink = 0,
+          paint = [Image(icon_of(t.app))],
+        }
+      end,
+      Column {
+        id = "overview-text-{t.id}",
+        width = px(text_w),
+        align = Start,
+        Text { text = t.title, width = px(text_w), min_width = 0px, shrink = 1, color = theme.colors.text },
+        if t.app != "" then
+          Text {
+            id = "overview-app-{t.id}", text = t.app, size = theme.sizes.note_size, color = theme.colors.dim,
+            width = px(text_w), min_width = 0px, shrink = 1,
+          }
+        end,
+      },
+    },
+    if t.focused then
+      Box {
+        id = "overview-focus-{t.id}",
+        place = BottomLeft,
+        x = theme.sizes.tile_radius,
+        y = -theme.sizes.overview_foot,
+        width = px(float(theme.sizes.overview_tile) - 2.0 * float(theme.sizes.tile_radius)),
+        height = theme.sizes.focus_line,
+        radius = theme.sizes.pill_radius,
+        paint = [Fill(theme.colors.accent)],
+      }
+    end,
+    if t.urgent then
+      Box {
+        place = TopRight, width = theme.sizes.dot, height = theme.sizes.dot, radius = theme.sizes.dot_radius,
+        paint = [Fill(theme.colors.accent)],
+      }
+    end,
+  }
+end
+
+--- A line: its number or name at the left (accent when it is active), then its windows as tiles that wrap. A workspace with
+--- no window is a pill high with its number alone; a click on the number goes to the workspace. The line under the pointer
+--- while a tile is dragged is lit, as the place of the drop. Its height is the one that `line_height` gives it.
+component LineBox({line, per, wide})
+  derived at = index_of(line.ws)
+  derived on_cursor_line = spot.line == at
+  derived lit = not searching or line_found(hits, line)
+  derived cursor_here = cursor_pick() == Some(Space(line.ws))
+  derived empty = len(line.tiles) == 0
+  Box {
+    id = "overview-line-{line.ws}",
+    width = px(wide),
+    height = px(line_height(len(line.tiles), per, float(theme.sizes.tile_height), float(theme.sizes.pill), float(theme.sizes.row_gap))),
+    radius = theme.sizes.tile_radius,
+    in_view = on_cursor_line,
+    opacity = (if lit then 1.0 else theme.faint_ink end) ~ theme.motions.colour,
+    paint = (if over == at and dragged != None then [Fill(theme.colors.line)] else [] end) ~ theme.motions.colour,
+    on_hover = fn(h) hover_line(at, h) end,
+    Row {
+      width = px(wide),
+      gap = theme.sizes.row_gap,
+      align = Start,
+      Box {
+        id = "overview-label-{line.ws}",
+        width = theme.sizes.overview_label,
+        height = if empty then theme.sizes.pill else theme.sizes.tile_height end,
+        justify = Center,
+        align = Center,
+        radius = theme.sizes.tile_radius,
+        shrink = 0,
+        on_click = fn() click_space(line.ws) end,
+        paint = (if cursor_here then [Border(theme.sizes.focus_line, theme.colors.text)] else [] end) ~ theme.motions.colour,
+        Text {
+          text = line.label,
+          weight = theme.title_weight,
+          color = if line.active then theme.colors.accent else theme.colors.dim end ~ theme.motions.colour,
+        },
+      },
+      if not empty then
+        Row {
+          id = "overview-tiles-{line.ws}",
+          wrap = true,
+          grow = 1,
+          gap = theme.sizes.row_gap,
+          for t in line.tiles key t.id do
+            TileBox { t = t },
+          end,
+        }
+      end,
+    },
+  }
+end
+
+--- The width of the content: the widest line, at most 80 % of the monitor.
+fn wide_of(ow: float): float
+  let label = float(theme.sizes.overview_label)
+  fit(array.fold(lines, label, fn(m, l) max(m, line_width(len(l.tiles), float(theme.sizes.overview_tile), float(theme.sizes.row_gap), label)) end), 0.8 * ow)
+end
+
+--- The height of a monitor (its width or height in logical pixels); 1920 by 1080 when niri does not know it.
+fn output_size(name: string, width: bool): float
+  match array.find(niri.outputs, fn(o) o.name == name end)
+    Some(o) => if width then float(o.width) else float(o.height) end
+    None => if width then 1920.0 else 1080.0 end
+  end
+end
+
+--- The height of the scroll: the content, at most what the monitor has left under the bar's title and the frame.
+fn list_height(content: float, oh: float): float
+  let room = 0.8 * oh - float(theme.sizes.title_h) - 2.0 * float(theme.sizes.frame_pad) - float(theme.sizes.pill)
+  max(min(content, room), float(theme.sizes.tile_height))
+end
+
+--- The content: the search field while it is shown, the keys when `?` asks for them, else the lines of the monitors in a
+--- scroll, and the notice of a refused action under it. The root is the surface's content; the keys come in at the surface.
+component Body({output})
+  derived ow: float = output_size(output, true)
+  derived oh: float = output_size(output, false)
+  derived wide: float = wide_of(ow)
+  derived per: int = per_row(wide - float(theme.sizes.overview_label), float(theme.sizes.overview_tile), float(theme.sizes.row_gap))
+  derived heads: int = if len(sections) >= 2 then len(sections) else 0 end
+  derived head_h: float = if heads > 0 then float(theme.sizes.overview_head) else 0.0 end
+  derived list_h: float = list_height(content_height(sections, head_h, float(theme.sizes.tile_height), float(theme.sizes.pill), float(theme.sizes.row_gap), per), oh)
+  Box {
+    id = "overview-body",
+    on_middle_click = fn() middle() end,
+    Column {
+      width = px(wide),
+      gap = theme.sizes.frame_gap,
+      if searching then
+        parts.Field {
+          id = "overview-field",
+          text = query,
+          placeholder = "search windows and workspaces",
+          autofocus = true,
+          width = px(wide),
+          on_change = fn(t) edit(t) end,
+          on_submit = fn(t) choose_current() end,
+        }
+      end,
+      if help then
+        Keys {}
+      else
+        Scroll {
+          id = "overview-lines",
+          width = px(wide),
+          height = px(list_h),
+          grow = 1,
+          shrink = 1,
+          min_height = 0px,
+          Column {
+            gap = theme.sizes.row_gap,
+            align = Stretch,
+            for s in sections key s.output do
+              Column {
+                gap = theme.sizes.row_gap,
+                if heads > 0 then
+                  Box {
+                    height = px(head_h),
+                    align = Center,
+                    Text { id = "overview-out-{s.output}", text = s.output, color = theme.colors.dim, size = theme.sizes.note_size },
+                  }
+                end,
+                for l in s.lines key l.ws do
+                  LineBox { line = l, per = per, wide = wide },
+                end,
+              },
+            end,
+          },
+        }
+      end,
+      if notice != "" then
+        Text { id = "overview-notice", text = notice, color = theme.colors.warn, min_width = 0px, shrink = 1 }
+      end,
+    },
+  }
+end
+
+--- The overview of one monitor: a floating surface centred on it, which takes the keyboard while it is open.
+pub component Surface({output})
+  Column {
+    if is_open(output) then
+      parts.Floating {
+        id = "overview",
+        title = "overview",
+        spot = parts.Centre,
+        keyboard = Exclusive,
+        on_dismiss = fn() close() end,
+        on_key = fn(k) press(k.name, k.text, k.ctrl, k.shift) end,
+        body = Body { output = output },
+      },
+    end,
+  }
+end

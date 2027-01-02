@@ -1,0 +1,22 @@
+-- Section E0325: `state` and `derived` only in the body of a component.
+component Counter()
+  if true then
+    -- E0325: `derived` is inside an `if` in the component body, which is not allowed
+    derived twice = 2
+  end
+  Text { text = "x" }
+end
+
+fn outside_state()
+  -- E0325: `state` is in a function, not in a component body
+  state count = 0
+  print(count)
+end
+
+-- Section E0326: a state value written in the body of its component.
+component Written()
+  state count = 0
+  -- E0326: `count` is written directly in the component body, not in an event handler
+  count += 1
+  Text { text = "x" }
+end

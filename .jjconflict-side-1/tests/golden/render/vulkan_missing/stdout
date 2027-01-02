@@ -1,0 +1,1 @@
+main.kl:1:1: error[E0030]: libvulkan.so.1 cannot be loaded, so no frame can be drawn: run inside `nix develop` or use the `kachel` package (`nix build .#kachel`)

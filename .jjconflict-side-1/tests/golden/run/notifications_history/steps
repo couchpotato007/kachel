@@ -1,0 +1,6 @@
+# The clock runs to its end, in three steps: the work of all 1,000 arrivals in one step comes near the inspector's limit of
+# 30 s on the interpreter, and a loaded machine goes over it; then the output of the shell, its dumps as entries (`logs`).
+advance 1100ms
+advance 500ms
+advance: advance 1400ms
+shell_logs: inspect --socket {socket} --json logs

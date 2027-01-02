@@ -1,0 +1,38 @@
+-- `kachel/region` (ADR 0121, #353) on a fake bus: timedate1 has the zone Europe/Berlin, network time off, and locale1 has
+-- the language de_DE.UTF-8 with one format. A zone change and a network time change are accepted; the fake announces the
+-- new zone and network time at 300 ms (`PropertiesChanged`), and the values follow them. The zones are loaded.
+-- `fs=plain` has no NixOS marker, so the zone can be set. Nothing is read before `start`.
+import "kachel/region"
+import "std/time"
+
+fn word(k: region.Kind): string
+  match k
+    region.Missing => "missing"
+    region.NotAllowed => "not allowed"
+    region.TimedOut => "timed out"
+    region.Refused => "refused"
+    region.Fixed => "fixed"
+    region.Invalid => "invalid"
+  end
+end
+
+fn show(label: string, r: Result[(), region.Problem])
+  match r
+    Ok(_) => print("{label} ok")
+    Err(p) => print("{label} {word(p.kind)}: {p.text}")
+  end
+end
+
+-- The changes come after the first reads, so that the values are known (the fake answers at once).
+fn change()
+  region.set_zone("Asia/Tokyo", fn(r) show("zone", r) end)
+  region.set_network_time(true, fn(r) show("network time", r) end)
+end
+
+pub fn main()
+  region.start()
+  region.load_zones()
+  time.after(100ms, change)
+  time.after(150ms, fn() print("before: zone {region.zone()} network {region.network_time()} zones {len(region.zones())}") end)
+  time.after(400ms, fn() print("after: zone {region.zone()} network {region.network_time()} synchronized {region.synchronized()}") end)
+end

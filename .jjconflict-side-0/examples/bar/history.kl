@@ -1,0 +1,334 @@
+import "kachel/notifications"
+import "std/array"
+import "std/color"
+import "std/math"
+import "std/option"
+import "std/time"
+import "theme"
+
+-- The notification history of the example bar (#270, ADR 0103): a bell in the bar, with a dot while there is news, and a
+-- panel of the kept notifications, newest first, with "do not disturb" and "Clear all". The service keeps the
+-- notifications and times them; this file shows them. Its sizes are in pixels, as `toasts.kl` (which it reuses).
+
+-- The output whose history panel is open: only one is open at a time.
+pub state history_on: Option[string] = None
+
+-- When the user last looked at the history (opening it or closing it): the news are the entries that came later.
+pub state seen: Option[Time] = None
+
+-- Whether there is news: an entry came after `seen`, or nothing was seen yet and the history is not empty. Not while the
+-- panel is open, which is looking.
+pub derived news = if option.is_some(history_on) then false else unseen(notifications.history(), seen) end
+
+-- The width of the card of the panel, and the width of an entry inside it (the card's padding of 12 px on each side).
+let card_w = 380
+let entry_w = 356
+-- The entries of the list are at most this high; the list scrolls past it.
+let list_h = 480
+-- An entry shows at most this many lines of its text, and three buttons.
+let entry_lines = 2
+let most_actions = 3
+
+--- Whether an entry came after `since`, or there is an entry and nothing was seen yet.
+fn unseen(all: [notifications.Notification], since: Option[Time]): bool
+  match since
+    None => len(all) > 0
+    Some(t) => array.any(all, fn(n) time.between(t, n.time) > 0ms end)
+  end
+end
+
+--- The age of an entry for the panel: "now" under a minute (a time in the future too), then "5 min" under an hour, "3 h"
+--- under a day, and "2 d". The numbers are whole and rounded down.
+pub fn age(from: Time, now: Time): string
+  let secs = float(time.between(from, now)) / 1000.0
+  if secs < 60.0 then
+    "now"
+  else
+    let minutes = int(secs / 60.0)
+    if minutes < 60 then
+      "{minutes} min"
+    else
+      let hours = int(secs / 3600.0)
+      if hours < 24 then "{hours} h" else "{int(secs / 86400.0)} d" end
+    end
+  end
+end
+
+--- Whether the history panel is open on `output`.
+pub fn history_shown_on(output: string): bool
+  option.unwrap_or(option.map(history_on, fn(o) o == output end), false)
+end
+
+--- Opens the history on `output`: the held toast (if any) gets its time back, and what is in the list has been seen.
+fn open_history(output: string)
+  history_on = Some(output)
+  seen = Some(time.current())
+  release_held()
+end
+
+--- Closes the history: what is in the list has been seen.
+fn close_history()
+  history_on = None
+  seen = Some(time.current())
+end
+
+--- The bell of `output` opens its history, or closes it when it is open there.
+fn toggle_history(output: string)
+  if history_shown_on(output) then close_history() else open_history(output) end
+end
+
+-- The bell is a vector shape (`vectors.md`): its distance field in the middle of the box, anti-aliased over one pixel.
+-- A box of the distance field, centred at `c`, with half sides `h`, in the units of the shape.
+fn box_distance(q: Vec2, c: Vec2, h: Vec2): float
+  let e = math.abs(q - c) - h
+  math.length(max(e, vec2(0.0, 0.0))) + min(max(e.x, e.y), 0.0)
+end
+
+--- The bell: a dome, a body that flares into a rim, and the clapper. Its unit is 0.42 of the smaller side of the box.
+fn bell_shape(input, p: {color: Vec4}): Vec4
+  let s = min(input.size.x, input.size.y) * 0.42
+  let q = (input.pos - input.size / 2.0) / s
+  let dome = math.length(q - vec2(0.0, -0.15)) - 0.38
+  let body = box_distance(q, vec2(0.0, 0.1), vec2(0.38, 0.22))
+  let rim = box_distance(q, vec2(0.0, 0.38), vec2(0.5, 0.07))
+  let clapper = math.length(q - vec2(0.0, 0.6)) - 0.13
+  let d = min(min(dome, body), min(rim, clapper))
+  p.color * math.clamp(0.5 - d * s, 0.0, 1.0)
+end
+
+--- The strike through the bell of "do not disturb": a line from the lower left to the upper right corner, over the whole box.
+fn slash_shape(input, p: {color: Vec4}): Vec4
+  let s = min(input.size.x, input.size.y) * 0.42
+  let q = (input.pos - input.size / 2.0) / s
+  let across = math.fabs(q.x + q.y) * 0.7071 - 0.09
+  let along = math.fabs(q.x) - 0.7
+  p.color * math.clamp(0.5 - max(across, along) * s, 0.0, 1.0)
+end
+
+--- A switch: a track that is accent when it is on, with a knob that glides to its place.
+component Switch({id, on, on_press})
+  Row {
+    id = id, width = 30px, height = 18px, radius = 9px, padding = 2px, align = Center,
+    paint = [Fill(if on then theme.colors.accent else theme.colors.button end)] ~ theme.glide,
+    focused = {
+      paint = [
+        Fill(if on then theme.colors.accent else theme.colors.button end),
+        Border(2px, theme.colors.text),
+      ] ~ theme.glide,
+    },
+    on_click = on_press,
+    Box {
+      width = 14px, height = 14px, radius = 7px,
+      paint = [Fill(theme.colors.card)] ~ theme.glide,
+      translate_x = if on then 12px else 0px end ~ Ease(150ms),
+    },
+  }
+end
+
+--- The bell of `output` in the bar: a dot while there is news, and a strike through it while "do not disturb" is on.
+--- A click opens or closes the history of the output.
+component Bell({output})
+  derived dnd = notifications.do_not_disturb()
+  Box {
+    id = "bell", width = 28px, height = 22px, radius = 4px, justify = Center, align = Center,
+    paint = [
+      Fill(theme.colors.button),
+      Shader(bell_shape, {color = if dnd then theme.colors.quiet else theme.colors.text end}),
+    ] ~ theme.glide,
+    hover = {
+      paint = [
+        Fill(color.lighter(theme.colors.button, 0.12)),
+        Shader(bell_shape, {color = if dnd then theme.colors.quiet else theme.colors.text end}),
+      ],
+    },
+    on_click = fn() toggle_history(output) end,
+    if news then
+      Box { id = "bell-dot", place = TopRight, x = -3px, y = 3px, width = 6px, height = 6px, radius = 3px,
+        paint = [Fill(theme.colors.accent)] ~ theme.glide },
+    end,
+    if dnd then
+      Box { id = "bell-off", place = TopLeft, width = 28px, height = 22px,
+        paint = [Shader(slash_shape, {color = theme.colors.quiet})] ~ theme.glide },
+    end,
+  }
+end
+
+--- The picture or icon, the app name, the age, the title and the text of an entry, and its buttons while it waits. The
+--- lines of the text are cut by `lines`, as a toast's are.
+component EntryBody({n, now, scale, waits})
+  derived ls = lines(n.text, line_width(n, scale), entry_lines)
+  derived buttons = array.take(n.actions, most_actions)
+  -- The text column: the card less its padding of 10 px on each side and the room of the close mark (24 px), and the
+  -- picture beside it when there is one.
+  derived text_w = entry_w - 44 - (if has_visual(n, scale) then 50 else 0 end)
+  Row {
+    gap = 10px, align = Start, align_self = Stretch,
+    if has_visual(n, scale) then
+      Box { id = "entry-picture-{n.id}", width = 40px, height = 40px, shrink = 0, paint = [visual(n, scale)] },
+    end,
+    Column {
+      grow = 1, min_width = 0px, align = Stretch,
+      Row {
+        gap = 6px, justify = Between, align_self = Stretch, padding_right = 24px,
+        Text { id = "entry-app-{n.id}", text = n.app, size = 11px, color = theme.colors.quiet ~ theme.glide,
+          min_width = 0px, shrink = 1 },
+        Text { id = "entry-age-{n.id}", text = age(n.time, now), size = 11px, color = theme.colors.quiet ~ theme.glide },
+      },
+      Row {
+        Text { id = "entry-title-{n.id}", text = n.title, weight = 700, size = 13px, color = theme.colors.text ~ theme.glide,
+          max_width = pix(text_w), min_width = 0px, shrink = 1 },
+      },
+      for at in range(0, len(ls)) key at do
+        Row {
+          Text { id = "entry-text-{n.id}-{at}", text = ls[at], size = 12px, color = theme.colors.text ~ theme.glide,
+            max_width = pix(text_w), min_width = 0px, shrink = 1 },
+        },
+      end,
+      if waits and len(buttons) > 0 then
+        Row { gap = 6px, padding_top = 6px,
+          for a in buttons key a.name do
+            Box {
+              id = "entry-action-{n.id}-{a.name}", height = 22px, padding_x = 6px, radius = 4px, justify = Center,
+              align = Center, paint = [Fill(theme.colors.card)] ~ theme.glide,
+              hover = { paint = [Fill(color.lighter(theme.colors.card, 0.12))] },
+              focused = { paint = [Fill(theme.colors.card), Border(2px, theme.colors.text)] ~ theme.glide },
+              on_click = fn() notifications.invoke(n.id, a.name) end,
+              Text { text = a.label, size = 12px, color = theme.colors.text ~ theme.glide, min_width = 0px, shrink = 1 },
+            },
+          end,
+        },
+      end,
+    },
+  }
+end
+
+--- The height of an entry, in pixels: the padding of 10 px above and below, the app name (14 px), the title (16 px), a line
+--- of the text (15 px) for each line, and the row of buttons (28 px) while it waits with one. The height is set, so that
+--- an entry that leaves can glide its height to nothing, and the ones under it move up in step (as a toast does).
+fn entry_height(n: notifications.Notification, scale: float, waits: bool): int
+  let rows = 20 + 14 + 16 + 15 * len(lines(n.text, line_width(n, scale), entry_lines))
+  if waits and len(n.actions) > 0 then rows + 28 else rows end
+end
+
+--- One entry of the history. It is a stop of Tab, so that Delete reaches it, and Delete dismisses it. While it waits and
+--- has a default action it has a hover look, and a click runs the action and closes the panel; otherwise a click does
+--- nothing. It is one element in both cases, so an entry whose time ends in the open panel keeps its place and the focus.
+component Entry({n, now, output})
+  derived scale = scale_of(output)
+  derived waits = notifications.waiting(n.id)
+  derived clicks = waits and n.has_default
+  Box {
+    id = "entry-{n.id}", width = pix(entry_w), height = pix(entry_height(n, scale, waits)) ~ Ease(150ms), radius = 6px,
+    exiting = { opacity = 0.0 ~ Linear(200ms), height = 0px ~ Linear(200ms) },
+    paint = [Fill(theme.colors.button)] ~ theme.glide,
+    focused = { paint = [Fill(theme.colors.button), Border(2px, theme.colors.text)] ~ theme.glide },
+    hover = { paint = [Fill(if clicks then color.lighter(theme.colors.button, 0.12) else theme.colors.button end)] },
+    on_click = fn()
+      if clicks then
+        notifications.invoke(n.id, "default")
+        close_history()
+      end
+    end,
+    on_key = fn(k)
+      if k.name == "Delete" then notifications.dismiss(n.id) end
+      k.name == "Delete"
+    end,
+    Box { padding = 10px, align_self = Stretch, EntryBody { n = n, now = now, scale = scale, waits = waits } },
+    if n.urgency == notifications.Critical then
+      Box { id = "entry-edge-{n.id}", place = TopLeft, y = 8px, width = 3px, height = pix(entry_height(n, scale, waits) - 16),
+        radius = 1.5px, paint = [Fill(theme.colors.urgent)] ~ theme.glide },
+    end,
+    Box {
+      id = "entry-close-{n.id}", place = TopRight, x = -4px, y = 4px, width = 18px, height = 18px, radius = 9px,
+      justify = Center, align = Center, hover = { paint = [Fill(theme.colors.card)] },
+      focused = { paint = [Fill(theme.colors.button), Border(2px, theme.colors.text)] ~ theme.glide },
+      on_click = fn() notifications.dismiss(n.id) end,
+      Text { text = "×", size = 14px, color = theme.colors.quiet ~ theme.glide },
+    },
+  }
+end
+
+--- The history panel of `output`: "Notifications", the switch of "do not disturb", "Clear all" when there is an entry,
+--- and the list, newest first. It closes with Escape or a press outside it, which also marks the history as seen.
+--- Its ages come from a clock of one minute, so nothing ticks while it is closed.
+component History({output})
+  derived all = notifications.history()
+  derived now = time.now(60s)
+  derived dnd = notifications.do_not_disturb()
+  Panel {
+    id = "history", position = panel_corner(), keyboard = OnDemand, on_dismiss = close_history,
+    padding_top = panel_pad_top(8px, 40px), padding_right = 8px, padding_bottom = panel_pad_bottom(8px, 40px), padding_left = 24px,
+    opacity = 1.0 ~ Ease(200ms), translate_y = 0px ~ Ease(200ms),
+    starting = { opacity = 0.0, translate_y = panel_drop() },
+    exiting = { opacity = 0.0, translate_y = panel_drop() },
+    Column {
+      width = pix(card_w), gap = 10px, padding = 12px, radius = 8px,
+      paint = [
+        Shadow({x = 0px, y = 8px, blur = 10px, spread = -6px, color = #0000001a}),
+        Shadow({x = 0px, y = 20px, blur = 25px, spread = -5px, color = #0000001a}),
+        Gradient(Down, [theme.colors.card, theme.colors.card_end]),
+      ] ~ theme.glide,
+      Row {
+        align = Center, justify = Between, align_self = Stretch,
+        Text { text = "Notifications", weight = 700, size = 14px, color = theme.colors.text ~ theme.glide },
+        if len(all) > 0 then
+          Box {
+            id = "history-clear", height = 22px, padding_x = 6px, radius = 4px, justify = Center, align = Center,
+            paint = [Fill(theme.colors.button)] ~ theme.glide,
+            hover = { paint = [Fill(color.lighter(theme.colors.button, 0.12))] },
+            focused = { paint = [Fill(theme.colors.button), Border(2px, theme.colors.text)] ~ theme.glide },
+            on_click = fn() notifications.dismiss_all() end,
+            Text { text = "Clear all", size = 12px, color = theme.colors.text ~ theme.glide },
+          },
+        end,
+      },
+      Row {
+        align = Center, justify = Between, align_self = Stretch,
+        Text { text = "Do not disturb", size = 12px, color = theme.colors.text ~ theme.glide },
+        Switch { id = "history-dnd", on = dnd, on_press = fn() notifications.set_do_not_disturb(not notifications.do_not_disturb()) end },
+      },
+      if len(all) == 0 then
+        Note { id = "history-empty", text = "No notifications" }
+      else
+        Scroll {
+          id = "history-list", max_height = pix(list_h), align_self = Stretch,
+          bar_width = 4px ~ theme.glide,
+          bar_color = theme.colors.accent ~ theme.glide,
+          hover = { bar_width = 8px, bar_color = color.lighter(theme.colors.accent, 0.08) },
+          Column {
+            gap = 6px, align = Stretch,
+            for n in all key n.id do
+              Entry { n = n, now = now, output = output },
+            end,
+          },
+        }
+      end,
+    },
+  }
+end
+
+test "age: under a minute is now, and a time in the future too"
+  let t0 = time.current()
+  assert(age(t0, time.plus(t0, 0ms)) == "now")
+  assert(age(t0, time.plus(t0, 59s)) == "now")
+  assert(age(time.plus(t0, 1s), t0) == "now")
+end
+
+test "age: a minute is one minute, and 59 minutes are still minutes"
+  let t0 = time.current()
+  assert(age(t0, time.plus(t0, 60s)) == "1 min")
+  assert(age(t0, time.plus(t0, ms(3540000))) == "59 min")
+end
+
+test "age: 60 minutes are an hour, and 23 hours are still hours"
+  let t0 = time.current()
+  assert(age(t0, time.plus(t0, ms(3600000))) == "1 h")
+  assert(age(t0, time.plus(t0, ms(82800000))) == "23 h")
+end
+
+test "age: 24 hours are a day, rounded down"
+  let t0 = time.current()
+  assert(age(t0, time.plus(t0, ms(86400000))) == "1 d")
+  assert(age(t0, time.plus(t0, ms(169200000))) == "1 d")
+  assert(age(t0, time.plus(t0, ms(172800000))) == "2 d")
+end

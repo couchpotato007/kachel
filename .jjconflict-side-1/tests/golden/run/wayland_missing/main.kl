@@ -1,0 +1,10 @@
+import "kachel/shell"
+
+component Bar()
+  Row { Text { text = "bar" } }
+end
+
+-- The Wayland library cannot be loaded, so the run stops before the bar is asked for (E0030).
+pub fn main()
+  shell.bar({output = "DP-1", anchor = Top, height = 30px}, Bar {})
+end

@@ -1,0 +1,12 @@
+E0001: file not found
+
+kachel reads each path given on the command line. A path that does not exist gives this error,
+for example because the file name is misspelled or the command runs in the wrong directory.
+
+Wrong: the file is called empty.kl, not empty.kel.
+
+    kachel check empty.kel
+
+Corrected:
+
+    kachel check empty.kl

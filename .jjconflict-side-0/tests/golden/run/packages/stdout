@@ -1,0 +1,12 @@
+type from a package, far: 4.0
+enum constructor from a package: Circle(1.0)
+builtin Option with a package variant: Some(Dot)
+builtin Option None: None
+function of a package enum: 4.0
+renamed import: 9
+two files of one package: 18
+local function of main.kl: 1
+local function of items.kl, through g: 2
+exported polymorphic function on int: 1
+exported polymorphic function on string: s
+local name shadows an import: 5

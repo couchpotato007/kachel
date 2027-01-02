@@ -1,0 +1,1 @@
+query rename --root . main.kl:2:5 other

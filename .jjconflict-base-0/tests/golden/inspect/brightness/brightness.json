@@ -1,0 +1,13 @@
+{
+ "displays": [
+  {"name": "intel_backlight", "brightness": 400, "max": 1000, "output": "eDP-1"},
+  {"name": "amdgpu_bl1", "brightness": 5, "max": 10, "type": "firmware"}
+ ],
+ "events": [
+  {"after_ms": 300, "displays": [
+    {"name": "intel_backlight", "brightness": 700, "max": 1000, "output": "eDP-1"},
+    {"name": "amdgpu_bl1", "brightness": 5, "max": 10, "type": "firmware"}]},
+  {"after_ms": 500, "refuse": "busy"},
+  {"after_ms": 700, "refuse": null}
+ ]
+}

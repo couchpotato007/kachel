@@ -1,0 +1,7 @@
+error[E0024]: unrecognized subcommand 'chek'
+
+  tip: a similar subcommand exists: 'check'
+
+Usage: kachel <COMMAND>
+
+For more information, try '--help'.

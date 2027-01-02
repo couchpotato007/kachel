@@ -1,0 +1,1 @@
+render main.kl --component Fonts --size 300x120 --out out.png

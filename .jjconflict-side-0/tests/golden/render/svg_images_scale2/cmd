@@ -1,0 +1,1 @@
+render main.kl --component Vectors --size 300x240 --scale 2 --out out.png

@@ -1,0 +1,6 @@
+pub fn main()
+  let xs = [1, 2]
+  assert(len(xs) == 2)
+  assert(len(xs) == 3)
+  print("never")
+end

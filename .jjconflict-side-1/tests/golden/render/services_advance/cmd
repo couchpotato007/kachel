@@ -1,0 +1,1 @@
+render main.kl --component Main --size 300x60 --fake niri=niri.json --advance 1000 --out out.png

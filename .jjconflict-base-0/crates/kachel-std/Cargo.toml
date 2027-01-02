@@ -1,0 +1,9 @@
+[package]
+name = "kachel-std"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+
+[dev-dependencies]
+kachel-syntax = { path = "../kachel-syntax" }

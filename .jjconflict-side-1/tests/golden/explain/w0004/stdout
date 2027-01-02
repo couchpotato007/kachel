@@ -1,0 +1,12 @@
+W0004: niri cannot be reached, or its connection ends
+
+The socket backend of `kachel/niri` reads `$NIRI_SOCKET`. When the socket cannot be connected, the event stream does not
+start, or the connection ends, the warning names the cause and the socket, once for each outage. The service keeps the
+state it had, and the connection is retried after 1s, doubling up to 30s; the first connection that works ends the
+outage. The warning is also printed when the outputs cannot be read. The run goes on, and the exit code is not changed.
+
+Wrong: `NIRI_SOCKET` names a socket that no compositor listens on.
+
+    NIRI_SOCKET=/run/user/1000/niri.missing.sock kachel run main.kl
+
+Corrected: start the program in a niri session, where `NIRI_SOCKET` names the socket of the running niri.

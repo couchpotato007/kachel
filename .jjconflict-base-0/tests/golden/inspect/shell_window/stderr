@@ -1,0 +1,2 @@
+warning[W0014]: popup `0/0/2` is skipped: a popup in `shell.window` is shown only inside a `Window`
+warning[W0014]: panel `0/0/1[0]0/0/2` is skipped: a panel needs an output, and `shell.window` belongs to none

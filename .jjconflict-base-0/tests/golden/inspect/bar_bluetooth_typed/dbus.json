@@ -1,0 +1,675 @@
+{
+ "services": {
+  "org.bluez": {
+   "bus": "system",
+   "objects": {
+    "/org/bluez/hci0": {
+     "org.bluez.Adapter1": {
+      "properties": {
+       "Powered": {
+        "Bool": true
+       },
+       "PowerState": {
+        "Str": "on"
+       },
+       "Discovering": {
+        "Bool": false
+       }
+      },
+      "methods": {
+       "StartDiscovery": {
+        "answer": [],
+        "after_ms": 50
+       },
+       "StopDiscovery": {
+        "answer": []
+       }
+      }
+     },
+     "org.freedesktop.DBus.Properties": {
+      "methods": {
+       "Set": {
+        "answer": [],
+        "after_ms": 20
+       }
+      }
+     }
+    },
+    "/org/bluez": {
+     "org.bluez.AgentManager1": {
+      "methods": {
+       "RegisterAgent": {
+        "answer": [],
+        "after_ms": 50
+       },
+       "UnregisterAgent": {
+        "answer": []
+       }
+      }
+     }
+    },
+    "/org/bluez/hci0/dev_CC": {
+     "org.bluez.Device1": {
+      "properties": {
+       "Address": {
+        "Str": "00:11:22:33:44:55"
+       },
+       "Alias": {
+        "Str": "Phone"
+       },
+       "Icon": {
+        "Str": "input-keyboard"
+       },
+       "Paired": {
+        "Bool": false
+       },
+       "Connected": {
+        "Bool": false
+       },
+       "Name": {
+        "Str": "Phone"
+       }
+      },
+      "methods": {
+       "CancelPairing": {
+        "answer": []
+       },
+       "Pair": {
+        "answer": [],
+        "after_ms": 3000
+       },
+       "Connect": {
+        "answer": [],
+        "after_ms": 100
+       }
+      }
+     },
+     "org.freedesktop.DBus.Properties": {
+      "methods": {
+       "Set": {
+        "answer": [],
+        "after_ms": 20
+       }
+      }
+     }
+    },
+    "/org/bluez/hci0/dev_GG": {
+     "org.bluez.Device1": {
+      "properties": {
+       "Address": {
+        "Str": "00:11:22:33:44:55"
+       },
+       "Alias": {
+        "Str": "Tablet"
+       },
+       "Icon": {
+        "Str": "input-keyboard"
+       },
+       "Paired": {
+        "Bool": false
+       },
+       "Connected": {
+        "Bool": false
+       },
+       "Name": {
+        "Str": "Tablet"
+       }
+      },
+      "methods": {
+       "CancelPairing": {
+        "answer": []
+       },
+       "Pair": {
+        "error": {
+         "name": "org.bluez.Error.AuthenticationRejected",
+         "message": "rejected"
+        },
+        "after_ms": 800
+       }
+      }
+     },
+     "org.freedesktop.DBus.Properties": {
+      "methods": {
+       "Set": {
+        "answer": [],
+        "after_ms": 20
+       }
+      }
+     }
+    },
+    "/org/bluez/hci0/dev_II": {
+     "org.bluez.Device1": {
+      "properties": {
+       "Address": {
+        "Str": "00:11:22:33:44:55"
+       },
+       "Alias": {
+        "Str": "Keyboard"
+       },
+       "Icon": {
+        "Str": "input-keyboard"
+       },
+       "Paired": {
+        "Bool": false
+       },
+       "Connected": {
+        "Bool": false
+       },
+       "Name": {
+        "Str": "Keyboard"
+       }
+      },
+      "methods": {
+       "CancelPairing": {
+        "answer": []
+       },
+       "Pair": {
+        "error": {
+         "name": "org.bluez.Error.AuthenticationCanceled",
+         "message": "canceled"
+        },
+        "after_ms": 400
+       }
+      }
+     },
+     "org.freedesktop.DBus.Properties": {
+      "methods": {
+       "Set": {
+        "answer": [],
+        "after_ms": 20
+       }
+      }
+     }
+    },
+    "/org/bluez/hci0/dev_EE": {
+     "org.bluez.Device1": {
+      "properties": {
+       "Address": {
+        "Str": "00:11:22:33:44:55"
+       },
+       "Alias": {
+        "Str": "Mouse"
+       },
+       "Icon": {
+        "Str": "input-keyboard"
+       },
+       "Paired": {
+        "Bool": false
+       },
+       "Connected": {
+        "Bool": false
+       },
+       "Name": {
+        "Str": "Mouse"
+       }
+      },
+      "methods": {
+       "CancelPairing": {
+        "answer": []
+       },
+       "Pair": {
+        "error": {
+         "name": "org.bluez.Error.AuthenticationCanceled",
+         "message": "canceled"
+        },
+        "after_ms": 1000
+       }
+      }
+     },
+     "org.freedesktop.DBus.Properties": {
+      "methods": {
+       "Set": {
+        "answer": [],
+        "after_ms": 20
+       }
+      }
+     }
+    },
+    "/org/bluez/hci0/dev_JJ": {
+     "org.bluez.Device1": {
+      "properties": {
+       "Address": {
+        "Str": "00:11:22:33:44:55"
+       },
+       "Alias": {
+        "Str": "Pad"
+       },
+       "Icon": {
+        "Str": "input-keyboard"
+       },
+       "Paired": {
+        "Bool": false
+       },
+       "Connected": {
+        "Bool": false
+       },
+       "Name": {
+        "Str": "Pad"
+       }
+      },
+      "methods": {
+       "CancelPairing": {
+        "answer": []
+       },
+       "Pair": {
+        "error": {
+         "name": "org.bluez.Error.AuthenticationRejected",
+         "message": "rejected"
+        },
+        "after_ms": 1000
+       }
+      }
+     },
+     "org.freedesktop.DBus.Properties": {
+      "methods": {
+       "Set": {
+        "answer": [],
+        "after_ms": 20
+       }
+      }
+     }
+    },
+    "/org/bluez/hci0/dev_KK": {
+     "org.bluez.Device1": {
+      "properties": {
+       "Address": {
+        "Str": "00:11:22:33:44:55"
+       },
+       "Alias": {
+        "Str": "Speaker"
+       },
+       "Icon": {
+        "Str": "input-keyboard"
+       },
+       "Paired": {
+        "Bool": false
+       },
+       "Connected": {
+        "Bool": false
+       },
+       "Name": {
+        "Str": "Speaker"
+       }
+      },
+      "methods": {
+       "CancelPairing": {
+        "answer": []
+       },
+       "Pair": {
+        "error": {
+         "name": "org.bluez.Error.AuthenticationCanceled",
+         "message": "canceled"
+        },
+        "after_ms": 2000
+       }
+      }
+     },
+     "org.freedesktop.DBus.Properties": {
+      "methods": {
+       "Set": {
+        "answer": [],
+        "after_ms": 20
+       }
+      }
+     }
+    },
+    "/org/bluez/hci0/dev_LL": {
+     "org.bluez.Device1": {
+      "properties": {
+       "Address": {
+        "Str": "00:11:22:33:44:55"
+       },
+       "Alias": {
+        "Str": "Lamp"
+       },
+       "Icon": {
+        "Str": "input-keyboard"
+       },
+       "Paired": {
+        "Bool": false
+       },
+       "Connected": {
+        "Bool": false
+       },
+       "Name": {
+        "Str": "Lamp"
+       }
+      },
+      "methods": {
+       "CancelPairing": {
+        "answer": []
+       },
+       "Pair": {
+        "error": {
+         "name": "org.bluez.Error.AuthenticationCanceled",
+         "message": "canceled"
+        },
+        "after_ms": 2000
+       }
+      }
+     },
+     "org.freedesktop.DBus.Properties": {
+      "methods": {
+       "Set": {
+        "answer": [],
+        "after_ms": 20
+       }
+      }
+     }
+    },
+    "/": {
+     "org.freedesktop.DBus.ObjectManager": {
+      "methods": {
+       "GetManagedObjects": {
+        "answer": [
+         {
+          "Dict": [
+           "o",
+           "a{sa{sv}}",
+           [
+            [
+             {
+              "Path": "/org/bluez/hci0"
+             },
+             {
+              "Dict": [
+               "s",
+               "a{sv}",
+               [
+                [
+                 {
+                  "Str": "org.bluez.Adapter1"
+                 },
+                 {
+                  "Dict": [
+                   "s",
+                   "v",
+                   []
+                  ]
+                 }
+                ]
+               ]
+              ]
+             }
+            ],
+            [
+             {
+              "Path": "/org/bluez/hci0/dev_CC"
+             },
+             {
+              "Dict": [
+               "s",
+               "a{sv}",
+               [
+                [
+                 {
+                  "Str": "org.bluez.Device1"
+                 },
+                 {
+                  "Dict": [
+                   "s",
+                   "v",
+                   []
+                  ]
+                 }
+                ]
+               ]
+              ]
+             }
+            ],
+            [
+             {
+              "Path": "/org/bluez/hci0/dev_GG"
+             },
+             {
+              "Dict": [
+               "s",
+               "a{sv}",
+               [
+                [
+                 {
+                  "Str": "org.bluez.Device1"
+                 },
+                 {
+                  "Dict": [
+                   "s",
+                   "v",
+                   []
+                  ]
+                 }
+                ]
+               ]
+              ]
+             }
+            ],
+            [
+             {
+              "Path": "/org/bluez/hci0/dev_II"
+             },
+             {
+              "Dict": [
+               "s",
+               "a{sv}",
+               [
+                [
+                 {
+                  "Str": "org.bluez.Device1"
+                 },
+                 {
+                  "Dict": [
+                   "s",
+                   "v",
+                   []
+                  ]
+                 }
+                ]
+               ]
+              ]
+             }
+            ],
+            [
+             {
+              "Path": "/org/bluez/hci0/dev_EE"
+             },
+             {
+              "Dict": [
+               "s",
+               "a{sv}",
+               [
+                [
+                 {
+                  "Str": "org.bluez.Device1"
+                 },
+                 {
+                  "Dict": [
+                   "s",
+                   "v",
+                   []
+                  ]
+                 }
+                ]
+               ]
+              ]
+             }
+            ],
+            [
+             {
+              "Path": "/org/bluez/hci0/dev_JJ"
+             },
+             {
+              "Dict": [
+               "s",
+               "a{sv}",
+               [
+                [
+                 {
+                  "Str": "org.bluez.Device1"
+                 },
+                 {
+                  "Dict": [
+                   "s",
+                   "v",
+                   []
+                  ]
+                 }
+                ]
+               ]
+              ]
+             }
+            ],
+            [
+             {
+              "Path": "/org/bluez/hci0/dev_KK"
+             },
+             {
+              "Dict": [
+               "s",
+               "a{sv}",
+               [
+                [
+                 {
+                  "Str": "org.bluez.Device1"
+                 },
+                 {
+                  "Dict": [
+                   "s",
+                   "v",
+                   []
+                  ]
+                 }
+                ]
+               ]
+              ]
+             }
+            ],
+            [
+             {
+              "Path": "/org/bluez/hci0/dev_LL"
+             },
+             {
+              "Dict": [
+               "s",
+               "a{sv}",
+               [
+                [
+                 {
+                  "Str": "org.bluez.Device1"
+                 },
+                 {
+                  "Dict": [
+                   "s",
+                   "v",
+                   []
+                  ]
+                 }
+                ]
+               ]
+              ]
+             }
+            ]
+           ]
+          ]
+         }
+        ]
+       }
+      }
+     }
+    },
+    "/org/bluez/hci0/dev_QQ": {
+     "org.bluez.Device1": {
+      "properties": {
+       "Address": {
+        "Str": "00:11:22:33:44:DD"
+       },
+       "Alias": {
+        "Str": "Mouse"
+       },
+       "Name": {
+        "Str": "Mouse"
+       },
+       "Icon": {
+        "Str": "input-mouse"
+       },
+       "Paired": {
+        "Bool": false
+       },
+       "Connected": {
+        "Bool": false
+       }
+      },
+      "methods": {
+       "CancelPairing": {
+        "answer": []
+       },
+       "Pair": {
+        "error": {
+         "name": "org.bluez.Error.AuthenticationFailed",
+         "message": "authentication failed"
+        },
+        "after_ms": 3000
+       }
+      }
+     },
+     "org.freedesktop.DBus.Properties": {
+      "methods": {
+       "Set": {
+        "answer": [],
+        "after_ms": 20
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ "events": [
+  {
+   "after_ms": 9400,
+   "signal": {
+    "service": "org.bluez",
+    "path": "/",
+    "interface": "org.freedesktop.DBus.ObjectManager",
+    "name": "InterfacesAdded",
+    "args": [
+     {
+      "Path": "/org/bluez/hci0/dev_QQ"
+     },
+     {
+      "Dict": [
+       "s",
+       "a{sv}",
+       [
+        [
+         {
+          "Str": "org.bluez.Device1"
+         },
+         {
+          "Dict": [
+           "s",
+           "v",
+           []
+          ]
+         }
+        ]
+       ]
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "after_ms": 9800,
+   "call": {
+    "bus": "system",
+    "path": "/org/kachel/bluetooth/agent",
+    "interface": "org.bluez.Agent1",
+    "method": "RequestPinCode",
+    "args": [
+     {
+      "Path": "/org/bluez/hci0/dev_QQ"
+     }
+    ]
+   }
+  }
+ ]
+}

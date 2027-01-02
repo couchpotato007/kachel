@@ -1,0 +1,4 @@
+# The label before the call, then after the call (one second of the fake clock).
+before: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+advance: advance 1s
+after: inspect --socket {socket} --json tree surface=bar-HEADLESS-1

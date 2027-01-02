@@ -1,0 +1,8 @@
+wifi true on true blocked false
+link wifi Home 3
+network Home bars 3 secured known connected
+network Cafe bars 3 open new idle
+vpn Office on
+connect Cafe refused: no saved network named Cafe
+connect Home ok
+problem Home: the password is missing or wrong

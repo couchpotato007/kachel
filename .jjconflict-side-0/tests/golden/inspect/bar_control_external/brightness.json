@@ -1,0 +1,6 @@
+{
+ "displays": [
+  {"name": "intel_backlight", "brightness": 400, "max": 1000, "output": "eDP-1"},
+  {"name": "ddc:DP-1", "type": "ddc", "output": "DP-1", "brightness": 30, "max": 100}
+ ]
+}

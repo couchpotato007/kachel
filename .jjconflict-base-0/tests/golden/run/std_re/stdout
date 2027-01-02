@@ -1,0 +1,17 @@
+compiled pattern shows as: re("\\d{2}")
+two digits in a 12 b: true
+one digit only: false
+first match in x 345 y: Some("34")
+no match: None
+all matches: ["22", "33"]
+replace with numbered groups: 1=a 2=b
+split on a comma and spaces: ["a", "b", "c"]
+unclosed group: Err("invalid pattern: unclosed group")
+unclosed counted repetition: Err("invalid pattern: unclosed counted repetition")
+captures of a wifi line: Some([Some("yes:Home WiFi:78:WPA2"), Some("yes"), Some("Home WiFi"), Some("78"), Some("WPA2")])
+named captures of a wifi line: Some(map{"active": "yes", "ssid": "Home WiFi", "signal": "78", "security": "WPA2"})
+named captures without a match: None
+captures with an unmatched alternative: Some([Some("b"), None, Some("b")])
+named captures when the pattern has no names: Some(map{})
+optional named group missing: Some(map{"key": "width"})
+optional named group present: Some([Some("height=40"), Some("height"), Some("40")])

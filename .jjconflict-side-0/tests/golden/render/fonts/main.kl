@@ -1,0 +1,14 @@
+-- Fonts (M7-13, ADR 0079): a text draws in the family its `font` names. The project's "Kachel Mono" (`fonts/`) is a
+-- monospaced face: its letters are as wide as they are tall, unlike the bundled DejaVu Sans. Line one is the regular face,
+-- line two the bold face (`weight` 700), line three weight 600, which takes the bold face of the family, and line four is
+-- the bundled font, which `font = ""` names. Each text has an id.
+component Fonts()
+  Box { width = 300px, height = 120px, paint = [Fill(#0f172aff)],
+    Column { id = "lines", padding = 8px, gap = 6px, font = "Kachel Mono", color = #e2e8f0ff, size = 16px,
+      Text { id = "regular", text = "Mono iiii WWWW 0123" },
+      Text { id = "bold", text = "Mono iiii WWWW 0123", weight = 700 },
+      Text { id = "semibold", text = "Mono iiii WWWW 0123", weight = 600 },
+      Text { id = "bundled", text = "Sans iiii WWWW 0123", font = "" },
+    },
+  }
+end

@@ -1,0 +1,9 @@
+pub enum Tone
+  Calm
+  Loud
+end
+
+--- A card with a title.
+pub component Card({title, tone = Calm}: {title: string, tone: Tone})
+  Text {text = title}
+end

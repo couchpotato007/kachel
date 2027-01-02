@@ -1,0 +1,1201 @@
+{
+ "outputs": {
+  "DP-1": {
+   "name": "DP-1",
+   "make": "Acme",
+   "model": "M1",
+   "serial": null,
+   "physical_size": [
+    600,
+    340
+   ],
+   "modes": [
+    {
+     "width": 1920,
+     "height": 1080,
+     "refresh_rate": 60000,
+     "is_preferred": true,
+     "is_custom_mode": false
+    }
+   ],
+   "current_mode": 0,
+   "vrr_supported": false,
+   "vrr_enabled": false,
+   "is_custom_mode": false,
+   "logical": {
+    "x": 0,
+    "y": 0,
+    "width": 1920,
+    "height": 1080,
+    "scale": 1.0,
+    "transform": "Normal"
+   }
+  },
+  "DP-2": {
+   "name": "DP-2",
+   "make": "Acme",
+   "model": "M2",
+   "serial": null,
+   "physical_size": [
+    600,
+    340
+   ],
+   "modes": [
+    {
+     "width": 1920,
+     "height": 1080,
+     "refresh_rate": 60000,
+     "is_preferred": true,
+     "is_custom_mode": false
+    }
+   ],
+   "current_mode": 0,
+   "vrr_supported": false,
+   "vrr_enabled": false,
+   "is_custom_mode": false,
+   "logical": {
+    "x": 1920,
+    "y": 0,
+    "width": 1920,
+    "height": 1080,
+    "scale": 1.0,
+    "transform": "Normal"
+   }
+  }
+ },
+ "workspaces": [
+  {
+   "id": 1,
+   "idx": 1,
+   "name": null,
+   "output": "DP-1",
+   "is_urgent": false,
+   "is_active": true,
+   "is_focused": true,
+   "active_window_id": 2
+  },
+  {
+   "id": 2,
+   "idx": 2,
+   "name": null,
+   "output": "DP-1",
+   "is_urgent": false,
+   "is_active": false,
+   "is_focused": false,
+   "active_window_id": null
+  },
+  {
+   "id": 3,
+   "idx": 3,
+   "name": null,
+   "output": "DP-1",
+   "is_urgent": false,
+   "is_active": false,
+   "is_focused": false,
+   "active_window_id": null
+  },
+  {
+   "id": 4,
+   "idx": 1,
+   "name": null,
+   "output": "DP-2",
+   "is_urgent": false,
+   "is_active": true,
+   "is_focused": false,
+   "active_window_id": null
+  },
+  {
+   "id": 5,
+   "idx": 2,
+   "name": null,
+   "output": "DP-2",
+   "is_urgent": false,
+   "is_active": false,
+   "is_focused": false,
+   "active_window_id": null
+  }
+ ],
+ "windows": [
+  {
+   "id": 100,
+   "title": "window number 0 with a longer title 0",
+   "app_id": "firefox",
+   "pid": null,
+   "workspace_id": 1,
+   "is_focused": true,
+   "is_floating": false,
+   "is_urgent": false,
+   "layout": {
+    "pos_in_scrolling_layout": null,
+    "tile_size": [
+     100.0,
+     100.0
+    ],
+    "window_size": [
+     100,
+     100
+    ],
+    "tile_pos_in_workspace_view": null,
+    "window_offset_in_tile": [
+     0.0,
+     0.0
+    ]
+   },
+   "focus_timestamp": null
+  },
+  {
+   "id": 101,
+   "title": "window number 1 with a longer title 7",
+   "app_id": "kate",
+   "pid": null,
+   "workspace_id": 2,
+   "is_focused": false,
+   "is_floating": false,
+   "is_urgent": false,
+   "layout": {
+    "pos_in_scrolling_layout": null,
+    "tile_size": [
+     100.0,
+     100.0
+    ],
+    "window_size": [
+     100,
+     100
+    ],
+    "tile_pos_in_workspace_view": null,
+    "window_offset_in_tile": [
+     0.0,
+     0.0
+    ]
+   },
+   "focus_timestamp": null
+  },
+  {
+   "id": 102,
+   "title": "window number 2 with a longer title 14",
+   "app_id": "kate",
+   "pid": null,
+   "workspace_id": 3,
+   "is_focused": false,
+   "is_floating": false,
+   "is_urgent": false,
+   "layout": {
+    "pos_in_scrolling_layout": null,
+    "tile_size": [
+     100.0,
+     100.0
+    ],
+    "window_size": [
+     100,
+     100
+    ],
+    "tile_pos_in_workspace_view": null,
+    "window_offset_in_tile": [
+     0.0,
+     0.0
+    ]
+   },
+   "focus_timestamp": null
+  },
+  {
+   "id": 103,
+   "title": "window number 3 with a longer title 21",
+   "app_id": "firefox",
+   "pid": null,
+   "workspace_id": 4,
+   "is_focused": false,
+   "is_floating": false,
+   "is_urgent": false,
+   "layout": {
+    "pos_in_scrolling_layout": null,
+    "tile_size": [
+     100.0,
+     100.0
+    ],
+    "window_size": [
+     100,
+     100
+    ],
+    "tile_pos_in_workspace_view": null,
+    "window_offset_in_tile": [
+     0.0,
+     0.0
+    ]
+   },
+   "focus_timestamp": null
+  },
+  {
+   "id": 104,
+   "title": "window number 4 with a longer title 28",
+   "app_id": "kate",
+   "pid": null,
+   "workspace_id": 5,
+   "is_focused": false,
+   "is_floating": false,
+   "is_urgent": false,
+   "layout": {
+    "pos_in_scrolling_layout": null,
+    "tile_size": [
+     100.0,
+     100.0
+    ],
+    "window_size": [
+     100,
+     100
+    ],
+    "tile_pos_in_workspace_view": null,
+    "window_offset_in_tile": [
+     0.0,
+     0.0
+    ]
+   },
+   "focus_timestamp": null
+  },
+  {
+   "id": 105,
+   "title": "window number 5 with a longer title 35",
+   "app_id": "kate",
+   "pid": null,
+   "workspace_id": 1,
+   "is_focused": false,
+   "is_floating": false,
+   "is_urgent": false,
+   "layout": {
+    "pos_in_scrolling_layout": null,
+    "tile_size": [
+     100.0,
+     100.0
+    ],
+    "window_size": [
+     100,
+     100
+    ],
+    "tile_pos_in_workspace_view": null,
+    "window_offset_in_tile": [
+     0.0,
+     0.0
+    ]
+   },
+   "focus_timestamp": null
+  },
+  {
+   "id": 106,
+   "title": "window number 6 with a longer title 42",
+   "app_id": "firefox",
+   "pid": null,
+   "workspace_id": 2,
+   "is_focused": false,
+   "is_floating": false,
+   "is_urgent": false,
+   "layout": {
+    "pos_in_scrolling_layout": null,
+    "tile_size": [
+     100.0,
+     100.0
+    ],
+    "window_size": [
+     100,
+     100
+    ],
+    "tile_pos_in_workspace_view": null,
+    "window_offset_in_tile": [
+     0.0,
+     0.0
+    ]
+   },
+   "focus_timestamp": null
+  },
+  {
+   "id": 107,
+   "title": "window number 7 with a longer title 49",
+   "app_id": "kate",
+   "pid": null,
+   "workspace_id": 3,
+   "is_focused": false,
+   "is_floating": false,
+   "is_urgent": true,
+   "layout": {
+    "pos_in_scrolling_layout": null,
+    "tile_size": [
+     100.0,
+     100.0
+    ],
+    "window_size": [
+     100,
+     100
+    ],
+    "tile_pos_in_workspace_view": null,
+    "window_offset_in_tile": [
+     0.0,
+     0.0
+    ]
+   },
+   "focus_timestamp": null
+  },
+  {
+   "id": 108,
+   "title": "window number 8 with a longer title 56",
+   "app_id": "kate",
+   "pid": null,
+   "workspace_id": 4,
+   "is_focused": false,
+   "is_floating": false,
+   "is_urgent": false,
+   "layout": {
+    "pos_in_scrolling_layout": null,
+    "tile_size": [
+     100.0,
+     100.0
+    ],
+    "window_size": [
+     100,
+     100
+    ],
+    "tile_pos_in_workspace_view": null,
+    "window_offset_in_tile": [
+     0.0,
+     0.0
+    ]
+   },
+   "focus_timestamp": null
+  },
+  {
+   "id": 109,
+   "title": "window number 9 with a longer title 63",
+   "app_id": "firefox",
+   "pid": null,
+   "workspace_id": 5,
+   "is_focused": false,
+   "is_floating": false,
+   "is_urgent": false,
+   "layout": {
+    "pos_in_scrolling_layout": null,
+    "tile_size": [
+     100.0,
+     100.0
+    ],
+    "window_size": [
+     100,
+     100
+    ],
+    "tile_pos_in_workspace_view": null,
+    "window_offset_in_tile": [
+     0.0,
+     0.0
+    ]
+   },
+   "focus_timestamp": null
+  },
+  {
+   "id": 110,
+   "title": "window number 10 with a longer title 70",
+   "app_id": "kate",
+   "pid": null,
+   "workspace_id": 1,
+   "is_focused": false,
+   "is_floating": false,
+   "is_urgent": false,
+   "layout": {
+    "pos_in_scrolling_layout": null,
+    "tile_size": [
+     100.0,
+     100.0
+    ],
+    "window_size": [
+     100,
+     100
+    ],
+    "tile_pos_in_workspace_view": null,
+    "window_offset_in_tile": [
+     0.0,
+     0.0
+    ]
+   },
+   "focus_timestamp": null
+  },
+  {
+   "id": 111,
+   "title": "window number 11 with a longer title 77",
+   "app_id": "kate",
+   "pid": null,
+   "workspace_id": 2,
+   "is_focused": false,
+   "is_floating": false,
+   "is_urgent": false,
+   "layout": {
+    "pos_in_scrolling_layout": null,
+    "tile_size": [
+     100.0,
+     100.0
+    ],
+    "window_size": [
+     100,
+     100
+    ],
+    "tile_pos_in_workspace_view": null,
+    "window_offset_in_tile": [
+     0.0,
+     0.0
+    ]
+   },
+   "focus_timestamp": null
+  },
+  {
+   "id": 112,
+   "title": "window number 12 with a longer title 84",
+   "app_id": "firefox",
+   "pid": null,
+   "workspace_id": 3,
+   "is_focused": false,
+   "is_floating": false,
+   "is_urgent": false,
+   "layout": {
+    "pos_in_scrolling_layout": null,
+    "tile_size": [
+     100.0,
+     100.0
+    ],
+    "window_size": [
+     100,
+     100
+    ],
+    "tile_pos_in_workspace_view": null,
+    "window_offset_in_tile": [
+     0.0,
+     0.0
+    ]
+   },
+   "focus_timestamp": null
+  },
+  {
+   "id": 113,
+   "title": "window number 13 with a longer title 91",
+   "app_id": "kate",
+   "pid": null,
+   "workspace_id": 4,
+   "is_focused": false,
+   "is_floating": false,
+   "is_urgent": false,
+   "layout": {
+    "pos_in_scrolling_layout": null,
+    "tile_size": [
+     100.0,
+     100.0
+    ],
+    "window_size": [
+     100,
+     100
+    ],
+    "tile_pos_in_workspace_view": null,
+    "window_offset_in_tile": [
+     0.0,
+     0.0
+    ]
+   },
+   "focus_timestamp": null
+  },
+  {
+   "id": 114,
+   "title": "window number 14 with a longer title 98",
+   "app_id": "kate",
+   "pid": null,
+   "workspace_id": 5,
+   "is_focused": false,
+   "is_floating": false,
+   "is_urgent": false,
+   "layout": {
+    "pos_in_scrolling_layout": null,
+    "tile_size": [
+     100.0,
+     100.0
+    ],
+    "window_size": [
+     100,
+     100
+    ],
+    "tile_pos_in_workspace_view": null,
+    "window_offset_in_tile": [
+     0.0,
+     0.0
+    ]
+   },
+   "focus_timestamp": null
+  },
+  {
+   "id": 115,
+   "title": "window number 15 with a longer title 105",
+   "app_id": "firefox",
+   "pid": null,
+   "workspace_id": 1,
+   "is_focused": false,
+   "is_floating": false,
+   "is_urgent": false,
+   "layout": {
+    "pos_in_scrolling_layout": null,
+    "tile_size": [
+     100.0,
+     100.0
+    ],
+    "window_size": [
+     100,
+     100
+    ],
+    "tile_pos_in_workspace_view": null,
+    "window_offset_in_tile": [
+     0.0,
+     0.0
+    ]
+   },
+   "focus_timestamp": null
+  },
+  {
+   "id": 116,
+   "title": "window number 16 with a longer title 112",
+   "app_id": "kate",
+   "pid": null,
+   "workspace_id": 2,
+   "is_focused": false,
+   "is_floating": false,
+   "is_urgent": false,
+   "layout": {
+    "pos_in_scrolling_layout": null,
+    "tile_size": [
+     100.0,
+     100.0
+    ],
+    "window_size": [
+     100,
+     100
+    ],
+    "tile_pos_in_workspace_view": null,
+    "window_offset_in_tile": [
+     0.0,
+     0.0
+    ]
+   },
+   "focus_timestamp": null
+  },
+  {
+   "id": 117,
+   "title": "window number 17 with a longer title 119",
+   "app_id": "kate",
+   "pid": null,
+   "workspace_id": 3,
+   "is_focused": false,
+   "is_floating": false,
+   "is_urgent": false,
+   "layout": {
+    "pos_in_scrolling_layout": null,
+    "tile_size": [
+     100.0,
+     100.0
+    ],
+    "window_size": [
+     100,
+     100
+    ],
+    "tile_pos_in_workspace_view": null,
+    "window_offset_in_tile": [
+     0.0,
+     0.0
+    ]
+   },
+   "focus_timestamp": null
+  },
+  {
+   "id": 118,
+   "title": "window number 18 with a longer title 126",
+   "app_id": "firefox",
+   "pid": null,
+   "workspace_id": 4,
+   "is_focused": false,
+   "is_floating": false,
+   "is_urgent": false,
+   "layout": {
+    "pos_in_scrolling_layout": null,
+    "tile_size": [
+     100.0,
+     100.0
+    ],
+    "window_size": [
+     100,
+     100
+    ],
+    "tile_pos_in_workspace_view": null,
+    "window_offset_in_tile": [
+     0.0,
+     0.0
+    ]
+   },
+   "focus_timestamp": null
+  },
+  {
+   "id": 119,
+   "title": "window number 19 with a longer title 133",
+   "app_id": "kate",
+   "pid": null,
+   "workspace_id": 5,
+   "is_focused": false,
+   "is_floating": false,
+   "is_urgent": false,
+   "layout": {
+    "pos_in_scrolling_layout": null,
+    "tile_size": [
+     100.0,
+     100.0
+    ],
+    "window_size": [
+     100,
+     100
+    ],
+    "tile_pos_in_workspace_view": null,
+    "window_offset_in_tile": [
+     0.0,
+     0.0
+    ]
+   },
+   "focus_timestamp": null
+  },
+  {
+   "id": 120,
+   "title": "window number 20 with a longer title 140",
+   "app_id": "kate",
+   "pid": null,
+   "workspace_id": 1,
+   "is_focused": false,
+   "is_floating": false,
+   "is_urgent": false,
+   "layout": {
+    "pos_in_scrolling_layout": null,
+    "tile_size": [
+     100.0,
+     100.0
+    ],
+    "window_size": [
+     100,
+     100
+    ],
+    "tile_pos_in_workspace_view": null,
+    "window_offset_in_tile": [
+     0.0,
+     0.0
+    ]
+   },
+   "focus_timestamp": null
+  },
+  {
+   "id": 121,
+   "title": "window number 21 with a longer title 147",
+   "app_id": "firefox",
+   "pid": null,
+   "workspace_id": 2,
+   "is_focused": false,
+   "is_floating": false,
+   "is_urgent": false,
+   "layout": {
+    "pos_in_scrolling_layout": null,
+    "tile_size": [
+     100.0,
+     100.0
+    ],
+    "window_size": [
+     100,
+     100
+    ],
+    "tile_pos_in_workspace_view": null,
+    "window_offset_in_tile": [
+     0.0,
+     0.0
+    ]
+   },
+   "focus_timestamp": null
+  },
+  {
+   "id": 122,
+   "title": "window number 22 with a longer title 154",
+   "app_id": "kate",
+   "pid": null,
+   "workspace_id": 3,
+   "is_focused": false,
+   "is_floating": false,
+   "is_urgent": false,
+   "layout": {
+    "pos_in_scrolling_layout": null,
+    "tile_size": [
+     100.0,
+     100.0
+    ],
+    "window_size": [
+     100,
+     100
+    ],
+    "tile_pos_in_workspace_view": null,
+    "window_offset_in_tile": [
+     0.0,
+     0.0
+    ]
+   },
+   "focus_timestamp": null
+  },
+  {
+   "id": 123,
+   "title": "window number 23 with a longer title 161",
+   "app_id": "kate",
+   "pid": null,
+   "workspace_id": 4,
+   "is_focused": false,
+   "is_floating": false,
+   "is_urgent": false,
+   "layout": {
+    "pos_in_scrolling_layout": null,
+    "tile_size": [
+     100.0,
+     100.0
+    ],
+    "window_size": [
+     100,
+     100
+    ],
+    "tile_pos_in_workspace_view": null,
+    "window_offset_in_tile": [
+     0.0,
+     0.0
+    ]
+   },
+   "focus_timestamp": null
+  },
+  {
+   "id": 124,
+   "title": "window number 24 with a longer title 168",
+   "app_id": "firefox",
+   "pid": null,
+   "workspace_id": 5,
+   "is_focused": false,
+   "is_floating": false,
+   "is_urgent": false,
+   "layout": {
+    "pos_in_scrolling_layout": null,
+    "tile_size": [
+     100.0,
+     100.0
+    ],
+    "window_size": [
+     100,
+     100
+    ],
+    "tile_pos_in_workspace_view": null,
+    "window_offset_in_tile": [
+     0.0,
+     0.0
+    ]
+   },
+   "focus_timestamp": null
+  },
+  {
+   "id": 125,
+   "title": "window number 25 with a longer title 175",
+   "app_id": "kate",
+   "pid": null,
+   "workspace_id": 1,
+   "is_focused": false,
+   "is_floating": false,
+   "is_urgent": false,
+   "layout": {
+    "pos_in_scrolling_layout": null,
+    "tile_size": [
+     100.0,
+     100.0
+    ],
+    "window_size": [
+     100,
+     100
+    ],
+    "tile_pos_in_workspace_view": null,
+    "window_offset_in_tile": [
+     0.0,
+     0.0
+    ]
+   },
+   "focus_timestamp": null
+  },
+  {
+   "id": 126,
+   "title": "window number 26 with a longer title 182",
+   "app_id": "kate",
+   "pid": null,
+   "workspace_id": 2,
+   "is_focused": false,
+   "is_floating": false,
+   "is_urgent": false,
+   "layout": {
+    "pos_in_scrolling_layout": null,
+    "tile_size": [
+     100.0,
+     100.0
+    ],
+    "window_size": [
+     100,
+     100
+    ],
+    "tile_pos_in_workspace_view": null,
+    "window_offset_in_tile": [
+     0.0,
+     0.0
+    ]
+   },
+   "focus_timestamp": null
+  },
+  {
+   "id": 127,
+   "title": "window number 27 with a longer title 189",
+   "app_id": "firefox",
+   "pid": null,
+   "workspace_id": 3,
+   "is_focused": false,
+   "is_floating": false,
+   "is_urgent": false,
+   "layout": {
+    "pos_in_scrolling_layout": null,
+    "tile_size": [
+     100.0,
+     100.0
+    ],
+    "window_size": [
+     100,
+     100
+    ],
+    "tile_pos_in_workspace_view": null,
+    "window_offset_in_tile": [
+     0.0,
+     0.0
+    ]
+   },
+   "focus_timestamp": null
+  },
+  {
+   "id": 128,
+   "title": "window number 28 with a longer title 196",
+   "app_id": "kate",
+   "pid": null,
+   "workspace_id": 4,
+   "is_focused": false,
+   "is_floating": false,
+   "is_urgent": false,
+   "layout": {
+    "pos_in_scrolling_layout": null,
+    "tile_size": [
+     100.0,
+     100.0
+    ],
+    "window_size": [
+     100,
+     100
+    ],
+    "tile_pos_in_workspace_view": null,
+    "window_offset_in_tile": [
+     0.0,
+     0.0
+    ]
+   },
+   "focus_timestamp": null
+  },
+  {
+   "id": 129,
+   "title": "window number 29 with a longer title 203",
+   "app_id": "kate",
+   "pid": null,
+   "workspace_id": 5,
+   "is_focused": false,
+   "is_floating": false,
+   "is_urgent": false,
+   "layout": {
+    "pos_in_scrolling_layout": null,
+    "tile_size": [
+     100.0,
+     100.0
+    ],
+    "window_size": [
+     100,
+     100
+    ],
+    "tile_pos_in_workspace_view": null,
+    "window_offset_in_tile": [
+     0.0,
+     0.0
+    ]
+   },
+   "focus_timestamp": null
+  },
+  {
+   "id": 130,
+   "title": "window number 30 with a longer title 210",
+   "app_id": "firefox",
+   "pid": null,
+   "workspace_id": 1,
+   "is_focused": false,
+   "is_floating": false,
+   "is_urgent": false,
+   "layout": {
+    "pos_in_scrolling_layout": null,
+    "tile_size": [
+     100.0,
+     100.0
+    ],
+    "window_size": [
+     100,
+     100
+    ],
+    "tile_pos_in_workspace_view": null,
+    "window_offset_in_tile": [
+     0.0,
+     0.0
+    ]
+   },
+   "focus_timestamp": null
+  },
+  {
+   "id": 131,
+   "title": "window number 31 with a longer title 217",
+   "app_id": "kate",
+   "pid": null,
+   "workspace_id": 2,
+   "is_focused": false,
+   "is_floating": false,
+   "is_urgent": false,
+   "layout": {
+    "pos_in_scrolling_layout": null,
+    "tile_size": [
+     100.0,
+     100.0
+    ],
+    "window_size": [
+     100,
+     100
+    ],
+    "tile_pos_in_workspace_view": null,
+    "window_offset_in_tile": [
+     0.0,
+     0.0
+    ]
+   },
+   "focus_timestamp": null
+  },
+  {
+   "id": 132,
+   "title": "window number 32 with a longer title 224",
+   "app_id": "kate",
+   "pid": null,
+   "workspace_id": 3,
+   "is_focused": false,
+   "is_floating": false,
+   "is_urgent": false,
+   "layout": {
+    "pos_in_scrolling_layout": null,
+    "tile_size": [
+     100.0,
+     100.0
+    ],
+    "window_size": [
+     100,
+     100
+    ],
+    "tile_pos_in_workspace_view": null,
+    "window_offset_in_tile": [
+     0.0,
+     0.0
+    ]
+   },
+   "focus_timestamp": null
+  },
+  {
+   "id": 133,
+   "title": "window number 33 with a longer title 231",
+   "app_id": "firefox",
+   "pid": null,
+   "workspace_id": 4,
+   "is_focused": false,
+   "is_floating": false,
+   "is_urgent": false,
+   "layout": {
+    "pos_in_scrolling_layout": null,
+    "tile_size": [
+     100.0,
+     100.0
+    ],
+    "window_size": [
+     100,
+     100
+    ],
+    "tile_pos_in_workspace_view": null,
+    "window_offset_in_tile": [
+     0.0,
+     0.0
+    ]
+   },
+   "focus_timestamp": null
+  },
+  {
+   "id": 134,
+   "title": "window number 34 with a longer title 238",
+   "app_id": "kate",
+   "pid": null,
+   "workspace_id": 5,
+   "is_focused": false,
+   "is_floating": false,
+   "is_urgent": false,
+   "layout": {
+    "pos_in_scrolling_layout": null,
+    "tile_size": [
+     100.0,
+     100.0
+    ],
+    "window_size": [
+     100,
+     100
+    ],
+    "tile_pos_in_workspace_view": null,
+    "window_offset_in_tile": [
+     0.0,
+     0.0
+    ]
+   },
+   "focus_timestamp": null
+  },
+  {
+   "id": 135,
+   "title": "window number 35 with a longer title 245",
+   "app_id": "kate",
+   "pid": null,
+   "workspace_id": 1,
+   "is_focused": false,
+   "is_floating": false,
+   "is_urgent": false,
+   "layout": {
+    "pos_in_scrolling_layout": null,
+    "tile_size": [
+     100.0,
+     100.0
+    ],
+    "window_size": [
+     100,
+     100
+    ],
+    "tile_pos_in_workspace_view": null,
+    "window_offset_in_tile": [
+     0.0,
+     0.0
+    ]
+   },
+   "focus_timestamp": null
+  },
+  {
+   "id": 136,
+   "title": "window number 36 with a longer title 252",
+   "app_id": "firefox",
+   "pid": null,
+   "workspace_id": 2,
+   "is_focused": false,
+   "is_floating": false,
+   "is_urgent": false,
+   "layout": {
+    "pos_in_scrolling_layout": null,
+    "tile_size": [
+     100.0,
+     100.0
+    ],
+    "window_size": [
+     100,
+     100
+    ],
+    "tile_pos_in_workspace_view": null,
+    "window_offset_in_tile": [
+     0.0,
+     0.0
+    ]
+   },
+   "focus_timestamp": null
+  },
+  {
+   "id": 137,
+   "title": "window number 37 with a longer title 259",
+   "app_id": "kate",
+   "pid": null,
+   "workspace_id": 3,
+   "is_focused": false,
+   "is_floating": false,
+   "is_urgent": false,
+   "layout": {
+    "pos_in_scrolling_layout": null,
+    "tile_size": [
+     100.0,
+     100.0
+    ],
+    "window_size": [
+     100,
+     100
+    ],
+    "tile_pos_in_workspace_view": null,
+    "window_offset_in_tile": [
+     0.0,
+     0.0
+    ]
+   },
+   "focus_timestamp": null
+  },
+  {
+   "id": 138,
+   "title": "window number 38 with a longer title 266",
+   "app_id": "kate",
+   "pid": null,
+   "workspace_id": 4,
+   "is_focused": false,
+   "is_floating": false,
+   "is_urgent": false,
+   "layout": {
+    "pos_in_scrolling_layout": null,
+    "tile_size": [
+     100.0,
+     100.0
+    ],
+    "window_size": [
+     100,
+     100
+    ],
+    "tile_pos_in_workspace_view": null,
+    "window_offset_in_tile": [
+     0.0,
+     0.0
+    ]
+   },
+   "focus_timestamp": null
+  },
+  {
+   "id": 139,
+   "title": "window number 39 with a longer title 273",
+   "app_id": "firefox",
+   "pid": null,
+   "workspace_id": 5,
+   "is_focused": false,
+   "is_floating": false,
+   "is_urgent": false,
+   "layout": {
+    "pos_in_scrolling_layout": null,
+    "tile_size": [
+     100.0,
+     100.0
+    ],
+    "window_size": [
+     100,
+     100
+    ],
+    "tile_pos_in_workspace_view": null,
+    "window_offset_in_tile": [
+     0.0,
+     0.0
+    ]
+   },
+   "focus_timestamp": null
+  }
+ ],
+ "events": []
+}

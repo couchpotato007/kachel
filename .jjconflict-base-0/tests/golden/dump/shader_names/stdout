@@ -1,0 +1,48 @@
+// flat: paint, {c: float}
+struct KlRec1 {
+    f_unused: f32,
+}
+
+struct KlRec2 {
+    f_c: f32,
+}
+
+fn kl_0_flat(v0: KlRec1, v1: KlRec2) -> vec4f {
+    let t1 = v1.f_c;
+    let v2: f32 = t1;
+    let t2 = vec4f(1.0f, 0.0f, 0.0f, 1.0f);
+    return t2;
+}
+
+struct Params {
+    f_c: f32,
+}
+
+fn paint(in: Input, p: Params) -> vec4f {
+    return kl_0_flat(KlRec1(0.0f), KlRec2(p.f_c));
+}
+
+// flat #2: paint, {c: Vec4}
+struct KlRec1 {
+    f_unused: f32,
+}
+
+struct KlRec2 {
+    f_c: vec4f,
+}
+
+fn kl_0_flat(v0: KlRec1, v1: KlRec2) -> vec4f {
+    let t1 = v1.f_c;
+    let v2: vec4f = t1;
+    let t2 = vec4f(1.0f, 0.0f, 0.0f, 1.0f);
+    return t2;
+}
+
+struct Params {
+    f_c: vec4f,
+}
+
+fn paint(in: Input, p: Params) -> vec4f {
+    return kl_0_flat(KlRec1(0.0f), KlRec2(p.f_c));
+}
+

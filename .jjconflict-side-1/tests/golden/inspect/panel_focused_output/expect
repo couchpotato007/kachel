@@ -1,0 +1,16 @@
+# Focused on DP-1, the panel is a surface of its own, placed on the bar of DP-1 and saying which output it is focused on.
+# The panel's text is read by its path in the panel's surface: the bar also holds a zero-size placeholder of the panel, so no id is used.
+step:before . surfaces.panel-1.parent = "bar-DP-1"
+step:before . surfaces.panel-1.output = "DP-1"
+step:before . surfaces.panel-1.root.children[0].props.text = "focused on DP-1"
+step:before . surfaces.panel-2 = absent
+# The click (node 0/0/0) hits the first workspace of HDMI-A-1, ws-3, a clickable text in the bar of HDMI-A-1.
+step:before . surfaces.bar-HDMI-A-1.root.children[0].children[0].id = "ws-3"
+step:before #ws-3 props.on_click = true
+
+# The click focuses ws-3; after the clock moved on, the panel of DP-1 has closed.
+step:after . surfaces.panel-1 = absent
+# The panel (panel-2) is now on the bar of HDMI-A-1 and says so.
+step:after . surfaces.panel-2.parent = "bar-HDMI-A-1"
+step:after . surfaces.panel-2.output = "HDMI-A-1"
+step:after . surfaces.panel-2.root.children[0].props.text = "focused on HDMI-A-1"

@@ -1,0 +1,54 @@
+import "kachel/shell"
+import "kachel/palette" as p
+
+-- Order of leaving nodes (ADR 0069, #125): ghosts keep their place among their siblings; a keyed `for` keeps the
+-- identity of its items; a leaving node and a node that comes back with the same id do not clash.
+component Bar({output})
+  state a = true
+  state b = true
+  state c = true
+  state items = [1, 2, 3]
+  state first = true
+  state tag = "p"
+  Column { padding = 4px, gap = 4px,
+    -- Three leaving children before `last`: they keep their order while they fade.
+    Row { gap = 4px,
+      if a then Text { id = "a_t", text = "a", opacity = 1.0 ~ Ease(200ms), exiting = { opacity = 0.0 } } end,
+      if b then Text { id = "b_t", text = "b", opacity = 1.0 ~ Ease(200ms), exiting = { opacity = 0.0 } } end,
+      if c then Text { id = "c_t", text = "c", opacity = 1.0 ~ Ease(200ms), exiting = { opacity = 0.0 } } end,
+      Text { id = "last", text = "last", on_click = fn() a = not a end, hover = { paint = [Fill(#ffffff)] } },
+    },
+    -- The toggles: `a` alone, and `b` with `c`.
+    Row { gap = 4px,
+      Text { text = "a", on_click = fn() a = not a end },
+      Text { text = "bc", on_click = fn()
+        b = not b
+        c = not c
+      end },
+    },
+    -- A keyed `for`: reordering keeps the identities; removing leaves a ghost; adding glides in.
+    Column { gap = 4px,
+      Text { text = "reorder", on_click = fn() items = [3, 1, 2] end },
+      Text { text = "remove", on_click = fn() items = [3, 1] end },
+      Text { text = "add", on_click = fn() items = [3, 1, 4] end },
+      for n in items key n do
+        Text { id = "k{n}", text = "item {n}", opacity = 1.0 ~ Ease(200ms), starting = { opacity = 0.0 }, exiting = { opacity = 0.0 } },
+      end,
+    },
+    -- A node leaves while another node with the same id arrives: no duplicate.
+    Row { gap = 4px,
+      Text { text = "toggle", on_click = fn() first = not first end },
+      if first then
+        Box {
+          id = tag, padding = 8px, opacity = 1.0 ~ Ease(200ms), paint = [Fill(p.slate_700)], exiting = { opacity = 0.0 },
+        },
+      else
+        Text { id = tag, text = "second" },
+      end,
+    },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 240px}, Bar {output = "HEADLESS-1"})
+end

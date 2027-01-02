@@ -1,0 +1,6 @@
+{
+ "displays": [{"name": "ddc:DP-1", "brightness": 400, "max": 1000, "type": "ddc", "output": "DP-1", "delay_ms": 600}],
+ "external": "ready",
+ "refuse": null,
+ "events": []
+}

@@ -1,0 +1,11 @@
+fn divide_down(n: int): int
+  if n == 0 then 1 / n else divide_down(n - 1) end
+end
+
+fn outer(n: int): int
+  1 + divide_down(n)
+end
+
+pub fn main()
+  print(outer(5))
+end

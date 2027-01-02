@@ -1,0 +1,13 @@
+-- E0336: the shader file does not exist, so the path is reported at the call. A path that is absolute, or that
+-- leaves the project root with `..`, is refused without reading it (E0336 with the reason).
+component Panel()
+  Box { paint = [Shader("nope.wgsl", {strength = 0.5, tint = #ff0000ff})] }
+end
+
+component Absolute()
+  Box { paint = [Shader("/etc/hostname", {strength = 0.5, tint = #ff0000ff})] }
+end
+
+component Outside()
+  Box { paint = [Shader("../gloss.wgsl", {strength = 0.5, tint = #ff0000ff})] }
+end

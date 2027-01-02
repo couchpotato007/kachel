@@ -1,0 +1,32 @@
+prelude variant shown: Done(3)
+prelude variants of different kinds equal: false
+prelude variants with the same field equal: true
+prelude variants ordered by field: true
+constructor passed to apply: Square(2.0)
+constructor bound to a local: Circle(1.0)
+nullary constructor shown: Dot
+constructor passed to apply again: Circle(3.0)
+tree of ints, size: 3
+tree of strings, size: 2
+single node shown: Node(Leaf, 1, Leaf)
+area of a disc: 3.14159
+area of a rectangle: 6.0
+rectangle shown: Rect(2.0, 3.0)
+disc shown: Disc(1.0)
+guard, positive: positive
+guard, negative: negative
+guard, zero: zero
+int literal, other: many
+int literal, zero: zero
+bool literal: 1
+string literal: hi bob
+string fallback: who is ann?
+tuple with a literal first element: starts with zero, then 5
+tuple with no literal: other 2 2
+negative literal pattern: minus one
+zero literal pattern: zero
+positive literal pattern: one
+negative input without a pattern: other
+negative literal inside a tuple: left
+tuple without the negative literal: else
+arm after a catch-all: 0

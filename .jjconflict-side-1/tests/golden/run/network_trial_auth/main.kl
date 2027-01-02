@@ -1,0 +1,86 @@
+-- The trial of a change (`kachel/network`, #326, ADR 0122) on a fake NetworkManager (`dbus.json`) with a checkpoint: the
+-- wired connection `Cable` is active on `eth0`, and `yes` is the permission of a checkpoint. A change is applied, counts down
+-- (15 s, one step a second), and is kept, taken back, or ends with the time. The `Settings/8` connection is not active: its
+-- change is a plain save, no trial. The fake answers each call once, so the steps show the answers; the calls themselves are
+-- in the fake's log (`--fake-log`), which the golden case does not read.
+import "kachel/network"
+import "std/array"
+import "std/json"
+import "std/option"
+import "std/time"
+
+type Step = {step: string, outcome: string, trial: string}
+
+state steps: [Step] = []
+
+fn trial_text(): string
+  match network.trial()
+    Some(t) => "{t.left} s, survives {t.survives}"
+    None => "none"
+  end
+end
+
+fn outcome_text(r: Result[(), network.Problem]): string
+  match r
+    Ok(_) => "ok"
+    Err(e) => "err {e.text}"
+  end
+end
+
+fn note(step: string, outcome: string)
+  steps = array.concat(steps, [{step = step, outcome = outcome, trial = trial_text()}])
+end
+
+--- The change `i` of the profile as it was read: an address, a gateway, DNS servers.
+fn edit_of(i: int, p: network.Profile): network.Profile
+  match i
+    0 => {p with ipv4 = {p.ipv4 with addresses = [{address = "192.168.1.6", prefix = 24}]}}
+    1 => {p with ipv4 = {p.ipv4 with gateway = "192.168.1.254"}}
+    _ => {p with ipv4 = {p.ipv4 with dns = ["9.9.9.9"]}}
+  end
+end
+
+fn applied(step: string, r: Result[(), network.Problem])
+  note(step, outcome_text(r))
+end
+
+fn read_first(r: Result[network.Profile, network.Problem])
+  match r
+    Ok(p) => network.try_profile(edit_of(0, p), fn(r2) applied("apply", r2) end)
+    Err(e) => print("read failed: {e.text}")
+  end
+end
+
+fn read_second(r: Result[network.Profile, network.Problem])
+  match r
+    Ok(p) => network.try_profile(edit_of(1, p), fn(r2) applied("apply again", r2) end)
+    Err(e) => print("read failed: {e.text}")
+  end
+end
+
+fn read_third(r: Result[network.Profile, network.Problem])
+  match r
+    Ok(p) => network.try_profile(edit_of(2, p), fn(r2) applied("apply last", r2) end)
+    Err(e) => print("read failed: {e.text}")
+  end
+end
+
+fn read_inactive(r: Result[network.Profile, network.Problem])
+  match r
+    Ok(p) => network.try_profile({p with ipv4 = {p.ipv4 with dns = ["9.9.9.9"]}}, fn(r2) applied("inactive", r2) end)
+    Err(e) => print("read failed: {e.text}")
+  end
+end
+
+pub fn main()
+  network.start()
+  time.after(10ms, fn() network.read_profile("/org/freedesktop/NetworkManager/Settings/7", fn(r) read_first(r) end) end)
+  time.after(3500ms, fn() note("countdown", "") end)
+  time.after(4s, fn() network.keep_trial(fn(r) note("keep", outcome_text(r)) end) end)
+  time.after(5s, fn() network.read_profile("/org/freedesktop/NetworkManager/Settings/7", fn(r) read_second(r) end) end)
+  time.after(6s, fn() network.take_back(fn(r) note("take back", outcome_text(r)) end) end)
+  time.after(7s, fn() network.read_profile("/org/freedesktop/NetworkManager/Settings/7", fn(r) read_third(r) end) end)
+  time.after(23s, fn() note("time over", "") end)
+  time.after(24s, fn() network.read_profile("/org/freedesktop/NetworkManager/Settings/8", fn(r) read_inactive(r) end) end)
+  time.after(25s, fn() print(json.encode(steps)) end)
+end

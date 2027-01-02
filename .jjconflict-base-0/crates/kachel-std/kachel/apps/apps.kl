@@ -1,0 +1,71 @@
+--- The installed programs (ADR 0112, #285): the programs from the desktop files, kept up to date while the shell runs, and
+--- their start. The reading is native and runs on a thread of its own (`kachel-ir/src/apps`); the rules are those of the
+--- Desktop Entry Specification. A start goes through `niri.spawn` (ADR 0082), so the program outlives the shell.
+
+import "std/array"
+import "std/option"
+import "kachel/dbus"
+import "kachel/niri"
+
+--- An action of a program, such as "New window": its id, its name and its icon (the icon of the program when it has none).
+pub type Action = {id: string, name: string, icon: string}
+
+--- A program that is shown: the id (its desktop file without `.desktop`, which is the `app_id` of most windows), the name in
+--- the language of the user, the generic name, the comment, the keywords and categories, the icon, whether it runs in a
+--- terminal, the WM class, and its actions. A missing text is "".
+pub type App = {id: string, name: string, generic_name: string, comment: string, keywords: [string], categories: [string],
+                icon: string, terminal: bool, wm_class: string, actions: [Action]}
+
+--- A source of the programs that are shown, sorted by lowercase name, then id. It is empty until the first reading ends (at
+--- once when the run is headless), and it follows the directories: a file that is added, changed or removed is seen soon
+--- after. The directories are those of the desktop entries of the user and the system, or `KACHEL_APP_DIRS` when it is set.
+pub fn list(): [App]
+  list_raw() |> array.map(app_of)
+end
+
+fn app_of(raw: (string, string, string, string, [string], [string], string, bool, string, [(string, string, string)])): App
+  let (id, name, generic_name, comment, keywords, categories, icon, terminal, wm_class, actions) = raw
+  {id, name, generic_name, comment, keywords, categories, icon, terminal, wm_class, actions = actions |> array.map(action_of)}
+end
+
+fn action_of(raw: (string, string, string)): Action
+  let (id, name, icon) = raw
+  {id, name, icon}
+end
+
+--- An action: starts the program `id` with the terminal argv `terminal` (`[]` for none; a program that runs in a terminal
+--- needs one, such as `["foot"]`, `["alacritty", "-e"]`, `["kitty"]` or `["ghostty", "-e"]`). Its argv goes to `niri.spawn`,
+--- or, for a D-Bus activated program without an `Exec`, a call of `Activate` over the session bus, whose error is written to
+--- the program log. An `Err` names the reason, and nothing is started then: an unknown id, a terminal that is missing, an
+--- `Exec` that cannot be read, no niri (`NIRI_SOCKET` is not set). Not allowed in a binding or `derived` value (E0510).
+pub fn start(id: string, terminal: [string]): Result[(), string]
+  start_plan(id, "", terminal)
+end
+
+--- As `start`, for the action `action` of the program (an id from `App.actions`); an unknown action is an `Err`.
+pub fn start_action(id: string, action: string, terminal: [string]): Result[(), string]
+  start_plan(id, action, terminal)
+end
+
+fn start_plan(id: string, action: string, terminal: [string]): Result[(), string]
+  let (kind, text, extra) = plan_raw(id, action, terminal)
+  if kind == 0 then
+    Err(text)
+  elseif kind == 1 then
+    niri.spawn(extra)
+    Ok(())
+  else
+    let method = if action == "" then "Activate" else "ActivateAction" end
+    let args = if action == "" then [dbus.Dict("s", "v", [])] else [dbus.Str(action), dbus.Array("v", []), dbus.Dict("s", "v", [])] end
+    dbus.call({bus = dbus.Session, service = id, path = text, interface = "org.freedesktop.Application"}, method, args,
+      fn(r) answered(id, r) end)
+    Ok(())
+  end
+end
+
+fn answered(id: string, r: Result[[dbus.Value], dbus.Error]): ()
+  match r
+    Ok(_) => ()
+    Err(error) => report_raw("starting {id} over D-Bus failed: {error.name}: {error.message}")
+  end
+end

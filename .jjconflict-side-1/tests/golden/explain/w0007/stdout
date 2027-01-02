@@ -1,0 +1,14 @@
+W0007: a surface names an output that does not exist
+
+`shell.bar` and `shell.background` open a surface on the output they name, and the output must be one that niri lists
+(`niri.outputs`). When the name is not listed, the warning names the output and the outputs that are known, and nothing is
+opened. The run goes on, and the exit code is not changed. Outputs come from niri, so a name that is right on one machine
+can be wrong on another; `shell.each_output` gives every output that exists.
+
+Wrong: the bar names a monitor that the fake niri file does not list.
+
+    shell.bar({output = "DP-9", anchor = Top, height = 30px}, Bar {})
+
+Corrected: name an output of `niri.outputs`, or let `shell.each_output` choose them.
+
+    shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name}) end)

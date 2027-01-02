@@ -1,0 +1,4 @@
+component Hello()
+  print(2)
+  Text { id = "hi", text = "hi" }
+end

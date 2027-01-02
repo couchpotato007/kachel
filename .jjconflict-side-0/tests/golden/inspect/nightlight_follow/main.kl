@@ -1,0 +1,41 @@
+-- kachel/nightlight (ADR 0121, #348): the night light follows the sun at a place (Berlin, the example city). The fake clock starts
+-- at 19:00 UTC, before the sunset of that day (19:33 UTC), and runs past the sunrise of the next day. The labels show whether the
+-- plan holds and until when a `set` of the program holds; the fake log keeps the actions in order.
+import "kachel/shell"
+import "kachel/nightlight"
+import "std/time"
+
+pub fn main()
+  nightlight.follow(nightlight.Place(52.52, 13.405), 6500, 3000, 2s)
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 200px}, Panel {})
+end
+
+fn following_text(on: bool): string
+  if on then "yes" else "no" end
+end
+
+fn until_text(t: Option[Time]): string
+  match t
+    Some(at) => time.format(at, "%H:%M")
+    None => "none"
+  end
+end
+
+component Panel()
+  Column { align = Stretch, gap = 0px,
+    Row { height = 50px,
+      Text { id = "following", text = "following {following_text(nightlight.following())}" },
+    },
+    Row { height = 50px,
+      Text { id = "until", text = "until {until_text(nightlight.until())}" },
+    },
+    -- A set of the program: it holds the temperature until the next change of the plan.
+    Row { height = 50px,
+      Box {
+        id = "user", width = 300px, height = 40px, padding = 8px, paint = [Fill(#334155ff)],
+        on_click = fn() nightlight.set(4000, 0s) end,
+        Text { id = "user_label", text = "user" },
+      },
+    },
+  }
+end

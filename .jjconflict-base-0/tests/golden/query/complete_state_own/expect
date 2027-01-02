@@ -1,0 +1,13 @@
+# Inside `theme` the package state of its own file is offered, all three of it: `dark`, `turns` and `hidden`, with their kinds and
+# signatures, before the functions of the package.
+stdout . completions[0].name = "dark"
+stdout . completions[0].kind = "state"
+stdout . completions[0].signature = "state dark: bool"
+stdout . completions[1].name = "turns"
+stdout . completions[1].kind = "state"
+stdout . completions[1].signature = "state turns: int"
+stdout . completions[2].name = "name"
+stdout . completions[2].kind = "derived"
+stdout . completions[3].name = "hidden"
+stdout . completions[3].kind = "state"
+stdout . completions[3].signature = "state hidden: int"

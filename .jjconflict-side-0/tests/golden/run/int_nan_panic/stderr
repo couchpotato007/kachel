@@ -1,0 +1,2 @@
+panic[E0507]: cannot convert NaN to int
+  at main (nan.kl:2:9)

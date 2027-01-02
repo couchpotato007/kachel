@@ -1,0 +1,212 @@
+{
+ "services": {
+  "org.freedesktop.UPower": {
+   "bus": "system",
+   "objects": {
+    "/org/freedesktop/UPower/devices/DisplayDevice": {
+     "org.freedesktop.UPower.Device": {
+      "properties": {
+       "IsPresent": {
+        "Bool": true
+       },
+       "Percentage": {
+        "Double": 84.0
+       },
+       "State": {
+        "UInt32": 2
+       },
+       "TimeToFull": {
+        "Int64": 0
+       },
+       "TimeToEmpty": {
+        "Int64": 7500
+       }
+      }
+     }
+    },
+    "/org/freedesktop/UPower": {
+     "org.freedesktop.UPower": {
+      "properties": {}
+     }
+    }
+   }
+  },
+  "org.freedesktop.UPower.PowerProfiles": {
+   "bus": "system",
+   "objects": {
+    "/org/freedesktop/UPower/PowerProfiles": {
+     "org.freedesktop.UPower.PowerProfiles": {
+      "properties": {
+       "ActiveProfile": {
+        "Str": "balanced"
+       },
+       "Profiles": {
+        "Array": [
+         "a{sv}",
+         [
+          {
+           "Dict": [
+            "s",
+            "v",
+            [
+             [
+              {
+               "Str": "Profile"
+              },
+              {
+               "Variant": {
+                "Str": "balanced"
+               }
+              }
+             ]
+            ]
+           ]
+          },
+          {
+           "Dict": [
+            "s",
+            "v",
+            [
+             [
+              {
+               "Str": "Profile"
+              },
+              {
+               "Variant": {
+                "Str": "power-saver"
+               }
+              }
+             ]
+            ]
+           ]
+          }
+         ]
+        ]
+       }
+      }
+     },
+     "org.freedesktop.DBus.Properties": {
+      "methods": {
+       "Set": {
+        "answer": []
+       }
+      }
+     }
+    }
+   }
+  },
+  "org.freedesktop.login1": {
+   "bus": "system",
+   "objects": {
+    "/org/freedesktop/login1": {
+     "org.freedesktop.login1.Manager": {
+      "methods": {
+       "Suspend": {
+        "answer": []
+       },
+       "Inhibit": {
+        "answer": [
+         {
+          "Fd": 0
+         }
+        ]
+       },
+       "Reboot": {
+        "answer": []
+       },
+       "PowerOff": {
+        "answer": []
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ "events": [
+  {
+   "after_ms": 20000,
+   "call": {
+    "service": "org.freedesktop.Notifications",
+    "path": "/org/freedesktop/Notifications",
+    "interface": "org.freedesktop.Notifications",
+    "method": "Notify",
+    "args": [
+     {
+      "Str": "first"
+     },
+     {
+      "UInt32": 0
+     },
+     {
+      "Str": "mail-unread"
+     },
+     {
+      "Str": "First toast"
+     },
+     {
+      "Str": "Default time"
+     },
+     {
+      "Array": [
+       "s",
+       []
+      ]
+     },
+     {
+      "Dict": [
+       "s",
+       "v",
+       []
+      ]
+     },
+     {
+      "Int32": -1
+     }
+    ]
+   }
+  },
+  {
+   "after_ms": 30000,
+   "call": {
+    "service": "org.freedesktop.Notifications",
+    "path": "/org/freedesktop/Notifications",
+    "interface": "org.freedesktop.Notifications",
+    "method": "Notify",
+    "args": [
+     {
+      "Str": "second"
+     },
+     {
+      "UInt32": 0
+     },
+     {
+      "Str": "mail-unread"
+     },
+     {
+      "Str": "Second toast"
+     },
+     {
+      "Str": "New time"
+     },
+     {
+      "Array": [
+       "s",
+       []
+      ]
+     },
+     {
+      "Dict": [
+       "s",
+       "v",
+       []
+      ]
+     },
+     {
+      "Int32": -1
+     }
+    ]
+   }
+  }
+ ]
+}

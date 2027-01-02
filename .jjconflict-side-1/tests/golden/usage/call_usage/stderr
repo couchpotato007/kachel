@@ -1,0 +1,5 @@
+error[E0024]: `--list` takes no TARGET and FUNCTION: `kachel call --list`
+
+Usage: kachel call [OPTIONS] [WORDS]...
+
+For more information, try '--help'.

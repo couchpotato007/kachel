@@ -1,0 +1,35 @@
+--- The power page: the times of the idle stages, on mains and on battery, each with a note in minutes or "never". A time
+--- that the stages come in the wrong order for is shown under the page with a hint; a file that is broken is shown with its
+--- reason; and the programs that keep the machine awake are named while the page is open. The values are kept by `idle`.
+
+import "idle"
+import "std/array"
+import "theme"
+
+--- The page of the idle stages. Each row is one time: a change of it moves to the next choice, `r` takes it back.
+pub derived power_page: Page = {
+  name = "power",
+  title = "power",
+  own_rows = false,
+  settings = array.map(idle.rows, fn(r) {
+    id = r.id, label = r.label, words = r.words, note = idle.note(r.id), changed = idle.changed(r.id), dots = [],
+  } end),
+  below = fn() Notes {} end,
+}
+
+--- The hints, the broken file and the programs that hold the machine awake, under the rows of the page.
+component Notes()
+  Column {
+    gap = theme.sizes.key_inner,
+    for i in range(0, len(idle.hints)) key i do
+      Text { text = idle.hints[i], color = theme.colors.dim, size = theme.sizes.note_size, max_width = theme.sizes.settings_text },
+    end,
+    match idle.broken()
+      Some(why) => Text { id = "power-broken", text = "power file: {why}", color = theme.colors.dim, size = theme.sizes.note_size, max_width = theme.sizes.settings_text }
+      None => Column {}
+    end,
+    for i in range(0, len(idle.kept_awake())) key i do
+      Text { text = "kept awake by {idle.kept_awake()[i]}", color = theme.colors.dim, size = theme.sizes.note_size, max_width = theme.sizes.settings_text },
+    end,
+  }
+end

@@ -1,0 +1,1 @@
+query rename --root ../rename_project ../rename_project/main.kl:22:15 size

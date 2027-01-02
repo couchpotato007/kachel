@@ -1,0 +1,31 @@
+# The other settings of a connection (#333, ADR 0121) on the fake: a Wi-Fi password is set on the saved network `Home` (the
+# connection `Settings/9`) without joining, and a connection that takes no password is refused with `Invalid`, before any call.
+stdout . [0].step = "password wifi"
+stdout . [0].outcome = "ok"
+stdout . [1].outcome = "err Invalid [this connection takes no password]"
+# A password of 5 bytes is refused before any call: 8 to 63 bytes (`password_fault`, as for a hotspot).
+stdout . [2].outcome = "err Invalid [the password needs 8 to 63 bytes]"
+# A copy needs a name: `Invalid`, and no call is made.
+stdout . [3].outcome = "err Invalid [the name is empty]"
+# A second copy while the first is unanswered is `Canceled` at once; the first one answers with the new path, the fake's `Settings/11`.
+stdout . [4].step = "copy twice"
+stdout . [4].outcome = "err Canceled [another change of connections is open]"
+stdout . [5].step = "copy"
+stdout . [5].outcome = "ok /org/freedesktop/NetworkManager/Settings/11"
+# A remove of the external connection `Settings/8` is done; an unknown id is `NotFound`, without a call.
+stdout . [6].step = "remove"
+stdout . [6].outcome = "ok"
+stdout . [7].outcome = "err NotFound [no saved connection with this id]"
+# A cable needs a name too; with one it is added (the new path).
+stdout . [8].outcome = "err Invalid [the name is empty]"
+stdout . [9].outcome = "ok /org/freedesktop/NetworkManager/Settings/11"
+# A profile with a priority of 1000 is refused by its rule, before any call; with the fields set it is saved.
+stdout . [10].outcome = "err Invalid [priority 1000 is not between -999 and 999]"
+stdout . [11].step = "save fields"
+stdout . [11].outcome = "ok"
+# A connection can be activated on an adapter only: an empty adapter is `NoAdapter`.
+stdout . [12].outcome = "err NoAdapter [no such adapter]"
+# The saved connections by kind: a cable, a Wi-Fi network, and our hotspot (by its uuid; its name is its connection id, not the SSID
+# "Ap"), none of them active here.
+stdout . [13].step = "list"
+stdout . [13].outcome = "Cable cable false; Cable cable false; Home wifi false; Kachel hotspot hotspot false; "

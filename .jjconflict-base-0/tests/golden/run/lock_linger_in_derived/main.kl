@@ -1,0 +1,14 @@
+import "kachel/lock"
+
+-- A `derived` value cannot leave the lock: `lock.linger` is an action, and it is refused there at run time (E0510). The
+-- trace names the function and the derived value; the screen is not left.
+derived peek = leave()
+
+fn leave(): int
+  lock.linger(300ms)
+  1
+end
+
+pub fn main()
+  print(peek)
+end

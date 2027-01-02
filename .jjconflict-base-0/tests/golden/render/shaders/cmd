@@ -1,0 +1,1 @@
+render main.kl --component Shaders --size 260x140 --out out.png

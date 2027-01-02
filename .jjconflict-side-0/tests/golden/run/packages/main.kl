@@ -1,0 +1,46 @@
+-- Packages: the directory is the package, its .kl files share one namespace; imports name other directories. Covered:
+-- qualified types and enums from a package, an import with a rename, a polymorphic function exported from a package,
+-- a local item private to its file, a local name that shadows an import, and a package of two files.
+import "geo"
+import "geo/shapes"
+import "geo/sides" as s
+import "p"
+
+-- A local function is private to this file: items.kl has its own h.
+local fn h(): int
+  1
+end
+
+-- A local name shadows the imported package name inside this function only.
+fn shadowed_name(): int
+  let shapes = 5
+  shapes
+end
+
+pub fn main()
+  -- A type of another package in an annotation and a parameter of a function of this package.
+  let pt: geo.Point = {x = 1.5, y = 2.5}
+  print("type from a package, far: {far(pt)}")
+
+  -- Enum and its constructors from another package, qualified by the package name; the builtin Option too.
+  print("enum constructor from a package: {show(shapes.Circle(1.0))}")
+  print("builtin Option with a package variant: {show(Option.Some(shapes.Dot))}")
+  print("builtin Option None: {show(Option.None)}")
+  print("function of a package enum: {shapes.area(shapes.Square(2.0))}")
+
+  -- An import renamed with as.
+  print("renamed import: {s.area(3)}")
+
+  -- Two files of one package: a function of the other file is used without an import; private helpers stay inside.
+  print("two files of one package: {twice(area(3))}")
+
+  -- Each file has its own local h; g in items.kl uses that file's h.
+  print("local function of main.kl: {h()}")
+  print("local function of items.kl, through g: {g()}")
+
+  -- A polymorphic function exported by a package.
+  print("exported polymorphic function on int: {p.id(1)}")
+  print("exported polymorphic function on string: {p.id("s")}")
+
+  print("local name shadows an import: {shadowed_name()}")
+end

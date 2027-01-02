@@ -1,0 +1,8 @@
+fn wrap(n: int, x: a): string
+  if n == 0 then show(x) else wrap(n - 1, (x, n)) end
+end
+
+pub fn main()
+  let f = wrap
+  print(f(2, "s"))
+end

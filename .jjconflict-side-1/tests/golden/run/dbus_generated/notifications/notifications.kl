@@ -1,0 +1,145 @@
+-- Made by `kachel dbus` from the interface org.freedesktop.Notifications. Make it again instead of editing it.
+
+import "kachel/dbus"
+import "std/array"
+
+--- The interface org.freedesktop.Notifications of D-Bus services.
+
+--- An object that has the interface: its bus, service and path.
+pub type Object = {bus: dbus.Bus, service: string, path: string}
+
+--- An action: calls `GetCapabilities` and calls `callback` with the answer. Not allowed in a binding or `derived` value
+--- (E0510).
+pub fn get_capabilities(object: Object, callback: fn(Result[[string], dbus.Error]) -> ()): ()
+  dbus.call(target(object), "GetCapabilities", [], fn(r) callback(answer(r, read_out_as)) end)
+end
+
+--- An action: calls `Notify` and calls `callback` with the answer. Not allowed in a binding or `derived` value (E0510).
+pub fn notify(object: Object, app_name: string, replaces_id: int, app_icon: string, summary: string, body: string,
+  actions: [string], hints: dbus.Value, expire_timeout: int, callback: fn(Result[int, dbus.Error]) -> ()): ()
+  dbus.call(target(object), "Notify",
+    [dbus.Str(app_name), dbus.UInt32(replaces_id), dbus.Str(app_icon), dbus.Str(summary), dbus.Str(body),
+      write_as(actions), hints, dbus.Int32(expire_timeout)], fn(r) callback(answer(r, read_out_u)) end)
+end
+
+--- An action: calls `CloseNotification` and calls `callback` with the answer. Not allowed in a binding or `derived`
+--- value (E0510).
+pub fn close_notification(object: Object, id: int, callback: fn(Result[(), dbus.Error]) -> ()): ()
+  dbus.call(target(object), "CloseNotification", [dbus.UInt32(id)], fn(r) callback(answer(r, read_out_none)) end)
+end
+
+--- An action: calls `GetServerInformation` and calls `callback` with the answer. Not allowed in a binding or `derived`
+--- value (E0510).
+pub fn get_server_information(object: Object,
+  callback: fn(Result[(string, string, string, string), dbus.Error]) -> ()): ()
+  dbus.call(target(object), "GetServerInformation", [], fn(r) callback(answer(r, read_out_ssss)) end)
+end
+
+--- An action: calls `f` as a handler for each signal `NotificationClosed` of the object; lasts until the program ends,
+--- so call it in main. It gets the arguments as one tuple.
+pub fn on_notification_closed(object: Object, f: fn((int, int)) -> ()): ()
+  dbus.on_signal({bus = object.bus, service = object.service, path = object.path,
+    interface = "org.freedesktop.Notifications", name = "NotificationClosed"}, fn(s) signal_args(s, read_out_uu,
+      f) end)
+end
+
+--- An action: calls `f` as a handler for each signal `ActionInvoked` of the object; lasts until the program ends, so
+--- call it in main. It gets the arguments as one tuple.
+pub fn on_action_invoked(object: Object, f: fn((int, string)) -> ()): ()
+  dbus.on_signal({bus = object.bus, service = object.service, path = object.path,
+    interface = "org.freedesktop.Notifications", name = "ActionInvoked"}, fn(s) signal_args(s, read_out_us, f) end)
+end
+
+--- An action: calls `f` as a handler for each signal `ActivationToken` of the object; lasts until the program ends, so
+--- call it in main. It gets the arguments as one tuple.
+pub fn on_activation_token(object: Object, f: fn((int, string)) -> ()): ()
+  dbus.on_signal({bus = object.bus, service = object.service, path = object.path,
+    interface = "org.freedesktop.Notifications", name = "ActivationToken"}, fn(s) signal_args(s, read_out_us, f) end)
+end
+
+fn target(object: Object): dbus.Target
+  { bus = object.bus, service = object.service, path = object.path, interface = "org.freedesktop.Notifications" }
+end
+
+fn inconsistent(): dbus.Error
+  { name = "org.freedesktop.DBus.Error.InconsistentMessage", message = "the answer does not have the described types" }
+end
+
+fn answer(result: Result[[dbus.Value], dbus.Error], read: fn([dbus.Value]) -> Option[a]): Result[a, dbus.Error]
+  match result
+    Ok(values) => match read(values)
+      Some(x) => Ok(x)
+      None => Err(inconsistent())
+    end
+    Err(error) => Err(error)
+  end
+end
+
+fn signal_args(s: dbus.Signal, read: fn([dbus.Value]) -> Option[a], f: fn(a) -> ()): ()
+  match read(s.args)
+    Some(x) => f(x)
+    None => ()
+  end
+end
+
+fn read_as(value: dbus.Value): Option[[string]]
+  dbus.as_list(value, dbus.as_string)
+end
+
+fn read_out_as(values: [dbus.Value]): Option[[string]]
+  if len(values) != 1 then
+    None
+  else
+    let v0 = try read_as(values[0])
+    Some(v0)
+  end
+end
+
+fn read_out_none(values: [dbus.Value]): Option[()]
+  if len(values) == 0 then Some(()) else None end
+end
+
+fn read_out_ssss(values: [dbus.Value]): Option[(string, string, string, string)]
+  if len(values) != 4 then
+    None
+  else
+    let v0 = try dbus.as_string(values[0])
+    let v1 = try dbus.as_string(values[1])
+    let v2 = try dbus.as_string(values[2])
+    let v3 = try dbus.as_string(values[3])
+    Some((v0, v1, v2, v3))
+  end
+end
+
+fn read_out_u(values: [dbus.Value]): Option[int]
+  if len(values) != 1 then
+    None
+  else
+    let v0 = try dbus.as_int(values[0])
+    Some(v0)
+  end
+end
+
+fn read_out_us(values: [dbus.Value]): Option[(int, string)]
+  if len(values) != 2 then
+    None
+  else
+    let v0 = try dbus.as_int(values[0])
+    let v1 = try dbus.as_string(values[1])
+    Some((v0, v1))
+  end
+end
+
+fn read_out_uu(values: [dbus.Value]): Option[(int, int)]
+  if len(values) != 2 then
+    None
+  else
+    let v0 = try dbus.as_int(values[0])
+    let v1 = try dbus.as_int(values[1])
+    Some((v0, v1))
+  end
+end
+
+fn write_as(xs: [string]): dbus.Value
+  dbus.Array("s", array.map(xs, fn(x) dbus.Str(x) end))
+end

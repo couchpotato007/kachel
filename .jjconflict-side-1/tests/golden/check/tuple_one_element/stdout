@@ -1,0 +1,3 @@
+one.kl:2:11: error[E0108]: there are no 1-tuples
+  note: write (x) for grouping or use the value itself
+  fix: remove the comma

@@ -1,0 +1,6 @@
+import "std/time"
+
+pub fn main()
+  print("start")
+  print(time.format(time.now(0ms), "%H"))
+end

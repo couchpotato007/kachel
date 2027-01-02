@@ -1,0 +1,3 @@
+panic[E0502]: division by zero
+  at half (divzero.kl:2:3)
+  at main (divzero.kl:6:9)

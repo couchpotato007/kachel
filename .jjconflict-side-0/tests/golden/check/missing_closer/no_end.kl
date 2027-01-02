@@ -1,0 +1,14 @@
+fn first(a: int): int
+  if a > 1 then
+    a
+  else
+    2
+end
+
+fn second(): int
+  "a"
+end
+
+fn third(): int
+  first("a")
+end

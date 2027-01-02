@@ -1,0 +1,12 @@
+# The broken file is told once at start, the values in use are the defaults, and the window says why.
+step:logs . entries[0].text = "told: clock must be \"24h\" or \"12h\", not \"13h\""
+step:tree #clock props.text = "24h"
+step:tree #toast props.text = "5"
+step:tree #problem props.text = "broken: clock must be \"24h\" or \"12h\", not \"13h\""
+# A change is refused with the reason of the file, and nothing is written.
+step:tree_c12 #last props.text = "refused: clock must be \"24h\" or \"12h\", not \"13h\""
+step:log_c12 . . = []
+# Replacing writes the last good values, which are the defaults: an empty object, and the window works again.
+step:log_replace . . = [{"WriteFile":{"path":"/home/user/.config/demo/settings.json","text":"{}\n"}}]
+step:tree_replace #problem props.text = "good"
+step:logs_end . entries[1] = absent

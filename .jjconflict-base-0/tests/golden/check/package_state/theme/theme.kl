@@ -1,0 +1,6 @@
+-- Package state of `theme` that the refusals of this case write or read: a state, a derived value and a record that is
+-- not `pub` and one that is.
+pub state dark = true
+state hidden = {x = 1}
+pub state rec = {x = 1}
+pub derived d = dark

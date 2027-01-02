@@ -1,0 +1,68 @@
+import "kachel/network"
+import "std/time"
+
+fn kind_text(k: network.QuestionKind): string
+  match k
+    network.WifiSecret => "wifi"
+    network.EnterpriseSecret => "enterprise"
+    network.VpnSecret => "vpn"
+  end
+end
+
+fn outcome(r: Result[(), network.Problem]): string
+  match r
+    Ok(_) => "ok"
+    Err(p) => "refused: {p.text}"
+  end
+end
+
+fn show_fields(fs: [network.Field], i: int)
+  if i < len(fs) then
+    print("field {fs[i].name} {fs[i].label}")
+    show_fields(fs, i + 1)
+  end
+end
+
+--- Subjects that stay open until the program ends them: a question that is kept waits for the timers below.
+fn held(subject: string): bool
+  subject == "Hold" or subject == "Timeout" or subject == "Leave" or subject == "Stop"
+end
+
+fn show(q: network.Question)
+  print("question {q.id} {kind_text(q.kind)} {q.subject} again {q.again} saves {q.saves}")
+  print("message [{q.message}]")
+  show_fields(q.fields, 0)
+  if q.subject == "Office" then
+    network.refuse(q.id)
+    print("refused {q.subject}")
+  elseif not held(q.subject) then
+    network.answer(q.id, ["made-up-secret-7Q"], network.Save, fn(r) print("answer {outcome(r)}") end)
+  end
+end
+
+fn end_one(q: network.Question)
+  network.refuse(q.id)
+  print("ended {q.subject}")
+end
+
+fn end_open()
+  match network.question()
+    Some(q) => end_one(q)
+    None => print("nothing open")
+  end
+end
+
+fn stop_now()
+  network.stop_questions()
+  print("stopped {network.answers_questions()}")
+end
+
+pub fn main()
+  network.start()
+  network.on_question(show)
+  time.after(500ms, fn() print("registered {network.answers_questions()}") end)
+  time.after(600ms, fn() end_open() end)
+  time.after(126s, fn() print("gone {network.answers_questions()}") end)
+  time.after(135s, fn() print("back {network.answers_questions()}") end)
+  time.after(142s, fn() stop_now() end)
+end

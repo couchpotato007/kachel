@@ -1,0 +1,327 @@
+{
+  "services": {
+    "org.bluez": {
+      "bus": "system",
+      "objects": {
+        "/": {
+          "org.freedesktop.DBus.ObjectManager": {
+            "methods": {
+              "GetManagedObjects": {
+                "answer": [
+                  {
+                    "Dict": [
+                      "o",
+                      "a{sa{sv}}",
+                      [
+                        [
+                          {
+                            "Path": "/org/bluez/hci0"
+                          },
+                          {
+                            "Dict": [
+                              "s",
+                              "a{sv}",
+                              [
+                                [
+                                  {
+                                    "Str": "org.bluez.Adapter1"
+                                  },
+                                  {
+                                    "Dict": [
+                                      "s",
+                                      "v",
+                                      []
+                                    ]
+                                  }
+                                ]
+                              ]
+                            ]
+                          }
+                        ],
+                        [
+                          {
+                            "Path": "/org/bluez/hci0/dev_AA"
+                          },
+                          {
+                            "Dict": [
+                              "s",
+                              "a{sv}",
+                              [
+                                [
+                                  {
+                                    "Str": "org.bluez.Device1"
+                                  },
+                                  {
+                                    "Dict": [
+                                      "s",
+                                      "v",
+                                      []
+                                    ]
+                                  }
+                                ],
+                                [
+                                  {
+                                    "Str": "org.bluez.Battery1"
+                                  },
+                                  {
+                                    "Dict": [
+                                      "s",
+                                      "v",
+                                      []
+                                    ]
+                                  }
+                                ]
+                              ]
+                            ]
+                          }
+                        ],
+                        [
+                          {
+                            "Path": "/org/bluez/hci0/dev_EE"
+                          },
+                          {
+                            "Dict": [
+                              "s",
+                              "a{sv}",
+                              [
+                                [
+                                  {
+                                    "Str": "org.bluez.Device1"
+                                  },
+                                  {
+                                    "Dict": [
+                                      "s",
+                                      "v",
+                                      []
+                                    ]
+                                  }
+                                ]
+                              ]
+                            ]
+                          }
+                        ]
+                      ]
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "/org/bluez/hci0": {
+          "org.bluez.Adapter1": {
+            "properties": {
+              "Powered": {
+                "Bool": true
+              },
+              "PowerState": {
+                "Str": "on"
+              },
+              "Discovering": {
+                "Bool": false
+              },
+              "Alias": {
+                "Str": "Laptop"
+              }
+            },
+            "methods": {
+              "StartDiscovery": {
+                "answer": []
+              },
+              "StopDiscovery": {
+                "answer": []
+              },
+              "RemoveDevice": {
+                "answer": []
+              }
+            }
+          }
+        },
+        "/org/bluez/hci0/dev_AA": {
+          "org.bluez.Device1": {
+            "properties": {
+              "Address": {
+                "Str": "00:11:22:33:44:55"
+              },
+              "Alias": {
+                "Str": "Keyboard"
+              },
+              "Icon": {
+                "Str": "input-keyboard"
+              },
+              "Paired": {
+                "Bool": true
+              },
+              "Connected": {
+                "Bool": true
+              },
+              "Trusted": {
+                "Bool": true
+              }
+            },
+            "methods": {
+              "Connect": {
+                "answer": []
+              },
+              "Disconnect": {
+                "answer": []
+              }
+            }
+          },
+          "org.bluez.Battery1": {
+            "properties": {
+              "Percentage": {
+                "Byte": 80
+              }
+            }
+          }
+        },
+        "/org/bluez/hci0/dev_EE": {
+          "org.bluez.Device1": {
+            "properties": {
+              "Address": {
+                "Str": "66:77:88:99:AA:BB"
+              },
+              "Alias": {
+                "Str": "Headphones"
+              },
+              "Icon": {
+                "Str": "audio-headphones"
+              },
+              "Paired": {
+                "Bool": true
+              },
+              "Connected": {
+                "Bool": false
+              },
+              "Trusted": {
+                "Bool": true
+              }
+            },
+            "methods": {
+              "Connect": {
+                "answer": []
+              },
+              "Disconnect": {
+                "answer": []
+              },
+              "Pair": {
+                "answer": []
+              }
+            }
+          }
+        },
+        "/org/bluez/hci0/dev_FF": {
+          "org.bluez.Device1": {
+            "properties": {
+              "Address": {
+                "Str": "AA:BB:CC:00:11:22"
+              },
+              "Alias": {
+                "Str": "Headset"
+              },
+              "Name": {
+                "Str": "Headset"
+              },
+              "Icon": {
+                "Str": "audio-headset"
+              },
+              "Paired": {
+                "Bool": false
+              },
+              "Connected": {
+                "Bool": false
+              },
+              "Trusted": {
+                "Bool": false
+              }
+            },
+            "methods": {
+              "Pair": {
+                "answer": []
+              },
+              "Connect": {
+                "answer": []
+              },
+              "Disconnect": {
+                "answer": []
+              }
+            }
+          }
+        },
+        "/org/bluez": {
+          "org.bluez.AgentManager1": {
+            "methods": {
+              "RegisterAgent": {
+                "answer": []
+              },
+              "RequestDefaultAgent": {
+                "answer": []
+              },
+              "UnregisterAgent": {
+                "answer": []
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "events": [
+    {
+      "after_ms": 300,
+      "signal": {
+        "service": "org.bluez",
+        "path": "/",
+        "interface": "org.freedesktop.DBus.ObjectManager",
+        "name": "InterfacesAdded",
+        "args": [
+          {
+            "Path": "/org/bluez/hci0/dev_FF"
+          },
+          {
+            "Dict": [
+              "s",
+              "a{sv}",
+              [
+                [
+                  {
+                    "Str": "org.bluez.Device1"
+                  },
+                  {
+                    "Dict": [
+                      "s",
+                      "v",
+                      []
+                    ]
+                  }
+                ]
+              ]
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "after_ms": 4000,
+      "call": {
+        "bus": "system",
+        "path": "/org/kachel/bluetooth/agent",
+        "interface": "org.bluez.Agent1",
+        "method": "DisplayPasskey",
+        "sender": "org.bluez",
+        "args": [
+          {
+            "Path": "/org/bluez/hci0/dev_FF"
+          },
+          {
+            "UInt32": 123456
+          },
+          {
+            "UInt16": 0
+          }
+        ]
+      }
+    }
+  ]
+}

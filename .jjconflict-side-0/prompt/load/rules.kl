@@ -1,0 +1,185 @@
+--- The pure rules of the load panel: the history of the graphs, the words of the values, the order and the search of the
+--- processes, and the cursor that stays on its process. No state and no element here, so each rule is a `test` beside it.
+
+import "kachel/system"
+import "std/array"
+import "std/fuzzy"
+import "std/math"
+import "std/option"
+
+--- How many samples a graph keeps: a minute at one per second.
+pub let history_len = 60
+
+--- The order of the processes: the busiest first (`ByCpu`), then by memory (`ByMemory`), or by name (`ByName`).
+pub enum Order
+  ByCpu
+  ByMemory
+  ByName
+end
+
+--- Appends a sample to a history, and keeps the last `history_len` of them.
+pub fn push(hist: [float], v: float): [float]
+  let next = array.concat(hist, [v])
+  if len(next) > history_len then array.drop(next, len(next) - history_len) else next end
+end
+
+--- A share from 0 to 1 as a percentage: "37 %".
+pub fn percent(v: float): string
+  "{int(math.clamp(v, 0.0, 1.0) * 100.0 + 0.5)} %"
+end
+
+--- A number of bytes with its unit: "4.0 GB", "16 GB", "512 MB", "1.5 KB", "0 B". Decimal units, one decimal below 10.
+pub fn bytes_text(b: float): string
+  if b >= 1000000000.0 then scaled(b / 1000000000.0, "GB")
+  else if b >= 1000000.0 then scaled(b / 1000000.0, "MB")
+  else if b >= 1000.0 then scaled(b / 1000.0, "KB")
+  else "{int(b + 0.5)} B" end end end
+end
+
+--- A rate in bytes per second: "1.2 MB/s".
+pub fn rate_text(b: float): string
+  "{bytes_text(b)}/s"
+end
+
+--- A value in a unit, with one decimal below ten and none above.
+fn scaled(v: float, unit: string): string
+  if v < 10.0 then
+    let t = int(v * 10.0 + 0.5)
+    "{t / 10}.{t % 10} {unit}"
+  else
+    "{int(v + 0.5)} {unit}"
+  end
+end
+
+--- The order that a key of the panel chooses: `c` the processor, `m` the memory, `n` the name.
+pub fn order_of_key(k: string): Option[Order]
+  match k
+    "c" => Some(ByCpu)
+    "m" => Some(ByMemory)
+    "n" => Some(ByName)
+    _ => None
+  end
+end
+
+--- The processes in the order: busiest first, with the memory and the number as the next keys so that the order is the same
+--- on every sample; by name, then by number.
+pub fn sorted(ps: [system.Process], order: Order): [system.Process]
+  array.sort_by(ps, fn(a, b) before(a, b, order) end)
+end
+
+--- Whether the process `a` comes before `b` in the order.
+fn before(a: system.Process, b: system.Process, order: Order): bool
+  match order
+    ByCpu => if a.cpu != b.cpu then a.cpu > b.cpu else memory_then(a, b) end
+    ByMemory => if a.memory != b.memory then a.memory > b.memory else cpu_then(a, b) end
+    ByName => if a.name != b.name then a.name < b.name else a.id.pid < b.id.pid end
+  end
+end
+
+fn cpu_then(a: system.Process, b: system.Process): bool
+  if a.cpu != b.cpu then a.cpu > b.cpu else a.id.pid < b.id.pid end
+end
+
+fn memory_then(a: system.Process, b: system.Process): bool
+  if a.memory != b.memory then a.memory > b.memory else a.id.pid < b.id.pid end
+end
+
+--- The processes that match the query: its words in the name or the command line, as the fuzzy search finds them. An empty
+--- query matches all of them, in their own order.
+pub fn matching(ps: [system.Process], query: string): [system.Process]
+  if query == "" then
+    ps
+  else
+    array.map(fuzzy.search(ps, query, fn(p)[p.name, p.command] end), fn(m) m.item end)
+  end
+end
+
+--- The processes the list shows: the matching ones, in the order.
+pub fn shown_list(ps: [system.Process], query: string, order: Order): [system.Process]
+  sorted(matching(ps, query), order)
+end
+
+--- The place of the process `id` in the list, or -1 when it is not there (the list then has no cursor).
+pub fn place_of(ps: [system.Process], id: Option[system.ProcessId]): int
+  match id
+    Some(i) => option.unwrap_or(array.index_of(array.map(ps, fn(p) p.id end), i), -1)
+    None => -1
+  end
+end
+
+fn samples(n: int): [float]
+  if n == 0 then [] else push(samples(n - 1), float(n - 1)) end
+end
+
+test "the history keeps the last sixty samples, the oldest first out"
+  let hist = samples(65)
+  assert(len(hist) == history_len)
+  assert(hist[0] == 5.0)
+  assert(hist[59] == 64.0)
+end
+
+test "a share is a percentage without a decimal, and never above 100"
+  assert(percent(0.375) == "38 %")
+  assert(percent(0.0) == "0 %")
+  assert(percent(1.7) == "100 %")
+end
+
+test "bytes have a decimal unit: one decimal below ten, none above"
+  assert(bytes_text(4000000000.0) == "4.0 GB")
+  assert(bytes_text(16000000000.0) == "16 GB")
+  assert(bytes_text(512000000.0) == "512 MB")
+  assert(bytes_text(1500.0) == "1.5 KB")
+  assert(bytes_text(0.0) == "0 B")
+  assert(rate_text(1200000.0) == "1.2 MB/s")
+end
+
+test "a key chooses an order, and another key chooses none"
+  assert(order_of_key("c") == Some(ByCpu))
+  assert(order_of_key("m") == Some(ByMemory))
+  assert(order_of_key("n") == Some(ByName))
+  assert(order_of_key("x") == None)
+end
+
+fn proc(pid: int, name: string, cpu: float, memory: int): system.Process
+  { id = {pid = pid, start = 1000}, name = name, command = "{name} --run", user = "alice", cpu = cpu, memory = memory }
+end
+
+test "the busiest process comes first, then the larger by memory, then the lower number"
+  let ps = [proc(3, "c", 0.1, 10), proc(1, "a", 0.5, 10), proc(2, "b", 0.5, 20), proc(4, "d", 0.1, 10)]
+  let by_cpu = sorted(ps, ByCpu)
+  assert(array.map(by_cpu, fn(p) p.name end) == ["b", "a", "c", "d"])
+  let by_memory = sorted(ps, ByMemory)
+  assert(array.map(by_memory, fn(p) p.name end) == ["b", "a", "c", "d"])
+end
+
+test "the names are sorted by name, then by number"
+  let ps = [proc(3, "b", 0.1, 10), proc(1, "a", 0.5, 10), proc(2, "b", 0.5, 20)]
+  assert(array.map(sorted(ps, ByName), fn(p) p.id.pid end) == [1, 2, 3])
+end
+
+test "the search finds the processes by name or command line, and an empty search finds all"
+  let ps = [proc(1, "firefox", 0.1, 10), proc(2, "htop", 0.1, 10)]
+  assert(len(matching(ps, "")) == 2)
+  assert(array.map(matching(ps, "fire"), fn(p) p.name end) == ["firefox"])
+  assert(len(matching(ps, "nothing")) == 0)
+end
+
+test "the cursor is found by the number and the start of its process, and is none when the process is gone"
+  let ps = [proc(1, "a", 0.1, 10), proc(2, "b", 0.1, 10)]
+  assert(place_of(ps, Some({pid = 2, start = 1000})) == 1)
+  assert(place_of(ps, Some({pid = 2, start = 999})) == -1)
+  assert(place_of(ps, None) == -1)
+end
+
+--- The hottest `n` sensors, the warmest first.
+pub fn hottest(ts: [system.Temperature], n: int): [system.Temperature]
+  array.take(array.sort_by(ts, fn(a, b) a.celsius > b.celsius end), n)
+end
+
+test "the warmest sensors come first, and only as many as asked"
+  let ts = [{name = "a", part = "A", celsius = 40.0, high = None, critical = None},
+    {name = "b", part = "B", celsius = 71.0, high = None, critical = None},
+    {name = "c", part = "C", celsius = 55.0, high = None, critical = None}]
+  assert(array.map(hottest(ts, 2), fn(t) t.part end) == ["B", "C"])
+  assert(len(hottest([], 3)) == 0)
+end

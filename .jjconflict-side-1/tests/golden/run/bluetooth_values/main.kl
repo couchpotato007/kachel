@@ -1,0 +1,59 @@
+import "kachel/bluetooth"
+import "std/time"
+
+-- The values of the package (ADR 0121, #320): the adapter, its switch and its radio kill switch, its devices with their
+-- connection and battery, a device that goes and BlueZ that ends and returns. The fake changes the adapter's switch at
+-- 350 ms and at 820 ms, and a battery goes at 500 ms and comes back at 2000 ms. Each scenario is one `time.after` of `main`.
+
+fn battery_text(d: bluetooth.Device): string
+  match d.battery
+    Some(p) => "{p} %"
+    None => "none"
+  end
+end
+
+fn adapter_text(a: bluetooth.Adapter): string
+  "adapter {a.id} {a.name} on {a.on} blocked {a.blocked} searching {a.searching}"
+end
+
+fn device_text(d: bluetooth.Device): string
+  let link = if d.connected then "connected" else "idle" end
+  "device {d.name} on {d.adapter} {link} battery {battery_text(d)}"
+end
+
+fn show_adapters(xs: [bluetooth.Adapter], i: int)
+  if i < len(xs) then
+    print(adapter_text(xs[i]))
+    show_adapters(xs, i + 1)
+  end
+end
+
+fn show_devices(xs: [bluetooth.Device], i: int)
+  if i < len(xs) then
+    print(device_text(xs[i]))
+    show_devices(xs, i + 1)
+  end
+end
+
+fn show()
+  show_adapters(bluetooth.adapters(), 0)
+  show_devices(bluetooth.devices(), 0)
+end
+
+pub fn main()
+  bluetooth.start()
+  -- the list: connected first, then by name; the adapter as its object path
+  time.after(ms(100), fn() show() end)
+  -- the adapter is switched off (the fake changes it at 350 ms) and on again (at 820 ms)
+  time.after(ms(400), fn() show() end)
+  time.after(ms(600), fn() show() end)
+  time.after(ms(900), fn() show() end)
+  -- the battery goes with the BlueZ interface at 500 ms and comes back at 2000 ms
+  time.after(ms(1000), fn() show() end)
+  time.after(ms(2100), fn() show() end)
+  -- a device that goes (at 2200 ms) leaves the list
+  time.after(ms(2300), fn() show() end)
+  -- BlueZ ends (2400 ms) and returns (3000 ms): no adapter in between, the list again after it
+  time.after(ms(2500), fn() show() end)
+  time.after(ms(3100), fn() show() end)
+end

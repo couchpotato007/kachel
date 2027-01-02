@@ -1,0 +1,162 @@
+# The control center (#300, `examples/bar/control.kl`) on the sample bar's fakes: a battery at 84 % discharging with 2:05 left,
+# the profiles service with balanced and power-saver, logind, a PipeWire of Speakers (the default, 0.4) and HDMI, and a
+# backlight at 0.4. The clock moves only by `clock.advance`. Two events of the battery and of the profile come from outside
+# while the panel is open; the speakers and the backlight change from outside later. "Log out" is pressed ONCE here, its
+# question only: its second click would run the real `niri msg` (its second click is in `crates/kachel-cli/tests/power.rs`).
+ready: inspect --socket {socket} --json wait
+t0: inspect --socket {socket} --json tree surface=bar-DP-1
+# A click on the battery opens the control center on its output, as the button does.
+open_battery: inspect --socket {socket} click surface=bar-DP-1 node=#battery-button
+a_open: inspect --socket {socket} clock.advance by=300
+opened: inspect --socket {socket} --json tree surface=panel-1
+# A wheel up over the sound button of the bar raises the speakers to 45 %; the panel is open, so no OSD appears.
+wheel: inspect --socket {socket} scroll surface=bar-DP-1 node=#sound-button dy=-120
+a_wheel: inspect --socket {socket} clock.advance by=300
+wheeled: inspect --socket {socket} --json tree surface=panel-1
+wheeled_all: inspect --socket {socket} --json tree
+# "Do not disturb" is a tile: a click turns it on, and its detail says so.
+dnd_click: inspect --socket {socket} click surface=panel-1 node=#control-dnd
+a_dnd: inspect --socket {socket} clock.advance by=100
+dnd_tree: inspect --socket {socket} --json tree surface=panel-1
+# At 3 s the battery is at 61 % from outside, and at 5 s the profile is power-saver: the panel shows both at once.
+a_live1: inspect --socket {socket} clock.advance by=3000
+live_battery: inspect --socket {socket} --json tree surface=panel-1
+a_live2: inspect --socket {socket} clock.advance by=2000
+live_profile: inspect --socket {socket} --json tree surface=panel-1
+# At 6 s PipeWire brings the speakers to 0.1, and the sound slider follows.
+a_live3: inspect --socket {socket} clock.advance by=1500
+live_sound: inspect --socket {socket} --json tree surface=panel-1
+# At 21.5 s the backlight is at 0.7 from outside: the brightness slider follows.
+a_live4: inspect --socket {socket} clock.advance by=16000
+live_brightness: inspect --socket {socket} --json tree surface=panel-1
+# A drag on the brightness line: a press at 0.4 (94 px of its 236), a move to 0.5, and the release. The line keeps the pointer's
+# place while it is held, and the release sets 0.5.
+drag_down: inspect --socket {socket} pointer surface=panel-1 x=162 y=235 action=down
+drag_move: inspect --socket {socket} pointer surface=panel-1 x=186 y=235 action=move
+drag_up: inspect --socket {socket} pointer surface=panel-1 x=186 y=235 action=up
+a_drag: inspect --socket {socket} clock.advance by=100
+drag_done: inspect --socket {socket} --json tree surface=panel-1
+# A drag on the sound line: a press at 40 % of its 236 px (94 px in), a move to 50 %, and the release.
+sound_down: inspect --socket {socket} pointer surface=panel-1 x=162 y=182 action=down
+sound_move: inspect --socket {socket} pointer surface=panel-1 x=186 y=182 action=move
+sound_up: inspect --socket {socket} pointer surface=panel-1 x=186 y=182 action=up
+a_sound: inspect --socket {socket} clock.advance by=100
+sound_done: inspect --socket {socket} --json tree surface=panel-1
+# A drag past the left end of the brightness line sets the floor (1 %, as `kachel call brightness` keeps it), not 0.
+floor_down: inspect --socket {socket} pointer surface=panel-1 x=70 y=235 action=down
+floor_move: inspect --socket {socket} pointer surface=panel-1 x=40 y=235 action=move
+floor_up: inspect --socket {socket} pointer surface=panel-1 x=40 y=235 action=up
+a_floor: inspect --socket {socket} clock.advance by=100
+floor_done: inspect --socket {socket} --json tree surface=panel-1
+# The busiest processes (#346, `processes/processes.kl`) stand under the buttons. The first click on "Stop" asks, the second one sends
+# the stop; the stubborn browser stays, and its button is "Force" then. The daemon refuses, and its text is below the list.
+proc_ask: inspect --socket {socket} click surface=panel-1 node=#process-stop-13
+proc_asked: inspect --socket {socket} --json tree surface=panel-1
+proc_none: inspect --socket {socket} --json fake.log service=system
+proc_stop: inspect --socket {socket} click surface=panel-1 node=#process-stop-13
+a_proc_stop: inspect --socket {socket} clock.advance by=1100
+proc_stubborn: inspect --socket {socket} --json tree surface=panel-1
+proc_force_ask: inspect --socket {socket} click surface=panel-1 node=#process-stop-13
+proc_force: inspect --socket {socket} click surface=panel-1 node=#process-stop-13
+a_proc_force: inspect --socket {socket} clock.advance by=1100
+proc_forced: inspect --socket {socket} --json tree surface=panel-1
+proc_daemon_ask: inspect --socket {socket} click surface=panel-1 node=#process-stop-12
+proc_daemon: inspect --socket {socket} click surface=panel-1 node=#process-stop-12
+proc_refused: inspect --socket {socket} --json tree surface=panel-1
+proc_log: inspect --socket {socket} --json fake.log service=system
+# A hover on a tile: it has a hover look of its own.
+dnd_hover: inspect --socket {socket} pointer surface=panel-1 node=#control-dnd action=move
+dnd_hover_tree: inspect --socket {socket} --json tree surface=panel-1
+# The power tile opens the page of the profiles: the tiles are gone, the list has the profiles, and its title is "Power".
+power_click: inspect --socket {socket} click surface=panel-1 node=#control-power
+a_power_half: inspect --socket {socket} clock.advance by=90
+power_half: inspect --socket {socket} --json tree surface=panel-1
+a_power: inspect --socket {socket} clock.advance by=210
+power_list: inspect --socket {socket} --json tree surface=panel-1
+# A click on "balanced" makes it the active profile: the service is asked once, and the list stays.
+choose: inspect --socket {socket} click surface=panel-1 node=#control-profile-balanced
+a_choose: inspect --socket {socket} clock.advance by=100
+# The log is matched on `Variant`: the watches of NetworkManager's settings (#301) have `Set` in their interface name.
+choose_log: inspect --socket {socket} --json fake.log service=dbus match=Variant
+choose_tree: inspect --socket {socket} --json tree surface=panel-1
+# The back button goes back to the tiles.
+back_click: inspect --socket {socket} click surface=panel-1 node=#control-back
+a_back: inspect --socket {socket} clock.advance by=300
+back_tree: inspect --socket {socket} --json tree surface=panel-1
+# The pointer rests on the button of the question: its look is the urgent colour, and it is a hover look.
+restart_hover: inspect --socket {socket} pointer surface=panel-1 node=#control-restart action=move
+# The first click on "Restart" asks: its label says "Sure?", and niri or logind is not called.
+restart_ask: inspect --socket {socket} click surface=panel-1 node=#control-restart
+a_restart_ask: inspect --socket {socket} clock.advance by=300
+restart_asked: inspect --socket {socket} --json tree surface=panel-1
+reboot_none: inspect --socket {socket} --json fake.log service=dbus match="method":"Reboot"
+# Four seconds later the question is taken back, and the label says "Restart" again.
+a_restart_hold: inspect --socket {socket} clock.advance by=4000
+restart_expired: inspect --socket {socket} --json tree surface=panel-1
+# The second question, and its second click: logind is asked to reboot, once.
+restart_ask2: inspect --socket {socket} click surface=panel-1 node=#control-restart
+restart_act: inspect --socket {socket} click surface=panel-1 node=#control-restart
+a_restart_act: inspect --socket {socket} clock.advance by=300
+reboot_log: inspect --socket {socket} --json fake.log service=dbus match="method":"Reboot"
+# The control center closed after the action. The call opens it again, on a new surface.
+call_open: call --socket {socket} control toggle
+a_call_open: inspect --socket {socket} clock.advance by=300
+# "Power off" asks, and a click on "Do not disturb" takes the question away: its label is back at "Power off".
+poweroff_ask: inspect --socket {socket} click surface=panel-2 node=#control-power-off
+poweroff_asked: inspect --socket {socket} --json tree surface=panel-2
+dnd_clears: inspect --socket {socket} click surface=panel-2 node=#control-dnd
+a_clears: inspect --socket {socket} clock.advance by=100
+poweroff_cleared: inspect --socket {socket} --json tree surface=panel-2
+poweroff_ask2: inspect --socket {socket} click surface=panel-2 node=#control-power-off
+poweroff_act: inspect --socket {socket} click surface=panel-2 node=#control-power-off
+a_poweroff: inspect --socket {socket} clock.advance by=300
+poweroff_log: inspect --socket {socket} --json fake.log service=dbus match="method":"PowerOff"
+# Suspend acts at the first click; the panel closes with it.
+call_open2: call --socket {socket} control toggle
+a_call_open2: inspect --socket {socket} clock.advance by=300
+suspend_click: inspect --socket {socket} click surface=panel-3 node=#control-suspend
+a_suspend: inspect --socket {socket} clock.advance by=300
+suspend_log: inspect --socket {socket} --json fake.log service=dbus match="method":"Suspend"
+# "Log out" asks; this is its only click here. The question goes away after 4 s.
+call_open3: call --socket {socket} control toggle
+a_call_open3: inspect --socket {socket} clock.advance by=300
+logout_ask: inspect --socket {socket} click surface=panel-4 node=#control-log-out
+logout_asked: inspect --socket {socket} --json tree surface=panel-4
+a_logout: inspect --socket {socket} clock.advance by=4000
+logout_expired: inspect --socket {socket} --json tree surface=panel-4
+# Escape goes first to a waiting question ("Power off", asked once): the question goes away and the panel stays, also after
+# the time of its exit motion.
+esc_ask: inspect --socket {socket} click surface=panel-4 node=#control-power-off
+esc_asked: inspect --socket {socket} --json tree surface=panel-4
+esc_question: inspect --socket {socket} key surface=panel-4 key=Escape
+a_esc_question: inspect --socket {socket} clock.advance by=300
+esc_question_tree: inspect --socket {socket} --json tree surface=panel-4
+# Escape again: the panel closes (no page is open).
+esc_close: inspect --socket {socket} key surface=panel-4 key=Escape
+a_esc_close: inspect --socket {socket} clock.advance by=300
+esc_closed: inspect --socket {socket} --json tree
+# The call opens it again. Tab takes the first stop (the "Do not disturb" tile), and Return presses it.
+call_open5: call --socket {socket} control toggle
+a_open5: inspect --socket {socket} clock.advance by=300
+tab1: inspect --socket {socket} key surface=panel-5 key=Tab
+tab1_tree: inspect --socket {socket} --json tree surface=panel-5
+enter_dnd: inspect --socket {socket} key surface=panel-5 key=Return
+a_enter: inspect --socket {socket} clock.advance by=100
+enter_tree: inspect --socket {socket} --json tree surface=panel-5
+# The power page: Escape goes back to the tiles, and a second Escape closes the panel.
+power_key: inspect --socket {socket} click surface=panel-5 node=#control-power
+a_power_key: inspect --socket {socket} clock.advance by=300
+esc_page: inspect --socket {socket} key surface=panel-5 key=Escape
+a_esc_page: inspect --socket {socket} clock.advance by=300
+esc_page_tree: inspect --socket {socket} --json tree surface=panel-5
+esc_tiles: inspect --socket {socket} key surface=panel-5 key=Escape
+a_esc_tiles: inspect --socket {socket} clock.advance by=300
+esc_tiles_closed: inspect --socket {socket} --json tree
+# "Lock" (#310): the panel opens again from the battery; "Lock" starts the session lock at once and closes the panel.
+open_again: inspect --socket {socket} click surface=bar-DP-1 node=#battery-button
+a_open_again: inspect --socket {socket} clock.advance by=300
+opened_again: inspect --socket {socket} --json tree surface=panel-6
+lock_click: inspect --socket {socket} click surface=panel-6 node=#control-lock
+a_lock: inspect --socket {socket} clock.advance by=300
+lock_closed: inspect --socket {socket} --json tree
+lock_log: inspect --socket {socket} --json fake.log service=niri match=lock

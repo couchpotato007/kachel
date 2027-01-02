@@ -1,0 +1,69 @@
+import "kachel/shell"
+
+-- Scroll on a bar of 400 x 300 px (ADR 0100). A vertical `Scroll` (`sv`) of 60 px holds three boxes of 90, 30 and 30 px:
+-- its content is 150 px, so its offset is limited to 90 px. The first box counts a click into `last`, the third one has an
+-- `on_drag`. A horizontal `Scroll` (`sh`) of 200 px holds four boxes of 60 px: its content is 240 px, so its offset is
+-- limited to 40 px. The text shows `last`. A vertical `Scroll` (`sg`) of 60 px holds four stops of 30 px:
+-- its content is 120 px.
+component Bar()
+  state last = "none"
+  state wheels = ""
+  state chosen = 0
+  Box { width = 400px, height = 300px,
+    Scroll { id = "sv", place = TopLeft, x = 10px, y = 10px, width = 200px, height = 60px, paint = [Fill(#1e293bff)],
+      Box { id = "sv_1", width = 200px, height = 90px, paint = [Fill(#38bdf8ff)],
+        on_click = fn() last = "sv_1" end,
+      },
+      Box { id = "sv_2", width = 200px, height = 30px, paint = [Fill(#22c55eff)] },
+      Box { id = "sv_3", width = 200px, height = 30px, paint = [Fill(#f59e0bff)],
+        on_drag = fn(d) end,
+      },
+    },
+    Scroll { id = "sh", place = TopLeft, x = 10px, y = 90px, width = 200px, height = 40px, horizontal = true,
+      paint = [Fill(#1e293bff)],
+      Box { id = "sh_1", width = 60px, height = 30px, paint = [Fill(#38bdf8ff)] },
+      Box { id = "sh_2", width = 60px, height = 30px, paint = [Fill(#22c55eff)] },
+      Box { id = "sh_3", width = 60px, height = 30px, paint = [Fill(#f59e0bff)] },
+      Box { id = "sh_4", width = 60px, height = 30px, paint = [Fill(#ef4444ff)] },
+    },
+    Text { id = "log", place = TopLeft, x = 10px, y = 150px, text = "last {last}" },
+    Scroll { id = "sg", place = TopLeft, x = 10px, y = 180px, width = 200px, height = 60px, paint = [Fill(#1e293bff)],
+      Box { id = "sg_1", width = 200px, height = 30px, paint = [Fill(#38bdf8ff)], on_click = fn() end },
+      Box { id = "sg_2", width = 200px, height = 30px, paint = [Fill(#22c55eff)], on_click = fn() end },
+      Box { id = "sg_3", width = 200px, height = 30px, paint = [Fill(#f59e0bff)], on_click = fn() end },
+      Box { id = "sg_4", width = 200px, height = 30px, paint = [Fill(#ef4444ff)], on_click = fn() end },
+    },
+    -- Band I: a `Scroll` inside a box with `on_wheel`. The wheel moves the `Scroll` while it can move, and the box gets
+    -- the wheel once the `Scroll` is at its end (`wi` has 60 px of way: 120 px of content in 60 px).
+    Box { id = "wf", place = TopLeft, x = 220px, y = 10px, width = 160px, height = 60px, paint = [Fill(#334155ff)],
+      on_wheel = fn(w)
+        wheels = wheels .. "{w.dx},{w.dy} "
+      end,
+      Scroll { id = "wi", place = TopLeft, x = 0px, y = 0px, width = 160px, height = 60px, paint = [Fill(#1e293bff)],
+        Box { id = "wi_1", width = 160px, height = 90px, paint = [Fill(#38bdf8ff)] },
+        Box { id = "wi_2", width = 160px, height = 30px, paint = [Fill(#22c55eff)] },
+      },
+    },
+    Text { id = "wheels", place = TopLeft, x = 220px, y = 120px, text = "wheels {wheels}" },
+    -- Band K: a `Scroll` (`sk`) of 60 px holds four boxes of 30 px; the box `sk_k` is `in_view` when `chosen` is k - 1. The
+    -- click on `sk_next`, a strip beside it, moves the choice on, and the `Scroll` shows the chosen box (ADR 0100, settled in #286).
+    Scroll { id = "sk", place = TopLeft, x = 220px, y = 180px, width = 160px, height = 60px, paint = [Fill(#1e293bff)],
+      Box { id = "sk_1", width = 160px, height = 30px, paint = [Fill(#38bdf8ff)], in_view = chosen == 0 },
+      Box { id = "sk_2", width = 160px, height = 30px, paint = [Fill(#22c55eff)], in_view = chosen == 1 },
+      Box { id = "sk_3", width = 160px, height = 30px, paint = [Fill(#f59e0bff)], in_view = chosen == 2 },
+      Box { id = "sk_4", width = 160px, height = 30px, paint = [Fill(#ef4444ff)], in_view = chosen == 3 },
+    },
+    Box { id = "sk_next", place = TopLeft, x = 380px, y = 180px, width = 20px, height = 60px, paint = [Fill(#ffffff40)],
+      on_click = fn() chosen = chosen + 1 end },
+    -- Band J: a box with `on_wheel` and no `Scroll` under the pointer gets the wheel, in both axes.
+    Box { id = "wp", place = TopLeft, x = 220px, y = 80px, width = 160px, height = 30px, paint = [Fill(#334155ff)],
+      on_wheel = fn(w)
+        wheels = wheels .. "{w.dx},{w.dy} "
+      end,
+    },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 300px}, Bar {})
+end

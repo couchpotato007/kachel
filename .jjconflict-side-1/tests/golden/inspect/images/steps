@@ -1,0 +1,7 @@
+waited: inspect --socket {socket} wait
+rest: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/0
+advance 50ms
+t50: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+advance 150ms
+end: inspect --socket {socket} --json tree surface=bar-HEADLESS-1

@@ -1,0 +1,2 @@
+enum Shape  -- What a card looks like.
+type Pair = {a: int, b: int}

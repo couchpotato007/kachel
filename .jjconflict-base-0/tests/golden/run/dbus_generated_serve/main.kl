@@ -1,0 +1,63 @@
+-- The two packages that `kachel dbus --serve` made from the XML of `xml/` (#265): the shell owns the names of
+-- org.freedesktop.Notifications and org.kde.StatusNotifierWatcher and serves both. The fake's `call` events call them;
+-- the handlers print what they do. Each answer (one value, several, none, an error, a wrong argument) is a line of the
+-- fake log (`--fake-log`), which a test reads: the golden output shows the handlers only.
+import "kachel/dbus"
+import "notifications_server"
+import "status_notifier_watcher_server"
+
+fn capabilities(sender: string): Result[[string], dbus.Error]
+  print("capabilities")
+  Ok(["body", "actions"])
+end
+
+-- Answers the id of the notification: one value.
+fn notify(sender: string, app: string, replaces: int, icon: string, summary: string, body: string, actions: [string],
+    hints: dbus.Value, expire: int): Result[int, dbus.Error]
+  print("notify {app}: {summary}, expires after {expire}")
+  Ok(7)
+end
+
+-- Refuses the id 0 with an error of its own; any other id is closed and answers nothing.
+fn close(sender: string, id: int): Result[(), dbus.Error]
+  if id == 0 then
+    Err({name = "org.freedesktop.Notifications.Error.NotFound", message = "no notification 0"})
+  else
+    print("close {id}")
+    Ok(())
+  end
+end
+
+-- Answers four values.
+fn info(sender: string): Result[(string, string, string, string), dbus.Error]
+  Ok(("kachel", "kachel project", "0.1", "1.2"))
+end
+
+fn register_item(sender: string, service: string): Result[(), dbus.Error]
+  print("item {service}")
+  Ok(())
+end
+
+fn register_host(sender: string, service: string): Result[(), dbus.Error]
+  print("host {service}")
+  Ok(())
+end
+
+pub fn main()
+  dbus.own("org.freedesktop.Notifications")
+  dbus.own("org.kde.StatusNotifierWatcher")
+  notifications_server.serve("/org/freedesktop/Notifications", {get_capabilities = capabilities, notify = notify,
+    close_notification = close, get_server_information = info})
+  status_notifier_watcher_server.serve("/StatusNotifierWatcher", {register_status_notifier_item = register_item,
+    register_status_notifier_host = register_host},
+    {registered_status_notifier_items = [], is_status_notifier_host_registered = false, protocol_version = 0})
+  -- A property changed by the program: PropertiesChanged goes out, and a read after it sees the new value.
+  status_notifier_watcher_server.set_registered_status_notifier_items("/StatusNotifierWatcher",
+    ["org.kde.StatusNotifierItem-1"])
+  -- Signals: one with an argument, one with none.
+  status_notifier_watcher_server.emit_status_notifier_item_registered("/StatusNotifierWatcher",
+    "org.kde.StatusNotifierItem-1")
+  status_notifier_watcher_server.emit_status_notifier_host_registered("/StatusNotifierWatcher")
+  notifications_server.emit_notification_closed("/org/freedesktop/Notifications", 7, 2)
+  print("served")
+end

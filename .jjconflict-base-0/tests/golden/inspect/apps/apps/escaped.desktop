@@ -1,0 +1,6 @@
+# Escapes of the values: `\s` is a space, and `\;` in a list is a semicolon.
+[Desktop Entry]
+Type=Application
+Name=Notes\sPad
+Keywords=a\;b;c;
+Exec=notes

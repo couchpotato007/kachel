@@ -1,0 +1,13 @@
+# logind refuses the delay before a suspend (`Inhibit` answers AccessDenied; `bar_sleep` has the granted one). The bar tells it, and an
+# announced suspend starts the lock all the same (#314): without a delay the lock may still come in time.
+# The fake logind: 1 s PrepareForSleep(true), 3 s LockedHint true, 5 s PrepareForSleep(false).
+step:notified . [0].DbusCall.args[3].Str = "The computer may sleep before it is locked"
+step:notified . [0].DbusCall.args[4].Str = "Permission denied"
+step:notified . [1] = absent
+step:lock . . = [{"Spawn":{"command":["kachel","lock","--","lock"]}}]
+# After the wake-up the delay is asked for once more and refused again; the session was locked in time, so nothing else is told.
+step:asked . [1].DbusCall.method = "Inhibit"
+step:asked . [2] = absent
+step:no_hold . . = []
+step:woke . [1].DbusCall.args[3].Str = "The computer may sleep before it is locked"
+step:woke . [2] = absent

@@ -1,0 +1,1 @@
+query rename --root ../rename_project ../rename_project/geo/shapes.kl:2:8 surface

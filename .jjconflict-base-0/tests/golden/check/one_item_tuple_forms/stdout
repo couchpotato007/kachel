@@ -1,0 +1,7 @@
+main.kl:1:9: error[E0108]: there are no 1-tuples
+  note: use the type itself, without the parentheses
+  fix: remove the parentheses and comma
+main.kl:6:7: error[E0108]: there are no 1-tuples
+  note: use the pattern itself, without the parentheses
+  fix: remove the parentheses and comma
+main.kl:6:7: error[E0301]: expected (a), found (int, int)

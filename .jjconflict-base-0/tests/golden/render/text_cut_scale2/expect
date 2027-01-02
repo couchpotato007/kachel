@@ -1,0 +1,6 @@
+# The scene is in logical pixels: the box keeps its 184 px and the scale of the surface is 2. The PNG is 400 x 120
+# device pixels, and its line ends in "…" inside the box (M7-15, ADR 0081).
+out.json . scale = 2.0
+out.json #cut props.text = "a window title that is far too long for its box"
+out.json #cut computed.ellipsis = true
+out.json #cut bounds.w = 184

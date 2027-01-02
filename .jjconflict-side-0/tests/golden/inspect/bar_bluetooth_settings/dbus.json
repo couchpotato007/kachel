@@ -1,0 +1,568 @@
+{
+ "services": {
+  "org.bluez": {
+   "bus": "system",
+   "objects": {
+    "/": {
+     "org.freedesktop.DBus.ObjectManager": {
+      "methods": {
+       "GetManagedObjects": {
+        "answer": [
+         {
+          "Dict": [
+           "o",
+           "a{sa{sv}}",
+           [
+            [
+             {
+              "Path": "/org/bluez/hci0"
+             },
+             {
+              "Dict": [
+               "s",
+               "a{sv}",
+               [
+                [
+                 {
+                  "Str": "org.bluez.Adapter1"
+                 },
+                 {
+                  "Dict": [
+                   "s",
+                   "v",
+                   []
+                  ]
+                 }
+                ]
+               ]
+              ]
+             }
+            ],
+            [
+             {
+              "Path": "/org/bluez/hci0/dev_AA"
+             },
+             {
+              "Dict": [
+               "s",
+               "a{sv}",
+               [
+                [
+                 {
+                  "Str": "org.bluez.Device1"
+                 },
+                 {
+                  "Dict": [
+                   "s",
+                   "v",
+                   []
+                  ]
+                 }
+                ],
+                [
+                 {
+                  "Str": "org.bluez.Battery1"
+                 },
+                 {
+                  "Dict": [
+                   "s",
+                   "v",
+                   []
+                  ]
+                 }
+                ]
+               ]
+              ]
+             }
+            ],
+            [
+             {
+              "Path": "/org/bluez/hci0/dev_BB"
+             },
+             {
+              "Dict": [
+               "s",
+               "a{sv}",
+               [
+                [
+                 {
+                  "Str": "org.bluez.Device1"
+                 },
+                 {
+                  "Dict": [
+                   "s",
+                   "v",
+                   []
+                  ]
+                 }
+                ]
+               ]
+              ]
+             }
+            ],
+            [
+             {
+              "Path": "/org/bluez/hci0/dev_CC"
+             },
+             {
+              "Dict": [
+               "s",
+               "a{sv}",
+               [
+                [
+                 {
+                  "Str": "org.bluez.Device1"
+                 },
+                 {
+                  "Dict": [
+                   "s",
+                   "v",
+                   []
+                  ]
+                 }
+                ]
+               ]
+              ]
+             }
+            ],
+            [
+             {
+              "Path": "/org/bluez/hci0/dev_EE"
+             },
+             {
+              "Dict": [
+               "s",
+               "a{sv}",
+               [
+                [
+                 {
+                  "Str": "org.bluez.Device1"
+                 },
+                 {
+                  "Dict": [
+                   "s",
+                   "v",
+                   []
+                  ]
+                 }
+                ]
+               ]
+              ]
+             }
+            ],
+            [
+             {
+              "Path": "/org/bluez/hci0/dev_FF"
+             },
+             {
+              "Dict": [
+               "s",
+               "a{sv}",
+               [
+                [
+                 {
+                  "Str": "org.bluez.Device1"
+                 },
+                 {
+                  "Dict": [
+                   "s",
+                   "v",
+                   []
+                  ]
+                 }
+                ]
+               ]
+              ]
+             }
+            ],
+            [
+             {
+              "Path": "/org/bluez/hci1"
+             },
+             {
+              "Dict": [
+               "s",
+               "a{sv}",
+               [
+                [
+                 {
+                  "Str": "org.bluez.Adapter1"
+                 },
+                 {
+                  "Dict": [
+                   "s",
+                   "v",
+                   []
+                  ]
+                 }
+                ]
+               ]
+              ]
+             }
+            ],
+            [
+             {
+              "Path": "/org/bluez/hci1/dev_HH"
+             },
+             {
+              "Dict": [
+               "s",
+               "a{sv}",
+               [
+                [
+                 {
+                  "Str": "org.bluez.Device1"
+                 },
+                 {
+                  "Dict": [
+                   "s",
+                   "v",
+                   []
+                  ]
+                 }
+                ]
+               ]
+              ]
+             }
+            ]
+           ]
+          ]
+         }
+        ],
+        "after_ms": 20
+       }
+      }
+     }
+    },
+    "/org/bluez/hci0": {
+     "org.bluez.Adapter1": {
+      "properties": {
+       "Powered": {
+        "Bool": true
+       },
+       "PowerState": {
+        "Str": "on"
+       },
+       "Discovering": {
+        "Bool": false
+       },
+       "Alias": {
+        "Str": "Laptop"
+       },
+       "Discoverable": {
+        "Bool": false
+       },
+       "DiscoverableTimeout": {
+        "UInt32": 0
+       }
+      },
+      "methods": {
+       "StartDiscovery": {
+        "answer": [],
+        "after_ms": 50
+       },
+       "StopDiscovery": {
+        "answer": []
+       },
+       "RemoveDevice": {
+        "answer": []
+       }
+      }
+     },
+     "org.freedesktop.DBus.Properties": {
+      "methods": {
+       "Set": {
+        "answer": [],
+        "after_ms": 20
+       }
+      }
+     }
+    },
+    "/org/bluez/hci1": {
+     "org.bluez.Adapter1": {
+      "properties": {
+       "Alias": {
+        "Str": "Desk"
+       },
+       "Powered": {
+        "Bool": true
+       },
+       "PowerState": {
+        "Str": "on"
+       },
+       "Discovering": {
+        "Bool": false
+       },
+       "Discoverable": {
+        "Bool": true
+       },
+       "DiscoverableTimeout": {
+        "UInt32": 0
+       }
+      },
+      "methods": {
+       "StartDiscovery": {
+        "answer": [],
+        "after_ms": 50
+       },
+       "StopDiscovery": {
+        "answer": []
+       }
+      }
+     },
+     "org.freedesktop.DBus.Properties": {
+      "methods": {
+       "Set": {
+        "answer": [],
+        "after_ms": 20
+       }
+      }
+     }
+    },
+    "/org/bluez/hci0/dev_AA": {
+     "org.bluez.Device1": {
+      "properties": {
+       "Address": {
+        "Str": "00:11:22:33:44:55"
+       },
+       "Alias": {
+        "Str": "Keyboard"
+       },
+       "Icon": {
+        "Str": "input-keyboard"
+       },
+       "Paired": {
+        "Bool": true
+       },
+       "Connected": {
+        "Bool": true
+       },
+       "Trusted": {
+        "Bool": false
+       },
+       "Blocked": {
+        "Bool": false
+       }
+      },
+      "methods": {
+       "Disconnect": {
+        "answer": [],
+        "after_ms": 20
+       },
+       "Connect": {
+        "answer": [],
+        "after_ms": 20
+       }
+      }
+     },
+     "org.bluez.Battery1": {
+      "properties": {
+       "Percentage": {
+        "Byte": 80
+       }
+      }
+     },
+     "org.freedesktop.DBus.Properties": {
+      "methods": {
+       "Set": {
+        "answer": [],
+        "after_ms": 20
+       }
+      }
+     }
+    },
+    "/org/bluez/hci0/dev_BB": {
+     "org.bluez.Device1": {
+      "properties": {
+       "Address": {
+        "Str": "00:11:22:33:44:77"
+       },
+       "Alias": {
+        "Str": "Phone"
+       },
+       "Name": {
+        "Str": "Phone"
+       },
+       "Icon": {
+        "Str": "phone"
+       },
+       "Paired": {
+        "Bool": false
+       },
+       "Connected": {
+        "Bool": false
+       },
+       "Trusted": {
+        "Bool": false
+       },
+       "Blocked": {
+        "Bool": false
+       },
+       "RSSI": {
+        "Int16": -62
+       }
+      },
+      "methods": {
+       "Connect": {
+        "answer": [],
+        "after_ms": 200
+       }
+      }
+     },
+     "org.freedesktop.DBus.Properties": {
+      "methods": {
+       "Set": {
+        "answer": [],
+        "after_ms": 20
+       }
+      }
+     }
+    },
+    "/org/bluez/hci0/dev_CC": {
+     "org.bluez.Device1": {
+      "properties": {
+       "Address": {
+        "Str": "00:11:22:33:44:88"
+       },
+       "Alias": {
+        "Str": "Speaker"
+       },
+       "Name": {
+        "Str": "Speaker"
+       },
+       "Icon": {
+        "Str": "audio-card"
+       },
+       "Paired": {
+        "Bool": false
+       },
+       "Connected": {
+        "Bool": false
+       },
+       "Trusted": {
+        "Bool": false
+       },
+       "Blocked": {
+        "Bool": true
+       }
+      },
+      "methods": {}
+     },
+     "org.freedesktop.DBus.Properties": {
+      "methods": {
+       "Set": {
+        "answer": [],
+        "after_ms": 20
+       }
+      }
+     }
+    },
+    "/org/bluez/hci1/dev_HH": {
+     "org.bluez.Device1": {
+      "properties": {
+       "Address": {
+        "Str": "00:11:22:33:44:66"
+       },
+       "Alias": {
+        "Str": "Headset"
+       },
+       "Icon": {
+        "Str": "audio-headset"
+       },
+       "Paired": {
+        "Bool": true
+       },
+       "Connected": {
+        "Bool": false
+       },
+       "Trusted": {
+        "Bool": true
+       },
+       "Blocked": {
+        "Bool": false
+       }
+      },
+      "methods": {
+       "Connect": {
+        "answer": [],
+        "after_ms": 20
+       },
+       "Disconnect": {
+        "answer": [],
+        "after_ms": 20
+       }
+      }
+     },
+     "org.freedesktop.DBus.Properties": {
+      "methods": {
+       "Set": {
+        "answer": [],
+        "after_ms": 20
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ "events": [
+  {
+   "after_ms": 9000,
+   "signal": {
+    "service": "org.bluez",
+    "path": "/",
+    "interface": "org.freedesktop.DBus.ObjectManager",
+    "name": "InterfacesRemoved",
+    "args": [
+     {
+      "Path": "/org/bluez/hci0/dev_CC"
+     },
+     {
+      "Array": [
+       "s",
+       [
+        {
+         "Str": "org.bluez.Device1"
+        }
+       ]
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "after_ms": 30000,
+   "signal": {
+    "service": "org.bluez",
+    "path": "/",
+    "interface": "org.freedesktop.DBus.ObjectManager",
+    "name": "InterfacesAdded",
+    "args": [
+     {
+      "Path": "/org/bluez/hci0/dev_CC"
+     },
+     {
+      "Dict": [
+       "s",
+       "a{sv}",
+       [
+        [
+         {
+          "Str": "org.bluez.Device1"
+         },
+         {
+          "Dict": [
+           "s",
+           "v",
+           []
+          ]
+         }
+        ]
+       ]
+      ]
+     }
+    ]
+   }
+  }
+ ]
+}

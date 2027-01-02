@@ -1,0 +1,64 @@
+import "kachel/shell"
+import "kachel/calls"
+
+-- A shell that offers functions to other programs (ADR 0111): every parameter type, a sign, a Result, no result, a state
+-- change that the bar shows after a call, a panic, and a good call after the panic.
+state total = 0
+
+-- Adds its arguments to `total` and answers the new total.
+fn sum(a: int, b: int): int
+  total += a + b
+  total
+end
+
+fn greet(who: string): string
+  "hi {who}"
+end
+
+fn scale(x: float, double: bool): float
+  if double then x * 2.0 else x end
+end
+
+fn check(n: int): Result[int, string]
+  if n > 0 then Ok(n) else Err("not positive") end
+end
+
+fn reset()
+  total = 0
+end
+
+fn divide(n: int): int
+  10 / n
+end
+
+component Bar()
+  Text { id = "total", text = "total {total}" }
+end
+
+-- A function made at run time: it is not a named function of the program, so its parameter has no name in `call.list`.
+fn pick()
+  fn(count: int) count end
+end
+
+-- Float results that are not finite: `json.encode` writes them as null, so the caller sees a null result.
+fn not_a_number(): float
+  0.0 / 0.0
+end
+
+fn overflow(): float
+  1.0 / 0.0
+end
+
+pub fn main()
+  calls.offer("kachel", "sum", sum)
+  calls.offer("kachel", "greet", greet)
+  calls.offer("kachel", "scale", scale)
+  calls.offer("kachel", "check", check)
+  calls.offer("kachel", "reset", reset)
+  calls.offer("kachel", "divide", divide)
+  calls.offer("kachel", "echo", fn(s: string) s end)
+  calls.offer("kachel", "made", pick())
+  calls.offer("kachel", "nan", not_a_number)
+  calls.offer("kachel", "overflow", overflow)
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 40px}, Bar {})
+end

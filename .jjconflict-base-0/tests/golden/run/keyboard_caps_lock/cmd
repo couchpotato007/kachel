@@ -1,0 +1,1 @@
+run --fake keyboard=keyboard.json main.kl

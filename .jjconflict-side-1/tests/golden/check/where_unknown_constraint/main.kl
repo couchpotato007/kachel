@@ -1,0 +1,7 @@
+fn show_all(a: a): string where printable a
+  show(a)
+end
+
+pub fn main()
+  print(show_all(1))
+end

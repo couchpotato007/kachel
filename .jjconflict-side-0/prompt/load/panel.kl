@@ -1,0 +1,377 @@
+--- The content of the load panel: the graphs of the processor, the memory, the graphics card and the traffic, with their
+--- values and their last minute; below them one line each for the temperatures, the fans and the disks; then the processes,
+--- searched and sorted, with their cursor, and the question that ends one. The panel's keys are in `state.kl`; its entry is in
+--- `panels/load.kl`.
+
+import "kachel/system"
+import "parts"
+import "std/array"
+import "std/math"
+import "std/option"
+import "std/str"
+import "theme"
+
+--- The width of the content of the panel: the panel less its padding on both sides.
+fn inner_w(): float
+  float(theme.sizes.load_panel_w) - 2.0 * float(theme.sizes.frame_pad)
+end
+
+--- The height of the content: the panel less its padding on top and at the bottom. The content is as high as that, so that
+--- the list takes the height that is left and the panel does not scroll.
+fn inner_h(): float
+  float(theme.sizes.load_panel_h) - 2.0 * float(theme.sizes.frame_pad)
+end
+
+--- The width of a graph: two in a row, with the gap between them.
+fn cell_w(): float
+  (inner_w() - float(theme.sizes.load_cell_gap)) / 2.0
+end
+
+--- The width of one column of a graph: the graph's width split over the samples, with the line between them.
+fn column_w(): float
+  (cell_w() - float(theme.sizes.frame_line) * float(history_len - 1)) / float(history_len)
+end
+
+--- The height of the column of the sample `i` of `series` (the last sample is the rightmost column), as a share of `top`.
+fn height_of(series: [float], i: int, top: float): Length
+  let at = i - (history_len - len(series))
+  if at < 0 then 0px else px(math.clamp(series[at] / top, 0.0, 1.0) * float(theme.sizes.load_graph_h)) end
+end
+
+--- The top of the traffic graphs: the largest rate of the last minute, at least one kilobyte a second.
+fn traffic_top(): float
+  max(1000.0, array.fold(array.concat(hist.down, hist.up), 0.0, fn(m, v) max(m, v) end))
+end
+
+--- A graph of `series`, each sample one column that fills up from the bottom; `top` is the value of a full column. A thin base
+--- line in the idle colour lies under it over the whole width, so that an empty graph reads as one.
+component Graph({id, series, top, tone})
+  Box {
+    id = id,
+    width = px(cell_w()), height = theme.sizes.load_graph_h,
+    Box { id = "{id}-base", place = BottomLeft, width = px(cell_w()), height = theme.sizes.frame_line, paint = [Fill(theme.colors.idle)] },
+    Row {
+      width = px(cell_w()), height = theme.sizes.load_graph_h,
+      align = End, gap = theme.sizes.frame_line,
+      for i in range(0, history_len) key i do
+        Box { width = px(column_w()), height = height_of(series, i, top), paint = [Fill(tone)] },
+      end,
+    },
+  }
+end
+
+--- A graph with its name at the left and its value at the right.
+component Cell({id, name, value, body})
+  Column {
+    id = id,
+    width = px(cell_w()),
+    gap = theme.sizes.key_inner,
+    Row {
+      width = px(cell_w()),
+      Text { id = "{id}-name", text = name, color = theme.colors.dim, grow = 1, shrink = 1, min_width = 0px },
+      Text { id = "{id}-value", text = value, shrink = 0 },
+    },
+    body,
+  }
+end
+
+--- The graphs that the machine has: the processor and the memory always, the graphics card when it reports a load, and the
+--- traffic when a network adapter is there.
+component Graphs({cpu, mem, cards, traffic})
+  Row {
+    id = "load-graphs",
+    wrap = true, gap = theme.sizes.load_cell_gap, width = px(inner_w()),
+    Cell {
+      id = "load-cpu", name = "processor", value = percent(option.unwrap_or(option.map(cpu, fn(c) c.load end), 0.0)),
+      body = Graph { id = "load-cpu-graph", series = hist.cpu, top = 1.0, tone = theme.colors.accent },
+    },
+    Cell {
+      id = "load-memory", name = "memory",
+      value = option.unwrap_or(option.map(mem, fn(m) bytes_text(float(m.used)) end), ""),
+      body = Graph { id = "load-memory-graph", series = hist.memory, top = 1.0, tone = theme.colors.accent },
+    },
+    if option.is_some(first_card(cards)) then
+      Cell {
+        id = "load-gpu", name = option.unwrap_or(option.map(first_card(cards), fn(g) g.name end), ""),
+        value = option.unwrap_or(option.map(first_card(cards), fn(g) percent(option.unwrap_or(g.load, 0.0)) end), ""),
+        body = Graph { id = "load-gpu-graph", series = hist.gpu, top = 1.0, tone = theme.colors.accent },
+      }
+    end,
+    if len(traffic) > 0 then
+      Cell {
+        id = "load-traffic", name = "traffic",
+        value = "↓ {rate_text(last_of(hist.down))} ↑ {rate_text(last_of(hist.up))}",
+        body = Box {
+          width = px(cell_w()), height = theme.sizes.load_graph_h,
+          if traffic_up_larger() then
+            Box {
+              Layer { id = "load-up", graph = Graph { id = "load-up-graph", series = hist.up, top = traffic_top(), tone = theme.colors.dim } },
+              Layer { id = "load-down", graph = Graph { id = "load-down-graph", series = hist.down, top = traffic_top(), tone = theme.colors.accent } },
+            }
+          else
+            Box {
+              Layer { id = "load-down", graph = Graph { id = "load-down-graph", series = hist.down, top = traffic_top(), tone = theme.colors.accent } },
+              Layer { id = "load-up", graph = Graph { id = "load-up-graph", series = hist.up, top = traffic_top(), tone = theme.colors.dim } },
+            }
+          end,
+        },
+      }
+    end,
+  }
+end
+
+--- The first graphics card that reports a load.
+fn first_card(cards: [system.Graphics]): Option[system.Graphics]
+  array.find(cards, fn(g) option.is_some(g.load) end)
+end
+
+--- The last sample of a history, 0 before the first one.
+fn last_of(series: [float]): float
+  option.unwrap_or(array.last(series), 0.0)
+end
+
+--- A temperature in whole degrees.
+fn degrees(c: float): string
+  "{int(c + 0.5)} °C"
+end
+
+--- One dim line of the sensors: the warmest three, or all of them when `f` shows more.
+component Temperatures({temps})
+  Column {
+    id = "load-temps", gap = theme.sizes.key_inner, width = px(inner_w()),
+    for t in hottest(temps, if more then len(temps) else 3 end) key t.name do
+      Row {
+        width = px(inner_w()),
+        Text { text = t.name, color = theme.colors.dim, grow = 1, shrink = 1, min_width = 0px },
+        Text { text = degrees(t.celsius), color = theme.colors.dim, shrink = 0 },
+      },
+    end,
+  }
+end
+
+--- The fans, dim: their speeds in one line, or one line each when `f` shows more.
+component Fans({fans})
+  if more then
+    Column {
+      id = "load-fans-list", gap = theme.sizes.key_inner, width = px(inner_w()),
+      for f in fans key f.name do
+        Text { text = "{f.name} {f.rpm} rpm", color = theme.colors.dim, min_width = 0px, shrink = 1 },
+      end,
+    }
+  else
+    Text {
+      id = "load-fans", width = px(inner_w()),
+      text = str.join(array.map(fans, fn(f) "{f.name} {f.rpm} rpm" end), " · "),
+      color = theme.colors.dim,
+    }
+  end
+end
+
+--- A graph laid over the others in the same place: a layer takes no room of its own, and the later layer is drawn in front.
+component Layer({id, graph})
+  Box { id = id, place = TopLeft, graph }
+end
+
+--- Whether the upload is the larger of the two traffic graphs: the smaller one is then drawn in front of the larger one.
+fn traffic_up_larger(): bool
+  array.fold(hist.up, 0.0, fn(m, v) max(m, v) end) > array.fold(hist.down, 0.0, fn(m, v) max(m, v) end)
+end
+
+--- The share of a disk that is used, from 0 to 1.
+fn disk_share(d: system.Disk): float
+  math.clamp(float(d.used) / float(max(d.total, 1)), 0.0, 1.0)
+end
+
+--- One disk: its mount point, its used space of the total in a column of its own, and its level on a track that every disk
+--- shares, so that the levels can be compared.
+component Disk({i, d})
+  Row {
+    id = "load-disk-{i}", width = px(inner_w()), gap = theme.sizes.key_inner, align = Center,
+    Text { id = "load-disk-{i}-path", text = d.path, color = theme.colors.dim, grow = 1, shrink = 1, min_width = 0px },
+    Row {
+      width = theme.sizes.load_used_w, justify = End, shrink = 0,
+      Text { id = "load-disk-{i}-used", text = "{bytes_text(float(d.used))} of {bytes_text(float(d.total))}", color = theme.colors.dim, shrink = 0 },
+    },
+    Box {
+      id = "load-disk-{i}-track", width = theme.sizes.load_track_w, height = theme.sizes.load_bar, shrink = 0,
+      radius = px(float(theme.sizes.load_bar) / 2.0), paint = [Fill(theme.colors.idle)],
+      Box {
+        id = "load-disk-{i}-fill", width = px(float(theme.sizes.load_track_w) * disk_share(d)), height = theme.sizes.load_bar,
+        radius = px(float(theme.sizes.load_bar) / 2.0), paint = [Fill(theme.colors.accent)],
+      },
+    },
+  }
+end
+
+--- The column heads of the list: the name, the processor and the memory, each one sorts by itself. The heads stand in the
+--- same boxes as the values of the rows, so that their right edges are the same.
+component Head({order})
+  Row {
+    id = "load-head", width = px(inner_w()), height = theme.sizes.load_head, align = Center, gap = theme.sizes.key_inner,
+    padding_x = theme.sizes.key_inner,
+    Box { width = theme.sizes.dot },
+    Text {
+      id = "load-head-name", text = "process", grow = 1, shrink = 1, min_width = 0px,
+      color = if order == ByName then theme.colors.accent else theme.colors.dim end,
+      on_click = fn() sort_by(ByName) end,
+    },
+    Row {
+      width = theme.sizes.load_col_cpu, justify = End, shrink = 0,
+      Text {
+        id = "load-head-cpu", text = "cpu", shrink = 0,
+        color = if order == ByCpu then theme.colors.accent else theme.colors.dim end,
+        on_click = fn() sort_by(ByCpu) end,
+      },
+    },
+    Row {
+      width = theme.sizes.load_col_mem, justify = End, shrink = 0,
+      Text {
+        id = "load-head-memory", text = "memory", shrink = 0,
+        color = if order == ByMemory then theme.colors.accent else theme.colors.dim end,
+        on_click = fn() sort_by(ByMemory) end,
+      },
+    },
+  }
+end
+
+--- The height of the pill of the cursor: a row less its inset on both sides.
+fn row_inner_h(): float
+  float(theme.sizes.load_row) - 2.0 * float(theme.sizes.cursor_inset)
+end
+
+--- One process of the list: its name, and its processor and memory in their columns, aligned to the right as the heads are. A
+--- refusal of the system is told in place of the columns, and a process that got a stop says so after its name.
+component Process({i, p, cursor_here})
+  Row {
+    id = "load-process-{i}",
+    in_view = cursor_here,
+    width = px(inner_w()), height = theme.sizes.load_row, align = Center, gap = theme.sizes.key_inner,
+    padding_x = theme.sizes.key_inner, radius = theme.sizes.row_radius,
+    on_click = fn() ask_row(i) end,
+    Box {
+      width = theme.sizes.dot, height = theme.sizes.dot, radius = theme.sizes.dot_radius,
+      paint = [Fill(if cursor_here then theme.colors.accent else theme.colors.line end)] ~ theme.motions.colour,
+    },
+    Row {
+      grow = 1, shrink = 1, min_width = 0px, gap = theme.sizes.key_inner, align = Center,
+      Text {
+        id = "load-process-{i}-name", text = p.name, color = theme.colors.text,
+        grow = 1, shrink = 1, min_width = 0px,
+      },
+      if stopped == Some(p.id) then
+        Text { id = "load-process-{i}-stopped", text = "stop sent", color = theme.colors.dim, shrink = 0 }
+      end,
+    },
+    if told_for(p.id) then
+      Text {
+        id = "load-process-{i}-told", text = option.unwrap_or(option.map(told, fn(t) t.text end), ""),
+        color = theme.colors.warn, shrink = 1, min_width = 0px, grow = 1,
+      }
+    else
+      Row {
+        gap = theme.sizes.key_inner,
+        Row {
+          width = theme.sizes.load_col_cpu, justify = End, shrink = 0,
+          Text { id = "load-process-{i}-cpu", text = percent(p.cpu), color = theme.colors.dim, shrink = 0 },
+        },
+        Row {
+          width = theme.sizes.load_col_mem, justify = End, shrink = 0,
+          Text { id = "load-process-{i}-memory", text = bytes_text(float(p.memory)), color = theme.colors.dim, shrink = 0 },
+        },
+      }
+    end,
+  }
+end
+
+--- The question that ends a process: its name, and three buttons, end (stop), force and keep; the focus starts on keep, or on
+--- force after a stop that the process did not take.
+component Ask({a})
+  Column {
+    id = "load-ask", gap = theme.sizes.frame_gap,
+    Text { id = "load-ask-question", text = "end {a.name}?", weight = theme.title_weight, min_width = 0px, shrink = 1 },
+    Row {
+      gap = theme.sizes.button_gap,
+      parts.Button { id = "load-ask-0", text = "end", current = a.at == 0, on_click = fn() press(0) end },
+      parts.Button { id = "load-ask-1", text = "force", current = a.at == 1, on_click = fn() press(1) end },
+      parts.Button { id = "load-ask-2", text = "keep", current = a.at == 2, on_click = fn() press(2) end },
+    },
+  }
+end
+
+--- The content of the panel: the search when it is open, the graphs, the sensors, the disks, the head and the list of the
+--- processes (which takes the height that is left), and the question.
+pub component Body()
+  derived cpu = system.cpu(theme.load_graph_tick)
+  derived mem = system.memory(theme.load_graph_tick)
+  derived cards = system.graphics(theme.load_graph_tick)
+  derived traffic = system.traffic(theme.load_graph_tick)
+  derived temps = system.temperatures(theme.load_graph_tick)
+  derived fans = system.fans(theme.load_graph_tick)
+  derived disks = system.disks(theme.load_disk_tick)
+  match mem
+    Some(_) => Shown { cpu = cpu, mem = mem, cards = cards, traffic = traffic, temps = temps, fans = fans, disks = disks }
+    None => Text { id = "load-no-reading", text = "no system reading", color = theme.colors.dim }
+  end
+end
+
+--- The readings of the panel, when the system gives its memory: the graphs, the sensors, the disks and the processes.
+component Shown({cpu, mem, cards, traffic, temps, fans, disks})
+  Column {
+    id = "load-panel",
+    width = px(inner_w()), height = px(inner_h()), min_height = 0px,
+    gap = theme.sizes.frame_gap, align = Stretch,
+    if searching then
+      parts.Field {
+        id = "load-search", text = query, placeholder = "search", autofocus = true,
+        on_change = fn(t) query = t end,
+      },
+    end,
+    Graphs { cpu = cpu, mem = mem, cards = cards, traffic = traffic },
+    if len(temps) > 0 then Temperatures { temps = temps } end,
+    if len(fans) > 0 then Fans { fans = fans } end,
+    for (i, d) in array.enumerate(disks) key d.path do
+      Disk { i = i, d = d },
+    end,
+    if len(temps) > 0 or len(fans) > 0 then
+      Row {
+        gap = theme.sizes.key_inner,
+        Text {
+          id = "load-more", text = if more then "less" else "more" end, color = theme.colors.dim,
+          on_click = fn() more = not more end,
+        },
+      },
+    end,
+    Head { order = order },
+    if len(shown) == 0 then
+      Text { id = "load-no-processes", text = if query == "" then "no processes" else "no process matches" end, color = theme.colors.dim }
+    else
+      Scroll {
+        id = "load-list", grow = 1, shrink = 1, min_height = 0px,
+        Column {
+          align = Stretch,
+          Box {
+            id = "load-cursor",
+            height = px(row_inner_h()), radius = theme.sizes.row_radius,
+            translate_y = px(float(theme.sizes.load_row) * float(max(cursor_at, 0)) + float(theme.sizes.cursor_inset)) ~ theme.motions.cursor,
+            opacity = if cursor_at < 0 then 0.0 else 1.0 end ~ theme.motions.colour,
+            paint = [Fill(theme.colors.raised)] ~ theme.motions.colour,
+          },
+          Column {
+            align = Stretch,
+            margin_top = px(-row_inner_h()),
+            for (i, p) in array.enumerate(shown) key p.id.pid do
+              Process { i = i, p = p, cursor_here = cursor_at == i },
+            end,
+          },
+        },
+      }
+    end,
+    match asking
+      Some(a) => Ask { a = a }
+      None => Box {}
+    end,
+    if told_unlisted() then
+      Text { id = "load-told", text = told_text(), color = theme.colors.warn }
+    end,
+  }
+end

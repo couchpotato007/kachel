@@ -1,0 +1,159 @@
+--- The slots of the bar: where each shown module of the arrangement stands on a bar `width` wide, and the width of each. The
+--- arrangement and the table are in `arrange`; this file knows what the bar measures: the marks of the workspaces and the
+--- tray's row. The title takes the room that is left and shrinks first; then the modules of the centre group are left out.
+--- The program measures no text: the title's room is the bar's room less the widths that the table and the marks give.
+
+import "arrange"
+import "kachel/niri"
+import "panels"
+import "tray"
+import "std/array"
+import "std/math"
+import "theme"
+
+--- A slot of the bar: a shown module, its left edge and its width, in logical pixels from the left of the bar.
+pub type Slot = {name: string, x: float, w: float}
+
+--- An item of a group while the bar is laid out: its group and its width (the title's is set last).
+type Item = {name: string, group: string, w: float}
+
+--- Whether the module `name` is shown on `output`: a workspace module needs a workspace on the monitor, the others their
+--- hardware or service (`arrange.missing`). Only a module that the arrangement places is asked, so its readers run only then.
+pub fn present(name: string, output: string): bool
+  if name == "workspaces" then
+    len(on_output(niri.workspaces, output)) > 0
+  else
+    arrange.missing(name) == ""
+  end
+end
+
+--- The width of the marks of the workspaces on `output`: a narrow mark for each idle one, the wide one for the active one,
+--- and the gap between them.
+fn marks_width(output: string): float
+  let ws = on_output(niri.workspaces, output)
+  let n = float(len(ws))
+  let active = float(len(array.filter(ws, fn(w) w.is_active end)))
+  if len(ws) == 0 then
+    0.0
+  else
+    (n - active) * float(theme.sizes.mark) + active * float(theme.sizes.mark_wide) + (n - 1.0) * float(theme.sizes.mark_gap)
+  end
+end
+
+--- The width of the module `name` in the table, 0 for one that is not there.
+pub fn width_of(name: string): Length
+  match arrange.module_of(name)
+    Some(m) => m.width
+    None => 0px
+  end
+end
+
+--- The width of a module on `output` now: the table's, or for the marks and the tray what they show.
+fn width_now(name: string, output: string): float
+  match name
+    "workspaces" => marks_width(output)
+    "tray" => float(tray.width(tray.count()))
+    _ => match arrange.module_of(name)
+      Some(m) => float(m.width)
+      None => 0.0
+    end
+  end
+end
+
+--- The gap between two modules of a group, and the count of gaps a group of `n` modules has.
+fn gaps_of(n: int): int
+  max(n - 1, 0)
+end
+
+--- The room that is left for the title and the gaps: the bar's inner width less the widths of the items and their gaps.
+fn room_of(items: [Item], inner: float): float
+  let n_left = len(array.filter(items, fn(i) i.group == "left" end))
+  let n_centre = len(array.filter(items, fn(i) i.group == "centre" end))
+  let n_right = len(array.filter(items, fn(i) i.group == "right" end))
+  let gaps = gaps_of(n_left) + gaps_of(n_centre) + gaps_of(n_right)
+  inner - array.fold(items, 0.0, fn(acc, i) acc + i.w end) - float(theme.sizes.bar_gap) * float(gaps)
+end
+
+--- The items without the last one of the centre group, for as long as the room is negative: the centre goes before the title
+--- has room, so a narrow bar shows the title first. Nothing is left out when the centre is empty.
+fn fit(items: [Item], inner: float): [Item]
+  if room_of(items, inner) >= 0.0 then
+    items
+  else
+    let found = array.fold(items, {at = 0, last = -1}, fn(acc, it)
+      {at = acc.at + 1, last = if it.group == "centre" then acc.at else acc.last end}
+    end)
+    if found.last < 0 then items else fit(array.remove(items, found.last), inner) end
+  end
+end
+
+--- The slots of a group, one after the other from `x`, with the gap of the bar between them.
+fn lay(items: [Item], x: float): [Slot]
+  match array.first(items)
+    Some(i) => array.concat([{name = i.name, x = x, w = i.w}], lay(array.drop(items, 1), x + i.w + float(theme.sizes.bar_gap)))
+    None => []
+  end
+end
+
+--- The width of a group with its gaps: 0 for an empty group.
+fn natural(items: [Item]): float
+  if len(items) == 0 then
+    0.0
+  else
+    array.fold(items, 0.0, fn(acc, i) acc + i.w end) + float(theme.sizes.bar_gap) * float(len(items) - 1)
+  end
+end
+
+--- The slots of the shown modules of the arrangement `layout` on `output`, a bar `width` wide. The left group starts at the
+--- left padding, the right group ends at the right padding, and the centre group lies in the room between them.
+pub fn place(layout: [arrange.Placed], output: string, width: float): [Slot]
+  let pad = float(theme.sizes.bar_pad)
+  let inner = width - 2.0 * pad
+  let shown = array.filter(layout, fn(p) p.group != "off" and present(p.name, output) end)
+  let items = array.map(shown, fn(p) {name = p.name, group = p.group, w = if p.name == "title" then 0.0 else width_now(p.name, output) end} end)
+  let kept = fit(items, inner)
+  let title = clamp_title(room_of(kept, inner))
+  let final = array.map(kept, fn(i) if i.name == "title" then {name = i.name, group = i.group, w = title} else i end end)
+  let left = array.filter(final, fn(i) i.group == "left" end)
+  let centre = array.filter(final, fn(i) i.group == "centre" end)
+  let right = array.filter(final, fn(i) i.group == "right" end)
+  let free = inner - natural(left) - natural(centre) - natural(right)
+  array.concat(
+    lay(left, pad),
+    array.concat(
+      lay(centre, pad + natural(left) + free / 2.0),
+      lay(right, width - pad - natural(right)),
+    ),
+  )
+end
+
+--- The width of the title: the room that is left, at most the title's width, and none below 0.
+fn clamp_title(room: float): float
+  math.clamp(room, 0.0, float(theme.sizes.title_max))
+end
+
+--- The horizontal centre of the panel `panel` on a bar of `output` `width` wide: the centre of its module's slot, or for the
+--- tray's menu the centre of the item's cell in the tray. 0 when the module is not shown.
+pub fn centre_of(output: string, panel: string, width: float): float
+  let group = arrange.module_of_panel(panel)
+  match array.find(place(arrange.layout, output, width), fn(s) s.name == group end)
+    Some(s) => if panel == "tray-menu" then s.x + tray.cell_centre(max(tray.cell_of(panels.menu_item), 0)) else s.x + s.w / 2.0 end
+    None => 0.0
+  end
+end
+
+test "the title takes the room that is left, at most its width, and the right group ends at the right padding"
+  let layout = [{name = "prompt", group = "left"}, {name = "title", group = "left"}, {name = "clock", group = "right"}]
+  let slots = place(layout, "DP-1", 1920.0)
+  assert(array.find(slots, fn(s) s.name == "title" end) == Some({name = "title", x = 56.0, w = 420.0}))
+  assert(array.find(slots, fn(s) s.name == "clock" end) == Some({name = "clock", x = 1842.0, w = 64.0}))
+end
+
+test "a narrow bar shrinks the title first, and keeps the centre group until the title has no room"
+  let layout = [{name = "prompt", group = "left"}, {name = "title", group = "left"}, {name = "clock", group = "right"}]
+  assert(array.find(place(layout, "DP-1", 300.0), fn(s) s.name == "title" end) == Some({name = "title", x = 56.0, w = 166.0}))
+  let with_centre = [{name = "prompt", group = "left"}, {name = "title", group = "left"}, {name = "control", group = "centre"}, {name = "clock", group = "right"}]
+  assert(array.any(place(with_centre, "DP-1", 200.0), fn(s) s.name == "control" end))
+  assert(array.any(place(with_centre, "DP-1", 150.0), fn(s) s.name == "control" end) == false)
+  assert(array.find(place(with_centre, "DP-1", 150.0), fn(s) s.name == "title" end) == Some({name = "title", x = 56.0, w = 16.0}))
+end

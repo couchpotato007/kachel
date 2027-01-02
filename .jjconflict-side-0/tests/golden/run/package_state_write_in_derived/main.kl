@@ -1,0 +1,9 @@
+-- Package state written while a derived value of the same package is computed: the write fails at run time with E0510,
+-- and the trace shows the function, the closure and the derived value.
+state n = 0
+fn bump() n += 1 n end
+derived m = bump()
+
+pub fn main()
+  print(m)
+end

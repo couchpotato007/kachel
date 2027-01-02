@@ -1,0 +1,1 @@
+run --fake fs=disk main.kl

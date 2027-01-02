@@ -1,0 +1,21 @@
+E0517: calls.offer has a target or a name that is not a name
+
+The target and the name of an offer are words that other programs type in a shell: they must not be empty, must not
+contain white space and must not start with `-`, which a command line reads as an option (ADR 0111). The call panics
+where it is called.
+
+Wrong: the name has a space in it.
+
+    import "kachel/calls"
+
+    pub fn main()
+      calls.offer("kachel", "say hello", fn() print("hello") end)
+    end
+
+Corrected: write the name as one word.
+
+    import "kachel/calls"
+
+    pub fn main()
+      calls.offer("kachel", "say-hello", fn() print("hello") end)
+    end

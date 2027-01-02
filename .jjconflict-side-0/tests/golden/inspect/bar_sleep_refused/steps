@@ -1,0 +1,9 @@
+ready: inspect --socket {socket} --json wait
+c0: inspect --socket {socket} clock.advance by=300
+notified: inspect --socket {socket} --json fake.log service=dbus match=Notify
+c1: inspect --socket {socket} clock.advance by=1100
+lock: inspect --socket {socket} --json fake.log service=niri
+c2: inspect --socket {socket} clock.advance by=4500
+asked: inspect --socket {socket} --json fake.log service=dbus match=Inhibit
+no_hold: inspect --socket {socket} --json fake.log service=dbus match=DbusHoldFd
+woke: inspect --socket {socket} --json fake.log service=dbus match=Notify

@@ -1,0 +1,7 @@
+pub fn area(): int
+  1
+end
+
+fn helper(): int
+  2
+end

@@ -1,0 +1,115 @@
+# The history of the sample bar (#270, examples/bar/history.kl). The bell has a dot while there is news (a notification that
+# came after the last look); the toasts of the output and the history share its corner, so the history replaces them.
+# Numbers: the entry is 65 px high (10 px padding, the app name 14, the title 16, a text line 15), one more line 15 px more,
+# buttons 28 px more; the list is 480 px high (its `max_height`) and starts at y 80 of the panel, in the card of 380 px.
+
+# At the start there is no news: no dot on the bell.
+step:start #bell-dot . = absent
+
+# 1100 ms: notification 1 (mail) is shown and the bell has a dot.
+step:t1 #bell-dot bounds.w = 6
+step:t1_panel #toast-1 bounds.h = 80
+step:t1_panel #toast-title-1 props.text = "Hello"
+
+# 3100 ms: the bell opens the history of DP-1 (panel-2): the toasts are gone, and the dot is gone on both bells, since
+# the history was seen (the dot is one flag for all outputs).
+step:t_open_names . surfaces.panel-1 = absent
+step:t_open_names . surfaces.panel-2.parent = "bar-DP-1"
+step:t_open_bar #bell-dot . = absent
+step:t_open_hdmi #bell-dot . = absent
+# Newest first: 10 is at the top (80 px, two text lines), then 9, 8 and so on; the critical 2 (108 px) has its buttons.
+step:t_open #history-list bounds.h = 480
+step:t_open #history-list bounds.y = 80
+step:t_open #entry-10 bounds.y = 80
+step:t_open #entry-9 bounds.y = 166
+step:t_open #entry-2 bounds.h = 108
+step:t_open #entry-3 bounds.h = 93
+# The critical edge is as long as its card, less 8 px at each end, and the age ends before the mark (x 366).
+step:t_open #entry-edge-2 bounds.x = 36
+step:t_open #entry-edge-2 bounds.h = 92
+step:t_open #entry-close-2 bounds.x = 370
+step:t_open #entry-1 bounds.y = 805
+step:t_open #history-empty . = absent
+step:t_open #history-clear bounds.x = 331
+step:t_open #history-dnd bounds.x = 362
+
+# Clicking entry 3 (waiting, with a default action) sends its token and then the action, and the history closes: the
+# toasts come back on DP-1 (panel-3), without the entry 3, and the critical 2 is among them.
+step:t_inv_names . surfaces.panel-2 = absent
+step:t_inv_names . surfaces.panel-3.parent = "bar-DP-1"
+step:t_inv #toast-3 . = absent
+step:t_inv #toast-2 bounds.h = 142
+step:t_inv #toast-2 bounds.y = 88
+
+# The bell opens the history again (panel-4). The list scrolls by 200 px (the scroll offset is kept by the render side).
+step:t_scroll #history-list scroll.offset = 200.0
+step:t_scroll #history-list scroll.visible = 480.0
+
+# The critical entry 2 is dismissed by its mark: at 100 ms its height is half (54 px) and the entry under it has moved up
+# by the same, and at 400 ms it is gone and the entry 1 is at 592.
+step:mid2 #entry-2 bounds.h = 54
+step:mid2 #entry-1 bounds.y = 652
+step:end2 #entry-2 . = absent
+step:end2 #entry-1 bounds.y = 592
+
+# "Do not disturb" is on: the bell has a strike through it. Escape closes the history (the reply says dismissed).
+step:t_dnd #bell-off bounds.w = 28
+step:esc . dismissed = "panel-4"
+step:t_esc . surfaces.panel-4 = absent
+
+# 6000 ms: the critical 12 is a toast on DP-1 (panel-5) with its edge; the quiet 11 is not (the history has it).
+step:t_alarm_names . surfaces.panel-5.parent = "bar-DP-1"
+step:t_alarm #toast-12 bounds.h = 80
+step:t_alarm #toast-11 . = absent
+step:t_quiet #toast-13 . = absent
+step:t_quiet #toast-12 bounds.h = 80
+
+# The history again (panel-6): newest first, the long title is cut to the width of the text column (312 px: the card, its padding and the room of the mark).
+step:t_open3 #entry-13 bounds.y = 80
+step:t_open3 #entry-13 bounds.h = 65
+step:t_open3 #entry-title-13 bounds.w = 312
+step:t_open3 #entry-12 bounds.y = 151
+step:t_open3 #entry-11 bounds.y = 222
+step:t_open3 #entry-1 bounds.y = 805
+
+# An entry whose time ends in the open panel stays where it is: nothing under it moves.
+step:t_ended #entry-4 bounds.h = 65
+step:t_ended #entry-1 bounds.y = 805
+
+# The theme changes while it is open: the title of an entry is in Latte's text (the theme of the bar).
+step:theme_tree #entry-title-12 computed.color = "#4c4f69ff"
+
+# The focus: a Tab from the switch goes to the first entry, and Delete dismisses it (handled by the entry). The next Tab goes
+# on from there, to the entry that moved up, and not to "Clear all" at the start of the panel.
+step:k_tab1 . focused = "0/0/2/0/0/0"
+step:k_del . handled_by = "0/0/2/0/0/0"
+step:k_tab2 . focused = "0/0/2/0/0/0"
+step:t_del #entry-13 . = absent
+
+# The ages come from the minute of the clock (`time.now(60s)`): after 120 s the age of 11 is "1 min", after 60 s more "2 min".
+step:t_ages #entry-age-11 props.text = "1 min"
+step:t_ages2 #entry-age-11 props.text = "2 min"
+
+# Clear all: the history says that there are no notifications. The sender is told of the open ones (reason 2), and of
+# none that had expired (their reason was 1 already).
+step:t_clear #history-empty props.text = "No notifications"
+step:t_clear #entry-12 . = absent
+# "Clear all" is shown only while there is an entry.
+step:t_clear #history-clear . = absent
+
+# The fake log: 13 and 14 are the token and the action of 3 (in this order), and the sender of 3 is told that it closed.
+step:log . [12].DbusEmit.name = "ActivationToken"
+step:log . [13].DbusEmit.name = "ActionInvoked"
+step:log . [13].DbusEmit.args[1].Str = "default"
+step:log . [14].DbusEmit.name = "NotificationClosed"
+step:log . [14].DbusEmit.args[1].UInt32 = 2
+# 2 is closed by its mark (reason 2), 1 at its time (reason 1), 13 by Delete (reason 2).
+step:log . [15].DbusEmit.args[0].UInt32 = 2
+step:log . [18].DbusEmit.args[0].UInt32 = 1
+step:log . [18].DbusEmit.args[1].UInt32 = 1
+step:log . [21].DbusEmit.args[0].UInt32 = 13
+step:log . [21].DbusEmit.args[1].UInt32 = 2
+# Clear all tells the open ones (5 to 10 and 12) with reason 2, and 11 had expired already: no signal for it.
+step:log . [23].DbusEmit.args[0].UInt32 = 5
+step:log . [29].DbusEmit.args[0].UInt32 = 12
+step:log . [29].DbusEmit.args[1].UInt32 = 2

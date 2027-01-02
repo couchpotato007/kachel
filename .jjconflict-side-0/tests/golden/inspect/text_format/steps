@@ -1,0 +1,7 @@
+# One line per match: surface, path and type, then the id and the text where the node has them (the second has no id).
+inspect --socket {socket} find type=Text
+# One line per log entry: the stream and the text.
+inspect --socket {socket} logs
+# One line per action that the program asked of a fake service: here the click focuses a workspace.
+inspect --socket {socket} click surface=bar-DP-1 node=0/0/0
+inspect --socket {socket} fake.log service=niri

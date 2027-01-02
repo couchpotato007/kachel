@@ -1,0 +1,161 @@
+--- The themes of the shell: a table of records, one for each family and mode (`soft` dark and light, and so on). A record
+--- has the 16 terminal colors, the ground (`background`) and the text (`foreground`), and the slot of the 16 that is the
+--- accent. A palette file has the same colors: `kachel call theme palette PATH` takes one (see `README.md`).
+
+import "std/array"
+import "std/option"
+
+--- The colors of a palette: the 16 terminal colors `color0` to `color15`, the ground and the text, and an accent when the
+--- palette names one. A table record has no accent here: its accent is the slot `accent` of its `Theme`.
+pub type Palette = {
+  color0: Color, color1: Color, color2: Color, color3: Color, color4: Color, color5: Color, color6: Color, color7: Color,
+  color8: Color, color9: Color, color10: Color, color11: Color, color12: Color, color13: Color, color14: Color, color15: Color,
+  background: Color, foreground: Color, accent: Option[Color],
+}
+
+--- The four tints of a theme: the raised surface, the line, the dim text and the idle mark. A theme without them (`None`) has
+--- them derived from its ground and text, as `colors_of` says; the soft look gives its own, so that it stays as it was.
+pub type Tints = {raised: Color, line: Color, dim: Color, idle: Color}
+
+--- A theme of the table: its family `name`, whether it is `dark`, the slot of its accent, its tints, and its palette.
+pub type Theme = {name: string, dark: bool, accent: int, tints: Option[Tints], palette: Palette}
+
+--- The 16 colors of a palette, in the order of their numbers.
+pub fn slots(p: Palette): [Color]
+  [
+    p.color0, p.color1, p.color2, p.color3, p.color4, p.color5, p.color6, p.color7,
+    p.color8, p.color9, p.color10, p.color11, p.color12, p.color13, p.color14, p.color15,
+  ]
+end
+
+--- The soft theme, the shell's own, in its two modes: the dark one has the tints of the look as it was.
+let soft_dark: Theme = {name = "soft", dark = true, accent = 11, tints = Some({raised = #332e39, line = #7d6f7c, dim = #9a8d97, idle = #57505c}), palette = {
+  color0 = #332e39, color1 = #d98b7b, color2 = #a3b18a, color3 = #e3c38b, color4 = #8fa5b8, color5 = #c9a0b4,
+  color6 = #9bc0b8, color7 = #9a8d97, color8 = #57505c, color9 = #e8a593, color10 = #b8c49c, color11 = #f2b394,
+  color12 = #a3b8c9, color13 = #d9b4c6, color14 = #b1d2ca, color15 = #ece3dc,
+  background = #221f26, foreground = #ece3dc, accent = None,
+}}
+
+let soft_light: Theme = {name = "soft", dark = false, accent = 9, tints = None, palette = {
+  color0 = #3a333c, color1 = #b4533f, color2 = #6b7d4f, color3 = #a5842f, color4 = #4f6b80, color5 = #8c6378,
+  color6 = #4f8077, color7 = #8a7f88, color8 = #6f6570, color9 = #c9684f, color10 = #84976a, color11 = #bd9a3f,
+  color12 = #6684a0, color13 = #a47a92, color14 = #66998f, color15 = #f6efe7,
+  background = #f6efe7, foreground = #3a333c, accent = None,
+}}
+
+--- Catppuccin: Mocha (dark) and Latte (light). The accent is mauve, in the magenta slot.
+let catppuccin_mocha: Theme = {name = "catppuccin", dark = true, accent = 5, tints = None, palette = {
+  color0 = #45475a, color1 = #f38ba8, color2 = #a6e3a1, color3 = #f9e2af, color4 = #89b4fa, color5 = #cba6f7,
+  color6 = #94e2d5, color7 = #bac2de, color8 = #585b70, color9 = #f38ba8, color10 = #a6e3a1, color11 = #f9e2af,
+  color12 = #89b4fa, color13 = #f5c2e7, color14 = #94e2d5, color15 = #a6adc8,
+  background = #1e1e2e, foreground = #cdd6f4, accent = None,
+}}
+
+let catppuccin_latte: Theme = {name = "catppuccin", dark = false, accent = 5, tints = None, palette = {
+  color0 = #5c5f77, color1 = #d20f39, color2 = #40a02b, color3 = #df8e1d, color4 = #1e66f5, color5 = #8839ef,
+  color6 = #179299, color7 = #acb0be, color8 = #6c6f85, color9 = #d20f39, color10 = #40a02b, color11 = #df8e1d,
+  color12 = #1e66f5, color13 = #ea76cb, color14 = #179299, color15 = #bcc0cc,
+  background = #eff1f5, foreground = #4c4f69, accent = None,
+}}
+
+--- Gruvbox: dark and light, with the bright yellow as accent.
+let gruvbox_dark: Theme = {name = "gruvbox", dark = true, accent = 11, tints = None, palette = {
+  color0 = #282828, color1 = #cc241d, color2 = #98971a, color3 = #d79921, color4 = #458588, color5 = #b16286,
+  color6 = #689d6a, color7 = #a89984, color8 = #928374, color9 = #fb4934, color10 = #b8bb26, color11 = #fabd2f,
+  color12 = #83a598, color13 = #d3869b, color14 = #8ec07c, color15 = #ebdbb2,
+  background = #282828, foreground = #ebdbb2, accent = None,
+}}
+
+let gruvbox_light: Theme = {name = "gruvbox", dark = false, accent = 11, tints = None, palette = {
+  color0 = #282828, color1 = #cc241d, color2 = #98971a, color3 = #d79921, color4 = #458588, color5 = #b16286,
+  color6 = #689d6a, color7 = #7c6f64, color8 = #928374, color9 = #9d0006, color10 = #79740e, color11 = #b57614,
+  color12 = #076678, color13 = #8f3f71, color14 = #427b58, color15 = #3c3836,
+  background = #fbf1c7, foreground = #3c3836, accent = None,
+}}
+
+--- Tokyo Night: night (dark) and day (light), with the blue as accent.
+let tokyo_night: Theme = {name = "tokyo night", dark = true, accent = 4, tints = None, palette = {
+  color0 = #15161e, color1 = #f7768e, color2 = #9ece6a, color3 = #e0af68, color4 = #7aa2f7, color5 = #bb9af7,
+  color6 = #7dcfff, color7 = #a9b1d6, color8 = #414868, color9 = #f7768e, color10 = #9ece6a, color11 = #e0af68,
+  color12 = #7aa2f7, color13 = #bb9af7, color14 = #7dcfff, color15 = #c0caf5,
+  background = #1a1b26, foreground = #c0caf5, accent = None,
+}}
+
+let tokyo_day: Theme = {name = "tokyo night", dark = false, accent = 4, tints = None, palette = {
+  color0 = #e9e9ed, color1 = #f52a65, color2 = #587539, color3 = #8c6c3e, color4 = #2e7de9, color5 = #9854f1,
+  color6 = #007197, color7 = #6172b0, color8 = #a1a6c5, color9 = #f52a65, color10 = #587539, color11 = #8c6c3e,
+  color12 = #2e7de9, color13 = #9854f1, color14 = #007197, color15 = #3760bf,
+  background = #e1e2e7, foreground = #3760bf, accent = None,
+}}
+
+--- Nord: dark only, so a light choice keeps these colors (the page says so). The accent is nord8.
+let nord: Theme = {name = "nord", dark = true, accent = 6, tints = None, palette = {
+  color0 = #3b4252, color1 = #bf616a, color2 = #a3be8c, color3 = #ebcb8b, color4 = #81a1c1, color5 = #b48ead,
+  color6 = #88c0d0, color7 = #e5e9f0, color8 = #4c566a, color9 = #bf616a, color10 = #a3be8c, color11 = #ebcb8b,
+  color12 = #81a1c1, color13 = #b48ead, color14 = #8fbcbb, color15 = #eceff4,
+  background = #2e3440, foreground = #d8dee9, accent = None,
+}}
+
+--- Rosé Pine: main (dark) and dawn (light), with the iris as accent.
+let rose_pine: Theme = {name = "rose pine", dark = true, accent = 5, tints = None, palette = {
+  color0 = #26233a, color1 = #eb6f92, color2 = #31748f, color3 = #f6c177, color4 = #9ccfd8, color5 = #c4a7e7,
+  color6 = #ebbcba, color7 = #e0def4, color8 = #6e6a86, color9 = #eb6f92, color10 = #31748f, color11 = #f6c177,
+  color12 = #9ccfd8, color13 = #c4a7e7, color14 = #ebbcba, color15 = #e0def4,
+  background = #191724, foreground = #e0def4, accent = None,
+}}
+
+let rose_dawn: Theme = {name = "rose pine", dark = false, accent = 5, tints = None, palette = {
+  color0 = #f2e9e1, color1 = #b4637a, color2 = #286983, color3 = #ea9d34, color4 = #56949f, color5 = #907aa9,
+  color6 = #d7827e, color7 = #575279, color8 = #9893a5, color9 = #b4637a, color10 = #286983, color11 = #ea9d34,
+  color12 = #56949f, color13 = #907aa9, color14 = #d7827e, color15 = #575279,
+  background = #faf4ed, foreground = #575279, accent = None,
+}}
+
+--- The whole table, in the order of the page.
+pub let themes: [Theme] = [soft_dark, soft_light, catppuccin_mocha, catppuccin_latte, gruvbox_dark, gruvbox_light,
+  tokyo_night, tokyo_day, nord, rose_pine, rose_dawn]
+
+--- The names of the families, each once, in the order of the table.
+pub derived families: [string] = array.fold(themes, [], fn(acc, t)
+  if array.contains(acc, t.name) then acc else array.concat(acc, [t.name]) end
+end)
+
+--- The record of a family in a mode, or None when the family has none in that mode.
+pub fn find(name: string, dark: bool): Option[Theme]
+  array.find(themes, fn(t) t.name == name and t.dark == dark end)
+end
+
+--- The record of a family in a mode. A family without a record in the mode (nord in light) gives its dark record, which is
+--- what the shell shows then; `has_mode` tells it apart.
+pub fn of(name: string, dark: bool): Theme
+  match find(name, dark)
+    Some(t) => t
+    None => option.unwrap(find(name, true))
+  end
+end
+
+--- Whether the family has a record in the mode.
+pub fn has_mode(name: string, dark: bool): bool
+  option.is_some(find(name, dark))
+end
+
+test "every family has a dark record, and the table has no doubles"
+  assert(len(families) == 6)
+  for name in families do
+    assert(option.is_some(find(name, true)))
+  end
+  assert(len(themes) == 11)
+end
+
+test "the accent of every record is one of the 16 colors"
+  for t in themes do
+    assert(t.accent >= 0 and t.accent <= 15)
+  end
+end
+
+test "nord has no light record, the others have one in each mode"
+  assert(has_mode("nord", false) == false)
+  assert(has_mode("gruvbox", false))
+  assert(has_mode("soft", false))
+  assert(has_mode("rose pine", false))
+end

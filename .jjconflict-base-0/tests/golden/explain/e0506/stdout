@@ -1,0 +1,23 @@
+E0506: stack overflow (depth 20000)
+
+Every call adds a frame to the stack, and a program may have at most 20 000 frames at once. A call beyond that
+limit stops the program with exit code 101 instead of crashing the process. The stack in the panic keeps the
+20 innermost frames and the outermost one (`main`); one frame between them says how many were left out. A
+recursion that stops before the limit runs as usual, so depth 10 000 is fine. Make the recursion shallower with
+a loop, or make the base case reachable.
+
+Wrong: `down` never stops calling itself.
+
+    fn down(n: int): int
+      1 + down(n + 1)
+    end
+
+Corrected: a loop does not add a frame for each step.
+
+    pub fn main()
+      var n = 0
+      while n < 10000 do
+        n += 1
+      end
+      print(n)
+    end

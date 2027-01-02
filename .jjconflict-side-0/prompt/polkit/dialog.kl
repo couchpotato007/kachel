@@ -1,0 +1,155 @@
+--- The administrator dialog: the question of polkit on the focused monitor, as a floating surface in the centre of it. It
+--- shows what asks and why, the details and the account, the step of the helper with its field, and the answers. It takes
+--- the keyboard, and Escape refuses. A press outside it does nothing: only an answer ends a question.
+
+import "bar"
+import "kachel/niri"
+import "kachel/polkit" as agent
+import "parts"
+import "std/array"
+import "theme"
+
+--- A row of the accounts list: its id, its name and its note.
+type ListRow = {id: string, name: string, note: string}
+
+--- Whether a question is shown, so that the dialog is.
+fn shown(): bool
+  match agent.question()
+    Some(_) => true
+    None => false
+  end
+end
+
+--- Escape refuses the question, and the key is taken; any other key is left to the field.
+fn escape(name: string): bool
+  if name == "Escape" then
+    refuse()
+    true
+  else
+    false
+  end
+end
+
+--- The accounts of a question as the rows of a list: the label of each.
+fn accounts_of(q: agent.Question): [ListRow]
+  array.map(q.users, fn(u) {id = "uid-{u.uid}", name = u.label, note = ""} end)
+end
+
+--- The account of a question with one account: its label, else the name that polkit gave the question.
+fn account_of(q: agent.Question): string
+  if len(q.users) == 1 then q.users[0].label else q.user end
+end
+
+--- The content of one question: what asks, the account, the step and its field, and the answers.
+component Content({q})
+  Column {
+    width = theme.sizes.dialog_width,
+    gap = theme.sizes.frame_gap,
+    on_key = fn(k) escape(k.name) end,
+    for (i, line) in array.enumerate(lines_of(q.message, message_chars, message_lines)) key i do
+      Text { text = line, weight = theme.title_weight },
+    end,
+    if q.program != "" or q.waiting > 0 then
+      Row {
+        width = theme.sizes.dialog_width,
+        if q.program != "" then
+          Text { text = "for {q.program}", color = theme.colors.dim }
+        end,
+        Box { grow = 1 },
+        if q.waiting > 0 then
+          Text { id = "polkit-position", text = position(q.waiting), color = theme.colors.dim }
+        end,
+      }
+    end,
+    if len(q.users) > 1 then
+      parts.List {
+        id = "polkit-accounts", width = theme.sizes.dialog_width, items = accounts_of(q), chosen = chosen_index(q.users, q.user),
+        focus = chosen_index(q.users, q.user), on_choose = fn(i) choose(q, i) end,
+      }
+    else
+      if account_of(q) != "" then
+        Text { text = "account {account_of(q)}", color = theme.colors.dim }
+      end,
+    end,
+    Text { id = "polkit-step", text = step_text(q.step) },
+    if note_line(q.note, q.step) != "" then
+      Text { id = "polkit-note", text = note_line(q.note, q.step), color = theme.colors.dim }
+    end,
+    -- While the helper checks an answer its step is a wait, so the field gives way to the line of the check, whatever the step.
+    if q.busy then
+      Text { id = "polkit-checking", text = "checking…", color = theme.colors.dim }
+    else
+      if asks_text(q.step) then
+        parts.Field {
+          id = "polkit-field", width = theme.sizes.dialog_width, text = typed_for_question(q.id), prompt = "❯",
+          secret = hides_text(q.step), shift = nudge,
+          on_change = fn(t) type_for(q.id, t) end,
+          on_submit = fn(t) answer(q.id) end, autofocus = true,
+        }
+      end
+    end,
+    Row {
+      gap = theme.sizes.key_gap,
+      parts.Button { id = "polkit-details", text = "details", on_click = fn() details = not details end },
+      if details then
+        Text { id = "polkit-action", text = q.action, color = theme.colors.dim },
+      end,
+    },
+    if q.error != "" or refused != "" then
+      Text {
+        id = "polkit-error",
+        text = if q.error != "" then error_line(q.error) else refused end,
+        color = theme.colors.accent,
+      }
+    end,
+    Row {
+      gap = theme.sizes.button_gap,
+      parts.Button { id = "polkit-refuse", text = "refuse", on_click = fn() refuse() end },
+      if asks_text(q.step) or q.busy then
+        parts.Button {
+          id = "polkit-allow", text = allow_label(q.busy), accent = true, on_click = fn() answer(q.id) end,
+        }
+      end,
+    },
+  }
+end
+
+--- The question that is shown, as a list of one or of none.
+fn shown_list(): [agent.Question]
+  match agent.question()
+    Some(q) => [q]
+    None => []
+  end
+end
+
+--- The question that is shown, or nothing. It is keyed by the question's id, so that the next question is a content of its
+--- own, and its field takes the focus as a new one does.
+component Question()
+  Box {
+    for q in shown_list() key q.id do
+      Content { q = q },
+    end,
+  }
+end
+
+--- The dialog of one output: a floating surface in its centre while a question is open and this output has the focus.
+pub component Display({output})
+  Box {
+    if shown() and bar.focused_output(niri.workspaces) == Some(output) then
+      parts.Floating {
+        id = "polkit-dialog", title = "administrator", spot = parts.Centre, keyboard = Exclusive,
+        on_dismiss = fn() end, body = Question {},
+      },
+    end,
+  }
+end
+
+--- A bar of one output with the dialog of that output laid over it. The dialog takes no room in the bar.
+pub component Over({output, body})
+  Box {
+    align = Stretch,
+    justify = Center,
+    body,
+    Display { output = output },
+  }
+end

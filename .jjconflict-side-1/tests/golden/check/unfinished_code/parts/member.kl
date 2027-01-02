@@ -1,0 +1,19 @@
+-- After a `.` without a name the function goes on: `v` can have any type, and `bad` is checked.
+import "std/math"
+
+pub fn area(r: float): float
+  let bad: int = "member"
+  let v = math.
+  let w = v * r
+  w
+end
+
+-- The name must stand on the line of the `.`: `print` is not a field.
+fn field(r: {a: int})
+  r.
+  print(r.b)
+end
+
+pub fn open(r)
+  r.
+end

@@ -1,0 +1,16 @@
+{"services": {
+  "org.freedesktop.DBus": {"bus": "system", "objects": {"/org/freedesktop/DBus": {"org.freedesktop.DBus": {"methods": {
+    "GetNameOwner": {"answer": [{"Str": ":1.1"}]}}}}}},
+  "org.freedesktop.PolicyKit1": {"bus": "system", "objects": {"/org/freedesktop/PolicyKit1/Authority": {
+    "org.freedesktop.PolicyKit1.Authority": {"properties": {"BackendName": {"Str": "polkit"}}, "methods": {
+      "RegisterAuthenticationAgent": {"answer": []}, "UnregisterAuthenticationAgent": {"answer": []}}}}}}},
+ "events": [
+  {"after_ms": 1000, "call": {"bus": "system", "path": "/org/kachel/polkit/agent",
+   "interface": "org.freedesktop.PolicyKit1.AuthenticationAgent", "method": "BeginAuthentication", "sender": ":1.1", "args": [
+     {"Str": "org.example.make"}, {"Str": "Make a change to the system, and this message is quite long so that it has to break over several lines of the dialog"}, {"Str": ""}, {"Dict": ["s", "s", []]}, {"Str": "c1"},
+     {"Array": ["(sa{sv})", [{"Struct": [{"Str": "unix-user"}, {"Dict": ["s", "v", [[{"Str": "uid"}, {"Variant": {"UInt32": 4242}}]]]}]}, {"Struct": [{"Str": "unix-user"}, {"Dict": ["s", "v", [[{"Str": "uid"}, {"Variant": {"UInt32": 4343}}]]]}]}]]}]}},
+  {"after_ms": 1100, "call": {"bus": "system", "path": "/org/kachel/polkit/agent",
+   "interface": "org.freedesktop.PolicyKit1.AuthenticationAgent", "method": "BeginAuthentication", "sender": ":1.1", "args": [
+     {"Str": "org.example.second"}, {"Str": "Second"}, {"Str": ""}, {"Dict": ["s", "s", []]}, {"Str": "c2"},
+     {"Array": ["(sa{sv})", [{"Struct": [{"Str": "unix-user"}, {"Dict": ["s", "v", [[{"Str": "uid"}, {"Variant": {"UInt32": 4242}}]]]}]}]]}]}}
+ ]}

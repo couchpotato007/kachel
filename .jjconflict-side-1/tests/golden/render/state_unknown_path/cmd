@@ -1,0 +1,1 @@
+render main.kl --component Counter --size 200x40 --state Nope.count=5 --out out.png

@@ -1,0 +1,1 @@
+nothere:1:1: error[E0010]: `--fake fs=DIR` needs a directory, which stands for `/`

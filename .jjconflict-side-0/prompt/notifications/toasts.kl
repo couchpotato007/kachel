@@ -1,0 +1,167 @@
+--- The toasts: the notifications on the screen, as a stack at the top right of the focused output, under the bar. The stack
+--- is one panel, so the toasts are its frames in one column. A toast shows its program's name as the title, its picture or
+--- icon, its title, up to four lines of its text, and its buttons. A click runs its default action (a click without one
+--- closes it), the middle click closes it, and a right click closes every toast. Under the pointer its time stands still.
+
+import "kachel/icons"
+import "kachel/niri"
+import "kachel/notifications" as service
+import "parts"
+import "std/array"
+import "std/str"
+import "std/time"
+import "theme"
+
+--- The pointer that left a toast, with the number of that leave: a toast whose leave is not the last one is not released
+--- by the timer of the older leave, so a pointer that came back and left again keeps the toast two seconds from the last leave.
+type Leave = {id: int, seq: int}
+state leaves: [Leave] = []
+state leave_seq: int = 0
+
+--- Whether the leave `seq` of notification `id` is still the last one of its toast.
+fn still_left(id: int, seq: int): bool
+  len(array.filter(leaves, fn(l) l.id == id and l.seq == seq end)) > 0
+end
+
+--- The pointer on a toast holds its time. When it leaves, the time goes on two seconds later at the earliest, with what was
+--- left: a pointer that comes back within the two seconds takes the toast again.
+fn hover_of(id: int, over: bool)
+  leaves = array.filter(leaves, fn(l) l.id != id end)
+  if over then
+    service.hold(id)
+  else
+    leave_seq = leave_seq + 1
+    let seq = leave_seq
+    leaves = array.concat(leaves, [{id = id, seq = seq}])
+    time.after(theme.toast_leave, fn()
+      if still_left(id, seq) then
+        leaves = array.filter(leaves, fn(l) l.id != id end)
+        service.release(id)
+      end
+    end)
+  end
+end
+
+--- The toasts at once, and the lines of the text that a toast shows; the rest are counted as "more".
+pub let toast_max = 4
+pub let toast_lines = 4
+
+--- The output whose toasts show: the one that has the focus, else the first bar of the shell.
+fn toast_output(): Option[string]
+  match array.find(niri.workspaces, fn(w) w.is_focused end)
+    Some(w) => w.output
+    None => array.first(outputs_seen)
+  end
+end
+
+--- The output that shows the toasts, and the notifications on the screen, newest first, and how many of them are left out.
+derived shown_on: Option[string] = toast_output()
+
+pub derived stack: [service.Notification] = stack_of(array.reverse(service.shown()), toast_max)
+pub derived left_out: int = len(service.shown()) - len(stack)
+
+--- The title of a toast: the program's name, or "notification" for a program without one.
+fn title_of(n: service.Notification): string
+  if n.app == "" then "notification" else n.app end
+end
+
+--- The picture of a toast as a list of none or one paint: the picture that the program sent, else the file of its icon (the
+--- icon is a name from the theme, or a path). A toast with neither has no picture, and its text takes the place.
+fn picture_of(n: service.Notification): [Paint]
+  match n.picture
+    Some(p) => [Image(p)]
+    None => match icons.find(n.icon, int(float(theme.sizes.toast_pic)), parts.icon_scale)
+      Some(path) => [Image(path)]
+      None => []
+    end
+  end
+end
+
+--- The first lines of the text of a notification, as many as a toast shows.
+fn lines_of(n: service.Notification): [string]
+  array.take(str.lines(n.text), toast_lines)
+end
+
+--- The width of the content of a toast: the toast less its frame, so that a long text is cut where the frame is.
+fn toast_inner_w(): Length
+  px(float(theme.sizes.toast_w) - 2.0 * float(theme.sizes.frame_pad))
+end
+
+--- The width of the texts of a toast: the content less the picture and its gap, so that a text is cut with an ellipsis.
+fn text_w(): Length
+  px(float(toast_inner_w()) - float(theme.sizes.toast_pic) - float(theme.sizes.row_gap))
+end
+
+--- One toast: its frame, and its content. It comes in as a floating surface does, and goes out to the right.
+component Toast({n})
+  Column {
+    id = "toast-{n.id}",
+    width = theme.sizes.toast_w,
+    align = Stretch,
+    on_click = fn() if n.has_default then service.invoke(n.id, "default") else service.dismiss(n.id) end end,
+    on_middle_click = fn() service.dismiss(n.id) end,
+    on_right_click = fn() service.dismiss_all() end,
+    on_hover = fn(h) hover_of(n.id, h) end,
+    starting = {
+      opacity = 0.0 ~ theme.motions.float_fade,
+      scale = theme.float_zoom ~ theme.motions.float_in,
+      translate_y = -theme.float_slide ~ theme.motions.float_in,
+    },
+    exiting = { opacity = 0.0 ~ theme.motions.float_out, translate_x = theme.float_slide ~ theme.motions.float_out },
+    parts.Frame {
+      id = "toast-{n.id}",
+      title = title_of(n),
+      body = Row {
+        width = toast_inner_w(),
+        gap = theme.sizes.row_gap,
+        align = Start,
+        for paint in picture_of(n) key 0 do
+          Box { width = theme.sizes.toast_pic, height = theme.sizes.toast_pic, radius = theme.sizes.button_radius, paint = [paint] },
+        end,
+        Column {
+          width = text_w(), gap = theme.sizes.key_inner, align = Stretch,
+          Text { text = n.title, weight = theme.title_weight, width = text_w() },
+          for i in range(0, len(lines_of(n))) key i do
+            Text { text = lines_of(n)[i], width = text_w() },
+          end,
+          if len(n.actions) > 0 then
+            Row {
+              gap = theme.sizes.button_gap,
+              for a in n.actions key a.name do
+                parts.Button { id = "toast-{n.id}-{a.name}", text = a.label, on_click = fn() service.invoke(n.id, a.name) end },
+              end,
+            },
+          end,
+        },
+      },
+    },
+  }
+end
+
+--- The toasts on `output`, in a panel under the bar at the top right. The panel is open while there is a toast to show. No toast
+--- shows while the notifications panel is open on `output` (`panel_open`): what comes in is in the panel's list, and the toasts
+--- show again when it closes, those whose time is not over.
+pub component Over({output, body, panel_open = false})
+  Box {
+    align = Stretch,
+    justify = Center,
+    body,
+    Box {
+      if shown_on == Some(output) and len(stack) > 0 and not panel_open then
+        Panel {
+          id = "toasts", position = TopRight, margin = 0px,
+          keyboard = Never, padding = theme.sizes.float_gap,
+          theme.face(Column {
+            gap = theme.sizes.frame_gap,
+            for n in stack key n.id do
+              Toast { n = n },
+            end,
+            if left_out > 0 then
+              Text { id = "toasts-more", text = "+{left_out} more", color = theme.colors.dim, size = theme.sizes.note_size },
+            end,
+          }),
+        },
+      end,
+    },
+  }
+end

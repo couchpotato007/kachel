@@ -1,0 +1,55 @@
+import "kachel/material"
+import "kachel/shell"
+
+-- `kachel/material` from a picture (M10, ADR 0092, #227). A source is `Pending` until its picture is read, here the loop
+-- waits for it, so every frame shows the scheme. The picture of `current` follows `path` and `style`. `pick` sets the
+-- path and the style and loads a picture in one handler: its callback runs once and sets `shown`. `restyle` changes the
+-- style of the same path, which gives new colors at once and no second read.
+-- The pictures: `solid.png`, `solid.jpg` and `solid.webp` are one color (#6750a4); `gray.png` is gray; `broken.png` is a
+-- PNG cut short, `notes.txt` is text and `missing.png` does not exist.
+
+fn say(r: Result[material.Scheme, string]): string
+  match r
+    Ok(s) => "{s.light.primary} {s.dark.primary}"
+    Err(e) => "err: {e}"
+  end
+end
+
+fn see(path: string, style: material.Style): string
+  match material.from_picture(path, style)
+    Pending => "pending"
+    Done(r) => say(r)
+  end
+end
+
+component Page()
+  state path = "solid.png"
+  state style = material.TonalSpot
+  state shown = "none"
+  state calls = 0
+  Column { align = Start, gap = 2px,
+    Text { id = "png", text = see("solid.png", style) },
+    Text { id = "jpg", text = see("solid.jpg", style) },
+    Text { id = "webp", text = see("solid.webp", style) },
+    Text { id = "gray", text = see("gray.png", style) },
+    Text { id = "broken", text = see("broken.png", style) },
+    Text { id = "text", text = see("notes.txt", style) },
+    Text { id = "missing", text = see("missing.png", style) },
+    Text { id = "current", text = see(path, style) },
+    Text { id = "shown", text = shown },
+    Text { id = "calls", text = "calls {calls}" },
+    Text { id = "pick", text = "pick", padding = 4px, on_click = fn()
+      path = "solid.jpg"
+      style = material.Vibrant
+      material.load_picture("solid.jpg", material.Vibrant, fn(r)
+        calls = calls + 1
+        shown = say(r)
+      end)
+    end },
+    Text { id = "restyle", text = "restyle", padding = 4px, on_click = fn() style = material.Content end },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 300px}, Page {})
+end

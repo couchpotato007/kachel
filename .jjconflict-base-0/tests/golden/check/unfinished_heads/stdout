@@ -1,0 +1,59 @@
+./parts/components.kl:4:32: error[E0101]: expected `}`, found `:`
+./parts/components.kl:9:3: error[E0101]: expected `}`, found identifier `Text`
+./parts/components.kl:12:27: error[E0101]: expected expression, found `,`
+./parts/components.kl:17:3: error[E0101]: expected `(`, found identifier `Text`
+./parts/functions.kl:3:3: error[E0101]: expected identifier, found `let`
+./parts/functions.kl:8:20: error[E0101]: expected identifier, found `,`
+./parts/functions.kl:13:15: error[E0101]: expected type, found `,`
+./parts/functions.kl:19:3: error[E0101]: expected type, found `let`
+./parts/functions.kl:24:3: error[E0101]: expected `(`, found `let`
+./parts/functions.kl:29:3: error[E0101]: expected a type variable, found `let`
+./parts/functions.kl:43:3: error[E0101]: expected a plain string with the name of the test, found `let`
+./parts/functions.kl:47:4: error[E0101]: expected identifier, found `(`
+./parts/types.kl:5:3: error[E0101]: expected `)`, found identifier `Line`
+./parts/types.kl:5:14: error[E0101]: expected type, found `,`
+./parts/types.kl:6:3: error[E0101]: expected a variant name starting with an upper-case letter, found identifier `dot`
+./parts/types.kl:12:1: error[E0101]: expected `:`, found `type`
+./parts/types.kl:14:3: error[E0101]: expected `}`, found identifier `h`
+./parts/types.kl:19:1: error[E0101]: expected type, found `enum`
+./parts/types.kl:20:3: error[E0101]: expected `]`, found identifier `Leaf`
+./parts/types.kl:25:1: error[E0101]: expected a variant name starting with an upper-case letter, found `end`
+./parts/components.kl:5:24: error[E0306]: `Text` has no prop `max_lines`
+  label at 5:24: not a prop of this element
+./parts/components.kl:9:31: error[E0301]: expected Length, found int
+./parts/components.kl:13:31: error[E0301]: expected Length, found string
+./parts/components.kl:17:17: error[E0301]: expected string, found int
+./parts/components.kl:24:23: error[E0301]: expected string, found int
+./parts/functions.kl:3:16: error[E0301]: expected int, found string
+  label at 3:10: int expected because of this annotation
+./parts/functions.kl:9:3: error[E0301]: expected int, found string
+  label at 8:34: int expected because of this annotation
+./parts/functions.kl:14:16: error[E0301]: expected int, found string
+  label at 14:10: int expected because of this annotation
+./parts/functions.kl:19:16: error[E0301]: expected int, found string
+  label at 19:10: int expected because of this annotation
+./parts/functions.kl:24:16: error[E0301]: expected int, found string
+  label at 24:10: int expected because of this annotation
+./parts/functions.kl:29:16: error[E0301]: expected int, found string
+  label at 29:10: int expected because of this annotation
+./parts/functions.kl:36:16: error[E0301]: expected int, found string
+  label at 13:20: int expected because of this annotation
+./parts/functions.kl:37:13: error[E0301]: expected int, found string
+  label at 18:17: int expected because of this annotation
+./parts/functions.kl:52:13: error[E0310]: string does not support +
+  note: use .. to concatenate strings
+  fix: replace + with ..
+./parts/functions.kl:52:3: error[E0301]: expected int, found string
+  label at 51:12: int expected because of this annotation
+  label at 52:3: the same type because of this operand
+  label at 52:13: string because of this operand
+./parts/types.kl:29:22: error[E0301]: expected float, found string
+  label at 29:18: float expected because of this operand
+./parts/types.kl:31:20: error[E0301]: expected float, found int
+  label at 29:18: float expected because of the first arm
+  note: int and float are never converted implicitly
+./parts/types.kl:36:16: error[E0301]: expected int, found string
+  label at 36:10: int expected because of this annotation
+./main.kl:7:16: error[E0301]: expected int, found string
+  label at 7:10: int expected because of this annotation
+./main.kl:16:19: error[E0301]: expected string, found int

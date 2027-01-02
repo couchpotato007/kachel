@@ -1,0 +1,4 @@
+-- A `Shader` paint with its record: the file is read and checked, and the parameters match its `Params` (ADR 0079).
+component Panel()
+  Box { paint = [Shader("gloss.wgsl", {strength = 0.5, tint = #ff0000ff})], radius = 8px }
+end

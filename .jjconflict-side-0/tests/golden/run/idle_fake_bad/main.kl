@@ -1,0 +1,6 @@
+-- A fake idle file with a negative time: E0513, and the run does not start.
+import "kachel/idle"
+
+pub fn main()
+  print("started {idle.longer_than(1s)}")
+end

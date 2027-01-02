@@ -1,0 +1,62 @@
+# `call.list` (ADR 0111): the offers in the order of `calls.offer`, each with its target, name, parameters (names and types)
+# and result type. The names come from the named functions and from the lambda; `made` is a function value, so it has none.
+step:list . functions[0].target = "kachel"
+step:list . functions[0].name = "sum"
+step:list . functions[0].params[0] = {"name": "a", "type": "int"}
+step:list . functions[0].params[1] = {"name": "b", "type": "int"}
+step:list . functions[0].result = "int"
+step:list . functions[1].params[0] = {"name": "who", "type": "string"}
+step:list . functions[2].params[0] = {"name": "x", "type": "float"}
+step:list . functions[2].params[1] = {"name": "double", "type": "bool"}
+step:list . functions[3].result = "Result[int, string]"
+step:list . functions[4].params = []
+step:list . functions[4].result = "()"
+step:list . functions[6].params[0] = {"name": "s", "type": "string"}
+step:list . functions[7].name = "made"
+step:list . functions[7].params[0] = {"name": null, "type": "int"}
+# Each parameter type is read from its text: an int with a sign, a float with a fraction, a bool, a string as typed. A JSON
+# value of the type is read as itself, and an int is a float. The answer is the function's result.
+step:sum . result = 5
+step:sum_total . matches[0].text = "total 5"
+step:sum_json . result = 11
+step:sum_json_total . matches[0].text = "total 11"
+step:greet . result = "hi Ana"
+step:scale . result = 5.0
+step:scale_json . result = 4.0
+# A `Result` answers its `Ok` value; `Err(text)` is an error with E0048 and the text as its message (the shell goes on).
+step:check . result = 5
+step:check_err . error.data.code = "E0048"
+step:check_err . error.data.message = "not positive"
+# A function with no result answers null, and the state it writes is seen by the bar after the call.
+step:reset . result = null
+step:reset_total . matches[0].text = "total 0"
+# A panic of the function is an error (E0502 here), and the next good call still runs: the shell goes on.
+step:panic . error.data.code = "E0502"
+step:panic . error.data.message = "division by zero"
+step:after_panic . result = 2
+step:made . result = 7
+step:echo . result = "text"
+# A target or a name that is not offered is E0046; the message lists what exists.
+step:no_target . error.data.code = "E0046"
+step:no_target . error.data.message = "no target `nope`; the targets are `kachel`"
+step:no_name . error.data.code = "E0046"
+step:no_name . error.data.message = "no function `nope` at target `kachel`; its functions are `sum`, `greet`, `scale`, `check`, `reset`, `divide`, `echo`, `made`, `nan`, `overflow`"
+# A wrong number of arguments, or an argument that is not its type, is E0047 with the signature.
+step:too_few . error.data.code = "E0047"
+step:too_few . error.data.message = "`kachel.sum` takes 2 arguments, 1 given; its signature is fn(int, int) -> int"
+step:too_many . error.data.message = "`kachel.sum` takes 2 arguments, 3 given; its signature is fn(int, int) -> int"
+step:int_text . error.data.code = "E0047"
+step:int_text . error.data.message = "argument 1 of `kachel.sum` is int, but \"2.5\" was given; its signature is fn(int, int) -> int"
+step:json_bool . error.data.message = "argument 1 of `kachel.sum` is int, but true was given; its signature is fn(int, int) -> int"
+step:out_of_range . error.data.message = "argument 1 of `kachel.sum` is int, but \"9223372036854775808\" was given; its signature is fn(int, int) -> int"
+step:sign_only . error.data.message = "argument 1 of `kachel.sum` is int, but \"+\" was given; its signature is fn(int, int) -> int"
+step:inf . error.data.message = "argument 1 of `kachel.scale` is float, but \"inf\" was given; its signature is fn(float, bool) -> float"
+step:bad_bool . error.data.message = "argument 2 of `kachel.scale` is bool, but \"yes\" was given; its signature is fn(float, bool) -> float"
+step:string_json . error.data.message = "argument 1 of `kachel.greet` is string, but 1 was given; its signature is fn(string) -> string"
+# A float text out of range (`1e999`) is no finite float: it is refused as E0047, not sent on (the shell goes on).
+step:inf_text . error.data.code = "E0047"
+step:inf_text . error.data.message = "argument 1 of `kachel.scale` is float, but \"1e999\" was given; its signature is fn(float, bool) -> float"
+step:after_inf . result = 2
+# A float result that is not finite is written by `json.encode` as null, so the caller gets a null result.
+step:nan . result = null
+step:overflow . result = null

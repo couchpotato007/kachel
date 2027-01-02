@@ -1,0 +1,128 @@
+--- Flight mode: Wi-Fi and every Bluetooth adapter off, and what was on comes back when it is switched off. The record of
+--- what was on is written before anything is sent, so that a restart of the shell brings the radios back too. The record
+--- is kept by `kachel/settings`, in the file of the control center.
+
+import "kachel/bluetooth"
+import "kachel/network"
+import "kachel/settings" as store
+import "std/array"
+
+--- What flight mode remembers: whether it is on, whether Wi-Fi was on before it, and the Bluetooth adapters that were on.
+pub type Record = {on: bool, wifi: bool, bluetooth: [string]}
+
+local let record_plan: store.Plan[Record] = {
+  file = store.file("control"),
+  defaults = {on = false, wifi = false, bluetooth = []},
+  check = fn(r: Record) Ok(()) end,
+}
+
+--- The record in use: it is what the tile shows.
+pub derived record: Record = store.current(record_plan)
+
+--- The switches that are not answered yet, and whether the last press wanted flight mode on, and whether an answer failed.
+state pending: int = 0
+state wanted: bool = false
+state failed: bool = false
+
+--- Starts the record and the radios' services. A reload starts the record again and drops the switches under way.
+pub fn start_flight()
+  store.start(record_plan)
+  store.on_broken(record_plan, fn(why) print("control: {why}") end)
+  pending = 0
+  failed = false
+  network.start()
+  bluetooth.start()
+end
+
+--- Whether there is a radio to switch: flight mode has no tile without one.
+pub fn radios_here(): bool
+  network.has_wifi() or len(bluetooth.adapters()) > 0
+end
+
+--- The tile's press: flight mode turns to the other state, unless switches are under way.
+pub fn flight_press()
+  if pending == 0 then set_flight(not flight_on()) end
+end
+
+--- Whether flight mode is on, as the radios report it: there is a radio to switch, and every one of them is off. A switch by
+--- another program shows at once; the record only decides what comes back when flight mode ends.
+pub fn flight_on(): bool
+  radios_here() and not network.wifi_on() and not array.any(bluetooth.adapters(), fn(a) a.on end)
+end
+
+fn set_flight(on: bool)
+  wanted = on
+  if on then
+    let wifi = network.wifi_on()
+    let ids = array.map(array.filter(bluetooth.adapters(), fn(a) a.on end), fn(a) a.id end)
+    write({on = true, wifi = wifi, bluetooth = ids})
+    if wifi then switch_wifi(false) end
+    for id in ids do switch_bluetooth(id, false) end
+  else
+    write({on = false, wifi = record.wifi, bluetooth = record.bluetooth})
+    let back = array.filter(bluetooth.adapters(), fn(a) not a.on and array.contains(record.bluetooth, a.id) end)
+    if record.wifi and network.has_wifi() or len(back) == 0 then
+      switch_back()
+    end
+    for a in back do switch_bluetooth(a.id, true) end
+  end
+end
+
+--- Turns Wi-Fi on when flight mode ends. When nothing is recorded (the radios went off one by one, by hand), it is the radio
+--- that comes back, or else the adapters, so that the press is never without an effect.
+fn switch_back()
+  if network.has_wifi() then
+    if not network.wifi_on() then switch_wifi(true) end
+  else
+    for a in bluetooth.adapters() do
+      if not a.on then switch_bluetooth(a.id, true) end
+    end
+  end
+end
+
+fn write(next: Record)
+  match store.change(record_plan, next)
+    Ok(_) => ()
+    Err(why) => refuse("flight", why)
+  end
+end
+
+fn switch_wifi(on: bool)
+  pending = pending + 1
+  network.set_wifi(on, wifi_answer)
+end
+
+fn switch_bluetooth(id: string, on: bool)
+  pending = pending + 1
+  bluetooth.set_on(id, on, bluetooth_answer)
+end
+
+fn wifi_answer(r: Result[(), network.Problem])
+  match r
+    Ok(_) => answered(None)
+    Err(p) => answered(Some(p.text))
+  end
+end
+
+fn bluetooth_answer(r: Result[(), bluetooth.Problem])
+  match r
+    Ok(_) => answered(None)
+    Err(p) => answered(Some(p.text))
+  end
+end
+
+--- One switch is answered. When the last one is, a failure puts the record back to what the radios show.
+fn answered(failure: Option[string])
+  pending = pending - 1
+  match failure
+    Some(text) => do
+      failed = true
+      refuse("flight", text)
+    end
+    None => ()
+  end
+  if pending == 0 and failed then
+    failed = false
+    write({on = not wanted, wifi = record.wifi, bluetooth = record.bluetooth})
+  end
+end

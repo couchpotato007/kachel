@@ -1,0 +1,39 @@
+annotated generic identity on int: 1
+annotated generic identity on string: s
+pair_up of an int and a string: (1, "t")
+where ord constraint, max: 7
+unannotated generic identity on int: 1
+unannotated generic identity on string: a
+closure keeps the value at creation: 1
+variable after the assignment: 2
+closure returned from a function: 4
+twice applies a returned closure: 16
+twice with an inline lambda: 20
+closure returned from a closure, called: 42
+lambda with a local var: 4
+let-bound lambda on int: 1
+let-bound lambda on string: b
+fib(0): 0
+fib(1): 1
+fib(10): 55
+fib(20): 6765
+and and not: true
+even defined first, is_even(10): true
+even defined first, is_odd(7): true
+odd defined first, is_even_b(10): true
+odd defined first, is_odd_b(7): true
+top-level values in dependency order, order_a: 11
+top-level value read by a function, doubled: 14
+describe a zero payload: zero with a
+describe a non-zero payload: 7 with a
+describe a single: single s
+describe nothing: nothing
+try inside a lambda, Some: Some(("q", 4))
+try inside a lambda, int payload: Some((3, 3))
+try inside a lambda, None: None
+global Some([]) as [int]: [1]
+global Some([]) as [string]: ["x"]
+global Some([]) as [int] again: [1]
+tuple from a lambda in a generic function: hi 1
+record moved by a lambda: 6 a
+tuple from a lambda in a generic function, parts: 1 0

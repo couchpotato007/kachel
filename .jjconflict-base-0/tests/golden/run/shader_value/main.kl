@@ -1,0 +1,31 @@
+-- A `Shader(PATH, PARAMS)` is an ordinary `Paint` (ADR 0079): a function returns it, a match reads its path, and its
+-- parameters arrive as `ShaderArg` values in the order of the file's `Params`.
+fn gloss(strength: float): Paint
+  Shader("gloss.wgsl", {strength = strength, tint = #ff0000ff})
+end
+
+fn args_of(p: Paint): [ShaderArg]
+  match p
+    Shader(_, args) => args
+    _ => []
+  end
+end
+
+fn describe(a: ShaderArg): string
+  match a
+    FloatArg(name, value) => "{name} = {value}"
+    ColorArg(name, _) => "{name} is a color"
+    _ => "other"
+  end
+end
+
+pub fn main()
+  match gloss(0.5)
+    Shader(path, _) => print("path: {path}")
+    _ => print("not a shader")
+  end
+  print("args: {len(args_of(gloss(0.5)))}")
+  for a in args_of(gloss(0.5)) do
+    print(describe(a))
+  end
+end

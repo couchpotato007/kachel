@@ -1,0 +1,1 @@
+run --backend=both --headless --snapshot out --fake time=clock.json --fake niri=niri.json main.kl

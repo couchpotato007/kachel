@@ -1,0 +1,29 @@
+import "kachel/shell"
+
+-- A vector in a `state` (ADR 0084): the inspector reads it as a JSON array of its components and sets it from one,
+-- and the text that shows it follows; a click changes one component of it. A record in a `state` takes a field the
+-- same way. A wrong array is refused: its number of components, or a value that is not a number.
+component Bar({output})
+  state pos = vec2(0.0, 0.0)
+  state rec = {x = 0.0, y = 0.0}
+  -- A compound assignment to a state of a vector (`scaled *= 2.0`) and to a vector field of a record (`wrap.v /= 4.0`),
+  -- as ADR 0084 says.
+  state scaled = vec2(1.0, 2.0)
+  state wrap = {v = vec2(8.0, 8.0)}
+  -- Writes `rec` and gives a number: the write must survive the assignment it is the right side of.
+  let bump = fn()
+    rec.x = 10.0
+    7.0
+  end
+  Row {
+    Text { id = "pos", text = show(pos), on_click = fn() pos.x += 1.0 end },
+    Text { id = "rec", text = show(rec), on_click = fn() rec.y += 2.0 end },
+    Text { id = "both", text = "both", on_click = fn() rec.y = bump() end },
+    Text { id = "scaled", text = show(scaled), on_click = fn() scaled *= 2.0 end },
+    Text { id = "wrap", text = show(wrap.v), on_click = fn() wrap.v /= 4.0 end },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 40px}, Bar {output = "HEADLESS-1"})
+end

@@ -1,0 +1,9 @@
+{
+ "displays": [
+  {
+   "name": "intel_backlight",
+   "brightness": 400,
+   "max": 1000
+  }
+ ]
+}

@@ -1,0 +1,20 @@
+assign.kl:5:3: error[E0203]: cannot assign to `count`, which is not a var
+  label at 3:3: `count` is declared with let here
+  fix: replace let with var
+assign.kl:13:5: error[E0203]: cannot assign to `n`, which is not a var
+  label at 13:5: assigned here
+  label at 10:11: `n` is declared with derived here
+assign.kl:21:3: error[E0203]: cannot assign to `p`, which is not a var
+  label at 19:3: `p` is declared with let here
+  fix: replace let with var
+assign.kl:28:3: error[E0203]: cannot assign to `xs`, which is not a var
+  label at 26:3: `xs` is declared with let here
+  fix: replace let with var
+assign.kl:37:5: error[E0206]: cannot assign to `count`: closures capture by value
+  label at 37:5: assigned inside a closure
+  label at 34:7: `count` is declared with var here
+  note: a closure gets a copy of `count`; return the new value instead
+assign.kl:46:16: error[E0206]: cannot assign to `x`: closures capture by value
+  label at 46:16: assigned inside a closure
+  label at 44:7: `x` is declared with let here
+  note: a closure gets a copy of `x`; return the new value instead

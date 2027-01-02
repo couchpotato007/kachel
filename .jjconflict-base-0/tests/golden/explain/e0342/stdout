@@ -1,0 +1,14 @@
+E0342: `vec3` needs 3 components, found 2
+
+A maker takes exactly as many components as its vector has. Each argument is a `float` or a vector, and its components
+count: `vec3(1.0, 2.0, 3.0)`, `vec3(xy, 3.0)` and `vec3(1.0, yz)` are all three. `vec4` may also take one `Color`, which
+gives four components (premultiplied). The message says how many components the call gives and how many it needs, and
+the note lists the forms that are allowed.
+
+Wrong: two components for a `Vec3`.
+
+    let v = vec3(1.0, 2.0)
+
+Corrected: give the third component, or make a `Vec2` instead.
+
+    let v = vec3(1.0, 2.0, 0.0)

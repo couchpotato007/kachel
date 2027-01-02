@@ -1,0 +1,4 @@
+--- The area of a square.
+pub fn area(side: int): int
+  side * side
+end

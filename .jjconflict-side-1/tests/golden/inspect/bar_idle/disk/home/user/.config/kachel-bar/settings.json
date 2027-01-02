@@ -1,0 +1,14 @@
+{
+  "battery_lock": true,
+  "battery_lock_minutes": 1,
+  "battery_screens_off": true,
+  "battery_screens_off_minutes": 2,
+  "battery_suspend": true,
+  "battery_suspend_minutes": 3,
+  "mains_lock": true,
+  "mains_lock_minutes": 2,
+  "mains_screens_off": true,
+  "mains_screens_off_minutes": 3,
+  "mains_suspend": true,
+  "mains_suspend_minutes": 4
+}

@@ -1,0 +1,12 @@
+rest: inspect --socket {socket} --json tree surface=bar-DP-1
+log: inspect --socket {socket} --json fake.log service=niri
+click_htop: inspect --socket {socket} click surface=bar-DP-1 node=#htop_none
+htop_tree: inspect --socket {socket} --json tree surface=bar-DP-1
+click_unknown: inspect --socket {socket} click surface=bar-DP-1 node=#unknown
+unknown_tree: inspect --socket {socket} --json tree surface=bar-DP-1
+click_bad: inspect --socket {socket} click surface=bar-DP-1 node=#bad_action
+bad_tree: inspect --socket {socket} --json tree surface=bar-DP-1
+click_mail: inspect --socket {socket} click surface=bar-DP-1 node=#mail
+mail_tree: inspect --socket {socket} --json tree surface=bar-DP-1
+dbus_log: inspect --socket {socket} --json fake.log service=dbus
+log_after: inspect --socket {socket} --json fake.log service=niri

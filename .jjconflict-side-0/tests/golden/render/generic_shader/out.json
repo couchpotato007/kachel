@@ -1,0 +1,183 @@
+{
+  "size": {
+    "w": 220,
+    "h": 60
+  },
+  "scale": 1.0,
+  "root": {
+    "type": "Generic",
+    "component": true,
+    "bounds": {
+      "x": 0.0,
+      "y": 0.0,
+      "w": 220.0,
+      "h": 60.0
+    },
+    "props": {},
+    "children": [
+      {
+        "type": "Row",
+        "component": false,
+        "bounds": {
+          "x": 0.0,
+          "y": 0.0,
+          "w": 220.0,
+          "h": 60.0
+        },
+        "props": {
+          "gap": 20.0
+        },
+        "children": [
+          {
+            "type": "Box",
+            "component": false,
+            "bounds": {
+              "x": 0.0,
+              "y": 0.0,
+              "w": 100.0,
+              "h": 60.0
+            },
+            "props": {
+              "height": 60.0,
+              "paint": [
+                {
+                  "Shader": {
+                    "function": "equal",
+                    "params": {
+                      "a": 0.5,
+                      "b": 0.5
+                    },
+                    "state": "ready"
+                  }
+                }
+              ],
+              "width": 100.0
+            },
+            "children": [],
+            "bindings": {},
+            "hovered": false,
+            "pressed": false,
+            "computed": {
+              "padding": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "margin": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "gap": 0.0,
+              "radius": 0.0,
+              "text_size": 14.0,
+              "font_weight": 400,
+              "opacity": 1.0,
+              "inherited": [],
+              "grow": 0.0,
+              "shrink": 1.0,
+              "direction": "column",
+              "justify": "start",
+              "items": "start",
+              "width": 100.0,
+              "height": 60.0
+            }
+          },
+          {
+            "type": "Box",
+            "component": false,
+            "bounds": {
+              "x": 120.0,
+              "y": 0.0,
+              "w": 100.0,
+              "h": 60.0
+            },
+            "props": {
+              "height": 60.0,
+              "paint": [
+                {
+                  "Shader": {
+                    "function": "equal",
+                    "params": {
+                      "a": "#00ff00ff",
+                      "b": "#ff0000ff"
+                    },
+                    "state": "ready"
+                  }
+                }
+              ],
+              "width": 100.0
+            },
+            "children": [],
+            "bindings": {},
+            "hovered": false,
+            "pressed": false,
+            "computed": {
+              "padding": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "margin": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "gap": 0.0,
+              "radius": 0.0,
+              "text_size": 14.0,
+              "font_weight": 400,
+              "opacity": 1.0,
+              "inherited": [],
+              "grow": 0.0,
+              "shrink": 1.0,
+              "direction": "column",
+              "justify": "start",
+              "items": "start",
+              "width": 100.0,
+              "height": 60.0
+            }
+          }
+        ],
+        "bindings": {},
+        "hovered": false,
+        "pressed": false,
+        "computed": {
+          "padding": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "margin": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "gap": 20.0,
+          "radius": 0.0,
+          "text_size": 14.0,
+          "font_weight": 400,
+          "opacity": 1.0,
+          "inherited": [],
+          "grow": 0.0,
+          "shrink": 1.0,
+          "direction": "row",
+          "justify": "start",
+          "items": "center"
+        }
+      }
+    ],
+    "bindings": {},
+    "hovered": false,
+    "pressed": false,
+    "path": "Generic",
+    "state": {},
+    "derived": {}
+  }
+}

@@ -1,0 +1,90 @@
+--- The password dialog: the question for a network that is secured and not saved, as a floating surface in the centre of the
+--- focused monitor, titled with the network's name. Return joins with the text in the field; a shorter text shakes the field,
+--- a wrong one shakes it and says so. The text is kept only while it is typed. Escape and Cancel close it. The dialog goes when the
+--- network is out of range or NetworkManager leaves, and then its words say so.
+
+import "kachel/niri"
+import "kachel/network" as nm
+import "parts"
+import "std/array"
+import "std/option"
+import "theme"
+
+--- The dialog is shown when a question is open, NetworkManager is there, and this monitor has the focus.
+fn shown_on(output: string): bool
+  option.is_some(asking) and nm.available() and focused_output() == Some(output)
+end
+
+fn focused_output(): Option[string]
+  match array.find(niri.workspaces, fn(w) w.is_focused end)
+    Some(w) => w.output
+    None => None
+  end
+end
+
+--- The words of the dialog: out of range while the network is not in range, else the last refusal.
+fn words(): string
+  match asking
+    Some(a) => if in_range(a.name) then dialog_words else failure_words(OutOfReach) end
+    None => ""
+  end
+end
+
+--- The field, the show switch, the words and the cancel.
+component Ask()
+  Column {
+    width = theme.sizes.dialog_width,
+    gap = theme.sizes.frame_gap,
+    Text { id = "network-ask", text = "password", color = theme.colors.dim },
+    parts.Field {
+      id = "network-password", width = theme.sizes.dialog_width, text = typed, placeholder = "password", prompt = "❯",
+      secret = not revealed, shift = nudge, on_change = fn(t) typed_changed(t) end,
+      on_submit = fn(t) submit(t) end, autofocus = true,
+    },
+    Row {
+      gap = theme.sizes.button_gap,
+      parts.Button {
+        id = "network-show", text = if revealed then "hide" else "show" end,
+        on_click = fn() revealed = not revealed end,
+      },
+      Text { id = "network-hint", text = "return joins", color = theme.colors.dim },
+    },
+    if words() != "" then
+      Text { id = "network-error", text = words(), color = theme.colors.accent }
+    end,
+    Row {
+      gap = theme.sizes.button_gap,
+      parts.Button { id = "network-cancel", text = "cancel", on_click = fn() cancel_ask() end },
+    },
+  }
+end
+
+--- The dialog of one output: a floating surface in the centre while a question is open and this monitor has the focus.
+pub component Display({output})
+  Box {
+    if shown_on(output) then
+      parts.Floating {
+        id = "network-dialog", title = ask_name(), spot = parts.Centre, keyboard = Exclusive,
+        on_dismiss = fn() cancel_ask() end, body = Ask {},
+      },
+    end,
+  }
+end
+
+--- The name of the network that is asked for, or "".
+fn ask_name(): string
+  match asking
+    Some(a) => a.name
+    None => ""
+  end
+end
+
+--- A bar of one output with the dialog of that output laid over it. The dialog takes no room in the bar.
+pub component Over({output, body})
+  Box {
+    align = Stretch,
+    justify = Center,
+    body,
+    Display { output = output },
+  }
+end

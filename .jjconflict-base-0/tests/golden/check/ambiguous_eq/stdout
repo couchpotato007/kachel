@@ -1,0 +1,3 @@
+ambiguous_eq.kl:2:9: error[E0317]: cannot infer the type here: a where eq a
+  label at 2:9: no type is known for this expression
+  note: add an annotation

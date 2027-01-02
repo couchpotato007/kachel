@@ -1,0 +1,11 @@
+# The whole fake log of the run, after the two seconds of the fake clock: each line is one object, in the order it was made.
+advance: advance 2s
+# Before the click: `Hold` is open, the others are answered. The log has `DbusOpen` for it, and no `DbusReply` yet.
+open_log: inspect --socket {socket} --json fake.log service=dbus
+release_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# The click on `release` answers `Hold`: its `DbusReply` comes after the `DbusOpen` in the log.
+release_move: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=40 y=38 action=move
+release_down: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=down
+release_up: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=up
+release_settle: advance 0ms
+log: inspect --socket {socket} --json fake.log service=dbus

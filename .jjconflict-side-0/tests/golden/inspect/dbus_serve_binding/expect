@@ -1,0 +1,4 @@
+# Before the call the label shows the first state.
+step:before #label props.text = "none"
+# The handler wrote the state: the binding shows it after the call.
+step:after #label props.text = "called"

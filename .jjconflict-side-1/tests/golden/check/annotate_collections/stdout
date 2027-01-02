@@ -1,0 +1,11 @@
+main.kl:3:16: insert ": Map[a, b]"
+main.kl:3:17: insert ": int"
+main.kl:3:17: insert " where hash a"
+main.kl:11:11: insert ": [a]"
+main.kl:11:12: insert ": Range"
+main.kl:15:12: insert ": [a]"
+main.kl:15:13: insert ": a"
+main.kl:19:11: insert ": [a]"
+main.kl:19:12: insert ": ()"
+main.kl:25:14: insert ": ()"
+would annotate 5 functions in 1 files

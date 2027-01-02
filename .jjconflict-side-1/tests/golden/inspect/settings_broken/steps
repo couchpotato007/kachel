@@ -1,0 +1,14 @@
+# The fake clock is held: the startup and the writes run after an advance (100 ms each).
+start_advance: advance 100ms
+logs: inspect --socket {socket} --json logs
+tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+log: inspect --socket {socket} --json fake.log service=fs
+c12: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#c12
+a1: advance 100ms
+tree_c12: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+log_c12: inspect --socket {socket} --json fake.log service=fs
+replace: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#replace
+a2: advance 100ms
+tree_replace: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+log_replace: inspect --socket {socket} --json fake.log service=fs
+logs_end: inspect --socket {socket} --json logs

@@ -1,0 +1,36 @@
+# The hotspot row of the network page (#328, ADR 0121) in the bar, on a fake NetworkManager without timed events: `wlan0` has the
+# saved hotspot `Kachel`; `wlan1` is a client of `Home`; `wlan2` has no access point capability. The permission is read after 500 ms.
+# Started, the hotspot is starting until its device is up, which this fake never says: so the row shows "starting", with Close, and
+# Close takes the start back. The state "on" is in `run/network_hotspot`, where the fake times its events.
+# The password is typed into a secret field: the tree shows dots only, and the form is cleared when Start is pressed.
+# A saved hotspot fills the name field with its name when the form opens, and its password field says "Empty keeps the password".
+ready: inspect --socket {socket} --json wait
+open: inspect --socket {socket} click surface=bar-DP-1 node=#network-button
+a_open: inspect --socket {socket} clock.advance by=300
+a_perm: inspect --socket {socket} clock.advance by=600
+f_state_off: inspect --socket {socket} --json find surface=panel-1 id=network-hotspot-state
+f_open_off: inspect --socket {socket} --json find surface=panel-1 id=network-hotspot-open-label
+click_open: inspect --socket {socket} click surface=panel-1 node=#network-hotspot-open
+a_form: inspect --socket {socket} clock.advance by=100
+f_name_filled: inspect --socket {socket} --json find surface=panel-1 id=network-hotspot-name
+click_pass: inspect --socket {socket} click surface=panel-1 node=#network-hotspot-password
+type_pass: inspect --socket {socket} type surface=panel-1 text=secret-pass-1
+f_pass_typed: inspect --socket {socket} --json find surface=panel-1 id=network-hotspot-password
+click_start: inspect --socket {socket} click surface=panel-1 node=#network-hotspot-start
+start_state: inspect --socket {socket} --json state.get path=main
+a_start: inspect --socket {socket} clock.advance by=30
+f_form_gone: inspect --socket {socket} --json find surface=panel-1 id=network-hotspot-form
+f_state_starting: inspect --socket {socket} --json find surface=panel-1 id=network-hotspot-state
+f_close_on: inspect --socket {socket} --json find surface=panel-1 id=network-hotspot-close-label
+click_close: inspect --socket {socket} click surface=panel-1 node=#network-hotspot-close
+a_close: inspect --socket {socket} clock.advance by=300
+f_state_closed: inspect --socket {socket} --json find surface=panel-1 id=network-hotspot-state
+click_reopen: inspect --socket {socket} click surface=panel-1 node=#network-hotspot-open
+f_pass_cleared: inspect --socket {socket} --json find surface=panel-1 id=network-hotspot-password
+click_wlan1: inspect --socket {socket} click surface=panel-1 node=#network-adapter-wlan1
+a_wlan1: inspect --socket {socket} clock.advance by=50
+f_ends: inspect --socket {socket} --json find surface=panel-1 id=network-hotspot-ends
+click_wlan2: inspect --socket {socket} click surface=panel-1 node=#network-adapter-wlan2
+a_wlan2: inspect --socket {socket} clock.advance by=50
+f_reason: inspect --socket {socket} --json find surface=panel-1 id=network-hotspot-reason
+f_open_wlan2: inspect --socket {socket} --json find surface=panel-1 id=network-hotspot-open-label

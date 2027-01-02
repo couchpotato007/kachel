@@ -1,0 +1,14 @@
+-- A `derived` value cannot call `shell.on_change` (E0510, ADR 0098): the call is refused at run time, and the trace names the
+-- function and the derived value. Nothing is registered, so the handler never runs.
+import "kachel/shell"
+
+derived peek = armed()
+
+fn armed(): int
+  shell.on_change(fn() 1 end, fn(v) print("never {v}") end)
+  1
+end
+
+pub fn main()
+  print(peek)
+end

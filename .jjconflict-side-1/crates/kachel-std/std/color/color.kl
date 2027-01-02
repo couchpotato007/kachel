@@ -1,0 +1,27 @@
+-- std/color (SPEC 8, ADR 0092): colors made from other colors. The functions are native (see the intrinsic table in
+-- `kachel-std/src/lib.rs`).
+
+--- Colors made from other colors: `mix`, `opacity`, `lighter`, `darker`, and `parse` for a color written as text.
+
+--- The color that `s` spells, `#rrggbb` or `#rrggbbaa` with digits in either case, or an error that says what is wrong.
+---
+--- ```kachel run
+--- import "std/color"
+---
+--- pub fn main()
+---   print(color.parse("#cba6f7"))
+---   print(color.parse("mauve"))
+--- end
+--- ```
+--- ```output
+--- Ok(#cba6f7)
+--- Err("not a color, expected #rrggbb or #rrggbbaa: mauve")
+--- ```
+pub fn parse(s: string): Result[Color, string]
+  let (ok, c) = parse_raw(s)
+  if ok then
+    Ok(c)
+  else
+    Err("not a color, expected #rrggbb or #rrggbbaa: {s}")
+  end
+end

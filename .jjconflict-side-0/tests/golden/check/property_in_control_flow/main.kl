@@ -1,0 +1,7 @@
+component Bad({on = true})
+  Row {
+    if on then
+      text = "a",
+    end,
+  }
+end

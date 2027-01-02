@@ -1,0 +1,1 @@
+{"diagnostics": [{"code": "E0003", "severity": "error", "message": "line 99 is outside the file, which has 27 lines", "file": "../project/main.kl", "span": {"start": {"line": 99, "col": 1}, "end": {"line": 99, "col": 1}}, "labels": [], "notes": [], "fixes": []}], "files_checked": 0}

@@ -1,0 +1,8 @@
+fn a()
+  let x 1
+  let g: fn(int) -> int = fn(z) z end
+end
+fn b()
+  let y 2
+end
+pub fn main() end

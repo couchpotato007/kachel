@@ -1,0 +1,738 @@
+kachel/palette: The Tailwind v3 palette as `Color` constants (ADR 0076). Import it as `p`: `paint = [Fill(p.slate_800)]`, `color = p.sky_400`.
+Every color is a `#rrggbb` value; `transparent` is `#00000000`.
+
+let slate_50: Color
+  Slate 50 of the Tailwind v3 palette.
+
+let slate_100: Color
+  Slate 100 of the Tailwind v3 palette.
+
+let slate_200: Color
+  Slate 200 of the Tailwind v3 palette.
+
+let slate_300: Color
+  Slate 300 of the Tailwind v3 palette.
+
+let slate_400: Color
+  Slate 400 of the Tailwind v3 palette.
+
+let slate_500: Color
+  Slate 500 of the Tailwind v3 palette.
+
+let slate_600: Color
+  Slate 600 of the Tailwind v3 palette.
+
+let slate_700: Color
+  Slate 700 of the Tailwind v3 palette.
+
+let slate_800: Color
+  Slate 800 of the Tailwind v3 palette.
+
+let slate_900: Color
+  Slate 900 of the Tailwind v3 palette.
+
+let slate_950: Color
+  Slate 950 of the Tailwind v3 palette.
+
+let gray_50: Color
+  Gray 50 of the Tailwind v3 palette.
+
+let gray_100: Color
+  Gray 100 of the Tailwind v3 palette.
+
+let gray_200: Color
+  Gray 200 of the Tailwind v3 palette.
+
+let gray_300: Color
+  Gray 300 of the Tailwind v3 palette.
+
+let gray_400: Color
+  Gray 400 of the Tailwind v3 palette.
+
+let gray_500: Color
+  Gray 500 of the Tailwind v3 palette.
+
+let gray_600: Color
+  Gray 600 of the Tailwind v3 palette.
+
+let gray_700: Color
+  Gray 700 of the Tailwind v3 palette.
+
+let gray_800: Color
+  Gray 800 of the Tailwind v3 palette.
+
+let gray_900: Color
+  Gray 900 of the Tailwind v3 palette.
+
+let gray_950: Color
+  Gray 950 of the Tailwind v3 palette.
+
+let zinc_50: Color
+  Zinc 50 of the Tailwind v3 palette.
+
+let zinc_100: Color
+  Zinc 100 of the Tailwind v3 palette.
+
+let zinc_200: Color
+  Zinc 200 of the Tailwind v3 palette.
+
+let zinc_300: Color
+  Zinc 300 of the Tailwind v3 palette.
+
+let zinc_400: Color
+  Zinc 400 of the Tailwind v3 palette.
+
+let zinc_500: Color
+  Zinc 500 of the Tailwind v3 palette.
+
+let zinc_600: Color
+  Zinc 600 of the Tailwind v3 palette.
+
+let zinc_700: Color
+  Zinc 700 of the Tailwind v3 palette.
+
+let zinc_800: Color
+  Zinc 800 of the Tailwind v3 palette.
+
+let zinc_900: Color
+  Zinc 900 of the Tailwind v3 palette.
+
+let zinc_950: Color
+  Zinc 950 of the Tailwind v3 palette.
+
+let neutral_50: Color
+  Neutral 50 of the Tailwind v3 palette.
+
+let neutral_100: Color
+  Neutral 100 of the Tailwind v3 palette.
+
+let neutral_200: Color
+  Neutral 200 of the Tailwind v3 palette.
+
+let neutral_300: Color
+  Neutral 300 of the Tailwind v3 palette.
+
+let neutral_400: Color
+  Neutral 400 of the Tailwind v3 palette.
+
+let neutral_500: Color
+  Neutral 500 of the Tailwind v3 palette.
+
+let neutral_600: Color
+  Neutral 600 of the Tailwind v3 palette.
+
+let neutral_700: Color
+  Neutral 700 of the Tailwind v3 palette.
+
+let neutral_800: Color
+  Neutral 800 of the Tailwind v3 palette.
+
+let neutral_900: Color
+  Neutral 900 of the Tailwind v3 palette.
+
+let neutral_950: Color
+  Neutral 950 of the Tailwind v3 palette.
+
+let stone_50: Color
+  Stone 50 of the Tailwind v3 palette.
+
+let stone_100: Color
+  Stone 100 of the Tailwind v3 palette.
+
+let stone_200: Color
+  Stone 200 of the Tailwind v3 palette.
+
+let stone_300: Color
+  Stone 300 of the Tailwind v3 palette.
+
+let stone_400: Color
+  Stone 400 of the Tailwind v3 palette.
+
+let stone_500: Color
+  Stone 500 of the Tailwind v3 palette.
+
+let stone_600: Color
+  Stone 600 of the Tailwind v3 palette.
+
+let stone_700: Color
+  Stone 700 of the Tailwind v3 palette.
+
+let stone_800: Color
+  Stone 800 of the Tailwind v3 palette.
+
+let stone_900: Color
+  Stone 900 of the Tailwind v3 palette.
+
+let stone_950: Color
+  Stone 950 of the Tailwind v3 palette.
+
+let red_50: Color
+  Red 50 of the Tailwind v3 palette.
+
+let red_100: Color
+  Red 100 of the Tailwind v3 palette.
+
+let red_200: Color
+  Red 200 of the Tailwind v3 palette.
+
+let red_300: Color
+  Red 300 of the Tailwind v3 palette.
+
+let red_400: Color
+  Red 400 of the Tailwind v3 palette.
+
+let red_500: Color
+  Red 500 of the Tailwind v3 palette.
+
+let red_600: Color
+  Red 600 of the Tailwind v3 palette.
+
+let red_700: Color
+  Red 700 of the Tailwind v3 palette.
+
+let red_800: Color
+  Red 800 of the Tailwind v3 palette.
+
+let red_900: Color
+  Red 900 of the Tailwind v3 palette.
+
+let red_950: Color
+  Red 950 of the Tailwind v3 palette.
+
+let orange_50: Color
+  Orange 50 of the Tailwind v3 palette.
+
+let orange_100: Color
+  Orange 100 of the Tailwind v3 palette.
+
+let orange_200: Color
+  Orange 200 of the Tailwind v3 palette.
+
+let orange_300: Color
+  Orange 300 of the Tailwind v3 palette.
+
+let orange_400: Color
+  Orange 400 of the Tailwind v3 palette.
+
+let orange_500: Color
+  Orange 500 of the Tailwind v3 palette.
+
+let orange_600: Color
+  Orange 600 of the Tailwind v3 palette.
+
+let orange_700: Color
+  Orange 700 of the Tailwind v3 palette.
+
+let orange_800: Color
+  Orange 800 of the Tailwind v3 palette.
+
+let orange_900: Color
+  Orange 900 of the Tailwind v3 palette.
+
+let orange_950: Color
+  Orange 950 of the Tailwind v3 palette.
+
+let amber_50: Color
+  Amber 50 of the Tailwind v3 palette.
+
+let amber_100: Color
+  Amber 100 of the Tailwind v3 palette.
+
+let amber_200: Color
+  Amber 200 of the Tailwind v3 palette.
+
+let amber_300: Color
+  Amber 300 of the Tailwind v3 palette.
+
+let amber_400: Color
+  Amber 400 of the Tailwind v3 palette.
+
+let amber_500: Color
+  Amber 500 of the Tailwind v3 palette.
+
+let amber_600: Color
+  Amber 600 of the Tailwind v3 palette.
+
+let amber_700: Color
+  Amber 700 of the Tailwind v3 palette.
+
+let amber_800: Color
+  Amber 800 of the Tailwind v3 palette.
+
+let amber_900: Color
+  Amber 900 of the Tailwind v3 palette.
+
+let amber_950: Color
+  Amber 950 of the Tailwind v3 palette.
+
+let yellow_50: Color
+  Yellow 50 of the Tailwind v3 palette.
+
+let yellow_100: Color
+  Yellow 100 of the Tailwind v3 palette.
+
+let yellow_200: Color
+  Yellow 200 of the Tailwind v3 palette.
+
+let yellow_300: Color
+  Yellow 300 of the Tailwind v3 palette.
+
+let yellow_400: Color
+  Yellow 400 of the Tailwind v3 palette.
+
+let yellow_500: Color
+  Yellow 500 of the Tailwind v3 palette.
+
+let yellow_600: Color
+  Yellow 600 of the Tailwind v3 palette.
+
+let yellow_700: Color
+  Yellow 700 of the Tailwind v3 palette.
+
+let yellow_800: Color
+  Yellow 800 of the Tailwind v3 palette.
+
+let yellow_900: Color
+  Yellow 900 of the Tailwind v3 palette.
+
+let yellow_950: Color
+  Yellow 950 of the Tailwind v3 palette.
+
+let lime_50: Color
+  Lime 50 of the Tailwind v3 palette.
+
+let lime_100: Color
+  Lime 100 of the Tailwind v3 palette.
+
+let lime_200: Color
+  Lime 200 of the Tailwind v3 palette.
+
+let lime_300: Color
+  Lime 300 of the Tailwind v3 palette.
+
+let lime_400: Color
+  Lime 400 of the Tailwind v3 palette.
+
+let lime_500: Color
+  Lime 500 of the Tailwind v3 palette.
+
+let lime_600: Color
+  Lime 600 of the Tailwind v3 palette.
+
+let lime_700: Color
+  Lime 700 of the Tailwind v3 palette.
+
+let lime_800: Color
+  Lime 800 of the Tailwind v3 palette.
+
+let lime_900: Color
+  Lime 900 of the Tailwind v3 palette.
+
+let lime_950: Color
+  Lime 950 of the Tailwind v3 palette.
+
+let green_50: Color
+  Green 50 of the Tailwind v3 palette.
+
+let green_100: Color
+  Green 100 of the Tailwind v3 palette.
+
+let green_200: Color
+  Green 200 of the Tailwind v3 palette.
+
+let green_300: Color
+  Green 300 of the Tailwind v3 palette.
+
+let green_400: Color
+  Green 400 of the Tailwind v3 palette.
+
+let green_500: Color
+  Green 500 of the Tailwind v3 palette.
+
+let green_600: Color
+  Green 600 of the Tailwind v3 palette.
+
+let green_700: Color
+  Green 700 of the Tailwind v3 palette.
+
+let green_800: Color
+  Green 800 of the Tailwind v3 palette.
+
+let green_900: Color
+  Green 900 of the Tailwind v3 palette.
+
+let green_950: Color
+  Green 950 of the Tailwind v3 palette.
+
+let emerald_50: Color
+  Emerald 50 of the Tailwind v3 palette.
+
+let emerald_100: Color
+  Emerald 100 of the Tailwind v3 palette.
+
+let emerald_200: Color
+  Emerald 200 of the Tailwind v3 palette.
+
+let emerald_300: Color
+  Emerald 300 of the Tailwind v3 palette.
+
+let emerald_400: Color
+  Emerald 400 of the Tailwind v3 palette.
+
+let emerald_500: Color
+  Emerald 500 of the Tailwind v3 palette.
+
+let emerald_600: Color
+  Emerald 600 of the Tailwind v3 palette.
+
+let emerald_700: Color
+  Emerald 700 of the Tailwind v3 palette.
+
+let emerald_800: Color
+  Emerald 800 of the Tailwind v3 palette.
+
+let emerald_900: Color
+  Emerald 900 of the Tailwind v3 palette.
+
+let emerald_950: Color
+  Emerald 950 of the Tailwind v3 palette.
+
+let teal_50: Color
+  Teal 50 of the Tailwind v3 palette.
+
+let teal_100: Color
+  Teal 100 of the Tailwind v3 palette.
+
+let teal_200: Color
+  Teal 200 of the Tailwind v3 palette.
+
+let teal_300: Color
+  Teal 300 of the Tailwind v3 palette.
+
+let teal_400: Color
+  Teal 400 of the Tailwind v3 palette.
+
+let teal_500: Color
+  Teal 500 of the Tailwind v3 palette.
+
+let teal_600: Color
+  Teal 600 of the Tailwind v3 palette.
+
+let teal_700: Color
+  Teal 700 of the Tailwind v3 palette.
+
+let teal_800: Color
+  Teal 800 of the Tailwind v3 palette.
+
+let teal_900: Color
+  Teal 900 of the Tailwind v3 palette.
+
+let teal_950: Color
+  Teal 950 of the Tailwind v3 palette.
+
+let cyan_50: Color
+  Cyan 50 of the Tailwind v3 palette.
+
+let cyan_100: Color
+  Cyan 100 of the Tailwind v3 palette.
+
+let cyan_200: Color
+  Cyan 200 of the Tailwind v3 palette.
+
+let cyan_300: Color
+  Cyan 300 of the Tailwind v3 palette.
+
+let cyan_400: Color
+  Cyan 400 of the Tailwind v3 palette.
+
+let cyan_500: Color
+  Cyan 500 of the Tailwind v3 palette.
+
+let cyan_600: Color
+  Cyan 600 of the Tailwind v3 palette.
+
+let cyan_700: Color
+  Cyan 700 of the Tailwind v3 palette.
+
+let cyan_800: Color
+  Cyan 800 of the Tailwind v3 palette.
+
+let cyan_900: Color
+  Cyan 900 of the Tailwind v3 palette.
+
+let cyan_950: Color
+  Cyan 950 of the Tailwind v3 palette.
+
+let sky_50: Color
+  Sky 50 of the Tailwind v3 palette.
+
+let sky_100: Color
+  Sky 100 of the Tailwind v3 palette.
+
+let sky_200: Color
+  Sky 200 of the Tailwind v3 palette.
+
+let sky_300: Color
+  Sky 300 of the Tailwind v3 palette.
+
+let sky_400: Color
+  Sky 400 of the Tailwind v3 palette.
+
+let sky_500: Color
+  Sky 500 of the Tailwind v3 palette.
+
+let sky_600: Color
+  Sky 600 of the Tailwind v3 palette.
+
+let sky_700: Color
+  Sky 700 of the Tailwind v3 palette.
+
+let sky_800: Color
+  Sky 800 of the Tailwind v3 palette.
+
+let sky_900: Color
+  Sky 900 of the Tailwind v3 palette.
+
+let sky_950: Color
+  Sky 950 of the Tailwind v3 palette.
+
+let blue_50: Color
+  Blue 50 of the Tailwind v3 palette.
+
+let blue_100: Color
+  Blue 100 of the Tailwind v3 palette.
+
+let blue_200: Color
+  Blue 200 of the Tailwind v3 palette.
+
+let blue_300: Color
+  Blue 300 of the Tailwind v3 palette.
+
+let blue_400: Color
+  Blue 400 of the Tailwind v3 palette.
+
+let blue_500: Color
+  Blue 500 of the Tailwind v3 palette.
+
+let blue_600: Color
+  Blue 600 of the Tailwind v3 palette.
+
+let blue_700: Color
+  Blue 700 of the Tailwind v3 palette.
+
+let blue_800: Color
+  Blue 800 of the Tailwind v3 palette.
+
+let blue_900: Color
+  Blue 900 of the Tailwind v3 palette.
+
+let blue_950: Color
+  Blue 950 of the Tailwind v3 palette.
+
+let indigo_50: Color
+  Indigo 50 of the Tailwind v3 palette.
+
+let indigo_100: Color
+  Indigo 100 of the Tailwind v3 palette.
+
+let indigo_200: Color
+  Indigo 200 of the Tailwind v3 palette.
+
+let indigo_300: Color
+  Indigo 300 of the Tailwind v3 palette.
+
+let indigo_400: Color
+  Indigo 400 of the Tailwind v3 palette.
+
+let indigo_500: Color
+  Indigo 500 of the Tailwind v3 palette.
+
+let indigo_600: Color
+  Indigo 600 of the Tailwind v3 palette.
+
+let indigo_700: Color
+  Indigo 700 of the Tailwind v3 palette.
+
+let indigo_800: Color
+  Indigo 800 of the Tailwind v3 palette.
+
+let indigo_900: Color
+  Indigo 900 of the Tailwind v3 palette.
+
+let indigo_950: Color
+  Indigo 950 of the Tailwind v3 palette.
+
+let violet_50: Color
+  Violet 50 of the Tailwind v3 palette.
+
+let violet_100: Color
+  Violet 100 of the Tailwind v3 palette.
+
+let violet_200: Color
+  Violet 200 of the Tailwind v3 palette.
+
+let violet_300: Color
+  Violet 300 of the Tailwind v3 palette.
+
+let violet_400: Color
+  Violet 400 of the Tailwind v3 palette.
+
+let violet_500: Color
+  Violet 500 of the Tailwind v3 palette.
+
+let violet_600: Color
+  Violet 600 of the Tailwind v3 palette.
+
+let violet_700: Color
+  Violet 700 of the Tailwind v3 palette.
+
+let violet_800: Color
+  Violet 800 of the Tailwind v3 palette.
+
+let violet_900: Color
+  Violet 900 of the Tailwind v3 palette.
+
+let violet_950: Color
+  Violet 950 of the Tailwind v3 palette.
+
+let purple_50: Color
+  Purple 50 of the Tailwind v3 palette.
+
+let purple_100: Color
+  Purple 100 of the Tailwind v3 palette.
+
+let purple_200: Color
+  Purple 200 of the Tailwind v3 palette.
+
+let purple_300: Color
+  Purple 300 of the Tailwind v3 palette.
+
+let purple_400: Color
+  Purple 400 of the Tailwind v3 palette.
+
+let purple_500: Color
+  Purple 500 of the Tailwind v3 palette.
+
+let purple_600: Color
+  Purple 600 of the Tailwind v3 palette.
+
+let purple_700: Color
+  Purple 700 of the Tailwind v3 palette.
+
+let purple_800: Color
+  Purple 800 of the Tailwind v3 palette.
+
+let purple_900: Color
+  Purple 900 of the Tailwind v3 palette.
+
+let purple_950: Color
+  Purple 950 of the Tailwind v3 palette.
+
+let fuchsia_50: Color
+  Fuchsia 50 of the Tailwind v3 palette.
+
+let fuchsia_100: Color
+  Fuchsia 100 of the Tailwind v3 palette.
+
+let fuchsia_200: Color
+  Fuchsia 200 of the Tailwind v3 palette.
+
+let fuchsia_300: Color
+  Fuchsia 300 of the Tailwind v3 palette.
+
+let fuchsia_400: Color
+  Fuchsia 400 of the Tailwind v3 palette.
+
+let fuchsia_500: Color
+  Fuchsia 500 of the Tailwind v3 palette.
+
+let fuchsia_600: Color
+  Fuchsia 600 of the Tailwind v3 palette.
+
+let fuchsia_700: Color
+  Fuchsia 700 of the Tailwind v3 palette.
+
+let fuchsia_800: Color
+  Fuchsia 800 of the Tailwind v3 palette.
+
+let fuchsia_900: Color
+  Fuchsia 900 of the Tailwind v3 palette.
+
+let fuchsia_950: Color
+  Fuchsia 950 of the Tailwind v3 palette.
+
+let pink_50: Color
+  Pink 50 of the Tailwind v3 palette.
+
+let pink_100: Color
+  Pink 100 of the Tailwind v3 palette.
+
+let pink_200: Color
+  Pink 200 of the Tailwind v3 palette.
+
+let pink_300: Color
+  Pink 300 of the Tailwind v3 palette.
+
+let pink_400: Color
+  Pink 400 of the Tailwind v3 palette.
+
+let pink_500: Color
+  Pink 500 of the Tailwind v3 palette.
+
+let pink_600: Color
+  Pink 600 of the Tailwind v3 palette.
+
+let pink_700: Color
+  Pink 700 of the Tailwind v3 palette.
+
+let pink_800: Color
+  Pink 800 of the Tailwind v3 palette.
+
+let pink_900: Color
+  Pink 900 of the Tailwind v3 palette.
+
+let pink_950: Color
+  Pink 950 of the Tailwind v3 palette.
+
+let rose_50: Color
+  Rose 50 of the Tailwind v3 palette.
+
+let rose_100: Color
+  Rose 100 of the Tailwind v3 palette.
+
+let rose_200: Color
+  Rose 200 of the Tailwind v3 palette.
+
+let rose_300: Color
+  Rose 300 of the Tailwind v3 palette.
+
+let rose_400: Color
+  Rose 400 of the Tailwind v3 palette.
+
+let rose_500: Color
+  Rose 500 of the Tailwind v3 palette.
+
+let rose_600: Color
+  Rose 600 of the Tailwind v3 palette.
+
+let rose_700: Color
+  Rose 700 of the Tailwind v3 palette.
+
+let rose_800: Color
+  Rose 800 of the Tailwind v3 palette.
+
+let rose_900: Color
+  Rose 900 of the Tailwind v3 palette.
+
+let rose_950: Color
+  Rose 950 of the Tailwind v3 palette.
+
+let black: Color
+  The color black.
+
+let white: Color
+  The color white.
+
+let transparent: Color
+  The color transparent.
+

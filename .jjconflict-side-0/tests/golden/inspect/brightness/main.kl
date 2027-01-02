@@ -1,0 +1,179 @@
+-- kachel/brightness (ADR 0114, #291): each button runs one action of the package on the fake backlight in `brightness.json`;
+-- its label shows the result (`ok` or the error) and the value read right after. The list shows the displays after each step.
+-- The fake log keeps the accepted sets, in order; the refused and failed ones are not in it.
+import "kachel/shell"
+import "kachel/brightness"
+import "std/array"
+
+fn result_text(r: Result[(), brightness.Problem]): string
+  match r
+    Ok(_) => "ok"
+    Err(problem) => problem.text
+  end
+end
+
+-- The kind of an answer: `ok`, or the name of the kind of its failure.
+fn kind_text(r: Result[(), brightness.Problem]): string
+  match r
+    Ok(_) => "ok"
+    Err(problem) => match problem.kind
+      brightness.Missing => "Missing"
+      brightness.NotAllowed => "NotAllowed"
+      brightness.TimedOut => "TimedOut"
+      brightness.Refused => "Refused"
+      brightness.NoDisplay => "NoDisplay"
+      brightness.Invalid => "Invalid"
+    end
+  end
+end
+
+-- The value of the intel display as it is read now; -1.0 when there is no such display.
+fn intel_value(): float
+  match array.find(brightness.displays(), fn(d) d.name == "intel_backlight" end)
+    Some(d) => d.value
+    None => -1.0
+  end
+end
+
+fn display_text(d: brightness.Display): string
+  "{d.name} {d.value} of {d.levels}"
+end
+
+-- The output of a display as niri names it; `-` when it is not known.
+fn output_text(d: brightness.Display): string
+  match d.output
+    Some(o) => "{d.name} {o}"
+    None => "{d.name} -"
+  end
+end
+
+fn joined(xs: [string]): string
+  array.fold(xs, "", fn(acc, x) if acc == "" then x else "{acc} | {x}" end end)
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 660px}, Panel {})
+end
+
+component Panel()
+  state set_label = "-"
+  state round_label = "-"
+  state low_label = "-"
+  state high_label = "-"
+  state missing_label = "-"
+  state nan_label = "-"
+  state refused_label = "-"
+  state again_label = "-"
+  state last_kind = "-"
+  Column { align = Stretch, gap = 0px,
+    -- A set to 0.45: the level is 450 of 1000, and the reading right after the call gives 0.45.
+    Row { height = 60px,
+      Box {
+        id = "set", width = 300px, height = 40px, padding = 8px, paint = [Fill(#334155ff)],
+        on_click = fn()
+          brightness.set("intel_backlight", 0.45, fn(r)
+            set_label = "{result_text(r)} {intel_value()}"
+            last_kind = kind_text(r)
+          end)
+        end,
+        Text { id = "set_label", text = "set {set_label}" },
+      },
+    },
+    -- A value of 0.4554 is rounded to the nearest level: 455 of 1000, which reads as 0.455.
+    Row { height = 60px,
+      Box {
+        id = "round", width = 300px, height = 40px, padding = 8px, paint = [Fill(#334155ff)],
+        on_click = fn()
+          brightness.set("intel_backlight", 0.4554, fn(r)
+            round_label = "{result_text(r)} {intel_value()}"
+            last_kind = kind_text(r)
+          end)
+        end,
+        Text { id = "round_label", text = "round {round_label}" },
+      },
+    },
+    -- A value of -2.0 is clamped to 0.0: the light is off, and the call is ok.
+    Row { height = 60px,
+      Box {
+        id = "low", width = 300px, height = 40px, padding = 8px, paint = [Fill(#334155ff)],
+        on_click = fn()
+          brightness.set("intel_backlight", -2.0, fn(r)
+            low_label = "{result_text(r)} {intel_value()}"
+            last_kind = kind_text(r)
+          end)
+        end,
+        Text { id = "low_label", text = "low {low_label}" },
+      },
+    },
+    -- A value of 7.0 is clamped to 1.0.
+    Row { height = 60px,
+      Box {
+        id = "high", width = 300px, height = 40px, padding = 8px, paint = [Fill(#334155ff)],
+        on_click = fn()
+          brightness.set("intel_backlight", 7.0, fn(r)
+            high_label = "{result_text(r)} {intel_value()}"
+            last_kind = kind_text(r)
+          end)
+        end,
+        Text { id = "high_label", text = "high {high_label}" },
+      },
+    },
+    -- A name with no display: the error names it, and nothing is logged.
+    Row { height = 60px,
+      Box {
+        id = "missing", width = 300px, height = 40px, padding = 8px, paint = [Fill(#334155ff)],
+        on_click = fn()
+          brightness.set("nothing", 0.5, fn(r)
+            missing_label = result_text(r)
+            last_kind = kind_text(r)
+          end)
+        end,
+        Text { id = "missing_label", text = "missing {missing_label}" },
+      },
+    },
+    -- A value that is not a number: the error text, and nothing changes.
+    Row { height = 60px,
+      Box {
+        id = "nan", width = 300px, height = 40px, padding = 8px, paint = [Fill(#334155ff)],
+        on_click = fn()
+          brightness.set("intel_backlight", 0.0 / 0.0, fn(r)
+            nan_label = result_text(r)
+            last_kind = kind_text(r)
+          end)
+        end,
+        Text { id = "nan_label", text = "nan {nan_label}" },
+      },
+    },
+    -- At 500 ms logind refuses (the fake's `refuse`): the set is answered with the text, and the value stays the kernel's.
+    Row { height = 60px,
+      Box {
+        id = "refused", width = 300px, height = 40px, padding = 8px, paint = [Fill(#334155ff)],
+        on_click = fn()
+          brightness.set("intel_backlight", 0.6, fn(r)
+            refused_label = "{result_text(r)} {intel_value()}"
+            last_kind = kind_text(r)
+          end)
+        end,
+        Text { id = "refused_label", text = "refused {refused_label}" },
+      },
+    },
+    -- At 700 ms the refusal is cleared: the same set is ok.
+    Row { height = 60px,
+      Box {
+        id = "again", width = 300px, height = 40px, padding = 8px, paint = [Fill(#334155ff)],
+        on_click = fn()
+          brightness.set("intel_backlight", 0.6, fn(r)
+            again_label = "{result_text(r)} {intel_value()}"
+            last_kind = kind_text(r)
+          end)
+        end,
+        Text { id = "again_label", text = "again {again_label}" },
+      },
+    },
+    Row { height = 60px, gap = 20px,
+      Text { id = "displays", text = joined(array.map(brightness.displays(), display_text)) },
+      Text { id = "outputs", text = joined(array.map(brightness.displays(), output_text)) },
+      Text { id = "kind", text = "kind {last_kind}" },
+    },
+  }
+end

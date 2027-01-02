@@ -1,0 +1,23 @@
+--- A shape with one size.
+pub enum Shape
+  Circle(float)
+  Square(float)
+end
+
+--- Scales a length by three.
+pub fn scale(x: float): float
+  x * 3.0
+end
+
+--- A point in the plane.
+pub type Point = {x: float, y: float}
+
+--- The squared length of a point.
+pub fn norm2(p: Point): float
+  p.x * p.x + p.y * p.y
+end
+
+--- The first element of an array.
+pub fn first(xs: [a]): a
+  xs[0]
+end

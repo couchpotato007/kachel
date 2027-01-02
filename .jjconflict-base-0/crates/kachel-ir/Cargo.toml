@@ -1,0 +1,36 @@
+[package]
+name = "kachel-ir"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+niri-ipc = "26.4"
+kachel-diag = { path = "../kachel-diag" }
+kachel-syntax = { path = "../kachel-syntax" }
+kachel-sema = { path = "../kachel-sema" }
+kachel-shader = { path = "../kachel-shader" }
+kachel-image = { path = "../kachel-image" }
+kachel-font = { path = "../kachel-font" }
+kachel-std = { path = "../kachel-std" }
+# The covers of `kachel/media` (ADR 0104, #274): the loader of the pictures of `https` addresses.
+kachel-cover = { path = "../kachel-cover" }
+kachel-http = { path = "../kachel-http" }
+kachel-rt = { path = "../kachel-rt" }
+# The password check of the session lock (ADR 0117, #307).
+kachel-lock = { path = "../kachel-lock" }
+serde = { version = "1", features = ["derive"] }
+indexmap = { workspace = true }
+regex = { workspace = true }
+chrono = { workspace = true }
+chrono-tz = { workspace = true }
+calloop = "0.14"
+# The real D-Bus (ADR 0102, point 7): zbus 6 with its own runtime, no tokio; default features off.
+zbus = { version = "6.9", default-features = false, features = ["default-rt"] }
+libc = "0.2"
+# The real clipboard (ADR 0115, #292 part B): its own connection and the data-control protocols, the versions of the lock file.
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+# libpipewire-0.3 is opened at the first use of `kachel/audio` (ADR 0113, #287): no link-time dependency, so Kachel starts without it.
+libloading = "0.8"
+serde_json = { version = "1", features = ["preserve_order"] }

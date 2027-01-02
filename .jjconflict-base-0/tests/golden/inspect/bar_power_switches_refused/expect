@@ -1,0 +1,5 @@
+# A refused `Inhibit` (#319): logind refuses the block with `AccessDenied`, so the bar says why under the choice ("lid switch
+# refused: not allowed", "power key refused: not allowed").
+step:log_inhibit . [0].DbusCall.args[0].Str = "handle-lid-switch"
+step:win_key #settings-lid-problem props.text = "lid switch refused: not allowed"
+step:win_key #settings-power-key-problem props.text = "power key refused: not allowed"

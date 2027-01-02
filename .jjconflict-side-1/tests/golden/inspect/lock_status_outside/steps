@@ -1,0 +1,3 @@
+# The program is no lock: its status is an error answer, and there is no fake of `lock` to log.
+status: ! inspect --socket {socket} --json lock.status
+nolog: ! inspect --socket {socket} --json fake.log service=lock

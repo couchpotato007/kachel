@@ -1,0 +1,7 @@
+W0032: kachel/nightlight cannot set the colours
+
+`kachel/nightlight` sets the gamma tables of the displays (ADR 0121) through `zwlr_gamma_control_manager_v1`. When the compositor offers no such manager, or the display cannot be connected, the reason is Missing. When another program holds the colours of an output while the night light is on, or the compositor refuses the control of an output, the reason is Taken, and that output keeps its colours. The warning gives the reason once for each run. The run goes on, the problem is shown by `nightlight.problem()`, and the exit code is not changed. A run without a display, with `--headless`, touches nothing and gives no warning.
+
+Wrong: a compositor that does not offer `zwlr_gamma_control_manager_v1` (niri does not when nested; niri on a real display does), or a second program, such as another night light tool, that holds the colours: the warm colours never show.
+
+Corrected: run the shell in a session whose compositor offers `zwlr_gamma_control_manager_v1` (niri on a real display does, and sway does), and stop the other night light tool.

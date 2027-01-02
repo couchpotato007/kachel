@@ -1,0 +1,3 @@
+pub fn area(n: int): int
+  10 / n
+end

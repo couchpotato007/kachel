@@ -1,0 +1,26 @@
+{
+ "displays": [
+  {
+   "name": "intel_backlight",
+   "brightness": 400,
+   "max": 1000,
+   "type": "raw",
+   "output": "eDP-1"
+  }
+ ],
+ "refuse": null,
+ "events": [
+  {
+   "after_ms": 1000,
+   "displays": [
+    {
+     "name": "intel_backlight",
+     "brightness": 700,
+     "max": 1000,
+     "type": "raw",
+     "output": "eDP-1"
+    }
+   ]
+  }
+ ]
+}

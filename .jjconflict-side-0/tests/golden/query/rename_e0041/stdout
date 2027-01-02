@@ -1,0 +1,1 @@
+../rename_project/main.kl:3:5: error[E0041]: cannot rename `limit` to `width`: a name at main.kl:18 would mean something else

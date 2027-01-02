@@ -1,0 +1,2 @@
+KACHEL_APP_DIRS=apps:apps2
+LC_ALL=de_DE.UTF-8

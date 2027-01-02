@@ -1,0 +1,16 @@
+-- E0346: a Kachel shader function that uses what the GPU subset does not have. Each expression is named, and the paint
+-- is not drawn. A string and an array are not in the subset yet (ADR 0083, point 7).
+fn label(input, p: {strength: float, tint: Vec4})
+  let text = "gloss"
+  p.tint * p.strength
+end
+
+fn steps(input, p: {strength: float, tint: Vec4})
+  let weights = [p.strength, 1.0]
+  p.tint * weights[0]
+end
+
+component Refused()
+  Box { paint = [Shader(label, {strength = 0.5, tint = #38bdf8ff})] }
+  Box { paint = [Shader(steps, {strength = 0.5, tint = #38bdf8ff})] }
+end

@@ -1,0 +1,182 @@
+import "kachel/tray"
+import "std/array"
+import "std/color"
+import "std/option"
+import "std/str"
+import "theme"
+
+-- The tray of the example bar (#271, ADR 0105): a button per item of a running program that is not passive, left of the
+-- bell. The package `kachel/tray` holds the items and sends the clicks; this file draws them. Its sizes are in pixels.
+
+-- The characters that an item id keeps in the id of its node; every other one is a dash.
+let key_chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+
+-- The width of a button, and of its icon (18 px, as the tray asks for).
+let button_w = 30
+let icon_px = 18
+-- The tooltip: at most four lines of 44 characters in 304 px of text. The card has a padding of 8 px on each side, so
+-- the card is 320 px wide.
+let tip_lines = 4
+let tip_chars = 44
+let tip_w = 304
+
+--- The id of an item as the id of a node: a letter or a digit keeps its place, every other character is a dash.
+fn slug(id: string): string
+  var out = ""
+  for i in range(0, str.len(id)) do
+    let c = str.slice(id, i, i + 1)
+    out = out .. (match str.find(key_chars, c)
+      Some(_) => c
+      None => "-"
+    end)
+  end
+  out
+end
+
+--- Whether an item is shown: every item but a passive one, which the program keeps to itself.
+fn is_shown(it: tray.Item): bool
+  match it.status
+    tray.Passive => false
+    other => true
+  end
+end
+
+--- Whether an item asks for the user: its dot is drawn.
+fn is_attention(it: tray.Item): bool
+  match it.status
+    tray.Attention => true
+    other => false
+  end
+end
+
+--- Whether the tray has an item to show on any output: the tray is in the bar only then (no gap without items).
+pub fn has_items(): bool
+  array.any(tray.items(), fn(it) is_shown(it) end)
+end
+
+--- The text of an item's icon when it is a letter: the first character of its title, or of its application.
+fn letter(it: tray.Item): string
+  let name = if it.title != "" then it.title else it.app end
+  if str.len(name) == 0 then "" else str.slice(name, 0, 1) end
+end
+
+--- Whether the icon is drawn as a picture: a file of the name, or the pixels the item sends.
+fn has_picture(it: tray.Item, scale: float): bool
+  option.is_some(tray.file(it, icon_px, scale)) or option.is_some(it.picture)
+end
+
+--- The paint of the icon: the file of its name, else its pixels.
+fn picture(it: tray.Item, scale: float): Paint
+  match tray.file(it, icon_px, scale)
+    Some(file) => Image(file, {fit = Contain})
+    None => match it.picture
+      Some(p) => Image(p, {fit = Contain})
+      None => Fill(theme.colors.button)
+    end
+  end
+end
+
+--- The title of the tooltip: the tooltip's title, else the title, else the application.
+fn tip_title(it: tray.Item): string
+  if it.tooltip_title != "" then it.tooltip_title
+  elseif it.title != "" then it.title
+  else it.app end
+end
+
+--- Whether a tooltip has anything to say.
+fn has_tip(it: tray.Item): bool
+  tip_title(it) != "" or it.tooltip_text != ""
+end
+
+--- The tooltip of an item, below its button: its title, and its text in at most four lines. It is a popup without
+--- `on_dismiss`, so it does not grab (as `LongDate` does).
+component TrayTip({it})
+  derived text_lines = lines(it.tooltip_text, tip_chars, tip_lines)
+  Popup {
+    placement = Below,
+    Column {
+      id = "tray-tip-{slug(it.id)}", max_width = pix(tip_w + 16), padding = 8px, radius = 6px, gap = 2px,
+      paint = [
+        Shadow({x = 0px, y = 2px, blur = 4px, spread = -2px, color = #0000001a}),
+        Shadow({x = 0px, y = 4px, blur = 6px, spread = -1px, color = #0000001a}),
+        Fill(theme.colors.card),
+      ] ~ theme.glide,
+      if tip_title(it) != "" then
+        Text { text = tip_title(it), size = 12px, weight = 700, color = theme.colors.text ~ theme.glide,
+          max_width = pix(tip_w), min_width = 0px, shrink = 1 },
+      end,
+      for at in range(0, len(text_lines)) key at do
+        Text { text = text_lines[at], size = 12px, color = theme.colors.text ~ theme.glide,
+          max_width = pix(tip_w), min_width = 0px, shrink = 1 },
+      end,
+    },
+  }
+end
+
+--- The button of one item. A click activates it (the left), sends its secondary action (the middle), opens its menu
+--- (the right); the wheel scrolls it. The button glides in and out in width and opacity, as the workspaces do. Its
+--- tooltip shows while the pointer is over it, and a click closes it. The menu hangs on the button of the output that
+--- was clicked last, and no tooltip shows while it is open (#272).
+component TrayButton({it, output, scale})
+  state hovering = false
+  derived node = slug(it.id)
+  derived shown = menu_shown(it, output)
+  Box {
+    id = "tray-{node}", width = pix(button_w) ~ Ease(150ms), height = 22px, radius = 4px, justify = Center,
+    align = Center,
+    opacity = 1.0 ~ Ease(200ms),
+    starting = { opacity = 0.0, width = 0px },
+    exiting = { opacity = 0.0 ~ Linear(200ms), width = 0px ~ Linear(200ms) },
+    paint = [Fill(theme.colors.button)] ~ theme.glide,
+    hover = { paint = [Fill(color.lighter(theme.colors.button, 0.12))] },
+    pressed = { scale = 0.95 },
+    focused = { paint = [Fill(theme.colors.button), Border(2px, theme.colors.text)] ~ theme.glide },
+    on_hover = fn(h) hovering = h end,
+    on_click = fn()
+      hovering = false
+      menu_output = Some(output)
+      tray.activate(it.id)
+    end,
+    on_middle_click = fn()
+      hovering = false
+      tray.secondary(it.id)
+    end,
+    on_right_click = fn()
+      hovering = false
+      menu_output = Some(output)
+      tray.open_menu(it.id)
+    end,
+    on_wheel = fn(w) tray.scroll(it.id, w.dx, w.dy) end,
+    if has_picture(it, scale) then
+      Box { id = "tray-icon-{node}", width = pix(icon_px), height = pix(icon_px), paint = [picture(it, scale)] }
+    else
+      Text { id = "tray-letter-{node}", text = letter(it), size = 12px, color = theme.colors.text ~ theme.glide }
+    end,
+    if is_attention(it) then
+      Box { id = "tray-dot-{node}", place = TopRight, x = -3px, y = 3px, width = 6px, height = 6px, radius = 3px,
+        paint = [Fill(theme.colors.accent)] ~ theme.glide },
+    end,
+    if hovering and has_tip(it) and option.is_none(shown) then TrayTip { it = it } end,
+    -- The menu of the item, while it is the one of this output (#272): a popup with a grab, dismissed by a press
+    -- outside it or by Escape.
+    if option.is_some(shown) then
+      MenuLevel {
+        entries = option.unwrap_or(shown, []), node_id = "menu-{node}", first = false, sub = false,
+        side = Below, align = Center, scale = scale_of(output), dismiss = tray.close_menu,
+      },
+    end,
+  }
+end
+
+--- The tray of `output`: its items that are shown, in the order they came, with a gap of 6 px.
+component Tray({output})
+  derived scale = scale_of(output)
+  Row {
+    id = "tray", gap = 6px, align = Center,
+    -- The last item leaves with the row: it fades while the bar keeps the gap until it is gone (#271).
+    exiting = { opacity = 0.0 ~ Linear(200ms) },
+    for it in array.filter(tray.items(), fn(it) is_shown(it) end) key it.id do
+      TrayButton { it = it, output = output, scale = scale },
+    end,
+  }
+end

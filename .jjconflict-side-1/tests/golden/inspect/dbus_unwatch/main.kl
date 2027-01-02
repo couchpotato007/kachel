@@ -1,0 +1,28 @@
+-- A component that reads a property is a source of its own (#263). When its branch is taken away, the component is
+-- destroyed and its source ends its match on the bus: the fake log has `DbusUnwatch` for the property, after the
+-- `DbusWatch` that began it.
+import "kachel/dbus"
+import "kachel/shell"
+import "std/time"
+
+state shown = true
+
+fn title(): string
+  match dbus.property({bus = dbus.Session, service = "org.example.A", path = "/a", interface = "org.example.Iface"}, "Title")
+    Some(v) => match dbus.as_string(v)
+      Some(s) => s
+      None => "not text"
+    end
+    None => "none"
+  end
+end
+
+component Reader({})
+  Text { id = "title", text = title() }
+end
+
+pub fn main()
+  time.after(500ms, fn() shown = false end)
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px},
+    Column { if shown then Reader {} else Text { id = "gone", text = "gone" } end })
+end

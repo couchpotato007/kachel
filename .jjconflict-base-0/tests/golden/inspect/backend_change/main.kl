@@ -1,0 +1,19 @@
+import "kachel/shell"
+
+-- A shell that changes to compiled code when the inspector asks for it (`backend.change`, KACHEL_CHANGE_AT=ask). A click
+-- before the change counts on the interpreter, a click after it on the compiled code. `backend` tells which engine runs.
+component Bar()
+  state clicks = 0
+  Box {
+    id = "box", width = 200px, height = 40px, padding = 8px, paint = [Fill(#334155ff)],
+    on_click = fn()
+      clicks = clicks + 1
+    end,
+    Text { id = "count", text = "clicks {clicks}" },
+  }
+end
+
+pub fn main()
+  print(1)
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 40px}, Bar {})
+end

@@ -1,0 +1,14 @@
+-- `dbus.emit` sends a signal, which is an action: it is refused in a `derived` value (E0510). The trace names the
+-- function and the derived value; nothing is sent.
+import "kachel/dbus"
+
+derived peek = armed()
+
+fn armed(): int
+  dbus.emit("/a", "org.example.Iface", "Changed", [dbus.Str("x")])
+  1
+end
+
+pub fn main()
+  print("{peek}")
+end

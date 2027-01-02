@@ -1,0 +1,168 @@
+import "kachel/calls"
+import "kachel/notifications"
+import "kachel/shell"
+import "kachel/media"
+import "kachel/niri"
+import "kachel/nightlight"
+import "kachel/tray"
+import "monitors"
+import "kachel/bluetooth"
+import "flight"
+import "kachel/network"
+import "kachel/power"
+import "kachel/region"
+import "warnings"
+import "session"
+import "settings"
+import "sleep"
+import "stages"
+import "std/option"
+import "std/array"
+import "std/time"
+import "wallpaper"
+
+-- The options of the notifications: the time of a toast is the setting `toast_seconds` (#306).
+fn notification_options()
+  {notifications.defaults() with time = ms(settings.current().toast_seconds * 1000)}
+end
+
+-- The edge of a bar that is moved: the opposite edge is where it comes from (`shell.move_bar`, #306).
+fn opposite(edge: Anchor): Anchor
+  match edge
+    Top => Bottom
+    Bottom => Top
+  end
+end
+
+-- One bar per output, at the edge of the setting `bar` (`settings/settings.kl`, #306), with the wallpaper behind it
+-- (`wallpaper.enabled`, ADR 0091).
+pub fn main()
+  monitors.start()
+  -- The settings come first: the services below that need a value read it (`settings.read`, the package's `start`).
+  settings.read()
+  warnings.set_levels(settings.current().battery_low, settings.current().battery_very_low)
+  notifications.start(notification_options())
+  -- A broken file is told once the notifications are there: the bar owns their name, so a call before them is lost.
+  settings.follow(fn(reason) preferences_notify_broken(reason) end)
+  shell.on_change(fn() settings.problem() end, fn(why) preferences_problem_changed(why) end)
+  tray.start()
+  media.start()
+  power.start()
+  region.start()
+  -- The lid and the power key (#319, `switches.kl`): the settings say whether the bar takes the switches of logind.
+  switches_start()
+  warnings.start()
+  -- The session follows logind (#310, `session/session.kl`): the lock of the session starts `kachel lock`.
+  session.start()
+  -- The stages of idleness (#312, `stages/stages.kl`): lock, screens off and suspend after their times, when the user turns them on.
+  stages.start(power_answered)
+  -- The session locks before a suspend (#313, `sleep/sleep.kl`): a delay of logind, held while the setting is on.
+  sleep.start()
+  -- A new toast time is for the toasts that come; the ones on the screen keep their end.
+  shell.on_change(fn() settings.current().toast_seconds end, fn(_) notifications.start(notification_options()) end)
+  shell.on_change(fn() network.trial_open() end, fn(open) network_trial_changed(open) end)
+  shell.on_change(fn() settings.current().bar end, fn(_) move_bars(bar_anchor()) end)
+  -- The blockers are watched while the power page of the control center is open, and only then (#318).
+  -- `on_change` tells only later changes: after a reload with the page open the watch is started here.
+  if control_on_power_page() then power.watch_blockers(true) end
+  shell.on_change(control_on_power_page, fn(on) power.watch_blockers(on) end)
+  shell.on_change(fn()[settings.current().battery_low, settings.current().battery_very_low] end,
+    fn(l) warnings.set_levels(l[0], l[1]) end)
+  -- The networks follow NetworkManager (#301, `network/network.kl`); the page of them goes back to the tiles when it goes.
+  network.start()
+  -- A reload keeps the states and drops the answer of an open save: its wait ends here (#333).
+  network_setting_busy = false
+  -- The same for the import of a VPN (#329): its answer is dropped by a reload, so the row is no longer busy.
+  vpn_importing = false
+  shell.on_change(fn() option.is_some(network.link()) end, fn(present) network_presence(present) end)
+  -- NetworkManager asks for a password (#324): the panel shows the question; its typed values go when it ends from outside.
+  network.on_question(network_question_show)
+  shell.on_change(network_question_id, network_question_gone)
+  -- The Bluetooth follows BlueZ (#304, now the package `kachel/bluetooth`); the page of it goes back to the tiles when the adapter goes.
+  bluetooth.start()
+  shell.on_change(fn() bluetooth_present() end, fn(present) bluetooth_presence(present) end)
+  -- The detail part of a Bluetooth device closes when the device goes (#321).
+  shell.on_change(fn() bluetooth_detail_listed() end, fn(listed) bluetooth_detail_check(listed) end)
+  -- Pairings from outside are allowed while the page is open and the adapter is visible (#322); a change of the wish calls the
+  -- package, and the start does it once, for a page that is open at a reload.
+  shell.on_change(fn() bluetooth_wants_allow() end, fn(on) bluetooth_allow_sync(on) end)
+  bluetooth_allow_sync(bluetooth_wants_allow())
+  -- A new pairing (or none) empties the typed code of the question (#322).
+  shell.on_change(fn() bluetooth_pairing_id() end, fn(id) bluetooth_pairing_changed() end)
+  -- The question of a switch-off that cuts an input device ends when the device goes, and a reload does not bring it back (#331).
+  cut_changed(cut_text())
+  flight.start()
+  shell.on_change(fn() cut_text() end, fn(t) cut_changed(t) end)
+  -- A toast is held while the pointer is on it. The focus moving to another output, or a toast leaving the five, takes it
+  -- away without a leave, so the hold is given back here (#269).
+  shell.on_change(fn() focused end, fn(o) release_held() end)
+  shell.on_change(fn() array.map(visible(notifications.shown()), fn(n) n.id end) end,
+    fn(ids) release_if_gone(ids) end)
+  follow_theme()
+  -- `kachel call bar date` shows or hides the date on every bar, from a terminal or a key binding of niri (ADR 0111).
+  calls.offer("bar", "date", toggle_date)
+  -- `kachel call bar sun` makes the night light follow the sun at Berlin, an example place, and a second call ends it (#348).
+  calls.offer("bar", "sun", toggle_sun)
+  -- `kachel call settings toggle` opens or closes the settings window (#306, `preferences.kl`).
+  calls.offer("settings", "toggle", fn() preferences_toggle() end)
+  -- `kachel call launcher toggle` opens the launcher on the focused output (#286).
+  read_programs()
+  calls.offer("launcher", "toggle", toggle_launcher)
+  -- `kachel call clipboard toggle` opens the copies of the history on the focused output (#293, `clip.kl`).
+  calls.offer("clipboard", "toggle", clip_toggle)
+  -- `kachel call audio raise|lower|mute|mute_microphone|set PERCENT` steps, mutes or sets the sound (#289, `sound.kl`).
+  calls.offer("audio", "raise", sound_raise)
+  calls.offer("audio", "lower", sound_lower)
+  calls.offer("audio", "mute", sound_call_mute)
+  calls.offer("audio", "mute_microphone", sound_call_mute_microphone)
+  calls.offer("audio", "set", sound_set)
+  -- `kachel call session lock` locks the session (#310, `session/session.kl`).
+  calls.offer("session", "lock", session.lock_session)
+  -- `kachel call session keep_awake` switches "Keep awake" over and answers whether it is on (#312, `stages/stages.kl`).
+  calls.offer("session", "keep_awake", stages.toggle_keep_awake)
+  -- `kachel call brightness change +5|-5` steps the backlight by 5 % (#291, `brightness.kl`).
+  calls.offer("brightness", "change", brightness_change)
+  -- `kachel call power profile NAME|suspend|hibernate|restart|power_off|log_out` acts on the power (#299, `battery.kl`).
+  calls.offer("power", "profile", power_profile)
+  calls.offer("power", "suspend", power_suspend)
+  calls.offer("power", "hibernate", power_hibernate)
+  calls.offer("power", "restart", power_restart)
+  calls.offer("power", "power_off", power_off)
+  calls.offer("power", "log_out", power_log_out)
+  -- `kachel call power key` does what the setting "Power key" says (#319, `switches.kl`).
+  calls.offer("power", "key", press_power_key)
+  -- `kachel call control toggle` opens the control center on the focused output (#300, `control.kl`).
+  calls.offer("control", "toggle", control_toggle)
+  -- Another panel of the bar opens: the control center closes (#300). It is watched here, so no opener of the others changes.
+  shell.on_change(fn()[sound_open_on, history_on, launching, clip_open] end, fn(v) control_close_for_other() end)
+  -- The power profiles leave the bar: the page of them goes back to the tiles of the control center (#300).
+  shell.on_change(fn() len(power.profiles()) end, fn(n) control_profiles_changed(n) end)
+  -- The OSD follows the volume and the microphone, whoever changes them (#290, `osd.kl`).
+  osd_start()
+  -- The agent of polkit: a question for a password is shown by `polkit.kl` (#351).
+  polkit_start()
+  shell.window(Editor {})
+  shell.window(Picker {})
+  shell.window(Preferences {})
+  shell.each_output(fn(o)
+    if wallpaper.enabled then shell.background({output = o.name}, wallpaper.Wallpaper { output = o.name }) end
+    shell.bar({output = o.name, anchor = bar_anchor(), height = 30px}, Bar { output = o.name })
+  end)
+end
+
+-- Every bar moves to `to` on its output, from the opposite edge; its state is kept (`shell.move_bar`).
+fn move_bars(to: Anchor)
+  for o in niri.outputs do
+    shell.move_bar({output = o.name, from = opposite(to), to = to})
+  end
+end
+
+-- The sun demo (#348): the night light follows the sun at Berlin (an example place) at 6000 K by day and 4000 K by night, gliding
+-- over 2 s at a change. A second call ends the follow and leaves the colours as they are.
+fn toggle_sun()
+  if nightlight.following() or option.is_some(nightlight.until()) then
+    nightlight.unfollow()
+  else
+    nightlight.follow(nightlight.Place(52.52, 13.405), 6000, 4000, 2s)
+  end
+end

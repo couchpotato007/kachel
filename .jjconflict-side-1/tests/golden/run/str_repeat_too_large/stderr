@@ -1,0 +1,2 @@
+panic[E0501]: str.repeat: result too large
+  at main (main.kl:3:17)

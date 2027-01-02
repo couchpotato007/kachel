@@ -1,0 +1,6 @@
+duplicates.kl:5:3: error[E0202]: variant `Dot` is already defined
+  label at 3:3: first defined here
+duplicates.kl:15:3: error[E0202]: `Circle` is already defined
+  label at 9:4: `Circle` is defined here
+duplicates.kl:24:6: error[E0202]: test "same" is already defined
+  label at 19:6: first defined here

@@ -1,0 +1,38 @@
+--- The uses of the programs that the launcher started, kept in a JSON file of the launcher in the state directory of the user.
+--- A file that is missing or broken counts as none: the launcher then starts with no uses, and writes a new file on the
+--- next start of a program.
+
+import "std/fs"
+import "std/json"
+
+--- The file of the uses.
+fn path(): string
+  fs.state_dir() .. "/prompt/launcher.json"
+end
+
+--- The uses of the file, or none when it is missing, not text, or not in the shape of the uses.
+fn read_uses(): [Use]
+  match fs.read(path())
+    Ok(text) => do
+      let decoded: Result[[Use], string] = json.decode(text)
+      match decoded
+        Ok(uses) => uses
+        Err(_) => []
+      end
+    end
+    Err(_) => []
+  end
+end
+
+--- The uses as they were kept last. The file is read when the launcher first needs them.
+pub state uses: [Use] = read_uses()
+
+--- Writes the uses to their file, without leaving half of it. `on_error` is told the reason when the file cannot be written.
+pub fn save(on_error: fn(string) -> ())
+  fs.write(path(), json.encode(uses), fn(r)
+    match r
+      Ok(_) => ()
+      Err(reason) => on_error(reason)
+    end
+  end)
+end

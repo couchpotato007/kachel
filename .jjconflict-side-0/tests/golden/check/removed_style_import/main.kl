@@ -1,0 +1,5 @@
+import "kachel/style" as s
+
+fn f()
+  1
+end

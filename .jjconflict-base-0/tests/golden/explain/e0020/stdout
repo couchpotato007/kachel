@@ -1,0 +1,14 @@
+E0020: no compiled function with that name
+
+`kachel dump --stage=clif --function NAME` keeps only the functions with that name. The dump shows the functions the JIT
+compiles from `pub fn main()`: the initializers of the top-level lets and the functions they reach, under the names that
+panic stack frames show. A function that `main` never reaches is not compiled, so it has no CLIF. The message lists the
+compiled functions.
+
+Wrong: a function that `main` does not call.
+
+    kachel dump --stage=clif --function helper hello.kl
+
+Corrected: name one of the listed functions.
+
+    kachel dump --stage=clif --function main hello.kl

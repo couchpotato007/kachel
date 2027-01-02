@@ -1,0 +1,96 @@
+-- The refusals of a save of a profile (`kachel/network`, #325, ADR 0121) on a fake NetworkManager (`dbus.json`). The
+-- connection `Cable` (`Settings/7`) is writable, `Settings/8` is external (flag 8), and NetworkManager refuses every
+-- `Update`. The output is one JSON list of the steps, in order: a fault before any call, an unchanged profile (no call), a
+-- profile changed meanwhile, a refused `Update`, and a read-only connection.
+import "kachel/network"
+import "std/array"
+import "std/json"
+import "std/option"
+import "std/time"
+
+type Item = {outcome: string, step: string}
+
+state items: [Item] = []
+
+fn kind_text(k: network.Kind): string
+  match k
+    network.Missing => "Missing"
+    network.NotAllowed => "NotAllowed"
+    network.TimedOut => "TimedOut"
+    network.Refused => "Refused"
+    network.NoAdapter => "NoAdapter"
+    network.NotFound => "NotFound"
+    network.Password => "Password"
+    network.Unsupported => "Unsupported"
+    network.Canceled => "Canceled"
+    network.Invalid => "Invalid"
+    network.Changed => "Changed"
+    network.NoPlugin => "NoPlugin"
+    network.NoProgram => "NoProgram"
+  end
+end
+
+fn outcome_text(r: Result[(), network.Problem]): string
+  match r
+    Ok(_) => "ok"
+    Err(e) => "err {kind_text(e.kind)} [{e.text}]"
+  end
+end
+
+fn record(step: string, r: Result[(), network.Problem])
+  items = array.concat(items, [{outcome = outcome_text(r), step = step}])
+end
+
+fn read_of(path: string, callback: fn(network.Profile) -> ())
+  network.read_profile(path, fn(r) got(r, callback) end)
+end
+
+fn got(r: Result[network.Profile, network.Problem], callback: fn(network.Profile) -> ())
+  match r
+    Ok(p) => callback(p)
+    Err(e) => print("read failed: {e.text}")
+  end
+end
+
+fn invalid_mask(p: network.Profile): network.Profile
+  { p with ipv4 = {p.ipv4 with addresses = [{address = "192.168.1.5", prefix = 40}]} }
+end
+
+fn gateway_change(p: network.Profile): network.Profile
+  { p with ipv4 = {p.ipv4 with gateway = "192.168.1.254"} }
+end
+
+fn step_invalid(p: network.Profile)
+  network.save_profile(invalid_mask(p), fn(r) step_changed(p, "invalid mask", r) end)
+end
+
+fn step_changed(p: network.Profile, before: string, r: Result[(), network.Problem])
+  record(before, r)
+  let other = {p with stamp = "changed elsewhere", ipv4 = {p.ipv4 with gateway = "10.1.1.1"}}
+  network.save_profile(other, fn(s) step_unchanged(p, s) end)
+end
+
+fn step_unchanged(p: network.Profile, r: Result[(), network.Problem])
+  record("changed meanwhile", r)
+  network.save_profile(p, fn(s) step_refused(p, s) end)
+end
+
+fn step_refused(p: network.Profile, r: Result[(), network.Problem])
+  record("unchanged", r)
+  network.save_profile(gateway_change(p), fn(s) step_external(s) end)
+end
+
+fn step_external(r: Result[(), network.Problem])
+  record("refused update", r)
+  read_of("/org/freedesktop/NetworkManager/Settings/8", fn(q) step_read_only(q) end)
+end
+
+fn step_read_only(q: network.Profile)
+  network.save_profile(gateway_change(q), fn(r) record("read only", r) end)
+end
+
+pub fn main()
+  network.start()
+  time.after(10ms, fn() read_of("/org/freedesktop/NetworkManager/Settings/7", fn(p) step_invalid(p) end) end)
+  time.after(2s, fn() print(json.encode(items)) end)
+end

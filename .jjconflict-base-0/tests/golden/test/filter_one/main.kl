@@ -1,0 +1,15 @@
+fn double(n: int): int
+  n * 2
+end
+
+test "doubles"
+  assert(double(2) == 4)
+end
+
+test "fails with an assert"
+  assert(double(2) == 5)
+end
+
+test "prints and passes"
+  print("hi")
+end

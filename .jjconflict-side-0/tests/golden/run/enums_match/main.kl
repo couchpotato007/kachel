@@ -1,0 +1,159 @@
+-- Enums and match: the prelude enum, constructors as values, generic recursive enums, matching on variants, guards,
+-- literal patterns (strings, bools, negative ints, tuples) and an arm after a catch-all.
+
+enum Shape
+  Circle(float)
+  Square(float)
+  Dot
+end
+
+enum Figure
+  Disc(radius: float)
+  Rect(w: float, h: float)
+end
+
+enum Tree[a]
+  Leaf
+  Node(Tree[a], a, Tree[a])
+end
+
+-- The constructor Circle is a function value, passed to apply and bound to a local.
+fn apply(f, x)
+  f(x)
+end
+
+fn size(t)
+  match t
+    Leaf => 0
+    Node(l, _, r) => size(l) + 1 + size(r)
+  end
+end
+
+fn insert(t, x)
+  match t
+    Leaf => Node(Leaf, x, Leaf)
+    Node(l, v, r) => if x < v then Node(insert(l, x), v, r) else Node(l, v, insert(r, x)) end
+  end
+end
+
+fn area(s: Figure): float
+  match s
+    Disc(r) => 3.14159 * r * r
+    Rect(w, h) => w * h
+  end
+end
+
+fn classify(n: int): string
+  match n
+    x if x > 0 => "positive"
+    _ if n < 0 => "negative"
+    _ => "zero"
+  end
+end
+
+fn name(n: int): string
+  match n
+    0 => "zero"
+    1 => "one"
+    _ => "many"
+  end
+end
+
+fn flag(b: bool): int
+  match b
+    true => 1
+    false => 0
+  end
+end
+
+fn greet(s: string): string
+  match s
+    "bob" => "hi bob"
+    other => "who is {other}?"
+  end
+end
+
+fn pair_kind(p: (int, int)): string
+  match p
+    (0, y) => "starts with zero, then {y}"
+    (x, y) => "other {x} {y}"
+  end
+end
+
+fn sign(n: int): string
+  match n
+    0 => "zero"
+    -1 => "minus one"
+    1 => "one"
+    _ => "other"
+  end
+end
+
+fn pair_neg(p: (int, int)): string
+  match p
+    (-1, 0) => "left"
+    _ => "else"
+  end
+end
+
+-- The arm after the catch-all can never match; the program still compiles and the first arm wins.
+fn f(n: int): int
+  match n
+    _ => 0
+    1 => 1
+  end
+end
+
+pub fn main()
+  -- The prelude enum (Done and Pending): a variant shows with its field, compares with ==, and orders by its field.
+  let done = Done(3)
+  print("prelude variant shown: {show(done)}")
+  print("prelude variants of different kinds equal: {Pending == Done(3)}")
+  print("prelude variants with the same field equal: {Done(3) == Done(3)}")
+  print("prelude variants ordered by field: {Done(2) < Done(3)}")
+
+  -- Constructors are values: passed as an argument, bound to a local, and used with no fields.
+  let make = Circle
+  print("constructor passed to apply: {show(apply(Square, 2.0))}")
+  print("constructor bound to a local: {show(make(1.0))}")
+  print("nullary constructor shown: {show(Dot)}")
+  print("constructor passed to apply again: {show(apply(Circle, 3.0))}")
+
+  -- A generic recursive enum: a binary tree of ints and of strings, sized and shown.
+  let t = insert(insert(insert(Leaf, 2), 1), 3)
+  print("tree of ints, size: {size(t)}")
+  let s = insert(insert(Leaf, "b"), "a")
+  print("tree of strings, size: {size(s)}")
+  print("single node shown: {show(insert(Leaf, 1))}")
+
+  -- Matching on a variant with fields.
+  print("area of a disc: {area(Disc(1.0))}")
+  print("area of a rectangle: {area(Rect(2.0, 3.0))}")
+  print("rectangle shown: {show(Rect(2.0, 3.0))}")
+  print("disc shown: {show(Disc(1.0))}")
+
+  -- Guards: the first arm whose pattern and guard match.
+  print("guard, positive: {classify(5)}")
+  print("guard, negative: {classify(-1)}")
+  print("guard, zero: {classify(0)}")
+
+  -- Literal patterns: ints, bools, strings and tuples.
+  print("int literal, other: {name(3)}")
+  print("int literal, zero: {name(0)}")
+  print("bool literal: {flag(true)}")
+  print("string literal: {greet("bob")}")
+  print("string fallback: {greet("ann")}")
+  print("tuple with a literal first element: {pair_kind((0, 5))}")
+  print("tuple with no literal: {pair_kind((2, 2))}")
+
+  -- Negative literal patterns, for ints and inside tuples.
+  print("negative literal pattern: {sign(-1)}")
+  print("zero literal pattern: {sign(0)}")
+  print("positive literal pattern: {sign(1)}")
+  print("negative input without a pattern: {sign(-5)}")
+  print("negative literal inside a tuple: {pair_neg((-1, 0))}")
+  print("tuple without the negative literal: {pair_neg((0, 0))}")
+
+  -- A redundant arm after a catch-all is not reached.
+  print("arm after a catch-all: {f(1)}")
+end

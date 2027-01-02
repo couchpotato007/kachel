@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# A stand-in for xdg-open, put first on the PATH of a test: it logs its arguments to $STAND_XDG_LOG and opens nothing.
+echo "$*" >> "${STAND_XDG_LOG:?}"

@@ -1,0 +1,9 @@
+# A computer with one cable and no Wi-Fi adapter (#323): the page has no adapter line and no list, and the details of the
+# cable are there, although no adapter is chosen.
+ready: inspect --socket {socket} --json wait
+open: inspect --socket {socket} click surface=bar-DP-1 node=#network-button
+a_open: inspect --socket {socket} clock.advance by=300
+page: inspect --socket {socket} --json tree surface=panel-1
+toggle: inspect --socket {socket} click surface=panel-1 node=#network-details-toggle
+a_toggle: inspect --socket {socket} clock.advance by=300
+details: inspect --socket {socket} --json tree surface=panel-1

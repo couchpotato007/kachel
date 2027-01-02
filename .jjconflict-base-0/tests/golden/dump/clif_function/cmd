@@ -1,0 +1,1 @@
+dump --stage=clif --function fib fib.kl

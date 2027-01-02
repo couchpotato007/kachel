@@ -1,0 +1,13 @@
+-- A lock program without a field (ADR 0117, #309): it cannot take a password, so the chord Ctrl+Alt+Escape gives it up. The
+-- built-in fallback then shows its field, the program never gets the key, and the right password ends the run with exit 0.
+
+import "kachel/lock"
+
+component Screen({output})
+  Column { id = "chord-{output}", align = Center, justify = Center, paint = [Fill(#1d4ed8)],
+    Text { id = "chord-text", size = 13px, color = #d8dee9, text = "no field" } }
+end
+
+pub fn main()
+  lock.screen(fn(o) Screen { output = o.name } end)
+end

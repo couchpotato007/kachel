@@ -1,0 +1,22 @@
+# The label of Louder: the first set reads 0.4 and sends 0.45, the second reads 0.45 and sends 0.5, so both are ok and the
+# volume read after them is 0.5. A handler reads the volume that its own earlier set gave (#288, a reading gives the new value).
+step:tree_louder #louder_label props.text = "louder ok ok 0.5"
+# A volume of 2.0 is limited to 1.5 without an error (the package's limit).
+step:tree_loud #loud_label props.text = "loud ok 1.5"
+# A mute keeps the volume (Speakers is 0.5 after the two louder steps).
+step:tree_mute #mute_label props.text = "mute ok 0.5"
+# The default output moves to HDMI, and the label says so.
+step:tree_choose #choose_label props.text = "choose ok"
+step:tree_choose #output props.text = "default HDMI"
+# The volume of the stream of Firefox is set (0.3).
+step:tree_stream_volume #stream_volume_label props.text = "stream ok 0.3"
+# An id that is gone is an error with its text.
+step:tree_gone #gone_label props.text = "gone there is no device or stream with the id 99"
+# A stream cannot be the default device.
+step:tree_stream_default #stream_default_label props.text = "stream default the stream 70 cannot be a default device"
+# A volume that is not a number is an error, and the volume stays.
+step:tree_nan #nan_label props.text = "nan the volume is not a number"
+step:tree_nan #outputs props.text = "HDMI 41 vol 1.5 live default | Speakers 40 vol 0.5 muted -"
+step:tree_nan #streams props.text = "70 Firefox vol 0.3 live"
+# The log has the six accepted actions in order, with the limited volume; the refused ones are not in it.
+step:log . . = [{"AudioVolume":{"id":40,"volume":0.45}},{"AudioVolume":{"id":40,"volume":0.5}},{"AudioVolume":{"id":41,"volume":1.5}},{"AudioMute":{"id":40,"muted":true}},{"AudioDefault":{"id":41}},{"AudioVolume":{"id":70,"volume":0.3}}]

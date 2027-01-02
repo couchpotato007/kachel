@@ -1,0 +1,94 @@
+import "kachel/network"
+import "std/option"
+import "std/time"
+
+-- The 802.1X logins and the hidden-network joins of `kachel/network` (#327, `network/enterprise.kl`). The fake log is read by the
+-- tests of `crates/kachel-cli/tests/network.rs`, which check the arguments; here the outcomes, the faults and the warnings.
+
+fn kind_text(k: network.Kind): string
+  match k
+    network.Missing => "Missing"
+    network.NotAllowed => "NotAllowed"
+    network.TimedOut => "TimedOut"
+    network.Refused => "Refused"
+    network.NoAdapter => "NoAdapter"
+    network.NotFound => "NotFound"
+    network.Password => "Password"
+    network.Unsupported => "Unsupported"
+    network.Canceled => "Canceled"
+    network.Invalid => "Invalid"
+    network.Changed => "Changed"
+    network.NoPlugin => "NoPlugin"
+    network.NoProgram => "NoProgram"
+  end
+end
+
+fn outcome(r: Result[(), network.Problem]): string
+  match r
+    Ok(_) => "ok"
+    Err(p) => "err {kind_text(p.kind)} {p.text}"
+  end
+end
+
+fn issue_text(i: Option[network.Issue]): string
+  match i
+    Some(x) => "problem {x.subject}: {kind_text(x.problem.kind)} {x.problem.text}"
+    None => "problem none"
+  end
+end
+
+fn show_faults(xs: [network.Fault], i: int)
+  if i < len(xs) then
+    print("fault {xs[i].field}: {xs[i].text}")
+    show_faults(xs, i + 1)
+  end
+end
+
+fn show_warnings(xs: [string], i: int)
+  if i < len(xs) then
+    print("warning {xs[i]}")
+    show_warnings(xs, i + 1)
+  end
+end
+
+fn tls(l: network.Login): network.Login
+  {l with method = network.Tls}
+end
+
+pub fn main()
+  network.start()
+  -- the logins, checked before any call: the faults name their fields, nothing is sent
+  print("defaults")
+  show_faults(network.login_problems(network.login), 0)
+  show_warnings(network.login_warnings(network.login), 0)
+  print("tls empty")
+  show_faults(network.login_problems(tls(network.login)), 0)
+  print("tls relative")
+  show_faults(network.login_problems({tls(network.login) with certificate = "certs/client.pem", private_key = "key.pem"}), 0)
+  print("tls good")
+  show_faults(network.login_problems({tls(network.login) with user = "anna", certificate = "/etc/kachel/client.pem", private_key = "/etc/kachel/key.pem"}), 0)
+  print("end of tls good")
+  print("unchecked")
+  show_warnings(network.login_warnings({network.login with authority = network.Unchecked}), 0)
+  print("file authority with domain")
+  show_warnings(network.login_warnings({network.login with authority = network.File("/etc/kachel/ca.pem"), domain = "wifi.example"}), 0)
+  print("pap in peap")
+  show_faults(network.login_problems({network.login with inner = network.Pap}), 0)
+  -- joins refused before any call
+  network.join_enterprise("", "Office", {network.login with password = "secret1"}, fn(r) print("join no user {outcome(r)}") end)
+  network.join_enterprise("", "Office", {network.login with user = "anna"}, fn(r) print("join no password {outcome(r)}") end)
+  network.join_enterprise("", "Office", {network.login with user = "anna", password = "secret1", inner = network.Pap}, fn(r) print("join pap {outcome(r)}") end)
+  network.join_enterprise("", "Office", tls(network.login), fn(r) print("join tls without certificate {outcome(r)}") end)
+  network.join_enterprise("", "Nowhere", {network.login with user = "anna", password = "secret1"}, fn(r) print("join unknown {outcome(r)}") end)
+  -- joins that are sent: the answer comes at 50 ms, the failure of the device at 250 ms (and the others as the clock says)
+  time.after(ms(100), fn() network.join_enterprise("", "Office", {network.login with user = "anna", password = "secret1"}, fn(r) print("peap ok {outcome(r)}") end) end)
+  time.after(ms(300), fn() print(issue_text(network.issue())) end)
+  time.after(ms(400), fn() network.join_enterprise("", "Office", {network.login with user = "anna", password = "wrongpass"}, fn(r) print("peap again {outcome(r)}") end) end)
+  time.after(ms(600), fn() print(issue_text(network.issue())) end)
+  time.after(ms(700), fn() network.join_enterprise("", "Office", {tls(network.login) with user = "anna", certificate = "/etc/kachel/client.pem", private_key = "/etc/kachel/key.pem"}, fn(r) print("tls ok {outcome(r)}") end) end)
+  time.after(ms(900), fn() print(issue_text(network.issue())) end)
+  time.after(ms(1000), fn() network.join_enterprise("", "Office", {network.login with user = "anna", password = "secret1", authority = network.Unchecked}, fn(r) print("ttls ok {outcome(r)}") end) end)
+  time.after(ms(1200), fn() print(issue_text(network.issue())) end)
+  time.after(ms(1300), fn() network.join_enterprise("", "Office", {network.login with user = "anna", password = "secret1"}, fn(r) print("out of range {outcome(r)}") end) end)
+  time.after(ms(1500), fn() print(issue_text(network.issue())) end)
+end

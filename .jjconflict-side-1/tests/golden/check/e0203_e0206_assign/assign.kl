@@ -1,0 +1,48 @@
+-- Section E0203: a let (or a derived) is not assignable.
+fn assign_let()
+  let count = 1
+  -- E0203: `count` is a let, so `=` on it is an error
+  count = 2
+  print(count)
+end
+
+component Shown()
+  derived n = 1
+  let bump = fn()
+    -- E0203: `n` is derived, so writing it in a closure is an error
+    n = 2
+  end
+  Text { text = "x" }
+end
+
+fn assign_field_let()
+  let p = {x = 1.0}
+  -- E0203: a field of a let record is assigned through `p`, which is a let
+  p.x = 2.0
+  print(p)
+end
+
+fn assign_index_let()
+  let xs = [0, 1]
+  -- E0203: an index of a let array is assigned through `xs`, which is a let
+  xs[0] = 1
+  print(xs)
+end
+
+-- Section E0206: a closure captures by value, so it cannot assign a captured name.
+fn assign_captured_var()
+  var count = 0
+  let next = fn()
+    -- E0206: `count` is captured by value by the closure `next`
+    count += 1
+    count
+  end
+  print(next())
+end
+
+fn assign_captured_let()
+  let x = 1
+  -- E0206: `x` is a let captured by the closure `f`, and the closure assigns it
+  let f = fn() x = 2 end
+  f()
+end

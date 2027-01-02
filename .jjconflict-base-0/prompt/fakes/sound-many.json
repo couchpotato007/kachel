@@ -1,0 +1,172 @@
+{
+ "cards": [
+  {
+   "id": 30,
+   "name": "headset",
+   "title": "Headset card",
+   "profile": 1,
+   "profiles": [
+    {
+     "index": 0,
+     "name": "off",
+     "title": "Off"
+    },
+    {
+     "index": 1,
+     "name": "analog",
+     "title": "Analog"
+    },
+    {
+     "index": 2,
+     "name": "hfp",
+     "title": "Headset",
+     "available": false
+    }
+   ]
+  }
+ ],
+ "devices": [
+  {
+   "id": 40,
+   "name": "speakers",
+   "title": "Speakers",
+   "volume": 0.4,
+   "default": true,
+   "ports": [
+    {
+     "index": 0,
+     "name": "analog-output",
+     "title": "Analog output",
+     "plugged": "yes"
+    },
+    {
+     "index": 1,
+     "name": "headphones",
+     "title": "Headphones",
+     "plugged": "no"
+    }
+   ],
+   "port": 0,
+   "balance": 0.0
+  },
+  {
+   "id": 41,
+   "name": "headset-out",
+   "title": "Headset",
+   "volume": 0.6,
+   "card": 30,
+   "profiles": [
+    1
+   ]
+  },
+  {
+   "id": 50,
+   "name": "mic",
+   "title": "Microphone",
+   "input": true,
+   "volume": 0.8,
+   "default": true,
+   "mono": true
+  }
+ ],
+ "streams": [
+  {
+   "id": 70,
+   "app": "Program number 01 with a name of sixty characters to cut abc",
+   "binary": "prog0",
+   "icon": "",
+   "volume": 0.5,
+   "device": 40
+  },
+  {
+   "id": 71,
+   "app": "Program number 02 with a name of sixty characters to cut abc",
+   "binary": "prog1",
+   "icon": "",
+   "volume": 0.5
+  },
+  {
+   "id": 72,
+   "app": "Program number 03 with a name of sixty characters to cut abc",
+   "binary": "prog2",
+   "icon": "",
+   "volume": 0.5
+  },
+  {
+   "id": 73,
+   "app": "Program number 04 with a name of sixty characters to cut abc",
+   "binary": "prog3",
+   "icon": "",
+   "volume": 0.5,
+   "device": 40
+  },
+  {
+   "id": 74,
+   "app": "Program number 05 with a name of sixty characters to cut abc",
+   "binary": "prog4",
+   "icon": "",
+   "volume": 0.5
+  },
+  {
+   "id": 75,
+   "app": "Program number 06 with a name of sixty characters to cut abc",
+   "binary": "prog5",
+   "icon": "",
+   "volume": 0.5
+  },
+  {
+   "id": 76,
+   "app": "Program number 07 with a name of sixty characters to cut abc",
+   "binary": "prog6",
+   "icon": "",
+   "volume": 0.5,
+   "device": 40
+  },
+  {
+   "id": 77,
+   "app": "Program number 08 with a name of sixty characters to cut abc",
+   "binary": "prog7",
+   "icon": "",
+   "volume": 0.5
+  },
+  {
+   "id": 78,
+   "app": "Program number 09 with a name of sixty characters to cut abc",
+   "binary": "prog8",
+   "icon": "",
+   "volume": 0.5
+  },
+  {
+   "id": 79,
+   "app": "Program number 10 with a name of sixty characters to cut abc",
+   "binary": "prog9",
+   "icon": "",
+   "volume": 0.5,
+   "device": 40
+  },
+  {
+   "id": 80,
+   "app": "Program number 11 with a name of sixty characters to cut abc",
+   "binary": "prog10",
+   "icon": "",
+   "volume": 0.5
+  },
+  {
+   "id": 81,
+   "app": "Program number 12 with a name of sixty characters to cut abc",
+   "binary": "prog11",
+   "icon": "",
+   "volume": 0.5
+  },
+  {
+   "id": 90,
+   "app": "Recorder",
+   "binary": "rec",
+   "icon": "",
+   "volume": 0.7,
+   "recording": true,
+   "device": 50
+  }
+ ],
+ "events": []
+}

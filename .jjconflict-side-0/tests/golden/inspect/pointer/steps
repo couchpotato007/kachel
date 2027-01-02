@@ -1,0 +1,102 @@
+# Band 0: a click on the box runs its handler. The pointer holds it between down and up (the pressed node), and the count
+# is in the tree after the click.
+box_move: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=40 y=30 action=move
+box_down: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=down
+box_up: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=up
+box_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+box_leave: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=leave
+# Band 1: the placed box is hit at the place where it is painted (x 80..200, y 80..120), not at its layout place.
+placed_move: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=140 y=100 action=move
+placed_down: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=down
+placed_up: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=up
+placed_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+placed_leave: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=leave
+# Band 2: the button over (hover), pressed and released; then the same button addressed by its node path (pointer node).
+button_move: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=40 y=150 action=move
+button_hover: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+button_down: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=down
+button_pressed: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+button_up: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=up
+button_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+button_leave: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=leave
+node_move: inspect --socket {socket} pointer surface=bar-HEADLESS-1 node=0/0/2/0 action=move
+node_down: inspect --socket {socket} pointer surface=bar-HEADLESS-1 node=0/0/2/0 action=down
+node_up: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=up
+node_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+node_leave: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=leave
+# Band 3: the entry's hover holds over it and the box's hover and press change its paint; `pressed` wins over `hover`.
+entry_move: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=60 y=210 action=move
+entry_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+press_move: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=170 y=210 action=move
+press_down: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=170 y=210 action=down
+press_pressed: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+press_up: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=170 y=210 action=up
+press_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+press_leave: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=leave
+# Band 4: `on_hover` in order. Entering `a` enters the row too; moving from `a` to `b` leaves `a` and enters `b`; a point in
+# the row outside both boxes only leaves `b`; leaving the bar leaves the row.
+hover_a: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=20 y=270 action=move
+hover_a_log: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+hover_b: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=60 y=270 action=move
+hover_b_log: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+hover_row: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=300 y=270 action=move
+hover_row_log: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+hover_leave: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=leave
+hover_end_log: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# Band 5: a click at x 130 (the layout place of the moved box) misses; one at x 230 (where it is drawn) hits and runs its handler.
+tr_miss: inspect --socket {socket} click surface=bar-HEADLESS-1 x=130 y=330
+tr_miss_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+tr_hit: inspect --socket {socket} click surface=bar-HEADLESS-1 x=230 y=330
+tr_hit_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+tr_move: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=230 y=330 action=move
+tr_hover: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+tr_leave: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=leave
+# Band 6: the right button clicks the box with `on_right_click`, the middle button the one with `on_middle_click`. The box
+# with only `on_click` takes no right click: `lefts` stays 0.
+rc_move: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=60 y=380 action=move
+rc_down: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=down button=right
+rc_up: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=up button=right
+rc_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+mc_move: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=188 y=380 action=move
+mc_down: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=down button=middle
+mc_up: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=up button=middle
+mc_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+lo_move: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=316 y=380 action=move
+lo_down: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=down button=right
+lo_up: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=up button=right
+lo_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# Band 7: a press on `ab_a` and a release on `ab_b` clicks nothing; a right press and release on `ab_b` clicks it.
+ab_move: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=60 y=440 action=move
+ab_down: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=down button=right
+ab_up: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=188 y=440 action=up button=right
+ab_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+ab_b_down: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=188 y=440 action=down button=right
+ab_b_up: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=188 y=440 action=up button=right
+ab_b_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# The text of `bubble` is pressed and released: the middle click runs the handler of the box above it.
+bub_move: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=300 y=440 action=move
+bub_down: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=down button=middle
+bub_up: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=up button=middle
+bub_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# A left drag of `drag`, with a right press and release in the middle of it: the drag goes on and ends as before.
+drag_move: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=420 y=440 action=move
+drag_down: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=down
+drag_start: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=420 y=450 action=move
+drag_rdown: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=down button=right
+drag_rup: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=up button=right
+drag_move2: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=420 y=460 action=move
+drag_up: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=420 y=460 action=up
+drag_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+drag_leave: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=leave
+# The inspector's `click` takes a button too.
+click_right: inspect --socket {socket} --json click surface=bar-HEADLESS-1 node=#ab_a button=right
+# A right press on `ab_a`; then `ab_new` comes in at its place and `ab_a` moves on. A release at the old place clicks nothing.
+sh_down: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=60 y=440 action=down button=right
+sh_set: inspect --socket {socket} state.set path=Bar name=shifted value=true
+sh_up: inspect --socket {socket} --json pointer surface=bar-HEADLESS-1 x=60 y=440 action=up button=right
+# The other way round, a release on the element at its new place clicks it.
+sh_unset: inspect --socket {socket} state.set path=Bar name=shifted value=false
+sh_down2: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=60 y=440 action=down button=right
+sh_set2: inspect --socket {socket} state.set path=Bar name=shifted value=true
+sh_up2: inspect --socket {socket} --json pointer surface=bar-HEADLESS-1 x=188 y=440 action=up button=right
+sh_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1

@@ -1,0 +1,52 @@
+# The pairings from outside (#322, `examples/bar/control.kl`) on the fake BlueZ of `dbus.json`: Desk (hci1) is visible, so the
+# page of Bluetooth with Desk chosen allows pairings from outside; the calls of BlueZ are on the fake clock (its events).
+# Scenarios: a Phone's code is confirmed (2 s); a Pad asks for a PIN, an empty one is refused, then 1234 is sent (6 s); a
+# Watch's code is refused (15 s); a Tablet asks while the page is left (20 s).
+ready: inspect --socket {socket} clock.advance by=100
+open: inspect --socket {socket} click surface=bar-DP-1 node=#control-button
+bt_page: inspect --socket {socket} click surface=panel-1 node=#control-bluetooth-open
+adv0: inspect --socket {socket} clock.advance by=100
+# a: Desk is chosen (it is visible): the agent is registered and the default agent asked; nothing is asked yet.
+choose_desk: inspect --socket {socket} click surface=panel-1 node=#bluetooth-adapter-hci1
+adv1: inspect --socket {socket} clock.advance by=100
+allow_log: inspect --socket {socket} --json fake.log service=dbus match=RequestDefaultAgent
+reg_log: inspect --socket {socket} --json fake.log service=dbus match=RegisterAgent
+none_tree: inspect --socket {socket} --json tree surface=panel-1
+# b: the Phone asks at 2 s: its name, the code large, Confirm and Refuse at the top of the page.
+adv2: inspect --socket {socket} clock.advance by=1900
+phone_tree: inspect --socket {socket} --json tree surface=panel-1
+confirm: inspect --socket {socket} click surface=panel-1 node=#bluetooth-outside-yes
+adv3: inspect --socket {socket} clock.advance by=100
+confirm_log: inspect --socket {socket} --json fake.log service=dbus match=DbusReply
+confirm_tree: inspect --socket {socket} --json tree surface=panel-1
+# c: BlueZ cancels the Phone at 5 s: the question is gone (its pairing ends; nothing is sent).
+adv4: inspect --socket {socket} clock.advance by=3000
+cancel_tree: inspect --socket {socket} --json tree surface=panel-1
+# d: the Pad asks for a PIN at 6 s: a field, Pair and Refuse; an empty PIN is refused (its text below the field), then 1234 is sent.
+adv5: inspect --socket {socket} clock.advance by=1100
+pin_tree: inspect --socket {socket} --json tree surface=panel-1
+pin_empty: inspect --socket {socket} click surface=panel-1 node=#bluetooth-outside-yes
+pin_problem_tree: inspect --socket {socket} --json tree surface=panel-1
+pin_field: inspect --socket {socket} click surface=panel-1 node=#bluetooth-outside-input
+pin_type: inspect --socket {socket} type surface=panel-1 text=1234
+pin_ok: inspect --socket {socket} click surface=panel-1 node=#bluetooth-outside-yes
+adv6: inspect --socket {socket} clock.advance by=100
+pin_log: inspect --socket {socket} --json fake.log service=dbus match=DbusReply
+pin_done_tree: inspect --socket {socket} --json tree surface=panel-1
+# e: BlueZ cancels the Pad at 14 s.
+adv7: inspect --socket {socket} clock.advance by=8000
+pad_gone_tree: inspect --socket {socket} --json tree surface=panel-1
+# f: the Watch asks at 15 s: Refuse answers Rejected.
+adv8: inspect --socket {socket} clock.advance by=1100
+watch_tree: inspect --socket {socket} --json tree surface=panel-1
+refuse: inspect --socket {socket} click surface=panel-1 node=#bluetooth-outside-no
+adv9: inspect --socket {socket} clock.advance by=100
+refuse_log: inspect --socket {socket} --json fake.log service=dbus match=DbusReply
+# g: the Tablet asks at 20 s with Allow; the page is left: the question is refused and the agent is unregistered.
+adv10: inspect --socket {socket} clock.advance by=4900
+tablet_tree: inspect --socket {socket} --json tree surface=panel-1
+back: inspect --socket {socket} click surface=panel-1 node=#control-back
+adv11: inspect --socket {socket} clock.advance by=300
+left_log: inspect --socket {socket} --json fake.log service=dbus match=DbusReply
+unreg_log: inspect --socket {socket} --json fake.log service=dbus match=UnregisterAgent
+left_tree: inspect --socket {socket} --json tree surface=panel-1

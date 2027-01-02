@@ -1,0 +1,59 @@
+-- State: a value set from the command line (`--state`), a derived value, bindings that read the state, a keyed `for`
+-- over a derived list, and a click target. Two components with their own state sit side by side under one root, so one
+-- render can set both: `--state Main/Counter.count=5 --state Main/Panel.count=4`. Each section is one placed child of
+-- the root, so no section moves another. The last section shows package state: `theme` (its file is theme/theme.kl) and
+-- `state level` of this root package, set by `--state theme.dark=false --state main.level=3`.
+import "theme"
+import "std/fuzzy"
+
+state level = 0
+
+component Counter({start = 0})
+  state count = start
+  derived doubled = count * 2
+  Column { id = "counter", gap = 4px,
+    Text { text = "{count}" },
+    Text { text = "{doubled}" },
+    Text {
+      text = "up", on_click = fn() count = count + 1 end, padding = 4px, radius = 4px, color = #ffffff,
+      paint = [Fill(#333333)],
+    },
+  }
+end
+
+component Badge({label = "", n = 0})
+  Text { text = "{label}: {n}" }
+end
+
+component Panel({start = 1})
+  state count = start
+  derived even = count % 2 == 0
+  derived shown = [count, count + 1]
+  -- A fuzzy search over a derived value that follows the state: `even` picks the query, so `even` is the one match.
+  derived matches = fuzzy.search(["count", "even", "odd"], if even then "ev" else "od" end, fn(w) [w] end)
+  Column { id = "panel", gap = 4px,
+    Badge { label = "count", n = count },
+    if even then
+      Text { text = "even" },
+    else
+      Text { text = "odd" },
+    end,
+    for i in shown key i do
+      Text { text = "item {i}" },
+    end,
+    Text {
+      text = "+", on_click = fn() count = count + 1 end, padding = 4px, radius = 4px, color = #ffffff,
+      paint = [Fill(#333333)],
+    },
+    Text { id = "found", text = "found {len(matches)}" },
+  }
+end
+
+pub component Main()
+  Box {
+    width = 400px, height = 200px,
+    Row { id = "counter_slot", place = TopLeft, x = 0px, y = 0px, Counter {} },
+    Row { id = "panel_slot", place = TopLeft, x = 200px, y = 0px, Panel {} },
+    Text { id = "theme", place = TopLeft, x = 0px, y = 100px, text = "{theme.name} {level}" },
+  }
+end

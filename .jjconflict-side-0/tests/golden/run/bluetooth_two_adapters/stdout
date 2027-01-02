@@ -1,0 +1,14 @@
+adapter /org/bluez/hci0 Laptop on true blocked false searching false
+adapter /org/bluez/hci1 Desk on false blocked false searching false
+device Keyboard on /org/bluez/hci0 connected battery 80 % known true
+device Keyboard on /org/bluez/hci1 idle battery none known true
+adapter /org/bluez/hci0 Laptop on true blocked false searching false
+device Keyboard on /org/bluez/hci0 connected battery 80 % known true
+adapter /org/bluez/hci0 Laptop on true blocked false searching false
+adapter /org/bluez/hci1 Desk on false blocked false searching false
+device Keyboard on /org/bluez/hci0 connected battery 80 % known true
+device Keyboard on /org/bluez/hci1 idle battery none known true
+adapter /org/bluez/hci0 Laptop on true blocked false searching false
+adapter /org/bluez/hci1 Desk on true blocked false searching false
+device Keyboard on /org/bluez/hci0 connected battery 80 % known true
+device Keyboard on /org/bluez/hci1 idle battery none known true

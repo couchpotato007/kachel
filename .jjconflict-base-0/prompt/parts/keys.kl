@@ -1,0 +1,87 @@
+import "std/math"
+
+--- The one place where a key becomes a move. Every panel and every floating surface reads its keys here, so the arrows
+--- and `hjkl` move the focus the same way everywhere, Enter and Space press, `/` searches, `?` shows the keys and Escape
+--- goes back. A key with Ctrl, Alt or Super is no move of a panel: the caller passes it on.
+
+--- What a key asks for in a panel.
+pub enum Cmd
+  Prev
+  Next
+  Before
+  After
+  First
+  Last
+  Choose
+  Search
+  Help
+  Back
+  Menu
+  Nothing
+end
+
+--- The command of a key, from its xkb name and the text it produces. Up and `k`, Down and `j` move the focus up and down;
+--- Left and `h`, Right and `l` move it sideways, or change a slider that has the focus; Home and End go to the first and
+--- the last item; Enter, Space and the keypad Enter press; Tab moves on; `/` searches; `?` shows the keys; `m` opens the menu
+--- of the focused item (the tray); Escape goes back.
+pub fn cmd_of(name: string, text: string): Cmd
+  match name
+    "Up" => Prev
+    "k" => Prev
+    "ISO_Left_Tab" => Prev
+    "Down" => Next
+    "j" => Next
+    "Tab" => Next
+    "Left" => Before
+    "h" => Before
+    "Right" => After
+    "l" => After
+    "Home" => First
+    "End" => Last
+    "Return" => Choose
+    "KP_Enter" => Choose
+    "space" => Choose
+    "Escape" => Back
+    "slash" => Search
+    "question" => Help
+    "m" => Menu
+    _ => if text == "/" then Search else if text == "?" then Help else Nothing end end
+  end
+end
+
+--- The item that the focus moves to: one step by `by`, kept inside `0` to `count - 1` (it stops at the ends).
+pub fn step(at: int, count: int, by: int): int
+  math.clamp(at + by, 0, count - 1)
+end
+
+test "the arrows and hjkl move, Enter and Space press, and Escape goes back"
+  assert(cmd_of("Down", "") == Next)
+  assert(cmd_of("j", "j") == Next)
+  assert(cmd_of("Up", "") == Prev)
+  assert(cmd_of("k", "k") == Prev)
+  assert(cmd_of("Left", "") == Before)
+  assert(cmd_of("h", "h") == Before)
+  assert(cmd_of("Right", "") == After)
+  assert(cmd_of("l", "l") == After)
+  assert(cmd_of("Return", "") == Choose)
+  assert(cmd_of("space", " ") == Choose)
+  assert(cmd_of("Escape", "") == Back)
+  assert(cmd_of("Home", "") == First)
+  assert(cmd_of("End", "") == Last)
+end
+
+test "slash and question mark search and show the keys, by their name or their text"
+  assert(cmd_of("slash", "/") == Search)
+  assert(cmd_of("/", "/") == Search)
+  assert(cmd_of("question", "?") == Help)
+  assert(cmd_of("?", "?") == Help)
+  assert(cmd_of("m", "m") == Menu)
+  assert(cmd_of("a", "a") == Nothing)
+end
+
+test "a step stops at the ends of the items"
+  assert(step(0, 6, 1) == 1)
+  assert(step(5, 6, 1) == 5)
+  assert(step(0, 6, -1) == 0)
+  assert(step(3, 6, -1) == 2)
+end

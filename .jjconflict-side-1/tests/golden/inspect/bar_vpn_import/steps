@@ -1,0 +1,16 @@
+# The row "Import a VPN" (#329) in the network page: an empty path is refused at once (no call); a path is imported, and
+# a second press while the first import runs does nothing (one call of the service).
+ready: inspect --socket {socket} --json wait
+open: inspect --socket {socket} click surface=bar-DP-1 node=#network-button
+a_open: inspect --socket {socket} clock.advance by=300
+empty_press: inspect --socket {socket} click surface=panel-1 node=#network-vpn-import-button
+a_empty: inspect --socket {socket} clock.advance by=300
+empty_tree: inspect --socket {socket} --json tree surface=panel-1
+click_path: inspect --socket {socket} click surface=panel-1 node=#network-vpn-path
+type_path: inspect --socket {socket} type surface=panel-1 text=/proc/self/cwd/corp.ovpn
+press_one: inspect --socket {socket} click surface=panel-1 node=#network-vpn-import-button
+press_two: inspect --socket {socket} click surface=panel-1 node=#network-vpn-import-button
+busy_tree: inspect --socket {socket} --json tree surface=panel-1
+a_press: inspect --socket {socket} clock.advance by=500
+press_tree: inspect --socket {socket} --json tree surface=panel-1
+press_log: inspect --socket {socket} --json fake.log service=dbus match="method":"ImportOpenVpn"

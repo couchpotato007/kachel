@@ -1,0 +1,12 @@
+-- A generic function drawn with two types in one program: `p.a == p.b` takes two floats and two colours, so there are two
+-- shaders. The floats are equal (a red box), the colours are not (a green box): each box runs its own shader.
+fn equal(input, p)
+  if p.a == p.b then vec4(1.0, 0.0, 0.0, 1.0) else vec4(0.0, 1.0, 0.0, 1.0) end
+end
+
+component Generic()
+  Row { gap = 20px,
+    Box { width = 100px, height = 60px, paint = [Shader(equal, {a = 0.5, b = 0.5})] },
+    Box { width = 100px, height = 60px, paint = [Shader(equal, {a = #00ff00ff, b = #ff0000ff})] },
+  }
+end

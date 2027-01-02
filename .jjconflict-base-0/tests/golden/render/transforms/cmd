@@ -1,0 +1,1 @@
+render main.kl --component Transforms --size 320x160 --out out.png

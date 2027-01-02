@@ -1,0 +1,332 @@
+import "kachel/icons"
+import "kachel/tray"
+import "std/array"
+import "std/color"
+import "std/option"
+import "std/time"
+import "theme"
+
+-- The menus of the tray of the example bar (#272, ADR 0105): the entries of the open menu of an item, drawn as cards.
+-- The menu hangs on the button of the output whose button was clicked last (`menu_output`), and only that button draws
+-- it. A level is a card (`MenuLevel`), and the submenu of a row hangs on the row as a level of its own. The package
+-- `kachel/tray` holds the menu and sends the choices; this file draws it. Its sizes are in pixels.
+
+-- The output whose tray button was clicked last (left or right): only its button draws the menu of the tray.
+pub state menu_output: Option[string] = None
+
+-- A level is 160 to 320 px wide, with a padding of 4 px. A row is 26 px high, with a column of 16 px for its mark or
+-- icon. A separator is 9 px (a line of 1 px with 4 px above and below). A level scrolls past 480 px.
+let card_min = 160
+let card_max = 320
+let row_h = 26
+let column_px = 16
+let separator_h = 9
+let menu_max_h = 480
+-- The pointer opens a submenu after this wait, and closes the open one after it when it moves to another row.
+let hover_wait = 200ms
+
+--- Whether an entry is a separator.
+fn is_sep(e: tray.Entry): bool
+  match e.kind
+    tray.Separator => true
+    other => false
+  end
+end
+
+--- Whether an entry is a submenu.
+fn is_sub(e: tray.Entry): bool
+  match e.kind
+    tray.Submenu => true
+    other => false
+  end
+end
+
+--- Whether an entry can be picked by the pointer or the keys: enabled, and not a separator.
+fn can_pick(e: tray.Entry): bool
+  e.enabled and not is_sep(e)
+end
+
+--- Whether an entry has a mark (a check mark or a radio).
+fn has_mark(e: tray.Entry): bool
+  match e.mark
+    tray.Unmarked => false
+    other => true
+  end
+end
+
+--- Whether a mark is on: a check mark or a radio that is set.
+fn mark_on(m: tray.Mark): bool
+  match m
+    tray.Check(on) => on
+    tray.Radio(on) => on
+    other => false
+  end
+end
+
+--- Whether the entry with id `id` is `cur`, the selected one.
+fn is_sel(cur: Option[int], id: int): bool
+  match cur
+    Some(x) => x == id
+    None => false
+  end
+end
+
+--- The id of the open submenu, or -1 when none is open.
+fn open_id(o: Option[int]): int
+  match o
+    Some(x) => x
+    None => -1
+  end
+end
+
+--- The entry with id `id`, when the level has one.
+fn entry_of(entries: [tray.Entry], id: int): Option[tray.Entry]
+  array.find(entries, fn(e) e.id == id end)
+end
+
+--- `cur` when the level still has its entry, else None: a selection or an open submenu whose entry is gone from the
+--- layout counts as none, and it counts again only if the entry comes back.
+fn live(entries: [tray.Entry], cur: Option[int]): Option[int]
+  match cur
+    Some(x) => if option.is_some(entry_of(entries, x)) then cur else None end
+    None => None
+  end
+end
+
+--- The position of the selected entry in the level, or -1 when none is selected or it is gone.
+fn index_of(entries: [tray.Entry], cur: Option[int]): int
+  var out = -1
+  for i in range(0, len(entries)) do
+    if out < 0 and is_sel(cur, entries[i].id) then out = i end
+  end
+  out
+end
+
+--- The entry after `cur` that can be picked (before it for `dir` -1), around the end. With no entry selected, the first
+--- one that can be picked (the last one going up). None when no entry can be picked.
+fn step_pick(entries: [tray.Entry], cur: Option[int], dir: int): Option[int]
+  let n = len(entries)
+  var start = index_of(entries, cur)
+  if start < 0 then
+    start = if dir > 0 then -1 else n end
+  end
+  var found: Option[int] = None
+  var k = 1
+  while k <= n and option.is_none(found) do
+    var j = start + dir * k
+    while j < 0 do
+      j = j + n
+    end
+    while j >= n do
+      j = j - n
+    end
+    if can_pick(entries[j]) then found = Some(entries[j].id) end
+    k = k + 1
+  end
+  found
+end
+
+--- The picture of an entry for its column: the file of its icon name when there is one, else its `picture`, else None.
+--- The column shows the mark of an entry before any of these (see `MarkCell`).
+fn picture_of(e: tray.Entry, scale: float): Option[Paint]
+  match option.map(icons.find(e.icon, column_px, scale), fn(file) Image(file, {fit = Contain}) end)
+    Some(p) => Some(p)
+    None => match e.picture
+      Some(p) => Some(Image(p, {fit = Contain}))
+      None => None
+    end
+  end
+end
+
+--- Whether a level has a column for its marks and icons: one entry with a mark or an icon is enough.
+fn has_column(entries: [tray.Entry], scale: float): bool
+  array.any(entries, fn(e) has_mark(e) or option.is_some(picture_of(e, scale)) end)
+end
+
+--- The entries of the menu that hangs on the button of `it`, when that button is the one of the output that holds the
+--- menu: `None` for every other button.
+fn menu_shown(it: tray.Item, output: string): Option[[tray.Entry]]
+  match menu_output
+    Some(o) => if o == output then menu_items(it) else None end
+    None => None
+  end
+end
+
+--- The entries of the open menu of the item `it`, when it is the item of the open menu.
+fn menu_items(it: tray.Item): Option[[tray.Entry]]
+  match tray.menu()
+    Some(m) => if m.item == it.id then Some(m.entries) else None end
+    None => None
+  end
+end
+
+--- The mark of an entry in its column: a check mark when it is on, a dot for a radio that is on, nothing when it is
+--- off. The column does not shrink (`shrink = 0`), so a long label does not move it.
+component MarkDraw({mark})
+  Box {
+    width = pix(column_px), height = pix(column_px), justify = Center, align = Center, shrink = 0,
+    if mark_on(mark) then
+      match mark
+        tray.Check(on) => Text { text = "✓", size = 12px, color = theme.colors.text }
+        other => Box { width = 6px, height = 6px, radius = 3px, paint = [Fill(theme.colors.text)] }
+      end
+    end,
+  }
+end
+
+--- The column of an entry: its mark when it has one (a check mark or a radio is shown and never its icon), else its
+--- picture or icon, else an empty column.
+component MarkCell({entry, scale})
+  if has_mark(entry) then
+    MarkDraw { mark = entry.mark }
+  else
+    match picture_of(entry, scale)
+      Some(p) => Box { width = pix(column_px), height = pix(column_px), shrink = 0, paint = [p] }
+      None => MarkDraw { mark = entry.mark }
+    end
+  end
+end
+
+--- One level of a menu: a popup with a card of its entries, and the submenu of its open row, which is a level beside
+--- the row. `node_id` is the id of the card, and `first` selects the first entry that can be picked (a submenu opened
+--- by the keys). `side` and `align` place the popup at its anchor. `sub` says that the level is a submenu: its Left
+--- closes it through `dismiss`, as Escape and a press outside do (the level's `on_dismiss` is `dismiss`). The keys of
+--- the level are the keys of its popup: a popup gets the keys first.
+---
+--- The submenu of a row opens by the keys, by a click at once, or by a hover that stays on the row for `hover_wait`. A
+--- hover is one of a row's enter and leave events: each one raises `hover_n`, and the timer of a hover acts only when
+--- `hover_n` is still the value it captured and the row is still the selected one. So a pointer that goes on into the
+--- submenu leaves the row, and the timer of the row does nothing. When the pointer leaves a row while a submenu is
+--- open, the selection goes back to the submenu's row.
+component MenuLevel({entries, node_id, first, sub, side, align, scale, dismiss})
+  state sel: Option[int] = None
+  state open_sub: Option[int] = None
+  state by_keys = false
+  state hovered: Option[int] = None
+  state hover_n = 0
+  derived sel_now = live(entries, sel)
+  derived cur = if option.is_some(sel_now) then sel_now elseif first then step_pick(entries, None, 1) else None end
+  derived sub_now = live(entries, open_sub)
+  derived column = has_column(entries, scale)
+  -- Opens the submenu of the row `e`, and closes the one that was open. `keys` says that the keys opened it.
+  let open_row = fn(e: tray.Entry, keys: bool)
+    let old = open_id(open_sub)
+    if old != e.id then
+      if old >= 0 then tray.close_submenu(old) end
+      open_sub = Some(e.id)
+      by_keys = keys
+      tray.open_submenu(e.id)
+    end
+  end
+  -- Closes the open submenu of this level, if there is one.
+  let close_row = fn()
+    if open_id(open_sub) >= 0 then tray.close_submenu(open_id(open_sub)) end
+    open_sub = None
+  end
+  Popup {
+    placement = side, align = align, on_dismiss = dismiss,
+    on_key = fn(k)
+      if k.name == "Escape" then
+        false
+      else
+        if k.name == "Down" then
+          sel = step_pick(entries, cur, 1)
+        elseif k.name == "Up" then
+          sel = step_pick(entries, cur, -1)
+        elseif k.name == "Home" then
+          sel = step_pick(entries, None, 1)
+        elseif k.name == "End" then
+          sel = step_pick(entries, None, -1)
+        elseif k.name == "Left" then
+          if sub then dismiss() end
+        elseif k.name == "Right" or k.name == "Return" or k.name == "KP_Enter" or k.name == "space" then
+          match option.and_then(cur, fn(id) entry_of(entries, id) end)
+            Some(e) => if is_sub(e) and e.enabled then
+              open_row(e, true)
+            elseif k.name != "Right" and can_pick(e) then
+              tray.choose(e.id)
+            end
+            None => ()
+          end
+        end
+        true
+      end
+    end,
+    Column {
+      id = node_id, min_width = pix(card_min), max_width = pix(card_max), padding = 4px, radius = 6px, align = Stretch,
+      paint = [
+        Shadow({x = 0px, y = 2px, blur = 4px, spread = -2px, color = #0000001a}),
+        Shadow({x = 0px, y = 4px, blur = 6px, spread = -1px, color = #0000001a}),
+        Fill(theme.colors.card),
+      ] ~ theme.glide,
+      opacity = 1.0 ~ Ease(100ms),
+      starting = { opacity = 0.0 },
+      Scroll {
+        max_height = pix(menu_max_h), align_self = Stretch,
+        Column {
+          align = Stretch, align_self = Stretch, max_width = pix(card_max - 8),
+          for e in entries key e.id do
+            if is_sep(e) then
+              Box {
+                height = pix(separator_h), align_self = Stretch, justify = Center,
+                Box { height = 1px, align_self = Stretch, paint = [Fill(theme.colors.button)] },
+              }
+            else
+              Row {
+                id = "menu-entry-{e.id}", height = pix(row_h), align = Center, gap = 6px, padding_x = 8px, radius = 4px,
+                align_self = Stretch,
+                opacity = if e.enabled then 1.0 else 0.5 end,
+                paint = [Fill(if is_sel(cur, e.id) then color.lighter(theme.colors.button, 0.12) else #00000000 end)],
+                on_hover = fn(h)
+                  if h then
+                    if can_pick(e) then
+                      hovered = Some(e.id)
+                      hover_n = hover_n + 1
+                      sel = Some(e.id)
+                      let n = hover_n
+                      time.after(hover_wait, fn()
+                        if hover_n == n and is_sel(sel, e.id) and open_id(hovered) == e.id then
+                          if is_sub(e) then
+                            open_row(e, false)
+                          elseif open_id(open_sub) >= 0 then
+                            close_row()
+                          end
+                        end
+                      end)
+                    end
+                  else
+                    if open_id(hovered) == e.id then hovered = None end
+                    hover_n = hover_n + 1
+                    if open_id(open_sub) >= 0 then sel = open_sub end
+                  end
+                end,
+                on_click = fn()
+                  if is_sub(e) then
+                    if e.enabled then
+                      sel = Some(e.id)
+                      open_row(e, false)
+                    end
+                  elseif can_pick(e) then
+                    tray.choose(e.id)
+                  end
+                end,
+                if column then MarkCell { entry = e, scale = scale } end,
+                Text {
+                  id = "menu-label-{e.id}", text = e.label, size = 12px, color = theme.colors.text,
+                  min_width = 0px, shrink = 1, grow = 1,
+                },
+                if is_sub(e) then Text { text = "›", size = 12px, color = theme.colors.text, shrink = 0 } end,
+                if open_id(sub_now) == e.id and len(tray.entries(e.id)) > 0 then
+                  MenuLevel {
+                    entries = tray.entries(e.id), node_id = "menu-level-{e.id}", first = by_keys,
+                    sub = true, side = Right, align = Start, scale = scale, dismiss = close_row,
+                  }
+                end,
+              }
+            end,
+          end,
+        },
+      },
+    },
+  }
+end

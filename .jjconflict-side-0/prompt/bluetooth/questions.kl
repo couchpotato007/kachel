@@ -1,0 +1,239 @@
+--- The questions of the Bluetooth part, shown as a floating surface on the focused monitor, one at a time. A pairing that asks
+--- comes first (the package's own, or one that another device starts): its question is the one of BlueZ. The others are the
+--- questions of the page, which ask first: a switch off with a keyboard, a mouse or a tablet on the adapter, the menu of a
+--- device (rename, trust, remove), the new name, and the removal. Escape refuses the pairing, or cancels the question of the page.
+
+import "kachel/bluetooth" as radio
+import "kachel/niri"
+import "kachel/shell"
+import "parts"
+import "std/array"
+import "std/option"
+import "theme"
+
+--- A question of the page: its `kind` ("switch", "menu", "rename" or "remove"), the id of the adapter or device it is about, and its
+--- name.
+pub type Ask = {kind: string, id: string, name: string}
+
+--- The question of the page that is shown, or None.
+pub state ask: Option[Ask] = None
+
+--- The name that is typed for a device being renamed.
+pub state name_text: string = ""
+
+--- The code that is typed for a pairing, and the words of its last refusal.
+pub state code_text: string = ""
+pub state code_error: string = ""
+
+--- Forgets the code of a pairing when its question goes, so that the next question starts empty. Call it in `main`.
+pub fn start_questions()
+  shell.on_change(fn() option.is_some(radio.pairing()) end, fn(asks)
+    code_text = ""
+    code_error = ""
+  end)
+end
+
+--- Asks the question `kind` about `id`, which is named `name`.
+pub fn ask_for(kind: string, id: string, name: string)
+  name_text = name
+  code_error = ""
+  ask = Some({kind = kind, id = id, name = name})
+end
+
+fn close()
+  ask = None
+end
+
+--- Whether a question is shown: a pairing that asks, or a question of the page.
+fn showing(): bool
+  option.is_some(radio.pairing()) or option.is_some(ask)
+end
+
+--- Escape: the pairing that asks is refused; else the question of the page is cancelled. Other keys are left alone.
+fn escape(name: string): bool
+  if name != "Escape" then
+    false
+  else
+    if option.is_some(radio.pairing()) then
+      radio.refuse()
+      true
+    else
+      match ask
+        Some(_) => do
+          close()
+          true
+        end
+        None => false
+      end
+    end
+  end
+end
+
+--- The buttons of a pairing that asks yes or no: the first is the yes, the second refuses.
+fn pairing_choice(i: int)
+  if i == 0 then radio.confirm() else radio.refuse() end
+end
+
+--- Sends the code that is typed for a pairing. A code that is not valid stays on the question, with its words.
+fn send_code(t: string)
+  match radio.enter(t)
+    Ok(_) => do
+      code_text = ""
+      code_error = ""
+    end
+    Err(p) => do code_error = p.text end
+  end
+end
+
+--- The pairing's question: what the other device asks, and the buttons that answer it.
+component Pairing({p})
+  match p.asks
+    radio.ConfirmCode => parts.Dialog {
+      id = "bluetooth-pair", question = "{p.name} shows the code {p.code}: is it the same here?",
+      buttons = ["confirm", "refuse"], on_choose = fn(i) pairing_choice(i) end,
+    }
+    radio.Allow => parts.Dialog {
+      id = "bluetooth-pair", question = "{p.name} wants to pair with this computer.",
+      buttons = ["allow", "refuse"], on_choose = fn(i) pairing_choice(i) end,
+    }
+    radio.TypePin => TypeCode { p = p, what = "a PIN" }
+    radio.TypePasskey => TypeCode { p = p, what = "a passkey" }
+    radio.Nothing => parts.Dialog {
+      id = "bluetooth-pair", question = "type {p.code} on {p.name}; the pairing ends when the device has it.",
+      buttons = ["refuse"], on_choose = fn(i) radio.refuse() end,
+    }
+  end
+end
+
+--- A pairing that asks for a code to type: a field, the words of a refusal of the code, and the buttons.
+component TypeCode({p, what})
+  Column {
+    gap = theme.sizes.frame_gap, width = theme.sizes.dialog_width,
+    Text { id = "bluetooth-pair-question", text = "type the code that {p.name} asks for, {what}" },
+    parts.Field {
+      id = "bluetooth-code", width = theme.sizes.dialog_width, text = code_text, placeholder = "code", prompt = "❯",
+      secret = true, on_change = fn(t) code_text = t end, on_submit = fn(t) send_code(t) end, autofocus = true,
+    },
+    if code_error != "" then
+      Text { id = "bluetooth-code-error", text = code_error, color = theme.colors.accent }
+    end,
+    Row {
+      gap = theme.sizes.button_gap,
+      parts.Button { id = "bluetooth-pair-send", text = "pair", accent = true, on_click = fn() send_code(code_text) end },
+      parts.Button { id = "bluetooth-pair-refuse", text = "refuse", on_click = fn() radio.refuse() end },
+    },
+  }
+end
+
+--- A choice of the switch question: the first button switches the adapter off.
+fn switch_choice(i: int, id: string)
+  close()
+  if i == 0 then switch_now(id, false) end
+end
+
+--- A choice of the menu of a device: rename, trust or untrust, remove, or cancel.
+fn menu_choice(i: int, a: Ask)
+  if i == 0 then
+    ask_for("rename", a.id, a.name)
+  else
+    if i == 1 then
+      close()
+      toggle_trust(a.id)
+    else
+      if i == 2 then
+        ask_for("remove", a.id, a.name)
+      else
+        close()
+      end
+    end
+  end
+end
+
+fn remove_choice(i: int, a: Ask)
+  close()
+  if i == 0 then remove(a.id) end
+end
+
+--- The rename of a device: the field holds the name, and Enter or the button renames it.
+fn rename_now(a: Ask, t: string)
+  close()
+  if t != "" then rename(a.id, t) end
+end
+
+--- The question of the page that is shown.
+component Asking({a})
+  match a.kind
+    "switch" => parts.Dialog {
+      id = "bluetooth-ask", question = "{a.name} is connected over Bluetooth: it stops working when the adapter is off.",
+      buttons = ["switch off", "cancel"], on_choose = fn(i) switch_choice(i, a.id) end,
+    }
+    "menu" => parts.Dialog {
+      id = "bluetooth-ask", question = a.name,
+      buttons = ["rename", if trusted_now(a.id) then "untrust" else "trust" end, "remove", "cancel"],
+      on_choose = fn(i) menu_choice(i, a) end,
+    }
+    "remove" => parts.Dialog {
+      id = "bluetooth-ask", question = "remove {a.name}? it has to be paired again to connect.",
+      buttons = ["remove", "cancel"], on_choose = fn(i) remove_choice(i, a) end,
+    }
+    _ => Rename { a = a }
+  end
+end
+
+--- The field of the rename, with its buttons.
+component Rename({a})
+  Column {
+    gap = theme.sizes.frame_gap, width = theme.sizes.dialog_width,
+    Text { id = "bluetooth-rename-question", text = "new name for {a.name}" },
+    parts.Field {
+      id = "bluetooth-name", width = theme.sizes.dialog_width, text = name_text, placeholder = a.name, prompt = "❯",
+      on_change = fn(t) name_text = t end, on_submit = fn(t) rename_now(a, t) end, autofocus = true,
+    },
+    Row {
+      gap = theme.sizes.button_gap,
+      parts.Button { id = "bluetooth-rename-send", text = "rename", accent = true, on_click = fn() rename_now(a, name_text) end },
+      parts.Button { id = "bluetooth-rename-cancel", text = "cancel", on_click = fn() close() end },
+    },
+  }
+end
+
+--- The content of the floating surface: the pairing that asks, else the question of the page.
+component Content()
+  match radio.pairing()
+    Some(p) => Pairing { p = p }
+    None => match ask
+      Some(a) => Asking { a = a }
+      None => Box {}
+    end
+  end
+end
+
+--- The output that has the focus, or None.
+fn focused_output(): Option[string]
+  match array.find(niri.workspaces, fn(w) w.is_focused end)
+    Some(w) => w.output
+    None => None
+  end
+end
+
+--- The question of one output: a floating surface in its centre while a question is shown and this output has the focus.
+component Display({output})
+  Box {
+    if showing() and focused_output() == Some(output) then
+      parts.Floating {
+        id = "bluetooth-dialog", title = "bluetooth", spot = parts.Centre, keyboard = Exclusive,
+        on_dismiss = fn() end, on_key = fn(k) escape(k.name) end, body = Content {},
+      },
+    end,
+  }
+end
+
+--- A bar of one output with the question of that output laid over it. The question takes no room in the bar.
+pub component Over({output, body})
+  Box {
+    align = Stretch,
+    justify = Center,
+    body,
+    Display { output = output },
+  }
+end

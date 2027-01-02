@@ -1,0 +1,22 @@
+--- The control center in the table of the panels: its content and its keys are in `control/`, and this file gives them
+--- their place in the table. Its height follows what is there (see `control.height`).
+
+import "control"
+import "theme"
+
+pub derived control_entry: Entry = {
+  name = "control", title = "control", width = theme.sizes.control_w, height = control.height,
+  help = [
+    {keysym = "Up Down", does = "move, also j k and Tab"},
+    {keysym = "Left Right", does = "across tiles and profiles, or a slider, also h l"},
+    {keysym = "Home End", does = "the first and the last item"},
+    {keysym = "Enter Space", does = "press a tile, choose a profile, open the settings"},
+    {keysym = "m", does = "the settings of the tile"},
+    {keysym = "Esc", does = "close"},
+    {keysym = "?", does = "every key"},
+  ],
+  body = fn() control.Control { wait = enter_wait() } end,
+  command = control.command,
+  on_open = fn() control.opened() end,
+  keys = fn(k) false end,
+}

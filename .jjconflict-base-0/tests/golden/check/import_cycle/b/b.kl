@@ -1,0 +1,5 @@
+import "a"
+
+pub fn two(): int
+  2
+end

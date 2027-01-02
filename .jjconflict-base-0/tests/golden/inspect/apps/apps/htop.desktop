@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Htop
+Comment=Process viewer
+Exec=htop
+Terminal=true

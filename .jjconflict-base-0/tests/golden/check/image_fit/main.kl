@@ -1,0 +1,17 @@
+-- `fit` takes `Stretch`, `Contain` or `Cover`. `Stretch` is also a variant of `Align`: as the value of `fit`, in the
+-- branches of an `if` or a `match` there, it is `Fit`'s; elsewhere it stays `Align`'s, as `align = Stretch` shows.
+component Fits()
+  Column { align = Stretch,
+    Box { paint = [Image("ok.png")] },
+    Box { paint = [Image("ok.png", {fit = Stretch})] },
+    Box { paint = [Image("ok.png", {fit = Contain, slice = 2px})] },
+    Box { paint = [Image("ok.png", {fit = Cover})] },
+    Box { paint = [Image("ok.png", {fit = if true then Cover else Stretch end})] },
+    Box { paint = [Image("ok.png", {fit = match 1
+      1 => Contain
+      _ => Cover
+    end})] },
+  }
+end
+
+let alignment = Stretch

@@ -1,0 +1,39 @@
+ready: inspect --socket {socket} --json wait
+c0: inspect --socket {socket} clock.advance by=1400
+start: inspect --socket {socket} --json fake.log service=dbus match=Inhibit
+lock_once: inspect --socket {socket} --json fake.log service=niri
+held_1: inspect --socket {socket} --json fake.log service=dbus match=DbusHoldFd
+release_0: inspect --socket {socket} --json fake.log service=dbus match=DbusReleaseFd
+c1: inspect --socket {socket} clock.advance by=2000
+release_locked: inspect --socket {socket} --json fake.log service=dbus match=DbusReleaseFd
+lock_still: inspect --socket {socket} --json fake.log service=niri
+c2: inspect --socket {socket} clock.advance by=2000
+held_2: inspect --socket {socket} --json fake.log service=dbus match=DbusHoldFd
+c3: inspect --socket {socket} clock.advance by=2000
+release_2: inspect --socket {socket} --json fake.log service=dbus match=DbusReleaseFd
+lock_locked: inspect --socket {socket} --json fake.log service=niri
+c4: inspect --socket {socket} clock.advance by=2000
+held_3: inspect --socket {socket} --json fake.log service=dbus match=DbusHoldFd
+c5: inspect --socket {socket} clock.advance by=2000
+c6: inspect --socket {socket} clock.advance by=2000
+lock_slow: inspect --socket {socket} --json fake.log service=niri
+c7: inspect --socket {socket} clock.advance by=2000
+notify_slow: inspect --socket {socket} --json fake.log service=dbus match=Notify
+held_slow: inspect --socket {socket} --json fake.log service=dbus match=DbusHoldFd
+release_slow: inspect --socket {socket} --json fake.log service=dbus match=DbusReleaseFd
+open: call --socket {socket} settings toggle
+a_open: inspect --socket {socket} clock.advance by=300
+off: inspect --socket {socket} click surface=window-1 node=#settings-lock-before-suspend
+a_off: inspect --socket {socket} clock.advance by=100
+release_off: inspect --socket {socket} --json fake.log service=dbus match=DbusReleaseFd
+c8: inspect --socket {socket} clock.advance by=2000
+lock_off: inspect --socket {socket} --json fake.log service=niri
+held_off: inspect --socket {socket} --json fake.log service=dbus match=DbusHoldFd
+c9: inspect --socket {socket} clock.advance by=1500
+on: inspect --socket {socket} click surface=window-1 node=#settings-lock-before-suspend
+a_on: inspect --socket {socket} clock.advance by=100
+held_on: inspect --socket {socket} --json fake.log service=dbus match=DbusHoldFd
+keep: call --socket {socket} session keep_awake
+c10: inspect --socket {socket} clock.advance by=2000
+c11: inspect --socket {socket} clock.advance by=2000
+lock_keep: inspect --socket {socket} --json fake.log service=niri

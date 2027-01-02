@@ -1,0 +1,89 @@
+# The toasts of the sample bar (#269, examples/bar/toasts.kl) on a fake bus and two outputs. The notifications come in at
+# their times (dbus.json), the clock moves only by the `advance` steps, and the focus moves by a click on a workspace.
+# Times: 1000 mail (1), 1500 critical (2), 1600 picture (3), 3000 replaces 3, 3400 4 and 5, 3500 6 and 7 (7 waits 2 s),
+# 10500 8 (hovered from 10700), 11000 6 closed by its sender, 12100 9, 12200 10, 13000 11.
+start: inspect --socket {socket} --json tree
+a1: advance 1100ms
+t1: inspect --socket {socket} --json tree
+t1_panel: inspect --socket {socket} --json tree surface=panel-1
+a2: advance 600ms
+t2: inspect --socket {socket} --json tree
+t2_panel: inspect --socket {socket} --json tree surface=panel-1
+a3: advance 1400ms
+t3: inspect --socket {socket} --json tree
+t3_panel: inspect --socket {socket} --json tree surface=panel-1
+a4: advance 600ms
+t4: inspect --socket {socket} --json tree
+t4_panel: inspect --socket {socket} --json tree surface=panel-1
+a5: advance 300ms
+t5: inspect --socket {socket} --json tree
+hover1: inspect --socket {socket} pointer surface=panel-1 x=100 y=40 action=move
+hover1_state: inspect --socket {socket} --json state.get path=main
+a6: advance 1600ms
+t6: inspect --socket {socket} --json tree
+t6_panel: inspect --socket {socket} --json tree surface=panel-1
+a7: advance 500ms
+t7: inspect --socket {socket} --json tree
+t7_panel: inspect --socket {socket} --json tree surface=panel-1
+a8: advance 2200ms
+t8: inspect --socket {socket} --json tree
+t8_panel: inspect --socket {socket} --json tree surface=panel-1
+leave1: inspect --socket {socket} pointer surface=panel-1 action=leave
+leave1_state: inspect --socket {socket} --json state.get path=main
+a9: advance 1500ms
+t9: inspect --socket {socket} --json tree
+t9_panel: inspect --socket {socket} --json tree surface=panel-1
+a10: advance 900ms
+t10: inspect --socket {socket} --json tree
+t10_panel: inspect --socket {socket} --json tree surface=panel-1
+hover8: inspect --socket {socket} pointer surface=panel-1 x=100 y=430 action=move
+a11: advance 100ms
+hover8_state: inspect --socket {socket} --json state.get path=main
+focus2: inspect --socket {socket} click surface=bar-HDMI-A-1 node=0/0/0/0/0/0
+a12: advance 500ms
+t12: inspect --socket {socket} --json tree
+t12_panel: inspect --socket {socket} --json tree surface=panel-2
+t12_state: inspect --socket {socket} --json state.get path=main
+back1: inspect --socket {socket} click surface=bar-DP-1 node=0/0/0/0/0/0
+a13: advance 400ms
+t13: inspect --socket {socket} --json tree
+t13_panel: inspect --socket {socket} --json tree surface=panel-3
+close4: inspect --socket {socket} click surface=bar-DP-1 node=#toast-close-4
+a14: advance 400ms
+t14_panel: inspect --socket {socket} --json tree surface=panel-3
+a15: advance 300ms
+t15_panel: inspect --socket {socket} --json tree surface=panel-3
+click9: inspect --socket {socket} click surface=panel-3 x=200 y=355
+a16: advance 400ms
+t16_panel: inspect --socket {socket} --json tree surface=panel-3
+click10: inspect --socket {socket} click surface=panel-3 x=50 y=391
+a17: advance 400ms
+t17_panel: inspect --socket {socket} --json tree surface=panel-3
+click11: inspect --socket {socket} click surface=panel-3 x=200 y=340
+a18: advance 400ms
+t18_panel: inspect --socket {socket} --json tree surface=panel-3
+theme_set: inspect --socket {socket} --json state.set path=theme name=dark value=false
+theme_150: advance 150ms
+theme_300: advance 150ms
+theme_300_tree: inspect --socket {socket} --json tree surface=panel-3
+before_close: inspect --socket {socket} --json tree surface=panel-3
+close2: inspect --socket {socket} click surface=bar-DP-1 node=#toast-close-2
+mid_close: advance 100ms
+mid_tree: inspect --socket {socket} --json tree surface=panel-3
+end_close: advance 200ms
+end_tree: inspect --socket {socket} --json tree surface=panel-3
+close5: inspect --socket {socket} click surface=bar-DP-1 node=#toast-close-5
+a19: advance 400ms
+a20: advance 700ms
+t20: inspect --socket {socket} --json tree
+t20_panel: inspect --socket {socket} --json tree surface=panel-3
+t20_state: inspect --socket {socket} --json state.get path=main
+a21: advance 600ms
+a22: advance 600ms
+t21: inspect --socket {socket} --json tree
+a23: advance 20000ms
+t23: inspect --socket {socket} --json tree
+t23_panel: inspect --socket {socket} --json tree surface=panel-4
+# The notifications only: the tray (#271) logs its own calls, which the `match` leaves out.
+log: inspect --socket {socket} --json fake.log service=dbus match=org.freedesktop.Notifications
+tokens: inspect --socket {socket} --json fake.log service=niri

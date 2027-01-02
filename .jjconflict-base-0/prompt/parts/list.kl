@@ -1,0 +1,174 @@
+--- A list of rows with one cursor: a pill behind the chosen row, which glides to the next row when the choice moves.
+--- Each row has a dot at its left: the accent when it is chosen, and smaller and in `line` when it is not.
+
+import "std/array"
+import "std/str"
+import "theme"
+
+--- One row: a dot, a name, and a note at the right. A row takes the focus by Tab and presses by Enter, unless a `List`
+--- holds it: the list moves its choice with the arrows.
+--- `id` names the row for `find`; its name and note get `{id}-name` and `{id}-note`.
+--- `name` and `note` are the texts; the name is in the text colour, the note dim. A name too long for its row is cut with an
+--- ellipsis, unless `marks` is set: then the characters at those positions (scalar indices) are in the accent, and the
+--- name is not cut.
+--- `chosen` marks the row with the accent dot; `on_click` runs when the row is pressed.
+--- `icon` is the file of a picture of `icon_width` wide that stands in place of the dot; "" keeps the dot. `sign` is a text
+--- that stands there when there is no icon, such as the sign of a kind of result in the launcher.
+--- `focusable` is false for a row of a list, which the list's own focus takes. `line` and `wait` time its rise (`theme.rise`).
+--- `dots` are colors shown as a row of small dots between the name and the note (see `Swatches`); none when it is empty.
+--- `dot_chosen` is the dot with the ring, and `on_dot(j)` runs when the dot `j` is clicked. `note_width` is the least width of the
+--- note, so that a column of notes lines up (0 keeps the natural width). `in_view` brings the row into view of a `Scroll`
+--- above it. `sign` is the text that stands in place of the dot when there is no icon.
+pub component RowItem({id, name, note, chosen = false, on_click, focusable = true, line = 0, wait = 0, icon = "", sign = "", marks = [], icon_width = theme.sizes.dot, dots = [], dot_chosen = -1, on_dot = fn(j) end, note_width = 0px, in_view = false})
+  derived chars = str.chars(name)
+  Row {
+    id = id,
+    in_view = in_view,
+    starting = { opacity = 0.0 ~ theme.rise(line, wait), translate_y = theme.line_rise ~ theme.rise(line, wait) },
+    height = theme.sizes.row,
+    align = Center,
+    gap = theme.sizes.row_gap,
+    padding_x = theme.sizes.row_pad,
+    radius = theme.sizes.row_radius,
+    on_click = on_click,
+    focusable = focusable,
+    focused = { paint = [Border(theme.sizes.focus_line, theme.colors.accent)] },
+    Box {
+      width = icon_width,
+      height = theme.sizes.icon,
+      justify = Center,
+      align = Center,
+      if icon != "" then
+        Box { width = theme.sizes.icon, height = theme.sizes.icon, paint = [Image(icon)] },
+      else if sign != "" then
+        Text { id = "{id}-sign", text = sign, color = theme.colors.text },
+      else
+        Box {
+          width = if chosen then theme.sizes.dot else theme.sizes.dot_small end ~ theme.motions.knob,
+          height = if chosen then theme.sizes.dot else theme.sizes.dot_small end ~ theme.motions.knob,
+          radius = if chosen then theme.sizes.dot_radius else theme.sizes.dot_small_radius end ~ theme.motions.knob,
+          paint = [glow(), Fill(if chosen then theme.colors.accent else theme.colors.line end)] ~ theme.motions.colour,
+        },
+      end end,
+    },
+    if len(marks) == 0 then
+      Text { id = "{id}-name", text = name, grow = 1, min_width = 0px, shrink = 1 }
+    else
+      Row {
+        id = "{id}-name",
+        grow = 1,
+        for i in range(0, len(chars)) key i do
+          Text {
+            text = chars[i],
+            color = if array.contains(marks, i) then theme.colors.accent else theme.colors.text end,
+          },
+        end,
+      }
+    end,
+    if len(dots) > 0 then Swatches { id = "{id}-dots", colors = dots, chosen = dot_chosen, on_pick = on_dot } end,
+    Text { id = "{id}-note", text = note, size = theme.sizes.note_size, color = theme.colors.dim, min_width = note_width, shrink = 0 },
+  }
+end
+
+--- The row that a key chooses, or None: Down and Up move by one row, Home and End go to the first and the last.
+pub fn next_choice(name: string, chosen: int, count: int): Option[int]
+  if count == 0 then
+    None
+  else
+    match name
+      "Down" => Some(min(chosen + 1, count - 1))
+      "Up" => Some(max(chosen - 1, 0))
+      "Home" => Some(0)
+      "End" => Some(count - 1)
+      _ => None
+    end
+  end
+end
+
+fn pick(i: int, on_choose: fn(int) -> ()): bool
+  on_choose(i)
+  true
+end
+
+--- The list of `items`, each a record `{id, name, note}`. Two marks: the pill is the cursor, and it glides to the row `focus`
+--- (-1 for none, and then the pill stays on the first row while it fades out); the dot is on the row `chosen` (-1 for none). `on_choose(i)` is called with the index of the row that a
+--- click or an arrow key picks. `id` names the list for `find`; its cursor gets `{id}-cursor`, and each row `{id}-{i}`.
+--- `managed` leaves the keys to the caller, who moves `focus`: the list passes them on. `line` is the line of its first row,
+--- and `wait` the time before the first one rises (the rows come one line apart, see `theme.rise`). `icon_of(item)` and
+--- `marks_of(item)` give the icon and the marks of a row (see `RowItem`), `sign_of(item)` its sign when it has no icon, `icon_width` the width of the icon area, and `dots_of(i)` the colors of the dots of row `i` (see `RowItem`). `dot_chosen_of(i)` and `dot_pick(i, j)` give the ring of its dots and take a click on dot `j`; `note_width` is the column of the notes (see `RowItem`). The row `focus` is brought into view of a `Scroll` above the list
+--- (`in_view`). The list
+--- fills the width of its column, and is at least `width` wide. `marked`, when it is not empty, has a flag for each row, which gives its
+--- dot the accent in place of `chosen`: a list whose rows can each be changed shows which.
+pub component List({id, items, chosen, focus, on_choose, managed = false, width = 0px, line = 0, wait = 0, marked = [],
+  icon_of = fn(item) "" end, sign_of = fn(item) "" end, marks_of = fn(item)[] end, icon_width = theme.sizes.dot, dots_of = fn(i)[] end,
+  dot_chosen_of = fn(i) - 1 end, dot_pick = fn(i, j) end, note_width = 0px})
+  Box {
+    id = id,
+    focusable = true,
+    align_self = Stretch,
+    min_width = width,
+    on_key = fn(k)
+      if managed then false else
+        match next_choice(k.name, focus, len(items))
+          Some(i) => pick(i, on_choose)
+          None => false
+        end
+      end
+    end,
+    Column {
+      align = Stretch,
+      align_self = Stretch,
+      Box {
+        id = "{id}-cursor",
+        height = px(float(theme.sizes.row) - 2.0 * float(theme.sizes.cursor_inset)),
+        radius = theme.sizes.row_radius,
+        translate_y = px(float(theme.sizes.row) * float(max(focus, 0)) + float(theme.sizes.cursor_inset)) ~ theme.motions.cursor,
+        opacity = if focus < 0 then 0.0 else 1.0 end ~ theme.motions.colour,
+        paint = [glow(), Fill(theme.colors.raised)] ~ theme.motions.colour,
+      },
+      Column {
+        align = Stretch,
+        margin_top = px(-(float(theme.sizes.row) - 2.0 * float(theme.sizes.cursor_inset))),
+        for (i, item) in array.enumerate(items) key i do
+          RowItem {
+            id = "{id}-{i}",
+            focusable = false,
+            name = item.name,
+            note = item.note,
+            chosen = if i < len(items) and len(marked) == len(items) then marked[i] else chosen == i end,
+            on_click = fn() on_choose(i) end,
+            line = line + i,
+            wait = wait,
+            icon = icon_of(item),
+            sign = sign_of(item),
+            marks = marks_of(item),
+            icon_width = icon_width,
+            dots = dots_of(i),
+            dot_chosen = dot_chosen_of(i),
+            on_dot = fn(j) dot_pick(i, j) end,
+            note_width = note_width,
+            in_view = focus == i,
+          },
+        end,
+      },
+    },
+  }
+end
+
+test "Down and Up move by one row and stop at the ends"
+  assert(next_choice("Down", 0, 3) == Some(1))
+  assert(next_choice("Down", 2, 3) == Some(2))
+  assert(next_choice("Up", 2, 3) == Some(1))
+  assert(next_choice("Up", 0, 3) == Some(0))
+end
+
+test "Home and End go to the first and the last row; another key chooses nothing"
+  assert(next_choice("Home", 2, 3) == Some(0))
+  assert(next_choice("End", 0, 3) == Some(2))
+  assert(next_choice("a", 0, 3) == None)
+end
+
+test "an empty list chooses nothing, whatever the key"
+  assert(next_choice("Down", 0, 0) == None)
+  assert(next_choice("End", 0, 0) == None)
+end

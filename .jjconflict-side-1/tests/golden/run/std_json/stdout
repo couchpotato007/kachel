@@ -1,0 +1,17 @@
+encoded scene: {"color":"#ff8000ff","done":null,"hint":"h","name":"main","pos":[3,-4],"shapes":["Dot",{"Circle":1.5},{"Rect":[2.0,3.0]}],"tags":{"b":2,"a":1},"wait":200,"width":8.0}
+decoded scene equals the original: true
+decoded scene: Ok({color = #ff8000, done = (), hint = Some("h"), name = "main", nothing = None, pos = (3, -4), shapes = [Dot, Circle(1.5), Rect(2.0, 3.0)], tags = map{"b": 2, "a": 1}, wait = 200ms, width = 8px})
+encoded result of a shape list: {"Ok":["Dot",{"Circle":2.0},{"Rect":[1.0,4.0]}]}
+decoded color with alpha: Ok(#11223344)
+decoded color with six digits: Ok(#aabbcc)
+encoded Some: 3
+encoded None: null
+encoded Err: {"Err":"bad"}
+encoded record with a list and unit: {"a":1,"b":[1.5,2.0],"c":null}
+wrong type inside a list of records: Err("$.workspaces[2].id: expected int, got string")
+missing optional field is None: Ok({label = None, workspaces = [{id = 1, name = "a"}]})
+wrong type of an optional field: Err("$.label: expected string, got number 1")
+syntax error: Err("$: invalid JSON at line 1 column 3: EOF while parsing a value")
+fraction for an int: Err("$: expected int, got number 1.5")
+null for a float: Err("$: expected float, got null")
+null for unit: Ok(())

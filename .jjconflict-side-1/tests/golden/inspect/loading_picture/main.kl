@@ -1,0 +1,142 @@
+import "kachel/shell"
+
+-- Loading pictures (M10, ADR 0091, #224). A `starting` glide of an element whose own picture is loading waits for the
+-- picture: `fade`, `grow`, `other` and `bad` have their glides at progress 0 in the first tree, and the fake clock
+-- shows them half way after half their time. `bad` is a file that is not a picture: it fails, and its glide runs
+-- as well. `swap` is there already when its picture changes, so no glide starts on it.
+let good = "small.jpg"
+let broken = "broken.jpg"
+
+-- A Kachel effect (ADR 0083): the picture under it, its brightness set by `amount`.
+fn glow(input, p: {amount: float})
+  input.content(input.pos) * p.amount
+end
+
+component Bar({output})
+  state swap_path = good
+  Column { align = Start, gap = 4px,
+    Row { gap = 4px, align = Center,
+      Box { id = "swap", width = 60px, height = 30px, paint = [Image(swap_path)],
+        on_click = fn() swap_path = broken end },
+      Box { id = "fade", width = 60px, height = 30px, paint = [Image(good)], opacity = 1.0 ~ Linear(400ms),
+        starting = { opacity = 0.0 } },
+      Box { id = "grow", width = 60px ~ Linear(400ms), height = 30px, paint = [Image(good)],
+        starting = { width = 0px } },
+      Box { id = "other", width = 60px, height = 30px, paint = [Image(good)], opacity = 1.0 ~ Linear(400ms),
+        starting = { opacity = 0.5, paint = [Fill(#00ff00)] } },
+      Box { id = "bad", width = 60px, height = 30px, paint = [Image(broken)], opacity = 1.0 ~ Linear(400ms),
+        starting = { opacity = 0.0 } },
+      -- A shader function as the effect of a picture that is loading (#194): `starting` puts `amount` at 0, and the
+      -- argument `amount` glides to 1 on the element's first 400 ms, so the picture comes in with its own glide.
+      Box { id = "kfx", width = 60px, height = 30px, paint = [Image(good)],
+        effect = Shader(glow, {amount = 1.0 ~ Linear(400ms)}),
+        starting = { effect = Shader(glow, {amount = 0.0}) } },
+    },
+    Loads {},
+  }
+end
+
+-- What an `on_load` handler is told, as a word.
+fn describe(r: Result[(), string]): string
+  match r
+    Ok(_) => "ok"
+    Err(why) => "err {why}"
+  end
+end
+
+-- `on_load` (M10, ADR 0091, #229): each handler writes what it was told and how often it was called into the state of
+-- its element's line (one line per element, so the order in which the handlers run does not matter). `once`, `bad_once`
+-- and `gone` are one computed picture each: `ok` once, the reason once, and a missing file is an `err`. `two` has two
+-- pictures that are both good, and `mixed` a good one and a broken one: one call each. `flip` changes its path (good,
+-- broken, good): called at each change, the same path again included. `steady` changes its opacity on a click and is not
+-- called again. `fixed` has a literal picture and `plain` none: `fixed` is called once, `plain` never. `cycler` changes
+-- its own picture in its handler, each time to the other one: the shell goes on answering.
+component Loads()
+  state once_path = good
+  state bad_path = broken
+  state gone_path = "missing.jpg"
+  state flip_path = good
+  state dimmed = false
+  state cycle_path = good
+  state once_seen = "-"
+  state once_calls = 0
+  state bad_seen = "-"
+  state bad_calls = 0
+  state gone_seen = "-"
+  state gone_calls = 0
+  state two_seen = "-"
+  state two_calls = 0
+  state mixed_seen = "-"
+  state mixed_calls = 0
+  state flip_seen = "-"
+  state flip_calls = 0
+  state steady_seen = "-"
+  state steady_calls = 0
+  state fixed_seen = "-"
+  state fixed_calls = 0
+  state plain_calls = 0
+  Column { gap = 2px, align = Start,
+    Text { id = "out-once", text = "once: {once_seen}, {once_calls} call(s)" },
+    Text { id = "out-bad", text = "bad_once: {bad_seen}, {bad_calls} call(s)" },
+    Text { id = "out-gone", text = "gone: {gone_seen}, {gone_calls} call(s)" },
+    Text { id = "out-two", text = "two: {two_seen}, {two_calls} call(s)" },
+    Text { id = "out-mixed", text = "mixed: {mixed_seen}, {mixed_calls} call(s)" },
+    Text { id = "out-flip", text = "flip: {flip_seen}, {flip_calls} call(s)" },
+    Text { id = "out-steady", text = "steady: {steady_seen}, {steady_calls} call(s)" },
+    Text { id = "out-fixed", text = "fixed: {fixed_seen}, {fixed_calls} call(s)" },
+    Text { id = "out-plain", text = "plain: {plain_calls} call(s)" },
+    Row { gap = 4px, align = Center,
+      Box { id = "once", width = 20px, height = 20px, paint = [Image(once_path)],
+        on_load = fn(r)
+          once_calls = once_calls + 1
+          once_seen = describe(r)
+        end },
+      Box { id = "bad_once", width = 20px, height = 20px, paint = [Image(bad_path)],
+        on_load = fn(r)
+          bad_calls = bad_calls + 1
+          bad_seen = describe(r)
+        end },
+      Box { id = "gone", width = 20px, height = 20px, paint = [Image(gone_path)],
+        on_load = fn(r)
+          gone_calls = gone_calls + 1
+          gone_seen = describe(r)
+        end },
+      Box { id = "two", width = 20px, height = 20px, paint = [Image(once_path), Image("./small.jpg")],
+        on_load = fn(r)
+          two_calls = two_calls + 1
+          two_seen = describe(r)
+        end },
+      Box { id = "two_mixed", width = 20px, height = 20px, paint = [Image(once_path), Image(bad_path)],
+        on_load = fn(r)
+          mixed_calls = mixed_calls + 1
+          mixed_seen = describe(r)
+        end },
+      Box { id = "flip", width = 20px, height = 20px, paint = [Image(flip_path)],
+        on_load = fn(r)
+          flip_calls = flip_calls + 1
+          flip_seen = describe(r)
+        end,
+        on_click = fn() flip_path = if flip_path == good then broken else good end end },
+      Box { id = "steady", width = 20px, height = 20px, paint = [Image(once_path)],
+        opacity = if dimmed then 0.5 else 1.0 end,
+        on_load = fn(r)
+          steady_calls = steady_calls + 1
+          steady_seen = describe(r)
+        end,
+        on_click = fn() dimmed = not dimmed end },
+      Box { id = "fixed", width = 20px, height = 20px, paint = [Image("small.jpg")],
+        on_load = fn(r)
+          fixed_calls = fixed_calls + 1
+          fixed_seen = describe(r)
+        end },
+      Box { id = "plain", width = 20px, height = 20px,
+        on_load = fn(r) plain_calls = plain_calls + 1 end },
+      Box { id = "cycler", width = 20px, height = 20px, paint = [Image(cycle_path)],
+        on_load = fn(r) cycle_path = if cycle_path == good then "./small.jpg" else good end end },
+    },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 200px}, Bar {output = "HEADLESS-1"})
+end

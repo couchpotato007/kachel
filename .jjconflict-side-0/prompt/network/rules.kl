@@ -1,0 +1,155 @@
+--- The pure rules of the network: the words of a connection, a failure and a row. One function of this file makes the words
+--- for each state, so the bar, the panel and the page say the same thing.
+
+import "std/array"
+import "std/str"
+import "theme"
+
+--- Why an action of the network failed, as the user is told it.
+pub enum Failure
+  Wrong
+  NoAddress
+  OutOfReach
+  Other(string)
+end
+
+--- The words of a failure: one short line, lower case, as the rest of the shell speaks.
+pub fn failure_words(f: Failure): string
+  match f
+    Wrong => "wrong password"
+    NoAddress => "no address"
+    OutOfReach => "out of reach"
+    Other(text) => text
+  end
+end
+
+--- What the computer is on: a cable, a Wi-Fi network, a network being joined, or nothing.
+pub enum Link
+  Cable
+  Wifi(string)
+  Joining(string)
+  Offline
+end
+
+--- The words of a connection: "wired", the name of the network, "joining NAME", or "no connection".
+pub fn link_words(l: Link): string
+  match l
+    Cable => "wired"
+    Wifi(name) => name
+    Joining(name) => "joining {name}"
+    Offline => "no connection"
+  end
+end
+
+test "a failure is said in words, the same everywhere"
+  assert(failure_words(Wrong) == "wrong password")
+  assert(failure_words(NoAddress) == "no address")
+  assert(failure_words(OutOfReach) == "out of reach")
+  assert(failure_words(Other("timed out")) == "timed out")
+end
+
+test "a connection is said in words: the cable, the network's name, joining, none"
+  assert(link_words(Cable) == "wired")
+  assert(link_words(Wifi("Home")) == "Home")
+  assert(link_words(Joining("Home")) == "joining Home")
+  assert(link_words(Offline) == "no connection")
+end
+
+test "a row's note says what it is: joining or connected, saved, locked, not supported, the bars"
+  assert(note_of(row("Home", true, true, true, true, 4)) == "connected, 4/4")
+  assert(note_of(row("Cafe", false, false, false, true, 2)) == "2/4")
+  assert(note_of(row("Office", false, false, true, true, 3)) == "locked, 3/4")
+  assert(note_of(row("Ent", false, false, true, false, 3)) == "not supported, 3/4")
+  assert(note_of(joining_row("Home")) == "joining, 3/4")
+end
+
+--- A network of the list, as the rules read it: its name, and what it is. `bars` is the strength, 0 to 4.
+pub type Row = {name: string, connected: bool, known: bool, secured: bool, supported: bool, joining: bool, bars: int}
+
+--- A row of a network: `connected`, `known` (saved), `secured` (locked), `supported` (this program can join it), `bars`.
+pub fn row(name: string, connected: bool, known: bool, secured: bool, supported: bool, bars: int): Row
+  { name = name, connected = connected, known = known, secured = secured, supported = supported, joining = false, bars = bars }
+end
+
+--- The row of a network that this program is joining now.
+pub fn joining_row(name: string): Row
+  { name = name, connected = false, known = false, secured = true, supported = true, joining = true, bars = 3 }
+end
+
+--- The note at the right of a row: the one word that matters most for a press on it, then its strength in bars of four. It is
+--- short, as the name needs the room.
+pub fn note_of(r: Row): string
+  let word = if r.connected then "connected"
+  else if r.joining then "joining"
+  else if not r.supported then "not supported"
+  else if r.known then "saved"
+  else if r.secured then "locked"
+  else "" end end end end end
+  if word == "" then "{r.bars}/4" else "{word}, {r.bars}/4" end
+end
+
+test "the rows are sorted: connected or joining first, then saved, then by strength and name; one row per name"
+  let rows = [
+    row("Cafe", false, false, false, true, 4), row("Home", true, true, true, true, 2),
+    row("Office", false, true, true, true, 1), row("Bar", false, false, false, true, 4),
+    row("Cafe", false, false, false, true, 1),
+  ]
+  assert(names_of(sorted(rows)) == ["Home", "Office", "Bar", "Cafe"])
+  assert(sorted([joining_row("Zed"), row("Home", true, true, true, true, 4)])[0].name == "Home")
+end
+
+test "a password is taken from eight characters, counted in characters"
+  assert(long_enough("1234567") == false)
+  assert(long_enough("12345678") == true)
+  assert(long_enough("äöüäöüäö") == true)
+  assert(long_enough("") == false)
+end
+
+--- The least password that a network with a key takes (WPA-PSK, and the dialog asks for it for every network).
+pub let min_password = 8
+
+--- Whether a password is long enough to be sent: at least `min_password` characters.
+pub fn long_enough(pw: string): bool
+  len(str.chars(pw)) >= min_password
+end
+
+--- The names of the rows, in their order.
+pub fn names_of(rows: [Row]): [string]
+  array.map(rows, fn(r) r.name end)
+end
+
+--- The rank of a row in the list: the connected or joining one first, then the saved ones, then the others.
+fn rank_of(r: Row): int
+  if r.connected or r.joining then 0 else if r.known then 1 else 2 end end
+end
+
+--- Whether row `a` stands before row `b`: by rank, then by strength, then by name.
+fn before(a: Row, b: Row): bool
+  if rank_of(a) != rank_of(b) then rank_of(a) < rank_of(b)
+  else if a.bars != b.bars then a.bars > b.bars
+  else a.name < b.name end end
+end
+
+--- The rows of the list in their order, one row per name: the first of a name is the one that stands best.
+pub fn sorted(rows: [Row]): [Row]
+  let ordered = array.sort_by(rows, fn(a, b) before(a, b) end)
+  array.fold(ordered, [], fn(acc, r)
+    if array.any(acc, fn(x) x.name == r.name end) then acc else array.concat(acc, [r]) end
+  end)
+end
+
+test "the panel is as high as its rows, at most eight, and its padding"
+  let pad = float(theme.sizes.frame_pad)
+  let row = float(theme.sizes.row)
+  assert(height_of(0) == 2.0 * pad)
+  assert(height_of(3) == 2.0 * pad + 3.0 * row)
+  assert(height_of(12) == height_of(8))
+end
+
+--- The rows of the list that are seen at once: the rest scrolls.
+pub let visible_rows = 8
+
+--- The height of the panel with `items` rows: the rows that are seen, and its padding.
+pub fn height_of(items: int): float
+  2.0 * float(theme.sizes.frame_pad) + float(min(items, visible_rows)) * float(theme.sizes.row)
+end

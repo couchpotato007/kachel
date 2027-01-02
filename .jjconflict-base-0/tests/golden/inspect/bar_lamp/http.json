@@ -1,0 +1,5 @@
+{"answers": [
+  {"method": "GET", "url": "http://192.168.1.20/rpc/Switch.GetStatus?id=0", "status": 200, "body": "{\"output\": true}", "after_ms": 100},
+  {"method": "POST", "url": "http://192.168.1.20/rpc/Switch.Toggle", "sent": "{\"id\":0}", "status": 200, "body": "{\"was_on\": true}", "after_ms": 100},
+  {"method": "GET", "url": "http://192.168.1.20/rpc/Switch.GetStatus?id=0", "problem": "NoConnection"}
+]}

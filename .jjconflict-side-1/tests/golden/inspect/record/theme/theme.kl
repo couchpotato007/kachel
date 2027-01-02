@@ -1,0 +1,2 @@
+-- Package state of the package `theme` (file theme/theme.kl): `dark`, set by `record do=state.set path=theme` (#217).
+pub state dark = true

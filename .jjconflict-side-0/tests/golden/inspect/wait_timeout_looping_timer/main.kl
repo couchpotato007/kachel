@@ -1,0 +1,12 @@
+import "kachel/shell"
+import "std/time"
+
+-- A clock text that is read every 10 ms (`time.now` refreshes on its own timer), so a timer is always due: the shell never
+-- becomes idle, and `wait` gives E0035 after its timeout (#122).
+component Bar({output})
+  Text { text = time.format(time.now(10ms), "%3f") }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Bar {output = "HEADLESS-1"})
+end

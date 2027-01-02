@@ -1,0 +1,6 @@
+$ inspect --socket {socket} clock.advance settle=true
+error[E0014]: the clock is not fake: run with `--fake time=FILE`
+exit 1
+$ inspect --socket {socket} record do=click surface=bar-HEADLESS-1 node=0/0 --out refused.png
+error[E0036]: `record` needs a fake clock: run with `--fake time=FILE`
+exit 1

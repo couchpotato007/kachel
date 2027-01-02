@@ -1,0 +1,14 @@
+E0021: no benchmark program in `PATH`
+
+`kachel bench PATH` measures the programs at PATH (ADR 0056). PATH is a program: a `.kl` file, or a directory with `.kl`
+files, as `kachel run` takes it. Or PATH is a directory of programs: each of its subdirectories that has `.kl` files and a
+`pub fn main()` is one benchmark, named by the subdirectory. This error means that PATH has no benchmark program: an empty
+directory, or a directory whose subdirectories have no `main`.
+
+Wrong: a directory with no program in it.
+
+    kachel bench empty
+
+Corrected: name a program, or a directory that holds programs in its subdirectories.
+
+    kachel bench bench

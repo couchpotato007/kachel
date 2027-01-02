@@ -1,0 +1,141 @@
+-- The sample program: parses a niri-like window listing, groups it by workspace and prints a table.
+import "model"
+import "std/array"
+import "std/map"
+import "std/option"
+import "std/result"
+import "std/str"
+
+-- Window lines as a niri dump lists them: id;workspace;app;title;mode. A title ending in "!" is urgent.
+let listing = [
+  "1;1;term;shell;tiled",
+  "2;1;editor;main.kl!;tiled",
+  "3;2;browser;docs;float:40",
+  "4;2;chat;team!;tiled",
+  "5;3;video;talk;fullscreen",
+  "6;1;notes;todo;float:20",
+  "7;x;broken;oops;tiled"
+]
+
+--- The value inside `o`, or `d` when there is none.
+fn or_value(o: Option[a], d: a): a
+  match o
+    Some(x) => x
+    None => d
+  end
+end
+
+--- Parses every line. The first malformed line makes the result an error.
+fn parse_all(lines: [string]): Result[[model.Window], string]
+  var out = []
+  var n = 0
+  for line in lines do
+    n += 1
+    let w = try option.to_result(model.parse_line(line), "line {n} is malformed")
+    out = append(out, w)
+  end
+  Ok(out)
+end
+
+--- The windows of the lines that parse. The others are dropped.
+fn valid(lines: [string]): [model.Window]
+  lines |> array.map(model.parse_line) |> array.filter(fn(o) option.is_some(o) end) |> array.map(option.unwrap)
+end
+
+--- The table rows of the windows, with a header row.
+fn rows_of(ws: [model.Window]): [[string]]
+  var rows = [["id", "ws", "app", "title", "mode"]]
+  for w in ws do
+    rows = append(rows, [show(w.id), show(w.workspace), w.app, model.title_of(w), state_text(w.mode)])
+  end
+  rows
+end
+
+--- The first window of workspace `id` and its app, or None.
+fn first_app(desk: model.Desktop, id: int): Option[string]
+  let ws = try map.get(desk, id)
+  let w = try array.first(ws)
+  Some(w.app)
+end
+
+--- A label for a window that depends on its urgency and its mode together.
+fn severity(w: model.Window): string
+  match (w.urgent, w.mode)
+    (true, model.Fullscreen) => "urgent fullscreen"
+    (true, _) => "urgent"
+    (false, model.Floating(n)) if n > 25 => "large float"
+    _ => "normal"
+  end
+end
+
+pub fn main()
+  match parse_all(listing)
+    Ok(all) => print("parsed {len(all)} windows")
+    Err(msg) => print("error: {msg}")
+  end
+
+  let windows = valid(listing)
+  let ordered = array.sort_by(windows, fn(a, b) a.workspace < b.workspace or (a.workspace == b.workspace and a.id < b.id) end)
+  for line in table(rows_of(ordered)) do
+    print(line)
+  end
+
+  let desk = model.group(ordered)
+  for (id, ws) in desk do
+    let layout = model.describe(model.layout_for(id))
+    print("workspace {id}: {layout}, windows {len(ws)}")
+  end
+  print("ids: {sort(map.keys(desk))}")
+
+  var per_ws = array.repeat(0, 4)
+  var stats = {tiled = 0, floating = 0}
+  for w in ordered do
+    if w.mode == model.Fullscreen then
+      continue
+    end
+    per_ws[w.workspace] += 1
+    if w.mode == model.Tiled then stats.tiled += 1 end
+    if w.mode != model.Tiled then stats.floating += 1 end
+  end
+  print("per workspace without fullscreen: {per_ws}")
+  print("tiled {stats.tiled}, other {stats.floating}")
+
+  let urgent = ordered |> array.filter(fn(w) model.is_urgent(w) end) |> array.map(fn(w) w.app end)
+  print("urgent apps: {str.join(urgent, ", ")}")
+  match model.first_urgent(ordered)
+    Some(id) => print("first urgent window: {id}")
+    None => print("no urgent window")
+  end
+
+  print(or_value(first_app(desk, 2), "none"))
+  print(or_value(first_app(desk, 9), "none"))
+  print(or_value(array.index_of(ids_of(ordered), 3), -1))
+  print(note(option.map(array.last(ordered), fn(w) w.mode end)))
+  for w in ordered do
+    print("{severity(w)}: {w.app}")
+  end
+end
+
+fn ids_of(ws: [model.Window]): [int]
+  array.map(ws, fn(w) w.id end)
+end
+
+test "strict parsing stops at the malformed line"
+  assert(result.is_err(parse_all(listing)))
+end
+
+test "valid drops the broken line"
+  assert(len(valid(listing)) == 6)
+end
+
+test "severity ranks urgent fullscreen first"
+  assert(severity(option.unwrap(model.parse_line("9;1;a;b!;fullscreen"))) == "urgent fullscreen")
+end
+
+test "or_value takes the fallback"
+  assert(or_value(None, 3) == 3)
+end
+
+test "first_app is None on an empty workspace"
+  assert(first_app(model.group([]), 1) == None)
+end

@@ -1,0 +1,11 @@
+# Flight mode after a restart (#331): the file `flight.json` of the last run says on, with Wi-Fi and Laptop (hci0) on before it. Both radios are off now
+# (the fake NetworkManager and BlueZ), as the shell left them. The tile is lit at the first frame; nothing is sent at the start; one press brings them back.
+
+ready: inspect --socket {socket} --json wait
+open: inspect --socket {socket} click surface=bar-DP-1 node=#control-button
+tiles: inspect --socket {socket} --json tree surface=panel-1
+start_log: inspect --socket {socket} --json fake.log service=dbus match="method":"Set"
+press: inspect --socket {socket} click surface=panel-1 node=#control-flight
+adv: inspect --socket {socket} clock.advance by=500
+back: inspect --socket {socket} --json tree surface=panel-1
+back_log: inspect --socket {socket} --json fake.log service=dbus match="method":"Set"

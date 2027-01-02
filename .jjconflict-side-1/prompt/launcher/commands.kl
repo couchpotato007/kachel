@@ -1,0 +1,71 @@
+--- The commands of the launcher, listed with `>`: the table of the shell (`commands/`) is handed over at start, and this file
+--- has its type, its entries, and the match of the text. A command has its words ("volume up"), a group that is its note
+--- ("volume"), and a function that runs it with its argument; a command with choices is listed once for each of them. The
+--- sign is `>`. The table is kept here, not in `commands/`, because the bar opens the launcher and so cannot import the table.
+
+import "std/array"
+import "std/fuzzy"
+
+--- A command: its words, its group, its choices (none for a command without an argument), and what it runs.
+pub type Command = {
+  words: string,
+  note: string,
+  choices: [string],
+  run: fn(string, fn(Result[(), string]) -> ()) -> (),
+}
+
+--- One command as the launcher lists it: its words with its choice, its group, its choice, and its function.
+pub type Entry = {words: string, note: string, arg: string, run: fn(string, fn(Result[(), string]) -> ()) -> ()}
+
+--- The table of the shell, as it was handed over.
+pub state table: [Command] = []
+
+--- Hands over the table of the shell: `main` does it once at start.
+pub fn offer(cs: [Command])
+  table = cs
+end
+
+--- The entries of a table: a command with choices is one entry for each of them, and one without is one entry.
+pub fn entries_of(cs: [Command]): [Entry]
+  array.fold(cs, [], fn(acc, c)
+    if len(c.choices) == 0 then
+      array.concat(acc, [{words = c.words, note = c.note, arg = "", run = c.run}])
+    else
+      array.concat(acc, array.map(c.choices, fn(ch) {words = "{c.words} {ch}", note = c.note, arg = ch, run = c.run} end))
+    end
+  end)
+end
+
+--- The entries of the table that was handed over.
+pub derived entries: [Entry] = entries_of(table)
+
+--- The entry with these words, or None.
+pub fn find_entry(words: string): Option[Entry]
+  array.find(entries, fn(e) e.words == words end)
+end
+
+--- The entries that match `s` with `>`, or from two letters on without a prefix, best first.
+pub fn command_results(s: Split): [Hit]
+  if not wants_commands(s) then
+    []
+  else
+    let found = fuzzy.search(entries, s.text, fn(e)[e.words] end)
+    array.map(found, fn(m) {target = Run(m.item.words), title = m.item.words, note = m.item.note, icon = "", sign = ">",
+      marks = m.positions[0], score = m.score} end)
+  end
+end
+
+fn nothing(arg: string, reply: fn(Result[(), string]) -> ())
+  reply(Ok(()))
+end
+
+test "a command with choices is one entry for each choice, and one without is one entry"
+  let es = entries_of([
+    {words = "settings", note = "settings page", choices = ["look", "themes"], run = nothing},
+    {words = "clipboard", note = "clipboard history", choices = [], run = nothing},
+  ])
+  assert(len(es) == 3)
+  assert(es[0].words == "settings look" and es[0].arg == "look" and es[0].note == "settings page")
+  assert(es[1].words == "settings themes" and es[1].arg == "themes")
+  assert(es[2].words == "clipboard" and es[2].arg == "")
+end

@@ -1,0 +1,78 @@
+-- Processes with proc.spawn on the real clock. Each call starts in the callback of the one before, so the processes
+-- never race: failures as values, a basic spawn, and the options (stdin, env, cwd, a failing exit status).
+import "std/proc"
+import "std/str"
+
+-- Failures are values: a missing program, an empty argv and output that is not UTF-8 give `Err`, and never panic.
+pub fn main()
+  errors_missing()
+  print("started")
+end
+
+fn errors_missing()
+  proc.spawn(["kachel-no-such-program"], proc.defaults, fn(r)
+    show(r)
+    errors_empty()
+  end)
+end
+
+fn errors_empty()
+  proc.spawn([], proc.defaults, fn(r)
+    show(r)
+    errors_utf8()
+  end)
+end
+
+fn errors_utf8()
+  proc.spawn(["printf", "\\377"], proc.defaults, fn(r)
+    show(r)
+    basic()
+  end)
+end
+
+-- A basic spawn: the status and the output of echo.
+fn basic()
+  proc.spawn(["echo", "hi"], proc.defaults, fn(r)
+    show_basic(r)
+    options_stdin()
+  end)
+  print("started")
+end
+
+fn show_basic(r: Result[proc.Output, string])
+  match r
+    Ok(o) => print("{o.status} {str.trim(o.stdout)}")
+    Err(e) => print(e)
+  end
+end
+
+-- Options: stdin for sort, an env variable and a working directory, and a command that exits with status 1.
+fn options_stdin()
+  proc.spawn(["sort", "-r"], {proc.defaults with stdin = "a\nb\n"}, fn(r)
+    show(r)
+    options_env()
+  end)
+end
+
+fn options_env()
+  proc.spawn(["sh", "-c", "echo $GREETING; pwd"], {proc.defaults with env = [("GREETING", "hi")], cwd = "/"}, fn(r)
+    show(r)
+    options_exit()
+  end)
+end
+
+fn options_exit()
+  proc.spawn(["false"], proc.defaults, fn(r) show(r) end)
+end
+
+fn show(r: Result[proc.Output, string])
+  match r
+    Ok(o) => show_ok(o)
+    Err(e) => print(e)
+  end
+end
+
+fn show_ok(o: proc.Output)
+  let text = str.replace(str.trim(o.stdout), "\n", " | ")
+  print("{o.status} [{text}]")
+end

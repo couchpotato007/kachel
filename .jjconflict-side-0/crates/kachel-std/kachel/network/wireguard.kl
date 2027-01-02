@@ -1,0 +1,986 @@
+-- kachel/network, WireGuard connections (#329, ADR 0121): a `NAME.conf` file read as NetworkManager reads it (its
+-- `nm_conn_wireguard_import`, which follows wg-quick), the checks of a connection, and the calls that add, read and save
+-- one. A key or a password is in no fault and no text: a fault names the line and the key's name, never its value.
+-- The names of this file are shared by the package.
+
+import "kachel/dbus"
+import "std/array"
+import "std/fs"
+import "std/option"
+import "std/result"
+import "std/str"
+
+--- A peer: its `public_key`, its `endpoint` (`host:port` or `[IPv6]:port`, `""` for none), its `allowed` addresses as
+--- `ADDRESS/PREFIX`, its `keepalive` in seconds (0 for off) and its `preshared_key` (`""` for none).
+pub type Peer = {public_key: string, endpoint: string, allowed: [string], keepalive: int, preshared_key: string}
+
+--- A WireGuard connection. `name` is the file's name without `.conf`: the connection's id and its interface. `port` and
+--- `fwmark` 0 are off, `mtu` 0 is automatic, `table` 0 is automatic (otherwise a route table), and `peer_routes` is false
+--- for `Table = off`. `dns` holds the DNS servers and `search` the search domains; `~` is a search domain that NetworkManager
+--- adds when there is DNS and no search, as `nm_conn_wireguard_import` does.
+pub type WireGuard = {name: string, private_key: string, port: int, fwmark: int, mtu: int, table: int, peer_routes: bool,
+  addresses: [Address], dns: [string], search: [string], peers: [Peer]}
+
+--- The connection before any line is read: no keys, no peers, NetworkManager's defaults.
+fn empty_wireguard(): WireGuard
+  {name = "", private_key = "", port = 0, fwmark = 0, mtu = 0, table = 0, peer_routes = true, addresses = [], dns = [],
+    search = [], peers = []}
+end
+
+fn empty_peer(): Peer
+  {public_key = "", endpoint = "", allowed = [], keepalive = 0, preshared_key = ""}
+end
+
+let base64_alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+--- A WireGuard key: 44 characters of base64 for 32 bytes, the last one `=`. Its 43rd character has two zero bits, so its
+--- value is a multiple of 4.
+fn key_ok(s: string): bool
+  if str.len(s) != 44 or not str.ends_with(s, "=") then
+    false
+  else
+    let head_ok = array.all(str.chars(str.slice(s, 0, 43)), fn(c) option.is_some(str.find(base64_alphabet, c)) end)
+    let last = option.unwrap_or(option.map(str.find(base64_alphabet, str.slice(s, 42, 43)), fn(v) v % 4 end), 1)
+    head_ok and last == 0
+  end
+end
+
+--- A number of digits, or -1 for anything else.
+fn number_of(s: string): int
+  if is_digits(s) then option.unwrap_or(str.parse_int(s), -1) else -1 end
+end
+
+fn in_range(s: string, lo: int, hi: int): bool
+  number_of(s) >= lo and number_of(s) <= hi
+end
+
+fn port_ok(s: string): bool
+  in_range(s, 0, 65535)
+end
+
+--- `host:port` or `[IPv6]:port`, with a port from 0 to 65535.
+fn endpoint_ok(s: string): bool
+  if str.starts_with(s, "[") then
+    match str.find(s, "]:")
+      Some(i) => is_ipv6(str.slice(s, 1, i)) and port_ok(str.slice(s, i + 2, str.len(s)))
+      None => false
+    end
+  else
+    match str.find(s, ":")
+      Some(i) => str.slice(s, 0, i) != "" and not str.contains(str.slice(s, 0, i), "[") and port_ok(str.slice(s, i + 1, str.len(s)))
+      None => false
+    end
+  end
+end
+
+--- An address with its prefix, as `ADDRESS` (/32 or /128) or `ADDRESS/PREFIX`. The text of a refusal is the word itself.
+fn word_address(w: string): Result[Address, string]
+  match str.find(w, "/")
+    Some(i) => prefixed(w, str.slice(w, 0, i), str.slice(w, i + 1, str.len(w)))
+    None => if is_ipv4(w) then Ok({address = w, prefix = 32}) elseif is_ipv6(w) then Ok({address = w, prefix = 128}) else Err("{w} is not an address") end
+  end
+end
+
+fn prefixed(w: string, a: string, p: string): Result[Address, string]
+  let top = if is_ipv4(a) then 32 elseif is_ipv6(a) then 128 else -1 end
+  if top < 0 then
+    Err("{w} is not an address")
+  elseif in_range(p, 0, top) then
+    Ok({address = a, prefix = number_of(p)})
+  else
+    Err("{w} has no prefix from 0 to {top}")
+  end
+end
+
+--- The words of a list value. wg-quick separates `Address` and `DNS` by commas and white space, so both count here; the
+--- other lists have no white space in them once cleaned.
+fn words_of(value: string): [string]
+  let commas = array.fold(str.chars(value), "", fn(acc, c) if is_space(c) then "{acc}," else "{acc}{c}" end end)
+  array.filter(str.split(commas, ","), fn(x) x != "" end)
+end
+
+fn is_space(c: string): bool
+  c == " " or c == "\t"
+end
+
+--- The line without its comment and without its CR (of a CRLF line end), white space kept: the last character of a value is never
+--- a CR. `Address` and `DNS` read their words from this text; every other value is `cleaned`.
+fn without_comment(l: string): string
+  let body = match str.find(l, "#")
+    Some(i) => str.slice(l, 0, i)
+    None => l
+  end
+  array.fold(str.chars(body), "", fn(acc, c) if c == "\u{d}" then acc else "{acc}{c}" end end)
+end
+
+--- A value without white space, as NetworkManager reads it (`wg`'s `config_read_line`). Every key but `Address` and `DNS` is read
+--- this way; those two split their words at white space (see `words_of`), as wg-quick does.
+fn cleaned(l: string): string
+  array.fold(str.chars(without_comment(l)), "", fn(acc, c) if is_space(c) then acc else "{acc}{c}" end end)
+end
+
+--- A refusal of the file, at a line: `line 7: AllowedIPs: ...`.
+fn line_fault(n: int, text: string): Fault
+  {field = "line {n}", text = text}
+end
+
+--- The reader's state: the connection so far, the section (0 none, 1 `[Interface]`, 2 `[Peer]`), the peer being read and
+--- the line where it starts.
+type WgReader = {w: WireGuard, section: int, peer: Peer, peer_line: int}
+
+fn start_reader(): WgReader
+  {w = empty_wireguard(), section = 0, peer = empty_peer(), peer_line = 0}
+end
+
+--- A peer that is read ends: it needs a public key, and it is added to the connection.
+fn close_peer(r: WgReader): Result[WgReader, Fault]
+  if r.section != 2 then
+    Ok(r)
+  elseif r.peer.public_key == "" then
+    Err(line_fault(r.peer_line, "PublicKey: a peer has none"))
+  else
+    Ok({r with w = {r.w with peers = array.concat(r.w.peers, [r.peer])}, peer = empty_peer()})
+  end
+end
+
+fn start_section(r: WgReader, section: int, n: int): Result[WgReader, Fault]
+  match close_peer(r)
+    Ok(s) => Ok({s with section = section, peer_line = n})
+    Err(f) => Err(f)
+  end
+end
+
+--- Each word of a list value is read by `step`; the first refusal gets the line and the key's name.
+fn each_word(n: int, label: string, ws: [string], i: int, r: WgReader, step: fn(WgReader, string) -> Result[WgReader, string]): Result[WgReader, Fault]
+  if i >= len(ws) then
+    Ok(r)
+  else
+    match step(r, ws[i])
+      Ok(s) => each_word(n, label, ws, i + 1, s, step)
+      Err(e) => Err(line_fault(n, "{label}: {e}"))
+    end
+  end
+end
+
+fn add_address(r: WgReader, x: string): Result[WgReader, string]
+  match word_address(x)
+    Ok(a) => Ok({r with w = {r.w with addresses = array.concat(r.w.addresses, [a])}})
+    Err(e) => Err(e)
+  end
+end
+
+fn add_dns(r: WgReader, x: string): Result[WgReader, string]
+  if is_ipv4(x) or is_ipv6(x) then
+    Ok({r with w = {r.w with dns = array.concat(r.w.dns, [x])}})
+  else
+    Ok({r with w = {r.w with search = array.concat(r.w.search, [x])}})
+  end
+end
+
+fn add_allowed(r: WgReader, x: string): Result[WgReader, string]
+  match word_address(x)
+    Ok(a) => Ok({r with peer = {r.peer with allowed = array.concat(r.peer.allowed, ["{a.address}/{a.prefix}"])}})
+    Err(e) => Err(e)
+  end
+end
+
+--- A line of `[Interface]`. Keys that are not used here (`PreUp`, `PostDown`, and the like) are read and ignored.
+fn interface_line(n: int, kw: string, value: string, r: WgReader): Result[WgReader, Fault]
+  if kw == "address" then
+    each_word(n, "Address", words_of(value), 0, r, add_address)
+  elseif kw == "dns" then
+    each_word(n, "DNS", words_of(value), 0, r, add_dns)
+  elseif kw == "mtu" then
+    if in_range(value, 0, 65535) then Ok({r with w = {r.w with mtu = number_of(value)}}) else Err(line_fault(n, "MTU: not a number from 0 to 65535")) end
+  elseif kw == "listenport" then
+    if port_ok(value) then Ok({r with w = {r.w with port = number_of(value)}}) else Err(line_fault(n, "ListenPort: not a port from 0 to 65535")) end
+  elseif kw == "fwmark" then
+    if value == "off" then Ok(r)
+    elseif in_range(value, 0, 2147483647) then Ok({r with w = {r.w with fwmark = number_of(value)}})
+    else Err(line_fault(n, "FwMark: not off or a number")) end
+  elseif kw == "table" then
+    if value == "auto" then Ok(r)
+    elseif value == "off" then Ok({r with w = {r.w with peer_routes = false}})
+    elseif in_range(value, 1, 2147483647) then Ok({r with w = {r.w with table = number_of(value)}})
+    else Err(line_fault(n, "Table: not auto, off or a route table number")) end
+  elseif kw == "privatekey" then
+    if key_ok(value) then Ok({r with w = {r.w with private_key = value}}) else Err(line_fault(n, "PrivateKey: is not a key of 32 bytes in base64")) end
+  elseif kw == "preup" or kw == "predown" or kw == "postup" or kw == "postdown" then
+    Ok(r)
+  elseif kw == "saveconfig" then
+    if value == "true" or value == "false" then Ok(r) else Err(line_fault(n, "SaveConfig: not true or false")) end
+  else
+    Err(line_fault(n, "not a key of [Interface]"))
+  end
+end
+
+--- A line of `[Peer]`.
+fn peer_line(n: int, kw: string, value: string, r: WgReader): Result[WgReader, Fault]
+  if kw == "publickey" then
+    if not key_ok(value) then Err(line_fault(n, "PublicKey: is not a key of 32 bytes in base64"))
+    elseif array.any(r.w.peers, fn(p) p.public_key == value end) then Err(line_fault(n, "PublicKey: another peer has the same key"))
+    else Ok({r with peer = {r.peer with public_key = value}}) end
+  elseif kw == "presharedkey" then
+    if key_ok(value) then Ok({r with peer = {r.peer with preshared_key = value}}) else Err(line_fault(n, "PresharedKey: is not a key of 32 bytes in base64")) end
+  elseif kw == "endpoint" then
+    if endpoint_ok(value) then Ok({r with peer = {r.peer with endpoint = value}}) else Err(line_fault(n, "Endpoint: is not host:port or [IPv6]:port")) end
+  elseif kw == "allowedips" then
+    each_word(n, "AllowedIPs", words_of(value), 0, r, add_allowed)
+  elseif kw == "persistentkeepalive" then
+    if value == "off" then Ok({r with peer = {r.peer with keepalive = 0}})
+    elseif in_range(value, 0, 65535) then Ok({r with peer = {r.peer with keepalive = number_of(value)}})
+    else Err(line_fault(n, "PersistentKeepalive: not off or a number from 0 to 65535")) end
+  else
+    Err(line_fault(n, "not a key of [Peer]"))
+  end
+end
+
+--- A line that is `key=value`. Its key is matched without case; a key that is not known is refused without its name.
+fn key_line(n: int, kw: string, value: string, r: WgReader): Result[WgReader, Fault]
+  if r.section == 0 then
+    Err(line_fault(n, "outside [Interface] and [Peer]"))
+  elseif r.section == 1 then
+    interface_line(n, kw, value, r)
+  else
+    peer_line(n, kw, value, r)
+  end
+end
+
+--- A `key=value` line, its `=` at `i`. The value of `Address` and `DNS` keeps its white space, every other value is `cleaned`.
+fn keyed_line(n: int, l: string, i: int, r: WgReader): Result[WgReader, Fault]
+  let kw = str.lower(cleaned(str.slice(l, 0, i)))
+  let raw = str.slice(l, i + 1, str.len(l))
+  key_line(n, kw, if kw == "address" or kw == "dns" then raw else cleaned(raw) end, r)
+end
+
+--- A line without its comment (`without_comment`).
+fn read_line(n: int, l: string, r: WgReader): Result[WgReader, Fault]
+  let c = cleaned(l)
+  if c == "" then
+    Ok(r)
+  elseif str.lower(c) == "[interface]" then
+    start_section(r, 1, n)
+  elseif str.lower(c) == "[peer]" then
+    start_section(r, 2, n)
+  else
+    match str.find(l, "=")
+      Some(i) => keyed_line(n, l, i, r)
+      None => Err(line_fault(n, "not a section or a key=value line"))
+    end
+  end
+end
+
+fn read_from(ls: [string], i: int, r: WgReader): Result[WgReader, Fault]
+  if i >= len(ls) then
+    close_peer(r)
+  else
+    match read_line(i + 1, without_comment(ls[i]), r)
+      Ok(s) => read_from(ls, i + 1, s)
+      Err(f) => Err(f)
+    end
+  end
+end
+
+--- The rules of NetworkManager after the lines: DNS servers only for a family with an address, search domains only with
+--- an address, and `~` when there is DNS and no search.
+fn finish(w: WireGuard): WireGuard
+  let v4 = array.any(w.addresses, fn(a) is_ipv4(a.address) end)
+  let v6 = array.any(w.addresses, fn(a) is_ipv6(a.address) end)
+  let dns = array.filter(w.dns, fn(d) if is_ipv4(d) then v4 else v6 end end)
+  let search = if not (v4 or v6) then [] elseif len(w.search) == 0 and len(dns) > 0 then ["~"] else w.search end
+  {w with dns = dns, search = search}
+end
+
+--- A WireGuard file's text as a connection, read like `nm_conn_wireguard_import`. The name is not in the text: see
+--- `name_from_path`. The first refusal is the fault, and it names its line.
+pub fn wireguard_from(text: string): Result[WireGuard, Fault]
+  match read_from(str.lines(text), 0, start_reader())
+    Ok(r) => Ok(finish(r.w))
+    Err(f) => Err(f)
+  end
+end
+
+--- The interface name of a file: its name without `.conf`, 1 to 15 bytes, not `.` or `..`, and no `/`, `:` or white space.
+fn ifname_ok(s: string): bool
+  str.len(s) >= 1 and str.len(s) <= 15 and s != "." and s != ".." and not str.contains(s, "/") and not str.contains(s, ":") and
+    array.all(str.chars(s), fn(c) not is_space(c) end)
+end
+
+--- The connection's name from the path of its file: `wg0.conf` is `wg0`. A file that is not named so is refused.
+pub fn name_from_path(path: string): Result[string, Fault]
+  let file = option.unwrap_or(array.last(str.split(path, "/")), "")
+  if str.ends_with(file, ".conf") and ifname_ok(str.slice(file, 0, str.len(file) - 5)) then
+    Ok(str.slice(file, 0, str.len(file) - 5))
+  else
+    Err({field = "file", text = "the name must be an interface name followed by .conf"})
+  end
+end
+
+--- One fault when `ok` is false.
+fn check(ok: bool, field: string, text: string): [Fault]
+  if ok then [] else [{field = field, text = text}] end
+end
+
+fn address_faults(f: string, xs: [Address], i: int): [Fault]
+  if i >= len(xs) then
+    []
+  else
+    let a = xs[i]
+    let field = "{f}.{i + 1}"
+    let top = if is_ipv4(a.address) then 32 elseif is_ipv6(a.address) then 128 else -1 end
+    let own = if top < 0 then [{field = field, text = "{a.address} is not an address"}]
+      elseif a.prefix < 0 or a.prefix > top then [{field = field, text = "the prefix is not from 0 to {top}"}]
+      else [] end
+    array.concat(own, address_faults(f, xs, i + 1))
+  end
+end
+
+fn wg_dns_faults(xs: [string], i: int): [Fault]
+  if i >= len(xs) then
+    []
+  else
+    array.concat(check(is_ipv4(xs[i]) or is_ipv6(xs[i]), "dns.{i + 1}", "is not an address"), wg_dns_faults(xs, i + 1))
+  end
+end
+
+fn wg_search_faults(xs: [string], i: int): [Fault]
+  if i >= len(xs) then
+    []
+  else
+    array.concat(check(xs[i] != "" and not str.contains(xs[i], "/"), "search.{i + 1}", "is not a domain name"), wg_search_faults(xs, i + 1))
+  end
+end
+
+fn allowed_faults(f: string, xs: [string], i: int): [Fault]
+  if i >= len(xs) then
+    []
+  else
+    let own = match word_address(xs[i])
+      Ok(_) => []
+      Err(e) => [{field = "{f}.{i + 1}", text = e}]
+    end
+    array.concat(own, allowed_faults(f, xs, i + 1))
+  end
+end
+
+--- Whether a peer before `j` has the public key of peer `i`: a key is the peer's identity, so it is one peer only.
+fn same_key_before(ps: [Peer], i: int, j: int): bool
+  if j >= i then
+    false
+  elseif ps[j].public_key == ps[i].public_key then
+    true
+  else
+    same_key_before(ps, i, j + 1)
+  end
+end
+
+fn peer_faults(ps: [Peer], i: int): [Fault]
+  if i >= len(ps) then
+    []
+  else
+    let p = ps[i]
+    let f = "peers.{i + 1}"
+    let own = array.concat(
+      array.concat(array.concat(check(key_ok(p.public_key), "{f}.public_key", "is not a key of 32 bytes in base64"),
+        check(p.public_key == "" or not same_key_before(ps, i, 0), "{f}.public_key", "another peer has the same key")),
+        check(p.preshared_key == "" or key_ok(p.preshared_key), "{f}.preshared_key", "is not a key of 32 bytes in base64")),
+      array.concat(check(p.endpoint == "" or endpoint_ok(p.endpoint), "{f}.endpoint", "is not host:port or [IPv6]:port"),
+        array.concat(allowed_faults("{f}.allowed", p.allowed, 0), check(p.keepalive >= 0 and p.keepalive <= 65535, "{f}.keepalive", "is not from 0 to 65535"))))
+    array.concat(own, peer_faults(ps, i + 1))
+  end
+end
+
+--- The rules that a connection breaks, as faults with a field each. An empty private key is allowed: the secret is kept.
+pub fn check_wireguard(w: WireGuard): [Fault]
+  let name = check(ifname_ok(w.name), "name", "is not an interface name of 1 to 15 bytes")
+  let keyf = check(w.private_key == "" or key_ok(w.private_key), "private_key", "is not a key of 32 bytes in base64")
+  let ports = array.concat(check(w.port >= 0 and w.port <= 65535, "port", "is not from 0 to 65535"),
+    check(w.mtu >= 0 and w.mtu <= 65535, "mtu", "is not from 0 to 65535"))
+  let marks = array.concat(check(w.fwmark >= 0, "fwmark", "is negative"), check(w.table >= 0, "table", "is negative"))
+  let rest = array.concat(address_faults("addresses", w.addresses, 0), array.concat(wg_dns_faults(w.dns, 0),
+    array.concat(wg_search_faults(w.search, 0), peer_faults(w.peers, 0))))
+  array.concat(name, array.concat(keyf, array.concat(ports, array.concat(marks, rest))))
+end
+
+fn text_entry(field: string, t: string): (dbus.Value, dbus.Value)
+  (dbus.Str(field), dbus.Variant(dbus.Str(t)))
+end
+
+--- The IP settings of one family, taken from the stored connection: only the record's addresses, DNS and search domains
+--- change. A new connection (no such setting) is Manual with an address and `disabled` without one.
+--- NetworkManager refuses DNS or search domains in a family that is off, and a gateway without an address: they go with the
+--- last address, as its own import of a file drops them.
+fn saved_ip(raw: dbus.Value, setting: string, w: WireGuard, v6: bool): Ip
+  let old = ip_of(raw, setting)
+  let own = array.filter(w.addresses, fn(a) if v6 then is_ipv6(a.address) else is_ipv4(a.address) end end)
+  let named = array.filter(w.dns, fn(d) if v6 then is_ipv6(d) else is_ipv4(d) end end)
+  let is_new = not option.is_some(dbus.get(raw, setting))
+  let names = if len(own) > 0 then w.search else old.search end
+  let method = method_after(own, old, is_new)
+  let off = name_of_method(method) == "disabled"
+  {old with method = method, addresses = own, dns = if off then [] else named end, search = if off then [] else names end,
+    gateway = if len(own) > 0 then old.gateway else "" end}
+end
+
+fn same_addresses(xs: [Address], ys: [Address]): bool
+  len(xs) == len(ys) and array.all(xs, fn(a) array.any(ys, fn(b) a.address == b.address and a.prefix == b.prefix end) end)
+end
+
+--- The method of a family after a save: a new one follows the addresses; otherwise it stays while the addresses are the
+--- same, becomes Manual when an address is given, and Off when the last one is taken away.
+fn method_after(own: [Address], old: Ip, is_new: bool): Method
+  if is_new then
+    if len(own) > 0 then Manual else Off end
+  elseif same_addresses(own, old.addresses) then
+    old.method
+  elseif len(own) > 0 then
+    Manual
+  elseif len(old.addresses) > 0 then
+    Off
+  else
+    old.method
+  end
+end
+
+fn inner_entries(v: dbus.Value): [(dbus.Value, dbus.Value)]
+  match dbus.unwrap(v)
+    dbus.Dict(_, _, es) => es
+    _ => []
+  end
+end
+
+--- A secret that is given is written with its flags at 0 (the secret is the user's, not an agent's); a kept one keeps its flags.
+fn flags_zero(es: [(dbus.Value, dbus.Value)], field: string, given: bool): [(dbus.Value, dbus.Value)]
+  if given then set_entry(es, field, dbus.Variant(dbus.UInt32(0))) else es end
+end
+
+--- The fields of one peer that the record names, in the stored peer `es` (its other keys stay). A preshared key is written when
+--- there is one (`psk`), and dropped when there is none.
+fn peer_fields(es: [(dbus.Value, dbus.Value)], p: Peer, psk: string, given: bool): [(dbus.Value, dbus.Value)]
+  let a = set_entry(es, "public-key", dbus.Variant(dbus.Str(p.public_key)))
+  let b = put_text(a, "endpoint", p.endpoint)
+  let c = set_entry(b, "allowed-ips", dbus.Variant(dbus.Array("s", array.map(p.allowed, fn(x) dbus.Str(x) end))))
+  let d = set_entry(c, "persistent-keepalive", dbus.Variant(dbus.UInt32(p.keepalive)))
+  let e = if psk == "" then drop_entry(drop_entry(d, "preshared-key"), "preshared-key-flags") else set_entry(d, "preshared-key", dbus.Variant(dbus.Str(psk))) end
+  flags_zero(e, "preshared-key-flags", given)
+end
+
+--- A peer of the record: the stored peer with the same public key keeps its other keys; a new one has only the record's.
+fn peer_entry(olds: [dbus.Value], p: Peer, psk: string, given: bool): dbus.Value
+  let base = match array.find(olds, fn(o) text_at(Some(o), "public-key") == p.public_key end)
+    Some(o) => inner_entries(o)
+    None => []
+  end
+  dbus.Dict("s", "v", peer_fields(base, p, psk, given))
+end
+
+--- One preshared key of a stored peer, by its public key: the pairs of `GetSecrets`.
+type Psk = {peer_key: string, psk: string}
+
+fn psk_for(pairs: [Psk], k: string): string
+  option.unwrap_or(option.map(array.find(pairs, fn(x) x.peer_key == k end), fn(x) x.psk end), "")
+end
+
+--- The fields of the `wireguard` setting that the record names: the ports, the mtu, peer routes and the peers. The private key is
+--- written when there is one, given or kept; the other entries of the setting (`private-key-flags`, unknown ones) stay.
+fn record_fields(old: [(dbus.Value, dbus.Value)], w: WireGuard, private: string, pairs: [Psk]): [(dbus.Value, dbus.Value)]
+  let olds = entry_list(old, "peers")
+  let peers = array.map(w.peers, fn(p) peer_entry(olds, p, if p.preshared_key != "" then p.preshared_key else psk_for(pairs, p.public_key) end, p.preshared_key != "") end)
+  let a = set_entry(old, "listen-port", dbus.Variant(dbus.UInt32(w.port)))
+  let b = set_entry(a, "fwmark", dbus.Variant(dbus.UInt32(w.fwmark)))
+  let c = set_entry(b, "mtu", dbus.Variant(dbus.UInt32(w.mtu)))
+  let d = set_entry(c, "peer-routes", dbus.Variant(dbus.Bool(w.peer_routes)))
+  let e = set_entry(d, "peers", dbus.Variant(dbus.Array("a\{sv}", peers)))
+  if private == "" then e else flags_zero(set_entry(e, "private-key", dbus.Variant(dbus.Str(private))), "private-key-flags", w.private_key != "") end
+end
+
+--- The `wireguard` setting of a connection, with the record written in (see `record_fields`). A new setting is made when there is none.
+fn record_setting(es: [(dbus.Value, dbus.Value)], w: WireGuard, private: string, pairs: [Psk]): [(dbus.Value, dbus.Value)]
+  let old = option.unwrap_or(option.map(array.find(es, fn(e) entry_is(e, "wireguard") end), fn(e) inner_entries(entry_value(e)) end), [])
+  let fields = dbus.Dict("s", "v", record_fields(old, w, private, pairs))
+  if array.any(es, fn(e) entry_is(e, "wireguard") end) then
+    array.map(es, fn(e) if entry_is(e, "wireguard") then replaced(e, fields) else e end end)
+  else
+    array.concat(es, [(dbus.Str("wireguard"), fields)])
+  end
+end
+
+--- The route table goes into `ipv4` and `ipv6`, where NetworkManager reads it; 0 drops it.
+fn table_entry(e: (dbus.Value, dbus.Value), table: int): (dbus.Value, dbus.Value)
+  match e
+    (dbus.Str("ipv4"), v) => (dbus.Str("ipv4"), with_table(v, table))
+    (dbus.Str("ipv6"), v) => (dbus.Str("ipv6"), with_table(v, table))
+    other => other
+  end
+end
+
+fn with_table(v: dbus.Value, table: int): dbus.Value
+  match dbus.unwrap(v)
+    dbus.Dict(kt, vt, es) => dbus.Dict(kt, vt, if table > 0 then set_entry(es, "route-table", dbus.Variant(dbus.UInt32(table))) else drop_entry(es, "route-table") end)
+    _ => v
+  end
+end
+
+--- The settings dictionary with the record written in: the IP settings (`saved_ip`), the route table and the `wireguard` setting.
+--- Everything the record does not name stays as NetworkManager has it.
+fn write_settings(raw: dbus.Value, w: WireGuard, private: string, pairs: [Psk]): dbus.Value
+  match dbus.unwrap(raw)
+    dbus.Dict(kt, vt, es) => dbus.Dict(kt, vt, record_setting(array.map(with_ips(raw, es, w), fn(e) table_entry(e, w.table) end), w, private, pairs))
+    _ => raw
+  end
+end
+
+fn with_ips(raw: dbus.Value, es: [(dbus.Value, dbus.Value)], w: WireGuard): [(dbus.Value, dbus.Value)]
+  let with_v4 = ip_setting(es, "ipv4", saved_ip(raw, "ipv4", w, false))
+  ip_setting(with_v4, "ipv6", saved_ip(raw, "ipv6", w, true))
+end
+
+--- The settings of a new connection: its `connection` setting, not activated (`autoconnect` false), with the given UUID.
+fn new_settings(name: string, uuid: string): dbus.Value
+  let conn = dbus.Dict("s", "v", [text_entry("id", name), text_entry("uuid", uuid), text_entry("type", "wireguard"),
+    text_entry("interface-name", name), (dbus.Str("autoconnect"), dbus.Variant(dbus.Bool(false)))])
+  dbus.Dict("s", "a\{sv}", [(dbus.Str("connection"), conn)])
+end
+
+fn path_of(v: dbus.Value): string
+  match dbus.unwrap(v)
+    dbus.Path(p) => p
+    dbus.Str(s) => s
+    _ => ""
+  end
+end
+
+--- Why a connection cannot be added, as the first problem; None when it may go on. A saved connection of the same name is refused.
+fn refused_as_new(w: WireGuard): Option[Problem]
+  let faults = check_wireguard(w)
+  if not available() then
+    Some(missing())
+  elseif w.private_key == "" then
+    Some(problem(Invalid, "private_key: is missing"))
+  elseif len(faults) > 0 then
+    Some(problem(Invalid, "{faults[0].field}: {faults[0].text}"))
+  elseif array.any(saved, fn(s) s.name == w.name end) then
+    Some(problem(Refused, "the connection {w.name} exists already"))
+  elseif settings_busy() then
+    Some(problem(Canceled, "another change of connections is open"))
+  else
+    None
+  end
+end
+
+--- Adds a WireGuard connection (not activated) and gives its id, the settings path. A name that is taken is refused; a second
+--- add while one is open is `Canceled`. NetworkManager leaving gives `Missing`. The callback runs once.
+pub fn add_wireguard(w: WireGuard, callback: fn(Result[string, Problem]) -> ()): ()
+  match refused_as_new(w)
+    Some(p) => callback(Err(p))
+    None => match new_uuid()
+      Ok(uuid) => add_open(w, uuid, callback)
+      Err(p) => callback(Err(p))
+    end
+  end
+end
+
+--- The call of an add is open until NetworkManager answers; its callback gets the refusal that ends it.
+fn add_open(w: WireGuard, uuid: string, callback: fn(Result[string, Problem]) -> ())
+  let token = open_call(settings_owner(), true, false, w.name, fn(r) add_ended(r, callback) end)
+  dbus.call(settings_at(), "AddConnection", [write_settings(new_settings(w.name, uuid), w, w.private_key, [])], fn(res) added(res, token, callback) end)
+end
+
+fn add_ended(r: Result[(), Problem], callback: fn(Result[string, Problem]) -> ())
+  match r
+    Ok(_) => ()
+    Err(p) => callback(Err(p))
+  end
+end
+
+fn added(res: Result[[dbus.Value], dbus.Error], token: int, callback: fn(Result[string, Problem]) -> ())
+  if call_open(token) then
+    match res
+      Ok(vs) => added_ok(token, if len(vs) > 0 then path_of(vs[0]) else "" end, callback)
+      Err(e) => answer_call(token, Err(refusal(e, "adding the connection")))
+    end
+  end
+end
+
+fn added_ok(token: int, path: string, callback: fn(Result[string, Problem]) -> ())
+  drop_call(token)
+  callback(Ok(path))
+end
+
+--- Reads a WireGuard connection. Its secrets are not read: the private key and the preshared keys are empty in the record.
+pub fn read_wireguard(id: string, callback: fn(Result[WireGuard, Problem]) -> ()): ()
+  if not available() then
+    callback(Err(missing()))
+  else
+    dbus.call(conn_at(id), "GetSettings", [], fn(res) read_got(res, id, callback) end)
+  end
+end
+
+fn read_got(res: Result[[dbus.Value], dbus.Error], id: string, callback: fn(Result[WireGuard, Problem]) -> ())
+  match res
+    Ok(vs) => callback(if len(vs) > 0 then Ok(wireguard_of(id, vs[0])) else Err(problem(NotFound, "the connection has no settings")) end)
+    Err(e) => callback(Err(refusal(e, "reading the connection")))
+  end
+end
+
+fn wireguard_of(id: string, settings: dbus.Value): WireGuard
+  let conn = dbus.get(settings, "connection")
+  let wg = dbus.get(settings, "wireguard")
+  let ip4 = ip_of(settings, "ipv4")
+  let ip6 = ip_of(settings, "ipv6")
+  let peers = array.map(items_of(wg, "peers"), fn(item) peer_of(item) end)
+  let peer_routes = option.unwrap_or(option.and_then(option.and_then(wg, fn(x) dbus.get(x, "peer-routes") end), dbus.as_bool), true)
+  let search = if len(ip4.search) > 0 then ip4.search else ip6.search end
+  {empty_wireguard() with name = text_at(conn, "id"), port = option.unwrap_or(int_of(wg, "listen-port"), 0),
+    fwmark = option.unwrap_or(int_of(wg, "fwmark"), 0), mtu = option.unwrap_or(int_of(wg, "mtu"), 0),
+    table = option.unwrap_or(int_of(dbus.get(settings, "ipv4"), "route-table"), 0), peer_routes = peer_routes,
+    addresses = array.concat(ip4.addresses, ip6.addresses), dns = array.concat(ip4.dns, ip6.dns), search = search, peers = peers}
+end
+
+fn peer_of(item: dbus.Value): Peer
+  {public_key = text_at(Some(item), "public-key"), endpoint = text_at(Some(item), "endpoint"),
+    allowed = strings_of(Some(item), "allowed-ips"), keepalive = option.unwrap_or(int_of(Some(item), "persistent-keepalive"), 0),
+    preshared_key = ""}
+end
+
+fn psk_of_item(item: dbus.Value): Psk
+  {peer_key = text_at(Some(item), "public-key"), psk = text_at(Some(item), "preshared-key")}
+end
+
+--- The refusals of a save before any call: NetworkManager must be there, and no change of connections (or save of this one) may be
+--- open (`connection_refused`: `Canceled`); the connection must be down (its addresses, DNS and routes may not change under it),
+--- and the record must keep the rules.
+fn wg_save_refused(id: string, w: WireGuard): Option[Problem]
+  let faults = check_wireguard(w)
+  match connection_refused(id)
+    Some(r) => Some(r)
+    None => wg_state_refused(id, faults)
+  end
+end
+
+--- The refusals of a save that are about the connection's state: it must be down, and the record must keep the rules.
+fn wg_state_refused(id: string, faults: [Fault]): Option[Problem]
+  if option.is_some(active_of(id)) then
+    Some(problem(Refused, "the connection is up: take it down to change it"))
+  elseif len(faults) > 0 then
+    Some(problem(Invalid, "{faults[0].field}: {faults[0].text}"))
+  else
+    None
+  end
+end
+
+--- Saves a WireGuard connection. The stored connection is the base: the IP settings get the record's addresses, DNS and search
+--- domains, the `wireguard` setting gets the record's fields, and each peer found again by its public key keeps its other keys.
+--- An empty secret keeps the stored one (`GetSecrets` gives the stored ones; they go into the arguments of `Update` only), so a
+--- preshared key is removed only by removing its peer, and a changed public key needs its preshared key again. A given secret
+--- gets flags 0. Not activated. The callback runs once.
+pub fn save_wireguard(id: string, w: WireGuard, callback: fn(Result[(), Problem]) -> ()): ()
+  match wg_save_refused(id, w)
+    Some(p) => callback(Err(p))
+    None => save_open(id, w, callback)
+  end
+end
+
+fn save_open(id: string, w: WireGuard, callback: fn(Result[(), Problem]) -> ())
+  let token = open_call(settings_owner(), true, false, id, callback)
+  dbus.call(conn_at(id), "GetSettings", [], fn(res) save_read(res, token, id, w) end)
+end
+
+fn save_read(res: Result[[dbus.Value], dbus.Error], token: int, id: string, w: WireGuard)
+  if call_open(token) then
+    match res
+      Ok(vs) => if len(vs) > 0 then save_raw(vs[0], token, id, w) else answer_call(token, Err(problem(NotFound, "the connection has no settings"))) end
+      Err(e) => answer_call(token, Err(refusal(e, "reading the connection")))
+    end
+  end
+end
+
+fn save_raw(raw: dbus.Value, token: int, id: string, w: WireGuard)
+  dbus.call(conn_at(id), "GetSecrets", [dbus.Str("wireguard")], fn(sres) save_secrets(sres, raw, token, id, w) end)
+end
+
+fn save_secrets(sres: Result[[dbus.Value], dbus.Error], raw: dbus.Value, token: int, id: string, w: WireGuard)
+  if call_open(token) then
+    match sres
+      Ok(vs) => write_saved(if len(vs) > 0 then vs[0] else dbus.Dict("s", "a\{sv}", []) end, raw, token, id, w)
+      Err(e) => answer_call(token, Err(refusal(e, "reading the secrets")))
+    end
+  end
+end
+
+fn write_saved(secrets: dbus.Value, raw: dbus.Value, token: int, id: string, w: WireGuard)
+  let stored = dbus.get(secrets, "wireguard")
+  let private = if w.private_key != "" then w.private_key else text_at(stored, "private-key") end
+  let pairs = array.map(items_of(stored, "peers"), fn(item) psk_of_item(item) end)
+  dbus.call(conn_at(id), "Update", [write_settings(raw, w, private, pairs)], fn(res) wg_saved(res, token) end)
+end
+
+fn wg_saved(res: Result[[dbus.Value], dbus.Error], token: int)
+  match res
+    Ok(_) => answer_call(token, Ok(()))
+    Err(e) => answer_call(token, Err(refusal(e, "saving the connection")))
+  end
+end
+
+--- Imports a `NAME.conf` file: it is read, checked, and added as a new connection (not activated). The path must be absolute or
+--- start with `~/` (`std/fs`). A second import of the same file is refused by NetworkManager, since the UUID is the name's. The
+--- text of the file is not kept.
+pub fn import_wireguard(path: string, callback: fn(Result[string, Problem]) -> ()): ()
+  match name_from_path(path)
+    Err(f) => callback(Err(problem(Invalid, "{f.text}")))
+    Ok(name) => import_named(path, name, callback)
+  end
+end
+
+fn import_named(path: string, name: string, callback: fn(Result[string, Problem]) -> ())
+  match fs.read(path)
+    Err(e) => callback(Err(problem(NotFound, e)))
+    Ok(text) => import_text(text, name, callback)
+  end
+end
+
+fn import_text(text: string, name: string, callback: fn(Result[string, Problem]) -> ())
+  match wireguard_from(text)
+    Err(f) => callback(Err(problem(Invalid, "{f.field}: {f.text}")))
+    Ok(w) => add_wireguard({w with name = name}, callback)
+  end
+end
+
+fn wg_text(text: string): string
+  match wireguard_from(text)
+    Ok(w) => "ok {w.name} {len(w.addresses)} {len(w.peers)}"
+    Err(f) => "{f.field}: {f.text}"
+  end
+end
+
+fn sample_key(): string
+  "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
+end
+
+fn other_key(): string
+  "q6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6s="
+end
+
+test "a key is 44 characters of base64 for 32 bytes, with a multiple of 4 before the =, and other text is not one"
+  assert(key_ok(sample_key()))
+  assert(key_ok(other_key()))
+  assert(not key_ok("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh9="))
+  assert(not key_ok("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"))
+  assert(not key_ok("not-a-key"))
+  assert(not key_ok(""))
+end
+
+test "a file reads its interface: the key, the port, the mtu, the addresses, DNS and search domains"
+  let text = str.join([
+    "[Interface]",
+    "PrivateKey = {sample_key()}",
+    "ListenPort = 51820",
+    "MTU = 1380",
+    "Address = 10.8.0.2/24, fd00::2/64",
+    "DNS = 10.8.0.1, example.org",
+    "[Peer]",
+    "PublicKey = {other_key()}",
+    "AllowedIPs = 0.0.0.0/0, ::/0",
+    "Endpoint = vpn.example.org:51820",
+    "PersistentKeepalive = 25",
+  ], "\n")
+  let w = result.unwrap(wireguard_from(text))
+  assert(w.private_key == sample_key())
+  assert(w.port == 51820)
+  assert(w.mtu == 1380)
+  assert(len(w.addresses) == 2 and address_to(w.addresses[0]) == "10.8.0.2/24" and address_to(w.addresses[1]) == "fd00::2/64")
+  assert(w.dns == ["10.8.0.1"])
+  assert(w.search == ["example.org"])
+  assert(len(w.peers) == 1 and w.peers[0].endpoint == "vpn.example.org:51820" and w.peers[0].keepalive == 25)
+  assert(w.peers[0].allowed == ["0.0.0.0/0", "::/0"])
+  assert(w.peer_routes and w.table == 0)
+end
+
+test "keys are matched without case, spaces and tabs do not count, and comments are cut"
+  let text = str.join([
+    "[ interface ] # the tunnel",
+    "privatekey\t=\t{sample_key()}   # the key",
+    "Address=10.8.0.2/24",
+    "[PEER]",
+    "#  a comment line",
+    "publickey={other_key()}",
+  ], "\n")
+  let w = result.unwrap(wireguard_from(text))
+  assert(w.private_key == sample_key())
+  assert(len(w.addresses) == 1 and w.addresses[0].prefix == 24)
+  assert(len(w.peers) == 1 and w.peers[0].public_key == other_key())
+end
+
+test "DNS and Address split their words at commas, spaces and tabs, as wg-quick does"
+  let a = result.unwrap(wireguard_from("[Interface]\nAddress = 10.8.0.2/24\nDNS = 10.8.0.1 corp.example\n"))
+  assert(a.dns == ["10.8.0.1"] and a.search == ["corp.example"])
+  let b = result.unwrap(wireguard_from("[Interface]\nAddress = 10.8.0.2/24\nDNS = 10.8.0.1, 10.8.0.2  corp.example\n"))
+  assert(b.dns == ["10.8.0.1", "10.8.0.2"] and b.search == ["corp.example"])
+  let t = result.unwrap(wireguard_from("[Interface]\nAddress = 10.8.0.2/24\nDNS = 10.8.0.1\tcorp.example\n"))
+  assert(t.dns == ["10.8.0.1"] and t.search == ["corp.example"])
+  let c = result.unwrap(wireguard_from("[Interface]\nAddress = 10.0.0.2/24 fd00::2/64\n"))
+  assert(len(c.addresses) == 2 and address_to(c.addresses[0]) == "10.0.0.2/24" and address_to(c.addresses[1]) == "fd00::2/64")
+end
+
+test "an address without a prefix is /32 or /128, and one with a bad address or prefix is refused at its line"
+  assert(wg_text("[Interface]\nPrivateKey={sample_key()}\nAddress=10.8.0.2\n") == "ok  1 0")
+  assert(wg_text("[Interface]\nAddress=fd00::2\n") == "ok  1 0")
+  assert(wg_text("[Interface]\nAddress=10.8.0.2/24\nAddress=10.0.0.300/32\n") == "line 3: Address: 10.0.0.300/32 is not an address")
+  assert(wg_text("[Interface]\nAddress=10.8.0.2/40\n") == "line 2: Address: 10.8.0.2/40 has no prefix from 0 to 32")
+  assert(wg_text("[Interface]\nAddress=fd00::2/129\n") == "line 2: Address: fd00::2/129 has no prefix from 0 to 128")
+end
+
+test "AllowedIPs gives each address with its prefix, and a bad one is refused at its line"
+  assert(wg_text("[Peer]\nPublicKey={other_key()}\nAllowedIPs=10.0.0.0/8,fd00::/8\n") == "ok  0 1")
+  assert(wg_text("[Peer]\nPublicKey={other_key()}\nAllowedIPs=10.0.0.300/32\n") == "line 3: AllowedIPs: 10.0.0.300/32 is not an address")
+end
+
+test "DNS words that are no address are search domains, and ~ is the search when there is DNS and none"
+  let w = result.unwrap(wireguard_from("[Interface]\nAddress=10.8.0.2/24\nDNS=10.8.0.1,corp.example\n"))
+  assert(w.dns == ["10.8.0.1"] and w.search == ["corp.example"])
+  let v = result.unwrap(wireguard_from("[Interface]\nAddress=10.8.0.2/24\nDNS=10.8.0.1\n"))
+  assert(v.search == ["~"])
+end
+
+test "DNS of a family without an address is dropped, and with no address there is no search either"
+  let w = result.unwrap(wireguard_from("[Interface]\nAddress=10.8.0.2/24\nDNS=10.8.0.1,fd00::1\n"))
+  assert(w.dns == ["10.8.0.1"])
+  let v = result.unwrap(wireguard_from("[Interface]\nDNS=10.8.0.1\n"))
+  assert(v.dns == [] and v.search == [])
+end
+
+test "Table is auto, off or a route table; off turns peer routes off, and a word that is none is refused at its line"
+  assert(not result.unwrap(wireguard_from("[Interface]\nTable = off\n")).peer_routes)
+  assert(result.unwrap(wireguard_from("[Interface]\nTable = 1000\n")).table == 1000)
+  assert(wg_text("[Interface]\nTable = main\n") == "line 2: Table: not auto, off or a route table number")
+end
+
+test "several peers are read one after the other, each with its own keys and endpoint"
+  let text = str.join([
+    "[Interface]", "PrivateKey={sample_key()}",
+    "[Peer]", "PublicKey={other_key()}", "Endpoint=[fd00::9]:443", "PresharedKey={sample_key()}", "AllowedIPs=10.0.0.0/8",
+    "[Peer]", "PublicKey={sample_key()}", "PersistentKeepalive=off", "AllowedIPs=192.168.0.0/16, 172.16.0.0/12",
+  ], "\n")
+  let w = result.unwrap(wireguard_from(text))
+  assert(len(w.peers) == 2)
+  assert(w.peers[0].endpoint == "[fd00::9]:443" and w.peers[0].preshared_key == sample_key())
+  assert(w.peers[1].allowed == ["192.168.0.0/16", "172.16.0.0/12"] and w.peers[1].keepalive == 0)
+end
+
+test "two peers with one public key are a fault: in the file at the second PublicKey, in the record at the second peer"
+  assert(wg_text("[Peer]\nPublicKey={other_key()}\n[Peer]\nPublicKey={other_key()}\n") == "line 4: PublicKey: another peer has the same key")
+  assert(wg_text("[Peer]\nPublicKey={other_key()}\n[Peer]\nPublicKey={sample_key()}\n") == "ok  0 2")
+  assert(not str.contains(wg_text("[Peer]\nPublicKey={other_key()}\n[Peer]\nPublicKey={other_key()}\n"), other_key()))
+  let p = {empty_peer() with public_key = other_key()}
+  let dup = {empty_wireguard() with name = "wg0", peers = [p, p]}
+  assert(array.map(check_wireguard(dup), fn(f) f.field end) == ["peers.2.public_key"])
+  assert(array.map(check_wireguard(dup), fn(f) f.text end) == ["another peer has the same key"])
+end
+
+test "a peer without a public key is refused at the line where it starts"
+  assert(wg_text("[Interface]\nPrivateKey={sample_key()}\n[Peer]\nEndpoint=vpn.example.org:51820\n") == "line 3: PublicKey: a peer has none")
+end
+
+test "a key that is not 32 bytes is refused at its line, and the key is in no text"
+  let bad = "not-a-key-at-all"
+  let text = "[Interface]\nPrivateKey={bad}\n"
+  assert(wg_text(text) == "line 2: PrivateKey: is not a key of 32 bytes in base64")
+  assert(not str.contains(wg_text(text), bad))
+  assert(wg_text("[Interface]\nPrivateKey={sample_key()}\n[Peer]\nPublicKey={bad}\n") == "line 4: PublicKey: is not a key of 32 bytes in base64")
+end
+
+test "a line that is no key of its section is refused at its line, and a key name the file does not know is not echoed"
+  assert(wg_text("[Interface]\nSecretThing=abc\n") == "line 2: not a key of [Interface]")
+  assert(wg_text("[Interface]\nPresharedKey={sample_key()}\n") == "line 2: not a key of [Interface]")
+  assert(wg_text("PrivateKey={sample_key()}\n") == "line 1: outside [Interface] and [Peer]")
+  assert(wg_text("[Interface]\njust some words\n") == "line 2: not a section or a key=value line")
+end
+
+test "the values of PreUp and its like are read and ignored, and MTU and ListenPort are numbers"
+  assert(wg_text("[Interface]\nPreUp=iptables -A FORWARD\nPostDown=echo\n") == "ok  0 0")
+  assert(wg_text("[Interface]\nMTU=70000\n") == "line 2: MTU: not a number from 0 to 65535")
+  assert(wg_text("[Interface]\nListenPort=x\n") == "line 2: ListenPort: not a port from 0 to 65535")
+end
+
+test "a file name is an interface name of 1 to 15 bytes, followed by .conf"
+  assert(option.unwrap_or(result.ok(name_from_path("/etc/wireguard/wg0.conf")), "") == "wg0")
+  assert(option.unwrap_or(result.ok(name_from_path("wg0.conf")), "") == "wg0")
+  assert(option.is_none(result.ok(name_from_path("wg0.txt"))))
+  assert(option.is_none(result.ok(name_from_path(".conf"))))
+  assert(option.is_none(result.ok(name_from_path("this-name-is-too-long.conf"))))
+end
+
+test "check_wireguard: a kept private key is no fault, a bad port or key is one, and each names its field"
+  let base = empty_wireguard()
+  let peer = empty_peer()
+  let w = {base with name = "wg0", peers = [{peer with public_key = other_key()}]}
+  assert(array.map(check_wireguard(w), fn(f) f.field end) == [])
+  let bad = {w with port = 70000, private_key = "short"}
+  assert(array.map(check_wireguard(bad), fn(f) f.field end) == ["private_key", "port"])
+  let prefix = {w with addresses = [{address = "10.8.0.2", prefix = 33}], dns = ["corp.example"]}
+  assert(array.map(check_wireguard(prefix), fn(f) f.field end) == ["addresses.1", "dns.1"])
+end
+
+test "a file with CRLF line ends reads like one with LF: no value keeps a CR"
+  let text = str.join(["[Interface]", "PrivateKey={sample_key()}", "Address=10.8.0.2/24", "[Peer]", "PublicKey={other_key()}", ""], "\u{d}\n")
+  let w = result.unwrap(wireguard_from(text))
+  assert(w.private_key == sample_key() and len(w.addresses) == 1 and len(w.peers) == 1 and w.peers[0].public_key == other_key())
+  assert(wg_text("[Interface]\u{d}\nListenPort=51820\u{d}\nDNS=corp.example\u{d}\n") == "ok  0 0")
+end
+
+test "the UUID of a new connection is the kernel's: 36 characters in five groups, and another one each time"
+  let a = option.unwrap_or(result.ok(new_uuid()), "")
+  let b = option.unwrap_or(result.ok(new_uuid()), "")
+  assert(str.len(a) == 36 and str.slice(a, 8, 9) == "-" and str.slice(a, 13, 14) == "-" and str.slice(a, 18, 19) == "-" and str.slice(a, 23, 24) == "-")
+  assert(a != b)
+end
+
+fn stored_settings(): dbus.Value
+  let route = dbus.Dict("s", "v", [(dbus.Str("dest"), dbus.Variant(dbus.Str("10.9.0.0"))), (dbus.Str("prefix"), dbus.Variant(dbus.UInt32(16)))])
+  let addr = dbus.Dict("s", "v", [(dbus.Str("address"), dbus.Variant(dbus.Str("10.8.0.2"))), (dbus.Str("prefix"), dbus.Variant(dbus.UInt32(24)))])
+  let ip4 = dbus.Dict("s", "v", [(dbus.Str("method"), dbus.Variant(dbus.Str("manual"))),
+    (dbus.Str("address-data"), dbus.Variant(dbus.Array("a\{sv}", [addr]))), (dbus.Str("gateway"), dbus.Variant(dbus.Str("10.8.0.1"))),
+    (dbus.Str("route-data"), dbus.Variant(dbus.Array("a\{sv}", [route]))), (dbus.Str("ignore-auto-dns"), dbus.Variant(dbus.Bool(true)))])
+  let ip6 = dbus.Dict("s", "v", [(dbus.Str("method"), dbus.Variant(dbus.Str("auto")))])
+  let peer = dbus.Dict("s", "v", [text_entry("public-key", other_key()), text_entry("endpoint", "vpn.example.org:51820"),
+    text_entry("preshared-key", sample_key()), (dbus.Str("preshared-key-flags"), dbus.Variant(dbus.UInt32(1))), (dbus.Str("allowed-ips"), dbus.Variant(dbus.Array("s", [dbus.Str("10.0.0.0/8")])))])
+  let wg = dbus.Dict("s", "v", [(dbus.Str("listen-port"), dbus.Variant(dbus.UInt32(51820))), (dbus.Str("private-key-flags"), dbus.Variant(dbus.UInt32(1))),
+    text_entry("x-unknown", "kept"), (dbus.Str("peers"), dbus.Variant(dbus.Array("a\{sv}", [peer])))])
+  dbus.Dict("s", "a\{sv}", [(dbus.Str("connection"), dbus.Dict("s", "v", [text_entry("id", "wg0"), text_entry("type", "wireguard")])),
+    (dbus.Str("ipv4"), ip4), (dbus.Str("ipv6"), ip6), (dbus.Str("wireguard"), wg)])
+end
+
+test "a save starts from the stored connection: a static route, a gateway, IPv6 auto, an unknown field and the flags stay"
+  let raw = stored_settings()
+  let w = {wireguard_of("/x", raw) with port = 51821}
+  let out = write_settings(raw, w, "", [{peer_key = other_key(), psk = sample_key()}])
+  assert(text_at(dbus.get(out, "ipv4"), "gateway") == "10.8.0.1")
+  assert(len(items_of(dbus.get(out, "ipv4"), "route-data")) == 1 and text_at(dbus.get(out, "ipv4"), "method") == "manual")
+  assert(text_at(dbus.get(out, "ipv6"), "method") == "auto")
+  assert(bool_of(dbus.get(out, "ipv4"), "ignore-auto-dns"))
+  assert(option.unwrap_or(int_of(dbus.get(out, "wireguard"), "listen-port"), 0) == 51821)
+  assert(text_at(dbus.get(out, "wireguard"), "x-unknown") == "kept")
+  assert(option.unwrap_or(int_of(dbus.get(out, "wireguard"), "private-key-flags"), 9) == 1)
+  let p = items_of(dbus.get(out, "wireguard"), "peers")
+  assert(len(p) == 1 and option.unwrap_or(int_of(Some(p[0]), "preshared-key-flags"), 9) == 1)
+  assert(text_at(Some(p[0]), "endpoint") == "vpn.example.org:51820")
+end
+
+test "a save that gives a secret writes it with flags 0, and an address taken away turns IPv4 off"
+  let raw = stored_settings()
+  let w = {wireguard_of("/x", raw) with addresses = [], dns = [], private_key = sample_key()}
+  let out = write_settings(raw, w, sample_key(), [])
+  assert(text_at(dbus.get(out, "ipv4"), "method") == "disabled")
+  assert(text_at(dbus.get(out, "ipv4"), "gateway") == "")
+  assert(text_at(dbus.get(out, "wireguard"), "private-key") == sample_key())
+  assert(option.unwrap_or(int_of(dbus.get(out, "wireguard"), "private-key-flags"), 9) == 0)
+end
+
+test "a family without an address gets no DNS and no search domain: NetworkManager refuses them when it is off"
+  let w = {empty_wireguard() with name = "wg0", addresses = [{address = "10.8.0.2", prefix = 24}], dns = ["10.8.0.1", "fd00::1"],
+    search = ["corp.example"], private_key = sample_key()}
+  let out = write_settings(new_settings("wg0", "u"), w, sample_key(), [])
+  assert(text_at(dbus.get(out, "ipv6"), "method") == "disabled")
+  assert(strings_of(dbus.get(out, "ipv6"), "dns-data") == [] and strings_of(dbus.get(out, "ipv6"), "dns-search") == [])
+  assert(strings_of(dbus.get(out, "ipv4"), "dns-data") == ["10.8.0.1"] and strings_of(dbus.get(out, "ipv4"), "dns-search") == ["corp.example"])
+end

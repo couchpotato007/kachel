@@ -1,0 +1,51 @@
+# The password questions of NetworkManager (#324, `examples/bar/control.kl`): what the user sees, and what the agent answers.
+# The values that are typed are made up; the tree shows a secret field as dots only, and the fake log holds the answer.
+
+# a: before the first question the panel is not open (its surface is not there).
+step:before . error.code = -32602
+
+# b: Home asks again (its last password was wrong): the subject, "The password was wrong", one secret field with its label,
+# the choice "* Save" (the connection keeps its secrets: saves), Connect and Cancel; there is no message and no second field.
+step:h_subject . matches[0].text = "Home"
+step:h_again . matches[0].text = "The password was wrong"
+step:h_message . matches = []
+step:h_label0 . matches[0].text = "Password"
+step:h_field0 . matches[0].type = "TextField"
+step:h_field1 . matches = []
+step:h_save . matches[0].text = "* Save"
+step:h_connect . matches[0].text = "Connect"
+step:h_cancel . matches[0].text = "Cancel"
+
+# c: the typed value is shown as dots of its length: the value itself is not in the tree.
+step:typed_field . matches[0].text = "•••••••••••••••"
+
+# d: Connect hands the value to NetworkManager: the answer of Home is a dictionary, not an error.
+step:home_answer_log . [0].DbusReply.method = "GetSecrets"
+step:home_answer_log . [0].DbusReply.error = absent
+
+# e: Office asks at 20 s: the subject, the server's message, two secret fields with their labels; no "wrong" text.
+step:o_subject . matches[0].text = "Office"
+step:o_message . matches[0].text = "Code from the token"
+step:o_again . matches = []
+step:o_label0 . matches[0].text = "Password"
+step:o_label1 . matches[0].text = "otp"
+step:o_field1 . matches[0].type = "TextField"
+step:o_field2 . matches = []
+
+# f: a click outside the panel closes it: the question is refused (UserCanceled), and the panel is gone.
+step:closed . error.code = -32602
+step:refused_log . [1].DbusReply.error.name = "org.freedesktop.NetworkManager.SecretAgent.UserCanceled"
+
+# g: Home asks again at 40 s, and the panel opens by itself once more. "Ask every time" takes the mark from "Save"; Enter in the
+# field connects: the question is gone, and the answer is no error.
+step:k_save_label . matches[0].text = "Save"
+step:k_ask_label . matches[0].text = "* Ask every time"
+step:k_gone . matches = []
+step:enter_log . [2].DbusReply.method = "GetSecrets"
+step:enter_log . [2].DbusReply.error = absent
+
+# h: Escape refuses the question at 60 s; the panel stays open.
+step:e_subject . matches[0].text = "Home"
+step:e_gone . matches = []
+step:e_panel . matches[0].id = "network-details"
+step:escape_log . [3].DbusReply.error.name = "org.freedesktop.NetworkManager.SecretAgent.UserCanceled"

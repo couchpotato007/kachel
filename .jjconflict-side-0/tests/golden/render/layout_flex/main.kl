@@ -1,0 +1,151 @@
+-- Flex layout of a Row and a Column (M6, ADR 0076). Each section is one placed child of the root, so no section moves
+-- another. Boxes have fixed sizes; the Texts only show the on_click, padding and radius props.
+
+-- A component with a prop default: its Row places itself (ADR 0076), and a 35px box stands for the first word.
+component Greeting({name = "world"})
+  Row { id = "greet", place = TopLeft, x = 280px, y = 440px, gap = 6px, align = Start,
+    Box { id = "greet_hello", width = 35px, height = 10px, paint = [Fill(#38bdf8ff)] },
+    Text { id = "greet_name", text = name, color = #ff0000ff },
+  }
+end
+
+component Flex()
+  Box {
+    width = 520px, height = 520px,
+
+    -- justify: the main axis, three 20px boxes in a 240px row (Start, Center, End, Between).
+    Row { id = "j_start", place = TopLeft, x = 0px, y = 0px, width = 240px, height = 20px, justify = Start, align = Start,
+      Box { id = "js_1", width = 20px, height = 10px, paint = [Fill(#3b82f6ff)] },
+      Box { id = "js_2", width = 20px, height = 10px, paint = [Fill(#3b82f6ff)] },
+      Box { id = "js_3", width = 20px, height = 10px, paint = [Fill(#3b82f6ff)] },
+    },
+    Row { id = "j_center", place = TopLeft, x = 0px, y = 30px, width = 240px, height = 20px, justify = Center, align = Start,
+      Box { id = "jc_1", width = 20px, height = 10px, paint = [Fill(#3b82f6ff)] },
+      Box { id = "jc_2", width = 20px, height = 10px, paint = [Fill(#3b82f6ff)] },
+      Box { id = "jc_3", width = 20px, height = 10px, paint = [Fill(#3b82f6ff)] },
+    },
+    Row { id = "j_end", place = TopLeft, x = 0px, y = 60px, width = 240px, height = 20px, justify = End, align = Start,
+      Box { id = "je_1", width = 20px, height = 10px, paint = [Fill(#3b82f6ff)] },
+      Box { id = "je_2", width = 20px, height = 10px, paint = [Fill(#3b82f6ff)] },
+      Box { id = "je_3", width = 20px, height = 10px, paint = [Fill(#3b82f6ff)] },
+    },
+    Row { id = "j_between", place = TopLeft, x = 0px, y = 90px, width = 240px, height = 20px, justify = Between, align = Start,
+      Box { id = "jb_1", width = 20px, height = 10px, paint = [Fill(#3b82f6ff)] },
+      Box { id = "jb_2", width = 20px, height = 10px, paint = [Fill(#3b82f6ff)] },
+      Box { id = "jb_3", width = 20px, height = 10px, paint = [Fill(#3b82f6ff)] },
+    },
+
+    -- align: the cross axis, a 10px and a 30px box in a 60px row.
+    Row { id = "a_start", place = TopLeft, x = 0px, y = 120px, width = 240px, height = 60px, align = Start,
+      Box { id = "as_1", width = 20px, height = 10px, paint = [Fill(#22c55eff)] },
+      Box { id = "as_2", width = 20px, height = 30px, paint = [Fill(#22c55eff)] },
+    },
+    Row { id = "a_center", place = TopLeft, x = 0px, y = 190px, width = 240px, height = 60px, align = Center,
+      Box { id = "ac_1", width = 20px, height = 10px, paint = [Fill(#22c55eff)] },
+      Box { id = "ac_2", width = 20px, height = 30px, paint = [Fill(#22c55eff)] },
+    },
+    Row { id = "a_end", place = TopLeft, x = 0px, y = 260px, width = 240px, height = 60px, align = End,
+      Box { id = "ae_1", width = 20px, height = 10px, paint = [Fill(#22c55eff)] },
+      Box { id = "ae_2", width = 20px, height = 30px, paint = [Fill(#22c55eff)] },
+    },
+
+    -- align_self: each box overrides the row's Start.
+    Row { id = "self", place = TopLeft, x = 0px, y = 330px, width = 240px, height = 60px, align = Start,
+      Box { id = "self_start", width = 32px, height = 24px, align_self = Start, paint = [Fill(#ef4444ff)] },
+      Box { id = "self_center", width = 32px, height = 40px, align_self = Center, paint = [Fill(#ef4444ff)] },
+      Box { id = "self_end", width = 32px, height = 16px, align_self = End, paint = [Fill(#ef4444ff)] },
+      Box { id = "self_stretch", width = 32px, align_self = Stretch, paint = [Fill(#ef4444ff)] },
+      Box { id = "self_default", width = 32px, height = 32px, paint = [Fill(#ef4444ff)] },
+    },
+
+    -- wrap in a Column: two 40px boxes per column in a 100px column, gap 8.
+    Column { id = "wrap_col", place = TopLeft, x = 0px, y = 400px, wrap = true, gap = 8px, height = 100px, align = Start,
+      Box { id = "wc_1", width = 40px, height = 40px, paint = [Fill(#f59e0bff)] },
+      Box { id = "wc_2", width = 40px, height = 40px, paint = [Fill(#f59e0bff)] },
+      Box { id = "wc_3", width = 40px, height = 40px, paint = [Fill(#f59e0bff)] },
+      Box { id = "wc_4", width = 40px, height = 40px, paint = [Fill(#f59e0bff)] },
+      Box { id = "wc_5", width = 40px, height = 40px, paint = [Fill(#f59e0bff)] },
+      Box { id = "wc_6", width = 40px, height = 40px, paint = [Fill(#f59e0bff)] },
+    },
+
+    -- wrap with align Stretch: a box with its own height keeps it, and max_height caps the 20px height of the third box.
+    Row { id = "wrap_stretch", place = TopLeft, x = 100px, y = 400px, width = 100px, wrap = true, gap = 4px, align = Stretch,
+      Box { id = "r3a", width = 40px, height = 10px, paint = [Fill(#3b82f6ff)] },
+      Box { id = "r3b", width = 40px, height = 14px, paint = [Fill(#22c55eff)] },
+      Box { id = "r3c", width = 40px, max_height = 6px, height = 20px, paint = [Fill(#ef4444ff)] },
+    },
+
+    -- align defaults: a Row centres its children across, a Column starts them.
+    Row { id = "d_row", place = TopLeft, x = 280px, y = 0px, width = 200px, height = 40px,
+      Box { id = "rd_a", width = 20px, height = 10px, paint = [Fill(#a855f7ff)] },
+      Box { id = "rd_b", width = 30px, height = 30px, paint = [Fill(#a855f7ff)] },
+    },
+    Column { id = "d_col", place = TopLeft, x = 280px, y = 50px, width = 200px, height = 60px,
+      Box { id = "cd_a", width = 20px, height = 10px, paint = [Fill(#a855f7ff)] },
+      Box { id = "cd_b", width = 30px, height = 20px, paint = [Fill(#a855f7ff)] },
+    },
+
+    -- grow: the first Row shares the space that the fixed 32px box leaves; the second gives min_width its room first.
+    Row { id = "grow_1", place = TopLeft, x = 280px, y = 120px, width = 240px, height = 20px, align = Start,
+      Box { id = "gr_a", grow = 1, height = 10px, paint = [Fill(#06b6d4ff)] },
+      Box { id = "gr_b", width = 32px, grow = 0, height = 10px, paint = [Fill(#06b6d4ff)] },
+    },
+    Row { id = "grow_2", place = TopLeft, x = 280px, y = 150px, width = 240px, height = 20px, align = Start,
+      Box { id = "gm_a", grow = 1, height = 10px, paint = [Fill(#06b6d4ff)] },
+      Box { id = "gm_b", grow = 2, height = 10px, paint = [Fill(#06b6d4ff)] },
+      Box { id = "gm_c", width = 40px, shrink = 0, min_width = 60px, height = 10px, paint = [Fill(#06b6d4ff)] },
+    },
+
+    -- shrink: the default is 1; shrink = 0 keeps the width.
+    Row { id = "shrink", place = TopLeft, x = 280px, y = 180px, width = 240px, height = 20px, align = Start,
+      Box { id = "sh_a", width = 160px, height = 10px, paint = [Fill(#eab308ff)] },
+      Box { id = "sh_b", width = 160px, shrink = 0, height = 10px, paint = [Fill(#eab308ff)] },
+      Box { id = "sh_c", width = 160px, height = 10px, paint = [Fill(#eab308ff)] },
+    },
+
+    -- gap: 8px between the children, none after the last.
+    Row { id = "gap", place = TopLeft, x = 280px, y = 210px, width = 240px, height = 10px, gap = 8px, align = Start,
+      Box { id = "gp_1", width = 20px, height = 10px, paint = [Fill(#64748bff)] },
+      Box { id = "gp_2", width = 20px, height = 10px, paint = [Fill(#64748bff)] },
+      Box { id = "gp_3", width = 20px, height = 10px, paint = [Fill(#64748bff)] },
+    },
+
+    -- wrap in a Row: four 40px boxes per line in 200px, gap 8.
+    Row { id = "wrap_row", place = TopLeft, x = 280px, y = 230px, width = 200px, wrap = true, gap = 8px, align = Start,
+      Box { id = "wr_1", width = 40px, height = 40px, paint = [Fill(#ec4899ff)] },
+      Box { id = "wr_2", width = 40px, height = 40px, paint = [Fill(#ec4899ff)] },
+      Box { id = "wr_3", width = 40px, height = 40px, paint = [Fill(#ec4899ff)] },
+      Box { id = "wr_4", width = 40px, height = 40px, paint = [Fill(#ec4899ff)] },
+      Box { id = "wr_5", width = 40px, height = 40px, paint = [Fill(#ec4899ff)] },
+      Box { id = "wr_6", width = 40px, height = 40px, paint = [Fill(#ec4899ff)] },
+      Box { id = "wr_7", width = 40px, height = 40px, paint = [Fill(#ec4899ff)] },
+      Box { id = "wr_8", width = 40px, height = 40px, paint = [Fill(#ec4899ff)] },
+    },
+
+    -- element props on a Row of Texts: on_click, padding and radius.
+    Row { id = "els", place = TopLeft, x = 280px, y = 340px, padding = 4px, gap = 6px, align = End,
+      Text { id = "es_active", text = "active", on_click = fn() () end, padding = 6px, radius = 6px, color = #ffffffff,
+        size = 16px, paint = [Fill(#88c0d0ff)] },
+      Text { id = "es_idle", text = "idle", padding = 4px, radius = 0px, color = #ffffffff, paint = [Fill(#333333ff)] },
+    },
+
+    -- a Box with two children: it stacks them in a column, and align End puts them at its right edge.
+    Box { id = "boxed", place = TopLeft, x = 280px, y = 400px, width = 160px, padding = 6px, radius = 10px, align = End,
+      paint = [Fill(#434c5eff)],
+      Box { id = "bx_a", width = 20px, height = 10px, paint = [Fill(#eceff4ff)] },
+      Box { id = "bx_b", width = 30px, height = 12px, paint = [Fill(#eceff4ff)] },
+    },
+    Greeting {},
+
+    -- a bar: padding_x insets the Row on its axis, Between puts the group at the start and the end box at the end.
+    Row { id = "bar", place = TopLeft, x = 280px, y = 470px, width = 240px, height = 32px, padding_x = 8px,
+      justify = Between, align = Center,
+      Row { id = "bar_group", gap = 4px,
+        Box { id = "bar_1", width = 20px, height = 20px, paint = [Fill(#38bdf8ff)] },
+        Box { id = "bar_2", width = 20px, height = 20px, paint = [Fill(#334155ff)] },
+        Box { id = "bar_3", width = 20px, height = 20px, paint = [Fill(#334155ff)] },
+      },
+      Box { id = "bar_end", width = 30px, height = 10px, paint = [Fill(#f8fafcff)] },
+    },
+  }
+end

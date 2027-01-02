@@ -1,0 +1,9 @@
+# The start: nothing is set, so nothing is wanted.
+start: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# A click sets the night light: it is wanted, and logged.
+click_on: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#on
+tree_on: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# A hot reload of the same program: the program still uses the package, so the night light stays on, and nothing is given back.
+reload: inspect --socket {socket} reload
+tree_reloaded: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+log: inspect --socket {socket} --json fake.log service=nightlight

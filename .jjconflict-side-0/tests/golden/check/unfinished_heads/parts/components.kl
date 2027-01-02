@@ -1,0 +1,27 @@
+import "kachel/shell"
+
+-- The body starts on the next line.
+pub component Card({title, size: {title: string, size: int})
+  Text { text = title, max_lines = "a" }
+end
+
+component Open({title,
+  Text { text = title, size = 5 }
+end
+
+component Default({size = , title}: {size: Length, title: string})
+  Text { text = title, size = "a" }
+end
+
+component Bare
+  Text { text = 5 }
+end
+
+component Page()
+  Column {
+    Card { other = 1 },
+    Open { title = 5, more = 6 },
+    Default { title = 5 },
+    Bare { a = 1 },
+  }
+end

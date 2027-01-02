@@ -1,0 +1,19 @@
+# Hibernate is in the first of the two session rows, beside Suspend: 155 px each, at y 170, with a gap of 6 px.
+step:opened #control-session-1 bounds.y = 170
+step:opened #control-suspend bounds.w = 155
+step:opened #control-hibernate bounds.x = 197
+step:opened #control-hibernate bounds.w = 155
+step:opened #control-hibernate-label props.text = "Hibernate"
+# The second row: Log out, Restart and Power off (101, 102 and 101 px) at y 204; the last one ends at 352 px, inside the
+# panel's 372 px and the card's 340 px with its 12 px padding.
+step:opened #control-session-2 bounds.y = 204
+step:opened #control-log-out bounds.w = 101
+step:opened #control-restart bounds.x = 143
+step:opened #control-restart bounds.w = 102
+step:opened #control-power-off bounds.x = 251
+step:opened #control-power-off bounds.w = 101
+step:opened #control-power-off-label props.text = "Power off"
+# A click on Hibernate sends `Hibernate` once, with `true`, and no question comes first.
+step:hibernate_log . [0].DbusCall.method = "Hibernate"
+step:hibernate_log . [0].DbusCall.args[0].Bool = true
+step:hibernate_log . [1] = absent

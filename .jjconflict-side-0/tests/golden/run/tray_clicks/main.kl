@@ -1,0 +1,31 @@
+import "std/time"
+import "kachel/shell"
+import "kachel/tray"
+
+-- The clicks and the wheel of the program, each at its own time after the start; the fake log has the calls in order.
+let alpha = "\u{3a}1.1 /StatusNotifierItem"
+let beta = "\u{3a}1.2 /Other"
+let menu = "\u{3a}1.3 /Menu"
+
+pub fn main()
+  -- A bar keeps the headless run alive for the inspector. Its first text is clicked by the inspector: the click asks for
+  -- an activation token, which the headless compositor gives.
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Column {
+    Text {id = "clicked", text = "click", on_click = fn() tray.activate(alpha) end},
+    Text {id = "bar", text = "bar"}})
+  tray.start()
+  time.after(1s, fn() tray.activate(alpha) end)
+  time.after(1100ms, fn() tray.secondary(alpha) end)
+  time.after(1200ms, fn() tray.context_menu(alpha) end)
+  -- An item without `Activate` answers UnknownMethod: the menu opens instead.
+  time.after(1300ms, fn() tray.activate(beta) end)
+  -- An item that has only its menu opens it at the left click.
+  time.after(1400ms, fn() tray.activate(menu) end)
+  -- Wheel: px are added up per item and direction; a notch is 48 px; down and right are positive.
+  time.after(1500ms, fn() tray.scroll(alpha, 0px, 30px) end)
+  time.after(1600ms, fn() tray.scroll(alpha, 0px, 30px) end)
+  time.after(1700ms, fn() tray.scroll(alpha, 0px, 36px) end)
+  time.after(1800ms, fn() tray.scroll(alpha, -48px, 0px) end)
+  time.after(1900ms, fn() tray.scroll(alpha, 0px, -96px) end)
+  time.after(2000ms, fn() tray.scroll(beta, 0px, -10px) end)
+end

@@ -1,0 +1,1 @@
+run --fake time=fake.json --fake niri=niri.json main.kl

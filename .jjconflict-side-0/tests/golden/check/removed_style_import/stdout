@@ -1,0 +1,2 @@
+main.kl:1:8: error[E0207]: unknown package `kachel/style`
+  note: `kachel/style` was removed: the look is written as properties of the elements, see `kachel doc guide styles`

@@ -1,0 +1,17 @@
+{"services": {
+  "org.example.A": {"objects": {"/a": {"org.example.Iface": {"properties": {"Title": {"Str": "x"}}}}}},
+  "org.example.B": {"bus": "system", "running": false,
+    "objects": {"/a": {"org.example.Iface": {"properties": {"Level": {"Int32": 4}}}}}}
+},
+"events": [
+  {"after_ms": 500, "set": {"service": "org.example.A", "path": "/a", "interface": "org.example.Iface", "name": "Title", "value": {"Str": "y"}}},
+  {"after_ms": 1000, "signal": {"service": "org.example.A", "path": "/a", "interface": "org.example.Iface", "name": "Ping", "args": [{"Int32": 1}]}},
+  {"after_ms": 1200, "signal": {"service": "org.example.A", "path": "/b", "interface": "org.example.Iface", "name": "Pong"}},
+  {"after_ms": 1500, "set": {"service": "org.example.A", "path": "/a", "interface": "org.example.Iface", "name": "Title", "value": {"Str": "y"}}},
+  {"after_ms": 2000, "stop": "org.example.A"},
+  {"after_ms": 2200, "signal": {"service": "org.example.A", "path": "/a", "interface": "org.example.Iface", "name": "Ping", "args": [{"Int32": 2}]}},
+  {"after_ms": 2500, "set": {"service": "org.example.A", "path": "/a", "interface": "org.example.Iface", "name": "Title", "value": {"Str": "z"}}},
+  {"after_ms": 3000, "start": "org.example.A"},
+  {"after_ms": 3500, "start": "org.example.B"},
+  {"after_ms": 3600, "signal": {"service": "org.example.B", "path": "/a", "interface": "org.example.Iface", "name": "Ping"}}
+]}

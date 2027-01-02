@@ -1,0 +1,22 @@
+# The line is not in `config.kdl`, so the editor shows it and where it belongs.
+step:open_tree #hint-outputs.kdl props.text = "To keep this after a restart, add this line to /home/user/.config/niri/config.kdl, at the top:"
+
+# a: nothing is written.
+step:a_files . [0] = absent
+
+# b: one file. The places of the drag: DP-2 at 0 (1080 wide), eDP-1 at 1080 (1280 wide), DP-1 at 2360. DP-1 has a serial number, so it is
+# named by make, model and serial with its quotes escaped; the others by their connector.
+step:b_early . [0] = absent
+step:b_files . [0].WriteFile.path = "/home/user/.config/niri/kachel/outputs.kdl"
+step:b_files . [0].WriteFile.text = "// Written by the Kachel shell, and overwritten by it. Included by config.kdl, at the top.\noutput \"Acme \\\"Inc\\\" One A1\" {\n    mode \"2560x1440@60.0\"\n    scale 1.0\n    transform \"normal\"\n    position x=2360 y=0\n}\n\noutput \"DP-2\" {\n    mode \"1920x1080@60.0\"\n    scale 1.0\n    transform \"90\"\n    position x=0 y=0\n}\n\noutput \"HDMI-A-1\" {\n    off\n}\n\noutput \"eDP-1\" {\n    mode \"1920x1080@60.0\"\n    scale 1.5\n    transform \"normal\"\n    position x=1080 y=0\n}\n"
+# The profile of the four monitors follows (`bar_profiles`).
+step:b_files . [1].WriteFile.path = "/home/user/.local/state/kachel-bar/monitors.json"
+step:b_files . [2] = absent
+
+# c: 3 requests for the drag, 16 to go back (5 for each of three monitors, 1 for the one that is off), 3 for the drag again.
+step:c_sent . [22].Spawn.command = ["wl-copy", "--", "include optional=true \"kachel/outputs.kdl\""]
+step:c_sent . [23] = absent
+step:c_files . [2].WriteFile.path = "/home/user/.local/state/kachel-bar/included.json"
+step:c_files . [2].WriteFile.text = "{\"dismissed\":[\"outputs.kdl\"]}"
+step:c_files . [3] = absent
+step:c_tree #hint-outputs.kdl . = absent

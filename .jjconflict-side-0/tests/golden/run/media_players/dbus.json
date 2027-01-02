@@ -1,0 +1,954 @@
+{
+ "services": {
+  "org.mpris.MediaPlayer2.alpha": {
+   "objects": {
+    "/org/mpris/MediaPlayer2": {
+     "org.freedesktop.DBus.Properties": {
+      "methods": {
+       "Get": {
+        "answer": [
+         {
+          "Variant": {
+           "Str": "Alpha Player"
+          }
+         }
+        ]
+       },
+       "GetAll": {
+        "answer": [
+         {
+          "Dict": [
+           "s",
+           "v",
+           [
+            [
+             {
+              "Str": "PlaybackStatus"
+             },
+             {
+              "Variant": {
+               "Str": "Playing"
+              }
+             }
+            ],
+            [
+             {
+              "Str": "Metadata"
+             },
+             {
+              "Variant": {
+               "Dict": [
+                "s",
+                "v",
+                [
+                 [
+                  {
+                   "Str": "mpris:trackid"
+                  },
+                  {
+                   "Variant": {
+                    "Path": "/org/mpris/MediaPlayer2/Track/1"
+                   }
+                  }
+                 ],
+                 [
+                  {
+                   "Str": "xesam:title"
+                  },
+                  {
+                   "Variant": {
+                    "Str": "Song A"
+                   }
+                  }
+                 ],
+                 [
+                  {
+                   "Str": "xesam:artist"
+                  },
+                  {
+                   "Variant": {
+                    "Array": [
+                     "s",
+                     [
+                      {
+                       "Str": "Artist One"
+                      },
+                      {
+                       "Str": "Artist Two"
+                      }
+                     ]
+                    ]
+                   }
+                  }
+                 ],
+                 [
+                  {
+                   "Str": "xesam:album"
+                  },
+                  {
+                   "Variant": {
+                    "Str": "Album A"
+                   }
+                  }
+                 ],
+                 [
+                  {
+                   "Str": "mpris:length"
+                  },
+                  {
+                   "Variant": {
+                    "Int64": 240000000
+                   }
+                  }
+                 ],
+                 [
+                  {
+                   "Str": "mpris:artUrl"
+                  },
+                  {
+                   "Variant": {
+                    "Str": "file:///proc/self/cwd/alpha%20cover.jpg"
+                   }
+                  }
+                 ]
+                ]
+               ]
+              }
+             }
+            ],
+            [
+             {
+              "Str": "Position"
+             },
+             {
+              "Variant": {
+               "Int64": 60000000
+              }
+             }
+            ],
+            [
+             {
+              "Str": "Rate"
+             },
+             {
+              "Variant": {
+               "Double": 1.0
+              }
+             }
+            ],
+            [
+             {
+              "Str": "CanPlay"
+             },
+             {
+              "Variant": {
+               "Bool": true
+              }
+             }
+            ],
+            [
+             {
+              "Str": "CanPause"
+             },
+             {
+              "Variant": {
+               "Bool": true
+              }
+             }
+            ],
+            [
+             {
+              "Str": "CanGoNext"
+             },
+             {
+              "Variant": {
+               "Bool": true
+              }
+             }
+            ],
+            [
+             {
+              "Str": "CanGoPrevious"
+             },
+             {
+              "Variant": {
+               "Bool": false
+              }
+             }
+            ],
+            [
+             {
+              "Str": "CanSeek"
+             },
+             {
+              "Variant": {
+               "Bool": true
+              }
+             }
+            ],
+            [
+             {
+              "Str": "CanControl"
+             },
+             {
+              "Variant": {
+               "Bool": true
+              }
+             }
+            ]
+           ]
+          ]
+         }
+        ]
+       }
+      }
+     },
+     "org.mpris.MediaPlayer2.Player": {
+      "methods": {
+       "PlayPause": {
+        "answer": []
+       },
+       "Next": {
+        "answer": []
+       },
+       "Previous": {
+        "answer": []
+       },
+       "Seek": {
+        "answer": []
+       },
+       "SetPosition": {
+        "answer": []
+       }
+      }
+     }
+    }
+   }
+  },
+  "org.mpris.MediaPlayer2.beta": {
+   "objects": {
+    "/org/mpris/MediaPlayer2": {
+     "org.freedesktop.DBus.Properties": {
+      "methods": {
+       "Get": {
+        "error": {
+         "name": "org.freedesktop.DBus.Error.InvalidArgs",
+         "message": "no Identity"
+        }
+       },
+       "GetAll": {
+        "answer": [
+         {
+          "Dict": [
+           "s",
+           "v",
+           [
+            [
+             {
+              "Str": "PlaybackStatus"
+             },
+             {
+              "Variant": {
+               "Str": "Paused"
+              }
+             }
+            ],
+            [
+             {
+              "Str": "Metadata"
+             },
+             {
+              "Variant": {
+               "Dict": [
+                "s",
+                "v",
+                [
+                 [
+                  {
+                   "Str": "xesam:title"
+                  },
+                  {
+                   "Variant": {
+                    "Int32": 5
+                   }
+                  }
+                 ],
+                 [
+                  {
+                   "Str": "xesam:artist"
+                  },
+                  {
+                   "Variant": {
+                    "Str": "Solo"
+                   }
+                  }
+                 ],
+                 [
+                  {
+                   "Str": "mpris:length"
+                  },
+                  {
+                   "Variant": {
+                    "Int64": 0
+                   }
+                  }
+                 ],
+                 [
+                  {
+                   "Str": "mpris:artUrl"
+                  },
+                  {
+                   "Variant": {
+                    "Str": "http://covers.example.org/beta.png"
+                   }
+                  }
+                 ]
+                ]
+               ]
+              }
+             }
+            ],
+            [
+             {
+              "Str": "CanPlay"
+             },
+             {
+              "Variant": {
+               "Bool": true
+              }
+             }
+            ],
+            [
+             {
+              "Str": "CanPause"
+             },
+             {
+              "Variant": {
+               "Bool": false
+              }
+             }
+            ],
+            [
+             {
+              "Str": "CanGoPrevious"
+             },
+             {
+              "Variant": {
+               "Bool": true
+              }
+             }
+            ]
+           ]
+          ]
+         }
+        ]
+       }
+      }
+     },
+     "org.mpris.MediaPlayer2.Player": {
+      "methods": {
+       "PlayPause": {
+        "answer": []
+       },
+       "Next": {
+        "answer": []
+       },
+       "Previous": {
+        "answer": []
+       },
+       "Seek": {
+        "answer": []
+       },
+       "SetPosition": {
+        "answer": []
+       }
+      }
+     }
+    }
+   }
+  },
+  "org.mpris.MediaPlayer2.gamma": {
+   "objects": {
+    "/org/mpris/MediaPlayer2": {
+     "org.freedesktop.DBus.Properties": {
+      "methods": {
+       "Get": {
+        "answer": [
+         {
+          "Variant": {
+           "Str": "Gamma"
+          }
+         }
+        ]
+       },
+       "GetAll": {
+        "answer": [
+         {
+          "Dict": [
+           "s",
+           "v",
+           [
+            [
+             {
+              "Str": "PlaybackStatus"
+             },
+             {
+              "Variant": {
+               "Str": "Stopped"
+              }
+             }
+            ],
+            [
+             {
+              "Str": "Metadata"
+             },
+             {
+              "Variant": {
+               "Dict": [
+                "s",
+                "v",
+                [
+                 [
+                  {
+                   "Str": "xesam:title"
+                  },
+                  {
+                   "Variant": {
+                    "Str": "Gamma song"
+                   }
+                  }
+                 ],
+                 [
+                  {
+                   "Str": "mpris:length"
+                  },
+                  {
+                   "Variant": {
+                    "Int64": 180000000
+                   }
+                  }
+                 ],
+                 [
+                  {
+                   "Str": "mpris:artUrl"
+                  },
+                  {
+                   "Variant": {
+                    "Str": "data:image/png;base64,AAAA"
+                   }
+                  }
+                 ]
+                ]
+               ]
+              }
+             }
+            ],
+            [
+             {
+              "Str": "Position"
+             },
+             {
+              "Variant": {
+               "Int64": 0
+              }
+             }
+            ],
+            [
+             {
+              "Str": "CanPlay"
+             },
+             {
+              "Variant": {
+               "Bool": true
+              }
+             }
+            ],
+            [
+             {
+              "Str": "CanPause"
+             },
+             {
+              "Variant": {
+               "Bool": true
+              }
+             }
+            ],
+            [
+             {
+              "Str": "CanGoNext"
+             },
+             {
+              "Variant": {
+               "Bool": true
+              }
+             }
+            ],
+            [
+             {
+              "Str": "CanGoPrevious"
+             },
+             {
+              "Variant": {
+               "Bool": true
+              }
+             }
+            ],
+            [
+             {
+              "Str": "CanSeek"
+             },
+             {
+              "Variant": {
+               "Bool": true
+              }
+             }
+            ],
+            [
+             {
+              "Str": "CanControl"
+             },
+             {
+              "Variant": {
+               "Bool": false
+              }
+             }
+            ]
+           ]
+          ]
+         }
+        ]
+       }
+      }
+     },
+     "org.mpris.MediaPlayer2.Player": {
+      "methods": {
+       "PlayPause": {
+        "answer": []
+       },
+       "Next": {
+        "answer": []
+       },
+       "Previous": {
+        "answer": []
+       },
+       "Seek": {
+        "answer": []
+       },
+       "SetPosition": {
+        "answer": []
+       }
+      }
+     }
+    }
+   }
+  },
+  "org.mpris.MediaPlayer2.playerctld": {
+   "objects": {
+    "/org/mpris/MediaPlayer2": {
+     "org.freedesktop.DBus.Properties": {
+      "methods": {
+       "Get": {
+        "answer": [
+         {
+          "Variant": {
+           "Str": "playerctld"
+          }
+         }
+        ]
+       },
+       "GetAll": {
+        "answer": [
+         {
+          "Dict": [
+           "s",
+           "v",
+           [
+            [
+             {
+              "Str": "PlaybackStatus"
+             },
+             {
+              "Variant": {
+               "Str": "Playing"
+              }
+             }
+            ],
+            [
+             {
+              "Str": "Metadata"
+             },
+             {
+              "Variant": {
+               "Dict": [
+                "s",
+                "v",
+                [
+                 [
+                  {
+                   "Str": "mpris:trackid"
+                  },
+                  {
+                   "Variant": {
+                    "Path": "/org/mpris/MediaPlayer2/Track/1"
+                   }
+                  }
+                 ],
+                 [
+                  {
+                   "Str": "xesam:title"
+                  },
+                  {
+                   "Variant": {
+                    "Str": "Song A"
+                   }
+                  }
+                 ],
+                 [
+                  {
+                   "Str": "xesam:artist"
+                  },
+                  {
+                   "Variant": {
+                    "Array": [
+                     "s",
+                     [
+                      {
+                       "Str": "Artist One"
+                      },
+                      {
+                       "Str": "Artist Two"
+                      }
+                     ]
+                    ]
+                   }
+                  }
+                 ],
+                 [
+                  {
+                   "Str": "xesam:album"
+                  },
+                  {
+                   "Variant": {
+                    "Str": "Album A"
+                   }
+                  }
+                 ],
+                 [
+                  {
+                   "Str": "mpris:length"
+                  },
+                  {
+                   "Variant": {
+                    "Int64": 240000000
+                   }
+                  }
+                 ]
+                ]
+               ]
+              }
+             }
+            ],
+            [
+             {
+              "Str": "Position"
+             },
+             {
+              "Variant": {
+               "Int64": 60000000
+              }
+             }
+            ],
+            [
+             {
+              "Str": "Rate"
+             },
+             {
+              "Variant": {
+               "Double": 1.0
+              }
+             }
+            ],
+            [
+             {
+              "Str": "CanPlay"
+             },
+             {
+              "Variant": {
+               "Bool": true
+              }
+             }
+            ],
+            [
+             {
+              "Str": "CanPause"
+             },
+             {
+              "Variant": {
+               "Bool": true
+              }
+             }
+            ],
+            [
+             {
+              "Str": "CanGoNext"
+             },
+             {
+              "Variant": {
+               "Bool": true
+              }
+             }
+            ],
+            [
+             {
+              "Str": "CanGoPrevious"
+             },
+             {
+              "Variant": {
+               "Bool": false
+              }
+             }
+            ],
+            [
+             {
+              "Str": "CanSeek"
+             },
+             {
+              "Variant": {
+               "Bool": true
+              }
+             }
+            ],
+            [
+             {
+              "Str": "CanControl"
+             },
+             {
+              "Variant": {
+               "Bool": true
+              }
+             }
+            ]
+           ]
+          ]
+         }
+        ]
+       }
+      }
+     },
+     "org.mpris.MediaPlayer2.Player": {
+      "methods": {
+       "PlayPause": {
+        "answer": []
+       },
+       "Next": {
+        "answer": []
+       },
+       "Previous": {
+        "answer": []
+       },
+       "Seek": {
+        "answer": []
+       },
+       "SetPosition": {
+        "answer": []
+       }
+      }
+     }
+    }
+   }
+  },
+  "org.mpris.MediaPlayer2.delta": {
+   "running": false,
+   "objects": {
+    "/org/mpris/MediaPlayer2": {
+     "org.freedesktop.DBus.Properties": {
+      "methods": {
+       "Get": {
+        "error": {
+         "name": "org.freedesktop.DBus.Error.InvalidArgs",
+         "message": "no Identity"
+        }
+       },
+       "GetAll": {
+        "answer": [
+         {
+          "Dict": [
+           "s",
+           "v",
+           [
+            [
+             {
+              "Str": "PlaybackStatus"
+             },
+             {
+              "Variant": {
+               "Str": "Playing"
+              }
+             }
+            ],
+            [
+             {
+              "Str": "Metadata"
+             },
+             {
+              "Variant": {
+               "Dict": [
+                "s",
+                "v",
+                [
+                 [
+                  {
+                   "Str": "xesam:title"
+                  },
+                  {
+                   "Variant": {
+                    "Str": "Delta song"
+                   }
+                  }
+                 ],
+                 [
+                  {
+                   "Str": "xesam:album"
+                  },
+                  {
+                   "Variant": {
+                    "Str": "Album D"
+                   }
+                  }
+                 ],
+                 [
+                  {
+                   "Str": "mpris:length"
+                  },
+                  {
+                   "Variant": {
+                    "Int64": 6000000
+                   }
+                  }
+                 ],
+                 [
+                  {
+                   "Str": "mpris:artUrl"
+                  },
+                  {
+                   "Variant": {
+                    "Str": "data:image/png;base64,AAAA"
+                   }
+                  }
+                 ]
+                ]
+               ]
+              }
+             }
+            ],
+            [
+             {
+              "Str": "Position"
+             },
+             {
+              "Variant": {
+               "Int64": 5000000
+              }
+             }
+            ],
+            [
+             {
+              "Str": "CanPlay"
+             },
+             {
+              "Variant": {
+               "Bool": true
+              }
+             }
+            ],
+            [
+             {
+              "Str": "CanPause"
+             },
+             {
+              "Variant": {
+               "Bool": true
+              }
+             }
+            ],
+            [
+             {
+              "Str": "CanGoNext"
+             },
+             {
+              "Variant": {
+               "Bool": true
+              }
+             }
+            ],
+            [
+             {
+              "Str": "CanGoPrevious"
+             },
+             {
+              "Variant": {
+               "Bool": true
+              }
+             }
+            ],
+            [
+             {
+              "Str": "CanSeek"
+             },
+             {
+              "Variant": {
+               "Bool": true
+              }
+             }
+            ],
+            [
+             {
+              "Str": "CanControl"
+             },
+             {
+              "Variant": {
+               "Bool": true
+              }
+             }
+            ]
+           ]
+          ]
+         }
+        ]
+       }
+      }
+     },
+     "org.mpris.MediaPlayer2.Player": {
+      "methods": {
+       "PlayPause": {
+        "answer": []
+       },
+       "Next": {
+        "answer": []
+       },
+       "Previous": {
+        "answer": []
+       },
+       "Seek": {
+        "answer": []
+       },
+       "SetPosition": {
+        "answer": []
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ "events": [
+  {
+   "after_ms": 1200,
+   "start": "org.mpris.MediaPlayer2.delta"
+  },
+  {
+   "after_ms": 2000,
+   "stop": "org.mpris.MediaPlayer2.gamma"
+  }
+ ]
+}

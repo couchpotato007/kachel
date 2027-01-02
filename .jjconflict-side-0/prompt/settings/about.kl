@@ -1,0 +1,55 @@
+--- The about page: the version of the kachel that runs the shell, and the keys of the window. It has no values to set; it is
+--- here so that the search finds its texts, and so that a page is opened by its name as any other.
+
+import "std/proc"
+import "std/str"
+import "parts"
+import "theme"
+
+--- The about page. Its settings are read only.
+pub derived about_page: Page = {
+  name = "about",
+  title = "about",
+  settings = [
+    {id = "about.version", label = "version", words = "release build about kachel", note = version_text, changed = false, dots = []},
+    {id = "about.keys", label = "keys", words = "keyboard shortcuts help", note = "see below", changed = false, dots = []},
+  ],
+  own_rows = false,
+  below = fn() Keys {} end,
+}
+
+--- The version of the kachel that runs the shell, from `kachel --version`, which is asked once the page is shown.
+derived version_text: string = match proc.run(["kachel", "--version"], proc.defaults)
+  Pending => "..."
+  Done(Ok(o)) => str.trim(o.stdout)
+  Done(Err(why)) => why
+end
+
+--- The keys of the window, one row for each.
+component Keys()
+  Column {
+    id = "about-keys",
+    gap = theme.sizes.key_inner,
+    for k in window_keys key k.keysym do
+      Row {
+        gap = theme.sizes.key_inner,
+        Text { text = k.keysym, weight = theme.title_weight, color = theme.colors.text, min_width = 120px },
+        Text { text = k.does, color = theme.colors.dim },
+      },
+    end,
+  }
+end
+
+--- The keys of the window, as `?` and this page show them.
+pub let window_keys = [
+  {keysym = "Up Down", does = "move, also k and j"},
+  {keysym = "Enter", does = "open a page, or change a setting"},
+  {keysym = "Left Right", does = "change the focused setting, also h and l"},
+  {keysym = "Tab", does = "move between the pages and the settings"},
+  {keysym = "r", does = "take the user's value of the setting away"},
+  {keysym = "Space", does = "show or hide a module of the bar"},
+  {keysym = "Shift arrows", does = "move a module of the bar"},
+  {keysym = "/", does = "search all the settings"},
+  {keysym = "?", does = "these keys"},
+  {keysym = "Esc", does = "back, then close"},
+]

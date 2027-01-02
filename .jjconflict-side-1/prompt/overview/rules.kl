@@ -1,0 +1,300 @@
+--- The overview of the workspaces: the pure rules. The lines of the workspaces of each monitor, the cells that the cursor
+--- moves over, the search, and the sizes. The state and niri are in `overview.kl`, the drawing in `surface.kl`.
+
+import "std/array"
+import "std/fuzzy"
+
+--- A window of a workspace, as the overview shows it: its id, its title, its app id, and its two flags.
+pub type Tile = {id: int, title: string, app: string, focused: bool, urgent: bool}
+
+--- A line: one workspace with its number or name (`label`), whether it is active on its monitor, and its windows in
+--- niri's order. `output` is the monitor the workspace is on.
+pub type Line = {ws: int, label: string, output: string, active: bool, named: bool, tiles: [Tile]}
+
+--- The lines of one monitor, the monitor's name first.
+pub type Section = {output: string, lines: [Line]}
+
+--- What the cursor is on: a window, or an empty workspace, by its id. Ids are kept, so the cursor stays on its window
+--- while niri moves the others.
+pub enum Pick
+  Win(int)
+  Space(int)
+end
+
+--- A place of the cursor: the index of its line among all lines, and of its cell in that line.
+pub type Spot = {line: int, col: int}
+
+--- A cell that the cursor can be on: a window, or the one cell of an empty workspace. `text` is what a search finds it by,
+--- and `focused` marks the window that has the focus.
+pub type Cell = {pick: Pick, spot: Spot, text: string, focused: bool}
+
+--- The cells of one line. An empty workspace is one cell of its own; a window's text has its title, its app and the
+--- label of its workspace, so that a search for a workspace finds its windows too.
+fn cells_in(line: Line, at: int): [Cell]
+  if len(line.tiles) == 0 then
+    [{pick = Space(line.ws), spot = {line = at, col = 0}, text = line.label, focused = false}]
+  else
+    var out: [Cell] = []
+    var col = 0
+    for t in line.tiles do
+      out = append(out, {pick = Win(t.id), spot = {line = at, col = col}, text = "{t.title} {t.app} {line.label}", focused = t.focused})
+      col += 1
+    end
+    out
+  end
+end
+
+--- The lines of all monitors in order, one after the other.
+pub fn lines_of(sections: [Section]): [Line]
+  var out: [Line] = []
+  for s in sections do
+    out = array.concat(out, s.lines)
+  end
+  out
+end
+
+--- The cells of all lines, in the order of the lines.
+pub fn cells_of(lines: [Line]): [Cell]
+  var out: [Cell] = []
+  var at = 0
+  for l in lines do
+    out = array.concat(out, cells_in(l, at))
+    at += 1
+  end
+  out
+end
+
+--- The place of the cell of `pick`, or None when there is no such cell (its window is gone).
+pub fn spot_of(cells: [Cell], pick: Pick): Option[Spot]
+  match array.find(cells, fn(c) c.pick == pick end)
+    Some(c) => Some(c.spot)
+    None => None
+  end
+end
+
+--- The cell at a place, or None when the place is not one of the cells.
+pub fn cell_at(cells: [Cell], at: Spot): Option[Cell]
+  array.find(cells, fn(c) c.spot == at end)
+end
+
+--- The number of cells in the line at index `line`.
+fn count_in(cells: [Cell], line: int): int
+  len(array.filter(cells, fn(c) c.spot.line == line end))
+end
+
+--- Left (-1) or Right (+1): the cursor moves along its line by one cell and stops at the ends of the line.
+pub fn side(cells: [Cell], at: Spot, by: int): Spot
+  let n = count_in(cells, at.line)
+  {line = at.line, col = min(max(at.col + by, 0), max(n - 1, 0))}
+end
+
+--- Up (-1) or Down (+1): the cursor moves to the line above or below and keeps its column, or the last cell of that line
+--- when it has fewer. At the first or the last line it stays.
+pub fn across(cells: [Cell], lines: int, at: Spot, by: int): Spot
+  let line = min(max(at.line + by, 0), max(lines - 1, 0))
+  let n = count_in(cells, line)
+  {line = line, col = min(at.col, max(n - 1, 0))}
+end
+
+--- The index of the line that is `by` lines from `at` on the same monitor, for a window that is moved there; None at the
+--- edge of the monitor.
+pub fn beside(lines: [Line], at: int, by: int): Option[int]
+  let to = at + by
+  if to < 0 or to >= len(lines) then
+    None
+  else if lines[to].output == lines[at].output then
+    Some(to)
+  else
+    None
+  end end
+end
+
+--- Whether a pick is among the hits of a search.
+pub fn has(hits: [Cell], pick: Pick): bool
+  match array.find(hits, fn(h) h.pick == pick end)
+    Some(_) => true
+    None => false
+  end
+end
+
+--- The cells that match the text, best first. An empty text matches every cell, in order.
+pub fn found(cells: [Cell], query: string): [Cell]
+  array.map(fuzzy.search(cells, query, fn(c)[c.text] end), fn(m) m.item end)
+end
+
+--- Whether a line has a cell among the hits: a line that has none is dim while a search runs.
+pub fn line_found(hits: [Cell], line: Line): bool
+  if len(line.tiles) == 0 then
+    has(hits, Space(line.ws))
+  else
+    array.any(line.tiles, fn(t) has(hits, Win(t.id)) end)
+  end
+end
+
+--- How many tiles of `wide` width with `gap` between them fit in `width`, at least one.
+pub fn per_row(width: float, wide: float, gap: float): int
+  max(1, int((width + gap) / (wide + gap)))
+end
+
+--- The rows that `tiles` tiles take, at `per` tiles a row; a line with no tile still takes one row.
+pub fn rows_of(tiles: int, per: int): int
+  max(1, (tiles + per - 1) / per)
+end
+
+--- The width of a line: its label, then its tiles side by side with `gap` between them.
+pub fn line_width(tiles: int, wide: float, gap: float, label: float): float
+  label + float(tiles) * (wide + gap)
+end
+
+--- The height of `rows` rows of `row` high, with `gap` between them.
+pub fn stack(rows: int, row: float, gap: float): float
+  float(rows) * (row + gap)
+end
+
+--- A width or height kept between `lo` and `hi`.
+pub fn fit(wanted: float, hi: float): float
+  min(max(wanted, 320.0), hi)
+end
+
+--- How a window is moved to a line. A named workspace is found by its name on any monitor, so its name is the reference;
+--- a numbered one on the window's own monitor is found by its index. A numbered one on another monitor is reached in two
+--- steps: the window goes to that monitor first, and then its index is the reference there (niri counts the index on the
+--- monitor of the window).
+pub enum Move
+  Reference(string)
+  ToMonitor(string, string)
+end
+
+pub fn move_plan(target: Line, window_output: string): Move
+  if target.named or target.output == window_output then
+    Reference(target.label)
+  else
+    ToMonitor(target.output, target.label)
+  end
+end
+
+--- The height of a line: a pill when it has no window, else its rows of tiles with `gap` between them.
+pub fn line_height(tiles: int, per: int, wide: float, pill: float, gap: float): float
+  if tiles == 0 then
+    pill
+  else
+    let rows = rows_of(tiles, per)
+    float(rows) * wide + float(rows - 1) * gap
+  end
+end
+
+--- The height of a monitor's section: its heading (0 for none) and its lines, with `gap` between the children.
+pub fn section_height(s: Section, heading: float, wide: float, pill: float, gap: float, per: int): float
+  var total = heading
+  var n = if heading > 0.0 then 1 else 0 end
+  for l in s.lines do
+    total += line_height(len(l.tiles), per, wide, pill, gap)
+    n += 1
+  end
+  if n == 0 then 0.0 else total + gap * float(n - 1) end
+end
+
+--- The height of the content: the sections, with `gap` between them.
+pub fn content_height(sections: [Section], heading: float, wide: float, pill: float, gap: float, per: int): float
+  var total = 0.0
+  var n = 0
+  for s in sections do
+    total += section_height(s, heading, wide, pill, gap, per)
+    n += 1
+  end
+  if n == 0 then 0.0 else total + gap * float(n - 1) end
+end
+
+test "Left and Right move along a line and stop at its ends; Up and Down keep the column"
+  let lines = [
+    {ws = 1, label = "1", output = "DP-1", active = true, named = false, tiles = [{id = 10, title = "a", app = "x", focused = true, urgent = false}, {id = 11, title = "b", app = "y", focused = false, urgent = false}]},
+    {ws = 2, label = "2", output = "DP-1", active = false, named = false, tiles = []},
+  ]
+  let cells = cells_of(lines)
+  assert(side(cells, {line = 0, col = 0}, 1) == {line = 0, col = 1})
+  assert(side(cells, {line = 0, col = 1}, 1) == {line = 0, col = 1})
+  assert(across(cells, 2, {line = 0, col = 1}, 1) == {line = 1, col = 0})
+  assert(across(cells, 2, {line = 1, col = 0}, -1) == {line = 0, col = 0})
+  assert(across(cells, 2, {line = 1, col = 0}, 1) == {line = 1, col = 0})
+end
+
+test "an empty workspace is one cell of its own, and a window knows its workspace"
+  let lines = [{ws = 7, label = "7", output = "DP-1", active = false, named = false, tiles = []}]
+  assert(cells_of(lines) == [{pick = Space(7), spot = {line = 0, col = 0}, text = "7", focused = false}])
+  assert(spot_of(cells_of(lines), Space(7)) == Some({line = 0, col = 0}))
+  assert(spot_of(cells_of(lines), Win(3)) == None)
+end
+
+test "a beside-line is one on the same monitor only"
+  let lines = [
+    {ws = 1, label = "1", output = "DP-1", active = true, named = false, tiles = []},
+    {ws = 2, label = "2", output = "DP-1", active = false, named = false, tiles = []},
+    {ws = 4, label = "1", output = "DP-2", active = true, named = false, tiles = []},
+  ]
+  assert(beside(lines, 0, 1) == Some(1))
+  assert(beside(lines, 1, -1) == Some(0))
+  assert(beside(lines, 1, 1) == None)
+  assert(beside(lines, 0, -1) == None)
+end
+
+test "the search finds the windows by title, app and workspace, best first; an empty text finds all"
+  let lines = [
+    {ws = 1, label = "1", output = "DP-1", active = true, named = false, tiles = [{id = 10, title = "notes", app = "kate", focused = false, urgent = false}, {id = 11, title = "browser", app = "firefox", focused = false, urgent = false}]},
+    {ws = 2, label = "chat", output = "DP-1", active = false, named = false, tiles = []},
+  ]
+  let cells = cells_of(lines)
+  assert(len(found(cells, "")) == 3)
+  assert(found(cells, "fire")[0].pick == Win(11))
+  assert(found(cells, "chat")[0].pick == Space(2))
+  assert(len(found(cells, "zzqx")) == 0)
+end
+
+test "a line is found when one of its cells is, and a line with no match is dim"
+  let lines = [{ws = 1, label = "1", output = "DP-1", active = true, named = false, tiles = [{id = 10, title = "a", app = "x", focused = false, urgent = false}]}]
+  let hits = found(cells_of(lines), "zzqx")
+  assert(line_found(hits, lines[0]) == false)
+  assert(line_found(found(cells_of(lines), "a"), lines[0]))
+end
+
+test "a tile row wraps; an empty line takes one row; the width of a line is its label and its tiles"
+  assert(per_row(500.0, 200.0, 8.0) == 2)
+  assert(per_row(10.0, 200.0, 8.0) == 1)
+  assert(rows_of(0, 2) == 1)
+  assert(rows_of(5, 2) == 3)
+  assert(rows_of(4, 2) == 2)
+  assert(line_width(2, 200.0, 8.0, 40.0) == 456.0)
+  assert(stack(3, 100.0, 8.0) == 324.0)
+  assert(fit(900.0, 800.0) == 800.0)
+  assert(fit(100.0, 800.0) == 320.0)
+end
+
+test "a named workspace is moved to by its name, on any monitor"
+  let target = {ws = 9, label = "chat", output = "DP-2", active = false, tiles = [], named = true}
+  assert(move_plan(target, "DP-1") == Reference("chat"))
+  assert(move_plan(target, "DP-2") == Reference("chat"))
+end
+
+test "a numbered workspace of the window's own monitor is moved to by its index"
+  let target = {ws = 2, label = "2", output = "DP-1", active = false, tiles = [], named = false}
+  assert(move_plan(target, "DP-1") == Reference("2"))
+end
+
+test "a numbered workspace of another monitor: the window goes to that monitor first, then to the index"
+  let target = {ws = 4, label = "2", output = "DP-2", active = false, tiles = [], named = false}
+  assert(move_plan(target, "DP-1") == ToMonitor("DP-2", "2"))
+end
+
+test "a line is a pill high without a window, and a row of tiles high with one; its tiles wrap"
+  assert(line_height(0, 2, 56.0, 28.0, 8.0) == 28.0)
+  assert(line_height(2, 2, 56.0, 28.0, 8.0) == 56.0)
+  assert(line_height(3, 2, 56.0, 28.0, 8.0) == 120.0)
+end
+
+test "the content is its headings and lines with the gaps between them, as the sections are"
+  let line_empty = {ws = 2, label = "2", output = "DP-1", active = false, tiles = [], named = false}
+  let line_one = {ws = 1, label = "1", output = "DP-1", active = true, tiles = [{id = 10, title = "a", app = "x", focused = false, urgent = false}], named = false}
+  let one = [{output = "DP-1", lines = [line_empty, line_one]}]
+  assert(content_height(one, 0.0, 56.0, 28.0, 8.0, 2) == 28.0 + 8.0 + 56.0)
+  let two = [{output = "DP-1", lines = [line_empty, line_one]}, {output = "DP-2", lines = [line_empty]}]
+  assert(content_height(two, 16.0, 56.0, 28.0, 8.0, 2) == (16.0 + 8.0 + 28.0 + 8.0 + 56.0) + 8.0 + (16.0 + 8.0 + 28.0))
+end

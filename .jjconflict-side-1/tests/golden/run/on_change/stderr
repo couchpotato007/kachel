@@ -1,0 +1,4 @@
+panic[E0505]: handler at 1
+  at <lambda> (main.kl:25:20)
+panic[E0505]: read at 5
+  at watched (main.kl:13:22)

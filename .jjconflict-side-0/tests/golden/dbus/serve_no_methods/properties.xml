@@ -1,0 +1,7 @@
+<!-- Made by hand for this case: an interface without methods, with a read property and a signal without arguments. -->
+<node>
+  <interface name="org.example.NoMethods">
+    <property name="Level" type="i" access="read"/>
+    <signal name="Changed"/>
+  </interface>
+</node>

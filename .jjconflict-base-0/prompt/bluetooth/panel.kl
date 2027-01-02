@@ -1,0 +1,128 @@
+--- The content of the Bluetooth panel: the switch of the adapter, then the devices of BlueZ in a list, connected first. A row
+--- shows its kind and its battery, or the words of its last refusal for six seconds. The keys: the arrows move over the switch
+--- and the rows, Enter presses the one that has the focus. The list's rows and the switch rise after `wait` (`theme.rise`).
+
+import "kachel/bluetooth" as radio
+import "parts"
+import "std/array"
+import "std/option"
+import "theme"
+
+--- The width of the content: the panel less its padding on both sides.
+fn inner_w(): float
+  float(theme.sizes.control_w) - 2.0 * float(theme.sizes.frame_pad)
+end
+
+--- The rows that the panel shows at a time, the switch included; a longer list scrolls with the focus.
+pub let rows_shown = 5
+
+--- The focus, kept inside the switch and the devices.
+pub derived cursor: int = focus_row(focus, len(devices))
+
+--- A row of the list: its name, its note, and whether its dot is the accent (the adapter is on, or the device is connected).
+type Shown = {name: string, note: string, on: bool}
+
+--- The switch, then the devices, as rows of the list.
+fn shown_rows(): [Shown]
+  array.concat([{name = "bluetooth", note = switch_words(), on = adapter_on}],
+    array.map(devices, fn(d) {name = name_of(d), note = row_note(d), on = d.connected} end))
+end
+
+--- The first row of the list that is shown: the window is centred on the focused row.
+fn row_start(): int
+  parts.window_start(len(devices) + 1, cursor, rows_shown)
+end
+
+--- The rows that are shown now.
+fn visible(): [Shown]
+  array.take(array.drop(shown_rows(), row_start()), rows_shown)
+end
+
+--- The rows that the panel takes: the switch and the devices, at most `rows_shown`.
+fn rows_count(): int
+  min(len(devices) + 1, rows_shown)
+end
+
+--- The line of the text that says there are no devices, with the gap above it; none when there are devices.
+fn none_height(): float
+  if len(devices) == 0 then float(theme.sizes.frame_gap + theme.sizes.control_line) else 0.0 end
+end
+
+--- The height of the panel: its padding, the rows with their gaps, and the line of no devices.
+pub derived height: Length = px(2.0 * float(theme.sizes.frame_pad) + float(rows_count()) * float(theme.sizes.row)
+    + none_height())
+
+--- The content of the panel: the switch and the devices in one list, as the network panel lists its Wi-Fi switch and networks.
+pub component Body({wait = 0})
+  Column {
+    id = "bluetooth-panel",
+    width = px(inner_w()),
+    gap = theme.sizes.frame_gap,
+    parts.List {
+      id = "bluetooth-list",
+      items = array.map(visible(), fn(r) {name = r.name, note = r.note} end),
+      chosen = -1,
+      marked = array.map(visible(), fn(r) r.on end),
+      focus = cursor - row_start(),
+      on_choose = fn(i) press_at(row_start() + i) end,
+      managed = true, width = px(inner_w()), wait = wait,
+    },
+    if len(devices) == 0 then
+      Text { id = "bluetooth-none", text = "no devices", color = theme.colors.dim }
+    end,
+  }
+end
+
+--- The words of the switch: "on", "off", or "blocked" while a switch or the radio kill switch holds the adapter.
+fn switch_words(): string
+  match adapter
+    Some(a) => if a.blocked then "blocked" else if a.on then "on" else "off" end end
+    None => "off"
+  end
+end
+
+--- The note of a row: its kind and battery, or the words of the refusal that stands in the row.
+fn row_note(d: radio.Device): string
+  option.unwrap_or(failure_of(d.id), note_of(d.kind, d.battery))
+end
+
+--- The keys of the panel, for the item that has the focus: Enter on the switch turns the adapter, on a row it connects or
+--- disconnects the device. It answers whether the key was taken.
+pub fn command(c: parts.Cmd): bool
+  let count = 1 + len(devices)
+  match c
+    parts.Prev => do
+      focus = parts.step(cursor, count, -1)
+      true
+    end
+    parts.Next => do
+      focus = parts.step(cursor, count, 1)
+      true
+    end
+    parts.First => do
+      focus = 0
+      true
+    end
+    parts.Last => do
+      focus = count - 1
+      true
+    end
+    parts.Choose => do
+      press_at(cursor)
+      true
+    end
+    _ => false
+  end
+end
+
+--- Enter on the item `i`: the switch turns the adapter, a device is pressed.
+fn press_at(i: int)
+  if i == 0 then
+    set_adapter(not adapter_on)
+  else
+    match array.get(devices, i - 1)
+      Some(d) => press_device(d)
+      None => ()
+    end
+  end
+end

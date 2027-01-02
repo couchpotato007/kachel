@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Inkscape
+GenericName=vector graphics
+Exec=inkscape
+Terminal=false

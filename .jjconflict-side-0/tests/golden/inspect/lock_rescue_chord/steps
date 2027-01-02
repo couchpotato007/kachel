@@ -1,0 +1,9 @@
+# The program shows its own screen: its text, and no field.
+start: inspect --socket {socket} --json tree surface=lock-DP-1
+# Ctrl+Alt+Escape gives the program up: the fallback's field is there at once, with the focus.
+chord: inspect --socket {socket} --json key surface=lock-DP-1 key=Escape mods=ctrl,alt
+after_chord: inspect --socket {socket} --json tree surface=lock-DP-1
+status_fallback: inspect --socket {socket} --json lock.status
+type_right: inspect --socket {socket} --json type surface=lock-DP-1 text=hunter22
+submit_right: inspect --socket {socket} --json key surface=lock-DP-1 key=Return
+settle: advance 200ms

@@ -1,0 +1,1 @@
+main.kl:1:1: error[E0028]: no usable GPU adapter: No suitable graphics adapter found; noop not requested, vulkan drivers/libraries could not be loaded, metal not requested, dx12 not requested, gl not requested, webgpu not requested

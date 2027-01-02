@@ -1,0 +1,3 @@
+component Root({n = 0})
+  Text { text = "{1 / n}" }
+end

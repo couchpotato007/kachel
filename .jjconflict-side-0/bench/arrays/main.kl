@@ -1,0 +1,46 @@
+-- Array loops over 300 000 ints, 60 rounds over the same two arrays: fill, prefix sums in place, and a sieve of
+-- Eratosthenes. ref.c computes the same checksum in C.
+
+import "std/array"
+
+pub fn main()
+  let n = 300000
+  let rounds = 60
+  var xs = array.repeat(0, n)
+  var composite = array.repeat(false, n)
+  var total = 0
+  var r = 0
+  while r < rounds do
+    var i = 0
+    while i < n do
+      xs[i] = (i * 7 + 3) % 1000
+      i += 1
+    end
+    i = 1
+    while i < n do
+      xs[i] = xs[i - 1] + xs[i]
+      i += 1
+    end
+    i = 0
+    while i < n do
+      composite[i] = false
+      i += 1
+    end
+    var primes = 0
+    i = 2
+    while i < n do
+      if not composite[i] then
+        primes += 1
+        var j = i * i
+        while j < n do
+          composite[j] = true
+          j += i
+        end
+      end
+      i += 1
+    end
+    total += xs[n - 1] + primes
+    r += 1
+  end
+  print(total)
+end

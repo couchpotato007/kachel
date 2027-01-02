@@ -1,0 +1,1 @@
+{"panic": {"code": "E0503", "message": "slice 2..1 out of bounds for length 3", "file": "main.kl", "span": {"start": {"line": 5, "col": 9}, "end": {"line": 5, "col": 37}}, "stack": [{"function": "main", "file": "main.kl", "span": {"start": {"line": 5, "col": 9}, "end": {"line": 5, "col": 37}}}]}}

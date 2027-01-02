@@ -1,0 +1,1 @@
+lock:1:1: error[E0010]: `--fake lock=FILE` needs `--headless`: a lock on a display takes no fake

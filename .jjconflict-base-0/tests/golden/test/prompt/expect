@@ -1,0 +1,2 @@
+# Every test of the shell passes; their list is not kept, as it grows with each part.
+stdout . failed = 0

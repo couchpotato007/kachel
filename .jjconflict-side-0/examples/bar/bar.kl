@@ -1,0 +1,330 @@
+import "kachel/icons"
+import "kachel/niri"
+import "std/array"
+import "std/color"
+import "std/math"
+import "std/option"
+import "std/time"
+import "kachel/network"
+import "kachel/power"
+import "kachel/region"
+import "settings"
+import "stages"
+import "theme"
+
+-- The file of the icon `firefox` at 22 px, or "" when the theme has none.
+fn firefox_file(): string
+  option.unwrap_or(icons.find("firefox", 22, 1.0), "")
+end
+
+-- The edge of the bars is the setting `bar` (#306, `settings/settings.kl`). The panels sit in the corner of the same edge, and
+-- their motion comes from that edge.
+--- The edge that the bars are anchored to.
+pub fn bar_anchor(): Anchor
+  if settings.current().bar == "bottom" then Bottom else Top end
+end
+
+--- The corner of the panels: the one of the bar's edge, at the right.
+pub fn panel_corner(): Position
+  if settings.current().bar == "bottom" then BottomRight else TopRight end
+end
+
+--- The padding of a panel on the top side: `near` px at a top bar, `far` px at a bottom bar, where its shadow has the room (#306).
+pub fn panel_pad_top(near: Length, far: Length): Length
+  if settings.current().bar == "bottom" then far else near end
+end
+
+--- The padding of a panel on the bottom side: `near` px at a bottom bar, `far` px at a top bar (#306).
+pub fn panel_pad_bottom(near: Length, far: Length): Length
+  if settings.current().bar == "bottom" then near else far end
+end
+
+--- The offset that a panel starts from and goes back to: 8 px from its edge, above a top bar and below a bottom one.
+pub fn panel_drop(): Length
+  if settings.current().bar == "bottom" then 8px else -8px end
+end
+
+-- The button of one workspace: a click focuses it. The focused one is painted in the accent color with a small shadow, and it
+-- springs wider (`~ Bouncy`, ADR 0077): 32px against 20px, so a click shows the spring. The unfocused one has the same shadow
+-- in transparent black, so the paint glides layer by layer when the focus moves (ADR 0077). A red dot in its corner (`place`,
+-- ADR 0076) marks a workspace with an urgent window.
+-- The hover is the fill lightened by 0.12 (`color.lighter`, ADR 0092): the focused button gets lighter on hover too.
+component WorkspaceButton({ws})
+  derived fill = if ws.is_focused then theme.colors.accent else theme.colors.button end
+  Box {
+    id = "ws-{ws.idx}", padding = 4px, radius = 4px, justify = Center, align = Center,
+    min_width = if ws.is_focused then 32px else 20px end ~ Bouncy,
+    paint = [
+      Shadow({x = 0px, y = 1px, blur = 2px, spread = -1px, color = if ws.is_focused then #0000001a else #00000000 end}),
+      Shadow({x = 0px, y = 1px, blur = 3px, spread = 0px, color = if ws.is_focused then #0000001a else #00000000 end}),
+      Fill(fill),
+    ] ~ theme.glide,
+    scale = 1.0 ~ Ease(300ms),
+    hover = {
+      paint = [
+        Shadow({x = 0px, y = 1px, blur = 2px, spread = -1px, color = if ws.is_focused then #0000001a else #00000000 end}),
+        Shadow({x = 0px, y = 1px, blur = 3px, spread = 0px, color = if ws.is_focused then #0000001a else #00000000 end}),
+        Fill(color.lighter(fill, 0.12)),
+      ],
+    },
+    pressed = { scale = 0.95 },
+    on_click = fn()
+      niri.focus_workspace(ws.id)
+    end,
+    Text { text = "{ws.idx}", color = if ws.is_focused then theme.colors.on_accent else theme.colors.text end ~ theme.glide },
+    if ws.is_urgent then
+      Box {
+        id = "urgent-{ws.idx}", place = TopRight, x = 2px, y = -2px, width = 6px, height = 6px, radius = 3px,
+        paint = [Fill(theme.colors.urgent)] ~ theme.glide, scale = 1.0 ~ Bouncy,
+        starting = { scale = 0.0 },
+        exiting = { scale = 0.0 },
+      }
+    end,
+  }
+end
+
+-- The drag demo (M11, ADR 0096): a knob that follows the pointer while it is dragged and springs back when it is let go.
+component DragDemo()
+  state way = 0px
+  Box {
+    id = "drag-demo", width = 16px, height = 16px, radius = 8px, paint = [Fill(theme.colors.accent)] ~ theme.glide,
+    translate_x = way ~ Bouncy,
+    on_drag = fn(d)
+      way = if d.phase == DragStart or d.phase == DragMove then d.dx else 0px end
+    end,
+  }
+end
+
+-- The window demo (M12, ADR 0099): a click on the small square opens an ordinary window, which the compositor sizes and moves. It
+-- closes by the compositor's own close command, by Escape, or by a second click on the square. Its text field takes the typed
+-- keys and shows a greeting; Escape bubbles from the field and still closes the window.
+component WindowDemo()
+  state open = false
+  state name = ""
+  Box {
+    id = "window-demo", width = 16px, height = 16px, radius = 4px, paint = [Fill(theme.colors.button)] ~ theme.glide,
+    hover = { paint = [Fill(color.lighter(theme.colors.button, 0.12))] },
+    on_click = fn() open = not open end,
+    if open then
+      Window {
+        id = "demo-window", title = "Kachel window", app_id = "kachel.demo", width = 360px, height = 200px, min_width = 200px, min_height = 100px,
+        paint = [Fill(theme.colors.card)] ~ theme.glide,
+        on_close = fn() open = false end,
+        on_key = fn(k)
+          if k.name == "Escape" then open = false end
+          k.name == "Escape"
+        end,
+        Column {
+          grow = 1, align_self = Stretch, justify = Center, align = Center, gap = 12px,
+          Text { id = "demo-time", text = time.format(time.now(1s), "%H:%M:%S"), size = 32px, color = theme.colors.text ~ theme.glide },
+          TextField {
+            id = "demo-name", autofocus = true, placeholder = "Your name", text = name, width = 200px, padding = 8px, radius = 6px,
+            on_change = fn(t) name = t end,
+            color = theme.colors.text, cursor_color = theme.colors.accent,
+            selection_color = color.opacity(theme.colors.accent, 0.35),
+            paint = [Fill(theme.colors.button)] ~ theme.glide,
+            focused = { paint = [Fill(color.lighter(theme.colors.button, 0.12))] },
+          },
+          Text { id = "demo-greeting", text = if name == "" then "" else "Hello, {name}!" end, color = theme.colors.text },
+        },
+      },
+    end,
+  }
+end
+
+-- The workspaces of one output as buttons.
+component Workspaces({output})
+  Row {
+    gap = 6px,
+    for ws in niri.workspaces |> array.filter(fn(w) w.output == Some(output) end) key ws.id do
+      WorkspaceButton { ws = ws },
+    end,
+    -- The Kachel demo: a box painted by the function `highlight` (after the workspaces, so the clock keeps its place).
+    -- Hover: the same box with a stronger glow. The strength glides on the hover motion (ADR 0083, #193).
+    Box { id = "kachel-demo", width = 60px, height = 22px, radius = 6px, paint = [Fill(theme.colors.button),
+      Shader(highlight, {strength = 0.6, tint = theme.colors.accent})] ~ theme.glide,
+      -- An effect (#194): the picture as it is at rest; on hover it is mirrored, over 300 ms.
+      effect = Shader(mirror, {amount = 0.0}),
+      hover = { paint = [Fill(theme.colors.button), Shader(highlight, {strength = 1.0, tint = theme.colors.accent})] ~ Ease(300ms),
+        effect = Shader(mirror, {amount = 1.0}) ~ Ease(300ms) } },
+    -- A JPEG photo, cut to a rounded box: the format is read from its content (M10, ADR 0091). It fades in at
+    -- the start; with a computed path the fade would wait until the photo is loaded (#224).
+    Box { id = "photo-demo", width = 33px, height = 22px, radius = 6px, paint = [Image("photo.jpg", {fit = Cover})],
+      opacity = 1.0 ~ Ease(600ms), starting = { opacity = 0.0 } },
+    -- An icon by its name (#266, ADR 0106): the picture of `firefox` in the theme of the settings, when that theme has
+    -- it. Where it is not found (a headless run has no icon directories) nothing is drawn, so the bar keeps its look.
+    if firefox_file() != "" then
+      Box { id = "icon-demo", width = 22px, height = 22px, paint = [Image(firefox_file())] },
+    end,
+    -- The connected monitors (M11, ADR 0094): the name of one that is off is faint. A click opens the editor.
+    for m in niri.monitors key m.name do
+      Text { id = "monitor-{m.name}", text = m.name, size = 12px, color = theme.colors.text ~ theme.glide,
+        opacity = if option.is_some(m.output) then 1.0 else 0.4 end ~ Ease(300ms),
+        on_click = fn() edit(m.name) end },
+    end,
+    DragDemo {},
+    WindowDemo {},
+  }
+end
+
+-- The date beside the clock. It does not glide with the calendar: a motion in the bar would present the bar in every frame of
+-- the calendar's slide, which is the frame's largest cost (ADR 0078).
+component Date()
+  Text { text = time.format(time.now(1s), "%a %d %b"), color = theme.colors.text ~ theme.glide, size = 12px, align_self = End }
+end
+
+-- The halo of the date tooltip (#195): a soft light round its box that fades in as the tooltip opens; the 8 px margin
+-- is the room it has (ADR 0083, point 9). A Kachel function, as `mirror` is.
+fn halo(input, p: {amount: float})
+  let c = input.content(input.pos)
+  let half = input.size / 2.0
+  let out = max(math.abs(input.pos - half) - half, vec2(0.0, 0.0))
+  let near = 1.0 - math.clamp(math.length(out) / 8.0, 0.0, 1.0)
+  c + vec4(0.25, 0.55, 1.0, 1.0) * ((1.0 - c.w) * near * near * 0.5 * p.amount)
+end
+
+--- The zone and the network time of the system, as one line (`kachel/region`, #353); empty while timedate1 is not there.
+fn region_line(): string
+  if region.available() then "{region.zone()}, network time {if region.network_time() then "on" else "off" end}" else "" end
+end
+
+--- The long date, and below it the zone line when the system has one.
+fn long_date_text(): string
+  let date = time.format(time.now(1s), "%A, %d %B %Y")
+  let line = region_line()
+  if line == "" then date else "{date}\n{line}" end
+end
+
+-- The long date in a tooltip below the clock while the pointer is over it (#118): a popup without on_dismiss, so it does
+-- not grab. It anchors to the clock's Row, the nearest element around it.
+component LongDate()
+  Popup {
+    placement = Below,
+    effect = Shader(halo, {amount = 1.0}, {margin = 8px}),
+    starting = { effect = Shader(halo, {amount = 0.0}, {margin = 8px}) ~ Ease(300ms) },
+    Text {
+      text = long_date_text(), size = 12px, padding = 8px, radius = 6px,
+      color = theme.colors.text ~ theme.glide,
+      paint = [
+        Shadow({x = 0px, y = 2px, blur = 4px, spread = -2px, color = #0000001a}),
+        Shadow({x = 0px, y = 4px, blur = 6px, spread = -1px, color = #0000001a}),
+        Fill(theme.colors.card),
+      ] ~ theme.glide,
+    },
+  }
+end
+
+--- Whether every clock shows the date beside the time, without a click: `kachel call bar date` switches it (ADR 0111).
+state date_pinned = false
+
+--- Shows or hides the date beside every clock: what `main` offers as `bar date`.
+fn toggle_date()
+  date_pinned = not date_pinned
+end
+
+-- The current time, updated every second. A click shows the date beside it and the calendar under it (#125); what
+-- closes the calendar hides the date too. Escape on the row, which takes keys once a click has focused it, does the
+-- same (#115). While the pointer is over the clock it shows the seconds too (#117). The row sits on a faint pill
+-- (`pill.png`, M7-10): a picture in nine slices of 5 px, so its corners keep their round shape while it grows with the
+-- date beside the time.
+component Clock()
+  state show_date = false
+  state hovering = false
+  Row {
+    gap = 6px, align = Center,
+    padding_x = 6px,
+    paint = [Image("pill.png", {slice = 5px})],
+    on_key = fn(k)
+      if k.name == "Escape" then
+        show_date = false
+        true
+      else
+        false
+      end
+    end,
+    on_hover = fn(h) hovering = h end,
+    if show_date or date_pinned then Date {} end,
+    Text {
+      id = "clock", text = time.format(time.now(1s), settings.time_format(settings.current().clock, hovering)), color = theme.colors.text ~ theme.glide,
+      font = "Kachel Mono",
+      on_click = fn() show_date = not show_date end,
+    },
+    if hovering then LongDate {} end,
+    if show_date then Calendar { close = fn() show_date = false end } end,
+  }
+end
+
+-- The effect of the demo box (#194): `amount` 0 is the picture as it is, 1 the picture mirrored at its middle.
+fn mirror(input, p: {amount: float})
+  let mirrored = input.content(vec2(input.size.x - input.pos.x, input.pos.y))
+  input.content(input.pos) * (1.0 - p.amount) + mirrored * p.amount
+end
+
+--- A faint highlight from the top edge of its element, fading to nothing half-way down (ADR 0079). It brightens near
+--- the pointer: the bar draws again when the pointer moves over it, and not otherwise. The bar's gloss and the demo box
+--- use it.
+fn highlight(input, p: {strength: float, tint: Vec4})
+  let top = math.clamp(1.0 - 2.0 * input.pos.y / input.size.y, 0.0, 1.0)
+  let near = 1.0 - math.clamp(math.distance(input.pos, input.pointer) / 120.0, 0.0, 1.0)
+  p.tint * (p.strength * top * (1.0 + near))
+end
+
+-- A button that changes the theme (M10, ADR 0089): its label says what is chosen now.
+component ThemeButton({id, label, on_press})
+  Box {
+    id = id, padding_x = 6px, height = 22px, radius = 4px, justify = Center, align = Center,
+    paint = [Fill(theme.colors.button)] ~ theme.glide,
+    hover = { paint = [Fill(color.lighter(theme.colors.button, 0.12))] },
+    on_click = on_press,
+    Text { text = label, size = 12px, color = theme.colors.text ~ theme.glide },
+  }
+end
+
+-- The bar of one output: workspaces on the left, the clock on the right. Its gradient has a faint gloss over it, the
+-- Kachel function `highlight` (ADR 0079, ADR 0083), which brightens under the pointer (M7-07).
+component Bar({output})
+  -- The tray is in the row only while it has an item: an empty row would still take its gap (#271).
+  derived tray_on = has_items()
+  -- The media of the current player sits left of the tray, and is in the row only while a player plays (#273).
+  derived media_on = has_media()
+  derived battery_on = option.is_some(power.battery())
+  -- The button of "Keep awake" is in the row only while it is on (#312, `awake.kl`).
+  derived awake_on = stages.keep_awake()
+  -- The network button is in the row only while NetworkManager is on the bus (#301, `network.kl`).
+  derived net_on = option.is_some(network.link())
+  Row {
+    padding = 4px, justify = Between, align = Center,
+    paint = [Gradient(ToRight, [theme.colors.ground, theme.colors.ground_end]),
+      Shader(highlight, {strength = 0.12, tint = theme.colors.text})] ~ theme.glide,
+    Workspaces { output = output },
+    Row {
+      gap = 6px, align = Center,
+      ThemeButton { id = "wallpaper", label = "Wallpaper", on_press = fn() picking = not picking end },
+      ThemeButton { id = "theme-source", label = if theme.source == theme.Catppuccin then "Catppuccin" else "Material" end, on_press = theme.next_source },
+      ThemeButton { id = "theme-dark", label = if theme.dark then "Dark" else "Light" end, on_press = theme.toggle_dark },
+      if media_on then Media { output = output } end,
+      if tray_on then Tray { output = output } end,
+      Sound { output = output },
+      if net_on then Net { output = output } end,
+      -- The button of "Keep awake" is left of the battery, or of the control button when there is no battery (#312).
+      if awake_on and battery_on then Awake {} end,
+      if battery_on then Battery { output = output } end,
+      Bell { output = output },
+      if awake_on and not battery_on then Awake {} end,
+      Control { output = output },
+      Clock {},
+    },
+    -- The toasts of the notifications, on the focused output only (#269); none without a notification.
+    if open_on(output) then Toasts { output = output } end,
+    -- The history of the notifications, opened by the bell (#270); it takes the corner of the toasts.
+    if history_shown_on(output) then History { output = output } end,
+    -- The launcher, opened by `kachel call launcher toggle` (#286, `launcher.kl`).
+    if launching_on(output) then Launcher { output = output } end,
+    -- The clipboard history, opened by `kachel call clipboard toggle` (#293, `clip.kl`).
+    if clip_on(output) then ClipHistory { output = output } end,
+    -- The OSD of the volume and the microphone, on the focused output only; it takes no click (#290, `osd.kl`).
+    if osd_on(output) then Osd {} end,
+    -- The question of polkit for a password, on the focused output (#351, `polkit.kl`).
+    if polkit_on(output) then PolkitDialog { output = output } end,
+  }
+end

@@ -1,0 +1,14 @@
+-- A `derived` value cannot make a handler: `dbus.on_signal` is refused at run time (E0510), as `dbus.call` is. The
+-- trace names the function and the derived value, and no signal is listened to.
+import "kachel/dbus"
+
+derived peek = armed()
+
+fn armed(): int
+  dbus.on_signal({bus = dbus.Session, service = "org.example.A", path = "", interface = "", name = ""}, fn(s) print("signal") end)
+  1
+end
+
+pub fn main()
+  print("{peek}")
+end

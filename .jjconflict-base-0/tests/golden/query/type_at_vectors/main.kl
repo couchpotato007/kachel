@@ -1,0 +1,7 @@
+pub fn main()
+  let p = vec2(1.0, 2.0)
+  let s = p.yx
+  let c = p.x
+  print(show(s))
+  print(show(c))
+end

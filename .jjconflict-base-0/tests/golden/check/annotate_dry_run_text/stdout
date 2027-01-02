@@ -1,0 +1,5 @@
+main.kl:1:11: insert ": fn(a) -> a"
+main.kl:1:14: insert ": a"
+main.kl:1:15: insert ": a"
+main.kl:3:14: insert ": ()"
+would annotate 2 functions in 1 files

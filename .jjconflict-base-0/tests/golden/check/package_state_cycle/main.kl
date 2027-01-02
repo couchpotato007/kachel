@@ -1,0 +1,8 @@
+-- A cycle through package state: the state `a` needs the derived value `b`, which calls `f`, which reads `a` (E0204).
+state a = b + 1
+derived b = f()
+fn f(): int a end
+
+pub fn main()
+  print(a)
+end

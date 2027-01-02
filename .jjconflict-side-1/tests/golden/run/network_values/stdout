@@ -1,0 +1,38 @@
+before start available false adapters 0 networks 0
+at 200 ms
+available true wifi true on true blocked false
+link wifi Home 3
+adapter wlan0 wifi connected connection [Home]
+adapter wlan1 wifi idle connection []
+adapter eth0 wired connected connection [Wired connection 1]
+adapter eth1 wired unavailable connection []
+network Home bars 3 secured known connected
+network Cafe bars 2 open new idle
+network Home bars 2 secured known idle
+vpn Office off
+details /org/freedesktop/NetworkManager/Devices/1 addresses [192.168.1.5/24, 2001:db8::5/64] gateways [192.168.1.1, fe80::1] dns [192.168.1.1, 9.9.9.9, 2001:4860:4860::8888]
+details /org/freedesktop/NetworkManager/Devices/1 speed 866 signal 70 band 5 GHz hardware 02:00:00:00:00:01
+details /org/freedesktop/NetworkManager/Devices/2 none
+details /org/freedesktop/NetworkManager/Devices/3 addresses [10.0.0.7/8] gateways [10.0.0.1] dns [10.0.0.1]
+details /org/freedesktop/NetworkManager/Devices/3 speed 1000 signal none band none hardware 02:00:00:00:00:03
+details /org/freedesktop/NetworkManager/Devices/4 none
+details /org/freedesktop/NetworkManager/Devices/5 none
+details /org/freedesktop/NetworkManager/Devices/9 none
+at 700 ms
+available true wifi true on true blocked false
+link wifi Home 2
+adapter wlan0 wifi connected connection [Home]
+adapter wlan1 wifi idle connection []
+adapter eth0 wired unavailable connection []
+adapter eth1 wired unavailable connection []
+network Home bars 2 secured known connected
+network Cafe bars 2 open new idle
+network Home bars 2 secured known idle
+vpn Office off
+details /org/freedesktop/NetworkManager/Devices/1 addresses [192.168.1.9/24, 2001:db8::5/64] gateways [192.168.1.1, fe80::1] dns [192.168.1.1, 9.9.9.9, 2001:4860:4860::8888]
+details /org/freedesktop/NetworkManager/Devices/1 speed 866 signal 30 band 5 GHz hardware 02:00:00:00:00:01
+details /org/freedesktop/NetworkManager/Devices/2 none
+details /org/freedesktop/NetworkManager/Devices/3 none
+details /org/freedesktop/NetworkManager/Devices/4 none
+details /org/freedesktop/NetworkManager/Devices/5 none
+details /org/freedesktop/NetworkManager/Devices/9 none

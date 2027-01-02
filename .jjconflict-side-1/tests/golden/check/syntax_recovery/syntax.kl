@@ -1,0 +1,13 @@
+pub fn main()
+  let x = 1 $
+  let y 2
+end
+
+-- An assignment is no arm body; the arm after it is read (#356).
+fn arms(o: Option[int])
+  var n = 0
+  match o
+    Some(x) => n = x
+    None => ()
+  end
+end

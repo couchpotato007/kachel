@@ -1,0 +1,5 @@
+# The write fails, and the text says why.
+step:a_tree #write-problem props.text = "outputs.kdl is not written: cannot write /home/user/.config/niri/kachel/outputs.kdl: /home/user/.config/niri/kachel is not a directory"
+# The editor goes on: the next change starts its countdown (1.3 s of 15 s are over).
+step:b_tree #scale-2.0 props.paint = [{"Fill": "#cba6f7ff"}]
+step:b_tree #question props.text = "Keep this? It goes back in 14 s."

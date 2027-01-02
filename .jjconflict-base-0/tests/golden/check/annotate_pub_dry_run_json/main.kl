@@ -1,0 +1,7 @@
+fn add(a, b) a + b end
+
+pub fn pick(a, b) if a > b then a else b end end
+
+pub fn main()
+  print(pick(add(1, 2), 2))
+end

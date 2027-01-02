@@ -1,0 +1,10 @@
+{
+ "devices": [
+  {"id": 40, "name": "speakers", "title": "Speakers", "volume": 0.4, "default": true},
+  {"id": 41, "name": "hdmi", "title": "HDMI", "volume": 1.0},
+  {"id": 50, "name": "mic", "title": "Microphone", "input": true, "volume": 0.8, "default": true}
+ ],
+ "streams": [
+  {"id": 70, "app": "Firefox", "binary": "firefox", "icon": "firefox", "volume": 0.6}
+ ]
+}

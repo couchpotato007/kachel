@@ -1,0 +1,1 @@
+run --headless --inspect-socket {socket} --fake fs=disk main.kl

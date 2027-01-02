@@ -1,0 +1,18 @@
+E0030: a run-time library cannot be loaded
+
+kachel loads `libwayland-client.so` (for bars on a display) and `libvulkan.so.1` (for every frame) when it runs, not when it
+is linked. They are found through the run path of the binary (the `kachel` package of the flake, `nix build .#kachel`) or
+through `LD_LIBRARY_PATH` (the devshell sets it). When neither names a copy of the library, the command stops with exit
+code 1 and this error; the message names the library. A display that does not exist is E0016 instead.
+
+Wrong: a binary built with `cargo build`, started outside the devshell, where `LD_LIBRARY_PATH` is not set.
+
+    $CARGO_TARGET_DIR/debug/kachel run shell.kl
+
+Corrected: run it inside the devshell, for example `nix develop -c cargo run -p kachel-cli -- run shell.kl`, or use the
+`kachel` package, whose run path names the libraries:
+
+    nix build .#kachel
+    result/bin/kachel run shell.kl
+
+Installing the libraries system-wide also works.

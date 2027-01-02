@@ -1,0 +1,7 @@
+connect Keyboard err Unreachable not in range or switched off
+connect Speaker err Unreachable not in range or switched off
+connect Pad err Unreachable not in range or switched off
+remove Tablet ok
+connect Mouse err Missing no Bluetooth adapter
+after gone: devices 0 adapters 0
+end

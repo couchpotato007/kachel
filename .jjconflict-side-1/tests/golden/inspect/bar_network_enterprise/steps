@@ -1,0 +1,31 @@
+# The login line of an enterprise network (#327, `examples/bar/control.kl`, `network/enterprise.kl`), on the bar's fake
+# NetworkManager of `bar_network_join`: Office is WPA-EAP (802.1X). A click opens its line with a user name field above the
+# password, and the warnings of the login below it in the quiet colour. The password is typed here; no state keeps it after the join.
+ready: inspect --socket {socket} --json wait
+open: inspect --socket {socket} click surface=bar-DP-1 node=#network-button
+a_open: inspect --socket {socket} clock.advance by=300
+opened: inspect --socket {socket} --json tree surface=panel-1
+# A click on Office opens its line: the user name field, the password field, Connect and Cancel; no call is made.
+pick: inspect --socket {socket} --json click surface=panel-1 node=#network-row-Office
+line: inspect --socket {socket} --json tree surface=panel-1
+focus_user: inspect --socket {socket} --json click surface=panel-1 node=#network-user
+type_user: inspect --socket {socket} --json type surface=panel-1 text=anna
+focus_pw: inspect --socket {socket} --json click surface=panel-1 node=#network-password
+type_pw: inspect --socket {socket} --json type surface=panel-1 text=secret1
+# Connect sends the login: NetworkManager answers at 50 ms; the line closes, the password is cleared, the user name stays.
+connect: inspect --socket {socket} --json click surface=panel-1 node=#network-join-connect
+a_join: inspect --socket {socket} clock.advance by=300
+joined: inspect --socket {socket} --json tree surface=panel-1
+log: inspect --socket {socket} --json fake.log service=dbus match=AddAndActivateConnection
+state: inspect --socket {socket} --json state.get path=main
+# The row "Hidden network": a name and a password, and Join pressed twice before NetworkManager answers (50 ms). Then the answer.
+focus_hidden: inspect --socket {socket} --json click surface=panel-1 node=#network-hidden-name
+type_hidden: inspect --socket {socket} --json type surface=panel-1 text=Attic
+focus_hidden_pw: inspect --socket {socket} --json click surface=panel-1 node=#network-hidden-password
+type_hidden_pw: inspect --socket {socket} --json type surface=panel-1 text=atticpw1
+press_hidden: inspect --socket {socket} --json click surface=panel-1 node=#network-hidden-connect
+hidden_sent: inspect --socket {socket} --json state.get path=main
+press_hidden_again: inspect --socket {socket} --json click surface=panel-1 node=#network-hidden-connect
+a_hidden: inspect --socket {socket} clock.advance by=300
+hidden_log: inspect --socket {socket} --json fake.log service=dbus match=AddAndActivateConnection
+hidden_state: inspect --socket {socket} --json state.get path=main

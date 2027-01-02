@@ -1,0 +1,109 @@
+-- kachel/clipboard (ADR 0115, #292 part A): the history of the copies in a headless run, and each action of the package on a
+-- button. The list shows the entries as the program sees them: id, kind, size in bytes, and the text of a short one. The
+-- fake in `clipboard.json` makes the copies, and its log keeps the accepted actions.
+import "kachel/shell"
+import "kachel/clipboard"
+import "kachel/icons"
+import "std/array"
+import "std/option"
+import "std/str"
+
+-- One entry of the list: a short text in full, a long one as `(long)`, a picture with its size in pixels.
+fn describe(e: clipboard.Entry): string
+  match e.kind
+    clipboard.Text => if e.size > 20 then "{e.id} text {e.size} (long)" else "{e.id} text {e.size} {e.text}" end
+    clipboard.Picture => "{e.id} picture {e.size} {e.width}x{e.height}"
+  end
+end
+
+fn joined(xs: [string]): string
+  array.fold(xs, "", fn(acc, x) if acc == "" then x else "{acc} | {x}" end end)
+end
+
+-- The preview of the entry `id`, or None when there is no such entry or its preview is not made yet.
+fn preview_of(id: int): Option[Bytes]
+  match array.find(clipboard.entries(), fn(e) e.id == id end)
+    Some(e) => e.preview
+    None => None
+  end
+end
+
+-- Whether the text of the entry `id` holds `ä` (the character at the cut) and a `z` (after the cut): the cut keeps the first and
+-- drops the second. `gone` when there is no such entry.
+fn tail_of(id: int): string
+  match array.find(clipboard.entries(), fn(e) e.id == id end)
+    Some(e) => "ä {found(str.find(e.text, "ä"))} z {found(str.find(e.text, "z"))}"
+    None => "gone"
+  end
+end
+
+fn found(i: Option[int]): string
+  match i
+    Some(_) => "yes"
+    None => "no"
+  end
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 660px}, Panel {})
+end
+
+component Panel()
+  Column { align = Stretch, gap = 0px,
+    -- The whole history, newest first.
+    Row { height = 60px,
+      Text { id = "history", text = joined(array.map(clipboard.entries(), describe)) },
+    },
+    -- The preview of the picture with id 1: an Image of its bytes, or the reason it has none.
+    Row { height = 60px,
+      Box { id = "photo", width = 120px, height = 40px,
+        paint = [Image(option.unwrap_or(preview_of(1), icons.broken("no preview")))] },
+    },
+    -- The broken picture with id 4: the reason it is broken is shown as failed.
+    Row { height = 60px,
+      Box { id = "broken", width = 120px, height = 40px,
+        paint = [Image(option.unwrap_or(preview_of(4), icons.broken("no preview")))] },
+    },
+    -- The long text with id 2 is cut to 1000 characters: its `ä` at character 1000 is kept, the `z`s after it are not.
+    Row { height = 60px,
+      Text { id = "long", text = "long {tail_of(2)}" },
+    },
+    Row { height = 60px,
+      Box {
+        id = "put", width = 300px, height = 40px, padding = 8px, paint = [Fill(#334155ff)],
+        on_click = fn() clipboard.put(0) end,
+        Text { id = "put_label", text = "put" },
+      },
+    },
+    Row { height = 60px,
+      Box {
+        id = "remove", width = 300px, height = 40px, padding = 8px, paint = [Fill(#334155ff)],
+        on_click = fn() clipboard.remove(1) end,
+        Text { id = "remove_label", text = "remove" },
+      },
+    },
+    -- An id that is not there: nothing happens.
+    Row { height = 60px,
+      Box {
+        id = "unknown", width = 300px, height = 40px, padding = 8px, paint = [Fill(#334155ff)],
+        on_click = fn() clipboard.put(999) end,
+        Text { id = "unknown_label", text = "unknown" },
+      },
+    },
+    -- The limits of three entries: the oldest go at once.
+    Row { height = 60px,
+      Box {
+        id = "limits", width = 300px, height = 40px, padding = 8px, paint = [Fill(#334155ff)],
+        on_click = fn() clipboard.set_limits({entries = 3, total = 33554432, entry = 8388608}) end,
+        Text { id = "limits_label", text = "limits" },
+      },
+    },
+    Row { height = 60px,
+      Box {
+        id = "clear", width = 300px, height = 40px, padding = 8px, paint = [Fill(#334155ff)],
+        on_click = fn() clipboard.clear() end,
+        Text { id = "clear_label", text = "clear" },
+      },
+    },
+  }
+end

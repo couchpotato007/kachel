@@ -1,0 +1,8 @@
+import "kachel/calls"
+
+-- E0516: a second offer of the same target and name panics where it is called
+pub fn main()
+  calls.offer("kachel", "ping", fn() print("pong") end)
+  calls.offer("kachel", "ping", fn() print("again") end)
+  print("never")
+end

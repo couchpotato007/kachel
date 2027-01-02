@@ -1,0 +1,5 @@
+panic[E0510]: `fs.write` is called in a binding or derived value, computed at 12:67
+  at std/fs.write (std/fs/fs.kl:63:3)
+  at writer (main.kl:7:3)
+  at <closure> (main.kl:12:96)
+  at main (main.kl:12:67)

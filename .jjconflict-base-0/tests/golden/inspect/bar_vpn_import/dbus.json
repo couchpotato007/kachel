@@ -1,0 +1,186 @@
+{
+ "services": {
+  "org.freedesktop.NetworkManager": {
+   "bus": "system",
+   "objects": {
+    "/org/freedesktop/NetworkManager": {
+     "org.freedesktop.NetworkManager": {
+      "properties": {
+       "Devices": {
+        "Array": [
+         "o",
+         []
+        ]
+       },
+       "ActiveConnections": {
+        "Array": [
+         "o",
+         []
+        ]
+       }
+      }
+     }
+    },
+    "/org/freedesktop/NetworkManager/AgentManager": {
+     "org.freedesktop.NetworkManager.AgentManager": {
+      "methods": {
+       "RegisterWithCapabilities": {
+        "answer": []
+       },
+       "Unregister": {
+        "answer": []
+       }
+      }
+     }
+    },
+    "/org/freedesktop/NetworkManager/Settings": {
+     "org.freedesktop.NetworkManager.Settings": {
+      "properties": {
+       "Connections": {
+        "Array": [
+         "o",
+         [
+          {
+           "Path": "/org/freedesktop/NetworkManager/Settings/6"
+          }
+         ]
+        ]
+       }
+      },
+      "methods": {
+       "GetConnectionByUuid": {
+        "answer": [
+         {
+          "Path": "/org/freedesktop/NetworkManager/Settings/9"
+         }
+        ]
+       }
+      }
+     }
+    },
+    "/org/freedesktop/NetworkManager/Settings/6": {
+     "org.freedesktop.NetworkManager.Settings.Connection": {
+      "methods": {
+       "GetSettings": {
+        "answer": [
+         {
+          "Dict": [
+           "s",
+           "a{sv}",
+           [
+            [
+             {
+              "Str": "connection"
+             },
+             {
+              "Dict": [
+               "s",
+               "v",
+               [
+                [
+                 {
+                  "Str": "id"
+                 },
+                 {
+                  "Variant": {
+                   "Str": "corp"
+                  }
+                 }
+                ],
+                [
+                 {
+                  "Str": "uuid"
+                 },
+                 {
+                  "Variant": {
+                   "Str": "3a4b5c6d-7e8f-4a1b-8c2d-9e0f1a2b3c4d"
+                  }
+                 }
+                ],
+                [
+                 {
+                  "Str": "type"
+                 },
+                 {
+                  "Variant": {
+                   "Str": "vpn"
+                  }
+                 }
+                ]
+               ]
+              ]
+             }
+            ],
+            [
+             {
+              "Str": "vpn"
+             },
+             {
+              "Dict": [
+               "s",
+               "v",
+               [
+                [
+                 {
+                  "Str": "service-type"
+                 },
+                 {
+                  "Variant": {
+                   "Str": "org.freedesktop.NetworkManager.openvpn"
+                  }
+                 }
+                ]
+               ]
+              ]
+             }
+            ]
+           ]
+          ]
+         }
+        ]
+       }
+      }
+     }
+    }
+   }
+  },
+  "org.freedesktop.DBus": {
+   "bus": "system",
+   "objects": {
+    "/org/freedesktop/DBus": {
+     "org.freedesktop.DBus": {
+      "methods": {
+       "GetNameOwner": {
+        "answer": [
+         {
+          "Str": ":1.100"
+         }
+        ]
+       }
+      }
+     }
+    }
+   }
+  },
+  "org.kachel.Nmcli": {
+   "bus": "system",
+   "objects": {
+    "/": {
+     "org.kachel.Nmcli": {
+      "methods": {
+       "ImportOpenVpn": {
+        "answer": [
+         {
+          "Str": "7c1d2e3f-0a1b-4c2d-8e3f-112233445566"
+         }
+        ],
+        "after_ms": 200
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ "events": []
+}

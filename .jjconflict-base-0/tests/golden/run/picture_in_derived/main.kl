@@ -1,0 +1,13 @@
+import "kachel/material"
+
+-- A `derived` value cannot load a picture: `material.load_picture` is an action, refused at run time (E0510). The trace
+-- names the function and the derived value; the picture is not read.
+derived loaded = started()
+
+fn started(): ()
+  material.load_picture("solid.png", material.TonalSpot, fn(r) end)
+end
+
+pub fn main()
+  print(loaded)
+end

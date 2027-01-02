@@ -1,0 +1,8 @@
+# The panicking window is still open, at its size, and the bar still has its state.
+step:after_boom . surfaces.window-1.kind = "window"
+step:after_boom . surfaces.window-1.size = {"w": 120, "h": 60}
+step:after_boom . surfaces.bar-HEADLESS-1.root.state.boom = 0
+step:after_boom . surfaces.bar-HEADLESS-1.root.state.ok = ""
+# The click after the panic runs its handler.
+step:after_ok . surfaces.window-1.kind = "window"
+step:after_ok . surfaces.bar-HEADLESS-1.root.state.ok = "x"

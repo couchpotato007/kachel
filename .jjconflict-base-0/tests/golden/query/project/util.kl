@@ -1,0 +1,6 @@
+--- Doubles a number.
+pub fn helper(x: float): float
+  x * 2.0
+end
+
+local let answer = 42

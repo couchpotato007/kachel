@@ -1,0 +1,15 @@
+import "kachel/shell"
+import "kachel/niri"
+
+-- The text that people read from `find`, `logs` and `fake.log` (their JSON is checked in `find`, `logs` and `session`).
+component Bar({output})
+  Row {
+    Text { id = "focus", text = "focus 2", on_click = fn() niri.focus_workspace(2) end },
+    Text { text = output },
+  }
+end
+
+pub fn main()
+  print("the bar starts")
+  shell.bar({output = "DP-1", anchor = Top, height = 30px}, Bar {output = "DP-1"})
+end

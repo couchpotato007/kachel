@@ -1,0 +1,1 @@
+render main.kl --component Move --size 40x40 --at 1200ms --out out.png

@@ -1,0 +1,1 @@
+{"benches":[{"name":"tiny","backend":"jit","runs":2,"compile_ms":0,"run_ms":{"min":0,"median":0}},{"name":"tiny","backend":"interp","runs":2,"compile_ms":0,"run_ms":{"min":0,"median":0}}]}

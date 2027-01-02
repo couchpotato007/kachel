@@ -1,0 +1,14 @@
+fn fib(n: int): int
+  if n < 2 then
+    return n
+  end
+  fib(n - 1) + fib(n - 2)
+end
+
+pub fn main()
+  print(fib(0))
+  print(fib(1))
+  print(fib(10))
+  print(fib(20))
+  print(1 == 1 and not false)
+end

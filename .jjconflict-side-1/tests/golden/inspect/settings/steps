@@ -1,0 +1,65 @@
+# The fake clock is held: the startup and the callbacks of the writes run after an advance (100 ms each).
+start_advance: advance 100ms
+logs: inspect --socket {socket} --json logs
+tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+log: inspect --socket {socket} --json fake.log service=fs
+c24: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#c24
+a1: advance 100ms
+tree_c24: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+log_c24: inspect --socket {socket} --json fake.log service=fs
+c12: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#c12
+a2: advance 100ms
+tree_c12: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+log_c12: inspect --socket {socket} --json fake.log service=fs
+both: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#both
+a3: advance 100ms
+tree_both: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+log_both: inspect --socket {socket} --json fake.log service=fs
+hand_ok: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#hand_ok
+a4: advance 100ms
+tree_hand_ok: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+c24_extra: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#c24
+a5: advance 100ms
+log_extra: inspect --socket {socket} --json fake.log service=fs
+c9: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#c9
+a6: advance 100ms
+tree_c9: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+log_c9: inspect --socket {socket} --json fake.log service=fs
+hand_bad: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#hand_bad
+a7: advance 100ms
+tree_bad: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+logs_bad: inspect --socket {socket} --json logs
+hand_type: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#hand_type
+a8: advance 100ms
+tree_type: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+hand_null: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#hand_null
+a9: advance 100ms
+tree_null: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+try: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#c12
+a10: advance 100ms
+tree_try: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+log_try: inspect --socket {socket} --json fake.log service=fs
+replace: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#replace
+a11: advance 100ms
+tree_replace: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+log_replace: inspect --socket {socket} --json fake.log service=fs
+big: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#big
+a12: advance 100ms
+tree_big: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+log_big: inspect --socket {socket} --json fake.log service=fs
+small: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#small
+a13: advance 100ms
+tree_small: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+log_small: inspect --socket {socket} --json fake.log service=fs
+logs_end: inspect --socket {socket} --json logs
+# Two changes in one handler, one away from the default and back to it: the file and the value in use are the default.
+there: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#there
+a14: advance 100ms
+tree_there: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+log_there: inspect --socket {socket} --json fake.log service=fs
+# Two clicks with no time between them, away from the default and back: the same result.
+fast_up: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#c12
+fast_down: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#c24
+a15: advance 100ms
+tree_fast: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+log_fast: inspect --socket {socket} --json fake.log service=fs

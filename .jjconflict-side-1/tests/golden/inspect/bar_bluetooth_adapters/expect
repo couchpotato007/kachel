@@ -1,0 +1,21 @@
+# The Bluetooth page with two adapters (#320): a line per adapter (name, switch), no header switch, a device shows its adapter,
+# and Search acts on the chosen adapter only (one StartDiscovery and one StopDiscovery, both on hci1).
+
+step:page #bluetooth-adapter-name-hci0 props.text = "Laptop"
+step:page #bluetooth-adapter-name-hci1 props.text = "Desk"
+step:page #bluetooth-adapter-switch-hci1-label props.text = "On"
+step:page #bluetooth-switch . = absent
+step:page #bluetooth-via-dev_AA props.text = "Laptop"
+step:page #bluetooth-via-dev_HH props.text = "Desk"
+
+# Laptop is the first one, so it is chosen; after the click on its line Desk is.
+step:page #bluetooth-adapter-name-hci0 props.weight = 700
+step:chosen #bluetooth-adapter-name-hci0 props.weight = 400
+step:chosen #bluetooth-adapter-name-hci1 props.weight = 700
+
+# Search on Desk: one StartDiscovery, on hci1 only; Stop sends one StopDiscovery, on hci1.
+step:search_log . . = [{"DbusCall":{"bus":"system","service":"org.bluez","path":"/org/bluez/hci1","interface":"org.bluez.Adapter1","method":"StartDiscovery","args":[]}}]
+step:stop_log . . = [{"DbusCall":{"bus":"system","service":"org.bluez","path":"/org/bluez/hci1","interface":"org.bluez.Adapter1","method":"StopDiscovery","args":[]}}]
+
+# The switch of Desk sets its own Powered (hci1), not Laptop's.
+step:off_log . . = [{"DbusCall":{"bus":"system","service":"org.bluez","path":"/org/bluez/hci1","interface":"org.freedesktop.DBus.Properties","method":"Set","args":[{"Str":"org.bluez.Adapter1"},{"Str":"Powered"},{"Variant":{"Bool":false}}]}}]

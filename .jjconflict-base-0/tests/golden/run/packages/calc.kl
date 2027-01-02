@@ -1,0 +1,12 @@
+-- The second file of the root package: area and twice are used by main.kl without an import.
+fn area(side: int): int
+  side * side + offset()
+end
+
+fn twice(n: int): int
+  n * 2
+end
+
+fn offset(): int
+  0
+end

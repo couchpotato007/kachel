@@ -1,0 +1,81 @@
+<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+<!-- Made by hand for this case: every D-Bus type, and the names that are keywords, built-ins or clash. -->
+<node>
+  <interface name="org.example.Every">
+    <annotation name="org.gtk.GDBus.DocString" value="Every type of D-Bus, and the names that clash."/>
+    <method name="Kinds">
+      <arg name="flag" type="b" direction="in"/>
+      <arg name="byte" type="y" direction="in"/>
+      <arg name="small" type="n" direction="in"/>
+      <arg name="word" type="q" direction="in"/>
+      <arg name="int" type="i" direction="in"/>
+      <arg name="uint" type="u" direction="in"/>
+      <arg name="big" type="x" direction="in"/>
+      <arg name="ubig" type="t" direction="in"/>
+      <arg name="real" type="d" direction="in"/>
+      <arg name="text" type="s" direction="in"/>
+      <arg name="path" type="o" direction="in"/>
+      <arg name="sig" type="g" direction="in"/>
+      <arg name="any" type="v" direction="in"/>
+      <arg name="fd" type="h" direction="in"/>
+      <arg name="pixels" type="ay" direction="in"/>
+      <arg name="rows" type="aay" direction="in"/>
+      <arg name="icons" type="a(iiay)" direction="in"/>
+      <arg name="record" type="(sa(iiay)ss)" direction="in"/>
+      <arg name="single" type="(s)" direction="in"/>
+      <arg name="map" type="a{sv}" direction="in"/>
+      <arg name="names" type="a{ss}" direction="in"/>
+      <arg name="values" type="av" direction="in"/>
+      <arg name="deep" type="aaaaaaaaai" direction="in"/>
+    </method>
+    <method name="Type">
+      <arg name="in" type="i" direction="in"/>
+      <arg name="ok" type="b" direction="out"/>
+    </method>
+    <method name="Print"/>
+    <method name="Dbus"/>
+    <method name="Add">
+      <arg type="i" direction="in"/>
+      <arg type="i" direction="in"/>
+      <arg type="i" direction="out"/>
+    </method>
+    <method name="Make">
+      <arg name="text" type="s" direction="out"/>
+      <arg name="count" type="u" direction="out"/>
+    </method>
+    <method name="Count">
+      <annotation name="org.freedesktop.DBus.Deprecated" value="true"/>
+      <arg name="sum" type="u" direction="out"/>
+    </method>
+    <method name="HTTPUrl">
+      <annotation name="org.gtk.GDBus.DocString" value="Returns&#10;the   URL."/>
+      <arg type="s" direction="out"/>
+    </method>
+    <method name="Reset"/>
+    <property name="Count" type="u" access="readwrite"/>
+    <property name="Mode" type="s" access="write"/>
+    <property name="Items" type="a(iiay)" access="read"/>
+    <property name="Table" type="a{sv}" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="const"/>
+    </property>
+    <property name="Flags" type="v" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="invalidates"/>
+    </property>
+    <property name="XAyatanaLabel" type="s" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="false"/>
+      <annotation name="org.gtk.GDBus.DocString" value="The label."/>
+    </property>
+    <signal name="Changed">
+      <arg name="value" type="u"/>
+    </signal>
+    <signal name="Ready"/>
+    <signal name="Pair">
+      <arg name="title" type="s"/>
+      <arg type="a{sv}"/>
+    </signal>
+  </interface>
+  <interface name="org.freedesktop.DBus.Properties">
+    <method name="Get"/>
+  </interface>
+</node>

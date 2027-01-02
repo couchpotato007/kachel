@@ -1,0 +1,188 @@
+{
+ "services": {
+  "org.example.A": {
+   "objects": {
+    "/org/example/A": {
+     "org.example.Iface": {
+      "methods": {
+       "Kinds": {
+        "answer": [
+         {
+          "Bool": true
+         },
+         {
+          "Byte": 7
+         },
+         {
+          "Int16": -7
+         },
+         {
+          "UInt16": 65535
+         },
+         {
+          "Int32": -2
+         },
+         {
+          "UInt32": 4000000000
+         },
+         {
+          "Int64": -9000000000000000000
+         },
+         {
+          "UInt64": 9000000000000000000
+         },
+         {
+          "Double": 1.5
+         },
+         {
+          "Str": "héllo"
+         },
+         {
+          "Path": "/a/b"
+         },
+         {
+          "Signature": "a{sv}"
+         },
+         {
+          "Array": [
+           "s",
+           [
+            {
+             "Str": "a"
+            },
+            {
+             "Str": "b"
+            }
+           ]
+          ]
+         },
+         {
+          "Bytes": "AP8H"
+         },
+         {
+          "Dict": [
+           "s",
+           "v",
+           [
+            [
+             {
+              "Str": "title"
+             },
+             {
+              "Variant": {
+               "Str": "song"
+              }
+             }
+            ]
+           ]
+          ]
+         },
+         {
+          "Struct": [
+           {
+            "Int32": 1
+           },
+           {
+            "Str": "x"
+           }
+          ]
+         },
+         {
+          "Variant": {
+           "Int64": 9
+          }
+         },
+         {
+          "Fd": 0
+         }
+        ]
+       },
+       "Empty": {
+        "answer": [
+         {
+          "Array": [
+           "i",
+           []
+          ]
+         },
+         {
+          "Dict": [
+           "s",
+           "i",
+           []
+          ]
+         }
+        ]
+       },
+       "Nothing": {
+        "answer": []
+       },
+       "Bytes": {
+        "answer": [
+         {
+          "Bytes": "AP8H"
+         }
+        ]
+       },
+       "Fail": {
+        "error": {
+         "name": "org.example.Error.Busy",
+         "message": "try later"
+        }
+       },
+       "Bare": {
+        "error": {
+         "name": "org.example.Error.Bare"
+        }
+       },
+       "Hang": {
+        "hangs": true
+       },
+       "Late": {
+        "answer": [
+         {
+          "Str": "late"
+         }
+        ],
+        "after_ms": 5000
+       },
+       "Slow": {
+        "answer": [
+         {
+          "Str": "slow"
+         }
+        ],
+        "after_ms": 200
+       },
+       "Quick": {
+        "answer": [
+         {
+          "Str": "quick"
+         }
+        ]
+       }
+      }
+     }
+    }
+   }
+  },
+  "org.example.B": {
+   "bus": "system",
+   "objects": {
+    "/org/example/B": {
+     "org.example.Iface": {
+      "methods": {
+       "Echo": {
+        "answer": [
+         {
+          "Str": "system"
+         }
+        ]
+       }
+      }
+     }
+    }
+   }
+  }
+ }
+}

@@ -1,0 +1,4 @@
+step:history . recording = false
+step:history . total = 0
+step:history . entries = []
+step:start #label props.text = "0 entries"

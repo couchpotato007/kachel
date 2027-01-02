@@ -1,0 +1,81 @@
+import "kachel/shell"
+import "kachel/palette" as p
+
+-- Motion of paints (ADR 0070, 0077). One click on `switch` turns `lit` on, so the colour, gradient, stack and
+-- paint argument below run together. The hover motions run on their own nodes, one hover at a time.
+component Bar({output})
+  state lit = false
+  Row { padding = 4px, gap = 4px, align = Center, paint = [Fill(p.slate_100)],
+    Text {
+      id = "switch", text = "switch", padding = 8px, paint = [Fill(p.slate_700)],
+      on_click = fn() lit = not lit end,
+    },
+    -- A colour that tweens along the ease-out curve over 200 ms.
+    Text {
+      id = "tween", text = "tween", padding = 8px,
+      paint = [Fill((if lit then p.sky_500 else p.slate_700 end) ~ EaseOut(200ms))],
+    },
+    -- Three gradient stops that glide together.
+    Box {
+      id = "gradient", width = 120px, height = 40px,
+      paint = [
+        Gradient(ToRight, [
+          if lit then p.sky_500 else p.slate_700 end,
+          if lit then p.violet_500 else p.rose_500 end,
+          if lit then p.emerald_500 else p.amber_500 end,
+        ]),
+      ] ~ EaseOut(200ms),
+    },
+    -- A stack that glides layer by layer: the border grows from 2 px to 6 px, the fill turns black.
+    Box {
+      id = "glide", width = 100px, height = 30px,
+      paint = if lit then [Fill(#000000ff), Border(6px, #ffffffff)] else [Fill(#ffffffff), Border(2px, #000000ff)] end
+        ~ Linear(200ms),
+    },
+    -- A stack whose layers change kind (gradient to fill), so the layers cross-fade.
+    Box {
+      id = "fade_stack", width = 100px, height = 30px,
+      paint = if lit then [Fill(#ff0000ff)] else [Gradient(Down, [#0000ffff, #00ff00ff])] end ~ Linear(200ms),
+    },
+    -- A fill that turns fast (100 ms) and a border that grows slowly (400 ms), in one stack.
+    Box {
+      id = "arg", width = 100px, height = 30px,
+      paint = [
+        Fill(if lit then #ff0000ff else #0000ffff end ~ Linear(100ms)),
+        Border(if lit then 6px else 2px end, #ffffffff),
+      ] ~ Linear(400ms),
+    },
+    -- A shadow that comes in on hover: 200 ms, the layers glide one by one.
+    Text {
+      id = "lift", text = "lift", padding = 8px,
+      paint = [
+        Shadow({y = 4px, blur = 6px, spread = -4px, color = #00000000}),
+        Shadow({y = 10px, blur = 15px, spread = -3px, color = #00000000}),
+        Fill(p.slate_700),
+      ] ~ Ease(200ms),
+      hover = {
+        paint = [
+          Shadow({y = 4px, blur = 6px, spread = -4px, color = #0000001a}),
+          Shadow({y = 10px, blur = 15px, spread = -3px, color = #0000001a}),
+          Fill(p.slate_700),
+        ],
+      },
+    },
+    -- A colour that fades to sky on hover along the ease-out curve.
+    Text {
+      id = "fade", text = "fade", padding = 8px, paint = [Fill(p.slate_700)] ~ EaseOut(200ms),
+      hover = { paint = [Fill(p.sky_500)] },
+    },
+    -- A label whose row turns white fast on enter (100 ms) and fades back slowly on leave (400 ms).
+    Row {
+      id = "entry", width = 120px, padding = 8px, paint = [Fill(#1e293bff)],
+      color = #000000ff ~ Linear(400ms),
+      hover = { color = #ffffffff ~ Linear(100ms) },
+      Text { id = "label", text = "entry" },
+    },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {output = "HEADLESS-1"})
+end

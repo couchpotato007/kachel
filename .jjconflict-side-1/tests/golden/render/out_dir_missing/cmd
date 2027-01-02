@@ -1,0 +1,1 @@
+render main.kl --component Hello --size 100x20 --out missing/out.png

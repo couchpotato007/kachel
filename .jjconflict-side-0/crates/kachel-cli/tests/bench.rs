@@ -1,0 +1,58 @@
+//! `kachel bench --json` (ADR 0056): the shape of SPEC 11.3, checked on a program whose times vary. The golden cases of
+//! `tests/golden/bench` check the exact text with the timings masked.
+mod common;
+
+use serde_json::Value;
+use std::path::Path;
+
+/// `kachel bench --json ARGS` run in the fixture directory of `tests/golden/bench/json_format`; its parsed stdout.
+fn bench_json(args: &[&str]) -> Value {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden/bench/json_format");
+    let output =
+        common::kachel().arg("bench").arg("--json").args(args).current_dir(&dir).output().expect("kachel starts");
+    assert!(output.status.success(), "stderr: {}", String::from_utf8_lossy(&output.stderr));
+    serde_json::from_slice(&output.stdout).expect("the output is one JSON document")
+}
+
+#[test]
+fn both_backends_report_one_entry_each_with_the_spec_keys() {
+    let value = bench_json(&["--runs", "3", "--backend", "both", "tiny.kl"]);
+    let benches = value["benches"].as_array().expect("benches is an array");
+    assert_eq!(benches.len(), 2, "one entry per backend");
+    for (entry, backend) in benches.iter().zip(["jit", "interp"]) {
+        assert_eq!(entry["name"], "tiny");
+        assert_eq!(entry["backend"], backend);
+        assert_eq!(entry["runs"], 3);
+        assert!(entry["compile_ms"].as_f64().is_some_and(|ms| ms >= 0.0), "compile_ms is a number");
+        let min = entry["run_ms"]["min"].as_f64().expect("run_ms.min is a number");
+        let median = entry["run_ms"]["median"].as_f64().expect("run_ms.median is a number");
+        assert!(0.0 <= min && min <= median, "min {min} is at most the median {median}");
+    }
+}
+
+#[test]
+fn compile_only_runs_nothing_and_reports_null_run_times() {
+    let value = bench_json(&["--compile-only", "--backend", "jit", "tiny.kl"]);
+    let entry = &value["benches"][0];
+    assert_eq!(entry["runs"], 0);
+    assert!(entry["run_ms"].is_null(), "run_ms is null");
+    assert!(entry["compile_ms"].as_f64().is_some(), "compile_ms is a number");
+}
+
+/// ADR 0035 point 11: the goal is a sample bar that compiles in under 150 ms. The bar of M13 misses it by its size (about
+/// 1 s in a release build, #275), so this test only catches a compile that gets much slower at once: a debug build
+/// takes 3.3 to 3.5 s on two idle cores with the bar of #305, and up to 4.7 s beside the other tests.
+#[test]
+fn the_sample_bar_compiles_well_within_its_budget() {
+    let bar = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/bar");
+    let output = common::kachel()
+        .args(["bench", "--json", "--compile-only", "--backend", "jit"])
+        .arg(&bar)
+        .output()
+        .expect("kachel starts");
+    assert!(output.status.success(), "stderr: {}", String::from_utf8_lossy(&output.stderr));
+    let value: Value = serde_json::from_slice(&output.stdout).expect("the output is one JSON document");
+    let ms = value["benches"][0]["compile_ms"].as_f64().expect("compile_ms is a number");
+    println!("sample bar compile: {ms:.1} ms");
+    assert!(ms < 6500.0, "the sample bar compiled in {ms} ms (limit of this test: 6500 ms)");
+}

@@ -1,0 +1,10 @@
+# Two props of the Label come through as the Text's values: the text "Hi", size 24 and colour #ff8800 (JSON props, ADR 0080).
+out.json #label props.text = "Hi"
+out.json #label props.size = 24
+out.json #label props.color = "#ff8800ff"
+out.json #label computed.color = "#ff8800ff"
+out.json #label computed.text_size = 24
+# The scene is 160x30 at scale 2 (the flags --size and --scale). The background flag (#202020) is not
+# in the scene: this case keeps its PNG for it.
+out.json . size = {"w": 160, "h": 30}
+out.json . scale = 2

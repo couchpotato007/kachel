@@ -1,0 +1,30 @@
+import "kachel/calls"
+import "std/json"
+
+-- The checks that run once the whole package is inferred: the calls and uses lie behind the end of `uses.kl`, and the
+-- report must name this file, whichever file was checked last. Before #410 it named the last one, or the check ended with
+-- a panic when that file was too short. The lines up to here make the file long enough, and so do these:
+--
+-- The function of an offer, a decode whose type nothing fixes, and the use of a function that decodes into its result.
+
+fn offered()
+  calls.offer("kachel", "list", fn(xs: [int]) print(xs) end)
+end
+
+fn decoded()
+  match json.decode("1")
+    Ok(_) => print("ok")
+    Err(_) => print("no")
+  end
+end
+
+fn parse(text: string)
+  json.decode(text)
+end
+
+fn used()
+  match parse("1")
+    Ok(_) => print("ok")
+    Err(_) => print("no")
+  end
+end

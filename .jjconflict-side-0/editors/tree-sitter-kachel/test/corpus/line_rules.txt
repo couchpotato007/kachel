@@ -1,0 +1,192 @@
+================================================================================
+Call and index on the same line
+================================================================================
+
+fn main()
+  let x = f(1)
+  let y = a[0]
+  let z = a - 1
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function
+    (identifier)
+    (parameters)
+    (block
+      (let_statement
+        (binding
+          (identifier))
+        (call
+          (identifier)
+          (arguments
+            (integer))))
+      (let_statement
+        (binding
+          (identifier))
+        (index
+          (identifier)
+          (integer)))
+      (let_statement
+        (binding
+          (identifier))
+        (binary
+          (identifier)
+          (integer))))))
+
+================================================================================
+Parenthesis at the start of a line begins a statement
+================================================================================
+
+fn main()
+  let x = f
+  (1)
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function
+    (identifier)
+    (parameters)
+    (block
+      (let_statement
+        (binding
+          (identifier))
+        (identifier))
+      (parenthesized
+        (integer)))))
+
+================================================================================
+Bracket at the start of a line begins a statement
+================================================================================
+
+fn main()
+  let x = a
+  [2]
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function
+    (identifier)
+    (parameters)
+    (block
+      (let_statement
+        (binding
+          (identifier))
+        (identifier))
+      (array
+        (integer)))))
+
+================================================================================
+Minus at the start of a line begins a statement
+================================================================================
+
+fn main()
+  let x = a
+  -1
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function
+    (identifier)
+    (parameters)
+    (block
+      (let_statement
+        (binding
+          (identifier))
+        (identifier))
+      (unary
+        (integer)))))
+
+================================================================================
+Call after a line comment at the end of the line before
+================================================================================
+
+fn main()
+  let x = f -- note
+  (1)
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function
+    (identifier)
+    (parameters)
+    (block
+      (let_statement
+        (binding
+          (identifier))
+        (identifier))
+      (comment)
+      (parenthesized
+        (integer)))))
+
+================================================================================
+Tuple and negative literal as match arms
+================================================================================
+
+fn main()
+  match p
+    (a, b) => a
+    -1 => 0
+  end
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function
+    (identifier)
+    (parameters)
+    (block
+      (match
+        (identifier)
+        (arm
+          (tuple_pattern
+            (binding
+              (identifier))
+            (binding
+              (identifier)))
+          (identifier))
+        (arm
+          (literal_pattern
+            (integer))
+          (integer))))))
+
+================================================================================
+Compound assignment and subtraction before a comment
+================================================================================
+
+fn main()
+  var a = 2
+  a -= 1
+  let b = a - 1 -- note
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function
+    (identifier)
+    (parameters)
+    (block
+      (var_statement
+        (identifier)
+        (integer))
+      (assignment
+        (identifier)
+        (integer))
+      (let_statement
+        (binding
+          (identifier))
+        (binary
+          (identifier)
+          (integer))))
+    (comment)))

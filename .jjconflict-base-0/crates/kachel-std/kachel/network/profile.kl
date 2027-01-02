@@ -1,0 +1,667 @@
+-- kachel/network, profiles (#325, ADR 0121): a saved connection is read as a `Profile` and written back as a whole. The
+-- dictionary that NetworkManager gave is changed only in the fields of the profile; every other field and setting stays. The
+-- rules and the texts are in `address.kl`. A save does not change a running connection: that happens at its next connect.
+
+import "kachel/dbus"
+import "std/array"
+import "std/option"
+import "std/str"
+
+--- The method of a text of NetworkManager. An absent method is automatic.
+fn method_from(text: string): Method
+  match text
+    "" => Automatic
+    "auto" => Automatic
+    "dhcp" => DhcpOnly
+    "manual" => Manual
+    "link-local" => LinkLocal
+    "shared" => Shared
+    "disabled" => Off
+    "ignore" => Ignored
+    other => OtherMethod(other)
+  end
+end
+
+fn int_of(v: Option[dbus.Value], field: string): Option[int]
+  option.and_then(option.and_then(v, fn(x) dbus.get(x, field) end), dbus.as_int)
+end
+
+fn bool_of(v: Option[dbus.Value], field: string): bool
+  option.unwrap_or(option.and_then(option.and_then(v, fn(x) dbus.get(x, field) end), dbus.as_bool), false)
+end
+
+fn strings_of(v: Option[dbus.Value], field: string): [string]
+  match option.and_then(v, fn(x) dbus.get(x, field) end)
+    Some(l) => option.unwrap_or(dbus.as_list(l, dbus.as_string), [])
+    None => []
+  end
+end
+
+--- The items of an array of dictionaries under `field` (`aa{sv}`): none when the field is missing.
+fn items_of(v: Option[dbus.Value], field: string): [dbus.Value]
+  match option.and_then(v, fn(x) dbus.get(x, field) end)
+    Some(a) => items_of_value(a)
+    None => []
+  end
+end
+
+fn items_of_value(v: dbus.Value): [dbus.Value]
+  match dbus.unwrap(v)
+    dbus.Array(_, items) => items
+    other => []
+  end
+end
+
+fn address_of(item: dbus.Value): Address
+  { address = text_at(Some(item), "address"), prefix = option.unwrap_or(int_of(Some(item), "prefix"), 0) }
+end
+
+fn route_of(item: dbus.Value): Route
+  { dest = text_at(Some(item), "dest"), prefix = option.unwrap_or(int_of(Some(item), "prefix"), 0),
+    next_hop = text_at(Some(item), "next-hop"), metric = int_of(Some(item), "metric") }
+end
+
+--- The IP settings of one family: a missing setting is automatic and has nothing in it.
+fn ip_of(settings: dbus.Value, setting: string): Ip
+  let s = dbus.get(settings, setting)
+  {method = method_from(text_at(s, "method")), addresses = array.map(items_of(s, "address-data"), fn(x) address_of(x) end),
+    gateway = text_at(s, "gateway"), dns = strings_of(s, "dns-data"), search = strings_of(s, "dns-search"),
+    routes = array.map(items_of(s, "route-data"), fn(x) route_of(x) end), ignore_auto_dns = bool_of(s, "ignore-auto-dns"),
+    ignore_auto_routes = bool_of(s, "ignore-auto-routes")}
+end
+
+fn has_mtu(kind: string): bool
+  kind == "802-3-ethernet" or kind == "802-11-wireless"
+end
+
+--- The MTU of a type that has one: its setting's `mtu`, 0 when it is missing (automatic). None for another type.
+fn mtu_of(settings: dbus.Value, kind: string): Option[int]
+  if has_mtu(kind) then
+    Some(option.unwrap_or(int_of(dbus.get(settings, kind), "mtu"), 0))
+  else
+    None
+  end
+end
+
+--- The text of the known fields of a profile, without `access`, `stamp` and `reapply`: `save_profile` compares it.
+fn stamp_of(p: Profile): string
+  show({id = p.id, name = p.name, kind = p.kind, ipv4 = p.ipv4, ipv6 = p.ipv6, mtu = p.mtu, autoconnect = p.autoconnect,
+    priority = p.priority, metered = p.metered, hardware = p.hardware, proxy = p.proxy})
+end
+
+--- The text of the fields that touch the link: a change of them on an active connection is tried (ADR 0122).
+fn reapply_of(p: Profile): string
+  show({ipv4 = p.ipv4, ipv6 = p.ipv6, mtu = p.mtu, hardware = p.hardware})
+end
+
+fn with_stamp(p: Profile): Profile
+  { p with stamp = stamp_of(p), reapply = reapply_of(p) }
+end
+
+fn bool_or(v: Option[dbus.Value], field: string, d: bool): bool
+  option.unwrap_or(option.and_then(option.and_then(v, fn(x) dbus.get(x, field) end), dbus.as_bool), d)
+end
+
+--- NetworkManager's `metered`: 1 yes, 2 no, anything else (0, the default) is its guess.
+fn metered_of(conn: Option[dbus.Value]): Metered
+  match option.unwrap_or(int_of(conn, "metered"), 0)
+    1 => Yes
+    2 => No
+    _ => Guess
+  end
+end
+
+--- The hardware address: `assigned-mac-address`, which wins, else the deprecated `cloned-mac-address` (as NetworkManager reads it).
+fn hardware_of(settings: dbus.Value, kind: string): Option[Hardware]
+  if has_hardware(kind) then
+    let s = dbus.get(settings, kind)
+    let assigned = text_at(s, "assigned-mac-address")
+    Some(hardware_from(if assigned == "" then text_at(s, "cloned-mac-address") else assigned end))
+  else
+    None
+  end
+end
+
+fn hardware_from(t: string): Hardware
+  match t
+    "" => Default
+    "permanent" => Real
+    "random" => Random
+    "stable" => Stable
+    "stable-ssid" => PerNetwork
+    other => if is_mac(other) then Address(other) else OtherHardware(other) end
+  end
+end
+
+--- The proxy: method 1 is automatic; a PAC script is kept as `OtherProxy`, a PAC address is `Script`, else `Discover`.
+fn proxy_of(settings: dbus.Value): Proxy
+  let pr = dbus.get(settings, "proxy")
+  let auto = option.unwrap_or(int_of(pr, "method"), 0) == 1
+  if not auto then
+    NoProxy
+  elseif text_at(pr, "pac-script") != "" then
+    OtherProxy
+  elseif text_at(pr, "pac-url") != "" then
+    Script(text_at(pr, "pac-url"))
+  else
+    Discover
+  end
+end
+
+fn profile_of(id: string, settings: dbus.Value, access: Access): Profile
+  let conn = dbus.get(settings, "connection")
+  let kind = text_at(conn, "type")
+  with_stamp({id = id, name = text_at(conn, "id"), kind = kind, ipv4 = ip_of(settings, "ipv4"), ipv6 = ip_of(settings, "ipv6"),
+    mtu = mtu_of(settings, kind), autoconnect = bool_or(conn, "autoconnect", true),
+    priority = option.unwrap_or(int_of(conn, "autoconnect-priority"), 0), metered = metered_of(conn),
+    hardware = hardware_of(settings, kind), proxy = proxy_of(settings), access = access, stamp = "", reapply = ""})
+end
+
+--- Whether the connection may be changed: a `no` of NetworkManager says why; the flag 8 (external) is another reason. The
+--- permission that counts is `own` when the connection has exactly one permission, else `system`.
+fn access_of(perms: Option[dbus.Value], settings: dbus.Value, flags: int): Access
+  let system = text_at(perms, "org.freedesktop.NetworkManager.settings.modify.system")
+  let own = text_at(perms, "org.freedesktop.NetworkManager.settings.modify.own")
+  let one = len(strings_of(dbus.get(settings, "connection"), "permissions")) == 1
+  let level = if one then own else system end
+  if level == "no" then
+    ReadOnly("only an administrator may change this connection")
+  elseif has_bit(flags, 8) then
+    ReadOnly("another program made this connection")
+  elseif level == "auth" then
+    AsksAdmin
+  else
+    MayChange
+  end
+end
+
+fn first_value(res: Result[[dbus.Value], dbus.Error]): Option[dbus.Value]
+  match res
+    Ok(vs) => if len(vs) > 0 then Some(vs[0]) else None end
+    Err(_) => None
+  end
+end
+
+--- A saved connection as a profile. Without NetworkManager it is `Missing`; a refused read is the usual problem.
+pub fn read_profile(id: string, callback: fn(Result[Profile, Problem]) -> ()): ()
+  if not available() then
+    callback(Err(missing()))
+  else
+    dbus.call(conn_at(id), "GetSettings", [], fn(res) settings_read(res, id, callback) end)
+  end
+end
+
+fn settings_read(res: Result[[dbus.Value], dbus.Error], id: string, callback: fn(Result[Profile, Problem]) -> ())
+  match res
+    Ok(vs) => if len(vs) > 0 then permissions_of(vs[0], id, callback) else callback(Err(problem(NotFound, "the connection has no settings"))) end
+    Err(e) => callback(Err(refusal(e, "reading the connection")))
+  end
+end
+
+fn permissions_of(settings: dbus.Value, id: string, callback: fn(Result[Profile, Problem]) -> ())
+  dbus.call(nm(), "GetPermissions", [], fn(res) permissions_got(res, settings, id, callback) end)
+end
+
+--- Without an answer of `GetPermissions` the connection may be changed: NetworkManager decides at the call.
+fn permissions_got(res: Result[[dbus.Value], dbus.Error], settings: dbus.Value, id: string, callback: fn(Result[Profile, Problem]) -> ())
+  let flags = option.unwrap_or(option.and_then(dbus.property(conn_at(id), "Flags"), dbus.as_int), 0)
+  callback(Ok(profile_of(id, settings, access_of(first_value(res), settings, flags))))
+end
+
+--- The settings path of the connection that is active on an adapter, `""` without one.
+pub fn profile_on(adapter: string): string
+  if not available() then
+    ""
+  else
+    let ac = option.unwrap_or(option.and_then(dbus.property(dev_at(adapter), "ActiveConnection"), dbus.as_string), "")
+    if real(ac) then
+      option.unwrap_or(option.and_then(dbus.property(active_at(ac), "Connection"), dbus.as_string), "")
+    else
+      ""
+    end
+  end
+end
+
+-- Writing. The new dictionary keeps what the profile does not know. NetworkManager takes the old fields
+-- (`addresses`, `address-labels`, `routes`, `dns`) before the new ones when both come back, so they are never written.
+
+fn entry_list(es: [(dbus.Value, dbus.Value)], field: string): [dbus.Value]
+  match array.find(es, fn(e) entry_is(e, field) end)
+    Some(e) => items_of_value(entry_value(e))
+    None => []
+  end
+end
+
+fn set_entry(es: [(dbus.Value, dbus.Value)], field: string, v: dbus.Value): [(dbus.Value, dbus.Value)]
+  if array.any(es, fn(e) entry_is(e, field) end) then
+    array.map(es, fn(e) if entry_is(e, field) then replaced(e, v) else e end end)
+  else
+    array.concat(es, [(dbus.Str(field), v)])
+  end
+end
+
+fn drop_entry(es: [(dbus.Value, dbus.Value)], field: string): [(dbus.Value, dbus.Value)]
+  array.filter(es, fn(e) not entry_is(e, field) end)
+end
+
+fn put_list(es: [(dbus.Value, dbus.Value)], field: string, sig: string, items: [dbus.Value]): [(dbus.Value, dbus.Value)]
+  if len(items) == 0 then drop_entry(es, field) else set_entry(es, field, dbus.Variant(dbus.Array(sig, items))) end
+end
+
+fn put_strings(es: [(dbus.Value, dbus.Value)], field: string, xs: [string]): [(dbus.Value, dbus.Value)]
+  put_list(es, field, "s", array.map(xs, fn(x) dbus.Str(x) end))
+end
+
+fn put_text(es: [(dbus.Value, dbus.Value)], field: string, t: string): [(dbus.Value, dbus.Value)]
+  if t == "" then drop_entry(es, field) else set_entry(es, field, dbus.Variant(dbus.Str(t))) end
+end
+
+fn put_flag(es: [(dbus.Value, dbus.Value)], field: string, on: bool): [(dbus.Value, dbus.Value)]
+  if on then set_entry(es, field, dbus.Variant(dbus.Bool(true))) else drop_entry(es, field) end
+end
+
+fn same_address(o: dbus.Value, a: Address): bool
+  text_at(Some(o), "address") == a.address and option.unwrap_or(int_of(Some(o), "prefix"), -1) == a.prefix
+end
+
+--- The dictionary of an address: the old one when it has the same address and prefix (its other keys stay), else a new one.
+fn address_dict(olds: [dbus.Value], a: Address): dbus.Value
+  match array.find(olds, fn(o) same_address(o, a) end)
+    Some(o) => o
+    None => dbus.Dict("s", "v", [(dbus.Str("address"), dbus.Variant(dbus.Str(a.address))),
+      (dbus.Str("prefix"), dbus.Variant(dbus.UInt32(a.prefix)))])
+  end
+end
+
+fn metric_entries(es: [(dbus.Value, dbus.Value)], m: Option[int]): [(dbus.Value, dbus.Value)]
+  match m
+    Some(x) => set_entry(es, "metric", dbus.Variant(dbus.UInt32(x)))
+    None => drop_entry(es, "metric")
+  end
+end
+
+fn same_route(o: dbus.Value, r: Route): bool
+  text_at(Some(o), "dest") == r.dest and option.unwrap_or(int_of(Some(o), "prefix"), -1) == r.prefix and text_at(Some(o), "next-hop") == r.next_hop
+end
+
+fn fresh_route(r: Route): dbus.Value
+  let base = [(dbus.Str("dest"), dbus.Variant(dbus.Str(r.dest))), (dbus.Str("prefix"), dbus.Variant(dbus.UInt32(r.prefix)))]
+  let hop = if r.next_hop == "" then base else array.concat(base, [(dbus.Str("next-hop"), dbus.Variant(dbus.Str(r.next_hop)))]) end
+  dbus.Dict("s", "v", metric_entries(hop, r.metric))
+end
+
+--- The dictionary of a route: the old one when it has the same dest, prefix and next hop (its `table` and other keys stay,
+--- the metric is the profile's), else a new one.
+fn route_dict(olds: [dbus.Value], r: Route): dbus.Value
+  match array.find(olds, fn(o) same_route(o, r) end)
+    Some(o) => match dbus.unwrap(o)
+      dbus.Dict(kt, vt, es) => dbus.Dict(kt, vt, metric_entries(es, r.metric))
+      other => o
+    end
+    None => fresh_route(r)
+  end
+end
+
+--- The entries of one IP family (`a{sv}`) with the profile's fields set and the four old fields dropped.
+fn ip_entries(es: [(dbus.Value, dbus.Value)], ip: Ip): [(dbus.Value, dbus.Value)]
+  let old_addresses = entry_list(es, "address-data")
+  let old_routes = entry_list(es, "route-data")
+  -- Before NetworkManager 1.42 a setting has `dns` only: with no `dns-data` and no DNS entry in the profile, `dns` stays.
+  let keep_old_dns = len(ip.dns) == 0 and not array.any(es, fn(e) entry_is(e, "dns-data") end)
+  let kept = array.filter(es, fn(e) not (entry_is(e, "addresses") or entry_is(e, "address-labels") or entry_is(e, "routes") or (entry_is(e, "dns") and not keep_old_dns)) end)
+  let with_method = set_entry(kept, "method", dbus.Variant(dbus.Str(name_of_method(ip.method))))
+  let with_addresses = put_list(with_method, "address-data", "a\{sv}", array.map(ip.addresses, fn(a) address_dict(old_addresses, a) end))
+  let with_routes = put_list(with_addresses, "route-data", "a\{sv}", array.map(ip.routes, fn(r) route_dict(old_routes, r) end))
+  let with_dns = put_strings(with_routes, "dns-data", ip.dns)
+  let with_search = put_strings(with_dns, "dns-search", ip.search)
+  let with_gateway = put_text(with_search, "gateway", ip.gateway)
+  let with_auto_dns = put_flag(with_gateway, "ignore-auto-dns", ip.ignore_auto_dns)
+  put_flag(with_auto_dns, "ignore-auto-routes", ip.ignore_auto_routes)
+end
+
+fn setting_value(v: dbus.Value, ip: Ip): dbus.Value
+  match dbus.unwrap(v)
+    dbus.Dict(kt, vt, es) => dbus.Dict(kt, vt, ip_entries(es, ip))
+    other => v
+  end
+end
+
+--- A family's setting: changed where it is; where it is missing it is added only when the profile differs from automatic.
+fn ip_setting(es: [(dbus.Value, dbus.Value)], name: string, ip: Ip): [(dbus.Value, dbus.Value)]
+  if array.any(es, fn(e) entry_is(e, name) end) then
+    array.map(es, fn(e) if entry_is(e, name) then replaced(e, setting_value(entry_value(e), ip)) else e end end)
+  elseif show(ip) == show(plain_ip()) then
+    es
+  else
+    array.concat(es, [(dbus.Str(name), dbus.Dict("s", "v", ip_entries([], ip)))])
+  end
+end
+
+fn mtu_entries(es: [(dbus.Value, dbus.Value)], m: int): [(dbus.Value, dbus.Value)]
+  if m == 0 then drop_entry(es, "mtu") else set_entry(es, "mtu", dbus.Variant(dbus.UInt32(m))) end
+end
+
+fn mtu_value(v: dbus.Value, m: int): dbus.Value
+  match dbus.unwrap(v)
+    dbus.Dict(kt, vt, es) => dbus.Dict(kt, vt, mtu_entries(es, m))
+    other => v
+  end
+end
+
+--- The MTU of the profile's type, in the setting that the type names. 0 drops the field.
+fn put_mtu(es: [(dbus.Value, dbus.Value)], kind: string, m: int): [(dbus.Value, dbus.Value)]
+  if array.any(es, fn(e) entry_is(e, kind) end) then
+    array.map(es, fn(e) if entry_is(e, kind) then replaced(e, mtu_value(entry_value(e), m)) else e end end)
+  elseif m == 0 then
+    es
+  else
+    array.concat(es, [(dbus.Str(kind), dbus.Dict("s", "v", [(dbus.Str("mtu"), dbus.Variant(dbus.UInt32(m)))]))])
+  end
+end
+
+fn mtu_setting(es: [(dbus.Value, dbus.Value)], p: Profile): [(dbus.Value, dbus.Value)]
+  match p.mtu
+    Some(m) => if has_mtu(p.kind) then put_mtu(es, p.kind, m) else es end
+    None => es
+  end
+end
+
+--- The value of a setting of the raw dictionary, changed by `f`; the other settings stay as they are.
+fn section_map(es: [(dbus.Value, dbus.Value)], name: string, f: fn(dbus.Value) -> dbus.Value): [(dbus.Value, dbus.Value)]
+  array.map(es, fn(e) if entry_is(e, name) then replaced(e, f(entry_value(e))) else e end end)
+end
+
+fn profile_connection_entries(es: [(dbus.Value, dbus.Value)], p: Profile): [(dbus.Value, dbus.Value)]
+  let with_name = put_text(es, "id", p.name)
+  let with_auto = if p.autoconnect then drop_entry(with_name, "autoconnect") else set_entry(with_name, "autoconnect", dbus.Variant(dbus.Bool(false))) end
+  let with_prio = if p.priority == 0 then drop_entry(with_auto, "autoconnect-priority")
+    else set_entry(with_auto, "autoconnect-priority", dbus.Variant(dbus.Int32(p.priority))) end
+  match p.metered
+    Guess => guessed(with_prio, es)
+    Yes => set_entry(with_prio, "metered", dbus.Variant(dbus.Int32(1)))
+    No => set_entry(with_prio, "metered", dbus.Variant(dbus.Int32(2)))
+  end
+end
+
+--- A guess drops only a stored yes or no (1 or 2). NetworkManager's other values, 3 and 4 (its guesses too), are kept: they
+--- read as a guess here, and a save of another field must not lose them.
+fn guessed(with_prio: [(dbus.Value, dbus.Value)], old: [(dbus.Value, dbus.Value)]): [(dbus.Value, dbus.Value)]
+  let stored = option.unwrap_or(option.and_then(array.find(old, fn(e) entry_is(e, "metered") end), fn(e) dbus.as_int(dbus.unwrap(entry_value(e))) end), 0)
+  if stored == 1 or stored == 2 then drop_entry(with_prio, "metered") else with_prio end
+end
+
+fn profile_connection_value(v: dbus.Value, p: Profile): dbus.Value
+  match dbus.unwrap(v)
+    dbus.Dict(kt, vt, es) => dbus.Dict(kt, vt, profile_connection_entries(es, p))
+    other => v
+  end
+end
+
+--- The hardware address in its type's setting. `cloned-mac-address` is dropped when one is written: it is the deprecated
+--- twin, and NetworkManager would read it where the new key is absent. `OtherHardware` keeps the raw entries as they are.
+fn hardware_entries(es: [(dbus.Value, dbus.Value)], h: Hardware): [(dbus.Value, dbus.Value)]
+  let kept = drop_entry(es, "cloned-mac-address")
+  match h
+    Default => drop_entry(kept, "assigned-mac-address")
+    Real => put_text(kept, "assigned-mac-address", "permanent")
+    Random => put_text(kept, "assigned-mac-address", "random")
+    Stable => put_text(kept, "assigned-mac-address", "stable")
+    PerNetwork => put_text(kept, "assigned-mac-address", "stable-ssid")
+    Address(a) => put_text(kept, "assigned-mac-address", a)
+    OtherHardware(_) => es
+  end
+end
+
+fn hardware_value(v: dbus.Value, h: Hardware): dbus.Value
+  match dbus.unwrap(v)
+    dbus.Dict(kt, vt, es) => dbus.Dict(kt, vt, hardware_entries(es, h))
+    other => v
+  end
+end
+
+--- A new hardware section is made only for a value that is not automatic.
+fn hardware_missing(es: [(dbus.Value, dbus.Value)], kind: string, h: Hardware): [(dbus.Value, dbus.Value)]
+  match h
+    Default => es
+    OtherHardware(_) => es
+    _ => array.concat(es, [(dbus.Str(kind), dbus.Dict("s", "v", hardware_entries([], h)))])
+  end
+end
+
+fn hardware_setting(es: [(dbus.Value, dbus.Value)], kind: string, h: Option[Hardware]): [(dbus.Value, dbus.Value)]
+  match h
+    None => es
+    Some(v) => if array.any(es, fn(e) entry_is(e, kind) end) then section_map(es, kind, fn(x) hardware_value(x, v) end) else hardware_missing(es, kind, v) end
+  end
+end
+
+--- Whether the entries say automatic (method 1). A method that is 0, or missing, is no proxy and stays as it is.
+fn automatic_entries(es: [(dbus.Value, dbus.Value)]): bool
+  array.any(es, fn(e) entry_is(e, "method") and option.unwrap_or(dbus.as_int(dbus.unwrap(entry_value(e))), 0) == 1 end)
+end
+
+--- The proxy's entries: a method of 1 is automatic, `pac-url` its address; `pac-script` is dropped with another one. `NoProxy` drops
+--- the automatic entries only (a method of 0 stays as it is), and `OtherProxy` keeps them as they are.
+fn proxy_entries(es: [(dbus.Value, dbus.Value)], pr: Proxy): [(dbus.Value, dbus.Value)]
+  match pr
+    NoProxy => if automatic_entries(es) then drop_entry(drop_entry(drop_entry(es, "method"), "pac-url"), "pac-script") else es end
+    Discover => drop_entry(drop_entry(set_entry(es, "method", dbus.Variant(dbus.Int32(1))), "pac-url"), "pac-script")
+    Script(u) => drop_entry(put_text(set_entry(es, "method", dbus.Variant(dbus.Int32(1))), "pac-url", u), "pac-script")
+    OtherProxy => es
+  end
+end
+
+fn proxy_value(v: dbus.Value, pr: Proxy): dbus.Value
+  match dbus.unwrap(v)
+    dbus.Dict(kt, vt, es) => dbus.Dict(kt, vt, proxy_entries(es, pr))
+    other => v
+  end
+end
+
+fn is_empty_dict(v: dbus.Value): bool
+  match dbus.unwrap(v)
+    dbus.Dict(_, _, es) => len(es) == 0
+    other => false
+  end
+end
+
+--- The proxy setting: a setting that ends empty is dropped, and a missing one is made only for a proxy that is not `NoProxy`.
+fn proxy_setting(es: [(dbus.Value, dbus.Value)], pr: Proxy): [(dbus.Value, dbus.Value)]
+  match pr
+    OtherProxy => es
+    _ => if array.any(es, fn(e) entry_is(e, "proxy") end) then
+        array.filter(section_map(es, "proxy", fn(x) proxy_value(x, pr) end), fn(e) not (entry_is(e, "proxy") and is_empty_dict(entry_value(e))) end)
+      else
+        proxy_missing(es, pr)
+      end
+  end
+end
+
+fn proxy_missing(es: [(dbus.Value, dbus.Value)], pr: Proxy): [(dbus.Value, dbus.Value)]
+  let fresh = proxy_entries([], pr)
+  if len(fresh) == 0 then es else array.concat(es, [(dbus.Str("proxy"), dbus.Dict("s", "v", fresh))]) end
+end
+
+fn settings_entries(es: [(dbus.Value, dbus.Value)], p: Profile): [(dbus.Value, dbus.Value)]
+  let with_conn = section_map(es, "connection", fn(v) profile_connection_value(v, p) end)
+  let with_v4 = ip_setting(with_conn, "ipv4", p.ipv4)
+  let with_v6 = ip_setting(with_v4, "ipv6", p.ipv6)
+  let with_mtu = mtu_setting(with_v6, p)
+  let with_hw = hardware_setting(with_mtu, p.kind, p.hardware)
+  proxy_setting(with_hw, p.proxy)
+end
+
+--- The whole settings of a connection with the profile written in: the raw dictionary is changed where the profile says so.
+fn updated_settings(raw: dbus.Value, p: Profile): dbus.Value
+  match dbus.unwrap(raw)
+    dbus.Dict(kt, vt, es) => dbus.Dict(kt, vt, settings_entries(es, p))
+    other => raw
+  end
+end
+
+-- Saving. Each save is a call of the package's `calls`: NetworkManager leaving ends it with `Missing`, a reload drops it,
+-- and `answer_call` runs its callback once.
+
+fn save_owner(id: string): string
+  "profile {id}"
+end
+
+fn is_saving(id: string): bool
+  array.any(calls, fn(c) c.owner == save_owner(id) end)
+end
+
+fn save_refusal(e: dbus.Error, access: Access): Problem
+  let p = refusal(e, "the connection")
+  match access
+    AsksAdmin => {kind = NotAllowed, text = p.text}
+    _ => p
+  end
+end
+
+fn updated_save(res: Result[[dbus.Value], dbus.Error], p: Profile, token: int)
+  match res
+    Ok(_) => answer_call(token, Ok(()))
+    Err(e) => answer_call(token, Err(save_refusal(e, p.access)))
+  end
+end
+
+--- The stamp of what NetworkManager has now is compared with the profile's: another change of the connection ends the save.
+fn compare_saved(raw: dbus.Value, p: Profile, token: int)
+  let current = stamp_of(profile_of(p.id, raw, MayChange))
+  if current != p.stamp then
+    answer_call(token, Err(problem(Changed, "another program changed the connection meanwhile")))
+  elseif stamp_of(p) == p.stamp then
+    answer_call(token, Ok(()))
+  else
+    dbus.call(conn_at(p.id), "Update", [updated_settings(raw, p)], fn(res) updated_save(res, p, token) end)
+  end
+end
+
+--- The answer of the save's read. A save that has ended (NetworkManager left, or a reload) writes nothing, even when its
+--- answer comes late: the call is no longer open.
+fn saved_read(res: Result[[dbus.Value], dbus.Error], p: Profile, token: int)
+  if call_open(token) then
+    match res
+      Ok(vs) => if len(vs) > 0 then compare_saved(vs[0], p, token) else answer_call(token, Err(problem(NotFound, "the connection has no settings"))) end
+      Err(e) => answer_call(token, Err(refusal(e, "reading the connection")))
+    end
+  end
+end
+
+fn save_checked(p: Profile, callback: fn(Result[(), Problem]) -> ())
+  let token = open_call(save_owner(p.id), false, false, p.name, callback)
+  dbus.call(conn_at(p.id), "GetSettings", [], fn(res) saved_read(res, p, token) end)
+end
+
+--- The refusals of a write, in their order, shared with `try_profile`: a save of this connection that is open, a trial of it
+--- that is open (`Canceled`), then the rules of the profile (`Invalid`, with the first fault's text). None when it may go on.
+fn state_refused(p: Profile): Option[Problem]
+  let faults = check_profile(p)
+  if settings_busy() then
+    -- A change of connections (a password's read before its write) would be overwritten by an older read: it goes first.
+    Some(problem(Canceled, "another change of connections is open"))
+  elseif is_saving(p.id) then
+    Some(problem(Canceled, "another save of this connection is open"))
+  elseif trial_of(p.id) then
+    Some(problem(Canceled, "a trial of this connection is open: keep or take it back first"))
+  elseif len(faults) > 0 then
+    Some(problem(Invalid, faults[0].text))
+  else
+    None
+  end
+end
+
+--- The refusals before a write: NetworkManager must be there (`Missing`), a read-only profile is `NotAllowed` with its reason.
+fn save_refused(p: Profile): Option[Problem]
+  if not available() then
+    Some(missing())
+  else
+    match p.access
+      ReadOnly(r) => Some(problem(NotAllowed, r))
+      _ => state_refused(p)
+    end
+  end
+end
+
+--- Writes a profile. In this order, the callback runs once: NetworkManager must be there (`Missing`); a read-only profile is
+--- `NotAllowed` with its reason, and no call is made; a second save of the same connection while one is open is `Canceled`;
+--- a profile that breaks a rule is `Invalid` with the first fault's text; a connection changed meanwhile is `Changed`; a
+--- profile without a change is `Ok`, with no `Update`. Else one `Update` goes to NetworkManager, which writes the profile. A
+--- running connection is not changed: that happens at its next connect.
+pub fn save_profile(p: Profile, callback: fn(Result[(), Problem]) -> ()): ()
+  match save_refused(p)
+    Some(r) => callback(Err(r))
+    None => save_checked(p, callback)
+  end
+end
+
+-- The tests of the write-back: the unknown keys stay, the new fields are written and read back.
+
+fn test_raw(): dbus.Value
+  dbus.Dict("s", "a\{sv}", [
+    (dbus.Str("connection"), dbus.Dict("s", "v", [(dbus.Str("id"), dbus.Variant(dbus.Str("Cable"))),
+      (dbus.Str("type"), dbus.Variant(dbus.Str("802-3-ethernet"))), (dbus.Str("zone"), dbus.Variant(dbus.Str("home")))])),
+    (dbus.Str("802-3-ethernet"), dbus.Dict("s", "v", [(dbus.Str("cloned-mac-address"), dbus.Variant(dbus.Str("aa:bb:cc:dd:ee:ff"))),
+      (dbus.Str("mtu"), dbus.Variant(dbus.UInt32(1400)))]))])
+end
+
+fn written_text(raw: dbus.Value, setting: string, field: string): string
+  text_at(dbus.get(raw, setting), field)
+end
+
+test "the new fields are written and read back, the unknown keys stay and the cloned address is replaced"
+  let p = profile_of("/x", test_raw(), MayChange)
+  assert(show(p.hardware) == show(Some(Address("aa:bb:cc:dd:ee:ff"))))
+  assert(p.autoconnect and p.priority == 0 and show(p.metered) == show(Guess) and show(p.proxy) == show(NoProxy))
+  let q = {p with name = "Office", autoconnect = false, priority = -5, metered = Yes, hardware = Some(Random),
+    proxy = Script("http://wpad.example/x.pac")}
+  let out = updated_settings(test_raw(), q)
+  let r = profile_of("/x", out, MayChange)
+  assert(r.name == "Office" and not r.autoconnect and r.priority == -5 and show(r.metered) == show(Yes))
+  assert(show(r.hardware) == show(Some(Random)) and show(r.proxy) == show(Script("http://wpad.example/x.pac")))
+  assert(written_text(out, "connection", "zone") == "home")
+  assert(written_text(out, "802-3-ethernet", "cloned-mac-address") == "")
+  assert(written_text(out, "802-3-ethernet", "assigned-mac-address") == "random")
+  assert(written_text(out, "proxy", "pac-url") == "http://wpad.example/x.pac")
+end
+
+fn stored_metered(raw: dbus.Value): int
+  option.unwrap_or(option.and_then(option.and_then(dbus.get(raw, "connection"), fn(c) dbus.get(c, "metered") end), dbus.as_int), 0)
+end
+
+fn with_stored_metered(n: int): dbus.Value
+  dbus.Dict("s", "a\{sv}", [
+    (dbus.Str("connection"), dbus.Dict("s", "v", [(dbus.Str("id"), dbus.Variant(dbus.Str("Cable"))),
+      (dbus.Str("metered"), dbus.Variant(dbus.Int32(n)))]))])
+end
+
+test "a guess keeps NetworkManager's other guesses, 3 and 4, and drops a stored yes or no"
+  let p = profile_of("/x", with_stored_metered(3), MayChange)
+  assert(show(p.metered) == show(Guess))
+  assert(stored_metered(updated_settings(with_stored_metered(3), {p with name = "Office"})) == 3)
+  assert(stored_metered(updated_settings(with_stored_metered(4), {p with name = "Office"})) == 4)
+  assert(stored_metered(updated_settings(with_stored_metered(3), {p with metered = Yes})) == 1)
+  let yes = profile_of("/x", with_stored_metered(1), MayChange)
+  assert(show(yes.metered) == show(Yes))
+  assert(stored_metered(updated_settings(with_stored_metered(1), {yes with metered = Guess})) == 0)
+end
+
+test "the defaults are written by dropping the keys, and a proxy that ends empty is dropped"
+  let p = profile_of("/x", test_raw(), MayChange)
+  let q = {p with autoconnect = false, priority = 0}
+  let back = profile_of("/x", updated_settings(updated_settings(test_raw(), q), {q with autoconnect = true, hardware = Some(Default)}), MayChange)
+  assert(back.autoconnect and back.priority == 0 and show(back.hardware) == show(Some(Default)))
+  let none = dbus.get(updated_settings(test_raw(), {p with proxy = Discover}), "proxy")
+  assert(option.is_some(none))
+  let off = updated_settings(updated_settings(test_raw(), {p with proxy = Discover}), {p with proxy = NoProxy})
+  assert(option.is_none(dbus.get(off, "proxy")))
+end
+
+test "an other proxy and an other hardware text are kept as they are"
+  let raw = dbus.Dict("s", "a\{sv}", [(dbus.Str("proxy"), dbus.Dict("s", "v", [(dbus.Str("method"), dbus.Variant(dbus.Int32(1))),
+    (dbus.Str("pac-script"), dbus.Variant(dbus.Str("function FindProxyForURL(url, host)")))]))])
+  let p = profile_of("/x", raw, MayChange)
+  assert(show(p.proxy) == show(OtherProxy))
+  let out = updated_settings(raw, p)
+  assert(written_text(out, "proxy", "pac-script") == "function FindProxyForURL(url, host)")
+end

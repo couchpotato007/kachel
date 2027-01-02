@@ -1,0 +1,387 @@
+import "kachel/clipboard"
+import "kachel/niri"
+import "std/array"
+import "std/color"
+import "std/option"
+import "std/str"
+import "theme"
+
+-- The clipboard history of the example bar (#293, ADR 0115): a panel over the copies of `kachel/clipboard`, newest first,
+-- with a search field over them. `kachel call clipboard toggle` opens and closes it (a niri binding, see
+-- `docs/guides/clipboard.md`). Enter or a click puts the chosen entry on the clipboard and closes; Ctrl+D deletes the chosen
+-- entry; Ctrl+Shift+D asks, and Enter then deletes all of them.
+-- The history is read only while the panel is open: `ClipHistory` is the one place that calls `clipboard.entries()`.
+-- The bar records what is copied while it runs: taking out this file, its mount in `bar.kl` and its call in `main.kl` ends it.
+
+-- The width of the panel, the most rows that are seen at once, the height of a text row and of a picture row.
+let clip_w = 560
+let clip_rows = 8
+let clip_row_h = 44
+let clip_picture_h = 72
+
+-- The chars of a text that a row shows at most; a longer first line is cut there with an ellipsis.
+let clip_cut = 80
+
+-- Whether the history is open, and on which output.
+pub state clip_open: Option[string] = None
+
+--- Whether the history is open on `output`.
+pub fn clip_on(output: string): bool
+  option.unwrap_or(option.map(clip_open, fn(o) o == output end), false)
+end
+
+--- Opens the history on the focused output, closes it when it is open. The launcher closes when it opens.
+pub fn clip_toggle()
+  match clip_open
+    Some(_) => clip_close()
+    None => clip_show(option.unwrap_or(option.or_else(focused, fn() option.map(array.first(niri.outputs), fn(o) o.name end) end), ""))
+  end
+end
+
+fn clip_show(output: string)
+  if output != "" then
+    launching = None
+    clip_open = Some(output)
+  end
+end
+
+fn clip_close()
+  clip_open = None
+end
+
+-- What Enter does: it deletes all entries when that was asked, else it puts the entry `id` on the clipboard and closes.
+fn clip_enter(asked: bool, id: int)
+  if asked then
+    clipboard.clear()
+  else if id >= 0 then
+    clipboard.put(id)
+    clip_close()
+  end end
+end
+
+--- The words of a query: split at white space, case folded.
+pub fn clip_words(query: string): [string]
+  let spaced = str.replace(str.replace(str.lower(query), "\t", " "), "\n", " ")
+  array.filter(str.split(spaced, " "), fn(w) w != "" end)
+end
+
+--- What an entry is searched by: its text, case folded, or for a picture its size as `picture WIDTHxHEIGHT`.
+pub fn clip_haystack(e: clipboard.Entry): string
+  match e.kind
+    clipboard.Text => str.lower(e.text)
+    clipboard.Picture => "picture {e.width}x{e.height}"
+  end
+end
+
+--- Whether every word occurs in the entry.
+pub fn clip_matches(e: clipboard.Entry, words: [string]): bool
+  let hay = clip_haystack(e)
+  array.all(words, fn(w) str.contains(hay, w) end)
+end
+
+--- The entries that match the words, newest first, as they are.
+pub fn clip_filter(all: [clipboard.Entry], words: [string]): [clipboard.Entry]
+  array.filter(all, fn(e) clip_matches(e, words) end)
+end
+
+--- The first line of a text that is not blank, trimmed and cut at `clip_cut` characters; "" for a blank text.
+pub fn clip_first_line(text: string): string
+  let lines = array.filter(array.map(str.lines(text), fn(l) str.trim(l) end), fn(l) l != "" end)
+  clip_cut_at(option.unwrap_or(array.first(lines), ""))
+end
+
+fn clip_cut_at(s: string): string
+  if str.len(s) > clip_cut then "{str.slice(s, 0, clip_cut)}…" else s end
+end
+
+--- The number of lines of a text that are not blank.
+pub fn clip_line_count(text: string): int
+  len(array.filter(str.lines(text), fn(l) str.trim(l) != "" end))
+end
+
+--- The height of a row of an entry of `kind`.
+pub fn clip_height(kind: clipboard.Kind): int
+  match kind
+    clipboard.Picture => clip_picture_h
+    clipboard.Text => clip_row_h
+  end
+end
+
+--- The count of the entries, as the footer says it.
+pub fn clip_count(n: int): string
+  if n == 1 then "1 entry" else "{n} entries" end
+end
+
+--- The index of `id` in `ids`, or 0 when it is not there.
+pub fn clip_index(ids: [int], id: int): int
+  option.unwrap_or(array.index_of(ids, id), 0)
+end
+
+--- The chosen id: `id` when it is in `ids`, else the first one; -1 for an empty list.
+pub fn clip_current(ids: [int], id: int): int
+  if array.contains(ids, id) then id else option.unwrap_or(array.first(ids), -1) end
+end
+
+--- The id `delta` rows away from `id`, kept in the list; -1 for an empty list.
+pub fn clip_moved_id(ids: [int], id: int, delta: int): int
+  if len(ids) == 0 then -1 else ids[moved(clip_index(ids, id), len(ids), delta)] end
+end
+
+--- The id that takes the place of `id` when it is deleted: the row at its place, or the last one at the end; -1 when none is left.
+pub fn clip_after_removal(ids: [int], id: int): int
+  let rest = array.filter(ids, fn(x) x != id end)
+  let i = clip_index(ids, id)
+  if len(rest) == 0 then -1 else if i < len(rest) then rest[i] else rest[len(rest) - 1] end end
+end
+
+--- The preview of a picture entry, typed as the record says.
+fn clip_preview(e: clipboard.Entry): Option[Bytes]
+  e.preview
+end
+
+--- The row of an entry: a text with its first line, or a picture with its preview.
+component ClipLine({entry, chosen, hot, on_press, on_delete, on_hover})
+  Row {
+    id = "clip-{entry.id}", width = pix(clip_w - 24), height = pix(clip_height(entry.kind)), radius = 6px,
+    padding_left = 4px, padding_right = 10px, gap = 10px, align = Center, align_self = Stretch,
+    paint = [Fill(if chosen then theme.colors.hover else theme.colors.card end)] ~ theme.glide,
+    hover = { paint = [Fill(theme.colors.hover)] },
+    in_view = chosen,
+    on_click = on_press,
+    on_hover = on_hover,
+    -- Always there, so that the content does not move when its row is chosen.
+    Box { width = 3px, height = 24px, radius = 2px, paint = [Fill(color.opacity(theme.colors.accent, if chosen then 1.0 else 0.0 end))] },
+    match entry.kind
+      clipboard.Text => Column {
+        min_width = 0px, shrink = 1, grow = 1, gap = 0px, justify = Center,
+        Text {
+          id = "clip-{entry.id}-text", text = if clip_first_line(entry.text) == "" then "(only white space)" else clip_first_line(entry.text) end,
+          size = 14px, color = theme.colors.text ~ theme.glide, min_width = 0px, shrink = 1,
+        },
+        if clip_line_count(entry.text) > 1 then
+          Text { id = "clip-{entry.id}-lines", text = "{clip_line_count(entry.text)} lines", size = 11px, color = theme.colors.quiet ~ theme.glide }
+        end,
+      }
+      clipboard.Picture => Row {
+        min_width = 0px, shrink = 1, grow = 1, gap = 10px, align = Center,
+        if entry.width == 0 then
+          Box {
+            id = "clip-{entry.id}-preview", width = 96px, height = 56px, radius = 6px, justify = Center, align = Center,
+            paint = [Fill(theme.colors.button)] ~ theme.glide,
+            Text { text = "cannot be shown", size = 11px, color = theme.colors.quiet ~ theme.glide },
+          }
+        else
+          match clip_preview(entry)
+            Some(bytes) => Box { id = "clip-{entry.id}-preview", width = 96px, height = 56px, radius = 6px, paint = [Image(bytes, {fit = Contain})] }
+            None => Box { id = "clip-{entry.id}-preview", width = 96px, height = 56px, radius = 6px, paint = [Fill(theme.colors.button)] ~ theme.glide }
+          end
+        end,
+        Column {
+          min_width = 0px, shrink = 1, gap = 0px, justify = Center,
+          Text { text = "Picture", size = 14px, color = theme.colors.text ~ theme.glide },
+          Text { text = "{entry.width} x {entry.height}", size = 12px, color = theme.colors.quiet ~ theme.glide },
+        },
+      }
+    end,
+    if chosen or hot then
+      Text { id = "clip-{entry.id}-delete", text = "x", size = 14px, weight = 700, color = theme.colors.quiet ~ theme.glide, on_click = on_delete }
+    end,
+  }
+end
+
+--- The panel of the history on `output`: the search field, the copies newest first and the footer (see the header).
+component ClipHistory({output})
+  state query = ""
+  state chosen = -1
+  state hot = -1
+  state confirm = false
+  derived all = clipboard.entries()
+  derived words = clip_words(query)
+  derived hits = clip_filter(all, words)
+  derived ids = array.map(hits, fn(e) e.id end)
+  derived cur = clip_current(ids, chosen)
+  Panel {
+    id = "clipboard", position = TopCenter, margin = pix(margin_of(output)), keyboard = Exclusive,
+    on_dismiss = clip_close,
+    opacity = 1.0 ~ Ease(200ms),
+    starting = { opacity = 0.0 }, exiting = { opacity = 0.0 },
+    Column {
+      width = pix(clip_w), gap = 8px, padding = 12px, radius = 8px,
+      paint = [
+        Shadow({x = 0px, y = 8px, blur = 10px, spread = -6px, color = #0000001a}),
+        Gradient(Down, [theme.colors.card, theme.colors.card_end]),
+      ] ~ theme.glide,
+      -- The field takes the text keys and Enter before this handler. Any key but Enter takes the question back; a second
+      -- Ctrl+Shift+D only asks again, since a held key repeats and would answer its own question.
+      on_key = fn(k)
+        let delta = if k.name == "Up" then -1 else if k.name == "Down" then 1 else if k.name == "Page_Up" then -clip_rows else if k.name == "Page_Down" then clip_rows else 0 end end end end
+        if k.name == "Escape" then
+          clip_close()
+          true
+          -- After a click on a button the focus is there and not in the field, whose `on_submit` is the same.
+        else if k.name == "Return" or k.name == "KP_Enter" then
+          let asked = confirm
+          confirm = false
+          clip_enter(asked, cur)
+          true
+        else if k.ctrl and str.lower(k.name) == "d" and k.shift then
+          confirm = len(all) > 0
+          true
+        else if k.ctrl and str.lower(k.name) == "d" then
+          confirm = false
+          -- `cur` follows `chosen` at once, so the entry to delete is read before the choice moves.
+          let target = cur
+          if target >= 0 then
+            chosen = clip_after_removal(ids, target)
+            clipboard.remove(target)
+          end
+          true
+        else if delta != 0 then
+          confirm = false
+          chosen = clip_moved_id(ids, cur, delta)
+          true
+        else
+          confirm = false
+          false
+        end end end end end
+      end,
+      TextField {
+        id = "clipboard-search", autofocus = true, placeholder = "Search the copies",
+        text = query, align_self = Stretch, padding = 8px, radius = 6px,
+        on_change = fn(t)
+          query = t
+          chosen = -1
+          confirm = false
+        end,
+        on_submit = fn(t)
+          let asked = confirm
+          confirm = false
+          clip_enter(asked, cur)
+        end,
+        color = theme.colors.text, cursor_color = theme.colors.accent,
+        selection_color = color.opacity(theme.colors.accent, 0.35),
+        paint = [Fill(theme.colors.button)] ~ theme.glide,
+        focused = { paint = [Fill(color.lighter(theme.colors.button, 0.12))] },
+      },
+      Scroll {
+        id = "clipboard-list", align_self = Stretch, max_height = pix(clip_rows * clip_row_h), min_height = 0px,
+        bar_width = 4px ~ theme.glide, bar_color = theme.colors.accent ~ theme.glide,
+        Column {
+          align_self = Stretch, gap = 0px,
+          for e in array.take(hits, listed(len(hits), clip_index(ids, cur))) key e.id do
+            ClipLine {
+              entry = e, chosen = e.id == cur, hot = hot == e.id,
+              on_press = fn()
+                clipboard.put(e.id)
+                clip_close()
+              end,
+              on_delete = fn()
+                confirm = false
+                if e.id == cur then
+                  chosen = clip_after_removal(ids, e.id)
+                end
+                clipboard.remove(e.id)
+              end,
+              on_hover = fn(h)
+                if h then
+                  hot = e.id
+                else
+                  if hot == e.id then
+                    hot = -1
+                  end
+                end
+              end,
+            },
+          end,
+        },
+      },
+      if len(all) == 0 then
+        Text { id = "clipboard-empty", text = "Nothing copied yet.", size = 12px, color = theme.colors.quiet ~ theme.glide }
+      else if len(hits) == 0 then
+        Text { id = "clipboard-none", text = "Nothing matches \"{query}\".", size = 12px, color = theme.colors.quiet ~ theme.glide, min_width = 0px, shrink = 1 }
+      else if listed(len(hits), clip_index(ids, cur)) < len(hits) then
+        Text { id = "clipboard-more", text = "{len(hits) - listed(len(hits), clip_index(ids, cur))} more", size = 12px, color = theme.colors.quiet ~ theme.glide }
+      end end end,
+      Row {
+        align_self = Stretch, gap = 8px, align = Center,
+        Text {
+          id = "clipboard-footer", min_width = 0px, shrink = 1, grow = 1, size = 11px,
+          text = if confirm then "Press Enter to delete all {clip_count(len(all))}" else "{clip_count(len(all))} · Enter copy · Ctrl+D delete · Ctrl+Shift+D delete all" end,
+          color = if confirm then theme.colors.urgent else theme.colors.quiet end ~ theme.glide,
+        },
+        Text {
+          id = "clipboard-clear", text = "Delete all", size = 11px, color = theme.colors.quiet ~ theme.glide,
+          on_click = fn()
+            if confirm then
+              clipboard.clear()
+              confirm = false
+            else
+              confirm = len(all) > 0
+            end
+          end,
+        },
+      },
+    },
+  }
+end
+
+test "the words of a query are split at white space and case folded"
+  assert(clip_words("  Hello   WORLD ") == ["hello", "world"])
+  assert(clip_words("") == [])
+  assert(clip_words("a\tb\nc") == ["a", "b", "c"])
+end
+
+test "an entry matches when every word occurs in its text, and a picture by its size"
+  let words = clip_words("bar  FOO")
+  assert(clip_matches(text_entry(1, "a foo and a bar"), words))
+  assert(not clip_matches(text_entry(2, "a foo only"), words))
+  assert(clip_matches(picture_entry(3, 96, 12), clip_words("picture 96x12")))
+  assert(clip_matches(picture_entry(3, 96, 12), clip_words("PICTURE")))
+  assert(not clip_matches(picture_entry(3, 96, 12), clip_words("text")))
+  assert(clip_matches(text_entry(4, "anything"), []))
+end
+
+test "a text row shows its first line that is not blank, trimmed"
+  assert(clip_first_line("\n   \n  first  \nsecond") == "first")
+  assert(clip_first_line("   \t  ") == "")
+  assert(clip_line_count("one\n\n  \ntwo\nthree") == 3)
+  assert(clip_line_count("single") == 1)
+end
+
+test "a long first line is cut at 80 characters with an ellipsis"
+  let long = clip_first_line(long_text(100))
+  assert(str.len(long) == 81)
+  assert(str.slice(long, 80, 81) == "…")
+end
+
+test "the chosen entry is kept by its id, the first one is chosen when it is not there"
+  assert(clip_current([5, 4, 3], 4) == 4)
+  assert(clip_current([5, 4, 3], 9) == 5)
+  assert(clip_current([], 9) == -1)
+end
+
+test "the choice moves by rows and stays at the ends"
+  assert(clip_moved_id([5, 4, 3], 5, 1) == 4)
+  assert(clip_moved_id([5, 4, 3], 3, 1) == 3)
+  assert(clip_moved_id([5, 4, 3], 4, -8) == 5)
+  assert(clip_moved_id([], 4, 1) == -1)
+end
+
+test "after a deletion the row at the same place is chosen, the last one at the end"
+  assert(clip_after_removal([5, 4, 3], 4) == 3)
+  assert(clip_after_removal([5, 4, 3], 3) == 4)
+  assert(clip_after_removal([5, 4, 3], 5) == 4)
+  assert(clip_after_removal([5], 5) == -1)
+end
+
+fn text_entry(id: int, text: string): clipboard.Entry
+  { id = id, kind = clipboard.Text, size = str.len(text), text = text, width = 0, height = 0, preview = None }
+end
+
+fn picture_entry(id: int, w: int, h: int): clipboard.Entry
+  { id = id, kind = clipboard.Picture, size = 1, text = "", width = w, height = h, preview = None }
+end
+
+fn long_text(n: int): string
+  if n == 0 then "" else "ä{long_text(n - 1)}" end
+end

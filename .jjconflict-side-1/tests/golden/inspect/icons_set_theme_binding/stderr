@@ -1,0 +1,5 @@
+panic[E0510]: state `chosen` is written in a binding or derived value, computed at 13:67
+  at kachel/icons.set_theme (kachel/icons/icons.kl:48:3)
+  at writer (main.kl:8:3)
+  at <closure> (main.kl:13:96)
+  at main (main.kl:13:67)

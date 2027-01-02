@@ -1,0 +1,7 @@
+pub fn main()
+  var xs = [1, 2, 3]
+  xs[1] = 5
+  print(xs)
+  xs[3] = 9
+  print(xs)
+end

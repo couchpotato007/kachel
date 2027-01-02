@@ -1,0 +1,7 @@
+prop padding: Length
+prop padding_x: Length
+prop padding_y: Length
+prop padding_top: Length
+prop padding_right: Length
+prop padding_bottom: Length
+prop padding_left: Length

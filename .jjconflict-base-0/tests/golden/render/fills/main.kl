@@ -1,0 +1,42 @@
+-- Fills: a paint on containers and on a Text, a stack of two paints, a stack from a function, and the radius of a box.
+-- Each section is one placed child of the root, so no section moves another. Boxes have fixed sizes.
+import "kachel/palette" as p
+
+-- A paint stack shared by function: the function returns the [Paint] that the element takes.
+fn face(c: Color): [Paint]
+  [Fill(c)]
+end
+
+component Fills()
+  Box {
+    width = 640px, height = 260px,
+
+    -- Paints on every element: the Column, the Row and the Column inside it, and the Texts. A Text is painted in its box.
+    Column { id = "nest", place = TopLeft, x = 0px, y = 0px, padding = 4px, paint = [Fill(p.red_500)],
+      Row { id = "nest_row", padding = 4px, paint = [Fill(p.blue_500)],
+        Text { id = "nest_text_row", text = "row", color = p.white, paint = [Fill(p.green_500)] },
+      },
+      Column { id = "nest_col", padding = 4px, paint = [Fill(p.amber_500)],
+        Text { id = "nest_text_col", text = "column", color = p.white, paint = [Fill(p.slate_900)] },
+      },
+    },
+
+    -- A stack of two fills: the second one is half transparent, so the blue under it shows through.
+    Box { id = "stack", place = TopLeft, x = 300px, y = 0px, width = 120px, height = 30px,
+      paint = [Fill(#0000ffff), Fill(#ff000080)] },
+
+    -- A stack that a function returns.
+    Box { id = "stack_fn", place = TopLeft, x = 300px, y = 40px, width = 120px, height = 30px,
+      paint = face(#00aa00ff) },
+
+    -- The radius: a box keeps the radius as written, also when it is larger than the box (the pill).
+    Row { id = "radius", place = TopLeft, x = 0px, y = 150px, gap = 8px, align = Center, padding = 8px, paint = [Fill(p.slate_900)],
+      Box { id = "rad_2", width = 40px, height = 40px, radius = 2px, paint = [Fill(p.sky_400)] },
+      Box { id = "rad_8", width = 40px, height = 40px, radius = 8px, paint = [Fill(p.sky_400)] },
+      Box { id = "rad_32", width = 40px, height = 40px, radius = 32px, paint = [Fill(p.sky_400)] },
+      Box { id = "rad_pill", width = 80px, height = 40px, radius = 9999px, paint = [Fill(p.red_500)] },
+      Box { id = "rad_circle", width = 40px, height = 40px, radius = 9999px, paint = [Fill(p.green_500)] },
+      Box { id = "rad_5", width = 40px, height = 40px, radius = 5px, paint = [Fill(p.amber_500)] },
+    },
+  }
+end

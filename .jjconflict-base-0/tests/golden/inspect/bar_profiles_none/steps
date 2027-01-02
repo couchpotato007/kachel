@@ -1,0 +1,7 @@
+# No arrangement was ever confirmed.
+a_wait: advance 5000ms
+a_niri: inspect --socket {socket} --json fake.log service=niri
+# b: DP-2 is plugged in at 10 s, and is off.
+b_wait: advance 10000ms
+b_niri: inspect --socket {socket} --json fake.log service=niri
+b_files: inspect --socket {socket} --json fake.log service=fs

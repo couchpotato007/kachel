@@ -1,0 +1,45 @@
+# The bar of DP-1 holds the buttons and the monitors; the bar of DP-2 has no buttons. Every call is a click, then
+# 1100 ms (the monitors are read 100 ms and 1 s after the last change), then the tree.
+start: inspect --socket {socket} --json tree
+click_a1: inspect --socket {socket} click surface=bar-DP-1 node=0/0/3
+wait_a1: advance 1100ms
+tree_a1: inspect --socket {socket} --json tree
+click_a2: inspect --socket {socket} click surface=bar-DP-1 node=0/0/4
+wait_a2: advance 1100ms
+tree_a2: inspect --socket {socket} --json tree
+click_b1: inspect --socket {socket} click surface=bar-DP-1 node=0/0/5
+wait_b1: advance 1100ms
+tree_b1: inspect --socket {socket} --json tree
+click_b2: inspect --socket {socket} click surface=bar-DP-1 node=0/0/6
+wait_b2: advance 1100ms
+tree_b2: inspect --socket {socket} --json tree
+click_c1: inspect --socket {socket} click surface=bar-DP-1 node=0/0/7
+wait_c1: advance 1100ms
+tree_c1: inspect --socket {socket} --json tree
+click_c2: inspect --socket {socket} click surface=bar-DP-1 node=0/0/8
+wait_c2: advance 1100ms
+tree_c2: inspect --socket {socket} --json tree
+click_c3: inspect --socket {socket} click surface=bar-DP-1 node=0/0/9
+wait_c3: advance 1100ms
+tree_c3: inspect --socket {socket} --json tree
+click_d1: inspect --socket {socket} click surface=bar-DP-1 node=0/0/10
+wait_d1: advance 1100ms
+tree_d1: inspect --socket {socket} --json tree
+click_d2: inspect --socket {socket} click surface=bar-DP-1 node=0/0/11
+wait_d2: advance 1100ms
+tree_d2: inspect --socket {socket} --json tree
+click_e1: inspect --socket {socket} click surface=bar-DP-1 node=0/0/12
+wait_e1: advance 1100ms
+tree_e1: inspect --socket {socket} --json tree
+click_e2: inspect --socket {socket} click surface=bar-DP-1 node=0/0/13
+wait_e2: advance 1100ms
+tree_e2: inspect --socket {socket} --json tree
+click_f: inspect --socket {socket} click surface=bar-DP-1 node=0/0/14
+wait_f: advance 1100ms
+tree_f: inspect --socket {socket} --json tree
+click_g1: inspect --socket {socket} click surface=bar-DP-1 node=0/0/15
+wait_g1: advance 1100ms
+tree_g1: inspect --socket {socket} --json tree
+click_g2: inspect --socket {socket} click surface=bar-DP-1 node=0/0/16
+wait_g2: advance 1100ms
+tree_g2: inspect --socket {socket} --json tree

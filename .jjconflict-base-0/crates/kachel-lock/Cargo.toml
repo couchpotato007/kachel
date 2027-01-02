@@ -1,0 +1,10 @@
+[package]
+name = "kachel-lock"
+version = "0.1.0"
+edition = "2021"
+
+# The password check of the session lock (ADR 0117, #307). It depends on no other kachel crate. libpam is opened at the first
+# check (libloading), so a shell that never locks does not load it.
+[dependencies]
+libc = "0.2"
+libloading = "0.8"

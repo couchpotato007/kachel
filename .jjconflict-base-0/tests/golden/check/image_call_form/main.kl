@@ -1,0 +1,44 @@
+-- E0339: `Image` takes a path and an optional record literal, and that record is written in the call.
+-- E0332: an option that `Image` does not have. E0329: a negative `slice`.
+component Arity()
+  Box { paint = [Image("ok.png", {slice = 1px}, 2px)] }
+end
+
+component Unknown()
+  Box { paint = [Image("ok.png", {sice = 1px})] }
+end
+
+component Negative()
+  Box { paint = [Image("ok.png", {slice = -1px})] }
+end
+
+let options = {slice = 1px}
+
+component NotLiteral()
+  Box { paint = [Image("ok.png", options)] }
+end
+
+-- A picture from pixels (M13, ADR 0106): `Image` takes the `Bytes` that `icons.pixels` made as well as a path. An
+-- argument without an annotation takes the type of its first use, here `string`, so a `Bytes` for it is a clash.
+-- `Pixels` is never written: the variant is E0339, written or not called.
+import "kachel/icons"
+
+fn picture(data)
+  Image(data, {fit = Cover})
+end
+
+fn pixel_paint(data: Bytes): Paint
+  picture(data)
+end
+
+fn pixel_direct(data: Bytes): Paint
+  Pixels(data, {slice = 1px})
+end
+
+fn pixel_bare(data: Bytes): Paint
+  Pixels
+end
+
+fn number_path(): Paint
+  Image(1)
+end

@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# The look page changes the shell at once: floating puts the panels of the bar a gap under it, and a preset sets the look as
+# a whole, the four values of its record; a value changed after a preset says "changed from" its name.
+source "$(dirname "$0")/lib.sh"
+
+settings_start
+settings_call settings open look >/dev/null 2>&1
+insp wait >/dev/null
+W=$(settings_window)
+
+# The title of the calendar stands on the bottom line of its frame: its painted height tells where the frame is.
+title_y() {
+  insp --json tree surface="$1" | sed 's/{"type":/\n/g' | grep -F '"text":"calendar"' | head -1 \
+    | grep -o '"painted":{[^}]*}' | sed -E 's/.*"y":([-0-9.]+).*/\1/'
+}
+
+# A panel of the bar is attached at the start, and its bottom line lies 8 px lower when the panels float.
+insp click surface=bar-DP-1 node=#clock-pill >/dev/null
+insp wait >/dev/null
+s1=$(stage_of DP-1)
+attached_y=$(title_y "$s1")
+expect_in "the calendar is open" "$(insp find surface="$s1" text=calendar)" "calendar"
+insp click surface=bar-DP-1 node=#clock-pill >/dev/null
+insp wait >/dev/null
+
+insp key surface="$W" key=Return >/dev/null; insp wait >/dev/null
+insp key surface="$W" key=Return >/dev/null; insp wait >/dev/null
+expect_text "Enter turns the floating setting to floating" "$W" "floating"
+insp click surface=bar-DP-1 node=#clock-pill >/dev/null
+insp wait >/dev/null
+s1=$(stage_of DP-1)
+expect_text "the calendar is still on the stage" "$s1" "january 2027"
+expect_num "floating, the frame lies 8 px lower than attached" "$(title_y "$s1")" "$(awk -v a="$attached_y" 'BEGIN { print a + 8 }')"
+insp click surface=bar-DP-1 node=#clock-pill >/dev/null
+insp wait >/dev/null
+
+# The presets: Enter on the preset row steps to the next one; sharp is square and compact.
+insp key surface="$W" key=Down >/dev/null; insp wait >/dev/null
+insp key surface="$W" key=Down >/dev/null; insp wait >/dev/null
+insp key surface="$W" key=Down >/dev/null; insp wait >/dev/null
+insp key surface="$W" key=Down >/dev/null; insp wait >/dev/null
+insp key surface="$W" key=Return >/dev/null; insp wait >/dev/null
+expect_text "the sharp preset sets the corners to 0" "$W" "0 px"
+expect_text "and the density to compact" "$W" "compact"
+expect_text "the preset row names the preset" "$W" "sharp"
+expect_in "the file holds the preset's values" "$(cat "$XDG_CONFIG_HOME/kachel/settings.json")" '"density": "compact"'
+expect_eq "the sharp preset keeps no glow, which is the default" "$(value_of theme glow)" '0'
+expect_eq "the sharp preset turns CRT decoration off" "$(value_of theme crt)" 'false'
+# Density scales the sizes of the rows, gaps and paddings alike: a compact row is 0.8 of a normal one (32 px, so 25.6 px,
+# which the layout takes as whole pixels: 26 px).
+expect_in "the compact density makes the rows 0.8 of the normal height" \
+  "$(bounds_of "$W" settings-rows-0 | awk '{ printf "%.1f", $4 }')" "26.0"
+
+insp key surface="$W" key=Up >/dev/null; insp wait >/dev/null
+insp key surface="$W" key=Up >/dev/null; insp wait >/dev/null
+insp key surface="$W" key=Up >/dev/null; insp wait >/dev/null
+insp key surface="$W" key=Right >/dev/null; insp wait >/dev/null
+expect_text "a value changed after a preset says changed from it" "$W" "changed from sharp"
+
+# The font: Right turns the font to the bundled DejaVu Sans, and the font size steps the text by one pixel at a time. Both
+# are written to the file and change the whole shell, as the size of the text of the window shows.
+insp key surface="$W" key=Down >/dev/null; insp wait >/dev/null
+insp key surface="$W" key=Down >/dev/null; insp wait >/dev/null
+insp key surface="$W" key=Down >/dev/null; insp wait >/dev/null
+insp key surface="$W" key=Down >/dev/null; insp wait >/dev/null
+insp key surface="$W" key=Right >/dev/null; insp wait >/dev/null
+expect_text "the font row turns to the DejaVu Sans" "$W" "DejaVu Sans"
+expect_in "the font is written to the file" "$(cat "$XDG_CONFIG_HOME/kachel/settings.json")" '"font": "DejaVu Sans"'
+insp key surface="$W" key=Down >/dev/null; insp wait >/dev/null
+insp key surface="$W" key=Right >/dev/null; insp wait >/dev/null
+expect_text "the font size steps up to 14 px" "$W" "14 px"
+expect_in "the font size is written to the file" "$(cat "$XDG_CONFIG_HOME/kachel/settings.json")" '"font_size": 14'
+
+stop_shell
+
+# After a restart the preset row goes on from the preset that the look has, not from the first one.
+printf '{"look": {"corners": 0, "density": "compact"}}' > "$TMP/config/kachel/settings.json"
+settings_start
+settings_call settings open look >/dev/null 2>&1; insp wait >/dev/null
+W=$(settings_window)
+insp key surface="$W" key=Return >/dev/null; insp wait >/dev/null
+for i in 1 2 3 4; do insp key surface="$W" key=Down >/dev/null; insp wait >/dev/null; done
+insp key surface="$W" key=Return >/dev/null; insp wait >/dev/null
+expect_in "the preset after sharp is float" "$(cat "$TMP/config/kachel/settings.json")" '"corners": 20'
+
+finish "the look page changes the shell"

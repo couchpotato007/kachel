@@ -1,0 +1,5 @@
+effect_only.wgsl:5:4: error[E0340]: no `paint` function; `effect` is for effects
+both.wgsl:9:4: error[E0340]: a shader file has either `paint` or `effect`, not both
+paint_only.wgsl:6:4: error[E0340]: no `effect` function; `paint` is for paints
+both.wgsl:5:4: error[E0340]: a shader file has either `effect` or `paint`, not both
+reads_content.wgsl:6:12: error[E0340]: `content` is read by an effect; a paint has no content

@@ -1,0 +1,5 @@
+import "geo/shapes"
+
+pub fn main()
+  print(area(3))
+end

@@ -1,0 +1,2 @@
+main.kl:4:15: error[E0346]: a string cannot run on the GPU
+  label at main.kl:13:18: this `Shader` runs `gloss` on the GPU

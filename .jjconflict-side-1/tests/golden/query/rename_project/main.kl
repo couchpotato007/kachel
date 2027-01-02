@@ -1,0 +1,23 @@
+import "geo"
+
+let limit = 10
+
+component Card({title, size = 2}: {title: string, size: int})
+  let text = "{title}: {geo.area(size)}"
+  Text { text }
+end
+
+component Page({title}: {title: string})
+  Row {
+    Card { title },
+    Card { title = "b", size = limit },
+  }
+end
+
+fn clamped(width: int): int
+  if width > limit then limit else width end
+end
+
+fn wide(box: {width: int}): bool
+  clamped(box.width) == limit
+end

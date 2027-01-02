@@ -1,0 +1,125 @@
+-- Made by `kachel dbus --serve` from the interface org.kde.StatusNotifierWatcher. Make it again instead of editing it.
+
+import "kachel/dbus"
+import "std/array"
+
+--- The interface org.kde.StatusNotifierWatcher of D-Bus services, served by the shell.
+
+--- The handlers of the methods of the interface org.kde.StatusNotifierWatcher: each gets the sender of the call first,
+--- then the arguments, and returns the values of the answer, or an error.
+pub type Handlers = {
+  --- The method `RegisterStatusNotifierItem` takes `service` (`s`) and answers with no value. The handler gets the
+  --- sender of the call first.
+  register_status_notifier_item: fn(string, string) -> Result[(), dbus.Error],
+  --- The method `RegisterStatusNotifierHost` takes `service` (`s`) and answers with no value. The handler gets the
+  --- sender of the call first.
+  register_status_notifier_host: fn(string, string) -> Result[(), dbus.Error]
+}
+
+--- The first values of the readable properties of the interface; a write-only one is not served.
+pub type Properties = {
+  --- The value of the property `RegisteredStatusNotifierItems` (`as`) that the object serves first.
+  registered_status_notifier_items: [string],
+  --- The value of the property `IsStatusNotifierHostRegistered` (`b`) that the object serves first.
+  is_status_notifier_host_registered: bool,
+  --- The value of the property `ProtocolVersion` (`i`) that the object serves first.
+  protocol_version: int
+}
+
+--- An action: serves the interface org.kde.StatusNotifierWatcher at `path`, so that other programs can call its
+--- methods, read its properties and receive its signals. Call it in main, as `own`. Not allowed in a binding or
+--- `derived` value (E0510).
+pub fn serve(path: string, handlers: Handlers, properties: Properties): ()
+  dbus.serve(path, {
+    name = "org.kde.StatusNotifierWatcher",
+    methods = [
+      {name = "RegisterStatusNotifierItem", takes = [("service", "s")], gives = [],
+        handle = fn(c) handle_register_status_notifier_item(handlers.register_status_notifier_item, c) end},
+      {name = "RegisterStatusNotifierHost", takes = [("service", "s")], gives = [],
+        handle = fn(c) handle_register_status_notifier_host(handlers.register_status_notifier_host, c) end}
+    ],
+    properties = [
+      {name = "RegisteredStatusNotifierItems", value = write_as(properties.registered_status_notifier_items)},
+      {name = "IsStatusNotifierHostRegistered", value = dbus.Bool(properties.is_status_notifier_host_registered)},
+      {name = "ProtocolVersion", value = dbus.Int32(properties.protocol_version)}
+    ],
+    signals = [
+      {name = "StatusNotifierItemRegistered", args = [("service", "s")]},
+      {name = "StatusNotifierItemUnregistered", args = [("service", "s")]},
+      {name = "StatusNotifierHostRegistered", args = []}
+    ]
+  })
+end
+
+--- An action: sets the property `RegisteredStatusNotifierItems` (`as`) of the object at `path`; a new value is sent as
+--- `PropertiesChanged`. Not allowed in a binding or `derived` value (E0510).
+pub fn set_registered_status_notifier_items(path: string, value: [string]): ()
+  dbus.set_property(path, "org.kde.StatusNotifierWatcher", "RegisteredStatusNotifierItems", write_as(value))
+end
+
+--- An action: sets the property `IsStatusNotifierHostRegistered` (`b`) of the object at `path`; a new value is sent as
+--- `PropertiesChanged`. Not allowed in a binding or `derived` value (E0510).
+pub fn set_is_status_notifier_host_registered(path: string, value: bool): ()
+  dbus.set_property(path, "org.kde.StatusNotifierWatcher", "IsStatusNotifierHostRegistered", dbus.Bool(value))
+end
+
+--- An action: sets the property `ProtocolVersion` (`i`) of the object at `path`; a new value is sent as
+--- `PropertiesChanged`. Not allowed in a binding or `derived` value (E0510).
+pub fn set_protocol_version(path: string, value: int): ()
+  dbus.set_property(path, "org.kde.StatusNotifierWatcher", "ProtocolVersion", dbus.Int32(value))
+end
+
+--- An action: sends the signal `StatusNotifierItemRegistered` of the object at `path`. Not allowed in a binding or
+--- `derived` value (E0510).
+pub fn emit_status_notifier_item_registered(path: string, service: string): ()
+  dbus.emit(path, "org.kde.StatusNotifierWatcher", "StatusNotifierItemRegistered", [dbus.Str(service)])
+end
+
+--- An action: sends the signal `StatusNotifierItemUnregistered` of the object at `path`. Not allowed in a binding or
+--- `derived` value (E0510).
+pub fn emit_status_notifier_item_unregistered(path: string, service: string): ()
+  dbus.emit(path, "org.kde.StatusNotifierWatcher", "StatusNotifierItemUnregistered", [dbus.Str(service)])
+end
+
+--- An action: sends the signal `StatusNotifierHostRegistered` of the object at `path`. Not allowed in a binding or
+--- `derived` value (E0510).
+pub fn emit_status_notifier_host_registered(path: string): ()
+  dbus.emit(path, "org.kde.StatusNotifierWatcher", "StatusNotifierHostRegistered", [])
+end
+
+fn handle_register_status_notifier_host(handler: fn(string, string) -> Result[(), dbus.Error],
+  c: dbus.Call): Result[[dbus.Value], dbus.Error]
+  match read_out_s(c.args)
+    Some(a0) => match handler(c.sender, a0)
+      Ok(_) => Ok([])
+      Err(e) => Err(e)
+    end
+    None => Err({name = "org.freedesktop.DBus.Error.InvalidArgs",
+      message = "the arguments do not have the types of the description"})
+  end
+end
+
+fn handle_register_status_notifier_item(handler: fn(string, string) -> Result[(), dbus.Error],
+  c: dbus.Call): Result[[dbus.Value], dbus.Error]
+  match read_out_s(c.args)
+    Some(a0) => match handler(c.sender, a0)
+      Ok(_) => Ok([])
+      Err(e) => Err(e)
+    end
+    None => Err({name = "org.freedesktop.DBus.Error.InvalidArgs",
+      message = "the arguments do not have the types of the description"})
+  end
+end
+
+fn read_out_s(values: [dbus.Value]): Option[string]
+  if len(values) != 1 then
+    None
+  else
+    let v0 = try dbus.as_string(values[0])
+    Some(v0)
+  end
+end
+
+fn write_as(xs: [string]): dbus.Value
+  dbus.Array("s", array.map(xs, fn(x) dbus.Str(x) end))
+end

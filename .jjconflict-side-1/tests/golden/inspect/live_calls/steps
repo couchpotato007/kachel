@@ -1,0 +1,26 @@
+# The bar holds the whole scene. Each section is a row with an id; a check reads the row's first child.
+start: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+tally_click: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#tally
+pad_click: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#pad_count
+clicks_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=#count_fn
+# Each click on `press` computes `chosen` again, with the same functions.
+press_click: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#press
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=#press
+picks_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# The flag changes at 100 ms, which no call of a section reads: the tally keeps its count.
+advance 150ms
+flag_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# The arguments change at 400 ms: the calls are made again; the component whose argument changed starts at 0, and the one
+# whose element is an argument keeps its count.
+advance 300ms
+one_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+press_again: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#press
+late_click: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#late
+press_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# The surface root changes branch at 700 ms: its sections are made anew.
+advance 400ms
+wide_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# The timer of the `Late` that was clicked runs at 950 ms: that component is gone since 700 ms.
+advance 200ms
+late_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1

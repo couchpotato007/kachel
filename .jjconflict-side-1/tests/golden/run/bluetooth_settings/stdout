@@ -1,0 +1,26 @@
+adapter Desk on true visible false
+name ok
+name ok
+name err Refused no such adapter
+visible ok
+visible ok
+visible ok
+visible ok
+visible err Refused no time given
+visible err Refused no time given
+visible err Refused no such adapter
+visible err Refused Bluetooth is off
+adapter Desk on true visible false
+visible ok
+adapter Desk on true visible true
+visible ok
+rename ok
+trust false ok
+block true ok
+block false ok
+connect err Blocked the device is blocked
+pair err Blocked the device is blocked
+trust true err Refused no such device
+rename err Refused no such device
+device Keys keyboard 00:11:22:33:44:55 trusted false blocked false -60 dBm
+device Phone phone 66:77:88:99:AA:BB trusted false blocked true no signal

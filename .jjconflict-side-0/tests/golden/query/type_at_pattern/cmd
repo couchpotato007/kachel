@@ -1,0 +1,1 @@
+query type-at --json --root ../project ../project/main.kl:6:8

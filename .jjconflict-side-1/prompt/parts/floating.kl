@@ -1,0 +1,37 @@
+--- A floating surface: a frame of its own on a surface of its own, with a gap to the bar, in one of three places. The
+--- launcher, the dialogs and the toasts are built on it. It comes in with a fade, a scale and a slide from above, and goes
+--- out with a fade, and it takes the keyboard as its `keyboard` mode says.
+
+import "theme"
+
+--- The places of a floating surface: `Under` is the centre under the bar, `Centre` the centre of the output, and
+--- `Corner` the bottom right. `Under` keeps the gap to the bar, and `Corner` the gap to the edges of the output.
+pub enum Spot
+  Under
+  Centre
+  Corner
+end
+
+--- `id` names the surface for `find`; `title` is the text at the top left of its frame; `spot` is its place; `keyboard`
+--- is how it takes the keys (`Exclusive` while it is open, `OnDemand` after a click); `on_dismiss` runs when it is
+--- dismissed by a press outside it, or by an Escape that nothing takes. `top` moves an `Under` surface down by that much
+--- more, for a bar that covers the top of its output (the bar's height). `body` is its content. `on_key(k)` is the keys of
+--- the surface that nothing in the content takes (the keys of a panel's root, as `Panel` has them).
+pub component Floating({id, title, spot = Centre, keyboard = OnDemand, on_dismiss = fn() end, on_key = fn(k) false end, top = 0px, body})
+  Panel {
+    id = id,
+    position = if spot == Under then (if theme.bar_bottom then BottomCenter else TopCenter end) else if spot == Corner then BottomRight else Middle end end,
+    margin = if spot == Corner then theme.sizes.float_edge else theme.sizes.float_gap + top end,
+    keyboard = keyboard,
+    on_dismiss = on_dismiss,
+    on_key = on_key,
+    padding = theme.sizes.float_edge,
+    starting = {
+      opacity = 0.0 ~ theme.motions.float_fade,
+      scale = theme.float_zoom ~ theme.motions.float_in,
+      translate_y = (if theme.bar_bottom then theme.float_slide else -theme.float_slide end) ~ theme.motions.float_in,
+    },
+    exiting = { opacity = 0.0 ~ theme.motions.float_out },
+    theme.face(Frame { title = title, body = body }),
+  }
+end

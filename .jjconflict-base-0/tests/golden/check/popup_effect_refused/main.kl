@@ -1,0 +1,17 @@
+-- The same wrong effect on a `Panel` and on a `Popup` gives the same codes (ADR 0083, point 9, #195): an argument of
+-- the wrong type and a file that is not there.
+component PanelWrong()
+  Panel { effect = Shader("fx.wgsl", {amount = "high"}, {margin = 4px}) }
+end
+
+component PopupWrong()
+  Popup { effect = Shader("fx.wgsl", {amount = "high"}, {margin = 4px}) }
+end
+
+component PanelMissing()
+  Panel { effect = Shader("missing.wgsl", {amount = 0.3}) }
+end
+
+component PopupMissing()
+  Popup { effect = Shader("missing.wgsl", {amount = 0.3}) }
+end

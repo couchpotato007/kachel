@@ -1,0 +1,8 @@
+[Icon Theme]
+Name=hicolor
+Directories=18x18/apps
+
+[18x18/apps]
+Size=18
+Context=Applications
+Type=Fixed

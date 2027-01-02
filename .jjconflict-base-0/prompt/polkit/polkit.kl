@@ -1,0 +1,140 @@
+--- The administrator questions of polkit on the shell: the agent is started here, the password that is typed lives in
+--- the field and in `typed` until its answer, a wrong answer shakes the field and empties it, and the password is
+--- forgotten at the end of every question. The dialog itself is in `dialog.kl`.
+
+import "kachel/calls"
+import "kachel/polkit" as agent
+import "kachel/shell"
+import "std/time"
+import "theme"
+
+--- The password as it is typed, for the question `typed_for`: a text typed for one question never answers another.
+pub state typed: string = ""
+state typed_for: int = -1
+
+--- The offset of the field while it shakes, moved by the steps of `shake_steps`.
+pub state nudge: Length = 0px
+
+--- Whether the details of the question are open.
+pub state details: bool = false
+
+--- What the last answer or choice refused, in words; "" for none.
+pub state refused: string = ""
+
+--- The steps of a shake, as parts of `theme.sizes.shake`: out, back, smaller, back, and rest.
+let shake_steps: [float] = [1.0, -1.0, 0.5, -0.5, 0.0]
+
+--- The id of the question that is shown, or -1 for none: a change of it is the end of a question or the next one.
+pub fn question_id(): int
+  match agent.question()
+    Some(q) => q.id
+    None => -1
+  end
+end
+
+--- Whether the helper checks an answer now.
+pub fn busy(): bool
+  match agent.question()
+    Some(q) => q.busy
+    None => false
+  end
+end
+
+--- Forgets the typed password and what was open with it.
+fn forget()
+  typed = ""
+  typed_for = -1
+  details = false
+  refused = ""
+end
+
+--- Types `t` for question `id`: the password is kept while the question is shown.
+pub fn type_for(id: int, t: string)
+  typed_for = id
+  typed = t
+end
+
+--- The text typed for question `id`; "" for another question.
+pub fn typed_for_question(id: int): string
+  if typed_for == id then typed else "" end
+end
+
+--- Gives the typed text to the helper for question `id`. It stays in the field while the helper checks it.
+pub fn answer(id: int)
+  refused = match agent.answer(id, typed_for_question(id))
+    Some(p) => p.text
+    None => ""
+  end
+end
+
+--- Asks for the account `i` of question `q` instead: the helper starts again for it, and the typed text is forgotten.
+pub fn choose(q: agent.Question, i: int)
+  forget()
+  refused = match agent.choose(q.id, q.users[i].uid)
+    Some(p) => p.text
+    None => ""
+  end
+end
+
+--- Ends question `id` as refused.
+pub fn refuse()
+  match agent.question()
+    Some(q) => agent.cancel(q.id)
+    None => ()
+  end
+end
+
+--- One step of the shake: the field moves to the step's offset, then the next step starts after `shake_step`.
+fn shake_from(i: int)
+  if i < len(shake_steps) then
+    nudge = px(float(theme.sizes.shake) * shake_steps[i])
+    time.after(theme.shake_step, fn() shake_from(i + 1) end)
+  end
+end
+
+--- A wrong answer: the field is emptied, and it shakes once.
+fn wrong()
+  forget()
+  shake_from(0)
+end
+
+--- Whether the helper has ended a try with an error: the answer was wrong, and the question goes on.
+fn check_wrong(checking: bool)
+  if not checking then
+    match agent.question()
+      Some(q) => if q.error != "" then wrong() end
+      None => ()
+    end
+  end
+end
+
+--- Tells once that another agent of the session holds polkit: this one is not pushed out.
+fn tell(p: Option[agent.Problem])
+  match p
+    Some(pr) => match pr.kind
+      agent.OtherAgent => print("administrator: {pr.text}")
+      _ => ()
+    end
+    None => ()
+  end
+end
+
+--- `kachel call polkit refuse`: refuses the question that is shown.
+fn refuse_call(): Result[(), string]
+  match agent.question()
+    Some(_) => do
+      refuse()
+      Ok(())
+    end
+    None => Err("there is no question")
+  end
+end
+
+--- Starts the agent, and the watches that forget the password at the end of each question. Call it once in `main`.
+pub fn start()
+  agent.start()
+  shell.on_change(fn() question_id() end, fn(_) forget() end)
+  shell.on_change(fn() busy() end, fn(b) check_wrong(b) end)
+  shell.on_change(fn() agent.problem() end, fn(p) tell(p) end)
+  calls.offer("polkit", "refuse", refuse_call)
+end

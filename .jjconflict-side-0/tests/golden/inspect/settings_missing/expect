@@ -1,0 +1,12 @@
+# No file: the defaults are in use, nothing is broken, and nothing has been written.
+step:tree #clock props.text = "24h"
+step:tree #toast props.text = "5"
+step:tree #problem props.text = "good"
+step:tree #last props.text = "none"
+step:log . . = []
+# The change writes the file with the changed field only: "{}" is the file that is missing.
+step:tree_c12 #clock props.text = "12h"
+step:tree_c12 #last props.text = "ok"
+step:log_c12 . . = [{"WriteFile":{"path":"/home/user/.config/demo/settings.json","text":"{\n  \"clock\": \"12h\"\n}\n"}}]
+# Nothing is broken, so replacing does nothing: no write.
+step:log_replace . . = [{"WriteFile":{"path":"/home/user/.config/demo/settings.json","text":"{\n  \"clock\": \"12h\"\n}\n"}}]

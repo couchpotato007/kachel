@@ -1,0 +1,6 @@
+import "std/result"
+
+pub fn main()
+  let bad: Result[int, string] = Err("boom")
+  print(result.unwrap(bad))
+end

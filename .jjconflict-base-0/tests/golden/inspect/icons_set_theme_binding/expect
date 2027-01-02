@@ -1,0 +1,5 @@
+# The bar is an Error node: `set_theme` in the prop is refused with E0510, computed at the write of `chosen` in
+# `set_theme`.
+step:tree . surfaces.bar-HEADLESS-1.root.type = "Error"
+step:tree . surfaces.bar-HEADLESS-1.root.props.code = "E0510"
+step:tree . surfaces.bar-HEADLESS-1.root.props.at = "kachel/icons/icons.kl:48:3"

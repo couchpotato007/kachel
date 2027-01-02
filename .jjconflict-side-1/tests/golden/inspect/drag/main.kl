@@ -1,0 +1,119 @@
+import "kachel/shell"
+import "std/time"
+
+-- The drag (ADR 0096) on one bar, one band of 60 px per behaviour, top to bottom: a box that moves itself with its
+-- drag (band 0), a click and a drag of one box (band 1), a drag released far from its press (band 2), a button in a
+-- row with a drag, and a nested drag (band 3), a drag that leaves the element (band 4), and a drag whose element
+-- removes itself (band 5). The log of the handlers is at the bottom, below every band. Each handler appends its
+-- phase, its way and its press place to `log`.
+component Bar({output})
+  state at = 0px
+  state shown = true
+  state log = ""
+  state popup = true
+  state gap = 10px
+  Column { align = Stretch,
+    -- Band 0: the box moves by its way with `translate_x`; the way of the next calls is still the one from the press.
+    -- Its `on_click` does not run, since the pointer was dragged.
+    Row { height = 60px,
+      Box { id = "moving", width = 100px, height = 60px, translate_x = at ~ Snappy,
+        on_click = fn()
+          log = log .. " click-a"
+        end,
+        on_drag = fn(d)
+          at = d.dx
+          log = log .. " a {d.phase} {d.dx},{d.dy} {d.x},{d.y}"
+        end,
+      },
+    },
+    -- Band 1: a click on a box with `on_drag` is a click below 4 px of way, and a drag above it.
+    Row { height = 60px,
+      Box { id = "plain", width = 100px, height = 60px,
+        on_click = fn()
+          log = log .. " click-b"
+        end,
+        on_drag = fn(d)
+          log = log .. " b {d.phase} {d.dx},{d.dy} {d.x},{d.y}"
+        end,
+      },
+    },
+    -- Band 2: a press and a release 50 px away, with no move between: a start and an end, and no click.
+    Row { height = 60px,
+      Box { id = "far", width = 100px, height = 60px,
+        on_click = fn()
+          log = log .. " click-c"
+        end,
+        on_drag = fn(d)
+          log = log .. " c {d.phase} {d.dx},{d.dy} {d.x},{d.y}"
+        end,
+      },
+    },
+    -- Band 3: a button with `on_click` in a row with `on_drag` (outer), and a box with `on_drag` (inner) in the same
+    -- row. A press on the button and a way below 4 px clicks it; a way above 4 px drags the row; a press on the inner
+    -- box drags the inner box only.
+    Row { height = 60px,
+      on_drag = fn(d)
+        log = log .. " outer {d.phase} {d.dx},{d.dy} {d.x},{d.y}"
+      end,
+      Box { id = "button", width = 80px, height = 60px,
+        on_click = fn()
+          log = log .. " click-d"
+        end,
+      },
+      Box { id = "inner", width = 80px, height = 60px,
+        on_drag = fn(d)
+          log = log .. " inner {d.phase} {d.dx},{d.dy} {d.x},{d.y}"
+        end,
+      },
+    },
+    -- Band 4: a drag that goes on outside the element and outside the surface (negative y); the pointer that leaves
+    -- cancels it.
+    Row { height = 60px,
+      Box { id = "leaving", width = 100px, height = 60px,
+        on_drag = fn(d)
+          log = log .. " e {d.phase} {d.dx},{d.dy} {d.x},{d.y}"
+        end,
+      },
+    },
+    -- Band 5: the element removes itself at a way of 20 px: it gets no call after that, and no click at the release.
+    Row { height = 60px,
+      if shown then
+        Box { id = "gone", width = 100px, height = 60px,
+          on_click = fn()
+            log = log .. " click-f"
+          end,
+          on_drag = fn(d)
+            log = log .. " f {d.phase} {d.dx},{d.dy} {d.x},{d.y}"
+            if d.dx >= 20px then shown = false end
+          end,
+        },
+      end,
+    },
+    -- Two surfaces beside the bar, which take no room in it. The popup is closed by a timer during its drag, and the margin of the
+    -- panel follows the drag of the panel.
+    if popup then
+      Popup { width = 100px, height = 40px,
+        Box { id = "closing", width = 100px, height = 40px,
+          on_drag = fn(d)
+            log = log .. " g {d.phase} {d.dx},{d.dy}"
+            if d.phase == DragStart then time.after(100ms, fn() popup = false end) end
+          end,
+        },
+      }
+    end,
+    Panel { position = BottomRight, margin = gap, width = 100px, height = 40px,
+      Box { id = "panel", width = 100px, height = 40px,
+        on_drag = fn(d)
+          log = log .. " h {d.phase} {d.dx},{d.dy}"
+          gap = 10px + d.dx
+        end,
+      },
+    },
+    -- The log of the handlers.
+    Text { id = "log", text = log, height = 60px, size = 12px },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 420px}, Bar {output = "HEADLESS-1"})
+end

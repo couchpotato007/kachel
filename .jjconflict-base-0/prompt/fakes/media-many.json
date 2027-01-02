@@ -1,0 +1,781 @@
+{
+ "services": {
+  "org.mpris.MediaPlayer2.player0": {
+   "bus": "session",
+   "objects": {
+    "/org/mpris/MediaPlayer2": {
+     "org.mpris.MediaPlayer2": {
+      "properties": {
+       "Identity": {
+        "Str": "Player number 0 with a name that is long"
+       }
+      }
+     },
+     "org.mpris.MediaPlayer2.Player": {
+      "properties": {
+       "PlaybackStatus": {
+        "Str": "Playing"
+       },
+       "CanGoNext": {
+        "Bool": true
+       },
+       "CanGoPrevious": {
+        "Bool": true
+       },
+       "CanPlay": {
+        "Bool": true
+       },
+       "CanPause": {
+        "Bool": true
+       },
+       "CanSeek": {
+        "Bool": true
+       },
+       "CanControl": {
+        "Bool": true
+       },
+       "Position": {
+        "Int64": 1000000
+       },
+       "Metadata": {
+        "Dict": [
+         "s",
+         "v",
+         [
+          [
+           {
+            "Str": "xesam:title"
+           },
+           {
+            "Variant": {
+             "Str": "Track 0"
+            }
+           }
+          ],
+          [
+           {
+            "Str": "mpris:length"
+           },
+           {
+            "Variant": {
+             "Int64": 180000000
+            }
+           }
+          ],
+          [
+           {
+            "Str": "mpris:trackid"
+           },
+           {
+            "Variant": {
+             "Path": "/track/0"
+            }
+           }
+          ]
+         ]
+        ]
+       }
+      },
+      "methods": {
+       "PlayPause": {
+        "answer": []
+       },
+       "Next": {
+        "answer": []
+       },
+       "Previous": {
+        "answer": []
+       },
+       "Seek": {
+        "answer": []
+       },
+       "SetPosition": {
+        "answer": []
+       }
+      }
+     }
+    }
+   }
+  },
+  "org.mpris.MediaPlayer2.player1": {
+   "bus": "session",
+   "objects": {
+    "/org/mpris/MediaPlayer2": {
+     "org.mpris.MediaPlayer2": {
+      "properties": {
+       "Identity": {
+        "Str": "Player number 1 with a name that is long"
+       }
+      }
+     },
+     "org.mpris.MediaPlayer2.Player": {
+      "properties": {
+       "PlaybackStatus": {
+        "Str": "Paused"
+       },
+       "CanGoNext": {
+        "Bool": true
+       },
+       "CanGoPrevious": {
+        "Bool": true
+       },
+       "CanPlay": {
+        "Bool": true
+       },
+       "CanPause": {
+        "Bool": true
+       },
+       "CanSeek": {
+        "Bool": true
+       },
+       "CanControl": {
+        "Bool": true
+       },
+       "Position": {
+        "Int64": 1000000
+       },
+       "Metadata": {
+        "Dict": [
+         "s",
+         "v",
+         [
+          [
+           {
+            "Str": "xesam:title"
+           },
+           {
+            "Variant": {
+             "Str": "Track 1"
+            }
+           }
+          ],
+          [
+           {
+            "Str": "mpris:length"
+           },
+           {
+            "Variant": {
+             "Int64": 180000000
+            }
+           }
+          ],
+          [
+           {
+            "Str": "mpris:trackid"
+           },
+           {
+            "Variant": {
+             "Path": "/track/1"
+            }
+           }
+          ]
+         ]
+        ]
+       }
+      },
+      "methods": {
+       "PlayPause": {
+        "answer": []
+       },
+       "Next": {
+        "answer": []
+       },
+       "Previous": {
+        "answer": []
+       },
+       "Seek": {
+        "answer": []
+       },
+       "SetPosition": {
+        "answer": []
+       }
+      }
+     }
+    }
+   }
+  },
+  "org.mpris.MediaPlayer2.player2": {
+   "bus": "session",
+   "objects": {
+    "/org/mpris/MediaPlayer2": {
+     "org.mpris.MediaPlayer2": {
+      "properties": {
+       "Identity": {
+        "Str": "Player number 2 with a name that is long"
+       }
+      }
+     },
+     "org.mpris.MediaPlayer2.Player": {
+      "properties": {
+       "PlaybackStatus": {
+        "Str": "Playing"
+       },
+       "CanGoNext": {
+        "Bool": true
+       },
+       "CanGoPrevious": {
+        "Bool": true
+       },
+       "CanPlay": {
+        "Bool": true
+       },
+       "CanPause": {
+        "Bool": true
+       },
+       "CanSeek": {
+        "Bool": true
+       },
+       "CanControl": {
+        "Bool": true
+       },
+       "Position": {
+        "Int64": 1000000
+       },
+       "Metadata": {
+        "Dict": [
+         "s",
+         "v",
+         [
+          [
+           {
+            "Str": "xesam:title"
+           },
+           {
+            "Variant": {
+             "Str": "Track 2"
+            }
+           }
+          ],
+          [
+           {
+            "Str": "mpris:length"
+           },
+           {
+            "Variant": {
+             "Int64": 180000000
+            }
+           }
+          ],
+          [
+           {
+            "Str": "mpris:trackid"
+           },
+           {
+            "Variant": {
+             "Path": "/track/2"
+            }
+           }
+          ]
+         ]
+        ]
+       }
+      },
+      "methods": {
+       "PlayPause": {
+        "answer": []
+       },
+       "Next": {
+        "answer": []
+       },
+       "Previous": {
+        "answer": []
+       },
+       "Seek": {
+        "answer": []
+       },
+       "SetPosition": {
+        "answer": []
+       }
+      }
+     }
+    }
+   }
+  },
+  "org.mpris.MediaPlayer2.player3": {
+   "bus": "session",
+   "objects": {
+    "/org/mpris/MediaPlayer2": {
+     "org.mpris.MediaPlayer2": {
+      "properties": {
+       "Identity": {
+        "Str": "Player number 3 with a name that is long"
+       }
+      }
+     },
+     "org.mpris.MediaPlayer2.Player": {
+      "properties": {
+       "PlaybackStatus": {
+        "Str": "Paused"
+       },
+       "CanGoNext": {
+        "Bool": true
+       },
+       "CanGoPrevious": {
+        "Bool": true
+       },
+       "CanPlay": {
+        "Bool": true
+       },
+       "CanPause": {
+        "Bool": true
+       },
+       "CanSeek": {
+        "Bool": true
+       },
+       "CanControl": {
+        "Bool": true
+       },
+       "Position": {
+        "Int64": 1000000
+       },
+       "Metadata": {
+        "Dict": [
+         "s",
+         "v",
+         [
+          [
+           {
+            "Str": "xesam:title"
+           },
+           {
+            "Variant": {
+             "Str": "Track 3"
+            }
+           }
+          ],
+          [
+           {
+            "Str": "mpris:length"
+           },
+           {
+            "Variant": {
+             "Int64": 180000000
+            }
+           }
+          ],
+          [
+           {
+            "Str": "mpris:trackid"
+           },
+           {
+            "Variant": {
+             "Path": "/track/3"
+            }
+           }
+          ]
+         ]
+        ]
+       }
+      },
+      "methods": {
+       "PlayPause": {
+        "answer": []
+       },
+       "Next": {
+        "answer": []
+       },
+       "Previous": {
+        "answer": []
+       },
+       "Seek": {
+        "answer": []
+       },
+       "SetPosition": {
+        "answer": []
+       }
+      }
+     }
+    }
+   }
+  },
+  "org.mpris.MediaPlayer2.player4": {
+   "bus": "session",
+   "objects": {
+    "/org/mpris/MediaPlayer2": {
+     "org.mpris.MediaPlayer2": {
+      "properties": {
+       "Identity": {
+        "Str": "Player number 4 with a name that is long"
+       }
+      }
+     },
+     "org.mpris.MediaPlayer2.Player": {
+      "properties": {
+       "PlaybackStatus": {
+        "Str": "Playing"
+       },
+       "CanGoNext": {
+        "Bool": true
+       },
+       "CanGoPrevious": {
+        "Bool": true
+       },
+       "CanPlay": {
+        "Bool": true
+       },
+       "CanPause": {
+        "Bool": true
+       },
+       "CanSeek": {
+        "Bool": true
+       },
+       "CanControl": {
+        "Bool": true
+       },
+       "Position": {
+        "Int64": 1000000
+       },
+       "Metadata": {
+        "Dict": [
+         "s",
+         "v",
+         [
+          [
+           {
+            "Str": "xesam:title"
+           },
+           {
+            "Variant": {
+             "Str": "Track 4"
+            }
+           }
+          ],
+          [
+           {
+            "Str": "mpris:length"
+           },
+           {
+            "Variant": {
+             "Int64": 180000000
+            }
+           }
+          ],
+          [
+           {
+            "Str": "mpris:trackid"
+           },
+           {
+            "Variant": {
+             "Path": "/track/4"
+            }
+           }
+          ]
+         ]
+        ]
+       }
+      },
+      "methods": {
+       "PlayPause": {
+        "answer": []
+       },
+       "Next": {
+        "answer": []
+       },
+       "Previous": {
+        "answer": []
+       },
+       "Seek": {
+        "answer": []
+       },
+       "SetPosition": {
+        "answer": []
+       }
+      }
+     }
+    }
+   }
+  },
+  "org.mpris.MediaPlayer2.player5": {
+   "bus": "session",
+   "objects": {
+    "/org/mpris/MediaPlayer2": {
+     "org.mpris.MediaPlayer2": {
+      "properties": {
+       "Identity": {
+        "Str": "Player number 5 with a name that is long"
+       }
+      }
+     },
+     "org.mpris.MediaPlayer2.Player": {
+      "properties": {
+       "PlaybackStatus": {
+        "Str": "Paused"
+       },
+       "CanGoNext": {
+        "Bool": true
+       },
+       "CanGoPrevious": {
+        "Bool": true
+       },
+       "CanPlay": {
+        "Bool": true
+       },
+       "CanPause": {
+        "Bool": true
+       },
+       "CanSeek": {
+        "Bool": true
+       },
+       "CanControl": {
+        "Bool": true
+       },
+       "Position": {
+        "Int64": 1000000
+       },
+       "Metadata": {
+        "Dict": [
+         "s",
+         "v",
+         [
+          [
+           {
+            "Str": "xesam:title"
+           },
+           {
+            "Variant": {
+             "Str": "Track 5"
+            }
+           }
+          ],
+          [
+           {
+            "Str": "mpris:length"
+           },
+           {
+            "Variant": {
+             "Int64": 180000000
+            }
+           }
+          ],
+          [
+           {
+            "Str": "mpris:trackid"
+           },
+           {
+            "Variant": {
+             "Path": "/track/5"
+            }
+           }
+          ]
+         ]
+        ]
+       }
+      },
+      "methods": {
+       "PlayPause": {
+        "answer": []
+       },
+       "Next": {
+        "answer": []
+       },
+       "Previous": {
+        "answer": []
+       },
+       "Seek": {
+        "answer": []
+       },
+       "SetPosition": {
+        "answer": []
+       }
+      }
+     }
+    }
+   }
+  },
+  "org.mpris.MediaPlayer2.player6": {
+   "bus": "session",
+   "objects": {
+    "/org/mpris/MediaPlayer2": {
+     "org.mpris.MediaPlayer2": {
+      "properties": {
+       "Identity": {
+        "Str": "Player number 6 with a name that is long"
+       }
+      }
+     },
+     "org.mpris.MediaPlayer2.Player": {
+      "properties": {
+       "PlaybackStatus": {
+        "Str": "Playing"
+       },
+       "CanGoNext": {
+        "Bool": true
+       },
+       "CanGoPrevious": {
+        "Bool": true
+       },
+       "CanPlay": {
+        "Bool": true
+       },
+       "CanPause": {
+        "Bool": true
+       },
+       "CanSeek": {
+        "Bool": true
+       },
+       "CanControl": {
+        "Bool": true
+       },
+       "Position": {
+        "Int64": 1000000
+       },
+       "Metadata": {
+        "Dict": [
+         "s",
+         "v",
+         [
+          [
+           {
+            "Str": "xesam:title"
+           },
+           {
+            "Variant": {
+             "Str": "Track 6"
+            }
+           }
+          ],
+          [
+           {
+            "Str": "mpris:length"
+           },
+           {
+            "Variant": {
+             "Int64": 180000000
+            }
+           }
+          ],
+          [
+           {
+            "Str": "mpris:trackid"
+           },
+           {
+            "Variant": {
+             "Path": "/track/6"
+            }
+           }
+          ]
+         ]
+        ]
+       }
+      },
+      "methods": {
+       "PlayPause": {
+        "answer": []
+       },
+       "Next": {
+        "answer": []
+       },
+       "Previous": {
+        "answer": []
+       },
+       "Seek": {
+        "answer": []
+       },
+       "SetPosition": {
+        "answer": []
+       }
+      }
+     }
+    }
+   }
+  },
+  "org.mpris.MediaPlayer2.player7": {
+   "bus": "session",
+   "objects": {
+    "/org/mpris/MediaPlayer2": {
+     "org.mpris.MediaPlayer2": {
+      "properties": {
+       "Identity": {
+        "Str": "Player number 7 with a name that is long"
+       }
+      }
+     },
+     "org.mpris.MediaPlayer2.Player": {
+      "properties": {
+       "PlaybackStatus": {
+        "Str": "Paused"
+       },
+       "CanGoNext": {
+        "Bool": true
+       },
+       "CanGoPrevious": {
+        "Bool": true
+       },
+       "CanPlay": {
+        "Bool": true
+       },
+       "CanPause": {
+        "Bool": true
+       },
+       "CanSeek": {
+        "Bool": true
+       },
+       "CanControl": {
+        "Bool": true
+       },
+       "Position": {
+        "Int64": 1000000
+       },
+       "Metadata": {
+        "Dict": [
+         "s",
+         "v",
+         [
+          [
+           {
+            "Str": "xesam:title"
+           },
+           {
+            "Variant": {
+             "Str": "Track 7"
+            }
+           }
+          ],
+          [
+           {
+            "Str": "mpris:length"
+           },
+           {
+            "Variant": {
+             "Int64": 180000000
+            }
+           }
+          ],
+          [
+           {
+            "Str": "mpris:trackid"
+           },
+           {
+            "Variant": {
+             "Path": "/track/7"
+            }
+           }
+          ]
+         ]
+        ]
+       }
+      },
+      "methods": {
+       "PlayPause": {
+        "answer": []
+       },
+       "Next": {
+        "answer": []
+       },
+       "Previous": {
+        "answer": []
+       },
+       "Seek": {
+        "answer": []
+       },
+       "SetPosition": {
+        "answer": []
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ "events": []
+}

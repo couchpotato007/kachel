@@ -1,0 +1,14 @@
+# {socket} is the socket of the shell (ADR 0031). At the start the lamp asks for the state of the light (id 0): the token is read
+# from the file of the fake fs, and the answer comes after 100 ms.
+start_requests: inspect --socket {socket} --json http.requests
+answer_off: advance 150ms
+off_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# A press switches the light (id 1, a POST with a 26-byte body); a second press while the switch is on its way does nothing.
+press: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#lamp
+press_again: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#lamp
+press_requests: inspect --socket {socket} --json http.requests
+# The switch is answered, and the state is read again (id 2): the lamp shows On.
+answer_switch: advance 150ms
+answer_on: advance 150ms
+on_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+end_requests: inspect --socket {socket} --json http.requests

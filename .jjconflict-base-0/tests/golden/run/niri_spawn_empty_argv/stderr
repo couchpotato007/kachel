@@ -1,0 +1,2 @@
+panic[E0512]: `niri.spawn` needs a command, but its argv is empty
+  at main (main.kl:4:3)

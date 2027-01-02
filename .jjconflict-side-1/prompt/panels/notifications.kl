@@ -1,0 +1,25 @@
+--- The notifications panel: the history of the notifications, under the bell pill of the bar. Its content and its keys are in
+--- `notifications/`; this file only gives them their place in the table of the panels.
+
+import "notifications"
+import "theme"
+
+pub derived notifications_entry: Entry = {
+  name = "notifications", title = "notifications", width = theme.sizes.notif_w, height = notifications.panel_height(),
+  help = [
+    {keysym = "Up Down", does = "move, also j k and Tab"},
+    {keysym = "Home End", does = "the first and the last item"},
+    {keysym = "Enter Space", does = "run the default action; on the switch, turn do not disturb"},
+    {keysym = "d", does = "delete the chosen notification"},
+    {keysym = "D", does = "clear all, after a question"},
+    {keysym = "n", does = "turn do not disturb on or off"},
+    {keysym = "Left Right", does = "the buttons of the menu, also h l"},
+    {keysym = "/", does = "search the history"},
+    {keysym = "Esc", does = "back, then close"},
+    {keysym = "?", does = "every key"},
+  ],
+  body = fn() notifications.Body { wait = enter_wait() } end,
+  command = notifications.command,
+  keys = notifications.keys,
+  on_open = fn() notifications.opened_panel() end,
+}

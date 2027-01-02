@@ -1,0 +1,17 @@
+bad source none
+bad member none
+title y
+derived y
+any PropertiesChanged
+ping :1.1 /a Ping 1
+any Ping
+any Pong
+any PropertiesChanged
+title none
+derived none
+session names 0
+title y
+derived y
+session names 1
+system names 1
+system :1.2 Ping

@@ -1,0 +1,45 @@
+# Named steps: each name is a moment. The sections of the column are run one after the other.
+start: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# The first child leaves: it fades at its place, before the others.
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/1/0
+advance 100ms
+a_off_100: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# Two more leave together while it is still leaving: the order stays a, b, c, last.
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/1/1
+advance 50ms
+bc_off_50: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+settle
+all_gone: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# A press on `last` brings `a` back, and the next one makes it leave. The pointer stays on `last`: it is hovered while
+# `a` fades. A press and release after the index of `last` changed are one click, and `a` comes back.
+inspect --socket {socket} pointer surface=bar-HEADLESS-1 node=0/0/0/0 action=down
+inspect --socket {socket} --json pointer surface=bar-HEADLESS-1 action=up
+inspect --socket {socket} pointer surface=bar-HEADLESS-1 node=0/0/0/1 action=down
+inspect --socket {socket} --json pointer surface=bar-HEADLESS-1 action=up
+advance 100ms
+a_back_leaves_100: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+inspect --socket {socket} --json pointer surface=bar-HEADLESS-1 node=0/0/0/1 action=down
+settle
+inspect --socket {socket} --json pointer surface=bar-HEADLESS-1 x=3 y=5 action=up
+final: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# Keyed `for`: reordering keeps every identity, so no item runs a motion.
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/2/0
+reorder: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+settle
+# Removing 2 leaves its ghost, which fades out.
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/2/1
+advance 100ms
+remove_100: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+settle
+remove_end: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# Adding 4 glides it in from opacity 0.
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/2/2
+add: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+settle
+add_end: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# A node leaves while a Text with the same id arrives: a ghost and a node share the id `p`.
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/3/0
+dup_first: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+dup_find: inspect --socket {socket} --json find surface=bar-HEADLESS-1 id=p
+advance 1s
+dup_end: inspect --socket {socket} --json tree surface=bar-HEADLESS-1

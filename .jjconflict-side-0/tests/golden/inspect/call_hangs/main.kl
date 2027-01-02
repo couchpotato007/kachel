@@ -1,0 +1,20 @@
+import "kachel/shell"
+import "kachel/calls"
+
+-- A function that does not end (ADR 0111, E0049): the call gives up after 5 s, and the shell stays busy with it.
+fn spin(): int
+  var r = 0
+  while r == 0 do
+    r = r
+  end
+  r
+end
+
+component Bar()
+  Text { id = "label", text = "spin" }
+end
+
+pub fn main()
+  calls.offer("kachel", "spin", spin)
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 40px}, Bar {})
+end

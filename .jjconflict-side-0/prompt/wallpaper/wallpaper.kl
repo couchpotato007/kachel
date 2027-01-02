@@ -1,0 +1,242 @@
+--- The wallpaper of the shell: a picture behind the windows of each monitor, or the plain ground of the theme where there is
+--- none. The choice is kept in `wallpaper/settings.json` of the configuration directory: one picture for all monitors, and one
+--- for a monitor that has its own. It is chosen on the settings page `wallpaper` (`settings/wallpaper.kl`), for the scope that
+--- the page shows; and by the calls, which act on all monitors: `kachel call wallpaper set PATH` and
+--- `kachel call wallpaper next`, and `kachel call wallpaper set-monitor OUTPUT PATH` for one monitor. This file has the
+--- state, the store and the calls; the pure rules are in `rules.kl`, and the grid of the page in `picker.kl`.
+
+import "kachel/calls"
+import "kachel/niri"
+import "kachel/settings" as store
+import "std/array"
+import "std/fs"
+import "std/option"
+import "std/time"
+import "theme"
+
+--- What the user keeps: the folder of the pictures, the fit, the choice for all monitors (`all`, "" for none) and the
+--- choices of single monitors. A fit is `fill` or `fit`.
+pub type Kept = {folder: string, fit: string, all: string, picks: [Pick]}
+
+--- Nothing chosen: the pictures of the home folder, filled, and no picture for any monitor.
+pub let kept_empty: Kept = {folder = "~/Pictures/Wallpapers", fit = "fill", all = "", picks = []}
+
+fn check_kept(k: Kept): Result[(), string]
+  if k.fit == "fill" or k.fit == "fit" then Ok(()) else Err("wallpaper.fit must be fill or fit, not \"{k.fit}\"") end
+end
+
+--- The file of the wallpaper: `wallpaper/settings.json` in the configuration directory, which holds only what the user changed.
+let plan = {file = store.file("wallpaper"), defaults = kept_empty, check = fn(k: Kept) check_kept(k) end}
+
+--- The choice in use.
+pub derived now: Kept = store.current(plan)
+
+--- The scope that the page shows and the calls change: `all` for all monitors, or the name of a monitor.
+pub state scope = "all"
+
+--- The pictures that could not be read, by their path: a picture that is gone is kept here until it is read again.
+pub state broken: [string] = []
+
+--- The entries of the folder: `Err` with the reason when it is missing or is not a folder.
+pub derived listing = fs.list(now.folder)
+
+--- The names of the pictures in the folder, in the order of the folder.
+pub derived pictures: [string] = match listing
+  Ok(entries) => array.map(array.filter(entries, fn(e) e.kind == fs.File and is_picture(e.name) end), fn(e) e.name end)
+  Err(_) => []
+end
+
+--- The names of the monitors, as the scopes of the page list them after `all`.
+pub derived outputs: [string] = array.map(niri.outputs, fn(o) o.name end)
+
+--- The path of a picture of the folder, by its name.
+pub fn path_of(name: string): string
+  join(now.folder, name)
+end
+
+--- Records the outcome of a read: a picture that could not be read is in `broken` until it is read.
+fn note_read(path: string, r: Result[(), string])
+  match r
+    Ok(_) => do broken = array.filter(broken, fn(p) p != path end) end
+    Err(_) => if array.contains(broken, path) then () else do broken = array.concat(broken, [path]) end end
+  end
+end
+
+--- Whether the picture at `path` is known to be unreadable.
+pub fn is_broken(path: string): bool
+  array.contains(broken, path)
+end
+
+--- The words of the page for the picture of `scope`: its name, `none` for the plain ground, or `missing` and its name when the
+--- file could not be read.
+pub fn picture_note(scope: string): string
+  let path = picture_of(now.picks, now.all, scope)
+  if path == "" then
+    "none"
+  else
+    if is_broken(path) then "missing: {file_name(path)}" else file_name(path) end
+  end
+end
+
+--- The picture of one monitor, as the background shows it: "" for the plain ground.
+fn picture_for(output: string): string
+  picture_of(now.picks, now.all, output)
+end
+
+--- Saves the choice that `f` makes from the values in use. A refusal is kept for the page to show.
+fn save(next: Kept): Result[(), string]
+  match store.change(plan, next)
+    Ok(_) => Ok(())
+    Err(why) => Err(why)
+  end
+end
+
+--- The settings with `path` chosen for `target`: "all" for all monitors, or the name of one.
+fn choice_of(target: string, path: string): Kept
+  let c = choose(now.picks, now.all, target, path)
+  {now with all = c.all, picks = c.picks}
+end
+
+--- Takes the choice of the scope that is shown away, so that the choice for all monitors shows again.
+pub fn forget_choice()
+  let c = forget(now.picks, now.all, scope)
+  match save({now with all = c.all, picks = c.picks})
+    Ok(_) => ()
+    Err(_) => ()
+  end
+end
+
+--- Sets the folder of the pictures, as the page's field writes it.
+pub fn set_folder(folder: string)
+  match save({now with folder = folder})
+    Ok(_) => ()
+    Err(_) => ()
+  end
+end
+
+--- Chooses the picture `path` for the scope that the page shows: the grid of the page calls it.
+pub fn choose_picture(path: string)
+  match save(choice_of(scope, path))
+    Ok(_) => ()
+    Err(_) => ()
+  end
+end
+
+--- What the user must read about the file: a write that failed, or a broken file of the user, in words.
+pub derived problem: string = match store.write_problem(plan)
+  Some(why) => "not saved: {why}"
+  None => match store.broken(plan)
+    Some(why) => "settings file: {why}"
+    None => ""
+  end
+end
+
+--- The fit of the pictures, as the page's row turns it.
+pub fn turn_fit()
+  match save({now with fit = fit_step(now.fit)})
+    Ok(_) => ()
+    Err(_) => ()
+  end
+end
+
+--- A key of a row of the page that changes the wallpaper: `by` steps the fit, the scope. `r` (`reset`) takes the choice away.
+pub fn step(id: string, by: int)
+  match id
+    "wallpaper.fit" => turn_fit()
+    "wallpaper.scope" => do scope = scope_step(scope, outputs, by) end
+    _ => ()
+  end
+end
+
+--- `r` on a row: the choice of the scope is taken away, on the row of the picture.
+pub fn reset(id: string)
+  if id == "wallpaper.picture" then forget_choice() end
+end
+
+--- `kachel call wallpaper next`: the picture after the one of all monitors, in the folder.
+pub fn next_call(): Result[(), string]
+  if len(pictures) == 0 then
+    Err("no pictures in {now.folder}")
+  else
+    save(choice_of("all", next_of(array.map(pictures, fn(n) path_of(n) end), now.all)))
+  end
+end
+
+--- `kachel call wallpaper set PATH`: the picture of all monitors. A path that is no picture is refused in words.
+pub fn set_call(path: string): Result[(), string]
+  if is_picture(path) then save(choice_of("all", path)) else Err("not a picture: {path}") end
+end
+
+--- `kachel call wallpaper set-monitor OUTPUT PATH`: the picture of one monitor, by its name.
+pub fn set_monitor_call(output: string, path: string): Result[(), string]
+  if output == "" then
+    Err("no monitor named")
+  else
+    if is_picture(path) then save(choice_of(output, path)) else Err("not a picture: {path}") end
+  end
+end
+
+--- A picture that is shown as it is: the old picture under a new one, and the one a monitor shows at rest.
+component Picture({path, fit, width, height})
+  Box {
+    id = "wallpaper-under", place = TopLeft, width = width, height = height,
+    paint = if is_fit(fit) then [Image(path, {fit = Contain})] else [Image(path, {fit = Cover})] end,
+  }
+end
+
+--- A picture that comes up over the last one: it starts transparent and is opaque once it is read, and `done(ok)` tells the
+--- background how the read went. A picture that cannot be read never comes up.
+component Fading({path, fit, width, height, done})
+  state ready = false
+  Box {
+    id = "wallpaper-picture", place = TopLeft, width = width, height = height,
+    starting = { opacity = 0.0 ~ theme.motions.wallpaper_fade },
+    opacity = if ready then 1.0 else 0.0 end ~ theme.motions.wallpaper_fade,
+    paint = if is_fit(fit) then [Image(path, {fit = Contain})] else [Image(path, {fit = Cover})] end,
+    on_load = fn(r)
+      note_read(path, r)
+      ready = r == Ok(())
+      done(r == Ok(()))
+    end,
+  }
+end
+
+--- The background of one monitor, `width` by `height` (the size of the monitor): the plain ground, a little darker than the bar,
+--- with its picture over it. The pictures are placed over each other, and not in the flow of the `Box`, which would share the
+--- height between them. `under` is the last picture that is fully shown: a new picture comes up over it, and becomes the
+--- `under` once the fade is over, so the old one is there until the new one is opaque. A picture that cannot be read leaves
+--- the plain ground.
+pub component Background({output, width, height})
+  state under = ""
+  Box {
+    id = "wallpaper-{output}", width = width, height = height,
+    paint = [Fill(theme.solid), Fill(theme.colors.shadow)],
+    for u in [under] key u do
+      if u != "" then Picture { path = u, fit = now.fit, width = width, height = height } end
+    end,
+    for p in [picture_for(output)] key p do
+      if p != "" and p != under then
+        Fading {
+          path = p, fit = now.fit, width = width, height = height,
+          done = fn(ok)
+            if ok then
+              time.after(theme.wallpaper_fade_time, fn()
+                if picture_for(output) == p then under = p end
+              end)
+            else
+              under = ""
+            end
+          end,
+        }
+      end
+    end,
+  }
+end
+
+--- Starts the wallpaper: it reads its file and follows it, and offers its calls. The backgrounds are opened by `main`.
+pub fn start()
+  store.start(plan)
+  calls.offer("wallpaper", "set", set_call)
+  calls.offer("wallpaper", "set-monitor", set_monitor_call)
+  calls.offer("wallpaper", "next", next_call)
+end

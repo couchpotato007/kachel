@@ -1,0 +1,20 @@
+-- The next line is not the operand of an unfinished condition, and `x` is not reported as no bool.
+fn condition(x: int): string
+  let bad: int = "if"
+  if x >
+    "big"
+  elseif x
+    "medium"
+  else
+    "small"
+  end
+end
+
+-- Without the `end` the next function is still one of its own.
+fn without_end(x: int): string
+  if x > 1 then
+    "big"
+
+fn after_if(): int
+  "after if"
+end

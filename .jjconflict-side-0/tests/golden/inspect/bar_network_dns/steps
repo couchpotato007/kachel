@@ -1,0 +1,27 @@
+# The DNS line of the details (#325) on the cable of bar_network_cable, with NetworkManager's settings of the connection "Cable":
+# two DNS servers, IPv4 manual. The line is read when the details open; a save writes the connection back and says that it
+# takes effect at the next connect. A server that is wrong shows its fault while typing, and Save does not write it.
+ready: inspect --socket {socket} --json wait
+open: inspect --socket {socket} click surface=bar-DP-1 node=#network-button
+a_open: inspect --socket {socket} clock.advance by=300
+toggle: inspect --socket {socket} click surface=panel-1 node=#network-details-toggle
+a_toggle: inspect --socket {socket} clock.advance by=300
+shown: inspect --socket {socket} --json tree surface=panel-1
+click_field: inspect --socket {socket} click surface=panel-1 node=#network-dns-field
+type_good: inspect --socket {socket} type surface=panel-1 text=,8.8.8.8
+save_good: inspect --socket {socket} click surface=panel-1 node=#network-dns-save
+a_good: inspect --socket {socket} clock.advance by=300
+good_tree: inspect --socket {socket} --json tree surface=panel-1
+good_log: inspect --socket {socket} --json fake.log service=dbus match="method":"Update"
+only: inspect --socket {socket} click surface=panel-1 node=#network-dns-only
+save_only: inspect --socket {socket} click surface=panel-1 node=#network-dns-save
+a_only: inspect --socket {socket} clock.advance by=300
+only_tree: inspect --socket {socket} --json tree surface=panel-1
+only_log: inspect --socket {socket} --json fake.log service=dbus match="method":"Update"
+click_bad: inspect --socket {socket} click surface=panel-1 node=#network-dns-field
+type_bad: inspect --socket {socket} type surface=panel-1 text=,999.1.1.1
+bad_tree: inspect --socket {socket} --json tree surface=panel-1
+save_bad: inspect --socket {socket} click surface=panel-1 node=#network-dns-save
+a_bad: inspect --socket {socket} clock.advance by=300
+bad_done_tree: inspect --socket {socket} --json tree surface=panel-1
+bad_log: inspect --socket {socket} --json fake.log service=dbus match="method":"Update"

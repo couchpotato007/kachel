@@ -1,0 +1,2 @@
+panic[E0505]: leaving boom
+  at <closure> (program/main.kl:26:84)

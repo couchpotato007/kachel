@@ -1,0 +1,2 @@
+panic[E0503]: index 3 out of bounds for length 3
+  at main (main.kl:5:3)

@@ -1,0 +1,1 @@
+render main.kl --component Texts --size 600x500 --out out.png

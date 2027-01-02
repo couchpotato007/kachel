@@ -1,0 +1,36 @@
+-- std/fuzzy (SPEC 8, #284, ADR 0112): a fuzzy search for any list. `rank` is native (see the intrinsic table in
+-- `kachel-std/src/lib.rs`); `search` is Kachel code on top of it. The rules of the match are in the ADR.
+
+--- Fuzzy search of any list: the entries that match a query, best match first, with the matched positions (ADR 0112).
+
+import "std/array"
+
+--- An entry that matches a search: the item, its score (higher is better) and, per text, the scalar indices of the
+--- characters that matched, ascending and without repeats (empty where no character matched).
+pub type Match[a] = {item: a, score: int, positions: [[int]]}
+
+--- The entries of `list` that match `query`, best score first. Equal scores keep the order of the list. `texts(entry)`
+--- gives the texts to search, the most important first. Every word of the query must match one of the texts; a match
+--- ignores case and accents, and a match at the start of a word counts more. An empty query matches every entry.
+---
+--- ```kachel run
+--- import "std/fuzzy"
+---
+--- pub fn main()
+---   let apps = ["Terminal", "File Manager", "Confirm"]
+---   for m in fuzzy.search(apps, "fm", fn(name) [name] end) do
+---     print("{m.item} {m.score}")
+---   end
+--- end
+--- ```
+--- ```output
+--- File Manager 50
+--- Confirm 28
+--- ```
+pub fn search(list: [a], query: string, texts: fn(a) -> [string]): [Match[a]]
+  let found = rank(query, array.map(list, texts))
+  array.map(found, fn(hit)
+    let (i, score, positions) = hit
+    {item = list[i], score = score, positions = positions}
+  end)
+end

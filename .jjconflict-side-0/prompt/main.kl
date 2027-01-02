@@ -1,0 +1,154 @@
+--- The shell: one bar per monitor, with its panels and the short display over it, and the calls that move the workspaces
+--- (`kachel call workspaces focus 3`, `kachel call workspaces next`, `kachel call workspaces previous`), open and close the
+--- panels (`kachel call panels toggle control`, `kachel call panels close`), those of the volume and the brightness, and the
+--- session menu (`kachel call session toggle`, `kachel call session lock`, `kachel call session suspend`).
+
+import "arrange"
+import "bar"
+import "bluetooth"
+import "clipboard"
+import "control"
+import "commands"
+import "idle"
+import "kachel/calls"
+import "kachel/network"
+import "kachel/power"
+import "kachel/shell"
+import "kachel/tray" as sni
+import "media"
+import "network" as wifi
+import "launcher"
+import "load"
+import "notifications"
+import "osd"
+import "overview"
+import "panels"
+import "polkit"
+import "screenshot"
+import "sound"
+import "session"
+import "settings"
+import "std/math"
+import "theme"
+import "wallpaper"
+
+--- The network panel opens on the focused monitor: the Wi-Fi tile's `›` and `kachel call network open` ask for it by `request`.
+fn open_network()
+  match panels.focused_output()
+    Some(output) => panels.open_on("network", output)
+    None => ()
+  end
+end
+
+--- The Bluetooth panel opens on the focused monitor: the Bluetooth tile's `›` and `kachel call bluetooth open` ask for it by `request`.
+fn open_bluetooth()
+  match panels.focused_output()
+    Some(output) => panels.open_on("bluetooth", output)
+    None => ()
+  end
+end
+
+--- The bar moved to the other edge: every bar of every monitor moves with it, and the panels and the tips follow the look of
+--- the edge (`theme.bar_bottom`).
+fn edge_changed(bottom: bool)
+  theme.use_bar_edge(bottom)
+  for name in panels.outputs_seen do
+    shell.move_bar({output = name, from = if bottom then Top else Bottom end, to = if bottom then Bottom else Top end})
+  end
+end
+
+pub fn main()
+  network.start()
+  power.start()
+  control.start()
+  bluetooth.start_questions()
+  settings.start()
+  wallpaper.start()
+  arrange.start()
+  theme.use_bar_edge(arrange.bottom)
+  shell.on_change(fn() arrange.bottom end, fn(b) edge_changed(b) end)
+  shell.on_change(fn() arrange.hiding end, fn(h) if not h then bar.forget() end end)
+  idle.start()
+  shell.window(settings.Windows {})
+  osd.start()
+  osd.offer_calls()
+  clipboard.start()
+  notifications.start()
+  screenshot.start()
+  sni.start()
+  panels.watch_tray()
+  media.start()
+  shell.on_change(fn() panels.is_showing("load") end, fn(b) load.watch(b) end)
+  shell.on_change(fn() load.sample() end, fn(s) load.record(s) end)
+  shell.on_change(fn() media.is_shown end, fn(shown) if not shown then panels.close_if("media") end end)
+  shell.on_change(fn() settings.open end, fn(o) if not o then bluetooth.page_closed() end end)
+  session.offer_calls()
+  session.watch_sleep()
+  polkit.start()
+  shell.each_output(fn(o)
+    panels.register(o.name)
+    notifications.register(o.name)
+    shell.bar({output = o.name, anchor = if arrange.bottom then Bottom else Top end, height = theme.sizes.bar_height}, idle.Over {
+      output = o.name, width = px(float(o.width)), height = px(float(o.height)),
+      body = notifications.Over {
+        output = o.name,
+        panel_open = panels.is_open("notifications", o.name),
+        body = osd.Over {
+          output = o.name,
+          body = clipboard.Over {
+            output = o.name,
+            body = session.Over {
+              output = o.name,
+              body = wifi.Over {
+                output = o.name,
+                body = polkit.Over {
+                  output = o.name,
+                  body = bluetooth.Over {
+                    output = o.name,
+                    body = screenshot.Over {
+                      output = o.name,
+                      body = bar.Bar { output = o.name, width = px(float(o.width)), height = px(float(o.height)) },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    })
+  end)
+  shell.each_output(fn(o) shell.background({output = o.name}, wallpaper.Background {
+    output = o.name, width = px(float(o.width)), height = px(float(o.height)),
+  }) end)
+  calls.offer("workspaces", "focus", bar.focus)
+  calls.offer("workspaces", "next", bar.next)
+  calls.offer("workspaces", "previous", bar.previous)
+  calls.offer("bar", "toggle", bar.toggle_focused)
+  calls.offer("panels", "toggle", panels.toggle_focused)
+  calls.offer("panels", "close", panels.close)
+  calls.offer("clipboard", "toggle", clipboard.toggle_focused)
+  control.offer_calls()
+  wifi.offer_calls()
+  shell.on_change(fn() wifi.saved_now end, fn(v) wifi.read_saved() end)
+  shell.on_change(fn() wifi.request end, fn(v) open_network() end)
+  sound.offer_calls()
+  calls.offer("sound", "open", panels.open_sound)
+  calls.offer("tray", "focus", panels.focus_call)
+  calls.offer("tray", "open", panels.open_call)
+  shell.on_change(fn() bluetooth.request end, fn(v) open_bluetooth() end)
+  calls.offer("bluetooth", "toggle", bluetooth.toggle_call)
+  calls.offer("bluetooth", "connect", bluetooth.connect_call)
+  calls.offer("bluetooth", "open", bluetooth.open_call)
+  calls.offer("load", "open", panels.open_load)
+  calls.offer("media", "play-pause", media.play_pause)
+  calls.offer("media", "next", media.next)
+  calls.offer("media", "previous", media.previous)
+  calls.offer("launcher", "toggle", launcher.toggle_focused)
+  calls.offer("overview", "toggle", overview.toggle_focused)
+  calls.offer("overview", "open", overview.open_focused)
+  calls.offer("overview", "close", overview.close)
+  calls.offer("launcher", "open", launcher.open_focused)
+  calls.offer("launcher", "close", launcher.close)
+  launcher.offer(commands.table)
+end

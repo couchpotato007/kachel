@@ -1,0 +1,1 @@
+main.kl:8:24: error[E0336]: the image `broken.svg` cannot be used: broken SVG image: SVG data parsing failed cause the root node was opened but never closed

@@ -1,0 +1,18 @@
+-- A dynamic function panics on the interpreter, called from compiled code: the trace has its frames. The call in tail
+-- position of `outer` adds no frame of `outer` (SPEC 7), so the trace goes from `wrap` to `middle`.
+fn wrap(n: int, x: a): string
+  if n == 0 then panic("bottom {show(x)}") else wrap(n - 1, (x, n)) end
+end
+
+fn outer(x: a): string
+  let made = [x]
+  wrap(1, x)
+end
+
+fn middle(x: a): string
+  "{outer(x)}!"
+end
+
+pub fn main()
+  print(middle("s"))
+end

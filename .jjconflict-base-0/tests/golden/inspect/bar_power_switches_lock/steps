@@ -1,0 +1,10 @@
+ready: inspect --socket {socket} --json wait
+c0: inspect --socket {socket} clock.advance by=1000
+log_inhibit_start: inspect --socket {socket} --json fake.log service=dbus match=Inhibit
+log_lock_0: inspect --socket {socket} --json fake.log service=niri
+c1: inspect --socket {socket} clock.advance by=1500
+log_lock_1: inspect --socket {socket} --json fake.log service=niri
+c2: inspect --socket {socket} clock.advance by=1000
+c3: inspect --socket {socket} clock.advance by=1000
+log_lock_2: inspect --socket {socket} --json fake.log service=niri
+log_suspend: inspect --socket {socket} --json fake.log service=dbus match="method":"Suspend"

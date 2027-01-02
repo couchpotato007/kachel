@@ -1,0 +1,17 @@
+-- A program with a syntax error does not run; its type errors are reported too.
+import "std/math"
+
+fn other(): int
+  "no"
+end
+
+fn area(r: float): float
+  let bad: int = "x"
+  let v = math.
+  let w = v * r
+  w
+end
+
+pub fn main()
+  print(area(1.0))
+end

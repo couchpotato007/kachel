@@ -1,0 +1,89 @@
+-- Compare and order: the structural == and < of every shape of value, hashable keys, tuples, and the builtins that
+-- sort and pick the least or the greatest value, both called and passed as values.
+import "std/map"
+
+enum Color
+  Red
+  Green
+  Blue(level: int)
+end
+
+enum List
+  Cons(head: int, tail: List)
+  Nil
+end
+
+fn swap(p: (int, string)): (string, int)
+  let (n, s) = p
+  let r = (s, n)
+  r
+end
+
+pub fn main()
+  -- == compares the structure; < orders by the constructor, then by the fields in order.
+  print("tuples equal: {(1, "a") == (1, "a")}")
+  print("tuples ordered by the second element: {(1, "a") < (1, "b")}")
+  print("records equal in any field order: {{x = 1, y = 2} == {y = 2, x = 1}}")
+  print("constructors in declaration order, Red < Green: {Red < Green}")
+  print("a nullary constructor below one with a field: {Green < Blue(0)}")
+  print("constructor fields compared as ints, Blue(2) < Blue(10): {Blue(2) < Blue(10)}")
+  print("equal variants: {Blue(1) == Blue(1)}")
+  print("unequal variants with !=: {Blue(3) != Blue(3)}")
+  print("bool order, false < true: {false < true}")
+  print("strings compare by bytes, Z before a: {"Z" < "a"}")
+  print("non-ASCII text sorts after ASCII: {"é" > "z"}")
+  print("unit equals unit: {() == ()}")
+  print("tuples compare element by element: {(2, 1.5) > (1, 9.0)}")
+
+  -- A recursive enum compares its whole structure, the tail included.
+  let xs = Cons(1, Cons(2, Nil))
+  print("recursive list equal to a new copy: {xs == Cons(1, Cons(2, Nil))}")
+  print("recursive list with a shorter tail: {xs == Cons(1, Nil)}")
+  print("Cons before Nil: {xs < Nil}")
+  print("lists ordered by head: {Cons(1, Nil) < Cons(2, Nil)}")
+  print("recursive list shown: {show(xs)}")
+
+  -- Arrays and ranges are hashable keys; their equality is structural.
+  let by_cell = map.from([([1, 2], "a"), ([3], "b")])
+  print("array key found: {show(map.get(by_cell, [1, 2]))}")
+  print("array key not found: {show(map.get(by_cell, [2, 1]))}")
+  let by_span = map.from([(range(0, 3), "r")])
+  print("range key found: {show(map.get(by_span, range(0, 3)))}")
+  print("ranges equal: {range(0, 3) == range(0, 3)}")
+  print("ranges differ: {range(0, 3) != range(1, 3)}")
+
+  -- Tuples: a value, a function result, nested destructuring and the trailing comma.
+  let pair = (1, "a")
+  print("tuple: {show(pair)}")
+  print("swapped tuple: {show(swap(pair))}")
+  print("tuple of float, bool and unit: {show((1.5, true, ()))}")
+  let (a, b) = (10, 20,)
+  print("trailing comma sum: {a + b}")
+  print("string with an interpolation in a tuple: {show((7, "{a}"))}")
+  let nested = ((1, 2), 3)
+  let ((x, y), z) = nested
+  print("nested tuple destructuring sum: {x + y + z}")
+
+  -- sort, min and max on every kind of value.
+  let empty: [int] = []
+  print("sort ints: {show(sort([3, 1, 2]))}")
+  print("sort strings: {show(sort(["b", "a", "c"]))}")
+  print("sort floats: {show(sort([2.5, -1.0]))}")
+  print("sort bools: {show(sort([true, false]))}")
+  print("sort tuples: {show(sort([(2, "a"), (1, "b")]))}")
+  print("sort empty array: {show(sort(empty))}")
+  print("min ints: {min(3, 7)}")
+  print("max ints: {max(3, 7)}")
+  print("min strings: {min("b", "a")}")
+  print("max floats: {max(1.5, -2.0)}")
+  print("min tuples: {show(min((1, "z"), (1, "a")))}")
+  print("max tuples: {show(max((1, "z"), (1, "a")))}")
+
+  -- min and max as values: a local holds the builtin and a function parameter calls it.
+  let f = min
+  let g = max
+  print("min as a value: {f(4, 2)}")
+  print("max as a value: {g(4, 2)}")
+  let apply = fn(h: fn(int, int) -> int, a: int) h(a, 10) end
+  print("max passed as an argument: {apply(max, 3)}")
+end

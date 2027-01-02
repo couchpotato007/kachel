@@ -1,0 +1,15 @@
+-- `lock.status` in a program that does not run as a lock (ADR 0117, #307): the inspector refuses it with E0518, and a
+-- run that is no lock has no fake log of `lock`.
+import "kachel/shell"
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 40px}, Panel {})
+end
+
+component Panel()
+  Column { align = Stretch, gap = 0px,
+    Row { height = 40px,
+      Text { id = "label", text = "not a lock" },
+    },
+  }
+end

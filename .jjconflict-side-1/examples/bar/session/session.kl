@@ -1,0 +1,137 @@
+import "kachel/dbus"
+import "kachel/lock"
+import "kachel/power"
+import "kachel/shell"
+import "std/array"
+import "std/option"
+import "std/proc"
+import "std/str"
+
+import "std/time"
+
+-- The session of the sample bar (#310): the lock of the session. logind (`org.freedesktop.login1`) tells the object path of
+-- the user's session; `kachel call session lock` and the `Lock` signal of that session start the lock program
+-- (`lock/main.kl`) through `lock.start`. Only the password opens the lock: `Unlock` is ignored. `main` calls `start()`,
+-- and offers the call in `main.kl`. Without logind nothing is known and nothing is shown.
+
+--- The object path of the user's session, as logind names it; empty until it is found (or when there is no logind).
+state path = ""
+
+--- The service and the interfaces of logind, on the system bus (`sleep/sleep.kl` asks for the delay of a suspend there).
+pub fn manager(): dbus.Target
+  { bus = dbus.System, service = "org.freedesktop.login1", path = "/org/freedesktop/login1", interface = "org.freedesktop.login1.Manager" }
+end
+
+--- The properties of the session at `path`.
+fn session(): dbus.Target
+  { bus = dbus.System, service = "org.freedesktop.login1", path = path, interface = "org.freedesktop.login1.Session" }
+end
+
+--- The first value of an answer, if there is one.
+fn first(values: [dbus.Value]): Option[dbus.Value]
+  if len(values) == 0 then None else Some(values[0]) end
+end
+
+--- The answer of `GetSession("auto")`: the object path of the session, or nothing when logind does not give one.
+fn session_found(res: Result[[dbus.Value], dbus.Error])
+  let found = match res
+    Ok(values) => option.unwrap_or(option.and_then(first(values), dbus.as_string), "")
+    Err(_) => ""
+  end
+  path = found
+end
+
+--- Asks logind for the session of the user. `auto` is the display session, also when the shell runs as a user service.
+fn find()
+  dbus.call(manager(), "GetSession", [dbus.Str("auto")], fn(res) session_found(res) end)
+end
+
+--- Whether the session is locked, by its `LockedHint`; `None` when logind does not tell (no session, no logind).
+pub fn locked(): Option[bool]
+  if path == "" then
+    None
+  else
+    option.and_then(dbus.property(session(), "LockedHint"), dbus.as_bool)
+  end
+end
+
+--- Shows a notification of the session bus; a failed call is one line in the program log. `sleep/sleep.kl` tells urgent ones too.
+pub fn notify(title: string, text: string, icon: string, urgency: int)
+  dbus.call({bus = dbus.Session, service = "org.freedesktop.Notifications", path = "/org/freedesktop/Notifications",
+    interface = "org.freedesktop.Notifications"},
+    "Notify", [dbus.Str("Session"), dbus.UInt32(0), dbus.Str(icon), dbus.Str(title), dbus.Str(text), dbus.Array("s", []),
+      dbus.Dict("s", "v", [(dbus.Str("urgency"), dbus.Variant(dbus.Byte(urgency)))]), dbus.Int32(-1)],
+    fn(res) notify_answered(res) end)
+end
+
+--- The answer of a notification: a failure is one line in the program log.
+fn notify_answered(res: Result[[dbus.Value], dbus.Error])
+  match res
+    Ok(_) => ()
+    Err(e) => print("session: the notification failed: {e.message}")
+  end
+end
+
+--- Five seconds after a lock: a lock that did not start is told, urgently. A lock that is there, or no logind, is silent.
+fn check_started()
+  if path != "" then
+    match locked()
+      Some(true) => ()
+      _ => notify("The session is not locked", "kachel lock did not start; run it in a terminal to see why", "dialog-warning", 2)
+    end
+  end
+end
+
+--- Locks the session: starts the lock program, so the lock is there even when the shell ends. A lock that does not
+--- start is told five seconds later. It never asks `locked()` first: a second lock is refused harmlessly (E0520).
+pub fn lock_session()
+  lock.start("lock")
+  time.after(5s, fn() check_started() end)
+end
+
+--- Follows logind: asks for the session now and again when logind appears on the system bus; the `Lock` signal of the
+--- session locks. Call it in `main`.
+pub fn start()
+  find()
+  shell.on_change(fn() array.contains(dbus.names(dbus.System), "org.freedesktop.login1") end, fn(present) if present then find() end end)
+  dbus.on_signal({bus = dbus.System, service = "org.freedesktop.login1", path = "", interface = "org.freedesktop.login1.Session", name = "Lock"},
+    fn(signal) if path != "" and signal.path == path then lock_session() end end)
+end
+
+--- The first line of a text (the whole text when it has none).
+fn first_line(s: string): string
+  let lines = str.split(s, "\n")
+  if len(lines) == 0 then "" else lines[0] end
+end
+
+--- Why niri refused: the first line of its stderr, else its exit code.
+fn quit_refused(out: proc.Output): string
+  let line = first_line(out.stderr)
+  if line == "" then "niri ended with {out.status}" else line end
+end
+
+fn quit_answered(res: Result[proc.Output, string], callback: fn(Result[(), power.Problem]) -> ())
+  match res
+    Ok(out) => if out.status == 0 then callback(Ok(())) else callback(Err({kind = power.Refused, text = quit_refused(out)})) end
+    Err(reason) => callback(Err({kind = power.Missing, text = reason}))
+  end
+end
+
+--- Ends the session: `niri msg action quit`, since `kachel/niri` has no quit action. The callback runs once; a refusal is the
+--- first line of niri's stderr.
+pub fn log_out(callback: fn(Result[(), power.Problem]) -> ()): ()
+  proc.spawn(["niri", "msg", "action", "quit", "--skip-confirmation"], {stdin = "", env = [], cwd = ""},
+    fn(res) quit_answered(res, callback) end)
+end
+
+--- Runs the action of a session button: `restart` or `power_off` through `kachel/power`, else `log_out`. Its answer goes to
+--- `callback`. The control center asks first (`control.kl`); `suspend` and `hibernate` are not run here (they ask nothing).
+pub fn run_session(name: string, callback: fn(Result[(), power.Problem]) -> ())
+  if name == "restart" then
+    power.run(power.Restart, callback)
+  elseif name == "power_off" then
+    power.run(power.PowerOff, callback)
+  else
+    log_out(callback)
+  end
+end

@@ -1,0 +1,5 @@
+# The text of 0px takes the same room as the one of 1px beside it, and the second starts where the first ends.
+out/bar-HEADLESS-1.json #zero bounds = {"x": 0, "y": 14, "w": 2, "h": 2}
+out/bar-HEADLESS-1.json #one bounds = {"x": 2, "y": 14, "w": 2, "h": 2}
+# `computed` keeps the size that the program gave.
+out/bar-HEADLESS-1.json #zero computed.text_size = 0

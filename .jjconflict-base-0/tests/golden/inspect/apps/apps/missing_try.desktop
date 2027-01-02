@@ -1,0 +1,5 @@
+[Desktop Entry]
+Type=Application
+Name=Missing Tool
+Exec=missing-tool
+TryExec=/nonexistent/tool-for-the-golden-case

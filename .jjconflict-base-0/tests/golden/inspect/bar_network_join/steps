@@ -1,0 +1,67 @@
+# The password line of a new network (#303, `examples/bar/control.kl`, `network/network.kl`), on the bar's fake NetworkManager
+# of `bar_network` with two more networks: Neighbour (WPA-PSK, one bar) and Cabin (WPA-PSK, a second one to cancel), and
+# Office (enterprise). The events of the file come at their time on the fake clock: 1500 ms the wrong password, then 1800 to
+# 1950 ms the connection of the right one. The start (`wait`) takes about 600 ms of the clock, so the joins come after 900 ms. The password is typed here; no state keeps it after the line closes.
+ready: inspect --socket {socket} --json wait
+# The network button opens the page; its first scan is at once.
+open: inspect --socket {socket} click surface=bar-DP-1 node=#network-button
+a_open: inspect --socket {socket} clock.advance by=300
+opened: inspect --socket {socket} --json tree surface=panel-1
+# A click on the unknown and secured Neighbour opens its password line: Connect and Cancel are there, the field is empty.
+pick1: inspect --socket {socket} --json click surface=panel-1 node=#network-row-Neighbour
+line1: inspect --socket {socket} --json tree surface=panel-1
+# The password is typed into the focused field: dots only (9 characters, the wrong one).
+type1: inspect --socket {socket} --json type surface=panel-1 text=password1
+# Connect hands it to `join`; NetworkManager answers at 50 ms; the wrong password comes at 600 ms.
+connect1: inspect --socket {socket} --json click surface=panel-1 node=#network-join-connect
+# Cancel in the line of Cabin closes that line only: the join of Neighbour goes on (its failure still comes).
+other: inspect --socket {socket} --json click surface=panel-1 node=#network-row-Cabin
+other_cancel: inspect --socket {socket} --json click surface=panel-1 node=#network-join-cancel
+# Before that, a click opens the line of Cabin: the failure of Neighbour opens no second line beside it, until Escape closes it.
+race: inspect --socket {socket} --json click surface=panel-1 node=#network-row-Cabin
+a_bad: inspect --socket {socket} clock.advance by=700
+race_tree: inspect --socket {socket} --json tree surface=panel-1
+race_esc: inspect --socket {socket} key surface=panel-1 key=Escape
+bad_tree: inspect --socket {socket} --json tree surface=panel-1
+bad_log: inspect --socket {socket} --json fake.log service=dbus match=AddAndActivateConnection
+bad_del: inspect --socket {socket} --json fake.log service=dbus match=Delete
+bad_state: inspect --socket {socket} --json state.get path=main
+# On the page of the tiles, Escape is not taken by the problem that is not shown there: it closes the panel. Opened again.
+back: inspect --socket {socket} --json click surface=panel-1 node=#control-back
+back_esc: inspect --socket {socket} key surface=panel-1 key=Escape
+back_state: inspect --socket {socket} --json state.get path=main
+again: inspect --socket {socket} click surface=bar-DP-1 node=#network-button
+# Escape closes the line and its problem, not the panel.
+esc: inspect --socket {socket} key surface=panel-1 key=Escape
+a_esc: inspect --socket {socket} clock.advance by=100
+esc_tree: inspect --socket {socket} --json tree surface=panel-1
+esc_state: inspect --socket {socket} --json state.get path=main
+# Again: the right password, typed fresh, connects; the state changes come at 950 to 1100 ms.
+pick2: inspect --socket {socket} --json click surface=panel-1 node=#network-row-Neighbour
+type2: inspect --socket {socket} --json type surface=panel-1 text=correctpw1
+connect2: inspect --socket {socket} --json click surface=panel-1 node=#network-join-connect
+a_good: inspect --socket {socket} clock.advance by=300
+good_tree: inspect --socket {socket} --json tree surface=panel-1
+good_log: inspect --socket {socket} --json fake.log service=dbus match=AddAndActivateConnection
+good_state: inspect --socket {socket} --json state.get path=main
+# Cabin: its line opens, and Cancel closes it: the password is gone from the state and the call is not made.
+pick3: inspect --socket {socket} --json click surface=panel-1 node=#network-row-Cabin
+type3: inspect --socket {socket} --json type surface=panel-1 text=cabinpw1
+cancel3: inspect --socket {socket} --json click surface=panel-1 node=#network-join-cancel
+cancel_tree: inspect --socket {socket} --json tree surface=panel-1
+cancel_state: inspect --socket {socket} --json state.get path=main
+cancel_log: inspect --socket {socket} --json fake.log service=dbus match=AddAndActivateConnection
+# Office is enterprise and not joined: a click opens its login line (#327).
+pick4: inspect --socket {socket} --json click surface=panel-1 node=#network-row-Office
+office_tree: inspect --socket {socket} --json tree surface=panel-1
+# Cabin again: Connect, then Cancel before NetworkManager answers (50 ms). The late answer deletes its connection, and its
+# "join cancelled" is not shown in the panel: the page ignores the answer of a join that was cancelled.
+pick5: inspect --socket {socket} --json click surface=panel-1 node=#network-row-Cabin
+type5: inspect --socket {socket} --json type surface=panel-1 text=cabinpw1
+connect5: inspect --socket {socket} --json click surface=panel-1 node=#network-join-connect
+cancel5: inspect --socket {socket} --json click surface=panel-1 node=#network-joining-cancel
+a_stale: inspect --socket {socket} clock.advance by=100
+stale_tree: inspect --socket {socket} --json tree surface=panel-1
+stale_add: inspect --socket {socket} --json fake.log service=dbus match=AddAndActivateConnection
+stale_del: inspect --socket {socket} --json fake.log service=dbus match=Delete
+stale_state: inspect --socket {socket} --json state.get path=main

@@ -1,0 +1,29 @@
+import "kachel/shell"
+import "kachel/palette" as p
+
+-- Layout reuse (ADR 0064, #126): a change of paint only keeps the layout (`reused`); a change of a layout value runs
+-- it again (`full`). The bar has the two hovers; the panel has the same kinds of change, and a change of its size
+-- opens it again under a new surface name.
+component Menu()
+  state long = false
+  state wide = false
+  Panel { position = TopLeft, width = if wide then 300px else 200px end, padding = 4px,
+    Text { id = "long", text = "long", on_click = fn() long = not long end, hover = { paint = [Fill(#ffffff)] } },
+    Text { id = "wide", text = "wide", on_click = fn() wide = not wide end },
+    Text { text = if long then "a\nb\nc" else "a" end, padding = if long then 16px else 0px end },
+  }
+end
+
+component Bar({output})
+  Row { padding = 4px,
+    -- A hover that changes only the colour: the layout is reused.
+    Text { id = "colour", text = "colour", padding = 8px, paint = [Fill(p.slate_700)], hover = { paint = [Fill(p.slate_500)] } },
+    -- A hover that changes the padding: the layout runs again.
+    Text { id = "padding", text = "padding", padding = 8px, paint = [Fill(p.slate_700)], hover = { padding = 16px } },
+    Menu {},
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {output = "HEADLESS-1"})
+end

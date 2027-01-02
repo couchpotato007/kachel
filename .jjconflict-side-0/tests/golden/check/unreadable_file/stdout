@@ -1,0 +1,1 @@
+bad.kl:1:1: error[E0005]: cannot read source file: not valid UTF-8

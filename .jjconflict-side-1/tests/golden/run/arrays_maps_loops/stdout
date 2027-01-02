@@ -1,0 +1,66 @@
+array: [10, 20, 30]
+index 1: 20
+len: 3
+append result: [10, 20, 30, 40]
+original after append: [10, 20, 30]
+empty array: []
+array ==: true
+array <: true
+string array: ["a", "b"]
+range value: range(0, 3)
+empty range value: range(5, 2)
+length of an annotated empty array: 0
+appended original: [1, 2]
+shared copy kept: [1]
+grown in a loop: [0, 1, 2, 3]
+copy kept after append: [0, 1, 2, 3]
+grown after copy: [0, 1, 2, 3, 9]
+updated array: [10, 2, 3]
+kept copy: [1, 2, 3]
+grid after a nested update: [[1, 2], [30, 4]]
+row taken before the update: [3, 4]
+squares grown from an empty array: [0, 1, 4, 9, 16]
+generalised empty array as [int] and [string]: 0
+generalised empty array grown: [7]
+length of the generalised empty array: 0
+record in an array updated: [{x = 1, y = 2}, {x = 3, y = 40}]
+map shown: map{"one": 1, "two": 2}
+get found: Some(2)
+get missing: None
+has: true
+len: 2
+keys: ["one", "two"]
+values: [1, 2]
+insert then remove: map{"two": 2, "three": 3}
+original len after insert: 2
+equal maps in different order: true
+map with an extra key not equal: false
+empty map: map{}
+get on empty map: None
+empty maps equal: true
+map entry after updates: (1, "z")
+map entry after updates: (3, "c")
+map entry after updates: (2, "B")
+map after updates: map{1: "z", 3: "c", 2: "B"}
+map entry as a pair: (1, "a")
+map entry as a pair: (2, "b")
+second part of a pair in a for loop: seven
+first part of a pair in a for loop: 7
+array element: 1
+array element: 2
+array element: 3
+range element with continue and break: 0
+range element with continue and break: 2
+range element with continue and break: 3
+element of a string array: a
+element of a string array: b
+first of the full int range: -9223372036854775808
+unannotated parameter iterated by for: 6
+unannotated parameter, empty array: 0
+while with continue and break, sum: 16
+while with continue and break, counter: 9
+while true with break: 3
+do block as an expression: 6
+float loop, value: 243.0
+float loop, steps: 5
+after the loops: done

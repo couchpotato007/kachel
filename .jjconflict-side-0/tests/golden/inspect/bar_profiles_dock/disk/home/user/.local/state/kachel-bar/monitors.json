@@ -1,0 +1,1 @@
+{"profiles":[[{"make":"Acme","model":"One","serial":null,"setup":{"name":"DP-1","on":true,"mode":{"width":2560,"height":1440,"refresh":60.0,"preferred":true},"scale":1.0,"transform":"Normal","x":0,"y":0,"vrr":null}},{"make":"Acme","model":"Two","serial":null,"setup":{"name":"eDP-1","on":false,"mode":null,"scale":1.0,"transform":"Normal","x":0,"y":0,"vrr":null}}]]}

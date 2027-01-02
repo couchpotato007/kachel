@@ -1,0 +1,16 @@
+# The start: every watch starts at 0 ms, so every text is active.
+start: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+to_1500: advance 1500ms
+after_1500: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+to_2500: advance 1000ms
+after_2500: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+to_3500: advance 1000ms
+after_3500: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+click_more: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#more
+after_more: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+to_6000: advance 2500ms
+after_input: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+to_7500: advance 1500ms
+after_7500: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+to_9500: advance 2000ms
+after_9500: inspect --socket {socket} --json tree surface=bar-HEADLESS-1

@@ -1,0 +1,66 @@
+-- The contents of the notifications that programs send (#267, rules 9 and 10): title, text with markup and entities, icon,
+-- urgency, progress, actions (7 sends the name `long` twice: the first one counts), and the limits of the contents. Replacement by id, the answer of `Notify` and the signals
+-- go to the fake log (`--fake-log`), which the test reads; the output shows what is shown and kept at each dump.
+import "kachel/notifications"
+import "kachel/shell"
+import "std/array"
+import "std/str"
+import "std/time"
+
+-- A text of at most 40 characters as it is, a longer one with its first 40 characters and its length. A line break
+-- shows as `/`.
+fn short(s: string): string
+  let flat = str.replace(s, "\n", "/")
+  if str.len(flat) > 40 then "{str.slice(flat, 0, 40)}...{str.len(flat)}" else flat end
+end
+
+fn urgency_name(u: notifications.Urgency): string
+  match u
+    notifications.Low => "low"
+    notifications.Normal => "normal"
+    notifications.Critical => "critical"
+  end
+end
+
+-- One line per notification: its id and fields, the progress (`-` for none) and the names and labels of its actions.
+fn line(n: notifications.Notification): string
+  let progress = match n.progress
+    Some(p) => "{p}"
+    None => "-"
+  end
+  let keys = str.join(array.map(n.actions, fn(a) "{a.name}:{a.label}" end), ",")
+  let actions = if keys == "" then "-" else keys end
+  "{n.id} app={short(n.app)} title={short(n.title)} text={short(n.text)} icon={n.icon} urgency={urgency_name(n.urgency)} progress={progress} default={n.has_default} actions={actions}"
+end
+
+fn ids(list: [notifications.Notification]): string
+  str.join(array.map(list, fn(n) "{n.id}" end), ",")
+end
+
+fn dump(label: string)
+  print("t={label} shown: {ids(notifications.shown())}")
+  print("t={label} history: {ids(notifications.history())}")
+end
+
+pub fn main()
+  -- A bar keeps the headless run alive for the inspector; its text is not part of the log.
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Column {Text {id = "bar", text = "bar"}})
+  notifications.start(notifications.defaults())
+  time.after(1000ms, fn()
+    dump("1000")
+    print(str.join(array.map(notifications.shown(), line), "\n"))
+  end)
+  -- invoke: a chosen action of notification 1 (it has `reply`), then the same key again, which is gone, and a key it
+  -- does not have. Called from a timer, not from a click, so no activation token is asked for.
+  time.after(1200ms, fn() notifications.invoke(1, "reply") end)
+  time.after(1210ms, fn() notifications.invoke(1, "default") end)
+  time.after(1220ms, fn() notifications.invoke(2, "x") end)
+  time.after(1600ms, fn()
+    dump("1600")
+    print(str.join(array.map(notifications.shown(), line), "\n"))
+  end)
+  time.after(1800ms, fn() dump("1800") end)
+  time.after(5200ms, fn() dump("5200") end)
+  time.after(6000ms, fn() dump("6000") end)
+  time.after(6800ms, fn() dump("6800") end)
+end

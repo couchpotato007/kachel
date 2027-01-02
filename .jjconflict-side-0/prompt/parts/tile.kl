@@ -1,0 +1,69 @@
+--- A switch of the control center: its name, its state in words, and whether it is on. A press turns it, and so does
+--- Enter or Space when it has the focus. The caller keeps `on` and changes it in `on_click`.
+
+import "theme"
+
+--- `id` names the tile for `find`; `name` is its title, `state_text` its state in words (such as "on"), and `on` says
+--- whether it is on. `on_click` is run by a press, Enter or Space; the caller changes `on` there. `current` draws the
+--- ring of the focus when the caller keeps the focus itself (a panel does). `width` is the width of the tile.
+--- `sign` is a glyph before the name ("" for none). `busy` fills the left half of the tile while the caller waits for an
+--- answer. `has_more` shows a small `›` at the right of the name, which `on_more` runs when pressed.
+pub component Tile({id, name, state_text, on, on_click, current = false, width = theme.sizes.tile_width,
+  sign = "", busy = false, has_more = false, on_more = fn() end})
+  Box {
+    id = id,
+    width = width,
+    height = theme.sizes.tile_height,
+    radius = theme.sizes.tile_radius,
+    on_click = on_click,
+    color = if on then theme.solid else theme.colors.text end ~ theme.motions.colour,
+    paint = (if current then
+      [Fill(if on then theme.colors.accent else theme.colors.raised end), Border(theme.sizes.focus_line, theme.colors.text)]
+    else
+      [Fill(if on then theme.colors.accent else theme.colors.raised end)]
+    end) ~ theme.motions.colour,
+    focused = {
+      paint = [
+        Fill(if on then theme.colors.accent else theme.colors.raised end),
+        Border(theme.sizes.focus_line, theme.colors.text),
+      ],
+    },
+    if busy then
+      Box {
+        id = "{id}-busy",
+        place = MiddleLeft,
+        width = px(float(width) / 2.0),
+        height = theme.sizes.tile_height,
+        radius = theme.sizes.tile_radius,
+        paint = [Fill(theme.colors.accent)] ~ theme.motions.colour,
+      }
+    end,
+    Column {
+      width = width,
+      height = theme.sizes.tile_height,
+      padding = theme.sizes.tile_pad,
+      justify = Center,
+      Row {
+        width = px(float(width) - float(theme.sizes.tile_pad)),
+        gap = 2px,
+        align = Center,
+        if sign != "" then
+          Text { text = sign, shrink = 0, color = if on then theme.solid else theme.colors.accent end ~ theme.motions.colour }
+        end,
+        Text { text = name, weight = theme.title_weight, grow = 1, shrink = 1, min_width = 0px },
+        if has_more then
+          Box {
+            id = "{id}-more", width = 20px, height = 20px, shrink = 0, justify = Center, align = Center,
+            on_click = on_more,
+            Text { text = "›", color = if on then theme.solid else theme.colors.dim end ~ theme.motions.colour },
+          }
+        end,
+      },
+      Text {
+        text = state_text,
+        size = theme.sizes.note_size,
+        color = if on then theme.solid else theme.colors.dim end ~ theme.motions.colour,
+      },
+    },
+  }
+end

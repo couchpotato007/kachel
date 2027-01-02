@@ -1,0 +1,2 @@
+./main.kl:1:8: error[E0202]: `shapes` is already defined
+  label at ./other.kl:1:5: `shapes` is defined here

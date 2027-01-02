@@ -1,0 +1,8 @@
+-- A package state whose type nothing in the package fixes is E0317: the type must be fully known (ADR 0090). This is
+-- the only error of the program, since the other errors would hide it.
+state xs = []
+state n = 0
+
+pub fn main()
+  print(n)
+end

@@ -1,0 +1,279 @@
+-- Made by `kachel dbus` from the interface org.example.Every. Make it again instead of editing it.
+
+import "kachel/dbus"
+import "std/array"
+
+--- The interface org.example.Every of D-Bus services. Every type of D-Bus, and the names that clash.
+
+--- An object that has the interface: its bus, service and path.
+pub type Object = {bus: dbus.Bus, service: string, path: string}
+
+--- An action: calls `Kinds` and calls `callback` with the answer. Not allowed in a binding or `derived` value (E0510).
+pub fn kinds(object: Object, flag: bool, byte: int, small: int, word: int, int_arg: int, uint: int, big: int,
+  ubig: int, real: float, text: string, path: string, sig: string, any: dbus.Value, fd: dbus.Value, pixels: Bytes,
+  rows: [Bytes], icons: [(int, int, Bytes)], record: (string, [(int, int, Bytes)], string, string), single: string,
+  map: dbus.Value, names: dbus.Value, values_arg: [dbus.Value], deep: dbus.Value,
+  callback: fn(Result[(), dbus.Error]) -> ()): ()
+  dbus.call(target(object), "Kinds",
+    [dbus.Bool(flag), dbus.Byte(byte), dbus.Int16(small), dbus.UInt16(word), dbus.Int32(int_arg), dbus.UInt32(uint),
+      dbus.Int64(big), dbus.UInt64(ubig), dbus.Double(real), dbus.Str(text), dbus.Path(path), dbus.Signature(sig),
+      dbus.Variant(any), fd, dbus.Bytes(pixels), write_aay(rows), write_a_tiiay_e(icons),
+      write__tsa_tiiay_ess_e(record), write__ts_e(single), map, names, write_av(values_arg),
+      deep], fn(r) callback(answer(r, read_out_none)) end)
+end
+
+--- An action: calls `Type` and calls `callback` with the answer. Not allowed in a binding or `derived` value (E0510).
+pub fn type_method(object: Object, in_arg: int, callback: fn(Result[bool, dbus.Error]) -> ()): ()
+  dbus.call(target(object), "Type", [dbus.Int32(in_arg)], fn(r) callback(answer(r, read_out_b)) end)
+end
+
+--- An action: calls `Print` and calls `callback` with the answer. Not allowed in a binding or `derived` value (E0510).
+pub fn print_method(object: Object, callback: fn(Result[(), dbus.Error]) -> ()): ()
+  dbus.call(target(object), "Print", [], fn(r) callback(answer(r, read_out_none)) end)
+end
+
+--- An action: calls `Dbus` and calls `callback` with the answer. Not allowed in a binding or `derived` value (E0510).
+pub fn dbus_method(object: Object, callback: fn(Result[(), dbus.Error]) -> ()): ()
+  dbus.call(target(object), "Dbus", [], fn(r) callback(answer(r, read_out_none)) end)
+end
+
+--- An action: calls `Add` and calls `callback` with the answer. Not allowed in a binding or `derived` value (E0510).
+pub fn add(object: Object, arg1: int, arg2: int, callback: fn(Result[int, dbus.Error]) -> ()): ()
+  dbus.call(target(object), "Add", [dbus.Int32(arg1), dbus.Int32(arg2)], fn(r) callback(answer(r, read_out_i)) end)
+end
+
+--- An action: calls `Make` and calls `callback` with the answer. Not allowed in a binding or `derived` value (E0510).
+pub fn make(object: Object, callback: fn(Result[(string, int), dbus.Error]) -> ()): ()
+  dbus.call(target(object), "Make", [], fn(r) callback(answer(r, read_out_su)) end)
+end
+
+--- An action: calls `Count` and calls `callback` with the answer. Deprecated. Not allowed in a binding or `derived`
+--- value (E0510).
+pub fn count(object: Object, callback: fn(Result[int, dbus.Error]) -> ()): ()
+  dbus.call(target(object), "Count", [], fn(r) callback(answer(r, read_out_u)) end)
+end
+
+--- Returns the URL. An action: calls `HTTPUrl` and calls `callback` with the answer. Not allowed in a binding or
+--- `derived` value (E0510).
+pub fn http_url(object: Object, callback: fn(Result[string, dbus.Error]) -> ()): ()
+  dbus.call(target(object), "HTTPUrl", [], fn(r) callback(answer(r, read_out_s)) end)
+end
+
+--- An action: calls `Reset` and calls `callback` with the answer. Not allowed in a binding or `derived` value (E0510).
+pub fn reset(object: Object, callback: fn(Result[(), dbus.Error]) -> ()): ()
+  dbus.call(target(object), "Reset", [], fn(r) callback(answer(r, read_out_none)) end)
+end
+
+--- A source of the property `Count` (`u`); None while there is none.
+pub fn count_property(object: Object): Option[int]
+  property_read(dbus.property(target(object), "Count"), dbus.as_int)
+end
+
+--- An action: sets the property `Count` (`u`) and calls `callback` with the answer. Not allowed in a binding or
+--- `derived` value (E0510).
+pub fn set_count(object: Object, value: int, callback: fn(Result[(), dbus.Error]) -> ()): ()
+  dbus.call(properties(object), "Set",
+    [dbus.Str("org.example.Every"), dbus.Str("Count"), dbus.Variant(dbus.UInt32(value))],
+    fn(r) callback(answer(r, read_out_none)) end)
+end
+
+--- An action: sets the property `Mode` (`s`) and calls `callback` with the answer. Not allowed in a binding or
+--- `derived` value (E0510).
+pub fn set_mode(object: Object, value: string, callback: fn(Result[(), dbus.Error]) -> ()): ()
+  dbus.call(properties(object), "Set",
+    [dbus.Str("org.example.Every"), dbus.Str("Mode"), dbus.Variant(dbus.Str(value))],
+    fn(r) callback(answer(r, read_out_none)) end)
+end
+
+--- A source of the property `Items` (`a(iiay)`); None while there is none.
+pub fn items(object: Object): Option[[(int, int, Bytes)]]
+  property_read(dbus.property(target(object), "Items"), read_a_tiiay_e)
+end
+
+--- A source of the property `Table` (`a{sv}`); None while there is none. Its changes are not announced, so the source
+--- keeps the value that was read.
+pub fn table(object: Object): Option[dbus.Value]
+  property_read(dbus.property(target(object), "Table"), read_a_dsv_f)
+end
+
+--- A source of the property `Flags` (`v`); None while there is none.
+pub fn flags(object: Object): Option[dbus.Value]
+  property_read(dbus.property(target(object), "Flags"), keep_value)
+end
+
+--- The label. A source of the property `XAyatanaLabel` (`s`); None while there is none. Its changes are not announced,
+--- so the source keeps the value that was read.
+pub fn x_ayatana_label(object: Object): Option[string]
+  property_read(dbus.property(target(object), "XAyatanaLabel"), dbus.as_string)
+end
+
+--- An action: calls `f` as a handler for each signal `Changed` of the object; lasts until the program ends, so call it
+--- in main.
+pub fn on_changed(object: Object, f: fn(int) -> ()): ()
+  dbus.on_signal({bus = object.bus, service = object.service, path = object.path, interface = "org.example.Every",
+    name = "Changed"}, fn(s) signal_args(s, read_out_u, f) end)
+end
+
+--- An action: calls `f` as a handler for each signal `Ready` of the object; lasts until the program ends, so call it in
+--- main. It gets no argument.
+pub fn on_ready(object: Object, f: fn() -> ()): ()
+  dbus.on_signal({bus = object.bus, service = object.service, path = object.path, interface = "org.example.Every",
+    name = "Ready"}, fn(s) signal_args(s, read_out_none, fn(x) f() end) end)
+end
+
+--- An action: calls `f` as a handler for each signal `Pair` of the object; lasts until the program ends, so call it in
+--- main. It gets the arguments as one tuple.
+pub fn on_pair(object: Object, f: fn((string, dbus.Value)) -> ()): ()
+  dbus.on_signal({bus = object.bus, service = object.service, path = object.path, interface = "org.example.Every",
+    name = "Pair"}, fn(s) signal_args(s, read_out_sa_dsv_f, f) end)
+end
+
+fn target(object: Object): dbus.Target
+  { bus = object.bus, service = object.service, path = object.path, interface = "org.example.Every" }
+end
+
+fn properties(object: Object): dbus.Target
+  { bus = object.bus, service = object.service, path = object.path, interface = "org.freedesktop.DBus.Properties" }
+end
+
+fn inconsistent(): dbus.Error
+  { name = "org.freedesktop.DBus.Error.InconsistentMessage", message = "the answer does not have the described types" }
+end
+
+fn answer(result: Result[[dbus.Value], dbus.Error], read: fn([dbus.Value]) -> Option[a]): Result[a, dbus.Error]
+  match result
+    Ok(values) => match read(values)
+      Some(x) => Ok(x)
+      None => Err(inconsistent())
+    end
+    Err(error) => Err(error)
+  end
+end
+
+fn property_read(value: Option[dbus.Value], read: fn(dbus.Value) -> Option[a]): Option[a]
+  match value
+    Some(v) => read(v)
+    None => None
+  end
+end
+
+fn signal_args(s: dbus.Signal, read: fn([dbus.Value]) -> Option[a], f: fn(a) -> ()): ()
+  match read(s.args)
+    Some(x) => f(x)
+    None => ()
+  end
+end
+
+fn keep_value(value: dbus.Value): Option[dbus.Value]
+  Some(value)
+end
+
+fn read__tiiay_e(value: dbus.Value): Option[(int, int, Bytes)]
+  let f = try dbus.as_fields(value)
+  if len(f) != 3 then
+    None
+  else
+    let f0 = try dbus.as_int(f[0])
+    let f1 = try dbus.as_int(f[1])
+    let f2 = try dbus.as_bytes(f[2])
+    Some((f0, f1, f2))
+  end
+end
+
+fn read_a_dsv_f(value: dbus.Value): Option[dbus.Value]
+  match dbus.unwrap(value)
+    dbus.Dict(_, _, _) => Some(value)
+    other => None
+  end
+end
+
+fn read_a_tiiay_e(value: dbus.Value): Option[[(int, int, Bytes)]]
+  dbus.as_list(value, read__tiiay_e)
+end
+
+fn read_out_b(values: [dbus.Value]): Option[bool]
+  if len(values) != 1 then
+    None
+  else
+    let v0 = try dbus.as_bool(values[0])
+    Some(v0)
+  end
+end
+
+fn read_out_i(values: [dbus.Value]): Option[int]
+  if len(values) != 1 then
+    None
+  else
+    let v0 = try dbus.as_int(values[0])
+    Some(v0)
+  end
+end
+
+fn read_out_none(values: [dbus.Value]): Option[()]
+  if len(values) == 0 then Some(()) else None end
+end
+
+fn read_out_s(values: [dbus.Value]): Option[string]
+  if len(values) != 1 then
+    None
+  else
+    let v0 = try dbus.as_string(values[0])
+    Some(v0)
+  end
+end
+
+fn read_out_sa_dsv_f(values: [dbus.Value]): Option[(string, dbus.Value)]
+  if len(values) != 2 then
+    None
+  else
+    let v0 = try dbus.as_string(values[0])
+    let v1 = try read_a_dsv_f(values[1])
+    Some((v0, v1))
+  end
+end
+
+fn read_out_su(values: [dbus.Value]): Option[(string, int)]
+  if len(values) != 2 then
+    None
+  else
+    let v0 = try dbus.as_string(values[0])
+    let v1 = try dbus.as_int(values[1])
+    Some((v0, v1))
+  end
+end
+
+fn read_out_u(values: [dbus.Value]): Option[int]
+  if len(values) != 1 then
+    None
+  else
+    let v0 = try dbus.as_int(values[0])
+    Some(v0)
+  end
+end
+
+fn write__tiiay_e(x: (int, int, Bytes)): dbus.Value
+  let (f0, f1, f2) = x
+  dbus.Struct([dbus.Int32(f0), dbus.Int32(f1), dbus.Bytes(f2)])
+end
+
+fn write__ts_e(x: string): dbus.Value
+  let f0 = x
+  dbus.Struct([dbus.Str(f0)])
+end
+
+fn write__tsa_tiiay_ess_e(x: (string, [(int, int, Bytes)], string, string)): dbus.Value
+  let (f0, f1, f2, f3) = x
+  dbus.Struct([dbus.Str(f0), write_a_tiiay_e(f1), dbus.Str(f2), dbus.Str(f3)])
+end
+
+fn write_a_tiiay_e(xs: [(int, int, Bytes)]): dbus.Value
+  dbus.Array("(iiay)", array.map(xs, write__tiiay_e))
+end
+
+fn write_aay(xs: [Bytes]): dbus.Value
+  dbus.Array("ay", array.map(xs, fn(x) dbus.Bytes(x) end))
+end
+
+fn write_av(xs: [dbus.Value]): dbus.Value
+  dbus.Array("v", array.map(xs, fn(x) dbus.Variant(x) end))
+end

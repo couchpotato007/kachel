@@ -1,0 +1,12 @@
+# The clock of the fake time, and the title of the focused window on the focused monitor only.
+step:start #clock props.text = "14:32"
+step:start #title props.text = "browser"
+step:other #title props.text = ""
+# The marks: 14 px of padding, the prompt of 30 px, 12 px of gap; the active one is 28 px wide, the others 10 px, 6 px apart.
+step:start #prompt bounds.x = 14
+step:start #ws-1 bounds.x = 56
+step:start #ws-1 bounds.w = 28
+step:start #ws-2 bounds.x = 90
+step:start #ws-2 bounds.w = 10
+# A click on a mark asks niri to focus its workspace.
+step:log . [0].FocusWorkspace.reference.Id = 2

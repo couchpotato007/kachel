@@ -1,0 +1,122 @@
+--- The order of the launcher: how well an entry matches, and how often and how lately a program was used. The functions are
+--- pure. The uses of the programs are points with the time of their last use: the points halve every two weeks, so a program
+--- used a lot a long time ago counts less than one used a little lately.
+
+import "std/array"
+import "std/math"
+import "std/str"
+
+--- A program in the counts: its id, its points, and the time of its last use in whole seconds since the epoch.
+pub type Use = {id: string, score: float, at: int}
+
+--- What an entry does when it is started: a program or a window by its id, a text copied, a file opened, a command run by its
+--- words, or nothing (`Info`, a row that says a result, such as "not defined").
+pub enum Target
+  Program(string)
+  Window(int)
+  Copy(string)
+  Open(string)
+  Run(string)
+  Info
+end
+
+--- An entry of the launcher: what it does, its title and note, the file of its icon ("" for none), the sign that stands in
+--- its place when there is no icon (the prefix of its kind, or an emoji), the characters of the title that matched (scalar
+--- indices), and its score (higher is better).
+pub type Hit = {target: Target, title: string, note: string, icon: string, sign: string, marks: [int], score: int}
+
+--- What a source searches with: the uses of the programs, and the time of the search in whole seconds.
+pub type Ctx = {uses: [Use], now: int}
+
+--- The seconds in which the points of a use halve: two weeks.
+pub let half_life = 1209600
+
+--- How many characters of a title are shown, and of a note; a longer text is cut with an ellipsis.
+pub let title_chars = 34
+pub let note_chars = 18
+
+--- The points of a use made at `at`, counted at `now`. A time before the use counts as the use itself.
+pub fn decayed(score: float, at: int, now: int): float
+  score * math.pow(0.5, float(max(now - at, 0)) / float(half_life))
+end
+
+--- The points of the program `id` at `now`: 0.0 when it was never used.
+pub fn points_of(uses: [Use], id: string, now: int): float
+  match array.find(uses, fn(u) u.id == id end)
+    Some(u) => decayed(u.score, u.at, now)
+    None => 0.0
+  end
+end
+
+--- The counts with one more use of `id` made at `now`. The points the program had then are kept, decayed to `now`.
+pub fn record(uses: [Use], id: string, now: int): [Use]
+  let next = points_of(uses, id, now) + 1.0
+  array.concat(array.filter(uses, fn(u) u.id != id end), [{id = id, score = next, at = now}])
+end
+
+--- The points that lift a program among the ones that match about as well: 0 for none, 2 for one use, 7 at most. A used
+--- program overtakes a match that is a little better, and never one that is much better.
+pub fn lift(points: float): int
+  int(8.0 * points / (points + 2.0))
+end
+
+--- The text cut to `n` characters, with an ellipsis when it was longer, and the marks that are still in it.
+pub fn fit(text: string, marks: [int], n: int): (string, [int])
+  if str.len(text) <= n then
+    (text, marks)
+  else
+    let keep = n - 1
+    (str.slice(text, 0, keep) .. "…", array.filter(marks, fn(m) m < keep end))
+  end
+end
+
+--- The hits best first: by score, and among equal scores in the order they came (the sort is stable).
+pub fn order(hits: [Hit]): [Hit]
+  array.sort_by(hits, fn(a, b) a.score > b.score end)
+end
+
+test "the points of a use halve in two weeks, and a time before the use counts as the use"
+  let half = decayed(8.0, 1000, 1000 + half_life)
+  assert(half > 3.99 and half < 4.01)
+  assert(decayed(8.0, 1000, 1000) == 8.0)
+  assert(decayed(2.0, 500, 100) == 2.0)
+end
+
+test "a program that was never used has no points, and each use adds one"
+  assert(points_of([], "gimp", 0) == 0.0)
+  let once = record([], "gimp", 100)
+  assert(points_of(once, "gimp", 100) == 1.0)
+  let twice = record(once, "gimp", 100)
+  assert(points_of(twice, "gimp", 100) == 2.0)
+  assert(len(twice) == 1)
+end
+
+test "recording a use keeps the other programs"
+  let uses = record(record([], "gimp", 0), "blender", 0)
+  assert(len(uses) == 2)
+  assert(points_of(uses, "gimp", 0) == 1.0)
+  assert(points_of(uses, "blender", 0) == 1.0)
+end
+
+test "the lift grows with the points and stays below 8"
+  assert(lift(0.0) == 0)
+  assert(lift(1.0) == 2)
+  assert(lift(2.0) == 4)
+  assert(lift(1000.0) == 7)
+end
+
+test "a text that is too long is cut with an ellipsis, and its marks stay inside"
+  let (short, m1) = fit("Files", [0, 4], 10)
+  assert(short == "Files" and m1 == [0, 4])
+  let (cut, m2) = fit("Extremely long", [0, 10, 12], 8)
+  assert(cut == "Extreme…")
+  assert(m2 == [0])
+end
+
+test "the hits are ordered by score, and equal scores keep their order"
+  let a = {target = Program("a"), title = "a", note = "", icon = "", sign = "", marks = [], score = 30}
+  let b = {target = Program("b"), title = "b", note = "", icon = "", sign = "", marks = [], score = 33}
+  let c = {target = Window(1), title = "c", note = "", icon = "", sign = "", marks = [], score = 30}
+  let ids = array.map(order([a, b, c]), fn(h) h.title end)
+  assert(ids == ["b", "a", "c"])
+end

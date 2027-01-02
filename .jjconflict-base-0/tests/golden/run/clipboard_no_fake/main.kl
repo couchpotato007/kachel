@@ -1,0 +1,11 @@
+-- kachel/clipboard without a fake (ADR 0115): a headless run with no `--fake clipboard=FILE` records nothing. The list is empty,
+-- and the actions do nothing, without an error.
+import "kachel/clipboard"
+
+pub fn main()
+  print("entries {len(clipboard.entries())}")
+  clipboard.put(0)
+  clipboard.remove(0)
+  clipboard.clear()
+  print("entries {len(clipboard.entries())}")
+end

@@ -1,0 +1,25 @@
+# A found device that asks for a PIN (#322) on the Bluetooth page of the bar, on the fake BlueZ (`dbus.json`): the Mouse is
+# found at 9.4 s and asks for a PIN at 9.8 s (the clock runs in steps). An empty PIN is refused below the field; then 1234 is
+# sent once. BlueZ fails the Pair 3 s after the click, and its text is under the row. Own case: the panel of `bar_bluetooth_pair`
+# does not open again after its last scenario (its Lamp), so this one starts on its own bar.
+ready: inspect --socket {socket} clock.advance by=100
+open: inspect --socket {socket} click surface=bar-DP-1 node=#control-button
+bt_page: inspect --socket {socket} click surface=panel-1 node=#control-bluetooth-open
+adv0: inspect --socket {socket} clock.advance by=100
+search: inspect --socket {socket} click surface=panel-1 node=#bluetooth-search
+adv1: inspect --socket {socket} clock.advance by=100
+adv2: inspect --socket {socket} clock.advance by=9200
+found: inspect --socket {socket} --json tree surface=panel-1
+click: inspect --socket {socket} click surface=panel-1 node=#bluetooth-found-dev_QQ
+adv3: inspect --socket {socket} clock.advance by=400
+pin_tree: inspect --socket {socket} --json tree surface=panel-1
+empty: inspect --socket {socket} click surface=panel-1 node=#bluetooth-pair-enter-dev_QQ
+problem_tree: inspect --socket {socket} --json tree surface=panel-1
+field: inspect --socket {socket} click surface=panel-1 node=#bluetooth-pair-input-dev_QQ
+type: inspect --socket {socket} type surface=panel-1 text=1234
+ok: inspect --socket {socket} click surface=panel-1 node=#bluetooth-pair-enter-dev_QQ
+adv4: inspect --socket {socket} clock.advance by=100
+pin_log: inspect --socket {socket} --json fake.log service=dbus match=RequestPinCode
+done_tree: inspect --socket {socket} --json tree surface=panel-1
+adv5: inspect --socket {socket} clock.advance by=2600
+err_tree: inspect --socket {socket} --json tree surface=panel-1

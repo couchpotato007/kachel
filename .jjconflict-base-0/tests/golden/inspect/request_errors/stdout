@@ -1,0 +1,46 @@
+$ key surface=bar-HEADLESS-1 key=Escape mods=hyper
+error[E0033]: unknown key modifier `hyper`; the modifiers are ctrl, alt, shift, super
+exit 1
+$ key surface=bar-HEADLESS-1
+error[E0025]: `key` must be a string
+exit 1
+$ inspect --socket {socket} find surface=bar-HEADLESS-1
+error[E0025]: `find` needs `type`, `text` or `id`
+exit 1
+$ inspect --socket {socket} pointer surface=bar-HEADLESS-1 node=0/9 action=move
+error[E0025]: no node at `0/9`
+exit 1
+$ inspect --socket {socket} pointer surface=bar-HEADLESS-1 node=#nobody action=move
+error[E0025]: no node with the id `nobody`
+exit 1
+$ inspect --socket {socket} pointer surface=bar-HEADLESS-1 node=0/0/0 action=jump
+error[E0025]: unknown pointer action `jump`
+exit 1
+$ inspect --socket {socket} pointer surface=bar-NOPE x=1 y=1 action=move
+error[E0025]: no open surface `bar-NOPE`
+exit 1
+$ inspect --socket {socket} no_such_method
+error[E0025]: no method `no_such_method`
+exit 1
+$ inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/0 revision=1
+clicked 0/0/0
+$ inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/0 revision=1
+error[E0034]: the tree changed since revision 1
+exit 1
+$ inspect --socket {socket} call target=nope name=sum args=[]
+error[E0046]: no target `nope`; the targets are `kachel`
+exit 1
+$ inspect --socket {socket} call target=kachel name=nope args=[]
+error[E0046]: no function `nope` at target `kachel`; its functions are `sum`, `check`
+exit 1
+$ inspect --socket {socket} call target=kachel name=sum args=["2"]
+error[E0047]: `kachel.sum` takes 2 arguments, 1 given; its signature is fn(int, int) -> int
+exit 1
+$ inspect --socket {socket} call target=kachel name=sum args=["2.5","3"]
+error[E0047]: argument 1 of `kachel.sum` is int, but "2.5" was given; its signature is fn(int, int) -> int
+exit 1
+$ inspect --socket {socket} call target=kachel name=check args=["-1"]
+error[E0048]: negative
+exit 1
+$ inspect --socket {socket} call target=kachel name=check args=["4"]
+{"result":4}

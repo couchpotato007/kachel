@@ -1,0 +1,16 @@
+-- kachel/clipboard without a fake (ADR 0115): a shell that uses the package records nothing, so the inspector says it does not
+-- record, lists no entry, and has no fake log.
+import "kachel/shell"
+import "kachel/clipboard"
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 40px}, Panel {})
+end
+
+component Panel()
+  Column { align = Stretch, gap = 0px,
+    Row { height = 40px,
+      Text { id = "label", text = "{len(clipboard.entries())} entries" },
+    },
+  }
+end

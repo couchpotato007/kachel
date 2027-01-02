@@ -1,0 +1,4 @@
+# The right password is typed, and Return grants the check: the lock leaves with its content still running.
+step:type_right . cursor = 8
+# The grant comes from Return: the key is handled by the lock field, not refused.
+step:submit_right . handled_by = "0/0/1"

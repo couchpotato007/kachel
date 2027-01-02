@@ -1,0 +1,13 @@
+W0020: an output has a background already
+
+`shell.background` covers the whole output, so an output has one. A second one is not opened, and the warning names the
+output. The first one stays, the run goes on, and the exit code is not changed.
+
+Wrong: two backgrounds on the same output.
+
+    shell.background({output = "DP-1"}, Photo {})
+    shell.background({output = "DP-1"}, Clock {})
+
+Corrected: one background, whose root holds both.
+
+    shell.background({output = "DP-1"}, Column { Photo {}, Clock {} })

@@ -1,0 +1,1 @@
+{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"{\"code\":\"E0012\",\"message\":\"several inspector sockets (runtime/kachel/a.sock, runtime/kachel/b.sock): name one with `--socket` or `--pid`\"}"}],"isError":true}}

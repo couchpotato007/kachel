@@ -1,0 +1,34 @@
+# Another watcher owns the name, so the shell is a host (ADR 0105, rule 3). The shell's logs: entry 0 is the warning that the
+# name belongs to another program; each dump is a header, one line per item, and `owns=`.
+#
+# Host: the items of the other watcher's list and the scanned name are listed, and the shell does not own the watcher name.
+step:shell_logs . entries[1].text = "host, another watcher owns the name, at 0.3s"
+step:shell_logs . entries[2].text = ":1.1 /StatusNotifierItem | title=Alpha | icon_dir="
+step:shell_logs . entries[3].text = ":1.2 /Other | title=Beta | icon_dir="
+step:shell_logs . entries[4].text = ":1.4 /StatusNotifierItem | title=Scanned | icon_dir="
+step:shell_logs . entries[5].text = "owns=false"
+# Beta's program left the bus at 0.4 s (its NameOwnerChanged): its item is gone; the other watcher still owns the name.
+step:shell_logs . entries[6].text = "the item of the other watcher left, 0.55s"
+step:shell_logs . entries[7].text = ":1.1 /StatusNotifierItem | title=Alpha | icon_dir="
+step:shell_logs . entries[8].text = ":1.4 /StatusNotifierItem | title=Scanned | icon_dir="
+step:shell_logs . entries[9].text = "owns=false"
+# Takeover: the other watcher stopped at 0.6 s, so the shell takes its name (the fake log, entry 19), and the items stay.
+step:log . [19].DbusOwn.name = "org.kde.StatusNotifierWatcher"
+step:log . [19].DbusOwn.state = "owned"
+step:shell_logs . entries[10].text = "the other watcher stopped and the shell took the name, 0.65s"
+step:shell_logs . entries[11].text = ":1.1 /StatusNotifierItem | title=Alpha | icon_dir="
+step:shell_logs . entries[12].text = ":1.4 /StatusNotifierItem | title=Scanned | icon_dir="
+step:shell_logs . entries[13].text = "owns=true"
+# A program that registers with the shell at 0.7 s is listed, and the shell tells the bus about it (entry 20).
+step:log . [20].DbusEmit.name = "StatusNotifierItemRegistered"
+step:log . [20].DbusEmit.args[0].Str = ":1.5/StatusNotifierItem"
+step:shell_logs . entries[14].text = "a program registered with the shell, 0.75s"
+step:shell_logs . entries[17].text = ":1.5 /StatusNotifierItem | title=Late | icon_dir="
+step:shell_logs . entries[18].text = "owns=true"
+# Scanned left the bus at 0.8 s: its item is gone, and the shell, which owns the watcher, tells the bus (entry 24).
+step:log . [24].DbusEmit.name = "StatusNotifierItemUnregistered"
+step:log . [24].DbusEmit.args[0].Str = ":1.4/StatusNotifierItem"
+step:shell_logs . entries[19].text = "the scanned item left, 0.9s"
+step:shell_logs . entries[20].text = ":1.1 /StatusNotifierItem | title=Alpha | icon_dir="
+step:shell_logs . entries[21].text = ":1.5 /StatusNotifierItem | title=Late | icon_dir="
+step:shell_logs . entries[22].text = "owns=true"

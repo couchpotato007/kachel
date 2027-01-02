@@ -1,0 +1,42 @@
+# The symbols of a directory: every file of the project, the packages below it and the prelude.
+
+# A pub function of the package root (`helper`, in util.kl) has its type and doc text.
+stdout . symbols[3].name = "helper"
+stdout . symbols[3].kind = "fn"
+stdout . symbols[3].visibility = "pub"
+stdout . symbols[3].type = "fn(float) -> float"
+
+# A function that only its package sees: visibility `package`.
+stdout . symbols[1].name = "describe"
+stdout . symbols[1].kind = "fn"
+stdout . symbols[1].visibility = "package"
+
+# An enum of another package (geo): `Shape`, pub, with the package and the enum's type.
+stdout . symbols[5].name = "Shape"
+stdout . symbols[5].package = "geo"
+stdout . symbols[5].kind = "enum"
+stdout . symbols[5].visibility = "pub"
+stdout . symbols[5].type = "enum Shape"
+
+# A record type of another package: `Point`, pub, with its record type.
+stdout . symbols[9].name = "Point"
+stdout . symbols[9].package = "geo"
+stdout . symbols[9].kind = "type"
+stdout . symbols[9].visibility = "pub"
+stdout . symbols[9].type = "{x: float, y: float}"
+
+# A test is local to its file and has no type.
+stdout . symbols[2].name = "main runs"
+stdout . symbols[2].kind = "test"
+stdout . symbols[2].visibility = "local"
+stdout . symbols[2].type = null
+
+# A local `let` of a file, with the type it has.
+stdout . symbols[4].name = "answer"
+stdout . symbols[4].kind = "let"
+stdout . symbols[4].visibility = "local"
+stdout . symbols[4].type = "int"
+
+# The prelude comes after the packages of the project.
+stdout . symbols[12].name = "Option"
+stdout . symbols[12].package = "std/prelude"

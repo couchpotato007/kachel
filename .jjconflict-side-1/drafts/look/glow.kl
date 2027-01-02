@@ -1,0 +1,294 @@
+--- Draft `glow` (#357): a dark tube. Cut corners, two luminous colours, a halo on every line, scanlines in the panels. A panel
+--- switches on as a tube does: a line that widens, then opens downwards. A light runs along the frame, texts decode.
+import "kachel/shell"
+import "kachel/calls"
+import "std/math"
+import "std/str"
+import "std/array"
+import "common" as m
+
+let ground = #04090bf2
+let beam = #37e6c8
+let hot = #ff4f9a
+let ink = #b9f5e8
+let dim = #4f8a84
+let glyph = 7.8
+let bar_height = 34px
+let canvas_height = 380px
+
+-- The signed distance to a box with cut corners around `c`, half as large as `half`.
+fn cut_box(pos: Vec2, c: Vec2, half: Vec2, cut: float): float
+  let qx = math.fabs(pos.x - c.x) - half.x
+  let qy = math.fabs(pos.y - c.y) - half.y
+  let flat = if qx > qy then qx else qy end
+  let slope = (qx + qy + cut) * 0.7071
+  if slope > flat then slope else flat end
+end
+
+-- The light of a line at the distance `d`: a thin core and a wide halo.
+fn light(d: float, scale: float): float
+  let core = math.clamp((0.6 - math.fabs(d)) * scale + 0.5, 0.0, 1.0)
+  core + 0.34 * math.exp(0.0 - math.fabs(d) / 5.0) + 0.1 * math.exp(0.0 - math.fabs(d) / 16.0)
+end
+
+-- The line of the bar and the frame of its panel, as one tube on one surface. `c` is the middle of the panel. `head` runs from
+-- one whole number to the next, and with it a bright spot from both sides along the bar, down the frame, to the middle.
+fn tube(input, p: {c: float, w: float, h: float, head: float, title: float, beam: Vec4, hot: Vec4, fill: Vec4})
+  let x = input.pos.x
+  let y = input.pos.y - 0.5
+  -- The box starts far above the bar, so that only its lower corners are cut.
+  let box = cut_box(vec2(x, y), vec2(p.c, p.h * 0.5 - 50.0), vec2(p.w * 0.5, p.h * 0.5 + 50.0), math.clamp(p.h * 0.5, 0.0, 14.0))
+  let d = if y < box then y else box end
+  let e = p.w * 0.5 - math.fabs(x - p.c)
+  let s = if e < 0.0 and y < 24.0 then e else if y < p.h - 8.0 then y else p.h + math.clamp(e, 0.0, p.w) end end
+  let t = math.fract(p.head)
+  let at = t * (p.h + p.w * 0.5 + 260.0) - 200.0
+  let near = (s - at) / 46.0
+  let spot = math.exp(0.0 - near * near) * math.smoothstep(0.0, 0.05, t) * (1.0 - math.smoothstep(0.85, 1.0, t))
+  let left = p.c - p.w * 0.5 + 22.0
+  let open = math.clamp(p.h / 40.0, 0.0, 1.0)
+  let titled = open * math.smoothstep(left - 4.0, left + 4.0, x) * (1.0 - math.smoothstep(left + p.title - 4.0, left + p.title + 4.0, x)) * math.smoothstep(p.h - 20.0, p.h - 12.0, y)
+  let l = light(d, input.scale) * (1.0 - titled) + titled * 0.16 * math.exp(0.0 - math.fabs(d) / 8.0)
+  let scan = 0.82 + 0.18 * math.step(0.34, math.fract(input.pos.y / 3.0))
+  let inside = math.clamp(0.5 - d * input.scale, 0.0, 1.0)
+  let color = p.beam * l + p.hot * (l * spot * 1.6) + p.beam * (inside * 0.05 * scan)
+  let base = p.fill * inside
+  let sum = color + base * (1.0 - math.clamp(l, 0.0, 1.0))
+  vec4(math.clamp(sum.x, 0.0, 1.0), math.clamp(sum.y, 0.0, 1.0), math.clamp(sum.z, 0.0, 1.0), math.clamp(sum.w, 0.0, 1.0))
+end
+
+-- A tube of its own, 24 px inside its surface: room for the halo.
+fn floating(input, p: {w: float, h: float, head: float, title: float, beam: Vec4, hot: Vec4, fill: Vec4})
+  let s = input.size
+  let c = vec2(s.x * 0.5, 24.0 + p.h * 0.5)
+  let d = cut_box(input.pos, c, vec2(p.w * 0.5, p.h * 0.5), math.clamp(p.h * 0.5, 0.0, 14.0))
+  let t = math.fract(p.head)
+  let near = (input.pos.x - s.x * (t * 1.4 - 0.2)) / 70.0
+  let spot = math.exp(0.0 - near * near) * math.smoothstep(0.0, 0.05, t) * (1.0 - math.smoothstep(0.85, 1.0, t))
+  let left = c.x - p.w * 0.5 + 22.0
+  let titled = math.clamp(p.h / 40.0, 0.0, 1.0) * math.smoothstep(left - 4.0, left + 4.0, input.pos.x) * (1.0 - math.smoothstep(left + p.title - 4.0, left + p.title + 4.0, input.pos.x)) * (1.0 - math.smoothstep(34.0, 42.0, input.pos.y))
+  let l = light(d, input.scale) * (1.0 - titled) + titled * 0.16 * math.exp(0.0 - math.fabs(d) / 8.0)
+  let scan = 0.82 + 0.18 * math.step(0.34, math.fract(input.pos.y / 3.0))
+  let inside = math.clamp(0.5 - d * input.scale, 0.0, 1.0)
+  let sum = p.beam * l + p.hot * (l * spot * 1.6) + p.beam * (inside * 0.05 * scan) + p.fill * (inside * (1.0 - math.clamp(l, 0.0, 1.0)))
+  vec4(math.clamp(sum.x, 0.0, 1.0), math.clamp(sum.y, 0.0, 1.0), math.clamp(sum.z, 0.0, 1.0), math.clamp(sum.w, 0.0, 1.0))
+end
+
+-- The light that a drawing throws around itself.
+fn bloom(input, p: {amount: float})
+  let a = input.content(input.pos + vec2(1.5, 0.0)) + input.content(input.pos + vec2(-1.5, 0.0)) + input.content(input.pos + vec2(0.0, 1.5)) + input.content(input.pos + vec2(0.0, -1.5))
+  let b = input.content(input.pos + vec2(3.0, 3.0)) + input.content(input.pos + vec2(-3.0, 3.0)) + input.content(input.pos + vec2(3.0, -3.0)) + input.content(input.pos + vec2(-3.0, -3.0))
+  let sum = input.content(input.pos) + (a * 0.11 + b * 0.07) * p.amount
+  vec4(math.clamp(sum.x, 0.0, 1.0), math.clamp(sum.y, 0.0, 1.0), math.clamp(sum.z, 0.0, 1.0), math.clamp(sum.w, 0.0, 1.0))
+end
+
+fn width_of(s: string): float float(str.len(s)) * glyph end
+
+component Module({name, label, value, width, on, on_click})
+  Row {
+    id = name, width, align_self = Stretch, justify = Center, gap = 7px, on_click, hover = { color = beam },
+    color = if on then hot else ink end ~ Ease(300ms),
+    effect = Shader(bloom, {amount = if on then 1.6 else 0.5 end ~ Ease(300ms)}, {margin = 6px}),
+    Text { text = label, size = 11px, color = if on then hot else dim end ~ Ease(300ms) },
+    Text { text = value },
+  }
+end
+
+component Lines({entries, width})
+  Box {
+    width = px(width), height = px(float(len(entries)) * 26.0),
+    Box { width = px(width), height = 26px, translate_y = px(float(m.row) * 26.0) ~ Spring({duration = 380ms, bounce = 0.1}),
+      paint = [Gradient(ToLeft, [#37e6c800, #37e6c84d]), BorderLeft(2px, beam)], opacity = 1.0, starting = { opacity = 0.0 ~ Delay(260ms, Ease(200ms)) } },
+    for (i, e) in array.enumerate(entries) key i do
+      Row {
+        y = px(float(i) * 26.0), width = px(width), height = 26px, padding_x = 12px, justify = Between, on_click = fn() m.choose(i) end, focusable = false,
+        color = if m.row == i then #ffffff else ink end ~ Ease(200ms),
+        Text { text = m.decoded(e.name, m.panel_tick - 12 - i * 2) },
+        Text { text = m.decoded(e.note, m.panel_tick - 16 - i * 2), color = if m.row == i then beam else dim end ~ Ease(200ms), size = 12px },
+      },
+    end,
+  }
+end
+
+fn size_of(module: int): (float, float)
+  if module == 1 then (360.0, 172.0) else if module == 2 then (340.0, 208.0) else (270.0, 146.0 + float(m.weeks()) * 21.0) end end
+end
+
+fn place_of(module: int, width: float): m.Place
+  let (w, h) = size_of(module)
+  let centre = if module == 1 then width - 290.0 else if module == 2 then width - 157.0 else width - 62.0 end end
+  m.place(centre, w, h, width, 24.0)
+end
+
+fn title_of(module: int): string
+  if module == 1 then "NET" else if module == 2 then "VOL" else "CAL" end end
+end
+
+-- A meter of 30 segments; the ones above the volume stay dark.
+component Meter({width})
+  Row {
+    gap = 3px, width = px(width), height = 34px, align = Center,
+    for i in range(0, 30) key i do
+      Box {
+        width = px((width - 87.0) / 30.0), height = if i * 100 / 30 < m.volume then 30px else 12px end ~ Spring({duration = 320ms, bounce = 0.35}),
+        paint = [Fill(if i * 100 / 30 >= m.volume then #37e6c826 else if i >= 24 then hot else beam end end)] ~ Ease(160ms),
+        opacity = 1.0, starting = { opacity = 0.0 ~ Delay(200ms, Ease(260ms)) },
+      },
+    end,
+  }
+end
+
+component Month()
+  let (column, line) = m.day_place(m.today())
+  Box {
+    Text { text = m.decoded(m.clock(), (m.panel_tick - 12) / 3), size = 46px, color = beam, weight = 700 },
+    Text { text = m.decoded(m.month_name(), m.panel_tick - 14), y = 64px, color = dim },
+    Text { text = m.decoded("mo tu we th fr sa su", m.panel_tick - 16), y = 90px, color = dim },
+    Box { x = px(float(column) * 3.0 * glyph - 4.0), y = px(111.0 + float(line) * 21.0), width = px(2.0 * glyph + 8.0), height = 21px,
+      paint = [Fill(#ff4f9a40), Border(1px, hot)], opacity = 1.0, starting = { opacity = 0.0 ~ Delay(520ms, Ease(200ms)) } },
+    for (i, l) in array.enumerate(m.month_lines()) key i do
+      Text { text = m.decoded(l, m.panel_tick - 16 - i * 2), y = px(112.0 + float(i) * 21.0) },
+    end,
+  }
+end
+
+component Content({module, width})
+  let at = place_of(module, width)
+  Box {
+    x = px(at.x), y = 0px, width = px(at.w), height = px(at.h), on_click = fn()() end, focusable = false,
+    effect = Shader(bloom, {amount = 1.0}, {margin = 12px}), opacity = 1.0,
+    starting = { opacity = 0.0 ~ Delay(280ms, Ease(160ms)) }, exiting = { opacity = 0.0 ~ Linear(90ms) },
+    if module == 1 then
+      Box { x = 14px, y = 18px, Lines { entries = m.networks, width = at.w - 28.0 } },
+    else
+      if module == 2 then
+        Row { x = 20px, y = 16px, width = px(at.w - 40.0), justify = Between,
+          Text { text = m.decoded("output level", m.panel_tick - 10), color = dim }, Text { text = "{m.volume}", size = 20px, color = beam, weight = 700 } },
+        Box { x = 20px, y = 50px, Meter { width = at.w - 40.0 } },
+        Box { x = 14px, y = 102px, Lines { entries = m.sinks, width = at.w - 28.0 } },
+      else
+        Box { x = 24px, y = 14px, Month {} },
+      end,
+    end,
+    Text { text = m.decoded(title_of(module), (m.panel_tick - 14) / 2), x = 30px, y = px(at.h - 9.0), color = hot, weight = 700,
+      opacity = 1.0, starting = { opacity = 0.0 ~ Delay(340ms, Ease(120ms)) } },
+  }
+end
+
+component Canvas({output, width})
+  derived open = m.module != 0 and m.output == output
+  derived at = place_of(m.last, width)
+  derived first = open and m.fresh
+  Panel {
+    position = TopLeft, width = px(width), height = canvas_height, click_through = not open,
+    keyboard = if open then Exclusive else Never end, on_key = fn(k) m.panel_key(k.name) end,
+    font = "IBM Plex Mono", size = 13px, color = ink,
+    Box {
+      id = "canvas", width = px(width), height = canvas_height, on_click = m.close, focusable = false,
+      paint = [Shader(tube, {
+        c = at.x + at.w * 0.5 ~ if first then Linear(0ms) else Spring({duration = 440ms, bounce = 0.0}) end,
+        w = if open then at.w else 0.0 end ~ if first then EaseOut(170ms) else if open then Spring({duration = 440ms, bounce = 0.0}) else Delay(130ms, EaseIn(150ms)) end end,
+        h = if open then at.h else 0.0 end ~ if first then Delay(130ms, Spring({duration = 420ms, bounce = 0.12})) else if open then Spring({duration = 440ms, bounce = 0.0}) else EaseIn(150ms) end end,
+        head = float(m.runs) ~ EaseInOut(950ms),
+        title = width_of(title_of(m.last)) + 16.0, beam, hot, fill = ground,
+      })],
+      for n in if open then [m.module] else [] end key n do
+        Content { module = n, width },
+      end,
+    },
+  }
+end
+
+component Launcher()
+  derived rows = len(m.matches)
+  derived h = 66.0 + float(rows) * 28.0
+  Panel {
+    position = TopCenter, margin = 130px, width = 628px, height = 330px, keyboard = Exclusive,
+    font = "IBM Plex Mono", size = 14px, color = ink, on_dismiss = m.close_launcher, on_key = fn(k) m.launcher_key(k.name) end,
+    exiting = { opacity = 0.0 ~ EaseIn(140ms) },
+    Box {
+      id = "launcher", width = 628px, height = 330px,
+      paint = [Shader(floating, {w = 580.0, h = h ~ Spring({duration = 320ms, bounce = 0.0}), head = 1.0, title = 3.0 * 8.4 + 16.0, beam, hot, fill = ground})],
+      starting = { paint = [Shader(floating, {w = 0.0 ~ EaseOut(180ms), h = 0.0 ~ Delay(140ms, Spring({duration = 420ms, bounce = 0.1})), head = 0.0 ~ EaseInOut(950ms),
+        title = 3.0 * 8.4 + 16.0, beam, hot, fill = ground})] },
+      Box {
+        x = 24px, y = 24px, width = 580px, height = 300px, effect = Shader(bloom, {amount = 1.0}, {margin = 12px}),
+        opacity = 1.0, starting = { opacity = 0.0 ~ Delay(200ms, Ease(160ms)) },
+        Text { text = m.decoded("RUN", m.launcher_tick / 4), x = 30px, y = -10px, color = hot, weight = 700 },
+        Text { text = ">", x = 22px, y = 18px, color = hot, weight = 700 },
+        TextField { id = "query", text = m.query, x = 42px, y = 18px, width = 470px, autofocus = true, cursor_color = #00000000, color = #ffffff,
+          on_change = m.set_query, on_submit = fn(_) m.start_chosen() end },
+        Box { x = 42px, y = 18px, translate_x = px(float(str.len(m.query)) * 8.4) ~ Spring({duration = 200ms, bounce = 0.2}), width = 9px, height = 19px,
+          paint = [Fill(beam), Shadow({blur = 12px, color = beam})] },
+        if rows > 0 then
+          Box { x = 14px, y = 52px, width = 552px, height = 28px, translate_y = px(float(m.chosen) * 28.0) ~ Spring({duration = 380ms, bounce = 0.1}),
+            paint = [Gradient(ToLeft, [#37e6c800, #37e6c84d]), BorderLeft(2px, beam)] },
+        end,
+        for (i, e) in array.enumerate(m.matches) key i do
+          Row { x = 14px, y = px(52.0 + float(i) * 28.0), width = 552px, height = 28px, padding_x = 14px, justify = Between,
+            color = if m.chosen == i then #ffffff else ink end ~ Ease(200ms),
+            Text { text = m.decoded(e.name, m.launcher_tick - 10 - i * 2) },
+            Text { text = m.decoded(e.note, m.launcher_tick - 14 - i * 2), color = if m.chosen == i then beam else dim end ~ Ease(200ms), size = 12px,
+              min_width = 0px, max_width = 300px, shrink = 1 },
+          },
+        end,
+      },
+    },
+  }
+end
+
+component Toast()
+  Panel {
+    position = BottomRight, width = 388px, height = 128px, keyboard = Never, font = "IBM Plex Mono", size = 13px, color = ink,
+    exiting = { opacity = 0.0 ~ EaseIn(200ms) },
+    Box {
+      id = "toast", width = 388px, height = 128px, on_click = m.hide_toast,
+      paint = [Shader(floating, {w = 340.0, h = 80.0, head = 1.0, title = width_of(m.toast_title) + 16.0, beam, hot, fill = ground})],
+      starting = { paint = [Shader(floating, {w = 0.0 ~ EaseOut(200ms), h = 0.0 ~ Delay(160ms, Spring({duration = 420ms, bounce = 0.1})), head = 0.0 ~ EaseInOut(950ms),
+        title = width_of(m.toast_title) + 16.0, beam, hot, fill = ground})] },
+      Box {
+        x = 24px, y = 24px, width = 340px, height = 80px, effect = Shader(bloom, {amount = 1.0}, {margin = 12px}),
+        opacity = 1.0, starting = { opacity = 0.0 ~ Delay(240ms, Ease(160ms)) },
+        Text { text = m.decoded(str.upper(m.toast_title), m.toast_tick / 4), x = 30px, y = -9px, color = hot, weight = 700 },
+        for (i, l) in array.enumerate(m.toast_lines) key i do
+          Text { text = m.decoded(l, m.toast_tick - 14 - i * 6), x = 22px, y = px(20.0 + float(i) * 22.0), color = if i == 0 then ink else dim end },
+        end,
+      },
+    },
+  }
+end
+
+component Bar({output, width})
+  Row {
+    font = "IBM Plex Mono", size = 13px, color = ink, paint = [Fill(ground)], padding_x = 16px, justify = Between,
+    Row {
+      gap = 14px, align_self = Stretch,
+      Row { id = "prompt", on_click = m.toggle_launcher, gap = 4px, effect = Shader(bloom, {amount = 1.4}, {margin = 6px}),
+        Text { text = ">", color = hot, weight = 700 }, Box { width = 8px, height = 15px, paint = [Fill(beam)] } },
+      Row {
+        gap = 6px,
+        for w in m.workspaces_of(output) key w.id do
+          Box { width = if w.is_active then 34px else 12px end ~ Spring({duration = 420ms, bounce = 0.2}), height = 8px, on_click = fn() m.focus(w.id) end,
+            paint = [Fill(if w.is_active then beam else #37e6c840 end), Shadow({blur = 10px, color = if w.is_active then beam else #37e6c800 end})] ~ Ease(300ms) },
+        end,
+      },
+      Text { text = m.window_title(), color = dim, max_width = 420px },
+    },
+    Row {
+      align_self = Stretch,
+      Text { id = "bell", text = "*", color = dim, hover = { color = hot }, on_click = m.show_toast, padding_x = 10px },
+      Module { name = "net", label = "NET", value = "home-5g", width = 130px, on = m.module == 1 and m.output == output, on_click = fn() m.toggle(output, 1) end },
+      Module { name = "vol", label = "VOL", value = "{m.volume}", width = 90px, on = m.module == 2 and m.output == output, on_click = fn() m.toggle(output, 2) end },
+      Module { name = "cal", label = "CLK", value = m.clock(), width = 96px, on = m.module == 3 and m.output == output, on_click = fn() m.toggle(output, 3) end },
+    },
+    Canvas { output, width },
+    if m.launcher == output then Launcher {} end,
+    if m.toast == output then Toast {} end,
+  }
+end
+
+pub fn main()
+  calls.offer("launcher", "toggle", m.toggle_launcher)
+  calls.offer("toast", "show", m.show_toast)
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = bar_height}, Bar { output = o.name, width = float(o.width) }) end)
+end

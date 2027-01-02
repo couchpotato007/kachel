@@ -1,0 +1,2 @@
+panic[E0504]: assertion failed: len(xs) == 3
+  at main (main.kl:4:3)

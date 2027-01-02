@@ -1,0 +1,5 @@
+test "captures a polymorphic local"
+  let pair_id = fn(x) x end
+  let twice = fn() pair_id(1) end
+  assert(twice() == 1)
+end

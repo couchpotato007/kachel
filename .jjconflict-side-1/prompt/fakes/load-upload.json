@@ -1,0 +1,133 @@
+{
+ "cpu": {
+  "load": 0.35,
+  "cores": [
+   0.4,
+   0.3
+  ]
+ },
+ "memory": {
+  "total": 16000000000,
+  "used": 4000000000,
+  "available": 12000000000,
+  "swap_total": 0,
+  "swap_used": 0
+ },
+ "graphics": [
+  {
+   "name": "AMD graphics",
+   "driver": "amdgpu",
+   "load": 0.2,
+   "memory_total": 8000000000,
+   "memory_used": 1000000000
+  }
+ ],
+ "temperatures": [
+  {
+   "name": "Processor",
+   "part": "processor",
+   "celsius": 62.0,
+   "high": 80.0,
+   "critical": 95.0
+  },
+  {
+   "name": "SSD",
+   "part": "disk",
+   "celsius": 41.0,
+   "high": null,
+   "critical": null
+  },
+  {
+   "name": "Graphics",
+   "part": "graphics",
+   "celsius": 55.0,
+   "high": null,
+   "critical": null
+  },
+  {
+   "name": "Board",
+   "part": "board",
+   "celsius": 38.0,
+   "high": null,
+   "critical": null
+  }
+ ],
+ "fans": [
+  {
+   "name": "CPU fan",
+   "part": "processor",
+   "rpm": 1200
+  },
+  {
+   "name": "Case fan",
+   "part": "board",
+   "rpm": 900
+  }
+ ],
+ "traffic": [
+  {
+   "adapter": "wlan0",
+   "received": 200000.0,
+   "sent": 900000.0
+  }
+ ],
+ "disks": [
+  {
+   "path": "/",
+   "device": "/dev/nvme0n1p2",
+   "kind": "ext4",
+   "total": 500000000000,
+   "used": 200000000000,
+   "available": 300000000000
+  },
+  {
+   "path": "/home",
+   "device": "/dev/sda1",
+   "kind": "btrfs",
+   "total": 2000000000000,
+   "used": 900000000000,
+   "available": 1100000000000
+  }
+ ],
+ "processes": [
+  {
+   "pid": 101,
+   "start": 5000,
+   "name": "firefox",
+   "command": "firefox --new-window",
+   "user": "alice",
+   "cpu": 0.21,
+   "memory": 900000000
+  },
+  {
+   "pid": 102,
+   "start": 6000,
+   "name": "htop",
+   "command": "htop",
+   "user": "alice",
+   "cpu": 0.02,
+   "memory": 12000000
+  },
+  {
+   "pid": 1,
+   "start": 100,
+   "name": "systemd",
+   "command": "/sbin/init",
+   "user": "root",
+   "cpu": 0.0,
+   "memory": 10000000,
+   "protected": true
+  },
+  {
+   "pid": 103,
+   "start": 7000,
+   "name": "stubborn-app",
+   "command": "stubborn-app --run",
+   "user": "alice",
+   "cpu": 0.1,
+   "memory": 300000000,
+   "stubborn": true
+  }
+ ],
+ "events": []
+}

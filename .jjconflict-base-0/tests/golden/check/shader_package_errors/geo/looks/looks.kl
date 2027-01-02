@@ -1,0 +1,8 @@
+-- The shader of another package: `pub`, so importers can use it. `hidden` is not.
+pub fn fade(input: ShaderInput, p: {strength: float})
+  vec4(0.0, 0.0, 0.0, p.strength * input.size.x * 0.0)
+end
+
+fn hidden(input: ShaderInput, p: {strength: float})
+  vec4(1.0, 0.0, 0.0, p.strength)
+end

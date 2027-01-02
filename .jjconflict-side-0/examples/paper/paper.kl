@@ -1,0 +1,132 @@
+import "std/math"
+
+-- The shaders of the paper shell (ADR 0083): the sheet, the marks of ink on it, and the note that unfolds and tears.
+
+-- Noise at `p` after turning it by the slope `k` and stretching it along that line: long thin streaks.
+fn streak(p: Vec2, k: float): float
+  math.noise(vec2((p.x + k * p.y) * 0.045, (p.y - k * p.x) * 1.1))
+end
+
+-- How strongly a fiber of the paper runs through `p`: 1 on the thin ridge of the streaks, 0 beside it.
+fn fiber(p: Vec2, k: float): float
+  let ridge = 1.0 - math.fabs(2.0 * streak(p, k) - 1.0)
+  math.smoothstep(0.93, 1.0, ridge)
+end
+
+-- The distance of `pos` to the nearest torn side of a sheet of `size`, in pixels. `rough` is 1 for a torn side and 0 for a
+-- straight one, in the order top, right, bottom, left.
+fn to_edge(pos: Vec2, size: Vec2, rough: Vec4): float
+  let far = vec4(1.0, 1.0, 1.0, 1.0) - rough
+  let d = vec4(pos.y, size.x - pos.x, size.y - pos.y, pos.x) + far * 1000.0
+  min(min(d.x, d.y), min(d.z, d.w))
+end
+
+--- A sheet of yellowed paper: grain, fibers in two directions, brown stains, and an uneven edge on the sides of `rough`,
+--- darker towards it. `seed` moves the pattern, so that no two sheets are alike. `folds` draws that many creases.
+fn sheet(input, p: {seed: float, rough: Vec4, folds: float})
+  let at = input.pos + vec2(p.seed * 37.0, p.seed * 91.0)
+  let cloud = math.noise(at / 70.0) * 0.6 + math.noise(at / 23.0) * 0.4
+  let grain = math.noise(at * 1.7) - 0.5
+  var c = math.mix(vec3(0.83, 0.72, 0.51), vec3(0.94, 0.87, 0.70), cloud)
+  c = c * (1.0 + grain * 0.07)
+  c = c - vec3(0.17, 0.18, 0.17) * (fiber(at, 0.35) * 0.55)
+  c = c + vec3(0.06, 0.06, 0.05) * fiber(at + vec2(300.0, 40.0), -0.6)
+  -- A stain: a faint brown area with a darker rim, where the slow noise passes a level.
+  let level = math.noise(at / 46.0 + vec2(9.0, 4.0)) + (math.noise(at / 6.0) - 0.5) * 0.06
+  let rim = math.smoothstep(0.70, 0.735, level) * (1.0 - math.smoothstep(0.735, 0.80, level))
+  c = c - vec3(0.10, 0.15, 0.17) * (math.smoothstep(0.70, 0.76, level) * 0.45 + rim * 0.5)
+  -- The creases of a folded note: a dark line with a light one below it.
+  if p.folds > 0.5 then
+    let part = input.size.y / (p.folds + 1.0)
+    let y = math.fract(input.pos.y / part + 0.5) * part - part * 0.5
+    let inner = math.step(part * 0.5, input.pos.y) * math.step(input.pos.y, input.size.y - part * 0.5)
+    let light = 0.07 * (1.0 - math.smoothstep(0.0, 1.6, math.fabs(y - 1.2)))
+    let dark = 0.13 * (1.0 - math.smoothstep(0.0, 1.4, math.fabs(y)))
+    c = c + vec3(1.0, 1.0, 0.9) * (inner * (light - dark))
+  end
+  let wobble = math.noise(at / 9.0) * 3.4 + math.noise(at / 2.6) * 1.6
+  let d = to_edge(input.pos, input.size, p.rough) - wobble
+  c = c * (1.0 - 0.32 * (1.0 - math.smoothstep(0.0, 9.0, d)))
+  let cover = math.clamp(d, 0.0, 1.0)
+  -- Below a torn edge the sheet throws a short shadow.
+  let shade = math.clamp(1.0 + (d + 1.0) / 4.0, 0.0, 1.0) * 0.30 * (1.0 - cover)
+  vec4(c * cover, cover + shade)
+end
+
+--- A line drawn by hand under a word: a stroke of `ink` at the lower edge that wavers and thins out at its ends.
+fn underline(input, p: {ink: Vec4, seed: float})
+  let u = input.pos.x / input.size.x
+  let mid = input.size.y - 3.0 + (math.noise(vec2(input.pos.x / 17.0, p.seed)) - 0.5) * 3.0
+  let thick = 0.9 * math.smoothstep(0.0, 0.08, u) * (1.0 - math.smoothstep(0.86, 1.0, u))
+  let press = 0.65 + 0.35 * math.noise(input.pos / vec2(5.0, 1.5).x)
+  p.ink * (math.clamp(thick + 0.5 - math.fabs(input.pos.y - mid), 0.0, 1.0) * press * math.step(0.02, thick))
+end
+
+--- A ring drawn by hand round the box, in `ink`: today in the calendar.
+fn ring(input, p: {ink: Vec4})
+  let half = input.size * 0.5
+  let q = input.pos - half
+  let r = math.length(vec2(q.x / (half.x - 1.5), q.y / (half.y - 1.5)))
+  let sway = (math.noise(input.pos / 7.0 + vec2(3.0, 8.0)) - 0.5) * 0.22
+  let off = math.fabs(r - 0.94 - sway) * min(half.x, half.y)
+  p.ink * (math.clamp(1.3 - off, 0.0, 1.0) * (0.7 + 0.3 * math.noise(input.pos / 3.0)))
+end
+
+-- The line along which a note of `size` tears, as the x at the height `y`: jagged, and slanting a little.
+fn tear_line(y: float, size: Vec2, seed: float): float
+  let slant = (y / size.y - 0.5) * size.x * 0.16
+  let coarse = (math.noise(vec2(y / 13.0, seed)) - 0.5) * 30.0
+  let fine = (math.noise(vec2(y / 3.1, seed + 20.0)) - 0.5) * 9.0
+  size.x * 0.5 + slant + coarse + fine
+end
+
+-- One half of the torn note at `pos`: the left one for `side` -1, the right one for 1. It drifts away from the tear and down,
+-- and tilts about the middle of its lower edge, so the tear opens from the top; a tall note tilts less, so that it stays in
+-- the margin. Its torn side shows light fibers.
+fn half_of(content: fn(Vec2) -> Vec4, pos: Vec2, size: Vec2, side: float, tear: float, seed: float): Vec4
+  let pivot = vec2(size.x * (0.5 + side * 0.25), size.y)
+  let angle = side * tear * min(0.13, 26.0 / size.y)
+  let moved = pos - pivot - vec2(side * tear * 11.0, tear * (13.0 - side * 4.0))
+  let c = math.cos(angle)
+  let s = math.sin(angle)
+  let at = vec2(c * moved.x + s * moved.y, c * moved.y - s * moved.x) + pivot
+  let gap = side * (at.x - tear_line(at.y, size, seed))
+  if gap < 0.0 then
+    vec4(0.0, 0.0, 0.0, 0.0)
+  else
+    let color = content(at)
+    let lip = (1.0 - math.smoothstep(1.0, 3.5 + 2.5 * math.noise(at / 2.0), gap)) * math.smoothstep(0.0, 0.04, tear)
+    math.mix(color, vec4(0.97, 0.93, 0.82, 1.0) * color.w, lip * 0.85)
+  end
+end
+
+-- The note at `pos` without its shadow: folded in three while `open` is below 1, in two halves once `tear` is above 0.
+fn note_at(content: fn(Vec2) -> Vec4, pos: Vec2, size: Vec2, open: float, tear: float, seed: float): Vec4
+  if tear > 0.0 then
+    let left = half_of(content, pos, size, -1.0, tear, seed)
+    let right = half_of(content, pos, size, 1.0, tear, seed)
+    left + right * (1.0 - left.w)
+  else
+    -- The folded parts are foreshortened: the whole note is `open` of its height, and every second part lies in the shade.
+    let y = pos.y / max(open, 0.02)
+    let part = y / size.y * 3.0
+    let lean = math.fabs(math.fract(part * 0.5 + 0.25) * 2.0 - 1.0) - 0.5
+    let x = size.x * 0.5 + (pos.x - size.x * 0.5) * (1.0 + lean * 0.10 * (1.0 - open))
+    let shade = if part > 1.0 and part < 2.0 then 0.45 else 0.12 end
+    let color = content(vec2(x, y))
+    vec4(color.xyz * (1.0 - shade * (1.0 - open)), color.w)
+  end
+end
+
+--- The effect of a note: it unfolds downwards while `open` goes from 0 to 1, and tears in two while `tear` goes from 0 to 1:
+--- the halves drift apart, tilt and fade. At rest (`open` 1, `tear` 0) it is the note with a soft shadow.
+fn note(input, p: {open: float, tear: float, seed: float})
+  let color = note_at(input.content, input.pos, input.size, p.open, p.tear, p.seed)
+  var dark = 0.0
+  for i in range(0, 5) do
+    let step = vec2(float(i - 2) * 1.6, 1.0 + float(i) * 1.5)
+    dark = dark + note_at(input.content, input.pos - step, input.size, p.open, p.tear, p.seed).w
+  end
+  let lit = color + vec4(0.0, 0.0, 0.0, 0.36) * (dark / 5.0 * (1.0 - color.w))
+  lit * (1.0 - math.smoothstep(0.72, 1.0, p.tear))
+end

@@ -1,0 +1,46 @@
+import "kachel/shell"
+import "kachel/palette" as p
+
+-- Interrupted motions (ADR 0067, 0068, 0069, 0077): a motion that is reversed or left half-way starts from the value
+-- shown at that moment. `open` drives the widths, `shown` the ghost of the toggle, the hover drives `tint`.
+component Bar({output})
+  state open = false
+  state shown = true
+  Row { padding = 4px, gap = 4px, align = Center,
+    -- A width with a curve: 100 px to 200 px over 200 ms.
+    Box {
+      id = "curve", height = 10px, paint = [Fill(#3b82f6ff)],
+      width = if open then 200px else 100px end ~ Linear(200ms),
+      on_click = fn() open = not open end,
+    },
+    -- The same width, delayed by 100 ms.
+    Box {
+      id = "late", height = 10px, paint = [Fill(#22c55eff)],
+      width = if open then 200px else 100px end ~ Delay(100ms, Linear(200ms)),
+    },
+    -- A spring between 40 px and 200 px.
+    Box {
+      id = "spring", height = 10px, paint = [Fill(#ef4444ff)],
+      width = if open then 200px else 40px end ~ Bouncy,
+    },
+    -- A colour that tweens on hover; it is left half-way.
+    Text {
+      id = "tint", text = "tint", padding = 8px, paint = [Fill(p.slate_700)] ~ EaseOut(200ms),
+      hover = { paint = [Fill(p.sky_500)] },
+    },
+    Column { padding = 4px, gap = 4px,
+      Text { id = "toggle", text = "toggle", on_click = fn() shown = not shown end },
+      -- A box that leaves, and comes back while it is still leaving.
+      if shown then
+        Box {
+          id = "ghost", padding = 8px, opacity = 1.0 ~ Ease(200ms), paint = [Fill(p.slate_700)],
+          starting = { opacity = 0.0 }, exiting = { opacity = 0.0 },
+        },
+      end,
+    },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {output = "HEADLESS-1"})
+end

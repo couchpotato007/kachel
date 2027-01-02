@@ -1,0 +1,8 @@
+-- A `derived` value cannot hold a descriptor: `dbus.hold` is refused at run time (E0510), as `dbus.release` is.
+import "kachel/dbus"
+
+derived kept = dbus.hold(dbus.Fd(0))
+
+pub fn main()
+  print("{kept}")
+end

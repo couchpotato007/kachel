@@ -1,0 +1,7 @@
+import "std/math"
+
+pub fn main()
+  let smallest = math.wrapping_sub(math.wrapping_sub(0, 9223372036854775807), 1)
+  print(smallest)
+  print(math.abs(smallest))
+end

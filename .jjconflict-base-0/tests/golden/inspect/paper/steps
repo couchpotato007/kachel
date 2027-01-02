@@ -1,0 +1,35 @@
+# The paper shell (M8-13): a strip of paper, and two notes that unfold when they open and tear in two when they close.
+strip: inspect --socket {socket} --json tree surface=bar-DP-1
+strip_png: inspect --socket {socket} screenshot surface=bar-DP-1 --out strip.png
+# The calendar unfolds below the clock.
+open_click: inspect --socket {socket} click surface=bar-DP-1 node=0/0/1/0/0
+open_96: advance 96ms
+open_tree: inspect --socket {socket} --json tree surface=popup-1
+unfold_png: inspect --socket {socket} screenshot surface=popup-1 --out unfold.png
+open_settle: settle
+rest_tree: inspect --socket {socket} --json tree surface=popup-1
+rest_png: inspect --socket {socket} screenshot surface=popup-1 --out calendar.png
+# At rest nothing moves: two seconds, with two ticks of the clock's time, draw no new picture.
+rest_record: inspect --socket {socket} --json record for=2000ms png=false
+# Escape tears it. 208 ms later it is opened again: it glides back to the whole note.
+tear_key: inspect --socket {socket} --json key surface=popup-1 key=Escape
+tear_208: advance 208ms
+tear_tree: inspect --socket {socket} --json tree surface=popup-1
+tear_png: inspect --socket {socket} screenshot surface=popup-1 --out tear.png
+back_click: inspect --socket {socket} click surface=bar-DP-1 node=0/0/1/0/0
+back_48: advance 48ms
+back_tree: inspect --socket {socket} --json tree surface=popup-1
+back_settle: settle
+back_end: inspect --socket {socket} --json tree surface=popup-1
+# A press outside closes it: the whole tear, until the note is gone.
+close_record: inspect --socket {socket} --json record do=key surface=popup-1 key=Escape png=false
+close_tree: inspect --socket {socket} --json tree
+# The window list: a click on a line focuses its window and closes the note.
+list_click: inspect --socket {socket} click surface=bar-DP-1 node=0/0/0/0/0
+list_settle: settle
+list_tree: inspect --socket {socket} --json tree surface=popup-2
+list_find: inspect --socket {socket} --json find id=win-2
+win_click: inspect --socket {socket} click surface=popup-2 node=0/0/2
+win_log: inspect --socket {socket} --json fake.log service=niri
+win_settle: settle
+win_tree: inspect --socket {socket} --json tree

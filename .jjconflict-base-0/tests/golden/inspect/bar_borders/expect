@@ -1,0 +1,17 @@
+# The start writes the file that is included, with the accent (mauve) and the color of a button (surface0), and nothing else. No hint.
+step:start_files . [0].WriteFile.path = "/home/user/.config/niri/kachel/colors.kdl"
+step:start_files . [0].WriteFile.text = "// Written by the Kachel shell, and overwritten by it. Included by config.kdl, at the bottom.\nlayout {\n    border {\n        active-color \"#cba6f7\"\n        inactive-color \"#313244\"\n    }\n    focus-ring {\n        active-color \"#cba6f7\"\n        inactive-color \"#313244\"\n    }\n}\n"
+step:start_files . [1] = absent
+step:open_tree #hint-colors.kdl . = absent
+# Then each change writes it once: Frappé, Peach, light, which is Latte, the light colors of the picture. The log also has what the bar remembers itself (`theme.json`,
+# `wallpaper.json`), so the numbers have gaps. The same flavor again has nothing to write.
+step:blue_files . [3].WriteFile.path = "/home/user/.config/niri/kachel/colors.kdl"
+step:blue_files . [3].WriteFile.text = "// Written by the Kachel shell, and overwritten by it. Included by config.kdl, at the bottom.\nlayout {\n    border {\n        active-color \"#ca9ee6\"\n        inactive-color \"#414559\"\n    }\n    focus-ring {\n        active-color \"#ca9ee6\"\n        inactive-color \"#414559\"\n    }\n}\n"
+step:blue_files . [7].WriteFile.path = "/home/user/.config/niri/kachel/colors.kdl"
+step:blue_files . [7].WriteFile.text = "// Written by the Kachel shell, and overwritten by it. Included by config.kdl, at the bottom.\nlayout {\n    border {\n        active-color \"#ef9f76\"\n        inactive-color \"#414559\"\n    }\n    focus-ring {\n        active-color \"#ef9f76\"\n        inactive-color \"#414559\"\n    }\n}\n"
+step:blue_files . [9].WriteFile.path = "/home/user/.config/niri/kachel/colors.kdl"
+step:blue_files . [9].WriteFile.text = "// Written by the Kachel shell, and overwritten by it. Included by config.kdl, at the bottom.\nlayout {\n    border {\n        active-color \"#fe640b\"\n        inactive-color \"#ccd0da\"\n    }\n    focus-ring {\n        active-color \"#fe640b\"\n        inactive-color \"#ccd0da\"\n    }\n}\n"
+step:blue_files . [12].WriteFile.path = "/home/user/.config/niri/kachel/colors.kdl"
+step:blue_files . [12].WriteFile.text = "// Written by the Kachel shell, and overwritten by it. Included by config.kdl, at the bottom.\nlayout {\n    border {\n        active-color \"#405f90\"\n        inactive-color \"#e2e2e9\"\n    }\n    focus-ring {\n        active-color \"#405f90\"\n        inactive-color \"#e2e2e9\"\n    }\n}\n"
+step:blue_files . [13] = absent
+step:again_files . [6] = absent

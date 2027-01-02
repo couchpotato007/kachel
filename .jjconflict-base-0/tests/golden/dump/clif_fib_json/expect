@@ -1,0 +1,5 @@
+# The JSON names its stage and holds the two functions of `fib.kl`, `main` and `fib`, in that order; there is no third one.
+stdout . stage = "clif"
+stdout . functions[0].name = "main"
+stdout . functions[1].name = "fib"
+stdout . functions[2] = absent

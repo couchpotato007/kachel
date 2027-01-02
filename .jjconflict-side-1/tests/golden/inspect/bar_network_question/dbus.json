@@ -1,0 +1,1664 @@
+{
+ "services": {
+  "org.freedesktop.NetworkManager": {
+   "bus": "system",
+   "objects": {
+    "/org/freedesktop/NetworkManager": {
+     "org.freedesktop.NetworkManager": {
+      "properties": {
+       "WirelessEnabled": {
+        "Bool": true
+       },
+       "WirelessHardwareEnabled": {
+        "Bool": true
+       },
+       "Devices": {
+        "Array": [
+         "o",
+         [
+          {
+           "Path": "/org/freedesktop/NetworkManager/Devices/1"
+          },
+          {
+           "Path": "/org/freedesktop/NetworkManager/Devices/2"
+          }
+         ]
+        ]
+       },
+       "ActiveConnections": {
+        "Array": [
+         "o",
+         [
+          {
+           "Path": "/org/freedesktop/NetworkManager/ActiveConnection/1"
+          }
+         ]
+        ]
+       },
+       "PrimaryConnection": {
+        "Path": "/org/freedesktop/NetworkManager/ActiveConnection/1"
+       },
+       "PrimaryConnectionType": {
+        "Str": "802-11-wireless"
+       }
+      },
+      "methods": {
+       "ActivateConnection": {
+        "answer": [
+         {
+          "Path": "/org/freedesktop/NetworkManager/ActiveConnection/3"
+         }
+        ]
+       },
+       "DeactivateConnection": {
+        "answer": []
+       }
+      }
+     },
+     "org.freedesktop.DBus.Properties": {
+      "methods": {
+       "Set": {
+        "answer": []
+       }
+      }
+     }
+    },
+    "/org/freedesktop/NetworkManager/Settings": {
+     "org.freedesktop.NetworkManager.Settings": {
+      "properties": {
+       "Connections": {
+        "Array": [
+         "o",
+         [
+          {
+           "Path": "/org/freedesktop/NetworkManager/Settings/1"
+          },
+          {
+           "Path": "/org/freedesktop/NetworkManager/Settings/2"
+          },
+          {
+           "Path": "/org/freedesktop/NetworkManager/Settings/3"
+          }
+         ]
+        ]
+       }
+      }
+     }
+    },
+    "/org/freedesktop/NetworkManager/Settings/1": {
+     "org.freedesktop.NetworkManager.Settings.Connection": {
+      "methods": {
+       "GetSettings": {
+        "answer": [
+         {
+          "Dict": [
+           "s",
+           "a{sv}",
+           [
+            [
+             {
+              "Str": "connection"
+             },
+             {
+              "Dict": [
+               "s",
+               "v",
+               [
+                [
+                 {
+                  "Str": "type"
+                 },
+                 {
+                  "Variant": {
+                   "Str": "802-11-wireless"
+                  }
+                 }
+                ],
+                [
+                 {
+                  "Str": "id"
+                 },
+                 {
+                  "Variant": {
+                   "Str": "Home 1"
+                  }
+                 }
+                ],
+                [
+                 {
+                  "Str": "timestamp"
+                 },
+                 {
+                  "Variant": {
+                   "UInt64": 5
+                  }
+                 }
+                ]
+               ]
+              ]
+             }
+            ],
+            [
+             {
+              "Str": "802-11-wireless"
+             },
+             {
+              "Dict": [
+               "s",
+               "v",
+               [
+                [
+                 {
+                  "Str": "ssid"
+                 },
+                 {
+                  "Variant": {
+                   "Bytes": "SG9tZQ=="
+                  }
+                 }
+                ]
+               ]
+              ]
+             }
+            ]
+           ]
+          ]
+         }
+        ]
+       },
+       "Delete": {
+        "answer": []
+       }
+      }
+     }
+    },
+    "/org/freedesktop/NetworkManager/Settings/2": {
+     "org.freedesktop.NetworkManager.Settings.Connection": {
+      "methods": {
+       "GetSettings": {
+        "answer": [
+         {
+          "Dict": [
+           "s",
+           "a{sv}",
+           [
+            [
+             {
+              "Str": "connection"
+             },
+             {
+              "Dict": [
+               "s",
+               "v",
+               [
+                [
+                 {
+                  "Str": "type"
+                 },
+                 {
+                  "Variant": {
+                   "Str": "802-11-wireless"
+                  }
+                 }
+                ],
+                [
+                 {
+                  "Str": "id"
+                 },
+                 {
+                  "Variant": {
+                   "Str": "Cafe"
+                  }
+                 }
+                ],
+                [
+                 {
+                  "Str": "timestamp"
+                 },
+                 {
+                  "Variant": {
+                   "UInt64": 3
+                  }
+                 }
+                ]
+               ]
+              ]
+             }
+            ],
+            [
+             {
+              "Str": "802-11-wireless"
+             },
+             {
+              "Dict": [
+               "s",
+               "v",
+               [
+                [
+                 {
+                  "Str": "ssid"
+                 },
+                 {
+                  "Variant": {
+                   "Bytes": "Q2FmZQ=="
+                  }
+                 }
+                ]
+               ]
+              ]
+             }
+            ]
+           ]
+          ]
+         }
+        ]
+       },
+       "Delete": {
+        "answer": []
+       }
+      }
+     }
+    },
+    "/org/freedesktop/NetworkManager/Settings/3": {
+     "org.freedesktop.NetworkManager.Settings.Connection": {
+      "methods": {
+       "GetSettings": {
+        "answer": [
+         {
+          "Dict": [
+           "s",
+           "a{sv}",
+           [
+            [
+             {
+              "Str": "connection"
+             },
+             {
+              "Dict": [
+               "s",
+               "v",
+               [
+                [
+                 {
+                  "Str": "type"
+                 },
+                 {
+                  "Variant": {
+                   "Str": "vpn"
+                  }
+                 }
+                ],
+                [
+                 {
+                  "Str": "id"
+                 },
+                 {
+                  "Variant": {
+                   "Str": "Work"
+                  }
+                 }
+                ],
+                [
+                 {
+                  "Str": "timestamp"
+                 },
+                 {
+                  "Variant": {
+                   "UInt64": 1
+                  }
+                 }
+                ]
+               ]
+              ]
+             }
+            ]
+           ]
+          ]
+         }
+        ]
+       },
+       "Delete": {
+        "answer": []
+       }
+      }
+     }
+    },
+    "/org/freedesktop/NetworkManager/ActiveConnection/1": {
+     "org.freedesktop.NetworkManager.Connection.Active": {
+      "properties": {
+       "Id": {
+        "Str": "Home 1"
+       },
+       "Type": {
+        "Str": "802-11-wireless"
+       },
+       "Connection": {
+        "Path": "/org/freedesktop/NetworkManager/Settings/1"
+       },
+       "State": {
+        "UInt32": 2
+       }
+      }
+     }
+    },
+    "/org/freedesktop/NetworkManager/ActiveConnection/3": {
+     "org.freedesktop.NetworkManager.Connection.Active": {
+      "properties": {
+       "Id": {
+        "Str": "Work"
+       },
+       "Type": {
+        "Str": "vpn"
+       },
+       "Connection": {
+        "Path": "/org/freedesktop/NetworkManager/Settings/3"
+       },
+       "State": {
+        "UInt32": 4
+       }
+      }
+     }
+    },
+    "/org/freedesktop/NetworkManager/ActiveConnection/4": {
+     "org.freedesktop.NetworkManager.Connection.Active": {
+      "properties": {
+       "Id": {
+        "Str": "Cafe"
+       },
+       "Type": {
+        "Str": "802-11-wireless"
+       },
+       "Connection": {
+        "Path": "/org/freedesktop/NetworkManager/Settings/2"
+       },
+       "State": {
+        "UInt32": 2
+       }
+      }
+     }
+    },
+    "/org/freedesktop/NetworkManager/Devices/1": {
+     "org.freedesktop.NetworkManager.Device": {
+      "properties": {
+       "DeviceType": {
+        "UInt32": 2
+       },
+       "State": {
+        "UInt32": 100
+       },
+       "ActiveConnection": {
+        "Path": "/org/freedesktop/NetworkManager/ActiveConnection/1"
+       }
+      },
+      "methods": {
+       "Disconnect": {
+        "answer": []
+       }
+      }
+     },
+     "org.freedesktop.NetworkManager.Device.Wireless": {
+      "properties": {
+       "AccessPoints": {
+        "Array": [
+         "o",
+         [
+          {
+           "Path": "/org/freedesktop/NetworkManager/AccessPoints/1"
+          },
+          {
+           "Path": "/org/freedesktop/NetworkManager/AccessPoints/2"
+          },
+          {
+           "Path": "/org/freedesktop/NetworkManager/AccessPoints/3"
+          },
+          {
+           "Path": "/org/freedesktop/NetworkManager/AccessPoints/4"
+          },
+          {
+           "Path": "/org/freedesktop/NetworkManager/AccessPoints/5"
+          },
+          {
+           "Path": "/org/freedesktop/NetworkManager/AccessPoints/6"
+          }
+         ]
+        ]
+       },
+       "ActiveAccessPoint": {
+        "Path": "/org/freedesktop/NetworkManager/AccessPoints/1"
+       }
+      },
+      "methods": {
+       "RequestScan": {
+        "answer": []
+       }
+      }
+     }
+    },
+    "/org/freedesktop/NetworkManager/Devices/2": {
+     "org.freedesktop.NetworkManager.Device": {
+      "properties": {
+       "DeviceType": {
+        "UInt32": 1
+       },
+       "State": {
+        "UInt32": 30
+       },
+       "ActiveConnection": {
+        "Path": "/"
+       }
+      },
+      "methods": {
+       "Disconnect": {
+        "answer": []
+       }
+      }
+     }
+    },
+    "/org/freedesktop/NetworkManager/AccessPoints/1": {
+     "org.freedesktop.NetworkManager.AccessPoint": {
+      "properties": {
+       "Ssid": {
+        "Bytes": "SG9tZQ=="
+       },
+       "Strength": {
+        "Byte": 70
+       },
+       "Flags": {
+        "UInt32": 1
+       },
+       "WpaFlags": {
+        "UInt32": 0
+       },
+       "RsnFlags": {
+        "UInt32": 256
+       }
+      }
+     }
+    },
+    "/org/freedesktop/NetworkManager/AccessPoints/2": {
+     "org.freedesktop.NetworkManager.AccessPoint": {
+      "properties": {
+       "Ssid": {
+        "Bytes": "SG9tZQ=="
+       },
+       "Strength": {
+        "Byte": 40
+       },
+       "Flags": {
+        "UInt32": 1
+       },
+       "WpaFlags": {
+        "UInt32": 0
+       },
+       "RsnFlags": {
+        "UInt32": 256
+       }
+      }
+     }
+    },
+    "/org/freedesktop/NetworkManager/AccessPoints/3": {
+     "org.freedesktop.NetworkManager.AccessPoint": {
+      "properties": {
+       "Ssid": {
+        "Bytes": "Q2FmZQ=="
+       },
+       "Strength": {
+        "Byte": 55
+       },
+       "Flags": {
+        "UInt32": 0
+       },
+       "WpaFlags": {
+        "UInt32": 0
+       },
+       "RsnFlags": {
+        "UInt32": 0
+       }
+      }
+     }
+    },
+    "/org/freedesktop/NetworkManager/AccessPoints/4": {
+     "org.freedesktop.NetworkManager.AccessPoint": {
+      "properties": {
+       "Ssid": {
+        "Bytes": "T2ZmaWNl"
+       },
+       "Strength": {
+        "Byte": 60
+       },
+       "Flags": {
+        "UInt32": 1
+       },
+       "WpaFlags": {
+        "UInt32": 512
+       },
+       "RsnFlags": {
+        "UInt32": 0
+       }
+      }
+     }
+    },
+    "/org/freedesktop/NetworkManager/AccessPoints/5": {
+     "org.freedesktop.NetworkManager.AccessPoint": {
+      "properties": {
+       "Ssid": {
+        "Bytes": ""
+       },
+       "Strength": {
+        "Byte": 80
+       },
+       "Flags": {
+        "UInt32": 1
+       },
+       "WpaFlags": {
+        "UInt32": 0
+       },
+       "RsnFlags": {
+        "UInt32": 256
+       }
+      }
+     }
+    },
+    "/org/freedesktop/NetworkManager/AccessPoints/6": {
+     "org.freedesktop.NetworkManager.AccessPoint": {
+      "properties": {
+       "Ssid": {
+        "Bytes": "TmVpZ2hib3Vy"
+       },
+       "Strength": {
+        "Byte": 20
+       },
+       "Flags": {
+        "UInt32": 1
+       },
+       "WpaFlags": {
+        "UInt32": 0
+       },
+       "RsnFlags": {
+        "UInt32": 256
+       }
+      }
+     }
+    }
+   }
+  },
+  "org.freedesktop.DBus": {
+   "bus": "system",
+   "objects": {
+    "/org/freedesktop/DBus": {
+     "org.freedesktop.DBus": {
+      "methods": {
+       "GetNameOwner": {
+        "answer": [
+         {
+          "Str": ":1.100"
+         }
+        ]
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ "events": [
+  {
+   "after_ms": 1000,
+   "call": {
+    "bus": "system",
+    "path": "/org/freedesktop/NetworkManager/SecretAgent",
+    "interface": "org.freedesktop.NetworkManager.SecretAgent",
+    "method": "GetSecrets",
+    "args": [
+     {
+      "Dict": [
+       "s",
+       "a{sv}",
+       [
+        [
+         {
+          "Str": "connection"
+         },
+         {
+          "Dict": [
+           "s",
+           "v",
+           [
+            [
+             {
+              "Str": "id"
+             },
+             {
+              "Variant": {
+               "Variant": {
+                "Str": "Home"
+               }
+              }
+             }
+            ],
+            [
+             {
+              "Str": "type"
+             },
+             {
+              "Variant": {
+               "Variant": {
+                "Str": "802-11-wireless"
+               }
+              }
+             }
+            ]
+           ]
+          ]
+         }
+        ],
+        [
+         {
+          "Str": "802-11-wireless"
+         },
+         {
+          "Dict": [
+           "s",
+           "v",
+           [
+            [
+             {
+              "Str": "ssid"
+             },
+             {
+              "Variant": {
+               "Variant": {
+                "Bytes": "SG9tZQ=="
+               }
+              }
+             }
+            ]
+           ]
+          ]
+         }
+        ],
+        [
+         {
+          "Str": "802-11-wireless-security"
+         },
+         {
+          "Dict": [
+           "s",
+           "v",
+           [
+            [
+             {
+              "Str": "key-mgmt"
+             },
+             {
+              "Variant": {
+               "Variant": {
+                "Str": "wpa-psk"
+               }
+              }
+             }
+            ],
+            [
+             {
+              "Str": "psk-flags"
+             },
+             {
+              "Variant": {
+               "Variant": {
+                "UInt32": 0
+               }
+              }
+             }
+            ]
+           ]
+          ]
+         }
+        ]
+       ]
+      ]
+     },
+     {
+      "Path": "/org/freedesktop/NetworkManager/Settings/6"
+     },
+     {
+      "Str": "802-11-wireless-security"
+     },
+     {
+      "Array": [
+       "s",
+       []
+      ]
+     },
+     {
+      "UInt32": 2
+     }
+    ]
+   }
+  },
+  {
+   "after_ms": 20000,
+   "call": {
+    "bus": "system",
+    "path": "/org/freedesktop/NetworkManager/SecretAgent",
+    "interface": "org.freedesktop.NetworkManager.SecretAgent",
+    "method": "GetSecrets",
+    "args": [
+     {
+      "Dict": [
+       "s",
+       "a{sv}",
+       [
+        [
+         {
+          "Str": "connection"
+         },
+         {
+          "Dict": [
+           "s",
+           "v",
+           [
+            [
+             {
+              "Str": "id"
+             },
+             {
+              "Variant": {
+               "Variant": {
+                "Str": "Office"
+               }
+              }
+             }
+            ],
+            [
+             {
+              "Str": "type"
+             },
+             {
+              "Variant": {
+               "Variant": {
+                "Str": "vpn"
+               }
+              }
+             }
+            ]
+           ]
+          ]
+         }
+        ],
+        [
+         {
+          "Str": "vpn"
+         },
+         {
+          "Dict": [
+           "s",
+           "v",
+           [
+            [
+             {
+              "Str": "service-type"
+             },
+             {
+              "Variant": {
+               "Variant": {
+                "Str": "org.freedesktop.NetworkManager.openvpn"
+               }
+              }
+             }
+            ],
+            [
+             {
+              "Str": "data"
+             },
+             {
+              "Variant": {
+               "Variant": {
+                "Dict": [
+                 "s",
+                 "s",
+                 [
+                  [
+                   {
+                    "Str": "password-flags"
+                   },
+                   {
+                    "Str": "0"
+                   }
+                  ],
+                  [
+                   {
+                    "Str": "otp-flags"
+                   },
+                   {
+                    "Str": "0"
+                   }
+                  ]
+                 ]
+                ]
+               }
+              }
+             }
+            ]
+           ]
+          ]
+         }
+        ]
+       ]
+      ]
+     },
+     {
+      "Path": "/org/freedesktop/NetworkManager/Settings/9"
+     },
+     {
+      "Str": "vpn"
+     },
+     {
+      "Array": [
+       "s",
+       [
+        {
+         "Str": "password"
+        },
+        {
+         "Str": "otp"
+        },
+        {
+         "Str": "x-vpn-message:Code from the token"
+        }
+       ]
+      ]
+     },
+     {
+      "UInt32": 1
+     }
+    ]
+   }
+  },
+  {
+   "after_ms": 40000,
+   "call": {
+    "bus": "system",
+    "path": "/org/freedesktop/NetworkManager/SecretAgent",
+    "interface": "org.freedesktop.NetworkManager.SecretAgent",
+    "method": "GetSecrets",
+    "args": [
+     {
+      "Dict": [
+       "s",
+       "a{sv}",
+       [
+        [
+         {
+          "Str": "connection"
+         },
+         {
+          "Dict": [
+           "s",
+           "v",
+           [
+            [
+             {
+              "Str": "id"
+             },
+             {
+              "Variant": {
+               "Variant": {
+                "Str": "Home"
+               }
+              }
+             }
+            ],
+            [
+             {
+              "Str": "type"
+             },
+             {
+              "Variant": {
+               "Variant": {
+                "Str": "802-11-wireless"
+               }
+              }
+             }
+            ]
+           ]
+          ]
+         }
+        ],
+        [
+         {
+          "Str": "802-11-wireless"
+         },
+         {
+          "Dict": [
+           "s",
+           "v",
+           [
+            [
+             {
+              "Str": "ssid"
+             },
+             {
+              "Variant": {
+               "Variant": {
+                "Bytes": "SG9tZQ=="
+               }
+              }
+             }
+            ]
+           ]
+          ]
+         }
+        ],
+        [
+         {
+          "Str": "802-11-wireless-security"
+         },
+         {
+          "Dict": [
+           "s",
+           "v",
+           [
+            [
+             {
+              "Str": "key-mgmt"
+             },
+             {
+              "Variant": {
+               "Variant": {
+                "Str": "wpa-psk"
+               }
+              }
+             }
+            ],
+            [
+             {
+              "Str": "psk-flags"
+             },
+             {
+              "Variant": {
+               "Variant": {
+                "UInt32": 0
+               }
+              }
+             }
+            ]
+           ]
+          ]
+         }
+        ]
+       ]
+      ]
+     },
+     {
+      "Path": "/org/freedesktop/NetworkManager/Settings/6"
+     },
+     {
+      "Str": "802-11-wireless-security"
+     },
+     {
+      "Array": [
+       "s",
+       []
+      ]
+     },
+     {
+      "UInt32": 2
+     }
+    ]
+   }
+  },
+  {
+   "after_ms": 60000,
+   "call": {
+    "bus": "system",
+    "path": "/org/freedesktop/NetworkManager/SecretAgent",
+    "interface": "org.freedesktop.NetworkManager.SecretAgent",
+    "method": "GetSecrets",
+    "args": [
+     {
+      "Dict": [
+       "s",
+       "a{sv}",
+       [
+        [
+         {
+          "Str": "connection"
+         },
+         {
+          "Dict": [
+           "s",
+           "v",
+           [
+            [
+             {
+              "Str": "id"
+             },
+             {
+              "Variant": {
+               "Variant": {
+                "Str": "Home"
+               }
+              }
+             }
+            ],
+            [
+             {
+              "Str": "type"
+             },
+             {
+              "Variant": {
+               "Variant": {
+                "Str": "802-11-wireless"
+               }
+              }
+             }
+            ]
+           ]
+          ]
+         }
+        ],
+        [
+         {
+          "Str": "802-11-wireless"
+         },
+         {
+          "Dict": [
+           "s",
+           "v",
+           [
+            [
+             {
+              "Str": "ssid"
+             },
+             {
+              "Variant": {
+               "Variant": {
+                "Bytes": "SG9tZQ=="
+               }
+              }
+             }
+            ]
+           ]
+          ]
+         }
+        ],
+        [
+         {
+          "Str": "802-11-wireless-security"
+         },
+         {
+          "Dict": [
+           "s",
+           "v",
+           [
+            [
+             {
+              "Str": "key-mgmt"
+             },
+             {
+              "Variant": {
+               "Variant": {
+                "Str": "wpa-psk"
+               }
+              }
+             }
+            ],
+            [
+             {
+              "Str": "psk-flags"
+             },
+             {
+              "Variant": {
+               "Variant": {
+                "UInt32": 0
+               }
+              }
+             }
+            ]
+           ]
+          ]
+         }
+        ]
+       ]
+      ]
+     },
+     {
+      "Path": "/org/freedesktop/NetworkManager/Settings/6"
+     },
+     {
+      "Str": "802-11-wireless-security"
+     },
+     {
+      "Array": [
+       "s",
+       []
+      ]
+     },
+     {
+      "UInt32": 2
+     }
+    ]
+   }
+  },
+  {
+   "set": {
+    "service": "org.freedesktop.NetworkManager",
+    "path": "/org/freedesktop/NetworkManager/AccessPoints/3",
+    "interface": "org.freedesktop.NetworkManager.AccessPoint",
+    "name": "Strength",
+    "value": {
+     "Byte": 80
+    }
+   },
+   "after_ms": 66950
+  },
+  {
+   "set": {
+    "service": "org.freedesktop.NetworkManager",
+    "path": "/org/freedesktop/NetworkManager/Devices/1",
+    "interface": "org.freedesktop.NetworkManager.Device.Wireless",
+    "name": "AccessPoints",
+    "value": {
+     "Array": [
+      "o",
+      [
+       {
+        "Path": "/org/freedesktop/NetworkManager/AccessPoints/1"
+       },
+       {
+        "Path": "/org/freedesktop/NetworkManager/AccessPoints/2"
+       },
+       {
+        "Path": "/org/freedesktop/NetworkManager/AccessPoints/3"
+       },
+       {
+        "Path": "/org/freedesktop/NetworkManager/AccessPoints/4"
+       },
+       {
+        "Path": "/org/freedesktop/NetworkManager/AccessPoints/5"
+       }
+      ]
+     ]
+    }
+   },
+   "after_ms": 67200
+  },
+  {
+   "set": {
+    "service": "org.freedesktop.NetworkManager",
+    "path": "/org/freedesktop/NetworkManager/Devices/1",
+    "interface": "org.freedesktop.NetworkManager.Device",
+    "name": "State",
+    "value": {
+     "UInt32": 40
+    }
+   },
+   "after_ms": 67450
+  },
+  {
+   "set": {
+    "service": "org.freedesktop.NetworkManager",
+    "path": "/org/freedesktop/NetworkManager/Devices/1",
+    "interface": "org.freedesktop.NetworkManager.Device",
+    "name": "ActiveConnection",
+    "value": {
+     "Path": "/org/freedesktop/NetworkManager/ActiveConnection/4"
+    }
+   },
+   "after_ms": 67450
+  },
+  {
+   "set": {
+    "service": "org.freedesktop.NetworkManager",
+    "path": "/org/freedesktop/NetworkManager",
+    "interface": "org.freedesktop.NetworkManager",
+    "name": "ActiveConnections",
+    "value": {
+     "Array": [
+      "o",
+      [
+       {
+        "Path": "/org/freedesktop/NetworkManager/ActiveConnection/4"
+       }
+      ]
+     ]
+    }
+   },
+   "after_ms": 67450
+  },
+  {
+   "set": {
+    "service": "org.freedesktop.NetworkManager",
+    "path": "/org/freedesktop/NetworkManager/Devices/1",
+    "interface": "org.freedesktop.NetworkManager.Device",
+    "name": "State",
+    "value": {
+     "UInt32": 100
+    }
+   },
+   "after_ms": 67700
+  },
+  {
+   "set": {
+    "service": "org.freedesktop.NetworkManager",
+    "path": "/org/freedesktop/NetworkManager/Devices/1",
+    "interface": "org.freedesktop.NetworkManager.Device.Wireless",
+    "name": "ActiveAccessPoint",
+    "value": {
+     "Path": "/org/freedesktop/NetworkManager/AccessPoints/3"
+    }
+   },
+   "after_ms": 67700
+  },
+  {
+   "signal": {
+    "service": "org.freedesktop.NetworkManager",
+    "path": "/org/freedesktop/NetworkManager/Devices/1",
+    "interface": "org.freedesktop.NetworkManager.Device",
+    "name": "StateChanged",
+    "args": [
+     {
+      "UInt32": 100
+     },
+     {
+      "UInt32": 40
+     },
+     {
+      "UInt32": 0
+     }
+    ]
+   },
+   "after_ms": 67800
+  },
+  {
+   "set": {
+    "service": "org.freedesktop.NetworkManager",
+    "path": "/org/freedesktop/NetworkManager",
+    "interface": "org.freedesktop.NetworkManager",
+    "name": "WirelessEnabled",
+    "value": {
+     "Bool": false
+    }
+   },
+   "after_ms": 68050
+  },
+  {
+   "set": {
+    "service": "org.freedesktop.NetworkManager",
+    "path": "/org/freedesktop/NetworkManager",
+    "interface": "org.freedesktop.NetworkManager",
+    "name": "WirelessEnabled",
+    "value": {
+     "Bool": true
+    }
+   },
+   "after_ms": 68300
+  },
+  {
+   "set": {
+    "service": "org.freedesktop.NetworkManager",
+    "path": "/org/freedesktop/NetworkManager/Devices/1",
+    "interface": "org.freedesktop.NetworkManager.Device",
+    "name": "State",
+    "value": {
+     "UInt32": 30
+    }
+   },
+   "after_ms": 68850
+  },
+  {
+   "set": {
+    "service": "org.freedesktop.NetworkManager",
+    "path": "/org/freedesktop/NetworkManager/Devices/1",
+    "interface": "org.freedesktop.NetworkManager.Device",
+    "name": "ActiveConnection",
+    "value": {
+     "Path": "/"
+    }
+   },
+   "after_ms": 68850
+  },
+  {
+   "set": {
+    "service": "org.freedesktop.NetworkManager",
+    "path": "/org/freedesktop/NetworkManager/Devices/1",
+    "interface": "org.freedesktop.NetworkManager.Device.Wireless",
+    "name": "ActiveAccessPoint",
+    "value": {
+     "Path": "/"
+    }
+   },
+   "after_ms": 68850
+  },
+  {
+   "set": {
+    "service": "org.freedesktop.NetworkManager",
+    "path": "/org/freedesktop/NetworkManager",
+    "interface": "org.freedesktop.NetworkManager",
+    "name": "ActiveConnections",
+    "value": {
+     "Array": [
+      "o",
+      []
+     ]
+    }
+   },
+   "after_ms": 68850
+  },
+  {
+   "set": {
+    "service": "org.freedesktop.NetworkManager",
+    "path": "/org/freedesktop/NetworkManager/Settings",
+    "interface": "org.freedesktop.NetworkManager.Settings",
+    "name": "Connections",
+    "value": {
+     "Array": [
+      "o",
+      [
+       {
+        "Path": "/org/freedesktop/NetworkManager/Settings/1"
+       },
+       {
+        "Path": "/org/freedesktop/NetworkManager/Settings/3"
+       }
+      ]
+     ]
+    }
+   },
+   "after_ms": 69100
+  },
+  {
+   "set": {
+    "service": "org.freedesktop.NetworkManager",
+    "path": "/org/freedesktop/NetworkManager",
+    "interface": "org.freedesktop.NetworkManager",
+    "name": "ActiveConnections",
+    "value": {
+     "Array": [
+      "o",
+      [
+       {
+        "Path": "/org/freedesktop/NetworkManager/ActiveConnection/3"
+       }
+      ]
+     ]
+    }
+   },
+   "after_ms": 69350
+  },
+  {
+   "set": {
+    "service": "org.freedesktop.NetworkManager",
+    "path": "/org/freedesktop/NetworkManager/ActiveConnection/3",
+    "interface": "org.freedesktop.NetworkManager.Connection.Active",
+    "name": "State",
+    "value": {
+     "UInt32": 1
+    }
+   },
+   "after_ms": 69350
+  },
+  {
+   "set": {
+    "service": "org.freedesktop.NetworkManager",
+    "path": "/org/freedesktop/NetworkManager/ActiveConnection/3",
+    "interface": "org.freedesktop.NetworkManager.Connection.Active",
+    "name": "State",
+    "value": {
+     "UInt32": 2
+    }
+   },
+   "after_ms": 69600
+  },
+  {
+   "signal": {
+    "service": "org.freedesktop.NetworkManager",
+    "path": "/org/freedesktop/NetworkManager/ActiveConnection/3",
+    "interface": "org.freedesktop.NetworkManager.Connection.Active",
+    "name": "StateChanged",
+    "args": [
+     {
+      "UInt32": 2
+     },
+     {
+      "UInt32": 0
+     }
+    ]
+   },
+   "after_ms": 69600
+  },
+  {
+   "set": {
+    "service": "org.freedesktop.NetworkManager",
+    "path": "/org/freedesktop/NetworkManager/ActiveConnection/3",
+    "interface": "org.freedesktop.NetworkManager.Connection.Active",
+    "name": "State",
+    "value": {
+     "UInt32": 4
+    }
+   },
+   "after_ms": 69850
+  },
+  {
+   "set": {
+    "service": "org.freedesktop.NetworkManager",
+    "path": "/org/freedesktop/NetworkManager",
+    "interface": "org.freedesktop.NetworkManager",
+    "name": "ActiveConnections",
+    "value": {
+     "Array": [
+      "o",
+      []
+     ]
+    }
+   },
+   "after_ms": 69850
+  },
+  {
+   "set": {
+    "service": "org.freedesktop.NetworkManager",
+    "path": "/org/freedesktop/NetworkManager",
+    "interface": "org.freedesktop.NetworkManager",
+    "name": "ActiveConnections",
+    "value": {
+     "Array": [
+      "o",
+      [
+       {
+        "Path": "/org/freedesktop/NetworkManager/ActiveConnection/3"
+       }
+      ]
+     ]
+    }
+   },
+   "after_ms": 70100
+  },
+  {
+   "set": {
+    "service": "org.freedesktop.NetworkManager",
+    "path": "/org/freedesktop/NetworkManager/ActiveConnection/3",
+    "interface": "org.freedesktop.NetworkManager.Connection.Active",
+    "name": "State",
+    "value": {
+     "UInt32": 1
+    }
+   },
+   "after_ms": 70100
+  },
+  {
+   "set": {
+    "service": "org.freedesktop.NetworkManager",
+    "path": "/org/freedesktop/NetworkManager/ActiveConnection/3",
+    "interface": "org.freedesktop.NetworkManager.Connection.Active",
+    "name": "State",
+    "value": {
+     "UInt32": 4
+    }
+   },
+   "after_ms": 70100
+  },
+  {
+   "signal": {
+    "service": "org.freedesktop.NetworkManager",
+    "path": "/org/freedesktop/NetworkManager/ActiveConnection/3",
+    "interface": "org.freedesktop.NetworkManager.Connection.Active",
+    "name": "StateChanged",
+    "args": [
+     {
+      "UInt32": 4
+     },
+     {
+      "UInt32": 9
+     }
+    ]
+   },
+   "after_ms": 70100
+  },
+  {
+   "set": {
+    "service": "org.freedesktop.NetworkManager",
+    "path": "/org/freedesktop/NetworkManager",
+    "interface": "org.freedesktop.NetworkManager",
+    "name": "ActiveConnections",
+    "value": {
+     "Array": [
+      "o",
+      []
+     ]
+    }
+   },
+   "after_ms": 70100
+  },
+  {
+   "set": {
+    "service": "org.freedesktop.NetworkManager",
+    "path": "/org/freedesktop/NetworkManager",
+    "interface": "org.freedesktop.NetworkManager",
+    "name": "ActiveConnections",
+    "value": {
+     "Array": [
+      "o",
+      [
+       {
+        "Path": "/org/freedesktop/NetworkManager/ActiveConnection/3"
+       }
+      ]
+     ]
+    }
+   },
+   "after_ms": 70350
+  },
+  {
+   "set": {
+    "service": "org.freedesktop.NetworkManager",
+    "path": "/org/freedesktop/NetworkManager/ActiveConnection/3",
+    "interface": "org.freedesktop.NetworkManager.Connection.Active",
+    "name": "State",
+    "value": {
+     "UInt32": 2
+    }
+   },
+   "after_ms": 70350
+  },
+  {
+   "signal": {
+    "service": "org.freedesktop.NetworkManager",
+    "path": "/org/freedesktop/NetworkManager/ActiveConnection/3",
+    "interface": "org.freedesktop.NetworkManager.Connection.Active",
+    "name": "StateChanged",
+    "args": [
+     {
+      "UInt32": 4
+     },
+     {
+      "UInt32": 2
+     }
+    ]
+   },
+   "after_ms": 70600
+  },
+  {
+   "set": {
+    "service": "org.freedesktop.NetworkManager",
+    "path": "/org/freedesktop/NetworkManager/ActiveConnection/3",
+    "interface": "org.freedesktop.NetworkManager.Connection.Active",
+    "name": "State",
+    "value": {
+     "UInt32": 4
+    }
+   },
+   "after_ms": 70600
+  },
+  {
+   "set": {
+    "service": "org.freedesktop.NetworkManager",
+    "path": "/org/freedesktop/NetworkManager",
+    "interface": "org.freedesktop.NetworkManager",
+    "name": "ActiveConnections",
+    "value": {
+     "Array": [
+      "o",
+      []
+     ]
+    }
+   },
+   "after_ms": 70600
+  },
+  {
+   "stop": "org.freedesktop.NetworkManager",
+   "after_ms": 70850
+  },
+  {
+   "start": "org.freedesktop.NetworkManager",
+   "after_ms": 71450
+  },
+  {
+   "signal": {
+    "service": "org.freedesktop.NetworkManager",
+    "path": "/org/freedesktop/NetworkManager/Devices/1",
+    "interface": "org.freedesktop.NetworkManager.Device",
+    "name": "StateChanged",
+    "args": [
+     {
+      "UInt32": 120
+     },
+     {
+      "UInt32": 40
+     },
+     {
+      "UInt32": 53
+     }
+    ]
+   },
+   "after_ms": 73000
+  },
+  {
+   "set": {
+    "service": "org.freedesktop.NetworkManager",
+    "path": "/org/freedesktop/NetworkManager/Devices/1",
+    "interface": "org.freedesktop.NetworkManager.Device.Wireless",
+    "name": "AccessPoints",
+    "value": {
+     "Array": [
+      "o",
+      [
+       {
+        "Path": "/org/freedesktop/NetworkManager/AccessPoints/3"
+       },
+       {
+        "Path": "/org/freedesktop/NetworkManager/AccessPoints/4"
+       },
+       {
+        "Path": "/org/freedesktop/NetworkManager/AccessPoints/5"
+       },
+       {
+        "Path": "/org/freedesktop/NetworkManager/AccessPoints/6"
+       }
+      ]
+     ]
+    }
+   },
+   "after_ms": 73400
+  }
+ ]
+}

@@ -1,0 +1,21 @@
+-- E0338: a parameter missing from the record, one that the file does not have, and one of the wrong type.
+-- E0313: a field written twice in the record. A shader without parameters takes no record field.
+component Missing()
+  Box { paint = [Shader("gloss.wgsl", {strength = 0.5})] }
+end
+
+component Unknown()
+  Box { paint = [Shader("gloss.wgsl", {strength = 0.5, tint = #ff0000ff, strenght = 1.0})] }
+end
+
+component WrongType()
+  Box { paint = [Shader("gloss.wgsl", {strength = #ff0000ff, tint = #ff0000ff})] }
+end
+
+component Twice()
+  Box { paint = [Shader("gloss.wgsl", {strength = 0.5, strength = 0.7, tint = #ff0000ff})] }
+end
+
+component NoParams()
+  Box { paint = [Shader("none.wgsl", {strength = 0.5})] }
+end

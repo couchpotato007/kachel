@@ -1,0 +1,4 @@
+{"answers": [
+  {"method": "GET", "url": "https://api.open-meteo.com/v1/forecast?latitude=52.52&longitude=13.41&current=temperature_2m", "status": 200, "body": "{\"current\": {\"temperature_2m\": 4.5}}", "after_ms": 100},
+  {"method": "GET", "url": "https://api.open-meteo.com/v1/forecast?latitude=52.52&longitude=13.41&current=temperature_2m", "problem": "NoConnection"}
+]}

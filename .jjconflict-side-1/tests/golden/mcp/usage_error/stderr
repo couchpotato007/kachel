@@ -1,0 +1,5 @@
+error[E0024]: `--headless` starts a shell of its own: `--attach` and `--socket` cannot be given with it
+
+Usage: kachel mcp [OPTIONS]
+
+For more information, try '--help'.

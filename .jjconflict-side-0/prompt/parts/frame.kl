@@ -1,0 +1,157 @@
+--- A frame: a ground with one line round it, a soft shadow under it, and a title that stands in the line. `edge` is `Top` (the
+--- title at the top left, as the launcher has it) or `Bottom` (at the bottom left, as a panel of the bar has it). `body` is the
+--- content. The title is placed from the content's corner, inside the padding.
+
+import "std/array"
+import "std/color"
+import "std/math"
+import "std/str"
+import "kachel/power"
+import "theme"
+
+--- The title of a frame. It stands in the line of the frame, centred on it, on a pill of the ground that is as high as the text:
+--- the pill leaves the line out behind the text, and the half of the text that is outside the frame stands on it and not on the
+--- wallpaper, so it is read on any of them. `title` is the text, `edge` is `Top` or `Bottom`, and `id` names the text for `find`.
+--- With the drawing in on, its letters type themselves (`TypedTitle`), else it is one text.
+pub component Title({title, edge = Top, wait = 0, id})
+  Row {
+    place = if edge == Top then TopLeft else BottomLeft end,
+    starting = { opacity = 0.0 ~ theme.rise(0, wait) },
+    exiting = { opacity = 0.0 ~ theme.motions.panel_fade },
+    x = theme.sizes.title_inset,
+    y = if edge == Top then -title_reach() else title_reach() end,
+    height = theme.sizes.title_h,
+    align = Center,
+    padding_x = theme.sizes.title_pad,
+    radius = px(float(theme.sizes.title_h) / 2.0),
+    paint = [Fill(theme.solid)] ~ theme.motions.colour,
+    if theme.drawn then
+      TypedTitle { title = title, wait = wait, id = id }
+    else
+      Text {
+        id = id, text = title, color = theme.colors.accent, size = theme.sizes.title_size, weight = theme.title_weight,
+      }
+    end,
+  }
+end
+
+--- How far a title is moved out of the padding, so that its middle is the middle of the frame's line.
+fn title_reach(): Length
+  px(float(theme.sizes.frame_pad) + (float(theme.sizes.title_h) - float(theme.sizes.frame_line)) / 2.0)
+end
+
+--- The letters of a title, each one typed in after the one before it (`theme.type_in`).
+component TypedTitle({title, wait, id})
+  derived chars = str.chars(title)
+  Row {
+    id = id,
+    for i in range(0, len(chars)) key i do
+      Text {
+        id = "frame-title-{title}-{i}",
+        text = chars[i], color = theme.colors.accent, size = theme.sizes.title_size, weight = theme.title_weight,
+        starting = { opacity = 0.0 ~ theme.type_in(i, wait) },
+      },
+    end,
+  }
+end
+
+--- The line of a frame that is drawn in: it runs round once, from the bottom, clockwise, as `progress` goes from 0 to 1.
+--- The distance to the rounded outline decides where the line is; the angle round the centre decides how far it has run.
+fn drawn_line(input, p: {progress: float, line: Color, radius: float})
+  let cx = input.pos.x - input.size.x / 2.0
+  let cy = input.pos.y - input.size.y / 2.0
+  let qx = math.fabs(cx) - (input.size.x / 2.0 - p.radius)
+  let qy = math.fabs(cy) - (input.size.y / 2.0 - p.radius)
+  let outside = math.sqrt(max(qx, 0.0) * max(qx, 0.0) + max(qy, 0.0) * max(qy, 0.0))
+  let d = outside + min(max(qx, qy), 0.0) - p.radius
+  let cover = math.clamp(1.0 - math.fabs(d + 0.5), 0.0, 1.0)
+  let f = (math.atan2(cx, -cy) + math.pi) / (2.0 * math.pi)
+  let reached = if p.progress >= 1.0 then 1.0 else 1.0 - math.smoothstep(p.progress - 0.01, p.progress, f) end
+  let a = cover * reached * vec4(p.line).w
+  let c = vec4(p.line)
+  vec4(c.x * a, c.y * a, c.z * a, a)
+end
+
+--- Fine lines over the frame and a slight darkening towards its edges: the CRT look, without any time.
+fn crt_lines(input, p: {amount: float})
+  let x = input.pos.x / input.size.x - 0.5
+  let y = input.pos.y / input.size.y - 0.5
+  let edge = math.smoothstep(0.3, 0.75, math.sqrt(x * x + y * y))
+  let lines = 0.5 + 0.5 * math.sin(input.pos.y * 1.8)
+  vec4(0.0, 0.0, 0.0, p.amount * (0.05 * lines + 0.12 * edge))
+end
+
+--- The flicker of the CRT: a barely seen dimming in a slow rhythm. It reads the time, so a frame that shows it keeps the shell
+--- drawing; the frame picks the component with it only on mains (see `FrameBox`).
+fn crt_flicker(input, p: {amount: float})
+  let wave = 0.5 + 0.5 * math.sin(input.time * 37.0) * math.sin(input.time * 11.0)
+  vec4(0.0, 0.0, 0.0, p.amount * 0.04 * wave)
+end
+
+--- The glow of the decoration: a soft light in the accent round a box, as much as the look's glow (`theme.glow_amount`, per
+--- cent; 0 is transparent and draws nothing). The frame, the marks and the cursor pill of a list take it.
+pub fn glow(): Paint
+  Shadow({blur = theme.sizes.shadow_blur, color = color.opacity(theme.colors.accent, float(theme.glow_amount) / 500.0)})
+end
+
+--- The paint of a frame: its shadow and its glow, its ground, and its line: a border, or when drawn in, the line that runs
+--- round at `progress`. `crt` adds the lines of the CRT. No time is read, so a frame draws nothing at rest.
+fn frame_paint(drawn: bool, progress: float, crt: bool): [Paint]
+  let line = if drawn then
+    [Shader(drawn_line, {progress = progress, line = theme.colors.line, radius = float(theme.sizes.frame_radius)})]
+  else
+    [Border(theme.sizes.frame_line, theme.colors.line)]
+  end
+  let scan = [Shader(crt_lines, {amount = if crt then 1.0 else 0.0 end})]
+  let base = [
+    Shadow({y = theme.sizes.shadow_y, blur = theme.sizes.shadow_blur, color = theme.colors.shadow}),
+    glow(),
+    Fill(theme.colors.ground),
+  ]
+  array.concat(array.concat(base, line), scan)
+end
+
+--- The motion of the paint: the colours glide as always, and a drawn-in frame runs its line round once (`theme.drawn_time`).
+fn frame_motion(): Motion
+  if theme.drawn then Linear(theme.drawn_time) else theme.motions.colour end
+end
+
+--- The frame with its title and its content. `paint` is the paint now, and `starting` the paint it starts from. With `flicker`
+--- the box has the CRT flicker too: a shader that reads the time is a box of its own, as the branch below keeps it out of
+--- the box that does not flicker (FINDINGS 310).
+component FrameBox({title, title_id, edge, body, paint, starting, flicker})
+  if flicker then
+    Box {
+      padding = theme.sizes.frame_pad,
+      radius = theme.sizes.frame_radius,
+      starting = { paint = starting },
+      paint = array.concat(paint, [Shader(crt_flicker, {amount = 1.0})]) ~ frame_motion(),
+      body,
+      Title { id = "frame-title-{title_id}", title = title, edge = edge },
+    }
+  else
+    Box {
+      padding = theme.sizes.frame_pad,
+      radius = theme.sizes.frame_radius,
+      starting = { paint = starting },
+      paint = paint ~ frame_motion(),
+      body,
+      Title { id = "frame-title-{title_id}", title = title, edge = edge },
+    }
+  end
+end
+
+--- `title` is the text in the gap of the line, `edge` is `Top` or `Bottom` (where the title stands), and `body` is the
+--- content: any element, which the frame pads. `id` names the frame: its title gets `frame-title-{id}`, which is the title
+--- itself unless the caller gives one (two frames with the same title, such as two toasts of one program, need their own).
+--- Its paint is the same whether the frame is drawn in or not: a change of the look does not switch the frame to another
+--- component while its surface is live (FINDINGS 311).
+pub component Frame({title, edge = Top, body, id = ""})
+  derived title_id = if id == "" then title else id end
+  FrameBox {
+    title = title, title_id = title_id, edge = edge, body = body,
+    paint = frame_paint(theme.drawn, 1.0, theme.crt),
+    starting = frame_paint(theme.drawn, 0.0, theme.crt),
+    flicker = theme.crt and not power.on_battery(),
+  }
+end

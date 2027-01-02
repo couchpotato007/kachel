@@ -1,0 +1,1 @@
+{"stage":"mono","instances":[{"name":"id[int]","type_args":["int"],"body":"block : int\n  local 0 : int"},{"name":"id[string]","type_args":["string"],"body":"block : string\n  local 0 : string"}]}

@@ -1,0 +1,14 @@
+E0049: the function did not answer within 5 s
+
+`kachel call` waits 5 s for the answer of the function it calls (ADR 0111). The function may still be running in the
+shell: a loop that does not end, or a call that waits for something the shell does not do. The command gives up and
+exits with code 1; the shell is not stopped, and a later call waits in the same way while the function runs.
+
+Wrong: the function `spin` loops for ever, and the call waits for it.
+
+    kachel call kachel spin
+
+Corrected: give the function an end. A loop must stop; the function then answers at once, and the state it changes
+is what the bar shows after the call.
+
+    kachel call kachel reset

@@ -1,0 +1,5 @@
+pub fn main()
+  let pair_id = fn(x) x end
+  let twice = fn() pair_id(1) end
+  print(twice())
+end

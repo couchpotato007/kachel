@@ -1,0 +1,29 @@
+-- The theme.
+
+--- Whether the dark colors are used.
+pub state dark = true
+
+--- How often it was turned.
+state turns = 0
+
+--- The name of the scheme in use.
+pub derived name = if dark then "dark" else "light" end
+
+--- A count that only this package sees.
+local state hidden = 0
+
+--- Turns the theme.
+pub fn turn()
+  dark = not dark
+  turns += 1
+end
+
+--- Counts one more hidden step.
+pub fn hide()
+  hidden += 1
+end
+
+--- The text of the theme.
+pub fn text(): string
+  "{name}, turned {turns}, hidden {hidden}"
+end

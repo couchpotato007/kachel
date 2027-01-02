@@ -1,0 +1,32 @@
+import "geo"
+import "std/math"
+
+-- The names that a query can offer start with `n_`, so that the answers are short.
+
+let n_broken: int = true
+
+--- Doubles a number.
+fn n_twice(n_number: int): int
+  n_number * 2
+end
+
+fn n_run(n_first: int): int
+  let n_before = n_twice(n_first)
+  if n_first > 1 then
+    let n_inside = 1
+    print(show(n_inside))
+  end
+  let n_own = n_
+  let n_after = 2
+  n_after
+end
+
+fn unfinished(n_side: float): float
+  let size: geo.
+  let area = geo.
+  math.sq
+end
+
+fn head(n_kind: ge): bool
+  if n_kind == n_kind 
+end

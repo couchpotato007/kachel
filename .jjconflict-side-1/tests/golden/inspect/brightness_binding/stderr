@@ -1,0 +1,5 @@
+panic[E0510]: `brightness.set` is called in a binding or derived value, computed at 7:3
+  at kachel/brightness.set (kachel/brightness/brightness.kl:75:34)
+  at label (main.kl:11:3)
+  at <closure> (main.kl:7:17)
+  at Bar (main.kl:7:3)

@@ -1,0 +1,18 @@
+# B opens by its button and fades in (starting, 200 ms).
+open_b: inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/0/0
+settle
+b_open: inspect --socket {socket} --json tree
+# `record` closes B: it fades out (exiting, 200 ms), and is gone at rest. Four frames: before, two between and at rest.
+close_b: inspect --socket {socket} --json record do=window surface=window-3 action=close frames=4 png=false
+b_gone: inspect --socket {socket} --json tree
+# A close asks A: it fades out. Asked again while it leaves, it answers false; it is gone when it is settled.
+close_a: inspect --socket {socket} --json window surface=window-1 action=close
+advance 100ms
+close_a_again: inspect --socket {socket} --json window surface=window-1 action=close
+settle
+a_gone: inspect --socket {socket} --json tree
+# `record` resizes C (window-2) to 300 x 150, and C has that size afterwards.
+resize_c: inspect --socket {socket} --json record do=window surface=window-2 action=resize width=300 height=150 frames=2 png=false
+c_resized: inspect --socket {socket} --json tree
+# One screenshot of C: its shader paint and its picture (the only PNG of the case).
+shot_c: inspect --socket {socket} screenshot surface=window-2 --out window-c.png

@@ -1,0 +1,85 @@
+# justify: the main axis. Three 20px boxes in a 240px row: Start packs them at the start, Center in the middle, End at the
+# end, Between spreads them over the whole row (the free space goes into the two gaps).
+out.json #js_1 bounds.x = 0
+out.json #js_2 bounds.x = 20
+out.json #js_3 bounds.x = 40
+out.json #jc_1 bounds.x = 90
+out.json #jc_2 bounds.x = 110
+out.json #jc_3 bounds.x = 130
+out.json #je_1 bounds.x = 180
+out.json #je_2 bounds.x = 200
+out.json #je_3 bounds.x = 220
+out.json #jb_1 bounds.x = 0
+out.json #jb_2 bounds.x = 110
+out.json #jb_3 bounds.x = 220
+# align: the cross axis. Start hangs boxes from the top, Center and End move them down the 60px row.
+out.json #as_1 bounds = {"x": 0, "y": 120, "w": 20, "h": 10}
+out.json #as_2 bounds = {"x": 20, "y": 120, "w": 20, "h": 30}
+out.json #ac_1 bounds = {"x": 0, "y": 215, "w": 20, "h": 10}
+out.json #ac_2 bounds = {"x": 20, "y": 205, "w": 20, "h": 30}
+out.json #ae_1 bounds = {"x": 0, "y": 310, "w": 20, "h": 10}
+out.json #ae_2 bounds = {"x": 20, "y": 290, "w": 20, "h": 30}
+# align_self: a child's own value beats the row's Start; a box without a height is stretched to the row.
+out.json #self_start bounds.y = 330
+out.json #self_center bounds = {"x": 32, "y": 340, "w": 32, "h": 40}
+out.json #self_end bounds.y = 374
+out.json #self_stretch bounds = {"x": 96, "y": 330, "w": 32, "h": 60}
+out.json #self_default bounds = {"x": 128, "y": 330, "w": 32, "h": 32}
+# wrap in a Column: two 40px boxes per column (100px high, gap 8), and the columns are 48px apart.
+out.json #wc_1 bounds = {"x": 0, "y": 400, "w": 40, "h": 40}
+out.json #wc_2 bounds = {"x": 0, "y": 448, "w": 40, "h": 40}
+out.json #wc_3 bounds.x = 48
+out.json #wc_5 bounds.x = 96
+out.json #wc_6 bounds = {"x": 96, "y": 448, "w": 40, "h": 40}
+# wrap with align Stretch: the 100px row holds two boxes per line; line 2 starts 18px down (14px line plus gap 4), and
+# max_height 6 wins over height 20.
+out.json #r3a bounds = {"x": 100, "y": 400, "w": 40, "h": 10}
+out.json #r3b bounds = {"x": 144, "y": 400, "w": 40, "h": 14}
+out.json #r3c bounds = {"x": 100, "y": 418, "w": 40, "h": 6}
+# align defaults: a Row centres its children across (y 15 and 5), a Column starts them at the left (x 280) and top.
+out.json #rd_a bounds = {"x": 280, "y": 15, "w": 20, "h": 10}
+out.json #rd_b bounds = {"x": 300, "y": 5, "w": 30, "h": 30}
+out.json #cd_a bounds = {"x": 280, "y": 50, "w": 20, "h": 10}
+out.json #cd_b bounds = {"x": 280, "y": 60, "w": 30, "h": 20}
+# grow: the grow = 1 box takes the room the fixed 32px box leaves.
+out.json #gr_a bounds = {"x": 280, "y": 120, "w": 208, "h": 10}
+out.json #gr_b bounds = {"x": 488, "y": 120, "w": 32, "h": 10}
+# grow with min_width: the 40px box with min_width 60 keeps 60; the grow boxes share the remaining 180 in ratio 1 : 2.
+out.json #gm_a bounds = {"x": 280, "y": 150, "w": 60, "h": 10}
+out.json #gm_b bounds = {"x": 340, "y": 150, "w": 120, "h": 10}
+out.json #gm_c bounds = {"x": 460, "y": 150, "w": 60, "h": 10}
+# shrink: the two shrinking boxes lose the 240px deficit equally (40 each); shrink = 0 keeps its 160px.
+out.json #sh_a bounds = {"x": 280, "y": 180, "w": 40, "h": 10}
+out.json #sh_b bounds = {"x": 320, "y": 180, "w": 160, "h": 10}
+out.json #sh_c bounds = {"x": 480, "y": 180, "w": 40, "h": 10}
+# gap: 8px between children, none before the first.
+out.json #gp_1 bounds.x = 280
+out.json #gp_2 bounds.x = 308
+out.json #gp_3 bounds.x = 336
+# wrap in a Row: four 40px boxes fit in 200px with gap 8; the fifth starts a second line 48px lower.
+out.json #wr_1 bounds = {"x": 280, "y": 230, "w": 40, "h": 40}
+out.json #wr_4 bounds.x = 424
+out.json #wr_5 bounds = {"x": 280, "y": 278, "w": 40, "h": 40}
+out.json #wr_8 bounds = {"x": 424, "y": 278, "w": 40, "h": 40}
+# Element props on Texts: on_click is a prop, padding and radius reach the computed values.
+out.json #es_active props.on_click = true
+out.json #es_active computed.padding = [6, 6, 6, 6]
+out.json #es_active computed.radius = 6
+out.json #es_idle computed.padding = [4, 4, 4, 4]
+out.json #es_idle computed.radius = 0
+# A Box with two children: it stacks them, and align End puts each at the right edge of its content box (padding 6).
+out.json #boxed bounds = {"x": 280, "y": 400, "w": 160, "h": 34}
+out.json #boxed computed.radius = 10
+out.json #bx_a bounds = {"x": 414, "y": 406, "w": 20, "h": 10}
+out.json #bx_b bounds = {"x": 404, "y": 416, "w": 30, "h": 12}
+# bar: padding_x insets the Row on its axis (the group starts 8px in, the end box ends 8px before the Row's right edge at
+# x 520), and align Center centres each child in the 32px bar.
+out.json #bar_group bounds = {"x": 288, "y": 476, "w": 68, "h": 20}
+out.json #bar_1 bounds.x = 288
+out.json #bar_3 bounds.x = 336
+out.json #bar_end bounds = {"x": 482, "y": 481, "w": 30, "h": 10}
+# A component prop default reaches the Text, and gap 6px is the space after the 35px box (no font width needed).
+out.json #greet_hello bounds = {"x": 280, "y": 440, "w": 35, "h": 10}
+out.json #greet_name bounds.x = 321
+out.json #greet_name props.text = "world"
+out.json #greet_name computed.color = "#ff0000ff"

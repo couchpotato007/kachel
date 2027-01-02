@@ -1,0 +1,7 @@
+# Steps: the calls of the fake D-Bus arrive by 1250 ms; the picture of 2 is replaced at 1200 ms, and 1 is dismissed at 1300 ms.
+advance 1150ms
+waited: inspect --socket {socket} wait
+shown: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+advance 300ms
+after: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+shell_logs: inspect --socket {socket} --json logs

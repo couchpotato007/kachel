@@ -1,0 +1,14 @@
+-- System fonts in the checker (M7-14, ADR 0079): a literal name that the project lacks is looked up among the system fonts
+-- (`KACHEL_FONT_DIRS` in the case's environment) before it is W0018. "Kachel Sans" is a system family: no warning. "Kachel
+-- Snas" is a typo of it and gets it as a similar name; "Liberation Sans" is on this machine but not in the case's directory.
+component Found()
+  Text { text = "a", font = "Kachel Sans" }
+end
+
+component Typo()
+  Text { text = "a", font = "Kachel Snas" }
+end
+
+component Absent()
+  Text { text = "a", font = "Liberation Sans" }
+end

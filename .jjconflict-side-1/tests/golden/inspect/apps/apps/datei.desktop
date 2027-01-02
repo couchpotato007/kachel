@@ -1,0 +1,8 @@
+# The language of the run is German: `Name[de]` is the name, and `Keywords[de]` the keywords.
+[Desktop Entry]
+Type=Application
+Name=Files
+Name[de]=Dateien
+Keywords=files;folder;
+Keywords[de]=Ordner;Dokumente;
+Exec=files

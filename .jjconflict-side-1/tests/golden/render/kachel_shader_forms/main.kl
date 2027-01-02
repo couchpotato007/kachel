@@ -1,0 +1,291 @@
+-- The forms of a Kachel shader function on the GPU (ADR 0083, M8-08): one box per form, 40 by 40 logical pixels, each
+-- shader paints its colour. The `test` computes the same functions on the CPU at three pixels of each box; the Rust
+-- test `crates/kachel-cli/tests/shader_forms.rs` compares the printed colours with the picture, within 2 of 255. A form
+-- that is missing here is a gap: add a box for it before its emission.
+import "std/math"
+import "looks" as looks
+
+-- The input's position is relative to the box, and the box is 40 by 40.
+fn helper(x)
+  x * 0.5 + 0.25
+end
+
+fn twice(x)
+  x + x
+end
+
+fn f0_helper(input)
+  let u = input.pos.x / input.size.x
+  let w = input.pos.y / input.size.y
+  vec4(helper(u), w, 0.5, 1.0)
+end
+
+fn f1_other_package(input)
+  let u = input.pos.x / input.size.x
+  let w = input.pos.y / input.size.y
+  vec4(looks.fade(u), w, 0.5, 1.0)
+end
+
+fn f2_generic_float(input)
+  let u = input.pos.x / input.size.x
+  vec4(twice(u) * 0.5, 0.25, 0.5, 1.0)
+end
+
+fn f3_generic_vec3(input)
+  let u = input.pos.x / input.size.x
+  let w = input.pos.y / input.size.y
+  let t = twice(vec3(u, w, 0.5))
+  vec4(t.x * 0.5, t.y * 0.5, t.z * 0.5, 1.0)
+end
+
+fn f4_var(input)
+  let u = input.pos.x / input.size.x
+  var a = u
+  a = a * a
+  var r = {a = u, b = 0.5}
+  r.a = r.a * 0.5
+  vec4(a, r.a, r.b, 1.0)
+end
+
+fn f5_while(input)
+  let u = input.pos.x / input.size.x
+  var k = 0.0
+  while k < u do
+    k = k + 0.25
+  end
+  vec4(k, 0.5, 0.5, 1.0)
+end
+
+fn f6_for(input)
+  let u = input.pos.x / input.size.x
+  var s = 0.0
+  for i in range(0, 4) do
+    s = s + float(i) * u
+  end
+  vec4(s / 6.0, 0.5, 0.5, 1.0)
+end
+
+fn f7_break_continue(input)
+  let u = input.pos.x / input.size.x
+  var n = 0.0
+  for i in range(0, 10) do
+    if i == 3 then continue end
+    if float(i) * 0.1 > u then break end
+    n = n + 1.0
+  end
+  vec4(n / 10.0, 0.5, 0.5, 1.0)
+end
+
+fn f8_early_return(input)
+  let u = input.pos.x / input.size.x
+  if u > 0.5 then
+    return vec4(1.0, 0.0, 0.0, 1.0)
+  end
+  vec4(0.0, 0.0, u, 1.0)
+end
+
+fn f9_nested(input)
+  let u = input.pos.x / input.size.x
+  var s = 0.0
+  for i in range(0, 3) do
+    for j in range(0, 3) do
+      if j == i then continue end
+      s = s + u
+    end
+  end
+  vec4(s / 6.0, 0.5, 0.5, 1.0)
+end
+
+fn f10_match_guard(input)
+  let u = input.pos.x / input.size.x
+  let n = int(u * 4.0)
+  let v = match n
+    k if k > 2 => 1.0
+    0 => 0.2
+    k => float(k) / 4.0
+  end
+  vec4(v, 0.5, 0.5, 1.0)
+end
+
+fn f11_record(input)
+  let u = input.pos.x / input.size.x
+  let w = input.pos.y / input.size.y
+  let r = {a = u, b = w}
+  vec4(r.a, r.b, 0.5, 1.0)
+end
+
+fn f12_tuple(input)
+  let u = input.pos.x / input.size.x
+  let t = (u, 0.25)
+  match t
+    (x, y) => vec4(x, y, 0.5, 1.0)
+  end
+end
+
+enum Mode
+  Dim
+  Lit
+end
+
+fn f13_enum(input)
+  let u = input.pos.x / input.size.x
+  let m = if u > 0.5 then Dim else Lit end
+  let v = match m
+    Dim => 0.75
+    Lit => 0.25
+  end
+  vec4(v, 0.5, 0.5, 1.0)
+end
+
+fn f14_noise(input)
+  let u = input.pos.x / input.size.x
+  let w = input.pos.y / input.size.y
+  let n = math.noise(vec2(u * 5.0, w * 5.0))
+  vec4(n, n, n, 1.0)
+end
+
+fn f15_negative_div_rem(input)
+  let u = input.pos.x / input.size.x
+  let n = int(u * 10.0) - 7
+  vec4(float(n % 4) / 8.0 + 0.5, float(n / 4) / 8.0 + 0.5, 0.5, 1.0)
+end
+
+fn f16_round_half(input)
+  let u = input.pos.x / input.size.x
+  let h = float(int(u * 4.0)) + 0.5
+  vec4(math.round(h) / 4.0, math.round(-h) / -4.0 + 0.5, 0.5, 1.0)
+end
+
+fn f17_record_equal(input)
+  let u = input.pos.x / input.size.x
+  let r = {a = u, b = 0.5}
+  let same = if r == {a = u, b = 0.5} then 1.0 else 0.0 end
+  vec4(same, 0.5, 0.5, 1.0)
+end
+
+-- A negative base: WGSL leaves `pow` of it open, the CPU has a value for a whole exponent and NaN for any other.
+fn f18_pow_negative(input)
+  let x = input.pos.x / input.size.x * 2.0 - 1.0
+  let n = math.floor(input.pos.y / 10.0) + 1.0
+  let other = if math.is_nan(math.pow(-1.0 - input.pos.x, 0.5)) then 1.0 else 0.0 end
+  vec4(math.pow(x, n) * 0.5 + 0.5, math.pow(x, 3.0) * 0.5 + 0.5, other, 1.0)
+end
+
+-- `pow(0, 0)` is 1, `pow(0, y)` is 0.
+fn f19_pow_zero(input)
+  let zero = input.pos.x - input.pos.x
+  vec4(math.pow(zero, zero) * 0.5, math.pow(zero, 2.0) + 0.25, math.pow(input.pos.x, zero) * 0.75, 1.0)
+end
+
+-- A driver may take a float for a number, so `x != x` is no test for NaN there.
+fn f20_not_a_number(input)
+  let r = math.sqrt(input.pos.x - 20.0)
+  let nan = if math.is_nan(r) then 1.0 else 0.0 end
+  let finite = if math.is_finite(r) then 1.0 else 0.0 end
+  vec4(nan, finite, 0.5, 1.0)
+end
+
+component Grid()
+  Box { width = 300px, height = 198px,
+    Box { id = "f0", place = TopLeft, x = 8px, y = 8px, width = 40px, height = 40px, paint = [Shader(f0_helper)] },
+    Box { id = "f1", place = TopLeft, x = 56px, y = 8px, width = 40px, height = 40px, paint = [Shader(f1_other_package)] },
+    Box { id = "f2", place = TopLeft, x = 104px, y = 8px, width = 40px, height = 40px, paint = [Shader(f2_generic_float)] },
+    Box { id = "f3", place = TopLeft, x = 152px, y = 8px, width = 40px, height = 40px, paint = [Shader(f3_generic_vec3)] },
+    Box { id = "f4", place = TopLeft, x = 200px, y = 8px, width = 40px, height = 40px, paint = [Shader(f4_var)] },
+    Box { id = "f5", place = TopLeft, x = 248px, y = 8px, width = 40px, height = 40px, paint = [Shader(f5_while)] },
+    Box { id = "f6", place = TopLeft, x = 8px, y = 56px, width = 40px, height = 40px, paint = [Shader(f6_for)] },
+    Box { id = "f7", place = TopLeft, x = 56px, y = 56px, width = 40px, height = 40px, paint = [Shader(f7_break_continue)] },
+    Box { id = "f8", place = TopLeft, x = 104px, y = 56px, width = 40px, height = 40px, paint = [Shader(f8_early_return)] },
+    Box { id = "f9", place = TopLeft, x = 152px, y = 56px, width = 40px, height = 40px, paint = [Shader(f9_nested)] },
+    Box { id = "f10", place = TopLeft, x = 200px, y = 56px, width = 40px, height = 40px, paint = [Shader(f10_match_guard)] },
+    Box { id = "f11", place = TopLeft, x = 248px, y = 56px, width = 40px, height = 40px, paint = [Shader(f11_record)] },
+    Box { id = "f12", place = TopLeft, x = 8px, y = 104px, width = 40px, height = 40px, paint = [Shader(f12_tuple)] },
+    Box { id = "f13", place = TopLeft, x = 56px, y = 104px, width = 40px, height = 40px, paint = [Shader(f13_enum)] },
+    Box { id = "f14", place = TopLeft, x = 104px, y = 104px, width = 40px, height = 40px, paint = [Shader(f14_noise)] },
+    Box { id = "f15", place = TopLeft, x = 152px, y = 104px, width = 40px, height = 40px, paint = [Shader(f15_negative_div_rem)] },
+    Box { id = "f16", place = TopLeft, x = 200px, y = 104px, width = 40px, height = 40px, paint = [Shader(f16_round_half)] },
+    Box { id = "f17", place = TopLeft, x = 248px, y = 104px, width = 40px, height = 40px, paint = [Shader(f17_record_equal)] },
+    Box { id = "f18", place = TopLeft, x = 8px, y = 152px, width = 40px, height = 40px, paint = [Shader(f18_pow_negative)] },
+    Box { id = "f19", place = TopLeft, x = 56px, y = 152px, width = 40px, height = 40px, paint = [Shader(f19_pow_zero)] },
+    Box { id = "f20", place = TopLeft, x = 104px, y = 152px, width = 40px, height = 40px, paint = [Shader(f20_not_a_number)] },
+  }
+end
+
+-- The CPU twin: the same function run on the CPU with the input the GPU gets for a pixel of its box (the pixel
+-- centre, relative to the box, and the box's size). One line per pixel: the box, the pixel, and its red, green and blue
+-- as 8-bit values, rounded, with each channel clamped to 0 to 1 as the picture is.
+fn show(k: int, f: fn(ShaderInput) -> Vec4, sx: float, sy: float): string
+  let input = {pointer = vec2(0.0, 0.0), pos = vec2(sx + 0.5, sy + 0.5), scale = 1.0,
+    size = vec2(40.0, 40.0), time = 0.0}
+  let c = f(input)
+  let r = math.round(math.clamp(c.x, 0.0, 1.0) * 255.0)
+  let g = math.round(math.clamp(c.y, 0.0, 1.0) * 255.0)
+  let b = math.round(math.clamp(c.z, 0.0, 1.0) * 255.0)
+  "{k} {sx} {sy} {r} {g} {b}"
+end
+
+test "every form matches its picture at three pixels of its box"
+  print(show(0, f0_helper, 8.0, 8.0))
+  print(show(0, f0_helper, 20.0, 20.0))
+  print(show(0, f0_helper, 33.0, 27.0))
+  print(show(1, f1_other_package, 8.0, 8.0))
+  print(show(1, f1_other_package, 20.0, 20.0))
+  print(show(1, f1_other_package, 33.0, 27.0))
+  print(show(2, f2_generic_float, 8.0, 8.0))
+  print(show(2, f2_generic_float, 20.0, 20.0))
+  print(show(2, f2_generic_float, 33.0, 27.0))
+  print(show(3, f3_generic_vec3, 8.0, 8.0))
+  print(show(3, f3_generic_vec3, 20.0, 20.0))
+  print(show(3, f3_generic_vec3, 33.0, 27.0))
+  print(show(4, f4_var, 8.0, 8.0))
+  print(show(4, f4_var, 20.0, 20.0))
+  print(show(4, f4_var, 33.0, 27.0))
+  print(show(5, f5_while, 8.0, 8.0))
+  print(show(5, f5_while, 20.0, 20.0))
+  print(show(5, f5_while, 33.0, 27.0))
+  print(show(6, f6_for, 8.0, 8.0))
+  print(show(6, f6_for, 20.0, 20.0))
+  print(show(6, f6_for, 33.0, 27.0))
+  print(show(7, f7_break_continue, 8.0, 8.0))
+  print(show(7, f7_break_continue, 20.0, 20.0))
+  print(show(7, f7_break_continue, 33.0, 27.0))
+  print(show(8, f8_early_return, 8.0, 8.0))
+  print(show(8, f8_early_return, 20.0, 20.0))
+  print(show(8, f8_early_return, 33.0, 27.0))
+  print(show(9, f9_nested, 8.0, 8.0))
+  print(show(9, f9_nested, 20.0, 20.0))
+  print(show(9, f9_nested, 33.0, 27.0))
+  print(show(10, f10_match_guard, 8.0, 8.0))
+  print(show(10, f10_match_guard, 20.0, 20.0))
+  print(show(10, f10_match_guard, 33.0, 27.0))
+  print(show(11, f11_record, 8.0, 8.0))
+  print(show(11, f11_record, 20.0, 20.0))
+  print(show(11, f11_record, 33.0, 27.0))
+  print(show(12, f12_tuple, 8.0, 8.0))
+  print(show(12, f12_tuple, 20.0, 20.0))
+  print(show(12, f12_tuple, 33.0, 27.0))
+  print(show(13, f13_enum, 8.0, 8.0))
+  print(show(13, f13_enum, 20.0, 20.0))
+  print(show(13, f13_enum, 33.0, 27.0))
+  print(show(14, f14_noise, 8.0, 8.0))
+  print(show(14, f14_noise, 20.0, 20.0))
+  print(show(14, f14_noise, 33.0, 27.0))
+  print(show(15, f15_negative_div_rem, 8.0, 8.0))
+  print(show(15, f15_negative_div_rem, 20.0, 20.0))
+  print(show(15, f15_negative_div_rem, 33.0, 27.0))
+  print(show(16, f16_round_half, 8.0, 8.0))
+  print(show(16, f16_round_half, 20.0, 20.0))
+  print(show(16, f16_round_half, 33.0, 27.0))
+  print(show(17, f17_record_equal, 8.0, 8.0))
+  print(show(17, f17_record_equal, 20.0, 20.0))
+  print(show(17, f17_record_equal, 33.0, 27.0))
+  print(show(18, f18_pow_negative, 8.0, 8.0))
+  print(show(18, f18_pow_negative, 20.0, 20.0))
+  print(show(18, f18_pow_negative, 33.0, 27.0))
+  print(show(19, f19_pow_zero, 8.0, 8.0))
+  print(show(19, f19_pow_zero, 20.0, 20.0))
+  print(show(19, f19_pow_zero, 33.0, 27.0))
+  print(show(20, f20_not_a_number, 8.0, 8.0))
+  print(show(20, f20_not_a_number, 20.0, 20.0))
+  print(show(20, f20_not_a_number, 33.0, 27.0))
+end

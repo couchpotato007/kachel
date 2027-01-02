@@ -1,0 +1,6 @@
+# The control center (#300) on a machine with less: no battery (UPower is not there), no PipeWire, no backlight. The profiles
+# service is there, but it says no active profile: the power tile is there, says "Unknown" and is not lit.
+ready: inspect --socket {socket} --json wait
+open_call: call --socket {socket} control toggle
+a_open: inspect --socket {socket} clock.advance by=300
+opened: inspect --socket {socket} --json tree surface=panel-1

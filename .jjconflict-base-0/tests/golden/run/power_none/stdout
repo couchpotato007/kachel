@@ -1,0 +1,17 @@
+available false
+battery none
+profiles []
+profile none
+on battery false
+can suspend false hibernate false restart false off false
+available false
+battery none
+profiles []
+profile none
+on battery false
+can suspend false hibernate false restart false off false
+profile performance missing: power profiles: no service on the system bus
+suspend missing: logind refused: no service `org.freedesktop.login1` on the system bus
+hibernate missing: logind refused: no service `org.freedesktop.login1` on the system bus
+restart missing: logind refused: no service `org.freedesktop.login1` on the system bus
+power off missing: logind refused: no service `org.freedesktop.login1` on the system bus

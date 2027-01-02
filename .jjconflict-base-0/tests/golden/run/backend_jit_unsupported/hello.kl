@@ -1,0 +1,7 @@
+fn wrap(n: int, x: a): string
+  if n == 0 then show(x) else wrap(n - 1, (x, n)) end
+end
+
+pub fn main()
+  print(wrap(2, "s"))
+end

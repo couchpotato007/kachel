@@ -1,0 +1,71 @@
+# The history lists the copies newest first, a row each: a text with its first line, a blank text as `(only white space)`,
+# a text of three lines with `3 lines` under it, and a picture with its preview (ready at 12 x 12 pixels, as in `clipboard_history`).
+# The rows are 44 px high, a picture row 72 px, and the list starts 54 px from the top of the panel.
+step:open_tree #clip-4-text props.text = "beta gamma"
+step:open_tree #clip-3-text props.text = "lines here"
+step:open_tree #clip-3-lines props.text = "3 lines"
+step:open_tree #clip-2-text props.text = "(only white space)"
+step:open_tree #clip-1-preview props.paint[0].Image.state = "ready"
+step:open_tree #clip-1-preview props.paint[0].Image.size = [12, 12]
+step:open_tree #clip-0-text props.text = "first copy"
+step:open_tree #clip-4 bounds.y = 54
+step:open_tree #clip-3 bounds.y = 98
+step:open_tree #clip-2 bounds.y = 142
+step:open_tree #clip-0 bounds.y = 258
+# The first row is the chosen one at the opening: its `x` shows, the others have none.
+step:open_tree #clip-4-delete props.text = "x"
+step:open_tree #clip-3-delete . = absent
+step:open_tree #clipboard-footer props.text = "5 entries · Enter copy · Ctrl+D delete · Ctrl+Shift+D delete all"
+# A word of the picture: `picture` matches the picture alone, its preview is there and the texts are not built.
+step:picture_tree #clipboard-search field.text = "picture"
+step:picture_tree #clip-1-preview props.paint[0].Image.state = "ready"
+step:picture_tree #clip-4 . = absent
+step:picture_tree #clip-0 . = absent
+# The query is replaced by `third`: only `lines here` matches.
+step:query_tree #clipboard-search field.text = "third"
+step:query_tree #clip-3-text props.text = "lines here"
+step:query_tree #clip-4 . = absent
+step:query_tree #clip-1 . = absent
+# Return puts the entry `lines here` (id 3) on the clipboard: the log has the put, and the view is gone.
+step:log_put . . = [{"Clipboard":{"op":"put","id":3,"kind":"text"}}]
+# Reopened (panel-2), the copied entry is on top, and the choice is its first row. The search is empty again.
+step:reopen_tree #clip-3 bounds.y = 54
+step:reopen_tree #clip-4 bounds.y = 98
+step:reopen_tree #clip-3-delete props.text = "x"
+step:reopen_tree #clipboard-search field.text = ""
+# Down chooses `beta gamma` (id 4). At 3000 ms the copy `delta alpha` arrives and is on top; the choice stays at `beta gamma`.
+step:copy_tree #clip-5-text props.text = "delta alpha"
+step:copy_tree #clip-5 bounds.y = 54
+step:copy_tree #clip-4-delete props.text = "x"
+step:copy_tree #clip-3-delete . = absent
+step:copy_tree #clipboard-footer props.text = "6 entries · Enter copy · Ctrl+D delete · Ctrl+Shift+D delete all"
+# Ctrl+D deletes `beta gamma`; the row that takes its place is the one at its place, which is `#clip-2` (`first` row after it), so its `x` shows.
+step:delete_tree #clip-4 . = absent
+step:delete_tree #clip-2-delete props.text = "x"
+step:delete_tree #clipboard-footer props.text = "5 entries · Enter copy · Ctrl+D delete · Ctrl+Shift+D delete all"
+# Ctrl+Shift+D asks once, and the footer says so. Another key takes the question back.
+step:asked_tree #clipboard-footer props.text = "Press Enter to delete all 5 entries"
+step:taken_tree #clipboard-footer props.text = "5 entries · Enter copy · Ctrl+D delete · Ctrl+Shift+D delete all"
+# The click on the `x` deletes the picture only, puts nothing on the clipboard (see `log_clear`), and the choice goes to the next row.
+step:clicked_tree #clip-1 . = absent
+step:clicked_tree #clip-0-delete props.text = "x"
+step:clicked_tree #clipboard-footer props.text = "4 entries · Enter copy · Ctrl+D delete · Ctrl+Shift+D delete all"
+# The click on `Delete all` asks, and Ctrl+Shift+D again deletes nothing.
+step:held_tree #clipboard-footer props.text = "Press Enter to delete all 4 entries"
+# Return deletes all: the history is empty and says so.
+step:cleared_tree #clipboard-empty props.text = "Nothing copied yet."
+step:cleared_tree #clipboard-footer props.text = "0 entries · Enter copy · Ctrl+D delete · Ctrl+Shift+D delete all"
+# The log has the accepted actions in order: the put, the two deletes, and the clear.
+step:log_clear . . = [{"Clipboard":{"op":"put","id":3,"kind":"text"}},{"Clipboard":{"op":"remove","id":4}},{"Clipboard":{"op":"remove","id":1}},{"Clipboard":{"op":"clear"}}]
+# The launcher closes the history: the history is open (panel-3), and `launcher toggle` opens the launcher (panel-4), which closes it.
+step:empty_tree #clipboard-empty props.text = "Nothing copied yet."
+step:launcher_tree #launcher-search focused = true
+# The history closes the launcher the other way round (panel-5).
+step:history_again_tree #clipboard-search focused = true
+# Closed, a copy changes no node of the bar and draws no frame: the bar's frames are the same before and after the copy at 5000 ms.
+step:closed_frames_before . surfaces.bar-DP-1.frames = 77
+step:closed_frames_after . surfaces.bar-DP-1.frames = 77
+# The copy at 5000 ms was recorded while the view was closed: the inspector has it, with its text (headless shows the content).
+step:history . recording = true
+step:history . total = 11
+step:history . entries[0].text = "closed copy"

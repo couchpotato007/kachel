@@ -1,0 +1,416 @@
+{
+ "services": {
+  "org.mpris.MediaPlayer2.alpha": {
+   "objects": {
+    "/org/mpris/MediaPlayer2": {
+     "org.freedesktop.DBus.Properties": {
+      "methods": {
+       "Get": {
+        "answer": [
+         {
+          "Variant": {
+           "Str": "Alpha"
+          }
+         }
+        ]
+       },
+       "GetAll": {
+        "answer": [
+         {
+          "Dict": [
+           "s",
+           "v",
+           [
+            [
+             {
+              "Str": "PlaybackStatus"
+             },
+             {
+              "Variant": {
+               "Str": "Playing"
+              }
+             }
+            ],
+            [
+             {
+              "Str": "Metadata"
+             },
+             {
+              "Variant": {
+               "Dict": [
+                "s",
+                "v",
+                [
+                 [
+                  {
+                   "Str": "mpris:length"
+                  },
+                  {
+                   "Variant": {
+                    "Int64": 240000000
+                   }
+                  }
+                 ]
+                ]
+               ]
+              }
+             }
+            ],
+            [
+             {
+              "Str": "Position"
+             },
+             {
+              "Variant": {
+               "Int64": 60000000
+              }
+             }
+            ],
+            [
+             {
+              "Str": "CanPlay"
+             },
+             {
+              "Variant": {
+               "Bool": true
+              }
+             }
+            ],
+            [
+             {
+              "Str": "CanPause"
+             },
+             {
+              "Variant": {
+               "Bool": true
+              }
+             }
+            ],
+            [
+             {
+              "Str": "CanSeek"
+             },
+             {
+              "Variant": {
+               "Bool": true
+              }
+             }
+            ],
+            [
+             {
+              "Str": "CanControl"
+             },
+             {
+              "Variant": {
+               "Bool": true
+              }
+             }
+            ]
+           ]
+          ]
+         }
+        ]
+       }
+      }
+     },
+     "org.mpris.MediaPlayer2.Player": {
+      "methods": {
+       "PlayPause": {
+        "answer": []
+       },
+       "Next": {
+        "answer": []
+       },
+       "Previous": {
+        "answer": []
+       },
+       "Seek": {
+        "answer": []
+       },
+       "SetPosition": {
+        "answer": []
+       }
+      }
+     }
+    }
+   }
+  },
+  "org.mpris.MediaPlayer2.beta": {
+   "objects": {
+    "/org/mpris/MediaPlayer2": {
+     "org.freedesktop.DBus.Properties": {
+      "methods": {
+       "Get": {
+        "answer": [
+         {
+          "Variant": {
+           "Str": "Beta"
+          }
+         }
+        ]
+       },
+       "GetAll": {
+        "answer": [
+         {
+          "Dict": [
+           "s",
+           "v",
+           [
+            [
+             {
+              "Str": "PlaybackStatus"
+             },
+             {
+              "Variant": {
+               "Str": "Paused"
+              }
+             }
+            ],
+            [
+             {
+              "Str": "Metadata"
+             },
+             {
+              "Variant": {
+               "Dict": [
+                "s",
+                "v",
+                [
+                 [
+                  {
+                   "Str": "mpris:length"
+                  },
+                  {
+                   "Variant": {
+                    "Int64": 240000000
+                   }
+                  }
+                 ]
+                ]
+               ]
+              }
+             }
+            ],
+            [
+             {
+              "Str": "Position"
+             },
+             {
+              "Variant": {
+               "Int64": 30000000
+              }
+             }
+            ],
+            [
+             {
+              "Str": "CanPlay"
+             },
+             {
+              "Variant": {
+               "Bool": true
+              }
+             }
+            ],
+            [
+             {
+              "Str": "CanPause"
+             },
+             {
+              "Variant": {
+               "Bool": true
+              }
+             }
+            ],
+            [
+             {
+              "Str": "CanSeek"
+             },
+             {
+              "Variant": {
+               "Bool": true
+              }
+             }
+            ],
+            [
+             {
+              "Str": "CanControl"
+             },
+             {
+              "Variant": {
+               "Bool": true
+              }
+             }
+            ]
+           ]
+          ]
+         }
+        ]
+       }
+      }
+     },
+     "org.mpris.MediaPlayer2.Player": {
+      "methods": {
+       "PlayPause": {
+        "answer": []
+       },
+       "Next": {
+        "answer": []
+       },
+       "Previous": {
+        "answer": []
+       },
+       "Seek": {
+        "answer": []
+       },
+       "SetPosition": {
+        "answer": []
+       }
+      }
+     }
+    }
+   }
+  },
+  "org.mpris.MediaPlayer2.gamma": {
+   "objects": {
+    "/org/mpris/MediaPlayer2": {
+     "org.freedesktop.DBus.Properties": {
+      "methods": {
+       "Get": {
+        "answer": [
+         {
+          "Variant": {
+           "Str": "Alpha"
+          }
+         }
+        ]
+       },
+       "GetAll": {
+        "answer": [
+         {
+          "Dict": [
+           "s",
+           "v",
+           [
+            [
+             {
+              "Str": "PlaybackStatus"
+             },
+             {
+              "Variant": {
+               "Str": "Playing"
+              }
+             }
+            ],
+            [
+             {
+              "Str": "Metadata"
+             },
+             {
+              "Variant": {
+               "Dict": [
+                "s",
+                "v",
+                [
+                 [
+                  {
+                   "Str": "mpris:length"
+                  },
+                  {
+                   "Variant": {
+                    "Int64": 240000000
+                   }
+                  }
+                 ]
+                ]
+               ]
+              }
+             }
+            ],
+            [
+             {
+              "Str": "Position"
+             },
+             {
+              "Variant": {
+               "Int64": 30000000
+              }
+             }
+            ],
+            [
+             {
+              "Str": "CanPlay"
+             },
+             {
+              "Variant": {
+               "Bool": true
+              }
+             }
+            ],
+            [
+             {
+              "Str": "CanPause"
+             },
+             {
+              "Variant": {
+               "Bool": true
+              }
+             }
+            ],
+            [
+             {
+              "Str": "CanSeek"
+             },
+             {
+              "Variant": {
+               "Bool": true
+              }
+             }
+            ],
+            [
+             {
+              "Str": "CanControl"
+             },
+             {
+              "Variant": {
+               "Bool": true
+              }
+             }
+            ]
+           ]
+          ]
+         }
+        ]
+       }
+      }
+     },
+     "org.mpris.MediaPlayer2.Player": {
+      "methods": {
+       "PlayPause": {
+        "answer": []
+       },
+       "Next": {
+        "answer": []
+       },
+       "Previous": {
+        "answer": []
+       },
+       "Seek": {
+        "answer": []
+       },
+       "SetPosition": {
+        "answer": []
+       }
+      }
+     }
+    }
+   },
+   "running": false
+  }
+ },
+ "events": [
+  {
+   "after_ms": 700,
+   "start": "org.mpris.MediaPlayer2.gamma"
+  }
+ ]
+}

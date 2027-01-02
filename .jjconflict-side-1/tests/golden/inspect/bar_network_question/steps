@@ -1,0 +1,54 @@
+# The password questions of NetworkManager (#324, `examples/bar/control.kl`) on the fake NetworkManager of `dbus.json`: the
+# agent is asked by two events. Home (Wi-Fi) at 1 s asks again, since its last password was wrong: the panel opens on its
+# network page by itself. Office (a VPN with two fields and a message) asks at 20 s, after the answer to Home. The typed
+# values are made up. A click on the bar outside the panel closes the panel while Office's question is open: the question is
+# refused (UserCanceled), and the panel goes (its exit takes 180 ms). The nodes are looked up by `find`, not by a whole tree.
+ready: inspect --socket {socket} --json wait
+before: ! inspect --socket {socket} --json tree surface=panel-1
+adv1: inspect --socket {socket} clock.advance by=1100
+h_subject: inspect --socket {socket} --json find surface=panel-1 id=network-question-subject
+h_again: inspect --socket {socket} --json find surface=panel-1 id=network-question-again
+h_message: inspect --socket {socket} --json find surface=panel-1 id=network-question-message
+h_label0: inspect --socket {socket} --json find surface=panel-1 id=network-question-label-0
+h_field0: inspect --socket {socket} --json find surface=panel-1 id=network-question-field-0
+h_field1: inspect --socket {socket} --json find surface=panel-1 id=network-question-field-1
+h_save: inspect --socket {socket} --json find surface=panel-1 id=network-question-save-label
+h_connect: inspect --socket {socket} --json find surface=panel-1 id=network-question-connect-label
+h_cancel: inspect --socket {socket} --json find surface=panel-1 id=network-question-cancel-label
+typed: inspect --socket {socket} type surface=panel-1 text=made-up-wrong-3
+typed_field: inspect --socket {socket} --json find surface=panel-1 id=network-question-field-0
+connect: inspect --socket {socket} click surface=panel-1 node=#network-question-connect
+adv2: inspect --socket {socket} clock.advance by=100
+home_answer_log: inspect --socket {socket} --json fake.log service=dbus match=DbusReply
+adv3: inspect --socket {socket} clock.advance by=19000
+o_subject: inspect --socket {socket} --json find surface=panel-1 id=network-question-subject
+o_message: inspect --socket {socket} --json find surface=panel-1 id=network-question-message
+o_again: inspect --socket {socket} --json find surface=panel-1 id=network-question-again
+o_label0: inspect --socket {socket} --json find surface=panel-1 id=network-question-label-0
+o_label1: inspect --socket {socket} --json find surface=panel-1 id=network-question-label-1
+o_field1: inspect --socket {socket} --json find surface=panel-1 id=network-question-field-1
+o_field2: inspect --socket {socket} --json find surface=panel-1 id=network-question-field-2
+office_typed: inspect --socket {socket} type surface=panel-1 text=made-up-vpn-8
+adv4: inspect --socket {socket} clock.advance by=100
+close: inspect --socket {socket} click surface=bar-DP-1 node=#control-button
+adv5: inspect --socket {socket} clock.advance by=300
+closed: ! inspect --socket {socket} --json tree surface=panel-1
+refused_log: inspect --socket {socket} --json fake.log service=dbus match=DbusReply
+# Home asks again at 40 s: "Ask every time" moves the mark, and Enter in the field connects. At 60 s Escape refuses; the panel stays.
+adv6: inspect --socket {socket} clock.advance by=19000
+k_ask: inspect --socket {socket} click surface=panel-2 node=#network-question-ask
+k_save_label: inspect --socket {socket} --json find surface=panel-2 id=network-question-save-label
+k_ask_label: inspect --socket {socket} --json find surface=panel-2 id=network-question-ask-label
+k_field: inspect --socket {socket} click surface=panel-2 node=#network-question-field-0
+k_type: inspect --socket {socket} type surface=panel-2 text=made-up-enter-5
+k_enter: inspect --socket {socket} key surface=panel-2 key=Return
+adv7: inspect --socket {socket} clock.advance by=100
+k_gone: inspect --socket {socket} --json find surface=panel-2 id=network-question
+enter_log: inspect --socket {socket} --json fake.log service=dbus match=DbusReply
+adv8: inspect --socket {socket} clock.advance by=21000
+e_subject: inspect --socket {socket} --json find surface=panel-2 id=network-question-subject
+e_escape: inspect --socket {socket} key surface=panel-2 key=Escape
+adv9: inspect --socket {socket} clock.advance by=100
+e_gone: inspect --socket {socket} --json find surface=panel-2 id=network-question
+e_panel: inspect --socket {socket} --json find surface=panel-2 id=network-details
+escape_log: inspect --socket {socket} --json fake.log service=dbus match=DbusReply

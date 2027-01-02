@@ -1,0 +1,1 @@
+render main.kl --component TextFields --size 400x240 --out out.png

@@ -1,0 +1,251 @@
+-- Made by `kachel dbus` from the interface org.kde.StatusNotifierItem. Make it again instead of editing it.
+
+import "kachel/dbus"
+
+--- The interface org.kde.StatusNotifierItem of D-Bus services.
+
+--- An object that has the interface: its bus, service and path.
+pub type Object = {bus: dbus.Bus, service: string, path: string}
+
+--- An action: calls `ContextMenu` and calls `callback` with the answer. Not allowed in a binding or `derived` value
+--- (E0510).
+pub fn context_menu(object: Object, x_arg: int, y: int, callback: fn(Result[(), dbus.Error]) -> ()): ()
+  dbus.call(target(object), "ContextMenu", [dbus.Int32(x_arg), dbus.Int32(y)],
+    fn(r) callback(answer(r, read_out_none)) end)
+end
+
+--- An action: calls `Activate` and calls `callback` with the answer. Not allowed in a binding or `derived` value
+--- (E0510).
+pub fn activate(object: Object, x_arg: int, y: int, callback: fn(Result[(), dbus.Error]) -> ()): ()
+  dbus.call(target(object), "Activate", [dbus.Int32(x_arg), dbus.Int32(y)],
+    fn(r) callback(answer(r, read_out_none)) end)
+end
+
+--- An action: calls `SecondaryActivate` and calls `callback` with the answer. Not allowed in a binding or `derived`
+--- value (E0510).
+pub fn secondary_activate(object: Object, x_arg: int, y: int, callback: fn(Result[(), dbus.Error]) -> ()): ()
+  dbus.call(target(object), "SecondaryActivate", [dbus.Int32(x_arg), dbus.Int32(y)],
+    fn(r) callback(answer(r, read_out_none)) end)
+end
+
+--- An action: calls `Scroll` and calls `callback` with the answer. Not allowed in a binding or `derived` value (E0510).
+pub fn scroll(object: Object, delta: int, orientation: string, callback: fn(Result[(), dbus.Error]) -> ()): ()
+  dbus.call(target(object), "Scroll", [dbus.Int32(delta), dbus.Str(orientation)],
+    fn(r) callback(answer(r, read_out_none)) end)
+end
+
+--- An action: calls `ProvideXdgActivationToken` and calls `callback` with the answer. Not allowed in a binding or
+--- `derived` value (E0510).
+pub fn provide_xdg_activation_token(object: Object, token: string, callback: fn(Result[(), dbus.Error]) -> ()): ()
+  dbus.call(target(object), "ProvideXdgActivationToken", [dbus.Str(token)],
+    fn(r) callback(answer(r, read_out_none)) end)
+end
+
+--- A source of the property `Category` (`s`); None while there is none.
+pub fn category(object: Object): Option[string]
+  property_read(dbus.property(target(object), "Category"), dbus.as_string)
+end
+
+--- A source of the property `Id` (`s`); None while there is none.
+pub fn id(object: Object): Option[string]
+  property_read(dbus.property(target(object), "Id"), dbus.as_string)
+end
+
+--- A source of the property `Title` (`s`); None while there is none.
+pub fn title(object: Object): Option[string]
+  property_read(dbus.property(target(object), "Title"), dbus.as_string)
+end
+
+--- A source of the property `Status` (`s`); None while there is none.
+pub fn status(object: Object): Option[string]
+  property_read(dbus.property(target(object), "Status"), dbus.as_string)
+end
+
+--- A source of the property `WindowId` (`i`); None while there is none.
+pub fn window_id(object: Object): Option[int]
+  property_read(dbus.property(target(object), "WindowId"), dbus.as_int)
+end
+
+--- A source of the property `IconName` (`s`); None while there is none.
+pub fn icon_name(object: Object): Option[string]
+  property_read(dbus.property(target(object), "IconName"), dbus.as_string)
+end
+
+--- A source of the property `IconPixmap` (`a(iiay)`); None while there is none.
+pub fn icon_pixmap(object: Object): Option[[(int, int, Bytes)]]
+  property_read(dbus.property(target(object), "IconPixmap"), read_a_tiiay_e)
+end
+
+--- A source of the property `OverlayIconName` (`s`); None while there is none.
+pub fn overlay_icon_name(object: Object): Option[string]
+  property_read(dbus.property(target(object), "OverlayIconName"), dbus.as_string)
+end
+
+--- A source of the property `OverlayIconPixmap` (`a(iiay)`); None while there is none.
+pub fn overlay_icon_pixmap(object: Object): Option[[(int, int, Bytes)]]
+  property_read(dbus.property(target(object), "OverlayIconPixmap"), read_a_tiiay_e)
+end
+
+--- A source of the property `AttentionIconName` (`s`); None while there is none.
+pub fn attention_icon_name(object: Object): Option[string]
+  property_read(dbus.property(target(object), "AttentionIconName"), dbus.as_string)
+end
+
+--- A source of the property `AttentionIconPixmap` (`a(iiay)`); None while there is none.
+pub fn attention_icon_pixmap(object: Object): Option[[(int, int, Bytes)]]
+  property_read(dbus.property(target(object), "AttentionIconPixmap"), read_a_tiiay_e)
+end
+
+--- A source of the property `AttentionMovieName` (`s`); None while there is none.
+pub fn attention_movie_name(object: Object): Option[string]
+  property_read(dbus.property(target(object), "AttentionMovieName"), dbus.as_string)
+end
+
+--- A source of the property `ToolTip` (`(sa(iiay)ss)`); None while there is none.
+pub fn tool_tip(object: Object): Option[(string, [(int, int, Bytes)], string, string)]
+  property_read(dbus.property(target(object), "ToolTip"), read__tsa_tiiay_ess_e)
+end
+
+--- A source of the property `IconThemePath` (`s`); None while there is none.
+pub fn icon_theme_path(object: Object): Option[string]
+  property_read(dbus.property(target(object), "IconThemePath"), dbus.as_string)
+end
+
+--- A source of the property `Menu` (`o`); None while there is none.
+pub fn menu(object: Object): Option[string]
+  property_read(dbus.property(target(object), "Menu"), dbus.as_string)
+end
+
+--- A source of the property `ItemIsMenu` (`b`); None while there is none.
+pub fn item_is_menu(object: Object): Option[bool]
+  property_read(dbus.property(target(object), "ItemIsMenu"), dbus.as_bool)
+end
+
+--- An action: calls `f` as a handler for each signal `NewTitle` of the object; lasts until the program ends, so call it
+--- in main. It gets no argument.
+pub fn on_new_title(object: Object, f: fn() -> ()): ()
+  dbus.on_signal({bus = object.bus, service = object.service, path = object.path,
+    interface = "org.kde.StatusNotifierItem", name = "NewTitle"}, fn(s) signal_args(s, read_out_none,
+      fn(x) f() end) end)
+end
+
+--- An action: calls `f` as a handler for each signal `NewIcon` of the object; lasts until the program ends, so call it
+--- in main. It gets no argument.
+pub fn on_new_icon(object: Object, f: fn() -> ()): ()
+  dbus.on_signal({bus = object.bus, service = object.service, path = object.path,
+    interface = "org.kde.StatusNotifierItem", name = "NewIcon"}, fn(s) signal_args(s, read_out_none,
+      fn(x) f() end) end)
+end
+
+--- An action: calls `f` as a handler for each signal `NewAttentionIcon` of the object; lasts until the program ends, so
+--- call it in main. It gets no argument.
+pub fn on_new_attention_icon(object: Object, f: fn() -> ()): ()
+  dbus.on_signal({bus = object.bus, service = object.service, path = object.path,
+    interface = "org.kde.StatusNotifierItem", name = "NewAttentionIcon"}, fn(s) signal_args(s, read_out_none,
+      fn(x) f() end) end)
+end
+
+--- An action: calls `f` as a handler for each signal `NewOverlayIcon` of the object; lasts until the program ends, so
+--- call it in main. It gets no argument.
+pub fn on_new_overlay_icon(object: Object, f: fn() -> ()): ()
+  dbus.on_signal({bus = object.bus, service = object.service, path = object.path,
+    interface = "org.kde.StatusNotifierItem", name = "NewOverlayIcon"}, fn(s) signal_args(s, read_out_none,
+      fn(x) f() end) end)
+end
+
+--- An action: calls `f` as a handler for each signal `NewMenu` of the object; lasts until the program ends, so call it
+--- in main. It gets no argument.
+pub fn on_new_menu(object: Object, f: fn() -> ()): ()
+  dbus.on_signal({bus = object.bus, service = object.service, path = object.path,
+    interface = "org.kde.StatusNotifierItem", name = "NewMenu"}, fn(s) signal_args(s, read_out_none,
+      fn(x) f() end) end)
+end
+
+--- An action: calls `f` as a handler for each signal `NewStatus` of the object; lasts until the program ends, so call
+--- it in main.
+pub fn on_new_status(object: Object, f: fn(string) -> ()): ()
+  dbus.on_signal({bus = object.bus, service = object.service, path = object.path,
+    interface = "org.kde.StatusNotifierItem", name = "NewStatus"}, fn(s) signal_args(s, read_out_s, f) end)
+end
+
+--- An action: calls `f` as a handler for each signal `NewToolTip` of the object; lasts until the program ends, so call
+--- it in main. It gets no argument.
+pub fn on_new_tool_tip(object: Object, f: fn() -> ()): ()
+  dbus.on_signal({bus = object.bus, service = object.service, path = object.path,
+    interface = "org.kde.StatusNotifierItem", name = "NewToolTip"}, fn(s) signal_args(s, read_out_none,
+      fn(x) f() end) end)
+end
+
+fn target(object: Object): dbus.Target
+  { bus = object.bus, service = object.service, path = object.path, interface = "org.kde.StatusNotifierItem" }
+end
+
+fn inconsistent(): dbus.Error
+  { name = "org.freedesktop.DBus.Error.InconsistentMessage", message = "the answer does not have the described types" }
+end
+
+fn answer(result: Result[[dbus.Value], dbus.Error], read: fn([dbus.Value]) -> Option[a]): Result[a, dbus.Error]
+  match result
+    Ok(values) => match read(values)
+      Some(x) => Ok(x)
+      None => Err(inconsistent())
+    end
+    Err(error) => Err(error)
+  end
+end
+
+fn property_read(value: Option[dbus.Value], read: fn(dbus.Value) -> Option[a]): Option[a]
+  match value
+    Some(v) => read(v)
+    None => None
+  end
+end
+
+fn signal_args(s: dbus.Signal, read: fn([dbus.Value]) -> Option[a], f: fn(a) -> ()): ()
+  match read(s.args)
+    Some(x) => f(x)
+    None => ()
+  end
+end
+
+fn read__tiiay_e(value: dbus.Value): Option[(int, int, Bytes)]
+  let f = try dbus.as_fields(value)
+  if len(f) != 3 then
+    None
+  else
+    let f0 = try dbus.as_int(f[0])
+    let f1 = try dbus.as_int(f[1])
+    let f2 = try dbus.as_bytes(f[2])
+    Some((f0, f1, f2))
+  end
+end
+
+fn read__tsa_tiiay_ess_e(value: dbus.Value): Option[(string, [(int, int, Bytes)], string, string)]
+  let f = try dbus.as_fields(value)
+  if len(f) != 4 then
+    None
+  else
+    let f0 = try dbus.as_string(f[0])
+    let f1 = try read_a_tiiay_e(f[1])
+    let f2 = try dbus.as_string(f[2])
+    let f3 = try dbus.as_string(f[3])
+    Some((f0, f1, f2, f3))
+  end
+end
+
+fn read_a_tiiay_e(value: dbus.Value): Option[[(int, int, Bytes)]]
+  dbus.as_list(value, read__tiiay_e)
+end
+
+fn read_out_none(values: [dbus.Value]): Option[()]
+  if len(values) == 0 then Some(()) else None end
+end
+
+fn read_out_s(values: [dbus.Value]): Option[string]
+  if len(values) != 1 then
+    None
+  else
+    let v0 = try dbus.as_string(values[0])
+    Some(v0)
+  end
+end

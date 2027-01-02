@@ -1,0 +1,103 @@
+{
+ "services": {
+  "org.freedesktop.login1": {
+   "bus": "system",
+   "objects": {
+    "/org/freedesktop/login1": {
+     "org.freedesktop.login1.Manager": {
+      "properties": {
+       "LidClosed": {
+        "Bool": false
+       }
+      },
+      "methods": {
+       "Inhibit": {
+        "error": {
+         "name": "org.freedesktop.DBus.Error.AccessDenied",
+         "message": "not allowed"
+        }
+       },
+       "Suspend": {
+        "answer": []
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ "events": [
+  {
+   "after_ms": 2000,
+   "set": {
+    "service": "org.freedesktop.login1",
+    "path": "/org/freedesktop/login1",
+    "interface": "org.freedesktop.login1.Manager",
+    "name": "LidClosed",
+    "value": {
+     "Bool": true
+    }
+   }
+  },
+  {
+   "after_ms": 3000,
+   "set": {
+    "service": "org.freedesktop.login1",
+    "path": "/org/freedesktop/login1",
+    "interface": "org.freedesktop.login1.Manager",
+    "name": "LidClosed",
+    "value": {
+     "Bool": false
+    }
+   }
+  },
+  {
+   "after_ms": 4000,
+   "set": {
+    "service": "org.freedesktop.login1",
+    "path": "/org/freedesktop/login1",
+    "interface": "org.freedesktop.login1.Manager",
+    "name": "LidClosed",
+    "value": {
+     "Bool": true
+    }
+   }
+  },
+  {
+   "after_ms": 5000,
+   "set": {
+    "service": "org.freedesktop.login1",
+    "path": "/org/freedesktop/login1",
+    "interface": "org.freedesktop.login1.Manager",
+    "name": "LidClosed",
+    "value": {
+     "Bool": false
+    }
+   }
+  },
+  {
+   "after_ms": 6500,
+   "set": {
+    "service": "org.freedesktop.login1",
+    "path": "/org/freedesktop/login1",
+    "interface": "org.freedesktop.login1.Manager",
+    "name": "LidClosed",
+    "value": {
+     "Bool": true
+    }
+   }
+  },
+  {
+   "after_ms": 9000,
+   "set": {
+    "service": "org.freedesktop.login1",
+    "path": "/org/freedesktop/login1",
+    "interface": "org.freedesktop.login1.Manager",
+    "name": "LidClosed",
+    "value": {
+     "Bool": false
+    }
+   }
+  }
+ ]
+}

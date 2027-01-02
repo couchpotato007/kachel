@@ -1,0 +1,65 @@
+--- The history of the copies of `kachel/clipboard` (ADR 0115, #292), in memory while the shell runs. The reading is native
+--- (`kachel-ir/src/clipboard`): a program that uses this package records what is copied, from its start, and nothing else is
+--- read. A picture's preview is made on a thread of its own, and the entry is listed before it is there.
+
+import "std/array"
+import "std/option"
+
+--- The kind of an entry: a text, or a picture.
+pub enum Kind
+  Text
+  Picture
+end
+
+--- An entry of the history: its id (valid while the entry exists, and never given twice in a run, also across a reload), its
+--- kind, its size in bytes, its text (the first 1000 characters of a text, `""` for a picture), its width and height in pixels
+--- (0 for a text or a picture that cannot be read), and its preview: None for a text and until the preview is made, then a
+--- `Bytes` for `Image(value)`, at most 256 pixels a side. A picture that cannot be decoded has a broken preview with its reason.
+pub type Entry = {id: int, kind: Kind, size: int, text: string, width: int, height: int, preview: Option[Bytes]}
+
+--- The limits of the history: the number of entries, the bytes in all, and the bytes of one entry. The defaults are 100
+--- entries, 32 MiB in all and 8 MiB for one entry.
+pub type Limits = {entries: int, total: int, entry: int}
+
+--- The history, newest first. A source: read in a binding, it follows each copy, paste, deletion and preview. Empty when the
+--- run does not record (no fake, `--fake clipboard=FILE`, answers).
+pub fn entries(): [Entry]
+  array.map(entries_raw(), entry_of)
+end
+
+--- An action: puts the entry `id` on the clipboard, in its form, and moves it to the top of the history. An unknown id does
+--- nothing. Not allowed in a binding or `derived` value (E0510).
+pub fn put(id: int): ()
+  put_raw(id)
+end
+
+--- An action: deletes the entry `id` from the history; what is on the clipboard stays. An unknown id does nothing. Not allowed
+--- in a binding or `derived` value (E0510).
+pub fn remove(id: int): ()
+  remove_raw(id)
+end
+
+--- An action: deletes every entry from the history; what is on the clipboard stays. Not allowed in a binding or `derived`
+--- value (E0510).
+pub fn clear(): ()
+  clear_raw()
+end
+
+--- An action: sets the limits and trims the history at once, the oldest entries first. The bytes of the previews count in the total too.
+--- A negative number counts as zero. Not
+--- allowed in a binding or `derived` value (E0510).
+pub fn set_limits(limits: Limits): ()
+  set_limits_raw(limits.entries, limits.total, limits.entry)
+end
+
+--- The entry of a tuple of the native source.
+fn entry_of(raw: (int, int, int, string, int, int, bool, Bytes)): Entry
+  let (id, kind, size, text, width, height, has, preview) = raw
+  {id = id, kind = kind_of(kind), size = size, text = text, width = width, height = height,
+   preview = if has then Some(preview) else None end}
+end
+
+--- The kind of its tag: 0 is a text, else a picture.
+fn kind_of(tag: int): Kind
+  if tag == 0 then Text else Picture end
+end

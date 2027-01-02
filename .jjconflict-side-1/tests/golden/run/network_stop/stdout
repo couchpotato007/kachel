@@ -1,0 +1,11 @@
+connect Home ok
+wifi false on false blocked false link no network manager problem none
+wifi true on true blocked false link wifi Home 3 problem none
+connect Home ok
+problem Home: the network is not in range
+wifi false on false blocked false link no network manager problem none
+wifi true on true blocked false link wifi Home 3 problem none
+network Home bars 3 secured known connected
+network Cafe bars 3 open new idle
+vpn Office on
+connect Home ok

@@ -1,0 +1,91 @@
+-- `icons.pixels` (M13, ADR 0106): the pixels that a service sent become the value of a picture. The fake D-Bus gives
+-- the bytes. Each value is named by its length, which follows from its form: a header of 14 bytes (the magic, the
+-- version, the tag and the number of the value), 16 bytes of sizes and 4 bytes a pixel of the kept size; a broken
+-- picture is a value of 14 + 4 bytes and its reason. Rows may have padding, a picture over its side is scaled, and a
+-- picture whose data or size does not fit is broken, not a panic.
+import "kachel/dbus"
+import "kachel/icons"
+
+fn data_of(result: Result[[dbus.Value], dbus.Error]): Option[Bytes]
+  match result
+    Ok(values) => dbus.as_bytes(values[0])
+    Err(_) => None
+  end
+end
+
+-- Three bytes a pixel, a stride of 8 for width 2: two padding bytes end the first row.
+fn rgb(result: Result[[dbus.Value], dbus.Error])
+  match data_of(result)
+    Some(data) => show_rgb(data)
+    None => print("rgb no bytes")
+  end
+end
+
+fn show_rgb(data: Bytes)
+  -- Two calls with equal inputs give values of equal length; `Bytes` has no `==`.
+  let first = icons.pixels(data, 2, 2, 8, icons.Rgb, 16)
+  let second = icons.pixels(data, 2, 2, 8, icons.Rgb, 16)
+  print("rgb {dbus.bytes_len(first)} {dbus.bytes_len(second)}")
+end
+
+-- Four bytes a pixel, alpha last: one pixel is kept as it is.
+fn rgba(result: Result[[dbus.Value], dbus.Error])
+  match data_of(result)
+    Some(data) => print("rgba {dbus.bytes_len(icons.pixels(data, 1, 1, 4, icons.Rgba, 16))}")
+    None => print("rgba no bytes")
+  end
+end
+
+-- Four bytes a pixel, alpha first, two pixels scaled to a side of 1: one pixel is kept.
+fn argb(result: Result[[dbus.Value], dbus.Error])
+  match data_of(result)
+    Some(data) => print("argb {dbus.bytes_len(icons.pixels(data, 2, 1, 8, icons.Argb, 1))}")
+    None => print("argb no bytes")
+  end
+end
+
+-- A 4 x 2 picture to a side of 2: 2 x 1 is kept.
+fn scaled(result: Result[[dbus.Value], dbus.Error])
+  match data_of(result)
+    Some(data) => print("scaled {dbus.bytes_len(icons.pixels(data, 4, 2, 12, icons.Rgb, 2))}")
+    None => print("scaled no bytes")
+  end
+end
+
+-- 13 bytes for a picture that needs 14: broken, with its reason; and a negative width: broken as well.
+fn broken(result: Result[[dbus.Value], dbus.Error])
+  match data_of(result)
+    Some(data) => show_broken(data)
+    None => print("broken no bytes")
+  end
+end
+
+fn show_broken(data: Bytes)
+  print("broken {dbus.bytes_len(icons.pixels(data, 2, 2, 8, icons.Rgb, 16))}")
+  print("negative {dbus.bytes_len(icons.pixels(data, -1, 2, 8, icons.Rgb, 16))}")
+end
+
+-- A PNG file of two opaque pixels, one of a half transparent pixel, and one of 4 x 2 pixels to a side of 2 (2 x 1 kept).
+-- Each is a value of 14 + 16 bytes and 4 bytes a kept pixel: 38, 34, 38. Bytes that are not a PNG are broken: 14 + 4
+-- bytes and the reason "not a PNG image", 15 bytes, which makes 33.
+fn png_of(result: Result[[dbus.Value], dbus.Error], side: int, name: string)
+  match data_of(result)
+    Some(data) => print("{name} {dbus.bytes_len(icons.png(data, side))}")
+    None => print("{name} no bytes")
+  end
+end
+
+pub fn main()
+  let target = {bus = dbus.Session, service = "org.example.Pixels", path = "/org/example/Pixels",
+    interface = "org.example.Pixels"}
+  dbus.call(target, "Rgb", [], fn(r) rgb(r) end)
+  dbus.call(target, "Rgba", [], fn(r) rgba(r) end)
+  dbus.call(target, "Argb", [], fn(r) argb(r) end)
+  dbus.call(target, "Scaled", [], fn(r) scaled(r) end)
+  dbus.call(target, "Broken", [], fn(r) broken(r) end)
+  dbus.call(target, "Png", [], fn(r) png_of(r, 64, "png") end)
+  dbus.call(target, "PngAlpha", [], fn(r) png_of(r, 64, "png alpha") end)
+  dbus.call(target, "PngScaled", [], fn(r) png_of(r, 2, "png scaled") end)
+  dbus.call(target, "PngBroken", [], fn(r) png_of(r, 64, "png broken") end)
+  print("sent")
+end

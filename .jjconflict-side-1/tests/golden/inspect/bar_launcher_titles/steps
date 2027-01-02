@@ -1,0 +1,12 @@
+# Two actions of Firefox have one title, `New Window`. Each row is told apart by the index of its action, so a click on the
+# second one starts the second program action, and not the first one that has the same title.
+ready: inspect --socket {socket} --json wait
+open: call --socket {socket} launcher toggle
+open_wait: inspect --socket {socket} --json wait
+type_fi: inspect --socket {socket} type surface=panel-1 text=fi
+tab: inspect --socket {socket} key surface=panel-1 key=Tab
+tab_wait: inspect --socket {socket} --json wait
+tab_tree: inspect --socket {socket} --json tree surface=panel-1
+click_second: inspect --socket {socket} click surface=panel-1 node=#launch-app:firefox/1
+click_wait: inspect --socket {socket} --json wait
+log: inspect --socket {socket} --json fake.log service=niri

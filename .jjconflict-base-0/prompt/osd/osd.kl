@@ -1,0 +1,244 @@
+--- The short display: a card with the volume, the brightness, Caps Lock or the keyboard layout, at the bottom centre of the
+--- focused monitor, for 1.5 s after the last change. `Over` lays it over a bar; the bar of an output shows it only while
+--- that output has the focus, and nothing is shown, animated or timed while it is hidden. It takes no input.
+--- The calls `kachel call volume up|down|mute` and `kachel call brightness up|down` are offered by `offer_calls`.
+
+import "bar"
+import "kachel/audio"
+import "kachel/brightness"
+import "kachel/calls"
+import "sound"
+import "kachel/keyboard"
+import "kachel/niri"
+import "kachel/shell"
+import "parts"
+import "std/array"
+import "std/time"
+import "theme"
+
+--- One step of the volume or of the brightness: 5 %.
+pub let step = 0.05
+
+--- The last reading of each service, as the watch has it. A service that is away is None.
+state sound_last: Option[Sound] = None
+state light_last: Option[Light] = None
+state caps_last: Option[bool] = None
+state layout_last: Option[string] = None
+
+--- Whether the card is shown, and what it shows. `generation` counts the changes, so that a timer ends only the display
+--- of the change it was started for.
+pub state showing = false
+state shown: Shown = Word("", "")
+state generation = 0
+
+fn read_sound(): Option[Sound]
+  match audio.output()
+    Some(d) => Some({name = d.name, percent = percent(d.volume), muted = d.muted})
+    None => None
+  end
+end
+
+fn read_light(): Option[Light]
+  match brightness.display()
+    Some(d) => Some({name = d.name, percent = percent(d.value)})
+    None => None
+  end
+end
+
+fn read_layout(): Option[string]
+  for l in niri.keyboard_layouts() do
+    if l.current then
+      return Some(l.name)
+    end
+  end
+  None
+end
+
+--- Shows `s` for the hold time from now. A change while it is shown replaces it and starts the time again.
+fn show(s: Shown)
+  shown = s
+  showing = true
+  generation = generation + 1
+  let mine = generation
+  time.after(theme.osd_hold, fn() hide_if(mine) end)
+end
+
+fn hide_if(mine: int)
+  if generation == mine then
+    showing = false
+  end
+end
+
+fn show_change(change: Option[Shown])
+  match change
+    Some(s) => show(s)
+    None => ()
+  end
+end
+
+fn sound_seen(now: Option[Sound])
+  let quiet = match now
+    Some(s) => sound.take_silent(s.percent)
+    None => false
+  end
+  show_change(if quiet then None else sound_change(sound_last, now) end)
+  sound_last = now
+end
+
+fn light_seen(now: Option[Light])
+  show_change(light_change(light_last, now))
+  light_last = now
+end
+
+fn caps_seen(now: Option[bool])
+  show_change(caps_change(caps_last, now))
+  caps_last = now
+end
+
+fn layout_seen(now: Option[string])
+  show_change(layout_change(layout_last, now))
+  layout_last = now
+end
+
+--- Watches the services while the shell runs. The first value of each one is the start: it is read now and shows nothing.
+pub fn start()
+  sound_last = read_sound()
+  light_last = read_light()
+  caps_last = keyboard.caps_lock()
+  layout_last = read_layout()
+  shell.on_change(fn() read_sound() end, fn(now) sound_seen(now) end)
+  shell.on_change(fn() read_light() end, fn(now) light_seen(now) end)
+  shell.on_change(fn() keyboard.caps_lock() end, fn(now) caps_seen(now) end)
+  shell.on_change(fn() read_layout() end, fn(now) layout_seen(now) end)
+end
+
+--- The volume of the default output, one step up or down, or its mute.
+fn sound_step(up: bool): Result[(), string]
+  match audio.output()
+    Some(d) => sound.set_volume_result(d, sound.stepped(d.volume, up, sound.bar_cap), sound.bar_cap)
+    None => Err("there is no output")
+  end
+end
+
+pub fn volume_up(): Result[(), string]
+  sound_step(true)
+end
+
+pub fn volume_down(): Result[(), string]
+  sound_step(false)
+end
+
+pub fn volume_mute(): Result[(), string]
+  match audio.output()
+    Some(d) => sound.toggle_mute_result(d)
+    None => Err("there is no output")
+  end
+end
+
+fn report_set(r: Result[(), brightness.Problem])
+  match r
+    Ok(_) => ()
+    Err(p) => print(p.text)
+  end
+end
+
+--- Sets the level of the display to `to`, unless that moves nothing. A refused set is printed, and the level stays.
+fn light_to(d: brightness.Display, to: float): Result[(), string]
+  if to == d.value then
+    Ok(())
+  else
+    brightness.set(d.name, to, fn(r) report_set(r) end)
+    Ok(())
+  end
+end
+
+fn light_step(up: bool): Result[(), string]
+  match brightness.display()
+    Some(d) => light_to(d, if up then up_level(d.value, step) else down_level(d.value, step, d.levels) end)
+    None => Err("there is no backlight")
+  end
+end
+
+pub fn brightness_up(): Result[(), string]
+  light_step(true)
+end
+
+pub fn brightness_down(): Result[(), string]
+  light_step(false)
+end
+
+--- Offers the calls of the volume and of the brightness to `kachel call`.
+pub fn offer_calls()
+  calls.offer("volume", "up", volume_up)
+  calls.offer("volume", "down", volume_down)
+  calls.offer("volume", "mute", volume_mute)
+  calls.offer("brightness", "up", brightness_up)
+  calls.offer("brightness", "down", brightness_down)
+end
+
+--- A track with its fill in the accent and the percentage at its right, or the word "muted" and the track in `line`.
+fn track(percent: int, muted: bool): Element
+  Row {
+    width = theme.sizes.osd_width,
+    align = Center,
+    justify = Between,
+    Box {
+      width = theme.sizes.osd_track,
+      height = theme.sizes.track,
+      radius = theme.sizes.track_radius,
+      paint = [Fill(if muted then theme.colors.line else theme.colors.idle end)] ~ theme.motions.colour,
+      Box {
+        place = MiddleLeft,
+        width = if muted then 0px else px(float(theme.sizes.osd_track) * float(min(percent, 100)) / 100.0) end ~ theme.motions.osd_value,
+        height = theme.sizes.track,
+        radius = theme.sizes.track_radius,
+        paint = [Fill(theme.colors.accent)] ~ theme.motions.colour,
+      },
+    },
+    Text {
+      text = if muted then "muted" else "{percent}%" end,
+      color = if muted then theme.colors.dim else theme.colors.text end,
+    },
+  }
+end
+
+--- The card of what is shown: its title in the frame's gap, and its content.
+fn card(s: Shown): Element
+  match s
+    Track(title, percent, muted) => theme.face(parts.Frame { title = title, body = track(percent, muted) })
+    Word(title, word) => theme.face(parts.Frame { title = title, body = Row { width = theme.sizes.osd_width, Text { text = word } } })
+  end
+end
+
+--- The card of one output, in a panel at the bottom centre of that output, above the bar when the bar is at the bottom. It is shown while the shell shows a change
+--- and this output has the focus. The panel is `click_through` and takes no keyboard; its shadow lies in the padding.
+pub component Display({output})
+  Box {
+    if showing and bar.focused_output(niri.workspaces) == Some(output) then
+      Panel {
+        id = "osd-{output}",
+        position = BottomCenter,
+        margin = theme.sizes.osd_bottom - theme.sizes.shadow_blur + (if theme.bar_bottom then theme.sizes.bar_height else px(0.0) end),
+        padding = theme.sizes.shadow_blur,
+        keyboard = Never,
+        click_through = true,
+        opacity = 1.0 ~ theme.motions.osd_fade,
+        scale = 1.0 ~ theme.motions.osd_scale,
+        starting = { opacity = 0.0, scale = theme.osd_scale_from },
+        exiting = { opacity = 0.0 ~ theme.motions.osd_out },
+        card(shown),
+      },
+    end,
+  }
+end
+
+--- A bar of one output with the display of that output laid over it. The display takes no room in the bar. The bar fills the
+--- surface and paints its ground, once (FINDINGS.md, 50 and 51).
+pub component Over({output, body})
+  Box {
+    align = Stretch,
+    justify = Center,
+    body,
+    Display { output = output },
+  }
+end

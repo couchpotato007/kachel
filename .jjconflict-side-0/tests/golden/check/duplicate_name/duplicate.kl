@@ -1,0 +1,11 @@
+fn area(): int
+  1
+end
+
+fn area(): int
+  2
+end
+
+pub fn main()
+  print(area())
+end

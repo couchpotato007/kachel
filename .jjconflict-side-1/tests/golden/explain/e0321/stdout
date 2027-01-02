@@ -1,0 +1,18 @@
+E0321: only an array can be indexed
+
+`xs[i]` takes an element of an array (SPEC 4). The index is an int, counted from 0. A map has no index
+syntax: use `std/map` (`get`, `insert`, ...).
+
+Wrong: `n` is an int, not an array.
+
+    pub fn main()
+      let n = 5
+      print(n[0])
+    end
+
+Corrected: index an array.
+
+    pub fn main()
+      let xs = [5]
+      print(xs[0])
+    end

@@ -1,0 +1,104 @@
+import "settings"
+import "std/http"
+import "std/json"
+import "std/option"
+
+-- The lamp of the sample bar (#343, ADR 0125): a tile in the control center for a plug with the Shelly RPC, at the address of
+-- the setting `lamp` (`settings/settings.kl`, e.g. `http://192.168.1.20`). It is there only when that setting is not empty. The
+-- tile asks for the state when the control center opens, and shows On, Off or No connection. A press switches the plug; a press
+-- while a request runs, or before the state is known, does nothing. Closing the control center ends a request that runs.
+
+-- The answer of `Switch.GetStatus`: `output` is true when the plug is on.
+type Status = {output: bool}
+-- The answer of `Switch.Toggle`: `was_on` is the state before the switch.
+type Toggled = {was_on: bool}
+
+--- Whether the setting names a plug: the lamp is in the control center only then.
+fn lamp_set(): bool
+  settings.current().lamp != ""
+end
+
+--- The address of the plug of the setting.
+fn lamp_address(): string
+  settings.current().lamp
+end
+
+--- The state of the plug from the answer of a status request; None when the request failed or the answer is not a state.
+fn state_of(r: Result[http.Response, http.Problem]): Option[bool]
+  match r
+    Ok(res) => status_of(res.body)
+    Err(_) => None
+  end
+end
+
+fn status_of(body: string): Option[bool]
+  let read: Result[Status, string] = json.decode(body)
+  match read
+    Ok(now) => Some(now.output)
+    Err(_) => None
+  end
+end
+
+--- The state after a switch, from the answer of the switch: the opposite of the state before it.
+fn switched_of(r: Result[http.Response, http.Problem]): Option[bool]
+  match r
+    Ok(res) => was_on(res.body)
+    Err(_) => None
+  end
+end
+
+fn was_on(body: string): Option[bool]
+  let read: Result[Toggled, string] = json.decode(body)
+  match read
+    Ok(before) => Some(not before.was_on)
+    Err(_) => None
+  end
+end
+
+--- The words of the tile: On, Off, No connection, and "..." while the state is not known.
+fn lamp_detail(lit: Option[bool], trouble: bool): string
+  if trouble then "No connection"
+  elseif lit == Some(true) then "On"
+  elseif lit == Some(false) then "Off"
+  else "..."
+  end
+end
+
+--- The lamp tile. Its state is kept while the control center is open; it is asked again when the control center opens.
+component Lamp({address})
+  state lit: Option[bool] = None
+  state busy: bool = false
+  state trouble: bool = false
+  http.get("{address}/rpc/Switch.GetStatus?id=0", [], http.limits(), fn(r: Result[http.Response, http.Problem])
+    let now = state_of(r)
+    if option.is_some(now) then
+      lit = now
+      trouble = false
+    else
+      trouble = true
+    end
+  end)
+  Box {
+    id = "control-lamp", width = 155px, height = 64px, padding = 10px, radius = 8px,
+    paint = [Fill(#334155ff)],
+    on_click = fn()
+      if busy or option.is_none(lit) then
+        ()
+      else
+        busy = true
+        http.send(http.Post, "{address}/rpc/Switch.Toggle", [], http.Json("\{\"id\":0}"), http.limits(), fn(r: Result[http.Response, http.Problem])
+          let now = switched_of(r)
+          busy = false
+          if option.is_some(now) then
+            lit = now
+            trouble = false
+          else
+            trouble = true
+          end
+        end)
+      end
+    end,
+    Text { id = "control-lamp-title", text = "Lamp", size = 13px },
+    Text { id = "control-lamp-detail", text = lamp_detail(lit, trouble), size = 12px },
+  }
+end

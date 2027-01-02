@@ -1,0 +1,179 @@
+-- `kachel/power` (ADR 0121, #317; #318) on a fake bus: UPower has a battery at 84 % discharging (BAT0, with a charge limit), a
+-- second one charging at 60 % (BAT1, without a limit), a battery that is not present, line power, a mouse, a keyboard and a
+-- headset. A phone is added at 250 ms and the keyboard is removed at 450 ms. The profiles service is up, its profile is
+-- degraded from 400 ms, and one program holds the profile. logind answers `Can...` with yes, challenge, na and no, and has two
+-- inhibitor locks. Nothing is read or sent before `start`. Each action answers once: a refusal of each kind that the fake
+-- gives (Refused, NotAllowed, TimedOut by the name of the error), a success, and an unknown profile, which is refused without
+-- a call. logind stops at 200 ms: its action is Missing then, and `can` is false while it is gone; it answers again after 500 ms.
+-- A charge limit is set on BAT0 (and its answer comes back), and refused without a call on BAT1 and on an unknown id. The
+-- blockers are watched from 100 ms to 650 ms, and stay on over logind's stop: the list is empty while logind is gone (200 to
+-- 500 ms) and asked again at once when it is back; the watch's end empties it.
+import "kachel/power"
+import "std/option"
+import "std/time"
+
+fn word(c: power.Charge): string
+  match c
+    power.Charging => "charging"
+    power.Discharging => "discharging"
+    power.Full => "full"
+    power.Waiting => "waiting"
+  end
+end
+
+fn kind_word(k: power.Kind): string
+  match k
+    power.Missing => "missing"
+    power.NotAllowed => "not allowed"
+    power.TimedOut => "timed out"
+    power.Refused => "refused"
+  end
+end
+
+fn kind_name(k: power.PeripheralKind): string
+  match k
+    power.Mouse => "mouse"
+    power.Keyboard => "keyboard"
+    power.Headset => "headset"
+    power.Headphones => "headphones"
+    power.Phone => "phone"
+    power.Tablet => "tablet"
+    power.Controller => "controller"
+    power.Pen => "pen"
+    power.Other => "other"
+  end
+end
+
+fn show(label: string, r: Result[(), power.Problem])
+  match r
+    Ok(_) => print("{label} ok")
+    Err(p) => print("{label} {kind_word(p.kind)}: {p.text}")
+  end
+end
+
+fn opt_int(o: Option[int]): string
+  match o
+    Some(v) => "{v}"
+    None => "-"
+  end
+end
+
+fn opt_float(o: Option[float]): string
+  match o
+    Some(v) => "{v}"
+    None => "-"
+  end
+end
+
+fn opt_str(o: Option[string]): string
+  match o
+    Some(v) => v
+    None => "none"
+  end
+end
+
+fn limit_word(o: Option[power.Limit]): string
+  match o
+    Some(l) => "on {l.on} {opt_int(l.start)}-{opt_int(l.stop)}"
+    None => "none"
+  end
+end
+
+fn pack_line(p: power.Pack)
+  print("pack {p.name} {p.percent} {word(p.charge)} left {option.is_some(p.left)} health {opt_int(p.health)} cycles {opt_int(p.cycles)} watts {opt_float(p.watts)} limit {limit_word(p.limit)}")
+end
+
+fn peripheral_line(q: power.Peripheral)
+  print("peripheral {q.name} {kind_name(q.kind)} {opt_int(q.percent)} {word(q.charge)}")
+end
+
+fn devices()
+  for p in power.batteries() do pack_line(p) end
+  for q in power.peripherals() do peripheral_line(q) end
+end
+
+fn holds_line()
+  for h in power.holds() do print("hold {h.app} {h.profile} {h.reason}") end
+  print("limited {opt_str(power.limited())}")
+end
+
+fn blocker_line(b: power.Blocker)
+  print("blocker {b.who}: {b.why} strict {b.strict} pid {b.pid} what {b.what}")
+end
+
+fn blockers_line(label: string)
+  print("{label} blockers {len(power.blockers())}")
+  for b in power.blockers() do blocker_line(b) end
+end
+
+fn reading()
+  print("available {power.available()}")
+  match power.battery()
+    Some(b) => print("battery {b.percent} {word(b.charge)} left {option.is_some(b.left)}")
+    None => print("battery none")
+  end
+  print("profiles {power.profiles()}")
+  let active = option.unwrap_or(power.profile(), "none")
+  print("profile {active}")
+  print("on battery {power.on_battery()}")
+  print("can suspend {power.can(power.Suspend)} hibernate {power.can(power.Hibernate)} restart {power.can(power.Restart)} off {power.can(power.PowerOff)}")
+  devices()
+  holds_line()
+end
+
+fn can_line()
+  print("can suspend {power.can(power.Suspend)} hibernate {power.can(power.Hibernate)} restart {power.can(power.Restart)} off {power.can(power.PowerOff)}")
+end
+
+fn actions()
+  power.run(power.Suspend, fn(r) show("suspend", r) end)
+  power.run(power.Hibernate, fn(r) show("hibernate", r) end)
+  power.run(power.Restart, fn(r) show("restart", r) end)
+  power.run(power.PowerOff, fn(r) show("power off", r) end)
+  power.set_profile("performance", fn(r) show("profile performance", r) end)
+  power.set_profile("balanced", fn(r) show("profile balanced", r) end)
+end
+
+fn limits()
+  power.set_limit("/org/freedesktop/UPower/devices/battery_BAT1", true, fn(r) show("limit bat1", r) end)
+  power.set_limit("/nope", true, fn(r) show("limit nope", r) end)
+  power.set_limit("/org/freedesktop/UPower/devices/battery_BAT2", true, fn(r) show("limit spare", r) end)
+  power.set_limit("/org/freedesktop/UPower/devices/battery_BAT0", true, fn(r) show("limit on", r) end)
+  power.set_limit("/org/freedesktop/UPower/devices/battery_BAT0", false, fn(r) show("limit off", r) end)
+end
+
+fn back()
+  power.run(power.Suspend, fn(r) show("suspend again", r) end)
+end
+
+pub fn main()
+  reading()
+  power.start()
+  power.start()
+  time.after(100ms, fn()
+    reading()
+    actions()
+    limits()
+    power.watch_blockers(true)
+  end)
+  time.after(150ms, fn()
+    blockers_line("watched")
+  end)
+  time.after(300ms, fn()
+    can_line()
+    power.run(power.Suspend, fn(r) show("suspend while gone", r) end)
+    blockers_line("gone")
+    devices()
+  end)
+  time.after(600ms, fn()
+    can_line()
+    back()
+    devices()
+    holds_line()
+    blockers_line("back")
+  end)
+  time.after(650ms, fn()
+    power.watch_blockers(false)
+    blockers_line("stopped")
+  end)
+end

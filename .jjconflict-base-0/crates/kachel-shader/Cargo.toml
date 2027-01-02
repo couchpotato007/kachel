@@ -1,0 +1,8 @@
+[package]
+name = "kachel-shader"
+version = "0.1.0"
+edition = "2021"
+
+# Checks a shader file (WGSL) for `Shader(...)`. No dependency on wgpu: the renderer (M7-07) compiles the same text.
+[dependencies]
+naga = { version = "30", features = ["wgsl-in"] }

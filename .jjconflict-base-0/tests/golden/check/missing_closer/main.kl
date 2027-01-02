@@ -1,0 +1,14 @@
+-- One bracket or `end` is missing in each file, and only one syntax error is reported (ADR 0087). What follows is checked.
+import "kachel/shell"
+
+component Panel()
+  Column {
+    Row {
+      Text { text = "a" },
+    Text { text = "b" },
+  }
+end
+
+component After()
+  Text { text = 1 }
+end

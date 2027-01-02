@@ -1,0 +1,10 @@
+-- E0342: a maker is given the wrong number of components.
+pub fn main()
+  let rgb: Vec3 = vec3(1.0, 2.0, 3.0)
+  let a = vec3(1.0, 2.0)
+  let b = vec2(1.0, 2.0, 3.0)
+  let c = vec4(rgb)
+  let d = vec4(rgb, 1.0)
+  let e = vec4(1.0, 2.0, 3.0, 4.0, 5.0)
+  print("{show(a)} {show(b)} {show(c)} {show(d)} {show(e)}")
+end

@@ -1,0 +1,1 @@
+error[E0012]: several inspector sockets (runtime/kachel/a.sock, runtime/kachel/b.sock): name one with `--socket` or `--pid`

@@ -1,0 +1,40 @@
+import "std/array"
+import "std/option"
+import "std/str"
+
+-- The icon of a window, by the app_id of its program (#181). An app_id is compared without regard to case, and a window
+-- with none, or with one of no known program, has the default icon: an empty window. A path is written out in each
+-- call, because an icon is a file of the project (`icons/`).
+fn program_icon(app_id: Option[string]): Paint
+  let id = str.lower(str.trim(option.unwrap_or(app_id, "")))
+  let browsers = ["firefox", "chromium", "google-chrome", "org.mozilla.firefox"]
+  let terminals = ["foot", "kitty", "alacritty", "com.mitchellh.ghostty", "org.wezfurlong.wezterm"]
+  let files = ["org.gnome.nautilus", "thunar", "org.kde.dolphin", "pcmanfm"]
+  let editors = ["code", "org.gnome.texteditor", "dev.zed.zed", "org.kde.kate"]
+  let music = ["spotify", "org.gnome.rhythmbox3"]
+  if array.contains(browsers, id) then
+    Image("icons/browser.svg")
+  elseif array.contains(terminals, id) then
+    Image("icons/terminal.svg")
+  elseif array.contains(files, id) then
+    Image("icons/files.svg")
+  elseif array.contains(editors, id) then
+    Image("icons/editor.svg")
+  elseif array.contains(music, id) then
+    Image("icons/music.svg")
+  else
+    Image("icons/window.svg")
+  end
+end
+
+-- The entries of the start menu, in order (#181). The user edits this list: `name` is the text of the entry, `app_id`
+-- is the id that its icon is looked up by (`program_icon`), and `command` is the argv that niri starts (`niri.spawn`).
+pub fn menu_entries()
+  [
+    {name = "Browser", app_id = "firefox", command = ["firefox"]},
+    {name = "Terminal", app_id = "foot", command = ["foot"]},
+    {name = "Files", app_id = "org.gnome.Nautilus", command = ["nautilus"]},
+    {name = "Editor", app_id = "org.gnome.TextEditor", command = ["gnome-text-editor"]},
+    {name = "Music", app_id = "org.gnome.Rhythmbox3", command = ["rhythmbox"]},
+  ]
+end

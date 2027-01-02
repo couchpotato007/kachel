@@ -1,0 +1,6 @@
+# The first tree: the label shows the length of the list.
+start: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# The answer: the run does not record, and nothing is listed.
+history: inspect --socket {socket} --json clipboard.history
+# No fake answers, so there is no fake log.
+nolog: ! inspect --socket {socket} --json fake.log service=clipboard

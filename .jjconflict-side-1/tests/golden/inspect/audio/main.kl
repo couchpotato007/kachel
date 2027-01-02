@@ -1,0 +1,57 @@
+-- kachel/audio (#287, ADR 0113): the outputs, microphones and streams of the fake PipeWire in `audio.json`, read by the
+-- shell. The script moves the default output, drops a stream, and takes the connection away and gives it back: the lists
+-- that are kept while it is away come back with it.
+import "kachel/shell"
+import "kachel/audio"
+import "std/array"
+import "std/option"
+
+fn joined(xs: [string]): string
+  array.fold(xs, "", fn(acc, x) if acc == "" then x else "{acc} | {x}" end end)
+end
+
+fn live(muted: bool): string
+  if muted then "muted" else "live" end
+end
+
+fn defaulted(default: bool): string
+  if default then "default" else "-" end
+end
+
+fn listening(listens: bool): string
+  if listens then "listens" else "plays" end
+end
+
+fn device_text(d: audio.Device): string
+  "{d.title} {d.id} {d.name} vol {d.volume} {live(d.muted)} {defaulted(d.default)}"
+end
+
+fn stream_text(s: audio.Stream): string
+  "{s.id} {s.app} {s.binary} vol {s.volume} {listening(s.listens)}"
+end
+
+fn default_text(o: Option[audio.Device]): string
+  match o
+    Some(d) => "default {d.title}"
+    None => "no default"
+  end
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 400px}, Panel {})
+end
+
+component Panel()
+  Column { gap = 2px,
+    -- Whether PipeWire answers: `true` at the start, `false` while the script takes the connection away.
+    Text { id = "connected", text = "connected {audio.connected()}" },
+    -- The outputs by title then id, with the default one marked; a device without a title is shown by its name.
+    Text { id = "outputs", text = joined(array.map(audio.outputs(), device_text)) },
+    -- The microphones, and their default.
+    Text { id = "microphones", text = joined(array.map(audio.microphones(), device_text)) },
+    Text { id = "output", text = default_text(audio.output()) },
+    Text { id = "microphone", text = default_text(audio.microphone()) },
+    -- The streams by id: a stream that listens (cava) is marked.
+    Text { id = "streams", text = joined(array.map(audio.streams(), stream_text)) },
+  }
+end

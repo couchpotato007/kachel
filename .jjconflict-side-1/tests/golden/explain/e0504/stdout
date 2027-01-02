@@ -1,0 +1,19 @@
+E0504: assertion failed
+
+`assert(cond)` checks a condition at run time. When the condition is false, the program stops with exit code
+101 and a stack trace. The message repeats the source text of the condition, so the failing check can be found
+from the output alone. A test (`test "name" ... end`) that fails in this way is reported as failed.
+
+Wrong: the condition is false, so the program stops.
+
+    pub fn main()
+      let xs = [1, 2]
+      assert(len(xs) == 3)
+    end
+
+Corrected: check the condition that the program really needs.
+
+    pub fn main()
+      let xs = [1, 2]
+      assert(len(xs) == 2)
+    end

@@ -1,0 +1,37 @@
+question 1 wifi Shop again false saves true
+message []
+field psk Password
+answer ok
+question 2 enterprise Office again true saves true
+message []
+field password Password
+refused Office
+question 3 vpn Work again false saves true
+message [Enter the code]
+field password Password
+answer ok
+question 4 wifi Hold again false saves true
+message []
+field psk Password
+registered true
+ended Hold
+question 6 wifi Third again false saves true
+message []
+field psk Password
+answer ok
+question 7 wifi Timeout again false saves true
+message []
+field psk Password
+question 8 wifi Later again false saves true
+message []
+field psk Password
+answer ok
+question 9 wifi Leave again false saves true
+message []
+field psk Password
+gone false
+back true
+question 10 wifi Stop again false saves true
+message []
+field psk Password
+stopped false

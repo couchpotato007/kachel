@@ -1,0 +1,40 @@
+import "kachel/bluetooth"
+import "std/option"
+import "std/time"
+
+-- BlueZ is not on the system bus: the package is silent, reads nothing and starts nothing (ADR 0121, #320). Before `start`
+-- nothing is read, so `available` is false and the lists are empty; after it the same holds, and no adapter is listed.
+
+fn kind_text(k: bluetooth.Kind): string
+  match k
+    bluetooth.Missing => "Missing"
+    bluetooth.NotAllowed => "NotAllowed"
+    bluetooth.TimedOut => "TimedOut"
+    bluetooth.Refused => "Refused"
+    bluetooth.Blocked => "Blocked"
+    bluetooth.Busy => "Busy"
+    bluetooth.Unreachable => "Unreachable"
+    bluetooth.PairingFailed => "PairingFailed"
+    bluetooth.Canceled => "Canceled"
+  end
+end
+
+fn outcome(r: Result[(), bluetooth.Problem]): string
+  match r
+    Ok(_) => "ok"
+    Err(p) => "err {kind_text(p.kind)} {p.text}"
+  end
+end
+
+pub fn main()
+  print("before start {bluetooth.available()} adapters {len(bluetooth.adapters())} devices {len(bluetooth.devices())}")
+  bluetooth.start()
+  time.after(ms(150), fn()
+    bluetooth.set_on("", true, fn(r) print("set_on true {outcome(r)}") end)
+    bluetooth.connect("/org/bluez/hci0/dev_AA", fn(r) print("connect {outcome(r)}") end)
+  end)
+  time.after(ms(100), fn()
+    print("available {bluetooth.available()} adapter {option.is_none(bluetooth.adapter())} adapters {len(bluetooth.adapters())}")
+    print("devices {len(bluetooth.devices())} found {len(bluetooth.found())}")
+  end)
+end

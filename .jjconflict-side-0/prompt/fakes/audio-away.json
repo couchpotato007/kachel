@@ -1,0 +1,22 @@
+{
+ "devices": [
+  {
+   "id": 40,
+   "name": "speakers",
+   "title": "Speakers",
+   "volume": 0.4,
+   "default": true
+  }
+ ],
+ "streams": [],
+ "events": [
+  {
+   "after_ms": 1000,
+   "connected": false
+  },
+  {
+   "after_ms": 2000,
+   "connected": true
+  }
+ ]
+}

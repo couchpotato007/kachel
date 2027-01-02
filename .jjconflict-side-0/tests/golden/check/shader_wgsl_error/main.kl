@@ -1,0 +1,4 @@
+-- E0337: a WGSL error is reported in the .wgsl file, at its line in that file.
+component Panel()
+  Box { paint = [Shader("broken.wgsl", {strength = 0.5, tint = #ff0000ff})] }
+end

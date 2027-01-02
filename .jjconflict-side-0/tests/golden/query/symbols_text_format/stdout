@@ -1,0 +1,14 @@
+pub state theme.dark: bool
+  Whether the dark colors are used.
+package state theme.turns: int
+  How often it was turned.
+pub derived theme.name: string
+  The name of the scheme in use.
+local state theme.hidden: int
+  A count that only this package sees.
+pub fn theme.turn: fn() -> ()
+  Turns the theme.
+pub fn theme.hide: fn() -> ()
+  Counts one more hidden step.
+pub fn theme.text: fn() -> string
+  The text of the theme.

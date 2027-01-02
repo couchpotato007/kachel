@@ -1,0 +1,27 @@
+error: line 7 is malformed
+id  ws  app      title     mode
+----------------------------------------
+1   1   term     shell     tiled
+2   1   editor   main.kl!  tiled
+6   1   notes    todo      float 20
+3   2   browser  docs      float wide 40
+4   2   chat     team!     tiled
+5   3   video    talk      fullscreen
+workspace 1: wide 3-column, windows 3
+workspace 2: tabbed, windows 2
+workspace 3: 1-column, windows 1
+ids: [1, 2, 3]
+per workspace without fullscreen: [0, 3, 2, 0]
+tiled 3, other 2
+urgent apps: editor, chat
+first urgent window: 2
+browser
+none
+3
+fullscreen
+normal: term
+urgent: editor
+normal: notes
+large float: browser
+urgent: chat
+normal: video

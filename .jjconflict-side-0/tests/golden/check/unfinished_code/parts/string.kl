@@ -1,0 +1,6 @@
+-- An error inside `${...}` ends with it.
+fn text(x: {a: int}): string
+  let bad: int = "string"
+  let s = "a ${x.} b ${x.b} c ${1 + } d"
+  s
+end

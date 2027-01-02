@@ -1,0 +1,3 @@
+# The error node of the call: the code, and the name of the action with its place.
+step:tree . surfaces.bar-HEADLESS-1.root.children[0].props.code = "E0510"
+step:tree . surfaces.bar-HEADLESS-1.root.children[0].props.message = "`http.get` is called in a binding or derived value, computed at 7:3"

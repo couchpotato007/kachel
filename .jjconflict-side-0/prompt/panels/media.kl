@@ -1,0 +1,22 @@
+--- The media panel: the player that the shell shows, its cover, its track and place, its buttons and the list of the
+--- players. It hangs from the media module of the bar, at the left of the control pill. Its content and its keys are in
+--- `media/`; this file only gives them their place in the table of the panels.
+
+import "media"
+import "theme"
+
+pub derived media_entry: Entry = {
+  name = "media", title = "media", width = theme.sizes.media_panel_w, height = theme.sizes.media_panel_h,
+  help = [
+    {keysym = "Up Down", does = "move, also j k and Tab"},
+    {keysym = "Left Right", does = "the buttons, or jump 5 s on the place, also h l"},
+    {keysym = "Home End", does = "the first and the last item"},
+    {keysym = "Enter Space", does = "press a button, choose a player"},
+    {keysym = "Esc", does = "close"},
+    {keysym = "?", does = "every key"},
+  ],
+  body = fn() media.Body { wait = enter_wait() } end,
+  command = media.command,
+  keys = fn(k) false end,
+  on_open = fn() media.opened() end,
+}

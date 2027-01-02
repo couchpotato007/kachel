@@ -1,0 +1,24 @@
+import "kachel/shell"
+
+-- Elements for the `find` requests and for the tree: a row of four texts (two with an id, one with a text that is also
+-- the text of the element with the id `clock`), and a row whose two `for` items share the id `row`.
+component Bar({output})
+  state items = [1, 2]
+  Column { align = Stretch,
+    Row {
+      Text { text = "clock 12:00", id = "clock" },
+      Text { text = "go", id = "go" },
+      Text { text = "clock" },
+      Text { text = "plain" },
+    },
+    Row {
+      for n in items key n do
+        Text { text = "item {n}", id = "row" },
+      end,
+    },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 80px}, Bar {output = "HEADLESS-1"})
+end

@@ -1,0 +1,46 @@
+# The settings of the Bluetooth page (#321): what the user sees, and the Sets that the page sends to BlueZ, in order.
+
+# a: only the chosen adapter has the visibility button; Laptop is not visible.
+step:page #bluetooth-visible-hci0-label props.text = "Visible for 3 min"
+step:page #bluetooth-visible-hci1 . = absent
+step:page #bluetooth-adapter-name-hci0 props.weight = 700
+
+# b: the detail part of the Keyboard: kind, address, battery, Trusted off (a switch), and Block. Its line is closed.
+step:detail_aa #bluetooth-line-dev_AA . = absent
+step:detail_aa #bluetooth-kind-dev_AA props.text = "Kind: keyboard"
+step:detail_aa #bluetooth-address-dev_AA props.text = "Address: 00:11:22:33:44:55"
+step:detail_aa #bluetooth-detail-battery-dev_AA props.text = "Battery: 80 %"
+step:detail_aa #bluetooth-trusted-dev_AA-label props.text = "Off"
+step:detail_aa #bluetooth-block-dev_AA-label props.text = "Block"
+step:detail_aa #bluetooth-detail-close-dev_AA-label props.text = "Close"
+
+# c: one detail at a time: the Keyboard's goes, the Headset's shows (Trusted on, no battery reported).
+step:detail_hh #bluetooth-detail-dev_AA . = absent
+step:detail_hh #bluetooth-kind-dev_HH props.text = "Kind: headset"
+step:detail_hh #bluetooth-trusted-dev_HH-label props.text = "On"
+step:detail_hh #bluetooth-detail-battery-dev_HH . = absent
+
+# d: the blocked Speaker shows "Blocked" and no Connect or Remove; its detail has Unblock and no switch.
+step:detail_cc #bluetooth-state-dev_CC props.text = "Blocked"
+step:detail_cc #bluetooth-connect-dev_CC . = absent
+step:detail_cc #bluetooth-remove-dev_CC . = absent
+step:detail_cc #bluetooth-trusted-dev_CC . = absent
+step:detail_cc #bluetooth-block-dev_CC-label props.text = "Unblock"
+
+# e: the found Phone shows its signal; the blocked Speaker is not in the found list.
+step:found #bluetooth-signal-dev_BB props.text = "-62 dBm"
+step:found #bluetooth-found-dev_CC . = absent
+# The Speaker is gone (its event came at 9 s): its row and its detail part are gone too.
+step:gone #bluetooth-row-dev_CC . = absent
+step:gone #bluetooth-detail-dev_CC . = absent
+step:back #bluetooth-name-dev_CC props.text = "Speaker"
+step:back #bluetooth-detail-dev_CC . = absent
+step:found #bluetooth-detail-dev_CC . = absent
+
+# f: Desk is visible: its button says "Visible" and the page is on Desk.
+step:desk #bluetooth-visible-hci1-label props.text = "Visible"
+step:desk #bluetooth-visible-hci0 . = absent
+
+# g: the Sets in order: the timeout (180 s) before Discoverable on Laptop, Trusted and Blocked on the devices, the unblock, and
+# Desk's hide (Discoverable false only).
+step:set_log . . = [{"DbusCall":{"bus":"system","service":"org.bluez","path":"/org/bluez/hci0","interface":"org.freedesktop.DBus.Properties","method":"Set","args":[{"Str":"org.bluez.Adapter1"},{"Str":"DiscoverableTimeout"},{"Variant":{"UInt32":180}}]}},{"DbusCall":{"bus":"system","service":"org.bluez","path":"/org/bluez/hci0","interface":"org.freedesktop.DBus.Properties","method":"Set","args":[{"Str":"org.bluez.Adapter1"},{"Str":"Discoverable"},{"Variant":{"Bool":true}}]}},{"DbusCall":{"bus":"system","service":"org.bluez","path":"/org/bluez/hci0/dev_AA","interface":"org.freedesktop.DBus.Properties","method":"Set","args":[{"Str":"org.bluez.Device1"},{"Str":"Trusted"},{"Variant":{"Bool":true}}]}},{"DbusCall":{"bus":"system","service":"org.bluez","path":"/org/bluez/hci0/dev_AA","interface":"org.freedesktop.DBus.Properties","method":"Set","args":[{"Str":"org.bluez.Device1"},{"Str":"Blocked"},{"Variant":{"Bool":true}}]}},{"DbusCall":{"bus":"system","service":"org.bluez","path":"/org/bluez/hci0/dev_CC","interface":"org.freedesktop.DBus.Properties","method":"Set","args":[{"Str":"org.bluez.Device1"},{"Str":"Blocked"},{"Variant":{"Bool":false}}]}},{"DbusCall":{"bus":"system","service":"org.bluez","path":"/org/bluez/hci1","interface":"org.freedesktop.DBus.Properties","method":"Set","args":[{"Str":"org.bluez.Adapter1"},{"Str":"Discoverable"},{"Variant":{"Bool":false}}]}}]

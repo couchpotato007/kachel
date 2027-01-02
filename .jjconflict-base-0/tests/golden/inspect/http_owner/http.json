@@ -1,0 +1,5 @@
+{"answers": [
+  {"method": "GET", "url": "https://owner.test/body", "status": 200, "body": "body", "after_ms": 500},
+  {"method": "GET", "url": "https://owner.test/click", "status": 200, "body": "click", "after_ms": 500},
+  {"method": "GET", "url": "https://owner.test/reload", "status": 200, "body": "reload", "after_ms": 500}
+]}

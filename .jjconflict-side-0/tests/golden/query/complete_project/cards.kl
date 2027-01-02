@@ -1,0 +1,26 @@
+-- What `complete` offers by the types: fields, props and variants. Every place here is unfinished.
+
+component Card({wide = false, title, tone}: {wide: bool, title: string, tone: Align})
+  Text { text = title }
+end
+
+component Shelf()
+  Column {
+    gap = 4px,
+    ju
+    padding_x = 8px,
+    Row { justify = St, gap = 2px },
+    Row { hover = {opacity = 0.5, pad} },
+    Card { tone = Start,  },
+  }
+end
+
+fn closed(point: {x: int, inner: {name: string}}): string
+  point.
+end
+
+-- An open record: the fields that the function uses.
+fn open(shape)
+  let doubled: float = shape.width * 2.0
+  shape.
+end

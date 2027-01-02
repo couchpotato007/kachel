@@ -1,0 +1,52 @@
+-- `kachel/power` (ADR 0121, #317) on a fake bus without any of its services: UPower, the profiles and logind are not on the
+-- bus. Nothing is available: the values are empty or None, `can` is false, and each action answers `Missing` exactly once.
+-- The program prints only its own lines; stderr is empty.
+import "kachel/power"
+import "std/option"
+import "std/time"
+
+fn kind_word(k: power.Kind): string
+  match k
+    power.Missing => "missing"
+    power.NotAllowed => "not allowed"
+    power.TimedOut => "timed out"
+    power.Refused => "refused"
+  end
+end
+
+fn show(label: string, r: Result[(), power.Problem])
+  match r
+    Ok(_) => print("{label} ok")
+    Err(p) => print("{label} {kind_word(p.kind)}: {p.text}")
+  end
+end
+
+fn reading()
+  print("available {power.available()}")
+  match power.battery()
+    Some(b) => print("battery {b.percent}")
+    None => print("battery none")
+  end
+  print("profiles {power.profiles()}")
+  let active = option.unwrap_or(power.profile(), "none")
+  print("profile {active}")
+  print("on battery {power.on_battery()}")
+  print("can suspend {power.can(power.Suspend)} hibernate {power.can(power.Hibernate)} restart {power.can(power.Restart)} off {power.can(power.PowerOff)}")
+end
+
+fn actions()
+  power.run(power.Suspend, fn(r) show("suspend", r) end)
+  power.run(power.Hibernate, fn(r) show("hibernate", r) end)
+  power.run(power.Restart, fn(r) show("restart", r) end)
+  power.run(power.PowerOff, fn(r) show("power off", r) end)
+  power.set_profile("performance", fn(r) show("profile performance", r) end)
+end
+
+pub fn main()
+  reading()
+  power.start()
+  time.after(100ms, fn()
+    reading()
+    actions()
+  end)
+end

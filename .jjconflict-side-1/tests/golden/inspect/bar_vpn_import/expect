@@ -1,0 +1,9 @@
+# The row "Import a VPN" (#329) in the network page. An empty path is refused at once with the reason, and no call is made.
+step:empty_tree #network-vpn-import-text props.text = "the file must end in .ovpn (OpenVPN) or .conf (WireGuard)"
+# While the import runs the button says "Importing"; a second press does nothing, so the service is called once.
+step:busy_tree #network-vpn-import-button-label props.text = "Importing"
+step:press_log . [0].DbusCall.method = "ImportOpenVpn"
+step:press_log . [1].DbusCall.method = absent
+# The import ends with the new connection named by its file (corp.ovpn is "corp").
+step:press_tree #network-vpn-import-text props.text = "Imported corp"
+step:press_tree #network-vpn-import-button-label props.text = "Import"

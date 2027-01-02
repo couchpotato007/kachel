@@ -1,0 +1,36 @@
+import "kachel/calls"
+
+-- E0349: a list parameter cannot be carried by a call
+fn list_param()
+  calls.offer("kachel", "list", fn(xs: [int]) print(xs) end)
+end
+
+-- E0349: a list result cannot be carried by a call
+fn list_result()
+  calls.offer("kachel", "items", fn() [1, 2] end)
+end
+
+-- E0349: the parameter type is not known here; `x` is only passed on
+fn unknown_param()
+  calls.offer("kachel", "any", fn(x) print("any") end)
+end
+
+-- E0350: `calls.offer` is used as a value; it must be called
+fn offer_value()
+  let f = calls.offer
+  print(f)
+end
+
+-- E0349: the argument is a number, not a function
+fn not_function()
+  calls.offer("kachel", "five", 5)
+end
+
+pub fn main()
+  list_param()
+  list_result()
+  unknown_param()
+  offer_value()
+  not_function()
+  calls.offer("kachel", "good", fn(n: int, s: string) print(n) end)
+end

@@ -1,0 +1,7 @@
+{"outputs": {"HEADLESS-1": {"name": "HEADLESS-1", "make": "Acme", "model": "One", "modes": [],
+  "current_mode": null, "is_custom_mode": false, "vrr_supported": false, "vrr_enabled": false,
+  "logical": {"x": 0, "y": 0, "width": 1920, "height": 1080, "scale": 1.0, "transform": "Normal"}}},
+  "workspaces": [
+    {"id": 1, "idx": 1, "name": null, "output": "HEADLESS-1", "is_urgent": false, "is_active": true, "is_focused": true, "active_window_id": null}
+  ],
+  "windows": [], "events": []}

@@ -1,0 +1,12 @@
+fn size(s: string): int
+  if s == "a" then 1 else 2 end
+end
+
+fn cross(n: int): int
+  let s = "a"
+  size(s)
+end
+
+pub fn main()
+  print(cross(0))
+end

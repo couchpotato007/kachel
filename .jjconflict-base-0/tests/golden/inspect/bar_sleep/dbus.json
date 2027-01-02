@@ -1,0 +1,153 @@
+{
+  "services": {
+    "org.freedesktop.login1": {
+      "bus": "system",
+      "objects": {
+        "/org/freedesktop/login1": {
+          "org.freedesktop.login1.Manager": {
+            "methods": {
+              "Suspend": {
+                "answer": []
+              },
+              "GetSession": {
+                "answer": [
+                  {
+                    "Path": "/org/freedesktop/login1/session/_32"
+                  }
+                ]
+              },
+              "Inhibit": {
+                "answer": [
+                  {
+                    "Fd": 0
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "/org/freedesktop/login1/session/_32": {
+          "org.freedesktop.login1.Session": {
+            "properties": {
+              "LockedHint": {
+                "Bool": false
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "events": [
+    {
+      "after_ms": 1000,
+      "signal": {
+        "service": "org.freedesktop.login1",
+        "path": "/org/freedesktop/login1",
+        "interface": "org.freedesktop.login1.Manager",
+        "name": "PrepareForSleep",
+        "args": [{"Bool": true}]
+      }
+    },
+    {
+      "after_ms": 3000,
+      "set": {
+        "service": "org.freedesktop.login1",
+        "path": "/org/freedesktop/login1/session/_32",
+        "interface": "org.freedesktop.login1.Session",
+        "name": "LockedHint",
+        "value": {"Bool": true}
+      }
+    },
+    {
+      "after_ms": 5000,
+      "signal": {
+        "service": "org.freedesktop.login1",
+        "path": "/org/freedesktop/login1",
+        "interface": "org.freedesktop.login1.Manager",
+        "name": "PrepareForSleep",
+        "args": [{"Bool": false}]
+      }
+    },
+    {
+      "after_ms": 7000,
+      "signal": {
+        "service": "org.freedesktop.login1",
+        "path": "/org/freedesktop/login1",
+        "interface": "org.freedesktop.login1.Manager",
+        "name": "PrepareForSleep",
+        "args": [{"Bool": true}]
+      }
+    },
+    {
+      "after_ms": 9000,
+      "signal": {
+        "service": "org.freedesktop.login1",
+        "path": "/org/freedesktop/login1",
+        "interface": "org.freedesktop.login1.Manager",
+        "name": "PrepareForSleep",
+        "args": [{"Bool": false}]
+      }
+    },
+    {
+      "after_ms": 11000,
+      "set": {
+        "service": "org.freedesktop.login1",
+        "path": "/org/freedesktop/login1/session/_32",
+        "interface": "org.freedesktop.login1.Session",
+        "name": "LockedHint",
+        "value": {"Bool": false}
+      }
+    },
+    {
+      "after_ms": 12000,
+      "signal": {
+        "service": "org.freedesktop.login1",
+        "path": "/org/freedesktop/login1",
+        "interface": "org.freedesktop.login1.Manager",
+        "name": "PrepareForSleep",
+        "args": [{"Bool": true}]
+      }
+    },
+    {
+      "after_ms": 14000,
+      "signal": {
+        "service": "org.freedesktop.login1",
+        "path": "/org/freedesktop/login1",
+        "interface": "org.freedesktop.login1.Manager",
+        "name": "PrepareForSleep",
+        "args": [{"Bool": false}]
+      }
+    },
+    {
+      "after_ms": 17000,
+      "signal": {
+        "service": "org.freedesktop.login1",
+        "path": "/org/freedesktop/login1",
+        "interface": "org.freedesktop.login1.Manager",
+        "name": "PrepareForSleep",
+        "args": [{"Bool": true}]
+      }
+    },
+    {
+      "after_ms": 18000,
+      "signal": {
+        "service": "org.freedesktop.login1",
+        "path": "/org/freedesktop/login1",
+        "interface": "org.freedesktop.login1.Manager",
+        "name": "PrepareForSleep",
+        "args": [{"Bool": false}]
+      }
+    },
+    {
+      "after_ms": 20000,
+      "signal": {
+        "service": "org.freedesktop.login1",
+        "path": "/org/freedesktop/login1",
+        "interface": "org.freedesktop.login1.Manager",
+        "name": "PrepareForSleep",
+        "args": [{"Bool": true}]
+      }
+    }
+  ]
+}

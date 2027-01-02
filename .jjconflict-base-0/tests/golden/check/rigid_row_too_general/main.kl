@@ -1,0 +1,11 @@
+fn y_of(p: {x: float | r}): float
+  p.y
+end
+
+fn as_closed(p: {x: float | r}): {x: float}
+  p
+end
+
+pub fn main()
+  print(y_of({x = 1.0, y = 2.0}))
+end

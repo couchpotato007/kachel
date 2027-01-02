@@ -1,0 +1,1 @@
+broken.xml:4:3: error[E0044]: the description is not well formed: expected 'method' tag, not 'interface' at 4:3

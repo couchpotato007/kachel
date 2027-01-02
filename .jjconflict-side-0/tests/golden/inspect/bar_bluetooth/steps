@@ -1,0 +1,94 @@
+# The Bluetooth page (#304, `examples/bar/control.kl`, `bluetooth/bluetooth.kl`) on the bar's fake BlueZ: an adapter that is on,
+# Keyboard (connected, 80 %), Speaker (paired, idle), Phone (new, named), Mouse (its connect says the adapter is off) and Pad
+# (its connect does not answer). The discovery answers at 50 ms; Speaker connects at 3000 ms; Keyboard goes at 2 s; Pad at 20 s.
+
+ready: inspect --socket {socket} --json wait
+open: inspect --socket {socket} click surface=bar-DP-1 node=#control-button
+tiles: inspect --socket {socket} --json tree surface=panel-1
+bt_page: inspect --socket {socket} click surface=panel-1 node=#control-bluetooth-open
+page: inspect --socket {socket} --json tree surface=panel-1
+
+# A click on the connected Keyboard does nothing: no call, and no line.
+click_kb: inspect --socket {socket} --json click surface=panel-1 node=#bluetooth-row-dev_AA
+kb_log: inspect --socket {socket} --json fake.log service=dbus match=Connect"
+kb_tree: inspect --socket {socket} --json tree surface=panel-1
+
+# Its "..." opens the line: Disconnect, and Remove. Remove asks first; the first click does not call RemoveDevice.
+more_kb: inspect --socket {socket} --json click surface=panel-1 node=#bluetooth-more-dev_AA
+line_kb: inspect --socket {socket} --json tree surface=panel-1
+ask_kb: inspect --socket {socket} --json click surface=panel-1 node=#bluetooth-remove-dev_AA
+ask_log: inspect --socket {socket} --json fake.log service=dbus match=RemoveDevice
+ask_tree: inspect --socket {socket} --json tree surface=panel-1
+# The second click calls RemoveDevice with the path of the device; the line closes.
+sure_kb: inspect --socket {socket} --json click surface=panel-1 node=#bluetooth-remove-dev_AA
+sure_log: inspect --socket {socket} --json fake.log service=dbus match=RemoveDevice
+sure_tree: inspect --socket {socket} --json tree surface=panel-1
+a_kb: inspect --socket {socket} clock.advance by=2000
+kb_gone: inspect --socket {socket} --json tree surface=panel-1
+
+# Speaker: a click connects it; the row says Connecting, a second click does nothing while it is busy (one Connect only).
+click_bb: inspect --socket {socket} --json click surface=panel-1 node=#bluetooth-row-dev_BB
+bb_busy: inspect --socket {socket} --json tree surface=panel-1
+click_bb2: inspect --socket {socket} --json click surface=panel-1 node=#bluetooth-row-dev_BB
+bb_log: inspect --socket {socket} --json fake.log service=dbus match=Connect"
+a_bb: inspect --socket {socket} clock.advance by=1500
+bb_done: inspect --socket {socket} --json tree surface=panel-1
+
+# Mouse: its connect says the adapter is off, below its row.
+click_ee: inspect --socket {socket} --json click surface=panel-1 node=#bluetooth-row-dev_EE
+a_ee: inspect --socket {socket} clock.advance by=100
+ee_tree: inspect --socket {socket} --json tree surface=panel-1
+
+# Search: Start, the Phone is found; Stop sends StopDiscovery at once.
+search1: inspect --socket {socket} --json click surface=panel-1 node=#bluetooth-search
+a_s1: inspect --socket {socket} clock.advance by=100
+found_tree: inspect --socket {socket} --json tree surface=panel-1
+stop1: inspect --socket {socket} --json click surface=panel-1 node=#bluetooth-search
+a_s1b: inspect --socket {socket} clock.advance by=100
+stop1_log: inspect --socket {socket} --json fake.log service=dbus match=StopDiscovery
+
+# Stop before the answer of StartDiscovery (50 ms): the late answer sends one StopDiscovery and nothing else.
+search2: inspect --socket {socket} --json click surface=panel-1 node=#bluetooth-search
+stop2: inspect --socket {socket} --json click surface=panel-1 node=#bluetooth-search
+a_s2: inspect --socket {socket} clock.advance by=100
+stop2_log: inspect --socket {socket} --json fake.log service=dbus match=StartDiscovery
+stop2_stop: inspect --socket {socket} --json fake.log service=dbus match=StopDiscovery
+
+# Closing the panel during a running search sends one StopDiscovery.
+search3: inspect --socket {socket} --json click surface=panel-1 node=#bluetooth-search
+a_s3: inspect --socket {socket} clock.advance by=100
+close3: inspect --socket {socket} click surface=bar-DP-1 node=#control-button
+close3_log: inspect --socket {socket} --json fake.log service=dbus match=StopDiscovery
+reopen: inspect --socket {socket} click surface=bar-DP-1 node=#control-button
+reopen_bt: inspect --socket {socket} click surface=panel-1 node=#control-bluetooth-open
+
+# Escape: the open line goes first, then the page, then the panel.
+more_bb: inspect --socket {socket} --json click surface=panel-1 node=#bluetooth-more-dev_BB
+esc1: inspect --socket {socket} key surface=panel-1 key=Escape
+esc1_tree: inspect --socket {socket} --json tree surface=panel-1
+esc2: inspect --socket {socket} key surface=panel-1 key=Escape
+esc2_tree: inspect --socket {socket} --json tree surface=panel-1
+esc3: inspect --socket {socket} key surface=panel-1 key=Escape
+esc3_state: inspect --socket {socket} --json state.get path=main
+
+# Pad: its connect does not answer; it goes at 20 s while busy. The late answer (at 30 s) changes nothing and shows nothing.
+open_bt: inspect --socket {socket} click surface=bar-DP-1 node=#control-button
+open_bt2: inspect --socket {socket} click surface=panel-1 node=#control-bluetooth-open
+click_ff: inspect --socket {socket} --json click surface=panel-1 node=#bluetooth-row-dev_FF
+more_ff: inspect --socket {socket} --json click surface=panel-1 node=#bluetooth-more-dev_FF
+a_ff: inspect --socket {socket} clock.advance by=500
+ff_busy: inspect --socket {socket} --json tree surface=panel-1
+a_ff2: inspect --socket {socket} clock.advance by=18000
+ff_gone: inspect --socket {socket} --json tree surface=panel-1
+a_ff3: inspect --socket {socket} clock.advance by=13000
+ff_late: inspect --socket {socket} --json tree surface=panel-1
+ff_log: inspect --socket {socket} --json fake.log service=dbus match=Connect"
+
+# The line of Pad was open when it went: Escape is not used up by it, it leaves the page at once. Then the page again.
+gone_esc: inspect --socket {socket} key surface=panel-1 key=Escape
+gone_esc_tree: inspect --socket {socket} --json tree surface=panel-1
+open_bt3: inspect --socket {socket} click surface=panel-1 node=#control-bluetooth-open
+
+# BlueZ ends at 40 s: the page goes back to the tiles.
+a_end: inspect --socket {socket} clock.advance by=6000
+end_tree: inspect --socket {socket} --json tree surface=panel-1

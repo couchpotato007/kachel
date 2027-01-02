@@ -1,0 +1,46 @@
+# Two bars, one per output: each shows its name and its clicks (0), and the clock at second 00 of the fake clock.
+step:first . surfaces.bar-DP-1.root.state.clicks = 0
+step:first #label-DP-1 props.text = "DP-1 0"
+step:first #label-HDMI-A-1 props.text = "HDMI-A-1 0"
+step:first #clock-DP-1 props.text = "00"
+# A button per workspace of the output: DP-1 has workspaces 1 and 2; the focused one (1) is painted blue.
+step:first . surfaces.bar-DP-1.root.children[0].children[1].props.text = "1"
+step:first . surfaces.bar-DP-1.root.children[0].children[2].props.text = "2"
+step:first . surfaces.bar-DP-1.root.children[0].children[1].props.paint = [{"Fill": "#5e81acff"}]
+step:first . surfaces.bar-DP-1.root.children[0].children[2].props.paint = [{"Fill": "#333333ff"}]
+step:first . surfaces.bar-HDMI-A-1.root.children[0].children[1].props.text = "1"
+# Two items of a `for` share the id `row` on DP-1: the surface carries the warning with the two paths.
+step:first . surfaces.bar-DP-1.warnings = [{"code": "W0015", "id": "row", "paths": ["0/0/4", "0/0/5"]}]
+
+# The state of the bar is set to 5 by the inspector; a click on the second workspace counts, so it is 6.
+step:state_get . state.clicks = 5
+step:state_tree . surfaces.bar-DP-1.root.state.clicks = 5
+step:click_tree . surfaces.bar-DP-1.root.state.clicks = 6
+step:click_tree #label-DP-1 props.text = "DP-1 6"
+# The click asked niri to focus workspace 2 (id 2), and only that: after the next frame the focus is on 2 (painted blue), and no longer on 1.
+step:focus_log . . = [{"FocusWorkspace": {"reference": {"Id": 2}}}]
+step:tick_tree . surfaces.bar-DP-1.root.children[0].children[2].props.paint = [{"Fill": "#5e81acff"}]
+step:tick_tree . surfaces.bar-DP-1.root.children[0].children[1].props.paint = [{"Fill": "#333333ff"}]
+
+# The fake clock advanced one second: the clock shows 01.
+step:tick_tree #clock-DP-1 props.text = "01"
+
+# The log holds what `main` printed (1), the warning of the run (2), and the printed click (3).
+step:logs_all . entries[0].stream = "out"
+step:logs_all . entries[0].text = "starting"
+step:logs_all . entries[1].stream = "err"
+step:logs_all . entries[1].text = "warning[W0015]: duplicate element id `row` on `bar-DP-1` at 0/0/4, 0/0/5"
+step:logs_all . entries[2].text = "clicked 6"
+step:logs_all . next = 3
+# `since` gives only the entries after the sequence number 2.
+step:logs_since . entries = [{"seq": 3, "time": 1797674400000, "stream": "out", "text": "clicked 6"}]
+step:logs_none . entries = []
+
+# A reload keeps the state of the bar (the count is still 6) and moves the revision, so a click with the revision read before it
+# is refused (E0034).
+step:tick_tree . revision = 1
+step:reload . ok = true
+step:reload . diagnostics = []
+step:reload_tree . surfaces.bar-DP-1.root.state.clicks = 6
+step:reload_tree . revision = 2
+step:stale_click . error.data.code = "E0034"

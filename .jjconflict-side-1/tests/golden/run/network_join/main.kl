@@ -1,0 +1,159 @@
+import "kachel/network"
+import "std/option"
+import "std/time"
+
+-- The join of a new network (#303) with `kachel/network` (#323); `Canceled` has no text: nothing to show. Each scenario is one `time.after` of `main`, in the order of the clock.
+
+fn flags_text(n: network.Network): string
+  let secured = if n.secured then "secured" else "open" end
+  let known = if n.known then "known" else "new" end
+  let live = if n.connected then "connected" elseif n.joining then "joining" else "idle" end
+  "{n.name} bars {n.bars} {secured} {known} {live}"
+end
+
+fn show_shop(xs: [network.Network], i: int)
+  if i < len(xs) then
+    if xs[i].name == "Shop" then print("network {flags_text(xs[i])}") end
+    show_shop(xs, i + 1)
+  end
+end
+
+fn outcome(r: Result[(), network.Problem]): string
+  match r
+    Ok(_) => "ok"
+    Err(p) => "err {p.text}"
+  end
+end
+
+fn joining_text(j: Option[string]): string
+  match j
+    Some(name) => "joining {name}"
+    None => "joining none"
+  end
+end
+
+fn issue_text(i: Option[network.Issue]): string
+  match i
+    Some(x) => "problem {x.subject}: {x.problem.text} password {x.problem.kind == network.Password}"
+    None => "problem none"
+  end
+end
+
+fn join_shop(password: string)
+  network.join("Shop", password, fn(r) print("join Shop {outcome(r)}") end)
+end
+
+fn check_joining()
+  show_shop(network.networks(), 0)
+  print(joining_text(network.joining()))
+end
+
+fn check_connected()
+  show_shop(network.networks(), 0)
+  print(issue_text(network.issue()))
+  print(joining_text(network.joining()))
+end
+
+fn check_failed()
+  print(issue_text(network.issue()))
+  print(joining_text(network.joining()))
+end
+
+fn cancel_before_answer()
+  network.cancel_join()
+  print("cancelled, {joining_text(network.joining())}")
+end
+
+fn cancel_after_answer()
+  network.cancel_join()
+  print("cancel after answer, {joining_text(network.joining())}")
+end
+
+fn check_problem()
+  print(issue_text(network.issue()))
+end
+
+fn disconnect_now()
+  network.disconnect(fn(r) print("disconnect {outcome(r)}") end)
+end
+
+fn check_disconnected()
+  print(issue_text(network.issue()))
+  print(joining_text(network.joining()))
+end
+
+fn short_join()
+  join_shop("short")
+end
+
+fn long_join()
+  join_shop("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+end
+
+fn office_join()
+  network.join("Office", "x", fn(r) print("join Office {outcome(r)}") end)
+end
+
+fn old_join()
+  network.join("Old", "", fn(r) print("join Old {outcome(r)}") end)
+end
+
+fn owe_join()
+  network.join("Owe", "", fn(r) print("join Owe {outcome(r)}") end)
+end
+
+fn open_join()
+  network.join("Open", "", fn(r) print("join Open {outcome(r)}") end)
+end
+
+fn open_join_b()
+  network.join("Open", "", fn(r) print("join Open {outcome(r)}") end)
+end
+
+fn check_joining_b()
+  print(joining_text(network.joining()))
+  print(issue_text(network.issue()))
+end
+
+fn check_joined_b()
+  print(joining_text(network.joining()))
+end
+
+pub fn main()
+  network.start()
+  -- the success: the connection is listed while joining (not known), then it is a known network
+  time.after(ms(100), fn() join_shop("longpass1") end)
+  time.after(ms(250), fn() check_joining() end)
+  time.after(ms(350), fn() check_connected() end)
+  -- a wrong password: the connection is deleted and the problem names the password
+  time.after(ms(400), fn() join_shop("wrongpass") end)
+  time.after(ms(550), fn() check_failed() end)
+  -- a cancel before the answer: the late answer deletes its connection
+  time.after(ms(600), fn() join_shop("longpass1") end)
+  time.after(ms(620), fn() cancel_before_answer() end)
+  time.after(ms(700), fn() check_problem() end)
+  -- a cancel after the answer
+  time.after(ms(800), fn() join_shop("longpass1") end)
+  time.after(ms(900), fn() cancel_after_answer() end)
+  time.after(ms(950), fn() check_problem() end)
+  -- another action (a disconnect) after the answer
+  time.after(ms(1000), fn() join_shop("longpass1") end)
+  time.after(ms(1100), fn() disconnect_now() end)
+  time.after(ms(1150), fn() check_disconnected() end)
+  -- refused before the call: no call is made
+  time.after(ms(1200), fn() short_join() end)
+  time.after(ms(1220), fn() long_join() end)
+  time.after(ms(1300), fn() office_join() end)
+  time.after(ms(1310), fn() old_join() end)
+  -- no password: OWE and open
+  time.after(ms(1320), fn() owe_join() end)
+  time.after(ms(1400), fn() cancel_after_answer() end)
+  time.after(ms(1450), fn() open_join() end)
+  time.after(ms(1550), fn() cancel_after_answer() end)
+  -- a join B after a join A: the late 30 (38) of A does not end B; B connects and stays
+  time.after(ms(1600), fn() join_shop("longpass1") end)
+  time.after(ms(1700), fn() open_join_b() end)
+  time.after(ms(1850), fn() check_joining_b() end)
+  time.after(ms(2050), fn() check_problem() end)
+  time.after(ms(2060), fn() check_joined_b() end)
+end

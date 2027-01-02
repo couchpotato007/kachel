@@ -1,0 +1,96 @@
+import "kachel/shell"
+import "kachel/palette" as p
+
+-- Popups on a top bar, one band of 60 px per behaviour, top to bottom: the placements Below, Above (which flips below the
+-- top edge), Left and Right (band 0); the alignment of Below popups with an offset (band 1); a nested popup (band 2); a
+-- popup that slides in from the right edge (band 3); a popup shown while a state is toggled (band 4); and a button inside
+-- a popup (band 5). Each popup is a surface of its own.
+component Bar({output})
+  state open = false
+  state taps = ""
+  Column { align = Stretch,
+    -- Band 0: the placements.
+    Row { height = 60px, padding = 4px,
+      Box {
+        Text { text = "below" },
+        Popup { placement = Below, Text { text = "below", padding = 8px, radius = 4px, paint = [Fill(p.slate_700)] } },
+      },
+      Box {
+        Text { text = "above" },
+        Popup { placement = Above, Text { text = "above", padding = 8px, radius = 4px, paint = [Fill(p.slate_700)] } },
+      },
+      Box {
+        Text { text = "left" },
+        Popup { placement = Left, Text { text = "left", padding = 8px, radius = 4px, paint = [Fill(p.slate_700)] } },
+      },
+      Box {
+        Text { text = "right" },
+        Popup { placement = Right, Text { text = "right", padding = 8px, radius = 4px, paint = [Fill(p.slate_700)] } },
+      },
+    },
+    -- Band 1: `align` of a Below popup, 4 px below its box.
+    Row { height = 60px, padding = 4px,
+      Box {
+        Text { text = "start" },
+        Popup { placement = Below, align = Start, offset = 4px,
+          Text { text = "start", padding = 8px, radius = 4px, paint = [Fill(p.slate_700)] } },
+      },
+      Box {
+        Text { text = "center" },
+        Popup { placement = Below, align = Center, offset = 4px,
+          Text { text = "center", padding = 8px, radius = 4px, paint = [Fill(p.slate_700)] } },
+      },
+      Box {
+        Text { text = "end" },
+        Popup { placement = Below, align = End, offset = 4px,
+          Text { text = "end", padding = 8px, radius = 4px, paint = [Fill(p.slate_700)] } },
+      },
+    },
+    -- Band 2: a popup inside a popup: the inner one is parented to the outer one and placed beside its box.
+    Row { height = 60px, padding = 4px,
+      Box {
+        Text { text = "outer" },
+        Popup { placement = Below,
+          Box { padding = 4px, paint = [Fill(p.slate_700)],
+            Text { text = "inner" },
+            Popup { placement = Right, Text { text = "inner", padding = 8px, radius = 4px, paint = [Fill(p.slate_700)] } },
+          },
+        },
+      },
+    },
+    -- Band 3: a centred popup under a button at the right edge slides left into the output.
+    Row { height = 60px, padding = 4px,
+      Box { width = 1860px },
+      Box {
+        Text { text = "edge" },
+        Popup { placement = Below, align = Center,
+          Text { text = "a popup that slides", padding = 8px, radius = 4px, paint = [Fill(p.slate_700)] } },
+      },
+    },
+    -- Band 4: the popup exists while the state is open; a click on the text toggles it.
+    Row { height = 60px, padding = 4px,
+      Box {
+        Text { text = "menu", on_click = fn() open = not open end },
+        if open then
+          Popup { placement = Below, Text { text = "menu open", padding = 8px, radius = 4px, paint = [Fill(p.slate_700)] } },
+        end,
+      },
+    },
+    -- Band 5: a button inside a popup runs its handler, and the bar shows the state.
+    Row { height = 60px, padding = 4px,
+      Box {
+        Text { text = "bar" },
+        Popup { placement = Below,
+          Box { padding = 4px, paint = [Fill(p.slate_700)],
+            Text { text = "tap", on_click = fn() taps = taps .. "x" end },
+          },
+        },
+      },
+      Text { id = "taps", text = taps },
+    },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 360px}, Bar {output = "HEADLESS-1"})
+end

@@ -1,0 +1,5 @@
+# The clock runs to 1 s: the events are from 0.4 s to 0.9 s, and the dumps of the program are at 0.3 s to 0.9 s. Then the fake
+# log of the D-Bus fake, and the output of the shell (its dumps as entries of `logs`).
+advance: advance 1s
+log: inspect --socket {socket} --json fake.log service=dbus
+shell_logs: inspect --socket {socket} --json logs

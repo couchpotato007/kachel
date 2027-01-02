@@ -1,0 +1,1 @@
+bench --json --runs 2 --backend both tiny.kl

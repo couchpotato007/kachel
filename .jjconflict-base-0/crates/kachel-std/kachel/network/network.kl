@@ -1,0 +1,2821 @@
+--- The network of NetworkManager (ADR 0121): every adapter with its state, the link of the machine, the Wi-Fi networks around
+--- each adapter, the saved VPNs, and the details of a connected adapter. The values are read from the system bus as sources;
+--- the state keeps only the saved connections, and `start` follows NetworkManager.
+
+import "kachel/dbus"
+import "kachel/shell"
+import "std/array"
+import "std/option"
+import "std/str"
+import "std/time"
+
+--- The status of an adapter: `Unmanaged` (NetworkManager does not manage it), `Unavailable` (no cable, or the radio is off),
+--- `Idle` (not connected, or disconnecting, or failed), `Connecting` (it is joining a network), `Connected`.
+pub enum AdapterStatus
+  Unmanaged
+  Unavailable
+  Idle
+  Connecting
+  Connected
+end
+
+--- An adapter: its object path (`id`), its name (its interface, such as `wlan0`), whether it is Wi-Fi, its status, and the
+--- connection it has: a network's name or the name of the connection, `""` for none.
+pub type Adapter = {id: string, name: string, wifi: bool, status: AdapterStatus, connection: string}
+
+--- The details of a connected adapter: its addresses (IPv4 first, then IPv6, as `192.168.1.5/24`), its gateways, its DNS
+--- servers, its speed in Mbit/s, its signal in percent and its band (Wi-Fi only), and its hardware address.
+pub type Details = {addresses: [string], gateways: [string], dns: [string], speed: Option[int], signal: Option[int],
+  band: Option[string], hardware: string}
+
+--- A Wi-Fi network of the link: its name and its bars.
+pub type WifiLink = {name: string, bars: int}
+
+--- The link of the machine: a cable, a Wi-Fi network, a Wi-Fi that is joining (its network name), or none.
+pub enum Link
+  Cable
+  Wifi(WifiLink)
+  Joining(string)
+  Offline
+end
+
+--- A Wi-Fi network around: its bars, whether it is secured, enterprise, saved, connected, and joining; whether this package
+--- can join it, and the shortest password it takes (0 for none).
+pub type Network = {name: string, bars: int, secured: bool, enterprise: bool, known: bool, connected: bool, joining: bool,
+  supported: bool, min_password: int}
+
+--- A saved VPN: the settings path (its id), its name, whether it is on, and whether it is joining.
+pub type Vpn = {id: string, name: string, on: bool, joining: bool}
+
+--- Why an action failed: `Missing` (NetworkManager is not on the bus, or `start` was not called), `NotAllowed`, `TimedOut` and
+--- `Refused` (the answer of the call, by the kinds of `kachel/dbus`), `NoAdapter` (no such adapter, or no Wi-Fi adapter for a
+--- Wi-Fi action), `NotFound` (no such network, saved connection or VPN), `Password` (the password is wrong, or does not fit
+--- before the call), `Unsupported` (a network this package does not join: enterprise or WEP), `Canceled` (another action, or
+--- `cancel_join`, ended it: nothing to show), `Invalid` (a profile that breaks a rule, before a call; `text` is its fault text),
+--- `Changed` (the connection was changed meanwhile, so a save is not written), `NoPlugin` (a VPN's plugin of NetworkManager is
+--- not installed), `NoProgram` (nmcli, which imports an OpenVPN file, is not installed).
+pub enum Kind
+  Missing
+  NotAllowed
+  TimedOut
+  Refused
+  NoAdapter
+  NotFound
+  Password
+  Unsupported
+  Canceled
+  Invalid
+  Changed
+  NoPlugin
+  NoProgram
+end
+
+--- A failed action: its kind, and its text as one line, fit to show.
+pub type Problem = {kind: Kind, text: string}
+
+--- The last action that failed after NetworkManager had accepted it: the subject (a network's name or a VPN's name), the adapter
+--- (its id; `""` for a VPN) and the problem.
+pub type Issue = {subject: string, adapter: string, problem: Problem}
+
+--- The key management of a network, from the flags of its strongest access point: WPA-PSK, SAE, OWE (no password), open, or a
+--- network this package does not join, with the text why.
+enum Key
+  Open
+  Owe
+  Psk
+  Sae
+  Unjoinable(string)
+end
+
+--- An access point, read: its name (never empty), strength and the three flag words.
+type Ap = {name: string, strength: int, flags: int, wpa: int, rsn: int}
+
+--- A saved connection: its settings path, its kind ("wifi", "vpn", "cable", "hotspot" (ours, by its uuid), or "" until its settings are read or for another type),
+--- its name (a Wi-Fi's SSID, else its id), its id (`connection.id`, the name the user gave it), its timestamp (the newer one of two with one
+--- name is used), and the interface and band of a hotspot.
+type Saved = {path: string, kind: string, name: string, id: string, stamp: int, iface: string, band: string}
+
+--- An access point with its settings path.
+type ApAt = {path: string, ap: Ap}
+
+--- An action that NetworkManager accepted and that has not finished, by its owner (the adapter's id, or a VPN's settings path): its
+--- token, its subject (a network's name, or a VPN's name), whether it is a VPN and whether it is a join, its active connection
+--- (`""` until the answer), its device (`/` for a VPN), the new connection of a join (`""` for others), whether it has a
+--- password, `seen` (a state from 40 to 100 came while it runs), and `hidden` and `login`: a join of a hidden network, or with an
+--- 802.1X login (enterprise.kl). No function here: `start` undoes the joins from it.
+type Work = {owner: string, token: int, subject: string, vpn: bool, joining: bool, active: string, device: string, fresh: string,
+  password: bool, seen: bool, hidden: bool, login: bool, hotspot: bool}
+
+--- A call that waits for NetworkManager's answer: its owner, its token, its subject, whether it is a VPN and a join, and the
+--- callback, which runs once, with the answer or with `Canceled`. The callbacks live here, not in `Work`.
+type Call = {owner: string, token: int, subject: string, vpn: bool, joining: bool, hotspot: bool, callback: fn(Result[(), Problem]) -> ()}
+
+--- The latest issue, with the owner of its adapter or VPN: the next action on that owner clears it.
+type Held = {owner: string, vpn: bool, issue: Issue}
+
+state saved: [Saved] = []
+state started: bool = false
+state works: [Work] = []
+state calls: [Call] = []
+state ending: [Call] = []
+state held: Option[Held] = None
+state attempt: int = 0
+
+-- The pure rules.
+
+fn has_bit(n: int, bit: int): bool
+  (n / bit) % 2 == 1
+end
+
+--- Whether NetworkManager's flags of a secret request allow a dialog: 1 (interaction allowed) or 2 (a new secret wanted).
+--- Without them no dialog may be shown, so the question is refused at once.
+fn dialog_allowed(flags: int): bool
+  has_bit(flags, 1) or has_bit(flags, 2)
+end
+
+--- The label of a secret field, from the key NetworkManager names: the passwords are "Password" (`psk`, `password`), the
+--- key of a certificate is "Key password"; any other key is shown as it is.
+fn secret_label(field: string): string
+  if field == "psk" or field == "password" then
+    "Password"
+  elseif field == "private-key-password" then
+    "Key password"
+  else
+    field
+  end
+end
+
+--- The status of an adapter from the number of NetworkManager: 10 is unmanaged, 0 and 20 unavailable, 30, 110 and 120 idle,
+--- 40 to 90 connecting, 100 connected. Any other number is unavailable.
+fn adapter_status(code: int): AdapterStatus
+  if code == 10 then
+    Unmanaged
+  elseif code == 30 or code == 110 or code == 120 then
+    Idle
+  elseif code >= 40 and code <= 90 then
+    Connecting
+  elseif code == 100 then
+    Connected
+  else
+    Unavailable
+  end
+end
+
+--- The band of a frequency in MHz: 2.4 GHz under 3000, 5 GHz under 5925, 6 GHz from there on; none for 0 (or a value that is
+--- not read).
+fn band_of(freq: int): Option[string]
+  if freq <= 0 then
+    None
+  elseif freq < 3000 then
+    Some("2.4 GHz")
+  elseif freq < 5925 then
+    Some("5 GHz")
+  else
+    Some("6 GHz")
+  end
+end
+
+--- A speed in Mbit/s: 0 (or a value that is not read) is none.
+fn speed_of(mbit: int): Option[int]
+  if mbit > 0 then Some(mbit) else None end
+end
+
+--- The bars of a strength: 1 to 24 one bar, 25 to 49 two, 50 to 74 three, 75 and more four; 0 gives one.
+fn bars_of(strength: int): int
+  if strength >= 75 then
+    4
+  elseif strength >= 50 then
+    3
+  elseif strength >= 25 then
+    2
+  else
+    1
+  end
+end
+
+--- OWE (opportunistic encryption) has its RSN bits and no other key management: it is not secured.
+fn owe_of(rsn: int): bool
+  (has_bit(rsn, 0x800) or has_bit(rsn, 0x1000)) and not (has_bit(rsn, 0x100) or has_bit(rsn, 0x200) or has_bit(rsn, 0x400))
+end
+
+--- Secured: the privacy flag, or WPA or RSN flags, and not OWE.
+fn secured_of(flags: int, wpa: int, rsn: int): bool
+  if owe_of(rsn) then
+    false
+  else
+    has_bit(flags, 1) or wpa != 0 or rsn != 0
+  end
+end
+
+--- Enterprise (802.1X): the bit 0x200 of WPA or RSN.
+fn enterprise_of(wpa: int, rsn: int): bool
+  has_bit(wpa, 0x200) or has_bit(rsn, 0x200)
+end
+
+fn index_named(xs: [Ap], name: string, i: int): int
+  if i >= len(xs) then
+    -1
+  elseif xs[i].name == name then
+    i
+  else
+    index_named(xs, name, i + 1)
+  end
+end
+
+fn add_ap(acc: [Ap], ap: Ap): [Ap]
+  let i = index_named(acc, ap.name, 0)
+  if i < 0 then
+    array.concat(acc, [ap])
+  elseif ap.strength > acc[i].strength then
+    array.set(acc, i, ap)
+  else
+    acc
+  end
+end
+
+--- Each name once: the strongest access point with that name gives the strength and the lock.
+fn strongest(xs: [Ap]): [Ap]
+  array.fold(xs, [], add_ap)
+end
+
+--- Connected or joining first, then the known ones, then by bars (most first), then by name.
+fn ahead(a: Network, b: Network): bool
+  let live_a = a.connected or a.joining
+  let live_b = b.connected or b.joining
+  if live_a != live_b then
+    live_a
+  elseif a.known != b.known then
+    a.known
+  elseif a.bars != b.bars then
+    a.bars > b.bars
+  else
+    a.name < b.name
+  end
+end
+
+fn insert_at(xs: [Network], n: Network, i: int): [Network]
+  if i >= len(xs) then
+    array.concat(xs, [n])
+  elseif ahead(n, xs[i]) then
+    array.insert(xs, i, n)
+  else
+    insert_at(xs, n, i + 1)
+  end
+end
+
+fn sort_networks(xs: [Network]): [Network]
+  array.fold(xs, [], fn(acc, n) insert_at(acc, n, 0) end)
+end
+
+--- The key of a network: WPA-PSK (bit 0x100 of WPA or RSN) first, then SAE (0x400 of RSN). Without those, enterprise and WEP
+--- (the privacy flag without WPA or RSN) are not supported; OWE (0x800 of RSN) needs no password; the rest is open.
+fn key_of(flags: int, wpa: int, rsn: int): Key
+  if has_bit(wpa, 0x100) or has_bit(rsn, 0x100) then
+    Psk
+  elseif has_bit(rsn, 0x400) then
+    Sae
+  elseif enterprise_of(wpa, rsn) then
+    Unjoinable("needs a user name: use join_enterprise")
+  elseif has_bit(rsn, 0x800) then
+    Owe
+  elseif has_bit(flags, 1) and wpa == 0 and rsn == 0 then
+    Unjoinable("its encryption is too old")
+  else
+    Open
+  end
+end
+
+fn supported_of(k: Key): bool
+  match k
+    Unjoinable(_) => false
+    Open => true
+    Owe => true
+    Psk => true
+    Sae => true
+  end
+end
+
+--- The shortest password a key takes: 8 for WPA-PSK, 1 for SAE, none otherwise.
+fn min_password_of(k: Key): int
+  match k
+    Psk => 8
+    Sae => 1
+    Open => 0
+    Owe => 0
+    Unjoinable(_) => 0
+  end
+end
+
+fn key_text(k: Key): string
+  match k
+    Open => "open"
+    Owe => "owe"
+    Psk => "wpa-psk"
+    Sae => "sae"
+    Unjoinable(text) => "unsupported: {text}"
+  end
+end
+
+--- The name of a kind, for the tests of the package (a program matches on the kind itself).
+fn kind_name(k: Kind): string
+  match k
+    Missing => "Missing"
+    NotAllowed => "NotAllowed"
+    TimedOut => "TimedOut"
+    Refused => "Refused"
+    NoAdapter => "NoAdapter"
+    NotFound => "NotFound"
+    Password => "Password"
+    Unsupported => "Unsupported"
+    Canceled => "Canceled"
+    Invalid => "Invalid"
+    Changed => "Changed"
+    NoPlugin => "NoPlugin"
+    NoProgram => "NoProgram"
+  end
+end
+
+fn problem(kind: Kind, text: string): Problem
+  { kind = kind, text = text }
+end
+
+--- A problem as one text for the tests: its kind and its text, or `none`.
+fn problem_text(p: Option[Problem]): string
+  match p
+    Some(x) => "{kind_name(x.kind)} {x.text}"
+    None => "none"
+  end
+end
+
+--- The kind of a refused call, from the kinds of `kachel/dbus`.
+fn kind_of(f: dbus.Failure): Kind
+  match f
+    dbus.Missing => Missing
+    dbus.NotAllowed => NotAllowed
+    dbus.TimedOut => TimedOut
+    dbus.Refused => Refused
+  end
+end
+
+--- The problem of a refused call: its kind, and the text `what refused: message` (the name when there is no message).
+fn refusal(e: dbus.Error, what: string): Problem
+  let text = if e.message == "" then "{what} refused: {e.name}" else "{what} refused: {e.message}" end
+  {kind = kind_of(dbus.failure(e)), text = text}
+end
+
+fn password_none(password: string): Option[Problem]
+  if password == "" then None else Some(problem(Password, "this network takes no password")) end
+end
+
+--- A password of a network that takes one: the minimum, at most 64 characters, and none is missing.
+fn password_min(min: int, password: string): Option[Problem]
+  if str.len(password) > 64 then
+    Some(problem(Password, "the password is longer than 64 characters"))
+  elseif password == "" and min == 1 then
+    Some(problem(Password, "the password is missing"))
+  elseif str.len(password) < min then
+    Some(problem(Password, "the password needs at least {min} characters"))
+  else
+    None
+  end
+end
+
+--- Whether `s` has only hexadecimal digits: a WPA-PSK of 64 characters is the key itself, a passphrase has at most 63.
+fn is_hex(s: string): bool
+  array.all(str.chars(s), fn(c) str.contains("0123456789abcdefABCDEF", c) end)
+end
+
+--- Why a join with this password is not sent: none when it can be. A network this package does not join is Unsupported, with its
+--- text; a password that does not fit is Password.
+fn password_problem(k: Key, password: string): Option[Problem]
+  match k
+    Unjoinable(text) => Some(problem(Unsupported, text))
+    Open => password_none(password)
+    Owe => password_none(password)
+    Psk => if str.len(password) == 64 and not is_hex(password) then
+      Some(problem(Password, "the password is longer than 63 characters"))
+    else
+      password_min(min_password_of(k), password)
+    end
+    Sae => password_min(min_password_of(k), password)
+  end
+end
+
+--- What a step of an action means: `Ignore` (not the end), `Done` (the end, no problem), `Up` (a join connected: the end,
+--- and the connection stays), `Failed` with the text, or `WrongPassword` with the text (a join with a password failed).
+enum Step
+  Ignore
+  Done
+  Up
+  Failed(string)
+  WrongPassword(string)
+  NotHere(string)
+end
+
+--- What a device says when it fails (its reason): 7 the password, 53 out of range, else could not connect.
+fn device_text(reason: int): string
+  if reason == 7 then
+    "the password is missing or wrong"
+  elseif reason == 53 then
+    "the network is not in range"
+  else
+    "could not connect"
+  end
+end
+
+--- What an active connection (a VPN) says when it fails: reason 9 or 10 needs a password, else could not connect.
+fn active_text(reason: int): string
+  if reason == 9 or reason == 10 then
+    "needs a password, which cannot be asked for here"
+  else
+    "could not connect"
+  end
+end
+
+--- The text of a join's failure that is about the password (reason 7, 8 or 11).
+fn join_text(reason: int): string
+  if reason == 7 then "wrong password" else "no answer; check the password" end
+end
+
+--- A state of a device while our Wi-Fi action runs: 120 failed with its reason; 100, 20 and less (not negative: a missing
+--- argument), and 30 with another reason than 60 (a switch from one network to another goes 100, 110, 30 with 60, ...) are the end.
+fn device_step(code: int, reason: int): Step
+  if code == 120 then
+    Failed(device_text(reason))
+  elseif code == 100 or (code >= 0 and code <= 20) then
+    Done
+  elseif code == 30 and reason != 60 then
+    Done
+  else
+    Ignore
+  end
+end
+
+--- What a state of the device means while our join runs: 100 is up (the connection stays), a failure with a password
+--- (reason 7, 8 or 11) is a wrong password, a state 30 ends the join only once the new connection was seen (before that
+--- it is the removal of an older one), the rest is as for any Wi-Fi action.
+fn join_step(code: int, reason: int, with_password: bool, seen: bool): Step
+  if code == 120 and with_password and (reason == 7 or reason == 8 or reason == 11) then
+    WrongPassword(join_text(reason))
+  elseif code == 100 then
+    Up
+  elseif code == 30 and not seen then
+    Ignore
+  else
+    device_step(code, reason)
+  end
+end
+
+--- A state of a VPN while our action runs: 2 is the end; 4 with reason 2 (the user, elsewhere) is the end without a text;
+--- any other 4 fails with its text.
+fn active_step(code: int, reason: int): Step
+  if code == 2 then
+    Done
+  elseif code == 4 and reason == 2 then
+    Done
+  elseif code == 4 then
+    Failed(active_text(reason))
+  else
+    Ignore
+  end
+end
+
+-- The services. Each read is a property of NetworkManager; nothing is read before `start`.
+
+fn nm(): dbus.Target
+  { bus = dbus.System, service = "org.freedesktop.NetworkManager", path = "/org/freedesktop/NetworkManager",
+    interface = "org.freedesktop.NetworkManager" }
+end
+
+fn nm_props(): dbus.Target
+  { bus = dbus.System, service = "org.freedesktop.NetworkManager", path = "/org/freedesktop/NetworkManager",
+    interface = "org.freedesktop.DBus.Properties" }
+end
+
+fn settings_at(): dbus.Target
+  { bus = dbus.System, service = "org.freedesktop.NetworkManager", path = "/org/freedesktop/NetworkManager/Settings",
+    interface = "org.freedesktop.NetworkManager.Settings" }
+end
+
+fn dev_at(path: string): dbus.Target
+  { bus = dbus.System, service = "org.freedesktop.NetworkManager", path = path, interface = "org.freedesktop.NetworkManager.Device" }
+end
+
+fn wired_at(path: string): dbus.Target
+  { bus = dbus.System, service = "org.freedesktop.NetworkManager", path = path,
+    interface = "org.freedesktop.NetworkManager.Device.Wired" }
+end
+
+fn wifi_at(path: string): dbus.Target
+  { bus = dbus.System, service = "org.freedesktop.NetworkManager", path = path,
+    interface = "org.freedesktop.NetworkManager.Device.Wireless" }
+end
+
+fn ap_at(path: string): dbus.Target
+  { bus = dbus.System, service = "org.freedesktop.NetworkManager", path = path,
+    interface = "org.freedesktop.NetworkManager.AccessPoint" }
+end
+
+fn conn_at(path: string): dbus.Target
+  { bus = dbus.System, service = "org.freedesktop.NetworkManager", path = path,
+    interface = "org.freedesktop.NetworkManager.Settings.Connection" }
+end
+
+fn active_at(path: string): dbus.Target
+  { bus = dbus.System, service = "org.freedesktop.NetworkManager", path = path,
+    interface = "org.freedesktop.NetworkManager.Connection.Active" }
+end
+
+fn ip4_at(path: string): dbus.Target
+  { bus = dbus.System, service = "org.freedesktop.NetworkManager", path = path,
+    interface = "org.freedesktop.NetworkManager.IP4Config" }
+end
+
+fn ip6_at(path: string): dbus.Target
+  { bus = dbus.System, service = "org.freedesktop.NetworkManager", path = path,
+    interface = "org.freedesktop.NetworkManager.IP6Config" }
+end
+
+--- A path that names an object: NetworkManager writes `/` for none.
+fn real(path: string): bool
+  path != "" and path != "/"
+end
+
+fn paths_of(t: dbus.Target, name: string): [string]
+  match dbus.property(t, name)
+    Some(v) => option.unwrap_or(dbus.as_list(v, dbus.as_string), [])
+    None => []
+  end
+end
+
+fn text_prop(t: dbus.Target, name: string): string
+  option.unwrap_or(option.and_then(dbus.property(t, name), dbus.as_string), "")
+end
+
+fn int_prop(t: dbus.Target, name: string): int
+  option.unwrap_or(option.and_then(dbus.property(t, name), dbus.as_int), -1)
+end
+
+fn bool_prop(t: dbus.Target, name: string): bool
+  option.unwrap_or(option.and_then(dbus.property(t, name), dbus.as_bool), false)
+end
+
+--- Whether NetworkManager is on the system bus (its device list is there).
+fn present(): bool
+  option.is_some(dbus.property(nm(), "Devices"))
+end
+
+--- Whether the package is started and NetworkManager is on the system bus. Without it every list is empty, every value is
+--- none or false, and nothing is read or printed. False before `start`.
+pub fn available(): bool
+  if started then present() else false end
+end
+
+--- The name of an access point, when its SSID is UTF-8 text; None for a hidden one, and for bytes that are not UTF-8.
+fn ssid_of(path: string): Option[string]
+  option.and_then(option.and_then(dbus.property(ap_at(path), "Ssid"), dbus.as_bytes), dbus.text_of)
+end
+
+--- An access point with its name and its strength and flags. None while a property is missing, or for a hidden one.
+fn ap_of(path: string): Option[Ap]
+  let name = option.unwrap_or(ssid_of(path), "")
+  let strength = int_prop(ap_at(path), "Strength")
+  let flags = int_prop(ap_at(path), "Flags")
+  let wpa = int_prop(ap_at(path), "WpaFlags")
+  let rsn = int_prop(ap_at(path), "RsnFlags")
+  if name == "" or strength < 0 or flags < 0 or wpa < 0 or rsn < 0 then
+    None
+  else
+    Some({name = name, strength = strength, flags = flags, wpa = wpa, rsn = rsn})
+  end
+end
+
+fn device_type(dev: string): int
+  int_prop(dev_at(dev), "DeviceType")
+end
+
+fn is_wifi(dev: string): bool
+  device_type(dev) == 2
+end
+
+fn is_wired(dev: string): bool
+  device_type(dev) == 1
+end
+
+--- A Wi-Fi adapter that is a client of a network: not one that shares a hotspot (mode 3, an access point).
+fn is_client(dev: string): bool
+  is_wifi(dev) and int_prop(wifi_at(dev), "Mode") != 3
+end
+
+--- The wired and the Wi-Fi adapters are the devices that the package lists.
+fn is_adapter(dev: string): bool
+  is_wifi(dev) or is_wired(dev)
+end
+
+--- The first Wi-Fi adapter in NetworkManager's list.
+fn wifi_device(): Option[string]
+  array.find(paths_of(nm(), "Devices"), fn(p) is_wifi(p) end)
+end
+
+--- Whether Wi-Fi is switched on (the radio is not blocked by a switch: see `wifi_blocked`).
+pub fn wifi_on(): bool
+  available() and bool_prop(nm(), "WirelessEnabled")
+end
+
+fn keep_ap(acc: [Ap], o: Option[Ap]): [Ap]
+  match o
+    Some(a) => array.concat(acc, [a])
+    None => acc
+  end
+end
+
+fn aps_of(dev: string): [Ap]
+  array.fold(paths_of(wifi_at(dev), "AccessPoints"), [], fn(acc, p) keep_ap(acc, ap_of(p)) end)
+end
+
+fn active_ap(dev: string): string
+  text_prop(wifi_at(dev), "ActiveAccessPoint")
+end
+
+fn device_state(dev: string): int
+  int_prop(dev_at(dev), "State")
+end
+
+fn joining_now(dev: string): bool
+  let s = device_state(dev)
+  s >= 40 and s <= 90
+end
+
+--- The saved name of a settings path (the SSID of a Wi-Fi connection), else the connection's Id when it is not saved.
+fn conn_name(conn: string, id: string): string
+  match array.find(saved, fn(s) s.path == conn end)
+    Some(s) => if s.name == "" then id else s.name end
+    None => id
+  end
+end
+
+--- The name of the active connection of a device, `""` for none.
+fn active_name(dev: string): string
+  let active_path = text_prop(dev_at(dev), "ActiveConnection")
+  if real(active_path) then conn_name(text_prop(active_at(active_path), "Connection"), text_prop(active_at(active_path), "Id")) else "" end
+end
+
+--- The access point of a connected Wi-Fi device, if it is connected to one.
+fn connected_ap(dev: string): Option[Ap]
+  let p = active_ap(dev)
+  if is_wifi(dev) and device_state(dev) == 100 and real(p) then ap_of(p) else None end
+end
+
+--- The name of the connected or joining network of a device, `""` for none.
+fn live_name(dev: string): string
+  if device_state(dev) == 100 then
+    option.unwrap_or(option.map(connected_ap(dev), fn(a) a.name end), active_name(dev))
+  elseif joining_now(dev) then
+    active_name(dev)
+  else
+    ""
+  end
+end
+
+--- Whether a join that has not ended makes a network of this name, on any adapter.
+fn join_makes(name: string): bool
+  array.any(calls, fn(c) c.joining and c.subject == name end) or array.any(works, fn(w) w.joining and w.subject == name end)
+end
+
+--- Whether a saved Wi-Fi connection has this name. A network that a join is making is not known until the join connects: its
+--- connection is listed before that, and it is deleted again when the join fails.
+fn known_wifi(name: string): bool
+  not join_makes(name) and array.any(saved, fn(s) s.kind == "wifi" and s.name == name end)
+end
+
+fn network_of(a: Ap, dev: string): Network
+  let live = live_name(dev)
+  let joining = joining_now(dev)
+  let scheme = key_of(a.flags, a.wpa, a.rsn)
+  {name = a.name, bars = bars_of(a.strength), secured = secured_of(a.flags, a.wpa, a.rsn),
+    enterprise = enterprise_of(a.wpa, a.rsn), known = known_wifi(a.name), connected = a.name == live and not joining,
+    joining = a.name == live and joining, supported = supported_of(scheme), min_password = min_password_of(scheme)}
+end
+
+--- The Wi-Fi networks around one Wi-Fi adapter, each name once, sorted; none while Wi-Fi is off, and none for an adapter
+--- that is not a Wi-Fi adapter. `adapter` is the adapter's id (its object path).
+pub fn networks_on(adapter: string): [Network]
+  if wifi_on() and is_wifi(adapter) then
+    sort_networks(array.map(strongest(aps_of(adapter)), fn(a) network_of(a, adapter) end))
+  else
+    []
+  end
+end
+
+--- The Wi-Fi networks around the first Wi-Fi adapter; none while Wi-Fi is off or there is no Wi-Fi adapter.
+pub fn networks(): [Network]
+  match wifi_device()
+    Some(dev) => networks_on(dev)
+    None => []
+  end
+end
+
+--- Whether there is a Wi-Fi adapter.
+pub fn has_wifi(): bool
+  available() and option.is_some(wifi_device())
+end
+
+--- Whether the radio kill switch or a hardware switch blocks Wi-Fi.
+pub fn wifi_blocked(): bool
+  available() and option.is_some(dbus.property(nm(), "WirelessHardwareEnabled")) and not bool_prop(nm(), "WirelessHardwareEnabled")
+end
+
+fn wifi_link(dev: string): Link
+  match connected_ap(dev)
+    Some(a) => Wifi({name = a.name, bars = bars_of(a.strength)})
+    None => Wifi({name = active_name(dev), bars = 1})
+  end
+end
+
+--- The link when none of the primary connection is a cable: the first connected Wi-Fi adapter, else the first joining one,
+--- else a connected cable, else offline.
+fn link_of(devs: [string]): Link
+  -- A Wi-Fi adapter that shares a hotspot is not a link to a network (hotspot.kl).
+  let up = array.find(devs, fn(p) is_client(p) and device_state(p) == 100 end)
+  let joining = array.find(devs, fn(p) is_client(p) and joining_now(p) end)
+  if option.is_some(up) then
+    wifi_link(option.unwrap_or(up, ""))
+  elseif option.is_some(joining) then
+    Joining(active_name(option.unwrap_or(joining, "")))
+  elseif array.any(devs, fn(p) is_wired(p) and device_state(p) == 100 end) then
+    Cable
+  else
+    Offline
+  end
+end
+
+--- The link of the machine: a cable when the primary connection is wired, else the Wi-Fi link (see `link_of`). None while the
+--- package is not `available`. A VPN as the primary connection does not hide the cable.
+pub fn link(): Option[Link]
+  if not available() then
+    None
+  elseif text_prop(nm(), "PrimaryConnectionType") == "802-3-ethernet" then
+    Some(Cable)
+  else
+    Some(link_of(paths_of(nm(), "Devices")))
+  end
+end
+
+fn adapter_row(dev: string): Adapter
+  { id = dev, name = text_prop(dev_at(dev), "Interface"), wifi = is_wifi(dev), status = adapter_status(device_state(dev)),
+    connection = active_name(dev) }
+end
+
+--- The wired and the Wi-Fi adapters, in NetworkManager's order; empty while the package is not `available`.
+pub fn adapters(): [Adapter]
+  if available() then
+    array.map(array.filter(paths_of(nm(), "Devices"), fn(p) is_adapter(p) end), fn(p) adapter_row(p) end)
+  else
+    []
+  end
+end
+
+--- The VPNs that are saved, with whether each is on.
+pub fn vpns(): [Vpn]
+  if available() then array.map(array.filter(saved, fn(s) s.kind == "vpn" end), vpn_of) else [] end
+end
+
+--- A saved VPN: on when its active connection is activated (state 2), joining when it is activating (state 1).
+fn vpn_of(s: Saved): Vpn
+  let st = option.unwrap_or(option.map(active_of(s.path), fn(p) int_prop(active_at(p), "State") end), -1)
+  {id = s.path, name = s.name, on = st == 2, joining = st == 1}
+end
+
+--- The active connection of a saved connection, if it is active.
+fn active_of(conn: string): Option[string]
+  array.find(paths_of(nm(), "ActiveConnections"), fn(a) text_prop(active_at(a), "Connection") == conn end)
+end
+
+fn config_at(path: string, v6: bool): dbus.Target
+  if v6 then ip6_at(path) else ip4_at(path) end
+end
+
+--- The text of an address of a settings entry (`address` and `prefix`): `address/prefix`, or the address when there is no prefix.
+fn cidr_of(item: dbus.Value): Option[string]
+  let address = option.unwrap_or(option.and_then(dbus.get(item, "address"), dbus.as_string), "")
+  let prefix = option.unwrap_or(option.and_then(dbus.get(item, "prefix"), dbus.as_int), -1)
+  if address == "" then
+    None
+  elseif prefix < 0 then
+    Some(address)
+  else
+    Some("{address}/{prefix}")
+  end
+end
+
+fn field_text(item: dbus.Value, field: string): Option[string]
+  option.and_then(dbus.get(item, field), dbus.as_string)
+end
+
+fn keep_text(acc: [string], o: Option[string]): [string]
+  match o
+    Some(t) => array.concat(acc, [t])
+    None => acc
+  end
+end
+
+--- The `address/prefix` texts of an `AddressData` property (`aa{sv}`).
+fn cidrs(t: dbus.Target): [string]
+  match dbus.property(t, "AddressData")
+    Some(v) => option.unwrap_or(dbus.as_list(v, cidr_of), [])
+    None => []
+  end
+end
+
+fn gateways(t: dbus.Target): [string]
+  let g = text_prop(t, "Gateway")
+  if g == "" then [] else [g] end
+end
+
+--- The IPv4 name servers (`NameserverData`, `aa{sv}`).
+fn nameservers4(t: dbus.Target): [string]
+  match dbus.property(t, "NameserverData")
+    Some(v) => option.unwrap_or(dbus.as_list(v, fn(item) field_text(item, "address") end), [])
+    None => []
+  end
+end
+
+fn address_texts(bs: [Bytes]): [string]
+  array.fold(bs, [], fn(acc, b) keep_text(acc, dbus.address_text(b)) end)
+end
+
+--- The IPv6 name servers (`Nameservers`, `aay`: 16 bytes each).
+fn nameservers6(t: dbus.Target): [string]
+  match dbus.property(t, "Nameservers")
+    Some(v) => option.unwrap_or(option.map(dbus.as_list(v, dbus.as_bytes), address_texts), [])
+    None => []
+  end
+end
+
+--- The addresses, the gateways and the name servers of a configuration object; `/` is none.
+fn cidrs_at(path: string, v6: bool): [string]
+  if real(path) then cidrs(config_at(path, v6)) else [] end
+end
+
+fn gateways_at(path: string, v6: bool): [string]
+  if real(path) then gateways(config_at(path, v6)) else [] end
+end
+
+fn dns_at(path: string, v6: bool): [string]
+  if not real(path) then
+    []
+  elseif v6 then
+    nameservers6(ip6_at(path))
+  else
+    nameservers4(ip4_at(path))
+  end
+end
+
+--- The signal of an access point (its strength in percent), and its band; none without an access point.
+fn signal_of(ap: string): Option[int]
+  if real(ap) then option.map(ap_of(ap), fn(a) a.strength end) else None end
+end
+
+fn band_at(ap: string): Option[string]
+  if real(ap) then band_of(int_prop(ap_at(ap), "Frequency")) else None end
+end
+
+fn speed_at(dev: string): Option[int]
+  if is_wifi(dev) then speed_of(int_prop(wifi_at(dev), "Bitrate") / 1000) else speed_of(int_prop(wired_at(dev), "Speed")) end
+end
+
+--- The details of an adapter that is connected: its addresses, gateways and DNS servers (IPv4, then IPv6), its speed, signal,
+--- band and hardware address.
+fn details_of(dev: string): Details
+  let ip4 = text_prop(dev_at(dev), "Ip4Config")
+  let ip6 = text_prop(dev_at(dev), "Ip6Config")
+  let ap = if is_wifi(dev) then active_ap(dev) else "" end
+  {addresses = array.concat(cidrs_at(ip4, false), cidrs_at(ip6, true)),
+    gateways = array.concat(gateways_at(ip4, false), gateways_at(ip6, true)),
+    dns = array.concat(dns_at(ip4, false), dns_at(ip6, true)), speed = speed_at(dev), signal = signal_of(ap),
+    band = band_at(ap), hardware = text_prop(dev_at(dev), "HwAddress")}
+end
+
+--- The details of an adapter, while it is connected; None for an idle or an unknown adapter, and while the package is not
+--- `available`.
+pub fn details(adapter: string): Option[Details]
+  if available() and is_adapter(adapter) and device_state(adapter) == 100 then
+    Some(details_of(adapter))
+  else
+    None
+  end
+end
+
+--- The problem of NetworkManager that is not on the bus.
+fn missing(): Problem
+  problem(Missing, "NetworkManager is not on the bus")
+end
+
+--- The Wi-Fi adapter of a short form: the first one in NetworkManager's list. `Missing` without NetworkManager, `NoAdapter`
+--- without a Wi-Fi adapter.
+fn wifi_or(): Result[string, Problem]
+  if not available() then
+    Err(missing())
+  else
+    match wifi_device()
+      Some(dev) => Ok(dev)
+      None => Err(problem(NoAdapter, "no Wi-Fi adapter"))
+    end
+  end
+end
+
+--- A Wi-Fi adapter by its id: `NoAdapter` when it is not one (a wired adapter, or none).
+fn wifi_at_or(adapter: string): Result[string, Problem]
+  if not available() then
+    Err(missing())
+  elseif is_wifi(adapter) then
+    Ok(adapter)
+  else
+    Err(problem(NoAdapter, "no Wi-Fi adapter"))
+  end
+end
+
+--- A wired or Wi-Fi adapter by its id: `NoAdapter` when it is neither.
+fn adapter_or(adapter: string): Result[string, Problem]
+  if not available() then
+    Err(missing())
+  elseif is_adapter(adapter) then
+    Ok(adapter)
+  else
+    Err(problem(NoAdapter, "no such adapter"))
+  end
+end
+
+fn scanned(res: Result[[dbus.Value], dbus.Error]): ()
+  match res
+    Ok(_) => ()
+    Err(_) => ()
+  end
+end
+
+fn ignored(res: Result[[dbus.Value], dbus.Error]): ()
+  match res
+    Ok(_) => ()
+    Err(_) => ()
+  end
+end
+
+--- Deletes a connection of ours that is not kept: a join that is undone. A `""` path is none.
+fn discard(path: string)
+  if path != "" then
+    dbus.call(conn_at(path), "Delete", [], fn(res) ignored(res) end)
+  end
+end
+
+--- The open actions: a work ends by `undo`, which deletes its new connection; a call ends by `Canceled` (or the given problem).
+fn undo_each(ws: [Work], i: int, ends: fn(Work) -> bool)
+  if i < len(ws) then
+    if ends(ws[i]) then
+      discard(ws[i].fresh)
+      -- A hotspot that is undone is deactivated too: its device may still be activating it (hotspot.kl). Not the device's
+      -- Disconnect, which would keep autoconnect from bringing the user's Wi-Fi back.
+      if ws[i].hotspot then deactivate_late(ws[i].active) end
+    end
+    undo_each(ws, i + 1, ends)
+  end
+end
+
+fn undo_where(ends: fn(Work) -> bool)
+  undo_each(works, 0, ends)
+  works = array.filter(works, fn(w) not ends(w) end)
+end
+
+--- The calls that end leave `calls` at once; their callbacks wait in `ending` until `flush_ending`, which every action calls
+--- last, after it has registered its own call. So a callback that starts an action on the same adapter cannot lose its call.
+fn take_calls(ends: fn(Call) -> bool)
+  let gone = array.filter(calls, fn(c) ends(c) end)
+  calls = array.filter(calls, fn(c) not ends(c) end)
+  ending = array.concat(ending, gone)
+end
+
+fn run_canceled(cs: [Call], i: int)
+  if i < len(cs) then
+    let cb = cs[i].callback
+    cb(Err(problem(Canceled, "")))
+    run_canceled(cs, i + 1)
+  end
+end
+
+--- Runs the callbacks of the calls that ended, with `Canceled`. The list is taken first, so an action that a callback starts
+--- runs its own flush for the calls that end in it.
+fn flush_ending()
+  let cs = ending
+  ending = []
+  run_canceled(cs, 0)
+end
+
+fn end_where(works_ends: fn(Work) -> bool, calls_ends: fn(Call) -> bool)
+  undo_where(works_ends)
+  take_calls(calls_ends)
+end
+
+fn clear_held_if(ends: fn(Held) -> bool)
+  match held
+    Some(h) => if ends(h) then held = None end
+    None => ()
+  end
+end
+
+--- A new action on an adapter: the open action of THAT adapter ends (a join that is not connected is undone), its issue goes.
+fn begin_key(owner: string)
+  end_where(fn(w) w.owner == owner end, fn(c) c.owner == owner end)
+  clear_held_if(fn(h) h.owner == owner end)
+end
+
+--- Switching Wi-Fi: the open actions of all Wi-Fi adapters end (the VPNs stay).
+fn begin_wifi()
+  end_where(fn(w) not w.vpn end, fn(c) not c.vpn and c.owner != "" end)
+  clear_held_if(fn(h) not h.vpn end)
+end
+
+--- Forgetting a network: the open joins of that name end, on any adapter.
+fn begin_named(name: string)
+  end_where(fn(w) w.joining and w.subject == name end, fn(c) c.joining and c.subject == name end)
+end
+
+--- Registers a call that waits for NetworkManager's answer; its token is a new attempt, so no two calls share one.
+fn open_call(owner: string, vpn: bool, joining: bool, subject: string, callback: fn(Result[(), Problem]) -> ()): int
+  attempt = attempt + 1
+  calls = array.concat(calls, [{owner = owner, token = attempt, subject = subject, vpn = vpn, joining = joining, hotspot = false,
+    callback = callback}])
+  attempt
+end
+
+fn call_of(token: int): Option[Call]
+  array.find(calls, fn(c) c.token == token end)
+end
+
+fn call_open(token: int): bool
+  option.is_some(call_of(token))
+end
+
+fn drop_call(token: int)
+  calls = array.filter(calls, fn(c) c.token != token end)
+end
+
+--- The callback of a call runs once: the call is dropped first.
+fn finish_call(c: Call, r: Result[(), Problem])
+  drop_call(c.token)
+  let cb = c.callback
+  cb(r)
+end
+
+fn answer_call(token: int, r: Result[(), Problem])
+  match call_of(token)
+    Some(c) => finish_call(c, r)
+    None => ()
+  end
+end
+
+fn answered_call(res: Result[[dbus.Value], dbus.Error], token: int, what: string)
+  match res
+    Ok(_) => answer_call(token, Ok(()))
+    Err(e) => answer_call(token, Err(refusal(e, what)))
+  end
+end
+
+fn answer_path(values: [dbus.Value]): string
+  if len(values) == 0 then "" else option.unwrap_or(dbus.as_string(values[0]), "") end
+end
+
+fn nth_path(values: [dbus.Value], i: int): string
+  if len(values) > i then option.unwrap_or(dbus.as_string(values[i]), "") else "" end
+end
+
+--- The settings of a wireless connection with a key management (and a password for WPA-PSK and SAE).
+fn psk_settings(mgmt: string, password: string): dbus.Value
+  dbus.Dict("s", "a\{sv}", [(dbus.Str("802-11-wireless-security"), dbus.Dict("s", "v",
+    [(dbus.Str("key-mgmt"), dbus.Variant(dbus.Str(mgmt))), (dbus.Str("psk"), dbus.Variant(dbus.Str(password)))]))])
+end
+
+fn owe_settings(): dbus.Value
+  dbus.Dict("s", "a\{sv}", [(dbus.Str("802-11-wireless-security"), dbus.Dict("s", "v",
+    [(dbus.Str("key-mgmt"), dbus.Variant(dbus.Str("owe")))]))])
+end
+
+fn no_settings(): dbus.Value
+  dbus.Dict("s", "a\{sv}", [])
+end
+
+--- The security settings that a join sends: nothing else, NetworkManager fills in the rest from the access point.
+fn security(k: Key, password: string): dbus.Value
+  match k
+    Psk => psk_settings("wpa-psk", password)
+    Sae => psk_settings("sae", password)
+    Owe => owe_settings()
+    Open => no_settings()
+    Unjoinable(_) => no_settings()
+  end
+end
+
+--- The strongest access point with this name: its path and its access point.
+fn stronger_than(best: Option[ApAt], p: string, a: Ap): Option[ApAt]
+  match best
+    Some(b) => if a.strength > b.ap.strength then Some({path = p, ap = a}) else best end
+    None => Some({path = p, ap = a})
+  end
+end
+
+fn stronger(best: Option[ApAt], p: string, name: string): Option[ApAt]
+  match ap_of(p)
+    Some(a) => if a.name == name then stronger_than(best, p, a) else best end
+    None => best
+  end
+end
+
+fn strongest_ap(dev: string, name: string): Option[ApAt]
+  array.fold(paths_of(wifi_at(dev), "AccessPoints"), None, fn(best, p) stronger(best, p, name) end)
+end
+
+--- Records an open work of a call that NetworkManager accepted; its callback runs with `Ok` (the call's answer).
+fn open_work(c: Call, active: string, device: string, fresh: string, password: bool, hidden: bool, login: bool)
+  works = array.concat(works, [{owner = c.owner, token = c.token, subject = c.subject, vpn = c.vpn, joining = c.joining,
+    active = active, device = device, fresh = fresh, password = password, seen = false, hidden = hidden, login = login,
+    hotspot = c.hotspot}])
+  finish_call(c, Ok(()))
+end
+
+fn joined(res: Result[[dbus.Value], dbus.Error], mine: int, dev: string, with_password: bool, hidden: bool, login: bool)
+  match res
+    Ok(values) => join_answered(values, mine, dev, with_password, hidden, login)
+    Err(e) => answer_call(mine, Err(refusal(e, "join")))
+  end
+end
+
+--- The answer of AddAndActivateConnection. A call that was cancelled (or ended by another action) undoes its connection.
+fn join_answered(values: [dbus.Value], mine: int, dev: string, with_password: bool, hidden: bool, login: bool)
+  match call_of(mine)
+    Some(c) => open_work(c, nth_path(values, 1), dev, answer_path(values), with_password, hidden, login)
+    None => discard(answer_path(values))
+  end
+end
+
+fn joining_with(dev: string, name: string, found: ApAt, password: string, callback: fn(Result[(), Problem]) -> ())
+  let scheme = key_of(found.ap.flags, found.ap.wpa, found.ap.rsn)
+  match password_problem(scheme, password)
+    Some(p) => callback(Err(p))
+    None => send_join(dev, name, found, scheme, password, callback)
+  end
+end
+
+fn send_join(dev: string, name: string, found: ApAt, scheme: Key, password: string, callback: fn(Result[(), Problem]) -> ())
+  let mine = open_call(dev, false, true, name, callback)
+  dbus.call(nm(), "AddAndActivateConnection", [security(scheme, password), dbus.Path(dev), dbus.Path(found.path)],
+    fn(res) joined(res, mine, dev, password != "", false, false) end)
+end
+
+fn join_now(dev: string, name: string, password: string, callback: fn(Result[(), Problem]) -> ())
+  begin_key(dev)
+  match strongest_ap(dev, name)
+    Some(found) => joining_with(dev, name, found, password, callback)
+    None => callback(Err(problem(NotFound, "no network named {name} around")))
+  end
+end
+
+--- Joins a Wi-Fi network that is not saved yet, with its password ("" for an open one), on the first Wi-Fi adapter. The
+--- connection stays saved only once the network has connected; a failure, a cancel or another action on its adapter undoes
+--- it. The callback runs once, with the answer of NetworkManager.
+pub fn join(name: string, password: string, callback: fn(Result[(), Problem]) -> ()): ()
+  match wifi_or()
+    Ok(dev) => join_now(dev, name, password, callback)
+    Err(p) => callback(Err(p))
+  end
+  flush_ending()
+end
+
+--- The same join on the Wi-Fi adapter `adapter` (its id); a wired or unknown adapter is `NoAdapter` without a call.
+pub fn join_on(adapter: string, name: string, password: string, callback: fn(Result[(), Problem]) -> ()): ()
+  match wifi_at_or(adapter)
+    Ok(dev) => join_now(dev, name, password, callback)
+    Err(p) => callback(Err(p))
+  end
+  flush_ending()
+end
+
+--- Cancels the join of the first Wi-Fi adapter: a connection not yet connected is deleted, also when its answer comes later.
+pub fn cancel_join(): ()
+  match wifi_device()
+    Some(dev) => cancel_join_on(dev)
+    None => ()
+  end
+end
+
+--- Cancels the open join of an adapter (its id), and its issue. A connect or a disconnect of the adapter stays.
+pub fn cancel_join_on(adapter: string): ()
+  end_where(fn(w) w.owner == adapter and w.joining end, fn(c) c.owner == adapter and c.joining end)
+  clear_held_if(fn(h) h.owner == adapter end)
+  flush_ending()
+end
+
+--- The answer of ActivateConnection: the active connection is the open work's, and a late answer changes nothing.
+fn activation_answered(values: [dbus.Value], mine: int, device: string)
+  match call_of(mine)
+    Some(c) => open_work(c, answer_path(values), device, "", false, false, false)
+    None => ()
+  end
+end
+
+fn activated(res: Result[[dbus.Value], dbus.Error], mine: int, device: string)
+  match res
+    Ok(values) => activation_answered(values, mine, device)
+    Err(e) => answer_call(mine, Err(activation_refusal(e)))
+  end
+end
+
+fn activate(conn: string, device: string, owner: string, subject: string, vpn: bool, callback: fn(Result[(), Problem]) -> ())
+  let mine = open_call(owner, vpn, false, subject, callback)
+  dbus.call(nm(), "ActivateConnection", [dbus.Path(conn), dbus.Path(device), dbus.Path("/")],
+    fn(res) activated(res, mine, device) end)
+end
+
+fn pick_newer(best: Option[Saved], s: Saved, kind: string, name: string): Option[Saved]
+  if s.kind != kind or s.name != name then
+    best
+  else
+    match best
+      Some(b) => if s.stamp > b.stamp then Some(s) else best end
+      None => Some(s)
+    end
+  end
+end
+
+--- The saved Wi-Fi connection of a name that is the newest one (two with one name: the higher timestamp).
+fn wifi_path(name: string): Option[string]
+  match array.fold(saved, None, fn(best, s) pick_newer(best, s, "wifi", name) end)
+    Some(s) => Some(s.path)
+    None => None
+  end
+end
+
+--- Connects to a known Wi-Fi network, by its saved connection, on the first Wi-Fi adapter; the callback runs once.
+pub fn connect(name: string, callback: fn(Result[(), Problem]) -> ()): ()
+  match wifi_or()
+    Ok(dev) => connect_now(dev, name, callback)
+    Err(p) => callback(Err(p))
+  end
+  flush_ending()
+end
+
+--- The same connection on the Wi-Fi adapter `adapter` (its id).
+pub fn connect_on(adapter: string, name: string, callback: fn(Result[(), Problem]) -> ()): ()
+  match wifi_at_or(adapter)
+    Ok(dev) => connect_now(dev, name, callback)
+    Err(p) => callback(Err(p))
+  end
+  flush_ending()
+end
+
+fn connect_now(dev: string, name: string, callback: fn(Result[(), Problem]) -> ())
+  begin_key(dev)
+  match wifi_path(name)
+    Some(path) => activate(path, dev, dev, name, false, callback)
+    None => callback(Err(problem(NotFound, "no saved network named {name}")))
+  end
+end
+
+fn disconnect_now(dev: string, callback: fn(Result[(), Problem]) -> ())
+  begin_key(dev)
+  let mine = open_call(dev, false, false, "", callback)
+  let what = if is_wifi(dev) then "Wi-Fi" else text_prop(dev_at(dev), "Interface") end
+  dbus.call(dev_at(dev), "Disconnect", [], fn(res) answered_call(res, mine, what) end)
+end
+
+--- Disconnects the first Wi-Fi adapter. Our own disconnect is no problem.
+pub fn disconnect(callback: fn(Result[(), Problem]) -> ()): ()
+  match wifi_or()
+    Ok(dev) => disconnect_now(dev, callback)
+    Err(p) => callback(Err(p))
+  end
+  flush_ending()
+end
+
+--- Disconnects an adapter (a Wi-Fi or a wired one, by its id).
+pub fn disconnect_on(adapter: string, callback: fn(Result[(), Problem]) -> ()): ()
+  match adapter_or(adapter)
+    Ok(dev) => disconnect_now(dev, callback)
+    Err(p) => callback(Err(p))
+  end
+  flush_ending()
+end
+
+--- Asks for a new scan on the first Wi-Fi adapter; a refusal (too early, say) is ignored, and nothing is sent without one.
+pub fn scan(): ()
+  match wifi_or()
+    Ok(dev) => scan_now(dev)
+    Err(_) => ()
+  end
+end
+
+--- Asks for a new scan on a Wi-Fi adapter (its id); nothing is sent for another adapter.
+pub fn scan_on(adapter: string): ()
+  match wifi_at_or(adapter)
+    Ok(dev) => scan_now(dev)
+    Err(_) => ()
+  end
+end
+
+fn scan_now(dev: string)
+  dbus.call(wifi_at(dev), "RequestScan", [dbus.Dict("s", "v", [])], fn(res) scanned(res) end)
+end
+
+--- Switches Wi-Fi on or off. The open actions of the Wi-Fi adapters end; the callback runs once.
+pub fn set_wifi(on: bool, callback: fn(Result[(), Problem]) -> ()): ()
+  if not available() then
+    callback(Err(missing()))
+  else
+    begin_wifi()
+    let mine = open_call("", false, false, "", callback)
+    dbus.call(nm_props(), "Set", [dbus.Str("org.freedesktop.NetworkManager"), dbus.Str("WirelessEnabled"), dbus.Variant(dbus.Bool(on))],
+      fn(res) answered_call(res, mine, "Wi-Fi") end)
+  end
+  flush_ending()
+end
+
+fn named_paths(name: string): [string]
+  array.map(array.filter(saved, fn(s) s.kind == "wifi" and s.name == name end), fn(s) s.path end)
+end
+
+fn delete_from(paths: [string], i: int, mine: int)
+  dbus.call(conn_at(paths[i]), "Delete", [], fn(res) deleted(res, paths, i, mine) end)
+end
+
+fn deleted(res: Result[[dbus.Value], dbus.Error], paths: [string], i: int, mine: int)
+  match res
+    Ok(_) => if call_open(mine) and i + 1 < len(paths) then delete_from(paths, i + 1, mine) else answer_call(mine, Ok(())) end
+    Err(e) => answer_call(mine, Err(refusal(e, "forget")))
+  end
+end
+
+--- Forgets a Wi-Fi network: every saved connection of that name is deleted. An open join of that name ends. Without a saved
+--- connection of the name it is `NotFound`, without a call.
+pub fn forget(name: string, callback: fn(Result[(), Problem]) -> ()): ()
+  if not available() then
+    callback(Err(missing()))
+  else
+    begin_named(name)
+    let paths = named_paths(name)
+    if len(paths) == 0 then
+      callback(Err(problem(NotFound, "no saved network named {name}")))
+    else
+      let mine = open_call("", false, false, name, callback)
+      delete_from(paths, 0, mine)
+    end
+  end
+  flush_ending()
+end
+
+fn saved_name(id: string): string
+  match array.find(saved, fn(s) s.path == id end)
+    Some(s) => s.name
+    None => ""
+  end
+end
+
+fn known_vpn(id: string): bool
+  array.any(saved, fn(s) s.path == id and s.kind == "vpn" end)
+end
+
+fn deactivate_vpn(id: string, callback: fn(Result[(), Problem]) -> ())
+  match active_of(id)
+    Some(a) => deactivate_now(id, a, callback)
+    None => callback(Ok(()))
+  end
+end
+
+fn deactivate_now(id: string, a: string, callback: fn(Result[(), Problem]) -> ())
+  let mine = open_call(id, true, false, saved_name(id), callback)
+  dbus.call(nm(), "DeactivateConnection", [dbus.Path(a)], fn(res) answered_call(res, mine, "VPN") end)
+end
+
+--- Switches a saved VPN on or off by its settings path; the callback runs once. A VPN that is not saved is `NotFound`.
+pub fn set_vpn(id: string, on: bool, callback: fn(Result[(), Problem]) -> ()): ()
+  if not available() then
+    callback(Err(missing()))
+  elseif not known_vpn(id) then
+    callback(Err(problem(NotFound, "no saved VPN with this id")))
+  else
+    begin_key(id)
+    if on then activate(id, "/", id, saved_name(id), true, callback) else deactivate_vpn(id, callback) end
+  end
+  flush_ending()
+end
+
+--- The problem of the last action that failed after NetworkManager had accepted it, until the next action on its adapter or VPN.
+pub fn issue(): Option[Issue]
+  option.map(held, fn(h) h.issue end)
+end
+
+--- The network that the join of an adapter (its id) is making, from its call to its end (connected, failed or cancelled).
+pub fn joining_on(adapter: string): Option[string]
+  match array.find(calls, fn(c) c.joining and c.owner == adapter end)
+    Some(c) => Some(c.subject)
+    None => option.map(array.find(works, fn(w) w.joining and w.owner == adapter end), fn(w) w.subject end)
+  end
+end
+
+--- The network that the join of the first Wi-Fi adapter is making.
+pub fn joining(): Option[string]
+  match wifi_device()
+    Some(dev) => joining_on(dev)
+    None => None
+  end
+end
+
+--- The step of a device's state for a work: a join reads it with its password and its `seen` flag, a connection by the device alone.
+fn device_step_for(w: Work, code: int, reason: int): Step
+  if w.hotspot then
+    spot_step(code, reason, w.seen)
+  elseif w.fresh == "" then
+    device_step(code, reason)
+  elseif w.hidden or w.login then
+    secured_step(code, reason, w)
+  else
+    join_step(code, reason, w.password, w.seen)
+  end
+end
+
+fn arg_int(args: [dbus.Value], i: int): int
+  if i < len(args) then option.unwrap_or(dbus.as_int(args[i]), -1) else -1 end
+end
+
+fn with_seen(w: Work, seen: bool): Work
+  { owner = w.owner, token = w.token, subject = w.subject, vpn = w.vpn, joining = w.joining, active = w.active, device = w.device,
+    fresh = w.fresh, password = w.password, seen = seen, hidden = w.hidden, login = w.login, hotspot = w.hotspot }
+end
+
+fn replace_work(w: Work)
+  works = array.map(works, fn(x) if x.owner == w.owner then w else x end end)
+end
+
+fn drop_work(owner: string)
+  works = array.filter(works, fn(w) w.owner != owner end)
+end
+
+--- The end of an action that is not kept: a join that is not connected is undone.
+fn finished(w: Work)
+  discard(w.fresh)
+  drop_work(w.owner)
+end
+
+fn kept(w: Work)
+  drop_work(w.owner)
+end
+
+fn failed(w: Work, p: Problem)
+  discard(w.fresh)
+  drop_work(w.owner)
+  let adapter = if w.vpn then "" else w.owner end
+  held = Some({owner = w.owner, vpn = w.vpn, issue = {subject = w.subject, adapter = adapter, problem = p}})
+end
+
+fn settle(w: Work, step: Step)
+  match step
+    Ignore => ()
+    Done => finished(w)
+    Up => kept(w)
+    Failed(text) => failed(w, problem(Refused, text))
+    WrongPassword(text) => failed(w, problem(Password, text))
+    NotHere(text) => failed(w, problem(NotFound, text))
+  end
+end
+
+fn device_settled(w: Work, code: int, reason: int)
+  let seen = w.seen or (code >= 40 and code <= 100)
+  let now = with_seen(w, seen)
+  replace_work(now)
+  settle(now, device_step_for(now, code, reason))
+end
+
+--- Settles the Wi-Fi actions by their device's states (a VPN has no device). The device of one work is its adapter.
+fn device_changed(path: string, args: [dbus.Value])
+  match array.find(works, fn(w) not w.vpn and w.device == path end)
+    Some(w) => device_settled(w, arg_int(args, 0), arg_int(args, 2))
+    None => ()
+  end
+end
+
+--- Settles a VPN action by its active connection's states.
+fn active_changed(path: string, args: [dbus.Value])
+  match array.find(works, fn(w) w.vpn and w.active == path end)
+    Some(w) => settle(w, active_step(arg_int(args, 0), arg_int(args, 1)))
+    None => ()
+  end
+end
+
+--- A call that was open when NetworkManager left the bus gets `Missing` once; the works and the issue go with it.
+fn fail_calls(cs: [Call], i: int)
+  if i < len(cs) then
+    let cb = cs[i].callback
+    cb(Err(missing()))
+    fail_calls(cs, i + 1)
+  end
+end
+
+fn nm_gone()
+  works = []
+  agent_gone()
+  held = None
+  let pending = calls
+  calls = []
+  fail_calls(pending, 0)
+end
+
+-- The saved connections: they are read when NetworkManager says so, and each one's settings once per change.
+
+fn known_path(p: string): bool
+  array.any(saved, fn(s) s.path == p end)
+end
+
+fn text_at(v: Option[dbus.Value], field: string): string
+  match v
+    Some(x) => option.unwrap_or(option.and_then(dbus.get(x, field), dbus.as_string), "")
+    None => ""
+  end
+end
+
+fn int_at(v: Option[dbus.Value], field: string): int
+  match v
+    Some(x) => option.unwrap_or(option.and_then(dbus.get(x, field), dbus.as_int), 0)
+    None => 0
+  end
+end
+
+fn bytes_text_at(v: Option[dbus.Value], field: string): Option[string]
+  match v
+    Some(x) => option.and_then(option.and_then(dbus.get(x, field), dbus.as_bytes), dbus.text_of)
+    None => None
+  end
+end
+
+--- A saved connection from its settings: the Wi-Fi name is the SSID, the VPN name is the id; other types are kind "".
+fn parse_settings(path: string, value: dbus.Value): Saved
+  let conn = dbus.get(value, "connection")
+  let kind = text_at(conn, "type")
+  let stamp = int_at(conn, "timestamp")
+  if kind == "802-11-wireless" then
+    let ssid = option.unwrap_or(bytes_text_at(dbus.get(value, "802-11-wireless"), "ssid"), "")
+    let mode = text_at(dbus.get(value, "802-11-wireless"), "mode")
+    if mode == "ap" then
+      -- Only our own hotspot (by its uuid, not its id: a renamed one stays ours, a copy is not) is a hotspot of this package;
+      -- another access point is not a known network either.
+      if text_at(conn, "uuid") == spot_uuid() then
+        {path = path, kind = "hotspot", name = ssid, id = text_at(conn, "id"), stamp = stamp, iface = text_at(conn, "interface-name"),
+          band = text_at(dbus.get(value, "802-11-wireless"), "band")}
+      else
+        no_saved(path)
+      end
+    elseif ssid == "" then
+      no_saved(path)
+    else
+      {path = path, kind = "wifi", name = ssid, id = text_at(conn, "id"), stamp = stamp, iface = "", band = ""}
+    end
+  elseif kind == "vpn" or kind == "wireguard" then
+    {path = path, kind = "vpn", name = text_at(conn, "id"), id = text_at(conn, "id"), stamp = stamp, iface = "", band = ""}
+  elseif kind == "802-3-ethernet" then
+    {path = path, kind = "cable", name = text_at(conn, "id"), id = text_at(conn, "id"), stamp = stamp, iface = "", band = ""}
+  else
+    no_saved(path)
+  end
+end
+
+--- A saved connection that is not one this package knows: its kind is "".
+fn no_saved(path: string): Saved
+  { path = path, kind = "", name = "", id = "", stamp = 0, iface = "", band = "" }
+end
+
+fn store_settings(path: string, value: dbus.Value)
+  if known_path(path) then
+    let s = parse_settings(path, value)
+    saved = array.map(saved, fn(x) if x.path == path then s else x end end)
+  end
+end
+
+fn settings_answered(res: Result[[dbus.Value], dbus.Error], path: string)
+  match res
+    Ok(values) => if len(values) > 0 then store_settings(path, values[0]) end
+    Err(_) => ()
+  end
+end
+
+fn fetch(path: string)
+  dbus.call(conn_at(path), "GetSettings", [], fn(res) settings_answered(res, path) end)
+end
+
+fn add_missing(paths: [string], i: int)
+  if i < len(paths) then
+    if not known_path(paths[i]) then
+      saved = array.concat(saved, [no_saved(paths[i])])
+      fetch(paths[i])
+    end
+    add_missing(paths, i + 1)
+  end
+end
+
+--- The saved connections, as NetworkManager lists them. Without NetworkManager nothing is kept: no saved connection.
+fn refresh_saved(paths: [string])
+  if not present() then
+    saved = []
+    nm_gone()
+  else
+    saved = array.filter(saved, fn(s) array.contains(paths, s.path) end)
+    add_missing(paths, 0)
+  end
+end
+
+fn saved_paths(): [string]
+  paths_of(settings_at(), "Connections")
+end
+
+--- A saved connection's settings changed: read them again.
+fn updated(sig: dbus.Signal)
+  if known_path(sig.path) then fetch(sig.path) end
+end
+
+--- NetworkManager left the bus (or came back): when it left, its saved connections go and the open calls end with `Missing`.
+--- The notes go here and not in `nm_gone`: after a reload NetworkManager is unread for a moment, which is not a leaving.
+fn presence_changed(up: bool)
+  if not up then
+    saved = []
+    -- NetworkManager numbers its paths anew when it comes back: a kept note could change another connection.
+    notes = []
+    trial_gone()
+    nm_gone()
+  end
+  if up then want_agent() end
+  spot_presence(up)
+end
+
+--- The bus gives NetworkManager's name to another owner. A quick restart can fall between two looks at `present`, which then
+--- shows no change; the signal comes always. What both see is done twice, which changes nothing.
+fn owner_changed(args: [dbus.Value])
+  if len(args) == 3 and arg_text(args, 0) == "org.freedesktop.NetworkManager" then
+    if arg_text(args, 1) != "" then presence_changed(false) end
+    if arg_text(args, 2) != "" and present() then
+      refresh_saved(saved_paths())
+      want_agent()
+    end
+  end
+end
+
+--- Follows NetworkManager: the saved connections (the list of the source, also at the start) and their updates. Call it once in
+--- `main`; a reload runs it again, and it sets its handlers and reads again. Before it nothing is read.
+pub fn start(): ()
+  started = true
+  -- The agent: every call that is still open is answered once with `UserCanceled` (after a reload of an edited source the runtime
+  -- has answered them already, and their callbacks are not kept); the handler is forgotten, and the old registration is undone.
+  -- `on_question` registers again. The notes are due by one rule, followed by `shell.on_change` and checked once here.
+  end_all(denied("UserCanceled"))
+  handler = 0
+  drop_agent()
+  notes = array.map(notes, unsent_of)
+  shell.on_change(note_inputs, check_notes)
+  check_notes(note_inputs())
+  -- A reload keeps the state without its callbacks: the open joins are undone here, and the open calls are dropped without
+  -- their callbacks, which belong to the old program.
+  undo_where(fn(w) true end)
+  calls = []
+  ending = []
+  dbus.on_signal({bus = dbus.System, service = "org.freedesktop.NetworkManager", path = "", interface = "org.freedesktop.NetworkManager.Settings.Connection", name = "Updated"},
+    fn(sig) updated(sig) end)
+  dbus.on_signal({bus = dbus.System, service = "org.freedesktop.NetworkManager", path = "", interface = "org.freedesktop.NetworkManager.Device", name = "StateChanged"},
+    fn(sig) device_changed(sig.path, sig.args) end)
+  dbus.on_signal({bus = dbus.System, service = "org.freedesktop.NetworkManager", path = "", interface = "org.freedesktop.NetworkManager.Connection.Active", name = "StateChanged"},
+    fn(sig) active_changed(sig.path, sig.args) end)
+  -- `on_change` tells only the changes after its registration, so the list is read once first (as `power.kl` does).
+  refresh_saved(saved_paths())
+  shell.on_change(saved_paths, refresh_saved)
+  -- The list of saved connections does not change when NetworkManager leaves with none saved, so its presence is watched too.
+  shell.on_change(present, presence_changed)
+  dbus.on_signal({bus = dbus.System, service = "org.freedesktop.DBus", path = "/org/freedesktop/DBus", interface = "org.freedesktop.DBus",
+    name = "NameOwnerChanged"}, fn(sig) owner_changed(sig.args) end)
+  trial_started()
+  spot_started()
+end
+
+fn shown_text(v: Option[dbus.Value]): string
+  match v
+    Some(dbus.Str(x)) => x
+    Some(dbus.UInt32(n)) => "{n}"
+    Some(other) => "other"
+    None => "none"
+  end
+end
+
+fn setting_text(s: dbus.Value, setting: string, name: string): string
+  match dbus.get(s, setting)
+    Some(inner) => shown_text(dbus.get(inner, name))
+    None => "none"
+  end
+end
+
+fn data_text(s: dbus.Value, name: string): string
+  match dbus.get(s, "vpn")
+    Some(inner) => match dbus.get(inner, "data")
+      Some(d) => shown_text(dbus.get(d, name))
+      None => "none"
+    end
+    None => "none"
+  end
+end
+
+-- The questions of NetworkManager's secret agent (ADR 0122): the rules that turn a request into a question.
+
+--- The kind of a question: a Wi-Fi password, the secret of an enterprise network, or a VPN's secret.
+pub enum QuestionKind
+  WifiSecret
+  EnterpriseSecret
+  VpnSecret
+end
+
+--- A field of a question: the key that NetworkManager names (`psk`, `password`, or a VPN's name), and its label on the dialog.
+pub type Field = {name: string, label: string}
+
+--- A question that the program answers or refuses: its id, its kind, its subject (the network's name or the VPN's name), its
+--- fields, the server's message (`""` for none), `again` (the last secret was wrong) and `saves` (NetworkManager stores the
+--- secrets of this connection now, as the start value of the choice).
+pub type Question = {id: int, kind: QuestionKind, subject: string, fields: [Field], message: string, again: bool, saves: bool}
+
+--- The choice for a secret: NetworkManager stores it (`Save`), or it is asked every time (`AskEachTime`).
+pub enum Keep
+  Save
+  AskEachTime
+end
+
+--- The kind of a question of a setting; none for a setting that this package does not ask about.
+fn question_kind(setting: string): Option[QuestionKind]
+  if setting == "802-11-wireless-security" then
+    Some(WifiSecret)
+  elseif setting == "802-1x" then
+    Some(EnterpriseSecret)
+  elseif setting == "vpn" then
+    Some(VpnSecret)
+  else
+    None
+  end
+end
+
+--- Whether a secret of this setting and key is one this package answers: `psk` of WPA-PSK or SAE; `password` and
+--- `private-key-password` of 802-1x, where `mgmt` is the EAP method and LEAP is not answered; any key of a VPN. WEP and the
+--- other keys are not answered.
+fn known_key(setting: string, mgmt: string, field: string): bool
+  if setting == "802-11-wireless-security" then
+    (mgmt == "wpa-psk" or mgmt == "sae") and field == "psk"
+  elseif setting == "802-1x" then
+    mgmt != "leap" and (field == "password" or field == "private-key-password")
+  elseif setting == "vpn" then
+    true
+  else
+    false
+  end
+end
+
+--- Whether `s` begins with `prefix`.
+fn starts_with(s: string, prefix: string): bool
+  match str.find(s, prefix)
+    Some(i) => i == 0
+    None => false
+  end
+end
+
+--- The key that a question asks for when the hints name none: `psk` for Wi-Fi, the private key's password for a certificate
+--- (`tls`), else `password`.
+fn default_key(setting: string, tls: bool): string
+  if setting == "802-11-wireless-security" then
+    "psk"
+  elseif tls then
+    "private-key-password"
+  else
+    "password"
+  end
+end
+
+--- The VPN names that a question asks for without hints: those whose flag lacks bit 4 (not required); `password` when none.
+fn vpn_names(data: [(string, int)]): [string]
+  let asked = array.filter(data, fn(p) let (_, f) = p not has_bit(f, 4) end)
+  if len(asked) == 0 then
+    ["password"]
+  else
+    array.map(asked, fn(p) let (n, _) = p n end)
+  end
+end
+
+--- The keys that a question asks for: the hints that are not `x-` hints, else the key of the setting (for a VPN its
+--- `data`, see `vpn_names`).
+fn names_of(setting: string, tls: bool, hints: [string], data: [(string, int)]): [string]
+  let keys = array.filter(hints, fn(h) not starts_with(h, "x-") end)
+  if len(keys) > 0 then
+    keys
+  elseif setting == "vpn" then
+    vpn_names(data)
+  else
+    [default_key(setting, tls)]
+  end
+end
+
+--- The fields of a question, with their labels. `data` holds each VPN name with its flag (without `-flags`).
+fn fields_of(setting: string, tls: bool, hints: [string], data: [(string, int)]): [Field]
+  array.map(names_of(setting, tls, hints, data), fn(n) let l = secret_label(n) {name = n, label = l} end)
+end
+
+--- The message of the server: the rest of the `x-vpn-message:` hint, or `""` when there is none.
+fn message_of(hints: [string]): string
+  let prefix = "x-vpn-message:"
+  match array.find(hints, fn(h) starts_with(h, prefix) end)
+    Some(h) => array.fold(array.drop(str.chars(h), str.len(prefix)), "", fn(acc, c) "{acc}{c}" end)
+    None => ""
+  end
+end
+
+--- Whether the last secret was wrong: flag 2 of the request.
+fn again_of(flags: int): bool
+  has_bit(flags, 2)
+end
+
+--- Whether NetworkManager stores the secrets of the connection now: every wanted secret has flag 0.
+fn saves_of(flags: [int]): bool
+  array.all(flags, fn(f) f == 0 end)
+end
+
+--- A flag of NetworkManager as text (a decimal number); none or a text that is no number is 0.
+fn flag_of_text(text: string): int
+  match str.parse_int(text)
+    Some(n) => n
+    None => 0
+  end
+end
+
+--- Why a value of a secret is not sent, before the call: a WPA-PSK or SAE key by the rules of `password_problem`; any other
+--- secret must not be empty.
+fn value_problem(setting: string, mgmt: string, field: string, value: string): Option[Problem]
+  if setting == "802-11-wireless-security" then
+    if mgmt == "sae" then password_problem(Sae, value) else password_problem(Psk, value) end
+  elseif value == "" then
+    Some(problem(Password, "the secret is missing"))
+  else
+    None
+  end
+end
+
+--- Whether an entry of a dict has this string key.
+fn entry_is(e: (dbus.Value, dbus.Value), k: string): bool
+  let (ek, _) = e
+  match dbus.unwrap(ek)
+    dbus.Str(s) => s == k
+    other => false
+  end
+end
+
+fn entry_value(e: (dbus.Value, dbus.Value)): dbus.Value
+  let (_, ev) = e
+  ev
+end
+
+fn replaced(e: (dbus.Value, dbus.Value), v: dbus.Value): (dbus.Value, dbus.Value)
+  let (ek, _) = e
+  (ek, v)
+end
+
+--- A flag as NetworkManager writes it: a UInt32 in a setting (`a{sv}`), text in the VPN's `data` (`a{ss}`).
+fn flag_value(plain: bool, flag: int): dbus.Value
+  if plain then dbus.Variant(dbus.UInt32(flag)) else dbus.Str("{flag}") end
+end
+
+--- The entries with the flag `<name>-flags` set to `flag`: replaced where it is, added at the end where it is missing.
+fn set_flag(entries: [(dbus.Value, dbus.Value)], name: string, plain: bool, flag: int): [(dbus.Value, dbus.Value)]
+  let k = "{name}-flags"
+  if array.any(entries, fn(e) entry_is(e, k) end) then
+    array.map(entries, fn(e) if entry_is(e, k) then replaced(e, flag_value(plain, flag)) else e end end)
+  else
+    array.concat(entries, [(dbus.Str(k), flag_value(plain, flag))])
+  end
+end
+
+fn set_flags(entries: [(dbus.Value, dbus.Value)], names: [string], plain: bool, flag: int): [(dbus.Value, dbus.Value)]
+  array.fold(names, entries, fn(acc, n) set_flag(acc, n, plain, flag) end)
+end
+
+--- The `data` of a VPN (its value is a variant of `a{ss}`) with the flags changed.
+fn data_changed(v: dbus.Value, names: [string], flag: int): dbus.Value
+  match dbus.unwrap(v)
+    dbus.Dict(kt, vt, es) => dbus.Variant(dbus.Dict(kt, vt, set_flags(es, names, false, flag)))
+    other => v
+  end
+end
+
+fn vpn_entries(es: [(dbus.Value, dbus.Value)], names: [string], flag: int): [(dbus.Value, dbus.Value)]
+  array.map(es, fn(e) if entry_is(e, "data") then replaced(e, data_changed(entry_value(e), names, flag)) else e end end)
+end
+
+--- The dict of one setting (`a{sv}`) with the flags changed: a VPN's flags are in its `data`.
+fn setting_changed(v: dbus.Value, setting: string, names: [string], flag: int): dbus.Value
+  match dbus.unwrap(v)
+    dbus.Dict(kt, vt, es) => if setting == "vpn" then dbus.Dict(kt, vt, vpn_entries(es, names, flag)) else dbus.Dict(kt, vt, set_flags(es, names, true, flag)) end
+    other => v
+  end
+end
+
+--- The settings of a connection (`a{sa{sv}}`, as `GetSettings` gives them, without secrets) with only the flags of the named
+--- secrets of one setting changed. Every other value stays as it is; the settings are not changed.
+fn keep_flags(settings: dbus.Value, setting: string, names: [string], flag: int): dbus.Value
+  match dbus.unwrap(settings)
+    dbus.Dict(kt, vt, es) => dbus.Dict(kt, vt, array.map(es, fn(e) if entry_is(e, setting) then replaced(e, setting_changed(entry_value(e), setting, names, flag)) else e end end))
+    other => settings
+  end
+end
+
+-- The secret agent (ADR 0122): NetworkManager asks it for a secret, the program answers or refuses. A question is a `Question`
+-- (no value in it); the answer callbacks of NetworkManager's calls are kept apart, in `replies`.
+
+--- A question that is open or waits, with what the answer needs: its connection's path and setting, and its key management
+--- (`mgmt`: the WPA key management, or `leap` for a LEAP network, else "").
+type Asked = {q: Question, path: string, setting: string, mgmt: string, flags: [int]}
+
+--- The callback that answers NetworkManager's call of a question `id`.
+type Asking = {id: int, answer: fn(Result[[dbus.Value], dbus.Error]) -> ()}
+
+state asked: [Asked] = []
+state replies: [Asking] = []
+-- The number of the handler that gets the questions, 0 without one. The function itself is kept by `shell.on_change`, not in a
+-- state: a state that holds a function makes every reload of the shell wait for the compiler (ADR 0110, point 2).
+state handler: int = 0
+state handler_seq: int = 0
+state open_id: int = 0
+state agent_reg: int = 0
+state agent_owner: string = ""
+state ask_seq: int = 0
+state reg_id: int = 0
+state retried: bool = false
+
+fn agent_path(): string
+  "/org/freedesktop/NetworkManager/SecretAgent"
+end
+
+fn agent_manager(): dbus.Target
+  { bus = dbus.System, service = "org.freedesktop.NetworkManager", path = "/org/freedesktop/NetworkManager/AgentManager",
+    interface = "org.freedesktop.NetworkManager.AgentManager" }
+end
+
+fn bus_owner(): dbus.Target
+  { bus = dbus.System, service = "org.freedesktop.DBus", path = "/org/freedesktop/DBus", interface = "org.freedesktop.DBus" }
+end
+
+--- The error of a refusal of the agent: `PermissionDenied`, `NoSecrets`, `UserCanceled`, `AgentCanceled`.
+fn denied(what: string): Result[[dbus.Value], dbus.Error]
+  Err({name = "org.freedesktop.NetworkManager.SecretAgent.{what}", message = ""})
+end
+
+fn agent_interface(): dbus.Interface
+  { name = "org.freedesktop.NetworkManager.SecretAgent", methods = [
+    {name = "CancelGetSecrets", takes = [("connection_path", "o"), ("setting_name", "s")], gives = [], handle = cancel_secrets},
+    {name = "SaveSecrets", takes = [("connection", "a\{sa\{sv}}"), ("connection_path", "o")], gives = [], handle = keep_nothing},
+    {name = "DeleteSecrets", takes = [("connection", "a\{sa\{sv}}"), ("connection_path", "o")], gives = [], handle = keep_nothing}],
+    properties = [], signals = [] }
+end
+
+fn agent_later(): [dbus.LaterMethod]
+  [{name = "GetSecrets", takes = [("connection", "a\{sa\{sv}}"), ("connection_path", "o"), ("setting_name", "s"), ("hints", "as"),
+    ("flags", "u")], gives = [("secrets", "a\{sa\{sv}}")], handle = get_secrets}]
+end
+
+--- Saving and deleting are done by NetworkManager's store, not by this program: the answer is empty.
+fn keep_nothing(c: dbus.Call): Result[[dbus.Value], dbus.Error]
+  Ok([])
+end
+
+--- The text of argument `i`, or "" when it is not text.
+fn arg_text(args: [dbus.Value], i: int): string
+  option.unwrap_or(dbus.as_string(args[i]), "")
+end
+
+--- The subject of a connection: the VPN's id, the SSID of a Wi-Fi, or the id of a connection without an SSID (802.1x by cable).
+fn subject_of(conn: dbus.Value, setting: string): string
+  if setting == "vpn" then
+    text_at(dbus.get(conn, "connection"), "id")
+  else
+    let ssid = option.unwrap_or(bytes_text_at(dbus.get(conn, "802-11-wireless"), "ssid"), "")
+    if ssid == "" then text_at(dbus.get(conn, "connection"), "id") else ssid end
+  end
+end
+
+--- The key management of a connection's Wi-Fi: `leap` for a LEAP network, else the key management of its security setting.
+fn mgmt_of(conn: dbus.Value, setting: string): string
+  if setting == "802-1x" then
+    if array.contains(eap_of(conn), "leap") then "leap" else "" end
+  else
+    text_at(dbus.get(conn, "802-11-wireless-security"), "key-mgmt")
+  end
+end
+
+--- The EAP methods of a connection's 802-1x setting.
+fn eap_of(conn: dbus.Value): [string]
+  match dbus.get(conn, "802-1x")
+    Some(v) => match dbus.get(v, "eap")
+      Some(list) => option.unwrap_or(dbus.as_list(list, dbus.as_string), [])
+      None => []
+    end
+    None => []
+  end
+end
+
+fn has_handler(): bool
+  handler != 0
+end
+
+--- The text of the first `len` characters of `s`.
+fn head_of(s: string, len_kept: int): string
+  array.fold(array.take(str.chars(s), len_kept), "", fn(acc, c) "{acc}{c}" end)
+end
+
+--- The last `n` characters of `s`.
+fn tail_of(s: string, n: int): string
+  array.fold(array.drop(str.chars(s), str.len(s) - n), "", fn(acc, c) "{acc}{c}" end)
+end
+
+fn ends_with(s: string, suffix: string): bool
+  let n = str.len(suffix)
+  str.len(s) >= n and tail_of(s, n) == suffix
+end
+
+--- The flag of a VPN's entry or of a setting's `<name>-flags` (0 when missing).
+fn flag_for(conn: dbus.Value, setting: string, name: string): int
+  let flag_key = "{name}-flags"
+  if setting == "vpn" then
+    flag_of_text(data_text(conn, flag_key))
+  else
+    flag_of_text(setting_text(conn, setting, flag_key))
+  end
+end
+
+--- The VPN's data entries ending in `-flags`, as (name, flag). A VPN only has them.
+fn flag_pair(acc: [(string, int)], e: (dbus.Value, dbus.Value)): [(string, int)]
+  let (k, v) = e
+  match dbus.unwrap(k)
+    dbus.Str(s) => if ends_with(s, "-flags") then array.concat(acc, [(head_of(s, str.len(s) - 6), flag_of_text(option.unwrap_or(dbus.as_string(v), "")))]) else acc end
+    other => acc
+  end
+end
+
+fn data_pairs(conn: dbus.Value): [(string, int)]
+  match dbus.get(conn, "vpn")
+    Some(inner) => match dbus.get(inner, "data")
+      Some(d) => match dbus.unwrap(d)
+        dbus.Dict(_, _, es) => array.fold(es, [], fn(acc, e) flag_pair(acc, e) end)
+        other => []
+      end
+      None => []
+    end
+    None => []
+  end
+end
+
+fn arg_strings(args: [dbus.Value], i: int): [string]
+  option.unwrap_or(dbus.as_list(args[i], dbus.as_string), [])
+end
+
+--- The question of a request, or None when this package does not answer it: a setting it does not ask about, a key it does not
+--- know, or a join of this package that makes the network (its own password line answers that).
+fn asked_of(conn: dbus.Value, path: string, setting: string, hints: [string], flags: int, id: int): Option[Asked]
+  let kind = question_kind(setting)
+  let subject = subject_of(conn, setting)
+  let mgmt = mgmt_of(conn, setting)
+  let tls = array.contains(eap_of(conn), "tls")
+  let fields = fields_of(setting, tls, hints, data_pairs(conn))
+  let wanted = array.all(fields, fn(f) known_key(setting, mgmt, f.name) end)
+  let flag_list = array.map(fields, fn(f) flag_for(conn, setting, f.name) end)
+  match kind
+    Some(k) => if wanted and not (setting != "vpn" and join_makes(subject)) then
+      Some({q = {id = id, kind = k, subject = subject, fields = fields, message = message_of(hints), again = again_of(flags),
+        saves = saves_of(flag_list)}, path = path, setting = setting, mgmt = mgmt, flags = flag_list})
+    else
+      None
+    end
+    None => None
+  end
+end
+
+fn get_secrets(c: dbus.Call, reply: fn(Result[[dbus.Value], dbus.Error]) -> ())
+  if c.sender != agent_owner or agent_owner == "" then
+    reply(denied("PermissionDenied"))
+  elseif not has_handler() or not dialog_allowed(arg_int(c.args, 4)) then
+    reply(denied("NoSecrets"))
+  else
+    ask_seq = ask_seq + 1
+    let id = ask_seq
+    let found = asked_of(c.args[0], arg_text(c.args, 1), arg_text(c.args, 2), arg_strings(c.args, 3), arg_int(c.args, 4), id)
+    match found
+      Some(a) => enqueue(a, reply)
+      None => reply(denied("NoSecrets"))
+    end
+  end
+end
+
+--- A question of the same connection and setting that is open or waits is cancelled: its call gets `AgentCanceled`, and the new
+--- one takes its place at the end.
+fn enqueue(a: Asked, reply: fn(Result[[dbus.Value], dbus.Error]) -> ())
+  cancel_same(a.path, a.setting)
+  replies = array.concat(replies, [{id = a.q.id, answer = reply}])
+  asked = array.concat(asked, [a])
+  time.after(115s, fn() end_question(a.q.id, denied("NoSecrets")) end)
+  open_next()
+end
+
+fn cancel_same(path: string, setting: string)
+  match array.find(asked, fn(x) x.path == path and x.setting == setting end)
+    Some(old) => end_question(old.q.id, denied("AgentCanceled"))
+    None => ()
+  end
+end
+
+--- The answer of NetworkManager's `CancelGetSecrets`: the open call of that connection and setting gets `AgentCanceled`.
+fn cancel_secrets(c: dbus.Call): Result[[dbus.Value], dbus.Error]
+  let path = arg_text(c.args, 0)
+  let setting = arg_text(c.args, 1)
+  match array.find(asked, fn(x) x.path == path and x.setting == setting end)
+    Some(a) => end_question(a.q.id, denied("AgentCanceled"))
+    None => ()
+  end
+  Ok([])
+end
+
+--- Ends the call of question `id` with `res` (once), and opens the next waiting question.
+fn end_question(id: int, res: Result[[dbus.Value], dbus.Error])
+  match array.find(replies, fn(r) r.id == id end)
+    Some(r) => reply_and_open(r, res)
+    None => ()
+  end
+end
+
+fn reply_and_open(r: Asking, res: Result[[dbus.Value], dbus.Error])
+  take_out(r)
+  send_reply(r, res)
+  open_next()
+end
+
+--- Removes a question from the queue: it is no longer open, nor waiting.
+fn take_out(r: Asking)
+  replies = array.filter(replies, fn(x) x.id != r.id end)
+  asked = array.filter(asked, fn(x) x.q.id != r.id end)
+  if open_id == r.id then open_id = 0 end
+end
+
+fn send_reply(r: Asking, res: Result[[dbus.Value], dbus.Error])
+  let send = r.answer
+  send(res)
+end
+
+--- Ends every open and waiting question with `res`. The lists are emptied first, so no next question is shown in between.
+fn end_all(res: Result[[dbus.Value], dbus.Error])
+  let rs = replies
+  replies = []
+  asked = []
+  open_id = 0
+  reply_each(rs, res, 0)
+end
+
+fn reply_each(rs: [Asking], res: Result[[dbus.Value], dbus.Error], i: int)
+  if i < len(rs) then
+    send_reply(rs[i], res)
+    reply_each(rs, res, i + 1)
+  end
+end
+
+--- Shows the first waiting question to the handler, once: the open one is the first of `asked`.
+fn open_next()
+  if len(asked) > 0 and asked[0].q.id != open_id then
+    open_id = asked[0].q.id
+  end
+end
+
+--- Gives the open question to the handler `f`.
+fn give(f: fn(Question) -> ())
+  match question()
+    Some(q) => f(q)
+    None => ()
+  end
+end
+
+--- The secret of a question as NetworkManager takes it: `{setting: {name: value}}`, or `{vpn: {secrets: {name: value}}}` for a VPN.
+fn plain_pair(p: (Field, string)): (dbus.Value, dbus.Value)
+  let (f, v) = p
+  (dbus.Str(f.name), dbus.Variant(dbus.Str(v)))
+end
+
+fn vpn_pair(p: (Field, string)): (dbus.Value, dbus.Value)
+  let (f, v) = p
+  (dbus.Str(f.name), dbus.Str(v))
+end
+
+fn secrets_of(a: Asked, values: [string]): dbus.Value
+  let pairs = array.zip(a.q.fields, values)
+  if a.setting == "vpn" then
+    dbus.Dict("s", "a\{sv}", [(dbus.Str("vpn"), dbus.Dict("s", "v",
+      [(dbus.Str("secrets"), dbus.Variant(dbus.Dict("s", "s", array.map(pairs, vpn_pair))))]))])
+  else
+    dbus.Dict("s", "a\{sv}", [(dbus.Str(a.setting), dbus.Dict("s", "v", array.map(pairs, plain_pair)))])
+  end
+end
+
+fn pair_problem(a: Asked, p: (Field, string)): Option[Problem]
+  let (f, v) = p
+  value_problem(a.setting, a.mgmt, f.name, v)
+end
+
+fn first_of(acc: Option[Problem], next: Option[Problem]): Option[Problem]
+  match acc
+    Some(_) => acc
+    None => next
+  end
+end
+
+--- Why the values do not fit the fields of the question: their count, then each value.
+fn values_problem(a: Asked, values: [string]): Option[Problem]
+  if len(values) != len(a.q.fields) then
+    Some(problem(Password, "the answer has {len(values)} values, and the question asks for {len(a.q.fields)}"))
+  else
+    array.fold(array.zip(a.q.fields, values), None, fn(acc, p) first_of(acc, pair_problem(a, p)) end)
+  end
+end
+
+fn answer_open(a: Asked, values: [string], keep: Keep, callback: fn(Result[(), Problem]) -> ())
+  match values_problem(a, values)
+    Some(p) => callback(Err(p))
+    None => answered(a, values, keep, callback)
+  end
+end
+
+fn owner_known(id: int, name: string)
+  if name == "" then
+    agent_refused()
+  else
+    agent_owner = name
+    send_register(id)
+  end
+end
+
+fn send_register(id: int)
+  dbus.call(agent_manager(), "RegisterWithCapabilities", [dbus.Str("kachel.network"), dbus.UInt32(1)],
+    fn(res) registered(id, res) end)
+end
+
+fn owner_answered(id: int, res: Result[[dbus.Value], dbus.Error])
+  if id == reg_id then
+    match res
+      Ok(vs) => if len(vs) > 0 then owner_known(id, arg_text(vs, 0)) else agent_refused() end
+      Err(_) => agent_refused()
+    end
+  end
+end
+
+--- The answer of a registration. One that is not the current registration (the program stopped, NetworkManager left, or a
+--- newer registration began) changes nothing, except an acceptance: that agent is undone, once, with `Unregister`.
+fn registered(id: int, res: Result[[dbus.Value], dbus.Error])
+  if id == reg_id then
+    match res
+      Ok(_) => accepted()
+      Err(_) => refused_now(id)
+    end
+  else
+    match res
+      Ok(_) => undo_stale()
+      Err(_) => ()
+    end
+  end
+end
+
+fn undo_stale()
+  if agent_reg == 0 then unregister_agent() end
+end
+
+--- The current registration is refused. NetworkManager may still hold an agent of an earlier registration that is in flight
+--- (it keeps an agent from the request on), so `Unregister` goes first, and then the program registers once more. A second
+--- refusal is final.
+fn refused_now(id: int)
+  if retried then
+    agent_refused()
+  else
+    retried = true
+    agent_reg = 0
+    dbus.call(agent_manager(), "Unregister", [], fn(res) retry_after(id, res) end)
+  end
+end
+
+--- The answer of the `Unregister` of a refused registration: the registration is made again, when it is still the current one.
+fn retry_after(id: int, res: Result[[dbus.Value], dbus.Error])
+  if id == reg_id and has_handler() and agent_reg == 0 then
+    agent_reg = 1
+    reg_id = reg_id + 1
+    send_register(reg_id)
+  end
+end
+
+fn accepted()
+  agent_reg = 2
+end
+
+--- NetworkManager refuses the agent, or is not there: no agent is registered, and it is not tried again until NetworkManager
+--- comes back or `on_question` is called again.
+fn agent_refused()
+  agent_reg = 0
+end
+
+fn register_agent()
+  retried = false
+  agent_reg = 1
+  reg_id = reg_id + 1
+  let id = reg_id
+  dbus.serve_on(dbus.System, agent_path(), agent_interface(), agent_later())
+  dbus.call(bus_owner(), "GetNameOwner", [dbus.Str("org.freedesktop.NetworkManager")], fn(res) owner_answered(id, res) end)
+end
+
+fn unregister_agent()
+  dbus.call(agent_manager(), "Unregister", [], fn(res) ignored(res) end)
+end
+
+--- Unregisters the agent when it is accepted; a registration still in flight is undone by its answer (`registered`). The
+--- number of the registration goes up, so the answers of the old one change nothing. The state says so, so a reload does it too.
+fn drop_agent()
+  let was = agent_reg
+  agent_reg = 0
+  agent_owner = ""
+  reg_id = reg_id + 1
+  if was == 2 then unregister_agent() end
+end
+
+--- Registers the agent when the program has a handler and NetworkManager is there; otherwise nothing is registered.
+fn want_agent()
+  if started and has_handler() and agent_reg == 0 and present() then register_agent() end
+end
+
+--- NetworkManager left: its agent is gone, and the open questions end without an answer.
+fn agent_gone()
+  agent_reg = 0
+  agent_owner = ""
+  reg_id = reg_id + 1
+  end_all(denied("NoSecrets"))
+end
+
+--- Calls `f` with each question, once, when it becomes the open one and the running handler has ended. A second call replaces
+--- `f`. Call it in `main`, after `start`.
+pub fn on_question(f: fn(Question) -> ()): ()
+  let n = handler_seq + 1
+  handler_seq = n
+  handler = n
+  shell.on_change(fn() open_id end, fn(_) if handler == n then give(f) end end)
+  want_agent()
+end
+
+--- Stops the questions: the open ones are refused, and the agent is unregistered.
+pub fn stop_questions(): ()
+  end_all(denied("UserCanceled"))
+  handler = 0
+  drop_agent()
+end
+
+--- The open question, for the dialog: the first of the questions that wait, when its handler has been called.
+pub fn question(): Option[Question]
+  if len(asked) > 0 and asked[0].q.id == open_id then Some(asked[0].q) else None end
+end
+
+--- Whether NetworkManager has accepted the agent.
+pub fn answers_questions(): bool
+  agent_reg == 2
+end
+
+--- Answers the question `id` with one value per field, in order. `Ok` once the secrets are handed to NetworkManager; `NotFound`
+--- when the question has ended; `Password` when a value does not fit (the question stays open). `keep` is the choice.
+pub fn answer(id: int, values: [string], keep: Keep, callback: fn(Result[(), Problem]) -> ()): ()
+  match array.find(asked, fn(x) x.q.id == id end)
+    Some(a) => answer_open(a, values, keep, callback)
+    None => callback(Err(problem(NotFound, "the question has ended")))
+  end
+end
+
+--- Refuses the question `id`: NetworkManager gets `UserCanceled`. A question that has ended does nothing.
+pub fn refuse(id: int): ()
+  end_question(id, denied("UserCanceled"))
+end
+
+-- The choice of a secret (ADR 0122): NetworkManager stores a secret (flag 0), or an agent is asked for it every time (flag 2).
+-- A choice that differs from the flags is noted, and it is set once the connection has been activated (or is gone): the note
+-- is kept in a state without callbacks, so a reload keeps it.
+
+--- A choice that is noted, until its flags are set: the connection's settings path, the setting, the fields' keys, the flag,
+--- the subject (for an issue) and whether it is a VPN.
+type Note = {path: string, setting: string, names: [string], flag: int, subject: string, vpn: bool, sent: bool}
+
+state notes: [Note] = []
+
+fn keep_flag(keep: Keep): int
+  match keep
+    Save => 0
+    AskEachTime => 2
+  end
+end
+
+fn note_choice(a: Asked, flag: int)
+  let n = {path = a.path, setting = a.setting, names = array.map(a.q.fields, fn(f) f.name end), flag = flag, subject = a.q.subject,
+    vpn = a.setting == "vpn", sent = false}
+  notes = array.concat(array.filter(notes, fn(x) not (x.path == a.path and x.setting == a.setting) end), [n])
+end
+
+fn same_note(x: Note, n: Note): bool
+  x.path == n.path and x.setting == n.setting
+end
+
+fn drop_note(n: Note)
+  notes = array.filter(notes, fn(x) not same_note(x, n) end)
+end
+
+--- The settings path of an active connection that NetworkManager has read; `?` while it is unread.
+fn read_path(a: string): string
+  match dbus.property(active_at(a), "Connection")
+    Some(v) => option.unwrap_or(dbus.as_string(v), "?")
+    None => "?"
+  end
+end
+
+--- The state of an active connection, -1 while it is unread.
+fn state_of(a: string): int
+  match dbus.property(active_at(a), "State")
+    Some(v) => option.unwrap_or(dbus.as_int(v), -1)
+    None => -1
+  end
+end
+
+--- What the notes wait for: whether NetworkManager's active connections are read, and for each one its settings path and its
+--- state (`?` while unread). `shell.on_change` follows them.
+fn note_inputs(): [string]
+  let listed = option.is_some(dbus.property(nm(), "ActiveConnections"))
+  array.concat(["listed {listed}"], array.map(paths_of(nm(), "ActiveConnections"), fn(a) "{a} {read_path(a)} {state_of(a)}" end))
+end
+
+--- Whether every active connection has its settings path and its state read.
+fn entries_read(): bool
+  array.all(paths_of(nm(), "ActiveConnections"), fn(a) read_path(a) != "?" and state_of(a) != -1 end)
+end
+
+--- Whether the connection of the note is not active, or is active with state 2 (activated).
+fn path_settled(p: string): bool
+  match array.find(paths_of(nm(), "ActiveConnections"), fn(a) read_path(a) == p end)
+    Some(a) => state_of(a) == 2
+    None => true
+  end
+end
+
+--- A note is due when the active connections are read, and its connection is gone or activated.
+fn note_due(n: Note): bool
+  option.is_some(dbus.property(nm(), "ActiveConnections")) and entries_read() and path_settled(n.path)
+end
+
+fn check_notes(inputs: [string])
+  send_due(notes, 0)
+end
+
+--- Sends the due notes, each once: a note is marked as sent before its `GetSettings` goes out.
+fn send_due(ns: [Note], i: int)
+  if i < len(ns) then
+    if not ns[i].sent and note_due(ns[i]) then
+      let copy = sent_of(ns[i])
+      mark_sent(copy)
+      apply_note(copy)
+    end
+    send_due(ns, i + 1)
+  end
+end
+
+fn sent_of(x: Note): Note
+  { path = x.path, setting = x.setting, names = x.names, flag = x.flag, subject = x.subject, vpn = x.vpn, sent = true }
+end
+
+fn unsent_of(x: Note): Note
+  { path = x.path, setting = x.setting, names = x.names, flag = x.flag, subject = x.subject, vpn = x.vpn, sent = false }
+end
+
+fn mark_sent(n: Note)
+  notes = array.map(notes, fn(x) if same_note(x, n) then sent_of(x) else x end end)
+end
+
+fn apply_note(n: Note)
+  dbus.call(conn_at(n.path), "GetSettings", [], fn(res) noted(res, n) end)
+end
+
+fn noted(res: Result[[dbus.Value], dbus.Error], n: Note)
+  match res
+    Ok(vs) => if len(vs) > 0 then note_settings(vs[0], n) else drop_note(n) end
+    Err(e) => note_failed(e, n)
+  end
+end
+
+--- The flags of the note are set when they differ, with one `Update` that has no secret in it; otherwise nothing is sent.
+fn note_settings(settings: dbus.Value, n: Note)
+  if array.all(n.names, fn(x) flag_for(settings, n.setting, x) == n.flag end) then
+    drop_note(n)
+  else
+    dbus.call(conn_at(n.path), "Update", [keep_flags(settings, n.setting, n.names, n.flag)], fn(res) note_updated(res, n) end)
+  end
+end
+
+fn note_updated(res: Result[[dbus.Value], dbus.Error], n: Note)
+  match res
+    Ok(_) => drop_note(n)
+    Err(e) => note_failed(e, n)
+  end
+end
+
+--- A choice that could not be kept is an issue of its subject; the note is gone.
+fn note_failed(e: dbus.Error, n: Note)
+  drop_note(n)
+  held = Some({owner = "", vpn = n.vpn, issue = {subject = n.subject, adapter = "",
+    problem = {kind = kind_of(dbus.failure(e)), text = "could not keep the choice"}}})
+end
+
+--- The answer of a question that is open: its secrets go to NetworkManager, the question ends, the choice is noted, the callback
+--- runs, and then the next question is shown.
+fn answered(a: Asked, values: [string], keep: Keep, callback: fn(Result[(), Problem]) -> ())
+  match array.find(replies, fn(r) r.id == a.q.id end)
+    Some(r) => answered_with(r, a, values, keep, callback)
+    None => callback(Err(problem(NotFound, "the question has ended")))
+  end
+end
+
+fn answered_with(r: Asking, a: Asked, values: [string], keep: Keep, callback: fn(Result[(), Problem]) -> ())
+  take_out(r)
+  send_reply(r, Ok([secrets_of(a, values)]))
+  note_if_differs(a, keep)
+  callback(Ok(()))
+  open_next()
+end
+
+fn note_if_differs(a: Asked, keep: Keep)
+  if array.any(a.flags, fn(f) f != keep_flag(keep) end) then note_choice(a, keep_flag(keep)) end
+end
+
+-- The tests of the rules.
+
+test "the bars follow the strength: 1 to 24 one bar, 25 to 49 two, 50 to 74 three, 75 and more four, and 0 gives one"
+  assert(bars_of(0) == 1)
+  assert(bars_of(24) == 1)
+  assert(bars_of(25) == 2)
+  assert(bars_of(49) == 2)
+  assert(bars_of(50) == 3)
+  assert(bars_of(74) == 3)
+  assert(bars_of(75) == 4)
+  assert(bars_of(100) == 4)
+end
+
+test "an open network is not secured, a privacy flag or a key management is"
+  assert(not secured_of(0, 0, 0))
+  assert(secured_of(1, 0, 0))
+  assert(secured_of(0, 0x100, 0))
+  assert(secured_of(0, 0, 0x400))
+end
+
+test "OWE is not secured: its RSN bits without another key management"
+  assert(not secured_of(1, 0, 0x800))
+  assert(not secured_of(1, 0, 0x1000))
+  assert(secured_of(1, 0, 0x800 + 0x100))
+end
+
+test "enterprise is the bit 0x200 of WPA or RSN"
+  assert(enterprise_of(0x200, 0))
+  assert(enterprise_of(0, 0x200))
+  assert(not enterprise_of(0, 0x100))
+end
+
+test "a name that two access points share is listed once, with the strongest one"
+  let aps = [{name = "Home", strength = 40, flags = 1, wpa = 0, rsn = 0x100},
+    {name = "Home", strength = 70, flags = 0, wpa = 0, rsn = 0},
+    {name = "Cafe", strength = 55, flags = 0, wpa = 0, rsn = 0}]
+  let merged = strongest(aps)
+  assert(len(merged) == 2)
+  assert(merged[0].name == "Home")
+  assert(merged[0].strength == 70)
+  assert(merged[0].flags == 0)
+  assert(merged[1].name == "Cafe")
+end
+
+test "the networks are sorted: connected or joining first, then known, then bars, then name"
+  let plain = {name = "b", bars = 2, secured = false, enterprise = false, known = false, connected = false, joining = false, supported = true, min_password = 0}
+  let all = [plain, {name = "a", bars = 2, secured = false, enterprise = false, known = false, connected = false, joining = false, supported = true, min_password = 0},
+    {name = "z", bars = 4, secured = false, enterprise = false, known = false, connected = false, joining = false, supported = true, min_password = 0},
+    {name = "k", bars = 1, secured = false, enterprise = false, known = true, connected = false, joining = false, supported = true, min_password = 0},
+    {name = "j", bars = 1, secured = false, enterprise = false, known = false, connected = false, joining = true, supported = true, min_password = 0}]
+  let sorted = sort_networks(all)
+  assert(sorted[0].name == "j")
+  assert(sorted[1].name == "k")
+  assert(sorted[2].name == "z")
+  assert(sorted[3].name == "a")
+  assert(sorted[4].name == "b")
+end
+
+test "the key management follows the flags of the access point: PSK first, then SAE, then enterprise and OWE, and WEP is not supported"
+  assert(key_text(key_of(0, 0, 0)) == "open")
+  assert(key_text(key_of(1, 0, 0x100)) == "wpa-psk")
+  assert(key_text(key_of(1, 0x100, 0)) == "wpa-psk")
+  assert(key_text(key_of(0, 0, 0x500)) == "wpa-psk")
+  assert(key_text(key_of(1, 0, 0x400)) == "sae")
+  assert(key_text(key_of(1, 0, 0x800)) == "owe")
+  assert(key_text(key_of(1, 0, 0x1000)) == "open")
+  assert(key_text(key_of(1, 0x100, 0x200)) == "wpa-psk")
+  assert(key_text(key_of(0, 0x200, 0)) == "unsupported: needs a user name: use join_enterprise")
+  assert(key_text(key_of(1, 0, 0)) == "unsupported: its encryption is too old")
+end
+
+test "the minimum password is 8 for WPA-PSK, 1 for SAE and 0 without one; enterprise and WEP networks are not supported"
+  assert(min_password_of(key_of(1, 0, 0x100)) == 8)
+  assert(min_password_of(key_of(1, 0, 0x400)) == 1)
+  assert(min_password_of(key_of(0, 0, 0)) == 0)
+  assert(min_password_of(key_of(1, 0, 0x800)) == 0)
+  assert(supported_of(key_of(1, 0, 0x100)))
+  assert(supported_of(key_of(0, 0, 0)))
+  assert(not supported_of(key_of(0, 0x200, 0)))
+  assert(not supported_of(key_of(1, 0, 0)))
+end
+
+test "a state number of an adapter: 10 unmanaged, 30, 110 and 120 idle, 40 to 90 connecting, 100 connected, every other one unavailable"
+  assert(adapter_status(10) == Unmanaged)
+  assert(adapter_status(0) == Unavailable)
+  assert(adapter_status(20) == Unavailable)
+  assert(adapter_status(29) == Unavailable)
+  assert(adapter_status(30) == Idle)
+  assert(adapter_status(31) == Unavailable)
+  assert(adapter_status(110) == Idle)
+  assert(adapter_status(120) == Idle)
+  assert(adapter_status(121) == Unavailable)
+  assert(adapter_status(39) == Unavailable)
+  assert(adapter_status(40) == Connecting)
+  assert(adapter_status(90) == Connecting)
+  assert(adapter_status(91) == Unavailable)
+  assert(adapter_status(99) == Unavailable)
+  assert(adapter_status(100) == Connected)
+  assert(adapter_status(101) == Unavailable)
+  assert(adapter_status(-1) == Unavailable)
+end
+
+test "the band of a frequency: 2.4 GHz under 3000 MHz, 5 GHz under 5925, 6 GHz from there; 0 and a value not read are none"
+  assert(band_of(2412) == Some("2.4 GHz"))
+  assert(band_of(2999) == Some("2.4 GHz"))
+  assert(band_of(3000) == Some("5 GHz"))
+  assert(band_of(5180) == Some("5 GHz"))
+  assert(band_of(5924) == Some("5 GHz"))
+  assert(band_of(5925) == Some("6 GHz"))
+  assert(band_of(5975) == Some("6 GHz"))
+  assert(band_of(0) == None)
+  assert(band_of(-1) == None)
+end
+
+test "a speed in Mbit/s is Some above 0; 0 and a value not read are none"
+  assert(speed_of(1) == Some(1))
+  assert(speed_of(1000) == Some(1000))
+  assert(speed_of(0) == None)
+  assert(speed_of(-1) == None)
+end
+
+test "a password that does not fit is Password before a call: at least the minimum, at most 63 characters or a key of 64 hex digits, none for a network without one"
+  assert(problem_text(password_problem(key_of(1, 0, 0x100), "1234567")) == "Password the password needs at least 8 characters")
+  assert(problem_text(password_problem(key_of(1, 0, 0x100), "12345678")) == "none")
+  assert(problem_text(password_problem(key_of(1, 0, 0x100), "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz")) == "Password the password is longer than 63 characters")
+  assert(problem_text(password_problem(key_of(1, 0, 0x400), "")) == "Password the password is missing")
+  assert(problem_text(password_problem(key_of(1, 0, 0x400), "x")) == "none")
+  assert(problem_text(password_problem(key_of(0, 0, 0), "")) == "none")
+  assert(problem_text(password_problem(key_of(0, 0, 0), "x")) == "Password this network takes no password")
+  assert(problem_text(password_problem(key_of(1, 0, 0x800), "x")) == "Password this network takes no password")
+end
+
+test "a network that cannot be joined is Unsupported before a call, with the text why: enterprise and WEP"
+  assert(problem_text(password_problem(key_of(0, 0x200, 0), "x")) == "Unsupported needs a user name: use join_enterprise")
+  assert(problem_text(password_problem(key_of(1, 0, 0), "")) == "Unsupported its encryption is too old")
+end
+
+test "a failed call is sorted by the kinds of kachel/dbus: a missing service, a denied one, a timeout, and any other refusal"
+  assert(problem_text(Some(refusal({name = "org.freedesktop.DBus.Error.ServiceUnknown", message = "gone"}, "join"))) == "Missing join refused: gone")
+  assert(problem_text(Some(refusal({name = "org.freedesktop.DBus.Error.AccessDenied", message = "no"}, "join"))) == "NotAllowed join refused: no")
+  assert(problem_text(Some(refusal({name = "org.freedesktop.DBus.Error.NoReply", message = ""}, "join"))) == "TimedOut join refused: org.freedesktop.DBus.Error.NoReply")
+  assert(problem_text(Some(refusal({name = "org.freedesktop.NetworkManager.Error.UnknownDevice", message = "x"}, "join"))) == "Refused join refused: x")
+end
+
+test "a secret may be asked for by a dialog only when the flags allow interaction (1) or a new secret (2); no flag or another bit asks nothing"
+  assert(dialog_allowed(1))
+  assert(dialog_allowed(2))
+  assert(dialog_allowed(3))
+  assert(not dialog_allowed(0))
+  assert(not dialog_allowed(4))
+  assert(not dialog_allowed(8))
+end
+
+test "the label of a secret field: psk and password are Password, private-key-password is Key password, another name stays as it is"
+  assert(secret_label("psk") == "Password")
+  assert(secret_label("password") == "Password")
+  assert(secret_label("private-key-password") == "Key password")
+  assert(secret_label("token") == "token")
+end
+
+-- The helpers of the tests of the questions.
+
+fn kind_text(k: Option[QuestionKind]): string
+  match k
+    Some(WifiSecret) => "WifiSecret"
+    Some(EnterpriseSecret) => "EnterpriseSecret"
+    Some(VpnSecret) => "VpnSecret"
+    None => "none"
+  end
+end
+
+fn names_text(fs: [Field]): string
+  array.fold(fs, "", fn(acc, f) let n = f.name "{acc}{n};" end)
+end
+
+fn labels_text(fs: [Field]): string
+  array.fold(fs, "", fn(acc, f) let l = f.label "{acc}{l};" end)
+end
+
+test "the kind of a secret follows its setting: 802-11-wireless-security is a WifiSecret, 802-1x an EnterpriseSecret, vpn a VpnSecret, and another setting none"
+  assert(kind_text(question_kind("802-11-wireless-security")) == "WifiSecret")
+  assert(kind_text(question_kind("802-1x")) == "EnterpriseSecret")
+  assert(kind_text(question_kind("vpn")) == "VpnSecret")
+  assert(kind_text(question_kind("ipv4")) == "none")
+end
+
+test "a key is known only for WPA-PSK and SAE (psk), 802-1x without LEAP (password, private-key-password) and a VPN; WEP and other keys are not"
+  assert(known_key("802-11-wireless-security", "wpa-psk", "psk"))
+  assert(known_key("802-11-wireless-security", "sae", "psk"))
+  assert(not known_key("802-11-wireless-security", "none", "psk"))
+  assert(not known_key("802-11-wireless-security", "none", "wep-key0"))
+  assert(not known_key("802-11-wireless-security", "ieee8021x", "psk"))
+  assert(known_key("802-1x", "tls", "private-key-password"))
+  assert(known_key("802-1x", "peap", "password"))
+  assert(not known_key("802-1x", "leap", "password"))
+  assert(not known_key("802-1x", "tls", "ca-cert-password"))
+  assert(known_key("vpn", "", "password"))
+  assert(not known_key("ipv4", "", "password"))
+end
+
+test "the fields are the hinted keys that are not x- hints; without a hint the key of the setting; a VPN without hints asks each <name>-flags without bit 4, and password when none"
+  assert(names_text(fields_of("802-11-wireless-security", false, [], [])) == "psk;")
+  assert(names_text(fields_of("802-1x", false, [], [])) == "password;")
+  assert(names_text(fields_of("802-1x", true, [], [])) == "private-key-password;")
+  assert(names_text(fields_of("vpn", false, ["password", "x-vpn-message:Enter"], [])) == "password;")
+  assert(names_text(fields_of("vpn", false, [], [("password", 0), ("otp", 4)])) == "password;")
+  assert(names_text(fields_of("vpn", false, [], [("otp", 1), ("pin", 2)])) == "otp;pin;")
+  assert(names_text(fields_of("vpn", false, [], [("x", 4)])) == "password;")
+end
+
+test "the labels of the fields: psk and password are Password, private-key-password is Key password, a VPN's other names stay"
+  assert(labels_text(fields_of("802-11-wireless-security", false, [], [])) == "Password;")
+  assert(labels_text(fields_of("802-1x", true, [], [])) == "Key password;")
+  assert(labels_text(fields_of("vpn", false, [], [("otp", 1)])) == "otp;")
+end
+
+test "the message of a VPN is the rest of its x-vpn-message: hint; without one it is empty"
+  assert(message_of(["password", "x-vpn-message:Enter the code"]) == "Enter the code")
+  assert(message_of(["password"]) == "")
+end
+
+test "again is flag 2 of the request; saves is true when every wanted secret has flag 0; the flag text is a decimal number, and empty is 0"
+  assert(again_of(2))
+  assert(again_of(3))
+  assert(not again_of(1))
+  assert(saves_of([0, 0]))
+  assert(not saves_of([0, 2]))
+  assert(not saves_of([1]))
+  assert(flag_of_text("4") == 4)
+  assert(flag_of_text("") == 0)
+end
+
+test "the value of a secret is checked before the answer: psk by the rules of WPA-PSK (8 characters) or SAE, other secrets must not be empty"
+  assert(option.is_some(value_problem("802-11-wireless-security", "wpa-psk", "psk", "")))
+  assert(option.is_some(value_problem("802-11-wireless-security", "wpa-psk", "psk", "short")))
+  assert(option.is_none(value_problem("802-11-wireless-security", "wpa-psk", "psk", "made-up-secret-7Q")))
+  assert(option.is_none(value_problem("802-11-wireless-security", "sae", "psk", "a")))
+  assert(option.is_some(value_problem("vpn", "", "password", "")))
+  assert(option.is_none(value_problem("vpn", "", "password", "x")))
+end
+
+test "a choice changes only the flags: a plain setting's <name>-flags (UInt32, added when missing) and a VPN's data entry (text); the other values stay"
+  let s = dbus.Dict("s", "a\{sa\{sv}}", [(dbus.Str("802-11-wireless-security"), dbus.Dict("s", "v",
+    [(dbus.Str("key-mgmt"), dbus.Variant(dbus.Str("wpa-psk"))), (dbus.Str("psk-flags"), dbus.Variant(dbus.UInt32(0)))]))])
+  let t = keep_flags(s, "802-11-wireless-security", ["psk"], 2)
+  assert(setting_text(t, "802-11-wireless-security", "psk-flags") == "2")
+  assert(setting_text(t, "802-11-wireless-security", "key-mgmt") == "wpa-psk")
+  assert(setting_text(s, "802-11-wireless-security", "psk-flags") == "0")
+  let u = dbus.Dict("s", "a\{sa\{sv}}", [(dbus.Str("802-11-wireless-security"), dbus.Dict("s", "v",
+    [(dbus.Str("key-mgmt"), dbus.Variant(dbus.Str("wpa-psk")))]))])
+  assert(setting_text(keep_flags(u, "802-11-wireless-security", ["psk"], 0), "802-11-wireless-security", "psk-flags") == "0")
+  let v = dbus.Dict("s", "a\{sa\{sv}}", [(dbus.Str("vpn"), dbus.Dict("s", "v",
+    [(dbus.Str("service-type"), dbus.Variant(dbus.Str("x"))),
+      (dbus.Str("data"), dbus.Variant(dbus.Dict("s", "s", [(dbus.Str("password-flags"), dbus.Str("0")), (dbus.Str("otp-flags"), dbus.Str("1"))])))]))])
+  let w = keep_flags(v, "vpn", ["password"], 2)
+  assert(data_text(w, "password-flags") == "2")
+  assert(data_text(w, "otp-flags") == "1")
+  assert(data_text(v, "password-flags") == "0")
+end
+
+test "a connection without an SSID (802.1x by cable) is named by the id of its connection"
+  let conn = dbus.Dict("s", "a\{sv}", [(dbus.Str("connection"), dbus.Dict("s", "v", [(dbus.Str("id"), dbus.Variant(dbus.Str("Cable")))]))])
+  assert(subject_of(conn, "802-1x") == "Cable")
+end

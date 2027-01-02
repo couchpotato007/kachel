@@ -1,0 +1,40 @@
+import "kachel/shell"
+
+-- Windows that belong to no output (`shell.window`, ADR 0099): package state opens them, the bar of an output changes it.
+state notes = false
+
+component Bar({output})
+  Row { Text { id = "open", text = "notes", on_click = fn() notes = not notes end } }
+end
+
+component Notes()
+  state count = 0
+  state menu = false
+  Window { title = "Notes", width = 200px, height = 100px, on_close = fn() notes = false end,
+    Text { id = "count", text = "{count}", on_click = fn() count = count + 1 end },
+    Box { id = "menu", width = 40px, height = 20px, on_click = fn() menu = true end,
+      if menu then
+        Popup { placement = Below, on_dismiss = fn() menu = false end, Text { id = "in_popup", text = "menu" } }
+      end,
+    },
+    -- A panel needs an output, which this window does not have.
+    Panel { position = TopRight, Text { text = "panel" } },
+  }
+end
+
+component Windows()
+  Column {
+    Text { id = "unseen", text = "in the tree, but not on the screen" },
+    if notes then Notes {} end,
+    -- A popup has nothing to be shown at outside a window.
+    Popup { placement = Below, Text { text = "popup" } },
+  }
+end
+
+pub fn main()
+  shell.window(Windows {})
+  shell.window(Window { title = "Direct", on_close = fn() end, Text { text = "direct" } })
+  shell.each_output(fn(o)
+    shell.bar({output = o.name, anchor = Top, height = 30px}, Bar { output = o.name })
+  end)
+end

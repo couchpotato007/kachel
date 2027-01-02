@@ -1,0 +1,23 @@
+# The launcher opens with the focus in its field and the programs in name order: Calculator first, then Firefox.
+step:open_tree #launcher-search focused = true
+step:open_tree #launch-app:calc bounds.y = 54
+step:open_tree #launch-app:firefox bounds.y = 98
+# `fi` leaves Firefox alone, and its matched letters `Fi` are bold (the runs of a title have the ids `run-SLOT-INDEX`).
+step:fi_tree #launcher-search field.text = "fi"
+step:fi_tree #run-app:firefox-0 props.text = "Fi"
+step:fi_tree #run-app:firefox-0 props.weight = 700
+step:fi_tree #run-app:firefox-2 props.text = "refox"
+step:fi_tree #run-app:firefox-2 props.weight = 400
+# Tab adds the two actions below Firefox: the list is 132 px high (three rows).
+step:tab_tree #launcher-list bounds.h = 132
+# Return on the first action spawns it.
+step:log . . = [{"Spawn":{"command":["firefox","--new-window"]}}]
+# Firefox has one use, so at the next opening it is the first row, and Calculator the second.
+step:reopen_tree #launch-app:firefox bounds.y = 54
+step:reopen_tree #launch-app:calc bounds.y = 98
+# Return on the window focuses it (`FocusWindow` with its id 7), after the spawn.
+step:win_log . . = [{"Spawn":{"command":["firefox","--new-window"]}},{"FocusWindow":{"id":7}}]
+# Nine Downs from the top: the tenth row is at the bottom of the eight that are seen, so two rows are scrolled away.
+step:nine_tree #launcher-list scroll.offset = 88
+# No entry matches `qqq`, and the launcher says it.
+step:none_tree #launcher-none props.text = "Nothing matches \"qqq\"."

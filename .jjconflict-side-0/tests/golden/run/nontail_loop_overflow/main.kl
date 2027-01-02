@@ -1,0 +1,11 @@
+fn down(n: int): int
+  var r = 0
+  while r == 0 do
+    r = down(n + 1)
+  end
+  r
+end
+
+pub fn main()
+  print(down(0))
+end

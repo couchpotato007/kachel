@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Firefox
+Icon=firefox
+Exec=firefox %u
+Actions=new-window;new-window-2;
+
+[Desktop Action new-window]
+Name=New Window
+Exec=firefox --new-window %u
+
+[Desktop Action new-window-2]
+Name=New Window
+Exec=firefox --second-window

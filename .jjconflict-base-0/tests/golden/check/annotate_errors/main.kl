@@ -1,0 +1,5 @@
+fn bad(a) a + "s" end
+
+pub fn main()
+  print(bad(1))
+end

@@ -1,0 +1,29 @@
+-- Transforms and opacity: paint only. Layout keeps each box where its place says; the painted box is where it is drawn.
+-- Each section is one placed child of the root, so no section moves another.
+import "kachel/palette" as p
+
+component Transforms()
+  Box {
+    width = 320px, height = 160px,
+
+    -- Opacity: an element's opacity applies to its children too, and each element keeps its own value in the scene.
+    -- The inner box is half transparent inside a half transparent box.
+    Row { id = "opacity", place = TopLeft, x = 0px, y = 0px, gap = 8px, align = Start, padding = 8px,
+      Box { id = "op_outer", padding = 8px, opacity = 0.5, paint = [Fill(p.red_500)],
+        Box { id = "op_inner", width = 40px, height = 24px, opacity = 0.5, paint = [Fill(p.black)],
+          Text { text = "text" },
+        },
+      },
+      Box { id = "op_quarter", width = 40px, height = 40px, opacity = 0.25, paint = [Fill(p.green_500)] },
+      Box { id = "op_zero", width = 40px, height = 40px, opacity = 0.0, paint = [Fill(p.black)] },
+    },
+
+    -- Translate and scale: the layout keeps the three boxes in their places. The second box is painted 8px right and 4px up;
+    -- the third is painted at 75% about its centre.
+    Row { id = "moves", place = TopLeft, x = 0px, y = 80px, gap = 8px, align = Start, padding = 8px,
+      Box { id = "mv_plain", width = 40px, height = 40px, paint = [Fill(p.sky_500)] },
+      Box { id = "mv_moved", width = 40px, height = 40px, translate_x = 8px, translate_y = -4px, paint = [Fill(p.sky_500)] },
+      Box { id = "mv_small", width = 40px, height = 40px, scale = 0.75, paint = [Fill(p.sky_500)] },
+    },
+  }
+end

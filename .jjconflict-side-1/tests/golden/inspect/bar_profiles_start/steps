@@ -1,0 +1,4 @@
+# The profile of the connected monitors is applied at the start. The two monitors are equal and have no serial number.
+wait: advance 5000ms
+niri: inspect --socket {socket} --json fake.log service=niri
+files: inspect --socket {socket} --json fake.log service=fs

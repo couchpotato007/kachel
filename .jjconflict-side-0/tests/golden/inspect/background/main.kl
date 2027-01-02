@@ -1,0 +1,31 @@
+import "kachel/shell"
+
+-- A background on each output, below the windows and the bars (ADR 0091). Its box has a hover paint, a click that
+-- turns the gradient red (a glide of 500 ms) and a popup below the box. Each bar has a panel at its top right. A second
+-- background of DP-1 gives W0020 and a background of an output that is not listed gives W0007; neither is opened.
+component Back({output})
+  state on = false
+  Column { id = "back-{output}", align = Center, justify = Center,
+    paint = [Gradient(Down, if on then [#ff0000, #000000] else [#203040, #405060] end)] ~ Ease(500ms),
+    Box { id = "hit-{output}", width = 120px, height = 60px, paint = [Fill(#ffffff)],
+      hover = { paint = [Fill(#00ff00)] },
+      on_click = fn() on = not on end,
+      if on then
+        Popup { placement = Below, on_dismiss = fn() on = false end, Text { text = "popup", padding = 6px } }
+      end } }
+end
+
+component Bar({output})
+  Row { paint = [Fill(#00000080)], gap = 6px,
+    Text { text = "bar {output}", color = #ffffff },
+    Panel { id = "pnl-{output}", position = TopRight, margin = 8px, Text { text = "panel", color = #ffffff } } }
+end
+
+pub fn main()
+  shell.each_output(fn(o)
+    shell.background({output = o.name}, Back {output = o.name})
+    shell.bar({output = o.name, anchor = Top, height = 30px}, Bar {output = o.name})
+  end)
+  shell.background({output = "DP-1"}, Back {output = "again"})
+  shell.background({output = "nowhere"}, Back {output = "nowhere"})
+end

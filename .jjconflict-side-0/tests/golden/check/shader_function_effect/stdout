@@ -1,0 +1,7 @@
+main.kl:8:57: error[E0329]: `margin` cannot be negative
+  label at 8:57: a negative length
+  note: an effect's margin is 0px or more
+main.kl:12:57: error[E0301]: expected Length, found Color
+main.kl:16:41: error[E0338]: parameter `amount` takes a float or a Length, found Color
+main.kl:20:25: error[E0345]: `fade` reads `content`, which exists only in an `effect`
+  label at 3:4: this function reads `content`

@@ -1,0 +1,13 @@
+match_patterns.kl:9:9: error[E0401]: match is not exhaustive: missing `_`
+  label at 9:9: this value is not matched by every arm
+match_patterns.kl:18:9: error[E0401]: match is not exhaustive: missing `Rect(_, _)`
+  label at 18:9: this value is not matched by every arm
+match_patterns.kl:25:9: error[E0401]: match is not exhaustive: missing `Some(Rect(_, _))`
+  label at 25:9: this value is not matched by every arm
+match_patterns.kl:33:9: error[E0401]: match is not exhaustive: missing `_`
+  label at 33:9: this value is not matched by every arm
+match_patterns.kl:43:7: error[E0402]: refutable pattern in `let`: `None` is not matched
+  label at 43:7: this pattern does not match every value
+  note: use `match` to handle every case
+match_patterns.kl:52:5: warning[W0001]: unreachable match arm
+  label at 52:5: no value reaches this arm

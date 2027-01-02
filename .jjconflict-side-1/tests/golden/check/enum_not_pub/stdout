@@ -1,0 +1,3 @@
+./main.kl:4:16: error[E0208]: `Shape` is not pub
+  label at ./geo/shapes/shapes.kl:1:6: `Shape` is declared here
+  fix: write pub before the declaration

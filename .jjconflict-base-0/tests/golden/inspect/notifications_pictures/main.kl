@@ -1,0 +1,28 @@
+-- Pictures of notifications (#268 part B, ADR 0106): each shown notification is a Box with the id `n{id}`, which paints
+-- its picture with `Image` (the value that the notification keeps), or else shows its icon as a text `t{id}`. The fake
+-- D-Bus sends the calls at their times; the timer dismisses notification 1. The expectations name each behaviour; the
+-- warnings of the broken pictures (W0017) are in `stderr`. A replaced notification keeps its id, so its box stays and
+-- shows the new picture.
+import "kachel/notifications"
+import "kachel/shell"
+import "std/time"
+
+component Pictures()
+  Column { gap = 4px,
+    for n in notifications.shown() key n.id do
+      -- A notification with a picture is an `Image` of its value; one without is its icon, a name or a path, as a text.
+      match n.picture
+        Some(p) => Box { id = "n{n.id}", width = 240px, height = 36px, paint = [Image(p, {fit = Contain})] }
+        None => Box { id = "n{n.id}", width = 240px, height = 36px, paint = [Fill(#334155ff)],
+          Text { id = "t{n.id}", text = n.icon } }
+      end,
+    end,
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 520px}, Pictures {})
+  notifications.start(notifications.defaults())
+  -- Notification 1 is dismissed by the program: its picture is no longer kept.
+  time.after(1300ms, fn() notifications.dismiss(1) end)
+end

@@ -1,0 +1,24 @@
+# A shader paint is a paint of the stack in its order: the fill first, the shader over it, the border last. The
+# scene shows it as the ADR form: its file, its parameters by name and its state (ADR 0079).
+out.json #gloss bounds = {"x": 8, "y": 8, "w": 120, "h": 60}
+out.json #gloss props.paint[0] = {"Fill": "#1e293bff"}
+out.json #gloss props.paint[1].Shader.file = "gloss.wgsl"
+out.json #gloss props.paint[1].Shader.params.strength = 0.6
+out.json #gloss props.paint[1].Shader.params.tint = "#38bdf8ff"
+out.json #gloss props.paint[1].Shader.state = "ready"
+out.json #gloss props.paint[2] = {"Border": [1, "#e2e8f0ff"]}
+# A shader without parameters has its file and no parameters: the box is drawn with the file alone.
+out.json #plain bounds = {"x": 136, "y": 8, "w": 116, "h": 60}
+out.json #plain props.paint[0].Shader.file = "plain.wgsl"
+out.json #plain props.paint[0].Shader.params = {}
+# An element's opacity applies to its shader paint too: the element of half opacity keeps the shader's arguments.
+out.json #faded props.opacity = 0.5
+out.json #faded props.paint[0].Shader.file = "gloss.wgsl"
+out.json #faded props.paint[0].Shader.params.strength = 1.0
+out.json #faded props.paint[0].Shader.params.tint = "#f472b6ff"
+# The hover block of the plain box is in the scene too, in the same form: a shader paint of a block is not a
+# different encoding (the pressed, starting and exiting blocks use the same encoder).
+out.json #plain modifiers[0].kind = "hover"
+out.json #plain modifiers[0].props.paint[0].Shader.file = "gloss.wgsl"
+out.json #plain modifiers[0].props.paint[0].Shader.params.strength = 0.3
+out.json #plain modifiers[0].props.paint[0].Shader.params.tint = "#ffffffff"

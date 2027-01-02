@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Calculator
+GenericName=numbers
+Exec=gnome-calculator
+Terminal=false

@@ -1,0 +1,8 @@
+fn id(x)
+  x
+end
+
+pub fn main()
+  print(id(1))
+  print(id("a"))
+end

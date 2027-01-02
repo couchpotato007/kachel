@@ -1,0 +1,25 @@
+import "kachel/lock"
+
+-- A lock program whose handler never returns (ADR 0117, #309): after Return the handler loops, the watchdog of `kachel lock`
+-- ends the child with 3 after 5 s, and the fallback is shown. The loop is far longer than any test waits.
+state typed = ""
+
+fn hang()
+  var n = 0
+  for i in range(1, 9000000000) do
+    n = n + i
+  end
+  print(n)
+end
+
+component Screen({output})
+  Column { id = "lock-{output}", align = Center, justify = Center, paint = [Fill(#3b7a57)],
+    TextField { id = "lock-field", autofocus = true, secret = true, color = #eceff4,
+      paint = [Fill(#2e3742)], radius = 6px, padding = 8px, width = 240px, text = typed,
+      on_change = fn(t) typed = t end,
+      on_submit = fn(t) hang() end } }
+end
+
+pub fn main()
+  lock.screen(fn(o) Screen { output = o.name } end)
+end

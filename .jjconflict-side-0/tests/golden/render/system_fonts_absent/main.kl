@@ -1,0 +1,11 @@
+-- No system fonts in a headless run without `KACHEL_FONT_DIRS` (M7-14, ADR 0079): the fonts of the machine are not read, so
+-- "Liberation Sans", which this machine has, is not found and the bundled font is used. The Japanese characters are the
+-- boxes of the bundled font, with no fallback. The checker reports the name, as the run does not find it. Each text has an id.
+component Absent()
+  Box { width = 300px, height = 80px, paint = [Fill(#0f172aff)],
+    Column { id = "lines", padding = 8px, gap = 6px, color = #e2e8f0ff, size = 16px,
+      Text { id = "named", text = "Sans abc 0123", font = "Liberation Sans" },
+      Text { id = "cjk", text = "日本語 abc", font = "" },
+    },
+  }
+end

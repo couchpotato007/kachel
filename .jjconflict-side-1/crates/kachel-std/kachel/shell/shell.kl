@@ -1,0 +1,73 @@
+-- kachel/shell (SPEC 10.6, ADR 0030): the surfaces of a shell. The `*_raw` functions are native (see the intrinsic table in
+-- `kachel-std/src/lib.rs`); the functions here give them their public types. `Anchor` is in the prelude.
+
+import "kachel/niri"
+
+--- The surfaces of a shell: bars on the outputs, anchored to an edge, backgrounds behind the windows, and windows of its own.
+--- `Anchor` is a prelude enum: `Top` or `Bottom`.
+
+--- The options of a bar: the output it is on (by name), the edge it is anchored to, and its height in logical pixels.
+pub type Options = {output: string, anchor: Anchor, height: Length}
+
+--- An action: opens a bar on the output with the root element, full width of the output and `height` tall. An output
+--- that is not known gives a warning (W0007) and no bar. Its root is built in a scope of its own. A height below 1px gives
+--- W0009 and no bar. Not allowed in a binding or `derived` value (E0510).
+pub fn bar(opts: Options, root: Element): ()
+  bar_raw(opts.output, anchor_tag(opts.anchor), opts.height, root)
+end
+
+--- An action: moves the bars of `output` at the edge `from` to the edge `to`. A bar keeps its surface, its state, its hover and its
+--- open popups and panels: nothing is closed and opened again. The free area of the output changes with it, so the panels
+--- are placed again. No bar at `from`, or `from` equal to `to`, does nothing. An output that is not known gives W0007.
+--- Not allowed in a binding or `derived` value (E0510).
+pub fn move_bar(opts: {output: string, from: Anchor, to: Anchor}): ()
+  move_bar_raw(opts.output, anchor_tag(opts.from), anchor_tag(opts.to))
+end
+
+--- An action: opens a background on the output with the root element. It covers the whole output, behind the windows and the
+--- bars, reserves no space and takes no keyboard. An output that is not known gives a warning (W0007), a second background
+--- of an output too (W0020), and neither is opened. Its root is built in a scope of its own. Not allowed in a binding or
+--- `derived` value (E0510).
+pub fn background(opts: {output: string}, root: Element): ()
+  bar_raw(opts.output, 2, 0px, root)
+end
+
+--- An action: shows the `Window`s that `root` renders. `root` has no surface of its own and belongs to no output, so its windows
+--- stay when an output disappears; a package `state` that it reads opens and closes them. What it renders outside a `Window` is not
+--- shown. Call it in `main`: in `each_output` it would close with the output. Not allowed in a binding or `derived` value (E0510).
+pub fn window(root: Element): ()
+  bar_raw("", 3, 0px, root)
+end
+
+--- The tag of an anchor, for the native side: 0 for Top, 1 for Bottom, 2 is a background, 3 is no surface (intrinsic signatures
+--- name no enums).
+fn anchor_tag(a: Anchor): int
+  match a
+    Top => 0
+    Bottom => 1
+  end
+end
+
+--- An action: calls `f` for every output, and again whenever an output appears. A surface opened during a call for an
+--- output is closed when that output disappears. Use it to show one bar per output.
+pub fn each_output(f: fn(niri.Output) -> ()): ()
+  each_output_raw(f)
+end
+
+--- An action: from now on, calls `f` with the new value whenever the value of `read()` changes (ADR 0098). `read` reads sources and
+--- states, as a binding does; `f` is a handler: it may write a `state` and call actions. It is not called for the value at the
+--- start, and an equal value is no change. It lasts until the program ends, so call it in `main`. Not allowed in a binding or
+--- `derived` value (E0510).
+pub fn on_change(read: fn() -> a, f: fn(a) -> ()): ()
+  on_change_raw(read, f)
+end
+
+--- An action: asks the compositor for an activation token, which another program uses to bring its window to the front
+--- (ADR 0103). `f` is called later as a handler with the token, or with None when there is none: outside a click, key,
+--- drag, edit or submit, when the compositor does not support it, or when it gives an empty token. Each call gets one
+--- answer, in order. Not allowed in a binding or `derived` value (E0510).
+pub fn activation_token(f: fn(Option[string]) -> ()): ()
+  activation_token_raw(fn(t)
+    f(if t == "" then None else Some(t) end)
+  end)
+end

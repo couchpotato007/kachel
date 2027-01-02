@@ -1,0 +1,5 @@
+import "kachel/audio"
+
+pub fn main()
+  print("connected {audio.connected()}")
+end

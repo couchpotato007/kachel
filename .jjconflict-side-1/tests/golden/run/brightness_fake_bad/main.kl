@@ -1,0 +1,5 @@
+import "kachel/brightness"
+
+pub fn main()
+  print("displays {len(brightness.displays())}")
+end

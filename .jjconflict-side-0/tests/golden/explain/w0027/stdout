@@ -1,0 +1,11 @@
+W0027: kachel/brightness cannot follow the backlight
+
+`kachel/brightness` follows the kernel's backlight events on a netlink socket (ADR 0114): the displays are read again when the
+kernel reports a change, with no polling. When the socket cannot be opened, the warning gives the system's message, once. The
+displays are then read at the first use and after each set, so a change made by another program is not shown until the next
+set. The run goes on, and the exit code is not changed.
+
+Wrong: a sandbox that does not allow the kernel's uevent socket, and a bar that shows the brightness, which is not updated when a
+key changes it.
+
+Corrected: run the shell where the uevent socket can be opened (a normal session can; a container may not allow it).

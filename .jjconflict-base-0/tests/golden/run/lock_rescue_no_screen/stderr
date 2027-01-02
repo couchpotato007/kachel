@@ -1,0 +1,1 @@
+main.kl:1:1: warning[W0030]: the lock program failed: it ended without a lock screen; the built-in lock screen is shown

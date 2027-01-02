@@ -1,0 +1,119 @@
+--- The notifications of the shell: the service (`kachel/notifications`) owns the name on the session bus, and its rule
+--- takes each program's mode from the user's settings: normal, no toast, silent or no history. Do not disturb is kept by the
+--- service, and the user's choice of it and of the modes is kept in a file of its own, `notifications.json`, so that it
+--- survives a restart. This file has the state, the file, the actions and the calls; the toasts, the panel, the bar's label
+--- and the page of the settings are in their own files. The pure rules are in `rules.kl`.
+
+import "kachel/calls"
+import "kachel/notifications" as service
+import "kachel/settings" as store
+import "kachel/shell"
+import "screenshot"
+import "std/array"
+
+--- What the user keeps: do not disturb, and a rule for each program that has one.
+pub type Kept = {dnd: bool, rules: [Rule]}
+
+fn check_kept(k: Kept): Result[(), string]
+  match array.find(k.rules, fn(r) mode_of_word(r.mode) == None end)
+    Some(r) => Err("the mode of {r.app} must be normal, no toast, silent or no history, not \"{r.mode}\"")
+    None => Ok(())
+  end
+end
+
+let defaults: Kept = {dnd = false, rules = []}
+
+--- The file of the user, which holds only what the user changed.
+let plan = {file = store.file("notifications"), defaults = defaults, check = fn(k: Kept) check_kept(k) end}
+
+--- What the user has set, as it is in use now.
+pub derived kept: Kept = store.current(plan)
+
+--- The id of the newest notification the user has seen in the panel: the ones after it are unread.
+pub state read_to: int = 0
+
+--- The monitors that have a bar, in the order they came: the toasts go to the first one when niri gives no focus.
+pub state outputs_seen: [string] = []
+
+--- Notes that a bar is on the monitor `name`.
+pub fn register(name: string)
+  if not array.contains(outputs_seen, name) then
+    outputs_seen = array.concat(outputs_seen, [name])
+  end
+end
+
+--- The rule of the service: the mode of the program of the notification, and the time it asked for.
+fn rule(n: service.Notification, asked: Duration): service.Verdict
+  if screenshot.takes(n.title) then service.Drop else verdict(mode_for(kept.rules, n.app), asked) end
+end
+
+--- Starts the notifications: the file is read and followed, the service owns the name with its rule, and do not disturb is
+--- what the file says. Call it in `main`.
+pub fn start()
+  store.start(plan)
+  service.start({service.defaults() with rule = rule})
+  service.set_do_not_disturb(kept.dnd)
+  shell.on_change(fn() kept.dnd end, fn(on) service.set_do_not_disturb(on) end)
+  calls.offer("notifications", "dnd", dnd_call)
+end
+
+--- Writes `k`. The file keeps only what differs from the defaults; a refusal leaves the file as it is.
+fn save(k: Kept)
+  match store.change(plan, k)
+    Ok(_) => ()
+    Err(_) => ()
+  end
+end
+
+--- Turns do not disturb on or off, and keeps the choice over a restart.
+pub fn set_dnd(on: bool)
+  save({kept with dnd = on})
+end
+
+--- Turns do not disturb on when it is off, and off when it is on.
+pub fn toggle_dnd()
+  set_dnd(not kept.dnd)
+end
+
+--- Sets the mode of the program `app`. Normal is no rule at all, so it leaves the file.
+pub fn set_mode(app: string, m: Mode)
+  let others = array.filter(kept.rules, fn(r) r.app != app end)
+  save({kept with rules = if m == Normal then others else array.concat(others, [{app = app, mode = word_of(m)}]) end})
+end
+
+--- The mode of the program `app` as the user has it.
+pub fn mode_of(app: string): Mode
+  mode_for(kept.rules, app)
+end
+
+--- Every program that has sent a notification the history keeps, or that has a rule, each once, the newest first.
+pub derived programs: [string] = array.fold(array.concat(array.map(service.history(), fn(n) n.app end), array.map(kept.rules, fn(r) r.app end)), [],
+  fn(acc, app) if array.contains(acc, app) then acc else array.concat(acc, [app]) end end)
+
+--- The notifications that count as unread: the history's, after the last opening of the panel, whose program is not silent.
+pub derived unread: int = array.fold(service.history(), 0,
+  fn(acc, n) if is_unread(n.id, read_to, mode_of(n.app)) then acc + 1 else acc end end)
+
+--- Everything that is in the history now is read: the panel was opened.
+pub fn mark_read()
+  read_to = array.fold(service.history(), 0, fn(acc, n) max(acc, n.id) end)
+end
+
+--- `kachel call notifications dnd on|off|toggle`.
+fn dnd_call(mode: string): Result[(), string]
+  match mode
+    "on" => do
+      set_dnd(true)
+      Ok(())
+    end
+    "off" => do
+      set_dnd(false)
+      Ok(())
+    end
+    "toggle" => do
+      toggle_dnd()
+      Ok(())
+    end
+    _ => Err("dnd takes on, off or toggle, not \"{mode}\"")
+  end
+end

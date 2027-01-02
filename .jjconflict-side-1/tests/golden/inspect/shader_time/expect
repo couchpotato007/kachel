@@ -1,0 +1,20 @@
+# The shader is still the paint of its box when the time goes on, and no animation is listed for it (only a time shader).
+step:ticking #clock props.paint[0].Shader.file = "time.wgsl"
+step:ticking #clock props.paint[0].Shader.state = "ready"
+step:ticking #clock animations = absent
+# The panel's box paints the shader after its fill. 500 ms later the panel has drawn on: its frames went from 1 to 33, so
+# its surface keeps drawing while it is open (#414).
+step:panel_rest . surfaces.panel-1.frames = 1
+step:panel_ticking #pclock props.paint[1].Shader.file = "time.wgsl"
+step:panel_ticking #pclock props.paint[1].Shader.state = "ready"
+step:panel_ticking . surfaces.panel-1.frames = 33
+# `settle` ends with the shader on screen.
+step:settled #clock props.paint[0].Shader.file = "time.wgsl"
+step:settled #clock animations = absent
+# `wait` on a shell whose only drawing is a time shader answers at once (the frame timer of the shader is not a motion).
+step:wait_shader . waited = 0
+# A Kachel function that reads the time keeps its surface drawing as well, and is no animation (ADR 0083).
+step:ticking #kclock props.paint[0].Shader.function = "pulse"
+step:ticking #kclock props.paint[0].Shader.state = "ready"
+step:ticking #kclock animations = absent
+step:settled #kclock props.paint[0].Shader.function = "pulse"

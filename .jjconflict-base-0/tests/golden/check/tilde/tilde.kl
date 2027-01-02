@@ -1,0 +1,41 @@
+-- Section E0327: a `~` that animates a property of an element.
+component Bar()
+  -- E0327: the second `~` cannot follow the first; one motion per value
+  Box { width = 10px ~ Smooth ~ Bouncy }
+end
+
+component Label({w})
+  Box { width = w }
+end
+
+component LabelMotion()
+  -- E0327: `~` is put on an argument of a component, not on a property of an element
+  Label { w = 10px ~ Smooth }
+end
+
+component DerivedMotion()
+  -- E0327: `~` is on a derived value, not on a property of an element
+  derived w = 200px ~ Bouncy
+  Box { width = w }
+end
+
+fn wide(): Length
+  -- E0327: `~` is in a function, not on a property of an element
+  200px ~ Bouncy
+end
+
+component GradientArg({open})
+  -- E0327: `~` is on an argument of a paint (`Down ~ Smooth`), not on a property
+  Box { width = 100px, paint = [Gradient(Down ~ Smooth, [#000000ff, #ffffffff])] }
+end
+
+-- Section E0335: a property that cannot glide, so the `~` is an error.
+component NoGlide()
+  -- E0335: `weight` is an int, and an int does not glide
+  Text { text = "a", weight = 700 ~ Smooth }
+end
+
+component HoverNoGlide()
+  -- E0335: `weight` in a hover block is an int, and an int does not glide
+  Text { text = "a", hover = { weight = 700 ~ Smooth } }
+end

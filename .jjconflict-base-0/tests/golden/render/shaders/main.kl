@@ -1,0 +1,22 @@
+-- Shader paints (M7, ADR 0079): a shader with parameters between a fill and a border, a shader without parameters,
+-- and a shader with a radius inside an element of half opacity. Each painted box has an id, so the scene shows
+-- its paint.
+component Shaders()
+  Box {
+    width = 260px, height = 140px,
+
+    -- The fill is drawn first, then the shader over it, then the border on top: the highlight stays inside the
+    -- rounded box.
+    Box { id = "gloss", place = TopLeft, x = 8px, y = 8px, width = 120px, height = 60px, radius = 12px,
+      paint = [Fill(#1e293bff), Shader("gloss.wgsl", {strength = 0.6, tint = #38bdf8ff}), Border(1px, #e2e8f0ff)] },
+
+    -- A shader without parameters takes only its input: the box shows the gradient of the file.
+    Box { id = "plain", place = TopLeft, x = 136px, y = 8px, width = 116px, height = 60px,
+      paint = [Shader("plain.wgsl")], hover = { paint = [Shader("gloss.wgsl", {strength = 0.3, tint = #ffffffff})] } },
+
+    -- The same file with another tint, at half opacity of the element: the rounded corners are drawn by the
+    -- shader's box.
+    Box { id = "faded", place = TopLeft, x = 8px, y = 76px, width = 120px, height = 56px, radius = 28px, opacity = 0.5,
+      paint = [Shader("gloss.wgsl", {strength = 1.0, tint = #f472b6ff})] },
+  }
+end

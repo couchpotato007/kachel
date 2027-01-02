@@ -1,0 +1,192 @@
+-- The prelude: visible in every package without an import (SPEC 8, ADR 0014).
+
+--- The names every package sees without an import: the enums `Option`, `Result`, `Align`, `Async`, `Anchor`, `Placement`,
+--- `Position`, `Keyboard`, `Direction`, `Drag`, `Paint` and `Motion`, and the vector makers `vec2`, `vec3` and `vec4`
+--- (ADR 0084).
+
+--- An optional value: `Some(a)` holds one, `None` holds none.
+pub enum Option[a]
+  Some(a)
+  None
+end
+
+--- The outcome of a computation that can fail: `Ok(a)` holds the value, `Err(e)` the error.
+pub enum Result[a, e]
+  Ok(a)
+  Err(e)
+end
+
+--- Where elements sit along an axis: at the `Start`, at the `Center`, at the `End`, stretched across it (`Stretch`, for
+--- `align`), or spread with the space between them (`Between`, for `justify`).
+pub enum Align
+  Start
+  Center
+  End
+  Stretch
+  Between
+end
+
+--- Where a popup sits next to its parent element: `Below`, `Above`, `Left` or `Right` of it (#118).
+pub enum Placement
+  Below
+  Above
+  Left
+  Right
+end
+
+--- What an `on_drag` is told (ADR 0096): the pointer moved far enough from the press (`DragStart`), moved on (`DragMove`), the
+--- button was released (`DragEnd`), or the drag was lost (`DragCancel`): the pointer or the surface is gone.
+pub enum Drag
+  DragStart
+  DragMove
+  DragEnd
+  DragCancel
+end
+
+--- The value of a source that is not known yet (SPEC 9.2, ADR 0025): `Pending` until the result arrives, then `Done`.
+pub enum Async[a]
+  Pending
+  Done(a)
+end
+
+--- The edge a shell surface is anchored to (SPEC 10.6, ADR 0030). Left and Right come with vertical bars.
+pub enum Anchor
+  Top
+  Bottom
+end
+
+--- Where a panel sits on its output: one of nine places, in the corners, the middles of the edges and the centre (#120).
+pub enum Position
+  TopLeft
+  TopCenter
+  TopRight
+  MiddleLeft
+  Middle
+  MiddleRight
+  BottomLeft
+  BottomCenter
+  BottomRight
+end
+
+--- How a panel takes the keyboard (#120): `Never`, `OnDemand` (when it is clicked) or `Exclusive` (always, while open).
+pub enum Keyboard
+  Never
+  OnDemand
+  Exclusive
+end
+
+--- The direction of a gradient: towards a side or a corner of the box (M6, ADR 0076). `Left` and `Right` are `Placement`s, so
+--- the sides are `ToLeft` and `ToRight`.
+pub enum Direction
+  Up
+  Down
+  ToLeft
+  ToRight
+  ToTopLeft
+  ToTopRight
+  ToBottomLeft
+  ToBottomRight
+end
+
+--- What is painted in an element's box, from the first entry to the last (M6, ADR 0076): a fill, a linear gradient
+--- through evenly spaced colors, a border on all sides or one side, a shadow outside the box, a shader that is a Kachel
+--- function (`Shader(NAME, PARAMS)`, ADR 0083) or a WGSL file (`Shader(PATH, PARAMS)`, M7, ADR 0079), and a picture
+--- from a PNG, JPEG, WebP or SVG file: `Image(PATH)` or `Image(PATH, {slice = 6px, fit = Contain})` (ADR 0079, 0091),
+--- or from the pixels of a `Bytes` that `icons.pixels` made (`Image(BYTES)`, ADR 0106, held as `Pixels`). `slice` keeps the
+--- corners as nine slices and `fit` places the picture in the box. Paints take no room in the layout.
+--- An argument of `Image` without an annotation is a `string`, the type of its first use; a parameter that takes pixels
+--- is annotated `Bytes`: `fn(d: Bytes) Image(d) end`.
+--- The order of the variants is fixed: the UI reads them by tag.
+pub enum Paint
+  Fill(Color)
+  Gradient(Direction, [Color])
+  Border(Length, Color)
+  BorderTop(Length, Color)
+  BorderRight(Length, Color)
+  BorderBottom(Length, Color)
+  BorderLeft(Length, Color)
+  Shadow({x: Length, y: Length, blur: Length, spread: Length, color: Color})
+  Shader(string, [ShaderArg])
+  Image(string, {slice: Length, fit: Fit})
+  Pixels(Bytes, {slice: Length, fit: Fit})
+end
+
+--- The input of a shader function (ADR 0083): the fields a paint gets. A shader function may take it as an annotation.
+pub type ShaderInput = {pointer: Vec2, pos: Vec2, scale: float, size: Vec2, time: float}
+
+--- The input of an effect (ADR 0083): the fields of `ShaderInput` and `content`, the picture of the element.
+pub type EffectInput = {content: fn(Vec2) -> Vec4, pointer: Vec2, pos: Vec2, scale: float, size: Vec2, time: float}
+
+--- One parameter of a shader paint, as the checker passes it: the name of a member of the shader's `Params` and its
+--- value. Written by `Shader(PATH, PARAMS)` only; the user does not write this value. The order of the variants is
+--- fixed: the UI reads them by tag.
+pub enum ShaderArg
+  FloatArg(string, float)
+  LengthArg(string, Length)
+  IntArg(string, int)
+  BoolArg(string, bool)
+  ColorArg(string, Color)
+  Vec2Arg(string, Vec2)
+  Vec3Arg(string, Vec3)
+  Vec4Arg(string, Vec4)
+end
+
+--- How a property glides to a new value (M6, ADR 0077): the springs `Smooth`, `Snappy` and `Bouncy` (500 ms, bounce
+--- 0.0,
+--- 0.15, 0.3) or a spring of its own, a curve over a duration, or a motion after a delay. The order of the variants is
+--- fixed: the UI reads them by tag.
+pub enum Motion
+  Smooth
+  Snappy
+  Bouncy
+  Spring({duration: Duration, bounce: float})
+  Ease(Duration)
+  EaseIn(Duration)
+  EaseOut(Duration)
+  EaseInOut(Duration)
+  Linear(Duration)
+  Delay(Duration, Motion)
+end
+
+--- What an element's `effect` holds (M7, ADR 0079, #174): a shader file that draws over the element and its children,
+--- written as `Shader(PATH, PARAMS)` only, never by the user as a variant. The order of the variants is fixed: the UI
+--- reads them by tag.
+pub enum Effect
+  Effect(string, [ShaderArg], Length)
+end
+
+--- How a picture fills its box (M7, ADR 0079, #175), the `fit` of `Image`: `Stretch` fills the box, `Contain` draws the
+--- largest centred part of the picture with its own ratio, `Cover` the smallest part that fills the box, cut at its edges.
+--- `Stretch` is also a variant of `Align`; as the value of `fit` it is this one. The order of the variants is fixed: the
+--- UI reads them by tag.
+pub enum Fit
+  Stretch
+  Contain
+  Cover
+end
+
+-- The vector forms of `min` and `max` (ADR 0084, #190): per component. They are private, so programs do not see them;
+-- the checker takes one of them when an argument is a vector (`VECTOR_FORMS` in `kachel-std`).
+fn min_vec2(a: Vec2, b: Vec2): Vec2
+  vec2(min(a.x, b.x), min(a.y, b.y))
+end
+
+fn min_vec3(a: Vec3, b: Vec3): Vec3
+  vec3(min(a.x, b.x), min(a.y, b.y), min(a.z, b.z))
+end
+
+fn min_vec4(a: Vec4, b: Vec4): Vec4
+  vec4(min(a.x, b.x), min(a.y, b.y), min(a.z, b.z), min(a.w, b.w))
+end
+
+fn max_vec2(a: Vec2, b: Vec2): Vec2
+  vec2(max(a.x, b.x), max(a.y, b.y))
+end
+
+fn max_vec3(a: Vec3, b: Vec3): Vec3
+  vec3(max(a.x, b.x), max(a.y, b.y), max(a.z, b.z))
+end
+
+fn max_vec4(a: Vec4, b: Vec4): Vec4
+  vec4(max(a.x, b.x), max(a.y, b.y), max(a.z, b.z), max(a.w, b.w))
+end

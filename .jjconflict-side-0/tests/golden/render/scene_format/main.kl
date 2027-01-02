@@ -1,0 +1,14 @@
+-- The full scene JSON of `render`: the one snapshot of its format (ADR 0080). A box with its own size, padding,
+-- corner radius and one fill, holding a text.
+component Card()
+  Column {
+    Box {
+      width = 120px,
+      height = 48px,
+      padding = 8px,
+      radius = 8px,
+      paint = [Fill(#3b82f6)],
+      Text { text = "named" },
+    },
+  }
+end

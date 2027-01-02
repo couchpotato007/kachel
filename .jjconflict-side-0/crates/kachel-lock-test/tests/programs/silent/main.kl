@@ -1,0 +1,10 @@
+import "kachel/lock"
+import "std/time"
+
+-- A lock program that never calls `lock.screen` and stays alive with a clock (ADR 0117, #309). The outputs are there and
+-- nothing is shown: the watchdog ends it after 5 s, and the fallback is shown. The clock is `time.now` of `std/time`.
+state clock = time.now(1s)
+
+pub fn main()
+  print("silent")
+end

@@ -1,0 +1,3 @@
+enum Shape
+  Circle(float)
+end

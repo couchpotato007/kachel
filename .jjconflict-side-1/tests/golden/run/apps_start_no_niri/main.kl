@@ -1,0 +1,27 @@
+-- kachel/apps without niri (#407): niri starts the programs, so a start is refused when there is none, and nothing is called
+-- started that is not. A program that D-Bus activates does not need niri. It is a case of its own, as it runs without
+-- `--headless`, where a built-in fake niri takes the starts.
+import "kachel/apps"
+import "std/time"
+
+fn tell(what: string, r: Result[(), string])
+  match r
+    Ok(_) => print("{what}: ok")
+    Err(reason) => print("{what}: {reason}")
+  end
+end
+
+--- Starts the programs once they are read: a start before that is refused for another reason.
+fn start_when_read()
+  if len(apps.list()) == 0 then
+    time.after(20ms, start_when_read)
+  else
+    tell("program", apps.start("calc", []))
+    tell("action", apps.start_action("firefox", "new-window", []))
+    tell("mail", apps.start("org.example.Mail", []))
+  end
+end
+
+pub fn main()
+  start_when_read()
+end

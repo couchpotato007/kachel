@@ -1,0 +1,8 @@
+# The backlight refuses the drag: its reason is the text of the panel (the fake's refusal, as logind gives it).
+step:bri_refused #control-problem props.text = "logind refused: backlight busy"
+# The second click reaches logind, which has no such method: the reason is the text of the panel, in the urgent colour.
+step:refused #control bounds.w = 340
+step:refused #control-problem props.text = "logind refused: no method `Reboot` in `org.freedesktop.login1.Manager`"
+# The late refusal: the panel is closed, and the program log has the line "power: ...".
+step:late_closed #control . = absent
+step:late_logs . entries[0].text = "power: logind refused: another operation runs"

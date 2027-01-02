@@ -1,0 +1,11 @@
+main.kl:13:29: warning[W0018]: the font `Kachel Mnoo` is not in the project
+  label at 13:29: no font file of this family in fonts/
+  note: did you mean `Kachel Mono`?
+  note: the bundled font is used instead
+main.kl:17:29: warning[W0018]: the font `Kachel Mon` is not in the project
+  label at 17:29: no font file of this family in fonts/
+  note: did you mean `Kachel Mono`?
+  note: the bundled font is used instead
+main.kl:21:29: warning[W0018]: the font `Arial` is not in the project
+  label at 21:29: no font file of this family in fonts/
+  note: the bundled font is used instead

@@ -1,0 +1,51 @@
+-- NetworkManager leaves the bus while a join is open (`dbus.json` stops it at 220 ms; the join is answered at 250 ms, too late):
+-- the join's callback gets `Missing` once, the open join and the issue go, nothing is listed, and the answer that comes later
+-- changes nothing.
+import "kachel/network"
+import "std/option"
+import "std/time"
+
+fn kind_text(k: network.Kind): string
+  match k
+    network.Missing => "Missing"
+    network.NotAllowed => "NotAllowed"
+    network.TimedOut => "TimedOut"
+    network.Refused => "Refused"
+    network.NoAdapter => "NoAdapter"
+    network.NotFound => "NotFound"
+    network.Password => "Password"
+    network.Unsupported => "Unsupported"
+    network.Canceled => "Canceled"
+    network.Invalid => "Invalid"
+    network.Changed => "Changed"
+    network.NoPlugin => "NoPlugin"
+    network.NoProgram => "NoProgram"
+  end
+end
+
+fn outcome(r: Result[(), network.Problem]): string
+  match r
+    Ok(_) => "ok"
+    Err(p) => "err {kind_text(p.kind)} [{p.text}]"
+  end
+end
+
+fn show()
+  print("available {network.available()} adapters {len(network.adapters())}")
+  match network.joining()
+    Some(name) => print("joining {name}")
+    None => print("joining none")
+  end
+  match network.issue()
+    Some(x) => print("issue {x.subject}")
+    None => print("issue none")
+  end
+end
+
+pub fn main()
+  network.start()
+  time.after(200ms, fn() network.join("Shop", "password1", fn(r) print("join {outcome(r)}") end) end)
+  time.after(230ms, fn() show() end)
+  time.after(400ms, fn() show() end)
+  time.after(600ms, fn() print("done") end)
+end

@@ -1,0 +1,68 @@
+-- std/fs under `--fake fs=disk`: `disk` stands for `/`, and the user directories are `/home/user` and below. Reads see the
+-- files of `disk`; writes stay in memory, later reads see them, and each write is in the fake log. Each result is printed.
+import "kachel/shell"
+import "std/fs"
+
+-- The first value is read from a file when the program starts.
+state choice = remembered()
+
+-- The sources (ADR 0093) follow their files. `go` writes the files that the sources follow, and the tree shows the new
+-- values at once; `close` ends the branch that watches `~/inner`, and with it that source.
+state inner_open = true
+
+fn text_of(result: Result[string, string]): string
+  match result
+    Ok(text) => text
+    Err(e) => "err: {e}"
+  end
+end
+
+fn write_all()
+  fs.write("~/note", "two", fn(r) end)
+  fs.write("~/late", "now", fn(r) end)
+  fs.write("~/inbox/new.txt", "fresh", fn(r) end)
+end
+
+fn remembered(): string
+  match fs.read("~/.local/state/demo/choice")
+    Ok(text) => text
+    Err(e) => "none ({e})"
+  end
+end
+
+pub fn main()
+  print("state: {fs.state_dir()}")
+  print("config: {fs.config_dir()}")
+  print("cache: {fs.cache_dir()}")
+  print("home: {fs.home_dir()}")
+  print(fs.read("~/.local/state/demo/choice"))
+  print(fs.read("/home/user/nothere"))
+  print(fs.read("~/.local/state/demo"))
+  print(fs.read("choice"))
+  fs.write("~/.local/state/demo/sub/new.txt", "made", fn(r)
+    match r
+      Ok(_) => print("written: {fs.read("~/.local/state/demo/sub/new.txt")}")
+      Err(e) => print("write failed: {e}")
+    end
+  end)
+  fs.write("~/.local/state/demo", "x", fn(r)
+    match r
+      Ok(_) => print("written")
+      Err(e) => print("write failed: {e}")
+    end
+  end)
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Panel {})
+end
+
+component Panel()
+  Column { gap = 4px,
+    Text { id = "choice", text = choice },
+    Text { id = "note", text = text_of(fs.watch("~/note")) },
+    Text { id = "late", text = text_of(fs.watch("~/late")) },
+    Text { id = "listing", text = show(fs.list("~/inbox")) },
+    Text { id = "nodir", text = show(fs.list("~/nodir")) },
+    Text { id = "go", text = "go", on_click = fn() write_all() end },
+    Text { id = "close", text = "close", on_click = fn() inner_open = false end },
+    if inner_open then Text { id = "inner", text = text_of(fs.watch("~/inner")) } end,
+  }
+end

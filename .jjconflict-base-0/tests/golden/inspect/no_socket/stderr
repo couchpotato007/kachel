@@ -1,0 +1,1 @@
+error[E0011]: no inspector socket in runtime-none/kachel: start a shell with `kachel run --headless`

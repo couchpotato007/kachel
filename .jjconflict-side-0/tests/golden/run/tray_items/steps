@@ -1,0 +1,5 @@
+# The clock runs to 3 s: the registrations are made by 0.5 s, the reads are done by 1.5 s (the retries), and the title
+# changes at 1.2 s. The steps read the log of the D-Bus fake and the output of the shell.
+advance: advance 3s
+log: inspect --socket {socket} --json fake.log service=dbus
+shell_logs: inspect --socket {socket} --json logs

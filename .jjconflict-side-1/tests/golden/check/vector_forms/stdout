@@ -1,0 +1,9 @@
+forms.kl:7:3: error[E0344]: the size of the vector is not known here, so `length` cannot take its form
+  label at 7:3: write the type of the parameter, `v: Vec2`
+forms.kl:12:11: error[E0344]: the size of the vector is not known here: `length` is only called with a vector
+  label at 12:11: as a value, write a function that takes the vector: `fn(v: Vec2) math.length(v) end`
+forms.kl:18:10: error[E0301]: expected Vec2, found float
+  label at 18:10: this argument is no vector
+  note: `max` takes its vector form here, because an argument is a vector: every argument is a `Vec2`; write a vector, for example `vec2(0.0, 0.0)`
+forms.kl:23:15: error[E0301]: expected Vec2, found float
+  note: a number beside a vector is a `float`; where a vector is meant, write the type, for example `tint: Vec4`

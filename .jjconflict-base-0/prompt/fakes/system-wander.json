@@ -1,0 +1,6 @@
+{"cpu": {"load": 0.35, "cores": [0.4, 0.3]},
+ "memory": {"total": 16000000000, "used": 4000000000, "available": 12000000000, "swap_total": 0, "swap_used": 0},
+ "processes": [],
+ "events": [
+  {"after_ms": 3000, "cpu": {"load": 0.36, "cores": [0.4, 0.32]}},
+  {"after_ms": 20000, "cpu": {"load": 0.9, "cores": [0.9, 0.9]}}]}

@@ -1,0 +1,1 @@
+run --fake time=clock.json --fake fs=disk main.kl

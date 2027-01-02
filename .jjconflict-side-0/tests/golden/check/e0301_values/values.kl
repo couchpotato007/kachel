@@ -1,0 +1,206 @@
+-- Section E0301, aliases: the error names the alias, not the type it stands for.
+type Point = {x: float, y: float}
+type Wrap[a] = Option[a]
+
+fn norm(p: Point): float
+  p.x
+end
+
+fn alias_argument()
+  -- E0301: `norm` takes a `Point`, and `1` is an int
+  print(norm(1))
+  -- E0301: `Wrap[int]` is annotated, and `Some("s")` is an `Option[string]`
+  let w: Wrap[int] = Some("s")
+  print(w)
+end
+
+-- Section E0301, annotations: a result or an argument that does not match the annotation.
+fn double(n: int): int
+  n * 2
+end
+
+fn label(n: int): string
+  -- E0301: `label` is annotated `string`, and its body returns the int `n`
+  n
+end
+
+fn annotation_argument()
+  -- E0301: `double` takes an int, and `"3"` is a string
+  print(double("3"))
+end
+
+fn annotation_result()
+  -- Valid: `1` is an int for `label`, and the result is a string (no error here)
+  print(label(1))
+end
+
+-- Section E0301, records: a closed record type (no row variable) must match exactly.
+fn take(p: {x: float}): float
+  p.x
+end
+
+fn closed_record_missing()
+  -- E0301: `take` requires `x`; the record has only `y`
+  print(take({y = 1.0}))
+end
+
+fn closed_record_extra()
+  -- E0301: `take` takes a closed record; the extra field `y` is not allowed
+  print(take({x = 1.0, y = 2.0}))
+end
+
+-- Section E0301, a value that flows through several functions: the origin is named.
+fn first(x) x end
+
+fn second(y) first(y) end
+
+fn far_origin()
+  let a = 1
+  let b = second(a)
+  let c = b
+  -- E0301: `d` is annotated string, and the value comes from the int `a`
+  let d: string = c
+  print(d)
+end
+
+-- Section E0301, numbers: int and float are never converted implicitly.
+fn int_float()
+  -- E0301: `1 + 1.0` puts an int and a float together
+  print(1 + 1.0)
+  -- E0301: `2.5 * 2` puts a float and an int together
+  print(2.5 * 2)
+end
+
+-- Section E0301, a let bound to a generic function's result: the type is fixed by its first use.
+fn id(x) x end
+
+fn let_non_value()
+  let f = id(id)
+  print(f(1))
+  -- E0301: `f` was used with an int, so `"a"` is a string where an int is expected
+  print(f("a"))
+end
+
+-- Section E0301, inferred signature: the message shows the constraint of `max2` as a where clause.
+fn max2(a, b)
+  if a > b then a else b end
+end
+
+fn max2_as_int()
+  -- E0301: `max2` is no int; its type is shown with `where ord a`
+  let f: int = max2
+  print(f)
+end
+
+import "std/option"
+
+fn option_or_else()
+  -- E0301: the second argument of `or_else` must be a function, and `Some(2)` is an Option
+  print(option.or_else(Some(1), Some(2)))
+end
+
+import "std/array"
+
+fn pipe_piped()
+  -- E0301: the piped value `5` is an int, where `array.insert` expects an array
+  let n = 5 |> array.insert(1, 2)
+  print(n)
+end
+
+fn pipe_stage()
+  -- E0301: the element type of `[1]` is int, and `"x"` is a string
+  let xs = [1] |> array.insert(0, "x")
+  print(xs)
+end
+
+-- Section E0301, rows: the message shows the open record of a parameter. Each function below is used as an int.
+fn same_x(r)
+  r == r and r.x == 1
+end
+
+fn row_equal()
+  -- E0301: `same_x` is no int; its row carries a constraint from `==`
+  let f: int = same_x
+  print(f)
+end
+
+import "std/math"
+
+fn length_xy(p)
+  math.sqrt(p.x * p.x + p.y * p.y)
+end
+
+fn row_type_in_message()
+  -- E0301: `length_xy` is no int; its record type has two fields and a row variable
+  let f: int = length_xy
+  print(f)
+end
+
+fn sum2(a, b)
+  a.x + b.y
+end
+
+fn row_vars_two()
+  -- E0301: `sum2` is no int; its two parameters have a row variable each
+  let f: int = sum2
+  print(f)
+end
+
+-- Section E0301, try: the error type of `try` must match the function's result.
+fn parse(n: int): Result[int, string]
+  Ok(n)
+end
+
+fn twice(n: int): Result[int, int]
+  -- E0301: `try parse(n)` gives a string error, and `twice` returns an int error
+  let v = try parse(n)
+  Ok(v)
+end
+
+-- Section E0301, a plain mismatch: a let annotation and an if condition.
+fn let_bool()
+  -- E0301: `x` is annotated int, and `true` is a bool
+  let x: int = true
+  print(x)
+end
+
+fn if_int()
+  -- E0301: the condition of `if` must be a bool, and `1` is an int
+  if 1 then
+    print(2)
+  end
+end
+
+-- Section E0301, units: a Length and a Duration do not mix, and a unit is not an int.
+fn unit_add_duration()
+  -- E0301: `8px` is a Length, and `200ms` is a Duration
+  print(8px + 200ms)
+end
+
+fn unit_add_int()
+  -- E0301: `8px` is a Length, and `1` is a plain int
+  print(8px + 1)
+end
+
+fn unit_annotation()
+  -- E0301: `3px` is a Length, and `d` is annotated Duration
+  let d: Duration = 3px
+  print(d)
+end
+
+-- Section E0301, where clauses: the message shows the constraints. Each function below is used as an int.
+fn add(a, b) a + b end
+
+fn where_clause_fn()
+  -- E0301: `add` is no int; its type is shown with one constraint
+  let f: int = add
+  print(f)
+end
+
+fn ordered(a, b) a + a > a and b == b end
+
+fn where_order_fn()
+  -- E0301: `ordered` is no int; its type is shown with several constraints, in a fixed order
+  let g: int = ordered
+  print(g)
+end

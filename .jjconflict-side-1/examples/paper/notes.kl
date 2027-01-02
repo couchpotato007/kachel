@@ -1,0 +1,108 @@
+import "kachel/niri"
+import "std/array"
+import "std/option"
+import "std/str"
+import "std/time"
+
+-- The notes of the paper shell: popups of paper that unfold when they open and tear in two when they close.
+
+--- The empty cells before day 1 of a month, 0 to 6, counted from Monday, for the day `day` that is the weekday `weekday`
+--- (1 = Monday, 7 = Sunday).
+fn lead(day: int, weekday: int): int
+  ((weekday - day) % 7 + 7) % 7
+end
+
+--- The number of days in `month` (1 to 12) of `year`.
+fn days_in(year: int, month: int): int
+  if month == 2 then
+    if (year % 4 == 0 and year % 100 != 0) or year % 400 == 0 then 29 else 28 end
+  else
+    if month == 4 or month == 6 or month == 9 or month == 11 then 30 else 31 end
+  end
+end
+
+-- A part of a time as an int: `fmt` is a `time.format` directive such as `%Y`.
+fn part_of(now: Time, fmt: string): int
+  option.unwrap_or(str.parse_int(time.format(now, fmt)), 0)
+end
+
+-- One day of the calendar, or an empty cell for a `day` outside the month. Today has a ring of red ink.
+component Day({day, last, today})
+  if day < 1 or day > last then
+    Box { width = 28px, height = 22px }
+  else
+    Box {
+      id = "day-{day}", width = 28px, height = 22px, justify = Center, align = Center,
+      paint = if day == today then [Shader(ring, {ink = #a8321fff})] else [] end,
+      Text { text = "{day}", size = 13px, weight = if day == today then 700 else 400 end },
+    }
+  end
+end
+
+--- The calendar of this month under the clock. `close` runs on Escape and on a press outside.
+component CalendarNote({close})
+  derived now = time.now(60s)
+  derived today = part_of(now, "%d")
+  derived last = days_in(part_of(now, "%Y"), part_of(now, "%m"))
+  derived empty = lead(today, part_of(now, "%u"))
+  Popup {
+    id = "calendar", placement = Below, align = End, offset = 6px, on_dismiss = close,
+    padding = 16px, color = #3a2817ff,
+    paint = [Shader(sheet, {seed = 7.0, rough = vec4(1.0, 1.0, 1.0, 1.0), folds = 2.0})],
+    effect = Shader(note, {open = 1.0, tear = 0.0, seed = 3.0}, {margin = 40px}) ~ Ease(320ms),
+    starting = { effect = Shader(note, {open = 0.0, tear = 0.0, seed = 3.0}, {margin = 40px}) ~ Ease(320ms) },
+    exiting = { effect = Shader(note, {open = 1.0, tear = 1.0, seed = 3.0}, {margin = 40px}) ~ Ease(700ms) },
+    Column {
+      gap = 3px,
+      Text { id = "month", text = time.format(now, "%B %Y"), weight = 700, size = 16px, align_self = Center },
+      Row {
+        for name in ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"] key name do
+          Box { width = 28px, height = 20px, justify = Center, align = Center,
+            Text { text = name, size = 12px, color = #7a5a38ff } },
+        end,
+      },
+      for week in range(0, (empty + last + 6) / 7) key week do
+        Row {
+          for at in range(0, 7) key at do
+            Day { day = week * 7 + at + 1 - empty, last = last, today = today },
+          end,
+        },
+      end,
+    },
+  }
+end
+
+-- Whether a window belongs on the note of `output`: it is on one of its workspaces, or on none.
+fn on_output(w: niri.Window, all: [niri.Workspace], output: string): bool
+  match w.workspace_id
+    None => true
+    Some(id) => array.any(all, fn(x) x.id == id and x.output == Some(output) end)
+  end
+end
+
+--- The list of the windows of one output. A click focuses the window and closes the note.
+component WindowNote({output, close})
+  derived shown = niri.windows |> array.filter(fn(w) on_output(w, niri.workspaces, output) end)
+  Popup {
+    id = "window-list", placement = Below, align = Start, offset = 6px, on_dismiss = close,
+    padding = 16px, color = #3a2817ff,
+    paint = [Shader(sheet, {seed = 12.0, rough = vec4(1.0, 1.0, 1.0, 1.0), folds = 2.0})],
+    effect = Shader(note, {open = 1.0, tear = 0.0, seed = 11.0}, {margin = 40px}) ~ Ease(320ms),
+    starting = { effect = Shader(note, {open = 0.0, tear = 0.0, seed = 11.0}, {margin = 40px}) ~ Ease(320ms) },
+    exiting = { effect = Shader(note, {open = 1.0, tear = 1.0, seed = 11.0}, {margin = 40px}) ~ Ease(700ms) },
+    Column {
+      width = 260px, gap = 2px, align = Stretch,
+      Text { text = "Windows", weight = 700, size = 16px },
+      if len(shown) == 0 then Text { text = "none", size = 13px, color = #7a5a38ff } end,
+      for w in shown key w.id do
+        Row {
+          id = "win-{w.id}", height = 26px, align = Center, size = 13px,
+          paint = [Shader(underline, {ink = if w.is_focused then #a8321fff else #a8321f00 end, seed = 9.0})] ~ Ease(140ms),
+          hover = { paint = [Shader(underline, {ink = #3a2817ff, seed = 9.0})] },
+          on_click = fn() niri.focus_window(w.id); close() end,
+          Text { text = window_name(w), min_width = 0px, shrink = 1 },
+        },
+      end,
+    },
+  }
+end

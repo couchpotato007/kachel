@@ -1,0 +1,14 @@
+-- A shader function that the GPU subset refuses (a string), as `test` sees it: the refusal is an error of
+-- the program, with the label at the `Shader` call.
+fn gloss(input, p: {strength: float, tint: Vec4})
+  let label = "gloss"
+  p.tint * p.strength
+end
+
+pub fn main()
+  print("measured")
+end
+
+component Refused()
+  Box { paint = [Shader(gloss, {strength = 0.5, tint = #38bdf8ff})] }
+end

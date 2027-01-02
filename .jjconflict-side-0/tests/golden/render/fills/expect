@@ -1,0 +1,22 @@
+# Fills on every element: a Column, a Row and a Column hold paints, and so do Texts. Each paint is the element's own: the Text
+# does not take the paint of its parent. The Row (blue) is inside the red Column, and it has padding 4 on each side.
+out.json #nest props.paint = [{"Fill": "#ef4444ff"}]
+out.json #nest computed.padding = [4, 4, 4, 4]
+out.json #nest_row props.paint = [{"Fill": "#3b82f6ff"}]
+out.json #nest_row computed.padding = [4, 4, 4, 4]
+out.json #nest_text_row props.paint = [{"Fill": "#22c55eff"}]
+out.json #nest_col props.paint = [{"Fill": "#f59e0bff"}]
+out.json #nest_text_col props.paint = [{"Fill": "#0f172aff"}]
+# A stack keeps the order of its paints: the second fill (red, half transparent) is drawn over the first (blue).
+out.json #stack props.paint = [{"Fill": "#0000ffff"}, {"Fill": "#ff000080"}]
+# A stack from a function: the function returns [Paint] and the Box takes it as it is.
+out.json #stack_fn props.paint = [{"Fill": "#00aa00ff"}]
+# Radius: each box keeps the radius as written. The 80px pill has a radius (9999) larger than its height, and the box
+# keeps its size: no value is clamped in the scene.
+out.json #rad_2 computed.radius = 2
+out.json #rad_8 computed.radius = 8
+out.json #rad_32 computed.radius = 32
+out.json #rad_pill computed.radius = 9999
+out.json #rad_pill bounds = {"x": 152, "y": 158, "w": 80, "h": 40}
+out.json #rad_circle computed.radius = 9999
+out.json #rad_5 computed.radius = 5

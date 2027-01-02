@@ -1,0 +1,85 @@
+# The two bars of the fake niri, at rest: the workspaces of DP-1 (1 focused, 2 not), the clock, and HDMI-A-1 with its urgent dot.
+start: inspect --socket {socket} --json tree
+rest_shot: inspect --socket {socket} screenshot surface=bar-DP-1 --out bar-DP-1.png
+# The pointer over workspace 2 of DP-1: its hover paint fades; 100 ms in it is a third of the way, 300 ms in it has settled.
+hover_in: inspect --socket {socket} pointer surface=bar-DP-1 node=0/0/0/0/1/0 action=move
+hover_100: advance 100ms
+hover_100_tree: inspect --socket {socket} --json tree surface=bar-DP-1
+hover_300: advance 200ms
+hover_300_tree: inspect --socket {socket} --json tree surface=bar-DP-1
+# Pressed: the button shrinks to 0.95 of its size over 300 ms.
+press_down: inspect --socket {socket} pointer surface=bar-DP-1 node=0/0/0/0/1/0 action=down
+press_300: advance 300ms
+press_tree: inspect --socket {socket} --json tree surface=bar-DP-1
+press_leave: inspect --socket {socket} pointer surface=bar-DP-1 action=leave
+# A click focuses workspace 2: its button springs wider (100 ms in, the spring is on its way), and niri gets the request.
+click_ws2: inspect --socket {socket} click surface=bar-DP-1 node=0/0/0/0/1/0
+click_100: advance 100ms
+click_tree: inspect --socket {socket} --json tree surface=bar-DP-1
+focus_log: inspect --socket {socket} --json fake.log service=niri
+# A minute later the clock shows 10:01. HDMI-A-1 keeps its urgent dot.
+minute: inspect --socket {socket} clock.advance by=60000
+minute_tree: inspect --socket {socket} --json tree surface=bar-DP-1
+urgent_tree: inspect --socket {socket} --json tree surface=bar-HDMI-A-1
+# A click on the clock shows the date beside it and opens the calendar under it (#125): the calendar slides in, 100 ms in it is
+# half-way; then it settles and its surface is screenshotted.
+cal_click: inspect --socket {socket} click surface=bar-DP-1 node=0/0/1/6/0/0
+cal_100: advance 100ms
+cal_mid: inspect --socket {socket} --json tree surface=panel-1
+cal_settle: settle
+cal_shot: inspect --socket {socket} screenshot surface=panel-1 --out bar-DP-1-panel.png
+cal_tree: inspect --socket {socket} --json tree surface=panel-1
+# Escape on the calendar closes it through its on_dismiss, and the date beside the clock goes with it.
+esc_key: inspect --socket {socket} --json key surface=panel-1 key=Escape
+esc_settle: settle
+esc_tree: inspect --socket {socket} --json tree
+# The clock opens the calendar again. A press on workspace 2 is another surface's press: it closes the calendar and is
+# consumed, so the workspace is not focused: fake.log keeps one focus request, the click on the workspace above.
+reopen_click: inspect --socket {socket} click surface=bar-DP-1 node=0/0/1/6/0/0
+reopen_settle: settle
+ws2_down: inspect --socket {socket} --json pointer surface=bar-DP-1 node=0/0/0/0/1/0 action=down
+ws2_up: inspect --socket {socket} --json pointer surface=bar-DP-1 node=0/0/0/0/1/0 action=up
+ws2_log: inspect --socket {socket} --json fake.log service=niri
+ws2_settle: settle
+ws2_tree: inspect --socket {socket} --json tree surface=bar-DP-1
+# The pointer over the clock: the clock's row is hovered, so its text shows the seconds, and the long date is a tooltip
+# below it (#118). Then the pointer leaves.
+clock_move: inspect --socket {socket} pointer surface=bar-DP-1 node=0/0/1/6/0/0 action=move
+clock_300: advance 300ms
+clock_tree: inspect --socket {socket} --json tree surface=bar-DP-1
+tooltip_tree: inspect --socket {socket} --json tree surface=popup-1
+leave: inspect --socket {socket} pointer surface=bar-DP-1 action=leave
+# Hover on the Kachel demo box (ADR 0083, #193): its hover paint has a stronger glow, which glides over 300 ms.
+demo_in: inspect --socket {socket} pointer surface=bar-DP-1 node=0/0/0/0/2 action=move
+demo_100: advance 100ms
+demo_100_tree: inspect --socket {socket} --json tree surface=bar-DP-1
+demo_400: advance 300ms
+demo_400_tree: inspect --socket {socket} --json tree surface=bar-DP-1
+demo_leave: inspect --socket {socket} pointer surface=bar-DP-1 action=leave
+# The drag demo (M11, ADR 0096): the knob is a box with `on_drag`. A press on it at its centre (278, 15), and a move of 30 px to
+# the right (308, 15), starts the drag: the way is 30 px, and the knob follows it with `translate_x` (a spring, 1000 ms).
+# The release ends the drag and the knob springs back to 0.
+drag_move: inspect --socket {socket} pointer surface=bar-DP-1 x=278 y=15 action=move
+drag_down: inspect --socket {socket} pointer surface=bar-DP-1 action=down
+drag_start: inspect --socket {socket} pointer surface=bar-DP-1 x=308 y=15 action=move
+drag_moved: advance 1000ms
+drag_moved_tree: inspect --socket {socket} --json tree surface=bar-DP-1
+drag_up: inspect --socket {socket} pointer surface=bar-DP-1 action=up
+drag_back: advance 1000ms
+drag_back_tree: inspect --socket {socket} --json tree surface=bar-DP-1
+drag_leave: inspect --socket {socket} pointer surface=bar-DP-1 action=leave
+# The window demo (M12, ADR 0099): a click on the square opens an ordinary window with the time in its middle, also after a resize; the
+# compositor's close command closes it.
+win_click: inspect --socket {socket} click surface=bar-DP-1 node=#window-demo
+win_settle: settle
+win_resize: inspect --socket {socket} window surface=window-1 action=resize width=500 height=300
+win_tree: inspect --socket {socket} --json tree surface=window-1
+# The text field of the window (ADR 0101, #254) has the focus from its appearance: `Jörg` is typed into it, one key press per cluster,
+# and its greeting follows the name.
+type_name: inspect --socket {socket} --json type surface=window-1 text=Jörg
+name_tree: inspect --socket {socket} --json tree surface=window-1
+win_close: inspect --socket {socket} --json window surface=window-1 action=close
+win_gone: settle
+win_gone_tree: inspect --socket {socket} --json tree
+# No battery on this machine (the fake has no UPower): the bar has no battery, so no battery symbol is in its tree.
+bat_tree: inspect --socket {socket} --json tree surface=bar-DP-1

@@ -1,0 +1,12 @@
+import "kachel/shell"
+
+-- A program whose only `font` is computed (#406): the name is found in `fonts/` of the project though no literal names a
+-- font. The case is one of its own, as a literal anywhere in the program would read the directory too.
+component Bar({output})
+  state face = "Kachel Mono"
+  Text { id = "computed", text = "a", font = face, on_click = fn() face = "" end }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar { output = "HEADLESS-1" })
+end

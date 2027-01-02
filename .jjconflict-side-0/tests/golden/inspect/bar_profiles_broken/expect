@@ -1,0 +1,4 @@
+step:niri . [0] = absent
+step:files . [0] = absent
+# The text ends after `1`, column 25.
+step:logs . entries[0].text = "monitors: /home/user/.local/state/kachel-bar/monitors.json is not used: $: invalid JSON at line 1 column 25: EOF while parsing an object"

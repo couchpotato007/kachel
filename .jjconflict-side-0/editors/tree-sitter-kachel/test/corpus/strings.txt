@@ -1,0 +1,116 @@
+================================================================================
+Interpolation and a plain string
+================================================================================
+
+fn main()
+  let a = "plain"
+  let b = "a {count + 1} b"
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function
+    (identifier)
+    (parameters)
+    (block
+      (let_statement
+        (binding
+          (identifier))
+        (string
+          (string_content)))
+      (let_statement
+        (binding
+          (identifier))
+        (string
+          (string_content)
+          (interpolation
+            (binary
+              (identifier)
+              (integer)))
+          (string_content))))))
+
+================================================================================
+A record inside an interpolation
+================================================================================
+
+fn main()
+  let c = "v {{x = 1}.x}"
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function
+    (identifier)
+    (parameters)
+    (block
+      (let_statement
+        (binding
+          (identifier))
+        (string
+          (string_content)
+          (interpolation
+            (member
+              (record
+                (field
+                  (field_identifier)
+                  (integer)))
+              (field_identifier))))))))
+
+================================================================================
+Escapes
+================================================================================
+
+fn main()
+  let a = "tab\tline\nquote\"brace\{ \u{1F600}"
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function
+    (identifier)
+    (parameters)
+    (block
+      (let_statement
+        (binding
+          (identifier))
+        (string
+          (string_content)
+          (escape_sequence)
+          (string_content)
+          (escape_sequence)
+          (string_content)
+          (escape_sequence)
+          (string_content)
+          (escape_sequence)
+          (string_content)
+          (escape_sequence))))))
+
+================================================================================
+Strings that look like comments
+================================================================================
+
+fn main()
+  let a = "-- no comment"
+  let b = "-----"
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function
+    (identifier)
+    (parameters)
+    (block
+      (let_statement
+        (binding
+          (identifier))
+        (string
+          (string_content)))
+      (let_statement
+        (binding
+          (identifier))
+        (string
+          (string_content))))))

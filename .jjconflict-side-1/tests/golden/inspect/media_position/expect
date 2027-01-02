@@ -1,0 +1,6 @@
+step:first #alpha props.text = "60000.0"
+step:first #beta props.text = "30000.0"
+step:early #gamma props.text = "30000.0"
+step:second #alpha props.text = "62500.0"
+step:second #beta props.text = "30000.0"
+step:second #gamma props.text = "31800.0"

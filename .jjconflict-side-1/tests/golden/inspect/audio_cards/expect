@@ -1,0 +1,26 @@
+# The start: card 30 is on its off profile, so its output (41) is hidden; card 31 has no profile. A stream without a device
+# follows the default output (Speakers).
+step:start #cards props.text = "Headset card 30 profile 0 | USB card 31 profile none"
+step:start #card_profiles props.text = "30: 0 Off, 1 A2DP, 2 Headset unavailable | 31: 1 Analog"
+step:start #outputs props.text = "Mono 43 | Speakers 40"
+step:start #card_41 props.text = "no card"
+step:start #ports props.text = ""
+step:start #balance props.text = "no balance"
+step:start #stream_device props.text = "Speakers 40 follows"
+# Act: the profile 1 of the headset card shows its output (41); the port Front (1) is chosen, which PipeWire says is unplugged
+# (a port may be chosen while unplugged); the balance 2.0 is limited to 1.0; Firefox is refused on a microphone (an output
+# plays); Firefox is moved to the headset output.
+step:tree_act #act_label props.text = "ok ok ok the stream 70 plays: it takes an output ok"
+step:tree_act #cards props.text = "Headset card 30 profile 1 | USB card 31 profile none"
+step:tree_act #outputs props.text = "Headset 41 | Mono 43 | Speakers 40"
+step:tree_act #card_41 props.text = "Headset card 30"
+step:tree_act #ports props.text = "Analog plugged | Front unplugged chosen"
+step:tree_act #balance props.text = "balance 1.0"
+step:tree_act #stream_device props.text = "Headset 41 chosen"
+# Follow: Firefox goes back to the default output.
+step:tree_follow #follow_label props.text = "ok"
+step:tree_follow #stream_device props.text = "Speakers 40 follows"
+# Refuse: each refusal is its text; the device 41 is listed, so a port that it lacks, and a mono output, are refused.
+step:tree_refuse #refuse_label props.text = "there is no card with the id 7 | the card 30 has no profile 4 | the device 41 has no port 3 | there is no device with the id 9 | the device 43 has no left and right channel | the balance is not a number | the stream 71 records: it takes a microphone"
+# The log has the five accepted actions in order; the balance is logged as limited (1.0), and the refused ones are not in it.
+step:log . . = [{"AudioProfile":{"card":30,"profile":1}},{"AudioPort":{"id":41,"port":1}},{"AudioBalance":{"id":41,"balance":1.0}},{"AudioStreamDevice":{"id":70,"device":41}},{"AudioStreamDevice":{"id":70,"device":null}}]

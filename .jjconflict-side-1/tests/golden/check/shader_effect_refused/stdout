@@ -1,0 +1,6 @@
+main.kl:12:9: error[E0346]: a function value cannot run on the GPU
+  label at main.kl:28:18: this `Shader` runs `handed` on the GPU
+main.kl:16:9: error[E0346]: a closure cannot run on the GPU
+  label at main.kl:32:18: this `Shader` runs `lambda` on the GPU
+main.kl:20:3: error[E0346]: a result of type fn(Vec2) -> Vec4 cannot run on the GPU
+  label at main.kl:36:18: this `Shader` runs `returned` on the GPU

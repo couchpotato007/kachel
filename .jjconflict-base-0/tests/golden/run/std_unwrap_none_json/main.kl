@@ -1,0 +1,7 @@
+import "std/option"
+
+pub fn main()
+  let none: Option[int] = None
+  print(option.unwrap(Some(1)))
+  print(option.unwrap(none))
+end

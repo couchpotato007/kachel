@@ -1,0 +1,2 @@
+panic[E0516]: calls.offer: `ping` is already offered at `kachel` in this run
+  at main (main.kl:6:3)

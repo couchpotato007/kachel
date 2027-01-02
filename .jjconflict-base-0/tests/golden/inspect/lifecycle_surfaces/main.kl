@@ -1,0 +1,73 @@
+import "kachel/shell"
+import "kachel/palette" as p
+
+-- Surfaces that appear, move and leave (ADR 0069, 0072, #120, #125, #145): panels and popups are their own surfaces,
+-- and a surface stays while its element leaves. The toggles come first in the bar, so their paths do not move.
+component Menu()
+  state hint = false
+  Panel { id = "menu", position = TopRight, margin = 4px,
+    padding = 16px, opacity = 1.0 ~ Ease(200ms), paint = [Fill(p.slate_700)], starting = { opacity = 0.0 }, exiting = { opacity = 0.0 },
+    Box {
+      Text { id = "item", text = "item", on_click = fn() hint = not hint end,
+        paint = [Fill(#000000)] ~ Ease(200ms), hover = { paint = [Fill(#ffffff)] } },
+      if hint then
+        Popup {
+          id = "hint", opacity = 1.0 ~ Ease(200ms), paint = [Fill(p.slate_500)], starting = { opacity = 0.0 },
+          Text { text = "hint" },
+        },
+      end,
+    },
+  }
+end
+
+component Bar({output})
+  state open_a = false
+  state open_b = false
+  state open_c = false
+  state wide = false
+  state open_e = false
+  Row { padding = 4px, gap = 4px,
+    Box { id = "toggle_a", width = 40px, height = 30px, paint = [Fill(#334155ff)], on_click = fn() open_a = not open_a end },
+    Box { id = "toggle_b", width = 40px, height = 30px, paint = [Fill(#334155ff)], on_click = fn() open_b = not open_b end },
+    Box { id = "toggle_c", width = 40px, height = 30px, paint = [Fill(#334155ff)], on_click = fn() open_c = not open_c end },
+    Box { id = "toggle_d", width = 40px, height = 30px, paint = [Fill(#334155ff)], on_click = fn() wide = not wide end },
+    Box { id = "toggle_e", width = 40px, height = 30px, paint = [Fill(#334155ff)], on_click = fn() open_e = not open_e end },
+    -- A panel that slides in from the top at the start and leaves while it fades and moves.
+    if open_a then
+      Panel { id = "panel_a", position = TopRight, margin = 4px, width = 100px, height = 100px, paint = [Fill(#1e293bff)],
+        translate_x = 0px ~ Linear(200ms),
+        starting = { translate_x = 100px },
+        exiting = { translate_x = 100px, paint = [Fill(#ff0000ff)] },
+        Text { text = "panel" },
+      },
+    end,
+    -- A popup below its toggle that fades out in red when it leaves.
+    if open_b then
+      Popup {
+        id = "popup_b", placement = Below, width = 100px, height = 100px, paint = [Fill(#1e293bff)],
+        exiting = { opacity = 0.0, paint = [Fill(#ff0000ff)] },
+        Text { text = "popup" },
+      },
+    end,
+    -- A panel that slides and fades in from above, and leaves with the same motion.
+    if open_c then
+      Panel { id = "panel_c", position = TopLeft, margin = 4px,
+        padding = 16px, translate_y = 0px ~ Ease(200ms), opacity = 1.0 ~ Ease(200ms), paint = [Fill(p.slate_700)],
+        starting = { opacity = 0.0, translate_y = -8px }, exiting = { opacity = 0.0, translate_y = -8px },
+        Text { text = "sliding" } },
+    end,
+    -- A panel whose width springs between 40 px and 200 px.
+    Panel { id = "panel_d", position = TopRight, margin = 4px,
+      width = (if wide then 200px else 40px end) ~ Bouncy, padding = 16px, paint = [Fill(p.slate_700)],
+      Box {
+        Text { id = "wide", text = "w", on_click = fn() wide = not wide end },
+      },
+    },
+    -- A menu panel with its own motion, and a popup inside it.
+    if open_e then Menu {} end,
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {output = "HEADLESS-1"})
+end

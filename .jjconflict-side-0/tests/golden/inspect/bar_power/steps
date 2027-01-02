@@ -1,0 +1,59 @@
+# The sample bar's power (#299) on a fake bus: UPower has a battery at 84 % discharging with 2:05 left, the profiles service
+# is up, and logind answers. The clock moves only by `clock.advance`; the fake's events run at their `after_ms`.
+t0: inspect --socket {socket} --json tree surface=bar-DP-1
+start: inspect --socket {socket} clock.advance by=1100
+t1: inspect --socket {socket} --json tree surface=bar-DP-1
+a2: inspect --socket {socket} clock.advance by=1000
+t2: inspect --socket {socket} --json tree surface=bar-DP-1
+a3: inspect --socket {socket} clock.advance by=1000
+t3: inspect --socket {socket} --json tree surface=bar-DP-1
+a4: inspect --socket {socket} clock.advance by=500
+t4: inspect --socket {socket} --json tree surface=bar-DP-1
+a5: inspect --socket {socket} clock.advance by=500
+t5: inspect --socket {socket} --json tree surface=bar-DP-1
+a6: inspect --socket {socket} clock.advance by=500
+t6: inspect --socket {socket} --json tree surface=bar-DP-1
+a7: inspect --socket {socket} clock.advance by=500
+t7: inspect --socket {socket} --json tree surface=bar-DP-1
+a8: inspect --socket {socket} clock.advance by=500
+t8: inspect --socket {socket} --json tree surface=bar-DP-1
+a9: inspect --socket {socket} clock.advance by=500
+t9: inspect --socket {socket} --json tree surface=bar-DP-1
+a10: inspect --socket {socket} clock.advance by=1000
+t10: inspect --socket {socket} --json tree surface=bar-DP-1
+a11: inspect --socket {socket} clock.advance by=1000
+t11: inspect --socket {socket} --json tree surface=bar-DP-1
+a9b: inspect --socket {socket} clock.advance by=1000
+log_warnings: inspect --socket {socket} --json fake.log service=dbus match=Notify"
+call_profile: inspect --socket {socket} --json call target=power name=profile args=["performance"]
+call_suspend: inspect --socket {socket} --json call target=power name=suspend
+call_restart: inspect --socket {socket} --json call target=power name=restart
+call_power_off: inspect --socket {socket} --json call target=power name=power_off
+log_profile: inspect --socket {socket} --json fake.log service=dbus match=ActiveProfile"},
+log_logind: inspect --socket {socket} --json fake.log service=dbus match=login1.Manager
+# The battery's button opens the control center, and its power page lists the second battery, the mouse, the charge limit of
+# the first battery and the degraded profile (#318). A click on the switch of the limit asks UPower to enable it, once.
+open_control: inspect --socket {socket} click surface=bar-DP-1 node=#battery-button
+a_control: inspect --socket {socket} clock.advance by=100
+open_power: inspect --socket {socket} click surface=panel-1 node=#control-power
+a_power_page: inspect --socket {socket} clock.advance by=100
+power_page: inspect --socket {socket} --json tree surface=panel-1
+# The page watches the blockers while it is open: one ListInhibitors is sent at once.
+log_watch: inspect --socket {socket} --json fake.log service=dbus match="method":"ListInhibitors"
+limit_click: inspect --socket {socket} click surface=panel-1 node=#control-limit-switch
+a_limit: inspect --socket {socket} clock.advance by=100
+log_limit: inspect --socket {socket} --json fake.log service=dbus match="method":"EnableChargeThreshold"
+# A reload with the page open: the watch goes on in the new program (#318), so the list is asked once more.
+reload_open: inspect --socket {socket} --json reload
+a_reloaded: inspect --socket {socket} clock.advance by=100
+reloaded_page: inspect --socket {socket} --json tree surface=panel-1
+log_reloaded: inspect --socket {socket} --json fake.log service=dbus match="method":"ListInhibitors"
+# Closing the control center (`kachel call control toggle`) ends the watch: no more ListInhibitors is sent after it.
+close_control: inspect --socket {socket} call target=control name=toggle
+a_closed: inspect --socket {socket} clock.advance by=100
+log_closed: inspect --socket {socket} --json fake.log service=dbus match="method":"ListInhibitors"
+# The profiles service stops at 9.5 s: nothing is known of its profiles, so a call to set one is refused without a message
+# to the service (its error is a line in the program log).
+a12: inspect --socket {socket} clock.advance by=1000
+call_stopped: inspect --socket {socket} --json call target=power name=profile args=["balanced"]
+log_stopped: inspect --socket {socket} --json fake.log service=dbus match=ActiveProfile"},

@@ -1,0 +1,27 @@
+-- Refusals of package state (ADR 0090): a write in a component body (E0326), a write from another package to a state,
+-- to a field of a state and to one that is not `pub` (E0347), a write to a derived value of this package and of
+-- another (E0203), and a top-level `let` that reads a state or a derived value, of this package or another (E0348).
+-- A lambda in a top-level `let` is accepted.
+import "theme"
+
+state n = 0
+derived m = n
+let a = n + 1
+let b = m
+let c = theme.dark
+let e = theme.d
+let ok = fn() n end
+
+component A()
+  n = 1
+  Text { text = "{n}" }
+end
+
+pub fn main()
+  theme.dark = false
+  theme.rec.x = 2
+  theme.hidden.x = 2
+  theme.d = true
+  m = 2
+  print(a)
+end

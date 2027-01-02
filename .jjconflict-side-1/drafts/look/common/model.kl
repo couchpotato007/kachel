@@ -1,0 +1,343 @@
+--- What the three drafts share: the state, the sample data and the keys. Thrown away with the drafts (#357).
+import "kachel/niri"
+import "kachel/apps"
+import "std/time"
+import "std/str"
+import "std/array"
+import "std/fuzzy"
+import "std/math"
+
+pub type Entry = {name: string, note: string}
+pub type Place = {x: float, w: float, h: float}
+
+--- The output that shows the open panel, and its module: 1 net, 2 vol, 3 cal. 0 is closed.
+pub state output = ""
+pub state module = 0
+--- The module shown last: the frame closes at its place.
+pub state last = 3
+--- True when the panel opens from closed: its frame then starts at its place instead of gliding there.
+pub state fresh = true
+pub state row = 0
+pub state volume = 62
+--- 1 when the panel moved to the right by the last change, -1 when to the left.
+pub state direction = 1
+--- Grows by one with each opening and change, for a light that runs along the frame once.
+pub state runs = 0
+
+pub state launcher = ""
+pub state query = ""
+pub state chosen = 0
+
+pub state toast = ""
+
+--- Counters that run while a text types or decodes itself, one step every 20 ms.
+pub state panel_tick = 0
+pub state launcher_tick = 0
+
+pub state toast_tick = 0
+state launcher_run = 0
+state toast_run = 0
+
+let steps = 50
+
+fn step_panel(run: int)
+  if run == runs and panel_tick < steps then
+    panel_tick = panel_tick + 1
+    time.after(20ms, fn() step_panel(run) end)
+  end
+end
+
+fn step_launcher(run: int)
+  if run == launcher_run and launcher_tick < steps then
+    launcher_tick = launcher_tick + 1
+    time.after(20ms, fn() step_launcher(run) end)
+  end
+end
+
+fn step_toast(run: int)
+  if run == toast_run and toast_tick < steps then
+    toast_tick = toast_tick + 1
+    time.after(20ms, fn() step_toast(run) end)
+  end
+end
+
+pub fn close()
+  module = 0
+end
+
+--- Opens the module `m` on `o`, changes to it, or closes it when it is open.
+pub fn toggle(o: string, m: int)
+  if module == m and output == o then
+    close()
+  else
+    fresh = module == 0 or output != o
+    output = o
+    module = m
+    direction = if m >= last then 1 else -1 end
+    last = m
+    row = 0
+    panel_tick = 0
+    runs = runs + 1
+    let run = runs
+    step_panel(run)
+  end
+end
+
+pub fn choose(i: int) row = i end
+
+pub fn set_volume(v: int) volume = math.clamp(v, 0, 100) end
+
+fn rows_of(m: int): int
+  if m == 1 then len(networks) else if m == 2 then len(sinks) else 0 end end
+end
+
+--- The keys of an open panel.
+pub fn panel_key(name: string): bool
+  let n = rows_of(module)
+  if name == "Escape" or name == "q" then
+    close()
+    true
+  else if (name == "Down" or name == "j") and n > 0 then
+    row = (row + 1) % n
+    true
+  else if (name == "Up" or name == "k") and n > 0 then
+    row = (row + n - 1) % n
+    true
+  else if module == 2 and (name == "Right" or name == "l") then
+    set_volume(volume + 5)
+    true
+  else if module == 2 and (name == "Left" or name == "h") then
+    set_volume(volume - 5)
+    true
+  else if name == "1" or name == "2" or name == "3" then
+    let m = if name == "1" then 1 else if name == "2" then 2 else 3 end end
+    if m != module then toggle(output, m) end
+    true
+  else if name == "Tab" then
+    toggle(output, module % 3 + 1)
+    true
+  else
+    false
+  end end end end end end end
+end
+
+fn focused_output(): string
+  match array.find(niri.workspaces, fn(w) w.is_focused end)
+    Some(w) => match w.output
+      Some(o) => o
+      None => first_output()
+    end
+    None => first_output()
+  end
+end
+
+fn first_output(): string
+  match array.first(niri.outputs)
+    Some(o) => o.name
+    None => "HEADLESS-1"
+  end
+end
+
+pub fn close_launcher() launcher = "" end
+
+pub fn toggle_launcher()
+  if launcher != "" then
+    launcher = ""
+  else
+    close()
+    launcher = focused_output()
+    query = ""
+    chosen = 0
+    launcher_tick = 0
+    launcher_run = launcher_run + 1
+    step_launcher(launcher_run)
+  end
+end
+
+pub fn set_query(t: string)
+  query = t
+  chosen = 0
+end
+
+let samples: [Entry] = [
+  {name = "Alacritty", note = "terminal"},
+  {name = "Blender", note = "3d suite"},
+  {name = "Calculator", note = "numbers"},
+  {name = "Files", note = "file manager"},
+  {name = "Firefox", note = "web browser"},
+  {name = "Gimp", note = "image editor"},
+  {name = "Inkscape", note = "vector graphics"},
+  {name = "Music", note = "player"},
+  {name = "Neovim", note = "text editor"},
+]
+
+fn programs(): [Entry]
+  let found = array.map(apps.list(), fn(a) {name = a.name, note = if a.generic_name == "" then a.comment else a.generic_name end} end)
+  if len(found) == 0 then samples else found end
+end
+
+--- The programs that match the query, at most seven.
+pub derived matches: [Entry] = array.take(array.map(fuzzy.search(programs(), query, fn(e)[e.name, e.note] end), fn(m) m.item end), 7)
+
+pub fn launcher_key(name: string): bool
+  let n = len(matches)
+  if name == "Escape" then
+    launcher = ""
+    true
+  else if name == "Down" and n > 0 then
+    chosen = (chosen + 1) % n
+    true
+  else if name == "Up" and n > 0 then
+    chosen = (chosen + n - 1) % n
+    true
+  else
+    false
+  end end end
+end
+
+--- Starts the chosen program, when it is an installed one.
+pub fn start_chosen()
+  match array.get(matches, chosen)
+    Some(e) => match array.find(apps.list(), fn(a) a.name == e.name end)
+      Some(a) => start(a.id)
+      None => ()
+    end
+    None => ()
+  end
+  launcher = ""
+end
+
+fn start(id: string)
+  match apps.start(id, ["alacritty", "-e"])
+    Ok(_) => ()
+    Err(e) => print(e)
+  end
+end
+
+pub fn hide_toast()
+  toast = ""
+  toast_run = toast_run + 1
+end
+
+--- Shows the toast for five seconds.
+pub fn show_toast()
+  toast = focused_output()
+  toast_tick = 0
+  toast_run = toast_run + 1
+  let run = toast_run
+  step_toast(run)
+  time.after(5s, fn() if run == toast_run then toast = "" end end)
+end
+
+pub let toast_title = "build"
+pub let toast_lines = ["kachel: 412 tests passed", "finished in 38 s"]
+
+pub let networks: [Entry] = [
+  {name = "home-5g", note = "connected"},
+  {name = "home", note = "saved"},
+  {name = "cafe-guest", note = "open"},
+  {name = "workshop", note = "wpa3"},
+  {name = "train-wifi", note = "open"},
+]
+
+pub let sinks: [Entry] = [
+  {name = "speakers", note = "built-in"},
+  {name = "headphones", note = "bluetooth"},
+  {name = "monitor", note = "hdmi"},
+]
+
+--- The workspaces of `o`, by index.
+pub fn workspaces_of(o: string): [niri.Workspace]
+  array.filter(niri.workspaces, fn(w) w.output == Some(o) end)
+end
+
+pub fn focus(id: int) niri.focus_workspace(id) end
+
+pub fn window_title(): string
+  match niri.focused_window
+    Some(w) => match w.title
+      Some(t) => t
+      None => ""
+    end
+    None => ""
+  end
+end
+
+pub fn clock(): string time.format(time.now(1s), "%H:%M") end
+
+fn number(format: string): int
+  match str.parse_int(time.format(time.now(60s), format))
+    Some(n) => n
+    None => 1
+  end
+end
+
+fn days_in(year: int, month: int): int
+  if month == 2 then
+    if year % 4 == 0 and (year % 100 != 0 or year % 400 == 0) then 29 else 28 end
+  else
+    if month == 4 or month == 6 or month == 9 or month == 11 then 30 else 31 end
+  end
+end
+
+fn two(n: int): string if n < 10 then " {n}" else "{n}" end end
+
+pub fn today(): int number("%d") end
+
+pub fn month_name(): string str.lower(time.format(time.now(60s), "%B %Y")) end
+
+--- The column (0 is Monday) and the line of day `d` in the grid of the month.
+pub fn day_place(d: int): (int, int)
+  let first = (number("%u") - 1 - (today() - 1) % 7 + 7) % 7
+  let n = first + d - 1
+  (n % 7, n / 7)
+end
+
+--- The lines of the month, each day two characters wide and three apart.
+pub fn month_lines(): [string]
+  let (first, _) = day_place(1)
+  let count = days_in(number("%Y"), number("%m"))
+  var lines = []
+  for l in range(0, 6) do
+    var cells = []
+    for c in range(0, 7) do
+      let d = l * 7 + c - first + 1
+      cells = append(cells, if d < 1 or d > count then "  " else two(d) end)
+    end
+    lines = append(lines, str.join(cells, " "))
+  end
+  lines
+end
+
+--- The number of lines that the month fills, 4 to 6.
+pub fn weeks(): int
+  let (_, l) = day_place(days_in(number("%Y"), number("%m")))
+  l + 1
+end
+
+--- The first `n` characters of `s`.
+pub fn typed(s: string, n: int): string
+  str.slice(s, 0, math.clamp(n, 0, str.len(s)))
+end
+
+let glyphs = str.chars("#%&/<>*+=?$01xz[]!~:")
+
+--- The text `s` while it decodes: resolved up to `n`, noise for the next eight characters.
+pub fn decoded(s: string, n: int): string
+  if n >= str.len(s) then
+    s
+  else
+    let cs = array.take(str.chars(s), math.clamp(n + 8, 0, str.len(s)))
+    str.join(array.map(array.enumerate(cs), fn(p) noise_at(p, n) end), "")
+  end
+end
+
+fn noise_at(p: (int, string), n: int): string
+  let (i, c) = p
+  if i < n or c == " " then c else glyphs[(i * i * 5 + i * 7 + (n + 1000) * 13) % len(glyphs)] end
+end
+
+--- The place of the panel of module `m`: centred on `centre`, and at least `gap` from the edges of the output.
+pub fn place(centre: float, w: float, h: float, width: float, gap: float): Place
+  { x = math.floor(math.clamp(centre - w * 0.5, gap, width - gap - w)), w = w, h = h }
+end

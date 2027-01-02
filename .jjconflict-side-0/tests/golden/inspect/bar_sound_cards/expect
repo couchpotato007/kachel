@@ -1,0 +1,54 @@
+# The panel: 300 px wide. Its output (the default, the headset) lists its two ports: the second is "not plugged in".
+step:panel #sound-panel bounds.w = 300
+step:panel #sound-port-41-0 bounds.h = 24
+step:panel #sound-port-41-0-title props.text = "Analog output"
+step:panel #sound-port-41-1-title props.text = "Headphones (not plugged in)"
+# The profiles of its card: the codec of the headset. The second is not available: it says so.
+step:panel #sound-profile-30-0-title props.text = "Off"
+step:panel #sound-profile-30-1-title props.text = "Analog"
+step:panel #sound-profile-30-2-title props.text = "Headset (not available)"
+# The card that is off (its profile "off") has no device: it is in the list of the cards, with its profiles.
+step:panel #sound-card-31 props.text = "USB card"
+step:panel #sound-profile-31-0-title props.text = "Off"
+step:panel #sound-profile-31-1-title props.text = "Pro audio"
+# The card is on: its device is in the list of the outputs, and the card is no longer in the list of the cards.
+step:card_tree #sound-output-44 bounds.h = 24
+step:card_tree #sound-card-31 . = absent
+# The stream plays on the speakers (fixed): its row says so.
+step:panel #sound-stream-device-70-title props.text = "Output: Speakers"
+# The output's balance (0.5 to the right): the label reads it, as the percent of the balance.
+step:panel #sound-balance-value-41 props.text = "R 50%"
+# The outputs are listed by title (Headset, Speakers, USB out), so the next output of the stream on the speakers is the USB
+# output; after the last one the stream goes back to the default (null).
+# The choices go in the fake log, in order: the port, the profile of the headset, the profile of the card that is off, the
+# balance (the drag), the stream to the USB output, and the stream back to the default (null).
+step:log . [0].AudioPort.id = 41
+step:log . [0].AudioPort.port = 1
+step:log . [1].AudioProfile.card = 30
+step:log . [1].AudioProfile.profile = 2
+step:log . [2].AudioProfile.card = 31
+step:log . [2].AudioProfile.profile = 1
+# The drag sets the balance at its move and at its release, both to -0.5 (the press sets nothing).
+step:log . [3].AudioBalance.id = 41
+step:log . [3].AudioBalance.balance = -0.5
+step:log . [4].AudioBalance.id = 41
+step:log . [4].AudioBalance.balance = -0.5
+step:log . [5].AudioStreamDevice.id = 70
+step:log . [5].AudioStreamDevice.device = 44
+step:log . [6].AudioStreamDevice.id = 70
+step:log . [6].AudioStreamDevice.device = null
+step:stream_tree #sound-stream-device-70-title props.text = "Output: USB out"
+# After the last output the stream follows the default again: the default is the headset, and the row says so.
+step:stream_tree2 #sound-stream-device-70-title props.text = "Output: default (Headset)"
+# The line's place: 68 px from the panel's left edge (as the volume lines), 180 px long, and a hit area of 16 px.
+step:balance_tree #sound-balance-line-41 bounds.x = 68
+step:balance_tree #sound-balance-line-41 bounds.y = 241
+step:balance_tree #sound-balance-line-41 bounds.w = 180
+step:balance_tree #sound-balance-line-41 bounds.h = 16
+# The headset is at 0.5 to the right: the label says so, and the line is filled to three quarters (135 px).
+step:balance_tree #sound-balance-value-41 props.text = "R 50%"
+step:balance_tree #sound-balance-fill-41 bounds.w = 135
+# After the drag the balance is -0.5 (a quarter of the line, 45 px): the label says L 50 %.
+step:balance_tree2 #sound-balance-value-41 props.text = "L 50%"
+step:balance_tree2 #sound-balance-fill-41 bounds.w = 45
+step:log . [7] = absent

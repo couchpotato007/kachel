@@ -1,0 +1,41 @@
+--- A text field with a prompt in front of it and a placeholder while it is empty. `on_change` is told each edit, and
+--- `on_submit` the text when Return is pressed. The field takes the keys while it has the focus.
+
+import "theme"
+
+--- `id` names the field for `find`; `text` is what it shows, `placeholder` what it shows while it is empty, and `prompt`
+--- the sign in front of it. `on_change(t)` is told each edit, and `on_submit(t)` the text when Return is pressed (nothing when it is not given). `width`
+--- is the field's width, `secret` hides the text as dots (`TextField`), `prompt_opacity` fades the prompt, and `shift`
+--- moves the whole field sideways (a shake is a change of it).
+pub component Field({id, text, placeholder = "", prompt = "❯", on_change, on_submit = fn(t) end, autofocus = false,
+  width = theme.sizes.field_width, secret = false, prompt_opacity = 1.0, shift = 0px})
+  Row {
+    id = "{id}-pill",
+    width = width,
+    align = Center,
+    gap = theme.sizes.key_inner,
+    translate_x = shift ~ theme.motions.shake,
+    Text { id = "{id}-prompt", text = prompt, color = theme.colors.accent, weight = theme.title_weight, shrink = 0,
+      opacity = prompt_opacity ~ theme.motions.breath },
+    TextField {
+      id = id,
+      text = text,
+      placeholder = placeholder,
+      on_change = on_change,
+      on_submit = on_submit,
+      autofocus = autofocus,
+      secret = secret,
+      grow = 1,
+      shrink = 1,
+      min_width = 0px,
+      padding_x = theme.sizes.field_pad,
+      padding_y = theme.sizes.field_pad_y,
+      radius = theme.sizes.field_radius,
+      color = theme.colors.text,
+      placeholder_color = theme.colors.dim,
+      cursor_color = theme.colors.accent,
+      paint = [Fill(theme.colors.raised)] ~ theme.motions.colour,
+      focused = { paint = [Fill(theme.colors.raised), Border(theme.sizes.focus_line, theme.colors.accent)] },
+    },
+  }
+end

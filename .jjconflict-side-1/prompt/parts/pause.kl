@@ -1,0 +1,20 @@
+--- The sign of a pause: two bars with a clear gap between them. It is drawn, as the font's own sign has its bars too
+--- close to be told apart.
+
+import "theme"
+
+--- The two bars in `color`. `id` names the sign for `find`; the bars are `{id}-left` and `{id}-right`.
+pub component Pause({id, color})
+  Row {
+    id = id,
+    gap = theme.sizes.pause_gap,
+    Box {
+      id = "{id}-left", width = theme.sizes.pause_bar_w, height = theme.sizes.pause_bar_h,
+      radius = theme.sizes.pause_bar_radius, paint = [Fill(color)] ~ theme.motions.colour,
+    },
+    Box {
+      id = "{id}-right", width = theme.sizes.pause_bar_w, height = theme.sizes.pause_bar_h,
+      radius = theme.sizes.pause_bar_radius, paint = [Fill(color)] ~ theme.motions.colour,
+    },
+  }
+end

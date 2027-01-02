@@ -1,0 +1,41 @@
+import "kachel/shell"
+
+-- Large pictures (M10, ADR 0091, #223). A computed picture is kept as large as the box it is shown in needs, in device
+-- pixels, and at least as large as a 256 x 256 box: `big.jpg` (2048 x 1024) in a 60 x 30 box is kept at 512 x 256, and
+-- `big.png` (1024 x 1024) at 256 x 256. `second` is the same JPEG in a box that grows to 600 x 300 on one click with
+-- `grow`, the PNG box that grows with it; the picture of both is kept at 1024 x 512 and 1024 x 1024 (whole) then.
+-- `sliced` keeps its PNG whole because of its slice, `tiny` is a 48 x 32 picture that is never kept smaller, and
+-- `hovered` has its picture only in a `hover` block, which is read before the pointer comes.
+let big_jpg = "big.jpg"
+let big_png = "big.png"
+let sliced_png = "sliced.png"
+let small = "small.jpg"
+let hover_jpg = "hover.jpg"
+
+component Bar({output})
+  state big = false
+  Column { align = Start, gap = 4px,
+    Row { gap = 4px, align = Center,
+      Text {
+        id = "switch", text = "grow", padding = 8px, paint = [Fill(#334155ff)],
+        on_click = fn() big = not big end,
+      },
+    },
+    Row { gap = 4px, align = Start,
+      Box { id = "small", width = 60px, height = 30px, paint = [Image(big_jpg)] },
+      Box { id = "second", width = if big then 600px else 60px end, height = if big then 300px else 30px end,
+        paint = [Image(big_jpg)] },
+    },
+    Row { gap = 4px, align = Start,
+      Box { id = "grow", width = if big then 600px else 60px end, height = if big then 300px else 30px end,
+        paint = [Image(big_png)] },
+      Box { id = "sliced", width = 60px, height = 30px, paint = [Image(sliced_png, {slice = 6px})] },
+      Box { id = "tiny", width = 60px, height = 30px, paint = [Image(small)] },
+      Box { id = "hovered", width = 60px, height = 30px, hover = { paint = [Image(hover_jpg)] } },
+    },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 400px}, Bar {output = "HEADLESS-1"})
+end

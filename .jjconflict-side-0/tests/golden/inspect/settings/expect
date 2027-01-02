@@ -1,0 +1,67 @@
+# The first frame has the values of the file: the clock is the file's, the toast and the label are the defaults (the file does not
+# say them), nothing is broken, nothing is written, and the unknown field `note` is not a problem.
+step:tree #clock props.text = "12h"
+step:tree #toast props.text = "5"
+step:tree #label props.text = "label 0"
+step:tree #problem props.text = "good"
+step:tree #write props.text = "write ok"
+step:tree #last props.text = "none"
+step:logs . entries[0].text = "start: 12h 5"
+step:log . . = []
+# A change of the clock to the default writes the file without the clock: the unknown field `note` stays, and the file is
+# written with the text of the changed field only (ADR 0121, point 6).
+step:log_c24 . [0].WriteFile.path = "/home/user/.config/demo/settings.json"
+step:log_c24 . [0].WriteFile.text = "{\n  \"note\": [1, 2]\n}\n"
+step:tree_c24 #clock props.text = "24h"
+step:tree_c24 #last props.text = "ok"
+# A change to 12 h writes the clock after the unknown field, which is the order of the file and then of the new field.
+step:log_c12 . [1].WriteFile.text = "{\n  \"note\": [1, 2],\n  \"clock\": \"12h\"\n}\n"
+step:tree_c12 #clock props.text = "12h"
+# Two changes in one handler: the clock back to the default and the toast to 9. Both are in the last text, which is the file
+# with the toast only, as a change of the clock to the default leaves it out.
+step:log_both . [3].WriteFile.text = "{\n  \"note\": [1, 2],\n  \"toast\": 9\n}\n"
+step:tree_both #clock props.text = "24h"
+step:tree_both #toast props.text = "9"
+# A hand edit is read at once: the file has the clock, the toast and an unknown object, which stays through the next change.
+step:tree_hand_ok #clock props.text = "12h"
+step:tree_hand_ok #toast props.text = "7"
+step:tree_hand_ok #problem props.text = "good"
+step:log_extra . [5].WriteFile.text = "{\n  \"toast\": 7,\n  \"extra\": {\"k\": 1}\n}\n"
+# A refused change (clock 9 h) names the field and what is allowed, and the file is not written.
+step:tree_c9 #last props.text = "refused: clock must be \"24h\" or \"12h\", not \"9h\""
+step:log_c9 . [6] = absent
+# A broken edit is told once, the values in use stay, and the window says why.
+step:tree_bad #clock props.text = "24h"
+step:tree_bad #toast props.text = "7"
+step:tree_bad #problem props.text = "broken: clock must be \"24h\" or \"12h\", not \"13h\""
+step:logs_bad . entries[1].text = "told: clock must be \"24h\" or \"12h\", not \"13h\""
+# A wrong type names the field; the next broken edit is not told again.
+step:tree_type #problem props.text = "broken: $.toast: expected int, got string"
+step:logs_bad . entries[2] = absent
+# A null is a mistake too: the field says what it got. The last good values are in use meanwhile.
+step:tree_null #problem props.text = "broken: $.toast: expected int, got null"
+step:logs_end . entries[2] = absent
+# A change while the file is broken is refused with the reason of the file, and the file is not written.
+step:tree_try #last props.text = "refused: $.toast: expected int, got null"
+step:log_try . [9] = absent
+# Replacing the broken file writes the last good values (the defaults, except the toast of the last good text).
+step:log_replace . [9].WriteFile.text = "{\n  \"toast\": 7\n}\n"
+step:tree_replace #problem props.text = "good"
+# A text of more than 1 MiB is a failed write: it says why, and the values stay in use.
+step:tree_big #write props.text = "write: cannot write /home/user/.config/demo/settings.json: it is longer than 1 MiB"
+step:tree_big #last props.text = "ok"
+step:log_big . [10] = absent
+# The next change clears the write problem.
+step:tree_small #write props.text = "write ok"
+step:log_small . [10].WriteFile.text = "{\n  \"toast\": 7\n}\n"
+# A change away from the default and back in one handler: the file is written twice, and the second text has the clock gone again
+# (the toast, set by the program before, stays). The value in use is the default.
+step:tree_there #clock props.text = "24h"
+step:log_there . [11].WriteFile.text = "{\n  \"toast\": 7,\n  \"clock\": \"12h\"\n}\n"
+step:log_there . [12].WriteFile.text = "{\n  \"toast\": 7\n}\n"
+step:log_there . [13] = absent
+# The same after two clicks with no time between them: the second click is based on the first one's text.
+step:tree_fast #clock props.text = "24h"
+step:log_fast . [13].WriteFile.text = "{\n  \"toast\": 7,\n  \"clock\": \"12h\"\n}\n"
+step:log_fast . [14].WriteFile.text = "{\n  \"toast\": 7\n}\n"
+step:log_fast . [15] = absent

@@ -1,0 +1,253 @@
+--- The rules of the idle stages: which stage is due now, the times of each source of power, and the checks of the times.
+--- Everything here is pure. The shell reads the idle times, the power supply and the settings, and acts when a stage
+--- becomes due (`idle.kl`); the page of the settings shows the same rules (`settings/power.kl`).
+
+import "std/array"
+import "std/math"
+
+--- The times that the page steps through, in minutes; 0 is "never". A time that is none of them (the defaults have 11
+--- minutes for the screens) is a time too: a step goes to the next choice up or down.
+pub let choices = [0, 1, 2, 5, 10, 15, 30, 60]
+
+--- The choice after `m` when `by` is positive, the one before it when it is negative; a time at the end stays there.
+pub fn neighbour(m: int, by: int): int
+  let above = array.filter(choices, fn(c) c > m end)
+  let below = array.reverse(array.filter(choices, fn(c) c < m end))
+  if by > 0 then option_or(array.first(above), m) else option_or(array.first(below), m) end
+end
+
+fn option_or(o: Option[int], d: int): int
+  match o
+    Some(v) => v
+    None => d
+  end
+end
+
+--- The times of the four stages on one source of power, in minutes; 0 is never.
+pub type Times = {dim: int, lock: int, screens: int, suspend: int}
+
+--- The times on mains and on battery, flat, so that the file of the user holds only the fields it changes (a field that the
+--- file does not have has its default).
+pub type Plan = {
+  mains_dim: int, mains_lock: int, mains_screens: int, mains_suspend: int,
+  battery_dim: int, battery_lock: int, battery_screens: int, battery_suspend: int,
+}
+
+--- The times of the first start: on mains the computer does not suspend, on battery it does after 15 minutes.
+pub let defaults: Plan = {
+  mains_dim = 5, mains_lock = 10, mains_screens = 11, mains_suspend = 0,
+  battery_dim = 2, battery_lock = 5, battery_screens = 6, battery_suspend = 15,
+}
+
+--- The times of one source of power, from a plan: the battery's when `battery` is true, else the mains'.
+pub fn times_of(p: Plan, battery: bool): Times
+  if battery then
+    {dim = p.battery_dim, lock = p.battery_lock, screens = p.battery_screens, suspend = p.battery_suspend}
+  else
+    {dim = p.mains_dim, lock = p.mains_lock, screens = p.mains_screens, suspend = p.mains_suspend}
+  end
+end
+
+--- The plan with the times of one source replaced.
+pub fn put_times(p: Plan, battery: bool, t: Times): Plan
+  if battery then
+    {p with battery_dim = t.dim, battery_lock = t.lock, battery_screens = t.screens, battery_suspend = t.suspend}
+  else
+    {p with mains_dim = t.dim, mains_lock = t.lock, mains_screens = t.screens, mains_suspend = t.suspend}
+  end
+end
+
+--- The level of the displays that a dim leaves: 30 per cent of the level before.
+pub let dim_share = 0.3
+
+--- The level that a veil of a display without a backlight shows: the surface is this dark over its output. It leaves the same
+--- share of the light as the dim of a backlight.
+pub let veil_share = 1.0 - dim_share
+
+--- The number of steps of a glide.
+pub let glide_steps = 8
+
+--- The times in use: those of the battery when the computer runs on it.
+pub fn times_in_use(p: Plan, on_battery: bool): Times
+  times_of(p, on_battery)
+end
+
+--- Whether the time of each stage is over: false for a stage that is "never", which the shell does not read.
+pub type Passed = {dim: bool, lock: bool, screens: bool, suspend: bool}
+
+--- What holds the stages back: the user keeps the computer awake (all stages but the lock wait), a program holds the machine
+--- awake (every stage waits, the lock too), and suspend needs logind and a power supply that has been the same for 30 s.
+pub type Situation = {awake: bool, blocked: bool, can_suspend: bool, settled: bool}
+
+--- Which stages are due now. This is the one function of the idle rules: the times that have passed and the situation.
+pub type Dues = {dim: bool, lock: bool, screens: bool, suspend: bool}
+
+pub fn due(passed: Passed, s: Situation): Dues
+  {
+    dim = passed.dim and not s.awake and not s.blocked,
+    lock = passed.lock and not s.blocked,
+    screens = passed.screens and not s.awake and not s.blocked,
+    suspend = passed.suspend and not s.awake and not s.blocked and s.can_suspend and s.settled,
+  }
+end
+
+--- The time in words: "never", or the minutes with "min".
+pub fn time_text(m: int): string
+  if m == 0 then "never" else "{m} min" end
+end
+
+--- Whether a time is a whole number of minutes from 0 (never) to 60.
+pub fn is_time(m: int): bool
+  m >= 0 and m <= 60
+end
+
+--- The check of the settings: every time is from 0 to 60 minutes. The reason names the field.
+pub fn check(p: Plan): Result[(), string]
+  match check_times("mains", times_of(p, false))
+    Ok(_) => check_times("battery", times_of(p, true))
+    Err(why) => Err(why)
+  end
+end
+
+fn check_times(source: string, t: Times): Result[(), string]
+  let fields = [{name = "dim", m = t.dim}, {name = "lock", m = t.lock}, {name = "screens", m = t.screens}, {name = "suspend", m = t.suspend}]
+  match array.find(fields, fn(f) not is_time(f.m) end)
+    Some(f) => Err("idle.{source}_{f.name} must be 0 to 60 minutes, 0 is never, not {f.m}")
+    None => Ok(())
+  end
+end
+
+--- The stages of one source that come in the wrong order: a stage whose time is earlier than that of the stage before it.
+--- A hint says it in words; the time is kept, as the user set it.
+pub fn disorder(source: string, t: Times): [string]
+  let stages = [{name = "dim", m = t.dim}, {name = "lock", m = t.lock}, {name = "screens off", m = t.screens}, {name = "suspend", m = t.suspend}]
+  var out: [string] = []
+  var before = {name = "", m = 0}
+  for s in stages do
+    if s.m > 0 then
+      if before.m > 0 and s.m < before.m then
+        out = append(out, "{source}: {s.name} ({time_text(s.m)}) is earlier than {before.name} ({time_text(before.m)})")
+      end
+      before = s
+    end
+  end
+  out
+end
+
+--- The idle time, in seconds, after which the programs that hold the machine awake are asked: 30 s before the first stage
+--- of the source comes, so that the answer is there in time. None when every stage is "never".
+pub fn watch_after(t: Times): Option[int]
+  var first = 0
+  for m in [t.dim, t.lock, t.screens, t.suspend] do
+    if m > 0 and (first == 0 or m < first) then
+      first = m
+    end
+  end
+  if first == 0 then None else Some(max(first * 60 - 30, 1)) end
+end
+
+--- The level of step `k` of a glide from `from` to `goal`, in `steps` steps; step `steps` is the goal.
+pub fn glide_level(from: float, goal: float, k: int, steps: int): float
+  from + (goal - from) * float(k) / float(steps)
+end
+
+--- Whether a display's level is not the one that the dim last set: the level moved by more than a step of the display. The
+--- steps of rounding are not a move.
+pub fn moved_by_someone(now: float, last: float, levels: int): bool
+  math.fabs(now - last) > 1.5 / float(levels)
+end
+
+test "the times of the first start are the ones the user sees"
+  assert(times_of(defaults, false).dim == 5)
+  assert(times_of(defaults, false).lock == 10)
+  assert(times_of(defaults, false).screens == 11)
+  assert(times_of(defaults, false).suspend == 0)
+  assert(times_of(defaults, true).dim == 2)
+  assert(times_of(defaults, true).suspend == 15)
+end
+
+test "the battery's times are the ones in use on battery"
+  assert(times_in_use(defaults, true).lock == 5)
+  assert(times_in_use(defaults, false).lock == 10)
+  assert(times_in_use(put_times(defaults, true, {dim = 0, lock = 0, screens = 0, suspend = 1}), true).suspend == 1)
+end
+
+test "a stage is due when its time is over and nothing holds it"
+  let all = {dim = true, lock = true, screens = true, suspend = true}
+  let free = {awake = false, blocked = false, can_suspend = true, settled = true}
+  let d = due(all, free)
+  assert(d.dim and d.lock and d.screens and d.suspend)
+  let none = {dim = false, lock = false, screens = false, suspend = false}
+  let nothing = due(none, free)
+  assert(not nothing.dim and not nothing.lock and not nothing.screens and not nothing.suspend)
+end
+
+test "keeping awake stops the dim, the screens and the suspend, but not the lock"
+  let all = {dim = true, lock = true, screens = true, suspend = true}
+  let awake = {awake = true, blocked = false, can_suspend = true, settled = true}
+  let d = due(all, awake)
+  assert(not d.dim and d.lock and not d.screens and not d.suspend)
+end
+
+test "a program that holds the machine awake stops every stage, the lock too"
+  let all = {dim = true, lock = true, screens = true, suspend = true}
+  let held = {awake = false, blocked = true, can_suspend = true, settled = true}
+  let d = due(all, held)
+  assert(not d.dim and not d.lock and not d.screens and not d.suspend)
+end
+
+test "a suspend waits for logind and for 30 s after a change of the power supply"
+  let all = {dim = true, lock = true, screens = true, suspend = true}
+  assert(not due(all, {awake = false, blocked = false, can_suspend = false, settled = true}).suspend)
+  assert(not due(all, {awake = false, blocked = false, can_suspend = true, settled = false}).suspend)
+  assert(due(all, {awake = false, blocked = false, can_suspend = true, settled = true}).suspend)
+end
+
+test "a disordered time is a hint, and a correct one is none"
+  assert(len(disorder("mains", {dim = 5, lock = 10, screens = 11, suspend = 0})) == 0)
+  assert(len(disorder("mains", {dim = 5, lock = 3, screens = 11, suspend = 0})) == 1)
+  assert(len(disorder("battery", {dim = 2, lock = 5, screens = 0, suspend = 1})) == 1)
+end
+
+test "the check refuses a time out of 0 to 60 and names its field"
+  match check({mains_dim = 61, mains_lock = 10, mains_screens = 11, mains_suspend = 0, battery_dim = 2, battery_lock = 5, battery_screens = 6, battery_suspend = 15})
+    Err(why) => assert(why == "idle.mains_dim must be 0 to 60 minutes, 0 is never, not 61")
+    Ok(_) => panic("61 minutes is too long")
+  end
+  assert(check(defaults) == Ok(()))
+end
+
+test "a step goes to the next choice, also from a time that is none of them"
+  assert(neighbour(11, 1) == 15)
+  assert(neighbour(11, -1) == 10)
+  assert(neighbour(0, -1) == 0)
+  assert(neighbour(60, 1) == 60)
+  assert(neighbour(5, 1) == 10)
+end
+
+test "the blockers are asked 30 s before the first stage, and never when every stage is never"
+  assert(watch_after(times_of(defaults, true)) == Some(90))
+  assert(watch_after({dim = 0, lock = 0, screens = 0, suspend = 0}) == None)
+end
+
+--- Whether a level of a display is ours: the dim set it, that is, it is the level of one of the steps the dim set so far (the
+--- level before the dim is the first of them).
+pub fn is_ours(now: float, seen: [float], levels: int): bool
+  len(array.filter(seen, fn(s) not moved_by_someone(now, s, levels) end)) > 0
+end
+
+test "a level the dim set is ours: the level before and the level of every step so far, not a level of someone else"
+  let ours = [0.4, 0.365, 0.33, 0.295]
+  assert(is_ours(0.4, ours, 1000))
+  assert(is_ours(0.33, ours, 1000))
+  assert(is_ours(0.296, ours, 1000))
+  assert(not is_ours(0.225, ours, 1000))
+  assert(not is_ours(0.7, ours, 1000))
+end
+
+test "the glide ends at the dim share of the level, and a step of rounding is not a move"
+  assert(math.fabs(glide_level(0.4, 0.4 * dim_share, glide_steps, glide_steps) - 0.12) < 0.0001)
+  assert(glide_level(0.4, 0.12, 0, glide_steps) == 0.4)
+  assert(not moved_by_someone(0.5, 0.4, 10))
+  assert(moved_by_someone(0.7, 0.4, 10))
+end

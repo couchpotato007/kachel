@@ -1,0 +1,69 @@
+-- Workspaces: their layouts, the grouping of windows and the first urgent one.
+import "std/array"
+import "std/map"
+import "std/option"
+
+--- The layout of a workspace.
+pub enum Layout
+  Columns(int)
+  Tabbed
+end
+
+--- The layout of workspace `id`: workspace 1 has three columns, even ids are tabbed, the rest one column.
+pub fn layout_for(id: int): Layout
+  match id
+    1 => Columns(3)
+    n if n % 2 == 0 => Tabbed
+    _ => Columns(1)
+  end
+end
+
+--- A text for a layout; wide column layouts are named as such.
+pub fn describe(l: Layout): string
+  match l
+    Columns(n) if n > 2 => "wide {n}-column"
+    Columns(n) => "{n}-column"
+    Tabbed => "tabbed"
+  end
+end
+
+--- Workspace ids mapped to their windows.
+pub type Desktop = Map[int, [Window]]
+
+--- Groups the windows by workspace. The map keeps the order in which the keys first appear.
+pub fn group(windows: [Window]): Desktop
+  var desk = map.new()
+  for w in windows do
+    let current = map.get_or(desk, w.workspace, [])
+    desk = map.insert(desk, w.workspace, append(current, w))
+  end
+  desk
+end
+
+--- The id of the first urgent window in `ws`, or None.
+pub fn first_urgent(ws: [Window]): Option[int]
+  var i = 0
+  var found: Option[int] = None
+  while i < len(ws) do
+    if ws[i].urgent then
+      found = Some(ws[i].id)
+      break
+    end
+    i += 1
+  end
+  found
+end
+
+test "grouping counts the windows of each workspace"
+  let ws = [option.unwrap(parse_line("1;1;a;b;tiled")), option.unwrap(parse_line("2;1;c;d;tiled"))]
+  assert(len(map.get_or(group(ws), 1, [])) == 2)
+end
+
+test "layouts follow the workspace id"
+  assert(describe(layout_for(1)) == "wide 3-column")
+  assert(layout_for(4) == Tabbed)
+end
+
+test "no urgent window gives None"
+  assert(first_urgent([]) == None)
+end

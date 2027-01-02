@@ -1,0 +1,17 @@
+-- Section E0318, a type variable: the annotation says `a` is any type, and the body needs an int.
+fn first(x: a): a
+  -- E0318: `first` returns `1`, an int, and the annotation says `a` is any type
+  1
+end
+
+-- Section E0319: a type variable used with `>` needs `ord`.
+fn max2(a: a, b: a): a
+  -- E0319: `>` needs `ord` on `a`, and the annotation does not give it
+  if a > b then a else b end
+end
+
+-- The same error with a where clause that has only `eq`: the fix suggests adding `ord`.
+fn max2_where(a: a, b: a): a where eq a
+  -- E0319: `>` needs `ord` on `a`, and the where clause gives only `eq`
+  if a > b then a else b end
+end

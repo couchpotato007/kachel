@@ -1,0 +1,295 @@
+--- The sound of the session (ADR 0113, #287, #288): the outputs and the microphones of PipeWire, their defaults, the streams of
+--- the applications, and the actions that set a volume, a mute or a default. The reading is native and runs on a thread of its
+--- own (`kachel-ir/src/audio`); it follows PipeWire while the shell runs, and it is empty and not connected while PipeWire is away.
+
+import "std/array"
+import "std/option"
+
+--- An output or a microphone: the id (valid only while the device exists), the name (`node.name`, which `wpctl set-default`
+--- takes; it stays the same after a restart), the title the user sees, the volume (the number `wpctl` shows: 1.0 is 100 %,
+--- and a higher value is given as it is), whether it is muted, and whether it is the default of its kind. A missing title
+--- is the name.
+pub type Device = {id: int, name: string, title: string, volume: float, muted: bool, default: bool}
+
+--- A stream of an application: the id (valid only while the stream exists), the name of the application, the title of its
+--- window or track, its binary and its icon name (each "" when it has none), its volume (as a device's), whether it is
+--- muted, whether it records (a microphone in use), and whether it `listens`: it only records what an output plays, such
+--- as a level meter or cava. A listening stream is in the list too; leave it out with a filter when you show the sound of
+--- the applications.
+pub type Stream = {id: int, app: string, title: string, binary: string, icon: string, volume: float, muted: bool,
+  recording: bool, listens: bool}
+
+--- A profile of a card. The codec of a headset is a profile of its card. `available` is false only when PipeWire says "no";
+--- an unavailable profile can be chosen too.
+pub type Profile = {index: int, name: string, title: string, available: bool}
+
+--- A card of the sound server: the id, the name, the title the user sees (a missing title is the name), the active profile
+--- (None when the card has none, as a card that is off), and the profiles it can take. A card is listed also when it is off;
+--- its devices are then not listed.
+pub type Card = {id: int, name: string, title: string, profile: Option[int], profiles: [Profile]}
+
+--- The plug state of a port: `Plugged` and `Unplugged` as PipeWire says, `Unknown` when it does not say.
+pub enum Plug
+  Plugged
+  Unplugged
+  Unknown
+end
+
+--- A port of a device (a jack, or an output of a card): the index, the name, the title the user sees, whether it is plugged in,
+--- and whether it is the chosen one. A chosen port may be unplugged; a port can be chosen while it is unplugged.
+pub type Port = {index: int, name: string, title: string, plug: Plug, chosen: bool}
+
+--- Whether PipeWire answers. It is false before the first answer and while PipeWire is away, and then the lists are empty.
+pub fn connected(): bool
+  let (now, _, _) = listing_raw()
+  now
+end
+
+--- The outputs (sinks), by title, then id. Empty while not connected.
+pub fn outputs(): [Device]
+  let (_, devices, _) = listing_raw()
+  devices |> array.filter(is_output) |> array.map(device_of)
+end
+
+--- The microphones (sources), by title, then id. Empty while not connected.
+pub fn microphones(): [Device]
+  let (_, devices, _) = listing_raw()
+  devices |> array.filter(is_input) |> array.map(device_of)
+end
+
+--- The default output, or None when there is none (while not connected, or when PipeWire names no default).
+pub fn output(): Option[Device]
+  outputs() |> array.find(is_default)
+end
+
+--- The default microphone, or None when there is none (while not connected, or when PipeWire names no default).
+pub fn microphone(): Option[Device]
+  microphones() |> array.find(is_default)
+end
+
+--- The streams of the applications, by id. Empty while not connected.
+pub fn streams(): [Stream]
+  let (_, _, raw) = listing_raw()
+  raw |> array.map(stream_of)
+end
+
+--- Sets the volume of a device or a stream: `id` is its id (from `outputs`, `microphones` or `streams`), and `volume` is the
+--- number that `wpctl` shows: 1.0 is 100 %, 0.0 is silent. A volume above 1.5 is set to 1.5, and one below 0.0 to 0.0, without
+--- an error, so `d.volume + 0.05` can be given as it is. A reading right after the action gives the new value, also later in the
+--- same handler. A mute keeps the volume. WirePlumber remembers the volume of a device for the next start. An `Err` names the reason
+--- and nothing is sent: `PipeWire is not connected`, `there is no device or stream with the id 7`, or `the volume is not a number`
+--- (for NaN). Not allowed in a binding or `derived` value (E0510).
+pub fn set_volume(id: int, volume: float): Result[(), string]
+  set_result(set_raw(0, id, volume))
+end
+
+--- Mutes (`muted` true) or unmutes a device or a stream. The volume stays what it was. A reading right after the action gives the
+--- new mute. An `Err` names the reason, as `set_volume` does: `PipeWire is not connected` or `there is no device or stream with
+--- the id 7`. Not allowed in a binding or `derived` value (E0510).
+pub fn set_muted(id: int, muted: bool): Result[(), string]
+  set_result(set_raw(1, id, if muted then 1.0 else 0.0 end))
+end
+
+--- Makes the output or the microphone `id` the default of its kind, as `wpctl set-default` does; the others of its kind are not
+--- the default any more. A reading right after the action gives the new default. An `Err` names the reason: `PipeWire is not
+--- connected`, `there is no device or stream with the id 7`, or `the stream 70 cannot be a default device` for a stream. Not
+--- allowed in a binding or `derived` value (E0510).
+pub fn set_default(id: int): Result[(), string]
+  set_result(set_raw(2, id, 0.0))
+end
+
+--- The cards, by title then id. A card that is off is in the list, with no profile (`profile` None).
+pub fn cards(): [Card]
+  let (all, _) = cards_raw()
+  array.map(all, card_of_raw)
+end
+
+--- The card of an output or a microphone, or None for a device that has none (a virtual one), or that is not listed.
+pub fn card_of(device: int): Option[Card]
+  let (all, routes) = cards_raw()
+  let card = array.fold(routes, -1, fn(acc, r) if route_device(r) == device then route_card(r) else acc end end)
+  if card < 0 then None else array.find(array.map(all, card_of_raw), fn(c) c.id == card end) end
+end
+
+--- The ports of a device, in PipeWire's order; empty for a device without ports, and for one that is not listed.
+pub fn ports(device: int): [Port]
+  let (_, routes) = cards_raw()
+  array.fold(routes, [], fn(acc, r) if route_device(r) == device then array.map(route_ports(r), port_of_raw) else acc end end)
+end
+
+--- The balance of a device, from -1.0 (left) through 0.0 (even) to 1.0 (right). None when the device has not both a left and a right
+--- channel (a mono device), or is not listed.
+pub fn balance(device: int): Option[float]
+  let (_, devices, _) = listing_raw()
+  match array.find(devices, fn(d) device_raw_id(d) == device end)
+    Some(d) => balance_of(d)
+    None => None
+  end
+end
+
+--- The device that a stream plays on, or records from, now: the one it was moved to, else the default of its kind. None when it
+--- has none (while not connected, or when there is no default of its kind).
+pub fn stream_device(stream: int): Option[Device]
+  let (_, devices, raw) = listing_raw()
+  match array.find(raw, fn(s) stream_raw_id(s) == stream end)
+    Some(s) => device_at(devices, stream_device_id(s))
+    None => None
+  end
+end
+
+--- Whether a stream follows the default: no device was chosen for it (`set_stream_device(stream, None)` makes it so). False for
+--- a stream that is not there.
+pub fn follows_default(stream: int): bool
+  let (_, _, raw) = listing_raw()
+  match array.find(raw, fn(s) stream_raw_id(s) == stream end)
+    Some(s) => stream_follows(s)
+    None => false
+  end
+end
+
+--- Chooses the profile `profile` of the card `card` (the codec of a headset is one of them). A profile that is unavailable can be
+--- chosen. An `Err` names the reason and nothing is sent: `PipeWire is not connected`, `there is no card with the id 7`,
+--- or `the card 30 has no profile 4`. A reading right after the action gives the new profile. Not allowed in a binding or `derived`
+--- value (E0510).
+pub fn set_profile(card: int, profile: int): Result[(), string]
+  set_result(set_route_raw(0, card, profile, 0.0))
+end
+
+--- Chooses the port `port` of the device `device`. A port that is unplugged can be chosen. An `Err` names the reason and nothing is
+--- sent: `PipeWire is not connected`, `there is no device with the id 7`, or `the device 40 has no port 3`. Not allowed in a
+--- binding or `derived` value (E0510).
+pub fn set_port(device: int, port: int): Result[(), string]
+  set_result(set_route_raw(1, device, port, 0.0))
+end
+
+--- Sets the balance of a device: -1.0 is left, 0.0 even, 1.0 right. A balance outside -1.0 to 1.0 is limited to it, without an error.
+--- An `Err` names the reason and nothing is sent: `PipeWire is not connected`, `there is no device with the id 7`,
+--- `the balance is not a number`, or `the device 50 has no left and right channel`. Not allowed in a binding or `derived` value (E0510).
+pub fn set_balance(device: int, balance: float): Result[(), string]
+  set_result(set_route_raw(2, device, 0, balance))
+end
+
+--- Sends a stream to the output or the microphone `device` (it takes an output for playing, a microphone for recording), or, for
+--- `None`, makes it follow the default of its kind again. A stream that listens (a level meter) has no device to set. An `Err`
+--- names the reason and nothing is sent: `PipeWire is not connected`, `there is no stream with the id 70`,
+--- `there is no device with the id 7`, `the stream 70 plays: it takes an output`, `the stream 71 records: it takes a microphone`,
+--- or `the stream 72 listens to an output: its device cannot be set`. Not allowed in a binding or `derived` value (E0510).
+pub fn set_stream_device(stream: int, device: Option[int]): Result[(), string]
+  match device
+    Some(chosen) => set_result(set_route_raw(3, stream, chosen, 0.0))
+    None => set_result(set_route_raw(3, stream, -1, 0.0))
+  end
+end
+
+--- The levels of the default output's spectrum (ADR 0113, amended for M17, #355): `bands` values from 0.0 to 1.0, low to high, over the
+--- frequencies from 50 Hz to 16 kHz, spaced evenly in their logarithm. A band's value is the loudest level in it, in dB, from -70 dB
+--- (0.0) to 0 dB (1.0); a value rises at once and falls at most 2.0 a second. `bands` is kept from 4 to 64 and `rate` (values a
+--- second) from 5 to 60. Zeros while nothing is known, or while PipeWire is away. It is measured only while a program reads it: the
+--- stream of the default output runs while a reader exists, and ends with the last one.
+pub fn spectrum(bands: int, rate: int): [float]
+  spectrum_raw(clamp_int(bands, 4, 64), clamp_int(rate, 5, 60))
+end
+
+fn clamp_int(value: int, low: int, high: int): int
+  if value < low then low else if value > high then high else value end end
+end
+
+fn set_result(text: string): Result[(), string]
+  if text == "" then Ok(()) else Err(text) end
+end
+
+fn is_input(raw: (int, string, string, bool, float, bool, bool, bool, float)): bool
+  let (_, _, _, input, _, _, _, _, _) = raw
+  input
+end
+
+fn is_output(raw: (int, string, string, bool, float, bool, bool, bool, float)): bool
+  not is_input(raw)
+end
+
+fn is_default(d: Device): bool
+  d.default
+end
+
+fn device_of(raw: (int, string, string, bool, float, bool, bool, bool, float)): Device
+  let (id, name, title, _, volume, muted, default, _, _) = raw
+  {id, name, title, volume, muted, default}
+end
+
+fn stream_of(raw: (int, string, string, string, string, float, bool, bool, bool, int, bool)): Stream
+  let (id, app, title, binary, icon, volume, muted, recording, listens, _, _) = raw
+  {id, app, title, binary, icon, volume, muted, recording, listens}
+end
+
+fn device_raw_id(raw: (int, string, string, bool, float, bool, bool, bool, float)): int
+  let (id, _, _, _, _, _, _, _, _) = raw
+  id
+end
+
+fn balance_of(raw: (int, string, string, bool, float, bool, bool, bool, float)): Option[float]
+  let (_, _, _, _, _, _, _, has, value) = raw
+  if has then Some(value) else None end
+end
+
+fn device_at(devices: [(int, string, string, bool, float, bool, bool, bool, float)], id: int): Option[Device]
+  match array.find(devices, fn(d) device_raw_id(d) == id end)
+    Some(d) => Some(device_of(d))
+    None => None
+  end
+end
+
+fn stream_raw_id(raw: (int, string, string, string, string, float, bool, bool, bool, int, bool)): int
+  let (id, _, _, _, _, _, _, _, _, _, _) = raw
+  id
+end
+
+fn stream_device_id(raw: (int, string, string, string, string, float, bool, bool, bool, int, bool)): int
+  let (_, _, _, _, _, _, _, _, _, device, _) = raw
+  device
+end
+
+fn stream_follows(raw: (int, string, string, string, string, float, bool, bool, bool, int, bool)): bool
+  let (_, _, _, _, _, _, _, _, _, _, follows) = raw
+  follows
+end
+
+fn card_of_raw(raw: (int, string, string, int, [(int, string, string, bool)])): Card
+  let (id, name, title, active, all) = raw
+  let profile = active_profile(active)
+  let profiles = array.map(all, profile_of_raw)
+  {id, name, title, profile, profiles}
+end
+
+fn active_profile(profile: int): Option[int]
+  if profile < 0 then None else Some(profile) end
+end
+
+fn profile_of_raw(raw: (int, string, string, bool)): Profile
+  let (index, name, title, available) = raw
+  {index, name, title, available}
+end
+
+fn route_device(raw: (int, int, [(int, string, string, int, bool)])): int
+  let (id, _, _) = raw
+  id
+end
+
+fn route_card(raw: (int, int, [(int, string, string, int, bool)])): int
+  let (_, card, _) = raw
+  card
+end
+
+fn route_ports(raw: (int, int, [(int, string, string, int, bool)])): [(int, string, string, int, bool)]
+  let (_, _, ports) = raw
+  ports
+end
+
+fn port_of_raw(raw: (int, string, string, int, bool)): Port
+  let (index, name, title, value, chosen) = raw
+  let plug = plug_of(value)
+  {index, name, title, plug, chosen}
+end
+
+fn plug_of(value: int): Plug
+  if value == 0 then Plugged else if value == 1 then Unplugged else Unknown end end
+end

@@ -1,0 +1,5 @@
+fn twice(f, x) f(f(x)) end
+
+pub fn main()
+  print(twice(fn(n) n + 1 end, 1))
+end

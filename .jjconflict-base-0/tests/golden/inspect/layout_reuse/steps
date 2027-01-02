@@ -1,0 +1,18 @@
+# Named steps: each name is a moment. The bar and the panel are in their first frame.
+start: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+inspect --socket {socket} pointer surface=bar-HEADLESS-1 node=0/0/0 action=move
+colour_hover: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+inspect --socket {socket} pointer surface=bar-HEADLESS-1 node=0/0/1 action=move
+padding_hover: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=leave
+left: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# The panel: a colour hover keeps its layout.
+inspect --socket {socket} --json tree surface=panel-1
+inspect --socket {socket} pointer surface=panel-1 node=0/0 action=move
+panel_colour: inspect --socket {socket} --json tree surface=panel-1
+# More content and padding: the panel is laid out again and grows in height. Headless it is moved in place, with its name (#269).
+inspect --socket {socket} click surface=panel-1 node=0/0
+panel_long: inspect --socket {socket} --json tree surface=panel-1
+# The explicit width changes: the layout runs again, and the panel is 300 px wide under the same name.
+inspect --socket {socket} click surface=panel-1 node=0/1
+panel_wide: inspect --socket {socket} --json tree surface=panel-1

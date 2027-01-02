@@ -1,0 +1,9 @@
+# A laptop in its dock with the built-in display off, as its profile says. Leaving the dock turns the display on.
+a_wait: advance 5000ms
+a_niri: inspect --socket {socket} --json fake.log service=niri
+a_files: inspect --socket {socket} --json fake.log service=fs
+# b: DP-1 is unplugged at 10 s.
+b_wait: advance 8000ms
+b_niri: inspect --socket {socket} --json fake.log service=niri
+b_files: inspect --socket {socket} --json fake.log service=fs
+b_tree: inspect --socket {socket} --json tree

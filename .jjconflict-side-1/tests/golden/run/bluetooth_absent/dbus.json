@@ -1,0 +1,29 @@
+{
+ "services": {
+  "org.bluez": {
+   "bus": "system",
+   "objects": {
+    "/": {
+     "org.freedesktop.DBus.ObjectManager": {
+      "methods": {
+       "GetManagedObjects": {
+        "answer": [
+         {
+          "Dict": [
+           "o",
+           "a{sa{sv}}",
+           []
+          ]
+         }
+        ],
+        "after_ms": 20
+       }
+      }
+     }
+    }
+   },
+   "running": false
+  }
+ },
+ "events": []
+}

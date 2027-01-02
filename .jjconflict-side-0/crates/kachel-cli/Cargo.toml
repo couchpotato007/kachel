@@ -1,0 +1,46 @@
+[package]
+name = "kachel-cli"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "kachel_cli"
+path = "src/lib.rs"
+
+[[bin]]
+name = "kachel"
+path = "src/main.rs"
+
+[dependencies]
+kachel-diag = { path = "../kachel-diag" }
+kachel-sema = { path = "../kachel-sema" }
+kachel-std = { path = "../kachel-std" }
+kachel-ir = { path = "../kachel-ir" }
+kachel-jit = { path = "../kachel-jit" }
+kachel-lock = { path = "../kachel-lock" }
+kachel-rt = { path = "../kachel-rt" }
+kachel-render = { path = "../kachel-render" }
+kachel-syntax = { path = "../kachel-syntax" }
+kachel-ui = { path = "../kachel-ui" }
+kachel-wayland = { path = "../kachel-wayland" }
+serde = { version = "1", features = ["derive"] }
+# The XML of `kachel dbus` (ADR 0102, #264): the description of an interface, with DTDs and nothing fetched.
+roxmltree = "0.21"
+serde_json = { version = "1", features = ["preserve_order"] }
+libc = "0.2"
+clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context", "suggestions"] }
+clap_complete = "4"
+
+[dev-dependencies]
+serde_json = "1"
+niri-ipc = "26.4"
+png = "0.18"
+# The private bus of tests/dbus.rs: a service of the test, and the client that checks the bus (ADR 0102, point 7).
+zbus = { version = "6.9", default-features = false, features = ["default-rt", "service"] }
+# The Wayland test (tests/wayland_sway.rs) moves and clicks with a virtual pointer of sway (ADR 0032).
+wayland-client = "0.31"
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+# The toplevels of the activation test (tests/nested_niri.rs): xdg-shell, and xdg-activation, which is staging
+# (ADR 0103, point 5 and its Details).
+# The idle inhibitor of the idle test (tests/idle.rs, ADR 0118): an unstable protocol, for the tests only.
+wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }

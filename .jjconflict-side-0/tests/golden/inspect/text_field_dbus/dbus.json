@@ -1,0 +1,21 @@
+{
+ "services": {
+  "org.example.A": {
+   "objects": {
+    "/org/example/A": {
+     "org.example.Iface": {
+      "methods": {
+       "Echo": {
+        "answer": [
+         {
+          "Str": "ok"
+         }
+        ]
+       }
+      }
+     }
+    }
+   }
+  }
+ }
+}

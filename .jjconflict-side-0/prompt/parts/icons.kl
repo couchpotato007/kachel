@@ -1,0 +1,8 @@
+--- The size that the files of icons are looked up at.
+
+import "kachel/niri"
+import "std/array"
+
+--- The scale that an icon is looked up for: the largest one of the outputs that are on, so that an icon is sharp on each of them
+--- (a smaller output draws the same file smaller).
+pub derived icon_scale: float = array.fold(niri.outputs, 1.0, fn(m, o) max(m, o.scale) end)

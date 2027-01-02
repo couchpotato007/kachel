@@ -1,0 +1,58 @@
+--- The Bluetooth module in the bar: a drawn sign, a stem with two arms, in the accent while a device is connected and dim while
+--- none is. It is drawn with small squares along its strokes, since a rotated line is not in the styles. While the module's panel
+--- is open its ink is the ground. The bar shows the module only while an adapter is on (`arrange.missing`).
+
+import "std/array"
+import "theme"
+
+--- A point of the sign, in logical pixels from the corner of its box.
+type Dot = {x: float, y: float}
+
+--- The points of a straight stroke from (x0, y0) to (x1, y1) in `n` steps, both ends included.
+fn along(x0: float, y0: float, x1: float, y1: float, n: int): [Dot]
+  from_step(x0, y0, x1, y1, n, 0)
+end
+
+fn from_step(x0: float, y0: float, x1: float, y1: float, n: int, i: int): [Dot]
+  if i > n then
+    []
+  else
+    let t = float(i) / float(n)
+    array.concat([{x = x0 + (x1 - x0) * t, y = y0 + (y1 - y0) * t}], from_step(x0, y0, x1, y1, n, i + 1))
+  end
+end
+
+--- The points of the sign in a box `s` wide and high: the stem, and the two arms that meet it at its middle.
+fn points(s: float): [Dot]
+  let h = s / 2.0
+  array.concat(
+    along(h, 0.0, h, s, 8),
+    array.concat(
+      along(h, 0.0, s * 0.85, s * 0.25, 4),
+      array.concat(
+        along(s * 0.85, s * 0.25, h, h, 4),
+        array.concat(along(h, h, s * 0.85, s * 0.75, 4), along(s * 0.85, s * 0.75, h, s, 4)),
+      ),
+    ),
+  )
+end
+
+--- The ink of the sign: the ground while the panel is open, the accent while a device is connected, else the dim colour.
+fn ink(open: bool): Color
+  if open then theme.solid else if len(connected) > 0 then theme.colors.accent else theme.colors.dim end end
+end
+
+--- The module's content. `open` says whether its panel is open.
+pub component Label({open = false})
+  Box {
+    id = "bluetooth-sign",
+    width = theme.sizes.icon, height = theme.sizes.icon,
+    for (i, d) in array.enumerate(points(float(theme.sizes.icon))) key i do
+      Box {
+        place = TopLeft, x = px(d.x - 1.0), y = px(d.y - 1.0),
+        width = theme.sizes.focus_line, height = theme.sizes.focus_line,
+        paint = [Fill(ink(open))] ~ theme.motions.colour,
+      },
+    end,
+  }
+end

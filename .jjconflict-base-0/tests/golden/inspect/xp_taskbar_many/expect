@@ -1,0 +1,18 @@
+# Twelve windows of DP-1 and one without a workspace (on both outputs): 13 buttons share the window list, which is 1123
+# px wide between the start button and the tray. Each button is 83 px: 13 × 83 + 12 × 3 gaps + 2 × 4 padding = 1123. The
+# last one ends at 1217, before the tray at 1221, and none is under the 32 px minimum (#win-N).
+
+# The first and the last button, both 83 px wide, 22 px high, 4 px from the list's left edge; the last ends before the
+# tray.
+step:start #win-1 bounds = {"x": 102, "y": 4, "w": 83, "h": 22}
+step:start #win-13 bounds = {"x": 1134, "y": 4, "w": 83, "h": 22}
+step:start #tray bounds.x = 1221
+
+# A title of only spaces shows the app_id (#title-2).
+step:start #title-2 props.text = "spaces"
+
+# The start button keeps its 98 px when the list overflows (it does not shrink with the list).
+step:start #start bounds.w = 98
+
+# The window without a workspace is on HDMI-A-1 too; there is room, so it keeps its 160 px.
+step:start_hdmi #win-13 bounds.w = 160

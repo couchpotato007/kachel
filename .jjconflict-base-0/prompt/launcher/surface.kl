@@ -1,0 +1,123 @@
+--- The launcher on its monitor: a floating surface under the bar, with the field and the rows. It takes the
+--- keyboard while it is open. Up and Down move the choice, Enter starts it, and Escape clears the text first and closes
+--- the launcher when the text is empty. Home and End do not reach the list, as the field takes them (FINDINGS.md).
+
+import "parts"
+import "std/array"
+import "theme"
+
+--- The width of the content: the width of the frame without its padding.
+fn inner(): Length
+  px(float(theme.sizes.launcher_width) - 2.0 * float(theme.sizes.frame_pad))
+end
+
+--- A key with Ctrl: Ctrl-n and Ctrl-p move the choice like Down and Up; another one is not taken.
+fn ctrl_press(name: string): bool
+  match name
+    "n" => do
+      move_by(1)
+      true
+    end
+    "p" => do
+      move_by(-1)
+      true
+    end
+    _ => false
+  end
+end
+
+--- A key without Ctrl that the field did not take: the arrows move the choice, Enter starts it, and Escape goes back.
+fn plain_press(c: parts.Cmd): bool
+  match c
+    parts.Next => do
+      move_by(1)
+      true
+    end
+    parts.Prev => do
+      move_by(-1)
+      true
+    end
+    parts.Choose => do
+      start(chosen)
+      true
+    end
+    parts.Back => back()
+    _ => false
+  end
+end
+
+--- Answers whether the launcher took a key that the field let pass.
+fn press(name: string, text: string, ctrl: bool): bool
+  if ctrl then
+    ctrl_press(name)
+  else
+    plain_press(parts.cmd_of(name, text))
+  end
+end
+
+--- The content of the launcher: the field, the rows or "nothing found", and a notice when there is one.
+component Body()
+  derived rows = array.map(visible, fn(h) {id = h.title, name = h.title, note = h.note, icon = h.icon, sign = h.sign, marks = h.marks} end)
+  Column {
+    width = inner(),
+    gap = theme.sizes.frame_gap,
+    on_key = fn(k) press(k.name, k.text, k.ctrl) end,
+    parts.Field {
+      id = "launcher-field",
+      text = query,
+      placeholder = "search | =calc :emoji /files >cmd",
+      autofocus = true,
+      width = inner(),
+      on_change = fn(t) edit(t) end,
+      on_submit = fn(t) start(chosen) end,
+    },
+    Box {
+      id = "launcher-rows",
+      width = inner(),
+      height = px(float(theme.launcher_rows) * float(theme.sizes.row)),
+      if len(hits) == 0 then
+        Text { id = "launcher-empty", text = "nothing found", color = theme.colors.dim }
+      else
+        parts.List {
+          id = "launcher-list",
+          items = rows,
+          chosen = chosen - top,
+          focus = chosen - top,
+          on_choose = fn(i) start(top + i) end,
+          managed = true,
+          width = inner(),
+          icon_of = fn(row) row.icon end,
+          sign_of = fn(row) row.sign end,
+          marks_of = fn(row) row.marks end,
+          icon_width = theme.sizes.icon,
+        }
+      end,
+    },
+    Box {
+      width = inner(),
+      height = theme.sizes.row,
+      justify = Center,
+      if notice == "" then
+        Box {}
+      else
+        Text { id = "launcher-notice", text = notice, min_width = 0px, shrink = 1 }
+      end,
+    },
+  }
+end
+
+--- The launcher of one monitor: it stands under the bar of the monitor it is open on, and is not shown on the others.
+pub component Surface({output})
+  Column {
+    if is_open(output) then
+      parts.Floating {
+        id = "launcher",
+        title = "run",
+        spot = parts.Under,
+        keyboard = Exclusive,
+        on_dismiss = fn() close() end,
+        body = Body {},
+      },
+    end,
+  }
+end

@@ -1,0 +1,210 @@
+import "std/array"
+import "std/math"
+import "std/option"
+
+--- Where monitors sit beside each other (M11, ADR 0094): an arrangement has no overlap and no gap, so the pointer reaches every
+--- monitor. All numbers are niri's logical coordinates.
+
+--- The area of a monitor that is on: its top left corner and its size after scale and rotation.
+pub type Place = {name: string, x: int, y: int, width: int, height: int}
+
+--- The part of an edge that two monitors share at least, so that the pointer finds the way.
+let shared = 100
+
+--- Whether two places cover each other in part.
+pub fn overlap(a: Place, b: Place): bool
+  common(a.x, a.width, b.x, b.width) > 0 and common(a.y, a.height, b.y, b.height) > 0
+end
+
+--- Whether the pointer gets from one place to the other: they share a part of an edge.
+pub fn touch(a: Place, b: Place): bool
+  let x = common(a.x, a.width, b.x, b.width)
+  let y = common(a.y, a.height, b.y, b.height)
+  (x == 0 and y > 0) or (y == 0 and x > 0)
+end
+
+-- How far two spans run beside each other; negative when there is a gap between them.
+fn common(a: int, a_size: int, b: int, b_size: int): int
+  min(a + a_size, b + b_size) - max(a, b)
+end
+
+--- The place nearest to `p` at an edge of one of the `others`, without covering any. Where `p` is within `reach` of a common line
+--- (the tops, the bottoms, the sides), it goes to that line.
+pub fn snap(p: Place, others: [Place], reach: int): Place
+  var best: Option[Place] = None
+  for o in others do
+    for spot in beside(p, o, others, reach) do
+      let free = not array.any(others, fn(q) overlap(spot, q) end)
+      let nearer = match best
+        Some(b) => distance(spot, p) < distance(b, p)
+        None => true
+      end
+      if free and nearer then best = Some(spot) end
+    end
+  end
+  -- Beyond the last monitor there is always room, so only a single monitor has no edge to go to.
+  option.unwrap_or(best, p)
+end
+
+-- The places of `p` at the four edges of `o`.
+fn beside(p: Place, o: Place, others: [Place], reach: int): [Place]
+  let ys = along(p.y, p.height, o.y, o.height, array.map(others, fn(q)(q.y, q.height) end), reach)
+  let xs = along(p.x, p.width, o.x, o.width, array.map(others, fn(q)(q.x, q.width) end), reach)
+  let sides = array.map(ys, fn(y)[{p with x = o.x + o.width, y = y}, {p with x = o.x - p.width, y = y}] end)
+  let ends = array.map(xs, fn(x)[{p with x = x, y = o.y + o.height}, {p with x = x, y = o.y - p.height}] end)
+  array.fold(array.concat(sides, ends), [], array.concat)
+end
+
+-- Where a span of `size` may start beside the span `start`, `length`: at the wanted place, moved to a common line within `reach`,
+-- and at each common line, for when the wanted place is taken.
+fn along(wanted: int, size: int, start: int, length: int, spans: [(int, int)], reach: int): [int]
+  let least = min(shared, min(size, length))
+  let (low, high) = (start - size + least, start + length - least)
+  let lines = array.map(spans, fn(s) lines_of(s, size) end)
+    |> array.fold([], array.concat)
+    |> array.filter(fn(line) line >= low and line <= high end)
+  var at = math.clamp(wanted, low, high)
+  var way = reach + 1
+  for line in lines do
+    let off = math.abs(line - math.clamp(wanted, low, high))
+    if off < way then
+      way = off
+      at = line
+    end
+  end
+  append(lines, at)
+end
+
+-- Where a span of `size` has a common line with another one: the starts, the ends, or end to end.
+fn lines_of(span: (int, int), size: int): [int]
+  let (start, length) = span
+  [start, start + length - size, start + length, start - size]
+end
+
+fn distance(a: Place, b: Place): int
+  let (x, y) = (a.x - b.x, a.y - b.y)
+  x * x + y * y
+end
+
+--- The arrangement after `p` was put down among the `others`: `p` goes to the nearest edge, and a monitor that lost its
+--- neighbour follows, so that no gap stays.
+pub fn settle(p: Place, others: [Place], reach: int): [Place]
+  var placed = [snap(p, others, reach)]
+  var left = others
+  while len(left) > 0 do
+    let next = option.unwrap_or(array.find(left, fn(q) fits(q, placed) end), nearest(left, placed))
+    placed = append(placed, if fits(next, placed) then next else snap(next, placed, 0) end)
+    left = array.filter(left, fn(q) q.name != next.name end)
+  end
+  placed
+end
+
+fn fits(q: Place, placed: [Place]): bool
+  array.any(placed, fn(o) touch(q, o) end) and not array.any(placed, fn(o) overlap(q, o) end)
+end
+
+-- The one of `left` with the shortest way to an edge of `placed`.
+fn nearest(left: [Place], placed: [Place]): Place
+  array.fold(left, left[0], fn(best, q)
+    if distance(q, snap(q, placed, 0)) < distance(best, snap(best, placed, 0)) then q else best end
+  end)
+end
+
+--- The next place of `p` in a direction, for the arrow keys: `dx` and `dy` are -1, 0 or 1. It slides along an edge in steps of 20,
+--- or goes round the monitor in its way. `p` itself when there is none.
+pub fn step(p: Place, others: [Place], dx: int, dy: int): Place
+  if len(others) == 0 then return p end
+  let furthest = array.fold(append(others, p), 0, fn(sum, q) sum + q.width + q.height end)
+  var way = 20
+  while way <= furthest do
+    let next = snap({p with x = p.x + dx * way, y = p.y + dy * way}, others, 0)
+    if (next.x - p.x) * dx + (next.y - p.y) * dy > 0 then return next end
+    way += 20
+  end
+  p
+end
+
+--- The same arrangement with its top left corner at 0, 0.
+pub fn at_origin(places: [Place]): [Place]
+  let left = option.unwrap_or(array.min(array.map(places, fn(p) p.x end)), 0)
+  let top = option.unwrap_or(array.min(array.map(places, fn(p) p.y end)), 0)
+  array.map(places, fn(p) {p with x = p.x - left, y = p.y - top} end)
+end
+
+fn place(name: string, x: int, y: int, width: int, height: int): Place
+  { name, x, y, width, height }
+end
+
+fn sound(places: [Place]): bool
+  let one = array.take(places, 1)
+  let rest = array.drop(places, 1)
+  let apart = array.all(places, fn(p) not array.any(places, fn(q) p.name != q.name and overlap(p, q) end) end)
+  apart and (len(rest) == 0 or reached(one, rest))
+end
+
+fn reached(found: [Place], rest: [Place]): bool
+  match array.find(rest, fn(p) array.any(found, fn(q) touch(p, q) end) end)
+    Some(p) => reached(append(found, p), array.filter(rest, fn(q) q.name != p.name end))
+    None => len(rest) == 0
+  end
+end
+
+test "a place goes to the nearest edge and to a common line"
+  let a = place("a", 0, 0, 1920, 1080)
+  let b = place("b", 1950, 30, 1280, 720)
+  assert(snap(b, [a], 60) == place("b", 1920, 0, 1280, 720))
+  assert(snap(b, [a], 0) == place("b", 1920, 30, 1280, 720))
+  -- The bottoms: 1080 - 720 = 360.
+  assert(snap({b with y = 340}, [a], 60) == place("b", 1920, 360, 1280, 720))
+end
+
+test "a place on top of another one goes out over the nearest edge"
+  let a = place("a", 0, 0, 1920, 1080)
+  let b = place("b", 1500, 100, 1280, 720)
+  assert(snap(b, [a], 0) == place("b", 1920, 100, 1280, 720))
+  assert(snap({b with x = 300, y = 900}, [a], 0) == place("b", 300, 1080, 1280, 720))
+end
+
+test "a place does not cover a third one"
+  let a = place("a", 0, 0, 1000, 1000)
+  let c = place("c", 1000, 0, 1000, 1000)
+  let b = place("b", 900, 100, 500, 500)
+  let spot = snap(b, [a, c], 0)
+  assert(not overlap(spot, a) and not overlap(spot, c))
+  assert(sound([spot, a, c]))
+end
+
+test "the monitors that lose their neighbour close the gap"
+  let a = place("a", 0, 0, 1000, 1000)
+  let b = place("b", 1000, 0, 1000, 1000)
+  let c = place("c", 2000, 0, 1000, 1000)
+  assert(settle({b with x = 0, y = -900}, [a, c], 0) == [place("b", 0, -1000, 1000, 1000), a, place("c", 1000, 0, 1000, 1000)])
+end
+
+test "no place of a drag leaves an overlap or a gap"
+  let a = place("a", 0, 0, 1920, 1080)
+  let b = place("b", 1920, 0, 1152, 2048)
+  let c = place("c", 3072, 200, 1280, 720)
+  for x in range(-3, 8) do
+    for y in range(-4, 5) do
+      for reach in [0, 60] do
+        assert(sound(settle({b with x = x * 623, y = y * 613}, [a, c], reach)))
+        assert(sound(settle({a with x = x * 623, y = y * 613}, [b, c], reach)))
+      end
+    end
+  end
+end
+
+test "the arrow keys slide along an edge and go round a monitor"
+  let a = place("a", 0, 0, 1920, 1080)
+  let b = place("b", 1920, 0, 1280, 720)
+  assert(step(b, [a], 0, 1) == {b with y = 20})
+  assert(step(b, [a], 1, 0) == b)
+  let over = step(b, [a], -1, 0)
+  assert(over.x < 1920 and sound([over, a]))
+  assert(step(b, [], 1, 0) == b)
+end
+
+test "an arrangement starts at 0, 0"
+  assert(at_origin([place("a", -5, 7, 1, 1), place("b", 0, 9, 1, 1)]) == [place("a", 0, 0, 1, 1), place("b", 5, 2, 1, 1)])
+end

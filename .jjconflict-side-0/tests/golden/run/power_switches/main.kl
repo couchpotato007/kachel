@@ -1,0 +1,66 @@
+-- The lid and the power key (#319, ADR 0121): a program blocks a switch of logind while it wants a rule of its own. The fake
+-- logind answers `Inhibit` after 100 ms with a descriptor. Covered: a take holds the block, a second take is no call, a give_back
+-- closes it, a give_back before the answer keeps the answer out (the power key), a take after a give_back holds again, the
+-- lid closes and opens (`LidClosed`), and logind goes and comes back: the block is gone while logind is away (`Missing`), and it
+-- is asked again when logind is back.
+import "kachel/power"
+import "std/option"
+import "std/time"
+
+fn word(k: power.Kind): string
+  match k
+    power.Missing => "missing"
+    power.NotAllowed => "not allowed"
+    power.TimedOut => "timed out"
+    power.Refused => "refused"
+  end
+end
+
+fn problem_of(what: power.Switch): string
+  match power.take_problem(what)
+    Some(p) => word(p.kind)
+    None => "none"
+  end
+end
+
+fn lid_text(): string
+  match power.lid_closed()
+    Some(true) => "true"
+    Some(false) => "false"
+    None => "unknown"
+  end
+end
+
+-- One line: the held state and the problem of the lid and of the power key.
+fn report(label: string)
+  print("{label}: lid {power.taken(power.Lid)} problem {problem_of(power.Lid)}; key {power.taken(power.PowerKey)} problem {problem_of(power.PowerKey)}")
+end
+
+pub fn main()
+  power.start()
+  power.take(power.Lid)
+  power.take(power.Lid)
+  power.take(power.PowerKey)
+  power.give_back(power.PowerKey)
+  time.after(150ms, fn()
+    report("first")
+    power.give_back(power.Lid)
+    time.after(100ms, fn()
+      report("released")
+      power.take(power.Lid)
+      time.after(300ms, fn()
+        report("taken again")
+        print("lid closed {lid_text()}")
+        time.after(200ms, fn()
+          print("lid closed {lid_text()}")
+          time.after(200ms, fn()
+            report("logind gone")
+            time.after(400ms, fn()
+              report("logind back")
+            end)
+          end)
+        end)
+      end)
+    end)
+  end)
+end

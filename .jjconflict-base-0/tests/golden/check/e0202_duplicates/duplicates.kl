@@ -1,0 +1,30 @@
+-- Section E0202 for variants: a variant declared twice in one enum.
+enum Shape
+  Dot
+  -- E0202: the second `Dot` is already a variant of `Shape`
+  Dot
+end
+
+-- Section E0202 for names: a function and an enum variant of the same name.
+fn Circle(r: float): float
+  r
+end
+
+enum Round
+  -- E0202: `Circle` is already a function in this file
+  Circle(float)
+end
+
+-- Section E0202 for tests: two tests with the same name.
+test "same"
+  print(1)
+end
+
+-- E0202: the second test "same" is already defined
+test "same"
+  print(2)
+end
+
+pub fn main()
+  print(Dot)
+end

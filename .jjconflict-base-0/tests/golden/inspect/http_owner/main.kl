@@ -1,0 +1,59 @@
+-- Who owns a request (ADR 0125, #342). Three bodies ask when they are shown; a click asks from a handler. A request whose
+-- owner is gone (its branch was hidden, or the program was replaced by a hot reload) calls no callback, and leaves no
+-- answer in `http.requests`. A request that is answered is listed as answered.
+import "kachel/shell"
+import "std/http"
+
+-- Asked from the body: the owner is this instance, so hiding the branch ends the request.
+component Asker({label})
+  http.get("https://owner.test/body", [], http.limits(), fn(r) end)
+  Text { text = "asked {label}" }
+end
+
+component Bar({output})
+  state a_shown = true
+  state b_shown = true
+  state c_shown = true
+  state d_shown = false
+  Column {
+    Box {
+      id = "toggle_a", width = 160px, height = 40px, padding = 8px, paint = [Fill(#334155ff)],
+      on_click = fn() a_shown = false end,
+      Text { id = "toggle_a_label", text = "hide a" },
+    },
+    Box {
+      id = "clicker", width = 160px, height = 40px, padding = 8px, paint = [Fill(#334155ff)],
+      on_click = fn()
+        http.get("https://owner.test/click", [], http.limits(), fn(r) end)
+        c_shown = false
+      end,
+      Text { id = "clicker_label", text = "click" },
+    },
+    Box {
+      id = "shower", width = 160px, height = 40px, padding = 8px, paint = [Fill(#334155ff)],
+      on_click = fn() d_shown = true end,
+      Text { id = "shower_label", text = "show d" },
+    },
+    Box {
+      id = "reloader", width = 160px, height = 40px, padding = 8px, paint = [Fill(#334155ff)],
+      on_click = fn() http.get("https://owner.test/reload", [], http.limits(), fn(r) end) end,
+      Text { id = "reloader_label", text = "reload" },
+    },
+    if a_shown then
+      Asker { label = "a" },
+    end,
+    if b_shown then
+      Asker { label = "b" },
+    end,
+    if c_shown then
+      Asker { label = "c" },
+    end,
+    if d_shown then
+      Asker { label = "d" },
+    end,
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 240px}, Bar {output = "HEADLESS-1"})
+end

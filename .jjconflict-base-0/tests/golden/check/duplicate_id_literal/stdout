@@ -1,0 +1,3 @@
+main.kl:5:29: warning[W0015]: duplicate element id `x`
+  label at 5:29: this id is already used
+  label at 3:29: the first use

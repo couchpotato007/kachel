@@ -1,0 +1,70 @@
+# Before any change: each call shows the value of its argument.
+step:start #call children[0].props.text = "face old"
+step:start #call_if children[0].props.text = "no"
+step:start #call_match children[0].props.text = "face old"
+step:start #call_for children[0].props.text = "face old"
+step:start #badge children[0].children[0].props.text = "badge old"
+step:start #pic children[0].children[0].props.text = "pic old old"
+step:start #let children[0].children[0].props.text = "let old"
+step:start #whole children[0].children[0].props.text = "face old"
+step:start #tally props.text = "old 0"
+step:start #pad_text props.text = "pad old"
+step:start #pad_count props.text = "old 0"
+step:start #press props.text = "old"
+step:start #picks props.text = "picks 0"
+step:start #ret children[0].children[0].props.text = "ret old"
+step:start #ret_early children[0].children[0].props.text = "early old"
+step:start #generic children[0].props.text = "gen 1"
+step:start #generic children[1].props.text = "gen old"
+step:start #mode props.text = "narrow"
+step:start #value children[0].children[0].props.text = "count_fn 0"
+step:start #value_literal children[0].children[0].props.text = "count_literal 0"
+step:start #value_prop children[0].children[0].children[0].children[0].props.text = "count_prop 0"
+
+# Two clicks on the tally and the padded counter: each counts once, and the literal of `press` adds one per click.
+step:clicks_tree #tally props.text = "old 1"
+step:clicks_tree #pad_count props.text = "old 1"
+step:picks_tree #picks props.text = "picks 2"
+step:picks_tree #press props.text = "old"
+# A function value that is computed again and is the same function (#405): the count in its element stays.
+step:picks_tree #count_fn props.text = "count_fn 1"
+
+# The flag changes: the call under `if` shows the value; the tally, whose argument is equal, keeps its count of 1.
+step:flag_tree #call_if children[0].props.text = "face old"
+step:flag_tree #tally props.text = "old 1"
+step:flag_tree #pad_count props.text = "old 1"
+
+# The arguments change: every call shows the new value, and a component whose own argument changed starts at 0.
+step:one_tree #call children[0].props.text = "face new"
+step:one_tree #call_if children[0].props.text = "face new"
+step:one_tree #call_match children[0].props.text = "face new"
+step:one_tree #call_for children[0].props.text = "face new"
+step:one_tree #badge children[0].children[0].props.text = "badge new"
+step:one_tree #pic children[0].children[0].props.text = "pic new new"
+step:one_tree #let children[0].children[0].props.text = "let new"
+step:one_tree #whole children[0].children[0].props.text = "face new"
+step:one_tree #tally props.text = "new 0"
+step:one_tree #pad_text props.text = "pad new"
+step:one_tree #pad_count props.text = "new 1"
+step:one_tree #press props.text = "new"
+step:one_tree #picks props.text = "picks 2"
+step:one_tree #ret children[0].children[0].props.text = "ret new"
+step:one_tree #ret_early children[0].children[0].props.text = "other"
+step:one_tree #generic children[1].props.text = "gen new"
+# Another function value (#405): the call is made again, for a named function, a literal and a prop.
+step:one_tree #value children[0].props.text = "new page"
+step:one_tree #value_literal children[0].props.text = "new literal"
+step:one_tree #value_prop children[0].children[0].children[0].props.text = "new prop"
+
+# The literal of `press` still writes the state when it is clicked after the change.
+step:press_tree #picks props.text = "picks 3"
+
+# The branch of the surface root changes: its sections are made anew, so the counts start at 0.
+step:wide_tree #mode props.text = "wide"
+step:wide_tree #tally props.text = "new 0"
+step:wide_tree #pad_count props.text = "new 0"
+step:wide_tree #call children[0].props.text = "face new"
+
+# A timer that reads a `derived` value of a component that is gone gets the last value (2 * 5), and nothing aborts.
+step:wide_tree #late props.text = "late 0"
+step:late_tree #late props.text = "late 10"

@@ -1,0 +1,45 @@
+# Pictures of notifications (#268, ADR 0106). The shown tree: notifications 1 to 11 are on the screen; 2 is replaced at 1200 ms.
+# `rgb` (1) is Rgb with padding, 2 x 2 pixels in rows of 8 bytes: ready, shown at its own size.
+step:shown #n1 props.paint[0].Image.state = "ready"
+step:shown #n1 props.paint[0].Image.size = [2, 2]
+step:shown #n1 props.paint[0].Image.fit = "Contain"
+step:shown #n1 props.paint[0].Image.pixels = "db08b74f66a68fa2"
+# `rgba` (2) is one pixel with alpha: its own picture, not the one of 1.
+step:shown #n2 props.paint[0].Image.state = "ready"
+step:shown #n2 props.paint[0].Image.size = [1, 1]
+step:shown #n2 props.paint[0].Image.pixels = "ce4c5b7393095678"
+# `wide` (3) is 256 x 2 pixels, over the side of 128: kept as 128 x 1 (decoded), its size is its own.
+step:shown #n3 props.paint[0].Image.state = "ready"
+step:shown #n3 props.paint[0].Image.size = [256, 2]
+step:shown #n3 props.paint[0].Image.decoded = [128, 1]
+# `bits` (4), `short` (5), `negative` (6) and `channels` (7) are broken: failed, with no size. Their reasons are the
+# warnings of `stderr`: 16 bits a sample, 5 bytes for 14 needed, width -1, and 3 channels with alpha.
+step:shown #n4 props.paint[0].Image.state = "failed"
+step:shown #n4 props.paint[0].Image.size = absent
+step:shown #n5 props.paint[0].Image.state = "failed"
+step:shown #n5 props.paint[0].Image.size = absent
+step:shown #n6 props.paint[0].Image.state = "failed"
+step:shown #n6 props.paint[0].Image.size = absent
+step:shown #n7 props.paint[0].Image.state = "failed"
+step:shown #n7 props.paint[0].Image.size = absent
+# `underscore` (8) sends `image_data` with the same pixels as 1: ready, and the same key, so one picture for both.
+step:shown #n8 props.paint[0].Image.state = "ready"
+step:shown #n8 props.paint[0].Image.pixels = "db08b74f66a68fa2"
+# `icondata` (9) has only `icon_data`: a picture of 1 x 1.
+step:shown #n9 props.paint[0].Image.state = "ready"
+step:shown #n9 props.paint[0].Image.pixels = "47a36b5243b951cc"
+# `wrongtype` (10) has `image-data` of a string and an icon path: no picture, so its icon is shown as a text.
+step:shown #n10 props.paint[0].Fill = "#334155ff"
+step:shown #t10 props.text = "/x.png"
+# `again` (11) has the pixels of 1 again: the same key.
+step:shown #n11 props.paint[0].Image.pixels = "db08b74f66a68fa2"
+# After the replacement of 2 (green, 1 x 1) and the dismissal of 1: the replaced one shows only the new picture (new key).
+step:after #n2 props.paint[0].Image.pixels = "847abb4124d3e237"
+step:after #n2 props.paint[0].Image.size = [1, 1]
+# `both` (12) sends `image-data` (red, pixels of 2) and `image_data` (blue): the order of the specification takes `image-data`,
+# so its key is the one of 2's first pixels (`ce4c...`), not the blue one.
+step:after #n12 props.paint[0].Image.pixels = "ce4c5b7393095678"
+step:after #n12 props.paint[0].Image.size = [1, 1]
+# A dismissed notification is no longer shown: its box is gone. Its key is still held by 8 and 11, which show the same
+# pixels; the release of a key nobody shows is proven by the loader's test (`a_pixel_picture_that_is_no_longer_shown_is_freed`).
+step:after #n1 . = absent

@@ -1,0 +1,6 @@
+-- A fake clipboard file whose second copy is both a text and a picture: E0513, and the run does not start.
+import "kachel/clipboard"
+
+pub fn main()
+  print("entries {len(clipboard.entries())}")
+end

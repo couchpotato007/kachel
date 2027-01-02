@@ -1,0 +1,15 @@
+# The first tree is revision 1. A pointer move that only hovers `go` leaves the revision.
+rev_start: inspect --socket {socket} --json find id=go
+hover_go: inspect --socket {socket} pointer surface=bar-HEADLESS-1 node=0/0/0 action=move
+rev_hover: inspect --socket {socket} --json find id=go
+# A clock tick and a click that changes only a text: the structure is the same, so the revision stays 1 and a click with it runs.
+tick: advance 3s
+rev_tick: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+text_click: inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/0 revision=1
+rev_text: inspect --socket {socket} --json find id=go
+# A click that adds an element changes the structure: the revision goes to 2.
+add_click: inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/1 revision=1
+rev_added: inspect --socket {socket} --json find id=added
+# A click with revision 1 after the change is refused (E0034) and not performed.
+stale_click: ! inspect --socket {socket} --json click surface=bar-HEADLESS-1 node=0/0/0 revision=1
+stale_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1

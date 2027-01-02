@@ -1,0 +1,95 @@
+# The tray of the sample bar (#271, examples/bar/tray.kl). The right group (the theme buttons, the tray, the bell, the clock)
+# is anchored at the right edge, so the bell stays at x 1828. The tray is 30 px per button, 6 px between, and it is in the
+# group only while it has an item: at rest with no item the group has no gap for it (the theme buttons start at 1618).
+
+# No item: no tray and no gap.
+step:start #tray . = absent
+step:start #wallpaper bounds.x = 1495
+step:start #bell bounds.x = 1796
+
+# 1000 ms: alpha is shown with its letter, the passive beta is not, pix is shown with its picture and its attention dot;
+# alpha has no dot.
+step:t1 #tray--1-1--StatusNotifierItem bounds.w = 30
+step:t1 #tray-letter--1-1--StatusNotifierItem props.text = "A"
+step:t1 #tray--1-2--Other . = absent
+step:t1 #tray-dot--1-1--StatusNotifierItem . = absent
+step:t1 #tray-icon--1-3--Pix bounds.w = 18
+step:t1 #tray-dot--1-3--Pix bounds.w = 6
+
+# 1600 ms: delta (D) has come too, all three are settled: 30 + 6 + 30 + 6 + 30 = 102 px, anchored at the bell.
+step:t2 #tray--1-1--StatusNotifierItem bounds.x = 1596
+step:t2 #tray--1-3--Pix bounds.x = 1632
+step:t2 #tray--1-4--Delta bounds.x = 1668
+step:t2 #tray bounds.w = 102
+step:t2 #tray-letter--1-4--Delta props.text = "D"
+step:t2 #wallpaper bounds.x = 1387
+
+# alpha's tooltip: its tooltip title ("Alpha tip") and its text (the markup taken away) in two lines, 95 by 48 px. A click
+# on alpha closes it.
+step:tip_a #tray-tip--1-1--StatusNotifierItem bounds.w = 95
+step:tip_a #tray-tip--1-1--StatusNotifierItem bounds.h = 48
+step:tip_a #tray-tip--1-1--StatusNotifierItem children[0].props.text = "Alpha tip"
+step:tip_a #tray-tip--1-1--StatusNotifierItem children[1].props.text = "Bold text link"
+step:tip_a_gone . surfaces.popup-4 = absent
+
+# pix has no text: its tooltip is its title only, one line of 31 px. A middle click closes it.
+step:tip_pix #tray-tip--1-3--Pix bounds.h = 31
+step:tip_pix #tray-tip--1-3--Pix children[0].props.text = "Pixels"
+step:tip_pix_gone . surfaces.popup-5 = absent
+
+# delta has no tooltip title, so its title is its item title, "Delta"; its text is cut to four lines of 44 characters, so
+# its tooltip is 16 px of padding, 15 px for each of five lines and 8 px of gaps: 99 px.
+step:tip_delta #tray-tip--1-4--Delta bounds.h = 99
+step:tip_delta #tray-tip--1-4--Delta children[0].props.text = "Delta"
+# The fourth line is cut: 43 characters and the ellipsis; the text has more.
+step:tip_delta #tray-tip--1-4--Delta children[4].props.text = "all, and then more words follow, so that th…"
+
+# 3100 ms: pix is leaving (its exit runs 200 ms linear). Its button is half as wide, alpha has moved right by the same, and
+# its attention dot is still in its frozen copy; delta, after it, does not move.
+step:mid_pix #tray--1-3--Pix bounds.w = 15
+step:mid_pix #tray-dot--1-3--Pix bounds.w = 6
+step:mid_pix #tray--1-1--StatusNotifierItem bounds.x = 1611
+step:mid_pix #tray--1-4--Delta bounds.x = 1668
+step:mid_pix #tray bounds.w = 87
+
+# 3400 ms: pix is gone with its dot; alpha and delta are where the 66 px of the row put them, the group is 16 px wider.
+step:end_pix #tray--1-3--Pix . = absent
+step:end_pix #tray-dot--1-3--Pix . = absent
+step:end_pix #tray--1-1--StatusNotifierItem bounds.x = 1632
+step:end_pix #tray--1-4--Delta bounds.x = 1668
+step:end_pix #tray bounds.w = 66
+step:end_pix #wallpaper bounds.x = 1423
+
+# The theme is Latte's text colour for the letters, on the bar; the HDMI bar has the same two items.
+step:theme_tree #tray-letter--1-1--StatusNotifierItem computed.color = "#4c4f69ff"
+step:theme_tree #tray-letter--1-4--Delta computed.color = "#4c4f69ff"
+step:t_hdmi #tray bounds.w = 66
+
+# 5100 ms: delta is leaving: alpha has moved right, the row is 51 px.
+step:mid_delta #tray--1-4--Delta bounds.w = 15
+step:mid_delta #tray--1-1--StatusNotifierItem bounds.x = 1647
+step:mid_delta #tray bounds.w = 51
+
+# 5400 ms: alpha alone, 30 px, at the bell's gap; the group is 36 px narrower than with the two.
+step:end_delta #tray--1-4--Delta . = absent
+step:end_delta #tray--1-1--StatusNotifierItem bounds.x = 1668
+step:end_delta #tray bounds.w = 30
+step:end_delta #theme-dark bounds.w = 41
+step:end_delta #wallpaper bounds.x = 1457
+
+# 7100 ms: alpha, the last item, has left: the row fades out (opacity from 1 to 0 in 200 ms) and keeps its place, so the
+# bell does not move. Its item is in the frozen copy until the fade is done.
+step:mid_last #tray computed.opacity = 0.5
+step:mid_last #tray bounds.w = 30
+step:mid_last #bell bounds.x = 1796
+
+# 7400 ms: no item, no tray, and no gap again.
+step:end_last #tray . = absent
+step:end_last #wallpaper bounds.x = 1493
+step:end_last #bell bounds.x = 1796
+
+# The calls: a token before each Activate, SecondaryActivate and ContextMenu, and the Scroll of the wheel (-240 for 120 px
+# down, 120 for 48 px left).
+step:log_act . . = [{"DbusCall":{"bus":"session","service":":1.1","path":"/StatusNotifierItem","interface":"org.kde.StatusNotifierItem","method":"ProvideXdgActivationToken","args":[{"Str":"headless-token"}]}},{"DbusCall":{"bus":"session","service":":1.1","path":"/StatusNotifierItem","interface":"org.kde.StatusNotifierItem","method":"Activate","args":[{"Int32":0},{"Int32":0}]}},{"DbusCall":{"bus":"session","service":":1.3","path":"/Pix","interface":"org.kde.StatusNotifierItem","method":"ProvideXdgActivationToken","args":[{"Str":"headless-token"}]}},{"DbusCall":{"bus":"session","service":":1.3","path":"/Pix","interface":"org.kde.StatusNotifierItem","method":"SecondaryActivate","args":[{"Int32":0},{"Int32":0}]}},{"DbusCall":{"bus":"session","service":":1.3","path":"/Pix","interface":"org.kde.StatusNotifierItem","method":"ProvideXdgActivationToken","args":[{"Str":"headless-token"}]}},{"DbusCall":{"bus":"session","service":":1.4","path":"/Delta","interface":"org.kde.StatusNotifierItem","method":"ProvideXdgActivationToken","args":[{"Str":"headless-token"}]}},{"DbusCall":{"bus":"session","service":":1.4","path":"/Delta","interface":"org.kde.StatusNotifierItem","method":"Activate","args":[{"Int32":0},{"Int32":0}]}}]
+step:log_menu . . = [{"DbusCall":{"bus":"session","service":":1.3","path":"/Pix","interface":"org.kde.StatusNotifierItem","method":"ContextMenu","args":[{"Int32":0},{"Int32":0}]}}]
+step:log_scroll . . = [{"DbusCall":{"bus":"session","service":":1.3","path":"/Pix","interface":"org.kde.StatusNotifierItem","method":"Scroll","args":[{"Int32":-240},{"Str":"vertical"}]}},{"DbusCall":{"bus":"session","service":":1.3","path":"/Pix","interface":"org.kde.StatusNotifierItem","method":"Scroll","args":[{"Int32":120},{"Str":"horizontal"}]}}]

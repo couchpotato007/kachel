@@ -1,0 +1,80 @@
+import "settings"
+import "std/fs"
+import "std/option"
+import "std/time"
+
+-- The settings of the sample bar (#306, slice 2b) on a fake disk: the file is read at the start and followed while the program
+-- runs, the setters write it, and a broken file keeps the last good values. Each step is one `time.after`, in the order of the
+-- clock. A file that the program writes stands for an edit by hand.
+
+fn notify(reason: string)
+  print("notify: {reason}")
+end
+
+fn text_or(o: Option[string]): string
+  match o
+    Some(t) => t
+    None => "none"
+  end
+end
+
+fn show(label: string)
+  let s = settings.current()
+  print("{label}: {s.clock} {s.bar} toast {s.toast_seconds} low {s.battery_low} very {s.battery_very_low}")
+  print("  problem {text_or(settings.problem())}")
+  print("  write {settings.write_problem()}")
+end
+
+fn file(label: string)
+  match fs.read(settings.file)
+    Ok(text) => print("{label} file: {text}")
+    Err(why) => print("{label} file: {why}")
+  end
+end
+
+fn by_hand(path: string, text: string)
+  fs.write(path, text, fn(r) () end)
+end
+
+pub fn main()
+  -- no file: the defaults, and no problem
+  settings.start(notify)
+  show("start")
+  file("start")
+  -- two setters write the file, one field per line; the limits keep the levels apart
+  time.after(ms(100), fn()
+    settings.set_clock("12h")
+    settings.set_toast_seconds(9)
+    show("set")
+    file("set")
+  end)
+  time.after(ms(200), fn()
+    settings.set_bar("bottom")
+    settings.set_battery_low(3)
+    settings.set_battery_very_low(50)
+    show("limits")
+    file("limits")
+  end)
+  -- an edit by hand replaces the file: what it does not name has its default
+  time.after(ms(300), fn() by_hand(settings.file, "\{\"bar\": \"top\"}") end)
+  time.after(ms(400), fn() show("by hand") end)
+  -- a broken file: the last good values stay, and the reason is told once
+  time.after(ms(500), fn() by_hand(settings.file, "\{ \"bar\": ") end)
+  time.after(ms(600), fn() show("broken") end)
+  time.after(ms(700), fn() by_hand(settings.file, "\{ \"bar\": \"left") end)
+  -- while it is broken a setter does nothing, and the file keeps the broken text
+  time.after(ms(800), fn()
+    settings.set_clock("12h")
+    show("broken setter")
+    file("broken setter")
+  end)
+  -- replace_broken writes the last good values
+  time.after(ms(900), fn()
+    settings.replace_broken()
+    show("replaced")
+    file("replaced")
+  end)
+  -- a good file again
+  time.after(ms(1000), fn() by_hand(settings.file, "\{\"toast_seconds\": 9}") end)
+  time.after(ms(1100), fn() show("good again") end)
+end

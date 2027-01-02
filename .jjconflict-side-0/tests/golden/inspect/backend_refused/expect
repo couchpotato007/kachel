@@ -1,0 +1,11 @@
+# A change that the check refuses (ADR 0110, W0025): the fault `unmatched_change` refuses it, so the shell stays on the
+# interpreter, and `backend` gives the warning as the reason.
+step:asked . running = "interpreter"
+step:asked . change = "refused"
+step:asked . instances = null
+step:asked . reason.code = "W0025"
+step:asked . reason.severity = "warning"
+# The shell goes on on the interpreter after the refusal: the click counts there.
+step:after_tree #count props.text = "clicks 1"
+step:after . running = "interpreter"
+step:after . change = "refused"

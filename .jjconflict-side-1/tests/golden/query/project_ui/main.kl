@@ -1,0 +1,24 @@
+import "cards"
+
+type Names = [string]
+
+let tone: cards.Tone = cards.Calm
+
+component Bar({names}: {names: Names})
+  Row {
+    cards.Card {title = "a", tone = tone},
+    Local {title = "b"},
+    for name in names key name do
+      cards.Card {title = name, tone = tone}
+    end,
+  }
+end
+
+component Local({title})
+  Text {text = title}
+end
+
+fn first(names: Names, pick: fn(cards.Tone) -> Option[cards.Tone]): Names
+  let tones: [cards.Tone] = []
+  names
+end

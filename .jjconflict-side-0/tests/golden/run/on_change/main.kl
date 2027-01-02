@@ -1,0 +1,38 @@
+-- `shell.on_change` (ADR 0098): a handler runs with the new value when the value of its `read` changes. The value at the
+-- start is no change, so nothing prints before the first event. The calls run in the order of the calls.
+import "kachel/niri"
+import "kachel/shell"
+import "std/time"
+
+-- A state and a derived value that the timers and the reads use.
+state level = 0
+derived doubled = level * 2
+
+-- Panics when the state is 5: the panic is reported, and the call keeps the value it had.
+fn watched(): int
+  if level == 5 then panic("read at {level}") end
+  level
+end
+
+pub fn main()
+  -- Two calls on the same monitors: A runs before B. B prints the same count as A.
+  shell.on_change(fn() len(niri.monitors) end, fn(n) print("A monitors {n}") end)
+  shell.on_change(fn() len(niri.monitors) end, fn(n) print("B monitors {n}") end)
+  -- One read of a state, a derived value and niri.monitors: 0 + 0 + 1 at the start, so it prints first at 1000 ms.
+  shell.on_change(fn() level + doubled + len(niri.monitors) end, fn(v) print("sum {v}") end)
+  -- A handler that panics at 1 is reported; the next change still calls it (at 3000 ms).
+  shell.on_change(fn() level end, fn(v)
+    if v == 1 then panic("handler at {v}") end
+    print("level {v}")
+  end)
+  -- A read that panics when the state is 5 (3500 ms): the panic is reported, and the handler is not called.
+  shell.on_change(fn() watched() end, fn(v) print("watched {v}") end)
+  -- 1500 ms: the state goes from 0 to 1. 2500 ms: the same value, no call. 3000 ms: two writes in one handler, one call.
+  time.after(1500ms, fn() level = 1 end)
+  time.after(2500ms, fn() level = 1 end)
+  time.after(3000ms, fn()
+    level = 2
+    level = 3
+  end)
+  time.after(3500ms, fn() level = 5 end)
+end

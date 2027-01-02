@@ -1,0 +1,19 @@
+import "kachel/shell"
+
+-- A double click selects a word of a `TextField` (ADR 0101, #255, point 6). The clock is fake, so the time between two
+-- presses is exact: a second press within 400 ms of the first selects the word under the pointer, one 401 ms later does
+-- not. The hyphen is a word boundary: `one` and `two` are two words.
+component Bar({output})
+  state text = ""
+  state secret = ""
+  Column { padding = 4px,
+    TextField { id = "field", text = text, width = 200px,
+      on_change = fn(t) text = t end },
+    -- A secret field (ADR 0119): its text is dots in the tree, and a record of a key that the field takes shows no text.
+    TextField { id = "secret", text = secret, width = 200px, secret = true, on_change = fn(t) secret = t end },
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {output = "HEADLESS-1"})
+end

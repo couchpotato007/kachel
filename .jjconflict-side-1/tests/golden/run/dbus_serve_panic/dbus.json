@@ -1,0 +1,4 @@
+{"services": {}, "events": [
+  {"after_ms": 100, "call": {"service": "org.example.P", "path": "/p", "interface": "org.example.P", "method": "Boom"}},
+  {"after_ms": 200, "call": {"service": "org.example.P", "path": "/p", "interface": "org.example.P", "method": "Ok"}}
+]}

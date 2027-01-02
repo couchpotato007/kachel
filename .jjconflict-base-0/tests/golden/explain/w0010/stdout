@@ -1,0 +1,21 @@
+W0010: a directory cannot be watched
+
+Hot reload watches the `.kl` files of the project directory and its subdirectories (ADR 0034). When inotify cannot watch a
+directory (it cannot be read, or the user's watch limit is reached), the warning names the directory and the cause, once
+for each directory. The run goes on, but a change in that directory is not seen, so it needs a restart. The exit code is
+not changed. The project root of a shell run is watched the same way: when the root cannot be watched, the warning names
+it, and a change to the program is not seen until the shell is restarted. The sources `fs.watch` and `fs.list` (ADR 0093)
+give the warning for a directory that they follow: they keep the value they have.
+
+`kachel/apps` (ADR 0112) gives W0010 too. When its thread cannot start, no program is read and the list stays empty. When the
+directories of the programs cannot be watched, the warning names the cause; the list is read once and then stays as it was
+read, so a new program needs a restart.
+
+The zone of the system (`/etc/localtime`, ADR 0025) is watched the same way: when its directory cannot be watched, the warning
+names it. `std/fs` warns with the same code when it cannot watch a file it follows (`fs.watch`).
+
+Wrong: a subdirectory of the project cannot be read by the user who runs `kachel run`.
+
+    chmod 000 src/old
+
+Corrected: make the directory readable, or move it out of the project.

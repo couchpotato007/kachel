@@ -1,0 +1,18 @@
+# Regression: shadow steps on a light background and a coloured one (#113, ADR 0070). A step is the list of its shadows, in
+# the order written, with the values written and the defaults (x 0, spread 0, colour #00000040 without a colour).
+out.json #step_1 props.paint = [{"Shadow": {"x": 0, "y": 1, "blur": 0, "spread": 0, "color": "#0000000d"}}, {"Fill": "#ffffffff"}]
+out.json #step_3 props.paint = [{"Shadow": {"x": 0, "y": 1, "blur": 2, "spread": -1, "color": "#0000001a"}}, {"Shadow": {"x": 0, "y": 1, "blur": 3, "spread": 0, "color": "#0000001a"}}, {"Fill": "#ffffffff"}]
+out.json #step_7 props.paint[0] = {"Shadow": {"x": 0, "y": 25, "blur": 50, "spread": -12, "color": "#00000040"}}
+out.json #step_blue props.paint[0] = {"Shadow": {"x": 0, "y": 4, "blur": 6, "spread": -4, "color": "#2563eb80"}}
+out.json #step_blue props.paint[1] = {"Shadow": {"x": 0, "y": 10, "blur": 15, "spread": -3, "color": "#2563eb80"}}
+# Options: the missing fields of a shadow are 0px, and its colour is #00000040 unless it is written. A shadow with no
+# options at all has no offset and no blur.
+out.json #opt_some props.paint[0] = {"Shadow": {"x": 0, "y": 4, "blur": 8, "spread": 0, "color": "#00000040"}}
+out.json #opt_none props.paint[0] = {"Shadow": {"x": 0, "y": 0, "blur": 0, "spread": 0, "color": "#00000040"}}
+out.json #opt_color props.paint[0] = {"Shadow": {"x": 0, "y": 0, "blur": 0, "spread": 0, "color": "#2563eb80"}}
+# A stack of every kind: the five entries keep their order, and the box keeps its 80x40 size (paints take no room).
+out.json #mix bounds = {"x": 320, "y": 130, "w": 80, "h": 40}
+out.json #mix props.paint = [{"Shadow": {"x": 0, "y": 2, "blur": 6, "spread": 1, "color": "#00000080"}}, {"Gradient": ["ToBottomRight", ["#1e3a8aff", "#3b82f6ff", "#93c5fdff"]]}, {"Fill": "#ffffff20"}, {"BorderBottom": [3, "#fbbf24ff"]}, {"Border": [1, "#0f172aff"]}]
+# A shadow under a fill: the box is 40x40 at its place, and the shadow is listed before the fill that covers it.
+out.json #under bounds = {"x": 460, "y": 130, "w": 40, "h": 40}
+out.json #under props.paint = [{"Shadow": {"x": 0, "y": 4, "blur": 8, "spread": 0, "color": "#000000aa"}}, {"Fill": "#f8fafcff"}]

@@ -1,0 +1,278 @@
+--- Draft `soft` (#357): warm and round. The panel grows out of the bar like a drop: curved joints, one side leads and the other
+--- follows, springs that settle with a small bounce. Texts rise into place, the cursor is a pill.
+import "kachel/shell"
+import "kachel/calls"
+import "std/math"
+import "std/str"
+import "std/array"
+import "common" as m
+
+let ground = #221f26
+let raised = #332e39
+let line = #7d6f7c
+let accent = #f2b394
+let ink = #ece3dc
+let dim = #9a8d97
+let glyph = 7.6
+let bar_height = 36px
+let canvas_height = 400px
+
+-- The signed distance to a box with round corners.
+fn round_box(pos: Vec2, c: Vec2, half: Vec2, r: float): float
+  let qx = math.fabs(pos.x - c.x) - half.x + r
+  let qy = math.fabs(pos.y - c.y) - half.y + r
+  let ox = if qx > 0.0 then qx else 0.0 end
+  let oy = if qy > 0.0 then qy else 0.0 end
+  let inner = if qx > qy then qx else qy end
+  math.sqrt(ox * ox + oy * oy) + (if inner < 0.0 then inner else 0.0 end) - r
+end
+
+-- The line, the body and the shadow of a shape at the distance `d`.
+fn body(d: float, scale: float, gap: float, line: Vec4, fill: Vec4): Vec4
+  let edge = math.clamp((0.6 - math.fabs(d)) * scale + 0.5, 0.0, 1.0) * (1.0 - gap)
+  let inside = math.clamp(0.5 - d * scale, 0.0, 1.0)
+  let shade = if d > 0.0 then 0.26 * math.exp(0.0 - d / 7.0) else 0.0 end
+  let below = fill * inside + vec4(0.0, 0.0, 0.0, shade * (1.0 - inside))
+  line * edge + below * (1.0 - edge)
+end
+
+-- The bar and its panel as one shape: a smooth minimum rounds the joints. `l` and `r` are the sides of the panel; they move
+-- on their own, so the panel stretches on its way.
+fn drop(input, p: {l: float, r: float, h: float, title: float, line: Vec4, fill: Vec4})
+  let y = input.pos.y - 0.5
+  let w = if p.r - p.l > 0.0 then p.r - p.l else 0.0 end
+  let c = (p.l + p.r) * 0.5
+  let box = round_box(vec2(input.pos.x, y), vec2(c, p.h * 0.5 - 50.0), vec2(w * 0.5, p.h * 0.5 + 50.0), math.clamp(p.h * 0.5, 0.0, 16.0))
+  let k = math.clamp(p.h * 0.5, 0.01, 30.0)
+  let t = math.clamp(0.5 + 0.5 * (box - y) / k, 0.0, 1.0)
+  let d = box * (1.0 - t) + y * t - k * t * (1.0 - t)
+  let left = p.l + 24.0
+  let gap = math.step(left, input.pos.x) * math.step(input.pos.x, left + p.title) * math.step(p.h - 6.0, y) * math.step(40.0, p.h)
+  body(d, input.scale, gap, p.line, p.fill)
+end
+
+-- A shape of its own, 24 px inside its surface: room for the shadow.
+fn pebble(input, p: {h: float, title: float, line: Vec4, fill: Vec4})
+  let s = input.size
+  let d = round_box(input.pos, vec2(s.x * 0.5, 24.0 + p.h * 0.5), vec2(s.x * 0.5 - 24.0, p.h * 0.5), 16.0)
+  let gap = math.step(48.0, input.pos.x) * math.step(input.pos.x, 48.0 + p.title) * math.step(input.pos.y, 30.0)
+  body(d, input.scale, gap, p.line, p.fill)
+end
+
+fn width_of(s: string): float float(str.len(s)) * glyph end
+
+fn late(i: int) Delay(ms(120 + i * 35), Spring({duration = 420ms, bounce = 0.25})) end
+
+fn lead() Spring({duration = 360ms, bounce = 0.2}) end
+
+fn follow() Spring({duration = 560ms, bounce = 0.28}) end
+
+component Module({name, label, width, on, on_click})
+  Box {
+    id = name, width, height = 26px, radius = 13px, on_click, align = Center, justify = Center,
+    paint = [Fill(if on then accent else #332e3900 end)] ~ Ease(260ms), hover = { paint = [Fill(if on then accent else raised end)] },
+    color = if on then ground else ink end ~ Ease(260ms),
+    Text { text = label },
+  }
+end
+
+component Lines({entries, width})
+  Box {
+    width = px(width), height = px(float(len(entries)) * 32.0),
+    Box { width = px(width), height = 30px, y = 1px, radius = 15px, translate_y = px(float(m.row) * 32.0) ~ Spring({duration = 420ms, bounce = 0.35}), paint = [Fill(raised)],
+      opacity = 1.0, scale = 1.0, starting = { opacity = 0.0 ~ late(0), scale = 0.9 ~ late(0) } },
+    for (i, e) in array.enumerate(entries) key i do
+      Row {
+        y = px(float(i) * 32.0), width = px(width), height = 32px, padding_x = 14px, justify = Between, on_click = fn() m.choose(i) end, focusable = false,
+        opacity = 1.0, translate_y = 0px, starting = { opacity = 0.0 ~ late(i), translate_y = -10px ~ late(i) },
+        Row { gap = 10px,
+          Box { width = 7px, height = 7px, radius = 4px, scale = if m.row == i then 1.0 else 0.5 end ~ Spring({duration = 420ms, bounce = 0.5}),
+            paint = [Fill(if m.row == i then accent else line end)] ~ Ease(200ms) },
+          Text { text = e.name } },
+        Text { text = e.note, color = dim, size = 12px },
+      },
+    end,
+  }
+end
+
+fn size_of(module: int): (float, float)
+  if module == 1 then (330.0, 194.0) else if module == 2 then (300.0, 180.0) else (282.0, 92.0 + float(m.weeks()) * 30.0) end end
+end
+
+fn place_of(module: int, width: float): m.Place
+  let (w, h) = size_of(module)
+  let centre = if module == 1 then width - 250.0 else if module == 2 then width - 150.0 else width - 62.0 end end
+  m.place(centre, w, h, width, 34.0)
+end
+
+fn title_of(module: int): string
+  if module == 1 then "network" else if module == 2 then "sound" else "calendar" end end
+end
+
+component Slider({width})
+  Box {
+    width = px(width), height = 20px,
+    Box { y = 7px, width = px(width), height = 6px, radius = 3px, paint = [Fill(raised)] },
+    Box { y = 7px, width = px(width * float(m.volume) / 100.0) ~ Spring({duration = 360ms, bounce = 0.3}), height = 6px, radius = 3px, paint = [Fill(accent)] },
+    Box { y = 1px, x = -9px, translate_x = px(width * float(m.volume) / 100.0) ~ Spring({duration = 360ms, bounce = 0.3}), width = 18px, height = 18px, radius = 9px,
+      paint = [Fill(ink), Shadow({y = 1px, blur = 4px, color = #00000066})] },
+  }
+end
+
+fn cells(): [(int, int, int)]
+  var found = []
+  let text = str.join(m.month_lines(), " ")
+  for d in range(1, 32) do
+    if str.contains(text, if d < 10 then " {d}" else "{d}" end) then
+      let (c, l) = m.day_place(d)
+      found = append(found, (d, c, l))
+    end
+  end
+  found
+end
+
+component Month()
+  let today = m.today()
+  Box {
+    Text { text = m.month_name(), x = 6px, weight = 600, opacity = 1.0, translate_y = 0px, starting = { opacity = 0.0 ~ late(0), translate_y = -10px ~ late(0) } },
+    for (i, d) in array.enumerate(["m", "t", "w", "t", "f", "s", "s"]) key i do
+      Box { x = px(float(i) * 34.0), y = 28px, width = 32px, height = 20px, align = Center, justify = Center, color = dim, size = 11px, Text { text = d },
+        opacity = 1.0, starting = { opacity = 0.0 ~ late(1) } },
+    end,
+    for (d, c, l) in cells() key d do
+      Box {
+        x = px(float(c) * 34.0), y = px(50.0 + float(l) * 30.0), width = 32px, height = 28px, radius = 14px, align = Center, justify = Center,
+        paint = [Fill(if d == today then accent else #00000000 end)], color = if d == today then ground else if c > 4 then dim else ink end end,
+        opacity = 1.0, scale = 1.0, starting = { opacity = 0.0 ~ late(l + c / 2), scale = 0.6 ~ late(l + c / 2) },
+        Text { text = "{d}", size = 12px, weight = if d == today then 600 else 400 end },
+      },
+    end,
+  }
+end
+
+component Content({module, width})
+  let at = place_of(module, width)
+  Box {
+    x = px(at.x), y = 0px, width = px(at.w), height = px(at.h), on_click = fn()() end, focusable = false,
+    exiting = { opacity = 0.0 ~ EaseOut(110ms) },
+    if module == 1 then
+      Box { x = 12px, y = 12px, Lines { entries = m.networks, width = at.w - 24.0 } },
+    else
+      if module == 2 then
+        Row { x = 26px, y = 20px, gap = 14px, opacity = 1.0, translate_y = 0px, starting = { opacity = 0.0 ~ late(0), translate_y = -10px ~ late(0) },
+          Slider { width = at.w - 104.0 }, Text { text = "{m.volume}%", width = 38px } },
+        Box { x = 12px, y = 60px, Lines { entries = m.sinks, width = at.w - 24.0 } },
+      else
+        Box { x = 23px, y = 16px, Month {} },
+      end,
+    end,
+    Text { text = title_of(module), x = 32px, y = px(at.h - 7.0), color = accent, weight = 600, opacity = 1.0, starting = { opacity = 0.0 ~ Delay(240ms, Ease(200ms)) } },
+  }
+end
+
+component Canvas({output, width})
+  derived open = m.module != 0 and m.output == output
+  derived at = place_of(m.last, width)
+  derived first = open and m.fresh
+  Panel {
+    position = TopLeft, width = px(width), height = canvas_height, click_through = not open,
+    keyboard = if open then Exclusive else Never end, on_key = fn(k) m.panel_key(k.name) end,
+    font = "Cascadia Mono", size = 13px, color = ink,
+    Box {
+      id = "canvas", width = px(width), height = canvas_height, on_click = m.close, focusable = false,
+      paint = [Shader(drop, {
+        l = if open then at.x else at.x + at.w * 0.3 end ~ if first then Spring({duration = 420ms, bounce = 0.25}) else if m.direction > 0 then follow() else lead() end end,
+        r = if open then at.x + at.w else at.x + at.w * 0.7 end ~ if first then Spring({duration = 420ms, bounce = 0.25}) else if m.direction > 0 then lead() else follow() end end,
+        h = if open then at.h else 0.0 end ~ if open then Spring({duration = 480ms, bounce = 0.3}) else EaseInOut(220ms) end,
+        title = width_of(title_of(m.last)) + 16.0, line, fill = ground,
+      })],
+      for n in if open then [m.module] else [] end key n do
+        Content { module = n, width },
+      end,
+    },
+  }
+end
+
+component Launcher()
+  derived rows = len(m.matches)
+  Panel {
+    position = TopCenter, margin = 130px, width = 588px, height = 350px, keyboard = Exclusive,
+    font = "Cascadia Mono", size = 14px, color = ink, on_dismiss = m.close_launcher, on_key = fn(k) m.launcher_key(k.name) end,
+    Box {
+      id = "launcher", width = 588px, height = 350px, opacity = 1.0, scale = 1.0, translate_y = 0px,
+      starting = { opacity = 0.0 ~ Ease(160ms), scale = 0.92 ~ Spring({duration = 460ms, bounce = 0.35}), translate_y = -24px ~ Spring({duration = 460ms, bounce = 0.35}) },
+      exiting = { opacity = 0.0 ~ Ease(140ms), scale = 0.96 ~ Ease(140ms) },
+      paint = [Shader(pebble, {h = (if rows > 0 then 72.0 else 58.0 end) + float(rows) * 32.0 ~ Spring({duration = 380ms, bounce = 0.25}), title = 3.0 * 8.2 + 16.0, line, fill = ground})],
+      Text { text = "run", x = 56px, y = 16px, color = accent, weight = 600 },
+      Text { text = "❯", x = 48px, y = 44px, color = accent, weight = 600 },
+      TextField { id = "query", text = m.query, x = 68px, y = 44px, width = 440px, autofocus = true, cursor_color = #00000000, placeholder = "program", placeholder_color = line,
+        on_change = m.set_query, on_submit = fn(_) m.start_chosen() end },
+      Box { x = 68px, y = 43px, translate_x = px(float(str.len(m.query)) * 8.2) ~ Spring({duration = 260ms, bounce = 0.4}), width = 2px, height = 20px, radius = 1px, paint = [Fill(accent)] },
+      if rows > 0 then
+        Box { x = 36px, y = 83px, width = 516px, height = 30px, radius = 15px, translate_y = px(float(m.chosen) * 32.0) ~ Spring({duration = 420ms, bounce = 0.35}), paint = [Fill(raised)] },
+      end,
+      for (i, e) in array.enumerate(m.matches) key e.name do
+        Row { x = 36px, y = 82px, translate_y = px(float(i) * 32.0) ~ Spring({duration = 380ms, bounce = 0.2}), width = 516px, height = 32px, padding_x = 14px, justify = Between,
+          opacity = 1.0, starting = { opacity = 0.0 ~ late(i) }, exiting = { opacity = 0.0 ~ Linear(60ms) },
+          Row { gap = 10px,
+            Box { width = 7px, height = 7px, radius = 4px, scale = if m.chosen == i then 1.0 else 0.5 end ~ Spring({duration = 420ms, bounce = 0.5}),
+              paint = [Fill(if m.chosen == i then accent else line end)] ~ Ease(200ms) },
+            Text { text = e.name } },
+          Text { text = e.note, color = dim, size = 12px, min_width = 0px, max_width = 280px, shrink = 1 },
+        },
+      end,
+    },
+  }
+end
+
+component Toast()
+  Panel {
+    position = BottomRight, width = 378px, height = 130px, keyboard = Never, font = "Cascadia Mono", size = 13px, color = ink,
+    Box {
+      id = "toast", width = 378px, height = 130px, on_click = m.hide_toast, opacity = 1.0, translate_x = 0px,
+      starting = { opacity = 0.0 ~ Ease(160ms), translate_x = 120px ~ Spring({duration = 520ms, bounce = 0.3}) },
+      exiting = { opacity = 0.0 ~ EaseIn(200ms), translate_x = 80px ~ EaseIn(200ms) },
+      paint = [Shader(pebble, {h = 82.0, title = width_of(m.toast_title) + 16.0, line, fill = ground})],
+      Text { text = m.toast_title, x = 56px, y = 17px, color = accent, weight = 600 },
+      for (i, l) in array.enumerate(m.toast_lines) key i do
+        Text { text = l, x = 46px, y = px(44.0 + float(i) * 22.0), color = if i == 0 then ink else dim end, opacity = 1.0, translate_y = 0px,
+          starting = { opacity = 0.0 ~ late(i + 2), translate_y = 8px ~ late(i + 2) } },
+      end,
+    },
+  }
+end
+
+component Bar({output, width})
+  Row {
+    font = "Cascadia Mono", size = 13px, color = ink, paint = [Fill(ground)], padding_x = 14px, justify = Between,
+    Row {
+      gap = 12px,
+      Box { id = "prompt", on_click = m.toggle_launcher, width = 30px, height = 26px, radius = 13px, align = Center, justify = Center, hover = { paint = [Fill(raised)] },
+        Text { text = "❯", color = accent, weight = 600 } },
+      Row {
+        gap = 6px,
+        for w in m.workspaces_of(output) key w.id do
+          Box { width = if w.is_active then 28px else 10px end ~ Spring({duration = 460ms, bounce = 0.4}), height = 10px, radius = 5px, on_click = fn() m.focus(w.id) end,
+            paint = [Fill(if w.is_active then accent else #57505c end)] ~ Ease(260ms) },
+        end,
+      },
+      Text { text = m.window_title(), color = dim, max_width = 420px },
+    },
+    Row {
+      gap = 4px,
+      Box { id = "bell", width = 26px, height = 26px, radius = 13px, align = Center, justify = Center, color = dim, hover = { paint = [Fill(raised)] }, on_click = m.show_toast, Text { text = "•" } },
+      Module { name = "net", label = "home-5g", width = 90px, on = m.module == 1 and m.output == output, on_click = fn() m.toggle(output, 1) end },
+      Module { name = "vol", label = "{m.volume}%", width = 62px, on = m.module == 2 and m.output == output, on_click = fn() m.toggle(output, 2) end },
+      Module { name = "cal", label = m.clock(), width = 70px, on = m.module == 3 and m.output == output, on_click = fn() m.toggle(output, 3) end },
+    },
+    Canvas { output, width },
+    if m.launcher == output then Launcher {} end,
+    if m.toast == output then Toast {} end,
+  }
+end
+
+pub fn main()
+  calls.offer("launcher", "toggle", m.toggle_launcher)
+  calls.offer("toast", "show", m.show_toast)
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = bar_height}, Bar { output = o.name, width = float(o.width) }) end)
+end

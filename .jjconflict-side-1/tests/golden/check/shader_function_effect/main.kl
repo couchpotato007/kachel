@@ -1,0 +1,21 @@
+-- A Kachel function as an effect (ADR 0083, #194): E0329 for a negative margin, E0338 for a wrong parameter, and a
+-- wrong type of `margin`. A function that reads `content` is E0345 as a paint, at the call.
+fn fade(input, p: {amount: float})
+  input.content(input.pos) * p.amount
+end
+
+component NegativeMargin()
+  Box { effect = Shader(fade, {amount = 0.5}, {margin = -4px}) }
+end
+
+component WrongMargin()
+  Box { effect = Shader(fade, {amount = 0.5}, {margin = #ff0000ff}) }
+end
+
+component WrongParameter()
+  Box { effect = Shader(fade, {amount = #ff0000ff}, {margin = 12px}) }
+end
+
+component PaintReadsContent()
+  Box { paint = [Shader(fade, {amount = 0.5})] }
+end

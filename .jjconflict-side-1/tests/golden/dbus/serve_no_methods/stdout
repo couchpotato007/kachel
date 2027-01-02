@@ -1,0 +1,38 @@
+-- Made by `kachel dbus --serve` from the interface org.example.NoMethods. Make it again instead of editing it.
+
+import "kachel/dbus"
+
+--- The interface org.example.NoMethods of D-Bus services, served by the shell.
+
+--- The first values of the readable properties of the interface; a write-only one is not served.
+pub type Properties = {
+  --- The value of the property `Level` (`i`) that the object serves first.
+  level: int
+}
+
+--- An action: serves the interface org.example.NoMethods at `path`, so that other programs can call its methods, read
+--- its properties and receive its signals. Call it in main, as `own`. Not allowed in a binding or `derived` value
+--- (E0510).
+pub fn serve(path: string, properties: Properties): ()
+  dbus.serve(path, {
+    name = "org.example.NoMethods",
+    methods = [],
+    properties = [
+      {name = "Level", value = dbus.Int32(properties.level)}
+    ],
+    signals = [
+      {name = "Changed", args = []}
+    ]
+  })
+end
+
+--- An action: sets the property `Level` (`i`) of the object at `path`; a new value is sent as `PropertiesChanged`. Not
+--- allowed in a binding or `derived` value (E0510).
+pub fn set_level(path: string, value: int): ()
+  dbus.set_property(path, "org.example.NoMethods", "Level", dbus.Int32(value))
+end
+
+--- An action: sends the signal `Changed` of the object at `path`. Not allowed in a binding or `derived` value (E0510).
+pub fn emit_changed(path: string): ()
+  dbus.emit(path, "org.example.NoMethods", "Changed", [])
+end

@@ -1,0 +1,1 @@
+render main.kl --component CutScale --size 200x60 --scale 2 --out out.png

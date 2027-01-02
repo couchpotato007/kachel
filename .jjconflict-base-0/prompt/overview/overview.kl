@@ -1,0 +1,465 @@
+--- The overview of the workspaces: a floating surface that shows the workspaces of each monitor, with their windows as tiles.
+--- This file has the state, the sections that niri gives, the cursor, the keys, the mouse and the calls; `rules.kl` has the
+--- pure rules, and `surface.kl` draws it. It follows niri while it is open: the sections are read from niri's sources, and the
+--- cursor stays on its window by id. Niri's own actions that the shell has no call for (close, move) go through `niri msg`.
+
+import "kachel/niri"
+import "panels"
+import "parts"
+import "std/array"
+import "std/proc"
+import "std/str"
+
+--- The monitor the overview is open on, or None when it is closed.
+pub state open_on: Option[string] = None
+
+--- The text of the search, and whether the search field is shown.
+pub state query: string = ""
+pub state searching: bool = false
+
+--- Whether the keys are shown in place of the overview.
+pub state help: bool = false
+
+--- Where the cursor was put; None follows the focused window. The cursor is kept by id, so it stays on its window.
+pub state cursor: Option[Pick] = None
+
+--- The window that is dragged (by its id), and the index of the line under the pointer while it is dragged (-1 for none).
+pub state dragged: Option[int] = None
+pub state over: int = -1
+
+--- The reason of a refused action of niri (a move or a close), shown in the overview until it is opened again.
+pub state notice: string = ""
+
+--- The text of an optional text, or "" when there is none.
+fn text_of(t: Option[string]): string
+  match t
+    Some(s) => s
+    None => ""
+  end
+end
+
+--- The title of a window: its title, else its app id, else "window".
+fn title_of(w: niri.Window): string
+  let t = text_of(w.title)
+  let app = text_of(w.app_id)
+  if t != "" then t else if app != "" then app else "window" end end
+end
+
+--- The label of a workspace: its name, else its number on its monitor.
+fn label_of(w: niri.Workspace): string
+  match w.name
+    Some(n) => n
+    None => "{w.idx}"
+  end
+end
+
+--- The windows of the workspace `id`, in the order niri gives them.
+fn tiles_of(id: int, windows: [niri.Window]): [Tile]
+  var out: [Tile] = []
+  for w in windows do
+    if w.workspace_id == Some(id) then
+      out = append(out, {id = w.id, title = title_of(w), app = text_of(w.app_id), focused = w.is_focused, urgent = w.is_urgent})
+    end
+  end
+  out
+end
+
+--- Whether a workspace has a name of its own (its number is the label otherwise).
+fn is_named(w: niri.Workspace): bool
+  match w.name
+    Some(n) => n != ""
+    None => false
+  end
+end
+
+--- The lines of one monitor: its workspaces in niri's order.
+fn lines_on(output: string, workspaces: [niri.Workspace], windows: [niri.Window]): [Line]
+  var out: [Line] = []
+  for w in workspaces do
+    if w.output == Some(output) then
+      out = append(out, {ws = w.id, label = label_of(w), output = output, active = w.is_active, named = is_named(w), tiles = tiles_of(w.id, windows)})
+    end
+  end
+  out
+end
+
+--- The monitors that have a workspace, in the order niri lists them.
+fn outputs_of(workspaces: [niri.Workspace]): [string]
+  var out: [string] = []
+  for w in workspaces do
+    match w.output
+      Some(o) => if array.contains(out, o) then () else out = append(out, o) end
+      None => ()
+    end
+  end
+  out
+end
+
+--- The monitor of the focused workspace, if one has the focus.
+fn focused_output(workspaces: [niri.Workspace]): Option[string]
+  match array.find(workspaces, fn(w) w.is_focused end)
+    Some(w) => w.output
+    None => None
+  end
+end
+
+--- The sections of the overview: one per monitor, the focused one first.
+pub fn sections_of(workspaces: [niri.Workspace], windows: [niri.Window]): [Section]
+  let all = outputs_of(workspaces)
+  let ordered = match focused_output(workspaces)
+    Some(f) => array.concat([f], array.filter(all, fn(o) o != f end))
+    None => all
+  end
+  array.map(ordered, fn(o) {output = o, lines = lines_on(o, workspaces, windows)} end)
+end
+
+derived sections: [Section] = sections_of(niri.workspaces, niri.windows)
+derived lines: [Line] = lines_of(sections)
+derived cells: [Cell] = cells_of(lines)
+
+--- The cells that a search finds: all of them when it is not shown.
+derived hits: [Cell] = found(cells, query)
+
+--- The place of the focused window, or the first cell, when the cursor has no place of its own.
+fn focus_spot(): Spot
+  match array.find(cells, fn(c) c.focused end)
+    Some(c) => c.spot
+    None => {line = 0, col = 0}
+  end
+end
+
+--- The place of the cursor: where it was put, kept by the id of its window or workspace; else the focused window. The
+--- state is read in the derived value itself, so that the value follows it.
+derived spot: Spot = match cursor
+  Some(p) => match spot_of(cells, p)
+    Some(s) => s
+    None => focus_spot()
+  end
+  None => focus_spot()
+end
+derived current: Option[Cell] = cell_at(cells, spot)
+
+--- Whether the overview is open on `output`.
+pub fn is_open(output: string): bool
+  open_on == Some(output)
+end
+
+--- Clears everything that belongs to one opening of the overview.
+fn reset()
+  cursor = None
+  query = ""
+  searching = false
+  help = false
+  dragged = None
+  over = -1
+end
+
+--- Opens the overview on `output`, with the cursor on the focused window.
+pub fn open(output: string)
+  reset()
+  notice = ""
+  open_on = Some(output)
+end
+
+--- Closes the overview.
+pub fn close()
+  open_on = None
+  reset()
+end
+
+--- Whether niri gives any workspace; without niri the overview is not offered.
+fn can_open(): bool
+  len(niri.workspaces) > 0
+end
+
+--- Opens the overview on the focused monitor, or does nothing when it is open there already.
+pub fn open_focused()
+  match panels.focused_output()
+    Some(output) => if is_open(output) or not can_open() then () else open(output) end
+    None => ()
+  end
+end
+
+--- `kachel call overview toggle`: opens it on the focused monitor, or closes it when it is open there.
+pub fn toggle_focused()
+  match panels.focused_output()
+    Some(output) => if is_open(output) then close() else if can_open() then open(output) end end
+    None => ()
+  end
+end
+
+--- Puts the cursor on the cell at `at`, when there is one.
+fn go(at: Spot)
+  match cell_at(cells, at)
+    Some(c) => do
+      cursor = Some(c.pick)
+    end
+    None => ()
+  end
+end
+
+--- Home and End: the cursor goes to the first or the last window of its line (or to its empty workspace).
+fn side_end(first: bool)
+  if first then side_by(-1000) else side_by(1000) end
+end
+
+--- Left or Right: the cursor moves along its line.
+fn side_by(by: int)
+  go(side(cells, spot, by))
+end
+
+--- Up or Down: the cursor moves to the line above or below.
+fn across_by(by: int)
+  go(across(cells, len(lines), spot, by))
+end
+
+--- Goes to a window (it is focused) or to a workspace (it is focused), and closes the overview.
+fn choose_pick(p: Pick)
+  match p
+    Win(id) => do
+      niri.focus_window(id)
+      close()
+    end
+    Space(id) => do
+      niri.focus_workspace(id)
+      close()
+    end
+  end
+end
+
+--- Enter: goes to the cursor's window or workspace.
+fn choose_current()
+  match current
+    Some(c) => choose_pick(c.pick)
+    None => ()
+  end
+end
+
+--- `x`: closes the window under the cursor. niri has no call of the shell for it, so `niri msg` does it.
+fn close_current()
+  match current
+    Some(c) => match c.pick
+      Win(id) => close_window(id)
+      Space(_) => ()
+    end
+    None => ()
+  end
+end
+
+--- Runs one action of niri (`niri msg action ...`). `done` runs when it has ended with status 0; a refusal, or a run that
+--- fails, is told in the overview as `what` and the reason.
+fn niri_action(argv: [string], what: string, done: fn() -> ())
+  proc.spawn(argv, proc.defaults, fn(r) answer(r, what, done) end)
+end
+
+--- Why niri refused an action, in words: what it said, or its exit status.
+fn why(output: proc.Output): string
+  let text = str.trim(output.stderr)
+  if text == "" then "exit status {output.status}" else text end
+end
+
+fn answer(r: Result[proc.Output, string], what: string, done: fn() -> ())
+  match r
+    Ok(output) => if output.status == 0 then done() else do
+      notice = "{what}: {why(output)}"
+    end end
+    Err(reason) => do
+      notice = "{what}: {reason}"
+    end
+  end
+end
+
+--- `x`: closes window `id`.
+fn close_window(id: int)
+  niri_action(["niri", "msg", "action", "close-window", "--id", "{id}"], "could not close the window", fn() end)
+end
+
+--- The output that the window `id` is on, or "" when it is on no line.
+fn output_of(id: int): string
+  let at = line_of(id)
+  if at < 0 then "" else lines[at].output end
+end
+
+--- The argv that moves window `id` to the workspace `reference`, without taking the focus along.
+fn move_argv(id: int, reference: string): [string]
+  ["niri", "msg", "action", "move-window-to-workspace", "--window-id", "{id}", "--focus", "false", reference]
+end
+
+--- Moves the window `id` to the workspace of `line`, as `move_plan` says: one step, or the window goes to the monitor of the
+--- line first and then to its index there, when that step has ended with status 0.
+fn move_to(id: int, line: Line)
+  match move_plan(line, output_of(id))
+    Reference(r) => niri_action(move_argv(id, r), "could not move the window", fn() end)
+    ToMonitor(output, r) => niri_action(["niri", "msg", "action", "move-window-to-monitor", "--id", "{id}", output],
+      "could not move the window", fn() niri_action(move_argv(id, r), "could not move the window", fn() end) end)
+  end
+end
+
+--- Moves the window under the cursor to the line above or below it, on the same monitor; the cursor stays on the window.
+fn move_beside(by: int)
+  match current
+    Some(c) => match c.pick
+      Win(id) => move_index(id, beside(lines, spot.line, by))
+      Space(_) => ()
+    end
+    None => ()
+  end
+end
+
+fn move_index(id: int, to: Option[int])
+  match to
+    Some(i) => move_to(id, lines[i])
+    None => ()
+  end
+end
+
+--- Starts the search: the field is shown and has the focus.
+fn search_on()
+  searching = true
+  query = ""
+end
+
+--- Ends the search and clears its text.
+fn search_off()
+  searching = false
+  query = ""
+end
+
+--- Escape: the keys go first, then the search, then the overview closes.
+fn back(): bool
+  if help then
+    help = false
+  else if searching then
+    search_off()
+  else
+    close()
+  end end
+  true
+end
+
+--- The text of the search changed: the cursor goes to the best match, when there is one.
+pub fn edit(text: string)
+  query = text
+  match array.get(found(cells, text), 0)
+    Some(c) => do
+      cursor = Some(c.pick)
+    end
+    None => ()
+  end
+end
+
+--- A key that the search field did not take: the arrows and Enter move and choose, `x` closes the window, `/` searches,
+--- `?` shows the keys and Escape goes back. Shift with Up or Down moves the window to the line beside it.
+fn plain(name: string, text: string, shift: bool): bool
+  match parts.cmd_of(name, text)
+    parts.Prev => do
+      if shift then move_beside(-1) else across_by(-1) end
+      true
+    end
+    parts.Next => do
+      if shift then move_beside(1) else across_by(1) end
+      true
+    end
+    parts.Before => do
+      side_by(-1)
+      true
+    end
+    parts.First => do
+      side_end(true)
+      true
+    end
+    parts.Last => do
+      side_end(false)
+      true
+    end
+    parts.After => do
+      side_by(1)
+      true
+    end
+    parts.Choose => do
+      choose_current()
+      true
+    end
+    parts.Search => do
+      search_on()
+      true
+    end
+    parts.Help => do
+      help = not help
+      true
+    end
+    parts.Back => back()
+    _ => if name == "x" then
+      close_current()
+      true
+    else
+      false
+    end
+  end
+end
+
+--- The key of the overview. A key with Ctrl, Alt or Super is not one of its keys.
+pub fn press(name: string, text: string, ctrl: bool, shift: bool): bool
+  if ctrl then false else plain(name, text, shift) end
+end
+
+--- A click on a window goes to it.
+pub fn click_window(id: int)
+  choose_pick(Win(id))
+end
+
+--- A click on a workspace (its label, or its empty cell) goes to it.
+pub fn click_space(id: int)
+  choose_pick(Space(id))
+end
+
+--- The middle click closes the overview.
+pub fn middle()
+  close()
+end
+
+--- A drag of a tile: the drag is noted at its start, the line under the pointer is shown while it goes on, and the window
+--- moves only when the button is released over another line. A cancelled drag moves nothing.
+pub fn drag_tile(id: int, phase: Drag)
+  match phase
+    DragStart => do
+      dragged = Some(id)
+    end
+    DragEnd => drop()
+    DragCancel => stop_drag()
+    _ => ()
+  end
+end
+
+fn stop_drag()
+  dragged = None
+  over = -1
+end
+
+--- The window that is dragged goes to the line under the pointer, unless it is already there.
+fn drop()
+  match dragged
+    Some(id) => do
+      if over >= 0 and over < len(lines) and over != line_of(id) then move_to(id, lines[over]) end
+      stop_drag()
+    end
+    None => ()
+  end
+end
+
+--- The index of the line of window `id`, or -1 when it has none.
+fn line_of(id: int): int
+  match spot_of(cells, Win(id))
+    Some(s) => s.line
+    None => -1
+  end
+end
+
+--- The pointer comes over a line (or leaves it): while a tile is dragged, the line is the place of the drop.
+pub fn hover_line(i: int, h: bool)
+  if h then
+    over = i
+  else
+    if over == i then over = -1 end
+  end
+end

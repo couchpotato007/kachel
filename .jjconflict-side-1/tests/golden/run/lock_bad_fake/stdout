@@ -1,0 +1,1 @@
+bad.json:1:1: error[E0513]: the fake lock file is `{"password": "...", "delay_ms": 200}` with a password string

@@ -1,0 +1,18 @@
+-- Package state in a program: `main` reads the states of `theme` and its derived values (a chain over two packages),
+-- writes them through the functions of `theme`, and writes a state of its own.
+import "theme"
+
+derived up = "<{theme.line}>"
+state items: [int] = []
+
+pub fn main()
+  print(up)
+  theme.toggle()
+  print(up)
+  print(theme.dark)
+  print(theme.shown())
+  print(theme.total)
+  items = [1, 2]
+  print(items)
+  print(theme.peek())
+end

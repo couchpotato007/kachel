@@ -1,0 +1,13 @@
+pub enum Shape
+  Circle(float)
+  Square(float)
+  Dot
+end
+
+pub fn area(s: Shape): float
+  match s
+    Circle(r) => 3.0 * r * r
+    Square(w) => w * w
+    Dot => 0.0
+  end
+end

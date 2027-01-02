@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=An extremely long program name that keeps going well past the width of the launcher
+GenericName=a generic name that is also quite long for the row
+Exec=longprog
+Terminal=false

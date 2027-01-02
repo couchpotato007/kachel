@@ -1,0 +1,87 @@
+import "kachel/power"
+import "kachel/shell"
+import "session"
+import "settings"
+
+import "std/option"
+
+-- The lid and the power key of the sample bar (#319, ADR 0121). The settings `lid` and `power_key` (`settings/settings.kl`)
+-- say what they do: "system" leaves the switch to logind (the bar gives its block back), "nothing" does nothing, "lock"
+-- locks the session, and "suspend" suspends the computer. Any other value than "system" takes the switch of logind, so
+-- logind does nothing for it. A closed lid acts once per closing, and only while the block is held. The power key is also
+-- `kachel call power key`. niri takes the power key itself, unless its configuration gives it free (the guide, `docs/guides/power.md`).
+
+-- The lid as it was last seen (`None` before logind told it): a closing is the change from open to closed.
+state lid_last: Option[bool] = None
+
+--- A closing: the lid goes from open to closed. None is not one: the start, or logind coming back, tells the state, not a closing.
+pub fn closing(before: Option[bool], now: Option[bool]): bool
+  before == Some(false) and now == Some(true)
+end
+
+--- Takes the switch of logind for every setting but "system", and gives it back for "system".
+fn wish(what: power.Switch, setting: string)
+  if setting == "system" then power.give_back(what) else power.take(what) end
+end
+
+fn follow_settings()
+  wish(power.Lid, settings.current().lid)
+  wish(power.PowerKey, settings.current().power_key)
+end
+
+--- What a setting does: "lock" locks the session, "suspend" suspends (its failure is shown as the other power actions show it);
+--- "system" and "nothing" do nothing.
+fn act(setting: string)
+  if setting == "lock" then
+    session.lock_session()
+  elseif setting == "suspend" then
+    power.run(power.Suspend, suspend_answered)
+  end
+end
+
+-- The failure of a suspend is shown as the other power actions show it (`battery.kl`, `power_answered`).
+fn suspend_answered(r: Result[(), power.Problem])
+  match r
+    Ok(_) => ()
+    Err(problem) => print("power: {problem.text}")
+  end
+end
+
+fn lid_changed(now: Option[bool])
+  let before = lid_last
+  lid_last = now
+  if closing(before, now) and power.taken(power.Lid) then act(settings.current().lid) end
+end
+
+--- `kachel call power key`: the power key does what its setting says at once; with "system" it does nothing.
+pub fn press_power_key()
+  act(settings.current().power_key)
+end
+
+--- The text under the choice "Closing the lid" when the block is refused, or None.
+pub fn lid_refusal(): Option[string]
+  option.map(power.take_problem(power.Lid), fn(p) p.text end)
+end
+
+--- The text under the choice "Power key" when the block is refused, or None.
+pub fn key_refusal(): Option[string]
+  option.map(power.take_problem(power.PowerKey), fn(p) p.text end)
+end
+
+--- Follows the settings and the lid: called in `main` after `power.start()`.
+pub fn switches_start()
+  follow_settings()
+  -- `on_change` does not tell the value it starts with: the lid as it is now is the last one seen (a reload keeps it, so a
+  -- lid that is closed when the program starts is no closing).
+  lid_last = power.lid_closed()
+  shell.on_change(power.lid_closed, fn(now) lid_changed(now) end)
+  shell.on_change(fn()[settings.current().lid, settings.current().power_key] end, fn(_) follow_settings() end)
+end
+
+test "a closing is open to closed; the start and logind's return are not one"
+  assert(closing(Some(false), Some(true)))
+  assert(not closing(None, Some(true)))
+  assert(not closing(Some(true), Some(true)))
+  assert(not closing(Some(true), Some(false)))
+  assert(not closing(Some(false), None))
+end

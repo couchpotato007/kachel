@@ -1,0 +1,16 @@
+import "kachel/shell"
+import "std/time"
+
+fn tick()
+  print(2)
+end
+
+component Bar()
+  Text { text = "bar" }
+end
+
+pub fn main()
+  print(1)
+  time.after(100ms, fn() tick() end)
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Bar {})
+end

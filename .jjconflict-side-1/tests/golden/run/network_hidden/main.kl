@@ -1,0 +1,56 @@
+import "kachel/network"
+import "std/option"
+import "std/time"
+
+-- The 802.1X logins and the hidden-network joins of `kachel/network` (#327, `network/enterprise.kl`). The fake log is read by the
+-- tests of `crates/kachel-cli/tests/network.rs`, which check the arguments; here the outcomes, the faults and the warnings.
+
+fn kind_text(k: network.Kind): string
+  match k
+    network.Missing => "Missing"
+    network.NotAllowed => "NotAllowed"
+    network.TimedOut => "TimedOut"
+    network.Refused => "Refused"
+    network.NoAdapter => "NoAdapter"
+    network.NotFound => "NotFound"
+    network.Password => "Password"
+    network.Unsupported => "Unsupported"
+    network.Canceled => "Canceled"
+    network.Invalid => "Invalid"
+    network.Changed => "Changed"
+    network.NoPlugin => "NoPlugin"
+    network.NoProgram => "NoProgram"
+  end
+end
+
+fn outcome(r: Result[(), network.Problem]): string
+  match r
+    Ok(_) => "ok"
+    Err(p) => "err {kind_text(p.kind)} {p.text}"
+  end
+end
+
+fn issue_text(i: Option[network.Issue]): string
+  match i
+    Some(x) => "problem {x.subject}: {kind_text(x.problem.kind)} {x.problem.text}"
+    None => "problem none"
+  end
+end
+
+pub fn main()
+  network.start()
+  -- the checks of a hidden network before any call: its name, and its security's password rules
+  network.join_hidden("", "", network.NoPassword, fn(r) print("name missing {outcome(r)}") end)
+  network.join_hidden("", "abcdefghijklmnopqrstuvwxyzabcdefg", network.NoPassword, fn(r) print("name long {outcome(r)}") end)
+  network.join_hidden("", "Hidden", network.WpaPassword("short"), fn(r) print("wpa short {outcome(r)}") end)
+  network.join_hidden("", "Hidden", network.SaePassword(""), fn(r) print("sae empty {outcome(r)}") end)
+  network.join_hidden("", "Hidden", network.Login({network.login with method = network.Tls, certificate = "cert.pem"}), fn(r) print("login relative {outcome(r)}") end)
+  -- the joins that are sent: an open one, a WPA-PSK one, an 802.1X one; then one that is not in range (reason 53, NotFound)
+  time.after(ms(100), fn() network.join_hidden("", "Hidden", network.NoPassword, fn(r) print("open ok {outcome(r)}") end) end)
+  time.after(ms(300), fn() network.join_hidden("", "Hidden", network.WpaPassword("longpass1"), fn(r) print("wpa ok {outcome(r)}") end) end)
+  time.after(ms(500), fn() network.join_hidden("", "Hidden", network.Login({network.login with user = "anna", password = "secret1"}), fn(r) print("login ok {outcome(r)}") end) end)
+  time.after(ms(700), fn() network.join_hidden("", "Hidden", network.SaePassword("longpass1"), fn(r) print("sae ok {outcome(r)}") end) end)
+  time.after(ms(900), fn() print(issue_text(network.issue())) end)
+  time.after(ms(1000), fn() network.join_hidden("", "Hidden", network.WpaPassword("longpass1"), fn(r) print("wpa again {outcome(r)}") end) end)
+  time.after(ms(1200), fn() print(issue_text(network.issue())) end)
+end

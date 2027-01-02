@@ -1,0 +1,258 @@
+-- Made by `kachel dbus` from the interface com.canonical.dbusmenu. Make it again instead of editing it.
+
+import "kachel/dbus"
+import "std/array"
+
+--- The interface com.canonical.dbusmenu of D-Bus services.
+
+--- An object that has the interface: its bus, service and path.
+pub type Object = {bus: dbus.Bus, service: string, path: string}
+
+--- An action: calls `GetLayout` and calls `callback` with the answer. Not allowed in a binding or `derived` value
+--- (E0510).
+pub fn get_layout(object: Object, parent_id: int, recursion_depth: int, property_names: [string],
+  callback: fn(Result[(int, (int, dbus.Value, [dbus.Value])), dbus.Error]) -> ()): ()
+  dbus.call(target(object), "GetLayout",
+    [dbus.Int32(parent_id), dbus.Int32(recursion_depth), write_as(property_names)],
+    fn(r) callback(answer(r, read_out_u_tia_dsv_fav_e)) end)
+end
+
+--- An action: calls `GetGroupProperties` and calls `callback` with the answer. Not allowed in a binding or `derived`
+--- value (E0510).
+pub fn get_group_properties(object: Object, ids: [int], property_names: [string],
+  callback: fn(Result[[(int, dbus.Value)], dbus.Error]) -> ()): ()
+  dbus.call(target(object), "GetGroupProperties", [write_ai(ids), write_as(property_names)],
+    fn(r) callback(answer(r, read_out_a_tia_dsv_f_e)) end)
+end
+
+--- An action: calls `GetProperty` and calls `callback` with the answer. Not allowed in a binding or `derived` value
+--- (E0510).
+pub fn get_property(object: Object, id: int, name: string, callback: fn(Result[dbus.Value, dbus.Error]) -> ()): ()
+  dbus.call(target(object), "GetProperty", [dbus.Int32(id), dbus.Str(name)], fn(r) callback(answer(r, read_out_v)) end)
+end
+
+--- An action: calls `Event` and calls `callback` with the answer. Not allowed in a binding or `derived` value (E0510).
+pub fn event(object: Object, id: int, event_id: string, data: dbus.Value, timestamp: int,
+  callback: fn(Result[(), dbus.Error]) -> ()): ()
+  dbus.call(target(object), "Event", [dbus.Int32(id), dbus.Str(event_id), dbus.Variant(data), dbus.UInt32(timestamp)],
+    fn(r) callback(answer(r, read_out_none)) end)
+end
+
+--- An action: calls `AboutToShow` and calls `callback` with the answer. Not allowed in a binding or `derived` value
+--- (E0510).
+pub fn about_to_show(object: Object, id: int, callback: fn(Result[bool, dbus.Error]) -> ()): ()
+  dbus.call(target(object), "AboutToShow", [dbus.Int32(id)], fn(r) callback(answer(r, read_out_b)) end)
+end
+
+--- A source of the property `Version` (`u`); None while there is none.
+pub fn version(object: Object): Option[int]
+  property_read(dbus.property(target(object), "Version"), dbus.as_int)
+end
+
+--- A source of the property `TextDirection` (`s`); None while there is none.
+pub fn text_direction(object: Object): Option[string]
+  property_read(dbus.property(target(object), "TextDirection"), dbus.as_string)
+end
+
+--- A source of the property `Status` (`s`); None while there is none.
+pub fn status(object: Object): Option[string]
+  property_read(dbus.property(target(object), "Status"), dbus.as_string)
+end
+
+--- A source of the property `IconThemePath` (`as`); None while there is none.
+pub fn icon_theme_path(object: Object): Option[[string]]
+  property_read(dbus.property(target(object), "IconThemePath"), read_as)
+end
+
+--- An action: calls `f` as a handler for each signal `ItemsPropertiesUpdated` of the object; lasts until the program
+--- ends, so call it in main. It gets the arguments as one tuple.
+pub fn on_items_properties_updated(object: Object, f: fn(([(int, dbus.Value)], [(int, [string])])) -> ()): ()
+  dbus.on_signal({bus = object.bus, service = object.service, path = object.path, interface = "com.canonical.dbusmenu",
+    name = "ItemsPropertiesUpdated"}, fn(s) signal_args(s, read_out_a_tia_dsv_f_ea_tias_e, f) end)
+end
+
+--- An action: calls `f` as a handler for each signal `LayoutUpdated` of the object; lasts until the program ends, so
+--- call it in main. It gets the arguments as one tuple.
+pub fn on_layout_updated(object: Object, f: fn((int, int)) -> ()): ()
+  dbus.on_signal({bus = object.bus, service = object.service, path = object.path, interface = "com.canonical.dbusmenu",
+    name = "LayoutUpdated"}, fn(s) signal_args(s, read_out_ui, f) end)
+end
+
+--- An action: calls `f` as a handler for each signal `ItemActivationRequested` of the object; lasts until the program
+--- ends, so call it in main. It gets the arguments as one tuple.
+pub fn on_item_activation_requested(object: Object, f: fn((int, int)) -> ()): ()
+  dbus.on_signal({bus = object.bus, service = object.service, path = object.path, interface = "com.canonical.dbusmenu",
+    name = "ItemActivationRequested"}, fn(s) signal_args(s, read_out_iu, f) end)
+end
+
+fn target(object: Object): dbus.Target
+  { bus = object.bus, service = object.service, path = object.path, interface = "com.canonical.dbusmenu" }
+end
+
+fn inconsistent(): dbus.Error
+  { name = "org.freedesktop.DBus.Error.InconsistentMessage", message = "the answer does not have the described types" }
+end
+
+fn answer(result: Result[[dbus.Value], dbus.Error], read: fn([dbus.Value]) -> Option[a]): Result[a, dbus.Error]
+  match result
+    Ok(values) => match read(values)
+      Some(x) => Ok(x)
+      None => Err(inconsistent())
+    end
+    Err(error) => Err(error)
+  end
+end
+
+fn property_read(value: Option[dbus.Value], read: fn(dbus.Value) -> Option[a]): Option[a]
+  match value
+    Some(v) => read(v)
+    None => None
+  end
+end
+
+fn signal_args(s: dbus.Signal, read: fn([dbus.Value]) -> Option[a], f: fn(a) -> ()): ()
+  match read(s.args)
+    Some(x) => f(x)
+    None => ()
+  end
+end
+
+fn keep_value(value: dbus.Value): Option[dbus.Value]
+  Some(value)
+end
+
+fn read__tia_dsv_f_e(value: dbus.Value): Option[(int, dbus.Value)]
+  let f = try dbus.as_fields(value)
+  if len(f) != 2 then
+    None
+  else
+    let f0 = try dbus.as_int(f[0])
+    let f1 = try read_a_dsv_f(f[1])
+    Some((f0, f1))
+  end
+end
+
+fn read__tia_dsv_fav_e(value: dbus.Value): Option[(int, dbus.Value, [dbus.Value])]
+  let f = try dbus.as_fields(value)
+  if len(f) != 3 then
+    None
+  else
+    let f0 = try dbus.as_int(f[0])
+    let f1 = try read_a_dsv_f(f[1])
+    let f2 = try read_av(f[2])
+    Some((f0, f1, f2))
+  end
+end
+
+fn read__tias_e(value: dbus.Value): Option[(int, [string])]
+  let f = try dbus.as_fields(value)
+  if len(f) != 2 then
+    None
+  else
+    let f0 = try dbus.as_int(f[0])
+    let f1 = try read_as(f[1])
+    Some((f0, f1))
+  end
+end
+
+fn read_a_dsv_f(value: dbus.Value): Option[dbus.Value]
+  match dbus.unwrap(value)
+    dbus.Dict(_, _, _) => Some(value)
+    other => None
+  end
+end
+
+fn read_a_tia_dsv_f_e(value: dbus.Value): Option[[(int, dbus.Value)]]
+  dbus.as_list(value, read__tia_dsv_f_e)
+end
+
+fn read_a_tias_e(value: dbus.Value): Option[[(int, [string])]]
+  dbus.as_list(value, read__tias_e)
+end
+
+fn read_as(value: dbus.Value): Option[[string]]
+  dbus.as_list(value, dbus.as_string)
+end
+
+fn read_av(value: dbus.Value): Option[[dbus.Value]]
+  dbus.as_list(value, keep_value)
+end
+
+fn read_out_a_tia_dsv_f_e(values: [dbus.Value]): Option[[(int, dbus.Value)]]
+  if len(values) != 1 then
+    None
+  else
+    let v0 = try read_a_tia_dsv_f_e(values[0])
+    Some(v0)
+  end
+end
+
+fn read_out_a_tia_dsv_f_ea_tias_e(values: [dbus.Value]): Option[([(int, dbus.Value)], [(int, [string])])]
+  if len(values) != 2 then
+    None
+  else
+    let v0 = try read_a_tia_dsv_f_e(values[0])
+    let v1 = try read_a_tias_e(values[1])
+    Some((v0, v1))
+  end
+end
+
+fn read_out_b(values: [dbus.Value]): Option[bool]
+  if len(values) != 1 then
+    None
+  else
+    let v0 = try dbus.as_bool(values[0])
+    Some(v0)
+  end
+end
+
+fn read_out_iu(values: [dbus.Value]): Option[(int, int)]
+  if len(values) != 2 then
+    None
+  else
+    let v0 = try dbus.as_int(values[0])
+    let v1 = try dbus.as_int(values[1])
+    Some((v0, v1))
+  end
+end
+
+fn read_out_none(values: [dbus.Value]): Option[()]
+  if len(values) == 0 then Some(()) else None end
+end
+
+fn read_out_u_tia_dsv_fav_e(values: [dbus.Value]): Option[(int, (int, dbus.Value, [dbus.Value]))]
+  if len(values) != 2 then
+    None
+  else
+    let v0 = try dbus.as_int(values[0])
+    let v1 = try read__tia_dsv_fav_e(values[1])
+    Some((v0, v1))
+  end
+end
+
+fn read_out_ui(values: [dbus.Value]): Option[(int, int)]
+  if len(values) != 2 then
+    None
+  else
+    let v0 = try dbus.as_int(values[0])
+    let v1 = try dbus.as_int(values[1])
+    Some((v0, v1))
+  end
+end
+
+fn read_out_v(values: [dbus.Value]): Option[dbus.Value]
+  if len(values) != 1 then
+    None
+  else
+    let v0 = try keep_value(values[0])
+    Some(v0)
+  end
+end
+
+fn write_ai(xs: [int]): dbus.Value
+  dbus.Array("i", array.map(xs, fn(x) dbus.Int32(x) end))
+end
+
+fn write_as(xs: [string]): dbus.Value
+  dbus.Array("s", array.map(xs, fn(x) dbus.Str(x) end))
+end

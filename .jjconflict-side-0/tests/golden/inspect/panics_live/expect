@@ -1,0 +1,15 @@
+# A binding that its guard or its `for` removes does not fail (#404).
+step:after_guard . entries[0] = absent
+step:guard_tree #none props.text = "none"
+step:guard_tree #guard . = absent
+step:guard_tree #shown . = absent
+step:guard_tree #inner . = absent
+step:guard_tree #number-0 props.text = "30"
+step:guard_tree #number-1 . = absent
+# The panic of a component, as soon as it happens, and once.
+step:after_twice . entries[0].stream = "err"
+step:after_twice . entries[0].text = "panic[E0508]: two items of a `for` in an element have the same key"
+step:after_twice . entries[1].text = "  at <closure> (main.kl:14:24)"
+step:after_twice . entries[2] = absent
+# The panic of a callback is in `stderr`, and the shell runs on with its bar.
+step:tree . surfaces.bar-HEADLESS-1.kind = "bar"

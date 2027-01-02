@@ -1,0 +1,126 @@
+-- The vector functions of `std/math` (ADR 0084, #190): `noise` first, then each function with its values and edges.
+import "std/math"
+
+-- `noise` (value noise from integer hashes): the same place gives the same value, the values are in 0 to 1, and the
+-- corners of a cell (whole numbers) keep their own hash values.
+pub fn main()
+  print(math.noise(vec2(0.0, 0.0)))
+  print(math.noise(vec2(1.5, 2.25)))
+  print(math.noise(vec2(0.5, 0.5)))
+  print(math.noise(vec2(-3.25, 7.75)))
+  print(math.noise(vec2(1000000000.0, -1000000000.0)))
+  print(math.noise(vec2(1.0, 0.0)))
+  print(math.noise(vec2(2.0, 3.0)))
+  -- `mix`: a number form and a vector form; the arguments choose the form (ADR 0084).
+  print(math.mix(1.0, 3.0, 0.5))
+  print(show(math.mix(vec2(0.0, 10.0), vec2(10.0, 20.0), 0.5)))
+  print(show(math.mix(vec3(0.0, 0.0, 0.0), vec3(2.0, 4.0, 8.0), 0.25)))
+  -- The other functions of the table (ADR 0084, #190): values and edges.
+  print(show(math.fract(vec2(1.5, -0.25))))
+  print(math.fract(2.75))
+  print(show(math.step(vec2(0.5, 0.5), vec2(0.25, 0.75))))
+  print(math.step(0.5, 0.5))
+  print(math.smoothstep(0.0, 0.0, 0.5))
+  print(math.smoothstep(0.0, 1.0, 0.5))
+  print(math.smoothstep(0.0, 1.0, -1.0))
+  print(show(math.smoothstep(vec2(0.0, 0.0), vec2(1.0, 1.0), vec2(0.5, 2.0))))
+  print(math.length(vec2(3.0, 4.0)))
+  print(math.length(vec3(2.0, 3.0, 6.0)))
+  print(math.length(vec4(1.0, 2.0, 2.0, 4.0)))
+  print(math.length(vec2(0.0, 0.0)))
+  print(math.distance(vec2(1.0, 1.0), vec2(4.0, 5.0)))
+  print(math.dot(vec2(1.0, 2.0), vec2(3.0, 4.0)))
+  print(show(math.normalize(vec2(0.0, 2.0))))
+  print(show(math.normalize(vec2(0.0, 0.0))))
+  print(show(math.abs(vec2(-1.5, 2.0))))
+  print(show(math.fabs(vec2(-1.0, 2.0))))
+  print(show(math.floor(vec2(1.5, -1.5))))
+  print(show(math.ceil(vec2(1.25, -1.25))))
+  print(show(math.round(vec2(0.5, -0.5))))
+  print(show(math.trunc(vec2(1.75, -1.75))))
+  print(show(math.sqrt(vec2(4.0, 2.25))))
+  print(show(math.sin(vec2(0.0, 0.0))))
+  print(show(math.cos(vec2(0.0, 0.0))))
+  print(show(math.exp(vec2(0.0, 0.0))))
+  -- `min`, `max` and `clamp` take the vector forms too, per component (ADR 0084, #190).
+  print(show(math.clamp(vec2(-1.0, 5.0), vec2(0.0, 0.0), vec2(2.0, 2.0))))
+  print(show(math.clamp(vec2(1.0, 1.0), vec2(3.0, 3.0), vec2(3.0, 3.0))))
+  print(show(min(vec2(1.0, 4.0), vec2(2.0, 3.0))))
+  print(show(max(vec2(1.0, 4.0), vec2(2.0, 3.0))))
+  print(show(max(vec3(0.0, 0.0, 0.0), vec3(-1.0, -2.0, -3.0))))
+  print(show(min(vec4(1.0, 2.0, 3.0, 4.0), vec4(4.0, 3.0, 2.0, 1.0))))
+  print(min(1.5, 2.5))
+  print(math.clamp(15, 0, 10))
+  -- `noise` over a grid, negative and large places too: the values are in 0 to 1, the same place gives the same value,
+  -- a step of 0.001 changes it by less than 0.01, and neighbouring cells differ. Each count must be 0.
+  var outside = 0
+  var moved = 0
+  var same_cell = 0
+  for i in range(-40, 40) do
+    for j in range(-40, 40) do
+      let p = vec2(float(i) * 0.37, float(j) * 1234.5)
+      let n = math.noise(p)
+      if n < 0.0 or n > 1.0 then
+        outside += 1
+      end
+      if n != math.noise(p) then
+        moved += 1
+      end
+      if math.fabs(math.noise(p + vec2(0.001, 0.0)) - n) > 0.01 then
+        moved += 1
+      end
+      if math.noise(vec2(float(i), float(j))) == math.noise(vec2(float(i) + 1.0, float(j))) then
+        same_cell += 1
+      end
+    end
+  end
+  print(outside)
+  print(moved)
+  print(same_cell)
+  -- Every `Vec3` and `Vec4` form gives per component what the number form gives. Each line must be true.
+  let a = vec4(-1.5, 0.25, 2.5, 0.75)
+  let b = vec4(0.5, 0.75, 1.5, 3.25)
+  let c = vec4(1.0, 2.0, 3.0, 4.0)
+  print(math.abs(a.xyz) == vec3(math.fabs(a.x), math.fabs(a.y), math.fabs(a.z)))
+  print(math.abs(a) == vec4(math.fabs(a.x), math.fabs(a.y), math.fabs(a.z), math.fabs(a.w)))
+  print(math.fabs(a.xyz) == vec3(math.fabs(a.x), math.fabs(a.y), math.fabs(a.z)))
+  print(math.fabs(a) == vec4(math.fabs(a.x), math.fabs(a.y), math.fabs(a.z), math.fabs(a.w)))
+  print(math.floor(a.xyz) == vec3(math.floor(a.x), math.floor(a.y), math.floor(a.z)))
+  print(math.floor(a) == vec4(math.floor(a.x), math.floor(a.y), math.floor(a.z), math.floor(a.w)))
+  print(math.ceil(a.xyz) == vec3(math.ceil(a.x), math.ceil(a.y), math.ceil(a.z)))
+  print(math.ceil(a) == vec4(math.ceil(a.x), math.ceil(a.y), math.ceil(a.z), math.ceil(a.w)))
+  print(math.round(a.xyz) == vec3(math.round(a.x), math.round(a.y), math.round(a.z)))
+  print(math.round(a) == vec4(math.round(a.x), math.round(a.y), math.round(a.z), math.round(a.w)))
+  print(math.trunc(a.xyz) == vec3(math.trunc(a.x), math.trunc(a.y), math.trunc(a.z)))
+  print(math.trunc(a) == vec4(math.trunc(a.x), math.trunc(a.y), math.trunc(a.z), math.trunc(a.w)))
+  print(math.sqrt(b.xyz) == vec3(math.sqrt(b.x), math.sqrt(b.y), math.sqrt(b.z)))
+  print(math.sqrt(b) == vec4(math.sqrt(b.x), math.sqrt(b.y), math.sqrt(b.z), math.sqrt(b.w)))
+  print(math.sin(a.xyz) == vec3(math.sin(a.x), math.sin(a.y), math.sin(a.z)))
+  print(math.sin(a) == vec4(math.sin(a.x), math.sin(a.y), math.sin(a.z), math.sin(a.w)))
+  print(math.cos(a.xyz) == vec3(math.cos(a.x), math.cos(a.y), math.cos(a.z)))
+  print(math.cos(a) == vec4(math.cos(a.x), math.cos(a.y), math.cos(a.z), math.cos(a.w)))
+  print(math.exp(a.xyz) == vec3(math.exp(a.x), math.exp(a.y), math.exp(a.z)))
+  print(math.exp(a) == vec4(math.exp(a.x), math.exp(a.y), math.exp(a.z), math.exp(a.w)))
+  print(math.fract(a.xyz) == vec3(math.fract(a.x), math.fract(a.y), math.fract(a.z)))
+  print(math.fract(a) == vec4(math.fract(a.x), math.fract(a.y), math.fract(a.z), math.fract(a.w)))
+  print(math.step(b.xyz, a.xyz) == vec3(math.step(b.x, a.x), math.step(b.y, a.y), math.step(b.z, a.z)))
+  print(math.step(b, a) == vec4(math.step(b.x, a.x), math.step(b.y, a.y), math.step(b.z, a.z), math.step(b.w, a.w)))
+  print(math.smoothstep(a.xyz, c.xyz, b.xyz) == vec3(math.smoothstep(a.x, c.x, b.x), math.smoothstep(a.y, c.y, b.y), math.smoothstep(a.z, c.z, b.z)))
+  print(math.smoothstep(a, c, b) == vec4(math.smoothstep(a.x, c.x, b.x), math.smoothstep(a.y, c.y, b.y), math.smoothstep(a.z, c.z, b.z), math.smoothstep(a.w, c.w, b.w)))
+  print(math.clamp(a.xyz, b.xyz, c.xyz) == vec3(math.clamp(a.x, b.x, c.x), math.clamp(a.y, b.y, c.y), math.clamp(a.z, b.z, c.z)))
+  print(math.clamp(a, b, c) == vec4(math.clamp(a.x, b.x, c.x), math.clamp(a.y, b.y, c.y), math.clamp(a.z, b.z, c.z), math.clamp(a.w, b.w, c.w)))
+  print(min(a.xyz, b.xyz) == vec3(min(a.x, b.x), min(a.y, b.y), min(a.z, b.z)))
+  print(min(a, b) == vec4(min(a.x, b.x), min(a.y, b.y), min(a.z, b.z), min(a.w, b.w)))
+  print(max(a.xyz, b.xyz) == vec3(max(a.x, b.x), max(a.y, b.y), max(a.z, b.z)))
+  print(max(a, b) == vec4(max(a.x, b.x), max(a.y, b.y), max(a.z, b.z), max(a.w, b.w)))
+  print(math.mix(a.xyz, b.xyz, 0.25) == a.xyz + (b.xyz - a.xyz) * 0.25)
+  print(math.dot(a.xyz, b.xyz) == a.x * b.x + a.y * b.y + a.z * b.z)
+  print(math.length(a.xyz) == math.sqrt(math.dot(a.xyz, a.xyz)))
+  print(math.distance(a.xyz, b.xyz) == math.length(a.xyz - b.xyz))
+  print(math.normalize(a.xyz) == a.xyz / math.length(a.xyz))
+  print(math.mix(a, b, 0.25) == a + (b - a) * 0.25)
+  print(math.dot(a, b) == a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w)
+  print(math.length(a) == math.sqrt(math.dot(a, a)))
+  print(math.distance(a, b) == math.length(a - b))
+  print(math.normalize(a) == a / math.length(a))
+end

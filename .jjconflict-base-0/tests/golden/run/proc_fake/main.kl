@@ -1,0 +1,44 @@
+-- Processes as sources, under the fake clock (--fake time=): proc.run is Pending and then Done, and proc.lines starts
+-- its process again after it has exited.
+import "std/proc"
+import "std/time"
+
+-- The source is Pending when first read, and Done when it is read again after the process has exited.
+pub fn main()
+  check()
+  time.after(1s, fn()
+    check()
+    restarting()
+  end)
+end
+
+fn check()
+  match proc.run(["echo", "hi"], proc.defaults)
+    Pending => print("run: pending")
+    Done(Ok(o)) => print("run: done {o.status} {o.stdout}")
+    Done(Err(e)) => print("run: {e}")
+  end
+end
+
+-- The process prints two lines and exits. It starts again after 1s, then after 2s more; `all` keeps every line that it
+-- has received, and `tail` keeps the last three. Both are read at the start, with no line yet, and 2500 ms later.
+fn restarting()
+  all()
+  tail()
+  time.after(2500ms, fn() all() end)
+  time.after(2500ms, fn() tail() end)
+end
+
+fn all()
+  for l in proc.lines(["sh", "-c", "echo a; echo b"], proc.defaults, 100) do
+    print("all: {l}")
+  end
+  print("all: end")
+end
+
+fn tail()
+  for l in proc.lines(["sh", "-c", "echo a; echo b"], proc.defaults, 3) do
+    print("last three: {l}")
+  end
+  print("last three: end")
+end

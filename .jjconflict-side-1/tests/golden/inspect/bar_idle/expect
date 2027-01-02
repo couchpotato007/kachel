@@ -1,0 +1,75 @@
+# The idle stages of the bar (#312, ADR 0118, `examples/bar/stages/stages.kl`) on a fake clock, with the fake idle file (`idle.json`:
+# input at 5:00, 8:30, 14:00 and 17:00), the fake UPower (on mains, on battery from 10:45) and logind (the session is locked from 2:03).
+# All six stages are on (`disk/.../settings.json`): on mains the lock after 2 min, the screens after 3 and the suspend after 4; on battery
+# 1, 2 and 3 min. Every expectation below names its time; a fake log entry is what niri or logind got.
+# The start on mains (the clock.json of this case starts at 10:00, the fake clock at 0). Every stage is on, with the times of the file; no button of "Keep awake" is in the bar.
+step:t0 #awake-button . = absent
+# On mains nothing happens before 2 min without input: the lock of the mains waits for its time.
+step:before_lock . . = []
+# At 2 min the lock starts, once: `kachel lock` is the one Spawn of niri. The session is not locked yet (LockedHint is false until 2:03).
+step:lock_once . . = [{"Spawn":{"command":["kachel","lock","--","lock"]}}]
+# At 2:03 logind says the session is locked (LockedHint, the event of dbus.json). Five seconds after the lock the check is silent: no notification that the lock did not start.
+step:locked . . = []
+# At 3 min the screens go off: PowerOffMonitors, once; the lock is not repeated.
+step:power_off_1 . . = [{"Spawn":{"command":["kachel","lock","--","lock"]}},{"PowerOffMonitors":{}}]
+# At 4 min the suspend: one Suspend call of logind.
+step:suspend_1 . [0].DbusCall.method = "Suspend"
+step:suspend_1 . [1] = absent
+step:quiet_1 . . = [{"Spawn":{"command":["kachel","lock","--","lock"]}},{"PowerOffMonitors":{}}]
+# The input at 5 min starts the counts again. At 7 min the lock is due, but the session is locked already: it is not locked again (the stage asks logind first).
+step:lock_locked . . = [{"Spawn":{"command":["kachel","lock","--","lock"]}},{"PowerOffMonitors":{}}]
+# At 8 min the screens go off although the session is locked: the screens do not wait for the lock.
+step:power_off_2 . . = [{"Spawn":{"command":["kachel","lock","--","lock"]}},{"PowerOffMonitors":{}},{"PowerOffMonitors":{}}]
+# The input at 8:30 comes 30 s before the suspend of 9:00 is due: it is put off, and no Suspend is sent (still one).
+step:suspend_cancelled . [0].DbusCall.method = "Suspend"
+step:suspend_cancelled . [1] = absent
+# At 10:30 the mains lock is due once more (2 min after the input at 8:30) and the session is locked: nothing is sent.
+step:lock_again_mains . . = [{"Spawn":{"command":["kachel","lock","--","lock"]}},{"PowerOffMonitors":{}},{"PowerOffMonitors":{}}]
+# On mains the screens of the battery (over at 10:30) do nothing: only the stages in use count.
+step:still_mains . . = [{"Spawn":{"command":["kachel","lock","--","lock"]}},{"PowerOffMonitors":{}},{"PowerOffMonitors":{}}]
+# At 10:45 the computer runs on battery (UPower's OnBattery, the event of dbus.json). The screens of the battery were over at 10:30, so they go off at once; the lock was over too, and is not repeated.
+step:to_battery . . = [{"Spawn":{"command":["kachel","lock","--","lock"]}},{"PowerOffMonitors":{}},{"PowerOffMonitors":{}},{"PowerOffMonitors":{}}]
+step:to_battery_susp . [0].DbusCall.method = "Suspend"
+step:to_battery_susp . [1] = absent
+# On battery the suspend is due at 11:30, 3 min after the input of 8:30.
+step:suspend_2 . [0].DbusCall.method = "Suspend"
+step:suspend_2 . [1].DbusCall.method = "Suspend"
+step:suspend_2 . [2] = absent
+# An input at 14:00 starts every count again, on battery.
+step:input_2 . . = [{"Spawn":{"command":["kachel","lock","--","lock"]}},{"PowerOffMonitors":{}},{"PowerOffMonitors":{}},{"PowerOffMonitors":{}}]
+# At 14:30 the window of the settings opens and the battery suspend goes from 3 to 2 min (a click in the window).
+# The time shows 2 min and the file gets the new value at once (the write of the change).
+step:settings_win #settings-battery-suspend props.text = "2 min"
+step:settings_files . [0].WriteFile.path = "/home/user/.config/kachel-bar/settings.json"
+step:settings_files . [0].WriteFile.text = "{\n  \"battery_lock\": true,\n  \"battery_lock_minutes\": 1,\n  \"battery_screens_off\": true,\n  \"battery_screens_off_minutes\": 2,\n  \"battery_suspend\": true,\n  \"battery_suspend_minutes\": 2,\n  \"mains_lock\": true,\n  \"mains_lock_minutes\": 2,\n  \"mains_screens_off\": true,\n  \"mains_screens_off_minutes\": 3,\n  \"mains_suspend\": true,\n  \"mains_suspend_minutes\": 4\n}\n"
+# At 15 min the battery lock is due, and the session is locked: nothing.
+step:lock_skipped_2 . . = [{"Spawn":{"command":["kachel","lock","--","lock"]}},{"PowerOffMonitors":{}},{"PowerOffMonitors":{}},{"PowerOffMonitors":{}}]
+# At 16 min the battery screens (2 min) go off.
+step:power_off_4 . . = [{"Spawn":{"command":["kachel","lock","--","lock"]}},{"PowerOffMonitors":{}},{"PowerOffMonitors":{}},{"PowerOffMonitors":{}},{"PowerOffMonitors":{}}]
+# The changed suspend counts from its change at 14:30, so it is due at 16:30 (2 min), not at 17:00 (3 min).
+step:suspend_3 . [0].DbusCall.method = "Suspend"
+step:suspend_3 . [1].DbusCall.method = "Suspend"
+step:suspend_3 . [2].DbusCall.method = "Suspend"
+step:suspend_3 . [3] = absent
+# An input at 17:00. The control center opens, and its tile "Keep awake" is pressed: the bar shows its button.
+step:input_3 . . = [{"Spawn":{"command":["kachel","lock","--","lock"]}},{"PowerOffMonitors":{}},{"PowerOffMonitors":{}},{"PowerOffMonitors":{}},{"PowerOffMonitors":{}}]
+step:tile_tree #awake-symbol bounds.w = 14.0
+step:tile_tree #awake-symbol bounds.h = 14.0
+# `kachel call session keep_awake` switches it over: the call answers the new state, and the button goes.
+step:call_off_tree #awake-button . = absent
+step:call_on_tree #awake-symbol bounds.w = 14.0
+# At 20 min, with "Keep awake" on since 17:31 and the input of 17:00 long past, nothing happens: no screens off, no suspend, no lock.
+step:kept . . = [{"Spawn":{"command":["kachel","lock","--","lock"]}},{"PowerOffMonitors":{}},{"PowerOffMonitors":{}},{"PowerOffMonitors":{}},{"PowerOffMonitors":{}}]
+step:kept_susp . [0].DbusCall.method = "Suspend"
+step:kept_susp . [1].DbusCall.method = "Suspend"
+step:kept_susp . [2].DbusCall.method = "Suspend"
+step:kept_susp . [3] = absent
+# The control center covers the button of the bar, so it closes first (its toggle).
+# A click on the button switches "Keep awake" off: the stages that are over go at once, the screens and the suspend.
+step:awake_after . . = [{"Spawn":{"command":["kachel","lock","--","lock"]}},{"PowerOffMonitors":{}},{"PowerOffMonitors":{}},{"PowerOffMonitors":{}},{"PowerOffMonitors":{}},{"PowerOffMonitors":{}}]
+step:awake_after_tree #awake-button . = absent
+step:awake_after_susp . [0].DbusCall.method = "Suspend"
+step:awake_after_susp . [1].DbusCall.method = "Suspend"
+step:awake_after_susp . [2].DbusCall.method = "Suspend"
+step:awake_after_susp . [3].DbusCall.method = "Suspend"
+step:awake_after_susp . [4] = absent

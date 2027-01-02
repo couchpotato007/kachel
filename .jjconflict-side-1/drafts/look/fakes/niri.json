@@ -1,0 +1,7 @@
+{"outputs": {"DP-1": {"name": "DP-1", "make": "Draft", "model": "Look", "serial": null, "physical_size": null, "modes": [{"width": 1280, "height": 800, "refresh_rate": 60000, "is_preferred": true}], "current_mode": 0, "is_custom_mode": false, "vrr_supported": false, "vrr_enabled": false, "logical": {"x": 0, "y": 0, "width": 1280, "height": 800, "scale": 1.0, "transform": "Normal"}}},
+ "workspaces": [
+  {"id": 1, "idx": 1, "name": null, "output": "DP-1", "is_urgent": false, "is_active": false, "is_focused": false, "active_window_id": null},
+  {"id": 2, "idx": 2, "name": null, "output": "DP-1", "is_urgent": false, "is_active": true, "is_focused": true, "active_window_id": 2},
+  {"id": 3, "idx": 3, "name": null, "output": "DP-1", "is_urgent": false, "is_active": false, "is_focused": false, "active_window_id": null}],
+ "windows": [{"id": 2, "title": "nvim drafts/look", "app_id": "Alacritty", "pid": null, "workspace_id": 2, "is_focused": true, "is_floating": false, "is_urgent": false, "layout": {"pos_in_scrolling_layout": null, "tile_size": [100.0, 100.0], "window_size": [100, 100], "tile_pos_in_workspace_view": null, "window_offset_in_tile": [0.0, 0.0]}, "focus_timestamp": null}],
+ "events": []}

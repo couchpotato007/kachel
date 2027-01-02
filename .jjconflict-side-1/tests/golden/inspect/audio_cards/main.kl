@@ -1,0 +1,140 @@
+-- kachel/audio cards (#330, ADR 0113): the cards with their profiles, the device of a card, the ports, the balance and the
+-- device of a stream, on the fake PipeWire in `audio.json`. A card without a profile, or on a profile that does not list a
+-- device of it, hides that device. The buttons run the actions; a refusal is its text. The fake log keeps the accepted ones.
+import "kachel/shell"
+import "kachel/audio"
+import "std/array"
+import "std/option"
+
+fn result_text(r: Result[(), string]): string
+  match r
+    Ok(_) => "ok"
+    Err(reason) => reason
+  end
+end
+
+fn join(xs: [string], sep: string): string
+  array.fold(xs, "", fn(acc, x) if acc == "" then x else "{acc}{sep}{x}" end end)
+end
+
+fn active(profile: Option[int]): string
+  match profile
+    Some(p) => "{p}"
+    None => "none"
+  end
+end
+
+fn profile_text(p: audio.Profile): string
+  if p.available then "{p.index} {p.title}" else "{p.index} {p.title} unavailable" end
+end
+
+fn card_line(c: audio.Card): string
+  "{c.title} {c.id} profile {active(c.profile)}"
+end
+
+fn card_profiles(c: audio.Card): string
+  "{c.id}: {join(array.map(c.profiles, profile_text), ", ")}"
+end
+
+fn device_line(d: audio.Device): string
+  "{d.title} {d.id}"
+end
+
+fn plug_text(p: audio.Plug): string
+  match p
+    audio.Plugged => "plugged"
+    audio.Unplugged => "unplugged"
+    audio.Unknown => "unknown"
+  end
+end
+
+fn port_line(p: audio.Port): string
+  let mark = if p.chosen then " chosen" else "" end
+  "{p.title} {plug_text(p.plug)}{mark}"
+end
+
+fn card_of_text(c: Option[audio.Card]): string
+  match c
+    Some(card) => "{card.title} {card.id}"
+    None => "no card"
+  end
+end
+
+fn balance_text(b: Option[float]): string
+  match b
+    Some(v) => "balance {v}"
+    None => "no balance"
+  end
+end
+
+fn stream_device_text(d: Option[audio.Device], follows: bool): string
+  let how = if follows then "follows" else "chosen" end
+  match d
+    Some(device) => "{device.title} {device.id} {how}"
+    None => "nowhere"
+  end
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 660px}, Panel {})
+end
+
+component Panel()
+  state acted = "-"
+  state followed = "-"
+  state refused = "-"
+  Column { align = Stretch, gap = 0px,
+    -- The cards by title, then id; a card without a profile shows `none`.
+    Text { id = "cards", text = join(array.map(audio.cards(), card_line), " | ") },
+    -- The profiles of each card; an unavailable one is marked.
+    Text { id = "card_profiles", text = join(array.map(audio.cards(), card_profiles), " | ") },
+    -- The outputs that are listed: the devices of a card that is off are not.
+    Text { id = "outputs", text = join(array.map(audio.outputs(), device_line), " | ") },
+    -- The card of the headset output (41); none while the output is not listed.
+    Text { id = "card_41", text = card_of_text(audio.card_of(41)) },
+    -- The ports of the headset output, with whether they are plugged and which one is chosen.
+    Text { id = "ports", text = join(array.map(audio.ports(41), port_line), " | ") },
+    Text { id = "balance", text = balance_text(audio.balance(41)) },
+    -- The output of Firefox (70) and whether it follows the default.
+    Text { id = "stream_device", text = stream_device_text(audio.stream_device(70), audio.follows_default(70)) },
+    Row { height = 60px,
+      Box {
+        id = "act", width = 300px, height = 40px, padding = 8px, paint = [Fill(#334155ff)],
+        on_click = fn()
+          let profile = result_text(audio.set_profile(30, 1))
+          let port = result_text(audio.set_port(41, 1))
+          let balance = result_text(audio.set_balance(41, 2.0))
+          let plays = result_text(audio.set_stream_device(70, Some(50)))
+          let moved = result_text(audio.set_stream_device(70, Some(41)))
+          acted = "{profile} {port} {balance} {plays} {moved}"
+        end,
+        Text { id = "act_label", text = acted },
+      },
+    },
+    Row { height = 60px,
+      Box {
+        id = "follow", width = 300px, height = 40px, padding = 8px, paint = [Fill(#334155ff)],
+        on_click = fn()
+          followed = result_text(audio.set_stream_device(70, None))
+        end,
+        Text { id = "follow_label", text = followed },
+      },
+    },
+    Row { height = 60px,
+      Box {
+        id = "refuse", width = 300px, height = 40px, padding = 8px, paint = [Fill(#334155ff)],
+        on_click = fn()
+          refused = join([
+            result_text(audio.set_profile(7, 0)),
+            result_text(audio.set_profile(30, 4)),
+            result_text(audio.set_port(41, 3)),
+            result_text(audio.set_port(9, 0)),
+            result_text(audio.set_balance(43, 0.2)),
+            result_text(audio.set_balance(41, 0.0 / 0.0)),
+            result_text(audio.set_stream_device(71, Some(40)))], " | ")
+        end,
+        Text { id = "refuse_label", text = refused },
+      },
+    },
+  }
+end

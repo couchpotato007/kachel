@@ -1,0 +1,1 @@
+hello.kl:2:31: error[E0017]: the polymorphic recursion of `wrap` (its types grow at each call) is not yet supported by the JIT; `--backend=interp` runs the program

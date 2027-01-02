@@ -1,0 +1,80 @@
+-- try and pipes: try on Option and Result, the pipe operator with array, string and parenthesised calls, lazy
+-- option.or_else, and a chain of standard library calls.
+import "std/array"
+import "std/math"
+import "std/option"
+import "std/str"
+
+fn half(n: int): Option[int]
+  if n % 2 == 0 then Some(n / 2) else None end
+end
+
+-- try returns None from quarter at the first step that fails.
+fn quarter(n: int): Option[int]
+  let h = try half(n)
+  let q = try half(h)
+  Some(q)
+end
+
+fn parse_pos(n: int): Result[int, string]
+  if n > 0 then Ok(n) else Err("not positive") end
+end
+
+-- try returns the Err from double_pos.
+fn double_pos(n: int): Result[int, string]
+  let v = try parse_pos(n)
+  Ok(v * 2)
+end
+
+fn add(a: int, b: int): int
+  a + b
+end
+
+fn adder_of(a: int): fn(int) -> int
+  fn(x) x + a end
+end
+
+-- Prints when it runs, so the output shows whether option.or_else called it.
+fn fallback(): Option[int]
+  print("fallback was called")
+  Some(2)
+end
+
+fn by_key(p: (int, string), q: (int, string)): bool
+  let (a, _) = p
+  let (b, _) = q
+  a < b
+end
+
+pub fn main()
+  print("try on Option, both halves: {show(quarter(8))}")
+  print("try on Option, second half fails: {show(quarter(6))}")
+  print("try on Result, Ok: {show(double_pos(4))}")
+  print("try on Result, Err: {show(double_pos(-1))}")
+
+  -- The pipe passes the left value as the first argument of the call on its right.
+  "pipe into print, array: " .. show([1, 3] |> array.insert(1, 2) |> array.set(0, 9)) |> print
+  print("chained pipes with add: {5 |> add(2) |> add(10)}")
+  print("pipe to len: {[4, 5] |> array.remove(0) |> len}")
+  print("pipe binds looser than +: {2 + 3 |> add(1)}")
+  print("pipe to a parenthesised call: {1 |> (adder_of(10))}")
+
+  -- option.or_else takes its fallback lazily: the function runs only for None.
+  let r1 = option.or_else(Some(1), fallback)
+  print("or_else on Some does not call fallback: {show(r1)}")
+  let r2 = option.or_else(None, fallback)
+  print("or_else on None calls fallback: {show(r2)}")
+  let r3 = option.or_else(None, fn() None end)
+  print("or_else on None with a lambda returning None: {show(r3)}")
+
+  -- A chain of standard library calls on text and arrays.
+  let parsed = "3,1,x,2" |> str.split(",") |> array.map(str.parse_int)
+  print("parsed numbers, with None for x: {show(parsed)}")
+  let values = parsed |> array.filter(option.is_some) |> array.map(fn(o: Option[int]) option.unwrap(o) end)
+  print("sorted descending: {show(values |> array.sort_by(fn(a: int, b: int) a > b end))}")
+  print("sum, then absolute value: {values |> array.sum |> math.abs}")
+  print("stars joined: {values |> array.map(fn(n: int) str.repeat("*", n) end) |> str.join(" ")}")
+  print("reversed, first two: {show(values |> array.reverse |> array.take(2))}")
+  print("trimmed and upper: " .. ("  done  " |> str.trim |> str.upper))
+  print("sort_by keeps equal keys in input order: {show(array.sort_by([(2, "a"), (1, "b"), (2, "c"), (1, "d")], by_key))}")
+end

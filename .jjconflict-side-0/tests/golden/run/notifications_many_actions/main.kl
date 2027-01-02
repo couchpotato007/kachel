@@ -1,0 +1,19 @@
+-- A notification with 1,000 strings of actions (#267, rule 9): the service reads only the first 200 strings and keeps at
+-- most 20 actions. The 100,000 strings of a hostile program are sent on a real bus (`tests/notifications.rs`).
+-- The output shows the notification as the program sees it: its action names and labels.
+import "kachel/notifications"
+import "kachel/shell"
+import "std/array"
+import "std/str"
+import "std/time"
+
+pub fn main()
+  -- A bar keeps the headless run alive for the inspector; its text is not part of the log.
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Column {Text {id = "bar", text = "bar"}})
+  notifications.start(notifications.defaults())
+  time.after(1000ms, fn()
+    let shown = notifications.shown()
+    print("shown: {len(shown)}")
+    print(str.join(array.map(shown, fn(n) "{n.id} actions={len(n.actions)} " .. str.join(array.map(n.actions, fn(a) "{a.name}:{a.label}" end), ",") end), "\n"))
+  end)
+end

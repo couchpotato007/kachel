@@ -1,0 +1,66 @@
+# The clipboard history (#293, `examples/bar/clip.kl`): opened by `call clipboard toggle`, its field has the focus without a click.
+# Each opening is a new panel (`panel-N`, counted per run). The first step waits for the shell (as in `bar_launcher`).
+ready: inspect --socket {socket} --json wait
+open: call --socket {socket} clipboard toggle
+open_wait: inspect --socket {socket} --json wait
+open_tree: inspect --socket {socket} --json tree surface=panel-1
+# A word of the picture: `picture` matches the picture alone. Then the query is replaced by `third`.
+type_picture: inspect --socket {socket} type surface=panel-1 text=picture
+picture_tree: inspect --socket {socket} --json tree surface=panel-1
+select_all: inspect --socket {socket} key surface=panel-1 key=a mods=ctrl
+type_third: inspect --socket {socket} type surface=panel-1 text=third
+query_tree: inspect --socket {socket} --json tree surface=panel-1
+# Return puts the chosen entry on the clipboard and closes the view.
+enter: inspect --socket {socket} key surface=panel-1 key=Return
+enter_wait: inspect --socket {socket} --json wait
+log_put: inspect --socket {socket} --json fake.log service=clipboard
+closed: ! inspect --socket {socket} --json tree surface=panel-1
+# Reopened (panel-2): the copied entry is on top, the choice is its first row.
+reopen: call --socket {socket} clipboard toggle
+reopen_wait: inspect --socket {socket} --json wait
+reopen_tree: inspect --socket {socket} --json tree surface=panel-2
+# Down chooses the second row, then a copy arrives while the view is open (at 3000 ms): it is on top, the choice stays at its entry.
+down: inspect --socket {socket} key surface=panel-2 key=Down
+advance_copy: inspect --socket {socket} clock.advance by=3000
+copy_tree: inspect --socket {socket} --json tree surface=panel-2
+# Ctrl+D deletes the chosen entry; the choice goes to the row that takes its place.
+ctrl_d: inspect --socket {socket} key surface=panel-2 key=d mods=ctrl
+delete_tree: inspect --socket {socket} --json tree surface=panel-2
+# Ctrl+Shift+D asks once; another key takes the question back.
+ctrl_shift_d: inspect --socket {socket} key surface=panel-2 key=D mods=ctrl,shift
+asked_tree: inspect --socket {socket} --json tree surface=panel-2
+other_key: inspect --socket {socket} key surface=panel-2 key=Down
+taken_tree: inspect --socket {socket} --json tree surface=panel-2
+# A click on the `x` of the chosen row (the picture) deletes it and is no click on the row: the view stays open.
+click_x: inspect --socket {socket} click surface=panel-2 x=533 y=222
+clicked_tree: inspect --socket {socket} --json tree surface=panel-2
+# `Delete all` asks too. Ctrl+Shift+D again, as a held key repeats it, only asks again; Return deletes all: the history is empty.
+click_all: inspect --socket {socket} click surface=panel-2 x=522 y=244
+ask_twice: inspect --socket {socket} key surface=panel-2 key=D mods=ctrl,shift
+held_tree: inspect --socket {socket} --json tree surface=panel-2
+answer: inspect --socket {socket} key surface=panel-2 key=Return
+cleared_tree: inspect --socket {socket} --json tree surface=panel-2
+log_clear: inspect --socket {socket} --json fake.log service=clipboard
+# Escape closes the emptied history (panel-2); the next opening is panel-3.
+escape_cleared: inspect --socket {socket} key surface=panel-2 key=Escape
+escape_cleared_wait: inspect --socket {socket} --json wait
+# The launcher closes the history: the history is open (panel-3) and `launcher toggle` opens the launcher (panel-4).
+reopen_empty: call --socket {socket} clipboard toggle
+reopen_empty_wait: inspect --socket {socket} --json wait
+empty_tree: inspect --socket {socket} --json tree surface=panel-3
+launcher: call --socket {socket} launcher toggle
+launcher_wait: inspect --socket {socket} --json wait
+launcher_gone: ! inspect --socket {socket} --json tree surface=panel-3
+launcher_tree: inspect --socket {socket} --json tree surface=panel-4
+# The history opens and closes the launcher the other way round.
+history_again: call --socket {socket} clipboard toggle
+history_again_wait: inspect --socket {socket} --json wait
+history_again_tree: inspect --socket {socket} --json tree surface=panel-5
+launcher_closed: ! inspect --socket {socket} --json tree surface=panel-4
+escape: inspect --socket {socket} key surface=panel-5 key=Escape
+escape_wait: inspect --socket {socket} --json wait
+# Closed, a copy changes no node of the bar and draws no frame: the bar's frames are the same before and after the copy at 5000 ms.
+closed_frames_before: inspect --socket {socket} --json tree surface=bar-DP-1
+advance_closed: inspect --socket {socket} clock.advance by=2000
+closed_frames_after: inspect --socket {socket} --json tree surface=bar-DP-1
+history: inspect --socket {socket} --json clipboard.history

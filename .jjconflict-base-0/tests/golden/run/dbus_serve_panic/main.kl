@@ -1,0 +1,20 @@
+-- A handler of a served method that panics is reported, and the shell goes on: the call that panics is answered with
+-- `org.freedesktop.DBus.Error.Failed` (ADR 0102), and the handler of the next call runs (#265).
+import "kachel/dbus"
+
+fn boom(call: dbus.Call): Result[[dbus.Value], dbus.Error]
+  panic("the handler of Boom")
+end
+
+fn fine(call: dbus.Call): Result[[dbus.Value], dbus.Error]
+  print("the handler of Ok runs")
+  Ok([dbus.Str("fine")])
+end
+
+pub fn main()
+  dbus.own("org.example.P")
+  dbus.serve("/p", {name = "org.example.P", methods = [
+      {name = "Boom", takes = [], gives = [], handle = boom},
+      {name = "Ok", takes = [], gives = [("answer", "s")], handle = fine}],
+    properties = [], signals = []})
+end

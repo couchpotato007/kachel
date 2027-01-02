@@ -1,0 +1,93 @@
+import "std/color"
+import "std/option"
+import "theme"
+
+-- The slider of the example bar (#289 and #300): a line from 0 to 1 with its fill and its percentage, and at its left an
+-- optional symbol. `symbol = "mute"` is the speaker of `sound.kl`, a button that flips the mute; `symbol = "sun"` is the sun
+-- of `osd.kl`, which is no button. The slider keeps the place of a drag while the pointer holds it, and it sets nothing
+-- itself: the caller gives what a set, a step and a mute do, and they read the device at the event.
+
+--- A slider of a value, `line_w` px long. `prefix` names its ids: `{prefix}-slider-{part}` for the row, `{prefix}-line-{part}`, `{prefix}-fill-{part}`,
+--- `{prefix}-value-{part}`, and `{prefix}-mute-{part}` or `{prefix}-symbol-{part}` at its left. `volume` is 0.0 to 1.0, and more
+--- for an output above 100 %. `on_set` gets the place (0.0 to 1.0), `on_step` gets `true` for up, `on_mute` runs on the
+--- mute button, the click and the key `m`.
+component Slider({prefix, part, volume, muted, symbol, line_w, on_set, on_step, on_mute})
+  state held: Option[float] = None
+  derived shown = option.unwrap_or(held, volume)
+  derived pct = sound_percent(shown)
+  derived fill = if muted then color.opacity(theme.colors.text, 0.4) elseif shown > 1.0 then theme.colors.urgent else theme.colors.accent end
+  derived crossed = if muted or pct == 0 then 1.0 else 0.0 end
+  Row {
+    id = "{prefix}-slider-{part}", gap = 8px, align = Center,
+    if symbol == "mute" then
+      Box {
+        id = "{prefix}-mute-{part}", width = pix(24), height = pix(sound_row_h), radius = 4px, justify = Center, align = Center,
+        paint = [Fill(theme.colors.button), Shader(sound_shape, {color = theme.colors.text,
+          waves = sound_waves(pct), crossed = crossed})] ~ theme.glide,
+        hover = { paint = [Fill(color.lighter(theme.colors.button, 0.12)),
+          Shader(sound_shape, {color = theme.colors.text, waves = sound_waves(pct), crossed = crossed})] },
+        focused = { paint = [Fill(theme.colors.button), Shader(sound_shape, {color = theme.colors.text,
+          waves = sound_waves(pct), crossed = crossed}), Border(2px, theme.colors.text)] ~ theme.glide },
+        on_click = fn() on_mute() end,
+      }
+    end,
+    if symbol == "sun" then
+      Box {
+        id = "{prefix}-symbol-{part}", width = pix(24), height = pix(sound_row_h), justify = Center, align = Center,
+        Box {
+          width = pix(sound_symbol_px), height = pix(sound_symbol_px),
+          paint = [Shader(osd_sun_shape, {color = theme.colors.text})],
+        },
+      }
+    end,
+    Box {
+      id = "{prefix}-line-{part}", width = pix(line_w), height = pix(sound_hit_h), justify = Center,
+      focusable = true,
+      focused = { paint = [Border(2px, theme.colors.text)] },
+      on_drag = fn(d)
+        if d.phase == DragCancel then
+          held = None
+        elseif d.phase == DragEnd then
+          on_set(sound_at(d.x + d.dx, line_w))
+          held = None
+        else
+          let at = sound_at(d.x + d.dx, line_w)
+          held = Some(at)
+          on_set(at)
+        end
+      end,
+      on_wheel = fn(w)
+        if w.dy < 0px then on_step(true)
+        elseif w.dy > 0px then on_step(false)
+        else () end
+      end,
+      on_key = fn(k)
+        let hit = k.name == "Left" or k.name == "Down" or k.name == "Right" or k.name == "Up" or k.name == "Home" or k.name == "End" or k.name == "m"
+        if k.name == "Left" or k.name == "Down" then
+          on_step(false)
+        elseif k.name == "Right" or k.name == "Up" then
+          on_step(true)
+        elseif k.name == "Home" then
+          on_set(0.0)
+        elseif k.name == "End" then
+          on_set(1.0)
+        elseif k.name == "m" then
+          on_mute()
+        else () end
+        hit
+      end,
+      Box {
+        width = pix(line_w), height = pix(sound_track_h), radius = 2px,
+        paint = [Fill(theme.colors.button)] ~ theme.glide,
+        Box {
+          id = "{prefix}-fill-{part}", width = pix(sound_fill_px(shown, line_w)), height = pix(sound_track_h), radius = 2px,
+          paint = [Fill(fill)] ~ theme.glide,
+        },
+      },
+    },
+    Text {
+      id = "{prefix}-value-{part}", text = "{pct}%", size = 12px,
+      min_width = pix(40), max_width = pix(40), color = theme.colors.text ~ theme.glide, opacity = if muted then 0.5 else 1.0 end,
+    },
+  }
+end

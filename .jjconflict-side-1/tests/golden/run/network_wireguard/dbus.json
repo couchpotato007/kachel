@@ -1,0 +1,476 @@
+{
+ "services": {
+  "org.freedesktop.NetworkManager": {
+   "objects": {
+    "/org/freedesktop/NetworkManager": {
+     "org.freedesktop.NetworkManager": {
+      "properties": {
+       "Devices": {
+        "Array": [
+         "o",
+         []
+        ]
+       }
+      },
+      "methods": {
+       "GetPermissions": {
+        "answer": [
+         {
+          "Dict": [
+           "s",
+           "s",
+           []
+          ]
+         }
+        ]
+       }
+      }
+     },
+     "org.freedesktop.DBus.Properties": {
+      "methods": {}
+     }
+    },
+    "/org/freedesktop/NetworkManager/Settings": {
+     "org.freedesktop.NetworkManager.Settings": {
+      "methods": {
+       "AddConnection": {
+        "answer": [
+         {
+          "Path": "/org/freedesktop/NetworkManager/Settings/9"
+         }
+        ]
+       }
+      },
+      "properties": {
+       "Connections": {
+        "Array": [
+         "o",
+         [
+          {
+           "Path": "/org/freedesktop/NetworkManager/Settings/7"
+          }
+         ]
+        ]
+       }
+      }
+     }
+    },
+    "/org/freedesktop/NetworkManager/Settings/7": {
+     "org.freedesktop.NetworkManager.Settings.Connection": {
+      "properties": {
+       "Flags": {
+        "UInt32": 0
+       }
+      },
+      "methods": {
+       "GetSettings": {
+        "answer": [
+         {
+          "Dict": [
+           "s",
+           "a{sv}",
+           [
+            [
+             {
+              "Str": "connection"
+             },
+             {
+              "Dict": [
+               "s",
+               "v",
+               [
+                [
+                 {
+                  "Str": "id"
+                 },
+                 {
+                  "Variant": {
+                   "Str": "WgHome"
+                  }
+                 }
+                ],
+                [
+                 {
+                  "Str": "type"
+                 },
+                 {
+                  "Variant": {
+                   "Str": "wireguard"
+                  }
+                 }
+                ],
+                [
+                 {
+                  "Str": "interface-name"
+                 },
+                 {
+                  "Variant": {
+                   "Str": "wghome"
+                  }
+                 }
+                ],
+                [
+                 {
+                  "Str": "autoconnect"
+                 },
+                 {
+                  "Variant": {
+                   "Bool": false
+                  }
+                 }
+                ]
+               ]
+              ]
+             }
+            ],
+            [
+             {
+              "Str": "wireguard"
+             },
+             {
+              "Dict": [
+               "s",
+               "v",
+               [
+                [
+                 {
+                  "Str": "listen-port"
+                 },
+                 {
+                  "Variant": {
+                   "UInt32": 0
+                  }
+                 }
+                ],
+                [
+                 {
+                  "Str": "fwmark"
+                 },
+                 {
+                  "Variant": {
+                   "UInt32": 0
+                  }
+                 }
+                ],
+                [
+                 {
+                  "Str": "mtu"
+                 },
+                 {
+                  "Variant": {
+                   "UInt32": 0
+                  }
+                 }
+                ],
+                [
+                 {
+                  "Str": "peer-routes"
+                 },
+                 {
+                  "Variant": {
+                   "Bool": true
+                  }
+                 }
+                ],
+                [
+                 {
+                  "Str": "peers"
+                 },
+                 {
+                  "Variant": {
+                   "Array": [
+                    "a{sv}",
+                    [
+                     {
+                      "Dict": [
+                       "s",
+                       "v",
+                       [
+                        [
+                         {
+                          "Str": "public-key"
+                         },
+                         {
+                          "Variant": {
+                           "Str": "q6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6s="
+                          }
+                         }
+                        ],
+                        [
+                         {
+                          "Str": "endpoint"
+                         },
+                         {
+                          "Variant": {
+                           "Str": "vpn.example.org:51820"
+                          }
+                         }
+                        ],
+                        [
+                         {
+                          "Str": "allowed-ips"
+                         },
+                         {
+                          "Variant": {
+                           "Array": [
+                            "s",
+                            [
+                             {
+                              "Str": "0.0.0.0/0"
+                             },
+                             {
+                              "Str": "::/0"
+                             }
+                            ]
+                           ]
+                          }
+                         }
+                        ],
+                        [
+                         {
+                          "Str": "persistent-keepalive"
+                         },
+                         {
+                          "Variant": {
+                           "UInt32": 25
+                          }
+                         }
+                        ]
+                       ]
+                      ]
+                     }
+                    ]
+                   ]
+                  }
+                 }
+                ]
+               ]
+              ]
+             }
+            ],
+            [
+             {
+              "Str": "ipv4"
+             },
+             {
+              "Dict": [
+               "s",
+               "v",
+               [
+                [
+                 {
+                  "Str": "method"
+                 },
+                 {
+                  "Variant": {
+                   "Str": "manual"
+                  }
+                 }
+                ],
+                [
+                 {
+                  "Str": "address-data"
+                 },
+                 {
+                  "Variant": {
+                   "Array": [
+                    "a{sv}",
+                    [
+                     {
+                      "Dict": [
+                       "s",
+                       "v",
+                       [
+                        [
+                         {
+                          "Str": "address"
+                         },
+                         {
+                          "Variant": {
+                           "Str": "10.8.0.2"
+                          }
+                         }
+                        ],
+                        [
+                         {
+                          "Str": "prefix"
+                         },
+                         {
+                          "Variant": {
+                           "UInt32": 24
+                          }
+                         }
+                        ]
+                       ]
+                      ]
+                     }
+                    ]
+                   ]
+                  }
+                 }
+                ],
+                [
+                 {
+                  "Str": "dns-data"
+                 },
+                 {
+                  "Variant": {
+                   "Array": [
+                    "s",
+                    [
+                     {
+                      "Str": "10.8.0.1"
+                     }
+                    ]
+                   ]
+                  }
+                 }
+                ],
+                [
+                 {
+                  "Str": "dns-search"
+                 },
+                 {
+                  "Variant": {
+                   "Array": [
+                    "s",
+                    [
+                     {
+                      "Str": "corp.example"
+                     }
+                    ]
+                   ]
+                  }
+                 }
+                ],
+                [
+                 {
+                  "Str": "route-table"
+                 },
+                 {
+                  "Variant": {
+                   "UInt32": 1000
+                  }
+                 }
+                ]
+               ]
+              ]
+             }
+            ],
+            [
+             {
+              "Str": "ipv6"
+             },
+             {
+              "Dict": [
+               "s",
+               "v",
+               [
+                [
+                 {
+                  "Str": "method"
+                 },
+                 {
+                  "Variant": {
+                   "Str": "disabled"
+                  }
+                 }
+                ]
+               ]
+              ]
+             }
+            ]
+           ]
+          ]
+         }
+        ]
+       },
+       "GetSecrets": {
+        "answer": [
+         {
+          "Dict": [
+           "s",
+           "a{sv}",
+           [
+            [
+             {
+              "Str": "wireguard"
+             },
+             {
+              "Dict": [
+               "s",
+               "v",
+               [
+                [
+                 {
+                  "Str": "private-key"
+                 },
+                 {
+                  "Variant": {
+                   "Str": "WlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlo="
+                  }
+                 }
+                ],
+                [
+                 {
+                  "Str": "peers"
+                 },
+                 {
+                  "Variant": {
+                   "Array": [
+                    "a{sv}",
+                    [
+                     {
+                      "Dict": [
+                       "s",
+                       "v",
+                       [
+                        [
+                         {
+                          "Str": "public-key"
+                         },
+                         {
+                          "Variant": {
+                           "Str": "q6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6s="
+                          }
+                         }
+                        ],
+                        [
+                         {
+                          "Str": "preshared-key"
+                         },
+                         {
+                          "Variant": {
+                           "Str": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA="
+                          }
+                         }
+                        ]
+                       ]
+                      ]
+                     }
+                    ]
+                   ]
+                  }
+                 }
+                ]
+               ]
+              ]
+             }
+            ]
+           ]
+          ]
+         }
+        ]
+       },
+       "Update": {
+        "answer": []
+       }
+      }
+     }
+    }
+   },
+   "bus": "system"
+  }
+ },
+ "events": []
+}

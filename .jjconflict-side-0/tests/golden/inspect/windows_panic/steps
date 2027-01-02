@@ -1,0 +1,7 @@
+open: inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/0
+# The panic (a failing step, as a panic in a bar is): the window stays, and `boom` (written before the panic) is undone.
+boom: ! inspect --socket {socket} click surface=window-1 node=0/0
+after_boom: inspect --socket {socket} --json tree
+# A later click on the window works.
+ok: inspect --socket {socket} click surface=window-1 node=0/1
+after_ok: inspect --socket {socket} --json tree

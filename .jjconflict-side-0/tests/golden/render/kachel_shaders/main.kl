@@ -1,0 +1,21 @@
+-- A Kachel function as a paint (ADR 0083), beside the same shader as a WGSL file (`gloss.wgsl`). The fill is drawn
+-- first, then the shader, then the border on top. `tests/shader_function.rs` compares the two pictures: at most one step
+-- of 255 per channel. `Kachel` is the one of the golden picture.
+fn gloss(input, p: {strength: float, tint: Vec4})
+  let k = input.pos.x / input.size.x
+  p.tint * (p.strength * k)
+end
+
+component Kachel()
+  Box { width = 260px, height = 140px,
+    Box { id = "kachel", place = TopLeft, x = 8px, y = 8px, width = 120px, height = 60px, radius = 12px,
+      paint = [Fill(#1e293bff), Shader(gloss, {strength = 0.6, tint = #38bdf8ff}), Border(1px, #e2e8f0ff)] },
+  }
+end
+
+component File()
+  Box { width = 260px, height = 140px,
+    Box { id = "file", place = TopLeft, x = 8px, y = 8px, width = 120px, height = 60px, radius = 12px,
+      paint = [Fill(#1e293bff), Shader("gloss.wgsl", {strength = 0.6, tint = #38bdf8ff}), Border(1px, #e2e8f0ff)] },
+  }
+end

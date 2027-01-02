@@ -1,0 +1,23 @@
+{
+ "devices": [
+  {"id": 40, "name": "speakers", "title": "Speakers", "volume": 0.4, "default": true},
+  {"id": 41, "name": "hdmi", "title": "HDMI", "volume": 1.4, "muted": true},
+  {"id": 42, "name": "usb", "volume": 1.0},
+  {"id": 50, "name": "mic", "title": "Microphone", "input": true, "volume": 0.8, "default": true}
+ ],
+ "streams": [
+  {"id": 70, "app": "Firefox", "binary": "firefox", "icon": "firefox"},
+  {"id": 71, "app": "cava", "binary": "cava", "listens": true}
+ ],
+ "events": [
+  {"after_ms": 100, "devices": [
+    {"id": 40, "name": "speakers", "title": "Speakers", "volume": 0.4},
+    {"id": 41, "name": "hdmi", "title": "HDMI", "volume": 1.4, "muted": true, "default": true},
+    {"id": 42, "name": "usb", "volume": 1.0},
+    {"id": 50, "name": "mic", "title": "Microphone", "input": true, "volume": 0.8, "default": true}]},
+  {"after_ms": 200, "streams": [
+    {"id": 71, "app": "cava", "binary": "cava", "listens": true}]},
+  {"after_ms": 300, "connected": false},
+  {"after_ms": 400, "connected": true}
+ ]
+}

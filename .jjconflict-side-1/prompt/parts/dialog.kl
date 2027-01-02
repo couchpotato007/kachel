@@ -1,0 +1,52 @@
+--- A question and a row of buttons: the content of a floating surface or of a frame. The first button is the accent.
+--- Tab moves between the buttons; Enter or Space presses the focused one.
+
+import "std/str"
+import "theme"
+
+--- `id` names the dialog for `find` (its question is `{id}-question`, its buttons `{id}-{i}`); `question` is the text
+--- above the buttons, which breaks over lines within `theme.sizes.dialog_text`; `buttons` a list of their labels, and
+--- `on_choose(i)` is told the index of the button that was pressed. The title belongs to the frame that holds the dialog (`Floating`).
+pub component Dialog({id, question, buttons, on_choose})
+  Column {
+    gap = theme.sizes.frame_gap,
+    Row {
+      id = "{id}-question", width = theme.sizes.dialog_text, wrap = true,
+      for i in range(0, len(str.split(question, " "))) key i do
+        Text { text = str.split(question, " ")[i] .. " " },
+      end,
+    },
+    Row {
+      gap = theme.sizes.button_gap,
+      for i in range(0, len(buttons)) key i do
+        Button { id = "{id}-{i}", text = buttons[i], accent = i == 0, on_click = fn() on_choose(i) end },
+      end,
+    },
+  }
+end
+
+--- One button of a row: its text on the accent when `accent` is set, else on the raised colour, with the focus line when
+--- the keyboard has it. `id` names it for `find`; `on_click` runs when it is pressed.
+pub component Button({id, text, accent = false, current = false, on_click})
+  Box {
+    id = id,
+    on_click = on_click,
+    padding_x = theme.sizes.button_pad_x,
+    padding_y = theme.sizes.button_pad_y,
+    radius = theme.sizes.button_radius,
+    color = if accent then theme.solid else theme.colors.text end ~ theme.motions.colour,
+    -- `current` draws the ring of the focus for a page whose keys move a cursor over its buttons, not the focus of the window.
+    paint = (if current then
+      [Fill(if accent then theme.colors.accent else theme.colors.raised end), Border(theme.sizes.focus_line, theme.colors.text)]
+    else
+      [Fill(if accent then theme.colors.accent else theme.colors.raised end)]
+    end) ~ theme.motions.colour,
+    focused = {
+      paint = [
+        Fill(if accent then theme.colors.accent else theme.colors.raised end),
+        Border(theme.sizes.focus_line, theme.colors.text),
+      ],
+    },
+    Text { text = text, weight = theme.title_weight },
+  }
+end

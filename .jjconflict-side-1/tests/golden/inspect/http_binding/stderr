@@ -1,0 +1,5 @@
+panic[E0510]: `http.get` is called in a binding or derived value, computed at 7:3
+  at std/http.send_request (std/http/http.kl:73:3)
+  at label (main.kl:11:3)
+  at <closure> (main.kl:7:17)
+  at Bar (main.kl:7:3)

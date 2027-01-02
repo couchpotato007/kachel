@@ -1,0 +1,23 @@
+# B is open and fades in: its entry is in the tree after `settle` with opacity 1.
+step:b_open . surfaces.window-3.kind = "window"
+step:b_open . surfaces.window-3.title = "B"
+# The course of the closing B: from 1 to 0 on a linear curve over 200 ms, so 0.68 at 64 ms and 0.28 at 144 ms.
+step:close_b . changed = true
+step:close_b . duration = 208
+step:close_b . frames = [0, 64, 144, 208]
+step:close_b . course[0].surface = "window-3"
+step:close_b . course[0].values.opacity[0] = 1.0
+step:close_b . course[0].values.opacity[1] = 0.68
+step:close_b . course[0].values.opacity[2] = 0.28
+# B is gone after its exit.
+step:b_gone . surfaces.window-3 = absent
+step:b_gone . surfaces.window-2.kind = "window"
+# A is asked and starts to fade; asked again while it leaves, it answers false.
+step:close_a . asked = true
+step:close_a_again . asked = false
+step:a_gone . surfaces.window-1 = absent
+step:a_gone . surfaces.window-2.kind = "window"
+# `record` resizes C: the change is in the picture of the resize, and C has the new size.
+step:resize_c . changed = true
+step:c_resized . surfaces.window-2.size = {"w": 300, "h": 150}
+step:c_resized . surfaces.window-2.root.bounds = {"x": 0, "y": 0, "w": 300, "h": 150}

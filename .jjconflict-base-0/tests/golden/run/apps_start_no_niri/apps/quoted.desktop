@@ -1,0 +1,6 @@
+# Quotes, escapes and field codes: `%f` is removed, `%%` is a percent sign, `%i` is the icon flag and icon.
+[Desktop Entry]
+Type=Application
+Name=Quoted Tool
+Icon=quoted-icon
+Exec="my tool" "a\"b\$c" 'lit\eral' x\ y %c %i %f %%

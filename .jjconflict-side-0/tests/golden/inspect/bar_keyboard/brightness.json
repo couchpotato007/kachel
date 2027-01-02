@@ -1,0 +1,89 @@
+{
+ "displays": [
+  {
+   "name": "intel_backlight",
+   "brightness": 400,
+   "max": 1000
+  }
+ ],
+ "events": [
+  {
+   "after_ms": 21500,
+   "displays": [
+    {
+     "name": "intel_backlight",
+     "brightness": 700,
+     "max": 1000
+    }
+   ]
+  },
+  {
+   "after_ms": 28500,
+   "displays": [
+    {
+     "name": "intel_backlight",
+     "brightness": 20,
+     "max": 1000
+    }
+   ]
+  },
+  {
+   "after_ms": 30500,
+   "displays": [
+    {
+     "name": "intel_backlight",
+     "brightness": 1000,
+     "max": 1000
+    }
+   ]
+  },
+  {
+   "after_ms": 37500,
+   "displays": [
+    {
+     "name": "intel_backlight",
+     "brightness": 1,
+     "max": 7
+    }
+   ]
+  },
+  {
+   "after_ms": 41500,
+   "displays": [
+    {
+     "name": "acpi_video0",
+     "brightness": 3,
+     "max": 10
+    }
+   ]
+  },
+  {
+   "after_ms": 41800,
+   "displays": []
+  },
+  {
+   "after_ms": 42100,
+   "displays": [
+    {
+     "name": "intel_backlight",
+     "brightness": 1,
+     "max": 7
+    }
+   ]
+  },
+  {
+   "after_ms": 42500,
+   "displays": [
+    {
+     "name": "intel_backlight",
+     "brightness": 0,
+     "max": 1000
+    }
+   ]
+  },
+  {
+   "after_ms": 47000,
+   "refuse": "Access denied"
+  }
+ ]
+}

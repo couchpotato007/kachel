@@ -1,0 +1,7 @@
+-- The form of a vector function is the callee's type at a call with a vector (ADR 0084, #190).
+import "std/math"
+
+pub fn main()
+  let n = math.length(vec3(2.0, 3.0, 6.0))
+  print(n)
+end

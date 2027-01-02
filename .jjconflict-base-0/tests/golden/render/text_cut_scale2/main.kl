@@ -1,0 +1,10 @@
+-- A line cut at scale 2 (M7-15, ADR 0081): the box and the text are in logical pixels, the cut is the same at any
+-- scale, and the line ends in "…" inside the box in device pixels too.
+component CutScale()
+  Box { width = 200px, height = 60px, paint = [Fill(#0f172aff)],
+    Column { id = "lines", padding = 8px, color = #f1f5f9ff, size = 16px,
+      -- The box is 184 logical pixels wide inside its padding; the line is wider, so it is cut to 184.
+      Text { id = "cut", text = "a window title that is far too long for its box", width = 184px },
+    },
+  }
+end

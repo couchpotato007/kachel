@@ -1,0 +1,1 @@
+lock:1:1: error[E0010]: `kachel lock --headless` needs `--fake lock=FILE`

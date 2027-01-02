@@ -1,0 +1,12 @@
+name missing err Invalid the name is empty
+name long err Invalid the name is 33 bytes long: at most 32 bytes
+wpa short err Password the password needs at least 8 characters
+sae empty err Password the password is missing
+login relative err Invalid the certificate path is not absolute
+open ok ok
+wpa ok ok
+login ok ok
+sae ok ok
+problem none
+wpa again ok
+problem Hidden: NotFound the network is not in range

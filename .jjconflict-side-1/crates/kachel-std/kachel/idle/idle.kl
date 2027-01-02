@@ -1,0 +1,11 @@
+--- The idle source of `kachel/idle` (ADR 0118, #311): whether the user has done nothing for a time. It is false again at the
+--- next input. A time of less than 1 s counts as 1 s, and the longest time is about 49 days. The
+--- native reads (`kachel-ir/src/idle`) make the watches of the session; a run without a backend is never idle.
+
+--- The source: whether the user has been idle for `time`. A time that is new counts from the moment it is first read, so read
+--- it in a binding, a `derived` value or `shell.on_change`, not first in a handler. A program that keeps the session awake
+--- (a video player that says so to the compositor) is respected, so the source stays false then. Without a fake a headless run
+--- is never idle; without a running shell nothing happens.
+pub fn longer_than(time: Duration): bool
+  longer_than_raw(time)
+end

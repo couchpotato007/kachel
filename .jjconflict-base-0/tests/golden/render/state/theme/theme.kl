@@ -1,0 +1,3 @@
+-- Package state of the package `theme`: `dark` and its derived `name`, set by `--state theme.dark=false` on the command line.
+pub state dark = true
+pub derived name = if dark then "dark" else "light" end

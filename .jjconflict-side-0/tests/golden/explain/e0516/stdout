@@ -1,0 +1,22 @@
+E0516: calls.offer offers a name that is already offered
+
+A run offers each function once: a target and a name identify an offer (ADR 0111). The second `calls.offer` with the same
+target and name panics where it is called, and the offer of the first one stays.
+
+Wrong: `"ping"` is offered at `"kachel"` twice.
+
+    import "kachel/calls"
+
+    pub fn main()
+      calls.offer("kachel", "ping", fn() print("pong") end)
+      calls.offer("kachel", "ping", fn() print("again") end)
+    end
+
+Corrected: give the second function a name of its own.
+
+    import "kachel/calls"
+
+    pub fn main()
+      calls.offer("kachel", "ping", fn() print("pong") end)
+      calls.offer("kachel", "pong", fn() print("again") end)
+    end

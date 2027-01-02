@@ -1,0 +1,2 @@
+main.kl:2:9: error[E0101]: expected `=`, found integer `1`
+main.kl:6:9: error[E0101]: expected `=`, found integer `2`

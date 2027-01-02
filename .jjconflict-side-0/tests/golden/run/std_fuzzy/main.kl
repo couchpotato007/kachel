@@ -1,0 +1,60 @@
+-- std/fuzzy: strings, records with several texts, accents, positions, the empty query, equal scores and no match.
+import "std/fuzzy"
+
+type Item = {name: string, comment: string}
+
+pub fn main()
+  -- A word starts at the `F` and the `M`; `Confirm` matches inside a word, so `File Manager` ranks first.
+  let apps = ["Terminal", "File Manager", "Confirm", "fire"]
+  for m in fuzzy.search(apps, "fm", fn(name) [name] end) do
+    print("apps fm: {m.item} {m.score} {show(m.positions)}")
+  end
+
+  -- Case does not matter; a whole text gets a bonus over a longer one.
+  for m in fuzzy.search(["fire", "FIRE it"], "FIRE", fn(name) [name] end) do
+    print("case and whole text: {m.item} {m.score} {show(m.positions)}")
+  end
+
+  -- Accents match without them, both ways; `ß` folds to `ss`, so one scalar marks two letters of the query.
+  for m in fuzzy.search(["Über", "Straße", "Ångström", "Zürich"], "uber", fn(w) [w] end) do
+    print("accent uber: {m.item} {show(m.positions)}")
+  end
+  for m in fuzzy.search(["Straße"], "strasse", fn(w) [w] end) do
+    print("sharp s: {m.item} {show(m.positions)}")
+  end
+  for m in fuzzy.search(["strasse"], "Straße", fn(w) [w] end) do
+    print("sharp s query: {m.item} {show(m.positions)}")
+  end
+  for m in fuzzy.search(["Ångström"], "angstrom", fn(w) [w] end) do
+    print("ring and umlaut: {m.item} {show(m.positions)}")
+  end
+
+  -- Positions are scalar indices: after an emoji and an accent they count one per scalar.
+  for m in fuzzy.search(["😀 file", "é x"], "file", fn(w) [w] end) do
+    print("scalars: {m.item} {show(m.positions)}")
+  end
+  for m in fuzzy.search(["😀 file", "é x"], "x", fn(w) [w] end) do
+    print("scalars x: {m.item} {show(m.positions)}")
+  end
+
+  -- Several texts: the first text is worth its full score, a later text 3/4 of it; the positions are per text.
+  let items = [{name = "Clock", comment = "Shows the time"}, {name = "Timer", comment = "Counts time"}, {name = "Notes", comment = "File notes"}]
+  for m in fuzzy.search(items, "clock time", fn(i) [i.name, i.comment] end) do
+    print("texts clock time: {m.item.name} {m.score} {show(m.positions)}")
+  end
+  for m in fuzzy.search(items, "time", fn(i) [i.name, i.comment] end) do
+    print("texts time: {m.item.name} {m.score} {show(m.positions)}")
+  end
+
+  -- Equal scores keep the order of the list.
+  let twins = [{name = "Tool", comment = "first"}, {name = "Tool", comment = "second"}]
+  for m in fuzzy.search(twins, "tool", fn(i) [i.name] end) do
+    print("equal scores: {m.item.comment}")
+  end
+
+  -- The empty query and white space match every entry with score 0 and no positions; a word that matches nothing matches no entry.
+  for m in fuzzy.search(apps, "  ", fn(name) [name] end) do
+    print("empty query: {m.item} {m.score} {show(m.positions)}")
+  end
+  print("no match: {len(fuzzy.search(apps, "zzz", fn(name) [name] end))}")
+end

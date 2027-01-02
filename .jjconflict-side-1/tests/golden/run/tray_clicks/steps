@@ -1,0 +1,9 @@
+# The clock runs to 3 s: the timers of the program make their calls, which have no token (they are not input handlers).
+advance: advance 3s
+# Then a click on the bar's first text: its handler activates the first item, and the headless compositor gives its token.
+click_move: inspect --socket {socket} pointer surface=bar-HEADLESS-1 x=10 y=5 action=move
+click_down: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=down
+click_up: inspect --socket {socket} pointer surface=bar-HEADLESS-1 action=up
+click_settle: advance 0ms
+# The calls of the D-Bus fake, in order: the entry numbers below are these positions (the first is 0).
+log: inspect --socket {socket} --json fake.log service=dbus

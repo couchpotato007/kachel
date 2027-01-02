@@ -1,0 +1,8 @@
+-- E0343: a maker used as a value, and a swizzle of several letters assigned.
+pub fn main()
+  let make = vec2
+  var p = vec2(1.0, 2.0)
+  p.xy = vec2(3.0, 4.0)
+  p.x = 5.0
+  print("{show(make(1.0, 2.0))} {show(p)}")
+end

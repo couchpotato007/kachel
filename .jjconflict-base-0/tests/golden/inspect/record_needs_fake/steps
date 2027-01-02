@@ -1,0 +1,4 @@
+# The clock of this shell is real: a `settle` at rest is refused too (E0014), and `record` is refused before its action runs
+# (E0036), so no click is done and no film strip is written: `refused.png` is listed as an artifact, and it must not exist.
+! inspect --socket {socket} clock.advance settle=true
+! inspect --socket {socket} record do=click surface=bar-HEADLESS-1 node=0/0 --out refused.png

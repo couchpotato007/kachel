@@ -1,0 +1,355 @@
+{
+ "services": {},
+ "events": [
+  {
+   "after_ms": 100,
+   "call": {
+    "service": "org.freedesktop.Notifications",
+    "path": "/org/freedesktop/Notifications",
+    "interface": "org.freedesktop.Notifications",
+    "method": "Notify",
+    "sender": ":1.100",
+    "args": [
+     {
+      "Str": "mail"
+     },
+     {
+      "UInt32": 0
+     },
+     {
+      "Str": "mail-unread"
+     },
+     {
+      "Str": "Ann Lee"
+     },
+     {
+      "Str": "Lunch at noon?\nSee you there.\nBring the plans.\nAnd the cake.\nA fifth line."
+     },
+     {
+      "Array": [
+       "s",
+       [
+        {
+         "Str": "default"
+        },
+        {
+         "Str": "Open"
+        },
+        {
+         "Str": "reply"
+        },
+        {
+         "Str": "Reply"
+        }
+       ]
+      ]
+     },
+     {
+      "Dict": [
+       "s",
+       "v",
+       [
+        [
+         {
+          "Str": "urgency"
+         },
+         {
+          "Variant": {
+           "Byte": 1
+          }
+         }
+        ]
+       ]
+      ]
+     },
+     {
+      "Int32": -1
+     }
+    ]
+   }
+  },
+  {
+   "after_ms": 200,
+   "call": {
+    "service": "org.freedesktop.Notifications",
+    "path": "/org/freedesktop/Notifications",
+    "interface": "org.freedesktop.Notifications",
+    "method": "Notify",
+    "sender": ":1.100",
+    "args": [
+     {
+      "Str": "chat"
+     },
+     {
+      "UInt32": 0
+     },
+     {
+      "Str": ""
+     },
+     {
+      "Str": "Ben"
+     },
+     {
+      "Str": "Server is down"
+     },
+     {
+      "Array": [
+       "s",
+       [
+        {
+         "Str": "dismiss"
+        },
+        {
+         "Str": "Ignore"
+        }
+       ]
+      ]
+     },
+     {
+      "Dict": [
+       "s",
+       "v",
+       [
+        [
+         {
+          "Str": "urgency"
+         },
+         {
+          "Variant": {
+           "Byte": 2
+          }
+         }
+        ]
+       ]
+      ]
+     },
+     {
+      "Int32": -1
+     }
+    ]
+   }
+  },
+  {
+   "after_ms": 300,
+   "call": {
+    "service": "org.freedesktop.Notifications",
+    "path": "/org/freedesktop/Notifications",
+    "interface": "org.freedesktop.Notifications",
+    "method": "Notify",
+    "sender": ":1.100",
+    "args": [
+     {
+      "Str": "clock"
+     },
+     {
+      "UInt32": 0
+     },
+     {
+      "Str": "clock"
+     },
+     {
+      "Str": "Timer"
+     },
+     {
+      "Str": "Tea is ready"
+     },
+     {
+      "Array": [
+       "s",
+       []
+      ]
+     },
+     {
+      "Dict": [
+       "s",
+       "v",
+       []
+      ]
+     },
+     {
+      "Int32": 3000
+     }
+    ]
+   }
+  },
+  {
+   "after_ms": 400,
+   "call": {
+    "service": "org.freedesktop.Notifications",
+    "path": "/org/freedesktop/Notifications",
+    "interface": "org.freedesktop.Notifications",
+    "method": "Notify",
+    "sender": ":1.100",
+    "args": [
+     {
+      "Str": "mail"
+     },
+     {
+      "UInt32": 0
+     },
+     {
+      "Str": ""
+     },
+     {
+      "Str": "Ann Lee"
+     },
+     {
+      "Str": "A second one"
+     },
+     {
+      "Array": [
+       "s",
+       []
+      ]
+     },
+     {
+      "Dict": [
+       "s",
+       "v",
+       []
+      ]
+     },
+     {
+      "Int32": -1
+     }
+    ]
+   }
+  },
+  {
+   "after_ms": 500,
+   "call": {
+    "service": "org.freedesktop.Notifications",
+    "path": "/org/freedesktop/Notifications",
+    "interface": "org.freedesktop.Notifications",
+    "method": "Notify",
+    "sender": ":1.100",
+    "args": [
+     {
+      "Str": "music"
+     },
+     {
+      "UInt32": 0
+     },
+     {
+      "Str": ""
+     },
+     {
+      "Str": "Now playing"
+     },
+     {
+      "Str": "A song without a default action"
+     },
+     {
+      "Array": [
+       "s",
+       []
+      ]
+     },
+     {
+      "Dict": [
+       "s",
+       "v",
+       []
+      ]
+     },
+     {
+      "Int32": -1
+     }
+    ]
+   }
+  },
+  {
+   "after_ms": 600,
+   "call": {
+    "service": "org.freedesktop.Notifications",
+    "path": "/org/freedesktop/Notifications",
+    "interface": "org.freedesktop.Notifications",
+    "method": "Notify",
+    "sender": ":1.100",
+    "args": [
+     {
+      "Str": "mail"
+     },
+     {
+      "UInt32": 0
+     },
+     {
+      "Str": ""
+     },
+     {
+      "Str": "Ann Lee"
+     },
+     {
+      "Str": "Third message"
+     },
+     {
+      "Array": [
+       "s",
+       []
+      ]
+     },
+     {
+      "Dict": [
+       "s",
+       "v",
+       []
+      ]
+     },
+     {
+      "Int32": -1
+     }
+    ]
+   }
+  },
+  {
+   "after_ms": 700,
+   "call": {
+    "service": "org.freedesktop.Notifications",
+    "path": "/org/freedesktop/Notifications",
+    "interface": "org.freedesktop.Notifications",
+    "method": "Notify",
+    "sender": ":1.100",
+    "args": [
+     {
+      "Str": "mail"
+     },
+     {
+      "UInt32": 0
+     },
+     {
+      "Str": ""
+     },
+     {
+      "Str": "Ann Lee"
+     },
+     {
+      "Str": "Fourth message"
+     },
+     {
+      "Array": [
+       "s",
+       [
+        {
+         "Str": "default"
+        },
+        {
+         "Str": "Open"
+        }
+       ]
+      ]
+     },
+     {
+      "Dict": [
+       "s",
+       "v",
+       []
+      ]
+     },
+     {
+      "Int32": -1
+     }
+    ]
+   }
+  }
+ ]
+}

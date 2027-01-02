@@ -1,0 +1,31 @@
+--- The programs of the launcher: the installed programs that match the query, by name and generic name, with their icon.
+--- A program that was used lifts among the ones that match about as well (`rank.kl`).
+
+import "kachel/apps"
+import "kachel/icons"
+import "std/array"
+import "std/fuzzy"
+import "parts"
+import "theme"
+
+--- The file of the icon of a program at the size of the row, or "" when the theme has none.
+fn program_icon(name: string): string
+  match icons.find(name, int(float(theme.sizes.icon)), parts.icon_scale)
+    Some(path) => path
+    None => ""
+  end
+end
+
+--- The entry of a program with its matched characters of the name.
+fn program_hit(a: apps.App, marks: [int], score: int): Hit
+  let (title, shown) = fit(a.name, marks, title_chars)
+  let generic = if a.generic_name == "" then a.comment else a.generic_name end
+  let (note, _) = fit(generic, [], note_chars)
+  {target = Program(a.id), title = title, note = note, icon = program_icon(a.icon), sign = "", marks = shown, score = score}
+end
+
+--- The programs that match `query`, best first. The name and the generic name are searched.
+pub fn programs_results(query: string, ctx: Ctx): [Hit]
+  let found = fuzzy.search(apps.list(), query, fn(a)[a.name, a.generic_name] end)
+  array.map(found, fn(m) program_hit(m.item, m.positions[0], m.score + lift(points_of(ctx.uses, m.item.id, ctx.now))) end)
+end

@@ -1,0 +1,70 @@
+# The buttons open the windows in turn: window-1 (notes) to window-8 (popwin), in this order.
+open_notes: inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/0
+open_plain: inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/1
+open_small: inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/2
+open_grown: inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/3
+open_fit: inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/4
+open_refuse: inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/5
+open_input: inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/6
+open_popwin: inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/7
+opened: inspect --socket {socket} --json tree
+# The title comes from the state: `rename` changes it, and the window keeps its name and its size.
+rename: inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/10
+renamed: inspect --socket {socket} --json tree
+# Escape: nothing handles it in the notes window, so nothing is dismissed and the window stays.
+esc_notes: inspect --socket {socket} --json key surface=window-1 key=Escape
+notes_kept: inspect --socket {socket} --json tree
+# A close asks the window: its `on_close` closes it (the program stops rendering it). The other windows stay.
+close_notes: inspect --socket {socket} --json window surface=window-1 action=close
+notes_closed: inspect --socket {socket} --json tree
+# A refusing window: its `on_close` counts, and the window stays. The next close asks again.
+close_refuse: inspect --socket {socket} --json window surface=window-6 action=close
+refuse_once: inspect --socket {socket} --json tree
+close_refuse_again: inspect --socket {socket} --json window surface=window-6 action=close
+refuse_twice: inspect --socket {socket} --json tree
+# Resize to larger: the `grow` child of window-4 fills the new size.
+resize_grow: inspect --socket {socket} --json window surface=window-4 action=resize width=400 height=300
+grown: inspect --socket {socket} --json tree
+# Resize to smaller than the content (200 x 100) and than `min_width` (100): the size is the new one.
+resize_fit: inspect --socket {socket} --json window surface=window-5 action=resize width=50 height=40
+fitted: inspect --socket {socket} --json tree
+# A state change after a resize keeps the size.
+click_fit: inspect --socket {socket} click surface=window-5 node=0/0
+fit_clicked: inspect --socket {socket} --json tree
+# A click in input_box: the window's child gets it, and its `on_click` runs.
+click_input: inspect --socket {socket} click surface=window-7 node=0/0
+# Keys: Enter is handled by the window's `on_key`; Escape reaches it too, but is not handled.
+key_enter: inspect --socket {socket} --json key surface=window-7 key=Enter
+key_escape: inspect --socket {socket} --json key surface=window-7 key=Escape
+# A move over the window: its `on_hover` runs with true.
+hover_in: inspect --socket {socket} pointer surface=window-7 x=10 y=10 action=move
+hovered: inspect --socket {socket} --json tree
+# A drag from 10,10 to 10,30 (20 px): the window's `on_drag` gets the start and the end, and no click.
+drag_at: inspect --socket {socket} pointer surface=window-7 x=10 y=10 action=move
+drag_down: inspect --socket {socket} pointer surface=window-7 action=down
+drag_move: inspect --socket {socket} pointer surface=window-7 x=10 y=30 action=move
+drag_up: inspect --socket {socket} pointer surface=window-7 x=10 y=30 action=up
+dragged: inspect --socket {socket} --json tree
+# A popup in a window: the anchor's click opens it below the anchor (it is popup-1).
+click_pop: inspect --socket {socket} click surface=window-8 node=0/0
+popped: inspect --socket {socket} --json tree
+# Escape dismisses the popup, and the window stays.
+esc_pop: inspect --socket {socket} --json key surface=popup-1 key=Escape
+popup_gone: inspect --socket {socket} --json tree
+# A click outside a grabbing popup of a window dismisses it and is consumed: `other` does not run.
+click_pop2: inspect --socket {socket} click surface=window-8 node=0/0
+popped_again: inspect --socket {socket} --json tree
+click_other: inspect --socket {socket} click surface=window-8 node=0/0/2
+other_dismissed: inspect --socket {socket} --json tree
+# A click in a window dismisses a grabbing popup of the bar, and is consumed too.
+click_menu: inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/8/0
+menu_open: inspect --socket {socket} --json tree
+click_in_window: inspect --socket {socket} click surface=window-8 node=0/0/2
+menu_dismissed: inspect --socket {socket} --json tree
+# Refused before anything is done: a window on the bar, a size of 0, and an unknown action.
+! inspect --socket {socket} window surface=bar-HEADLESS-1 action=close
+! inspect --socket {socket} window surface=window-4 action=resize width=0 height=10
+! inspect --socket {socket} window surface=window-4 action=wiggle
+# The input window closes with its `on_close`.
+close_input: inspect --socket {socket} --json window surface=window-7 action=close
+input_closed: inspect --socket {socket} --json tree

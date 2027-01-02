@@ -1,0 +1,2 @@
+panic[E0511]: `time.now` needs a positive interval, found 0ms
+  at main (main.kl:5:21)

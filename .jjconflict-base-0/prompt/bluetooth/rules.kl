@@ -1,0 +1,101 @@
+--- The pure rules of the Bluetooth part: the words of the tile, of the bar and of the rows, the battery's warning and
+--- the choice of the row that a key presses. No service is read here; the surfaces use these rules, and each rule has a
+--- `test` beside it.
+
+import "std/math"
+import "std/option"
+
+--- The words of a device's battery: its percent, or "" while BlueZ gives none.
+pub fn battery_text(b: Option[int]): string
+  match b
+    Some(p) => "{p} %"
+    None => ""
+  end
+end
+
+--- Whether a device's battery is low: below 15 per cent, which the row shows in the warning colour.
+pub fn battery_low(b: Option[int]): bool
+  match b
+    Some(p) => p < 15
+    None => false
+  end
+end
+
+--- The note of a row: its kind, then its battery after " · " when it is known.
+pub fn note_of(kind: string, b: Option[int]): string
+  let text = battery_text(b)
+  if text == "" then kind else "{kind} · {text}" end
+end
+
+--- The name of a device for the rows and the questions: its name, or its address when BlueZ gives it no name (an empty row would
+--- show nothing).
+pub fn label_of(name: string, address: string): string
+  if name == "" then address else name end
+end
+
+--- The words of the tile's state: "off" while the adapter is off, the name of the one connected device, "2 devices" for
+--- more, and "no device" for none.
+pub fn tile_words(on: bool, names: [string]): string
+  if not on then
+    "off"
+  else
+    if len(names) == 0 then "no device" else if len(names) == 1 then names[0] else "{len(names)} devices" end end
+  end
+end
+
+--- Whether the bar shows the Bluetooth module: an adapter that is on. Without one, or while it is off, it is left out.
+pub fn shown_in_bar(adapters: int, on: bool): bool
+  adapters > 0 and on
+end
+
+--- Whether the module in the bar is dim: while no device is connected, its sign is the dim colour.
+pub fn bar_dim(connected: int): bool
+  connected == 0
+end
+
+--- The row that the keys go to: the focus 0 is the switch, 1 and up are the devices in their order. `focus` is kept
+--- inside the count of rows (the switch and the devices).
+pub fn focus_row(focus: int, devices: int): int
+  math.clamp(focus, 0, devices)
+end
+
+test "a battery is its percent, and a low one is below 15 per cent"
+  assert(battery_text(Some(80)) == "80 %")
+  assert(battery_text(None) == "")
+  assert(battery_low(Some(14)))
+  assert(not battery_low(Some(15)))
+  assert(not battery_low(None))
+end
+
+test "a row's note is its kind, with the battery after a dot when it is known"
+  assert(note_of("headset", Some(80)) == "headset · 80 %")
+  assert(note_of("keyboard", None) == "keyboard")
+end
+
+test "the tile says off, the one device's name, the count of several, and none"
+  assert(tile_words(false, ["Keyboard"]) == "off")
+  assert(tile_words(true, []) == "no device")
+  assert(tile_words(true, ["Keyboard"]) == "Keyboard")
+  assert(tile_words(true, ["Keyboard", "Headset"]) == "2 devices")
+end
+
+test "a device without a name is named by its address"
+  assert(label_of("Keyboard", "00:11") == "Keyboard")
+  assert(label_of("", "DE:AD:BE:EF:00:01") == "DE:AD:BE:EF:00:01")
+end
+
+test "the bar shows the module of an adapter that is on, and is dim while nothing is connected"
+  assert(shown_in_bar(1, true))
+  assert(not shown_in_bar(0, true))
+  assert(not shown_in_bar(1, false))
+  assert(bar_dim(0))
+  assert(not bar_dim(1))
+end
+
+test "the focus goes to the switch at 0, and to a device by its place after it, kept inside the rows"
+  assert(focus_row(0, 2) == 0)
+  assert(focus_row(2, 2) == 2)
+  assert(focus_row(5, 2) == 2)
+  assert(focus_row(-1, 2) == 0)
+  assert(focus_row(3, 0) == 0)
+end

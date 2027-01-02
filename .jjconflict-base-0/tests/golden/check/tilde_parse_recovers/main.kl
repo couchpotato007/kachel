@@ -1,0 +1,7 @@
+component Bar()
+  Box { width = 10px ~ ) }
+end
+
+component Baz()
+  Box { width = 1px ) }
+end

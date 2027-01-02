@@ -1,0 +1,5 @@
+$ advance 300ms
+advanced 300
+$ settle
+error[E0032]: the animations did not settle within 60 s
+exit 1

@@ -1,0 +1,11 @@
+# The remembered picture `gone.webp` is not on the disk: the colors of the memory stay (light Material), the layer is
+# there but its picture is failed, and the problem names the file. The shell warns on stderr (`stderr`).
+step:start_state . state.source = "Material"
+step:start_state . state.dark = false
+step:start_wallpaper . state.layers = [{"number":1,"path":"~/Pictures/Wallpapers/gone.webp"}]
+step:start_wallpaper . state.shown = 1
+step:start_wallpaper . state.problem = "gone.webp cannot be used: the file is missing"
+step:start_tree #clock computed.color = "#191c20ff"
+step:start_bg . surfaces.background-DP-1.root.children[0].children[0].id = "wallpaper-1"
+step:start_bg . surfaces.background-DP-1.root.children[0].children[0].props.paint[0].Image.state = "failed"
+step:settle_bg . surfaces.background-DP-1.root.children[0].children[0].props.paint[0].Image.state = "failed"

@@ -1,0 +1,40 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/kachel-diag",
+    "crates/kachel-syntax",
+    "crates/kachel-sema",
+    "crates/kachel-ir",
+    "crates/kachel-std",
+    "crates/kachel-cli",
+    "crates/kachel-render",
+    "crates/kachel-ui",
+    "crates/kachel-wayland",
+    "crates/kachel-jit",
+    "crates/kachel-rt",
+    "crates/kachel-shader",
+    "crates/kachel-image",
+    "crates/kachel-font",
+    "crates/kachel-cover",
+    "crates/kachel-http",
+    "crates/kachel-lock",
+    "crates/kachel-lock-test",
+]
+
+[workspace.dependencies]
+indexmap = "2"
+regex = "1"
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+chrono-tz = "0.10"
+
+# Tests run the debug binary hundreds of times: the dependencies (Cranelift, wgpu, taffy, cosmic-text) are optimized, the
+# workspace crates lightly (the interpreter, the JIT's front end and the pixel loops are most of the suite's time; debug
+# assertions and overflow checks stay on). Line tables only keep the binaries small and the links fast.
+[profile.dev]
+opt-level = 1
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2
+debug-assertions = false
+overflow-checks = false

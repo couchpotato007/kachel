@@ -1,0 +1,13 @@
+# Review point 6: a switch from Cafe (connected) to Home (saved) while connected: one ActivateConnection, for Home, and the device
+# goes 110 (deactivating), 30 with reason 60 (the old one ends), 40, 100 (the new one). No problem text: 30 with reason 60 is no failure.
+ready: inspect --socket {socket} --json wait
+open: inspect --socket {socket} click surface=bar-DP-1 node=#network-button
+a_open: inspect --socket {socket} clock.advance by=300
+open_tree: inspect --socket {socket} --json tree surface=panel-1
+before_log: inspect --socket {socket} --json fake.log service=dbus match=ActivateConnection
+click_home: inspect --socket {socket} click surface=panel-1 node=#network-row-Home
+a_click: inspect --socket {socket} clock.advance by=800
+mid_tree: inspect --socket {socket} --json tree surface=panel-1
+a_done: inspect --socket {socket} clock.advance by=1800
+done_tree: inspect --socket {socket} --json tree surface=panel-1
+after_log: inspect --socket {socket} --json fake.log service=dbus match=ActivateConnection

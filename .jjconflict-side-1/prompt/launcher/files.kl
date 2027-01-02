@@ -1,0 +1,133 @@
+--- The files of the launcher: the files and folders under the home directory whose name has the text that is typed after
+--- `/`. The search is `find` as a started process; it is read 150 ms after the last key, so that a fast typist starts one
+--- search, and a search that is still running ends when the text changes. Hidden entries, `node_modules`, `target` and
+--- `.git` are not searched into. At most 50 results are listed, and Enter opens the chosen one (`xdg-open`, in the launcher).
+
+import "std/array"
+import "std/fs"
+import "std/proc"
+import "std/str"
+import "std/time"
+import "theme"
+
+--- How many results are listed, and how long after the last key the search starts.
+pub let limit = 50
+pub let wait = theme.file_search_wait
+
+--- The text that was typed last, as the whole field, and the text that the search looks for: the text after `/`, or
+--- none when the field is not in the files.
+pub state typed_query: string = ""
+pub state searched: string = ""
+
+--- The result of the search for `searched`: pending while `find` runs, then its output. A source: it is read only while the
+--- launcher shows its rows, so no process runs while it is closed.
+pub derived file_search: Async[Result[proc.Output, string]] = proc.run(find_argv(searched), proc.defaults)
+
+--- The text without the characters that `find` reads as a pattern; the search is a plain name with the text inside it.
+pub fn plain(text: string): string
+  str.replace(str.replace(str.replace(str.replace(str.replace(text, "*", ""), "?", ""), "[", ""), "]", ""), "\\", "")
+end
+
+--- The argv of `find` for a text: it lists the paths under the home directory whose name has the text in any case, and
+--- does not go into hidden entries, `node_modules`, `target` or `.git`. Nothing is searched for an empty text.
+pub fn find_argv(text: string): [string]
+  let q = plain(text)
+  if q == "" then
+    []
+  else
+    ["find", fs.home_dir(), "(", "-name", ".*", "-o", "-name", "node_modules", "-o", "-name", "target", "-o", "-name", ".git",
+      ")", "-prune", "-o", "-iname", "*{q}*", "-print"]
+  end
+end
+
+--- Asks for a search, as the field has changed: the text is searched when it is still the text after the wait.
+pub fn ask_files(query: string)
+  typed_query = query
+  time.after(wait, fn()
+    if typed_query == query then
+      searched = searched_of(query)
+    end
+  end)
+end
+
+--- The text that a field holds after `/`, or "" when it holds another kind of text.
+fn searched_of(query: string): string
+  let s = split(query)
+  if s.prefix == "/" then s.text else "" end
+end
+
+--- The text of a name that is cut to `n` characters from its end: the end of a folder is what tells it apart.
+fn tail(text: string, n: int): string
+  let len_text = str.len(text)
+  if len_text <= n then text else "…" .. str.slice(text, len_text - n + 1, len_text) end
+end
+
+--- The home directory written with `~` where it starts a path; another path stays as it is.
+fn tilde(path: string, home: string): string
+  if str.starts_with(path, home) then "~" .. str.slice(path, str.len(home), str.len(path)) else path end
+end
+
+--- The entry of a path that `find` printed: the name as title, the folder with `~` as note, and the path that opens.
+pub fn hit_of(path: string, home: string): Hit
+  let parts = str.split(path, "/")
+  let name = if len(parts) > 0 then parts[len(parts) - 1] else path end
+  let folder = str.join(array.take(parts, len(parts) - 1), "/")
+  let (title, _) = fit(name, [], title_chars)
+  {target = Open(path), title = title, note = tail(tilde(folder, home), note_chars), icon = "", sign = "/", marks = [],
+    score = 0}
+end
+
+--- The entries of the output of `find`, in its order, at most `limit`.
+pub fn hits_of(stdout: string, home: string): [Hit]
+  array.map(array.take(array.filter(str.lines(stdout), fn(l) l != "" end), limit), fn(p) hit_of(p, home) end)
+end
+
+--- The entries for the current name only; results of a previous query stay hidden while the next one is waiting.
+fn results_for(s: Split, searched: string, search: Async[Result[proc.Output, string]]): [Hit]
+  if not wants_files(s) or searched != s.text then
+    []
+  else
+    match search
+      Done(Ok(out)) => hits_of(out.stdout, fs.home_dir())
+      _ => []
+    end
+  end
+end
+
+--- The entries of the files for the field: none when the field is not in the files, and none until the search ends.
+pub fn files_results(s: Split): [Hit]
+  results_for(s, searched, file_search)
+end
+
+test "the pattern of a search has no characters that find reads as a glob"
+  assert(plain("a*b?c[d]e\\f") == "abcdef")
+  assert(find_argv("") == [])
+end
+
+test "the argv of a search looks under home for the name, and does not go into hidden folders"
+  let argv = find_argv("note")
+  assert(len(argv) > 0 and argv[0] == "find")
+  assert(array.contains(argv, "-iname") and array.contains(argv, "*note*"))
+  assert(array.contains(argv, ".*") and array.contains(argv, "node_modules"))
+end
+
+test "a path that find printed is a title, a note with the home folder as ~, and the path that opens"
+  let h = hit_of("/home/me/docs/notes.txt", "/home/me")
+  assert(h.title == "notes.txt" and h.note == "~/docs" and h.sign == "/")
+  assert(h.target == Open("/home/me/docs/notes.txt"))
+  let top = hit_of("/home/me/a.txt", "/home/me")
+  assert(top.note == "~")
+end
+
+test "a previous search does not show results while the new file name is waiting"
+  let previous: proc.Output = {stdout = "/home/user/Documents/notes.txt", stderr = "", status = 0}
+  assert(len(results_for(split("/other"), "notes", Done(Ok(previous)))) == 0)
+end
+
+test "a long folder is cut at its start, so its end shows, and at most 50 results are listed"
+  let h = hit_of("/home/me/a/very/long/folder/name/that/goes/on/and/on/file.txt", "/home/me")
+  assert(str.starts_with(h.note, "…") and str.len(h.note) == note_chars)
+  let many = str.join(array.repeat("/home/me/x.txt", 60), "\n")
+  assert(len(hits_of(many, "/home/me")) == 50)
+  assert(len(hits_of("", "/home/me")) == 0)
+end

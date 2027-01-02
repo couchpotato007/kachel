@@ -1,0 +1,60 @@
+{
+ "covers": {
+  "https://covers.example.invalid/song.png": "media-cover.png",
+  "https://covers.example.invalid/broken.png": {"fail": "too large"}
+ },
+ "services": {
+  "org.mpris.MediaPlayer2.spotify": {"bus": "session", "objects": {"/org/mpris/MediaPlayer2": {
+   "org.mpris.MediaPlayer2": {"properties": {"Identity": {"Str": "Spotify"}, "CanQuit": {"Bool": true}}},
+   "org.mpris.MediaPlayer2.Player": {
+    "properties": {
+     "PlaybackStatus": {"Str": "Playing"}, "CanGoNext": {"Bool": true}, "CanGoPrevious": {"Bool": true},
+     "CanPlay": {"Bool": true}, "CanPause": {"Bool": true}, "CanSeek": {"Bool": true}, "CanControl": {"Bool": true},
+     "Position": {"Int64": 42000000},
+     "Metadata": {"Dict": ["s", "v", [
+      [{"Str": "xesam:title"}, {"Variant": {"Str": "Song"}}],
+      [{"Str": "xesam:artist"}, {"Variant": {"Array": ["s", [{"Str": "Band"}]]}}],
+      [{"Str": "xesam:album"}, {"Variant": {"Str": "Record"}}],
+      [{"Str": "mpris:length"}, {"Variant": {"Int64": 200000000}}],
+      [{"Str": "mpris:trackid"}, {"Variant": {"Path": "/track/1"}}],
+      [{"Str": "mpris:artUrl"}, {"Variant": {"Str": "https://covers.example.invalid/song.png"}}]
+     ]]}
+    },
+    "methods": {"PlayPause": {"answer": []}, "Play": {"answer": []}, "Pause": {"answer": []}, "Next": {"answer": []},
+                "Previous": {"answer": []}, "Seek": {"answer": []}, "SetPosition": {"answer": []}}
+   }
+  }}},
+  "org.mpris.MediaPlayer2.mpv": {"bus": "session", "objects": {"/org/mpris/MediaPlayer2": {
+   "org.mpris.MediaPlayer2": {"properties": {"Identity": {"Str": "mpv"}, "CanQuit": {"Bool": true}}},
+   "org.mpris.MediaPlayer2.Player": {
+    "properties": {
+     "PlaybackStatus": {"Str": "Paused"}, "CanGoNext": {"Bool": false}, "CanGoPrevious": {"Bool": false},
+     "CanPlay": {"Bool": true}, "CanPause": {"Bool": true}, "CanSeek": {"Bool": false}, "CanControl": {"Bool": true},
+     "Position": {"Int64": 0},
+     "Metadata": {"Dict": ["s", "v", [
+      [{"Str": "xesam:title"}, {"Variant": {"Str": "A very long title of a video that goes on and on past the end of the bar and the panel"}}],
+      [{"Str": "mpris:trackid"}, {"Variant": {"Path": "/track/2"}}],
+      [{"Str": "mpris:artUrl"}, {"Variant": {"Str": "https://covers.example.invalid/broken.png"}}]
+     ]]}
+    },
+    "methods": {"PlayPause": {"answer": []}, "Play": {"answer": []}, "Pause": {"answer": []}, "Next": {"answer": []},
+                "Previous": {"answer": []}, "Seek": {"answer": []}, "SetPosition": {"answer": []}}
+   }
+  }}},
+  "org.mpris.MediaPlayer2.radio": {"bus": "session", "objects": {"/org/mpris/MediaPlayer2": {
+   "org.mpris.MediaPlayer2": {"properties": {"Identity": {"Str": "radio"}, "CanQuit": {"Bool": true}}},
+   "org.mpris.MediaPlayer2.Player": {
+    "properties": {
+     "PlaybackStatus": {"Str": "Stopped"}, "CanGoNext": {"Bool": false}, "CanGoPrevious": {"Bool": false},
+     "CanPlay": {"Bool": true}, "CanPause": {"Bool": false}, "CanSeek": {"Bool": false}, "CanControl": {"Bool": true},
+     "Position": {"Int64": 0}, "Metadata": {"Dict": ["s", "v", []]}
+    },
+    "methods": {"PlayPause": {"answer": []}, "Play": {"answer": []}, "Pause": {"answer": []}, "Next": {"answer": []},
+                "Previous": {"answer": []}, "Seek": {"answer": []}, "SetPosition": {"answer": []}}
+   }
+  }}}
+ },
+ "events": [
+  {"after_ms": 20000, "stop": "org.mpris.MediaPlayer2.spotify"}
+ ]
+}

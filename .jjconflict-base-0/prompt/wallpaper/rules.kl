@@ -1,0 +1,183 @@
+--- The rules of the wallpaper, without state and without a surface: which picture a monitor shows, which files are
+--- pictures, how the cursor of the grid moves, and how a choice changes the settings. `wallpaper` keeps the state and draws.
+
+import "std/array"
+import "std/math"
+import "std/option"
+import "std/str"
+
+--- A choice of a picture for one monitor, by the monitor's name.
+pub type Pick = {output: string, path: string}
+
+--- The picture that `output` shows: its own choice, else the choice for all monitors, else "" for the plain ground.
+pub fn picture_of(picks: [Pick], all: string, output: string): string
+  match array.find(picks, fn(p) p.output == output end)
+    Some(p) => p.path
+    None => all
+  end
+end
+
+--- Whether a file name is a picture, by its ending. The format is read from the file's content when it is shown.
+pub fn is_picture(name: string): bool
+  let n = str.lower(name)
+  array.any(["png", "jpg", "jpeg", "webp", "svg"], fn(ext) str.ends_with(n, "." .. ext) end)
+end
+
+--- The path of a file `name` in the folder `dir`, with one slash between them.
+pub fn join(dir: string, name: string): string
+  if str.ends_with(dir, "/") then dir .. name else dir .. "/" .. name end
+end
+
+--- Whether a picture shows all of itself inside its box (`fit`), not cut at the edges. `fill` covers the box with it, cut at
+--- the edges and centred. The fit is named here and turned into the `fit` of `Image` where the picture is drawn.
+pub fn is_fit(name: string): bool
+  name == "fit"
+end
+
+--- The fit after a press of Left or Right: the two fits take turns.
+pub fn fit_step(name: string): string
+  if name == "fit" then "fill" else "fit" end
+end
+
+--- The cell that a key moves the cursor of a grid to: `dx` cells to the side and `dy` rows down, in a grid of `n` cells
+--- that has `cols` cells in a row. The cursor stays in the grid.
+pub fn move(at: int, n: int, cols: int, dx: int, dy: int): int
+  if n == 0 then 0 else math.clamp(at + dy * cols + dx, 0, n - 1) end
+end
+
+--- The names that contain the text of a search, whatever the case of either. An empty search holds all of them.
+pub fn matching(names: [string], query: string): [string]
+  let q = str.lower(query)
+  array.filter(names, fn(n) str.contains(str.lower(n), q) end)
+end
+
+--- The scope after `scope` when it moves by `by`: `all` for all monitors, then the monitors by name. It stays at the ends.
+pub fn scope_step(scope: string, outputs: [string], by: int): string
+  let scopes = array.concat(["all"], outputs)
+  let i = option.unwrap_or(array.index_of(scopes, scope), 0)
+  scopes[math.clamp(i + by, 0, len(scopes) - 1)]
+end
+
+--- The name of a scope in words: `all monitors`, or the monitor's name.
+pub fn scope_name(scope: string): string
+  if scope == "all" then "all monitors" else scope end
+end
+
+--- The settings after a choice of `path` for `scope`: the choice for all monitors, or the monitor's own, which replaces
+--- its earlier one. The choice of all monitors is kept as it is for the monitors that have their own.
+pub fn choose(picks: [Pick], all: string, scope: string, path: string): {all: string, picks: [Pick]}
+  if scope == "all" then
+    {all = path, picks = picks}
+  else
+    {all = all, picks = array.concat(array.filter(picks, fn(p) p.output != scope end), [{output = scope, path = path}])}
+  end
+end
+
+--- The settings after `r` on `scope`: the choice of all monitors is taken away, or the monitor's own, so that the choice
+--- for all shows again.
+pub fn forget(picks: [Pick], all: string, scope: string): {all: string, picks: [Pick]}
+  if scope == "all" then
+    {all = "", picks = picks}
+  else
+    {all = all, picks = array.filter(picks, fn(p) p.output != scope end)}
+  end
+end
+
+test "a monitor shows its own choice, else the choice for all, else nothing"
+  let picks = [{output = "DP-1", path = "/a.png"}]
+  assert(picture_of(picks, "/all.png", "DP-1") == "/a.png")
+  assert(picture_of(picks, "/all.png", "DP-2") == "/all.png")
+  assert(picture_of([], "", "DP-2") == "")
+end
+
+test "the files that are pictures are found by their ending, in any case"
+  assert(is_picture("a.png"))
+  assert(is_picture("B.JPG"))
+  assert(is_picture("c.jpeg") and is_picture("d.webp") and is_picture("e.svg"))
+  assert(not is_picture("notes.txt"))
+  assert(not is_picture("png"))
+end
+
+test "a path joins the folder and the name with one slash"
+  assert(join("/home/u/Pictures", "a.png") == "/home/u/Pictures/a.png")
+  assert(join("/home/u/Pictures/", "a.png") == "/home/u/Pictures/a.png")
+end
+
+test "the cursor of the grid moves by cells and rows and stays in the grid"
+  assert(move(0, 7, 3, 1, 0) == 1)
+  assert(move(0, 7, 3, 0, 1) == 3)
+  assert(move(4, 7, 3, 0, -1) == 1)
+  assert(move(0, 7, 3, -1, 0) == 0)
+  assert(move(6, 7, 3, 0, 1) == 6)
+  assert(move(1, 7, 3, 9, 9) == 6)
+  assert(move(3, 0, 3, 1, 0) == 0)
+end
+
+test "the search finds the names that contain its text, in any case"
+  assert(matching(["Dunes.png", "night.jpg", "sea.png"], "NI") == ["night.jpg"])
+  assert(matching(["a.png", "b.png"], "") == ["a.png", "b.png"])
+  assert(matching(["a.png"], "zzz") == [])
+end
+
+test "the scope takes turns from all monitors through the monitors, and stays at the ends"
+  assert(scope_step("all", ["DP-1", "DP-2"], 1) == "DP-1")
+  assert(scope_step("DP-1", ["DP-1", "DP-2"], 1) == "DP-2")
+  assert(scope_step("DP-2", ["DP-1", "DP-2"], 1) == "DP-2")
+  assert(scope_step("DP-1", ["DP-1", "DP-2"], -1) == "all")
+  assert(scope_step("all", [], -1) == "all")
+end
+
+test "a choice for all monitors, or for one, and r takes it away again"
+  let picks = [{output = "DP-1", path = "/a.png"}]
+  let c = choose(picks, "/all.png", "DP-2", "/b.png")
+  assert(c.all == "/all.png")
+  assert(len(c.picks) == 2)
+  assert(picture_of(c.picks, c.all, "DP-2") == "/b.png")
+  assert(picture_of(choose(picks, "", "all", "/x.png").picks, "/x.png", "DP-3") == "/x.png")
+  let f = forget(c.picks, c.all, "DP-2")
+  assert(picture_of(f.picks, f.all, "DP-2") == "/all.png")
+  assert(forget(c.picks, c.all, "all").all == "")
+end
+
+--- The choice of `scope` itself, as the user made it: `all` holds the choice for all monitors, a monitor its own (or "").
+pub fn own_of(picks: [Pick], all: string, scope: string): string
+  if scope == "all" then
+    all
+  else
+    match array.find(picks, fn(p) p.output == scope end)
+      Some(p) => p.path
+      None => ""
+    end
+  end
+end
+
+--- The last part of a path: the name of the file.
+pub fn file_name(path: string): string
+  option.unwrap_or(array.last(str.split(path, "/")), path)
+end
+
+--- The picture after `current` in the list `paths`, and the first one when `current` is not in it (or is the last). "" when
+--- the list is empty.
+pub fn next_of(paths: [string], current: string): string
+  match array.index_of(paths, current)
+    Some(i) => paths[(i + 1) % len(paths)]
+    None => option.unwrap_or(array.first(paths), "")
+  end
+end
+
+test "the choice of the scope itself, and the name of a file"
+  let picks = [{output = "DP-1", path = "/a.png"}]
+  assert(own_of(picks, "/all.png", "all") == "/all.png")
+  assert(own_of(picks, "/all.png", "DP-1") == "/a.png")
+  assert(own_of(picks, "/all.png", "DP-2") == "")
+  assert(file_name("/home/u/Pictures/sea.png") == "sea.png")
+  assert(file_name("sea.png") == "sea.png")
+end
+
+test "the next picture wraps round, and a list of none has none"
+  let paths = ["/a.png", "/b.png", "/c.png"]
+  assert(next_of(paths, "/a.png") == "/b.png")
+  assert(next_of(paths, "/c.png") == "/a.png")
+  assert(next_of(paths, "/x.png") == "/a.png")
+  assert(next_of([], "/x.png") == "")
+end

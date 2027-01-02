@@ -1,0 +1,4 @@
+# The clock runs to its end; then the fake log is read as JSON, and last the output of the shell, its dumps as entries.
+advance: advance 4s
+log: inspect --socket {socket} --json fake.log service=dbus
+shell_logs: inspect --socket {socket} --json logs

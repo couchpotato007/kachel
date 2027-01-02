@@ -1,0 +1,1 @@
+../rename_project/main.kl:22:15: error[E0038]: cannot rename the record field `width`: a record type has no single definition, so its uses are not known

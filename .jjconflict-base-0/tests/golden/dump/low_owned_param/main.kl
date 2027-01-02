@@ -1,0 +1,7 @@
+fn keep(s: string): string
+  s
+end
+
+pub fn main()
+  print(keep("x"))
+end

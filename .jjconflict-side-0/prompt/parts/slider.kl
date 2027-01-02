@@ -1,0 +1,139 @@
+--- A slider from 0 to 1: a drag sets the pointer's place over its width, the wheel moves it by a step, the arrows move it too, and Home and End go to its
+--- ends. `relative` makes a drag add the pointer's way to the value at its start. A click only calls `on_pick`.
+
+import "std/math"
+import "theme"
+
+--- The size of one step of a key or of a wheel notch.
+pub let slider_step = 0.05
+
+--- A value clamped to 0 to 1.
+pub fn clamp01(v: float): float
+  math.clamp(v, 0.0, 1.0)
+end
+
+--- The value at `x` on a track of `width`: 0 at its left end, 1 at its right end.
+pub fn value_at(x: float, width: float): float
+  clamp01(x / width)
+end
+
+--- The value that a key sets, or None: the arrows move by a step, Home and End go to the ends.
+pub fn key_value(name: string, value: float): Option[float]
+  match name
+    "Right" => Some(clamp01(value + slider_step))
+    "Up" => Some(clamp01(value + slider_step))
+    "Left" => Some(clamp01(value - slider_step))
+    "Down" => Some(clamp01(value - slider_step))
+    "Home" => Some(0.0)
+    "End" => Some(1.0)
+    _ => None
+  end
+end
+
+fn apply_key(name: string, value: float, on_change: fn(float) -> ()): bool
+  match key_value(name, value)
+    Some(v) => apply(v, on_change)
+    None => false
+  end
+end
+
+fn apply(v: float, on_change: fn(float) -> ()): bool
+  on_change(v)
+  true
+end
+
+--- `id` names the track for `find`; its knob gets `{id}-knob`. `value` is the level from 0 to 1, and `on_change(v)` is
+--- told each new level: by a drag, a wheel notch, an arrow or Home and End. `on_hold(Some(v))` is told the level a drag
+--- holds while the pointer is down, and `on_hold(None)` when it ends, so that the caller shows the held level and not
+--- a report of the service in between. `on_pick()` is told a press on the track. `relative` makes a drag add its way to
+--- the starting value instead of setting the pointer's place. `current` draws the ring of the focus when the caller keeps
+--- the focus itself (a panel does). `managed` leaves the keys to the caller: the slider passes them on.
+pub component Slider({id, value, on_change, on_hold = fn(h: Option[float]) end, on_pick = fn() end,
+  current = false, managed = false, relative = false, width = theme.sizes.slider_width})
+  state start = 0.0
+  Box {
+    id = id,
+    focusable = true,
+    width = width,
+    height = theme.sizes.knob,
+    radius = theme.sizes.knob_radius,
+    focused = { paint = [Border(theme.sizes.focus_line, theme.colors.accent)] },
+    paint = if current then [Border(theme.sizes.focus_line, theme.colors.accent)] else [] end,
+    on_key = fn(k) if managed then false else apply_key(k.name, value, on_change) end end,
+    on_wheel = fn(w)
+      on_change(clamp01(value + (if w.dy < 0px then slider_step else -slider_step end)))
+    end,
+    on_click = fn() on_pick() end,
+    on_drag = fn(d)
+      if d.phase == DragStart then start = value end
+      if d.phase == DragCancel then
+        on_hold(None)
+      else
+        let v = if relative then clamp01(start + float(d.dx) / float(width)) else value_at(float(d.x + d.dx), float(width)) end
+        on_change(v)
+        if d.phase == DragEnd then on_hold(None) else on_hold(Some(v)) end
+      end
+    end,
+    Box {
+      place = Middle,
+      width = width,
+      height = theme.sizes.track,
+      radius = theme.sizes.track_radius,
+      paint = [Fill(theme.colors.idle)] ~ theme.motions.colour,
+    },
+    Box {
+      place = MiddleLeft,
+      width = px(value * float(width - theme.sizes.knob) + float(theme.sizes.knob) / 2.0) ~ theme.motions.knob,
+      height = theme.sizes.track,
+      radius = theme.sizes.track_radius,
+      paint = [Fill(theme.colors.accent)] ~ theme.motions.colour,
+    },
+    Box {
+      id = "{id}-knob",
+      place = MiddleLeft,
+      translate_x = px(value * float(width - theme.sizes.knob)) ~ theme.motions.knob,
+      width = theme.sizes.knob,
+      height = theme.sizes.knob,
+      radius = theme.sizes.knob_radius,
+      paint = [
+        Shadow({y = theme.sizes.knob_shadow_y, blur = theme.sizes.knob_shadow_blur, color = theme.colors.shadow}),
+        Fill(theme.colors.text),
+      ] ~ theme.motions.colour,
+    },
+  }
+end
+
+local fn near(a: float, b: float): bool
+  math.fabs(a - b) < 0.000001
+end
+
+test "the value follows the pointer and stays between 0 and 1"
+  assert(near(value_at(110.0, 220.0), 0.5))
+  assert(value_at(-5.0, 220.0) == 0.0)
+  assert(value_at(400.0, 220.0) == 1.0)
+end
+
+test "the arrows step by one slider_step, and Home and End go to the ends"
+  match key_value("Right", 0.5)
+    Some(v) => assert(near(v, 0.5 + slider_step))
+    None => panic("Right sets a value")
+  end
+  match key_value("Left", 0.5)
+    Some(v) => assert(near(v, 0.5 - slider_step))
+    None => panic("Left sets a value")
+  end
+  assert(key_value("Home", 0.5) == Some(0.0))
+  assert(key_value("End", 0.5) == Some(1.0))
+  assert(key_value("a", 0.5) == None)
+end
+
+test "a step past an end stops at the end"
+  match key_value("Right", 1.0)
+    Some(v) => assert(v == 1.0)
+    None => panic("Right sets a value")
+  end
+  match key_value("Left", 0.0)
+    Some(v) => assert(v == 0.0)
+    None => panic("Left sets a value")
+  end
+end

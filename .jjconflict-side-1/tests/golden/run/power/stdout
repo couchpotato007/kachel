@@ -1,0 +1,59 @@
+available false
+battery none
+profiles []
+profile none
+on battery false
+can suspend false hibernate false restart false off false
+limited none
+available true
+battery 84 discharging left true
+profiles ["balanced", "power-saver"]
+profile balanced
+on battery true
+can suspend true hibernate true restart false off false
+pack BAT1 60 charging left true health - cycles - watts - limit none
+pack Laptop 84 discharging left true health 94 cycles 120 watts 12.5 limit on false 40-80
+pack Spare 10 discharging left true health - cycles - watts - limit on false 20-90
+peripheral Headset headset 40 waiting
+peripheral Mouse mouse 70 waiting
+peripheral kbd0 keyboard - waiting
+hold org.example.Player performance playing video
+limited none
+profile performance refused: power profile refused: no profile performance
+limit bat1 refused: charge limit refused: no charge limit on /org/freedesktop/UPower/devices/battery_BAT1
+limit nope refused: charge limit refused: no charge limit on /nope
+suspend refused: logind refused: try later
+hibernate not allowed: logind refused: not allowed
+restart ok
+power off timed out: logind refused: no answer
+profile balanced ok
+limit spare not allowed: charge limit refused: denied
+limit on ok
+limit off ok
+watched blockers 2
+blocker Editor: saving strict true pid 42 what ["sleep", "shutdown"]
+blocker Player: playing strict false pid 7 what ["idle"]
+can suspend false hibernate false restart false off false
+gone blockers 0
+pack BAT1 60 charging left true health - cycles - watts - limit none
+pack Laptop 84 discharging left true health 94 cycles 120 watts 12.5 limit on false 40-80
+pack Spare 10 discharging left true health - cycles - watts - limit on false 20-90
+peripheral Headset headset 40 waiting
+peripheral Mouse mouse 70 waiting
+peripheral Phone phone 66 waiting
+peripheral kbd0 keyboard - waiting
+suspend while gone missing: logind refused: no service `org.freedesktop.login1` on the system bus
+can suspend true hibernate true restart false off false
+pack BAT1 60 charging left true health - cycles - watts - limit none
+pack Laptop 84 discharging left true health 94 cycles 120 watts 12.5 limit on false 40-80
+pack Spare 10 discharging left true health - cycles - watts - limit on false 20-90
+peripheral Headset headset 40 waiting
+peripheral Mouse mouse 70 waiting
+peripheral Phone phone 66 waiting
+hold org.example.Player performance playing video
+limited lap detected
+back blockers 2
+blocker Editor: saving strict true pid 42 what ["sleep", "shutdown"]
+blocker Player: playing strict false pid 7 what ["idle"]
+suspend again refused: logind refused: try later
+stopped blockers 0

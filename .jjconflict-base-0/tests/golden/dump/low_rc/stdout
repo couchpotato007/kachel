@@ -1,0 +1,49 @@
+; instance main
+; params: none
+block : ()
+  let 0 =
+    string : string
+      text "ab"
+  call tail=false : ()
+    builtin print : fn(string) -> ()
+    call tail=false : string
+      instance 1 : fn(string, string) -> string
+      local 0 : string ; dup s0
+      local 0 : string ; move s0
+  let 1 =
+    string : string
+      text "x"
+  let 2 =
+    int 0 : int
+  while : ()
+    binary Lt : bool
+      local 2 : int ; borrow s2
+      int 3 : int
+    block : ()
+      call tail=false : ()
+        builtin print : fn(string) -> ()
+        local 1 : string ; dup s1
+      set 1 =
+        string : string
+          text ""
+          local 1 : string ; move s1
+          text "y"
+      set 2 =
+        binary Add : int
+          local 2 : int ; move s2
+          int 1 : int
+  call tail=true : () ; tail
+    builtin print : fn(string) -> ()
+    local 1 : string ; move s1
+; exit: drop s0, s1, s2
+
+; instance join
+; params: s0 owned, s1 owned
+block : string
+  string : string
+    text ""
+    local 0 : string ; move s0
+    text ""
+    local 1 : string ; move s1
+    text ""
+; exit: drop s0, s1

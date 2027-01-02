@@ -1,0 +1,5 @@
+advance: advance 200ms
+# The answer: the program does not use the package, so nothing was copied into the history.
+history: inspect --socket {socket} --json clipboard.history
+# The fake log is there, and nothing is in it.
+log: inspect --socket {socket} --json fake.log service=clipboard

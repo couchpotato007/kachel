@@ -1,0 +1,242 @@
+{
+ "services": {
+  "org.freedesktop.UPower.PowerProfiles": {
+   "bus": "system",
+   "objects": {
+    "/org/freedesktop/UPower/PowerProfiles": {
+     "org.freedesktop.UPower.PowerProfiles": {
+      "properties": {
+       "ActiveProfile": {
+        "Str": "balanced"
+       },
+       "Profiles": {
+        "Array": [
+         "a{sv}",
+         [
+          {
+           "Dict": [
+            "s",
+            "v",
+            [
+             [
+              {
+               "Str": "Profile"
+              },
+              {
+               "Variant": {
+                "Str": "power-saver"
+               }
+              }
+             ]
+            ]
+           ]
+          },
+          {
+           "Dict": [
+            "s",
+            "v",
+            [
+             [
+              {
+               "Str": "Profile"
+              },
+              {
+               "Variant": {
+                "Str": "balanced"
+               }
+              }
+             ]
+            ]
+           ]
+          },
+          {
+           "Dict": [
+            "s",
+            "v",
+            [
+             [
+              {
+               "Str": "Profile"
+              },
+              {
+               "Variant": {
+                "Str": "performance"
+               }
+              }
+             ]
+            ]
+           ]
+          }
+         ]
+        ]
+       }
+      }
+     },
+     "org.freedesktop.DBus.Properties": {
+      "methods": {
+       "Set": {
+        "answer": []
+       }
+      }
+     }
+    }
+   }
+  },
+  "org.freedesktop.NetworkManager": {
+   "bus": "system",
+   "objects": {
+    "/org/freedesktop/NetworkManager": {
+     "org.freedesktop.NetworkManager": {
+      "properties": {
+       "WirelessEnabled": {
+        "Bool": true
+       },
+       "Devices": {
+        "Array": [
+         "o",
+         [
+          {
+           "Path": "/org/freedesktop/NetworkManager/Devices/1"
+          }
+         ]
+        ]
+       },
+       "ActiveConnections": {
+        "Array": [
+         "o",
+         []
+        ]
+       },
+       "PrimaryConnection": {
+        "Path": "/"
+       },
+       "PrimaryConnectionType": {
+        "Str": ""
+       }
+      }
+     },
+     "org.freedesktop.DBus.Properties": {
+      "methods": {
+       "Set": {
+        "answer": []
+       }
+      }
+     }
+    },
+    "/org/freedesktop/NetworkManager/Devices/1": {
+     "org.freedesktop.NetworkManager.Device": {
+      "properties": {
+       "DeviceType": {
+        "UInt32": 2
+       },
+       "State": {
+        "UInt32": 30
+       }
+      }
+     },
+     "org.freedesktop.NetworkManager.Device.Wireless": {
+      "properties": {
+       "AccessPoints": {
+        "Array": [
+         "o",
+         []
+        ]
+       },
+       "ActiveAccessPoint": {
+        "Path": "/"
+       }
+      }
+     }
+    }
+   }
+  },
+  "org.freedesktop.login1": {
+    "bus": "system",
+    "objects": {
+     "/org/freedesktop/login1": {
+      "org.freedesktop.login1.Manager": {
+       "methods": {
+        "CanSuspend": {"answer": [{"Str": "yes"}]},
+        "CanHibernate": {"answer": [{"Str": "yes"}]},
+        "CanReboot": {"answer": [{"Str": "yes"}]},
+        "CanPowerOff": {"answer": [{"Str": "yes"}]},
+        "GetSession": {"answer": [{"Path": "/org/freedesktop/login1/session/_1"}]},
+        "Inhibit": {"answer": [{"Fd": 0}]}
+       }
+      }
+     }
+    }
+   },
+   "org.bluez": {
+   "bus": "system",
+   "objects": {
+    "/": {
+     "org.freedesktop.DBus.ObjectManager": {
+      "methods": {
+       "GetManagedObjects": {
+        "answer": [
+         {
+          "Dict": [
+           "o",
+           "a{sa{sv}}",
+           [
+            [
+             {
+              "Path": "/org/bluez/hci0"
+             },
+             {
+              "Dict": [
+               "s",
+               "a{sv}",
+               [
+                [
+                 {
+                  "Str": "org.bluez.Adapter1"
+                 },
+                 {
+                  "Dict": [
+                   "s",
+                   "v",
+                   []
+                  ]
+                 }
+                ]
+               ]
+              ]
+             }
+            ]
+           ]
+          ]
+         }
+        ]
+       }
+      }
+     }
+    },
+    "/org/bluez/hci0": {
+     "org.bluez.Adapter1": {
+      "properties": {
+       "Powered": {
+        "Bool": true
+       },
+       "Address": {
+        "Str": "00:11:22:33:44:55"
+       },
+       "Name": {
+        "Str": "laptop"
+       }
+      }
+     },
+     "org.freedesktop.DBus.Properties": {
+      "methods": {
+       "Set": {
+        "answer": []
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ "events": []
+}

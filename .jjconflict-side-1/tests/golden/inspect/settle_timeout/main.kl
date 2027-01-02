@@ -1,0 +1,19 @@
+import "kachel/shell"
+import "std/time"
+
+-- The tone flips at every tenth of a second, so each 200 ms transition is replaced before it ends: `settle` gives up (E0032).
+-- `%3f` is the milliseconds, `000` to `999`; the tenths of a second are its first digit.
+fn dark(t: string): bool
+  t == "000" or t == "200" or t == "400" or t == "600" or t == "800"
+end
+
+component Bar({output})
+  Text {
+    text = "flicker", padding = 8px,
+    paint = [Fill(if dark(time.format(time.now(100ms), "%3f")) then #333333 else #5e81ac end)] ~ Ease(200ms),
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {output = "HEADLESS-1"})
+end

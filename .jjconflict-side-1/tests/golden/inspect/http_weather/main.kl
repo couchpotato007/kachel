@@ -1,0 +1,62 @@
+import "kachel/shell"
+import "std/http"
+import "std/json"
+import "std/option"
+import "std/time"
+
+let url = "https://api.open-meteo.com/v1/forecast?latitude=52.52&longitude=13.41&current=temperature_2m"
+
+type Current = {current: {temperature_2m: float}}
+type Reading = {temp: float, at: Time}
+
+-- The last answer: its temperature and the time it came.
+state last: Option[Reading] = None
+
+fn minutes(from: Time, to: Time): int
+  int(float(time.between(from, to)) / 60000.0)
+end
+
+fn label(value: Option[Reading], now: Time): string
+  match value
+    None => "-"
+    Some(r) => shown(r, minutes(r.at, now))
+  end
+end
+
+fn shown(r: Reading, age: int): string
+  if age < 30 then "{r.temp} °C" else "{r.temp} °C, {age} min old" end
+end
+
+fn ask()
+  http.get(url, [], http.limits(), fn(r) answered(r) end)
+end
+
+fn answered(r: Result[http.Response, http.Problem])
+  match r
+    Ok(res) => take(res.body)
+    Err(_) => ()
+  end
+  time.after(1800s, fn() ask() end)
+end
+
+fn take(body: string)
+  let read: Result[Current, string] = json.decode(body)
+  match read
+    Ok(now) => remember(now.current.temperature_2m)
+    Err(_) => ()
+  end
+end
+
+fn remember(temp: float)
+  last = Some({temp = temp, at = time.current()})
+end
+
+component Weather()
+  derived now = time.now(60s)
+  Text { id = "weather", text = label(last, now), size = 12px }
+end
+
+pub fn main()
+  ask()
+  shell.bar({output = "DP-1", anchor = Top, height = 30px}, Weather {})
+end

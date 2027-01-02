@@ -1,0 +1,2 @@
+./b.kl:2:9: error[E0209]: `secret` is local to another file
+  label at ./a.kl:1:10: `secret` is declared local here

@@ -1,0 +1,2 @@
+main.kl:2:24: error[E0101]: expected expression, found `)`
+main.kl:6:21: error[E0101]: expected `}`, found `)`

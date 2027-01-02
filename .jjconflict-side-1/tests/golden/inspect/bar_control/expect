@@ -1,0 +1,146 @@
+# The button and the battery: the battery row is the first of the card, with the percentage and the time left (2:05).
+step:opened #control bounds.w = 340
+step:opened #control-battery-label props.text = "84%"
+step:opened #control-battery-detail props.text = "2:05 left"
+# Two tiles in a row: "Do not disturb" 154 px wide (it has no page), "Power" 126 px and its 28 px part that opens a page.
+step:opened #control-dnd bounds.w = 154
+step:opened #control-dnd-title props.text = "Do not disturb"
+step:opened #control-dnd-detail props.text = "Off"
+step:opened #control-dnd-open . = absent
+step:opened #control-power bounds.w = 124
+step:opened #control-power-open bounds.w = 28
+step:opened #control-power-title props.text = "Power"
+step:opened #control-power-detail props.text = "Balanced"
+step:opened #control-power props.paint[0].Fill = "#313244ff"
+# The sliders: the speakers at 40 % and the backlight at 40 %; the 236 px line of the slider, the value at its right.
+step:opened #control-value-sound props.text = "40%"
+step:opened #control-fill-sound bounds.w = 94
+step:opened #control-line-sound bounds.w = 236
+step:opened #control-value-brightness props.text = "40%"
+# Two displays: the heading names the output of the first one (the raw `intel_backlight`, whose link is eDP-1 in the file).
+step:opened #control-brightness-title props.text = "Brightness on eDP-1"
+step:opened #control-fill-brightness bounds.w = 94
+step:opened #control-sound-away . = absent
+# The session row: four buttons of 74, 75, 74 and 75 px (316 px with the gaps), with their labels and no question.
+step:opened #control-suspend bounds.w = 74
+# logind does not answer `CanHibernate` yes here, so Hibernate is not in the panel: the one row stays (ADR 0121).
+step:opened #control-hibernate . = absent
+# "Keep awake" (#312, `stages/stages.kl`): a tile after "Do not disturb", in the first row beside it, off at the start.
+step:opened #control-awake-title props.text = "Keep awake"
+step:opened #control-awake-detail props.text = "Off"
+step:opened #control-awake bounds.x = 198
+step:opened #control-awake bounds.y = 45
+step:opened #control-suspend bounds.x = 36
+step:opened #control-log-out bounds.w = 75
+step:opened #control-restart bounds.x = 197
+step:opened #control-power-off bounds.x = 277
+step:opened #control-log-out-label props.text = "Log out"
+step:opened #control-restart-label props.text = "Restart"
+step:opened #control-power-off-label props.text = "Power off"
+step:opened #control-problem . = absent
+# The wheel over the bar changes the speakers, and the panel shows it; no OSD (`osd-volume`) appears while the panel is open.
+step:wheeled #control-value-sound props.text = "45%"
+step:wheeled_all #osd-volume . = absent
+# "Do not disturb" by a click is on.
+step:dnd_tree #control-dnd-detail props.text = "On"
+# A change from outside while open: the battery at 61 %; the profile power-saver (lit, and its words), the lit tile in accent.
+step:live_battery #control-battery-label props.text = "61%"
+step:live_profile #control-power-detail props.text = "Power saver"
+step:live_profile #control-power bounds.w = 124
+step:live_profile #control-power props.paint[0].Fill = "#cba6f7ff"
+# The speakers at 0.1 from outside: the slider and its value follow.
+step:live_sound #control-value-sound props.text = "10%"
+step:live_sound #control-fill-sound bounds.w = 24
+# The backlight at 0.7 from outside: the brightness slider follows.
+step:live_brightness #control-value-brightness props.text = "70%"
+# The drag ends at 0.5: the line is 118 px of its 236 and the text says 50 %.
+step:drag_done #control-value-brightness props.text = "50%"
+step:drag_done #control-fill-brightness bounds.w = 118
+# The sound drag: 40 % was pressed, the release is at 50 %: 118 px of the 236 px line.
+step:sound_done #control-value-sound props.text = "50%"
+step:sound_done #control-fill-sound bounds.w = 118
+# The floor: 1 % (the fill is 2 px), never 0.
+step:floor_done #control-value-brightness props.text = "1%"
+step:floor_done #control-fill-brightness bounds.w = 2
+# The five busiest of the six processes, the busiest first, under the buttons of the panel (#346); the idle one is not there.
+step:opened #process-10 props.text = "compiler 42 %"
+step:opened #process-13 props.text = "browser 21 %"
+step:opened #process-stop-13-label props.text = "Stop"
+step:opened #process-11 . = absent
+# The first click asks and sends nothing; the second one sends the stop, and what stays has "Force".
+step:proc_asked #process-stop-13-label props.text = "Sure?"
+step:proc_none . . = []
+step:proc_stubborn #process-stop-13-label props.text = "Force"
+# Force takes it off the list, and the idle one moves up. A refusal is told below the list.
+step:proc_forced #process-13 . = absent
+step:proc_forced #process-11 props.text = "idle 0 %"
+step:proc_forced #process-told . = absent
+step:proc_refused #process-told props.text = "process 12 may not be signalled"
+step:proc_log . . = [{"Process":{"pid":13,"start":903,"signal":"TERM"}},{"Process":{"pid":13,"start":903,"signal":"KILL"}}]
+# A hover on a tile: its look is a hover look.
+step:dnd_hover_tree #control-dnd hovered = true
+# The page comes from the right with a motion of 180 ms: half way it is painted right of its place, at the end on it.
+step:power_half #control-page-power painted.x = 41.38652801513672
+step:power_list #control-page-power painted = absent
+step:power_list #control-page-power bounds.x = 36
+# The power page: the title, the two profiles as rows of 26 px, and no third one (the service has two).
+step:power_list #control-title props.text = "Power"
+step:power_list #control-back bounds.w = 24
+step:power_list #control-profile-balanced bounds.h = 26
+step:power_list #control-profile-power-saver bounds.h = 26
+step:power_list #control-profile-performance . = absent
+step:power_list #control-battery-label . = absent
+# A click on "balanced" asks the service for it, once; the list stays.
+step:choose_log . [0].DbusCall.args[2].Variant.Str = "balanced"
+step:choose_log . [1] = absent
+step:choose_tree #control-title props.text = "Power"
+# The back button goes back to the tiles: the battery is there again.
+step:back_tree #control-battery-label props.text = "61%"
+step:back_tree #control-profile-balanced . = absent
+# The pointer rests on the button of the question: its look is the urgent colour, and it is a hover look.
+step:restart_asked #control-restart hovered = true
+step:restart_asked #control-restart props.paint[0].Fill = "#f38ba8ff"
+# The first click on "Restart" asks: its label says "Sure?", the same width, and no reboot went out.
+step:restart_asked #control-restart-label props.text = "Sure?"
+step:restart_asked #control-restart bounds.w = 74
+step:reboot_none . [0] = absent
+# Four seconds later the question is gone.
+step:restart_expired #control-restart-label props.text = "Restart"
+# The second click of the question reboots, once, through logind.
+step:reboot_log . [0].DbusCall.method = "Reboot"
+step:reboot_log . [1] = absent
+# "Power off" asks; a click on "Do not disturb" takes the question away.
+step:poweroff_asked #control-power-off-label props.text = "Sure?"
+step:poweroff_cleared #control-power-off-label props.text = "Power off"
+# Its second question and second click power off, once.
+step:poweroff_log . [0].DbusCall.method = "PowerOff"
+step:poweroff_log . [1] = absent
+# Suspend acts at the first click.
+step:suspend_log . [0].DbusCall.method = "Suspend"
+step:suspend_log . [1] = absent
+# "Log out" asks: the label says "Sure?" and nothing is run.
+step:logout_asked #control-log-out-label props.text = "Sure?"
+step:logout_expired #control-log-out-label props.text = "Log out"
+# Escape with a question waiting: the question goes away, the panel is still there with its tiles.
+step:esc_asked #control-power-off-label props.text = "Sure?"
+step:esc_question_tree #control-power-off-label props.text = "Power off"
+step:esc_question_tree #control-battery-label props.text = "61%"
+# Escape without a question or a page: the panel is closed.
+step:esc_closed #control . = absent
+# Tab takes the first stop: the "Do not disturb" tile, with its focus border (a border of 2 px in the paint).
+step:tab1_tree #control-dnd focused = true
+# Return presses the focused tile: "Do not disturb" is on.
+step:enter_tree #control-dnd-detail props.text = "On"
+# Escape on the power page goes back to the tiles; the next Escape closes the panel.
+step:esc_page_tree #control-battery-label props.text = "61%"
+step:esc_page_tree #control-profile-balanced . = absent
+step:esc_tiles_closed #control . = absent
+# "Lock" and "Settings" are two buttons of 155 px with a gap of 6 px under the session buttons (316 px in all, #310): Lock at the
+# left edge of the row (where the first session button starts), Settings after it.
+step:opened_again #control-lock bounds.x = 36
+step:opened_again #control-lock bounds.w = 155
+step:opened_again #control-settings bounds.x = 197
+step:opened_again #control-settings bounds.w = 155
+# The click on "Lock" starts `kachel lock -- lock` through the compositor (the argv as given in a headless run) and closes the panel.
+step:lock_log . . = [{"Spawn":{"command":["kachel","lock","--","lock"]}}]
+step:lock_closed . surfaces.panel-6 = absent

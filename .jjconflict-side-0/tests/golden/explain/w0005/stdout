@@ -1,0 +1,11 @@
+W0005: niri did not take an action
+
+An action of `kachel/niri` (`focus_workspace`, `focus_window`) is sent to niri on a connection of its own. When niri
+refuses it (for example, the id names no workspace) or the connection fails, the warning names niri's message. An id below
+zero is not sent: the warning says `invalid id N`. The run goes on, and the action is not retried.
+
+Wrong: the program focuses workspace 99 when niri has no such workspace.
+
+    niri.focus_workspace(99)
+
+Corrected: focus an id that niri reports in `niri.workspaces`.

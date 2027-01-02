@@ -1,0 +1,47 @@
+interpolated variable: x = 4
+Kachel has 5 items
+closing brace alone: a } b
+tab escape: tab	end
+newline escape, first line: line1
+second line: line2
+quote and backslash: " \
+escaped brace: {x}
+unicode escape: 😀
+string inside an interpolation: in 4
+values in an interpolation: 1.5 true () 6.0
+concatenation: hello kachel
+three pieces: abc
+empty concatenation: []
+string == on equal text: true
+string != on different text: true
+string < on a prefix-ordered pair: true
+float == next to strings: true
+variant with escaped quote and newline: Node(Leaf, "a\"b\n", Leaf)
+variant in a tuple: ("p", Node(Leaf, "q", Leaf))
+string field with a tab: Node(Leaf, "q\t", Leaf)
+nullary variant in an interpolation: Leaf
+record fields in name order: {name = "x", t = Leaf, tags = ("y", 1)}
+record with two floats: {x = 1.0, y = 2.0}
+nested arrays: [[1], []]
+array of tuples: [(1, "a")]
+record with an array: {xs = [1, 2]}
+map of strings: map{1: "a", 2: "b"}
+map of arrays: map{1: [2]}
+empty map: map{}
+range value: range(0, 3)
+array of floats: [1.5, 2.0]
+array in an interpolation: [1, 2]
+print without show:
+42
+1.5
+true
+()
+Node(Leaf, "a\"b\n", Leaf)
+Some("s")
+{x = 1.0, y = 2.0}
+(7, "a")
+[[1], []]
+map{1: "a"}
+range(0, 3)
+
+[1, 3]

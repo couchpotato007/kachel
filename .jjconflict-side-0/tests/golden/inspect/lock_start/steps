@@ -1,0 +1,3 @@
+log: inspect --socket {socket} --json fake.log service=niri
+click_start: inspect --socket {socket} click surface=bar-DP-1 node=#start
+log_after: inspect --socket {socket} --json fake.log service=niri

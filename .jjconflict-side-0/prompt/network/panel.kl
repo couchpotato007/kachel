@@ -1,0 +1,131 @@
+--- The network panel: the Wi-Fi switch, the wired row when a cable is connected, and the networks in range, one row each.
+--- The rows are `parts.List` rows; Enter presses the focused one (see `command`). A failure or a note stands in the row of its
+--- network for `network_hold`. The panel takes the height of its rows, at most `visible_rows`, and scrolls the rest.
+
+import "kachel/network" as nm
+import "parts"
+import "std/array"
+import "std/option"
+import "theme"
+
+--- One row of the panel: its id, its name, its note, what it is (`wifi`, `wired` or `network`), and whether its dot is the
+--- accent.
+pub type Item = {name: string, note: string, kind: string, chosen: bool}
+
+--- The rows of the panel, in their order: the switch, the wired row, then the networks.
+pub derived items: [Item] = array.concat(wifi_items(), array.concat(wired_items(), array.map(rows, fn(r) network_item(r) end)))
+
+fn wifi_items(): [Item]
+  if has_wifi then
+    [{name = "Wi-Fi", note = match noted("wifi")
+      Some(t) => t
+      None => wifi_words()
+    end, kind = "wifi", chosen = nm.wifi_on()}]
+  else
+    []
+  end
+end
+
+fn wired_items(): [Item]
+  match wired
+    Some(a) => [{name = "wired", note = match noted("wired")
+      Some(t) => t
+      None => a.connection
+    end, kind = "wired", chosen = false}]
+    None => []
+  end
+end
+
+fn network_item(r: Row): Item
+  { name = r.name, note = match noted(r.name)
+    Some(t) => t
+    None => note_of(r)
+  end, kind = "network", chosen = r.connected }
+end
+
+--- The keys of the panel: Up and Down move the focus, Home and End go to the ends, Enter presses the focused row.
+pub fn command(c: parts.Cmd): bool
+  match c
+    parts.Prev => move(-1)
+    parts.Next => move(1)
+    parts.First => move_to(0)
+    parts.Last => move_to(len(items) - 1)
+    parts.Choose => choose()
+    _ => false
+  end
+end
+
+fn move(by: int): bool
+  focus = parts.step(focus, len(items), by)
+  true
+end
+
+fn move_to(at: int): bool
+  focus = max(at, 0)
+  true
+end
+
+--- Enter on the focused row: the switch turns the radio, the wired row disconnects, a network is pressed as its row says.
+fn choose(): bool
+  if focus < len(items) then
+    press_item(items[focus])
+    true
+  else
+    false
+  end
+end
+
+fn press_item(i: Item)
+  if i.kind == "wifi" then toggle_wifi()
+  else if i.kind == "wired" then disconnect_wired()
+  else press(i.name) end end
+end
+
+fn disconnect_wired()
+  match wired
+    Some(a) => nm.disconnect_on(a.id, fn(r) wired_done(r) end)
+    None => ()
+  end
+end
+
+fn wired_done(r: Result[(), nm.Problem])
+  match r
+    Ok(_) => ()
+    Err(p) => match failure_of(p)
+      Some(f) => note("wired", failure_words(f))
+      None => ()
+    end
+  end
+end
+
+--- The width of the content of the panel, in px.
+fn content_w(): float
+  float(theme.sizes.network_w) - 2.0 * float(theme.sizes.frame_pad)
+end
+
+--- The body of the panel: a list of the rows, or a line that says there is nothing.
+pub component Content()
+  Column {
+    gap = theme.sizes.frame_gap,
+    if len(items) == 0 then
+      Text { id = "network-none", text = "no network here", color = theme.colors.dim }
+    else
+      Scroll {
+        id = "network-scroll", max_height = px(float(theme.sizes.row) * float(visible_rows)), min_height = 0px,
+        -- A `Scroll` gives its content the width that it asks for, so a long name would push the notes out of the panel: the
+        -- column holds the list to the width of the content.
+        Column {
+          width = px(content_w()), align = Stretch,
+          parts.List {
+            id = "network-items", items = array.map(items, fn(i) {name = i.name, note = i.note} end),
+            chosen = -1, focus = focus, marked = array.map(items, fn(i) i.chosen end),
+            on_choose = fn(i) do focus = i discard(choose()) end end, managed = true,
+          },
+        },
+      }
+    end,
+  }
+end
+
+--- A result that the caller has already answered: the handler keeps nothing of it.
+fn discard(b: bool) end

@@ -1,0 +1,35 @@
+-- std/re: compile errors, matching, finding, replacing and splitting, and the named and numbered captures.
+import "std/re"
+import "std/result"
+
+pub fn main()
+  let digits = result.unwrap(re.compile("\\d\{2}"))
+  print("compiled pattern shows as: {show(digits)}")
+  print("two digits in a 12 b: {re.is_match(digits, "a 12 b")}")
+  print("one digit only: {re.is_match(digits, "a 1 b")}")
+  print("first match in x 345 y: {show(re.find(digits, "x 345 y"))}")
+  print("no match: {show(re.find(digits, "none"))}")
+  print("all matches: {show(re.find_all(digits, "1 22 333"))}")
+  let words = result.unwrap(re.compile("(\\w+)=(\\w+)"))
+  print("replace with numbered groups: {re.replace(words, "a=1 b=2", "$2=$\{1}")}")
+  print("split on a comma and spaces: {show(re.split(result.unwrap(re.compile(",\\s*")), "a, b,c"))}")
+  print("unclosed group: {show(re.compile("("))}")
+  print("unclosed counted repetition: {show(re.compile("a\{1,"))}")
+
+  -- One line of `nmcli -t -f ACTIVE,SSID,SIGNAL,SECURITY device wifi list`.
+  let line = "yes:Home WiFi:78:WPA2"
+  let wifi = result.unwrap(re.compile("^(?P<active>[^:]*):(?P<ssid>[^:]*):(?P<signal>\\d+):(?P<security>.*)$"))
+  print("captures of a wifi line: {show(re.captures(wifi, line))}")
+  print("named captures of a wifi line: {show(re.named(wifi, line))}")
+  print("named captures without a match: {show(re.named(wifi, "no colon here"))}")
+
+  -- An alternative that does not match gives None for its group.
+  let pair = result.unwrap(re.compile("(a)|(b)"))
+  print("captures with an unmatched alternative: {show(re.captures(pair, "b"))}")
+  print("named captures when the pattern has no names: {show(re.named(pair, "b"))}")
+
+  -- An optional named group that does not match is left out of the named captures.
+  let optional = result.unwrap(re.compile("(?P<key>\\w+)(?:=(?P<value>\\d+))?"))
+  print("optional named group missing: {show(re.named(optional, "width"))}")
+  print("optional named group present: {show(re.captures(optional, "height=40"))}")
+end

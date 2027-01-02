@@ -1,0 +1,2 @@
+warning[W0020]: shell.background: the output `DP-1` has a background already; the second one is not opened
+warning[W0007]: shell.background: there is no output `nowhere` (outputs: DP-1, HDMI-A-1); the background is not opened

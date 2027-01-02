@@ -1,0 +1,68 @@
+-- Windows: their mode, their record and the parsing of one listing line.
+import "std/option"
+import "std/str"
+
+--- How a window is shown on its workspace.
+pub enum State
+  Tiled
+  Floating(int)
+  Fullscreen
+end
+
+--- A window as the desktop reports it. Helpers below accept records with more fields too.
+pub type Window = {id: int, workspace: int, app: string, title: string, mode: State, urgent: bool}
+
+--- The title of any record that has one.
+pub fn title_of(w: {title: string | r}): string
+  w.title
+end
+
+--- Whether a record with an `urgent` flag asks for attention.
+pub fn is_urgent(w: {urgent: bool | r}): bool
+  w.urgent
+end
+
+--- The record `w` moved to workspace `ws`; every other field is kept.
+pub fn move_to(w, ws: int)
+  {w with workspace = ws}
+end
+
+--- The mode named by `s`: `tiled`, `fullscreen` or `float:N` with the width N.
+local fn parse_state(s: string): Option[State]
+  match s
+    "tiled" => Some(Tiled)
+    "fullscreen" => Some(Fullscreen)
+    _ if str.starts_with(s, "float:") => Some(Floating(try str.parse_int(str.slice(s, 6, str.len(s)))))
+    _ => None
+  end
+end
+
+--- The window of the line `id;workspace;app;title;mode`, or None when a field is malformed.
+pub fn parse_line(line: string): Option[Window]
+  let parts = str.split(line, ";")
+  if len(parts) != 5 then
+    return None
+  end
+  let id = try str.parse_int(parts[0])
+  let ws = try str.parse_int(parts[1])
+  let mode = try parse_state(parts[4])
+  Some({id = id, workspace = ws, app = parts[2], title = parts[3], mode = mode, urgent = str.ends_with(parts[3], "!")})
+end
+
+test "a tiled line parses"
+  assert(option.is_some(parse_line("1;1;term;shell;tiled")))
+end
+
+test "a malformed workspace number is rejected"
+  assert(option.is_none(parse_line("1;x;term;shell;tiled")))
+end
+
+test "a floating mode keeps its width"
+  let w = option.unwrap(parse_line("2;1;browser;docs;float:40"))
+  assert(w.mode == Floating(40))
+end
+
+test "helpers accept records with extra fields"
+  assert(title_of({title = "scratch", pid = 99}) == "scratch")
+  assert(move_to(option.unwrap(parse_line("3;1;a;b;tiled")), 4).workspace == 4)
+end

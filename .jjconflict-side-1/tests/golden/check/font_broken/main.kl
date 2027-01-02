@@ -1,0 +1,5 @@
+-- W0019 (M7-13, ADR 0079): a file of `fonts/` that cannot be read as a font is a warning, once, at the file. The faces that can be
+-- read stay usable: the program names one of them and is no warning.
+component Mono()
+  Text { text = "a", font = "Kachel Mono", weight = 700 }
+end

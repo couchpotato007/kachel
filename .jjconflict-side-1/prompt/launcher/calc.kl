@@ -1,0 +1,360 @@
+--- The calculator of the launcher: a text such as `2 + 3 * (4 - 1)` is read by a small parser of its own and given a
+--- value, or no value when it is not complete. The functions are pure; `show` writes a value with at most ten digits.
+--- Operators: + - * / ^ %, brackets, decimals with a point or a comma, `pi`, `sqrt`, `sin`, `cos` and `ln` (radians), and
+--- `15% of 80`, where `%` after a number is a percent, and a `%` before a number is the remainder.
+
+import "std/array"
+import "std/math"
+import "std/str"
+
+--- A token of the text: a number, a sign or a bracket, or a word (a name of a constant or a function, or `of`).
+enum Tok
+  Num(float)
+  Sym(string)
+  Word(string)
+end
+
+--- What a text evaluates to: a value, or `Undefined` when the value is not a number (a division by zero, a root of a
+--- negative number, a logarithm of zero).
+pub enum Outcome
+  Value(float)
+  Undefined
+end
+
+--- Whether a character is a digit.
+fn is_digit(c: string): bool
+  str.contains("0123456789", c)
+end
+
+--- Whether a character is a letter of a word.
+fn is_letter(c: string): bool
+  str.contains("abcdefghijklmnopqrstuvwxyz", str.lower(c))
+end
+
+--- The characters from `i` on that `keep` accepts, as one text, and the index after them.
+fn run_of(cs: [string], i: int, keep: fn(string) -> bool): (string, int)
+  let j = run_end(cs, i, keep)
+  (str.join(array.take(array.drop(cs, i), j - i), ""), j)
+end
+
+--- The index after the run of characters that `keep` accepts, from `i` on.
+fn run_end(cs: [string], i: int, keep: fn(string) -> bool): int
+  if i < len(cs) and keep(cs[i]) then run_end(cs, i + 1, keep) else i end
+end
+
+--- The tokens of a text, or an error at the first character that is none.
+fn lex(cs: [string], i: int, acc: [Tok]): Result[[Tok], string]
+  if i >= len(cs) then
+    Ok(acc)
+  else if cs[i] == " " then
+    lex(cs, i + 1, acc)
+  else if is_digit(cs[i]) then
+    let (text, j) = run_of(cs, i, fn(c) is_digit(c) or c == "." or c == "," end)
+    match number(text)
+      Some(x) => lex(cs, j, array.concat(acc, [Num(x)]))
+      None => Err("not a number: {text}")
+    end
+  else if is_letter(cs[i]) then
+    let (word, j) = run_of(cs, i, is_letter)
+    lex(cs, j, array.concat(acc, [Word(str.lower(word))]))
+  else if str.contains("+-*/^%()", cs[i]) then
+    lex(cs, i + 1, array.concat(acc, [Sym(cs[i])]))
+  else
+    Err("unknown character: {cs[i]}")
+  end end end end end
+end
+
+--- A number written with a point or a comma as its decimal sign, or None when it has two signs of that kind.
+fn number(text: string): Option[float]
+  let point = str.replace(text, ",", ".")
+  if str.len(str.replace(point, ".", "")) + 1 < str.len(point) then
+    None
+  else
+    str.parse_float(point)
+  end
+end
+
+--- The token at `i`, or None past the end.
+fn peek(ts: [Tok], i: int): Option[Tok]
+  array.get(ts, i)
+end
+
+--- Whether the token at `i` can begin an operand: a number, a bracket or a word other than `of`. A `%` before one of them is
+--- the remainder, and any other `%` is a percent.
+fn begins_operand(ts: [Tok], i: int): bool
+  match peek(ts, i)
+    Some(Num(_)) => true
+    Some(Sym(s)) => s == "("
+    Some(Word(w)) => w != "of"
+    None => false
+  end
+end
+
+--- The value of a sum, from `i`: the value and the index after it.
+fn expr(ts: [Tok], i: int): Result[(float, int), string]
+  let (v, j) = try sum(ts, i)
+  match peek(ts, j)
+    Some(Word("of")) => do
+      let (r, k) = try sum(ts, j + 1)
+      Ok((v * r, k))
+    end
+    _ => Ok((v, j))
+  end
+end
+
+--- A sum or a difference of products.
+fn sum(ts: [Tok], i: int): Result[(float, int), string]
+  let (v, j) = try product(ts, i)
+  sum_rest(ts, j, v)
+end
+
+fn sum_rest(ts: [Tok], i: int, acc: float): Result[(float, int), string]
+  match peek(ts, i)
+    Some(Sym("+")) => do
+      let (r, j) = try product(ts, i + 1)
+      sum_rest(ts, j, acc + r)
+    end
+    Some(Sym("-")) => do
+      let (r, j) = try product(ts, i + 1)
+      sum_rest(ts, j, acc - r)
+    end
+    _ => Ok((acc, i))
+  end
+end
+
+--- A product or a quotient of signed powers, and a remainder when `%` is followed by an operand.
+fn product(ts: [Tok], i: int): Result[(float, int), string]
+  let (v, j) = try signed(ts, i)
+  product_rest(ts, j, v)
+end
+
+fn product_rest(ts: [Tok], i: int, acc: float): Result[(float, int), string]
+  match peek(ts, i)
+    Some(Sym("*")) => do
+      let (r, j) = try signed(ts, i + 1)
+      product_rest(ts, j, acc * r)
+    end
+    Some(Sym("/")) => do
+      let (r, j) = try signed(ts, i + 1)
+      product_rest(ts, j, acc / r)
+    end
+    Some(Sym("%")) => if begins_operand(ts, i + 1) then do
+      let (r, j) = try signed(ts, i + 1)
+      product_rest(ts, j, acc - r * float(int(acc / r)))
+    end else Ok((acc, i)) end
+    _ => Ok((acc, i))
+  end
+end
+
+--- A power with a minus sign in front, or without one.
+fn signed(ts: [Tok], i: int): Result[(float, int), string]
+  match peek(ts, i)
+    Some(Sym("-")) => do
+      let (v, j) = try signed(ts, i + 1)
+      Ok((-v, j))
+    end
+    _ => power(ts, i)
+  end
+end
+
+--- An atom, raised to a power that is itself signed: `^` is right-associative, and `-2^2` is `-(2^2)`.
+fn power(ts: [Tok], i: int): Result[(float, int), string]
+  let (b, j) = try atom(ts, i)
+  match peek(ts, j)
+    Some(Sym("^")) => do
+      let (e, k) = try signed(ts, j + 1)
+      Ok((math.pow(b, e), k))
+    end
+    _ => Ok((b, j))
+  end
+end
+
+--- A number with an optional percent sign, a bracket, a constant, or a function with its argument.
+fn atom(ts: [Tok], i: int): Result[(float, int), string]
+  match peek(ts, i)
+    Some(Num(x)) => match peek(ts, i + 1)
+      Some(Sym("%")) => if begins_operand(ts, i + 2) then Ok((x, i + 1)) else Ok((x / 100.0, i + 2)) end
+      _ => Ok((x, i + 1))
+    end
+    Some(Sym("(")) => group(ts, i + 1)
+    Some(Word("pi")) => Ok((math.pi, i + 1))
+    Some(Word(f)) => if array.contains(["sqrt", "sin", "cos", "ln"], f) then function(ts, i, f) else Err("unknown name: {f}") end
+    _ => Err("missing a value at {i}")
+  end
+end
+
+--- The value in brackets, from `i` after the opening one: the index is past the closing bracket.
+fn group(ts: [Tok], i: int): Result[(float, int), string]
+  let (v, j) = try expr(ts, i)
+  match peek(ts, j)
+    Some(Sym(")")) => Ok((v, j + 1))
+    _ => Err("missing )")
+  end
+end
+
+--- A function of the next atom, or of the brackets after its name.
+fn function(ts: [Tok], i: int, f: string): Result[(float, int), string]
+  let (x, j) = try (match peek(ts, i + 1)
+    Some(Sym("(")) => group(ts, i + 2)
+    _ => atom(ts, i + 1)
+  end)
+  let y = match f
+    "sqrt" => math.sqrt(x)
+    "sin" => math.sin(x)
+    "cos" => math.cos(x)
+    _ => math.ln(x)
+  end
+  Ok((y, j))
+end
+
+--- The value of a text, or an error when it is not a whole calculation. A text that is not finite is `Undefined`.
+pub fn evaluate(text: string): Result[Outcome, string]
+  let toks = try lex(str.chars(text), 0, [])
+  if len(toks) == 0 then
+    Err("empty")
+  else
+    let (v, j) = try expr(toks, 0)
+    if j != len(toks) then
+      Err("unexpected {str.chars(text)[0]} after the value")
+    else if math.is_finite(v) then
+      Ok(Value(v))
+    else
+      Ok(Undefined)
+    end end
+  end
+end
+
+--- Whether a text has an operator sign: a text without one is a word or a name, not a calculation.
+pub fn has_operator(text: string): bool
+  array.any(str.chars(text), fn(c) str.contains("+-*/^%", c) end)
+end
+
+--- The value written with at most ten digits, and with no zeros at its end: `0.3333333333`, `2.5`, `-12`. None when the
+--- whole part has more than ten digits.
+pub fn value_text(x: float): Option[string]
+  let a = math.fabs(x)
+  if a == 0.0 then
+    Some("0")
+  else
+    let e = int(math.floor(math.log10(a)))
+    if e > 9 then
+      None
+    else
+      let d = min(9 - e, 15)
+      let n = int(math.round(a * math.pow(10.0, float(d))))
+      let p = int(math.pow(10.0, float(d)))
+      let frac = strip_zeros(show_frac(n % p, d))
+      let sign = if x < 0.0 and n != 0 then "-" else "" end
+      let whole = show_int(n / p)
+      if frac == "" then Some("{sign}{whole}") else Some("{sign}{whole}.{frac}") end
+    end
+  end
+end
+
+fn show_int(n: int): string
+  "{n}"
+end
+
+--- The text without the zeros at its end.
+fn strip_zeros(s: string): string
+  if str.ends_with(s, "0") then strip_zeros(str.slice(s, 0, str.len(s) - 1)) else s end
+end
+
+--- The digits after the point, with leading zeros kept to `d` of them.
+fn show_frac(n: int, d: int): string
+  let s = "{n}"
+  str.repeat("0", d - str.len(s)) .. s
+end
+
+test "a sum follows the precedence of the signs, and brackets change it"
+  assert(evaluate("2 + 3 * 4") == Ok(Value(14.0)))
+  assert(evaluate("(2 + 3) * 4") == Ok(Value(20.0)))
+  assert(evaluate("10 - 4 - 3") == Ok(Value(3.0)))
+  assert(evaluate("8 / 4 / 2") == Ok(Value(1.0)))
+end
+
+test "a power is right-associative and binds tighter than a minus sign in front"
+  assert(evaluate("2^3^2") == Ok(Value(512.0)))
+  assert(evaluate("-2^2") == Ok(Value(-4.0)))
+  assert(evaluate("2 * -3") == Ok(Value(-6.0)))
+end
+
+test "a point and a comma are decimal signs, and two of them are not a number"
+  assert(evaluate("1.5 + 1") == Ok(Value(2.5)))
+  assert(evaluate("1,5 + 1") == Ok(Value(2.5)))
+  assert(is_err(evaluate("1.5.2 + 1")))
+end
+
+test "percent: 15% of 80 is 12, 50% is one half, and % between operands is the remainder"
+  assert(evaluate("15% of 80") == Ok(Value(12.0)))
+  assert(evaluate("50%") == Ok(Value(0.5)))
+  assert(evaluate("50% + 1") == Ok(Value(1.5)))
+  assert(evaluate("7 % 3") == Ok(Value(1.0)))
+end
+
+test "pi and the functions sqrt, sin, cos and ln, with brackets or with one atom"
+  assert(evaluate("sqrt(16)") == Ok(Value(4.0)))
+  assert(evaluate("sqrt 16 + 1") == Ok(Value(5.0)))
+  assert(evaluate("ln(1)") == Ok(Value(0.0)))
+  assert(evaluate("cos(0)") == Ok(Value(1.0)))
+  assert(evaluate("sin(0) + cos 0") == Ok(Value(1.0)))
+  assert(evaluate("2 * pi") == Ok(Value(2.0 * math.pi)))
+end
+
+test "a division by zero, a root of a negative number and a logarithm of zero are not defined"
+  assert(evaluate("1 / 0") == Ok(Undefined))
+  assert(evaluate("0 / 0") == Ok(Undefined))
+  assert(evaluate("sqrt(-1)") == Ok(Undefined))
+  assert(evaluate("ln(0)") == Ok(Undefined))
+end
+
+test "a text that is not a whole calculation is an error, so no row is shown"
+  assert(is_err(evaluate("")))
+  assert(is_err(evaluate("2 +")))
+  assert(is_err(evaluate("(2 + 3")))
+  assert(is_err(evaluate("2 3")))
+  assert(is_err(evaluate("firefox")))
+  assert(is_err(evaluate("3d")))
+  assert(is_err(evaluate("gimp-2.8")))
+end
+
+test "a value is shown with at most ten digits and without zeros at its end"
+  assert(value_text(0.1 + 0.2) == Some("0.3"))
+  assert(value_text(1.0 / 3.0) == Some("0.3333333333"))
+  assert(value_text(2.0 / 3.0) == Some("0.6666666667"))
+  assert(value_text(-2.5) == Some("-2.5"))
+  assert(value_text(100.0) == Some("100"))
+  assert(value_text(0.0) == Some("0"))
+  assert(value_text(0.001) == Some("0.001"))
+  assert(value_text(12345678901.0) == None)
+end
+
+fn is_err(r: Result[Outcome, string]): bool
+  match r
+    Err(_) => true
+    Ok(_) => false
+  end
+end
+
+--- The entry of the calculator for the text of `s` when it is asked: its value, copied by Enter, or "not defined", or no
+--- entry for a text that is not a whole calculation or has more than ten digits in its whole part.
+pub fn calc_results(s: Split): [Hit]
+  if not wants_calc(s, has_operator(s.text)) then
+    []
+  else
+    match evaluate(s.text)
+      Ok(Value(x)) => match value_text(x)
+        Some(text) => [calc_hit("{s.text} = {text}", Copy(text))]
+        None => []
+      end
+      Ok(Undefined) => [calc_hit("{s.text} = not defined", Info)]
+      Err(_) => []
+    end
+  end
+end
+
+--- A calculator entry with its title cut to the width of a title.
+fn calc_hit(title: string, target: Target): Hit
+  let (shown, _) = fit(title, [], title_chars)
+  {target = target, title = shown, note = "calculator", icon = "", sign = "=", marks = [], score = 0}
+end

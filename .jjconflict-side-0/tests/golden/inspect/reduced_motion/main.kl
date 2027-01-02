@@ -1,0 +1,39 @@
+import "kachel/shell"
+import "kachel/palette" as p
+
+-- Reduce Motion (ADR 0068, #124): with `KACHEL_REDUCED_MOTION=1` colours and opacity run, geometry jumps, and a
+-- lifecycle change of geometry fades the opacity instead of moving. The env is set by the `env` file of this case.
+component Bar({output})
+  state open = false
+  state open2 = false
+  Row { padding = 4px, gap = 4px,
+    -- A translate and a colour on hover: the translate jumps, the colour runs.
+    Text {
+      id = "hover", text = "hover", on_click = fn() open = not open end, translate_y = 0px ~ Ease(300ms),
+      paint = [Fill(#00000000)] ~ Ease(300ms), hover = { translate_y = -8px, paint = [Fill(p.sky_500)] },
+    },
+    -- A width with a bouncy spring: it jumps to its target.
+    Box { id = "wide", width = (if open then 200px else 40px end) ~ Bouncy, height = 20px, paint = [Fill(p.slate_700)] },
+    -- A toggle for the lifecycle element below.
+    Box { id = "toggle2", width = 40px, height = 30px, paint = [Fill(#334155ff)], on_click = fn() open2 = not open2 end },
+    -- An element that enters and leaves with a translate: the translate jumps, the opacity fades.
+    if open then
+      Box { id = "item", translate_y = 0px ~ Ease(300ms), paint = [Fill(p.slate_700)], starting = { translate_y = -8px }, exiting = { translate_y = -8px },
+        Text { text = "item" } },
+    end,
+    -- The lifecycle element of the second toggle: it enters with a colour and a translate.
+    if open2 then
+      Box {
+        id = "own", width = 40px, height = 30px, color = #ffffffff,
+        translate_y = 0px ~ Linear(200ms),
+        starting = { translate_y = -10px, color = #ff0000ff },
+        exiting = { translate_y = -10px },
+        Text { text = "own" },
+      },
+    end,
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {output = "HEADLESS-1"})
+end

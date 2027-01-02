@@ -1,0 +1,45 @@
+-- std/option and std/result: the predicates, unwrap with and without a default, map, and_then, or_else and the
+-- conversions between Option and Result.
+import "std/option"
+import "std/result"
+
+pub fn main()
+  let none: Option[int] = None
+  print("is_some of Some: {option.is_some(Some(1))}")
+  print("is_some of None: {option.is_some(none)}")
+  print("is_none of Some: {option.is_none(Some(1))}")
+  print("is_none of None: {option.is_none(none)}")
+  print("unwrap of Some: {option.unwrap(Some("x"))}")
+  print("unwrap_or on None: {option.unwrap_or(none, 5)}")
+  print("unwrap_or on Some: {option.unwrap_or(Some(2), 5)}")
+  print("map on Some: {show(option.map(Some(2), fn(x: int) x * 3 end))}")
+  print("map on None: {show(option.map(none, fn(x: int) x * 3 end))}")
+  print("and_then keeps a Some: {show(option.and_then(Some(2), fn(x: int) if x > 1 then Some(x) else None end end))}")
+  print("and_then turns a Some into None: {show(option.and_then(Some(0), fn(x: int) if x > 1 then Some(x) else None end end))}")
+  print("or_else on Some keeps it: {show(option.or_else(Some(1), fn() Some(2) end))}")
+  print("or_else on None calls the function: {show(option.or_else(none, fn() Some(2) end))}")
+  print("or_else on None with None: {show(option.or_else(none, fn() None end))}")
+  print("to_result of Some: {show(option.to_result(Some(1), "boom"))}")
+  print("to_result of None: {show(option.to_result(none, "boom"))}")
+
+  let ok: Result[int, string] = Ok(3)
+  let bad: Result[int, string] = Err("bad")
+  print("is_ok of Ok: {result.is_ok(ok)}")
+  print("is_ok of Err: {result.is_ok(bad)}")
+  print("is_err of Ok: {result.is_err(ok)}")
+  print("is_err of Err: {result.is_err(bad)}")
+  print("unwrap of Ok: {result.unwrap(ok)}")
+  print("unwrap_or on Err: {result.unwrap_or(bad, 0)}")
+  print("unwrap_or on Ok: {result.unwrap_or(ok, 0)}")
+  print("map on Ok: {show(result.map(ok, fn(x: int) x * 2 end))}")
+  print("map on Err: {show(result.map(bad, fn(x: int) x * 2 end))}")
+  print("map_err on Err: {show(result.map_err(bad, fn(e: string) e .. "!" end))}")
+  print("map_err on Ok: {show(result.map_err(ok, fn(e: string) e .. "!" end))}")
+  print("and_then on Ok with a passing check: {show(result.and_then(ok, fn(x: int) if x > 2 then Ok(x) else Err("small") end end))}")
+  print("and_then on Ok with a failing check: {show(result.and_then(Ok(1), fn(x: int) if x > 2 then Ok(x) else Err("small") end end))}")
+  print("and_then on Err: {show(result.and_then(bad, fn(x: int) Ok(x) end))}")
+  print("ok of Ok: {show(result.ok(ok))}")
+  print("ok of Err: {show(result.ok(bad))}")
+  print("err of Err: {show(result.err(bad))}")
+  print("err of Ok: {show(result.err(ok))}")
+end

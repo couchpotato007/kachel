@@ -1,0 +1,488 @@
+{
+ "services": {
+  "org.bluez": {
+   "bus": "system",
+   "objects": {
+    "/": {
+     "org.freedesktop.DBus.ObjectManager": {
+      "methods": {
+       "GetManagedObjects": {
+        "answer": [
+         {
+          "Dict": [
+           "o",
+           "a{sa{sv}}",
+           [
+            [
+             {
+              "Path": "/org/bluez/hci0"
+             },
+             {
+              "Dict": [
+               "s",
+               "a{sv}",
+               [
+                [
+                 {
+                  "Str": "org.bluez.Adapter1"
+                 },
+                 {
+                  "Dict": [
+                   "s",
+                   "v",
+                   []
+                  ]
+                 }
+                ]
+               ]
+              ]
+             }
+            ],
+            [
+             {
+              "Path": "/org/bluez/hci0/dev_CC"
+             },
+             {
+              "Dict": [
+               "s",
+               "a{sv}",
+               [
+                [
+                 {
+                  "Str": "org.bluez.Device1"
+                 },
+                 {
+                  "Dict": [
+                   "s",
+                   "v",
+                   []
+                  ]
+                 }
+                ]
+               ]
+              ]
+             }
+            ],
+            [
+             {
+              "Path": "/org/bluez/hci1"
+             },
+             {
+              "Dict": [
+               "s",
+               "a{sv}",
+               [
+                [
+                 {
+                  "Str": "org.bluez.Adapter1"
+                 },
+                 {
+                  "Dict": [
+                   "s",
+                   "v",
+                   []
+                  ]
+                 }
+                ]
+               ]
+              ]
+             }
+            ],
+            [
+             {
+              "Path": "/org/bluez/hci1/dev_11"
+             },
+             {
+              "Dict": [
+               "s",
+               "a{sv}",
+               [
+                [
+                 {
+                  "Str": "org.bluez.Device1"
+                 },
+                 {
+                  "Dict": [
+                   "s",
+                   "v",
+                   []
+                  ]
+                 }
+                ]
+               ]
+              ]
+             }
+            ]
+           ]
+          ]
+         }
+        ],
+        "after_ms": 20
+       }
+      }
+     }
+    },
+    "/org/bluez/hci0": {
+     "org.bluez.Adapter1": {
+      "properties": {
+       "Powered": {
+        "Bool": true
+       },
+       "PowerState": {
+        "Str": "on"
+       },
+       "Discovering": {
+        "Bool": false
+       },
+       "Alias": {
+        "Str": "Laptop"
+       }
+      },
+      "methods": {
+       "StartDiscovery": {
+        "answer": [],
+        "after_ms": 50
+       },
+       "StopDiscovery": {
+        "answer": []
+       },
+       "RemoveDevice": {
+        "answer": []
+       }
+      }
+     },
+     "org.freedesktop.DBus.Properties": {
+      "methods": {
+       "Set": {
+        "answer": [],
+        "after_ms": 20
+       }
+      }
+     }
+    },
+    "/org/bluez/hci0/dev_CC": {
+     "org.bluez.Device1": {
+      "properties": {
+       "Address": {
+        "Str": "00:11:22:33:44:77"
+       },
+       "Alias": {
+        "Str": "Phone"
+       },
+       "Name": {
+        "Str": "Phone"
+       },
+       "Icon": {
+        "Str": "phone"
+       },
+       "Paired": {
+        "Bool": false
+       },
+       "Connected": {
+        "Bool": false
+       }
+      },
+      "methods": {}
+     }
+    },
+    "/org/bluez/hci1": {
+     "org.bluez.Adapter1": {
+      "properties": {
+       "Powered": {
+        "Bool": true
+       },
+       "PowerState": {
+        "Str": "on"
+       },
+       "Discovering": {
+        "Bool": false
+       },
+       "Alias": {
+        "Str": "Desk"
+       }
+      },
+      "methods": {
+       "StartDiscovery": {
+        "answer": [],
+        "after_ms": 50
+       },
+       "StopDiscovery": {
+        "answer": []
+       },
+       "RemoveDevice": {
+        "answer": []
+       }
+      }
+     },
+     "org.freedesktop.DBus.Properties": {
+      "methods": {
+       "Set": {
+        "answer": [],
+        "after_ms": 20
+       }
+      }
+     }
+    },
+    "/org/bluez/hci1/dev_11": {
+     "org.bluez.Device1": {
+      "properties": {
+       "Address": {
+        "Str": "00:11:22:33:44:77"
+       },
+       "Alias": {
+        "Str": "Watch"
+       },
+       "Name": {
+        "Str": "Watch"
+       },
+       "Icon": {
+        "Str": "phone"
+       },
+       "Paired": {
+        "Bool": false
+       },
+       "Connected": {
+        "Bool": false
+       }
+      },
+      "methods": {}
+     }
+    }
+   }
+  }
+ },
+ "events": [
+  {
+   "after_ms": 400,
+   "signal": {
+    "service": "org.bluez",
+    "path": "/",
+    "interface": "org.freedesktop.DBus.ObjectManager",
+    "name": "InterfacesRemoved",
+    "args": [
+     {
+      "Path": "/org/bluez/hci1/dev_11"
+     },
+     {
+      "Array": [
+       "s",
+       [
+        {
+         "Str": "org.bluez.Device1"
+        }
+       ]
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "after_ms": 400,
+   "signal": {
+    "service": "org.bluez",
+    "path": "/",
+    "interface": "org.freedesktop.DBus.ObjectManager",
+    "name": "InterfacesRemoved",
+    "args": [
+     {
+      "Path": "/org/bluez/hci1"
+     },
+     {
+      "Array": [
+       "s",
+       [
+        {
+         "Str": "org.bluez.Adapter1"
+        }
+       ]
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "after_ms": 800,
+   "signal": {
+    "service": "org.bluez",
+    "path": "/",
+    "interface": "org.freedesktop.DBus.ObjectManager",
+    "name": "InterfacesAdded",
+    "args": [
+     {
+      "Path": "/org/bluez/hci1"
+     },
+     {
+      "Dict": [
+       "s",
+       "a{sv}",
+       [
+        [
+         {
+          "Str": "org.bluez.Adapter1"
+         },
+         {
+          "Dict": [
+           "s",
+           "v",
+           []
+          ]
+         }
+        ]
+       ]
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "after_ms": 800,
+   "signal": {
+    "service": "org.bluez",
+    "path": "/",
+    "interface": "org.freedesktop.DBus.ObjectManager",
+    "name": "InterfacesAdded",
+    "args": [
+     {
+      "Path": "/org/bluez/hci1/dev_11"
+     },
+     {
+      "Dict": [
+       "s",
+       "a{sv}",
+       [
+        [
+         {
+          "Str": "org.bluez.Device1"
+         },
+         {
+          "Dict": [
+           "s",
+           "v",
+           []
+          ]
+         }
+        ]
+       ]
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "after_ms": 1510,
+   "signal": {
+    "service": "org.bluez",
+    "path": "/",
+    "interface": "org.freedesktop.DBus.ObjectManager",
+    "name": "InterfacesRemoved",
+    "args": [
+     {
+      "Path": "/org/bluez/hci1/dev_11"
+     },
+     {
+      "Array": [
+       "s",
+       [
+        {
+         "Str": "org.bluez.Device1"
+        }
+       ]
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "after_ms": 1510,
+   "signal": {
+    "service": "org.bluez",
+    "path": "/",
+    "interface": "org.freedesktop.DBus.ObjectManager",
+    "name": "InterfacesRemoved",
+    "args": [
+     {
+      "Path": "/org/bluez/hci1"
+     },
+     {
+      "Array": [
+       "s",
+       [
+        {
+         "Str": "org.bluez.Adapter1"
+        }
+       ]
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "after_ms": 1600,
+   "signal": {
+    "service": "org.bluez",
+    "path": "/",
+    "interface": "org.freedesktop.DBus.ObjectManager",
+    "name": "InterfacesAdded",
+    "args": [
+     {
+      "Path": "/org/bluez/hci1"
+     },
+     {
+      "Dict": [
+       "s",
+       "a{sv}",
+       [
+        [
+         {
+          "Str": "org.bluez.Adapter1"
+         },
+         {
+          "Dict": [
+           "s",
+           "v",
+           []
+          ]
+         }
+        ]
+       ]
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "after_ms": 1600,
+   "signal": {
+    "service": "org.bluez",
+    "path": "/",
+    "interface": "org.freedesktop.DBus.ObjectManager",
+    "name": "InterfacesAdded",
+    "args": [
+     {
+      "Path": "/org/bluez/hci1/dev_11"
+     },
+     {
+      "Dict": [
+       "s",
+       "a{sv}",
+       [
+        [
+         {
+          "Str": "org.bluez.Device1"
+         },
+         {
+          "Dict": [
+           "s",
+           "v",
+           []
+          ]
+         }
+        ]
+       ]
+      ]
+     }
+    ]
+   }
+  }
+ ]
+}

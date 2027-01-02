@@ -1,0 +1,48 @@
+import "kachel/bluetooth"
+import "std/time"
+
+-- A device, its adapter and BlueZ go while an action of ours is open (ADR 0121, #320): a connect of the Keyboard whose device
+-- goes at 200 ms, a connect of the Speaker whose adapter goes at 400 ms (with its devices), a connect of the Pad whose device
+-- goes at 800 ms, a remove of the Tablet that is a success when its device goes (1000 ms), and a connect of the Mouse that
+-- BlueZ ends at 1100 ms. The adapter comes back at 500 ms with the Pad, the Tablet and the Mouse. Every callback runs
+-- once: the late answers of the hanging calls (at their 30 s limit) call nothing, which the end at 31 s shows.
+
+fn kind_text(k: bluetooth.Kind): string
+  match k
+    bluetooth.Missing => "Missing"
+    bluetooth.NotAllowed => "NotAllowed"
+    bluetooth.TimedOut => "TimedOut"
+    bluetooth.Refused => "Refused"
+    bluetooth.Blocked => "Blocked"
+    bluetooth.Busy => "Busy"
+    bluetooth.Unreachable => "Unreachable"
+    bluetooth.PairingFailed => "PairingFailed"
+    bluetooth.Canceled => "Canceled"
+  end
+end
+
+fn outcome(r: Result[(), bluetooth.Problem]): string
+  match r
+    Ok(_) => "ok"
+    Err(p) => "err {kind_text(p.kind)} {p.text}"
+  end
+end
+
+fn connect(path: string, name: string)
+  bluetooth.connect(path, fn(r) print("connect {name} {outcome(r)}") end)
+end
+
+fn remove(path: string, name: string)
+  bluetooth.remove(path, fn(r) print("remove {name} {outcome(r)}") end)
+end
+
+pub fn main()
+  bluetooth.start()
+  time.after(ms(100), fn() connect("/org/bluez/hci0/dev_AA", "Keyboard") end)
+  time.after(ms(300), fn() connect("/org/bluez/hci0/dev_BB", "Speaker") end)
+  time.after(ms(600), fn() connect("/org/bluez/hci0/dev_CC", "Pad") end)
+  time.after(ms(900), fn() remove("/org/bluez/hci0/dev_DD", "Tablet") end)
+  time.after(ms(1050), fn() connect("/org/bluez/hci0/dev_EE", "Mouse") end)
+  time.after(ms(1200), fn() print("after gone: devices {len(bluetooth.devices())} adapters {len(bluetooth.adapters())}") end)
+  time.after(ms(31000), fn() print("end") end)
+end
