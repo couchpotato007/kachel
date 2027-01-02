@@ -11,9 +11,11 @@ import "std/array"
 import "std/fs"
 import "std/fuzzy"
 import "std/math"
+import "std/str"
 import "look"
 import "parts"
 import "theme"
+import "themes"
 
 --- The settings of the shell in one file: one record for each page.
 pub type Kept = {look: look.Own}
@@ -48,8 +50,8 @@ pub enum Pane
 end
 
 --- A setting: `id` names it, `label` is its name, `words` are more words to find it by, `note` is its value in words, and
---- `changed` says whether the user has set it (the accent dot).
-pub type Setting = {id: string, label: string, words: string, note: string, changed: bool}
+--- `changed` says whether the user has set it (the accent dot). `dots` are colors that show after the label, as a row of dots.
+pub type Setting = {id: string, label: string, words: string, note: string, changed: bool, dots: [Color]}
 
 --- A page: its `name` (what `kachel call settings open NAME` takes), its `title`, its settings, and what it shows under them.
 pub type Page = {name: string, title: string, settings: [Setting], below: fn() -> Element}
@@ -58,7 +60,7 @@ pub type Page = {name: string, title: string, settings: [Setting], below: fn() -
 pub type Hit = {page: string, title: string, id: string, label: string, words: string}
 
 --- The pages, in the order of the list on the left.
-pub derived pages: [Page] = [look_page, about_page]
+pub derived pages: [Page] = [look_page, themes_page, about_page]
 
 --- Whether the window is open, and the page it shows; the focused setting of the page, and the pane that has the keys.
 pub state open = false
@@ -142,6 +144,7 @@ pub fn offer_calls()
   calls.offer("settings", "open", open_page)
   calls.offer("settings", "toggle", toggle)
   calls.offer("settings", "close", close)
+  themes.offer_calls()
 end
 
 --- Reads both files, applies the look they give, and follows them from now on: all that a program without the window
@@ -149,8 +152,10 @@ end
 pub fn follow()
   store.start(own_plan)
   store.start(below_plan)
-  theme.use_look(look.make(look_now))
-  shell.on_change(fn() look_now end, fn(s) theme.use_look(look.make(s)) end)
+  themes.follow()
+  theme.use_look(look.make(look_now, themes.colors))
+  shell.on_change(fn() look_now end, fn(s) theme.use_look(look.make(s, themes.colors)) end)
+  shell.on_change(fn() themes.colors end, fn(c) theme.use_look(look.make(look_now, c)) end)
 end
 
 --- Starts the settings of the shell: `follow`, and the window with its calls. Call it in `main`.
@@ -234,7 +239,7 @@ fn step(id: string, by: int)
     "look.font" => save({s with font = font_step(s.font, by)})
     "look.font_size" => save({s with font_size = math.clamp(s.font_size + by, look.font_size_min, look.font_size_max)})
     "look.preset" => apply_preset(look.presets[math.clamp(index_of_preset() + by, 0, len(look.presets) - 1)].name)
-    _ => ()
+    _ => themes_step(id, by)
   end
 end
 
@@ -313,8 +318,31 @@ fn type_query(t: string)
 end
 
 fn reset_focus(): bool
-  reset(focused_id())
+  let id = focused_id()
+  if str.starts_with(id, "theme.") then themes_reset(id) else reset(id) end
   true
+end
+
+--- The rows of the theme page change the theme: their steps and resets are those of `themes`, which keeps a write that failed.
+fn themes_step(id: string, by: int)
+  match themes.step(id, by)
+    Ok(_) => ()
+    Err(_) => ()
+  end
+end
+
+fn themes_pick(id: string, j: int)
+  match themes.pick(id, j)
+    Ok(_) => ()
+    Err(_) => ()
+  end
+end
+
+fn themes_reset(id: string)
+  match themes.reset_row(id)
+    Ok(_) => ()
+    Err(_) => ()
+  end
 end
 
 --- The keys of the pages and the settings. Tab moves between the pages and the settings, Escape goes back (out of the
@@ -398,7 +426,7 @@ fn problem(): string
       Some(why) => "settings file: {why}"
       None => match store.broken(below_plan)
         Some(why) => "defaults file: {why}"
-        None => ""
+        None => themes.problem()
       end
     end
   end
@@ -472,6 +500,10 @@ component Rows()
     id = "settings-rows",
     items = array.map(current_page.settings, fn(s) {name = s.label, note = s.note} end),
     chosen = -1, focus = focus, marked = array.map(current_page.settings, fn(s) s.changed end),
+    dots_of = fn(i) current_page.settings[i].dots end,
+    dot_chosen_of = fn(i) themes.dot_chosen(current_page.settings[i].id) end,
+    dot_pick = fn(i, j) themes_pick(current_page.settings[i].id, j) end,
+    note_width = theme.sizes.settings_note,
     on_choose = fn(i) do focus = i step_focus(1) end end,
     managed = true,
   }
@@ -495,7 +527,7 @@ end
 --- The right side: the results of a search, or the page with its settings and what is under them.
 component Right()
   Scroll {
-    id = "settings-page", grow = 1, shrink = 1, min_height = 0px, bar_width = 4px, padding_right = theme.sizes.settings_gutter,
+    id = "settings-page", grow = 1, shrink = 1, min_height = 0px, min_width = 0px, bar_width = 4px, padding_right = theme.sizes.settings_gutter,
     Column {
       gap = theme.sizes.frame_gap,
       align = Stretch,

@@ -182,13 +182,13 @@ fn text_of(sz: theme.Sizes, size: int): theme.Sizes
   }
 end
 
---- The theme's look for the values `s`: the default look, with its corners, density, transparency and floating changed.
-pub fn make(s: Settings): theme.Look
+--- The theme's look for the values `s` and the colors `c` of the chosen theme: the default look, with its corners, density,
+--- transparency and floating changed. The transparency makes the ground of `c` see-through.
+pub fn make(s: Settings, c: theme.Colors): theme.Look
   let base = theme.default_look
   let k = density_factor(s.density)
   let r = float(s.corners) / 16.0
   let alpha = 1.0 - float(s.transparency) / 100.0
-  let c = base.colors
   {
     colors = {c with ground = color.opacity(c.ground, alpha)},
     sizes = corners_of(text_of(density_of(base.sizes, k), s.font_size), r),
@@ -244,12 +244,12 @@ test "the presets differ from each other, and the soft one is the builtin look"
 end
 
 test "the corners scale the radii, the density the heights, and the floating flag goes on"
-  let soft = make(builtin)
-  let sharp = make(presets[1].s)
+  let soft = make(builtin, theme.default_look.colors)
+  let sharp = make(presets[1].s, theme.default_look.colors)
   assert(float(soft.sizes.frame_radius) == 16.0)
   assert(float(sharp.sizes.frame_radius) == 0.0)
   assert(float(sharp.sizes.row) < float(soft.sizes.row))
-  assert(float(make(presets[2].s).sizes.row) > float(soft.sizes.row))
-  assert(make(presets[2].s).floating)
+  assert(float(make(presets[2].s, theme.default_look.colors).sizes.row) > float(soft.sizes.row))
+  assert(make(presets[2].s, theme.default_look.colors).floating)
   assert(float(soft.sizes.bar_height) == 36.0)
 end
