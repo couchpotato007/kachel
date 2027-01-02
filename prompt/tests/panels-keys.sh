@@ -26,9 +26,9 @@ expect_eq "Home goes to the first item" "$(focus)" "0"
 
 # The tiles: Space presses the first one, Enter presses it again.
 press space >/dev/null
-expect_in "Space turns the keep awake tile on" "$(insp --json state.get path=panels)" '"keep_awake":true'
+expect_in "Space turns the keep awake tile on" "$(insp --json state.get path=idle)" '"awake":true'
 press Return >/dev/null
-expect_in "Enter turns it off again" "$(insp --json state.get path=panels)" '"keep_awake":false'
+expect_in "Enter turns it off again" "$(insp --json state.get path=idle)" '"awake":false'
 
 # The slider: l raises it by 5 %, h lowers it.
 press Down >/dev/null; press Down >/dev/null

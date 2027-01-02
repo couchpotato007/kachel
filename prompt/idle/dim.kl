@@ -1,0 +1,100 @@
+--- The dim of the displays: when the dim is due, each display with a backlight glides down to its share of the level it
+--- had, in steps; when the dim is no longer due (any activity), it goes back at once, to the level from before, unless
+--- somebody changed the level meanwhile. The levels before are kept in a record of the state directory, so that a shell
+--- that stops in the middle of a dim puts them back when it starts again.
+
+import "kachel/brightness"
+import "std/array"
+import "std/fs"
+import "std/json"
+import "std/time"
+import "theme"
+
+--- A display that the dim has set: its name, its level before the dim, every level the dim set so far (the first is the level
+--- before), and its number of levels.
+type Dimmed = {name: string, from: float, seen: [float], levels: int}
+
+--- The record of the state directory: the displays that are dimmed, with their levels before.
+type Record = {dimmed: [{name: string, from: float}]}
+
+--- The displays that the dim has set and not yet given back.
+state dimmed: [Dimmed] = []
+
+--- The number of the glide that runs: a step of an older glide does nothing.
+state glide_gen = 0
+
+let record_path = fs.state_dir() .. "/kachel/idle-dim.json"
+
+fn report_set(r: Result[(), brightness.Problem])
+  match r
+    Ok(_) => ()
+    Err(p) => print("idle: dim: {p.text}")
+  end
+end
+
+fn report_write(r: Result[(), string])
+  match r
+    Ok(_) => ()
+    Err(why) => print("idle: dim record: {why}")
+  end
+end
+
+--- Writes the record of the displays that are dimmed; an empty list says that none is.
+fn save_record(ds: [Dimmed])
+  let rec = {dimmed = array.map(ds, fn(d) {name = d.name, from = d.from} end)}
+  fs.write(record_path, json.encode(rec), report_write)
+end
+
+--- At the start: a record that a stopped run left puts its displays back to the levels it kept, and the record is cleared.
+fn restore_record()
+  match fs.read(record_path)
+    Ok(text) => do
+      let rec: Result[Record, string] = json.decode(text)
+      match rec
+        Ok(r) => if len(r.dimmed) > 0 then do
+          for d in r.dimmed do
+            brightness.set(d.name, d.from, report_set)
+          end
+          save_record([])
+        end end
+        Err(_) => ()
+      end
+    end
+    Err(_) => ()
+  end
+end
+
+--- One step of the glide `g`: every dimmed display gets its level of step `k`, and the next step comes later.
+fn glide(g: int, k: int)
+  if g == glide_gen and k <= glide_steps and len(dimmed) > 0 then
+    dimmed = array.map(dimmed, fn(d) {name = d.name, from = d.from, seen = array.concat(d.seen, [glide_level(d.from, d.from * dim_share, k, glide_steps)]), levels = d.levels} end)
+    for d in dimmed do
+      brightness.set(d.name, d.seen[len(d.seen) - 1], report_set)
+    end
+    time.after(theme.dim_step, fn() glide(g, k + 1) end)
+  end
+end
+
+--- The dim is due: the displays glide down from the level they have now.
+fn dim_start()
+  glide_gen += 1
+  let ds = array.map(displays_now, fn(d) {name = d.name, from = d.value, seen = [d.value], levels = d.levels} end)
+  dimmed = ds
+  if len(ds) > 0 then save_record(ds) end
+  glide(glide_gen, 1)
+end
+
+--- The dim is no longer due: the glide stops, and every display that nobody moved goes back to its level before.
+fn dim_restore()
+  glide_gen += 1
+  for d in dimmed do
+    match array.find(displays_now, fn(x) x.name == d.name end)
+      Some(now) => if is_ours(now.value, d.seen, d.levels) then
+        brightness.set(d.name, d.from, report_set)
+      end
+      None => ()
+    end
+  end
+  if len(dimmed) > 0 then save_record([]) end
+  dimmed = []
+end

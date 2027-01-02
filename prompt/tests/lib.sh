@@ -31,7 +31,7 @@ start_shell() {
   mkdir -p "$XDG_CONFIG_HOME/kachel"
   # --fake-log needs a fake of niri, of the files, or of D-Bus; a run with the clock alone has none.
   local log_arg=""
-  case "$*" in *niri=*|*fs=*|*dbus=*) log_arg="--fake-log=$FAKE_LOG" ;; esac
+  case "$*" in *niri=*|*fs=*|*dbus=*|*brightness=*) log_arg="--fake-log=$FAKE_LOG" ;; esac
   kachel run --headless --inspect-socket "$SOCK" $log_arg "$@" "$program" >"$LOG" 2>&1 &
   PID=$!
   local i

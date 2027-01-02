@@ -1,0 +1,35 @@
+--- The veil of the dim for an output whose light is not a backlight: a dark surface over the output, at `veil_share`,
+--- which takes no input. It is there while the dim is due and no display of the computer has the output's name.
+
+import "std/array"
+import "theme"
+
+--- Whether the veil shows on this output now.
+fn veiled(output: string): bool
+  dues.dim and len(array.filter(displays_now, fn(d) d.output == Some(output) end)) == 0
+end
+
+--- A bar of one output with the veil laid over it, as the bar's surface gets it: the veil is a surface of its own.
+pub component Over({output, width, height, body})
+  Box {
+    align = Stretch,
+    justify = Center,
+    body,
+    Veil { output = output, width = width, height = height },
+  }
+end
+
+--- The surface: it fades in over the glide of the veil and is gone at once when the dim ends.
+component Veil({output, width, height})
+  Box {
+    if veiled(output) then
+      Panel {
+        id = "veil-{output}", position = Middle, margin = 0px, keyboard = Never, click_through = true,
+        width = width, height = height,
+        paint = [Fill(theme.colors.ground)],
+        opacity = veil_share,
+        starting = { opacity = 0.0 ~ theme.motions.veil },
+      },
+    end,
+  }
+end

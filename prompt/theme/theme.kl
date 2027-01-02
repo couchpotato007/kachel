@@ -52,7 +52,7 @@ pub type Motions = {
   panel_fade: Motion, line_step: Duration,
   float_in: Motion, float_fade: Motion, float_out: Motion,
   osd_fade: Motion, osd_scale: Motion, osd_out: Motion, osd_value: Motion,
-  breath: Motion, shake: Motion, lock_leave: Motion,
+  breath: Motion, shake: Motion, lock_leave: Motion, veil: Motion,
 }
 
 --- The whole look: what the user can replace.
@@ -125,6 +125,7 @@ pub let default_look: Look = {
     breath = Ease(breath_time),
     shake = Spring({duration = shake_step, bounce = 0.2}),
     lock_leave = Ease(linger_time),
+    veil = Ease(2s),
   },
   title_weight = 600,
   floating = false,
@@ -193,6 +194,11 @@ pub let osd_scale_from = 0.92
 
 --- How long the clipboard waits between two readings of the time it shows: the ages of its entries change once in a while.
 pub let clipboard_tick = 60s
+
+--- How long the idle stages wait before a suspend may follow a change of the power supply, and the time between two steps of a
+--- dim glide (eight steps in 2 s).
+pub let idle_settle = 30s
+pub let dim_step = 250ms
 --- How many rows the launcher shows at once; the rest scroll.
 pub let launcher_rows = 8
 

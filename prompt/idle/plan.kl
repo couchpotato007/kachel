@@ -1,0 +1,123 @@
+--- The settings of the idle stages: the times on mains and on battery, kept in the file `idle` of the shell's configuration
+--- directory. The file holds only the times that differ from the defaults. The page of the settings shows the rows that
+--- `rows` gives and changes them through `step` and `reset`; the shell reads `plan_now`.
+
+import "kachel/settings" as store
+import "std/array"
+
+--- The file of the stages, checked by `rules.check`.
+let own = {file = store.file("idle"), defaults = defaults, check = fn(p: Plan) check(p) end}
+
+--- The times in use: the user's where the user has set one, else the defaults.
+pub derived plan_now: Plan = store.current(own)
+
+--- The settings of the file are read now, so that the first frame has them, and followed from then on.
+pub fn start_plan()
+  store.start(own)
+end
+
+--- One row of the page: its id (`power.SOURCE.STAGE`), its name and the words that find it.
+pub type Row = {id: string, source: string, stage: string, label: string, words: string}
+
+--- The eight rows, mains first, in the order of the stages.
+pub let rows: [Row] = [
+  {id = "power.mains.dim", source = "mains", stage = "dim", label = "mains: dim", words = "screen brightness dark dimming on mains ac power"},
+  {id = "power.mains.lock", source = "mains", stage = "lock", label = "mains: lock", words = "lock session password on mains ac power"},
+  {id = "power.mains.screens", source = "mains", stage = "screens", label = "mains: screens off", words = "monitors displays off black on mains ac power"},
+  {id = "power.mains.suspend", source = "mains", stage = "suspend", label = "mains: suspend", words = "sleep suspend on mains ac power"},
+  {id = "power.battery.dim", source = "battery", stage = "dim", label = "battery: dim", words = "screen brightness dark dimming on battery"},
+  {id = "power.battery.lock", source = "battery", stage = "lock", label = "battery: lock", words = "lock session password on battery"},
+  {id = "power.battery.screens", source = "battery", stage = "screens", label = "battery: screens off", words = "monitors displays off black on battery"},
+  {id = "power.battery.suspend", source = "battery", stage = "suspend", label = "battery: suspend", words = "sleep suspend on battery"},
+]
+
+--- The row with this id, or None.
+fn row_of(id: string): Option[Row]
+  array.find(rows, fn(r) r.id == id end)
+end
+
+--- The time of a stage of a source in a plan, in minutes.
+fn time_in(p: Plan, source: string, stage: string): int
+  let t = times_of(p, source == "battery")
+  match stage
+    "dim" => t.dim
+    "lock" => t.lock
+    "screens" => t.screens
+    _ => t.suspend
+  end
+end
+
+--- The plan with one time of a source changed.
+fn set_time(p: Plan, source: string, stage: string, m: int): Plan
+  let t = times_of(p, source == "battery")
+  let next = match stage
+    "dim" => {t with dim = m}
+    "lock" => {t with lock = m}
+    "screens" => {t with screens = m}
+    _ => {t with suspend = m}
+  end
+  put_times(p, source == "battery", next)
+end
+
+--- The note of a row: its time in words, "never" or "5 min".
+pub fn note(id: string): string
+  match row_of(id)
+    Some(r) => time_text(time_in(plan_now, r.source, r.stage))
+    None => ""
+  end
+end
+
+--- Whether the user has set the time of a row: it differs from the default.
+pub fn changed(id: string): bool
+  match row_of(id)
+    Some(r) => time_in(plan_now, r.source, r.stage) != time_in(defaults, r.source, r.stage)
+    None => false
+  end
+end
+
+--- Writes a time of a row. A write that the file refuses keeps the file as it is; the page says why.
+fn change(r: Row, m: int)
+  match store.change(own, set_time(plan_now, r.source, r.stage, m))
+    Ok(_) => ()
+    Err(_) => ()
+  end
+end
+
+--- Moves the time of a row one choice up (`by` 1) or down (`by` -1). Left and Right of the page call it.
+pub fn step(id: string, by: int)
+  match row_of(id)
+    Some(r) => change(r, neighbour(time_in(plan_now, r.source, r.stage), by))
+    None => ()
+  end
+end
+
+--- Takes the user's time of a row away, so that the default shows again. `r` of the page calls it.
+pub fn reset(id: string)
+  match row_of(id)
+    Some(r) => change(r, time_in(defaults, r.source, r.stage))
+    None => ()
+  end
+end
+
+--- The hints of the page: the stages that come in the wrong order, on either source.
+pub derived hints: [string] = array.concat(disorder("mains", times_of(plan_now, false)), disorder("battery", times_of(plan_now, true)))
+
+--- The reason the file is not used, or None when it is good or missing. The page shows it.
+pub fn broken(): Option[string]
+  store.broken(own)
+end
+
+test "the rows are the eight times, and each one is found by its id"
+  assert(len(rows) == 8)
+  assert(note("power.mains.dim") == "5 min")
+  assert(note("power.mains.suspend") == "never")
+  assert(note("power.none") == "")
+end
+
+test "a change of one time changes that stage of that source only"
+  let p = set_time(defaults, "mains", "screens", 15)
+  assert(time_in(p, "mains", "screens") == 15)
+  assert(time_in(p, "mains", "dim") == 5)
+  assert(time_in(p, "battery", "screens") == 6)
+  assert(time_in(set_time(p, "battery", "suspend", 30), "battery", "suspend") == 30)
+end
