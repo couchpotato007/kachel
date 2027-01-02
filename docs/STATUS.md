@@ -1042,7 +1042,12 @@ Integration branch `m16-system-services`, one ticket after another.
   binding behind an `if` or in a `for` does not fail its component when the guard turns false (#404).
   #361 is done: `prompt/panels/` has one click-through surface per monitor that draws the bar's line and the open panel as one shape, the table of the
   panels (`entries`; a new one is one file and one line) and the keys; `parts/` has `Floating` for launcher, dialogs and toasts. Calls: `panels toggle|close`.
-  What that surface costs on the laptop is measured in #383. Next, side by side: #362, #366, #374, #375, #376, #378, #380.
+  What that surface costs on the laptop is measured in #383.
+  Six parts are done, each in its own folder of `prompt/`: the launcher (#366), the tray (#374), the media (#375), the clipboard (#376), the session menu and the
+  lock screen (#378), and the administrator's questions (#380). They share one field, one shake and one button (`parts/`). Tested with fakes only; real icons,
+  a real lock and suspend, and the real polkit agent are looked at in #383. Their findings led to four fixed bugs: function values in element calls
+  (#405), computed font names (#406), a start without niri answered `Ok` (#407), a waiting question started a helper of its own (#408).
+  In work: #362. After it, side by side: #363, #364, #365, #367, #368, #372, #377, #379, #381.
 - Done: #329 (branch `m16-329`): WireGuard and OpenVPN (ADR 0121 "Built (#329)", ADR 0122 "Built (#329): the secrets of a save"). `kachel/network`
   reads a WireGuard file as NetworkManager does, adds, reads and saves WireGuard connections, and imports an OpenVPN file through the service
   `org.kachel.Nmcli` (nmcli, started only by a real, non-headless bus); the kinds `NoPlugin` and `NoProgram` are new. The sample bar has the row

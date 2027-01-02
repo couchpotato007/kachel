@@ -10,6 +10,7 @@ use std::io::{self, ErrorKind, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Once;
 use std::thread;
 use std::time::Duration;
 
@@ -99,9 +100,13 @@ impl SocketBackend {
 impl Backend for SocketBackend {
     fn start(&mut self, sched: &mut Sched) {
         if self.path.is_none() {
-            crate::logged_eprintln!(
-                "warning[W0002]: the service `niri` has no backend: `NIRI_SOCKET` is not set, so its sources are empty and its actions do nothing"
-            );
+            // Once per process: `kachel test` starts a session per test, and each would say the same (#409).
+            static WARNED: Once = Once::new();
+            WARNED.call_once(|| {
+                crate::logged_eprintln!(
+                    "warning[W0002]: the service `niri` has no backend: `NIRI_SOCKET` is not set, so its sources are empty and its actions do nothing"
+                );
+            });
             return;
         }
         self.connect(sched);

@@ -17,10 +17,10 @@ insp click surface="$P" node=#polkit-details >/dev/null
 insp wait >/dev/null
 expect_text "the details open" "$P" "org.example.make"
 
-expect_eq "the helper is started for each of the two questions" "$(helper_runs | tr -d ' ')" "2"
+expect_eq "the helper is started for the shown question only" "$(helper_runs | tr -d ' ')" "1"
 insp click surface="$P" node=#polkit-accounts-1 >/dev/null
 insp wait >/dev/null
-expect_eq "choosing the other account starts the helper again, for the first question" "$(helper_runs | tr -d ' ')" "3"
+expect_eq "choosing the other account starts the helper again, for the first question" "$(helper_runs | tr -d ' ')" "2"
 expect_in "the typed text is forgotten by the choice" "$(insp --json state.get path=polkit)" '"typed":""'
 
 insp click surface="$P" node=#polkit-field >/dev/null
