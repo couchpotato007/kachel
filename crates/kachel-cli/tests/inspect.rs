@@ -78,6 +78,21 @@ impl Shell {
             .expect("kachel inspect runs")
     }
 
+    /// `kachel inspect` with a stdout pipe whose reader has already closed.
+    fn inspect_with_closed_stdout(&self, args: &[&str]) -> Output {
+        let mut child = common::kachel()
+            .arg("inspect")
+            .arg("--socket")
+            .arg(&self.socket)
+            .args(args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("kachel inspect runs");
+        drop(child.stdout.take());
+        child.wait_with_output().expect("kachel inspect exits")
+    }
+
     fn stderr(&self) -> String {
         fs::read_to_string(&self.err).unwrap_or_default()
     }
@@ -525,6 +540,20 @@ fn a_starting_glide_waits_for_its_loading_picture_and_the_waiting_nodes_are_show
         assert_eq!(width_of(&grow), 60.0, "{backend}: grow ends at its own width: {grow}");
         let other = node_in_tree(&shell, "other").expect("other is in the tree");
         assert_eq!(opacity_of(&other), 1.0, "{backend}: other ends at its own opacity: {other}");
+    }
+}
+
+#[test]
+fn an_inspector_exits_cleanly_when_its_stdout_pipe_is_closed() {
+    for backend in BACKENDS {
+        let dir = scratch(&format!("closed-stdout-{backend}"));
+        let shell = Shell::start(&dir, COUNTING, backend);
+
+        for args in [&["tree"][..], &["--json", "tree"][..]] {
+            let output = shell.inspect_with_closed_stdout(args);
+            assert!(output.status.success(), "{backend}: {args:?}: {}", stderr_of(&output));
+            assert!(!stderr_of(&output).contains("panicked at"), "{backend}: {args:?}: {}", stderr_of(&output));
+        }
     }
 }
 
