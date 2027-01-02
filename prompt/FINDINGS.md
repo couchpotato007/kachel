@@ -652,3 +652,157 @@ of the binary has no call name to follow. The short display offers `brightness u
     kachel call brightness change +5   -- from a bar that the guide does not show
     -- as it should be
     the guide says that a program offers its own call names, with the offer in the guide itself (as `calls` does)
+
+## 135. Pinned texts cannot stay over a restart: the clipboard keeps its history in memory only, and the order asks for them to stay
+Kind: docs · Weight: medium · Ticket: #376 · Issue: none
+
+`kachel doc kachel/clipboard` says the history is "in memory only" and "ends with the shell (ADR 0115)". The order wants pinned texts
+to stay over a restart "as the guide allows". The guide allows none, so the pins last while the shell runs, and a pinned picture's row
+says "this run". A text that a program keeps in its own file would be a copy of what ADR 0115 keeps out of files. The choice is the
+user's.
+
+    -- as it is
+    a pin is a list of ids in the shell's memory, lost at the restart
+    -- as it should be
+    the guide says whether a program may keep pinned copies in a file, and how that file is protected (see 146)
+
+## 136. A text of the history is its first 1000 characters, so a longer text cannot be pinned whole and its line count stops at 1000
+Kind: missing · Weight: medium · Ticket: #376 · Issue: none
+
+`kachel/clipboard` keeps a text "recorded in full in bytes", but `Entry.text` holds "the first 1000 characters". A row can show the
+first line and the lines of the first 1000 characters; the note "N lines" of a longer text counts only those. Nothing tells a program
+that the text was cut, and `put` is the only way to get the whole text back to the clipboard.
+
+    -- as it is
+    text = first 1000 characters; the note counts the lines of those
+    -- as it should be
+    a flag `truncated` on `Entry`, or the text in full when a program asks for it (`entries()` is a source and must stay cheap)
+
+## 137. An entry has no time of its copy, so a program stamps each new id itself
+Kind: missing · Weight: low · Ticket: #376 · Issue: none
+
+The row's note is "the time since the copy" ("2 min"). `Entry` has `id`, `kind`, `size`, `text`, `width`, `height` and `preview`, and no
+time. The clipboard stamps the ids it sees with `time.current()` in a `shell.on_change` over `entries()`, and an entry that was there
+at the start gets the start's time. An entry copied while the shell was not watching cannot be dated.
+
+    -- as it is
+    a watch over the ids, a `state` of (id, Time) pairs, and the start's time for the entries that were there
+    -- as it should be
+    `Entry` carries the time it was recorded (`copied: Time`), as `size` carries the bytes
+
+## 138. The limit of 100 entries applies to the entries of a fake before `main` sets its limits, so a fake keeps only its newest 100
+Kind: awkward · Weight: low · Ticket: #376 · Issue: none
+
+The guide says: "A hot reload brings the defaults back, but nothing is dropped until the next copy or `set_limits`, so a program that
+sets larger limits at its start loses nothing." The program sets its limits in `main`, but the entries of `--fake clipboard=FILE` are
+recorded when the run starts, before `main` runs. A fake with 200 entries therefore keeps 100. The test `tests/clipboard-scale.sh` works
+around it by giving the rest as events. On a display the history starts with the selection only, so the loss does not happen there.
+
+    -- as it is
+    --fake clipboard with 200 entries: 100 kept (the default limit), before `set_limits` in `main`
+    -- as it should be
+    the fake's entries are trimmed by the limits the program sets at its start, or the guide says that the fake's entries are read at the
+    start with the default limits
+
+## 139. A focused search field keeps Home, End and Delete for its text, so a list under it takes the arrows only
+Kind: awkward · Weight: low · Ticket: #376 · Issue: none
+
+`kachel doc guide surfaces`, "Text fields": a focused field takes the text keys, BackSpace and Delete, Left and Right, Home and End,
+and Return goes to `on_submit`. The panel's keys therefore get Up and Down, Escape, Tab and Ctrl-letters, not Home, End or Delete.
+The order names Delete as a way to delete an entry and does not name Home and End. The clipboard deletes with Ctrl-d and Delete (which
+works after a click on the body, whose focus is not the field), and it moves the choice with the arrows only, which the scale test
+checks.
+
+    -- as it is
+    a `Delete` key in the list reaches `on_key` only when no field has the focus
+    -- as it should be
+    the guide says which keys a field takes before an `on_key` of its ancestors, and whether a focused field can pass one on (it cannot
+    today), so that a list can be written with a search field over it
+
+## 140. A list row is a name and a note, so a row with a thumbnail, several lines and buttons cannot use `parts.List` or `parts.RowItem`
+Kind: awkward · Weight: medium · Ticket: #376 · Issue: none
+
+`parts/list.kl` gives `RowItem` a `name` and a `note` only. The clipboard rows need a thumbnail of 48 px, up to five lines for the
+chosen text, a pin mark and two buttons on the chosen row, and a cursor pill that glides over rows of different heights. So the
+clipboard has its own row, its own pill and its own dot (a copy of `RowItem`'s). A row that takes a content element would let the list
+serve both.
+
+    -- as it is
+    RowItem { id, name, note, chosen, on_click, line, wait }   -- text only
+    -- as it should be
+    RowItem takes `content` (an element for the name), and `List` takes row heights, so that the pill can glide over them
+
+## 141. A `let` in a component body is read once, and only element props and the selectors of `if` and `for` follow a state
+Kind: docs · Weight: medium · Ticket: #376 · Issue: none
+
+`kachel doc guide language`, "Every element prop is a binding: re-evaluated when what it reads changes": the guide does not say that a
+`let` in a component body is evaluated once per instance. The first version of the clipboard body computed its list and its count in
+`let`s: the search filtered the field and not the list, and the "no match" text never came. The fix is to call functions in the props
+and in the selectors: `if len(listed) == 0`, `for i in range(0, len(window())) key window()[i].id`. The shell's own `Control` has
+`let wait = enter_wait()`, which is right only because it is read once on purpose.
+
+    -- as it is
+    let count = len(listed)      -- read once; a change of `listed` does not reach it
+    -- as it should be
+    the guide says that a `let` in a component is read when the component is made, and that a binding must be a prop, an `if` or a `for`
+
+## 142. A text is one line, and the height of a line is in no guide and no theme
+Kind: missing · Weight: low · Ticket: #376 · Issue: none
+
+A chosen clipboard text shows up to five lines, each a `Text`, and the row's height is the lines times a line height. The line height
+of the 13 px bundled font is not in the guides, so `theme.sizes.clip_line` (18 px) was set by measuring the tree. A text that is taller
+than that would overlap the next row, and nothing warns about it.
+
+    -- as it is
+    Text per line; the height of a line measured by hand (18 px for 13 px text)
+    -- as it should be
+    a `Text` with `lines` and its height, or the guide says the line height of a font at a size
+
+## 143. A floating surface under a bar that covers its whole output is placed from the output's top, so it must be moved down by the bar
+Kind: awkward · Weight: low · Ticket: #376 · Issue: none
+
+`parts/floating.kl`'s `Under` places the panel at `float_gap` from the top of its output. The shell's bars cover the whole output (the
+stage and the short display need that), so a floating surface under the bar would lie over it. The fix is a `top` parameter of
+`Floating` (a shared change, named in the report; the default is 0 px, so the gallery is unchanged). `Panel` has no offset of its own.
+
+    -- as it is
+    Panel { position = TopCenter, margin = 8px }   -- from the output's top
+    -- as it should be
+    a margin that the bar's height counts in, or a `Panel` that is placed relative to its bar
+
+## 144. The clipboard guide sends the reader to `examples/bar` for the panel, and its search rule is given only there
+Kind: docs · Weight: low · Ticket: #376 · Issue: none
+
+`kachel doc kachel/clipboard`, "A history to choose from": the panel is "the sample bar (`examples/bar`, `clip.kl`)", and the search rule
+("every word occurs in its text, case folded; a picture matches by the words `picture WIDTHxHEIGHT`") is stated for that sample. A
+reader of the binary has no rule to copy, so the clipboard's search is its own rule (`clipboard/rules.kl`, `matches`). The pin, the
+delete-all question and the Escape rules are not in the guide at all; the order names them.
+
+    -- as it is
+    "the sample bar (`examples/bar`, `clip.kl`) shows the history as a panel"
+    -- as it should be
+    the search rule and the keys of a history panel in the guide itself, as `calls` gives its offers
+
+## 145. The history's limit trims pinned entries too, so a pin lasts while its entry is among the newest 200
+Kind: missing · Weight: low · Ticket: #376 · Issue: none
+
+`set_limits` trims "the oldest entries first", and a pinned entry is an entry like the others. The clipboard sets 200 entries, so a pin
+on an entry that becomes the 201st oldest is lost: the watch drops the id, and the pin goes with it. The package has no way to keep an
+entry (a "pinned" flag, or a limit that skips some entries).
+
+    -- as it is
+    set_limits({entries = 200, ...}) removes the oldest, pinned or not
+    -- as it should be
+    an entry that a program keeps (a `keep` flag, or a limit that counts the others only)
+
+## 146. The services guide does not say what rights `fs.write` gives a file, so a private file cannot be asked for
+Kind: docs · Weight: low · Ticket: #376 · Issue: none
+
+`kachel doc guide services`, "Files": `fs.write` "replaces the file without leaving half of it", and says nothing of the file's mode. The
+order asks for pinned texts to be "readable only by the user if that can be done". No guide says whether it can be done, and no call
+sets a mode. This is why the clipboard keeps no file at all (see 135).
+
+    -- as it is
+    fs.write(path, text, callback)   -- the mode of the file is not named
+    -- as it should be
+    the guide names the mode of a new file, and whether a program may ask for another one (such as 0600)
