@@ -301,3 +301,25 @@ wait_until() {
   done
   return 1
 }
+
+# node_box SURFACE ID: "x y w h" of the node with this id as it is painted, in the surface's pixels: where a scroll or a glide
+# has moved it, else its layout box. Read from the JSON tree, the first node in its order that has the id.
+node_box() {
+  insp --json tree surface="$1" | python3 -c '
+import json, sys
+want = sys.argv[1]
+def walk(n):
+    if isinstance(n, dict):
+        if n.get("id") == want or n.get("props", {}).get("id") == want:
+            b = n.get("painted") or n.get("bounds")
+            return "%g %g %g %g" % (b["x"], b["y"], b["w"], b["h"])
+        for c in n.get("children", []):
+            r = walk(c)
+            if r: return r
+    return None
+out = None
+for s in json.load(sys.stdin)["surfaces"].values():
+    out = out or walk(s["root"])
+print(out or "")
+' "$2"
+}
