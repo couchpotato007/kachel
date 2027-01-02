@@ -1,14 +1,16 @@
 --- The control center: the quick switches of the computer and the levels of its sound, its displays and its power, in one
 --- panel under the control pill of the bar. This file starts the package and offers its calls: `kachel call control toggle
 --- NAME` presses a tile (`flight`, `night-light`, `keep-awake` or `do-not-disturb`, as far as they are here).
---- The content is in `panel.kl`, the tiles in `tiles.kl`, the levels in `levels.kl`, flight mode in `flight.kl`, and the
+--- The content is in `panel.kl`, the tiles in `tiles.kl`, the levels in `levels.kl`, flight mode in the package `flight`, and the
 --- pure rules with their tests in `rules.kl`.
 
+import "flight"
 import "kachel/calls"
 
 --- Starts the package: the record of flight mode and the radios. Call it in `main`.
 pub fn start()
-  start_flight()
+  flight.start_flight()
+  flight.on_refusal(refuse)
   start_awake()
 end
 

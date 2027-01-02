@@ -33,7 +33,7 @@ pub derived rules_page: Page = {
 fn rule_setting(p: string): Setting
   {
     id = "notifications.rule.{p}", label = p, words = "notification toast program mode {p}", note = "",
-    changed = notifications.mode_of(p) != notifications.Normal,
+    inside = false, changed = notifications.mode_of(p) != notifications.Normal,
     controls = [Choice({
       options = mode_options(), none = notifications.word_of(notifications.mode_of(p)),
       chosen = option.unwrap_or(array.index_of(notifications.modes, notifications.mode_of(p)), -1),

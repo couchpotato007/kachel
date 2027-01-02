@@ -16,11 +16,11 @@ pub derived about_page: Page = {
   own_rows = false,
   sections = [{title = "", settings = [
     {
-      id = "about.version", label = "version", words = "release build about kachel", note = "", changed = false,
+      id = "about.version", label = "version", words = "release build about kachel", note = "", inside = false, changed = false,
       controls = [Words(version_text)], reset = fn() end, press = fn() end,
     },
     {
-      id = "about.keys", label = "keys", words = "keyboard shortcuts help", note = "", changed = false,
+      id = "about.keys", label = "keys", words = "keyboard shortcuts help", note = "", inside = false, changed = false,
       controls = [Press({words = if keys_open then "close" else "open" end, run = fn() keys_open = not keys_open end})],
       reset = fn() keys_open = false end, press = fn() keys_open = not keys_open end,
     },

@@ -37,7 +37,7 @@ end
 fn stage_setting(r: idle.Row): Setting
   let m = idle.minutes(r.id)
   {
-    id = r.id, label = r.label, words = r.words, note = "", changed = idle.changed(r.id),
+    id = r.id, label = r.label, words = r.words, note = "", inside = false, changed = idle.changed(r.id),
     controls = [Choice({
       options = array.map(idle.choices, fn(c) {name = idle.time_text(c), note = ""} end),
       chosen = option.unwrap_or(array.index_of(idle.choices, m), -1), none = idle.time_text(m),

@@ -20,9 +20,18 @@ local let record_plan: store.Plan[Record] = {
 pub derived record: Record = store.current(record_plan)
 
 --- The switches that are not answered yet, and whether the last press wanted flight mode on, and whether an answer failed.
-state pending: int = 0
-state wanted: bool = false
+pub state pending: int = 0
+
+pub state wanted: bool = false
 state failed: bool = false
+
+--- Shows a refusal in the tile of flight mode; the control center sets it in its start (`on_refusal`).
+state show_refusal: fn(string, string) -> () = fn(item: string, text: string) end
+
+--- Sets what shows a refusal of flight mode: the control center's `refuse`.
+pub fn on_refusal(f: fn(string, string) -> ())
+  show_refusal = f
+end
 
 --- Starts the record and the radios' services. A reload starts the record again and drops the switches under way.
 pub fn start_flight()
@@ -83,7 +92,7 @@ end
 fn write(next: Record)
   match store.change(record_plan, next)
     Ok(_) => ()
-    Err(why) => refuse("flight", why)
+    Err(why) => show_refusal("flight", why)
   end
 end
 
@@ -117,7 +126,7 @@ fn answered(failure: Option[string])
   match failure
     Some(text) => do
       failed = true
-      refuse("flight", text)
+      show_refusal("flight", text)
     end
     None => ()
   end

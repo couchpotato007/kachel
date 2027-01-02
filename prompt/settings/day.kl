@@ -48,7 +48,7 @@ end
 fn place_setting(): Setting
   {
     id = "day.place", label = "place", words = "place location sun town city coordinates latitude longitude",
-    note = "", changed = option.is_some(place.here),
+    note = "", inside = false, changed = option.is_some(place.here),
     controls = [Field(field_spec())],
     reset = fn() place_remove() end, press = fn() start_editing() end,
   }
@@ -57,7 +57,7 @@ end
 --- The field of the row: the text typed while it has the keys, else the chosen name, else nothing (its placeholder).
 fn field_spec(): FieldSpec
   {
-    id = "day-place", text = shown_text(), placeholder = "a town, or 52.37, 9.73", editing = day_editing,
+    id = "day-place", text = shown_text(), placeholder = "a town, or 52.37, 9.73", editing = day_editing, secret = false,
     hits = array.map(place.hits, fn(h) {name = h.name, note = place.region_of(h)} end), hits_open = place.hits_open,
     change = fn(t) day_typed = t end, submit = fn(t) submitted(t) end,
     pick = fn(i) chosen_hit(i) end, close = fn() place.close_hits() end, start = fn() start_editing() end,
@@ -111,7 +111,7 @@ fn night_settings(): [Setting]
   let choice = {
     id = "day.night", label = "night light", words = "night light warm warmth sun redshift colour evening dusk",
     note = if o.night == daynight.Sun and option.is_none(place.here) then "needs a place" else "" end,
-    changed = o.night != daynight.Off,
+    inside = false, changed = o.night != daynight.Off,
     controls = [Choice({
       options = [{name = "off", note = ""}, {name = "on", note = ""}, {name = "with the sun", note = ""}, {name = "fixed times", note = ""}],
       chosen = daynight.night_index(o.night), none = "off",
@@ -120,7 +120,7 @@ fn night_settings(): [Setting]
     reset = fn() daynight.set_night(daynight.Off) end, press = fn() end,
   }
   let warmth = {
-    id = "day.kelvin", label = "warmth", words = "warmth kelvin colour temperature", note = "", changed = o.kelvin != 4000,
+    id = "day.kelvin", label = "warmth", words = "warmth kelvin colour temperature", note = "", inside = false, changed = o.kelvin != 4000,
     controls = [Level({
       value = float(o.kelvin), low = 2500.0, high = 6500.0, by = 100.0, words = fn(v) daynight.kelvin_words(int(v)) end,
       set = fn(v) daynight.set_kelvin(int(v)) end, mute = None,
@@ -150,7 +150,7 @@ fn shade_section(): [Section]
   let choice = {
     id = "day.shade", label = "light and dark", words = "light dark day night theme mode sun times schedule",
     note = if o.shade == daynight.WithSun and option.is_none(place.here) then "needs a place" else "" end,
-    changed = o.shade != daynight.ByHand,
+    inside = false, changed = o.shade != daynight.ByHand,
     controls = [Choice({
       options = [{name = "light", note = ""}, {name = "dark", note = ""}, {name = "with the sun", note = ""}, {name = "fixed times", note = ""}],
       chosen = daynight.shade_index(o.shade, themes.choice.dark), none = "light",
@@ -170,7 +170,7 @@ end
 --- A fixed time as a choice of the whole hours of the day; a time that is not a whole hour is shown in words and kept.
 fn hour_setting(id: string, label: string, minute: int, default: int, set: fn(int) -> ()): Setting
   {
-    id = id, label = label, words = "time hour clock {label}", note = "", changed = false,
+    id = id, label = label, words = "time hour clock {label}", note = "", inside = false, changed = false,
     controls = [Choice({
       options = array.map(daynight.hour_minutes(), fn(m) {name = daynight.clock_text(m), note = ""} end),
       chosen = if minute % 60 == 0 then minute / 60 else -1 end,

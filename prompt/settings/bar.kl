@@ -44,7 +44,7 @@ end
 fn module_setting(p: arrange.Placed): Setting
   {
     id = "bar.{p.name}", label = title_of(p.name), words = "bar modules {group_title(p.group)}",
-    note = arrange.missing(p.name), changed = p.group != home_of(p.name),
+    note = arrange.missing(p.name), inside = false, changed = p.group != home_of(p.name),
     controls = [Switch({on = p.group != "off", set = fn(b: bool) set_module(p.name, b) end})],
     reset = fn() arrange.reset() end, press = fn() end,
   }
@@ -59,7 +59,7 @@ end
 fn edge_setting(): Setting
   {
     id = "bar.position", label = "position", words = "edge top bottom bar at",
-    note = "", changed = arrange.position != "top",
+    note = "", inside = false, changed = arrange.position != "top",
     controls = [Choice({
       options = [{name = "top", note = ""}, {name = "bottom", note = ""}], chosen = if arrange.bottom then 1 else 0 end, none = "top",
       pick = fn(i: int) arrange.set_position(if i == 0 then "top" else "bottom" end) end,
@@ -72,7 +72,7 @@ end
 fn hide_setting(): Setting
   {
     id = "bar.hide", label = "hide itself", words = "hide slide out away pointer auto",
-    note = "", changed = arrange.hiding,
+    note = "", inside = false, changed = arrange.hiding,
     controls = [Switch({on = arrange.hiding, set = fn(b: bool) arrange.set_hide(b) end})],
     reset = fn() arrange.reset() end, press = fn() end,
   }

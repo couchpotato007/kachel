@@ -18,7 +18,7 @@ pub derived wallpaper_page: Page = {
   sections = [{title = "", settings = [
     {
       id = "wallpaper.fit", label = "fit", words = "fill fit cover contain size picture",
-      note = "", changed = wallpaper.now.fit != wallpaper.kept_empty.fit,
+      note = "", inside = false, changed = wallpaper.now.fit != wallpaper.kept_empty.fit,
       controls = [Choice({
         options = fits, chosen = if wallpaper.now.fit == "fit" then 1 else 0 end, none = wallpaper.now.fit,
         pick = fn(i) wallpaper.set_fit(fits[i].name) end,
@@ -27,7 +27,7 @@ pub derived wallpaper_page: Page = {
     },
     {
       id = "wallpaper.scope", label = "monitors", words = "monitor show on display output all for",
-      note = "", changed = false,
+      note = "", inside = false, changed = false,
       controls = [Choice({
         options = array.map(array.concat(["all"], wallpaper.outputs), fn(s) {name = wallpaper.scope_name(s), note = ""} end),
         chosen = scope_place(), none = wallpaper.scope_name(wallpaper.scope),
@@ -37,13 +37,13 @@ pub derived wallpaper_page: Page = {
     },
     {
       id = "wallpaper.picture", label = "picture", words = "image background file choice wallpaper",
-      note = "", changed = wallpaper.own_of(wallpaper.now.picks, wallpaper.now.all, wallpaper.scope) != "",
+      note = "", inside = false, changed = wallpaper.own_of(wallpaper.now.picks, wallpaper.now.all, wallpaper.scope) != "",
       controls = [Press({words = wallpaper.picture_note(wallpaper.scope), run = fn() pane = Grid end})],
       reset = fn() wallpaper.forget_choice() end, press = fn() pane = Grid end,
     },
     {
       id = "wallpaper.transition", label = "transition", words = "fade sweep none change animation motion",
-      note = "", changed = wallpaper.now.transition != wallpaper.kept_empty.transition,
+      note = "", inside = false, changed = wallpaper.now.transition != wallpaper.kept_empty.transition,
       controls = [Choice({
         options = array.map(wallpaper.transitions, fn(t) {name = t, note = ""} end),
         chosen = option.unwrap_or(array.index_of(wallpaper.transitions, wallpaper.now.transition), 0), none = wallpaper.now.transition,

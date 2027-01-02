@@ -84,7 +84,7 @@ end
 --- A row that chooses a device of `ds`; `pick` chooses the one at a place.
 fn device_choice(id: string, label: string, words: string, ds: [audio.Device], chosen: Option[audio.Device], pick: fn(int) -> ()): Setting
   {
-    id = id, label = label, words = words, note = "", changed = false,
+    id = id, label = label, words = words, note = "", inside = false, changed = false,
     controls = [Choice({options = device_options(ds), chosen = place_of(ds, chosen), none = "none", pick = pick})],
     reset = fn() end, press = fn() end,
   }
@@ -94,7 +94,7 @@ end
 fn device_volume(id: string, label: string, chosen: Option[audio.Device]): [Setting]
   match chosen
     Some(d) => [{
-      id = id, label = label, words = "volume level loud quiet percent mute", note = "", changed = false,
+      id = id, label = label, words = "volume level loud quiet percent mute", note = "", inside = false, changed = false,
       controls = [
         Level({value = d.volume, low = 0.0, high = sound.page_cap, by = sound.step,
           words = fn(v: float) sound.volume_words(v, d.muted) end,
@@ -121,7 +121,7 @@ end
 --- its output.
 fn program_setting(s: audio.Stream): Setting
   {
-    id = "sound.program.{s.id}", label = s.app, words = "program stream volume mute output {s.binary}", note = "", changed = false,
+    id = "sound.program.{s.id}", label = s.app, words = "program stream volume mute output {s.binary}", note = "", inside = false, changed = false,
     controls = array.concat(array.concat([
       Level({value = s.volume, low = 0.0, high = sound.page_cap, by = sound.step,
         words = fn(v: float) sound.volume_words(v, s.muted) end,
@@ -161,7 +161,7 @@ end
 --- several ports, and the balance of the default output.
 fn devices_section(): Section
   { title = "", settings = array.concat([{
-    id = "sound.devices", label = "devices", words = "cards profile port ports balance headset analog jack", note = "", changed = false,
+    id = "sound.devices", label = "devices", words = "cards profile port ports balance headset analog jack", note = "", inside = false, changed = false,
     controls = [Fold({open = devices_open, toggle = fn() devices_open = not devices_open end})],
     reset = fn() end, press = fn() end,
   }], if devices_open then card_and_port_rows() else [] end) }
@@ -179,7 +179,7 @@ end
 fn profile_row(c: audio.Card): Setting
   let ordered = array.concat(array.filter(c.profiles, fn(p) p.available end), array.filter(c.profiles, fn(p) not p.available end))
   {
-    id = "sound.profile.{c.id}", label = "profile", words = "card codec headset analog profile", note = c.title, changed = false,
+    id = "sound.profile.{c.id}", label = "profile", words = "card codec headset analog profile", note = c.title, inside = false, changed = false,
     controls = [Choice({
       options = array.map(ordered, fn(p) {name = p.title, note = if p.available then "" else "unavailable" end} end),
       chosen = profile_place(c, ordered), none = "none",
@@ -205,7 +205,7 @@ end
 fn port_row(d: audio.Device): Setting
   let ports = audio.ports(d.id)
   {
-    id = "sound.port.{d.id}", label = "port", words = "port jack headphones plug output", note = d.title, changed = false,
+    id = "sound.port.{d.id}", label = "port", words = "port jack headphones plug output", note = d.title, inside = false, changed = false,
     controls = [Choice({
       options = array.map(ports, fn(p) {name = p.title, note = ""} end),
       chosen = option.unwrap_or(array.index_of(array.map(ports, fn(p) p.chosen end), true), -1), none = "none",
@@ -219,7 +219,7 @@ end
 fn balance_rows(): [Setting]
   match array.first(devices_of_output())
     Some(d) => if option.is_some(audio.balance(d.id)) then [{
-      id = "sound.balance", label = "balance", words = "balance left right channel", note = "", changed = false,
+      id = "sound.balance", label = "balance", words = "balance left right channel", note = "", inside = false, changed = false,
       controls = [Level({value = option.unwrap_or(audio.balance(d.id), 0.0), low = -1.0, high = 1.0, by = sound.step,
         words = fn(v: float) balance_words(v) end,
         set = fn(v: float) sound.answer(audio.set_balance(d.id, v)) end, mute = None})],

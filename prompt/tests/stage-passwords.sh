@@ -75,9 +75,10 @@ place_hidden() {
   settings_call settings open network >/dev/null 2>&1; insp wait >/dev/null
   local w
   w=$(settings_window)
-  insp click surface="$w" node=#hidden-name >/dev/null; settle
+  insp click surface="$w" node=#network.hidden-fold >/dev/null; settle
+  insp click surface="$w" node=#hidden-name-value >/dev/null; settle
   insp type surface="$w" text=Cabin >/dev/null; settle
-  insp click surface="$w" node=#hidden-password >/dev/null; settle
+  insp click surface="$w" node=#hidden-password-value >/dev/null; settle
   insp type surface="$w" text="$HIDDEN" >/dev/null; settle
   checks "the hidden network's password while it is typed" "$HIDDEN" "AddAndActivateConnection" network settings
   insp key surface="$w" key=Return >/dev/null; settle
