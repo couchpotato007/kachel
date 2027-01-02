@@ -154,10 +154,32 @@ pub let default_look: Look = {
 --- The look the shell shows now. The settings of the user replace it.
 pub state look: Look = default_look
 
+--- The decoration choices, kept beside the look so that a change of colours leaves their state untouched: the glow in
+--- percent, the CRT, the drawing in of frames and titles, and the motion (`full`, `less` or `none`).
+pub state glow = 0
+pub state crt_setting = false
+pub state drawn_setting = false
+pub state motion_mode = "full"
+
 --- Sets the look in use. The settings of the user call it, as only this package writes `look`.
 pub fn use_look(l: Look)
   look = l
 end
+
+--- Sets the decoration choices without replacing the look or its running color motion.
+pub fn use_decoration(g: int, c: bool, d: bool, m: string)
+  glow = g
+  crt_setting = c
+  drawn_setting = d
+  motion_mode = m
+end
+
+--- The fade of the `less` motion, and the time of `none` (every change at once): the two amounts of motion that are not the look.
+pub let less_fade = 120ms
+pub let no_time = 0ms
+--- The run of a drawn-in frame round its line, and the gap between two letters of a title that types itself.
+pub let drawn_time = 420ms
+pub let letter_step = 35
 
 --- How long a line of a panel takes to fade, and how long the old content takes to leave before the new one rises.
 pub let fade_time = 110ms
@@ -251,6 +273,18 @@ pub derived sizes = look.sizes
 pub derived motions = look.motions
 pub derived title_weight = look.title_weight
 pub derived floating = look.floating
+--- Decoration (the glow, the CRT, the drawing in) is on only with full motion: `less` and `none` stop it.
+pub derived decorated = motion_mode == "full"
+pub derived glow_amount = if decorated then glow else 0 end
+--- The CRT lines are on with the decoration.
+pub derived crt = crt_setting and decorated
+--- A frame draws its line round once, and a title types itself, only with the decoration and the switch.
+pub derived drawn = drawn_setting and decorated
+
+--- The reveal of a frame title, one letter after the other, 35 ms apart, once its row has arrived.
+pub fn type_in(char: int, wait: int): Motion
+  if drawn then Delay(ms(wait + char * letter_step), motions.panel_fade) else rise(0, wait) end
+end
 
 --- The contrast of two colors, from 1 to 21 (WCAG 2): text needs 4.5.
 pub fn contrast(a: Color, b: Color): float

@@ -15,6 +15,10 @@ let
     transparency = lib.mkOption { type = lib.types.nullOr lib.types.int; default = null; description = "The transparency of the panels in percent."; };
     font = lib.mkOption { type = lib.types.nullOr lib.types.str; default = null; description = "The name of the font."; };
     font_size = lib.mkOption { type = lib.types.nullOr lib.types.int; default = null; description = "The font size in px."; };
+    glow = lib.mkOption { type = lib.types.nullOr lib.types.int; default = null; description = "The glow around the frames in percent, 0 to 100."; };
+    crt = lib.mkOption { type = lib.types.nullOr lib.types.bool; default = null; description = "Whether the CRT lines are drawn over the surfaces."; };
+    drawn = lib.mkOption { type = lib.types.nullOr lib.types.bool; default = null; description = "Whether frames draw their line and titles type themselves when they open."; };
+    motion = lib.mkOption { type = lib.types.nullOr (lib.types.enum [ "full" "less" "none" ]); default = null; description = "The amount of motion: full, less (fades only) or none."; };
   };
 
   # Only the values that are set go into the defaults file.

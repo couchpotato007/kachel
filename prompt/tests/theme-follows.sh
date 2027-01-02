@@ -8,7 +8,7 @@ before=$(insp --json tree surface=bar-DP-1)
 expect_in "the bar starts on the ground of the look" "$before" '"Fill":"#221f26ff"'
 
 # The look as the shell holds it, with the ground changed: the values are those of `state.get path=theme`.
-look=$(insp --json state.get path=theme | sed -E 's/.*"state":\{"look":(.*),"bar_bottom".*/\1/')
+look=$(insp --json state.get path=theme | sed -E 's/.*"state":\{"look":(.*\})(,"glow").*/\1/')
 expect_in "the look was read" "$look" '"colors":{'
 changed=$(printf '%s' "$look" | sed 's/"ground":"#221f26ff"/"ground":"#102030ff"/')
 expect_in "the ground was changed" "$changed" '"ground":"#102030ff"'

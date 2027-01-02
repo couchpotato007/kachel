@@ -2719,3 +2719,54 @@ names (`control`, `calendar`, `media`) are in no guide.
     there is no panel zzz
     -- as it should be
     there is no panel zzz; the panels are control, calendar, media
+
+
+## 310. The guides do not show how a decorative time shader follows power and visibility
+Kind: awkward · Weight: medium · Ticket: #364 · Issue: none
+
+The motion guide says a shader that reads `input.time` keeps drawing while visible, and the power guide gives
+`power.on_battery()`. It does not show how a shell combines them so a time-based decoration stops both when the computer
+is on battery and when the component is absent. A conditional paint-list expression still left the stage's time shader
+in the surface's paint binding, even when the static branch was selected; it disturbed the motion test of another surface.
+The working pattern is a tree-level branch that mounts `CrtSeam` or `StaticSeam`, so the time shader is absent when the
+panel is hidden or the machine is on battery.
+
+    -- as it is
+    paint = if shown and not power.on_battery() then [Shader(crt_lines)] else [Shader(static_frame)] end
+    -- as it should be
+    if shown and not power.on_battery() then CrtSeam {} else StaticSeam {} end
+
+## 311. A live switch between two components of a frame crashes the shell
+Kind: bug · Weight: high · Ticket: #364 · Issue: none
+
+A component whose `if` picks one of two components, and whose condition changes while its surface is live, crashes the
+shell with `a live node` (the panic is in `crates/kachel-ir/src/signal.rs`). The CRT of the look is such a condition
+(`crt` and the power state): `parts/frame.kl` had `if theme.flicker then FlickerFrame {..} else PlainFrame {..} end`. Clicking
+the CRT row of the look page, with the sample frame on the page, panics the run. It still panics when the two components
+are identical in body and in paint, and when the flicker shader reads no time: the trigger is the switch itself. A switch
+that is made at start (the condition already true when the surface opens) does not panic. Without the `if` the run is
+fine, and a switch inside one element (`if theme.drawn then TypedTitle {..} else Text {..} end` in a `Row`) does not
+panic either. So the tree-level branch of 310 (a component picked by a condition) panics once its condition changes live;
+the stage's branch of 310 was not tried live, as the flicker that needs it is gone again.
+
+    -- as it is
+    pub component Frame({title, edge = Top, body})
+      if theme.crt then PlainFrame {..} else OtherFrame {..} end   -- click the CRT row on a live look page: panic
+    -- as it should be
+    a branch whose condition changes while the surface is live keeps the same component, and changes its arguments or
+    its paint, as the `Title` of a frame does with `if theme.drawn`
+
+The flicker of the CRT (a shader that reads `input.time`) needs such a switch, so it is left out (the CRT is static: lines
+and a darkening to the edges). The drawn-in line and title use no switch and run.
+
+## 312. The state of `theme` in the inspector grows with every state of a package
+Kind: awkward · Weight: low · Ticket: #364 · Issue: none
+
+`kachel inspect state.get path=theme` answers `{"state": {"look": {...}, "glow": 0, ...}, "derived": {...}}`. The test
+`tests/theme-follows.sh` cut the look out with a regex that ended at `},"derived"`, so it broke when the decoration states
+were added after `look`. Nothing in the guide says that the state keys of a package follow the first one in the answer.
+
+    -- as it is
+    sed -E 's/.*"state":\{"look":(.*)\},"derived".*/\1/'   -- no match once another state follows `look`
+    -- as it should be
+    the regex ends at the `look` object, or the test asks for the state of `look` alone

@@ -1,6 +1,7 @@
---- The look that the user chooses: four values (floating or attached, the corners, the density and the transparency), the
---- presets that set them, and the one function that makes the theme's look from them. The settings of the user keep
---- them as `Own`, where a value the user has not set is None, so the value below shows: the defaults file, then `builtin`.
+--- The look that the user chooses: the values (floating or attached, the corners, the density, the transparency, the font and
+--- its size, and the decoration: the glow, the CRT, the drawing in and the motion), the presets that set them, and the one
+--- function that makes the theme's look from them. The settings of the user keep them as `Own`, where a value the user has
+--- not set is None, so the value below shows: the defaults file, then `builtin`.
 --- The package has no window and no state; `settings` keeps the values and shows them.
 
 import "std/array"
@@ -12,28 +13,46 @@ import "theme"
 --- What the user keeps of the look: a value that the user has not set is None.
 pub type Own = {
   floating: Option[bool], corners: Option[int], density: Option[string], transparency: Option[int],
-  font: Option[string], font_size: Option[int],
+  font: Option[string], font_size: Option[int], glow: Option[int], crt: Option[bool], drawn: Option[bool], motion: Option[string],
 }
 
---- The four values in use.
-pub type Settings = {floating: bool, corners: int, density: string, transparency: int, font: string, font_size: int}
+--- The values in use.
+pub type Settings = {
+  floating: bool, corners: int, density: string, transparency: int, font: string, font_size: int,
+  glow: int, crt: bool, drawn: bool, motion: string,
+}
 
---- The values that the shell has without any settings: the look of the first start, `soft`.
-pub let builtin: Settings = {floating = false, corners = 16, density = "normal", transparency = 0, font = theme.default_look.font, font_size = 13}
+--- Nothing set by the user: every value is None.
+pub let own_empty: Own = {
+  floating = None, corners = None, density = None, transparency = None, font = None, font_size = None,
+  glow = None, crt = None, drawn = None, motion = None,
+}
+
+--- The values that the shell has without any settings: the look of the first start, `soft`, with no glow, no CRT, no drawing
+--- in and the full motion.
+pub let builtin: Settings = {
+  floating = false, corners = 16, density = "normal", transparency = 0, font = theme.default_look.font, font_size = 13,
+  glow = 0, crt = false, drawn = false, motion = "full",
+}
 
 --- A preset: its name and the values it sets.
 pub type Preset = {name: string, s: Settings}
 
---- The presets. Choosing one sets all four values; the page then says "changed from" the name when a value is changed after it.
+--- The presets. Choosing one sets all the values; the page then says "changed from" the name when a value is changed after it.
+--- `tube` is the one that shows the decoration: a CRT, a glow, the drawing in and round corners.
 pub let presets: [Preset] = [
   {name = "soft", s = builtin},
-  {name = "sharp", s = {floating = false, corners = 0, density = "compact", transparency = 0, font = theme.default_look.font, font_size = 13}},
-  {name = "float", s = {floating = true, corners = 20, density = "roomy", transparency = 0, font = theme.default_look.font, font_size = 13}},
-  {name = "glass", s = {floating = false, corners = 16, density = "normal", transparency = 25, font = theme.default_look.font, font_size = 13}},
+  {name = "sharp", s = {builtin with corners = 0, density = "compact"}},
+  {name = "float", s = {builtin with floating = true, corners = 20, density = "roomy"}},
+  {name = "glass", s = {builtin with transparency = 25}},
+  {name = "tube", s = {builtin with corners = 6, glow = 60, crt = true, drawn = true}},
 ]
 
 --- The densities, from the smallest to the largest.
 pub let densities = ["compact", "normal", "roomy"]
+
+--- The motions the user can choose: `full` is the look, `less` keeps only fades, `none` makes every change at once.
+pub let motions = ["full", "less", "none"]
 
 --- The font sizes that the user can choose, in pixels: the text of the shell, the notes 1 px smaller, the titles the same.
 pub let font_size_min = 10
@@ -45,6 +64,9 @@ pub let corners_max = 24
 
 --- The transparency of the ground in per cent: 0 is solid, 40 the most see-through.
 pub let transparency_max = 40
+
+--- The glow in per cent: 0 is none, 100 the most.
+pub let glow_max = 100
 
 --- The factor of the density: the heights, paddings and gaps of the look are scaled by it, the text is not.
 pub fn density_factor(d: string): float
@@ -87,7 +109,21 @@ end
 
 fn check_density(o: Own): Result[(), string]
   match o.density
-    Some(d) => if is_density(d) then Ok(()) else Err("look.density must be compact, normal or roomy, not \"{d}\"") end
+    Some(d) => if is_density(d) then check_glow(o) else Err("look.density must be compact, normal or roomy, not \"{d}\"") end
+    None => check_glow(o)
+  end
+end
+
+fn check_glow(o: Own): Result[(), string]
+  match o.glow
+    Some(g) => if g < 0 or g > glow_max then Err("look.glow must be 0 to 100, not {g}") else check_motion(o) end
+    None => check_motion(o)
+  end
+end
+
+fn check_motion(o: Own): Result[(), string]
+  match o.motion
+    Some(m) => if array.contains(motions, m) then Ok(()) else Err("look.motion must be full, less or none, not \"{m}\"") end
     None => Ok(())
   end
 end
@@ -110,6 +146,10 @@ pub fn resolve(own: Own, below: Own): Settings
     transparency = option.unwrap_or(own.transparency, option.unwrap_or(below.transparency, builtin.transparency)),
     font = option.unwrap_or(own.font, option.unwrap_or(below.font, builtin.font)),
     font_size = option.unwrap_or(own.font_size, option.unwrap_or(below.font_size, builtin.font_size)),
+    glow = option.unwrap_or(own.glow, option.unwrap_or(below.glow, builtin.glow)),
+    crt = option.unwrap_or(own.crt, option.unwrap_or(below.crt, builtin.crt)),
+    drawn = option.unwrap_or(own.drawn, option.unwrap_or(below.drawn, builtin.drawn)),
+    motion = option.unwrap_or(own.motion, option.unwrap_or(below.motion, builtin.motion)),
   }
 end
 
@@ -123,6 +163,10 @@ pub fn keep(s: Settings, below: Own): Own
     transparency = if Some(s.transparency) == below.transparency or (option.is_none(below.transparency) and s.transparency == builtin.transparency) then None else Some(s.transparency) end,
     font = if Some(s.font) == below.font or (option.is_none(below.font) and s.font == builtin.font) then None else Some(s.font) end,
     font_size = if Some(s.font_size) == below.font_size or (option.is_none(below.font_size) and s.font_size == builtin.font_size) then None else Some(s.font_size) end,
+    glow = if Some(s.glow) == below.glow or (option.is_none(below.glow) and s.glow == builtin.glow) then None else Some(s.glow) end,
+    crt = if Some(s.crt) == below.crt or (option.is_none(below.crt) and s.crt == builtin.crt) then None else Some(s.crt) end,
+    drawn = if Some(s.drawn) == below.drawn or (option.is_none(below.drawn) and s.drawn == builtin.drawn) then None else Some(s.drawn) end,
+    motion = if Some(s.motion) == below.motion or (option.is_none(below.motion) and s.motion == builtin.motion) then None else Some(s.motion) end,
   }
 end
 
@@ -187,8 +231,27 @@ fn text_of(sz: theme.Sizes, size: int): theme.Sizes
   }
 end
 
+--- The motions at the chosen amount, from the full ones. `less` keeps the fades, of 120 ms, and takes away the spring, the
+--- slide, the scale, the rise and the swing; `none` makes every change at once. Nothing else reads the mode.
+fn motions_at(mode: string): theme.Motions
+  let m = theme.default_look.motions
+  let fade = if mode == "none" then Ease(theme.no_time) else Ease(theme.less_fade) end
+  if mode == "full" then m
+  else
+    {m with
+      cursor = fade, mark = fade, knob = fade, colour = fade,
+      panel_height = fade, panel_side = fade, panel_close = fade, panel_lead = fade, panel_follow = fade, panel_fade = fade,
+      line_step = theme.no_time,
+      float_in = fade, float_fade = fade, float_out = fade,
+      osd_fade = fade, osd_scale = fade, osd_out = fade, osd_value = fade,
+      breath = fade, shake = fade, lock_leave = fade,
+    }
+  end
+end
+
 --- The theme's look for the values `s` and the colors `c` of the chosen theme: the default look, with its corners, density,
---- transparency and floating changed. The transparency makes the ground of `c` see-through.
+--- transparency, motion and floating changed. The transparency makes the ground of `c` see-through. The decoration (the
+--- glow, the CRT and the drawing in) is not in the look: the theme keeps it beside the look, as `settings` gives it.
 pub fn make(s: Settings, c: theme.Colors): theme.Look
   let base = theme.default_look
   let k = density_factor(s.density)
@@ -197,7 +260,7 @@ pub fn make(s: Settings, c: theme.Colors): theme.Look
   {
     colors = {c with ground = color.opacity(c.ground, alpha)},
     sizes = corners_of(text_of(density_of(base.sizes, k), s.font_size), r),
-    motions = base.motions,
+    motions = motions_at(s.motion),
     title_weight = base.title_weight,
     floating = s.floating,
     font = s.font,
@@ -205,40 +268,51 @@ pub fn make(s: Settings, c: theme.Colors): theme.Look
 end
 
 test "the values the user has not set come from the defaults file, then from builtin"
-  let own = {floating = None, corners = Some(8), density = None, transparency = None, font = None, font_size = None}
-  let below = {floating = Some(true), corners = Some(12), density = None, transparency = None, font = None, font_size = None}
+  let own = {own_empty with corners = Some(8)}
+  let below = {own_empty with floating = Some(true), corners = Some(12)}
   let s = resolve(own, below)
   assert(s.floating == true)
   assert(s.corners == 8)
   assert(s.density == "normal")
   assert(s.transparency == 0)
+  assert(s.glow == 0)
+  assert(s.motion == "full")
 end
 
 test "a value the check refuses names its field"
-  match check({floating = None, corners = Some(30), density = None, transparency = None, font = None, font_size = None})
+  match check({own_empty with corners = Some(30)})
     Err(why) => assert(why == "look.corners must be 0 to 24, not 30")
     Ok(_) => panic("corners 30 is out of range")
   end
-  match check({floating = None, corners = None, density = Some("huge"), transparency = None, font = None, font_size = None})
+  match check({own_empty with density = Some("huge")})
     Err(why) => assert(why == "look.density must be compact, normal or roomy, not \"huge\"")
     Ok(_) => panic("huge is no density")
   end
-  match check({floating = None, corners = None, density = None, transparency = Some(41), font = None, font_size = None})
+  match check({own_empty with transparency = Some(41)})
     Err(why) => assert(why == "look.transparency must be 0 to 40, not 41")
     Ok(_) => panic("41 is out of range")
   end
-  assert(check({floating = Some(true), corners = Some(24), density = Some("roomy"), transparency = Some(40), font = None, font_size = None}) == Ok(()))
+  match check({own_empty with glow = Some(101)})
+    Err(why) => assert(why == "look.glow must be 0 to 100, not 101")
+    Ok(_) => panic("glow 101 is out of range")
+  end
+  match check({own_empty with motion = Some("slow")})
+    Err(why) => assert(why == "look.motion must be full, less or none, not \"slow\"")
+    Ok(_) => panic("slow is not a motion choice")
+  end
+  assert(check({own_empty with floating = Some(true), corners = Some(24), density = Some("roomy"), transparency = Some(40), glow = Some(100), crt = Some(true), drawn = Some(true), motion = Some("none")}) == Ok(()))
 end
 
 test "a value that equals the one below is not kept, and a changed one is"
-  let below = {floating = None, corners = Some(12), density = None, transparency = None, font = None, font_size = None}
-  let s = {floating = false, corners = 12, density = "compact", transparency = 0, font = theme.default_look.font, font_size = 13}
-  let kept = keep(s, below)
+  let below = {own_empty with corners = Some(12)}
+  let kept = keep({builtin with density = "compact", corners = 12}, below)
   assert(kept.floating == None)
   assert(kept.corners == None)
   assert(kept.density == Some("compact"))
   assert(kept.transparency == None)
-  assert(keep({floating = false, corners = 16, density = "normal", transparency = 0, font = theme.default_look.font, font_size = 13}, below).corners == Some(16))
+  assert(kept.glow == None)
+  assert(keep({builtin with corners = 16}, below).corners == Some(16))
+  assert(keep({builtin with glow = 40, crt = true, drawn = true, motion = "less"}, own_empty) == {own_empty with glow = Some(40), crt = Some(true), drawn = Some(true), motion = Some("less")})
 end
 
 test "the presets differ from each other, and the soft one is the builtin look"
@@ -246,6 +320,7 @@ test "the presets differ from each other, and the soft one is the builtin look"
   assert(presets[1].s != presets[0].s)
   assert(presets[2].s != presets[0].s)
   assert(presets[3].s != presets[0].s)
+  assert(presets[4].s != presets[0].s)
 end
 
 test "the corners scale the radii, the density the heights, and the floating flag goes on"
@@ -257,4 +332,25 @@ test "the corners scale the radii, the density the heights, and the floating fla
   assert(float(make(presets[2].s, theme.default_look.colors).sizes.row) > float(soft.sizes.row))
   assert(make(presets[2].s, theme.default_look.colors).floating)
   assert(float(soft.sizes.bar_height) == 36.0)
+end
+
+test "the tube preset shows the decoration, and the soft look has none"
+  assert(presets[4].s.glow == 60)
+  assert(presets[4].s.crt)
+  assert(presets[4].s.drawn)
+  assert(float(make(presets[4].s, theme.default_look.colors).sizes.frame_radius) == 6.0)
+  assert(presets[0].s.glow == 0)
+  assert(not presets[0].s.crt)
+  assert(not presets[0].s.drawn)
+end
+
+test "less motion keeps the fades of 120 ms, none makes every change at once, and full keeps the look"
+  let less = motions_at("less")
+  assert(less.panel_fade == Ease(theme.less_fade))
+  assert(less.cursor == Ease(theme.less_fade))
+  assert(less.line_step == theme.no_time)
+  assert(motions_at("none").panel_fade == Ease(theme.no_time))
+  assert(motions_at("none").cursor == Ease(theme.no_time))
+  assert(motions_at("full") == theme.default_look.motions)
+  assert(make({builtin with motion = "less"}, theme.default_look.colors).motions.cursor == Ease(theme.less_fade))
 end
