@@ -1742,7 +1742,8 @@ impl PrivatePipewire {
     /// A command in the setup's environment.
     fn command(&self, program: &str) -> Command {
         let mut command = Command::new(program);
-        command.env_remove("DISPLAY").env_remove("SWAYSOCK");
+        // Without this the outputs are those of the niri of the session that the tests run in, and HEADLESS-1 is not one.
+        command.env_remove("WAYLAND_DISPLAY").env_remove("NIRI_SOCKET").env_remove("DISPLAY").env_remove("SWAYSOCK");
         for (name, value) in &self.env {
             command.env(name, value);
         }

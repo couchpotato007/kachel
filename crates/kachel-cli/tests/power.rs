@@ -133,6 +133,7 @@ fn setting_a_profile_without_the_service_answers_the_reason() {
         .args(["run", "--fake", "dbus=dbus.json", "main.kl"])
         .env("PATH", &bin)
         .env_remove("NIRI_SOCKET")
+        .env_remove("WAYLAND_DISPLAY")
         .current_dir(&dir)
         .output()
         .expect("kachel runs");

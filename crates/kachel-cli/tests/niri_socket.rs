@@ -214,6 +214,8 @@ fn kachel(dir: &Path, args: &[&str], socket: Option<&str>) -> Run {
         .args(args)
         .current_dir(dir)
         .env_remove("NIRI_SOCKET")
+        // The outputs would come from the display of the session the tests run in, not from the mock (ADR 0032).
+        .env_remove("WAYLAND_DISPLAY")
         .stdout(Stdio::from(File::create(&stdout).expect("stdout is a file")))
         .stderr(Stdio::from(File::create(&stderr).expect("stderr is a file")));
     if let Some(socket) = socket {

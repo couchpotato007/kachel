@@ -20,7 +20,7 @@ if [ $# -gt 0 ]; then
   command=("$@")
 fi
 
-unset WAYLAND_DISPLAY DISPLAY DBUS_SESSION_BUS_ADDRESS PIPEWIRE_REMOTE PIPEWIRE_RUNTIME_DIR
+unset WAYLAND_DISPLAY DISPLAY NIRI_SOCKET DBUS_SESSION_BUS_ADDRESS PIPEWIRE_REMOTE PIPEWIRE_RUNTIME_DIR
 
 mkdir -p "$dir" || exit 1
 if [ -n "$(ls -A "$dir")" ]; then echo "private-pipewire: $dir is not empty" >&2; exit 2; fi
