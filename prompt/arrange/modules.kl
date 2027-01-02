@@ -13,6 +13,7 @@ import "sound"
 import "std/array"
 import "std/option"
 import "theme"
+import "visualizer"
 
 --- A module of the table: its name, the title the settings show, the group it stands in by default (`left`, `centre`,
 --- `right` or `off`), its width, and the panel it opens. The width of the title, the marks and the tray is 0 here: they
@@ -25,6 +26,7 @@ pub derived modules: [Module] = [
   {name = "workspaces", title = "workspaces", home = "left", width = 0px, panel = ""},
   {name = "title", title = "window title", home = "left", width = 0px, panel = ""},
   {name = "media", title = "media", home = "right", width = theme.sizes.media_w, panel = "media"},
+  {name = "visualizer", title = "visualizer", home = "off", width = theme.sizes.visualizer_w, panel = "media"},
   {name = "tray", title = "tray", home = "right", width = 0px, panel = "tray"},
   {name = "battery", title = "battery", home = "right", width = theme.sizes.battery_w, panel = ""},
   {name = "bluetooth", title = "bluetooth", home = "right", width = theme.sizes.module_w, panel = "bluetooth"},
@@ -58,6 +60,7 @@ end
 pub fn missing(name: string): string
   match name
     "media" => if len(media.players()) > 0 then "" else "no media player" end
+    "visualizer" => if len(media.players()) == 0 then "no media player" else if visualizer.visible then "" else "less motion or battery" end end
     "tray" => if len(array.filter(sni.items(), fn(i) not passive(i) end)) > 0 then "" else "no tray item" end
     "bluetooth" => match radio.adapter()
       Some(a) => if a.on then "" else "off" end

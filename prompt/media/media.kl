@@ -184,6 +184,12 @@ pub derived is_shown: bool = option.is_some(shown)
 --- The rows of the panel: every player when there are several, else none (one player is shown by its track alone).
 pub derived rows: [mpris.Player] = if len(mpris.players()) > 1 then mpris.players() else [] end
 
+--- Whether the shown player plays: the spectrum of the bar follows it.
+pub derived shown_playing: bool = match shown
+  Some(p) => is_playing(p.playback)
+  None => false
+end
+
 --- Starts the players: called in `main`.
 pub fn start()
   mpris.start()

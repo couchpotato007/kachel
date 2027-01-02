@@ -37,7 +37,8 @@ pub type Sizes = {
   tray_row: Length, tray_mark: Length, tray_sep: Length, tray_menu_h: Length, tray_list_w: Length, tray_list_h: Length,
   pause_bar_w: Length, pause_bar_h: Length, pause_bar_radius: Length, pause_gap: Length,
   media_w: Length, media_text: Length, media_letter: Length, media_cover: Length, media_cover_radius: Length,
-  media_gap: Length, media_time_w: Length, media_slider_w: Length, media_button_w: Length, media_panel_w: Length, media_panel_h: Length,
+  media_gap: Length, media_time_w: Length, media_slider_w: Length, media_button_w: Length, media_panel_w: Length,
+  visualizer_w: Length, visualizer_h: Length, visualizer_bar: Length,
   icon: Length, launcher_width: Length,
   lock_clock: Length, lock_date: Length, lock_near: Length, lock_gap: Length, lock_field: Length, lock_margin: Length, shake: Length,
   dialog_width: Length,
@@ -110,7 +111,8 @@ pub let default_look: Look = {
     tray_list_w = 420px, tray_list_h = 260px,
     pause_bar_w = 3px, pause_bar_h = 10px, pause_bar_radius = 1px, pause_gap = 4px,
     media_w = 260px, media_text = 220px, media_letter = 36px, media_cover = 96px, media_cover_radius = 16px,
-    media_gap = 12px, media_time_w = 56px, media_slider_w = 208px, media_button_w = 40px, media_panel_w = 360px, media_panel_h = 298px,
+    media_gap = 12px, media_time_w = 56px, media_slider_w = 208px, media_button_w = 40px, media_panel_w = 360px,
+    visualizer_w = 66px, visualizer_h = 36px, visualizer_bar = 2px,
     icon = 18px, launcher_width = 540px,
     lock_clock = 72px, lock_date = 20px, lock_near = 10px, lock_gap = 32px, lock_field = 300px, lock_margin = 48px, shake = 10px,
     dialog_width = 420px,
@@ -181,6 +183,9 @@ end
 --- The fade of the `less` motion, and the time of `none` (every change at once): the two amounts of motion that are not the look.
 pub let less_fade = 120ms
 pub let no_time = 0ms
+--- The spectrum of the media panel and the bar: the bars rise quickly, and sink to a thin line in 300 ms when the player pauses.
+pub let visualizer_rise = 60ms
+pub let visualizer_sink = 300ms
 --- The run of a drawn-in frame round its line, and the gap between two letters of a title that types itself.
 pub let drawn_time = 420ms
 pub let letter_step = 35

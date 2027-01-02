@@ -1,0 +1,50 @@
+{
+ "devices": [
+  {
+   "id": 40,
+   "name": "speakers",
+   "title": "Speakers",
+   "volume": 0.4,
+   "default": true
+  }
+ ],
+ "streams": [
+  {
+   "id": 70,
+   "app": "Spotify",
+   "binary": "spotify",
+   "icon": "spotify"
+  }
+ ],
+ "spectrum": [
+  {
+   "at_ms": 0,
+   "tones": [
+    {
+     "hz": 150,
+     "level": 0.3
+    },
+    {
+     "hz": 400,
+     "level": 0.5
+    },
+    {
+     "hz": 1000,
+     "level": 0.7
+    },
+    {
+     "hz": 2500,
+     "level": 0.9
+    },
+    {
+     "hz": 6000,
+     "level": 0.6
+    },
+    {
+     "hz": 12000,
+     "level": 0.4
+    }
+   ]
+  }
+ ]
+}

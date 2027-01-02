@@ -1,3 +1,19 @@
+--- The height of the media panel: its content, the cover, the place, the buttons, the spectrum while it is shown and the list
+--- of the players while there are several, with the gap of the column between two of them, and the padding of the frame on
+--- both sides. Without a player the panel holds one line of text. The stage adds the foot of the panel.
+pub fn panel_height(): Length
+  if option.is_none(shown) then
+    px(2.0 * float(theme.sizes.frame_pad) + float(theme.sizes.row))
+  else
+    let gap = float(theme.sizes.frame_gap)
+    let spectrum = if visualizer.visible then float(theme.sizes.visualizer_h) else 0.0 end
+    let list = if len(rows) > 0 then float(min(len(rows), rows_shown)) * float(theme.sizes.row) else 0.0 end
+    let blocks = 3 + (if visualizer.visible then 1 else 0 end) + (if len(rows) > 0 then 1 else 0 end)
+    px(2.0 * float(theme.sizes.frame_pad) + float(theme.sizes.media_cover) + float(theme.sizes.knob) + float(theme.sizes.pill)
+        + spectrum + list + gap * float(blocks - 1))
+  end
+end
+
 --- The content of the media panel: the cover and the track at the top, the place with its times under them, the three
 --- buttons, and below them the list of the players when there are several. An action that the player cannot do is dim and
 --- takes no focus. The focus is `focus` of `media.kl`; the keys come in through `command`. The list's rows rise one after
@@ -9,6 +25,7 @@ import "std/array"
 import "std/option"
 import "std/str"
 import "theme"
+import "visualizer"
 
 --- The width of the content of the panel: the panel less its padding on both sides.
 fn inner_w(): float
@@ -128,6 +145,12 @@ component Player({p, wait})
         Text { id = "media-album", text = p.album, width = px(text_w()), color = theme.colors.dim },
       },
     },
+    if visualizer.visible then
+      visualizer.Spectrum {
+        id = "media-spectrum", bands = 32, width = px(inner_w()), height = theme.sizes.visualizer_h,
+        playing = is_playing(p.playback),
+      }
+    end,
     Place { p = p },
     Row {
       id = "media-buttons",

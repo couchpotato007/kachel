@@ -1,0 +1,175 @@
+{
+ "covers": {
+  "https://covers.example.invalid/song.png": "media-cover.png"
+ },
+ "services": {
+  "org.mpris.MediaPlayer2.spotify": {
+   "bus": "session",
+   "objects": {
+    "/org/mpris/MediaPlayer2": {
+     "org.mpris.MediaPlayer2": {
+      "properties": {
+       "Identity": {
+        "Str": "Spotify"
+       },
+       "CanQuit": {
+        "Bool": true
+       }
+      }
+     },
+     "org.mpris.MediaPlayer2.Player": {
+      "properties": {
+       "PlaybackStatus": {
+        "Str": "Playing"
+       },
+       "CanGoNext": {
+        "Bool": true
+       },
+       "CanGoPrevious": {
+        "Bool": true
+       },
+       "CanPlay": {
+        "Bool": true
+       },
+       "CanPause": {
+        "Bool": true
+       },
+       "CanSeek": {
+        "Bool": true
+       },
+       "CanControl": {
+        "Bool": true
+       },
+       "Position": {
+        "Int64": 42000000
+       },
+       "Metadata": {
+        "Dict": [
+         "s",
+         "v",
+         [
+          [
+           {
+            "Str": "xesam:title"
+           },
+           {
+            "Variant": {
+             "Str": "Song"
+            }
+           }
+          ],
+          [
+           {
+            "Str": "xesam:artist"
+           },
+           {
+            "Variant": {
+             "Array": [
+              "s",
+              [
+               {
+                "Str": "Band"
+               }
+              ]
+             ]
+            }
+           }
+          ],
+          [
+           {
+            "Str": "mpris:length"
+           },
+           {
+            "Variant": {
+             "Int64": 200000000
+            }
+           }
+          ],
+          [
+           {
+            "Str": "mpris:trackid"
+           },
+           {
+            "Variant": {
+             "Path": "/track/1"
+            }
+           }
+          ],
+          [
+           {
+            "Str": "mpris:artUrl"
+           },
+           {
+            "Variant": {
+             "Str": "https://covers.example.invalid/song.png"
+            }
+           }
+          ]
+         ]
+        ]
+       }
+      },
+      "methods": {
+       "PlayPause": {
+        "answer": []
+       },
+       "Next": {
+        "answer": []
+       },
+       "Previous": {
+        "answer": []
+       },
+       "Seek": {
+        "answer": []
+       },
+       "SetPosition": {
+        "answer": []
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ "events": [
+  {
+   "after_ms": 1000,
+   "set": {
+    "service": "org.mpris.MediaPlayer2.spotify",
+    "path": "/org/mpris/MediaPlayer2",
+    "interface": "org.mpris.MediaPlayer2.Player",
+    "name": "PlaybackStatus",
+    "value": {
+     "Str": "Paused"
+    }
+   }
+  },
+  {
+   "after_ms": 1000,
+   "signal": {
+    "service": "org.mpris.MediaPlayer2.spotify",
+    "path": "/org/mpris/MediaPlayer2",
+    "interface": "org.freedesktop.DBus.Properties",
+    "name": "PropertiesChanged",
+    "args": [
+     {
+      "Str": "org.mpris.MediaPlayer2.Player"
+     },
+     {
+      "Dict": [
+       "s",
+       "v",
+       []
+      ]
+     },
+     {
+      "Array": [
+       "s",
+       []
+      ]
+     }
+    ]
+   }
+  }
+ ]
+}
