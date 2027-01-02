@@ -1,20 +1,24 @@
 --- The shell: one bar per monitor, with its panels and the short display over it, and the calls that move the workspaces
 --- (`kachel call workspaces focus 3`, `kachel call workspaces next`, `kachel call workspaces previous`), open and close the
---- panels (`kachel call panels toggle control`, `kachel call panels close`), and those of the volume and the brightness.
+--- panels (`kachel call panels toggle control`, `kachel call panels close`), those of the volume and the brightness, and the
+--- session menu (`kachel call session toggle`, `kachel call session lock`, `kachel call session suspend`).
 
 import "bar"
 import "clipboard"
 import "kachel/calls"
+import "kachel/power"
 import "kachel/shell"
 import "kachel/tray" as sni
 import "media"
 import "launcher"
 import "osd"
 import "panels"
+import "session"
 import "std/math"
 import "theme"
 
 pub fn main()
+  power.start()
   osd.start()
   osd.offer_calls()
   clipboard.start()
@@ -22,13 +26,18 @@ pub fn main()
   panels.watch_tray()
   media.start()
   shell.on_change(fn() media.is_shown end, fn(shown) if not shown then panels.close_if("media") end end)
+  session.offer_calls()
+  session.watch_sleep()
   shell.each_output(fn(o)
     panels.register(o.name)
     shell.bar({output = o.name, anchor = Top, height = theme.sizes.bar_height}, osd.Over {
       output = o.name,
       body = clipboard.Over {
         output = o.name,
-        body = bar.Bar { output = o.name, width = px(float(o.width)), height = px(float(o.height)) },
+        body = session.Over {
+          output = o.name,
+          body = bar.Bar { output = o.name, width = px(float(o.width)), height = px(float(o.height)) },
+        },
       },
     })
   end)

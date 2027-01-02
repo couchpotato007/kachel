@@ -1,0 +1,105 @@
+--- The surface of the session menu: a floating surface with its rows, or with the question of the row that asks first, and
+--- the words of a refusal under them. It stands on the bar of one monitor; the menu is there only on the monitor it is open on.
+
+import "kachel/niri"
+import "parts"
+import "std/array"
+import "theme"
+
+--- The rows that the menu shows, as the list takes them: the name of a row and its letter as its note.
+fn items(): [{id: string, name: string, note: string}]
+  array.map(rows(), fn(a) {id = key_of(a), name = name_of(a), note = key_of(a)} end)
+end
+
+--- The keys of the rows, as the status line shows them.
+let row_keys = [
+  {keysym = "Enter", does = "run"},
+  {keysym = "Esc", does = "close"},
+]
+
+--- The keys of the question.
+let question_keys = [
+  {keysym = "Left Right", does = "choose"},
+  {keysym = "Enter", does = "answer"},
+  {keysym = "Esc", does = "back"},
+]
+
+--- The rows of the menu: a list with one cursor, managed by `press`; a click on a row runs it.
+component Rows()
+  parts.List {
+    id = "session-list", items = items(), chosen = cursor, focus = cursor, managed = true, on_choose = pick,
+    width = theme.sizes.list_width,
+  }
+end
+
+--- The question of a row that asks first: its text, and two buttons, cancel (the accent, when the focus is on it) and the row.
+component Question({action})
+  Column {
+    gap = theme.sizes.frame_gap,
+    Text { id = "session-question", text = question(action, len(niri.windows)) },
+    Row {
+      gap = theme.sizes.button_gap,
+      Box {
+        id = "session-cancel",
+        on_click = fn() asking = None end,
+        padding_x = theme.sizes.button_pad_x,
+        padding_y = theme.sizes.button_pad_y,
+        radius = theme.sizes.button_radius,
+        color = if answer == 0 then theme.colors.ground else theme.colors.text end ~ theme.motions.colour,
+        paint = [Fill(if answer == 0 then theme.colors.accent else theme.colors.raised end)] ~ theme.motions.colour,
+        Text { text = "cancel", weight = theme.title_weight },
+      },
+      Box {
+        id = "session-confirm",
+        on_click = fn() confirm() end,
+        padding_x = theme.sizes.button_pad_x,
+        padding_y = theme.sizes.button_pad_y,
+        radius = theme.sizes.button_radius,
+        color = if answer == 1 then theme.colors.ground else theme.colors.text end ~ theme.motions.colour,
+        paint = [Fill(if answer == 1 then theme.colors.accent else theme.colors.raised end)] ~ theme.motions.colour,
+        Text { text = name_of(action), weight = theme.title_weight },
+      },
+    },
+  }
+end
+
+--- The content of the menu: the rows or the question, the words of a refusal, and the keys.
+component Body()
+  Column {
+    gap = theme.sizes.frame_gap,
+    match asking
+      Some(a) => Question { action = a }
+      None => Rows {}
+    end,
+    if note != "" then
+      Text { id = "session-note", text = note, color = theme.colors.dim, width = theme.sizes.list_width },
+    end,
+    match asking
+      Some(_) => parts.Status { keys = question_keys }
+      None => parts.Status { keys = row_keys }
+    end,
+  }
+end
+
+--- The menu on one monitor: a floating surface titled "session" in the centre, open while the menu is open there.
+component Menu({output})
+  Box {
+    if open == Some(output) then
+      parts.Floating {
+        id = "session-menu", title = "session", spot = parts.Centre, keyboard = Exclusive,
+        on_dismiss = fn() close() end, on_key = fn(k) press(k.name) end,
+        body = Body {},
+      },
+    end,
+  }
+end
+
+--- A bar of one monitor with the session menu laid over it. The menu takes no room in the bar.
+pub component Over({output, body})
+  Box {
+    align = Stretch,
+    justify = Center,
+    body,
+    Menu { output = output },
+  }
+end

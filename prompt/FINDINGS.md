@@ -623,6 +623,8 @@ and the command line sees no error.
     a function that `calls.offer` offers may answer after a callback (as `activation_token` does), or a set that is sent can
     be waited for
 
+Again: `kachel call session suspend` (`session/session.kl`, #378) answers `Ok` when the suspend is sent; a refusal of logind is printed to the program log only, as here.
+
 ## 55. A panel's margin counts from the surface's edge, so a card that stands 96 px above the edge has a margin 20 px less than its padding
 Kind: docs · Weight: low · Ticket: #373 · Issue: none
 
@@ -647,6 +649,8 @@ and end by themselves, but each is a timer until it fires.
     time.after(theme.osd_hold, fn() hide_if(mine) end)   -- no handle; `mine` is the counter
     -- as it should be
     a handle from `time.after` that `time.cancel` ends, or the guide says that a timer ends when its callback has run
+
+Again: the lock screen (`lock/screen.kl`, #378) runs its shake, its wait and its breath on `time.after`, and each timer ends only its own change: a generation number or a step number says which one is current.
 
 ## 57. `record` takes only some actions as `do=`, the guide does not list them, and a call cannot be recorded
 Kind: docs · Weight: low · Ticket: #373 · Issue: none
@@ -1185,3 +1189,187 @@ their own decoration.
     parts.List { items = rows, icon_of = fn(i) ... end, marks_of = fn(i) ... end }
     -- as it should be
     a record field that may be left out (a default in the type), so the rows carry their icon and marks
+## 150. A headless run logs `niri.spawn` and `lock.start` and starts no program, and no guide says so
+Kind: docs · Weight: medium · Ticket: #378 · Issue: none
+
+The session menu starts the lock and log out through the compositor. The tests have to run them without a compositor, and the fake
+niri is the only place for that. `kachel doc guide services` and `guide tools` list the fake's actions by example (`FocusWorkspace`),
+and do not name `Spawn`; neither says whether the fake runs the program. Tried: the fake log gets `{"Spawn":{"command":["kachel","lock","--","lock"]}}`
+for `lock.start("lock")`, and no process starts.
+
+    -- as it is
+    the fake log lists the actions by example; whether a spawn runs is not said
+    -- as it should be
+    the guide names the `Spawn` line of the fake log and says that a fake niri starts no program
+
+## 151. `kachel/niri` has no action that ends the session, so log out spawns the niri command line
+Kind: missing · Weight: medium · Ticket: #378 · Issue: none
+
+"Log out" is a row of the session menu. `kachel/niri` has focus, spawn, `power_off_monitors` and `change_monitor`, and no quit;
+`kachel/power` has no logout step (its `Step` is Suspend, Hibernate, Restart and PowerOff). The menu spawns
+`niri msg action quit --skip-confirmation` through `niri.spawn`, which is a command line of niri and not of Kachel.
+
+    -- as it is
+    niri.spawn(["niri", "msg", "action", "quit", "--skip-confirmation"])
+    -- as it should be
+    a logout action in `kachel/niri` (or a step of `kachel/power`), with its refusal as a result
+
+## 152. `parts.Floating` takes no `on_key`, so a floating surface cannot take the keys it shows
+Kind: missing · Weight: medium · Ticket: #378 · Issue: none
+
+The session menu reads its arrows, letters and Enter on its own surface. A `Panel` takes `on_key` at its root, where a key with
+nothing focused starts (`kachel doc guide surfaces`, Keyboard). `Floating` built the panel without that prop, so the menu had no
+place for its keys. Added `on_key = fn(k) false end` to `Floating` (a default, so the other users are the same); named in the report.
+
+    -- as it is
+    Floating { id, title, spot, keyboard, on_dismiss, body }    -- no key handler
+    -- as it should be
+    Floating passes on its keys, as the panel does
+
+## 153. A dialog cannot start with a button focused, so "focus on cancel" is not expressible with `parts.Dialog`
+Kind: awkward · Weight: medium · Ticket: #378 · Issue: none
+
+The question of a row that asks first has its focus on cancel when it opens, Enter answers cancel, and Left or Right choose the
+row. `parts.Dialog` shows a focus only after Tab, Enter or Space (`kachel doc guide surfaces`, Focus); the dialog has no prop for
+the focused button, and `autofocus` is for a `TextField` only. The menu draws its own two buttons (`session/menu.kl`).
+
+    -- as it is
+    Tab is the only way to a button's focus; the first button is the accent, whether it has the focus or not
+    -- as it should be
+    a `focus` prop on `Dialog`, or a way to give a focusable element the focus at its start
+
+## 154. The title of a frame looked cut at its top in the gallery and in the session menu, which was a misreading of the picture
+Kind: docs · Weight: low · Ticket: #378 · Issue: none
+
+First entry said `bug`, and it is no bug. The screenshot is a PNG with a transparent margin, and the frame's title is light text; it was
+looked at on white, so the top of the letters was not visible and looked cut. The tree is as the frame's comment says: the row is one
+line high (`[54.0,24.0 46.0x1.0]`) and the 17 px text stands in it (`[58.0,16.0 38.0x17.0]`), drawn whole on the dark ground. The
+misunderstanding lies with the writer, who read the picture on white; Kachel is not at fault. Pictures: `.agent-notes/m18/pictures/378/gallery-floating-title.png`
+and `session-menu.png`; read them on the ground colour of the theme, not on white.
+
+    -- as it is
+    a screenshot with a transparent margin is read on white, and a light title on it looks cut
+    -- as it should be
+    the docs or the picture tool say that a screenshot has a transparent margin, so the ground shows in the colour of the theme
+
+## 155. `parts.Field` could not show a secret, a width of its own, a fading prompt or a shake
+Kind: missing · Weight: low · Ticket: #378 · Issue: none
+
+The lock screen needs a field of 300 px, with its text as dots, a prompt that breathes while a check runs, and a shake on a
+refusal. `Field` had a fixed width and no secret text, and its prompt and its row had no motion. Added `width`, `secret`,
+`prompt_opacity` and `shift` as defaulted props, and an id `{id}-pill` on the row; the defaults keep the look of every other user.
+
+    -- as it is
+    Field({id, text, placeholder, prompt, on_change, on_submit, autofocus})
+    -- as it should be
+    the props of the field that a surface needs, as the ones of `TextField` are passed on
+
+## 156. A panel's size follows its longest text, so a long refusal makes the session menu as wide as the text
+Kind: awkward · Weight: medium · Ticket: #378 · Issue: none
+
+A refusal of logind of 170 characters made the menu 1673 px wide on a 1920 px output: a panel is "as large as its content
+(max-content)" (`kachel doc guide surfaces`), and the text is not cut without a width. The styles guide says a line is cut at its
+`width` or `max_width` with "…", which works once the text has a width (`width = list_width` on the note; picture
+picture `.agent-notes/m18/pictures/378/session-long-note.png`). Nothing in the surfaces guide says that a long text widens a
+floating surface.
+
+    -- as it is
+    a text without a width widens the panel to its whole text
+    -- as it should be
+    the surfaces guide says that a panel's text is cut at a width the author sets, or wraps, with an example
+
+## 157. The keyboard guide says nothing is read without a follower, and a handler read gives the light anyway
+Kind: docs · Weight: low · Ticket: #378 · Issue: none
+
+`kachel doc kachel/keyboard`: the light is "polled only while a binding or `shell.on_change` follows it; nothing is read otherwise".
+The lock reads `keyboard.caps_lock()` in its refusal handler, with no binding following it, and gets `Some(true)` under
+`--fake keyboard=FILE`. The guide does not say what such a one-off read gives, or that it is allowed.
+
+    -- as it is
+    "nothing is read otherwise"
+    -- as it should be
+    the guide says that a call in a handler reads the light now, and what it returns
+
+## 158. A shell that asks a service without a bus prints a warning on every headless start
+Kind: awkward · Weight: medium · Ticket: #378 · Issue: none
+
+`power.start()` and `dbus.on_signal` in `main` ask the bus. Without `--fake dbus=FILE` or `--real dbus`, each headless run prints
+`warning[W0021]: dbus: no D-Bus connection`. The test `bar-no-niri` has to be given a fake bus to stay quiet, and a program cannot
+say quietly that a service is absent. `kachel doc guide power` says the values are empty without UPower, and does not say that
+the warning comes.
+
+    -- as it is
+    a warning on stderr for an absent bus in a headless run
+    -- as it should be
+    the warning is for a run that asks for a bus, or the guide says that a headless run without a bus prints it
+
+## 159. The lock guide sends the reader to `examples/bar` for the session, the lock and the sleep package
+Kind: docs · Weight: medium · Ticket: #378 · Issue: none
+
+`kachel doc guide lock` names `examples/bar/session/session.kl`, the lock in `examples/bar/lock` and `examples/bar/sleep/sleep.kl`
+for the locking and for the sleep delay. From the binary alone, the sleep delay had to be written from the guide's own text: its
+signal, its `Inhibit` with "delay", and the release at `LockedHint`. The sample's code was not read.
+
+    -- as it is
+    the guide's explanation points to the sample bar for the code
+    -- as it should be
+    the guide has the package, or its reference in the guide, for someone who has only the binary
+
+## 160. The dbus guide's example answers `Fd(0)` and prints "delay held", while its text says `dbus.hold` refuses `Fd(0)`
+Kind: docs · Weight: medium · Ticket: #378 · Issue: none
+
+`kachel doc guide dbus`, "Holding a descriptor": `dbus.hold` "returns false ... for `Fd(0)`", but the example's fake answers
+`{"Fd": 0}`, and its output block says "delay held" and "released". Run as written, it prints `delay held` and logs one
+`DbusHoldFd`. The sleep package uses `{"Fd": 9}` in its fake, and that one is held.
+
+    -- as it is
+    the text says Fd(0) is refused by hold; the example holds it
+    -- as it should be
+    the example uses another descriptor, or its output says "no descriptor"
+
+## 161. The lock's check runs on a fake clock only with `--fake time=FILE`, which the lock's fake line does not name
+Kind: docs · Weight: low · Ticket: #378 · Issue: none
+
+`kachel doc guide lock` gives `kachel lock DIR --headless --fake lock=FILE` and says the check's time is on "the fake clock
+(optional)". Without `--fake time=FILE` the inspector's `clock.advance` answers E0014, so a test cannot pass the delay of a check.
+With the clock file it works.
+
+    -- as it is
+    --fake lock=FILE, and "the fake clock" without its flag
+    -- as it should be
+    the headless line names `--fake time=FILE` as well
+
+## 162. `on_right_click` is tied to elements with `on_click`, but a `Box` with only `on_right_click` works
+Kind: docs · Weight: low · Ticket: #378 · Issue: none
+
+`kachel doc guide surfaces`, "Other buttons and the wheel": "`on_right_click` and `on_middle_click` are props of the elements that
+take `on_click`". The bar's prompt is a `Box` with `on_right_click` and no `on_click`, and a right click opens the menu (the test
+`session-menu`). The guide does not say whether that is meant.
+
+    -- as it is
+    the props belong to elements that take on_click
+    -- as it should be
+    the guide says whether a right click needs an on_click
+
+## 163. The lock guide does not name the words of a refused password
+Kind: docs · Weight: low · Ticket: #378 · Issue: none
+
+`lock.check` answers "`Err(text)` for a refusal", and the screen shows that text under the field. The guide gives no text for a
+wrong password, so the words a user will see ("wrong password" in the fake) are not known from the guide. The screen shows the text
+as it comes, and the reason for Caps Lock is the program's own.
+
+    -- as it is
+    Err(text) with no example of the text
+    -- as it should be
+    the guide gives the words of a refused password, or says that they come from PAM
+
+## 164. A power action that waits for logind shows nothing while it waits
+Kind: missing · Weight: low · Ticket: #378 · Issue: none
+
+`kachel/power`: "logind may ask the user, so the limit is a minute". The session menu keeps its rows after a press on suspend, restart
+or power off, and nothing shows that the request is out. `kachel/power` has no busy state, and the menu has none of its own.
+
+    -- as it is
+    a press looks the same until logind answers, or fails after a minute
+    -- as it should be
+    a pending state of the action that a surface can show

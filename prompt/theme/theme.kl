@@ -37,6 +37,7 @@ pub type Sizes = {
   media_w: Length, media_text: Length, media_letter: Length, media_cover: Length, media_cover_radius: Length,
   media_gap: Length, media_time_w: Length, media_slider_w: Length, media_button_w: Length, media_panel_w: Length, media_panel_h: Length,
   icon: Length, launcher_width: Length,
+  lock_clock: Length, lock_date: Length, lock_near: Length, lock_gap: Length, lock_field: Length, lock_margin: Length, lock_shake: Length,
 }
 
 --- How things move: a spring for the cursor, the marks and the knob, a curve for the colors, and the panels and the
@@ -47,6 +48,7 @@ pub type Motions = {
   panel_fade: Motion, line_step: Duration,
   float_in: Motion, float_fade: Motion, float_out: Motion,
   osd_fade: Motion, osd_scale: Motion, osd_out: Motion, osd_value: Motion,
+  breath: Motion, shake: Motion, lock_leave: Motion,
 }
 
 --- The whole look: what the user can replace.
@@ -87,6 +89,7 @@ pub let default_look: Look = {
     media_w = 260px, media_text = 220px, media_letter = 36px, media_cover = 96px, media_cover_radius = 16px,
     media_gap = 12px, media_time_w = 56px, media_slider_w = 208px, media_button_w = 40px, media_panel_w = 360px, media_panel_h = 324px,
     icon = 18px, launcher_width = 540px,
+    lock_clock = 72px, lock_date = 20px, lock_near = 10px, lock_gap = 32px, lock_field = 300px, lock_margin = 48px, lock_shake = 10px,
   },
   motions = {
     cursor = Spring({duration = 420ms, bounce = 0.25}),
@@ -107,6 +110,9 @@ pub let default_look: Look = {
     osd_scale = Spring({duration = 460ms, bounce = 0.35}),
     osd_out = Ease(140ms),
     osd_value = Spring({duration = 360ms, bounce = 0.3}),
+    breath = Ease(breath_time),
+    shake = Spring({duration = shake_step, bounce = 0.2}),
+    lock_leave = Ease(linger_time),
   },
   title_weight = 600,
 }
@@ -145,6 +151,16 @@ pub let calendar_tick = 60s
 
 --- How long the pointer rests on a tray item before its tooltip shows.
 pub let tray_tip_wait = 500ms
+--- The weight of the lock screen's clock: a light face, the nearest one that the font has.
+pub let lock_weight = 300
+
+--- The lock screen: the prompt breathes once per `breath_time` while a check runs, a refusal shakes the field in swings of
+--- `shake_step` (five of them), three refusals in a row make the field wait `lock_wait`, and the screen fades for `linger_time` after a
+--- right password (the session opens after it).
+pub let breath_time = 900ms
+pub let shake_step = 60ms
+pub let lock_wait = 3s
+pub let linger_time = 300ms
 
 --- The scale that a floating surface starts from, and returns to.
 pub let float_scale = 0.92

@@ -15,14 +15,16 @@ end
 --- `id` names the surface for `find`; `title` is the text at the top left of its frame; `spot` is its place; `keyboard`
 --- is how it takes the keys (`Exclusive` while it is open, `OnDemand` after a click); `on_dismiss` runs when it is
 --- dismissed by a press outside it, or by an Escape that nothing takes. `top` moves an `Under` surface down by that much
---- more, for a bar that covers the top of its output (the bar's height). `body` is its content.
-pub component Floating({id, title, spot = Centre, keyboard = OnDemand, on_dismiss = fn() end, top = 0px, body})
+--- more, for a bar that covers the top of its output (the bar's height). `body` is its content. `on_key(k)` is the keys of
+--- the surface that nothing in the content takes (the keys of a panel's root, as `Panel` has them).
+pub component Floating({id, title, spot = Centre, keyboard = OnDemand, on_dismiss = fn() end, on_key = fn(k) false end, top = 0px, body})
   Panel {
     id = id,
     position = if spot == Under then TopCenter else if spot == Corner then BottomRight else Middle end end,
     margin = if spot == Corner then theme.sizes.float_edge else theme.sizes.float_gap + top end,
     keyboard = keyboard,
     on_dismiss = on_dismiss,
+    on_key = on_key,
     padding = theme.sizes.float_edge,
     starting = {
       opacity = 0.0 ~ theme.motions.float_fade,

@@ -5,6 +5,7 @@ import "kachel/niri"
 import "media"
 import "launcher"
 import "panels"
+import "session"
 import "std/time"
 import "theme"
 import "tray"
@@ -71,7 +72,7 @@ component Control({output})
 end
 
 --- The prompt: the `❯` in a pill that shows its ground while the pointer is on it. A press opens the launcher on this monitor,
---- or closes it when it is open there.
+--- or closes it when it is open there; a right click does the same with the session menu (`session`).
 component Prompt({output})
   Box {
     id = "prompt",
@@ -83,6 +84,7 @@ component Prompt({output})
     align = Center,
     paint = [] ~ theme.motions.colour,
     hover = { paint = [Fill(theme.colors.raised)] },
+    on_right_click = fn() session.toggle(output) end,
     Text { text = "❯", color = theme.colors.accent, weight = theme.title_weight },
     launcher.Surface { output = output },
   }

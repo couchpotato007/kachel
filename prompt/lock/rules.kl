@@ -1,0 +1,50 @@
+--- The rules of the lock screen that the screen reads: the reason under the field after a refusal, and the text of the wait.
+
+--- The refusals in a row after which the field waits.
+pub let refusals_to_wait = 3
+
+import "theme"
+
+--- The reason under the field after a refusal: with Caps Lock on, that is the likely cause; else the words of the lock.
+pub fn reason_of(text: string, caps: bool): string
+  if caps then "caps lock is on" else text end
+end
+
+--- The offset of the field at each step of a shake: 0 is at rest, the four swings go to each side in turn, and the fifth
+--- step is back at rest, so a refusal moves the field five times in `shake_step` each.
+pub fn shake_offset(step: int): float
+  let a = float(theme.sizes.lock_shake)
+  if step == 1 then a
+  else if step == 2 then -a
+  else if step == 3 then a * 0.6
+  else if step == 4 then -a * 0.6
+  else 0.0 end end end end
+end
+
+--- The line under the field while it waits, from the time of the wait in milliseconds: "wait 3 s".
+pub fn wait_text(ms: int): string
+  "wait {ms / 1000} s"
+end
+
+test "a refusal says its words, or that Caps Lock is on while it is"
+  assert(reason_of("wrong password", false) == "wrong password")
+  assert(reason_of("wrong password", true) == "caps lock is on")
+end
+
+test "the wait is named in whole seconds"
+  assert(wait_text(3000) == "wait 3 s")
+  assert(wait_text(1500) == "wait 1 s")
+end
+
+test "a shake swings to each side in turn, and is back at rest after five steps"
+  assert(shake_offset(0) == 0.0)
+  assert(shake_offset(1) > 0.0)
+  assert(shake_offset(2) < 0.0)
+  assert(shake_offset(4) < 0.0)
+  assert(shake_offset(5) == 0.0)
+  assert(shake_offset(1) == float(theme.sizes.lock_shake))
+end
+
+test "three refusals in a row make the field wait"
+  assert(refusals_to_wait == 3)
+end

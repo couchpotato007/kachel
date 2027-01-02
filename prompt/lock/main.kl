@@ -1,0 +1,11 @@
+--- The lock screen of the session: every monitor shows the clock, the date and the battery of the computer, and the field
+--- with its prompt is on the focused monitor. `kachel lock` runs it (the shell starts it through the compositor, and a key of
+--- niri runs it as well); the password is checked by PAM, and only a right one opens the session. See `screen.kl`.
+
+import "kachel/lock"
+import "kachel/power"
+
+pub fn main()
+  power.start()
+  lock.screen(fn(o) Screen { output = o.name } end)
+end
