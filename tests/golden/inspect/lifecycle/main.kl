@@ -8,6 +8,22 @@ component Panel()
   Box { id = "comp_box", padding = 8px, opacity = 1.0 ~ Ease(200ms), paint = [Fill(p.slate_700)], exiting = { opacity = 0.0 } }
 end
 
+state switch_crt = false
+
+-- A frame whose `if` picks one of two components by a condition that changes while the surface is live (#412): the body
+-- is passed through the branch that is picked.
+component PlainFrame({body})
+  Box { id = "switch_plain", body }
+end
+
+component OtherFrame({body})
+  Box { id = "switch_other", body }
+end
+
+component SwitchFrame({body})
+  if switch_crt then PlainFrame { body = body } else OtherFrame { body = body } end
+end
+
 component Bar({output})
   state open_if = false
   state show_exit = true
@@ -85,6 +101,11 @@ component Bar({output})
         id = "boot", width = 40px, height = 30px, paint = [Fill(#334155ff)], opacity = 1.0 ~ Ease(200ms),
         starting = { opacity = 0.0 },
       },
+    },
+    -- A live switch between two components in one `if` (#412): the condition changes while the surface is live.
+    Row { gap = 4px,
+      Text { id = "toggle_switch", text = "switch", on_click = fn() switch_crt = not switch_crt end },
+      SwitchFrame { body = Box { id = "switch_body", width = 40px, height = 30px, paint = [Fill(#334155ff)] } },
     },
   }
 end
