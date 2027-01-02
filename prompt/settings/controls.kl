@@ -17,6 +17,13 @@ pub type LevelOf = {
   mute: Option[{on: bool, set: fn(bool) -> ()}],
 }
 
+--- A field in a row: at rest it shows `text` (or `placeholder`, dim), and while `editing` it is a text field with the keys. `hits` are
+--- the results to pick from, in a list under the field while `hits_open`. `start` gives it the keys, `submit` is Enter in it.
+pub type FieldSpec = {
+  id: string, text: string, placeholder: string, editing: bool, hits: [{name: string, note: string}], hits_open: bool,
+  change: fn(string) -> (), submit: fn(string) -> (), pick: fn(int) -> (), close: fn() -> (), start: fn() -> (),
+}
+
 --- A control of a setting. `Switch` is on or off, `Choice` one of its `options` (`chosen` is its place, -1 for none, which
 --- shows `none`), `Pick` the same where the row has no room for the name (only its sign is drawn), `Level` a number from `low` to `high` that moves by `by`, `Press` an action with its words, `Words` text that
 --- only shows, and `Colors` a row of dots, of which `chosen` is in use. `Level` shows `words` of its value (the value it holds
@@ -26,6 +33,7 @@ pub type LevelOf = {
 --- (the window calls them and `?` lists them); it draws nothing.
 pub enum Control
   Switch({on: bool, set: fn(bool) -> ()})
+  Field(FieldSpec)
   Choice({options: [{name: string, note: string}], chosen: int, pick: fn(int) -> (), none: string})
   Pick({options: [{name: string, note: string}], chosen: int, pick: fn(int) -> (), none: string})
   Level(LevelOf)
@@ -138,6 +146,7 @@ end
 pub fn kind_of(c: Control): string
   match c
     Switch(_) => "switch"
+    Field(_) => "field"
     Choice(_) => "choice"
     Pick(_) => "pick"
     Level(_) => "level"
@@ -176,6 +185,13 @@ pub fn press_in(c: Control): {words: string, run: fn() -> ()}
   match c
     Press(p) => p
     _ => {words = "", run = fn() end}
+  end
+end
+
+pub fn field_in(c: Control): FieldSpec
+  match c
+    Field(f) => f
+    _ => {id = "", text = "", placeholder = "", editing = false, hits = [], hits_open = false, change = fn(t: string) end, submit = fn(t: string) end, pick = fn(i: int) end, close = fn() end, start = fn() end}
   end
 end
 
@@ -319,6 +335,7 @@ end
 component ControlView({s, c, current})
   match kind_of(c)
     "switch" => SwitchView { id = "{s.id}-switch", on = switch_in(c).on, set = switch_in(c).set }
+    "field" => FieldView { f = field_in(c) }
     "choice" => ChoiceView { s = s, c = c, brief = false }
     "pick" => ChoiceView { s = s, c = c, brief = true }
     "level" => LevelView { id = "{s.id}-level", c = c, current = current }
@@ -340,7 +357,7 @@ pub component SettingRow({s, n, current})
     id = "settings-rows-{n}", in_view = current,
     height = theme.sizes.row, align = Center, gap = theme.sizes.row_gap, padding_x = theme.sizes.row_pad,
     radius = theme.sizes.row_radius,
-    on_click = fn() press_row(s) end,
+    on_click = fn() do focus = n pane = Content press_row(s) end end,
     Box {
       width = theme.sizes.dot, height = theme.sizes.dot, radius = theme.sizes.dot_radius, shrink = 0,
       paint = [Fill(if s.changed then theme.colors.accent else theme.solid end)] ~ theme.motions.colour,

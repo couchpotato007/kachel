@@ -1,0 +1,272 @@
+--- The night light and the light and dark by the day, kept in their own file of the user (`daynight/settings.json`, through
+--- `kachel/settings`). The night light follows the plan of `kachel/nightlight` (the sun of the place, or fixed times); a hand
+--- switch of it holds until the next change of the plan, and the record keeps the hold, so a restart of the shell keeps it too.
+--- The light and dark is the mode of `themes`: a schedule sets it at each change of the plan, and a hand switch of the mode
+--- holds until the next change as well, because the schedule only acts when a change has passed since it last did.
+--- The page is `settings/day.kl`; the choices are in `rules.kl`.
+
+import "kachel/calls"
+import "kachel/nightlight"
+import "kachel/settings" as store
+import "kachel/shell"
+import "std/array"
+import "std/option"
+import "std/str"
+import "std/time"
+import "place"
+import "theme"
+import "themes"
+
+--- The file of the day: its values are checked here, and a broken file keeps the last good values.
+fn check_own(o: Own): Result[(), string]
+  if o.kelvin < 2500 or o.kelvin > 6500 then
+    Err("warmth must be 2500 to 6500 K, not {o.kelvin}")
+  elseif not minute_ok(o.night_from) or not minute_ok(o.night_to) or not minute_ok(o.shade_from) or not minute_ok(o.shade_to) then
+    Err("a fixed time must be a minute of the day, from 0 to 1439")
+  else
+    Ok(())
+  end
+end
+
+fn minute_ok(m: int): bool
+  m >= 0 and m < 1440
+end
+
+let file_plan = {file = store.file("daynight"), defaults = own_default, check = fn(o: Own) check_own(o) end}
+
+--- The values in use: the page, the calls and the schedules read them.
+pub derived own: Own = store.current(file_plan)
+
+--- The counter of the light and dark's timer: a timer that finds another counter than its own does nothing.
+state generation = 0
+
+--- The warmth of the night light in the day part of a plan: 6500 K is neutral, so the colours are given back by day.
+let day_kelvin = 6500
+
+--- Starts the day: reads the file and follows the place and the file from now on, applies the night light and the light and dark,
+--- and offers the call `nightlight toggle`. Called in `main`, after the themes.
+pub fn start()
+  store.start(file_plan)
+  calls.offer("nightlight", "toggle", toggle_call)
+  shell.on_change(fn() own end, fn(o) reapply() end)
+  shell.on_change(fn() place.here end, fn(p) reapply() end)
+  reapply()
+end
+
+fn reapply()
+  apply_night()
+  shade_step()
+end
+
+--- Writes the values of the day; the values in use and the schedules follow at once (a change of `own`).
+fn save(next: Own)
+  match store.change(file_plan, next)
+    Ok(_) => ()
+    Err(_) => ()
+  end
+end
+
+--- The seconds since the epoch of a time, for the record (the text of `%s` is the same in every zone).
+fn secs(t: Time): int
+  option.unwrap_or(str.parse_int(time.format(t, "%s")), 0)
+end
+
+--- The last change of a plan before `now`, or None when it has not changed in the two days before: the change that the
+--- schedule last did, or the one a hold ends at.
+fn last_change(now: Time, p: nightlight.Plan): Option[Time]
+  walk(time.plus(now, theme.day_look_back), now, p, None, 8)
+end
+
+fn walk(from: Time, now: Time, p: nightlight.Plan, found: Option[Time], left: int): Option[Time]
+  if left == 0 then
+    found
+  else match nightlight.next_change(from, p)
+    Some(c) => if c <= now then walk(c, now, p, Some(c), left - 1) else found end
+    None => found
+  end end
+end
+
+--- The plan of the night light from the values in use.
+fn night_plan(): Option[nightlight.Plan]
+  plan_of(own.night == Choice.Sun, own.night_from, own.night_to, place.here)
+end
+
+--- The plan of light and dark from the values in use; None when it is by hand.
+fn shade_plan(): Option[nightlight.Plan]
+  if own.shade == Shade.ByHand then None
+  else plan_of(own.shade == Shade.WithSun, own.shade_from, own.shade_to, place.here)
+  end
+end
+
+--- Applies the night light: off, a steady warmth, or the plan of the sun or of fixed times, with the hold of a hand switch on
+--- top of it while it holds.
+fn apply_night()
+  match own.night
+    Choice.Off => still_off()
+    Choice.On => steady(own.kelvin)
+    Choice.Sun => follow(night_plan())
+    Choice.Times => follow(night_plan())
+  end
+end
+
+fn steady(kelvin: int)
+  nightlight.unfollow()
+  nightlight.set(kelvin, theme.night_glide)
+end
+
+fn still_off()
+  nightlight.unfollow()
+  nightlight.off()
+end
+
+--- Follows a plan, or is off when there is none (the sun without a place).
+fn follow(p: Option[nightlight.Plan])
+  match p
+    Some(pl) => do
+      nightlight.follow(pl, day_kelvin, own.kelvin, theme.night_glide)
+      hold_of(pl)
+    end
+    None => still_off()
+  end
+end
+
+--- The hand switch of the night light is still in force when the plan has not changed since it was made; then it is applied again.
+fn hold_of(p: nightlight.Plan)
+  match own.hold
+    Some(h) => match last_change(time.current(), p)
+      Some(c) => if secs(c) == h.since then
+        hold_apply(h.on)
+      else
+        save({own with hold = None})
+      end
+      None => save({own with hold = None})
+    end
+    None => ()
+  end
+end
+
+fn hold_apply(on: bool)
+  if on then nightlight.set(own.kelvin, theme.at_once) else nightlight.off() end
+end
+
+--- A hand switch of the night light (the tile, the call): with a plan it holds until the next change; without one it is the
+--- setting itself. Called with the wish to be on or off.
+pub fn hand(on: bool)
+  let now = time.current()
+  match plan_of_now()
+    Some(p) => match last_change(now, p)
+      Some(c) => save({own with hold = Some({on = on, since = secs(c)})})
+      None => save({own with night = if on then Choice.On else Choice.Off end, hold = None})
+    end
+    None => save({own with night = if on then Choice.On else Choice.Off end, hold = None})
+  end
+end
+
+fn plan_of_now(): Option[nightlight.Plan]
+  match own.night
+    Choice.Sun => night_plan()
+    Choice.Times => night_plan()
+    _ => None
+  end
+end
+
+--- The night light's toggle, as the tile and `kachel call nightlight toggle` do it: on when it is off now, else off.
+pub fn toggle_call()
+  hand(option.is_none(nightlight.temperature()))
+end
+
+--- Chooses how the night light works: off, on, with the sun, or at fixed times; a choice clears a hold.
+pub fn set_night(c: Choice)
+  save({own with night = c, hold = None})
+end
+
+--- Sets the warmth in Kelvin of the night light, kept within 2500 to 6500.
+pub fn set_kelvin(k: int)
+  save({own with kelvin = k, hold = None})
+end
+
+--- Sets one of the fixed times of the night light, in minutes after midnight.
+pub fn set_night_from(m: int)
+  save({own with night_from = m, hold = None})
+end
+
+pub fn set_night_to(m: int)
+  save({own with night_to = m, hold = None})
+end
+
+--- Chooses light and dark: by hand (light or dark, as the mode is set), with the sun, or at fixed times. A choice by hand sets
+--- the mode now.
+pub fn set_shade(i: int)
+  if i == 0 or i == 1 then
+    by_hand(i == 1)
+  else
+    save({own with shade = if i == 2 then Shade.WithSun else Shade.WithTimes end})
+  end
+end
+
+fn by_hand(dark: bool)
+  save({own with shade = Shade.ByHand})
+  mode_of(dark)
+end
+
+pub fn set_shade_from(m: int)
+  save({own with shade_from = m})
+end
+
+pub fn set_shade_to(m: int)
+  save({own with shade_to = m})
+end
+
+--- The light and dark by the schedule: it sets the mode when a change of its plan has passed since the last one it set. The timer
+--- comes back at the next change, and at least once a minute, which is how a sleep or a change of the clock is seen (a timer
+--- of the monotonic clock does not run while the machine sleeps).
+fn shade_step()
+  match shade_plan()
+    Some(p) => shade_at(p)
+    None => ()
+  end
+end
+
+fn shade_at(p: nightlight.Plan)
+  let now = time.current()
+  match last_change(now, p)
+    Some(c) => if secs(c) > own.applied then
+      applied_now(now, p, secs(c))
+    else
+      ()
+    end
+    None => if own.applied != 0 then
+      applied_now(now, p, 0)
+    else
+      ()
+    end
+  end
+  schedule(now, p)
+end
+
+--- Sets the mode of the time `now` and records the change it answers (0 when the plan has none: the sun stays up or down).
+fn applied_now(now: Time, p: nightlight.Plan, since: int)
+  mode_of(nightlight.night(now, p))
+  save({own with applied = since})
+end
+
+fn mode_of(dark: bool)
+  match themes.set_mode(if dark then "dark" else "light" end)
+    Ok(_) => ()
+    Err(_) => ()
+  end
+end
+
+fn schedule(now: Time, p: nightlight.Plan)
+  generation = generation + 1
+  let g = generation
+  let wait = match nightlight.next_change(now, p)
+    Some(n) => min(theme.day_check, time.between(now, n))
+    None => theme.day_check
+  end
+  time.after(wait, fn() tick(g) end)
+end
+
+fn tick(g: int)
+  if g == generation then shade_step() else () end
+end

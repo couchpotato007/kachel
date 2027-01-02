@@ -1,0 +1,216 @@
+--- The page of the day and night: the place that the sun needs (one row at the top, typed in its field, searched by Enter, or given as
+--- coordinates), the night light (off, on, with the sun, or at fixed times, with its warmth), and light and dark (by hand, with the
+--- sun, or at fixed times). The values are `daynight` and `place`; the page only shows them and sets them. Without the night light's
+--- protocol its section is left out.
+
+import "std/array"
+import "std/option"
+import "std/str"
+import "kachel/nightlight"
+import "daynight"
+import "place"
+import "themes"
+
+--- The field of the place: whether it has the keys, and the text it shows while it has them (empty when Enter or a click on the row
+--- gives them). Its view is `settings/field.kl`, and the values are the setting's control (`settings/controls.kl`).
+pub state day_typed = ""
+pub state day_editing = false
+
+--- The line about the service, shown while the field has the keys.
+let sent_line = "a name is sent to open-meteo.com on enter"
+
+--- The page: the place in its row, the night light and light and dark. Nothing lies below the rows.
+pub derived day_page: Page = {
+  name = "day",
+  title = "day and night",
+  own_rows = false,
+  sections = day_sections(),
+  below = fn() Column {} end,
+}
+
+fn day_sections(): [Section]
+  array.concat(place_sections(), array.concat(night_section(), shade_section()))
+end
+
+--- The row of the place, and under it the notes: the search's line (dim) and, while the field has the keys, the line about the service.
+fn place_sections(): [Section]
+  let note = if place.waiting then "searching" elseif place.note != "" then place.note else "" end
+  let sent = if day_editing then sent_line else "" end
+  array.concat([{title = "", settings = [place_setting()]}], array.concat(titled(note), titled(sent)))
+end
+
+--- A line under the rows: a section with a heading and no rows; none for an empty text.
+fn titled(text: string): [Section]
+  if text == "" then [] else [{title = text, settings = []}] end
+end
+
+--- The place as a row: its field is the row's control, and the dot shows the place is set.
+fn place_setting(): Setting
+  {
+    id = "day.place", label = "place", words = "place location sun town city coordinates latitude longitude",
+    note = "", changed = option.is_some(place.here),
+    controls = [Field(field_spec())],
+    reset = fn() place_remove() end, press = fn() start_editing() end,
+  }
+end
+
+--- The field of the row: the text typed while it has the keys, else the chosen name, else nothing (its placeholder).
+fn field_spec(): FieldSpec
+  {
+    id = "day-place", text = shown_text(), placeholder = "a town, or 52.37, 9.73", editing = day_editing,
+    hits = array.map(place.hits, fn(h) {name = h.name, note = place.region_of(h)} end), hits_open = place.hits_open,
+    change = fn(t) day_typed = t end, submit = fn(t) submitted(t) end,
+    pick = fn(i) chosen_hit(i) end, close = fn() place.close_hits() end, start = fn() start_editing() end,
+  }
+end
+
+fn shown_text(): string
+  if day_editing then day_typed else chosen_name() end
+end
+
+fn chosen_name(): string
+  match place.here
+    Some(p) => p.name
+    None => ""
+  end
+end
+
+--- Enter or a click on the row gives the field the keys, with its text empty; while it has them, a press does nothing more.
+fn start_editing()
+  if day_editing then () else do
+    day_typed = ""
+    day_editing = true
+  end end
+end
+
+fn place_remove()
+  day_result(place.remove())
+end
+
+fn day_result(r: Result[(), string])
+  match r
+    Ok(_) => ()
+    Err(_) => ()
+  end
+end
+
+--- The night light's section, or none when the computer has no night light to set.
+fn night_section(): [Section]
+  if night_here() then [{title = "", settings = night_settings()}] else [] end
+end
+
+fn night_here(): bool
+  match nightlight.problem()
+    Some(p) => p.kind != nightlight.Missing
+    None => true
+  end
+end
+
+fn night_settings(): [Setting]
+  let o = daynight.own
+  let choice = {
+    id = "day.night", label = "night light", words = "night light warm warmth sun redshift colour evening dusk",
+    note = if o.night == daynight.Sun and option.is_none(place.here) then "needs a place" else "" end,
+    changed = o.night != daynight.Off,
+    controls = [Choice({
+      options = [{name = "off", note = ""}, {name = "on", note = ""}, {name = "with the sun", note = ""}, {name = "fixed times", note = ""}],
+      chosen = daynight.night_index(o.night), none = "off",
+      pick = fn(i) daynight.set_night(night_of(i)) end,
+    })],
+    reset = fn() daynight.set_night(daynight.Off) end, press = fn() end,
+  }
+  let warmth = {
+    id = "day.kelvin", label = "warmth", words = "warmth kelvin colour temperature", note = "", changed = o.kelvin != 4000,
+    controls = [Level({
+      value = float(o.kelvin), low = 2500.0, high = 6500.0, by = 100.0, words = fn(v) daynight.kelvin_words(int(v)) end,
+      set = fn(v) daynight.set_kelvin(int(v)) end, mute = None,
+    })],
+    reset = fn() daynight.set_kelvin(4000) end, press = fn() end,
+  }
+  if o.night == daynight.Times then
+    [choice, warmth, hour_setting("day.night-from", "from", o.night_from, 1320, fn(m) daynight.set_night_from(m) end),
+      hour_setting("day.night-to", "to", o.night_to, 360, fn(m) daynight.set_night_to(m) end)]
+  else
+    [choice, warmth]
+  end
+end
+
+fn night_of(i: int): daynight.Choice
+  match i
+    0 => daynight.Off
+    1 => daynight.On
+    2 => daynight.Sun
+    _ => daynight.Times
+  end
+end
+
+--- Light and dark: its choice shows the mode in use, and the fixed times below it when they are chosen.
+fn shade_section(): [Section]
+  let o = daynight.own
+  let choice = {
+    id = "day.shade", label = "light and dark", words = "light dark day night theme mode sun times schedule",
+    note = if o.shade == daynight.WithSun and option.is_none(place.here) then "needs a place" else "" end,
+    changed = o.shade != daynight.ByHand,
+    controls = [Choice({
+      options = [{name = "light", note = ""}, {name = "dark", note = ""}, {name = "with the sun", note = ""}, {name = "fixed times", note = ""}],
+      chosen = daynight.shade_index(o.shade, themes.choice.dark), none = "light",
+      pick = fn(i) daynight.set_shade(i) end,
+    })],
+    reset = fn() daynight.set_shade(0) end, press = fn() end,
+  }
+  let rows = if o.shade == daynight.WithTimes then
+    [choice, hour_setting("day.shade-from", "from", o.shade_from, 1200, fn(m) daynight.set_shade_from(m) end),
+      hour_setting("day.shade-to", "to", o.shade_to, 420, fn(m) daynight.set_shade_to(m) end)]
+  else
+    [choice]
+  end
+  [{title = "", settings = rows}]
+end
+
+--- A fixed time as a choice of the whole hours of the day; a time that is not a whole hour is shown in words and kept.
+fn hour_setting(id: string, label: string, minute: int, default: int, set: fn(int) -> ()): Setting
+  {
+    id = id, label = label, words = "time hour clock {label}", note = "", changed = false,
+    controls = [Choice({
+      options = array.map(daynight.hour_minutes(), fn(m) {name = daynight.clock_text(m), note = ""} end),
+      chosen = if minute % 60 == 0 then minute / 60 else -1 end,
+      none = daynight.clock_text(minute),
+      pick = fn(i) set(i * 60) end,
+    })],
+    reset = fn() set(default) end, press = fn() end,
+  }
+end
+
+--- Enter in the field: an empty text takes the place away; a name or coordinates are searched. Coordinates that are in range are the
+--- place at once, and the field gives the keys back to the page.
+fn submitted(text: string)
+  if str.trim(text) == "" then do
+    day_result(place.remove())
+    day_editing = false
+  end else do
+    place.search(text)
+    if option.is_some(place.coords(text)) and place.note == "" then do day_editing = false end else () end
+  end end
+end
+
+--- A hit chosen in the list: it is the place, and the field gives the keys back to the page.
+fn chosen_hit(i: int)
+  place.choose(i)
+  day_editing = false
+end
+
+--- The keys of the page while its field has the keys: Escape closes the hits first, and then gives the keys back to the page; every
+--- other key is the field's. Without the keys, Delete on the row of the place takes the place away. It answers whether the key was taken.
+pub fn day_key(name: string, on_place: bool): bool
+  if day_editing then do
+    if name == "Escape" then close_or_leave() else () end
+    name != "Return"
+  end else if on_place and name == "Delete" then do
+    place_remove()
+    true
+  end else false end end
+end
+
+fn close_or_leave()
+  if place.hits_open then place.close_hits() else do day_editing = false end end
+end

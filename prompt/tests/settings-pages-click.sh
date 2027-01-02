@@ -14,7 +14,7 @@ insp wait >/dev/null
 insp type surface="$W" text=zzqx >/dev/null
 insp wait >/dev/null
 expect_node "the search is open before the click" "$W" settings-search
-insp click surface="$W" node=#settings-pages-6 >/dev/null
+insp click surface="$W" node=#settings-pages-7 >/dev/null
 insp wait >/dev/null
 expect_no_node "a click on a page leaves the search" "$W" settings-search
 expect_no_text "and the no-match line is gone" "$W" "no setting matches"
