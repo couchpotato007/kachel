@@ -1,0 +1,216 @@
+--- The arrangement of the bar: every module of the table, in one flat list, each with the group it stands in: `left`,
+--- `centre` and `right` of the bar, or `off` for the modules that are not used. The list is in the order of the groups,
+--- so the row of a module on the settings page is its place in the bar. The arrangement is the user's: its own settings
+--- file (`bar/settings.json`), and without one the arrangement of the first start. The functions here are pure, apart
+--- from the actions that write the file.
+
+import "kachel/settings" as store
+import "std/array"
+import "std/math"
+
+--- A module in its group.
+pub type Placed = {name: string, group: string}
+
+--- The file of the arrangement: the whole list, the edge of the bar (`top` or `bottom`), and whether the bar hides itself.
+pub type Own = {modules: [Placed], position: string, hide: bool}
+
+--- The groups, in the order of the bar from the left; `off` is the list of the modules that are not used.
+pub let groups = ["left", "centre", "right", "off"]
+
+--- The arrangement of the first start: prompt, workspaces and title on the left; media, tray, battery, control and clock on
+--- the right; the load is not used.
+pub let defaults: [Placed] = [
+  {name = "prompt", group = "left"},
+  {name = "workspaces", group = "left"},
+  {name = "title", group = "left"},
+  {name = "media", group = "right"},
+  {name = "tray", group = "right"},
+  {name = "battery", group = "right"},
+  {name = "control", group = "right"},
+  {name = "clock", group = "right"},
+  {name = "load", group = "off"},
+]
+
+--- Whether `name` is a module of the table.
+fn is_module(name: string): bool
+  array.any(modules, fn(m) m.name == name end)
+end
+
+--- The check of the file: every name is a module of the table once, and every group is one of the four.
+fn check(o: Own): Result[(), string]
+  if o.position != "top" and o.position != "bottom" then
+    Err("bar.position must be top or bottom, not \"{o.position}\"")
+  else
+    match array.find(o.modules, fn(p) not array.contains(groups, p.group) end)
+      Some(p) => Err("bar.modules: \"{p.name}\" is in no group \"{p.group}\"; the groups are left, centre, right or off")
+      None => match array.find(o.modules, fn(p) not is_module(p.name) end)
+        Some(p) => Err("bar.modules: there is no module \"{p.name}\"")
+        None => match array.find(o.modules, fn(p) len(array.filter(o.modules, fn(q) q.name == p.name end)) > 1 end)
+          Some(p) => Err("bar.modules: \"{p.name}\" is named twice")
+          None => Ok(())
+        end
+      end
+    end
+  end
+end
+
+--- The file of the arrangement, and its values: nothing set is the default.
+let plan = {file = store.file("bar"), defaults = {modules = defaults, position = "top", hide = false}, check = fn(o: Own) check(o) end}
+
+--- The edge of the bar, and whether it hides itself, as the file says them now.
+pub derived position: string = store.current(plan).position
+pub derived bottom: bool = store.current(plan).position == "bottom"
+pub derived hiding: bool = store.current(plan).hide
+
+--- The arrangement in use: the file's modules that exist, and the modules that the file does not name, at the end of the
+--- list in their default group. A module that a later version adds is therefore placed without a change of the file.
+pub derived layout: [Placed] = resolve(store.current(plan).modules)
+
+fn resolve(list: [Placed]): [Placed]
+  let known = array.filter(list, fn(p) is_module(p.name) end)
+  let missing = array.filter(modules, fn(m) not array.any(known, fn(p) p.name == m.name end) end)
+  array.concat(known, array.map(missing, fn(m) {name = m.name, group = m.home} end))
+end
+
+--- The index of the module `name` in the list, or 0 when it is not there.
+fn index_in(list: [Placed], name: string): int
+  match array.index_of(array.map(list, fn(p) p.name end), name)
+    Some(i) => i
+    None => 0
+  end
+end
+
+--- The arrangement with the module `name` moved to the place `target` (counted from 0, kept inside the list). It takes the
+--- group of the module that stands at `target`, so a move across a group's edge changes the group.
+pub fn moved(list: [Placed], name: string, target: int): [Placed]
+  let i = index_in(list, name)
+  let t = math.clamp(target, 0, len(list) - 1)
+  if i == t then
+    list
+  else
+    let group = list[t].group
+    array.insert(array.remove(list, i), t, {name = name, group = group})
+  end
+end
+
+--- The arrangement with the module `name` taken in or out: in, it goes to the end of the bar's groups, in the group `right`;
+--- out, to the start of the modules that are not used. The groups of the rest keep their order.
+pub fn toggled(list: [Placed], name: string): [Placed]
+  let i = index_in(list, name)
+  let p = list[i]
+  let rest = array.remove(list, i)
+  let used = len(array.filter(rest, fn(q) q.group != "off" end))
+  if p.group == "off" then
+    array.insert(rest, used, {name = name, group = "right"})
+  else
+    array.insert(rest, used, {name = name, group = "off"})
+  end
+end
+
+--- The rank of a group in the bar: left 0, centre 1, right 2, and off 3, the order of `groups`.
+fn rank_of(group: string): int
+  match array.index_of(groups, group)
+    Some(i) => i
+    None => 3
+  end
+end
+
+--- The arrangement with the module `name` sent `by` groups away among left, centre and right (a step of 1 to the next group),
+--- to the end of that group. A module that is not used stays as it is, and so does one at the end already.
+pub fn regrouped(list: [Placed], name: string, by: int): [Placed]
+  let i = index_in(list, name)
+  let rank = rank_of(list[i].group)
+  if rank == 3 then
+    list
+  else
+    let r = math.clamp(rank + by, 0, 2)
+    let rest = array.remove(list, i)
+    let n = len(array.filter(rest, fn(q) rank_of(q.group) <= r end))
+    array.insert(rest, n, {name = name, group = groups[r]})
+  end
+end
+
+--- The arrangement with the module `name` put into `group`, at its end: a module that is not used comes in with it.
+pub fn into(list: [Placed], name: string, group: string): [Placed]
+  let rest = array.remove(list, index_in(list, name))
+  let r = rank_of(group)
+  let n = len(array.filter(rest, fn(q) rank_of(q.group) <= r end))
+  array.insert(rest, n, {name = name, group = group})
+end
+
+--- Puts the module `name` into `group` in the file.
+pub fn place_in(name: string, group: string)
+  save(into(layout, name, group))
+end
+
+--- The place of the module `name` in the list, as the rows of the page count them.
+pub fn place_of(list: [Placed], name: string): int
+  index_in(list, name)
+end
+
+--- Writes the arrangement; the bar follows at once. A refused write keeps the arrangement in use.
+pub fn save(next: [Placed])
+  write({modules = next, position = position, hide = hiding})
+end
+
+--- Writes the file `next`; a refused write keeps what is in use.
+fn write(next: Own)
+  match store.change(plan, next)
+    Ok(_) => ()
+    Err(_) => ()
+  end
+end
+
+--- Sets the edge of the bar: `top` or `bottom`.
+pub fn set_position(p: string)
+  write({modules = layout, position = p, hide = hiding})
+end
+
+--- Sets whether the bar hides itself.
+pub fn set_hide(h: bool)
+  write({modules = layout, position = position, hide = h})
+end
+
+--- Puts the arrangement back to the first start: the file holds nothing that the defaults do not.
+pub fn reset()
+  save(defaults)
+end
+
+--- Reads the file and follows it from now on. Call it in `main`, once.
+pub fn start()
+  store.start(plan)
+end
+
+test "a move takes the group of the module it passes, and stays in the list"
+  let list = [{name = "a", group = "left"}, {name = "b", group = "left"}, {name = "c", group = "right"}]
+  assert(moved(list, "a", 1) == [{name = "b", group = "left"}, {name = "a", group = "left"}, {name = "c", group = "right"}])
+  assert(moved(list, "b", 2) == [{name = "a", group = "left"}, {name = "c", group = "right"}, {name = "b", group = "right"}])
+  assert(moved(list, "c", 0) == [{name = "c", group = "left"}, {name = "a", group = "left"}, {name = "b", group = "left"}])
+  assert(moved(list, "a", -5) == list)
+end
+
+test "taking a module out puts it first among the unused, and in puts it last among the used"
+  let list = [{name = "a", group = "left"}, {name = "b", group = "right"}, {name = "c", group = "off"}, {name = "d", group = "off"}]
+  assert(toggled(list, "a") == [{name = "b", group = "right"}, {name = "a", group = "off"}, {name = "c", group = "off"}, {name = "d", group = "off"}])
+  assert(toggled(list, "c") == [{name = "a", group = "left"}, {name = "b", group = "right"}, {name = "c", group = "right"}, {name = "d", group = "off"}])
+end
+
+test "the defaults are the first start, and the load is not used"
+  assert(check({position = "top", hide = false, modules = defaults}) == Ok(()))
+  assert(array.find(defaults, fn(p) p.name == "load" end) == Some({name = "load", group = "off"}))
+  assert(len(resolve([])) == len(defaults))
+end
+
+test "a file that names a module twice, or a group that is none, is refused"
+  assert(check({position = "top", hide = false, modules = [{name = "clock", group = "right"}, {name = "clock", group = "left"}]}) != Ok(()))
+  assert(check({position = "top", hide = false, modules = [{name = "clock", group = "top"}]}) != Ok(()))
+  assert(check({position = "top", hide = false, modules = [{name = "nothing", group = "left"}]}) != Ok(()))
+end
+
+test "a module is sent to the next group, to its end, and an unused one stays out"
+  let list = [{name = "a", group = "left"}, {name = "b", group = "right"}, {name = "c", group = "off"}]
+  assert(regrouped(list, "a", 1) == [{name = "a", group = "centre"}, {name = "b", group = "right"}, {name = "c", group = "off"}])
+  assert(regrouped(list, "b", -1) == [{name = "a", group = "left"}, {name = "b", group = "centre"}, {name = "c", group = "off"}])
+  assert(regrouped(list, "a", -1) == list)
+  assert(regrouped(list, "c", 1) == list)
+end

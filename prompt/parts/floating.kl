@@ -20,7 +20,7 @@ end
 pub component Floating({id, title, spot = Centre, keyboard = OnDemand, on_dismiss = fn() end, on_key = fn(k) false end, top = 0px, body})
   Panel {
     id = id,
-    position = if spot == Under then TopCenter else if spot == Corner then BottomRight else Middle end end,
+    position = if spot == Under then (if theme.bar_bottom then BottomCenter else TopCenter end) else if spot == Corner then BottomRight else Middle end end,
     margin = if spot == Corner then theme.sizes.float_edge else theme.sizes.float_gap + top end,
     keyboard = keyboard,
     on_dismiss = on_dismiss,
@@ -29,7 +29,7 @@ pub component Floating({id, title, spot = Centre, keyboard = OnDemand, on_dismis
     starting = {
       opacity = 0.0 ~ theme.motions.float_fade,
       scale = theme.float_scale ~ theme.motions.float_in,
-      translate_y = -theme.sizes.float_from ~ theme.motions.float_in,
+      translate_y = (if theme.bar_bottom then theme.sizes.float_from else -theme.sizes.float_from end) ~ theme.motions.float_in,
     },
     exiting = { opacity = 0.0 ~ theme.motions.float_out },
     theme.face(Frame { title = title, body = body }),

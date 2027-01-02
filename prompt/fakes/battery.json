@@ -1,0 +1,16 @@
+{
+  "services": {
+    "org.freedesktop.UPower": {
+      "bus": "system",
+      "objects": {
+        "/org/freedesktop/UPower/devices/DisplayDevice": {
+          "org.freedesktop.UPower.Device": {
+            "properties": {"IsPresent": {"Bool": true}, "Percentage": {"Double": 12.0}, "State": {"UInt32": 2},
+                           "TimeToFull": {"Int64": 0}, "TimeToEmpty": {"Int64": 1500}}
+          }
+        },
+        "/org/freedesktop/UPower": {"org.freedesktop.UPower": {"properties": {"OnBattery": {"Bool": true}, "DaemonVersion": {"Str": "1.2"}}}}
+      }
+    }
+  }
+}

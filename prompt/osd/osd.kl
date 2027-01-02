@@ -205,7 +205,7 @@ fn card(s: Shown): Element
   end
 end
 
---- The card of one output, in a panel at the bottom centre of that output. It is shown while the shell shows a change
+--- The card of one output, in a panel at the bottom centre of that output, above the bar when the bar is at the bottom. It is shown while the shell shows a change
 --- and this output has the focus. The panel is `click_through` and takes no keyboard; its shadow lies in the padding.
 pub component Display({output})
   Box {
@@ -213,7 +213,7 @@ pub component Display({output})
       Panel {
         id = "osd-{output}",
         position = BottomCenter,
-        margin = theme.sizes.osd_bottom - theme.sizes.shadow_blur,
+        margin = theme.sizes.osd_bottom - theme.sizes.shadow_blur + (if theme.bar_bottom then theme.sizes.bar_height else px(0.0) end),
         padding = theme.sizes.shadow_blur,
         keyboard = Never,
         click_through = true,

@@ -1,0 +1,4 @@
+{"cpu": {"load": 0.35, "cores": [0.4, 0.3]},
+ "memory": {"total": 16000000000, "used": 4000000000, "available": 12000000000, "swap_total": 0, "swap_used": 0},
+ "processes": [],
+ "events": []}

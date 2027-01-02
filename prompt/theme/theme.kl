@@ -5,7 +5,7 @@
 import "std/math"
 
 --- The colors, by what they are for.
-pub type Colors = {ground: Color, raised: Color, line: Color, text: Color, dim: Color, accent: Color, idle: Color, shadow: Color}
+pub type Colors = {ground: Color, raised: Color, line: Color, text: Color, dim: Color, accent: Color, idle: Color, shadow: Color, warn: Color}
 
 --- The sizes, in logical pixels.
 pub type Sizes = {
@@ -42,6 +42,7 @@ pub type Sizes = {
   settings_width: Length, settings_height: Length, settings_min_width: Length, settings_min_height: Length,
   settings_side: Length, settings_list: Length, settings_text: Length, settings_sample: Length,
   settings_gutter: Length, dialog_text: Length,
+  load_w: Length, load_bar: Length, load_h: Length, battery_w: Length, battery_body: Length, battery_h: Length,
 }
 
 --- How things move: a spring for the cursor, the marks and the knob, a curve for the colors, and the panels and the
@@ -49,7 +50,7 @@ pub type Sizes = {
 pub type Motions = {
   cursor: Motion, mark: Motion, knob: Motion, colour: Motion,
   panel_height: Motion, panel_side: Motion, panel_close: Motion, panel_lead: Motion, panel_follow: Motion,
-  panel_fade: Motion, line_step: Duration,
+  panel_fade: Motion, line_step: Duration, hide: Motion,
   float_in: Motion, float_fade: Motion, float_out: Motion,
   osd_fade: Motion, osd_scale: Motion, osd_out: Motion, osd_value: Motion,
   breath: Motion, shake: Motion, lock_leave: Motion,
@@ -67,6 +68,7 @@ pub let default_look: Look = {
   colors = {
     ground = #221f26, raised = #332e39, line = #7d6f7c, text = #ece3dc,
     dim = #9a8d97, accent = #f2b394, idle = #57505c, shadow = #00000042,
+    warn = #e38b6b,
   },
   sizes = {
     bar_height = 36px, bar_pad = 14px, bar_gap = 12px,
@@ -102,6 +104,7 @@ pub let default_look: Look = {
     settings_width = 720px, settings_height = 480px, settings_min_width = 560px, settings_min_height = 340px,
     settings_side = 170px, settings_list = 314px, settings_text = 520px, settings_sample = 200px,
     settings_gutter = 12px, dialog_text = 300px,
+    load_w = 34px, load_bar = 4px, load_h = 16px, battery_w = 72px, battery_body = 28px, battery_h = 12px,
   },
   motions = {
     cursor = Spring({duration = 420ms, bounce = 0.25}),
@@ -125,6 +128,7 @@ pub let default_look: Look = {
     breath = Ease(breath_time),
     shake = Spring({duration = shake_step, bounce = 0.2}),
     lock_leave = Ease(linger_time),
+    hide = Ease(220ms),
   },
   title_weight = 600,
   floating = false,
@@ -165,6 +169,9 @@ pub fn face(body: Element): Element
   }
 end
 
+--- How often the load is read: the processor and the memory of the bar share one reading at this interval.
+pub let load_tick = 2s
+
 --- How long the clock waits between two of its readings.
 pub let clock_tick = 1s
 
@@ -183,6 +190,17 @@ pub let breath_time = 900ms
 pub let shake_step = 60ms
 pub let lock_wait = 3s
 pub let linger_time = 300ms
+
+--- How long the bar waits without the pointer before it slides out, when it hides itself.
+pub let hide_wait = 800ms
+
+--- Whether the bar is at the bottom of its outputs: the panels, the floating surfaces and the popups follow it.
+pub state bar_bottom: bool = false
+
+--- Sets the edge of the bar, as the arrangement of the bar does.
+pub fn use_bar_edge(bottom: bool)
+  bar_bottom = bottom
+end
 
 --- The scale that a floating surface starts from, and returns to.
 pub let float_scale = 0.92

@@ -5,6 +5,7 @@
 --- search, the keys and the calls; a page is a file of this package (`look.kl`, `about.kl`).
 
 import "kachel/calls"
+import "arrange"
 import "kachel/settings" as store
 import "kachel/shell"
 import "std/array"
@@ -52,13 +53,13 @@ end
 pub type Setting = {id: string, label: string, words: string, note: string, changed: bool}
 
 --- A page: its `name` (what `kachel call settings open NAME` takes), its `title`, its settings, and what it shows under them.
-pub type Page = {name: string, title: string, settings: [Setting], below: fn() -> Element}
+pub type Page = {name: string, title: string, settings: [Setting], below: fn() -> Element, own_rows: bool}
 
 --- A setting of any page, as a search finds it: the page it is on, and the texts of the setting.
 pub type Hit = {page: string, title: string, id: string, label: string, words: string}
 
 --- The pages, in the order of the list on the left.
-pub derived pages: [Page] = [look_page, about_page]
+pub derived pages: [Page] = [look_page, bar_page, about_page]
 
 --- Whether the window is open, and the page it shows; the focused setting of the page, and the pane that has the keys.
 pub state open = false
@@ -234,6 +235,8 @@ fn step(id: string, by: int)
     "look.font" => save({s with font = font_step(s.font, by)})
     "look.font_size" => save({s with font_size = math.clamp(s.font_size + by, look.font_size_min, look.font_size_max)})
     "look.preset" => apply_preset(look.presets[math.clamp(index_of_preset() + by, 0, len(look.presets) - 1)].name)
+    "bar.position" => step_row(id, by)
+    "bar.hide" => step_row(id, by)
     _ => ()
   end
 end
@@ -313,7 +316,7 @@ fn type_query(t: string)
 end
 
 fn reset_focus(): bool
-  reset(focused_id())
+  if page == "bar" then arrange.reset() else reset(focused_id()) end
   true
 end
 
@@ -362,7 +365,11 @@ fn press_key(k: {name: string, text: string, ctrl: bool, alt: bool, shift: bool,
   if k.ctrl or k.alt or k.super then
     false
   else
-    if searching then search_key(k.name, k.text) else page_key(k.name, k.text) end
+    if searching then
+      search_key(k.name, k.text)
+    else
+      if pane == Content and page == "bar" and not help and arrange_key(k.name, k.shift) then true else page_key(k.name, k.text) end
+    end
   end
 end
 
@@ -370,22 +377,31 @@ end
 fn keys_now(): [Key]
   if help then
     [{keysym = "Esc", does = "back"}, {keysym = "?", does = "keys"}]
-  else if searching then
-    [{keysym = "Up Down", does = "move"}, {keysym = "Enter", does = "go"}, {keysym = "Esc", does = "leave search"}]
   else
-    if pane == Content then
-      [
-        {keysym = "Up Down", does = "move"}, {keysym = "Left Right", does = "change"},
-        {keysym = "r", does = "reset"}, {keysym = "Tab", does = "pages"}, {keysym = "Esc", does = "back"},
-      ]
+    if searching then
+      [{keysym = "Up Down", does = "move"}, {keysym = "Enter", does = "go"}, {keysym = "Esc", does = "leave search"}]
     else
-      [
-        {keysym = "Up Down", does = "move"}, {keysym = "Enter", does = "open"},
-        {keysym = "Tab", does = "settings"}, {keysym = "/", does = "search"}, {keysym = "?", does = "keys"},
-        {keysym = "Esc", does = "close"},
-      ]
+      if pane == Content and page == "bar" then
+        [
+          {keysym = "Up Down", does = "move"}, {keysym = "Left Right", does = "set"},
+          {keysym = "Shift arrows", does = "arrange"}, {keysym = "Space", does = "toggle"},
+          {keysym = "r", does = "reset"}, {keysym = "Esc", does = "back"},
+        ]
+      else
+        if pane == Content then
+          [
+            {keysym = "Up Down", does = "move"}, {keysym = "Left Right", does = "change"},
+            {keysym = "r", does = "reset"}, {keysym = "Tab", does = "pages"}, {keysym = "Esc", does = "back"},
+          ]
+        else
+          [
+            {keysym = "Up Down", does = "move"}, {keysym = "Enter", does = "open"},
+            {keysym = "Tab", does = "settings"}, {keysym = "/", does = "search"}, {keysym = "?", does = "keys"},
+            {keysym = "Esc", does = "close"},
+          ]
+        end
+      end
     end
-  end
   end
 end
 
@@ -468,13 +484,17 @@ end
 
 --- The settings of the page, as the rows of a list; the focused one has the cursor, the changed ones the accent dot.
 component Rows()
-  parts.List {
-    id = "settings-rows",
-    items = array.map(current_page.settings, fn(s) {name = s.label, note = s.note} end),
-    chosen = -1, focus = focus, marked = array.map(current_page.settings, fn(s) s.changed end),
-    on_choose = fn(i) do focus = i step_focus(1) end end,
-    managed = true,
-  }
+  if current_page.own_rows then
+    Column {}
+  else
+    parts.List {
+      id = "settings-rows",
+      items = array.map(current_page.settings, fn(s) {name = s.label, note = s.note} end),
+      chosen = -1, focus = focus, marked = array.map(current_page.settings, fn(s) s.changed end),
+      on_choose = fn(i) do focus = i step_focus(1) end end,
+      managed = true,
+    }
+  end
 end
 
 --- The results of a search, as a list: the name of each setting and its page at the right.

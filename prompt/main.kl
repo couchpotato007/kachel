@@ -3,6 +3,7 @@
 --- panels (`kachel call panels toggle control`, `kachel call panels close`), those of the volume and the brightness, and the
 --- session menu (`kachel call session toggle`, `kachel call session lock`, `kachel call session suspend`).
 
+import "arrange"
 import "bar"
 import "clipboard"
 import "kachel/calls"
@@ -19,9 +20,22 @@ import "settings"
 import "std/math"
 import "theme"
 
+--- The bar moved to the other edge: every bar of every monitor moves with it, and the panels and the tips follow the look of
+--- the edge (`theme.bar_bottom`).
+fn edge_changed(bottom: bool)
+  theme.use_bar_edge(bottom)
+  for name in panels.outputs_seen do
+    shell.move_bar({output = name, from = if bottom then Top else Bottom end, to = if bottom then Bottom else Top end})
+  end
+end
+
 pub fn main()
   power.start()
   settings.start()
+  arrange.start()
+  theme.use_bar_edge(arrange.bottom)
+  shell.on_change(fn() arrange.bottom end, fn(b) edge_changed(b) end)
+  shell.on_change(fn() arrange.hiding end, fn(h) if not h then bar.forget() end end)
   shell.window(settings.Windows {})
   osd.start()
   osd.offer_calls()
@@ -35,7 +49,7 @@ pub fn main()
   polkit.start()
   shell.each_output(fn(o)
     panels.register(o.name)
-    shell.bar({output = o.name, anchor = Top, height = theme.sizes.bar_height}, osd.Over {
+    shell.bar({output = o.name, anchor = if arrange.bottom then Bottom else Top end, height = theme.sizes.bar_height}, osd.Over {
       output = o.name,
       body = clipboard.Over {
         output = o.name,
@@ -52,6 +66,7 @@ pub fn main()
   calls.offer("workspaces", "focus", bar.focus)
   calls.offer("workspaces", "next", bar.next)
   calls.offer("workspaces", "previous", bar.previous)
+  calls.offer("bar", "toggle", bar.toggle_focused)
   calls.offer("panels", "toggle", panels.toggle_focused)
   calls.offer("panels", "close", panels.close)
   calls.offer("clipboard", "toggle", clipboard.toggle_focused)
