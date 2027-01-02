@@ -60,8 +60,9 @@ end
 --- The level of the displays that a dim leaves: 30 per cent of the level before.
 pub let dim_share = 0.3
 
---- The level that a veil of a display without a backlight shows: the surface is this dark over its output.
-pub let veil_share = 0.6
+--- The level that a veil of a display without a backlight shows: the surface is this dark over its output. It leaves the same
+--- share of the light as the dim of a backlight.
+pub let veil_share = 1.0 - dim_share
 
 --- The number of steps of a glide.
 pub let glide_steps = 8

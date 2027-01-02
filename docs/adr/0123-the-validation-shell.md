@@ -62,7 +62,9 @@ Decided by the user, who looked at the running shell:
 Proposed by Claude, for review:
 - The control center ends in a row "settings". The window was there before, but only by a call, the launcher or `m`.
 - Toasts are hidden while the panel of the notifications is open, which shows the same texts.
-- The lock screen and the veil of the idle times are solid, whatever transparency the look has.
+- The lock screen is solid, whatever transparency the look has.
+- The veil that dims a monitor whose light the shell cannot set is black, not the ground of the look, which turned a dark picture grey (finding
+  of the user), and leaves 30 % of the light, as the dim of a backlight does. The power page says when a monitor only gets the veil.
 - Icons are drawn for the largest scale of the connected outputs, because a component cannot ask for the scale of its own (finding 350).
 - The budgets are measured with `prompt/measure.sh`. First numbers, on a desktop with software rendering: 0.0 % CPU and 88 MiB at rest, 9.8 % and
   96 MiB while a panel moves. The numbers of the laptop come in #383.

@@ -2,6 +2,7 @@
 --- directory. The file holds only the times that differ from the defaults. The page of the settings shows the rows that
 --- `rows` gives and changes them through `step` and `reset`; the shell reads `plan_now`.
 
+import "kachel/brightness"
 import "kachel/settings" as store
 import "std/array"
 
@@ -99,8 +100,18 @@ pub fn reset(id: string)
   end
 end
 
---- The hints of the page: the stages that come in the wrong order, on either source.
-pub derived hints: [string] = array.concat(disorder("mains", times_of(plan_now, false)), disorder("battery", times_of(plan_now, true)))
+--- Why the monitors cannot be dimmed by their own light, when the computer does not let the shell set it.
+fn monitors_hint(e: brightness.External): [string]
+  match e
+    brightness.NoBus => ["no i2c device: monitors get a dark veil"]
+    brightness.NoAccess => ["no right to use i2c: monitors get a dark veil"]
+    _ => []
+  end
+end
+
+--- The hints of the page: the stages that come in the wrong order, on either source, and why monitors are not dimmed by
+--- their own light.
+pub derived hints: [string] = array.concat(array.concat(disorder("mains", times_of(plan_now, false)), disorder("battery", times_of(plan_now, true))), monitors_hint(brightness.external()))
 
 --- The reason the file is not used, or None when it is good or missing. The page shows it.
 pub fn broken(): Option[string]

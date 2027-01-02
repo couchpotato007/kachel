@@ -1,4 +1,4 @@
---- The veil of the dim for an output whose light is not a backlight: a dark surface over the output, at `veil_share`,
+--- The veil of the dim for an output whose light is not a backlight: a black surface over the output, at `veil_share`,
 --- which takes no input. It is there while the dim is due and no display of the computer has the output's name.
 
 import "std/array"
@@ -19,6 +19,10 @@ pub component Over({output, width, height, body})
   }
 end
 
+--- The ink of the veil: black and no color of the look, as it only takes light away. The ground of the look would lift what is
+--- darker than itself, and the screen would turn grey.
+let ink = #000000
+
 --- The surface: it fades in over the glide of the veil and is gone at once when the dim ends.
 component Veil({output, width, height})
   Box {
@@ -26,7 +30,7 @@ component Veil({output, width, height})
       Panel {
         id = "veil-{output}", position = Middle, margin = 0px, keyboard = Never, click_through = true,
         width = width, height = height,
-        paint = [Fill(theme.solid)],
+        paint = [Fill(ink)],
         opacity = veil_share,
         starting = { opacity = 0.0 ~ theme.motions.veil },
       },
