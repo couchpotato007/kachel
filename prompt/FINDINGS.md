@@ -2942,3 +2942,107 @@ and the tests check the call in the fake log, not the row.
     a call to Set: answered, the property unchanged; the row shows the old state
     -- as it should be
     the fake takes the value of a Set as the next state, as an option of the interface (the guide says it does not)
+
+## 280. A package that a shared file imports is looked up in the folder of the program that loads it, so `arrange` could not import `bluetooth` for the lock screen
+Kind: awkward · Weight: medium · Ticket: #370 · Issue: none
+
+`arrange/modules.kl` is shared by the shell and by the lock screen (`lock/main.kl` imports `arrange`). A `import "bluetooth"` in it
+works for the shell, where `bluetooth/` is next to `main.kl`, and fails for the lock: `error[E0207]: unknown package bluetooth`, looked for
+in `lock/bluetooth`. The guides say that an import names a package of the project, not from where it is written. The fix was to
+import the library `kachel/bluetooth` in `arrange` and read the adapter there, which duplicates the rule of the part (shown when an
+adapter is on). Nothing in the docs says which folder a package of the project is found in when one program loads another's file.
+
+    -- as it is
+    arrange/modules.kl: import "bluetooth"   -- unknown package for lock/main.kl
+    -- as it should be
+    the docs say that an import of a project package is found from the program's root, so a shared file is to import only `kachel/...`, or a package is found from the file that imports it
+
+## 281. The `known` field of a Bluetooth device is not explained, so the panel cannot say which devices are paired
+Kind: missing · Weight: low · Ticket: #370 · Issue: none
+
+`kachel doc guide bluetooth` lists `known` among the fields of a `Device` and says that `devices()` gives "the paired devices of all
+adapters, and the blocked ones that are not paired". It does not say what `known` is: paired, known to BlueZ, or something else. The
+panel is to list the paired devices, so it would need that filter. It lists every device that `devices()` gives for now, so a blocked
+device that is not paired also shows as a row. A check against a real device is not done (the tests run on fakes).
+
+    -- as it is
+    a Device is {id, adapter, name, icon, kind, address, known, connected, trusted, blocked, busy, battery, signal}; known is not described
+    -- as it should be
+    the guide says what `known` means, and whether devices() lists an unpaired device that is not blocked
+
+## 282. A list row has one colour for its note, so a battery below 15 per cent cannot be shown in the warning colour
+Kind: missing · Weight: low · Ticket: #370 · Issue: none
+
+The panel's rows of `parts.List` take a `note` text, drawn dim. The brief asks for the battery of a device as the note, in the warning
+colour below 15 per cent. A row has no colour of its own for its note, and `RowItem` does not take one, so the note stays dim and the
+low battery is the same as the others. A part that wants a coloured note needs a row option (or a `Text` in a row of its own).
+
+    -- as it is
+    parts.List items = {id, name, note}: the note is always dim
+    -- as it should be
+    an item may give the colour of its note (or the list takes a `note_color` per row), so a warning can show in a row
+
+## 283. Opening a panel has no call of its own: `panels` offers only a toggle, so `kachel call bluetooth open` can only toggle
+Kind: missing · Weight: low · Ticket: #370 · Issue: none
+
+`panels.toggle_focused(name)` is the only call that opens a panel by name on the focused monitor, and it closes the panel when it is
+open. The brief names `kachel call bluetooth open`, which must open the panel and leave it open when it is already open. The part
+offers `open` as a toggle for now. What a call of `open` does to a panel that is open on another monitor is not in the docs either.
+
+    -- as it is
+    panels.toggle_focused("bluetooth") -- a second call closes the panel
+    -- as it should be
+    panels.open_focused(name) that opens it, or does nothing when the panel is open there
+
+## 284. A D-Bus method of a fake answers at once, so BlueZ never asks the agent during a pairing that the page starts, and that pairing cannot be shown headless
+Kind: missing · Weight: medium · Ticket: #370 · Issue: none
+
+A device's `Pair` is a method call that BlueZ answers only after the agent has confirmed the code (`RequestConfirmation` and the
+others come first, and the call ends with the answer). A fake method answers with its `answer` as soon as it is called, so the
+fake's `Pair` succeeds before any call event of the agent can come, and the question never shows. The pairing that another device
+starts is the one the tests can drive (the page lets devices pair, then a call event of the agent arrives). The docs do not say
+that a fake method cannot wait for a later event, so a pairing "from the page" has no headless test here.
+
+    -- as it is
+    a fake method with "answer" is answered at once; a pairing that starts with Pair skips the agent's question
+    -- as it should be
+    the fake can answer a method when a later event says so, or the docs say that a pairing from the page is tested on a real device only
+
+## 285. The `after_ms` of a fake's events counts on the clock fake, which stands still until `clock.advance`, and the guide only says that the clock ends a run
+Kind: awkward · Weight: medium · Ticket: #370 · Issue: none
+
+`kachel doc guide dbus` shows events with `after_ms` and says that "the clock ends the run after two seconds", but not what moves the
+time of the events. With `--fake time=clock.json` the events of the D-Bus fake did not come in real time: the first one at 1.5 s came
+at once, and those at 3 s and 4 s came only after `insp clock.advance by=4000`. Found by tracing the log; the test now advances the clock
+before it waits.
+
+    -- as it is
+    events with after_ms, and the clock ends the run; the time of the events is not named
+    -- as it should be
+    the guide says that the events run on the clock fake, and that a test moves it with `clock.advance` (or that they run in real time)
+
+## 286. Each package that the lock screen shares needs a symlink in `lock/`; a new package without one shows as an error inside a shared file
+Kind: awkward · Weight: low · Ticket: #370 · Issue: none
+
+`lock/` holds symlinks (`lock/settings -> ../settings`, and so on) for the shared packages that the lock screen loads. A new package
+of the shell, here `bluetooth/`, is missing there, and the lock fails with `unknown package bluetooth` reported in the shared
+`settings/bluetooth.kl`, not in `lock/`. The fix is one symlink, but nothing in the docs says it is needed, and the error points at
+the wrong file. (See also 280: a shared file cannot import a package of the project by name.)
+
+    -- as it is
+    lock/settings/settings.kl:9:8: error[E0207]: unknown package `bluetooth`, looked for in lock/bluetooth
+    -- as it should be
+    the docs say that each shared package needs a link in the lock folder, and the error names the lock folder's missing link
+
+## 287. A program cannot open a panel from the control center, because the panel's content imports the control center, so the tile's `m` opened the page instead
+Kind: missing · Weight: low · Ticket: #370 · Issue: none
+
+The brief says the Bluetooth tile's `m` or `›` opens the Bluetooth panel. Opening a panel needs the panels, and the panels import the
+control center, so the control center cannot call them (an import cycle). The Wi-Fi part solves it with a counter: the tile bumps
+`request`, and `main.kl` watches the counter and opens the panel on the focused monitor. The Bluetooth tile does the same, so its `›` and
+`kachel call bluetooth open` open the panel, and `tests/bluetooth-panel.sh` checks the `›`.
+
+    -- as it was
+    control/tiles.kl: more("bluetooth") opened the settings page "bluetooth", the same for every tile
+    -- as it is
+    more("bluetooth") bumps bluetooth.request; main.kl opens the attached panel "bluetooth" on the focused monitor

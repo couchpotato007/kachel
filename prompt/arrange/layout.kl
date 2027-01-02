@@ -26,6 +26,7 @@ pub let defaults: [Placed] = [
   {name = "media", group = "right"},
   {name = "tray", group = "right"},
   {name = "battery", group = "right"},
+  {name = "bluetooth", group = "right"},
   {name = "notifications", group = "right"},
   {name = "network", group = "right"},
   {name = "control", group = "right"},

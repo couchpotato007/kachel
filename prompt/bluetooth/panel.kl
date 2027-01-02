@@ -1,0 +1,134 @@
+--- The content of the Bluetooth panel: the switch of the adapter, then the devices of BlueZ in a list, connected first. A row
+--- shows its kind and its battery, or the words of its last refusal for six seconds. The keys: the arrows move over the switch
+--- and the rows, Enter presses the one that has the focus. The list's rows and the switch rise after `wait` (`theme.rise`).
+
+import "kachel/bluetooth" as radio
+import "parts"
+import "std/array"
+import "std/option"
+import "theme"
+
+--- The width of the content: the panel less its padding on both sides.
+fn inner_w(): float
+  float(theme.sizes.control_w) - 2.0 * float(theme.sizes.frame_pad)
+end
+
+--- The rows that the panel shows at a time; a longer list scrolls with the focus.
+pub let rows_shown = 5
+
+--- The focus, kept inside the switch and the devices.
+pub derived cursor: int = focus_row(focus, len(devices))
+
+--- The first device of the list that is shown: the window is centred on the focused row.
+fn row_start(): int
+  parts.window_start(len(devices), cursor - 1, rows_shown)
+end
+
+--- The devices that are shown now.
+fn visible(): [radio.Device]
+  array.take(array.drop(devices, row_start()), rows_shown)
+end
+
+--- The height of the panel: its padding, the switch, the rows with their gaps, and the line of its keys.
+pub derived height: Length = px(2.0 * float(theme.sizes.frame_pad) + float(theme.sizes.control_line)
+    + float(theme.sizes.frame_gap) + float(rows_count()) * float(theme.sizes.row)
+    + float(max(rows_count() - 1, 0)) * float(theme.sizes.row_gap) + float(theme.sizes.frame_gap) + float(theme.sizes.control_keys))
+
+--- The rows that the panel takes: the shown devices, or one line for the words of none.
+fn rows_count(): int
+  max(min(len(devices), rows_shown), 1)
+end
+
+--- The lines of the content before the line of keys: the switch and the rows.
+pub derived lines: int = 1 + rows_count()
+
+--- The content of the panel.
+pub component Body({wait = 0})
+  Column {
+    id = "bluetooth-panel",
+    width = px(inner_w()),
+    gap = theme.sizes.frame_gap,
+    Box {
+      id = "bluetooth-switch",
+      width = px(inner_w()), height = theme.sizes.control_line, align = Center, padding_x = theme.sizes.pill_pad,
+      on_click = fn() set_adapter(not adapter_on) end,
+      paint = (if cursor == 0 then
+        [Fill(theme.colors.raised), Border(theme.sizes.focus_line, theme.colors.accent)]
+      else
+        [Fill(theme.colors.raised)]
+      end) ~ theme.motions.colour,
+      Row {
+        width = px(inner_w() - 2.0 * float(theme.sizes.pill_pad)), justify = Between, align = Center,
+        Text { text = "bluetooth", color = theme.colors.text, weight = theme.title_weight },
+        Text { id = "bluetooth-state", text = switch_words(), color = theme.colors.dim },
+      },
+    },
+    if len(devices) == 0 then
+      Text { id = "bluetooth-none", text = "no devices", color = theme.colors.dim }
+    else
+      parts.List {
+        id = "bluetooth-devices",
+        items = array.map(visible(), fn(d) {id = d.id, name = name_of(d), note = row_note(d)} end),
+        chosen = -1,
+        marked = array.map(visible(), fn(d) d.connected end),
+        focus = if cursor >= 1 then cursor - 1 - row_start() else -1 end,
+        on_choose = fn(i) press_device(visible()[i]) end,
+        managed = true, width = px(inner_w()), wait = wait,
+      }
+    end,
+  }
+end
+
+--- The words of the switch: "on", "off", or "blocked" while a switch or the radio kill switch holds the adapter.
+fn switch_words(): string
+  match adapter
+    Some(a) => if a.blocked then "blocked" else if a.on then "on" else "off" end end
+    None => "off"
+  end
+end
+
+--- The note of a row: its kind and battery, or the words of the refusal that stands in the row.
+fn row_note(d: radio.Device): string
+  option.unwrap_or(failure_of(d.id), note_of(d.kind, d.battery))
+end
+
+--- The keys of the panel, for the item that has the focus: Enter on the switch turns the adapter, on a row it connects or
+--- disconnects the device. It answers whether the key was taken.
+pub fn command(c: parts.Cmd): bool
+  let count = 1 + len(devices)
+  match c
+    parts.Prev => do
+      focus = parts.step(cursor, count, -1)
+      true
+    end
+    parts.Next => do
+      focus = parts.step(cursor, count, 1)
+      true
+    end
+    parts.First => do
+      focus = 0
+      true
+    end
+    parts.Last => do
+      focus = count - 1
+      true
+    end
+    parts.Choose => do
+      press_at(cursor)
+      true
+    end
+    _ => false
+  end
+end
+
+--- Enter on the item `i`: the switch turns the adapter, a device is pressed.
+fn press_at(i: int)
+  if i == 0 then
+    set_adapter(not adapter_on)
+  else
+    match array.get(devices, i - 1)
+      Some(d) => press_device(d)
+      None => ()
+    end
+  end
+end

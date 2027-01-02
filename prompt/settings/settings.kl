@@ -6,6 +6,7 @@
 
 import "kachel/calls"
 import "arrange"
+import "bluetooth"
 import "kachel/settings" as store
 import "kachel/shell"
 import "std/array"
@@ -65,7 +66,7 @@ pub type Page = {name: string, title: string, settings: [Setting], below: fn() -
 pub type Hit = {page: string, title: string, id: string, label: string, words: string}
 
 --- The pages, in the order of the list on the left.
-pub derived pages: [Page] = [look_page, bar_page, themes_page, notifications.rules_page, power_page, network_page, about_page, wallpaper_page]
+pub derived pages: [Page] = [look_page, bar_page, themes_page, notifications.rules_page, power_page, network_page, bluetooth_page, about_page, wallpaper_page]
 
 --- Whether the window is open, and the page it shows; the focused setting of the page, and the pane that has the keys.
 pub state open = false
@@ -266,7 +267,7 @@ fn step(id: string, by: int)
     "bar.hide" => step_row(id, by)
     _ => do
       idle.step(id, by)
-      if str.starts_with(id, "wallpaper.") then wallpaper.step(id, by) else if str.starts_with(id, "notifications.") then notifications.step_rule(id, by) else themes_step(id, by) end end
+      if str.starts_with(id, "wallpaper.") then wallpaper.step(id, by) else if str.starts_with(id, "notifications.") then notifications.step_rule(id, by) else if str.starts_with(id, "bluetooth.") then bluetooth.step(id, by) else themes_step(id, by) end end end
     end
   end
 end

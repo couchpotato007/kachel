@@ -1,0 +1,39 @@
+--- The Bluetooth page of the settings: the switch of the adapter, the adapter itself when there are two, its visibility and its
+--- search; then the paired devices, and the devices the search found. Each row is a setting whose id starts with "bluetooth.": the
+--- package `bluetooth` acts on it (`step`), and its words and notes come from `bluetooth/rows.kl`.
+
+import "bluetooth"
+import "std/array"
+import "theme"
+
+--- The page of Bluetooth. Its rows say the values in words; the paired devices and the found ones come after the adapter's rows.
+pub derived bluetooth_page: Page = {
+  name = "bluetooth",
+  title = "bluetooth",
+  own_rows = false,
+  settings = array.concat(
+    [
+      {id = "bluetooth.power", label = "bluetooth", words = "on off switch radio adapter", note = bluetooth.power_note(), changed = false, dots = []},
+      {id = "bluetooth.adapter", label = "adapter", words = "which choose two", note = bluetooth.adapter_name(), changed = false, dots = []},
+      {id = "bluetooth.visible", label = "visible", words = "discoverable others time find", note = bluetooth.visible_note(), changed = false, dots = []},
+      {id = "bluetooth.allow", label = "let devices pair", words = "pair others outside allow", note = bluetooth.allow_note(), changed = false, dots = []},
+      {id = "bluetooth.search", label = "search", words = "scan find new devices pair", note = bluetooth.search_note(), changed = false, dots = []},
+    ],
+    array.concat(device_rows(), found_rows()),
+  ),
+  below = fn() Column {} end,
+}
+
+--- The rows of the paired devices: the name, the kind as the words to find it by, and trust as the note.
+fn device_rows(): [Setting]
+  array.map(bluetooth.devices, fn(d) {
+    id = bluetooth.device_row(d), label = bluetooth.name_of(d), words = d.kind, note = bluetooth.device_note(d), changed = d.trusted, dots = [],
+  } end)
+end
+
+--- The rows of the devices that the search found and that are not paired: a press pairs them.
+fn found_rows(): [Setting]
+  array.map(bluetooth.found, fn(d) {
+    id = bluetooth.found_row(d), label = bluetooth.name_of(d), words = d.kind, note = bluetooth.found_note(d), changed = false, dots = [],
+  } end)
+end

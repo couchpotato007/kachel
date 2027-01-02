@@ -4,6 +4,7 @@
 --- The bar is the ground only, with no frame.
 
 import "arrange"
+import "bluetooth"
 import "kachel/niri"
 import "kachel/power"
 import "kachel/system"
@@ -228,6 +229,10 @@ fn element_of(name: string, output: string, w: float): Element
     "notifications" => Module {
       id = "notifications-pill", name = "notifications", output = output, width = width_of("notifications"),
       text = notifications.Label { open = panels.is_open("notifications", output) },
+    }
+    "bluetooth" => Module {
+      id = "bluetooth-pill", name = "bluetooth", output = output, width = width_of("bluetooth"),
+      text = bluetooth.Label { open = panels.is_open("bluetooth", output) },
     }
     "media" => Module {
       id = "media-pill", name = "media", output = output, width = width_of("media"), middle = media.middle,

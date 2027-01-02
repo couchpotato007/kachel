@@ -5,6 +5,7 @@
 
 import "arrange"
 import "bar"
+import "bluetooth"
 import "clipboard"
 import "control"
 import "commands"
@@ -31,6 +32,14 @@ import "wallpaper"
 fn open_network()
   match panels.focused_output()
     Some(output) => panels.open_on("network", output)
+    None => ()
+  end
+end
+
+--- The Bluetooth panel opens on the focused monitor: the Bluetooth tile's `›` and `kachel call bluetooth open` ask for it by `request`.
+fn open_bluetooth()
+  match panels.focused_output()
+    Some(output) => panels.open_on("bluetooth", output)
     None => ()
   end
 end
@@ -64,6 +73,7 @@ pub fn main()
   panels.watch_tray()
   media.start()
   shell.on_change(fn() media.is_shown end, fn(shown) if not shown then panels.close_if("media") end end)
+  shell.on_change(fn() settings.open end, fn(o) if not o then bluetooth.page_closed() end end)
   session.offer_calls()
   session.watch_sleep()
   polkit.start()
@@ -84,7 +94,10 @@ pub fn main()
                 output = o.name,
                 body = polkit.Over {
                   output = o.name,
-                  body = bar.Bar { output = o.name, width = px(float(o.width)), height = px(float(o.height)) },
+                  body = bluetooth.Over {
+                    output = o.name,
+                    body = bar.Bar { output = o.name, width = px(float(o.width)), height = px(float(o.height)) },
+                  },
                 },
               },
             },
@@ -109,6 +122,10 @@ pub fn main()
   shell.on_change(fn() wifi.request end, fn(v) open_network() end)
   calls.offer("tray", "focus", panels.focus_call)
   calls.offer("tray", "open", panels.open_call)
+  shell.on_change(fn() bluetooth.request end, fn(v) open_bluetooth() end)
+  calls.offer("bluetooth", "toggle", bluetooth.toggle_call)
+  calls.offer("bluetooth", "connect", bluetooth.connect_call)
+  calls.offer("bluetooth", "open", bluetooth.open_call)
   calls.offer("media", "play-pause", media.play_pause)
   calls.offer("media", "next", media.next)
   calls.offer("media", "previous", media.previous)

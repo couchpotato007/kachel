@@ -257,6 +257,13 @@ pub let refusal_hold = 4s
 --- How long a failure stands in its row of the network list.
 pub let network_hold = 6s
 
+--- How long a refusal of a Bluetooth action stays in the place where it was asked for, before the state shows again.
+pub let bluetooth_hold = 6s
+
+--- How long the page lets other devices see the adapter for its two timed choices, in seconds.
+pub let bluetooth_visible_short = 60s
+pub let bluetooth_visible_long = 180s
+
 --- How long the clipboard waits between two readings of the time it shows: the ages of its entries change once in a while.
 pub let clipboard_tick = 60s
 --- How long the notifications wait between two readings of the time since each one came: the ages change once in a while.

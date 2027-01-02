@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# The Bluetooth page of the settings, by keyboard: its rows say the adapter's switch, the visibility, the search and the paired
+# devices in words; Enter on the search starts it and sends BlueZ the discovery; a blocked adapter says so on its row; and a
+# connect that BlueZ refuses says why in the row of the panel, where it was asked for.
+source "$(dirname "$0")/lib.sh"
+
+start_shell "$ROOT" --fake niri="$FAKES/niri-one.json" --fake time="$FAKES/clock.json" --fake dbus="$FAKES/bluetooth.json"
+insp wait >/dev/null
+settings_call settings open bluetooth >/dev/null 2>&1; insp wait >/dev/null
+W=$(settings_window)
+insp key surface="$W" key=Return >/dev/null; insp wait >/dev/null
+sent() { cat "$FAKE_LOG" 2>/dev/null; }
+press() { insp key surface="$W" key="$1" >/dev/null; insp wait >/dev/null; }
+
+expect_text "the page lists the paired keyboard" "$W" "Keyboard"
+expect_text "the keyboard says it is trusted" "$W" "trusted"
+expect_text "the switch says on" "$W" "on"
+
+# Down three times reaches the search: Enter starts the discovery on the adapter.
+press Down; press Down; press Down; press Down
+press Return
+expect_in "Enter on the search sends the discovery to BlueZ" "$(sent)" '"method":"StartDiscovery"'
+expect_text "the search row says it searches" "$W" "searching"
+# Closing the settings ends the search: a discovery disturbs Bluetooth audio, so none runs with no page open.
+settings_call settings close >/dev/null 2>&1; insp wait >/dev/null
+expect_in "closing the page stops the discovery" "$(sent)" '"method":"StopDiscovery"'
+stop_shell
+
+# A blocked adapter: its switch says blocked, and the bar's module is left out.
+start_shell "$ROOT" --fake niri="$FAKES/niri-one.json" --fake time="$FAKES/clock.json" --fake dbus="$FAKES/bluetooth-blocked.json"
+insp wait >/dev/null
+settings_call settings open bluetooth >/dev/null 2>&1; insp wait >/dev/null
+W=$(settings_window)
+insp key surface="$W" key=Return >/dev/null; insp wait >/dev/null
+expect_text "a blocked adapter says blocked on its switch" "$W" "blocked"
+expect_no_node "a switched off adapter leaves the bar module out" bar-DP-1 bluetooth-pill
+stop_shell
+
+# A connect that BlueZ refuses: the row of the device in the panel says the words, and the state is back after six seconds.
+start_shell "$ROOT" --fake niri="$FAKES/niri-one.json" --fake time="$FAKES/clock.json" --fake dbus="$FAKES/bluetooth-refused.json"
+insp wait >/dev/null
+insp click surface=bar-DP-1 node=#bluetooth-pill >/dev/null; insp wait >/dev/null
+S=$(stage_of DP-1)
+insp key surface="$S" key=Down >/dev/null; insp key surface="$S" key=Down >/dev/null; insp wait >/dev/null
+insp key surface="$S" key=Return >/dev/null; insp wait >/dev/null
+expect_in "the refused connect is sent" "$(cat "$FAKE_LOG" 2>/dev/null)" '"method":"Connect"'
+expect_text "the row says why BlueZ refused" "$S" "could not connect"
+stop_shell
+
+finish "the Bluetooth settings page: rows, discovery, a blocked adapter and a refused connect"
