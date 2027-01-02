@@ -1,0 +1,311 @@
+--- The weather of the place: the pure rules. The address of the forecast, the key that says which place an answer is for, the
+--- reading of the answer, the signs and words of the WMO codes, the units, the ages and the days and hours that are shown, and
+--- the wait after a failure. The service is read in metric units (the shell converts them), so a change of units needs no
+--- request. No state and no request here: those are `weather.kl`.
+
+import "std/array"
+import "std/json"
+import "std/math"
+import "std/option"
+import "std/str"
+
+--- The answer of the service, as the fields the shell reads.
+type Now = {time: string, temperature_2m: float, weather_code: int, wind_speed_10m: float, is_day: int}
+type Hours = {time: [string], temperature_2m: [float], weather_code: [int]}
+type Days = {time: [string], weather_code: [int], temperature_2m_max: [float], temperature_2m_min: [float]}
+type Answer = {current: Now, hourly: Hours, daily: Days}
+
+--- An hour of the forecast: its time as the service writes it (`2027-01-02T14:00`), its temperature and its code.
+pub type Hour = {time: string, temp: float, code: int}
+
+--- A day of the forecast: its date (`2027-01-02`), its lowest and highest temperature, and its code.
+pub type Day = {date: string, low: float, high: float, code: int}
+
+--- The forecast of a place: the time of the answer and what it is now, then the hours and the days that the answer holds.
+pub type Forecast = {time: string, temp: float, code: int, wind: float, day: bool, hours: [Hour], days: [Day]}
+
+--- The sign of a WMO code: the sun or the moon when it is clear, and the drawing of the weather otherwise.
+pub enum Sign
+  Sun
+  Moon
+  SunCloud
+  MoonCloud
+  Cloud
+  Fog
+  Drizzle
+  Rain
+  Snow
+  Storm
+end
+
+--- How often an answer is asked for, while the place is seen: every 30 minutes.
+pub let refresh_minutes = 30
+
+--- How many of the next hours are shown.
+pub let shown_hours = 6
+
+--- From when on an answer is old (the bar dims it), and from when on the bar does not show it: two hours and a day.
+pub let old_minutes = 120
+pub let over_minutes = 1440
+
+--- The longest wait after failures: an hour.
+pub let longest_wait = 60
+
+--- The address of the forecast of a place. The coordinates are rounded to two decimals, so a place has one address.
+pub fn url_of(latitude: float, longitude: float): string
+  "https://api.open-meteo.com/v1/forecast?latitude={fixed(latitude)}&longitude={fixed(longitude)}&current=temperature_2m,weather_code,wind_speed_10m,is_day&hourly=temperature_2m,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=5&wind_speed_unit=kmh"
+end
+
+--- The key of a place: its coordinates as two decimals each. An answer is kept with the key of its place.
+pub fn key_of(latitude: float, longitude: float): string
+  "{fixed(latitude)},{fixed(longitude)}"
+end
+
+--- A number with two decimals, as the service's address and the key write it.
+pub fn fixed(v: float): string
+  let h = int(math.round(math.fabs(v) * 100.0))
+  let sign = if v < 0.0 and h != 0 then "-" else "" end
+  "{sign}{h / 100}.{two_digits(h % 100)}"
+end
+
+fn two_digits(n: int): string
+  if n < 10 then "0{n}" else "{n}" end
+end
+
+--- The forecast that an answer holds, or the words of why the answer is no forecast.
+pub fn parse(body: string): Result[Forecast, string]
+  let read: Result[Answer, string] = json.decode(body)
+  match read
+    Ok(a) => Ok(forecast_of(a))
+    Err(_) => Err("the answer is not a forecast")
+  end
+end
+
+fn forecast_of(a: Answer): Forecast
+  {
+    time = a.current.time, temp = a.current.temperature_2m, code = a.current.weather_code,
+    wind = a.current.wind_speed_10m, day = a.current.is_day == 1,
+    hours = hours_of(a.hourly), days = days_of(a.daily),
+  }
+end
+
+fn hours_of(h: Hours): [Hour]
+  array.map(array.enumerate(h.time), fn(p) hour_at(h, p) end)
+end
+
+fn hour_at(h: Hours, p: (int, string)): Hour
+  let (i, at) = p
+  {time = at, temp = option.unwrap_or(array.get(h.temperature_2m, i), 0.0), code = option.unwrap_or(array.get(h.weather_code, i), 0)}
+end
+
+fn days_of(d: Days): [Day]
+  array.map(array.enumerate(d.time), fn(p) day_at(d, p) end)
+end
+
+fn day_at(d: Days, p: (int, string)): Day
+  let (i, date) = p
+  {date = date, low = option.unwrap_or(array.get(d.temperature_2m_min, i), 0.0),
+    high = option.unwrap_or(array.get(d.temperature_2m_max, i), 0.0), code = option.unwrap_or(array.get(d.weather_code, i), 0)}
+end
+
+--- The sign of a WMO code, in the day or at night (the sun and the moon).
+pub fn sign_of(code: int, day: bool): Sign
+  if code == 0 or code == 1 then
+    if day then Sun else Moon end
+  elseif code == 2 then
+    if day then SunCloud else MoonCloud end
+  elseif code == 3 then Cloud
+  elseif code == 45 or code == 48 then Fog
+  elseif code >= 51 and code <= 57 then Drizzle
+  elseif (code >= 61 and code <= 67) or (code >= 80 and code <= 82) then Rain
+  elseif (code >= 71 and code <= 77) or code == 85 or code == 86 then Snow
+  elseif code >= 95 and code <= 99 then Storm
+  else Cloud end
+end
+
+--- The words of a WMO code, in lower case.
+pub fn word_of(code: int): string
+  if code == 0 then "clear"
+  elseif code == 1 then "mainly clear"
+  elseif code == 2 then "partly cloudy"
+  elseif code == 3 then "overcast"
+  elseif code == 45 or code == 48 then "fog"
+  elseif code == 51 or code == 53 or code == 55 then "drizzle"
+  elseif code == 56 or code == 57 then "freezing drizzle"
+  elseif code == 61 or code == 63 or code == 65 then "rain"
+  elseif code == 66 or code == 67 then "freezing rain"
+  elseif code == 71 or code == 73 or code == 75 then "snow"
+  elseif code == 77 then "snow grains"
+  elseif code == 80 or code == 81 or code == 82 then "rain showers"
+  elseif code == 85 or code == 86 then "snow showers"
+  elseif code == 95 then "thunderstorm"
+  elseif code == 96 or code == 99 then "thunderstorm with hail"
+  else "unknown" end
+end
+
+--- A temperature in degrees Celsius, as whole degrees of the chosen unit.
+pub fn degrees(celsius: float, imperial: bool): int
+  if imperial then round_of(celsius * 9.0 / 5.0 + 32.0) else round_of(celsius) end
+end
+
+--- A temperature in degrees Celsius, written in the chosen unit with its name.
+pub fn temp_text(celsius: float, imperial: bool): string
+  "{degrees(celsius, imperial)} {unit_name(imperial)}"
+end
+
+fn unit_name(imperial: bool): string
+  if imperial then "°F" else "°C" end
+end
+
+--- The speed of the wind in km/h, written in the chosen unit with its name.
+pub fn wind_text(kmh: float, imperial: bool): string
+  if imperial then "{round_of(kmh * 0.621371)} mph" else "{round_of(kmh)} km/h" end
+end
+
+fn round_of(v: float): int
+  int(math.round(v))
+end
+
+--- The age of an answer in words: "just now", "40 min ago", "3 h ago", "2 d ago".
+pub fn age_text(minutes: int): string
+  if minutes < 2 then "just now"
+  elseif minutes < 60 then "{minutes} min ago"
+  elseif minutes < 1440 then "{minutes / 60} h ago"
+  else "{minutes / 1440} d ago" end
+end
+
+--- The whole minutes between the time of an answer and now, both in seconds since the epoch; never below 0.
+pub fn minutes_between(at: int, now: int): int
+  math.clamp((now - at) / 60, 0, 1000000000)
+end
+
+--- The hours to show: `n` of them from the hour that it is at the place now. The answer was made at `anchor`, the place's own
+--- clock, and it is `age` minutes old, so the hour now is that much later in its list. None are left when it is too old.
+pub fn hours_from(hours: [Hour], anchor: string, age: int, n: int): [Hour]
+  let first = str.slice(anchor, 0, 13) .. ":00"
+  let past = (option.unwrap_or(str.parse_int(str.slice(anchor, 14, 16)), 0) + age) / 60
+  array.take(array.drop(array.filter(hours, fn(h) h.time >= first end), past), n)
+end
+
+--- The days to show: from the date of the first hour shown on, which is today at the place. None are left of an answer whose
+--- hours are all over.
+pub fn days_shown(days: [Day], hours: [Hour]): [Day]
+  match array.get(hours, 0)
+    Some(h) => array.filter(days, fn(d) d.date >= str.slice(h.time, 0, 10) end)
+    None => []
+  end
+end
+
+--- The range of a day's temperatures, as two positions from 0 to 1 between the lowest and the highest of all the days.
+pub fn span_of(low: float, high: float, lowest: float, highest: float): (float, float)
+  let width = highest - lowest
+  if width <= 0.0 then (0.0, 1.0)
+  else ((low - lowest) / width, (high - lowest) / width) end
+end
+
+--- The wait after `failures` failures in a row: 1 minute, then twice as long each time, up to an hour.
+pub fn retry_minutes(failures: int): int
+  if failures <= 1 then 1
+  elseif failures >= 7 then longest_wait
+  else math.clamp(doubled(failures), 1, longest_wait) end
+end
+
+--- One minute doubled once for each failure after the first.
+fn doubled(failures: int): int
+  if failures <= 1 then 1 else 2 * doubled(failures - 1) end
+end
+
+test "a coordinate is written with two decimals, and the address and the key carry the rounded place"
+  assert(fixed(52.374) == "52.37")
+  assert(fixed(9.7) == "9.70")
+  assert(fixed(-0.5) == "-0.50")
+  assert(fixed(0.0) == "0.00")
+  assert(key_of(52.3759, 9.7312) == "52.38,9.73")
+  assert(url_of(52.37, 9.73) == "https://api.open-meteo.com/v1/forecast?latitude=52.37&longitude=9.73&current=temperature_2m,weather_code,wind_speed_10m,is_day&hourly=temperature_2m,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=5&wind_speed_unit=kmh")
+end
+
+test "the sign of a code is the sun or the moon when it is clear, and the drawing of the weather otherwise"
+  assert(sign_of(0, true) == Sun)
+  assert(sign_of(0, false) == Moon)
+  assert(sign_of(2, false) == MoonCloud)
+  assert(sign_of(3, true) == Cloud)
+  assert(sign_of(63, true) == Rain)
+  assert(sign_of(81, false) == Rain)
+  assert(sign_of(73, true) == Snow)
+  assert(sign_of(53, true) == Drizzle)
+  assert(sign_of(45, true) == Fog)
+  assert(sign_of(96, true) == Storm)
+end
+
+test "the words of a code are short and in lower case, and the temperature and the wind are converted"
+  assert(word_of(2) == "partly cloudy")
+  assert(word_of(95) == "thunderstorm")
+  assert(word_of(999) == "unknown")
+  assert(degrees(4.5, false) == 5)
+  assert(temp_text(4.5, false) == "5 °C")
+  assert(temp_text(0.0, true) == "32 °F")
+  assert(temp_text(-3.2, false) == "-3 °C")
+  assert(wind_text(10.0, false) == "10 km/h")
+  assert(wind_text(100.0, true) == "62 mph")
+end
+
+test "an age is written in minutes, hours and days, and a fresh answer is just now"
+  assert(age_text(0) == "just now")
+  assert(age_text(40) == "40 min ago")
+  assert(age_text(185) == "3 h ago")
+  assert(age_text(2880) == "2 d ago")
+  assert(minutes_between(1000, 1000 + 3600) == 60)
+  assert(minutes_between(2000, 1000) == 0)
+end
+
+test "a forecast is read from the answer, with its hours and its days, and a broken answer is an error in words"
+  let body = "\{\"current\": \{\"time\": \"2027-01-02T14:37\", \"temperature_2m\": 4.5, \"weather_code\": 3, \"wind_speed_10m\": 12.0, \"is_day\": 1}, \"hourly\": \{\"time\": [\"2027-01-02T13:00\", \"2027-01-02T14:00\", \"2027-01-02T15:00\"], \"temperature_2m\": [3.0, 4.0, 5.0], \"weather_code\": [1, 2, 3]}, \"daily\": \{\"time\": [\"2027-01-02\", \"2027-01-03\"], \"weather_code\": [61, 0], \"temperature_2m_max\": [6.0, 8.0], \"temperature_2m_min\": [1.0, -1.0]}}"
+  match parse(body)
+    Ok(f) => do
+      assert(f.temp == 4.5)
+      assert(f.code == 3)
+      assert(f.day)
+      assert(len(f.hours) == 3)
+      assert(len(f.days) == 2)
+      assert(f.days[1].low == -1.0)
+      assert(f.days[0].date == "2027-01-02")
+    end
+    Err(why) => panic(why)
+  end
+  match parse("\{\"current\": [")
+    Ok(_) => panic("a broken answer is no forecast")
+    Err(why) => assert(why == "the answer is not a forecast")
+  end
+end
+
+test "the hours shown start at the hour that it is now, and the days at its date"
+  let hours = [{time = "2027-01-01T22:00", temp = 2.0, code = 1}, {time = "2027-01-01T23:00", temp = 3.0, code = 1},
+    {time = "2027-01-02T00:00", temp = 4.0, code = 2}, {time = "2027-01-02T01:00", temp = 5.0, code = 3}]
+  let made = "2027-01-01T23:37"
+  assert(array.map(hours_from(hours, made, 0, 2), fn(h) h.temp end) == [3.0, 4.0])
+  assert(array.map(hours_from(hours, made, 22, 2), fn(h) h.temp end) == [3.0, 4.0])
+  assert(array.map(hours_from(hours, made, 23, 12), fn(h) h.temp end) == [4.0, 5.0])
+  assert(hours_from(hours, made, 5000, 6) == [])
+  let days = [{date = "2027-01-01", low = 1.0, high = 2.0, code = 0}, {date = "2027-01-02", low = 1.0, high = 2.0, code = 0}]
+  assert(len(days_shown(days, hours_from(hours, made, 0, 6))) == 2)
+  assert(len(days_shown(days, hours_from(hours, made, 23, 6))) == 1)
+  assert(days_shown(days, hours_from(hours, made, 5000, 6)) == [])
+end
+
+test "the bar of a day is placed between the lowest and the highest temperature of the days, and a flat week has a full bar"
+  assert(span_of(-1.0, 8.0, -1.0, 8.0) == (0.0, 1.0))
+  let (from, to) = span_of(1.0, 6.0, -1.0, 8.0)
+  assert(math.round(from * 100.0) == 22.0)
+  assert(math.round(to * 100.0) == 78.0)
+  assert(span_of(3.0, 3.0, 3.0, 3.0) == (0.0, 1.0))
+end
+
+test "a failure waits one minute, then twice as long each time, and at most an hour"
+  assert(retry_minutes(1) == 1)
+  assert(retry_minutes(2) == 2)
+  assert(retry_minutes(3) == 4)
+  assert(retry_minutes(5) == 16)
+  assert(retry_minutes(6) == 32)
+  assert(retry_minutes(7) == 60)
+  assert(retry_minutes(40) == 60)
+end

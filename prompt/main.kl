@@ -31,9 +31,11 @@ import "screenshot"
 import "sound"
 import "session"
 import "settings"
+import "std/array"
 import "std/math"
 import "theme"
 import "wallpaper"
+import "weather"
 
 --- The network panel opens on the focused monitor: the Wi-Fi tile's `›` and `kachel call network open` ask for it by `request`.
 fn open_network()
@@ -41,6 +43,11 @@ fn open_network()
     Some(output) => panels.open_on("network", output)
     None => ()
   end
+end
+
+--- Whether the weather is in the bar: its module is placed, and not left off.
+fn weather_in_bar(): bool
+  array.any(arrange.layout, fn(p) p.name == "weather" and p.group != "off" end)
 end
 
 --- The Bluetooth panel opens on the focused monitor: the Bluetooth tile's `›` and `kachel call bluetooth open` ask for it by `request`.
@@ -67,9 +74,14 @@ pub fn main()
   bluetooth.start_questions()
   settings.start()
   place.start()
+  weather.start()
   daynight.start()
   wallpaper.start()
   arrange.start()
+  weather.module_seen(weather_in_bar())
+  shell.on_change(fn() place.here end, fn(p) weather.place_changed() end)
+  shell.on_change(fn() panels.is_showing("calendar") end, fn(b) weather.panel_seen(b) end)
+  shell.on_change(fn() weather_in_bar() end, fn(b) weather.module_seen(b) end)
   dock.start()
   theme.use_bar_edge(arrange.bottom)
   shell.on_change(fn() arrange.bottom end, fn(b) edge_changed(b) end)

@@ -4546,3 +4546,103 @@ With `fakes/bluetooth-hang.json` (the Connect of a device never answers) the row
     the row says "connecting" while the call is open; the time limit of the call gives NoReply; the page does not show it
     -- as it should be
     the guide says which time limit a connect has, and the row shows the refusal when it passes
+
+## 470. `kachel doc guide time` does not exist: the time of a service is in the `services` guide
+Kind: docs · Weight: low · Ticket: #389 · Issue: none
+
+The part's order names the guides `http`, `time` and `styles`. `kachel doc guide time` answers E0031 ("no such guide"), and the list of the guides has no `time`: `std/time` is a section of `services` ("Async, sources and std/time"). Found by reading the list, then the section.
+
+    -- as it is
+    the order names a guide that the list does not have; the time is read from `services`, and nothing says so
+    -- as it should be
+    either a guide `time` or a pointer in the list of the guides: "std/time: see services"
+
+## 471. `settle` does not move a fake clock, and `clock.advance` does: a timer that is due in a minute never fires under `settle`
+Kind: docs · Weight: medium · Ticket: #389 · Issue: none
+
+The test helper `settle` (tests/lib.sh) is written as "the fake clock moves to the next due event" (FINDINGS 384). In a run with a timer of 60 s pending (a `time.after` of the weather, armed in a handler), 40 `settle` calls left the clock at 14:32 and the timer did not fire; the same timer fired on `insp clock.advance by=61000`. The inspector's `clock.advance` is named in the tests (osd-timeout.sh) but not in the guide of the inspector that the part reads.
+
+    -- as it is
+    `settle` does nothing to the clock when the only timer is a long one; the way to move the clock is `clock.advance`, found in another test
+    -- as it should be
+    the inspector's guide names `clock.advance by=MS` and `settle=true`, and says which one moves a timer
+
+## 472. `start_shell` writes the log of the fakes only for four services, so a test of an `http` fake has no log
+Kind: awkward · Weight: low · Ticket: #389 · Issue: none
+
+tests/lib.sh adds `--fake-log` only when the run has a fake of niri, files, D-Bus or brightness (`case "$*" in *niri=*|*fs=*|*dbus=*|*brightness=*)`). The weather test had `--fake http=...` and `fake_log http` answered E0010 (see FINDINGS 466); the lines were in the log file all along. The part added `*http=*` to the case (one word of a shared file). The helper should take every fake.
+
+    -- as it is
+    a list of four services in the helper; the next service added by a part is missed again
+    -- as it should be
+    `start_shell` gives `--fake-log` for every `--fake` it is given
+
+## 473. A name `key` is a parse error as a parameter or a record field, and the error does not say that `key` is a keyword
+Kind: awkward · Weight: low · Ticket: #389 · Issue: none
+
+FINDINGS 483 says it for a function named `key`. The same word fails as the field of a record type (`type Cache = {at: int, key: string}`) and as a parameter (`fn forecast_for(c: Cache, key: string)`): both give E0101 "expected identifier, found `key`", which does not name the keyword. The field was renamed `spot`.
+
+    -- as it is
+    E0101 "expected identifier, found `key`" at the field and at the parameter
+    -- as it should be
+    the message says that `key` is a keyword of `for`, as the guide of the language should list the reserved words
+
+## 474. `range(a, b)` is a Range, not an array: `array.fold(range(..), ...)` and `array.map` on it are E0301
+Kind: docs · Weight: low · Ticket: #389 · Issue: none
+
+The first version of the ordinal of a date folded over `range(1, month)` with `array.fold`; the check said "expected [a], found Range". The language and the `range` of `for` allow the loop, but the guide of `std/array` does not say that a range is no array, and there is no function that makes the array of a range. The part uses a recursion instead (`dates/dates.kl`, `days_before`).
+
+    -- as it is
+    a Range and an array are two types; the error names the types, and nothing says how to make an array of a range
+    -- as it should be
+    the guide of `std/array` says a range is no array, and gives the way to one (or a `std/range` function)
+
+## 475. `elif` reads as a name, so the error is "undefined name `elif`"
+Kind: awkward · Weight: low · Ticket: #389 · Issue: none
+
+A colour chose `if a then x elif b then y else z end` (as in several languages). The check says E0201 "undefined name `elif`", at the word, and does not say that the keyword is `elseif`. The guide uses `elseif`, so the error is the only place the mistake shows.
+
+    -- as it is
+    E0201 "undefined name `elif`"
+    -- as it should be
+    "there is no `elif`: write `elseif`" (a hint next to the undefined name)
+
+## 476. A component named `Panel` in a package shadows the surface element `Panel`, and the errors show up in another file
+Kind: bug · Weight: medium · Ticket: #389 · Issue: none
+
+The part defined `component Panel({wait})` in `panels/calendar.kl`. `panels/stage.kl` of the same package uses the surface element `Panel` (`Panel { id = ..., position = ..., ... }`), and `kachel check` then reports "`Panel` has no prop `id`", "`Panel` takes no children" and "missing required prop `wait`" in `stage.kl`, at the lines of the surface, not at the new component. The name is the package's: a component of a package takes the name of a built-in element for the whole package.
+
+    -- as it is
+    the package's component hides the element of the same name in every file of the package; the error is in the other file
+    -- as it should be
+    a component that has the name of a built-in element is an error at its own declaration, saying it hides the element
+
+## 477. An enum variant and a component of one package share one name: `Cloud` of an enum and a component `Cloud` are "already defined"
+Kind: awkward · Weight: low · Ticket: #389 · Issue: none
+
+`weather/rules.kl` has `pub enum Sign` with the variant `Cloud`; `weather/weather.kl` had `component Cloud`. `kachel check` says "`Cloud` is already defined" at the enum, then E0301 at the uses in the component's arms, which read the variant as the component. FINDINGS 463 says the variants of two enums clash; this is a variant against a component, and the guide does not say that variants are names of the package as well.
+
+    -- as it is
+    variants and components share one name space in a package; the message points at the enum only
+    -- as it should be
+    the guide says variants are package names, and the message names both declarations
+
+## 478. A getter of `shell.on_change` without its `end` is "expected 2 arguments, found 1" at the call
+Kind: awkward · Weight: low · Ticket: #389 · Issue: none
+
+`shell.on_change(fn() place.here, fn(p) weather.update() end)` is written without the `end` of the first closure. The error E0302 is at the call (column 3 of the line) and says two arguments are expected; the real fault is the missing `end` before the comma, a few columns to the right, which the check does not name. The forms with `end` are in `main.kl`.
+
+    -- as it is
+    E0302 "expected 2 arguments, found 1" at the call
+    -- as it should be
+    "a closure that is not closed: `end` is missing before the `,`" at the closure
+
+## 479. A `Time` is shown only in the zone of the computer, so "today" and "the hour now" of a place in another zone cannot be read from `std/time`
+Kind: missing · Weight: medium · Ticket: #389 · Issue: none
+
+The weather asks the service with `timezone=auto`, so its answer gives the hours and the days in the zone of the place, and its `current.time` is the place's own clock. The shell can show a `Time` only in the zone of the computer (`time.format`, services guide: "the zone is the one of the `--fake time` file; else `TZ`; else the system's"). There is no way to ask for UTC or for a named zone, so the part reckons: the hour at the place is the answer's own time plus the age of the answer (`hours_from`), and its date is that of this hour (`days_shown`).
+
+    -- as it is
+    a `Time` has one zone for `format`: the computer's; a value in another zone must be read from the answer's text
+    -- as it should be
+    `time.format(t, fmt, zone)` with an IANA name (the service answers in the place's zone), or a UTC format

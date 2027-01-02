@@ -1,0 +1,488 @@
+--- The weather of the place: its state, the requests and their timers, the answer kept in a file, the units, and the surfaces:
+--- the block under the calendar (now, the next hours, five days) and the short module of the bar. The rules are in `rules.kl`.
+--- Without a place nothing is asked, nothing is drawn and no module is offered (`arrange.missing`). The answer is asked for
+--- every 30 minutes while the bar's module or the calendar is seen, and after a failure it waits longer each time, up to an hour.
+
+import "arrange"
+import "dates"
+import "kachel/settings" as store
+import "place"
+import "std/array"
+import "std/http"
+import "std/option"
+import "std/str"
+import "std/time"
+import "theme"
+
+--- The answer kept in a file: when it came (seconds since the epoch), the key of its place, and the text of the answer.
+type Cache = {at: int, spot: string, body: string}
+
+--- The choice of units: `metric` (°C, km/h) or `imperial` (°F, mph).
+type Units = {system: string}
+
+fn check_units(u: Units): Result[(), string]
+  if u.system == "metric" or u.system == "imperial" then
+    Ok(())
+  else
+    Err("system must be \"metric\" or \"imperial\", not \"{u.system}\"")
+  end
+end
+
+let cache_plan = {file = store.file("weather-cache"), defaults = {at = 0, spot = "", body = ""}, check = fn(c: Cache) Ok(()) end}
+let units_plan = {file = store.file("weather"), defaults = {system = "metric"}, check = fn(u: Units) check_units(u) end}
+
+--- The last answer, as the file has it, and whether the units are the imperial ones.
+pub derived cache: Cache = store.current(cache_plan)
+pub derived imperial: bool = store.current(units_plan).system == "imperial"
+
+--- The key of the place in use, "" when there is none.
+pub derived here_key: string = key_now()
+
+fn key_now(): string
+  match place.here
+    Some(p) => key_of(p.latitude, p.longitude)
+    None => ""
+  end
+end
+
+--- The forecast of the place in use, when the answer in the file is for it and reads.
+pub derived forecast: Option[Forecast] = forecast_for(cache, here_key)
+
+fn forecast_for(c: Cache, spot: string): Option[Forecast]
+  if spot == "" or c.spot != spot then
+    None
+  else
+    match parse(c.body)
+      Ok(f) => Some(f)
+      Err(_) => None
+    end
+  end
+end
+
+--- Whether the module of the bar is in the bar, and whether the calendar is open: they are told by `main`.
+pub state seen_module = false
+pub state seen_panel = false
+--- A request is on its way, and the words of the last failure ("" when the last request worked).
+pub state waiting = false
+pub state problem = ""
+--- How many requests failed in a row, and when the last one was sent (seconds since the epoch).
+pub state failures = 0
+pub state last_try = 0
+--- A timer is due, and the run of the timers: a change of the place or the seen places starts a new run, and the timers of the
+--- last one do nothing.
+pub state armed = false
+pub state run = 0
+
+--- Starts the weather: it reads the answer and the units from their files now, and follows them from then on. Called in `main`.
+pub fn start()
+  store.start(cache_plan)
+  store.start(units_plan)
+end
+
+--- Whether the weather can be shown at all: the place is set. Without one the calendar has no weather under it.
+pub fn shown(): bool
+  here_key != ""
+end
+
+--- The height of the weather under the calendar: one line more while the last request failed, for the words of why.
+pub fn height(): Length
+  px(float(theme.sizes.weather_h) + if problem == "" then 0.0 else float(theme.sizes.weather_row) end)
+end
+
+--- Sets the units: metric (°C, km/h) or imperial (°F, mph).
+pub fn set_imperial(on: bool): Result[(), string]
+  store.change(units_plan, {system = if on then "imperial" else "metric" end})
+end
+
+--- The seconds since the epoch of a time, as its `%s` text.
+fn seconds(t: Time): int
+  option.unwrap_or(str.parse_int(time.format(t, "%s")), 0)
+end
+
+--- Whether the weather is wanted now: the place is set, and the bar's module or the calendar is seen.
+fn wanted(): bool
+  here_key != "" and (seen_module or seen_panel)
+end
+
+--- The seconds until the next request is due: at once when there is no answer for the place, after the wait of the failures
+--- when the last requests failed, else when the answer of the half hour is old.
+fn wait_of(now: int): int
+  if failures > 0 then
+    max(0, last_try + retry_minutes(failures) * 60 - now)
+  elseif option.is_none(forecast) then
+    0
+  else
+    max(0, cache.at + refresh_minutes * 60 - now)
+  end
+end
+
+--- Starts a new run: the timers of the last one are let go, and the place is asked for now when its answer is due.
+pub fn update()
+  run = run + 1
+  armed = false
+  check_due()
+end
+
+--- The place has changed: the answer of the new place is asked for at once, even when the last requests failed, since they
+--- were for the old place.
+pub fn place_changed()
+  failures = 0
+  update()
+end
+
+--- The calendar is opened or shut: the weather follows it.
+pub fn panel_seen(on: bool)
+  seen_panel = on
+  update()
+end
+
+--- The module of the bar is in the bar, or it is not: the weather follows.
+pub fn module_seen(on: bool)
+  seen_module = on
+  update()
+end
+
+--- Asks now if the weather is wanted and its answer is due, and otherwise sets the timer for when it is.
+fn check_due()
+  if wanted() then do
+    let wait = wait_of(seconds(time.current()))
+    if wait <= 0 then ask() else schedule(run, wait) end
+  end end
+end
+
+--- Sets the timer that checks again in `seconds_left` seconds, unless one is set already.
+fn schedule(r: int, seconds_left: int)
+  if armed then
+    ()
+  else do
+    armed = true
+    time.after(ms(seconds_left * 1000), fn() tick(r) end)
+  end end
+end
+
+--- A timer has run: it checks again, when its run is still the current one.
+fn tick(r: int)
+  if r == run then do
+    armed = false
+    check_due()
+  end end
+end
+
+--- Asks for the forecast of the place in use, unless a request is on its way.
+fn ask()
+  match place.here
+    Some(p) => if waiting then () else send(p) end
+    None => ()
+  end
+end
+
+fn send(p: place.Place)
+  waiting = true
+  last_try = seconds(time.current())
+  let k = key_of(p.latitude, p.longitude)
+  http.get(url_of(p.latitude, p.longitude), [], http.limits(), fn(res) answered(k, res) end)
+end
+
+--- The answer of a request. It counts when its place is still the place in use; for another place the check starts again, since
+--- the request for the place in use could not be sent while this one was on its way.
+fn answered(k: string, res: Result[http.Response, http.Problem])
+  waiting = false
+  if k == here_key then do
+    outcome(k, res)
+    if wanted() then schedule(run, wait_after()) else () end
+  end else check_due() end
+end
+
+--- The answer as the file keeps it, or the words of the failure.
+fn outcome(k: string, res: Result[http.Response, http.Problem])
+  match res
+    Ok(r) => took(k, r)
+    Err(p) => failed("no answer: {p.text}")
+  end
+end
+
+fn took(k: string, r: http.Response)
+  if r.status != 200 then
+    failed("the service answered {r.status}")
+  else match parse(r.body)
+    Ok(_) => keep(k, r.body)
+    Err(why) => failed(why)
+  end end
+end
+
+--- Keeps an answer in its file, with the time it came. A write that fails says why, and the answer in use stays.
+fn keep(k: string, body: string)
+  match store.change(cache_plan, {at = seconds(time.current()), spot = k, body = body})
+    Ok(_) => succeeded()
+    Err(why) => failed(why)
+  end
+end
+
+fn succeeded()
+  failures = 0
+  problem = ""
+end
+
+fn failed(why: string)
+  failures = failures + 1
+  problem = why
+end
+
+--- The wait after the last request: the half hour after an answer, or the wait of the failures.
+fn wait_after(): int
+  if failures > 0 then retry_minutes(failures) * 60 else refresh_minutes * 60 end
+end
+
+--- The width of the weather: the calendar's panel less its padding.
+fn content_w(): float
+  float(theme.sizes.calendar_w) - 2.0 * float(theme.sizes.frame_pad)
+end
+
+--- The width of an hour: the hours fill the line.
+fn hour_w(): float
+  content_w() / float(shown_hours)
+end
+
+--- The weather of the place under the calendar: the now line, the next hours and the five days, with its words when there is no answer.
+pub component Block()
+  derived clock = time.now(theme.calendar_tick)
+  if here_key == "" then
+    Box {}
+  else
+    Column {
+      width = px(content_w()),
+      gap = theme.sizes.frame_gap,
+      match forecast
+        Some(f) => Content { f = f, clock = clock }
+        None => Words {}
+      end,
+    }
+  end
+end
+
+--- The words under the calendar while there is no answer: that it is waited for, or why the last request failed.
+component Words()
+  Text {
+    id = "weather-words", text = if problem == "" then "no forecast yet" else problem end,
+    color = theme.colors.dim, size = theme.sizes.note_size,
+  }
+end
+
+--- The answer of the place: now, the hours and the days.
+component Content({f, clock})
+  derived now_s = seconds(clock)
+  derived age = minutes_between(cache.at, now_s)
+  derived hours = hours_from(f.hours, f.time, age, shown_hours)
+  derived low_h = hours_low(hours)
+  derived high_h = hours_high(hours)
+  derived days = days_shown(f.days, hours)
+  derived lowest = array.fold(days, 100.0, fn(acc, d) min(acc, d.low) end)
+  derived highest = array.fold(days, -100.0, fn(acc, d) max(acc, d.high) end)
+  Column {
+    width = px(content_w()),
+    gap = theme.sizes.frame_gap,
+    Row {
+      width = px(content_w()), gap = theme.sizes.frame_gap, align = Center,
+      Glyph { sign = sign_of(f.code, f.day), size = theme.sizes.weather_sign },
+      Column {
+        grow = 1, shrink = 1,
+        Text { id = "weather-now", text = temp_text(f.temp, imperial), size = theme.sizes.weather_big, weight = theme.title_weight, color = theme.colors.text },
+        Text {
+          id = "weather-now-words", text = "{word_of(f.code)}, {wind_text(f.wind, imperial)}",
+          size = theme.sizes.note_size, color = theme.colors.dim,
+        },
+      },
+      Text { id = "weather-age", text = age_text(age), size = theme.sizes.note_size, color = theme.colors.dim },
+    },
+    Row {
+      for h in hours key h.time do
+        HourCell { hour = h, lowest = low_h, highest = high_h }
+      end,
+    },
+    Column {
+      gap = px(float(theme.sizes.frame_gap) / 2.0),
+      for d in days key d.date do
+        DayRow { day = d, lowest = lowest, highest = highest, first = d.date == days[0].date }
+      end,
+    },
+    if problem == "" then Box {} else Words {} end,
+  }
+end
+
+fn hours_low(hours: [Hour]): float
+  array.fold(hours, 100.0, fn(acc, h) min(acc, h.temp) end)
+end
+
+fn hours_high(hours: [Hour]): float
+  array.fold(hours, -100.0, fn(acc, h) max(acc, h.temp) end)
+end
+
+--- One hour of the next hours: its hour, a dot at its temperature on a small line, and the temperature in whole degrees.
+component HourCell({hour, lowest, highest})
+  let (along, across) = span_of(hour.temp, hour.temp, lowest, highest)
+  Column {
+    width = px(hour_w()), align = Center, gap = px(2.0),
+    Box {
+      width = px(hour_w()), height = theme.sizes.weather_sign,
+      Box {
+        place = TopLeft,
+        x = px((hour_w() - float(theme.sizes.weather_range_h)) / 2.0),
+        y = px((1.0 - along) * (float(theme.sizes.weather_sign) - float(theme.sizes.weather_range_h))),
+        width = theme.sizes.weather_range_h, height = theme.sizes.weather_range_h, radius = theme.sizes.pill_radius,
+        paint = [Fill(theme.colors.accent)],
+      },
+    },
+    Text { id = "weather-hour-{str.slice(hour.time, 11, 13)}", text = str.slice(hour.time, 11, 13), size = theme.sizes.note_size, color = theme.colors.dim },
+    Text { text = "{degrees(hour.temp, imperial)}°", size = theme.sizes.note_size, color = theme.colors.text },
+  }
+end
+
+--- One day: its name (today for the first, which is the day at the place), its sign, its lowest temperature, the bar between the lowest and the
+--- highest of all the days, and its highest.
+component DayRow({day, lowest, highest, first})
+  let (left, right) = span_of(day.low, day.high, lowest, highest)
+  Row {
+    width = px(content_w()), align = Center, gap = theme.sizes.frame_gap, height = theme.sizes.weather_row,
+    Text {
+      width = px(float(theme.sizes.weather_hour_w) + 8.0), text = if first then "today" else short_name(day.date) end,
+      size = theme.sizes.note_size, color = theme.colors.dim,
+    },
+    Glyph { sign = sign_of(day.code, true), size = theme.sizes.weather_sign },
+    Text { width = px(float(theme.sizes.weather_hour_w)), text = "{degrees(day.low, imperial)}°", size = theme.sizes.note_size, color = theme.colors.dim },
+    Box {
+      width = theme.sizes.weather_range_w, height = theme.sizes.weather_range_h, radius = theme.sizes.pill_radius,
+      paint = [Fill(theme.colors.idle)],
+      Box {
+        place = TopLeft, x = px(left * float(theme.sizes.weather_range_w)),
+        width = px((right - left) * float(theme.sizes.weather_range_w)), height = theme.sizes.weather_range_h,
+        radius = theme.sizes.pill_radius, paint = [Fill(theme.colors.accent)],
+      },
+    },
+    Box {
+      grow = 1, align = End,
+      Text { text = "{degrees(day.high, imperial)}°", size = theme.sizes.note_size, color = theme.colors.text },
+    },
+  }
+end
+
+--- The first three letters of the name of a date's weekday.
+fn short_name(date: string): string
+  let (y, m, d) = dates.date_parts(date)
+  str.slice(dates.day_words[dates.weekday(y, m, d)], 0, 3)
+end
+
+--- The sign of the weather: a drawing in the line style of the shell, one per group of codes, the sun or the moon when it is clear.
+component Glyph({sign, size})
+  let s = float(size)
+  match sign
+    Sun => Box {
+      width = size, height = size,
+      Ring { x = 0.2 * s, y = 0.2 * s, d = 0.6 * s, color = theme.colors.accent },
+    }
+    Moon => Box {
+      width = size, height = size,
+      Ring { x = 0.15 * s, y = 0.15 * s, d = 0.7 * s, color = theme.colors.text },
+      Ring { x = 0.45 * s, y = 0.0 * s, d = 0.6 * s, color = theme.colors.ground, fill = true },
+    }
+    SunCloud => Box {
+      width = size, height = size,
+      Ring { x = 0.0 * s, y = 0.0 * s, d = 0.5 * s, color = theme.colors.accent },
+      CloudShape { x = 0.25 * s, y = 0.4 * s, w = 0.7 * s, color = theme.colors.text },
+    }
+    MoonCloud => Box {
+      width = size, height = size,
+      Ring { x = 0.0 * s, y = 0.0 * s, d = 0.5 * s, color = theme.colors.text },
+      CloudShape { x = 0.25 * s, y = 0.4 * s, w = 0.7 * s, color = theme.colors.text },
+    }
+    Cloud => Box {
+      width = size, height = size,
+      CloudShape { x = 0.1 * s, y = 0.25 * s, w = 0.8 * s, color = theme.colors.text },
+    }
+    Fog => Box {
+      width = size, height = size,
+      Line { x = 0.1 * s, y = 0.3 * s, w = 0.8 * s, color = theme.colors.text },
+      Line { x = 0.1 * s, y = 0.5 * s, w = 0.8 * s, color = theme.colors.text },
+      Line { x = 0.1 * s, y = 0.7 * s, w = 0.8 * s, color = theme.colors.text },
+    }
+    Drizzle => Box {
+      width = size, height = size,
+      CloudShape { x = 0.1 * s, y = 0.05 * s, w = 0.8 * s, color = theme.colors.text },
+      Dot { x = 0.3 * s, y = 0.8 * s, d = 0.1 * s, color = theme.colors.text },
+      Dot { x = 0.6 * s, y = 0.8 * s, d = 0.1 * s, color = theme.colors.text },
+    }
+    Rain => Box {
+      width = size, height = size,
+      CloudShape { x = 0.1 * s, y = 0.05 * s, w = 0.8 * s, color = theme.colors.text },
+      Line { x = 0.3 * s, y = 0.75 * s, w = 0.0 * s, color = theme.colors.text },
+      Line { x = 0.6 * s, y = 0.75 * s, w = 0.0 * s, color = theme.colors.text },
+    }
+    Snow => Box {
+      width = size, height = size,
+      CloudShape { x = 0.1 * s, y = 0.05 * s, w = 0.8 * s, color = theme.colors.text },
+      Dot { x = 0.3 * s, y = 0.8 * s, d = 0.14 * s, color = theme.colors.accent },
+      Dot { x = 0.6 * s, y = 0.8 * s, d = 0.14 * s, color = theme.colors.accent },
+    }
+    Storm => Box {
+      width = size, height = size,
+      CloudShape { x = 0.1 * s, y = 0.05 * s, w = 0.8 * s, color = theme.colors.text },
+      Line { x = 0.5 * s, y = 0.7 * s, w = 0.0 * s, color = theme.colors.accent },
+    }
+  end
+end
+
+--- A ring of a sign: a circle of the line, or filled with the ground when `fill` is set, to cut a moon out of a ring.
+component Ring({x, y, d, color, fill = false})
+  Box {
+    place = TopLeft, x = px(x), y = px(y), width = px(d), height = px(d), radius = px(d / 2.0),
+    paint = if fill then [Fill(color)] else [Border(theme.sizes.frame_line, color)] end,
+  }
+end
+
+--- A dot of a sign: a small filled circle.
+component Dot({x, y, d, color})
+  Box {
+    place = TopLeft, x = px(x), y = px(y), width = px(d), height = px(d), radius = px(d / 2.0),
+    paint = [Fill(color)],
+  }
+end
+
+--- A line of a sign: a stroke of one pixel, or a short rain line when `w` is 0 (then it runs down 0.2 of the sign).
+component Line({x, y, w, color})
+  Box {
+    place = TopLeft, x = px(x), y = px(y), width = if w > 0.0 then px(w) else theme.sizes.frame_line end,
+    height = if w > 0.0 then theme.sizes.frame_line else px(0.2 * float(theme.sizes.weather_sign)) end,
+    paint = [Fill(color)],
+  }
+end
+
+--- A cloud of a sign: a flat bottom with a bump on its top left, in lines.
+component CloudShape({x, y, w, color})
+  Box {
+    place = TopLeft, x = px(x), y = px(y), width = px(w), height = px(w * 0.7),
+    Box {
+      place = BottomLeft, width = px(w), height = px(w * 0.35), radius = px(w * 0.175),
+      paint = [Border(theme.sizes.frame_line, color)],
+    },
+    Box {
+      place = TopLeft, x = px(w * 0.2), width = px(w * 0.5), height = px(w * 0.5), radius = px(w * 0.25),
+      paint = [Border(theme.sizes.frame_line, color)],
+    },
+  }
+end
+
+--- The short module of the bar: the sign and the temperature of the place, dim once the answer is old, and a dash while there is
+--- no answer or only one of yesterday.
+pub component Short()
+  derived age = minutes_between(cache.at, seconds(time.now(theme.calendar_tick)))
+  Row {
+    gap = px(float(theme.sizes.frame_gap) / 2.0), align = Center,
+    match forecast
+      Some(f) => if age >= over_minutes then Text { text = "-", color = theme.colors.dim } else Row {
+        gap = px(float(theme.sizes.frame_gap) / 2.0), align = Center,
+        Glyph { sign = sign_of(f.code, f.day), size = theme.sizes.weather_sign },
+        Text { id = "weather-short", text = "{degrees(f.temp, imperial)}°", color = if age >= old_minutes then theme.colors.dim else theme.colors.text end },
+      } end
+      None => Text { text = "-" }
+    end,
+  }
+end

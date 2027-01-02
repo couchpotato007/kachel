@@ -10,6 +10,7 @@ import "kachel/nightlight"
 import "daynight"
 import "place"
 import "themes"
+import "weather"
 
 --- The field of the place: whether it has the keys, and the text it shows while it has them (empty when Enter or a click on the row
 --- gives them). Its view is `settings/field.kl`, and the values are the setting's control (`settings/controls.kl`).
@@ -29,7 +30,7 @@ pub derived day_page: Page = {
 }
 
 fn day_sections(): [Section]
-  array.concat(place_sections(), array.concat(night_section(), shade_section()))
+  array.concat(place_sections(), array.concat(night_section(), array.concat(shade_section(), units_section())))
 end
 
 --- The row of the place, and under it the notes: the search's line (dim) and, while the field has the keys, the line about the service.
@@ -142,6 +143,25 @@ fn night_of(i: int): daynight.Choice
     2 => daynight.Sun
     _ => daynight.Times
   end
+end
+
+--- The units of the weather: one choice, metric (°C and km/h) or imperial (°F and mph). The weather asks for metric units always,
+--- so a change needs no request.
+fn units_section(): [Section]
+  [{title = "", settings = [units_setting()]}]
+end
+
+fn units_setting(): Setting
+  {
+    id = "day.units", label = "units", words = "units weather temperature celsius fahrenheit wind kilometres miles mph",
+    note = "", inside = false, changed = weather.imperial,
+    controls = [Choice({
+      options = [{name = "metric", note = "°C, km/h"}, {name = "imperial", note = "°F, mph"}],
+      chosen = if weather.imperial then 1 else 0 end, none = "metric",
+      pick = fn(i) day_result(weather.set_imperial(i == 1)) end,
+    })],
+    reset = fn() day_result(weather.set_imperial(false)) end, press = fn() end,
+  }
 end
 
 --- Light and dark: its choice shows the mode in use, and the fixed times below it when they are chosen.

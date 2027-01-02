@@ -24,8 +24,8 @@ insp wait >/dev/null
 expect_no_text "the panel does not write its keys" "$s1" "Esc"
 insp key surface="$s1" key=question >/dev/null
 insp wait >/dev/null
-expect_in "? lists the calendar's day keys with hl" "$(joined_texts "$s1" panel-keys)" "the day, also h l"
-expect_in "? lists the first and the last day" "$(insp find surface="$s1" type=Text)" 'text="Home End"'
+expect_in "? lists the calendar's month keys with hl" "$(joined_texts "$s1" panel-keys)" "the month, also h l"
+expect_in "? lists the click on the title" "$(joined_texts "$s1" panel-keys)" "or a click on the title"
 expect_in "? lists Enter with back to today" "$(joined_texts "$s1" panel-keys)" "back to today"
 
 finish "? lists every key of a panel"

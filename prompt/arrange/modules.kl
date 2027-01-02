@@ -9,6 +9,7 @@ import "kachel/network" as nm
 import "kachel/power"
 import "kachel/system"
 import "kachel/tray" as sni
+import "place"
 import "sound"
 import "std/array"
 import "std/option"
@@ -35,6 +36,7 @@ pub derived modules: [Module] = [
   {name = "sound", title = "sound", home = "right", width = theme.sizes.module_w, panel = "sound"},
   {name = "control", title = "control", home = "right", width = theme.sizes.module_w, panel = "control"},
   {name = "clock", title = "clock", home = "right", width = theme.sizes.clock_w, panel = "calendar"},
+  {name = "weather", title = "weather", home = "off", width = theme.sizes.weather_w, panel = "calendar"},
   {name = "load", title = "load", home = "off", width = theme.sizes.load_w, panel = "load"},
 ]
 
@@ -70,6 +72,7 @@ pub fn missing(name: string): string
     "load" => if option.is_some(system.memory(theme.load_tick)) then "" else "no system reading" end
     "battery" => if option.is_some(power.battery()) then "" else "no battery" end
     "network" => if len(nm.adapters()) > 0 then "" else "no network" end
+    "weather" => if option.is_some(place.here) then "" else "no place" end
     _ => ""
   end
 end
