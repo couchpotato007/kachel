@@ -160,7 +160,7 @@
         root = ./prompt;
         fileset =
           pkgs.lib.fileset.difference ./prompt
-          (pkgs.lib.fileset.unions (map pkgs.lib.fileset.maybeMissing [./prompt/tests ./prompt/fakes ./prompt/gallery ./prompt/FINDINGS.md]));
+          (pkgs.lib.fileset.unions (map pkgs.lib.fileset.maybeMissing [./prompt/tests ./prompt/fakes ./prompt/gallery ./prompt/nix ./prompt/FINDINGS.md]));
       };
     in
       pkgs.writeShellScriptBin "prompt" ''
@@ -241,5 +241,15 @@
       jailed-opencode = jailed-opencode pkgs {};
       prompt = prompt pkgs;
     });
+
+    # `programs.prompt` for home-manager: the shell of this repository.
+    homeManagerModules.default = {
+      lib,
+      pkgs,
+      ...
+    }: {
+      imports = [./prompt/nix/home-manager.nix];
+      programs.prompt.package = lib.mkDefault self.packages.${pkgs.stdenv.hostPlatform.system}.kachel;
+    };
   };
 }
