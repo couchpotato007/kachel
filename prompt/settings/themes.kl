@@ -18,12 +18,12 @@ pub derived themes_page: Page = {
   title = "themes",
   own_rows = false,
   sections = [
-    {title = "theme", settings = array.concat(array.map(array.enumerate(theme.families), fn(p) family_row(p) end), [
+    {title = "theme", settings = array.concat(array.map(array.enumerate(themes.families), fn(p) family_row(p) end), [
       {
         id = "theme.mode", label = "mode", words = "light dark day night",
         note = "", changed = not themes.choice.dark,
         controls = [Choice({
-          options = [{name = "dark", note = ""}, {name = "light", note = if theme.has_mode(themes.choice.name, false) then "" else "keeps its dark colours" end}],
+          options = [{name = "dark", note = ""}, {name = "light", note = if themes.has_mode(themes.choice.name, false) then "" else "keeps its dark colours" end}],
           chosen = if themes.choice.dark then 0 else 1 end, none = "dark",
           pick = fn(i) mode_set(i) end,
         })],
@@ -31,8 +31,8 @@ pub derived themes_page: Page = {
       },
       {
         id = "theme.accent", label = "accent", words = "colour slot highlight accent",
-        note = "slot {themes.accent_slot}", changed = option.is_some(themes.choice.accent),
-        controls = [Colors({colors = theme.slots(themes.in_theme.palette), chosen = themes.accent_slot, pick = fn(j) accent_set(j) end})],
+        note = if themes.accent_slot < 0 then "its own" else "slot {themes.accent_slot}" end, changed = option.is_some(themes.choice.accent),
+        controls = [Colors({colors = theme.slots(themes.in_theme.palette), chosen = themes.accent_slot, steps = true, pick = fn(j) accent_set(j) end})],
         reset = fn() store_result(themes.take_accent()) end, press = fn() end,
       },
     ])},
@@ -53,15 +53,20 @@ pub derived themes_page: Page = {
 --- A click on the row, or on a dot, takes the family.
 fn family_row(p: (int, string)): Setting
   let (i, name) = p
-  let t = theme.of(name, themes.choice.dark).palette
+  let t = themes.record_of(name, themes.choice.dark).palette
   {
-    id = "theme.family.{i}", label = name, words = "theme colors family {name}",
-    note = if themes.choice.name == name and themes.palette_path == "" then "in use" else if theme.has_mode(name, false) then "" else "dark only" end end,
+    id = "theme.family.{i}", label = family_label(name), words = "theme colors family {name}",
+    note = if themes.choice.name == name and themes.palette_path == "" then "in use" else if name == themes.wallpaper_family then "focused monitor" else if themes.has_mode(name, false) then "" else "dark only" end end end,
     changed = themes.choice.name == name and name != themes.choice_default.name,
-    controls = [Colors({colors = [t.background, t.color1, t.color2, t.color3, t.color4, t.color5, t.color6, t.foreground], chosen = -1, pick = fn(j) family_set(name) end})],
+    controls = [Colors({colors = [t.background, t.color1, t.color2, t.color3, t.color4, t.color5, t.color6, t.foreground], chosen = -1, steps = false, pick = fn(j) family_set(name) end})],
     reset = fn() family_set(themes.choice_default.name) end,
     press = fn() family_set(name) end,
   }
+end
+
+--- The name of a family in words: the family from the wallpaper is called so.
+fn family_label(name: string): string
+  if name == themes.wallpaper_family then "from the wallpaper" else name end
 end
 
 --- Sets the family of the theme; a refusal of the store keeps the values in use.
@@ -90,7 +95,7 @@ end
 --- Under the page: the note of a theme that has no light version (it is in view, not behind the files), then the files.
 component Below()
   Column {
-    if not themes.choice.dark and not theme.has_mode(themes.choice.name, false) then
+    if not themes.choice.dark and not themes.has_mode(themes.choice.name, false) then
       Text {
         id = "theme-no-light", text = "{themes.choice.name} has no light version: it keeps its dark colors",
         color = theme.colors.dim, size = theme.sizes.note_size, max_width = theme.sizes.settings_pane,

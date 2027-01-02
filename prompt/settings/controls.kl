@@ -26,7 +26,7 @@ pub type FieldSpec = {
 
 --- A control of a setting. `Switch` is on or off, `Choice` one of its `options` (`chosen` is its place, -1 for none, which
 --- shows `none`), `Pick` the same where the row has no room for the name (only its sign is drawn), `Level` a number from `low` to `high` that moves by `by`, `Press` an action with its words, `Words` text that
---- only shows, and `Colors` a row of dots, of which `chosen` is in use. `Level` shows `words` of its value (the value it holds
+--- only shows, and `Colors` a row of dots, of which `chosen` is in use (-1 for none) and the arrows move it where it `steps`. `Level` shows `words` of its value (the value it holds
 --- while a drag runs). `Fold` is a row that opens: `open` says whether its rows are drawn, `toggle` opens or shuts them.
 --- `Ask` is a button that asks first: its first press shows `sure` in the warning tone, the second runs `run`; the ask is
 --- taken back after `theme.ask_wait`, or when the focus moves. `Letters` are letters that act on the row while it has the focus
@@ -39,7 +39,7 @@ pub enum Control
   Level(LevelOf)
   Press({words: string, run: fn() -> ()})
   Words(string)
-  Colors({colors: [Color], chosen: int, pick: fn(int) -> ()})
+  Colors({colors: [Color], chosen: int, steps: bool, pick: fn(int) -> ()})
   Fold({open: bool, toggle: fn() -> ()})
   Ask({id: string, words: string, sure: string, run: fn() -> ()})
   Letters({keys: [Key]})
@@ -202,10 +202,10 @@ pub fn words_in(c: Control): string
   end
 end
 
-pub fn colors_in(c: Control): {colors: [Color], chosen: int, pick: fn(int) -> ()}
+pub fn colors_in(c: Control): {colors: [Color], chosen: int, steps: bool, pick: fn(int) -> ()}
   match c
     Colors(co) => co
-    _ => {colors = [], chosen = -1, pick = fn(i: int) end}
+    _ => {colors = [], chosen = -1, steps = false, pick = fn(i: int) end}
   end
 end
 
@@ -391,7 +391,7 @@ pub fn adjust_setting(s: Setting, by: int)
   match array.first(s.controls)
     Some(Switch(sw)) => sw.set(by > 0)
     Some(Level(lv)) => lv.set(stepped(lv.value, lv.low, lv.high, lv.by, by))
-    Some(Colors(co)) => if co.chosen >= 0 then co.pick(math.clamp(co.chosen + by, 0, len(co.colors) - 1)) else () end
+    Some(Colors(co)) => if co.steps then co.pick(math.clamp(co.chosen + by, 0, len(co.colors) - 1)) else () end
     _ => ()
   end
 end

@@ -510,3 +510,7 @@ drag_steps() {
   echo "$(text_of "$s" "$ro")"
   insp pointer surface="$s" x="$px" y="$py" action=up >/dev/null; insp wait >/dev/null
 }
+
+# settle_colours: a change that reads a picture first (the colours of the wallpaper) is done by a worker thread, so the frames
+# are waited for a while, not once.
+settle_colours() { local i; for i in 1 2 3 4 5 6 7 8 9 10; do insp wait >/dev/null; sleep 0.1; done; }

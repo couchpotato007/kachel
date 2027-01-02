@@ -17,7 +17,7 @@ insp wait >/dev/null
 W=$(settings_window)
 
 insp key surface="$W" key=Return >/dev/null; insp wait >/dev/null
-for _ in 1 2 3 4 5 6; do insp key surface="$W" key=Down >/dev/null; insp wait >/dev/null; done
+for _ in 1 2 3 4 5 6 7; do insp key surface="$W" key=Down >/dev/null; insp wait >/dev/null; done
 # The mode is a choice: Enter opens its dropdown, Down moves to light, and Enter chooses it. The change glides: the ground of
 # the window goes through colors in between, and ends at the light one (recorded over the key of the dropdown).
 insp key surface="$W" key=Return >/dev/null; insp wait >/dev/null

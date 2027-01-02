@@ -41,6 +41,16 @@ pub derived wallpaper_page: Page = {
       controls = [Press({words = wallpaper.picture_note(wallpaper.scope), run = fn() pane = Grid end})],
       reset = fn() wallpaper.forget_choice() end, press = fn() pane = Grid end,
     },
+    {
+      id = "wallpaper.transition", label = "transition", words = "fade sweep none change animation motion",
+      note = "", changed = wallpaper.now.transition != wallpaper.kept_empty.transition,
+      controls = [Choice({
+        options = array.map(wallpaper.transitions, fn(t) {name = t, note = ""} end),
+        chosen = option.unwrap_or(array.index_of(wallpaper.transitions, wallpaper.now.transition), 0), none = wallpaper.now.transition,
+        pick = fn(i) wallpaper.set_transition(wallpaper.transitions[i]) end,
+      })],
+      reset = fn() wallpaper.set_transition(wallpaper.kept_empty.transition) end, press = fn() end,
+    },
   ]}],
   below = fn() Box { margin_left = parts.label_inset(), wallpaper.Picker {} } end,
 }

@@ -4344,3 +4344,105 @@ A trust switch on the Bluetooth page sends `Set Trusted` and the fake answers wi
     the fake refuses `Set` of `Trusted`; a test that changes the devices of a fake edits two places
     -- as it should be
     the fake has a success for the property writes, and a fake's objects are made from one table
+
+## 500. The 16 colours of a picture need six hue anchors written as literals in `theme/`, because `kachel/material` has no hue palette
+Kind: missing · Weight: medium · Ticket: #396 · Issue: none
+
+`kachel/material` gives a scheme of roles (primary, surface, on_surface and so on), not the hues of a palette. The family "from the wallpaper" takes its red, green, yellow, blue, magenta and cyan from six anchor colours in `theme/picture.kl`, moved toward the picture's primary. The anchors are literals, which the look's rule (colours only from `theme/`) allows, but a scheme has no way to say "the hue nearest red".
+
+    -- as it is
+    six anchor literals in `theme/picture.kl`, mixed 30 % toward `primary`
+    -- as it should be
+    `material` (or `std/color`) gives hue, and a function that turns a hue into a colour of a given lightness
+
+## 501. Colours made from a picture arrive on a worker, so a start with a new picture shows the colours of the last start for a few frames
+Kind: awkward · Weight: medium · Ticket: #396 · Issue: none
+
+`material.load_picture` calls back when the read is done. The kept colours (`wallpaper-colors.json`) make a restart instant, but the first start with a picture shows the soft colours until the read lands (three `insp wait` in the probe). There is no way to say "the start waits for this value" without a `derived` value, which cannot call `load_picture` (E0510).
+
+    -- as it is
+    the start flashes the last kept theme, then the colours of the picture
+    -- as it should be
+    a source that a program can wait for at start, or a `load_picture` that can run in a `let` of the start (as `from_picture` does for a `derived`)
+
+## 502. One motion for all colour glides (400 ms) cannot match the 600 ms of the picture, so the colours and the picture change in the same moment only to the frame
+Kind: awkward · Weight: low · Ticket: #396 · Issue: none
+
+The picture fades or sweeps over `theme.wallpaper_fade_time` (600 ms, as the order asks). The colours glide with `theme.motions.colour` (400 ms, the look's). Both start at the same frame, but they end 200 ms apart. A per-change motion for the colours would need a second `~` on every colour, which the look does not have.
+
+    -- as it is
+    `colour` is one motion for every colour of the shell
+    -- as it should be
+    a colour glide that takes the duration of the caller (`color ~ Ease(d)` where `d` is a parameter of the `derived` colour), or a named motion for a whole look change
+
+## 503. A test that clicks a settings row by its index breaks when a row is added before it
+Kind: awkward · Weight: medium · Ticket: #396 · Issue: none
+
+Adding the family "from the wallpaper" to the themes page moved "for other programs" from row 8 to row 9. `tests/themes-palette.sh` and `tests/themes-niri.sh` click `#settings-rows-8`, and `tests/themes-mode.sh` counts six Downs to reach the mode row: all three needed an edit that has nothing to do with the feature. The rows have ids (`theme.files`, `theme.mode`), but the click uses the row index.
+
+    -- as it is
+    `insp click node=#settings-rows-N`, the index of the row
+    -- as it should be
+    the rows are clicked by their `id` (`#theme.files`), which is what the page gives them
+
+## 504. The fake clock moves while `insp wait` runs frames, so a test cannot read the picture between two steps of a fade
+Kind: awkward · Weight: low · Ticket: #396 · Issue: none
+
+A `settle` after a change runs the fade to its end: after `insp wait` the old picture is already gone, and a count of pictures "during the fade" needs `clock.advance` first. The test `tests/wallpaper-colours.sh` checks the end state for this reason. A way to read a frame without running time (`insp wait clock=false`, or a step that advances the clock by a known amount) would let a test check the moment a change starts.
+
+    -- as it is
+    `insp wait` runs the motions to their end
+    -- as it should be
+    `insp wait` that does not move the clock, or an `insp wait` with a limit
+
+## 505. The theming guide sends a reader to `examples/bar/wallpaper` and to `docs/guides/settings.md`
+Kind: docs · Weight: low · Ticket: #396 · Issue: none
+
+The guide "theming" says that `examples/bar/wallpaper` changes the wallpaper and its colours together, and that the settings of the bar are in `docs/guides/settings.md`. Both are outside the documentation of the binary: I did not open them (rules), so the change of picture and colours was built from the guide text and `styles` ("Images", "Schemes from a picture") only.
+
+    -- as it is
+    the guide refers to a file of the examples and a doc of the repository
+    -- as it should be
+    the guide shows the pattern itself (`material.load_picture` with a number for each choice, as the code in this order does)
+
+## 506. The sweep of a change starts from the middle of the monitor, because a picture change has no place of the click
+Kind: missing · Weight: low · Ticket: #396 · Issue: none
+
+The order asks for a sweep from the place of the click. A `Shader` reads `input.pointer` only in its own box, and the wallpaper's choice comes from a settings page or a call, where no pointer place of the monitor is known. The sweep is from the centre (`theme.sizes.wallpaper_soft` is its soft edge, 240 px).
+
+    -- as it is
+    the sweep's origin is the centre of the monitor
+    -- as it should be
+    a call or a choice that carries the place of the click, or a `pointer` of the surface that the shell keeps for the last click
+
+A trap found on the way: a picture that is read already (the grid of the page shows it) calls `on_load` before the first frame of a new element, and "the first value never animates", so `opacity = if ready then 1.0 else 0.0 end ~ Ease(...)` with `ready` set in `on_load`, the way of the `styles` guide, jumps. The shell sets `ready` one moment later (`theme.next_moment`, `tests/wallpaper-grid-transition.sh`). The guide should say so, or show `starting`.
+
+## 507. A shader effect has a `state` of its own in the inspector, so a test that counts `"state":"ready"` counts the effect as a picture
+Kind: awkward · Weight: low · Ticket: #396 · Issue: none
+
+The sweep is an effect (`effect = Shader(reveal, ...)`) and the inspector gives it `"state":"ready"`. The helper `ready_count` of `tests/wallpaper-background.sh` counted every `"state":"ready"` in the surface, so it counted the effect: the helper now counts only `Image` states.
+
+    -- as it is
+    `state` appears on an image and on an effect with the same key and value
+    -- as it should be
+    the effect's state has a name of its own, or the inspector names the node that has it
+
+## 508. A colour file that cannot be written is only printed, so the page does not say it
+Kind: missing · Weight: low · Ticket: #396 · Issue: none
+
+The colours of the picture are kept in `prompt/wallpaper-colors.json` of the state folder. A write that fails prints "the colours are not kept" on stderr, and the themes page says nothing. The page has `themes.problem` for the theme file, but not for this write.
+
+    -- as it is
+    a failed write of the colours is printed only
+    -- as it should be
+    the page shows it in the line of the theme, as it does for the theme file
+
+## 509. A picture that is changed in place keeps the colours of its first read
+Kind: missing · Weight: low · Ticket: #396 · Issue: none
+
+`Image` reads a file again when it is written. The colours come from `load_picture` once per choice, so a picture that is overwritten in place keeps the colours of the old file until the next choice. Nothing in the shell watches the file for the colours (the directory watch of `Image` is not reachable from a `load_picture`).
+
+    -- as it is
+    the picture is read again, the colours are not
+    -- as it should be
+    the colours follow the file, or the page says that they were made from an earlier version of the picture

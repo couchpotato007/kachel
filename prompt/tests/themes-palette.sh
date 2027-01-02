@@ -20,7 +20,7 @@ settings_start
 settings_call settings open themes >/dev/null 2>&1; insp wait >/dev/null
 W=$(settings_window)
 # The files of the palette and of niri are behind the row "files" of the page: its row is the ninth (six families, mode, accent).
-insp click surface="$W" node=#settings-rows-8 >/dev/null; insp wait >/dev/null
+insp click surface="$W" node=#settings-rows-9 >/dev/null; insp wait >/dev/null
 
 settings_call theme palette "$PAL/good.json" >/dev/null 2>&1; insp wait >/dev/null
 expect_in "the palette file is read: its ground is in use" "$(colors)" '"ground":"#101820ff"'
