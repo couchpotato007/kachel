@@ -349,17 +349,28 @@ end
 --- The list of the items, with its cursor: one row for each item that shows.
 component TrayList()
   let wait = enter_wait()
-  Column {
-    width = px(float(theme.sizes.list_width) - 2.0 * float(theme.sizes.frame_pad)),
-    parts.List {
-      id = "tray-list", items = list_rows(), chosen = -1, focus = list_focus, managed = true,
-      on_choose = fn(i) match array.get(tray.shown(), i)
-        Some(item) => press_item(item)
-        None => ()
-      end end,
-      width = px(float(theme.sizes.list_width) - 2.0 * float(theme.sizes.frame_pad)), wait = wait,
+  Scroll {
+    id = "tray-list-scroll",
+    width = px(inner_list_w()),
+    height = px(list_content_h()),
+    bar_width = 4px,
+    Column {
+      width = px(inner_list_w()),
+      parts.List {
+        id = "tray-list", items = list_rows(), chosen = -1, focus = list_focus, managed = true,
+        on_choose = fn(i) match array.get(tray.shown(), i)
+          Some(item) => press_item(item)
+          None => ()
+        end end,
+        width = px(inner_list_w()), wait = wait,
+      },
     },
   }
+end
+
+--- The width of the rows of the list: the panel less its padding on both sides.
+fn inner_list_w(): float
+  float(theme.sizes.tray_list_w) - 2.0 * float(theme.sizes.frame_pad)
 end
 
 --- The width of the rows of the menu: the panel less its padding on both sides.
@@ -383,7 +394,8 @@ component Mark({mark})
 end
 
 --- One row of the menu: a separator is a line, any other row has its mark, its icon, its label and, for a submenu, an arrow.
-component MenuRow({e, line, wait})
+--- `focus` is the row that has the cursor: the scroll of the rows moves it into view.
+component MenuRow({e, line, wait, focus})
   match e.kind
     sni.Separator => Line { n = line, wait = wait, body = Box {
       width = menu_w(), height = theme.sizes.tray_sep, justify = Center, align = Center,
@@ -391,6 +403,7 @@ component MenuRow({e, line, wait})
     } }
     _ => Line { n = line, wait = wait, body = Row {
       id = if e.id == -1 then "tray-menu-back" else "tray-menu-{e.id}" end,
+      in_view = focus,
       width = menu_w(),
       height = theme.sizes.tray_row,
       align = Center,
@@ -419,33 +432,48 @@ fn is_submenu(e: sni.Entry): bool
   end
 end
 
---- The rows of the menu, with the cursor pill that glides to the row that has it.
+--- Whether the row `e` is the one that has the cursor.
+fn menu_has_focus(e: sni.Entry): bool
+  match menu_cursor()
+    Some(c) => c.id == e.id
+    None => false
+  end
+end
+
+--- The rows of the menu, with the cursor pill that glides to the row that has it. The rows are in a scroll as high as the
+--- rows that the panel shows; the pill is in the scroll too, and the row with the cursor is kept in view.
 component TrayMenu()
   let wait = enter_wait()
-  Box {
+  Scroll {
+    id = "tray-menu-rows",
     width = menu_w(),
+    height = px(menu_content_h()),
+    bar_width = 4px,
     Box {
-      id = "tray-menu-cursor",
-      place = TopLeft,
       width = menu_w(),
-      height = px(float(theme.sizes.tray_row) - 2.0 * float(theme.sizes.cursor_inset)),
-      radius = theme.sizes.row_radius,
-      translate_y = px(menu_cursor_top() + float(theme.sizes.cursor_inset)) ~ theme.motions.cursor,
-      opacity = if menu_has_cursor() then 1.0 else 0.0 end ~ theme.motions.colour,
-      paint = [Fill(theme.colors.raised)] ~ theme.motions.colour,
-    },
-    Column {
-      width = menu_w(),
-      for (i, e) in array.enumerate(menu_rows()) key e.id do
-        MenuRow { e = e, line = i, wait = wait },
-      end,
+      Box {
+        id = "tray-menu-cursor",
+        place = TopLeft,
+        width = menu_w(),
+        height = px(float(theme.sizes.tray_row) - 2.0 * float(theme.sizes.cursor_inset)),
+        radius = theme.sizes.row_radius,
+        translate_y = px(menu_cursor_top() + float(theme.sizes.cursor_inset)) ~ theme.motions.cursor,
+        opacity = if menu_has_cursor() then 1.0 else 0.0 end ~ theme.motions.colour,
+        paint = [Fill(theme.colors.raised)] ~ theme.motions.colour,
+      },
+      Column {
+        width = menu_w(),
+        for (i, e) in array.enumerate(menu_rows()) key e.id do
+          MenuRow { e = e, line = i, wait = wait, focus = menu_has_focus(e) },
+        end,
+      },
     },
   }
 end
 
 --- The list of the items on the bar: its rows, and its height from their number.
 derived tray_entry: Entry = {
-  name = "tray", title = "tray", width = theme.sizes.list_width, height = list_height(),
+  name = "tray", title = "tray", width = theme.sizes.tray_list_w, height = list_height(),
   status = [
     {keysym = "Up Down", does = "move"},
     {keysym = "Enter", does = "activate"},
@@ -466,9 +494,14 @@ derived tray_entry: Entry = {
   lines = tray.count(),
 }
 
+--- The height of the rows of the list, and the most of them that the panel shows before its rows scroll.
+fn list_content_h(): float
+  min(float(tray.count()) * float(theme.sizes.row), float(theme.sizes.tray_list_h))
+end
+
 --- The height of the list: its rows, the gap and the status line, in the frame's padding.
 fn list_height(): Length
-  px(2.0 * float(theme.sizes.frame_pad) + float(tray.count()) * float(theme.sizes.row) + float(theme.sizes.frame_gap) + float(theme.sizes.tray_status))
+  px(2.0 * float(theme.sizes.frame_pad) + list_content_h() + float(theme.sizes.frame_gap) + float(theme.sizes.tray_status))
 end
 
 --- The menu of one item: its rows, and its height from them, up to the most that it shows.

@@ -142,10 +142,12 @@ fn density_of(sz: theme.Sizes, k: float): theme.Sizes
     float_gap = scale(sz.float_gap, k), float_edge = scale(sz.float_edge, k), float_from = scale(sz.float_from, k),
     rise_from = scale(sz.rise_from, k), settings_gutter = scale(sz.settings_gutter, k),
     tray_row = scale(sz.tray_row, k), tray_sep = scale(sz.tray_sep, k), tray_menu_h = scale(sz.tray_menu_h, k),
+    tray_list_h = scale(sz.tray_list_h, k),
     clip_pad = scale(sz.clip_pad, k),
     media_gap = scale(sz.media_gap, k), media_panel_h = around(sz.media_panel_h, 160px, k),
     control_w = beside(sz.control_w, sz.frame_pad, k), calendar_w = beside(sz.calendar_w, sz.frame_pad, k),
     media_panel_w = beside(sz.media_panel_w, sz.frame_pad, k), tray_menu_w = beside(sz.tray_menu_w, sz.frame_pad, k),
+    tray_list_w = beside(sz.tray_list_w, sz.frame_pad, k),
     control_h = around(sz.control_h, 54px, k), calendar_h = around(sz.calendar_h, 46px, k), cal_row = scale(sz.cal_row, k),
   }
 end

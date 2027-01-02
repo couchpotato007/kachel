@@ -110,7 +110,7 @@ end
 --- The volume of the default output, one step up or down, or its mute.
 fn sound_step(up: bool): Result[(), string]
   match audio.output()
-    Some(d) => audio.set_volume(d.id, if up then d.volume + step else d.volume - step end)
+    Some(d) => audio.set_volume(d.id, volume_level(d.volume, step, up))
     None => Err("there is no output")
   end
 end

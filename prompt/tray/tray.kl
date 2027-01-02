@@ -127,6 +127,7 @@ end
 --- The tooltip card of an item: its title and the lines of its text, under the icon.
 component Tip({item})
   Column {
+    id = "tray-tip",
     paint = [
       Shadow({y = theme.sizes.shadow_y, blur = theme.sizes.shadow_blur, color = theme.colors.shadow}),
       Fill(theme.colors.ground),
@@ -137,10 +138,19 @@ component Tip({item})
     gap = 2px,
     max_width = theme.sizes.tray_tip_w,
     theme.face(Column {
+      grow = 1,
+      shrink = 1,
+      min_width = 0px,
       gap = 2px,
-      Text { text = if item.tooltip_title != "" then item.tooltip_title else label(item) end, weight = theme.title_weight },
-      for line in str.lines(item.tooltip_text) key line do
-        Text { text = line, color = theme.colors.dim, size = theme.sizes.note_size },
+      align = Stretch,
+      Row {
+        Text { id = "tray-tip-text", text = if item.tooltip_title != "" then item.tooltip_title else label(item) end,
+          weight = theme.title_weight, min_width = 0px, shrink = 1, grow = 1 },
+      },
+      for (i, line) in array.enumerate(str.lines(item.tooltip_text)) key i do
+        Row {
+          Text { id = "tray-tip-line-{i}", text = line, color = theme.colors.dim, size = theme.sizes.note_size, min_width = 0px, shrink = 1, grow = 1 },
+        },
       end,
     }),
   }

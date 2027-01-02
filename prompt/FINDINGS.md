@@ -1793,3 +1793,55 @@ message does not say that the check must start at the project root.
     kachel check themes   -- error[E0207]: unknown package `theme` (looked for the package in `themes/theme`)
     -- as it should be
     the message says the check must start at the project root, or the folder of a package is resolved as its own root
+
+## 190. A text in a column is not cut with an ellipsis, and the guide does not say what gives it its width
+Kind: docs · Weight: low · Ticket: none · Issue: none
+
+The styles guide says a line is cut when its box is narrower, and that the box is the width the element gets from its `width`,
+its `max_width` or a `Row`. A `Text` in a `Column` that sits in a `Row` of the face of a panel got no width from the `Column`:
+the text ran on at its full width (991 px in a 308 px card), although it had `shrink = 1` and `min_width = 0px`. It worked
+once the `Column` had `grow = 1`, `shrink = 1`, `min_width = 0px`, and the line had a `Row` of its own around it.
+
+    -- as it is
+    Column { Text { text = long, min_width = 0px, shrink = 1 } }   -- 991 px in a 308 px card, no ellipsis
+    -- as it should be
+    the guide says that a Column gives its texts its width, or that a Text in a Column needs a Row, as in the Row case
+
+## 191. The tree gives the box of a node that a scroll moved only in the JSON, and its id is in two places
+Kind: tooling · Weight: medium · Ticket: none · Issue: none
+
+`kachel inspect tree` gives the layout box of each node, and a child of a `Scroll` that has moved is at its layout place in
+that text; the box where it is painted is in the JSON as `painted`, and only for the nodes that differ from the layout. The
+`Scroll` itself has its id at the node, while the other nodes have it in `props`. A test that reads the text tree for a row of a
+scrolled list takes the wrong place, and it passed or failed by chance. The helper `node_box` of `tests/lib.sh` reads the JSON.
+
+    -- as it is
+    kachel inspect tree surface=panel-1        -- row 13 at y 430, the Scroll at y 14 with offset 188: painted at 242
+    -- as it should be
+    the text tree gives the painted box of a node when it is not its layout box, as the JSON does
+
+## 192. A line of keys wider than its panel is cut with no ellipsis, and a panel's width is fixed
+Kind: bug · Weight: high · Ticket: none · Issue: none
+
+The line of keys of the tray list has five keys, 382 px wide at the normal size. The list was 280 px wide (252 px of inner
+width), so "Esc close" ran past the frame and was not drawn: the status row does not shrink and has no ellipsis, and a panel
+has one fixed width for all its content, so no list of keys can be made to fit. The fix was a wider panel (420 px, see
+`theme`) and a scroll for the rows; nothing in Kachel says how wide a line of keys is before it is laid out.
+
+    -- as it is
+    status of 5 keys: Row 382 px in a Column of 252 px; "Esc close" at x 277, cut by the frame
+    -- as it should be
+    a line of keys that does not fit wraps or is cut with an ellipsis, and a panel can size to its content (or a status
+    line can say its width to the entry)
+
+## 193. The title of a panel at its bottom edge is cut in half, in every panel
+Kind: bug · Weight: medium · Ticket: none · Issue: none
+
+`parts.Title { edge = Bottom }` of `panels/stage.kl` hangs on the bottom line of the frame, so its lower half lies outside the
+frame box and is cut. It shows in the calendar, the tray list and the tray menu alike; the screenshots of the tray list show
+"tray" and the calendar "calendar" cut at the foot.
+
+    -- as it is
+    the title "calendar" at the bottom edge of the frame: its top half is drawn, the rest is cut
+    -- as it should be
+    the title sits in the line of the frame, or the frame leaves room for it under the line of keys
