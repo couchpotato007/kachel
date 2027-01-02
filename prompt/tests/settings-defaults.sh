@@ -25,10 +25,11 @@ settings_call settings open look >/dev/null 2>&1
 insp wait >/dev/null
 W=$(settings_window)
 expect_text "the defaults file gives the corners" "$W" "12 px"
-expect_text "the note says the preset is changed from soft" "$W" "changed from soft"
+expect_text "the preset row says own: the defaults are not a preset" "$W" "own"
 expect_eq "nothing of the user is in the file" "$([ -e "$FILE_DIR/settings.json" ] && echo yes || echo no)" "no"
 
 insp key surface="$W" key=Return >/dev/null; insp wait >/dev/null
+insp key surface="$W" key=Down >/dev/null; insp wait >/dev/null
 insp key surface="$W" key=Down >/dev/null; insp wait >/dev/null
 insp key surface="$W" key=Right >/dev/null; insp wait >/dev/null
 expect_text "the user sets the corners to 14" "$W" "14 px"

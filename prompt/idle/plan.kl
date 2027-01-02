@@ -1,6 +1,6 @@
 --- The settings of the idle stages: the times on mains and on battery, kept in the file `idle` of the shell's configuration
 --- directory. The file holds only the times that differ from the defaults. The page of the settings shows the rows that
---- `rows` gives and changes them through `step` and `reset`; the shell reads `plan_now`.
+--- `rows` gives and changes them through `set` and `reset`; the shell reads `plan_now`.
 
 import "kachel/brightness"
 import "kachel/settings" as store
@@ -22,14 +22,14 @@ pub type Row = {id: string, source: string, stage: string, label: string, words:
 
 --- The eight rows, mains first, in the order of the stages.
 pub let rows: [Row] = [
-  {id = "power.mains.dim", source = "mains", stage = "dim", label = "mains: dim", words = "screen brightness dark dimming on mains ac power"},
-  {id = "power.mains.lock", source = "mains", stage = "lock", label = "mains: lock", words = "lock session password on mains ac power"},
-  {id = "power.mains.screens", source = "mains", stage = "screens", label = "mains: screens off", words = "monitors displays off black on mains ac power"},
-  {id = "power.mains.suspend", source = "mains", stage = "suspend", label = "mains: suspend", words = "sleep suspend on mains ac power"},
-  {id = "power.battery.dim", source = "battery", stage = "dim", label = "battery: dim", words = "screen brightness dark dimming on battery"},
-  {id = "power.battery.lock", source = "battery", stage = "lock", label = "battery: lock", words = "lock session password on battery"},
-  {id = "power.battery.screens", source = "battery", stage = "screens", label = "battery: screens off", words = "monitors displays off black on battery"},
-  {id = "power.battery.suspend", source = "battery", stage = "suspend", label = "battery: suspend", words = "sleep suspend on battery"},
+  {id = "power.mains.dim", source = "mains", stage = "dim", label = "dim", words = "screen brightness dark dimming on mains ac power"},
+  {id = "power.mains.lock", source = "mains", stage = "lock", label = "lock", words = "lock session password on mains ac power"},
+  {id = "power.mains.screens", source = "mains", stage = "screens", label = "screens off", words = "monitors displays off black on mains ac power"},
+  {id = "power.mains.suspend", source = "mains", stage = "suspend", label = "suspend", words = "sleep suspend on mains ac power"},
+  {id = "power.battery.dim", source = "battery", stage = "dim", label = "dim", words = "screen brightness dark dimming on battery"},
+  {id = "power.battery.lock", source = "battery", stage = "lock", label = "lock", words = "lock session password on battery"},
+  {id = "power.battery.screens", source = "battery", stage = "screens", label = "screens off", words = "monitors displays off black on battery"},
+  {id = "power.battery.suspend", source = "battery", stage = "suspend", label = "suspend", words = "sleep suspend on battery"},
 ]
 
 --- The row with this id, or None.
@@ -84,11 +84,20 @@ fn change(r: Row, m: int)
   end
 end
 
---- Moves the time of a row one choice up (`by` 1) or down (`by` -1). Left and Right of the page call it.
-pub fn step(id: string, by: int)
+--- Sets the time of a row, in minutes: the page's choice of a time calls it. A write that the file refuses keeps the file as
+--- it is; the page says why.
+pub fn set(id: string, m: int)
   match row_of(id)
-    Some(r) => change(r, neighbour(time_in(plan_now, r.source, r.stage), by))
+    Some(r) => change(r, m)
     None => ()
+  end
+end
+
+--- The time of a row in minutes, 0 for "never"; 0 too for an id that is no row.
+pub fn minutes(id: string): int
+  match row_of(id)
+    Some(r) => time_in(plan_now, r.source, r.stage)
+    None => 0
   end
 end
 

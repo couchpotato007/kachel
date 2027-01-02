@@ -67,6 +67,7 @@ settings_call settings open look >/dev/null 2>&1; insp wait >/dev/null
 W=$(settings_window)
 insp key surface="$W" key=Return >/dev/null; insp wait >/dev/null
 insp key surface="$W" key=Down >/dev/null; insp wait >/dev/null
+insp key surface="$W" key=Down >/dev/null; insp wait >/dev/null
 insp key surface="$W" key=Right >/dev/null; insp wait >/dev/null
 expect_eq "the settings file is written by a change in the window" "$([ -f "$XDG_CONFIG_HOME/kachel/settings.json" ] && echo yes || echo no)" "yes"
 expect_eq "the colour file for niri is in the state folder" "$([ -f "$XDG_STATE_HOME/prompt/niri-colors.kdl" ] && echo yes || echo no)" "yes"

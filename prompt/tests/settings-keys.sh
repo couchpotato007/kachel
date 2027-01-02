@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The settings window by the keyboard alone: Enter goes into the settings of a page, Up and Down move the focus, Left and Right
-# change a value, Tab moves between the pages and the settings, Escape goes back and then closes. A change is written to the
+# change a switch or a level (a choice opens its list, see settings-dropdown), Tab moves between the pages and the settings, Escape goes back and then closes. A change is written to the
 # file of the user at once.
 source "$(dirname "$0")/lib.sh"
 
@@ -13,6 +13,7 @@ key() { insp key surface="$W" key="$1" >/dev/null; insp wait >/dev/null; }
 
 key Return
 key Down
+key Down
 key Right
 expect_text "Right raises the corners by two" "$W" "18 px"
 expect_eq "the change is written to the file of the user" "$(grep -cE '"corners": ?18' "$XDG_CONFIG_HOME/kachel/settings.json")" "1"
@@ -22,9 +23,12 @@ key Left
 expect_text "Left lowers the corners" "$W" "14 px"
 
 key Tab
-for _ in 1 2 3 4 5 6 7 8; do key Down; done
-expect_text "Tab goes to the pages, and Down moves to the about page" "$W" "move, also k and j"
+for _ in 1 2 3 4 5 6 7 8 9; do key Down; done
+expect_text "Tab goes to the pages, and Down moves to the about page" "$W" "keys"
 key Tab
+key Down
+key Return
+expect_text "the keys of the window are behind the row of the about page" "$W" "move between the settings, also k and j"
 key Escape
 expect_text "Escape goes back from the settings to the pages" "$W" "about"
 key Escape
@@ -34,6 +38,7 @@ settings_call settings open look >/dev/null 2>&1
 insp wait >/dev/null
 W=$(settings_window)
 key Return
+key Down
 key Down
 key r
 expect_text "r takes the value of the user away" "$W" "16 px"

@@ -25,13 +25,13 @@ pub derived sound_page: Page = {
   name = "sound",
   title = "sound",
   own_rows = true,
-  settings = [
-    {id = "sound.programs", label = "programs", words = "volume mute output program stream playing", note = "", changed = false, dots = []},
-    {id = "sound.cards", label = "cards and profiles", words = "card profile codec headset analog", note = "", changed = false, dots = []},
-    {id = "sound.ports", label = "ports", words = "port jack headphones plug output", note = "", changed = false, dots = []},
-    {id = "sound.balance", label = "balance", words = "balance left right channel", note = "", changed = false, dots = []},
-  ],
-  below = fn() Sound {} end,
+  sections = [{title = "", settings = [
+    {id = "sound.programs", label = "programs", words = "volume mute output program stream playing", note = "", changed = false, controls = [], reset = fn() end, press = fn() end},
+    {id = "sound.cards", label = "cards and profiles", words = "card profile codec headset analog", note = "", changed = false, controls = [], reset = fn() end, press = fn() end},
+    {id = "sound.ports", label = "ports", words = "port jack headphones plug output", note = "", changed = false, controls = [], reset = fn() end, press = fn() end},
+    {id = "sound.balance", label = "balance", words = "balance left right channel", note = "", changed = false, controls = [], reset = fn() end, press = fn() end},
+  ]}],
+  below = fn() Box { margin_left = parts.label_inset(), Sound {} } end,
 }
 
 --- The streams that play: a recording stream or one that listens to an output is not a program's sound.

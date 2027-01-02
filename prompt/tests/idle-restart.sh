@@ -13,9 +13,12 @@ settings_call settings open power >/dev/null 2>&1
 insp wait >/dev/null
 W=$(settings_window)
 insp key surface="$W" key=Return >/dev/null
-insp key surface="$W" key=Right >/dev/null
+insp key surface="$W" key=Return >/dev/null
 insp wait >/dev/null
-expect_in "the changed time is shown" "$(insp find surface="$W" id=settings-rows-0-note)" "10 min"
+P=$(insp --json tree | grep -oE '"popup-[0-9]+"' | head -1 | tr -d '"')
+insp key surface="$P" key=Down >/dev/null; insp wait >/dev/null
+insp key surface="$P" key=Return >/dev/null; insp wait >/dev/null
+expect_in "the changed time is shown" "$(insp find surface="$W" type=Text)" "10 min"
 stop_shell
 
 python3 - "$FAKE_LOG" "$SETTINGS" <<'PY'
@@ -38,7 +41,7 @@ start_shell "$ROOT" --fake niri="$FAKES/niri-one.json" --fake time="$FAKES/clock
 settings_call settings open power >/dev/null 2>&1
 insp wait >/dev/null
 W=$(settings_window)
-expect_in "after a restart the time is still 10 min" "$(insp find surface="$W" id=settings-rows-0-note)" "10 min"
+expect_in "after a restart the time is still 10 min" "$(insp find surface="$W" type=Text)" "10 min"
 stop_shell
 
 finish "the times of the idle stages survive a restart"

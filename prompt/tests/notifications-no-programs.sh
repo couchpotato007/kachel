@@ -8,9 +8,9 @@ settings_call settings open notifications >/dev/null; settle
 w=$(settings_window)
 
 expect_text "the page says there are no programs yet" "$w" "no programs yet"
-above=$(bounds_of "$w" notifications-none | awk '{print $2}')
-modes=$(bounds_of "$w" notifications-modes | awk '{print $2}')
-expect_eq "the line stands above the explanation of the modes" \
-  "$(awk -v a="$above" -v b="$modes" 'BEGIN { print (a != "" && b != "" && a < b) ? "yes" : "no" }')" "yes"
+title=$(bounds_of "$w" settings-title | awk '{print $2}')
+none=$(bounds_of "$w" notifications-none | awk '{print $2}')
+expect_eq "the line stands below the title of the page" \
+  "$(awk -v a="$title" -v b="$none" 'BEGIN { print (a != "" && b != "" && a < b) ? "yes" : "no" }')" "yes"
 
 finish "the notifications page with no programs yet"

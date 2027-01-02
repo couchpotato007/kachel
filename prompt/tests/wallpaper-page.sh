@@ -15,6 +15,14 @@ start_shell "$ROOT" --fake niri="$FAKES/niri-two.json" --fake time="$FAKES/clock
 settings_call settings open wallpaper >/dev/null 2>&1
 insp wait >/dev/null
 W=$(settings_window)
+# choose MOVE: Enter opens the dropdown of the row in focus, the key MOVE (Down or Up) moves its cursor and Enter chooses.
+choose() {
+  insp key surface="$W" key=Return >/dev/null; insp wait >/dev/null
+  local P
+  P=$(insp --json tree | grep -oE '"popup-[0-9]+"' | head -1 | tr -d '"')
+  insp key surface="$P" key="$1" >/dev/null; insp wait >/dev/null
+  insp key surface="$P" key=Return >/dev/null; insp wait >/dev/null
+}
 insp key surface="$W" key=Tab >/dev/null; insp wait >/dev/null  # the rows have the keys, not the pages
 expect_text "the page is the wallpaper page" "$W" "wallpaper"
 expect_text "the fit row says fill" "$W" "fill"
@@ -38,16 +46,16 @@ expect_eq "the picture of the first monitor is the chosen one" "$(image_of backg
 insp key surface="$W" key=Escape >/dev/null; insp wait >/dev/null
 insp key surface="$W" key=Up >/dev/null; insp wait >/dev/null
 insp key surface="$W" key=Up >/dev/null; insp wait >/dev/null
-insp key surface="$W" key=Right >/dev/null; insp wait >/dev/null
-expect_text "Escape goes back to the rows, and Right on the fit row turns it to fit" "$W" "fit"
+choose Down
+expect_text "Escape goes back to the rows, and the dropdown of the fit row turns it to fit" "$W" "fit"
 expect_in "the fit is kept in the file" "$(cat "$WALLPAPER")" '"fit": "fit"'
-insp key surface="$W" key=Left >/dev/null; insp wait >/dev/null
-expect_text "Left turns it back to fill" "$W" "fill"
+choose Up
+expect_text "the dropdown turns it back to fill" "$W" "fill"
 
 # The scope: Down to the row, Right goes to the first monitor, and the picture row says what it shows for it.
 insp key surface="$W" key=Down >/dev/null; insp wait >/dev/null
-insp key surface="$W" key=Right >/dev/null; insp wait >/dev/null
-expect_text "the scope turns to the first monitor" "$W" "DP-1"
+choose Down
+expect_text "the dropdown of the monitors turns the scope to the first monitor" "$W" "DP-1"
 
 # A search: Enter on the picture row, then `/`, the text, and Enter chooses the first match for the scope (DP-1).
 insp key surface="$W" key=Down >/dev/null; insp wait >/dev/null

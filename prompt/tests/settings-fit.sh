@@ -27,4 +27,26 @@ fit_pages bluetooth
 start_shell "$ROOT" --fake niri="$FAKES/niri-one.json" --fake time="$FAKES/clock.json" --fake dbus="$FAKES/notifications.json"
 fit_pages notifications
 
+# The open list of the presets at the smallest window, in each density: every name of the list is in its popup, and none is cut.
+# A popup may leave the window; the list itself must not scroll or cut a name.
+density_fit() {
+  local d=$1 P n
+  mkdir -p "$TMP/config/kachel"
+  printf '{"look": {"density": "%s"}}' "$d" > "$TMP/config/kachel/settings.json"
+  settings_start
+  settings_call settings open look >/dev/null 2>&1; insp wait >/dev/null
+  W=$(settings_window)
+  insp window surface="$W" action=resize width=560 height=340 >/dev/null; settle
+  insp key surface="$W" key=Return >/dev/null; insp wait >/dev/null
+  insp key surface="$W" key=Return >/dev/null; insp wait >/dev/null; settle
+  P=$(insp --json tree | grep -oE '"popup-[0-9]+"' | head -1 | tr -d '"')
+  expect_eq "$d: the list of the presets opens at the smallest size" "$([ -n "$P" ] && echo yes)" "yes"
+  for n in soft sharp float glass tube; do
+    expect_in "$d: the list shows $n" "$(insp --json tree surface="$P")" "\"text\":\"$n\""
+  done
+  expect_eq "$d: no name of the list is cut" "$(insp --json tree surface="$P" | grep -o '"ellipsis":true' | wc -l | tr -d ' ')" "0"
+  stop_shell
+}
+for d in compact normal roomy; do density_fit "$d"; done
+
 finish "every page of the settings fits its window"

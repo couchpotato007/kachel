@@ -15,6 +15,8 @@ expect_in "the focus ring is in it" "$(cat "$FILE" 2>/dev/null)" "focus-ring"
 
 settings_call settings open themes >/dev/null 2>&1; insp wait >/dev/null
 W=$(settings_window)
+# The files of the palette and of niri are behind the row "files" of the page: its row is the ninth (six families, mode, accent).
+insp click surface="$W" node=#settings-rows-8 >/dev/null; insp wait >/dev/null
 # The line is broken into several texts on the page, so they are joined to read it.
 expect_eq "the page shows the whole line for the configuration" "$(joined_texts "$W" theme-niri-line)" "include \"$FILE\""
 # The line is inside the window: no node of the page reaches past its right edge.

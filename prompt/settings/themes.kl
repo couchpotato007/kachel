@@ -1,6 +1,6 @@
---- The themes page: one row for each family, with eight dots of its colors, then the mode, the accent (its 16 colors as dots) and
---- the palette file. Under them: the field of the palette file, the reason when it is broken, and the color file for niri with
---- the line that the niri configuration needs. The choice and the colors are `themes.kl`; this page only shows and steps them.
+--- The themes page: a row for each family with eight dots of its colours (a click or Enter takes it), then the mode and the
+--- accent (its 16 colours as dots). The palette file and the colour file for niri are behind a row "for other programs" that
+--- opens. The choice and the colours are `themes.kl`; this page only shows and sets them.
 
 import "std/array"
 import "std/option"
@@ -9,35 +9,48 @@ import "parts"
 import "theme"
 import "themes"
 
---- The rows of the page: a family row for each family, the mode, the accent and the palette file.
+--- Whether the files of the palette and of niri are open, behind their row.
+pub state more_files = false
+
+--- The rows of the page: the families, the mode and the accent, and the row that opens the files.
 pub derived themes_page: Page = {
   name = "themes",
   title = "themes",
   own_rows = false,
-  settings = array.concat(array.map(array.enumerate(theme.families), fn(p) family_row(p) end), [
-    {
-      id = "theme.mode", label = "mode", words = "light dark day night",
-      note = mode_note(), changed = not themes.choice.dark, dots = [],
-    },
-    {
-      id = "theme.accent", label = "accent", words = "colour slot highlight accent",
-      note = "color{themes.accent_slot}", changed = option.is_some(themes.choice.accent),
-      dots = theme.slots(themes.in_theme.palette),
-    },
-    {
-      id = "theme.palette", label = "palette file", words = "json colors file import own",
-      note = match themes.choice.palette
-        Some(path) => if path == "" then "none" else short(path) end
-        None => if themes.palette_path == "" then "none" else "default: {short(themes.palette_path)}" end
-      end,
-      changed = option.is_some(themes.choice.palette), dots = [],
-    },
-  ]),
-  below = fn() ThemeBelow {} end,
+  sections = [
+    {title = "theme", settings = array.concat(array.map(array.enumerate(theme.families), fn(p) family_row(p) end), [
+      {
+        id = "theme.mode", label = "mode", words = "light dark day night",
+        note = "", changed = not themes.choice.dark,
+        controls = [Choice({
+          options = [{name = "dark", note = ""}, {name = "light", note = if theme.has_mode(themes.choice.name, false) then "" else "keeps its dark colours" end}],
+          chosen = if themes.choice.dark then 0 else 1 end, none = "dark",
+          pick = fn(i) mode_set(i) end,
+        })],
+        reset = fn() mode_set(0) end, press = fn() end,
+      },
+      {
+        id = "theme.accent", label = "accent", words = "colour slot highlight accent",
+        note = "slot {themes.accent_slot}", changed = option.is_some(themes.choice.accent),
+        controls = [Colors({colors = theme.slots(themes.in_theme.palette), chosen = themes.accent_slot, pick = fn(j) accent_set(j) end})],
+        reset = fn() store_result(themes.take_accent()) end, press = fn() end,
+      },
+    ])},
+    {title = "files", settings = [
+      {
+        id = "theme.files", label = "for other programs", words = "palette file niri include colours json",
+        note = "", changed = false,
+        controls = [Press({words = if more_files then "close" else "open" end, run = fn() more_files = not more_files end})],
+        reset = fn() more_files = false end, press = fn() more_files = not more_files end,
+      },
+    ]},
+  ],
+  below = fn() Box { margin_left = parts.label_inset(), Below {} } end,
 }
 
 --- A family as a row: its name, its eight dots (the background, colors 1 to 6 and the text) in the mode of the choice. The family
 --- in use says so in its note, and has the accent dot when it is not the default one; a family with no light record says so.
+--- A click on the row, or on a dot, takes the family.
 fn family_row(p: (int, string)): Setting
   let (i, name) = p
   let t = theme.of(name, themes.choice.dark).palette
@@ -45,40 +58,56 @@ fn family_row(p: (int, string)): Setting
     id = "theme.family.{i}", label = name, words = "theme colors family {name}",
     note = if themes.choice.name == name and themes.palette_path == "" then "in use" else if theme.has_mode(name, false) then "" else "dark only" end end,
     changed = themes.choice.name == name and name != themes.choice_default.name,
-    dots = [t.background, t.color1, t.color2, t.color3, t.color4, t.color5, t.color6, t.foreground],
+    controls = [Colors({colors = [t.background, t.color1, t.color2, t.color3, t.color4, t.color5, t.color6, t.foreground], chosen = -1, pick = fn(j) family_set(name) end})],
+    reset = fn() family_set(themes.choice_default.name) end,
+    press = fn() family_set(name) end,
   }
 end
 
---- The note of the mode row: the mode in use, and "dark kept" when light is chosen for a family that has no light record.
-fn mode_note(): string
-  if themes.choice.dark then "dark"
-  else if theme.has_mode(themes.choice.name, false) then "light"
-  else "dark kept"
-  end
+--- Sets the family of the theme; a refusal of the store keeps the values in use.
+fn family_set(name: string)
+  store_result(themes.set_theme(name))
+end
+
+--- Sets the mode from the place of the choice: 0 is dark, 1 light.
+fn mode_set(i: int)
+  store_result(themes.set_mode(if i == 0 then "dark" else "light" end))
+end
+
+--- Sets the accent slot from a dot.
+fn accent_set(j: int)
+  store_result(themes.set_accent(j))
+end
+
+--- The answer of a write that the page does not show itself: the store keeps the values in use when it refuses one.
+fn store_result(r: Result[(), string])
+  match r
+    Ok(_) => ()
+    Err(_) => ()
   end
 end
 
---- A path that is too long for the note column of a row: its end, with an ellipsis in front; the field below has the whole path.
-fn short(path: string): string
-  if str.len(path) <= 12 then path else "…{str.slice(path, str.len(path) - 11, str.len(path))}" end
+--- Under the page: the note of a theme that has no light version (it is in view, not behind the files), then the files.
+component Below()
+  Column {
+    if not themes.choice.dark and not theme.has_mode(themes.choice.name, false) then
+      Text {
+        id = "theme-no-light", text = "{themes.choice.name} has no light version: it keeps its dark colors",
+        color = theme.colors.dim, size = theme.sizes.note_size, max_width = theme.sizes.settings_pane,
+      }
+    end,
+    FilesRow {},
+  }
 end
 
---- The line of the configuration in runs of 24 characters: the row breaks it between the runs, so it is read whole even where a
---- folder's name is wider than the column, and a run is never wider than the column.
-fn niri_pieces(line: string): [string]
-  let cs = str.chars(line)
-  var out: [string] = []
-  var k = 0
-  while k < len(cs) do
-    out = array.concat(out, [str.join(array.take(array.drop(cs, k), 24), "")])
-    k += 24
-  end
-  out
+--- The files under the page, while their row is open: a component, so that it is drawn again when the row opens.
+component FilesRow()
+  if more_files then ThemeFiles {} else Column {} end
 end
 
---- The part of the page under its rows: the field of the palette file, the reason of a broken palette file, the color file
---- for niri and the line for its configuration.
-component ThemeBelow()
+--- The files of the palette and of niri, behind their row: the field of the palette file, the reason when it is broken, the
+--- colour file for niri with the line that the niri configuration needs.
+component ThemeFiles()
   Column {
     id = "theme-below",
     gap = theme.sizes.frame_gap,
@@ -97,12 +126,6 @@ component ThemeBelow()
       Text {
         id = "theme-palette-problem", text = themes.palette_problem, color = theme.colors.dim, size = theme.sizes.note_size,
         max_width = theme.sizes.settings_pane,
-      }
-    end,
-    if not themes.choice.dark and not theme.has_mode(themes.choice.name, false) then
-      Text {
-        id = "theme-no-light", text = "{themes.choice.name} has no light version: it keeps its dark colors",
-        color = theme.colors.dim, size = theme.sizes.note_size, max_width = theme.sizes.settings_pane,
       }
     end,
     Text { id = "theme-niri", text = "niri: add this line to the configuration", color = theme.colors.text, weight = theme.title_weight },
@@ -124,10 +147,20 @@ end
 --- The palette field: the path is set, and an empty path takes the palette file away. A refusal of the store stays on the
 --- page's own line (`themes.problem`).
 fn palette_submitted(path: string)
-  match themes.set_palette(path)
-    Ok(_) => ()
-    Err(_) => ()
+  store_result(themes.set_palette(path))
+end
+
+--- The line of the configuration in runs of 24 characters: the row breaks it between the runs, so it is read whole even where a
+--- folder's name is wider than the column, and a run is never wider than the column.
+fn niri_pieces(line: string): [string]
+  let cs = str.chars(line)
+  var out: [string] = []
+  var k = 0
+  while k < len(cs) do
+    out = array.concat(out, [str.join(array.take(array.drop(cs, k), 24), "")])
+    k += 24
   end
+  out
 end
 
 test "the line of the configuration is broken into runs of 24 characters, which join to the whole line"

@@ -42,7 +42,7 @@ end
 fn setting_of(p: arrange.Placed): Setting
   {
     id = "bar.{p.name}", label = title_of(p.name), words = "bar modules {group_title(p.group)}",
-    note = arrange.missing(p.name), changed = p.group != home_of(p.name), dots = [],
+    note = arrange.missing(p.name), changed = p.group != home_of(p.name), controls = [], reset = fn() arrange.reset() end, press = fn() end,
   }
 end
 
@@ -50,7 +50,7 @@ end
 fn edge_setting(): Setting
   {
     id = "bar.position", label = "position", words = "edge top bottom bar at",
-    note = arrange.position, changed = arrange.position != "top", dots = [],
+    note = arrange.position, changed = arrange.position != "top", controls = [], reset = fn() arrange.reset() end, press = fn() end,
   }
 end
 
@@ -58,7 +58,7 @@ end
 fn hide_setting(): Setting
   {
     id = "bar.hide", label = "hide itself", words = "hide slide out away pointer auto",
-    note = if arrange.hiding then "on" else "off" end, changed = arrange.hiding, dots = [],
+    note = if arrange.hiding then "on" else "off" end, changed = arrange.hiding, controls = [], reset = fn() arrange.reset() end, press = fn() end,
   }
 end
 
@@ -67,7 +67,7 @@ pub derived bar_page: Page = {
   name = "bar",
   title = "bar",
   own_rows = true,
-  settings = array.concat([edge_setting(), hide_setting()], array.map(arrange.layout, fn(p) setting_of(p) end)),
+  sections = [{title = "", settings = array.concat([edge_setting(), hide_setting()], array.map(arrange.layout, fn(p) setting_of(p) end))}],
   below = fn() Arrange {} end,
 }
 
@@ -122,8 +122,20 @@ fn toggle_module()
 end
 
 --- The keys of the arrangement: Space turns the focused row (the edge, the hiding, or a module out or in), Shift with Up and
---- Down moves a module, and Shift with Left and Right sends it to the next group. It answers whether it took the key.
+--- Down moves a module, and Shift with Left and Right sends it to the next group. Left and Right set the edge and the hiding of
+--- the rows before the modules. It answers whether it took the key.
 pub fn arrange_key(name: string, shift: bool): bool
+  if focus < head and not shift and (name == "Left" or name == "Right") then
+    step_row(focused_id(), if name == "Left" then -1 else 1 end)
+    true
+  else
+    arrange_module_key(name, shift)
+  end
+end
+
+--- The keys of the modules, below the edge and the hiding: Space takes the focused module out or in; Shift with the arrows
+--- moves it. Space on the rows before the modules turns them.
+fn arrange_module_key(name: string, shift: bool): bool
   if name == "space" then
     if focus < head then toggle_row(focused_id()) else toggle_module() end
     true
@@ -262,7 +274,7 @@ component Arrange()
         id = "bar-group-{g}",
         align = Stretch,
         on_hover = fn(h) hover_group(g, h) end,
-        Text { id = "bar-heading-{g}", text = group_title(g), color = if drops_into(g) then theme.colors.accent else theme.colors.dim end, size = theme.sizes.note_size, margin_top = theme.sizes.row_gap },
+        Text { id = "bar-heading-{g}", text = group_title(g), color = if drops_into(g) then theme.colors.accent else theme.colors.dim end, size = theme.sizes.note_size, margin_top = theme.sizes.row_gap, margin_left = parts.label_inset() },
         if len(array.filter(arrange.layout, fn(p) p.group == g end)) == 0 then
           Drop { g = g },
         end,

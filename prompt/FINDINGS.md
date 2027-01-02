@@ -3837,3 +3837,102 @@ is read when the component is made, and that a `derived` value follows what it r
     let levels = if reads then audio.spectrum(bands, 30) else array.repeat(0.0, bands) end
     -- as it should be
     derived levels = if reads then audio.spectrum(bands, 30) else array.repeat(0.0, bands) end
+## 360. `kachel fmt --check` without a path stops at once with E0024, and the message does not say a path is needed
+Kind: tooling · Weight: low · Ticket: #422 · Issue: none
+
+The usage line shows `<PATH>` in the help, but the error names no argument and no example. Passing `.` works.
+
+    -- as it is
+    E0024: missing argument
+    -- as it should be
+    E0024 names `<PATH>` and shows `kachel fmt --check .`.
+
+## 361. A type annotation on a component prop is a parse error at the colon, and the error does not say that props take none
+Kind: awkward · Weight: medium · Ticket: #422 · Issue: none
+
+`Dropdown({id: string, entries: [Entry]})` gives E0101 "expected }, found :". The props are untyped and their types come from the use in the body, but the error does not say so, so the annotation is read as a syntax mistake.
+
+    -- as it is
+    E0101: expected }, found :
+    -- as it should be
+    The error says that a component's props take no type, and names the form without the annotation.
+
+## 362. An open `Popup` gets a new surface id when its content changes size, so a held `popup-N` stops being found
+Kind: awkward · Weight: medium · Ticket: #422 · Issue: none
+
+Typing into the filter of a dropdown made the list's surface `popup-2` while the test held `popup-1`: the next key and `find` reported "no open surface popup-1". The surfaces guide says each popup is named `popup-N`, counted from 1 per run, and does not say that a change of size gives it a new name.
+
+    -- as it is
+    E0025: no open surface `popup-1`
+    -- as it should be
+    The guide says a popup keeps its surface while it is open, or says that a resize replaces the surface and how a test finds the new one.
+
+## 363. The inspector's `key` takes a name as a string, and a digit is read as a number
+Kind: tooling · Weight: low · Ticket: #422 · Issue: none
+
+`insp key key=8` fails with "`key` must be a string". The keysym names for digits are not in the inspector's text, and `insp type` on a popup closed the popup in the run that was checked.
+
+    -- as it is
+    E0025: `key` must be a string
+    -- as it should be
+    The inspector's text says how to send a digit (a quoted name or `type`), and `type` keeps a popup open.
+
+## 364. Bounds come back as floats such as `708.0`, so shell arithmetic on them fails and the click goes to nowhere
+Kind: docs · Weight: low · Ticket: #422 · Issue: none
+
+`bounds_of` prints `x y w h` as floats. `$((x + 7))` stops with "x must be a number" and the command runs with an empty coordinate, which the inspector then passes on as no click. The test passed for the wrong reason until the value was printed.
+
+    -- as it is
+    E0025: `x` must be a number
+    -- as it should be
+    The inspector's `pointer` and `click` take floats, or the guide says the bounds are floats and gives an awk example.
+
+## 365. A press on a slider track without a move is a pick, and a level changes only when the pointer moves
+Kind: awkward · Weight: medium · Ticket: #422 · Issue: none
+
+`Slider` sets its value in `on_drag`, and a plain `click` is the `on_pick` of the track. A level that wants a click to set it cannot read the place of the press: `on_pick()` has no position. The test needed a down, a move of 8 px and an up to set the value.
+
+    -- as it is
+    a click on the track of `Slider` does nothing; a press with a move sets it
+    -- as it should be
+    `on_pick` gets the position of the press, or the guide says a click does not set a slider and shows the drag.
+
+## 366. A row inside a `Box` in a stretched column kept its content width: the writer missed that a Box aligns its child at `Start`
+Kind: docs · Weight: low · Ticket: #422 · Issue: none
+
+`Column { align = Stretch, Box { in_view = ..., Row {...} } }` left the rows at their content width, so the right edges differed by up to 50 px. The styles guide says a `Column` and a `Box` start their children with `Start` by default (its axis section), which I read as a column rule and not as a rule for a box inside a column. `Column { in_view = ..., align = Stretch, row }` fixed it.
+
+    -- as it is
+    rows of different width in a stretched column
+    -- as it should be
+    The writer reads the axis default of a Box; this is a finding about my reading, not a gap in Kachel.
+
+## 367. `state.get path=PACKAGE` prints the first state as text and the whole package only as JSON
+Kind: docs · Weight: low · Ticket: #422 · Issue: none
+
+The text form answers `state module_palette = ""`, which looks like one state was asked for. Only `--json` lists every state of the package, as I found when the test failed.
+
+    -- as it is
+    state module_palette = ""
+    -- as it should be
+    The text form lists the states of the package, or the inspector text says that `--json` gives all of them.
+
+## 368. A `below` closure that reads a state is not drawn again when the state changes
+Kind: bug · Weight: medium · Ticket: #422 · Issue: none
+
+`below = fn() if open then Keys {} else Column {} end end` did not show the keys after their row opened, while a component that reads the same state (`component KeysRow()`) did. I did not find in the guides what a closure in a page field is re-read on, so the finding is the observed behaviour.
+
+    -- as it is
+    the keys stay hidden after their row opens
+    -- as it should be
+    A closure that reads a state is drawn again when the state changes, or the guide says it is not.
+
+## 369. A name in one package that another package also uses gave E0204 (cyclic initialisation) at the use, not at the two declarations
+Kind: awkward · Weight: medium · Ticket: #422 · Issue: none
+
+`rows` in `settings.kl` and `rows` in `sound.kl` (a package that imports settings) gave E0204 "cyclic initialisation of `rows`" at the use of the name, not at the two declarations. The rename to `page_rows` removed it. The error does not say that the two names are different declarations that collide.
+
+    -- as it is
+    E0204: cyclic initialisation of `rows`
+    -- as it should be
+    E0204 names both declarations and the import that makes the cycle.

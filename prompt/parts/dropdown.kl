@@ -1,0 +1,164 @@
+--- A dropdown: a value that opens the list of its entries under it, to choose one of them. The caller draws the value (the
+--- `trigger`), and keeps the state of the open list: one list is open at a time, so the caller names the one that is open.
+--- The list is a popup of its own, on the surface of its window: a ground with a line of 1 px and a soft shadow, the rows of
+--- a `List` (a cursor pill that glides, a dot on the entry in use, a dim note at the right). It grows out of the value and
+--- leaves without a bounce. Keys of the list: Up and Down move the cursor, Home and End go to the ends, Enter and Space
+--- choose, and Escape or a press outside close it. More than `rows` entries: a field at the top of the list filters them by
+--- typing (`std/fuzzy`), at once after opening. The entries are `{name, note}`; `width` is the least width of the list, and the
+--- list is at most `sizes.dropdown_w` wide, with long names cut by an ellipsis.
+
+import "std/array"
+import "std/fuzzy"
+import "std/str"
+import "theme"
+
+--- One entry: its name, and the dim note at its right.
+pub type Entry = {name: string, note: string}
+
+--- The most entries the list shows at once; the rest scroll, and the cursor stays in view.
+pub let rows = 8
+
+--- The advance of a character of the list's font at its size, in pixels: a monospace font exactly, a proportional one roughly.
+pub let char_px = 8.0
+
+--- The entries that the list shows for a query, as their places in `entries`, in the order of the list: every entry when the
+--- query is empty, else the ones that match it, best first (`std/fuzzy`).
+pub fn shown_of(entries: [Entry], query: string): [int]
+  if query == "" then
+    all_places(entries)
+  else
+    array.map(fuzzy.search(indexed(entries), query, fn(r)[r.name, r.note] end), fn(m) m.item.at end)
+  end
+end
+
+--- The places of all entries, in order.
+fn all_places(entries: [Entry]): [int]
+  var out: [int] = []
+  for i in range(0, len(entries)) do
+    out = append(out, i)
+  end
+  out
+end
+
+--- An entry with its place, as the search takes it.
+type Indexed = {at: int, name: string, note: string}
+
+fn indexed(entries: [Entry]): [Indexed]
+  var out: [Indexed] = []
+  for i in range(0, len(entries)) do
+    out = append(out, {at = i, name = entries[i].name, note = entries[i].note})
+  end
+  out
+end
+
+--- Where the entry at place `at` of `entries` is in the list `shown`, or -1 when the list does not show it.
+pub fn position_of(shown: [int], at: int): int
+  match array.index_of(shown, at)
+    Some(i) => i
+    None => -1
+  end
+end
+
+--- The trigger and the open list of a dropdown. `id` names the dropdown for `find`, its list `{id}-list` and its rows
+--- `{id}-list-rows-{i}`. `entries` are the choices, `chosen` the place of the entry in use (-1 for none); `open` says whether the
+--- list is open, `on_open()` is told a press on the trigger and `on_close()` the end of the list, with `on_pick(place)` the
+--- entry that was chosen (the list closes after it). `trigger` is the element that shows the value: the caller draws it.
+pub component Dropdown({id, entries, chosen, open, trigger, width = 0px,
+  on_open = fn() end, on_pick = fn(i) end, on_close = fn() end})
+  Box {
+    id = id,
+    on_click = fn() if open then on_close() else on_open() end end,
+    trigger,
+    if open then
+      DropList { id = "{id}-list", entries = entries, chosen = chosen, width = width, on_pick = on_pick, on_close = on_close }
+    end,
+  }
+end
+
+--- The list of a dropdown that is open: a popup under its trigger, right-aligned with it. Its cursor starts on the entry in use.
+--- The width of the column of the names: the longest name in characters at `char_px`, with a gap of 6 px to the notes (the note
+--- follows after the row's gap, so a gap of 16 px or more stands between the longest name and the column of notes). It is at
+--- most 60 % of the width of the list, so a longer name is cut with an ellipsis.
+fn name_column(entries: [Entry]): Length
+  let longest = array.fold(entries, 0, fn(m, e) if len(str.chars(e.name)) > m then len(str.chars(e.name)) else m end end)
+  let wanted = float(longest) * char_px + 6.0
+  let cap = float(theme.sizes.dropdown_w) * 0.6
+  px(if wanted > cap then cap else wanted end)
+end
+
+component DropList({id, entries, chosen, width, on_pick, on_close})
+  state query = ""
+  state cursor = if chosen < 0 then 0 else chosen end
+  derived shown: [int] = shown_of(entries, query)
+  derived items = array.map(shown, fn(at) {name = entries[at].name, note = entries[at].note} end)
+  derived name_w: Length = name_column(entries)
+  Popup {
+    id = id, placement = Below, align = End, offset = theme.sizes.float_gap,
+    on_dismiss = fn() on_close() end,
+    on_key = fn(k) list_key(k.name, shown, cursor, fn(i) cursor = i end, on_pick) end,
+    starting = { opacity = 0.0 ~ theme.motions.float_fade },
+    exiting = { opacity = 0.0 ~ theme.motions.panel_close },
+    theme.face(Box {
+      min_width = width, max_width = theme.sizes.dropdown_w,
+      padding = theme.sizes.frame_pad,
+      radius = theme.sizes.frame_radius,
+      paint = [
+        Shadow({y = theme.sizes.shadow_y, blur = theme.sizes.shadow_blur, color = theme.colors.shadow}),
+        Fill(theme.colors.ground),
+        Border(theme.sizes.frame_line, theme.colors.line),
+      ],
+      Column {
+        gap = theme.sizes.frame_gap,
+        align = Stretch,
+        if len(entries) > rows then
+          Field {
+            id = "{id}-filter", text = query, placeholder = "filter", prompt = "/",
+            width = px(float(theme.sizes.dropdown_w) - 2.0 * float(theme.sizes.frame_pad)),
+            on_change = fn(t) do query = t cursor = 0 end end, autofocus = true,
+          }
+        end,
+        if len(shown) == 0 then
+          Text { id = "{id}-none", text = "no match", color = theme.colors.dim, size = theme.sizes.note_size }
+        else
+          Scroll {
+            id = "{id}-scroll", max_height = px(float(rows) * float(theme.sizes.row)), bar_width = 4px,
+            Column {
+              id = "{id}-column", min_width = width, max_width = theme.sizes.dropdown_w, align = Stretch,
+              List {
+                id = "{id}-list-rows", items = items, chosen = position_of(shown, chosen), focus = cursor,
+                on_choose = fn(i) on_pick(shown[i]) end, managed = true, width = width, name_w = name_w,
+              },
+            },
+          }
+        end,
+      },
+    }),
+  }
+end
+
+--- The keys of the list: the cursor moves over the shown entries (`set_cursor` keeps its place), Enter or Space chooses the one
+--- under it. Another key is not the list's, so that Escape reaches the popup, which closes.
+fn list_key(name: string, shown: [int], cursor: int, set_cursor: fn(int) -> (), on_pick: fn(int) -> ()): bool
+  match next_choice(name, cursor, len(shown))
+    Some(i) => do set_cursor(i) true end
+    None => if (name == "Return" or name == "space" or name == "KP_Enter") and len(shown) > 0 then do on_pick(shown[cursor]) true end else false end
+  end
+end
+
+test "every entry is shown, in order, when the filter is empty"
+  let es = [{name = "soft", note = ""}, {name = "sharp", note = ""}, {name = "tube", note = ""}]
+  assert(shown_of(es, "") == [0, 1, 2])
+  assert(shown_of([], "") == [])
+end
+
+test "a filter shows the entries whose name matches, by their places, and no other"
+  let es = [{name = "Cascadia Mono", note = ""}, {name = "DejaVu Sans", note = ""}, {name = "Noto Sans", note = ""}]
+  let found = shown_of(es, "sans")
+  assert(len(found) == 2 and array.contains(found, 1) and array.contains(found, 2))
+  assert(shown_of(es, "zzz") == [])
+end
+
+test "the list finds the place of the entry in use in what it shows, or -1"
+  assert(position_of([0, 2, 5], 2) == 1)
+  assert(position_of([0, 2, 5], 3) == -1)
+end
