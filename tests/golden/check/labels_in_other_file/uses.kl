@@ -1,7 +1,7 @@
 import "kachel/shell"
 
 -- Each label is in `declared.kl`, which is longer than this file.
-fn calls()
+fn wrong_calls()
   add("x", 1)
   inferred("s")
 end
