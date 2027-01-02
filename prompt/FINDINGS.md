@@ -4739,3 +4739,106 @@ Kind: missing · Weight: low · Ticket: #385 · Issue: none
 The guide says the power key needs niri's `disable-power-key-handling`, and that without it niri suspends before a bind runs. A
 shell cannot write niri's configuration, so the power key of the page is words: "set by niri". The order allowed this ("say so").
 Not a defect of Kachel; noted so that the user can add the two lines of the guide if they want a choice.
+
+## 510. Imports of a package resolve from the project root: `kachel test PACKAGE` alone does not find `theme`
+Kind: docs · Weight: low · Ticket: #397 · Issue: none
+
+A new package that imports `theme` (as `themes/` does) fails with `unknown package theme, looked for the package in programs/theme`
+when only its folder is tested (`kachel test programs`). `kachel test .` from the project root runs it. Neither the guide of the
+packages nor the error says that the project root is where the imports are found.
+
+    -- as it is
+    kachel test programs   -- error[E0207]: unknown package `theme`
+    -- as it should be
+    The guide says that imports are found from the project root, and that a package is tested from there (kachel test .).
+
+## 511. A state that an answer of a process changes reaches the page at the next frame, and `wait` does not wait for it
+Kind: awkward · Weight: medium · Ticket: #397 · Issue: none
+
+`proc.spawn` calls its callback when the process exits. The callback changed a `state` (a map of problems) and the page shows the
+new row note only after a frame. A test that did `insp wait` and a short sleep saw the state changed (`state.get`) but not the text
+on the page; the text came with the next frame. A test has to ask in a loop (`insp wait` inside each try), it cannot settle once.
+
+    -- as it should be
+    The settings guide says that a state changed by a callback is drawn at once, or that `insp wait` waits for the pending callbacks.
+
+## 512. A long note of a setting row takes the room of its label: the label is cut to one pixel
+Kind: bug · Weight: medium · Ticket: #397 · Issue: none
+
+The row "light or dark" with the note "gsettings: not found" showed its label with bounds `w = 1` and an ellipsis. The label has no
+minimum width, and the note and the controls take the row. The row of the page is a shared component (`settings/controls.kl`,
+`SettingRow`). I moved my reason out of the note to a block under the page, so the row keeps its label; the note itself stays
+unbounded.
+
+    -- as it is
+    a row: label (grow, shrink) + note + controls; a long note leaves the label 1 px wide
+    -- as it should be
+    the label keeps a share of the row (min_width), or the note wraps or is limited by max_width
+
+## 514. `else if` is not Kachel: the parser says "expected `end`, found `fn`" at the next function
+Kind: misleading · Weight: low · Ticket: #397 · Issue: none
+
+`if a then b else if c then d else e end` is not accepted; the error is at the next line, a `fn`, and says nothing of `else if`. The
+form that works is `else if ... end end` (the nested `if` as an expression, as `settings/themes.kl` does). The guide of the language
+could name the form, and the diagnostic could say "`else if` is not a form of Kachel: nest an `if`".
+
+    -- as it is
+    programs/x.kl:114:1: error[E0101]: expected `end`, found `fn`
+    -- as it should be
+    error[E0101]: `else if` is not a form of Kachel, nest an `if` in the `else`
+
+## 515. The text of a program that does not run has no "OS error" form: the guide and the message differ
+Kind: docs · Weight: low · Ticket: #397 · Issue: none
+
+`std/proc` says that a missing program gives `proc: NAME: OS error`. The text that the run gives is
+`proc: gsettings: No such file or directory (os error 2)`. I matched the words "No such file" in the shell, which the guide does not
+name. The guide should give the real text, or the error should carry the name of the program in a fixed place.
+
+    -- as it is (guide)  proc: NAME: OS error
+    -- as it is (run)    proc: gsettings: No such file or directory (os error 2)
+
+## 516. A text broken into runs of 24 characters breaks words in the middle
+Kind: awkward · Weight: low · Ticket: #397 · Issue: none
+
+The include lines and the paths of the colour files are broken into runs of 24 characters (`line_pieces` in `settings/themes.kl`,
+written for the niri line). A long path therefore reads `sp` / `ace`, and `spa` / `ce`. The page has no way to break a text at the
+spaces of a path, and a path has none. A row that wraps at the characters of the word, or a break at "/" and at spaces, would read
+better. The niri line already had this form; it is kept as it was.
+
+    -- as it is
+    include "/tmp/.../state with a sp
+    ace/prompt/niri-colors.kdl"
+    -- as it should be
+    a wrap that breaks after "/" and at spaces, and mid-word only when a piece is longer than the column
+
+## 517. kitty has no `--debug-config`: a config is checked only through its own loader, and the guide names neither
+Kind: missing · Weight: low · Ticket: #397 · Issue: none
+
+A check of a kitty config without a window is not named in the docs of the project. The installed kitty has no `--debug-config`
+(`Unknown flag`). Its own Python loads a file with `kitty +runpy` and `kitty.config.load_config(PATH)`, which reads the `include`
+of the file and gives the colours (checked here for the colour 1 and the ground). ghostty has `+validate-config`, which
+reports a bad value and exits 1. foot, alacritty and GTK are not installed here, so their files were not checked by their
+programs.
+
+    -- as it should be
+    A check of each program's file, without a window, is in the guide of the themes or of the services (the commands above).
+
+## 518. A test that needs a program to be missing from the PATH builds a folder of links to every other program
+Kind: tooling · Weight: low · Ticket: #397 · Issue: none
+
+`gsettings` is installed on the test machine; the test for a missing one has to run with a PATH that lacks it. The test links every
+program of the PATH except that one into a folder of its own (`tests/programs-gsettings-missing.sh`). `tests/lib.sh` has no helper for
+it, and each such test would repeat the loop. A `without_program NAME` helper in `tests/lib.sh` would fit.
+
+    -- as it should be
+    tests/lib.sh: without_program NAME   -- a folder of links to every program of the PATH but NAME, for the PATH of the run
+
+## 519. A settings row has an id that `find` does not report: its controls have the ids that tests can find
+Kind: docs · Weight: low · Ticket: #397 · Issue: none
+
+`kachel inspect find id=theme.program.foot` finds no node, while the row is there. The row is found by its number (`#settings-rows-N`),
+and its controls by their ids (`theme.program.foot-switch`, `theme.program.foot-1-press`). The row id is only the id of the setting
+in the page's data. The settings guide (or the test helpers) should say which ids a test can find.
+
+    -- as it should be
+    The settings guide says: a row is clicked by `#settings-rows-N`; a control is found by its own id.

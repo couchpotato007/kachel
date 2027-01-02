@@ -1,0 +1,209 @@
+--- The colour files of the programs, and the light or dark mode for them. `rules.kl` says what the files hold and how a program
+--- includes one. A program that is on has its file written in the state directory of the shell when the colours change, whole and
+--- at once; a program that is off has none written, and its file stays as it is. The mode goes to gsettings when the switch of the
+--- light or dark mode is on and the mode changes. The switches are kept in their own file of the user, `programs/settings.json`,
+--- through `kachel/settings`; the page is `settings/themes.kl`.
+
+import "kachel/settings" as store
+import "kachel/shell"
+import "std/array"
+import "std/fs"
+import "std/map"
+import "std/proc"
+import "std/str"
+import "theme"
+import "themes"
+
+--- Whether each program is on: one switch for each of `names`.
+pub type Switches = {niri: bool, foot: bool, kitty: bool, ghostty: bool, alacritty: bool, gtk: bool, gsettings: bool}
+
+--- The first start: niri is on, as its colour file has always been written; the other programs are off until the user turns them on.
+pub let switches_default: Switches = {niri = true, foot = false, kitty = false, ghostty = false, alacritty = false, gtk = false, gsettings = false}
+
+let plan = {file = store.file("programs"), defaults = switches_default, check = fn(s: Switches) Ok(()) end}
+
+--- The switches in use now. A broken file keeps the last good one.
+pub derived choice: Switches = store.current(plan)
+
+--- The switch of the program `name` in `s`.
+fn switch_of(s: Switches, name: string): bool
+  match name
+    "niri" => s.niri
+    "foot" => s.foot
+    "kitty" => s.kitty
+    "ghostty" => s.ghostty
+    "alacritty" => s.alacritty
+    "gtk" => s.gtk
+    "gsettings" => s.gsettings
+    _ => false
+  end
+end
+
+--- `s` with the switch of the program `name` set to `on`.
+fn with_switch(s: Switches, name: string, on: bool): Switches
+  match name
+    "niri" => {s with niri = on}
+    "foot" => {s with foot = on}
+    "kitty" => {s with kitty = on}
+    "ghostty" => {s with ghostty = on}
+    "alacritty" => {s with alacritty = on}
+    "gtk" => {s with gtk = on}
+    "gsettings" => {s with gsettings = on}
+    _ => s
+  end
+end
+
+--- Whether the program `name` is on now.
+pub fn is_on(name: string): bool
+  switch_of(choice, name)
+end
+
+--- Whether the program `name` is on when the user has set nothing.
+pub fn default_on(name: string): bool
+  switch_of(switches_default, name)
+end
+
+--- The programs that are on and have a file of their colours, in the order of the page.
+pub fn files_on(): [string]
+  array.filter(names, fn(n) n != "gsettings" and is_on(n) end)
+end
+
+--- The state directory of the colour files: beside the colour file for niri, as it has always been.
+let dir = "{fs.state_dir()}/prompt"
+
+--- A colour file of a program: its name, the file, and the text it holds now.
+pub type ColourFile = {name: string, path: string, text: string}
+
+fn colour_file(name: string, text: string): ColourFile
+  { name = name, path = "{dir}/{file_name(name)}", text = text }
+end
+
+--- The colour files, made from the palette and the colours in use.
+fn texts(p: theme.Palette, c: theme.Colors): [ColourFile]
+  [
+    colour_file("niri", niri_text(c)),
+    colour_file("foot", foot_text(p, c)),
+    colour_file("kitty", kitty_text(p, c)),
+    colour_file("ghostty", ghostty_text(p, c)),
+    colour_file("alacritty", alacritty_text(p, c)),
+    colour_file("gtk", gtk_text(c)),
+  ]
+end
+
+derived colour_files: [ColourFile] = texts(themes.in_theme.palette, themes.colors)
+
+--- The line that includes the colour file of the program `name`, as the configuration of that program needs it.
+pub fn line_of(name: string): string
+  include_line(name, "{dir}/{file_name(name)}")
+end
+
+--- Where the configuration of the program `name` is, as the page names it.
+pub fn where_of(name: string): string
+  where_text(name, fs.config_dir())
+end
+
+--- What is wrong with a program: a file that is not written, a copy that failed, a gsettings that failed, in words. Keyed by the
+--- name of the program; a program without one has no entry.
+state problems: Map[string, string] = map.new()
+
+--- The problems with the program that has each, in the order they came: the page shows them under its rows.
+pub fn problem_list(): [(string, string)]
+  map.entries(problems)
+end
+
+fn set_problem(name: string, text: string)
+  problems = map.insert(problems, name, text)
+end
+
+fn clear_problem(name: string)
+  problems = map.remove(problems, name)
+end
+
+--- The text that each file holds on disk, as last written; a program that is off has none.
+state written: Map[string, string] = map.new()
+
+--- Writes the file of `f`, and notes it as written: a write that fails is noted, and is written again at the next change.
+fn write_file(f: ColourFile)
+  written = map.insert(written, f.name, f.text)
+  clear_problem(f.name)
+  fs.write(f.path, f.text, fn(r) wrote(f.name, r) end)
+end
+
+fn wrote(name: string, r: Result[(), string])
+  match r
+    Ok(_) => ()
+    Err(why) => do
+      written = map.remove(written, name)
+      set_problem(name, "not written: {why}")
+    end
+  end
+end
+
+--- Brings the files up to date with the colours and the switches: a program that is on has its file written when its text is not
+--- the one last written, and a program that is off has none written.
+fn sync()
+  for f in colour_files do
+    if is_on(f.name) then
+      if map.get_or(written, f.name, "") != f.text then write_file(f) end
+    else
+      written = map.remove(written, f.name)
+    end
+  end
+end
+
+--- Runs the command that sets the light or dark mode, when its switch is on; its answer is the problem of gsettings.
+fn scheme(dark: bool)
+  if is_on("gsettings") then
+    proc.spawn(scheme_argv(dark), proc.defaults, fn(r) scheme_done(r) end)
+  end
+end
+
+fn scheme_done(r: Result[proc.Output, string])
+  match r
+    Ok(o) => if o.status == 0 then clear_problem("gsettings") else set_problem("gsettings", "gsettings: {first_line(o.stderr)}") end
+    Err(why) => set_problem("gsettings", "gsettings: {reason_of(why)}")
+  end
+end
+
+--- The first line of a text that a program wrote, so that the row shows the reason on one line.
+fn first_line(text: string): string
+  match array.get(str.lines(str.trim(text)), 0)
+    Some(line) => line
+    None => ""
+  end
+end
+
+--- The reason of a program that did not run: a program that is not installed is "not found", the word the user can act on.
+fn reason_of(why: string): string
+  if str.contains(why, "No such file") then "not found" else why end
+end
+
+--- Puts the text on the clipboard for the program `name`: the line that includes its file. A failure is its problem.
+pub fn copy(name: string, text: string)
+  proc.spawn(["wl-copy"], {proc.defaults with stdin = text}, fn(r) copied(name, r) end)
+end
+
+fn copied(name: string, r: Result[proc.Output, string])
+  match r
+    Ok(o) => if o.status == 0 then clear_problem(name) else set_problem(name, "could not copy: {str.trim(o.stderr)}") end
+    Err(why) => set_problem(name, "could not copy: {why}")
+  end
+end
+
+--- Turns the program `name` on or off. Off, its problem goes; on, its file is written (`follow`), or the mode of now is set.
+pub fn set(name: string, on: bool): Result[(), string]
+  if not on then clear_problem(name) end
+  store.change(plan, with_switch(choice, name, on))
+end
+
+--- Starts the programs: reads the switches, writes the files that are on, and follows the colours, the switches and the mode from
+--- now on. Called by `settings.follow`, after the themes.
+pub fn follow()
+  store.start(plan)
+  sync()
+  shell.on_change(fn() themes.in_theme end, fn(t) sync() end)
+  shell.on_change(fn() themes.colors end, fn(c) sync() end)
+  shell.on_change(fn() choice end, fn(c) sync() end)
+  shell.on_change(fn() themes.choice.dark end, fn(d) scheme(d) end)
+  shell.on_change(fn() choice.gsettings end, fn(on) scheme(themes.choice.dark) end)
+end
