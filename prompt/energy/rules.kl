@@ -1,0 +1,174 @@
+--- The rules of the power page: the words of the battery, its time, its details, its charge limit and its devices, and the
+--- choices of the lid. Pure: the state and the wiring are in `energy.kl`, the page is `settings/power.kl`.
+
+import "kachel/power"
+import "theme"
+import "std/array"
+import "std/option"
+import "std/str"
+
+--- The number of `unit`s in `d`, rounded down. A Duration has no number of its own to read: its division by a unit is a
+--- Duration whose text is that count in ms, so the count is read from the text.
+pub fn count_of(d: Duration, unit: Duration): int
+  option.unwrap_or(str.parse_int(str.replace(show(d / unit), "ms", "")), 0)
+end
+
+--- A time in words: "42 min", "1 h 5 min", "2 h", or "under a minute".
+pub fn time_text(d: Duration): string
+  let m = count_of(d, theme.minute)
+  if m < 1 then "under a minute" else
+    if m < 60 then "{m} min" else
+      if m % 60 == 0 then "{m / 60} h" else "{m / 60} h {m % 60} min" end
+    end
+  end
+end
+
+--- The time after the words of a charge: "1 h 5 min to full" while it charges, "3 h left" while it runs down, nothing
+--- when UPower does not know the time.
+fn time_tail(left: Option[Duration], word: string): string
+  match left
+    Some(d) => ", {time_text(d)}{word}"
+    None => ""
+  end
+end
+
+--- The words of the battery: its percent and what it does, with its time left. "84 %, charging, 1 h to full".
+pub fn battery_text(charge: power.Charge, percent: int, left: Option[Duration]): string
+  match charge
+    power.Charging => "{percent} %, charging{time_tail(left, " to full")}"
+    power.Discharging => "{percent} %{time_tail(left, " left")}"
+    power.Full => "{percent} %, full"
+    _ => "{percent} %, waiting"
+  end
+end
+
+--- The details of a battery that UPower knows: its health, its charge cycles and its power in watts, in a line. Empty when
+--- it knows none of them (the row is then left out).
+pub fn details_text(p: power.Pack): string
+  str.join(array.filter([health_text(p.health), cycles_text(p.cycles), watts_text(p.watts)], fn(t) t != "" end), ", ")
+end
+
+fn health_text(h: Option[int]): string
+  match h
+    Some(v) => "health {v} %"
+    None => ""
+  end
+end
+
+fn cycles_text(c: Option[int]): string
+  match c
+    Some(v) => "{v} cycles"
+    None => ""
+  end
+end
+
+--- A rate of energy in watts, with one decimal: "7.4 W", or nothing when UPower does not know it.
+fn watts_text(w: Option[float]): string
+  match w
+    Some(v) => watts_of(v)
+    None => ""
+  end
+end
+
+fn watts_of(v: float): string
+  let tenths = int(v * 10.0 + 0.5)
+  "{tenths / 10}.{tenths % 10} W"
+end
+
+--- The words of a charge limit: the threshold it stops at ("up to 80 %"), else the one it starts at ("from 40 %"), else
+--- nothing.
+pub fn limit_text(l: power.Limit): string
+  match l.stop
+    Some(s) => "up to {s} %"
+    None => match l.start
+      Some(s) => "from {s} %"
+      None => ""
+    end
+  end
+end
+
+--- The words of a device's level: its percent, or "no level" when UPower does not know it.
+pub fn level_text(v: Option[int]): string
+  match v
+    Some(p) => "{p} %"
+    None => "no level"
+  end
+end
+
+--- The kind of a device in one word.
+pub fn kind_text(k: power.PeripheralKind): string
+  match k
+    power.Mouse => "mouse"
+    power.Keyboard => "keyboard"
+    power.Headset => "headset"
+    power.Headphones => "headphones"
+    power.Phone => "phone"
+    power.Tablet => "tablet"
+    power.Controller => "controller"
+    power.Pen => "pen"
+    power.Other => "other device"
+  end
+end
+
+--- What the lid may do when it closes, in the order of the choice. "system" is logind's own rule, and the default.
+pub let lid_names: [string] = ["nothing", "lock", "suspend", "hibernate", "power off", "system"]
+
+--- The check of the lid's choice: a name of `lid_names`, else the reason.
+pub fn check_lid(name: string): Result[(), string]
+  if array.contains(lid_names, name) then
+    Ok(())
+  else
+    Err("power-buttons.lid must be one of {str.join(lid_names, ", ")}, not {name}")
+  end
+end
+
+--- Whether a monitor is the built-in one of a laptop (eDP, LVDS or DSI), by the name niri gives it.
+pub fn built_in(name: string): bool
+  str.starts_with(name, "eDP") or str.starts_with(name, "LVDS") or str.starts_with(name, "DSI")
+end
+
+--- The step of logind that a choice of the lid does, or None for the choices that do not act on their own.
+pub fn step_of(name: string): Option[power.Step]
+  match name
+    "suspend" => Some(power.Suspend)
+    "hibernate" => Some(power.Hibernate)
+    "power off" => Some(power.PowerOff)
+    _ => None
+  end
+end
+
+test "a time is read in words, rounded down to the minute"
+  assert(time_text(theme.hour + theme.hour) == "2 h")
+  assert(time_text(theme.hour + theme.minute) == "1 h 1 min")
+  assert(time_text(theme.minute) == "1 min")
+  assert(time_text(theme.minute - theme.minute) == "under a minute")
+end
+
+test "the words of a battery: its percent, and its time left when it is known"
+  assert(battery_text(power.Discharging, 64, Some(theme.hour)) == "64 %, 1 h left")
+  assert(battery_text(power.Discharging, 64, None) == "64 %")
+  assert(battery_text(power.Charging, 40, Some(theme.hour + theme.minute)) == "40 %, charging, 1 h 1 min to full")
+  assert(battery_text(power.Full, 100, None) == "100 %, full")
+end
+
+test "a charge limit is read as the threshold it stops at, else the one it starts at"
+  assert(limit_text({on = true, start = Some(40), stop = Some(80)}) == "up to 80 %")
+  assert(limit_text({on = false, start = Some(40), stop = None}) == "from 40 %")
+  assert(limit_text({on = false, start = None, stop = None}) == "")
+end
+
+test "the built-in monitor of a laptop is eDP, LVDS or DSI; an external one is not"
+  assert(built_in("eDP-1"))
+  assert(built_in("LVDS-1"))
+  assert(not built_in("DP-2"))
+  assert(not built_in("HDMI-A-1"))
+end
+
+test "the lid takes only the choices it has, and the step of each that acts"
+  assert(check_lid("lock") == Ok(()))
+  assert(check_lid("system") == Ok(()))
+  assert(check_lid("sleep") == Err("power-buttons.lid must be one of nothing, lock, suspend, hibernate, power off, system, not sleep"))
+  assert(option.is_some(step_of("suspend")))
+  assert(option.is_none(step_of("lock")))
+  assert(option.is_none(step_of("system")))
+end

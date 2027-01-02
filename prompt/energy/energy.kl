@@ -1,0 +1,195 @@
+--- The state and the wiring of the power page: the choice of the lid (kept in its own file), the block that logind's handling
+--- of the lid takes while the choice is not "system", the action when the lid closes, the refusals that the page shows in
+--- their row, and the watch of the blockers while the page is open or the idle stages need them. The pure rules are in
+--- `rules.kl`; the page is `settings/power.kl`.
+
+import "idle"
+import "kachel/calls"
+import "kachel/lock"
+import "kachel/niri"
+import "kachel/power"
+import "kachel/settings" as store
+import "kachel/shell"
+import "std/array"
+import "std/option"
+
+--- The choices of the power buttons. Their file is the user's own record, `power-buttons/settings.json`.
+type Buttons = {lid: string}
+
+let buttons_plan = {file = store.file("power-buttons"), defaults = {lid = "system"}, check = fn(b: Buttons) check_lid(b.lid) end}
+
+--- The choice of the lid, as the file says it (or the default).
+pub derived buttons_now: Buttons = store.current(buttons_plan)
+
+--- A refusal of the page, shown in the row it belongs to until the next good answer of that row.
+type Refusal = {item: string, text: string}
+
+pub state refusals: [Refusal] = []
+
+--- Whether the page is open: the watch of the blockers runs while it is.
+state page_shown = false
+
+--- The lid's state as the shell last saw it. A closing is a change from open to closed: `on_change` does not report the value
+--- that it starts with, so the value is read at `start` as well.
+state lid_seen: Option[bool] = None
+
+--- Whether the details of the battery are opened.
+pub state details_open = false
+
+pub fn toggle_details()
+  details_open = not details_open
+end
+
+--- The words of a refusal of the row `item`, or None.
+pub fn refusal_of(item: string): Option[string]
+  match array.find(refusals, fn(r) r.item == item end)
+    Some(r) => Some(r.text)
+    None => None
+  end
+end
+
+fn refuse(item: string, text: string)
+  refusals = array.concat(array.filter(refusals, fn(r) r.item != item end), [{item = item, text = text}])
+end
+
+fn accepted(item: string)
+  refusals = array.filter(refusals, fn(r) r.item != item end)
+end
+
+--- Sets the choice of the lid. The block is then taken or given back at once (see `start`).
+pub fn set_lid(name: string)
+  match store.change(buttons_plan, {buttons_now with lid = name})
+    Ok(_) => accepted("lid")
+    Err(why) => refuse("lid", why)
+  end
+end
+
+--- Switches the charge limit of the battery `id` on or off. UPower's answer is shown in the row of the battery.
+pub fn set_limit(id: string, on: bool)
+  power.set_limit(id, on, fn(r) limit_answer(id, r) end)
+end
+
+fn limit_answer(id: string, r: Result[(), power.Problem])
+  match r
+    Ok(_) => accepted("limit:{id}")
+    Err(p) => refuse("limit:{id}", p.text)
+  end
+end
+
+--- Chooses the power profile `name`.
+pub fn choose_profile(name: string)
+  power.set_profile(name, fn(r) profile_answer(r) end)
+end
+
+fn profile_answer(r: Result[(), power.Problem])
+  match r
+    Ok(_) => accepted("profile")
+    Err(p) => refuse("profile", p.text)
+  end
+end
+
+--- Whether the only monitor on is the built-in one. With an external monitor logind does nothing on closing the lid, and so does
+--- a choice of ours.
+fn only_built_in(): bool
+  len(array.filter(niri.outputs, fn(o) not built_in(o.name) end)) == 0
+end
+
+--- Does the action of the lid's choice when the lid closes. A choice that the machine cannot do is refused in its row. Suspend and
+--- hibernate lock the session first, as the idle stages do, and then ask logind.
+fn lid_action(name: string)
+  if name != "system" and only_built_in() then
+    if name == "lock" then
+      lock.start("lock")
+    else
+      match step_of(name)
+        Some(step) => if power.can(step) then
+          lock.start("lock")
+          power.run(step, fn(r) lid_answer(r) end)
+        else
+          refuse("lid", "the machine cannot {name}")
+        end
+        None => ()
+      end
+    end
+  end
+end
+
+fn lid_answer(r: Result[(), power.Problem])
+  match r
+    Ok(_) => accepted("lid")
+    Err(p) => refuse("lid", p.text)
+  end
+end
+
+--- Holds logind's handling of the lid back from the choice, or gives it back to logind when the choice is "system".
+fn sync_lid(name: string)
+  if name == "system" then
+    power.give_back(power.Lid)
+  else
+    power.take(power.Lid)
+  end
+end
+
+--- A change of the lid's state that logind reports: closing the lid while it was open runs the choice.
+fn lid_changed(closed: Option[bool])
+  if closed == Some(true) and lid_seen == Some(false) then
+    lid_action(buttons_now.lid)
+  end
+  lid_seen = closed
+end
+
+--- The settings tell whether the power page is open: the blockers are asked while it is.
+pub fn show_page(on: bool)
+  page_shown = on
+end
+
+--- The blockers are asked while the page is open, or while the idle stages need them.
+fn wanted_blockers(): bool
+  page_shown or idle.watch_wanted()
+end
+
+--- `kachel call power profile NAME`: chooses the profile, or says in words why it does not.
+fn profile_call(name: string): Result[(), string]
+  let names = power.profiles()
+  if len(names) == 0 then
+    Err("there are no power profiles here")
+  else
+    if array.contains(names, name) then
+      choose_profile(name)
+      Ok(())
+    else
+      Err("there is no profile {name}")
+    end
+  end
+end
+
+--- `kachel call power limit on|off`: switches the charge limit of the first battery that has one. UPower's interface here sets
+--- only on or off, so a threshold is answered in words.
+fn limit_call(mode: string): Result[(), string]
+  match array.find(power.batteries(), fn(b) option.is_some(b.limit) end)
+    None => Err("no battery has a charge limit")
+    Some(b) => match mode
+      "on" => do
+        set_limit(b.id, true)
+        Ok(())
+      end
+      "off" => do
+        set_limit(b.id, false)
+        Ok(())
+      end
+      _ => Err("the limit is only on or off here: use on or off")
+    end
+  end
+end
+
+--- Starts the power page's wiring. Call it in `main`, after `power.start`.
+pub fn start()
+  calls.offer("power", "profile", profile_call)
+  calls.offer("power", "limit", limit_call)
+  store.start(buttons_plan)
+  sync_lid(buttons_now.lid)
+  lid_seen = power.lid_closed()
+  shell.on_change(fn() buttons_now.lid end, fn(name) sync_lid(name) end)
+  shell.on_change(power.lid_closed, fn(closed) lid_changed(closed) end)
+  shell.on_change(fn() wanted_blockers() end, fn(on) power.watch_blockers(on) end)
+end

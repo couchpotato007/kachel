@@ -400,3 +400,6 @@ pub let shot_wait = 60s
 --- The ink of the veil: black and no color of the look, as it only takes light away. The ground of the look would lift what is
 --- darker than itself, and the screen would turn grey.
 pub let veil_ink = #000000
+--- The length of a minute, for the words of a time (the power page): not a motion, so it is not a look value.
+pub let minute = 60s
+pub let hour = 3600s

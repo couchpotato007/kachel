@@ -12,9 +12,7 @@ start_shell "$ROOT" --fake niri="$FAKES/niri-one.json" --fake time="$FAKES/clock
 settings_call settings open power >/dev/null 2>&1
 insp wait >/dev/null
 W=$(settings_window)
-insp key surface="$W" key=Return >/dev/null
-insp key surface="$W" key=Return >/dev/null
-insp wait >/dev/null
+insp click surface="$W" node=#power.mains.dim-choice >/dev/null; insp wait >/dev/null
 P=$(insp --json tree | grep -oE '"popup-[0-9]+"' | head -1 | tr -d '"')
 insp key surface="$P" key=Down >/dev/null; insp wait >/dev/null
 insp key surface="$P" key=Return >/dev/null; insp wait >/dev/null

@@ -10,14 +10,14 @@ settings_call settings open power >/dev/null 2>&1
 insp wait >/dev/null
 W=$(settings_window)
 popup() { insp --json tree | grep -oE '"popup-[0-9]+"' | head -1 | tr -d '"'; }
-insp click surface="$W" node=#settings-rows-0 >/dev/null
+insp click surface="$W" node=#power.mains.dim-choice >/dev/null
 insp wait >/dev/null
 P=$(popup)
 expect_eq "a click on the mains dim opens its dropdown" "$([ -n "$P" ] && echo yes)" "yes"
 insp key surface="$P" key=Down >/dev/null; insp wait >/dev/null
 insp key surface="$P" key=Return >/dev/null; insp wait >/dev/null
 expect_in "a click chooses the next time: the mains dim is 10 min" "$(insp find surface="$W" type=Text)" "10 min"
-insp click surface="$W" node=#settings-rows-4 >/dev/null
+insp click surface="$W" node=#power.battery.dim-choice >/dev/null
 insp wait >/dev/null
 P=$(popup)
 insp key surface="$P" key=Home >/dev/null; insp wait >/dev/null

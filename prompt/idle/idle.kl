@@ -49,13 +49,8 @@ fn blocked(): bool
   len(array.filter(power.blockers(), fn(b) array.contains(b.what, "idle") end)) > 0
 end
 
---- The names of the programs that keep the machine awake, for the page.
-pub fn kept_awake(): [string]
-  array.map(array.filter(power.blockers(), fn(b) array.contains(b.what, "idle") end), fn(b) "{b.who}: {b.why}" end)
-end
-
 --- The idle time after which the blockers are asked, which is before the first stage, while the user is still idle.
-fn watch_wanted(): bool
+pub fn watch_wanted(): bool
   match watch_after(times_in_use(plan_now, power.on_battery()))
     Some(s) => sense.longer_than(ms(s * 1000))
     None => false
@@ -124,7 +119,6 @@ pub fn start()
   shell.on_change(fn() dues.lock end, fn(on) if on then lock_now() end end)
   shell.on_change(fn() dues.screens end, fn(on) if on then screens_off() end end)
   shell.on_change(fn() dues.suspend end, fn(on) if on then suspend() end end)
-  shell.on_change(fn() watch_wanted() end, fn(on) power.watch_blockers(on) end)
   shell.on_change(fn() power.on_battery() end, fn(_) settle() end)
   calls.offer("idle", "awake", awake_call)
 end
