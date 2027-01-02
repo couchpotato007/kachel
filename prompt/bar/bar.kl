@@ -2,6 +2,7 @@
 --- focused monitor, and the clock in a pill at the right. The bar is the ground only, with no frame.
 
 import "kachel/niri"
+import "media"
 import "panels"
 import "std/time"
 import "theme"
@@ -31,9 +32,9 @@ component Mark({ws})
 end
 
 --- A module that opens a panel: a pill that shows its ground only while the pointer is on it, and takes the accent, with its
---- text in the ground, while its panel is open on this monitor. A press opens the panel, or closes it when it is open. Its
---- width is the one of `modules`.
-component Module({id, name, output, text})
+--- text in the ground, while its panel is open on this monitor. A press opens the panel, or closes it when it is open; a
+--- middle press runs `middle`. Its width is the one of `modules`.
+component Module({id, name, output, text, middle = fn() end})
   Box {
     id = id,
     width = width_of(name),
@@ -46,6 +47,7 @@ component Module({id, name, output, text})
     paint = if panels.is_open(name, output) then [Fill(theme.colors.accent)] else [] end ~ theme.motions.colour,
     hover = { paint = [Fill(if panels.is_open(name, output) then theme.colors.accent else theme.colors.raised end)] },
     on_click = fn() panels.toggle(name, output) end,
+    on_middle_click = middle,
     text,
   }
 end
@@ -111,6 +113,12 @@ pub component Bar({output, width, height})
       max_width = theme.sizes.title_max,
     },
     Box { grow = 1 },
+    if media.is_shown then
+      Module {
+        id = "media-pill", name = "media", output = output, middle = media.middle,
+        text = media.Label { open = panels.is_open("media", output) },
+      },
+    end,
     Control { output = output },
     Clock { output = output },
   })

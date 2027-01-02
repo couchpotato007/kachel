@@ -56,9 +56,9 @@ pub state help: bool = false
 --- The monitors that the bars are on, in the order they came: the one that a call uses when niri reports no focus.
 pub state outputs_seen: [string] = []
 
---- The panels, in the order of the bar from the left: the control center on the pill before the clock, the calendar on
---- the clock.
-pub derived entries: [Entry] = [control_entry, calendar_entry]
+--- The panels, in the order of the bar from the left: the media on its module, the control center on the pill before the
+--- clock, the calendar on the clock.
+pub derived entries: [Entry] = [media_entry, control_entry, calendar_entry]
 
 --- The place of a panel in `entries`, counted from 0.
 fn index_of(name: string): int
@@ -109,6 +109,14 @@ pub fn close()
       opened = None
       help = false
     end
+    None => ()
+  end
+end
+
+--- Closes the panel `name` when it is open, on whatever monitor: the media panel closes when its last player goes.
+pub fn close_if(name: string)
+  match opened
+    Some(p) => if p.name == name then close() end
     None => ()
   end
 end

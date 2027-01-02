@@ -3,17 +3,22 @@
 --- from the right, with the gap of the bar between two of them. The program reads no position of a module, as it has none
 --- to read (FINDINGS.md, 37).
 
+import "media"
 import "std/array"
 import "theme"
 
 --- A module of the bar: the name of the panel it opens, and its width.
 pub type Module = {name: string, width: Length}
 
---- The modules, from the right edge of the bar: the clock, which opens the calendar, and the control pill in front of it.
-pub derived modules: [Module] = [
-  {name = "calendar", width = theme.sizes.clock_w},
-  {name = "control", width = theme.sizes.module_w},
-]
+--- The modules, from the right edge of the bar: the clock, which opens the calendar, the control pill in front of it, and the
+--- media module at its left while a player is listed.
+pub derived modules: [Module] = array.concat(
+  [
+    {name = "calendar", width = theme.sizes.clock_w},
+    {name = "control", width = theme.sizes.module_w},
+  ],
+  if media.is_shown then [{name = "media", width = theme.sizes.media_w}] else [] end,
+)
 
 --- The width of the module of a panel, or 0 when no module opens it.
 pub fn width_of(name: string): Length

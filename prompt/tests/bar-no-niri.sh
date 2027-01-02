@@ -4,7 +4,7 @@ source "$(dirname "$0")/lib.sh"
 
 unset NIRI_SOCKET  # a session of niri would otherwise connect the shell to it
 
-start_shell "$ROOT" --fake time="$FAKES/clock.json"
+start_shell "$ROOT" --fake time="$FAKES/clock.json" --fake dbus="$FAKES/media-none.json"
 
 tree=$(insp tree)
 expect_in "there is one bar, on the headless output" "$tree" "surface bar-HEADLESS-1"

@@ -31,6 +31,8 @@ pub type Sizes = {
   panel_tab: Length, panel_margin: Length, seam_join: Length,
   float_gap: Length, float_edge: Length, float_from: Length, rise_from: Length,
   osd_bottom: Length, osd_width: Length, osd_track: Length,
+  media_w: Length, media_text: Length, media_letter: Length, media_cover: Length, media_cover_radius: Length,
+  media_gap: Length, media_time_w: Length, media_slider_w: Length, media_button_w: Length, media_panel_w: Length, media_panel_h: Length,
 }
 
 --- How things move: a spring for the cursor, the marks and the knob, a curve for the colors, and the panels and the
@@ -75,6 +77,8 @@ pub let default_look: Look = {
     panel_tab = 40px, panel_margin = 8px, seam_join = 30px,
     float_gap = 8px, float_edge = 24px, float_from = 24px, rise_from = 8px,
     osd_bottom = 96px, osd_width = 240px, osd_track = 160px,
+    media_w = 260px, media_text = 220px, media_letter = 36px, media_cover = 96px, media_cover_radius = 16px,
+    media_gap = 12px, media_time_w = 56px, media_slider_w = 208px, media_button_w = 40px, media_panel_w = 360px, media_panel_h = 324px,
   },
   motions = {
     cursor = Spring({duration = 420ms, bounce = 0.25}),
