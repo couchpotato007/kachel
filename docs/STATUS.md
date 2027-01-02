@@ -1038,7 +1038,8 @@ Integration branch `m16-system-services`, one ticket after another.
   and Kachel's suite checks and starts it (`*/prompt*` in the golden cases). Its 24 findings led to four fixed bugs: `x` and `y` of a placed
   child glide (#399), `kachel call` prints nothing for `Ok(())` (#400), W0011 names the real reason (#401), `query symbols` prints doc comments (#402).
   #373 is done: `prompt/osd/`, with the calls `volume up|down|mute` and `brightness up|down`. What the 150 ms poll of Caps Lock costs at rest
-  (finding 53) is measured on the laptop in #383. Next: #361 (panels and keyboard).
+  (finding 53) is measured on the laptop in #383. Finding 30 led to two more fixed bugs: a panic in a running shell is printed as it happens (#403), and a
+  binding behind an `if` or in a `for` does not fail its component when the guard turns false (#404). Next: #361 (panels and keyboard).
 - Done: #329 (branch `m16-329`): WireGuard and OpenVPN (ADR 0121 "Built (#329)", ADR 0122 "Built (#329): the secrets of a save"). `kachel/network`
   reads a WireGuard file as NetworkManager does, adds, reads and saves WireGuard connections, and imports an OpenVPN file through the service
   `org.kachel.Nmcli` (nmcli, started only by a real, non-headless bus); the kinds `NoPlugin` and `NoProgram` are new. The sample bar has the row
