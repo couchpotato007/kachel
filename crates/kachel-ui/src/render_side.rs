@@ -978,8 +978,11 @@ impl<B: SurfaceBackend> RenderSide<B> {
                 continue;
             }
             // A panel is placed in what the bars and the other panels of its output leave free (#181); a popup in the
-            // whole output.
-            let free = self.free_area(&desc.output, panel_area, (parent, &request.ident));
+            // whole output, and so is a panel with a negative zone, as layer-shell defines it (#429).
+            let free = match request.data.kind {
+                Kind::Panel { exclusive_zone, .. } if exclusive_zone < 0.0 => panel_area,
+                _ => self.free_area(&desc.output, panel_area, (parent, &request.ident)),
+            };
             let areas = (popup_area, free);
             let existing = self
                 .open

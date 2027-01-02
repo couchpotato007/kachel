@@ -103,7 +103,8 @@ fn layout_of(desc: &SurfaceDesc) -> Layout {
                 anchor,
                 margin: (on(EdgeAnchor::TOP), on(EdgeAnchor::RIGHT), on(EdgeAnchor::BOTTOM), on(EdgeAnchor::LEFT)),
                 size: (desc.width.round().max(0.0) as u32, desc.height.round().max(0.0) as u32),
-                exclusive_zone: panel.exclusive_zone.round() as i32,
+                // Layer-shell knows one negative zone, -1: the surface ignores the zones of the others (#429).
+                exclusive_zone: if panel.exclusive_zone < 0.0 { -1 } else { panel.exclusive_zone.round() as i32 },
                 keyboard: match panel.keyboard {
                     Keyboard::Never => KeyboardInteractivity::None,
                     Keyboard::OnDemand => KeyboardInteractivity::OnDemand,

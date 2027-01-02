@@ -51,6 +51,9 @@ opens it lives in the clock's component. A panel therefore has to be an element 
 
 7. **Exclusive zone.** `exclusive_zone` is 0 by default, so a panel reserves no space and moves no window. A positive value
    reserves it at its anchored edge, as the bars do.
+   *Added in #429 (2027-01-02, decided by Claude, for review):* a negative value reserves nothing and ignores the zones of the
+   others, as the -1 of layer-shell does: the panel is placed in the whole output instead of its free area, headless too. It
+   is for a panel that belongs to a bar and must stay there while another panel of the shell reserves room at an edge.
 
 8. **Keyboard.** The modes are `Never` (no keyboard), `OnDemand` (the keyboard when clicked) and `Exclusive` (always while
    open). On Wayland the request is set on the layer surface here; the `wl_keyboard` that delivers keys is #116. Headless a key

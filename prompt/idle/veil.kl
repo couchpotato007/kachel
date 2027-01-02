@@ -24,7 +24,7 @@ component Veil({output, width, height})
   Box {
     if veiled(output) then
       Panel {
-        id = "veil-{output}", position = Middle, margin = 0px, keyboard = Never, click_through = true,
+        id = "veil-{output}", position = Middle, margin = 0px, exclusive_zone = -1px, keyboard = Never, click_through = true,
         width = width, height = height,
         paint = [Fill(theme.veil_ink)],
         opacity = veil_share,

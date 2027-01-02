@@ -31,4 +31,20 @@ insp click surface="$w" node=#settings-rows-3 >/dev/null; insp wait >/dev/null; 
 p=$(dock_surface)
 expect_eq "switched off again, the room comes back at once" "$(python3 -c "print(int(float('$(zone_of "$p")') > 0))")" "1"
 
+# The stage of the panels lies on the whole monitor, one bar below its edge, whichever edge the dock takes.
+stage_place() {
+  insp --json tree | python3 -c "
+import json, sys
+def has(node): return node.get('id') == 'panel-frame' or any(has(c) for c in node.get('children', []))
+for s in json.load(sys.stdin)['surfaces'].values():
+    if s.get('kind') == 'panel' and s.get('output') == 'DP-1' and has(s['root']):
+        print(s['position']['x'], s['position']['y'], s['size']['w'])"
+}
+at_top=$(stage_place)
+echo '{"enabled": true, "monitors": "focused", "edge": "left", "hide": false, "pins": ["firefox"]}' > "$TMP/config/dock/settings.json"
+settle; insp wait >/dev/null; settle
+expect_eq "the dock is at the left now" "$(insp --json tree surface="$(dock_surface)" | grep -oE '"position":"[A-Za-z]+"' | head -1)" '"position":"MiddleLeft"'
+expect_eq "a dock at the left does not move the stage" "$(stage_place)" "$at_top"
+expect_eq "the stage starts at the left edge, right below the bar" "$(echo "$at_top" | cut -d' ' -f1,2)" "0.0 $(insp --json tree surface=bar-DP-1 | python3 -c "import json,sys; t=json.load(sys.stdin); t=t.get('surfaces',{}).get('bar-DP-1',t); print(float(t['size']['h']))")"
+
 finish "the dock reserves room at its edge, and none while it hides; the bar keeps its own"

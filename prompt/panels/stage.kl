@@ -203,7 +203,10 @@ end
 pub component Stage({output, width, height, centre})
   Panel {
     id = "stage-{output}",
-    position = if theme.bar_bottom then BottomLeft else TopLeft end,
+    -- On the whole monitor, one bar below its edge: with a zone of 0 the room that the dock reserves would push it away.
+    position = if theme.bar_bottom then BottomCenter else TopCenter end,
+    exclusive_zone = -1px,
+    margin = theme.sizes.bar_height,
     width = width,
     height = height,
     keyboard = if open_on_stage(output) then Exclusive else Never end,

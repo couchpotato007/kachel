@@ -106,6 +106,8 @@ component Bar({output})
       end },
       Text { id = "nothing", text = "nothing", on_click = fn() shell.move_bar({output = output, from = Top, to = Top}) end },
     },
+    -- A negative zone ignores the zones of the others: the panel lies in the whole output, over the bar (#429).
+    Panel { position = TopLeft, margin = 3px, exclusive_zone = -1px, Text { text = "over" } },
   }
 end
 

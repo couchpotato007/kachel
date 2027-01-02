@@ -1078,7 +1078,9 @@ Integration branch `m16-system-services`, one ticket after another.
   #392 is done: `prompt/screenshot/`, tried on a nested niri. The selection of a region and the click that opens the picture are not tested there.
   #393 is done: `prompt/load/` with the graphs of a minute, temperatures, disks and the processes. Ending a process was tested with fakes only.
   #391 is done: `prompt/overview/`. Moving and closing windows was tested with a stand-in for `niri msg` only.
-  In work: #423, #390; then the rest of stage 2. Done of stage 2: #388, #391, #392, #393, #395, #422.
+  #390 is done: `prompt/dock/`, looked at on a nested niri at every edge. It found #429: a panel with a negative `exclusive_zone` now ignores the
+  zones of the others, headless too; the stage of the panels and the veil of the dim use it.
+  In work: #423, #389, #396, #385; then the rest of stage 2. Done of stage 2: #388, #390, #391, #392, #393, #395, #422.
 - Done: #329 (branch `m16-329`): WireGuard and OpenVPN (ADR 0121 "Built (#329)", ADR 0122 "Built (#329): the secrets of a save"). `kachel/network`
   reads a WireGuard file as NetworkManager does, adds, reads and saves WireGuard connections, and imports an OpenVPN file through the service
   `org.kachel.Nmcli` (nmcli, started only by a real, non-headless bus); the kinds `NoPlugin` and `NoProgram` are new. The sample bar has the row

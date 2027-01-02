@@ -441,7 +441,9 @@ and removing it closes it. A `Panel` takes no room in its parent's flow, like a 
   `TopCenter`, `TopRight`, `MiddleLeft`, `Middle`, `MiddleRight`, `BottomLeft`, `BottomCenter`, `BottomRight`). `margin` is
   `0px`, the gap to the edges the panel sits on. `keyboard` is `OnDemand`, the prelude enum `Keyboard`: `Never`, `OnDemand`
   (the panel takes the keyboard when it is clicked) or `Exclusive` (always, while open). `exclusive_zone` is `0px`: the
-  space the panel reserves at its edge, none by default, so no window is moved. `click_through` is `false`: `true` lets the
+  space the panel reserves at its edge, none by default, so no window is moved. A negative zone (`-1px`) reserves nothing and
+  ignores the zones of the others: the panel is placed in the whole output, over the bars and the panels that reserve room,
+  and `margin` counts from the edge of the output. `click_through` is `false`: `true` lets the
   pointer pass the panel to what lies below it (ADR 0114). The surface of such a panel takes no pointer input (on Wayland an
   empty input region, committed with the surface), so a click, a press, a drag, a hover or a wheel at a point of it reaches
   the window below, and headless no node of the panel is hit; the prop may change while the panel is open. It is for an

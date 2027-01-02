@@ -718,7 +718,8 @@ and a golden test.
 - M5 (ADR 0073, #120): the element `Panel {position, margin, keyboard, exclusive_zone, width, height, on_dismiss, on_hover, on_key}` with the look of 10.7 (`on_dismiss`: #125):
   a surface of its own, open while it is rendered (`if open then Panel { ... } end`), on the output of the surface that holds
   it. `position` is the prelude enum `Position` (nine places, `TopCenter` default), `keyboard` the prelude enum `Keyboard`
-  (`Never`, `OnDemand` default, `Exclusive`), `margin` and `exclusive_zone` lengths (`0px` default: no space reserved). On
+  (`Never`, `OnDemand` default, `Exclusive`), `margin` and `exclusive_zone` lengths (`0px` default: no space reserved; a negative zone
+  ignores the zones of the others, #429). On
   Wayland a layer-shell surface; a changed panel moves in place. The scene of a panel surface carries `kind` `panel`,
   `parent`, `output`, `position`, `keyboard` and `exclusive_zone`. The panel is not `shell.panel`: a function called in `main`
   cannot see the state of a click (ADR 0073).
