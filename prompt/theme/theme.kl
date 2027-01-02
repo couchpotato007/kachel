@@ -36,6 +36,7 @@ pub type Sizes = {
   tray_row: Length, tray_mark: Length, tray_sep: Length, tray_menu_h: Length, tray_status: Length,
   media_w: Length, media_text: Length, media_letter: Length, media_cover: Length, media_cover_radius: Length,
   media_gap: Length, media_time_w: Length, media_slider_w: Length, media_button_w: Length, media_panel_w: Length, media_panel_h: Length,
+  icon: Length, launcher_width: Length,
 }
 
 --- How things move: a spring for the cursor, the marks and the knob, a curve for the colors, and the panels and the
@@ -85,6 +86,7 @@ pub let default_look: Look = {
     tray_row = 26px, tray_mark = 10px, tray_sep = 9px, tray_menu_h = 260px, tray_status = 18px,
     media_w = 260px, media_text = 220px, media_letter = 36px, media_cover = 96px, media_cover_radius = 16px,
     media_gap = 12px, media_time_w = 56px, media_slider_w = 208px, media_button_w = 40px, media_panel_w = 360px, media_panel_h = 324px,
+    icon = 18px, launcher_width = 540px,
   },
   motions = {
     cursor = Spring({duration = 420ms, bounce = 0.25}),
@@ -153,6 +155,8 @@ pub let osd_scale_from = 0.92
 
 --- How long the clipboard waits between two readings of the time it shows: the ages of its entries change once in a while.
 pub let clipboard_tick = 60s
+--- How many rows the launcher shows at once; the rest scroll.
+pub let launcher_rows = 8
 
 pub derived colors = look.colors
 pub derived sizes = look.sizes

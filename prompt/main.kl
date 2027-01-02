@@ -8,6 +8,7 @@ import "kachel/calls"
 import "kachel/shell"
 import "kachel/tray" as sni
 import "media"
+import "launcher"
 import "osd"
 import "panels"
 import "std/math"
@@ -42,4 +43,7 @@ pub fn main()
   calls.offer("media", "play-pause", media.play_pause)
   calls.offer("media", "next", media.next)
   calls.offer("media", "previous", media.previous)
+  calls.offer("launcher", "toggle", launcher.toggle_focused)
+  calls.offer("launcher", "open", launcher.open_focused)
+  calls.offer("launcher", "close", launcher.close)
 end

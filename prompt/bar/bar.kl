@@ -3,6 +3,7 @@
 
 import "kachel/niri"
 import "media"
+import "launcher"
 import "panels"
 import "std/time"
 import "theme"
@@ -69,10 +70,12 @@ component Control({output})
   }
 end
 
---- The prompt: the `❯` in a pill that shows its ground while the pointer is on it. It does nothing yet when pressed.
-component Prompt()
+--- The prompt: the `❯` in a pill that shows its ground while the pointer is on it. A press opens the launcher on this monitor,
+--- or closes it when it is open there.
+component Prompt({output})
   Box {
     id = "prompt",
+    on_click = fn() launcher.toggle(output) end,
     width = theme.sizes.prompt_width,
     height = theme.sizes.pill,
     radius = theme.sizes.pill_radius,
@@ -81,6 +84,7 @@ component Prompt()
     paint = [] ~ theme.motions.colour,
     hover = { paint = [Fill(theme.colors.raised)] },
     Text { text = "❯", color = theme.colors.accent, weight = theme.title_weight },
+    launcher.Surface { output = output },
   }
 end
 
@@ -98,7 +102,7 @@ pub component Bar({output, width, height})
       output = output, width = width, height = px(float(height) - float(theme.sizes.bar_height)),
       centre = centre_of,
     },
-    Prompt {},
+    Prompt { output = output },
     Row {
       gap = theme.sizes.mark_gap,
       for w in on_output(niri.workspaces, output) key w.id do

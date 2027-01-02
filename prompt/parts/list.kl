@@ -1,15 +1,21 @@
 --- A list of rows with one cursor: a pill behind the chosen row, which glides to the next row when the choice moves.
 --- Each row has a dot at its left: the accent when it is chosen, and smaller and in `line` when it is not.
 
+import "std/array"
+import "std/str"
 import "theme"
 
 --- One row: a dot, a name, and a note at the right. A row takes the focus by Tab and presses by Enter, unless a `List`
 --- holds it: the list moves its choice with the arrows.
 --- `id` names the row for `find`; its name and note get `{id}-name` and `{id}-note`.
---- `name` and `note` are the texts; the name is in the text colour, the note dim.
+--- `name` and `note` are the texts; the name is in the text colour, the note dim. A name too long for its row is cut with an
+--- ellipsis, unless `marks` is set: then the characters at those positions (scalar indices) are in the accent, and the
+--- name is not cut.
 --- `chosen` marks the row with the accent dot; `on_click` runs when the row is pressed.
+--- `icon` is the file of a picture of `icon_width` wide that stands in place of the dot; "" keeps the dot.
 --- `focusable` is false for a row of a list, which the list's own focus takes. `line` and `wait` time its rise (`theme.rise`).
-pub component RowItem({id, name, note, chosen = false, on_click, focusable = true, line = 0, wait = 0})
+pub component RowItem({id, name, note, chosen = false, on_click, focusable = true, line = 0, wait = 0, icon = "", marks = [], icon_width = theme.sizes.dot})
+  derived chars = str.chars(name)
   Row {
     id = id,
     starting = { opacity = 0.0 ~ theme.rise(line, wait), translate_y = theme.sizes.rise_from ~ theme.rise(line, wait) },
@@ -22,18 +28,35 @@ pub component RowItem({id, name, note, chosen = false, on_click, focusable = tru
     focusable = focusable,
     focused = { paint = [Border(theme.sizes.focus_line, theme.colors.accent)] },
     Box {
-      width = theme.sizes.dot,
-      height = theme.sizes.dot,
+      width = icon_width,
+      height = theme.sizes.icon,
       justify = Center,
       align = Center,
-      Box {
-        width = if chosen then theme.sizes.dot else theme.sizes.dot_small end ~ theme.motions.knob,
-        height = if chosen then theme.sizes.dot else theme.sizes.dot_small end ~ theme.motions.knob,
-        radius = if chosen then theme.sizes.dot_radius else theme.sizes.dot_small_radius end ~ theme.motions.knob,
-        paint = [Fill(if chosen then theme.colors.accent else theme.colors.line end)] ~ theme.motions.colour,
-      },
+      if icon == "" then
+        Box {
+          width = if chosen then theme.sizes.dot else theme.sizes.dot_small end ~ theme.motions.knob,
+          height = if chosen then theme.sizes.dot else theme.sizes.dot_small end ~ theme.motions.knob,
+          radius = if chosen then theme.sizes.dot_radius else theme.sizes.dot_small_radius end ~ theme.motions.knob,
+          paint = [Fill(if chosen then theme.colors.accent else theme.colors.line end)] ~ theme.motions.colour,
+        },
+      else
+        Box { width = theme.sizes.icon, height = theme.sizes.icon, paint = [Image(icon)] },
+      end,
     },
-    Text { id = "{id}-name", text = name, grow = 1 },
+    if len(marks) == 0 then
+      Text { id = "{id}-name", text = name, grow = 1, min_width = 0px, shrink = 1 }
+    else
+      Row {
+        id = "{id}-name",
+        grow = 1,
+        for i in range(0, len(chars)) key i do
+          Text {
+            text = chars[i],
+            color = if array.contains(marks, i) then theme.colors.accent else theme.colors.text end,
+          },
+        end,
+      }
+    end,
     Text { id = "{id}-note", text = note, size = theme.sizes.note_size, color = theme.colors.dim },
   }
 end
@@ -62,8 +85,9 @@ end
 --- (-1 for none, and then the pill stays on the first row while it fades out); the dot is on the row `chosen` (-1 for none). `on_choose(i)` is called with the index of the row that a
 --- click or an arrow key picks. `id` names the list for `find`; its cursor gets `{id}-cursor`, and each row `{id}-{i}`.
 --- `managed` leaves the keys to the caller, who moves `focus`: the list passes them on. `line` is the line of its first row,
---- and `wait` the time before the first one rises (the rows come one line apart, see `theme.rise`).
-pub component List({id, items, chosen, focus, on_choose, managed = false, width = theme.sizes.list_width, line = 0, wait = 0})
+--- and `wait` the time before the first one rises (the rows come one line apart, see `theme.rise`). `icon_of(i)` and
+--- `marks_of(i)` give the icon and the marks of row `i` (see `RowItem`), and `icon_width` the width of the icon area.
+pub component List({id, items, chosen, focus, on_choose, managed = false, width = theme.sizes.list_width, line = 0, wait = 0, icon_of = fn(i) "" end, marks_of = fn(i)[] end, icon_width = theme.sizes.dot})
   Box {
     id = id,
     focusable = true,
@@ -99,6 +123,9 @@ pub component List({id, items, chosen, focus, on_choose, managed = false, width 
           on_click = fn() on_choose(i) end,
           line = line + i,
           wait = wait,
+          icon = icon_of(i),
+          marks = marks_of(i),
+          icon_width = icon_width,
         },
       end,
     },

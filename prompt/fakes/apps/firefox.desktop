@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Firefox
+GenericName=web browser
+Exec=firefox
+Icon=firefox
+Terminal=false

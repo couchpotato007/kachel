@@ -1055,3 +1055,133 @@ jump against the place of the last `SetPosition`, and the fake needs a scripted 
     a `SetPosition` of a fake player changes nothing that a read shows
     -- as it should be
     the fake sends the `Seeked` signal of a `SetPosition` or `Seek` unless the file says otherwise, or the dbus guide says it does not
+## 90. Home and End cannot move the list, as the field takes them before the list sees them
+Kind: missing · Weight: medium · Ticket: #366 · Issue: none
+
+The order asks Home and End to go to the first and the last entry while the field is empty. The surfaces guide ("Text fields")
+says the keys a focused field takes come before any `on_key`, and Home and End are among them, also on an empty text. So the
+launcher's `on_key` never sees them. No guide says that a field passes a key on when its text is empty.
+
+    -- as it is
+    Home and End move the cursor of the field, also when the field is empty
+    -- as it should be
+    a field that is empty passes Home and End on, or a prop of `TextField` says which keys it takes
+
+## 91. Withdrawn: a picture of a surface shows the margin around a frame as transparent
+Kind: docs · Weight: low · Ticket: #366 · Issue: none
+
+The title of a frame seemed to lose its upper part in `pictures/366/3-rest.png`. It is drawn whole: the half above the line
+lies over the transparent margin of the surface, and a viewer that drops the transparency hides it. Nothing to change in the
+frame; look at such a picture over a grey ground.
+
+## 92. A fake of the files hides the pictures too, and a picture that is there is reported as a missing file
+Kind: docs · Weight: medium · Ticket: #366 · Issue: none
+
+`--fake fs=DIR` gives the files of `DIR` as `/` (`kachel doc guide services`, "Files"). The same fake is used to read a picture:
+with it, an icon that is in `KACHEL_ICON_DIRS` is read from `DIR`, and the run warns `W0017 cannot show the image ...: the file is
+missing`. The file is there. The tools and services guides do not say that pictures follow the fake.
+
+    -- as it is
+    a run with `--fake fs` shows no picture of a file outside `DIR`, and the warning says the file is missing
+    -- as it should be
+    the guide says that `--fake fs` covers the pictures too, and the warning names the fake when it is the reason
+
+## 93. Without niri a start answers Ok and starts nothing, so the launcher counts a start that did not happen
+Kind: bug · Weight: high · Ticket: #366 · Issue: #407
+
+The order asks that the launcher still starts programs without niri. `apps.start` goes through `niri.spawn` only (`kachel doc guide
+apps`, "Starting a program"). Without niri `niri.spawn` does nothing, with the warning of a missing backend (`kachel doc kachel/niri`),
+and `apps.start` answers `Ok(())`. The `App` record has no command line, and `kachel/niri` has no question whether niri is
+connected, so the launcher cannot start the program another way or tell that niri is missing. A detour exists (`std/proc` with
+`setsid -f gtk-launch ID`, which outlives the shell), but it adds a tool that the shell does not have, and it is the user's
+decision. The launcher counts such a start, which is wrong; `tests/launcher-no-niri.sh` checks only the list and the close.
+
+    -- as it is
+    apps.start("gimp", terminal) answers Ok(()) without niri, and nothing runs
+    -- as it should be
+    apps.start answers Err when there is no connection to niri, or starting works without niri, and `kachel/niri` says
+    whether it is connected
+
+## 94. The terminal of a program with `Terminal=true` is a literal, as nothing gives the user's terminal
+Kind: missing · Weight: medium · Ticket: #366 · Issue: none
+
+`apps.start(id, terminal)` needs the argv of the terminal (`kachel doc guide apps`). No guide gives the user's terminal, the
+variable `TERMINAL`, or a setting of a program, so `launcher/launcher.kl` uses `["foot"]`. On another machine htop opens in foot.
+
+    -- as it is
+    let terminal = ["foot"]
+    -- as it should be
+    the terminal of the user, from `$TERMINAL` or from the settings of the shell (`kachel doc kachel/settings`)
+
+## 95. The apps guide sends the reader to `examples/bar/launcher.kl` and `examples/bar/uses/uses.kl`, files of the repository
+Kind: docs · Weight: low · Ticket: #366 · Issue: none
+
+"`examples/bar/launcher.kl` is the launcher of the sample bar ... `examples/bar/uses/uses.kl` counts how often an entry was
+chosen". A reader of the binary has no such files, and the counting of the uses is not in the guide's text. Not opened, as the
+rules say.
+
+    -- as it is
+    the guide names two files of the repository for the launcher and its counts
+    -- as it should be
+    the guide says how the counts are kept, or a `kachel doc` example shows it
+
+## 96. A time cannot be kept as a time: `Time` is not serde and has no number form
+Kind: awkward · Weight: low · Ticket: #366 · Issue: none
+
+The counts need the time of the last use across runs. `std/time` gives `current`, `between`, `plus` and `format`, and `Time`
+is not one of the serde types (`kachel doc guide services`). The launcher keeps whole seconds: `time.format(t, "%s")` read with
+`str.parse_int` (`launcher/launcher.kl`, `now_secs`). A conversion of `Time` to an int and back would be plain.
+
+    -- as it is
+    str.parse_int(time.format(time.current(), "%s"))
+    -- as it should be
+    time.seconds(t): int and a way back, or `Time` in the serde types
+
+## 97. A text with the matched letters in the accent cannot be cut with an ellipsis
+Kind: awkward · Weight: low · Ticket: #366 · Issue: none
+
+A `Text` ends a cut line in "…" (`kachel doc guide styles`). A name that is drawn letter by letter, to colour the matched ones,
+is a Row of Texts, and a Row cuts nothing. So `launcher/rank.kl` (`fit`) cuts the title to a count of characters before it
+marks them, which is close to the font's width but not exact.
+
+    -- as it is
+    a Row of one Text per character, without a cut
+    -- as it should be
+    a text with runs of colour that is cut like a `Text`
+
+## 98. A component that holds only a Panel takes the gap of the row it is in, so the prompt moved 12 px
+Kind: awkward · Weight: low · Ticket: #366 · Issue: none
+
+The bar's row has `gap = bar_gap`. The launcher's surface was a `Column` holding a `Floating` (a Panel) and was one child of that
+row: the Panel takes no room (`kachel doc guide surfaces`, "Panels"), but the Column still took a gap, and the prompt moved from
+14 px to 26 px (the test `bar-look` failed). The surface now sits inside the prompt's box, which has no gap.
+
+    -- as it is
+    a Column that holds only a Panel is a child of a row with a gap
+    -- as it should be
+    a component that holds only a Panel takes neither room nor a gap, as the Panel does
+
+## 99. A fake icon theme needs an `index.theme`, which the icons guide does not say
+Kind: docs · Weight: low · Ticket: #366 · Issue: none
+
+The icons guide says a theme is searched in the directories of `KACHEL_ICON_DIRS`. A `hicolor` directory with `18x18/apps/firefox.png`
+alone gives `None` from `icons.find`. With an `index.theme` that names `Directories=18x18/apps` it finds the file. The guide does
+not say that the index is needed.
+
+    -- as it is
+    icons.find("firefox", 18, 1.0) is None for a hicolor directory without an index
+    -- as it should be
+    the guide says that a theme needs its `index.theme`, with the directories it lists
+
+## 100. A record has no optional field, so a shared list takes functions for the icon and the marks of its rows
+Kind: awkward · Weight: low · Ticket: #366 · Issue: none
+
+`parts.List` takes its rows as records `{id, name, note}`. The launcher needs an icon and marks per row, and the other callers
+of `List` (the gallery, the control center) have no such fields. A record that has them and may leave them out does not exist,
+so `List` takes the functions `icon_of(i)` and `marks_of(i)` with defaults. This works, but the rows of a list cannot carry
+their own decoration.
+
+    -- as it is
+    parts.List { items = rows, icon_of = fn(i) ... end, marks_of = fn(i) ... end }
+    -- as it should be
+    a record field that may be left out (a default in the type), so the rows carry their icon and marks
