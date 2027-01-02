@@ -276,6 +276,16 @@ pub let osd_scale_from = 0.92
 --- How long the night light takes to glide to its colour, and back.
 pub let night_glide = 2s
 
+--- The day: the clock is looked at least this often while the light and dark follows a plan, so that a sleep or a change of the
+--- clock is seen (a timer of the monotonic clock does not run while the machine sleeps).
+pub let day_check = 60s
+
+--- The day: the last change of a plan is looked for this far back (two days hold at most a few changes).
+pub let day_look_back = -172800s
+
+--- The day: a change of the warmth that is made at once, with no glide.
+pub let at_once = 0s
+
 --- How long a refusal of a control stays in the line of its item, in words, before the line shows its state again.
 pub let refusal_hold = 4s
 

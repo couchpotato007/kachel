@@ -1,0 +1,7 @@
+{"answers": [
+  {"method": "GET", "url": "https://geocoding-api.open-meteo.com/v1/search?name=Hannover&count=8&language=en&format=json", "status": 200, "headers": {"Content-Type": "application/json"},
+   "body": "{\"results\": [{\"id\": 1, \"name\": \"Hannover\", \"latitude\": 52.37, \"longitude\": 9.73, \"admin1\": \"Lower Saxony\", \"country\": \"Germany\"}, {\"id\": 2, \"name\": \"Hannover\", \"latitude\": 38.1, \"longitude\": -92.0, \"country\": \"United States\"}]}"},
+  {"method": "GET", "url": "https://geocoding-api.open-meteo.com/v1/search?name=Nowhere&count=8&language=en&format=json", "status": 200, "body": "{\"generationtime_ms\": 0.4}"},
+  {"method": "GET", "url": "https://geocoding-api.open-meteo.com/v1/search?name=Broken&count=8&language=en&format=json", "status": 200, "body": "{\"results\": ["},
+  {"method": "GET", "url": "https://geocoding-api.open-meteo.com/v1/search?name=Offline&count=8&language=en&format=json", "problem": "NoConnection"}
+]}
