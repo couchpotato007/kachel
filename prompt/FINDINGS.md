@@ -3138,3 +3138,73 @@ documented way for a page of its own to take the keys, and I did not read a guid
     a page of its own gives its content a focus and takes the keys it asks for (the docs name how)
 
 Resolved in the follow-up to #371: the sound page has a key hook (`sound_key`, as the bar page has `arrange_key`), a cursor over its items, and tests/sound-page-keys.sh runs it with the keyboard alone.
+
+## 330. `kachel call --pid` finds only the default socket, so a headless shell with `--inspect-socket` needs `--socket`
+Kind: awkward · Weight: low · Ticket: #382 · Issue: none
+
+A headless shell started with `--inspect-socket PATH` has its socket at PATH. `kachel call --pid PID` looks for
+`$XDG_RUNTIME_DIR/kachel/PID.sock` and answers E0011 "no inspector socket", while `kachel call --socket PATH` works. The help
+of `call` says that `--pid` finds the socket by the id and names `--socket` as the other way, but it does not say that the
+two places differ for a headless run. The measurement of a running shell (`measure.sh --session`) takes `MEASURE_SOCKET` for
+that reason; I found it by trying, not in the docs.
+
+    -- as it is
+    call --pid PID: E0011 for a headless run with --inspect-socket; call --socket PATH: works
+    -- as it should be
+    the help of call (or the inspector guide) says that --pid reaches only the default socket, and names --socket for a run with --inspect-socket
+
+## 331. A headless run without `--inspect-socket` and with `--fake time` ends at once with status 0, and no socket appears
+Kind: awkward · Weight: low · Ticket: #382 · Issue: none
+
+The inspector guide says a shell's socket opens "at `$XDG_RUNTIME_DIR/kachel/PID.sock` or at `--inspect-socket`". Started headless
+with `--fake niri=... --fake time=...` and no `--inspect-socket`, the run printed the D-Bus warning W0021 and ended with status 0
+within three seconds; the directory `kachel/` under `XDG_RUNTIME_DIR` stayed empty. With `--inspect-socket` the same run stays
+up. I did not find out why it ends; the guides do not say that a run without `--inspect-socket` ends, or when.
+
+    -- as it is
+    headless, --fake time, no --inspect-socket: ends at once, status 0, no socket, no error
+    -- as it should be
+    the inspector guide says that the run ends without --inspect-socket on a fake clock (or the run stays up for its socket)
+
+## 332. A headless run measures its rest without the timers of the real clock: the fake clock stands still, and the real clock refuses `clock.advance`
+Kind: missing · Weight: medium · Ticket: #382 · Issue: none
+
+The measurement of the shell (`measure.sh`, #382) is to run headless with the fakes the order names, and the clock among them.
+With `--fake time` the clock moves only by `kachel inspect clock.advance`, so at rest no timer of the real clock runs: the rest
+rows show the shell without its real timers (the bar's clock minute, the idle checks). Without `--fake time` the clock is real,
+and a calendar opened headless draws its frames in real time (3 frames before, 88 after one real second), but
+`kachel inspect clock.advance` is refused there with E0014. No guide says whether a headless run on a real clock can be measured
+in the same way as a session, or which fakes it needs to stay off the real services. The rest figures are therefore labelled
+in the output as not the figures of a session.
+
+    -- as it is
+    a headless rest figure without the real clock's timers; on a real clock the panel moves in real time but cannot be advanced
+    -- as it should be
+    the guides say how to measure a headless shell on a real clock with its fakes (or that the fake clock is the only headless measure)
+
+## 333. A tree's `frames` count is per surface: a total of the frames the shell drew has to be added up from every surface
+Kind: awkward · Weight: low · Ticket: #382 · Issue: none
+
+The tree gives `"frames"` on each surface (`background-DP-1`, `bar-DP-1`, `panel-1`), and the counts of the surfaces differ. A
+measurement of what the shell drew over a window has to read the tree before and after every change and add up the counts
+itself; a surface that is removed would take its count with it, and the tree does not say which surface is new. The inspector
+guide says `frames` "counts the frames presented" for a tree, not for the shell.
+
+    -- as it is
+    frames per surface; the total of the shell is the sum the caller makes
+    -- as it should be
+    the tree (or `wait`) gives a total of the frames of the shell next to the per-surface counts, or the guide says that the sum is the caller's
+
+## 334. A headless run with a fake clock but without a fake niri talks to the niri of the session, and its `inspect wait` never ends
+Kind: awkward · Weight: medium · Ticket: #382 · Issue: none
+
+Tests of the tray (`tray-menu-keys`, `tray-menu-mouse`, `tray-tip-cut`, `tray-tooltip`) start a headless shell with the fake clock and
+no `--fake niri`. With `NIRI_SOCKET` and `WAYLAND_DISPLAY` set from the session, the shell connects to the real niri; on the
+fake clock `kachel inspect wait` then never ends, and the test hangs. I did not find in the guides I read that a run
+without `--fake niri` reads the variables of the session. The variables must be unset by hand (`tests/lib.sh` or the environment). The
+measurement script unsets them itself in its headless mode.
+
+    -- as it is
+    headless, fake clock, no fake niri, NIRI_SOCKET set: the shell uses the real niri; `inspect wait` hangs
+    -- as it should be
+    a headless run does not connect to a niri of the session (or the guide says that it does, and how to stop it)
