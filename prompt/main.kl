@@ -9,6 +9,7 @@ import "bluetooth"
 import "clipboard"
 import "control"
 import "commands"
+import "daynight"
 import "idle"
 import "kachel/calls"
 import "kachel/network"
@@ -23,6 +24,7 @@ import "notifications"
 import "osd"
 import "overview"
 import "panels"
+import "place"
 import "polkit"
 import "screenshot"
 import "sound"
@@ -63,6 +65,8 @@ pub fn main()
   control.start()
   bluetooth.start_questions()
   settings.start()
+  place.start()
+  daynight.start()
   wallpaper.start()
   arrange.start()
   theme.use_bar_edge(arrange.bottom)

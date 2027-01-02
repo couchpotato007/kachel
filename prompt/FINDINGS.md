@@ -4060,3 +4060,147 @@ The search of the settings finds a setting by its words, and Enter goes to its p
     a search for a setting in a closed row finds the row, and the setting is not on the page until the row is opened
     -- as it should be
     a result in a closed row opens it, so the setting is shown at once
+
+## 460. `std/str` has no bytes and no percent-encoding, so a place name with a letter outside ASCII cannot be put into an address
+Kind: missing · Weight: medium · Ticket: #388 · Issue: #428 (fixed)
+
+Fixed: Kachel sends a space and a letter outside ASCII in the path and the query with their percent codes (`München` as
+`M%C3%BCnchen`, `kachel doc guide http`). `place/rules.kl` no longer replaces the space and keeps only the signs that a query reads
+(`%`, `&`, `+`, `#`, `?`, `=`, `/`) as codes; tests/place-search.sh types `München`, `Ørsta` and a name with a space, and chooses them.
+The text below is the state before the fix.
+
+The geocoding search puts the typed name into the query of `https://geocoding-api.open-meteo.com/v1/search?name=...`. The guide of
+`std/http` says an address must be valid, and `std/str` has `chars`, `replace` and `slice`, but no way to get the UTF-8 bytes of a
+character and no `ord`, so a name such as `Tromsø` cannot be percent-encoded. `place/rules.kl` encodes the few ASCII signs that an
+address must not hold (space, `&`, `+`, `#`, `%`, `?`, `=`, `/`) by replacing them, and sends the other letters as they are; the
+request is then refused as invalid. Found while writing `place/rules.kl` from `kachel doc std/str` and `kachel doc guide http`.
+
+    -- as it is
+    no way to write "ø" as %C3%B8 in Kachel (no bytes, no char code)
+    -- as it should be
+    `std/str` gives the UTF-8 bytes of a string, or `std/url` gives `encode(text)`, or the guide of `http` says that the query is the
+    caller's own job and how to do it.
+
+## 461. A `test` cannot make a `Time`, so the rules of sunrise and sunset can only be checked on a fake clock
+Kind: missing · Weight: medium · Ticket: #388 · Issue: none
+
+A pure `test` has no clock and no constructor for `Time` (`std/time` has `now`, `current`, `format`, `between` and `plus`, but no
+way to make a time from a date or from an epoch number), so `nightlight.sun(at, lat, lon)` cannot be called with a known day in a
+`test`. The solstices at Hannover, the equator and Tromsø are therefore checked in `tests/daynight-sun.sh` on `--fake time`, with the
+values checked by a NOAA oracle outside Kachel (Hannover, 2027-06-21: rise 04:58, set 21:46 CEST; the oracle gives 02:58 and 19:47 UTC).
+
+    -- as it is
+    `test "..."` cannot name a day: the rules that depend on a time are tested only in a headless run
+    -- as it should be
+    `time.at(...)` or a `Time` literal, usable in a `test`, or `time.format(t, ...)` the other way round, so that a test is a pure check.
+
+## 462. A `Time` cannot be kept in a settings file: it has no serde, and the only number of it is the text of `%s`
+Kind: awkward · Weight: medium · Ticket: #388 · Issue: none
+
+A hold of the night light ends at the next change of its plan, and the shell must know after a restart which change that was. The
+record of a setting (`kachel/settings`) takes `serde` values (numbers, strings, records, enums), and `Time` is not one of them, nor is
+there a way from a number back to a `Time`. The package keeps the change as the epoch seconds that `time.format(t, "%s")` prints, and
+reads them with `str.parse_int`; the comparison with the time now is made the same way. It works, but it is a workaround.
+
+    -- as it is
+    `time.format(t, "%s")` and `str.parse_int` give the seconds; nothing goes back
+    -- as it should be
+    `Time` is `serde` (as epoch milliseconds), or `time.seconds(t): int` and `time.from_seconds(n): Time` exist, and the guide of `std/time` says how to keep a time.
+
+## 463. The variants of two enums of one package clash, and another package reaches a variant as `package.Variant`
+Kind: awkward · Weight: low · Ticket: #388 · Issue: none
+
+`daynight/rules.kl` has `enum Choice {Off, On, Sun, Times}` and `enum Shade {ByHand, Sun, Times}`. Inside the package `Sun` gave E0213
+("ambiguous variant") and the fix text says to write `Choice.Sun`; from the settings package `daynight.Choice.Sun` gave E0210 ("package
+`daynight` has no item `Choice`"), and `daynight.Sun` is the way that works. The variant of another package is found only as the
+package's own name, so two enums with one name in one package cannot both be used from outside. Renamed to `WithSun` and `WithTimes`.
+
+    -- as it is
+    E0213 at `Sun`, then E0210 at `daynight.Choice.Sun`
+    -- as it should be
+    E0210 says that the variant is reached as `daynight.Sun`, or the qualified form `daynight.Choice.Sun` works from outside.
+
+## 464. A field that exists does not take the keys when its `autofocus` turns on, and Tab does not reach a field under the rows of a page
+Kind: bug · Weight: medium · Ticket: #388 · Issue: none
+
+The field of the place is below the rows of its page. `parts.Field {autofocus = editing}` with `editing` set by the row's press did
+not take the keys: its `autofocus` is read when the field is made, and the field was made once, when the page opened. Tab did not reach
+it either (eight presses). Making the field again with `match editing` (`true => PlaceField {auto = true}`, `false => ...`) gave the
+keys to it, so the keyboard path works now; that is a trick. The guides that `kachel doc guides` lists do not say that `autofocus` is
+read only at creation (there is no guide of `parts`). Round 2: `autofocus` is read only at the creation of a field, nothing else:
+turning it on later does nothing, so a field that must take the keys is made again (a `match` on the state). The row of the place
+now makes its field that way (`settings/field.kl`).
+
+    -- as it is
+    the field keeps the keys only after a click, or after it is made again by a `match`
+    -- as it should be
+    `autofocus` takes the keys when it turns true, or the guide says that it is read at creation and how to make the field again.
+
+## 465. A hold of the night light does not survive a restart: the service starts without it, and a sleep is seen only by a check
+Kind: missing · Weight: high · Ticket: #388 · Issue: none
+
+The user's hand switch of the night light holds until the next change of the plan (`nightlight.until()` says when), but the service
+keeps that only while the shell runs. After a restart the plan would warm the light again, and the user's switch is gone. The package
+keeps the hold in its own file (the epoch seconds of the change it was made for) and applies it again at the start, when the change is
+still the last one; a change that has come since drops it. What is missing is a wake: a monotonic timer does not run while the machine
+sleeps, so a sleep across a change is seen only by a check at least once a minute. The schedule of light and dark checks each minute
+(`time.after(min(60s, until next change))`), as the night light service does inside.
+
+    -- as it is
+    `nightlight.follow` after a restart does not know a hold; a sleep over a change is seen by the service's own minute check only
+    -- as it should be
+    a hold of the service survives a restart (kept by the service), or `kachel/power` or `time` gives a signal after a resume that
+    a program can wait for, and the guide of `nightlight` says which check is made, and how often.
+
+## 466. A fake's log has the calls of some services in the file of `--fake-log` only, and `fake.log` answers E0010 for others
+Kind: docs · Weight: low · Ticket: #388 · Issue: none
+
+The guide of the tests says `--fake-log` writes the calls of the fakes. Its error says it needs a fake of `niri`, `fs`, `dbus`,
+`audio`, `brightness`, `clipboard`, `http` or `system`, and the night light (`nightlight`) is not in that list, so its calls are only in
+`kachel inspect fake.log service=nightlight`. `fake.log service=http` answered E0010 "there is no fake for the service `http`" while the
+http fake answered the requests, and only the file of `--fake-log` had them (`GET https://host/path?... headers:`, the query elided).
+
+    -- as it is
+    E0010 for `fake.log service=http`; the nightlight calls are not in the file
+    -- as it should be
+    the guide of `http` and `nightlight` say where the calls of their fake are read (the file or `fake.log`), and `fake.log` gives the http calls too.
+
+## 467. A fake night light logs a `set` with `over_ms` 0 when the plan starts, so a log cannot tell a hand switch from the plan
+Kind: docs · Weight: low · Ticket: #388 · Issue: none
+
+`nightlight.follow(...)` at the start logs `{"Nightlight":{"set":4000,"over_ms":0}}` (the plan's warmth, at once), which a
+program did not ask for; the guide says only that `set` is logged. The tests count the `set` lines before and after a change, which
+works, but the guide should say what a follow logs.
+
+    -- as it is
+    a `set` line with `over_ms` 0 at the start, from the plan, not from the program
+    -- as it should be
+    the guide of `nightlight` says that a follow logs a set at once, and what else its fake logs.
+
+## 468. A settings page has no text field as a control, so a page with a place draws its own field under its rows
+Kind: missing · Weight: low · Ticket: #388 · Issue: none
+
+Fixed in round 2: `Field` is a control of `settings/controls.kl` (its view in `settings/field.kl`), in the row of the place, and
+`below` of the page is empty. The text below is the state before.
+
+`settings/controls.kl` has switch, choice, level, press, words and colours, but no field. The place needs typed text, which the themes
+page also draws by hand (`parts.Field` in `below`). The field is a control of its own here, with its keys (see 464) and its list of hits
+(`parts.Dropdown` in `below`). A control `Field({text, on_change, on_submit})` would keep these pages in the data form, and it is the
+only one of the page's elements that is not a control.
+
+    -- as it is
+    `below` draws the field and the list of hits; the row of the place shows the name as words
+    -- as it should be
+    `Field` is a control of `settings/controls.kl` that can be reached from the rows, with its autofocus when a row asks for it.
+
+## 469. A `Choice` list of 24 hours is a long list: a fixed time is a choice of whole hours, and a time between them shows in words only
+Kind: awkward · Weight: low · Ticket: #388 · Issue: none
+
+The fixed times are choices of the whole hours (the dropdown's filter is there for a list of more than eight). A time with minutes (for
+example 21:30, which the user may have typed into the settings file) is kept and shown in words, but the list cannot pick it again, so
+the choice shows `-1` (none) with the words of the time. Half hours would need 48 entries in the same list.
+
+    -- as it is
+    `Choice` with `chosen = -1` and `none = "21:30"`: the list does not show which entry is near
+    -- as it should be
+    the dropdown takes a `none` that is also a place of the list, or the guide of `parts.Dropdown` says how to show a value between its entries.

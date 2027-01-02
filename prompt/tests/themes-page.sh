@@ -35,9 +35,7 @@ expect_in "a click chooses catppuccin" "$(colors)" '"name":"catppuccin"'
 expect_in "and its background is the shell's ground" "$(colors)" '"ground":"#1e1e2eff"'
 expect_in "the choice is written to the file of the themes" "$(cat "$XDG_CONFIG_HOME/themes/settings.json")" '"name": "catppuccin"'
 
-# The keyboard: Return goes into the settings, Down moves to gruvbox, Return chooses it.
-insp key surface="$W" key=Return >/dev/null; insp wait >/dev/null
-insp key surface="$W" key=Down >/dev/null; insp wait >/dev/null
+# The keyboard: the click put the focus on its row, so one Down moves to gruvbox, and Return chooses it.
 insp key surface="$W" key=Down >/dev/null; insp wait >/dev/null
 insp key surface="$W" key=Return >/dev/null; insp wait >/dev/null
 expect_in "Enter chooses gruvbox" "$(colors)" '"name":"gruvbox"'

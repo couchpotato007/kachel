@@ -21,7 +21,7 @@ expect_in "the page reaches the foot of the window" \
   "$(awk -v p="$page" 'BEGIN { split(p, a, " "); print (a[2] + a[4] >= 600 && a[2] + a[4] <= 640 ? "yes" : "no") }')" "yes"
 
 # Every page in turn: the page of the look has the most rows, so the others are checked as well.
-for page in themes wallpaper bar network bluetooth sound power notifications about look; do
+for page in themes wallpaper bar network bluetooth sound power day notifications about look; do
   settings_call settings open "$page" >/dev/null 2>&1; insp wait >/dev/null
   expect_eq "the $page page cuts no text" "$(cut_count)" "0"
 done

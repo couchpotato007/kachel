@@ -1,0 +1,125 @@
+--- The place of the day: the pure rules of a place that is typed or found, the address and the answer of the place search.
+--- No state here: the store and the search are `place.kl`. The sun itself is the service's (`kachel/nightlight`): a `test` cannot
+--- make a `Time`, so the sun is checked on a fake clock (tests/daynight-sun.sh).
+
+import "std/array"
+import "std/json"
+import "std/option"
+import "std/re"
+import "std/result"
+import "std/str"
+
+--- A place: the name it is shown by, and its coordinates in degrees (north and east positive).
+pub type Place = {name: string, latitude: float, longitude: float}
+
+--- A hit of the place search, as the geocoding service answers it (the fields the shell shows).
+pub type Hit = {name: string, latitude: float, longitude: float, admin1: Option[string], country: Option[string]}
+
+--- The answer of the search: its hits, left out when there are none.
+type Answer = {results: Option[[Hit]]}
+
+--- The address of the search for `name`. The signs that a query reads (`%`, `&`, `+`, `#`, `?`, `=`, `/`) are written with their
+--- percent codes here, so that the name reaches the service as one value. A space and a letter outside ASCII are not replaced:
+--- the HTTP client sends them with their codes (FINDINGS 460, fixed by issue #428).
+pub fn query_url(name: string): string
+  "https://geocoding-api.open-meteo.com/v1/search?name={escape(name)}&count=8&language=en&format=json"
+end
+
+fn escape(name: string): string
+  let a = str.replace(name, "%", "%25")
+  let b = str.replace(a, "&", "%26")
+  let c = str.replace(b, "+", "%2B")
+  let d = str.replace(c, "#", "%23")
+  let e = str.replace(d, "?", "%3F")
+  let f = str.replace(e, "=", "%3D")
+  str.replace(f, "/", "%2F")
+end
+
+--- The pattern of two numbers with a comma between them: `52.37, 9.73`, `-33.9,-70.6`.
+let pair = result.unwrap(re.compile("^\\s*(-?[0-9]+(?:\\.[0-9]+)?)\\s*,\\s*(-?[0-9]+(?:\\.[0-9]+)?)\\s*$"))
+
+--- The coordinates that a text spells, or None when it is a name. They are not checked here: the range is the store's.
+pub fn coords(text: string): Option[(float, float)]
+  match re.captures(pair, text)
+    Some(groups) => do
+      let la = try number(groups, 1)
+      let lo = try number(groups, 2)
+      Some((la, lo))
+    end
+    None => None
+  end
+end
+
+fn number(groups: [Option[string]], i: int): Option[float]
+  match option.and_then(array.get(groups, i), fn(g) g end)
+    Some(s) => str.parse_float(s)
+    None => None
+  end
+end
+
+--- The hits of a search answer: none when the answer has no `results`, and the error in words when it is no answer.
+pub fn hits_of(text: string): Result[[Hit], string]
+  let read: Result[Answer, string] = json.decode(text)
+  match read
+    Ok(answer) => Ok(option.unwrap_or(answer.results, []))
+    Err(_) => Err("the search answer is not a list of places")
+  end
+end
+
+--- The place of a hit.
+pub fn place_of(h: Hit): Place
+  { name = h.name, latitude = h.latitude, longitude = h.longitude }
+end
+
+--- The region of a hit in words: its region and its country, as far as the answer has them.
+pub fn region_of(h: Hit): string
+  str.join(array.concat(present(h.admin1), present(h.country)), ", ")
+end
+
+fn present(text: Option[string]): [string]
+  match text
+    Some(s) => [s]
+    None => []
+  end
+end
+
+test "coordinates are read from two numbers with a comma, and a name is no coordinates"
+  let (la, lo) = option.unwrap(coords("52.37, 9.73"))
+  assert(la == 52.37)
+  assert(lo == 9.73)
+  let (sa, so) = option.unwrap(coords("-33.9,-70.6"))
+  assert(sa == -33.9)
+  assert(so == -70.6)
+  assert(option.is_none(coords("Hannover")))
+  assert(option.is_none(coords("52.37")))
+end
+
+test "the search address carries the signs of a query as codes; a space and a letter outside ASCII go on as they are"
+  assert(query_url("Bad Oeynhausen") == "https://geocoding-api.open-meteo.com/v1/search?name=Bad Oeynhausen&count=8&language=en&format=json")
+  assert(str.contains(query_url("a&b=c?"), "name=a%26b%3Dc%3F&"))
+  assert(str.contains(query_url("100%+#"), "name=100%25%2B%23&"))
+  assert(str.contains(query_url("München"), "name=München&"))
+end
+
+test "an answer without results has no hits, and a broken one is an error in words"
+  match hits_of("\{\"generationtime_ms\": 0.4}")
+    Ok(hits) => assert(len(hits) == 0)
+    Err(_) => panic("an answer without results is no error")
+  end
+  match hits_of("\{\"results\": [")
+    Ok(_) => panic("a broken answer is no hit list")
+    Err(why) => assert(why == "the search answer is not a list of places")
+  end
+end
+
+test "two hits of one name are both kept, and each says its region"
+  let text = "\{\"results\": [\{\"name\": \"Hannover\", \"latitude\": 52.37, \"longitude\": 9.73, \"admin1\": \"Lower Saxony\", \"country\": \"Germany\"}, \{\"name\": \"Hannover\", \"latitude\": 38.1, \"longitude\": -92.0, \"country\": \"United States\"}]}"
+  match hits_of(text)
+    Ok(hits) => do
+      assert(len(hits) == 2)
+      assert(region_of(hits[0]) == "Lower Saxony, Germany")
+      assert(region_of(hits[1]) == "United States")
+    end
+    Err(why) => panic(why)
+  end
+end

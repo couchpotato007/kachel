@@ -1,0 +1,146 @@
+--- The place of the day: the one place that the night light and the light and dark follow, kept in its own file of the user
+--- (`place/settings.json`, through `kachel/settings`), and the search that finds it by name. Typing asks nobody: only Enter
+--- sends the name to the geocoding service, and coordinates such as `52.37, 9.73` are taken without any request. The hits of a
+--- search wait in `hits` until one is chosen; the pure rules are in `rules.kl`.
+
+import "kachel/settings" as store
+import "std/array"
+import "std/http"
+import "std/option"
+import "std/str"
+
+--- What the file keeps: the place, or none.
+pub type Saved = {place: Option[Place]}
+
+fn check_saved(s: Saved): Result[(), string]
+  match s.place
+    Some(p) => check_place(p)
+    None => Ok(())
+  end
+end
+
+fn check_place(p: Place): Result[(), string]
+  if p.latitude < -90.0 or p.latitude > 90.0 then
+    Err("latitude must be -90 to 90, not {p.latitude}")
+  elseif p.longitude < -180.0 or p.longitude > 180.0 then
+    Err("longitude must be -180 to 180, not {p.longitude}")
+  else
+    Ok(())
+  end
+end
+
+let plan = {file = store.file("place"), defaults = {place = None}, check = fn(s: Saved) check_saved(s) end}
+
+--- The place in use, None when none is chosen. A broken file keeps the last good place.
+pub derived here: Option[Place] = store.current(plan).place
+
+--- The hits of the last search, waiting to be chosen, and whether their list is open.
+pub state hits: [Hit] = []
+pub state hits_open = false
+--- The line under the field: the reason of the last search, or "" for none.
+pub state note = ""
+--- Whether a search is on its way: a second Enter waits for it.
+pub state waiting = false
+
+--- Starts the place: it reads the file now and follows it from then on. Called in `main`.
+pub fn start()
+  store.start(plan)
+end
+
+--- Sets the place, as chosen by a hit or typed as coordinates.
+pub fn set(p: Place): Result[(), string]
+  store.change(plan, {place = Some(p)})
+end
+
+--- Takes the place away: the day then follows nothing that needs one.
+pub fn remove(): Result[(), string]
+  hits = []
+  hits_open = false
+  note = ""
+  store.change(plan, {place = None})
+end
+
+--- Enter in the field: coordinates are taken at once; a name is sent to the geocoding service, and nothing else is sent.
+pub fn search(text: string)
+  let name = str.trim(text)
+  if name == "" then
+    ()
+  else
+    match coords(name)
+      Some((la, lo)) => typed_coords(name, la, lo)
+      None => ask(name)
+    end
+  end
+end
+
+fn typed_coords(name: string, la: float, lo: float)
+  hits = []
+  hits_open = false
+  note = saved_note(set({name = name, latitude = la, longitude = lo}))
+end
+
+--- Asks the service for a name, unless a search is on its way.
+fn ask(name: string)
+  if waiting then
+    ()
+  else do
+    waiting = true
+    note = ""
+    hits = []
+    hits_open = false
+    http.get(query_url(name), [], http.limits(), fn(r) answered(name, r) end)
+  end end
+end
+
+fn saved_note(r: Result[(), string]): string
+  match r
+    Ok(_) => ""
+    Err(why) => why
+  end
+end
+
+fn answered(name: string, r: Result[http.Response, http.Problem])
+  waiting = false
+  match r
+    Ok(res) => answer(name, res)
+    Err(p) => do note = "search failed: {p.text}" end
+  end
+end
+
+fn answer(name: string, res: http.Response)
+  if res.status != 200 then
+    note = "search failed: status {res.status}"
+  else
+    found(name, hits_of(res.body))
+  end
+end
+
+fn found(name: string, read: Result[[Hit], string])
+  match read
+    Ok(list) => if len(list) == 0 then
+      note = "no place named {name}"
+    else do
+      hits = list
+      hits_open = true
+      note = ""
+    end end
+    Err(why) => do note = why end
+  end
+end
+
+--- Chooses the hit `i` of the open list: it is the place, and the list shuts.
+pub fn choose(i: int)
+  match array.get(hits, i)
+    Some(h) => do
+      hits = []
+      hits_open = false
+      note = saved_note(set(place_of(h)))
+    end
+    None => ()
+  end
+end
+
+--- Shuts the list of hits without choosing one (Escape, or a press outside it).
+pub fn close_hits()
+  hits_open = false
+end

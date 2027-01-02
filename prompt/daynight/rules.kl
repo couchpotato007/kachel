@@ -1,0 +1,112 @@
+--- The night light and the light and dark of the day: the choices of the user and their words, and the plan of the sun or of
+--- fixed times that the night light and the mode follow. No state and no service here: `daynight.kl` keeps and applies them.
+--- Times are minutes after midnight of the local day, so a `test` needs no clock.
+
+import "std/array"
+import "std/option"
+import "kachel/nightlight"
+import "place"
+
+--- When the night light is on: never, always (a steady warmth), with the sun of the place, or between two fixed times.
+pub enum Choice
+  Off
+  On
+  Sun
+  Times
+end
+
+--- The light and dark by the clock: not by the clock (the mode is set by hand, as the themes page has it), with the sun, or
+--- between two fixed times.
+pub enum Shade
+  ByHand
+  WithSun
+  WithTimes
+end
+
+--- The hold of a hand switch of the night light: on or off, and the change of the plan that ends it (its time as epoch
+--- seconds; a hold ends at the next change, see `daynight.kl`).
+pub type Hold = {on: bool, since: int}
+
+--- The values of the page and of the calls, and what the shell keeps between two runs: the hold and the last change of the
+--- light and dark that was applied (epoch seconds; 0 for a plan that has no change, and -1 before any was applied).
+pub type Own = {night: Choice, kelvin: int, night_from: int, night_to: int, shade: Shade, shade_from: int, shade_to: int,
+  hold: Option[Hold], applied: int}
+
+--- The first start: the night light off, 4000 K when it is on, 22:00 to 06:00 for fixed times; light and dark by hand.
+pub let own_default: Own = {night = Choice.Off, kelvin = 4000, night_from = 1320, night_to = 360, shade = Shade.ByHand,
+  shade_from = 1200, shade_to = 420, hold = None, applied = -1}
+
+--- The time of a minute of the day as `HH:MM`.
+pub fn clock_text(minute: int): string
+  "{pad(minute / 60)}:{pad(minute % 60)}"
+end
+
+fn pad(n: int): string
+  if n < 10 then "0{n}" else "{n}" end
+end
+
+--- The whole hours of a day, as minutes after midnight: the choices of a fixed time.
+pub fn hour_minutes(): [int]
+  array.map(array.enumerate(array.repeat(0, 24)), fn(p) hour_minute(p) end)
+end
+
+fn hour_minute(p: (int, int)): int
+  let (h, _) = p
+  h * 60
+end
+
+--- The place of a choice in the list of the night light: off, on, with the sun, fixed times.
+pub fn night_index(c: Choice): int
+  match c
+    Choice.Off => 0
+    Choice.On => 1
+    Choice.Sun => 2
+    Choice.Times => 3
+  end
+end
+
+--- The place of a choice in the list of light and dark: light and dark by hand (dark when the mode is dark), with the sun, or
+--- fixed times.
+pub fn shade_index(s: Shade, dark: bool): int
+  match s
+    Shade.ByHand => if dark then 1 else 0 end
+    Shade.WithSun => 2
+    Shade.WithTimes => 3
+  end
+end
+
+--- The plan that a choice follows: the sun of the place, or the fixed times from `from` to `to`. None when the sun is asked for
+--- and there is no place to take it from.
+pub fn plan_of(by_sun: bool, from: int, to: int, here: Option[place.Place]): Option[nightlight.Plan]
+  if not by_sun then
+    Some(nightlight.Times(from, to))
+  else match here
+    Some(p) => Some(nightlight.Place(p.latitude, p.longitude))
+    None => None
+  end end
+end
+
+--- The temperature in words, as the page shows it.
+pub fn kelvin_words(k: int): string
+  "{k} K"
+end
+
+test "a minute of the day is shown as the clock, with its hours and minutes in two digits"
+  assert(clock_text(1320) == "22:00")
+  assert(clock_text(360) == "06:00")
+  assert(clock_text(0) == "00:00")
+  assert(clock_text(1439) == "23:59")
+end
+
+test "each choice has its place in its list, and light and dark show the mode in use"
+  assert(night_index(Choice.Off) == 0)
+  assert(night_index(Choice.Times) == 3)
+  assert(shade_index(Shade.ByHand, true) == 1)
+  assert(shade_index(Shade.ByHand, false) == 0)
+  assert(shade_index(Shade.WithSun, false) == 2)
+end
+
+test "the sun needs a place, and fixed times need none"
+  assert(option.is_none(plan_of(true, 1320, 360, None)))
+  assert(option.is_some(plan_of(false, 1320, 360, None)))
+end

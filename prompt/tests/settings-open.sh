@@ -18,7 +18,7 @@ expect_no_text "the look page is gone" window-1 "corners"
 
 err=$(settings_call settings open nothing 2>&1); status=$?
 expect_eq "an unknown page is an error status" "$status" "1"
-expect_in "the error names the pages" "$err" "look, themes, wallpaper, bar, network, bluetooth, sound, power, notifications, about"
+expect_in "the error names the pages" "$err" "look, themes, wallpaper, bar, network, bluetooth, sound, power, day, notifications, about"
 
 # A window that opens again is a new surface (window-N, counted per run), so the checks look for its title in the whole tree.
 settings_call settings toggle >/dev/null 2>&1

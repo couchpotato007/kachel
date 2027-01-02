@@ -72,11 +72,11 @@ pub type Hit = {page: string, title: string, id: string, label: string, words: s
 pub derived pages: [Page] = [
   look_page, themes_page, wallpaper_page, bar_page,
   network_page, bluetooth_page, sound_page,
-  power_page, rules_page,
+  power_page, day_page, rules_page,
   about_page,
 ]
 
-pub let page_groups: [parts.Section] = [{title = "", count = 4}, {title = "", count = 3}, {title = "", count = 2}, {title = "", count = 1}]
+pub let page_groups: [parts.Section] = [{title = "", count = 4}, {title = "", count = 3}, {title = "", count = 3}, {title = "", count = 1}]
 
 --- Whether the window is open, and the page it shows; the focused setting of the page, and the pane that has the keys.
 pub state open = false
@@ -155,6 +155,7 @@ fn show(name: string)
   searching = false
   query = ""
   help = false
+  day_editing = false
   opened = ""
 end
 
@@ -412,6 +413,14 @@ fn grid_pane(name: string, text: string): bool
   end
 end
 
+--- Whether the focused setting is the place of the day, whose row takes Delete.
+fn on_place(): bool
+  match focused_setting()
+    Some(s) => s.id == "day.place"
+    None => false
+  end
+end
+
 --- The key of the window: a key with Ctrl, Alt or Super is not the window's. The pages that have keys of their own (the bar,
 --- the sound, the network) take theirs first.
 fn press_key(k: {name: string, text: string, ctrl: bool, alt: bool, shift: bool, super: bool}): bool
@@ -423,7 +432,8 @@ fn press_key(k: {name: string, text: string, ctrl: bool, alt: bool, shift: bool,
     else if pane == Content and page == "bar" and not help and arrange_key(k.name, k.shift) then true
     else if pane == Content and not help and row_key(k.name) then true
     else if pane == Content and page == "network" and not help and network_key(k.name, k.text) then true
-    else page_key(k.name, k.text) end end end end end
+    else if page == "day" and not help and day_key(k.name, on_place()) then true
+    else page_key(k.name, k.text) end end end end end end
   end
 end
 

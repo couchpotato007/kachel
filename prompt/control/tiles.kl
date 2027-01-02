@@ -3,6 +3,7 @@
 --- out, so the panel shows no empty box. The table of the tiles is the one place that the keys, the mouse and the calls use.
 
 import "bluetooth"
+import "daynight"
 import "idle"
 import "kachel/nightlight"
 import "notifications"
@@ -10,15 +11,11 @@ import "settings"
 import "std/array"
 import "std/option"
 import "network" as wifi
-import "theme"
 
 --- A tile: its id (what `kachel call control toggle` takes), its title and sign, whether it is on, whether it waits for an
 --- answer, the words of its state, whether it is here, and the page of the settings that "more…" opens. A tile holds no
 --- function: a change of a derived value with a function in it is not seen, so a press is found by the id (`press`).
 pub type Tile = {id: string, title: string, sign: string, on: bool, busy: bool, line: string, here: bool, page: string}
-
---- The night light's colour, in Kelvin, while it is on.
-pub let night_kelvin = 4000
 
 --- The tiles that the panel shows, in the order of the table.
 pub derived tiles: [Tile] = array.filter(all_tiles(), fn(t) t.here end)
@@ -30,7 +27,7 @@ fn all_tiles(): [Tile]
     {id = "wifi", title = "wi-fi", sign = "≈", on = wifi.radio_on, busy = false, line = wifi.tile_line,
       here = wifi.has_wifi, page = ""},
     {id = "night-light", title = "night light", sign = "☾", on = night_on(), busy = false,
-      line = night_line(), here = night_here(), page = "display"},
+      line = night_line(), here = night_here(), page = "day"},
     {id = "keep-awake", title = "keep awake", sign = "◉", on = idle.awake, busy = awake_pending,
       line = if awake_pending then "waiting" else if idle.awake then "on" else "off" end end,
       here = awake_here(), page = "power"},
@@ -60,7 +57,7 @@ fn night_line(): string
 end
 
 fn night_press()
-  if night_on() then nightlight.off() else nightlight.set(night_kelvin, theme.night_glide) end
+  daynight.toggle_call()
 end
 
 --- Presses the tile `id`, as a click or Enter does. It answers with the reason when there is no such tile, or it is not here.
