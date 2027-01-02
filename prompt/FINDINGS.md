@@ -1793,3 +1793,18 @@ message does not say that the check must start at the project root.
     kachel check themes   -- error[E0207]: unknown package `theme` (looked for the package in `themes/theme`)
     -- as it should be
     the message says the check must start at the project root, or the folder of a package is resolved as its own root
+
+## 190. A `Text` in a `Column` gets no width from the column, so a long line runs under the buttons of its row
+Kind: awkward · Weight: medium · Ticket: #366 · Issue: none
+
+`clipboard/rows.kl` put the lines of a text into a `Column { grow = 1, min_width = 0px, shrink = 1, align = Stretch }`. Each
+`Text` sets `min_width = 0px, shrink = 1` and no width, and so it stays as wide as its text: a line of 10 000 characters measured
+7 617 px, with no ellipsis, and ran under the note and the buttons. The guide (styles: "the width a `Row` gives it") names a
+`Row` as the parent that gives the width, not a `Column`. The same `Row` and `Text` in a `Row` are cut. Also the note and the
+buttons had `shrink = 1` by default, so the note was squeezed to 1 px when the line was long.
+
+    -- as it is
+    Column { grow = 1, min_width = 0px, shrink = 1, align = Stretch, Text { text = long, min_width = 0px, shrink = 1 } }
+    -- as it should be
+    the text of a line sits in a `Row { grow = 1, min_width = 0px, shrink = 1 }`; the styles guide says that a `Column` gives
+    its children their width too (as `align = Stretch` suggests), or names the `Row` as the rule

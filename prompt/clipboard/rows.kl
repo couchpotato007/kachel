@@ -122,7 +122,10 @@ fn lines(e: history.Entry, is_chosen: bool): Element
     shrink = 1,
     align = Stretch,
     for i in range(0, len(shown)) key i do
-      Text { text = shown[i], min_width = 0px, shrink = 1 },
+      Row {
+        grow = 1, min_width = 0px, shrink = 1,
+        Text { id = "row-{e.id}-text-{i}", text = shown[i], min_width = 0px, shrink = 1 },
+      },
     end,
   }
 end
@@ -130,6 +133,7 @@ end
 --- The two buttons of the chosen row: pin or unpin it, and delete it.
 component Buttons({e})
   Row {
+    shrink = 0,
     gap = theme.sizes.button_gap,
     Button {
       id = "pin-{e.id}", text = if array.contains(pinned, e.id) then "unpin" else "pin" end,
@@ -196,7 +200,7 @@ component Item({e, is_chosen, line})
       end,
       if is_picture(e) then picture(e) else lines(e, is_chosen) end,
       Text {
-        id = "row-{e.id}-note", text = note_of(e, time.now(theme.clipboard_tick)),
+        id = "row-{e.id}-note", text = note_of(e, time.now(theme.clipboard_tick)), shrink = 0,
         size = theme.sizes.note_size, color = theme.colors.dim,
       },
       if is_chosen then Buttons { e = e } end,
