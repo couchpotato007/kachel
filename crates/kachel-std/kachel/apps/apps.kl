@@ -37,7 +37,7 @@ end
 --- needs one, such as `["foot"]`, `["alacritty", "-e"]`, `["kitty"]` or `["ghostty", "-e"]`). Its argv goes to `niri.spawn`,
 --- or, for a D-Bus activated program without an `Exec`, a call of `Activate` over the session bus, whose error is written to
 --- the program log. An `Err` names the reason, and nothing is started then: an unknown id, a terminal that is missing, an
---- `Exec` that cannot be read. Not allowed in a binding or `derived` value (E0510).
+--- `Exec` that cannot be read, no niri (`NIRI_SOCKET` is not set). Not allowed in a binding or `derived` value (E0510).
 pub fn start(id: string, terminal: [string]): Result[(), string]
   start_plan(id, "", terminal)
 end

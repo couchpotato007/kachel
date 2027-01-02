@@ -739,14 +739,21 @@ fn several_questions_wait_in_order(mode: Mode) {
     asked_and_prompting(&s, &live, "c5");
     test_call(&s, "Begin", &("c6".to_string(),));
     shows(&live, "waiting 1");
+    // The question that waits has no helper yet (#408): one start, for the question that is shown.
+    live.call("clock.advance", json!({"by": 1000}));
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!(attempts(&s), 1, "a waiting question has a helper");
+    helper_got_cookie(&s, "c5");
     live.click("answer-right");
     printed(&live, "answer sent");
     begun(&s, &live, "c5 ok");
-    // The second question has its own conversation, which prompts when it is shown.
+    // The second question has its own conversation, which opens when it is shown.
     shows(&live, "question 2");
     shows(&live, "step secret 'Password: '");
+    helper_got_cookie(&s, "c6");
     live.click("answer-right");
     begun(&s, &live, "c6 ok");
+    assert_eq!(attempts(&s), 2, "one helper for each question");
 }
 
 fn another_agent_of_the_session_is_told_and_not_pushed_out(mode: Mode) {

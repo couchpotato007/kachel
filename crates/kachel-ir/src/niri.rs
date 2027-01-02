@@ -120,6 +120,11 @@ pub(crate) trait Backend {
     fn connected(&self) -> bool {
         false
     }
+    /// Whether an action can reach niri: false only where there is no niri at all. A connection that is down for now still
+    /// counts, and the error of an action over it is a warning.
+    fn takes_actions(&self) -> bool {
+        true
+    }
     /// Whether the backend will report its keyboard layouts later on (#354): an open connection does, the fake does not.
     fn layouts_to_come(&self) -> bool {
         false

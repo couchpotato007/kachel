@@ -111,6 +111,10 @@ impl Backend for SocketBackend {
         self.connected
     }
 
+    fn takes_actions(&self) -> bool {
+        self.path.is_some()
+    }
+
     fn layouts_to_come(&self) -> bool {
         self.connected
     }

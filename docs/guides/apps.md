@@ -68,7 +68,7 @@ end
 `start(id, terminal)` starts the program, and `start_action(id, action, terminal)` one of its actions. Both are actions:
 call them in a handler, not in a binding or a `derived` value (E0510). The result is `Ok(())`, or an `Err` that says why
 nothing was started: the id is not listed, the action does not exist, the program runs in a terminal and no terminal was
-given, or its `Exec` cannot be read.
+given, its `Exec` cannot be read, or there is no niri to start it.
 
 ```kachel check
 import "kachel/apps"
@@ -85,7 +85,9 @@ end
 - A start goes through `niri.spawn` (ADR 0082): the program is a child of niri, so it keeps running when the shell is stopped
   or reloaded. The argument list is the `Exec` of the desktop file with its field codes filled in (`%c` the name, `%i` the
   icon as `--icon ICON`, `%k` the file; `%f`, `%u` and the other file and URL codes are removed) and its quotes read as the
-  Desktop Entry Specification says. No shell is used: `sh -c` is needed for a shell command.
+  Desktop Entry Specification says. No shell is used: `sh -c` is needed for a shell command. Without niri (`NIRI_SOCKET` is
+  not set) the start is an `Err`; a headless run has a built-in fake niri, which takes the start and runs nothing. An error that niri gives later, after the
+  start has answered `Ok`, is a warning in the program log.
 - The `terminal` is the argv that goes before a program that has `Terminal=true`: `["foot"]`, `["kitty"]`,
   `["alacritty", "-e"]` or `["ghostty", "-e"]`. A program without `Terminal=true` ignores it.
 - A program that is activated over D-Bus and has no `Exec` is called over the session bus (`Activate`, or

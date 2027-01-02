@@ -174,7 +174,7 @@ fn program_of(details: dbus.Value): string
 end
 
 --- Polkit asks for a password. The question waits behind the open ones; the reply comes when it has ended. Its conversation with
---- the helper opens now, so that the helper's prompt is there when the user looks.
+--- the helper opens when it is shown, so now only when no other question is open.
 fn begin(c: dbus.Call, reply: fn(Result[[dbus.Value], dbus.Error]) -> ())
   if not from_polkit(c.sender) then
     reply(failed())
@@ -188,7 +188,7 @@ fn begin(c: dbus.Call, reply: fn(Result[[dbus.Value], dbus.Error]) -> ())
       note = "", failures = 0, busy = false, awaiting = false, talk = -1, attempt = 0}
     asked = array.concat(asked, [a])
     replies = array.concat(replies, [{id = id, answer = reply}])
-    let _ = open_talk(id)
+    talk_to_shown()
   end
 end
 
@@ -205,7 +205,7 @@ fn cancel_call(c: dbus.Call): Result[[dbus.Value], dbus.Error]
 end
 
 --- Ends question `id` with `res`: its conversation with the helper is stopped, its call of polkit is answered once, and the
---- question is taken out of the queue.
+--- question is taken out of the queue. The question behind it is shown then, and its conversation opens.
 fn end_question(id: int, res: Result[[dbus.Value], dbus.Error])
   match find_asked(id)
     Some(a) => if a.talk >= 0 then stop_raw(a.talk) end
@@ -216,6 +216,15 @@ fn end_question(id: int, res: Result[[dbus.Value], dbus.Error])
     None => ()
   end
   asked = array.filter(asked, fn(x) x.id != id end)
+  talk_to_shown()
+end
+
+--- Opens the conversation of the question that is shown, when it has had none yet. A question that waits has none: two
+--- fingerprint conversations would ask for the one reader at the same time.
+fn talk_to_shown()
+  if len(asked) > 0 and asked[0].attempt == 0 then
+    let _ = open_talk(asked[0].id)
+  end
 end
 
 fn reply_and_take(r: Asking, res: Result[[dbus.Value], dbus.Error])

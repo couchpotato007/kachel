@@ -58,7 +58,8 @@ system has one; else polkit's own program `polkit-agent-helper-1` (in `/run/wrap
 Kachel brings no setuid program of its own. A headless run without the variable has no helper.
 
 The session is `XDG_SESSION_ID` when it is set; else logind names the session of the user.
-The conversation opens when the question is shown, so the helper's prompt is there when the user looks. Each prompt takes one
+The conversation opens when the question is shown, so the helper's prompt is there when the user looks. A question that waits
+behind another one has no helper yet, so two fingerprint conversations never ask for the one reader at the same time. Each prompt takes one
 answer; a wrong password starts a new conversation for the next try.
 
 For tests, `KACHEL_POLKIT_HELPER=PATH` names a stand-in: a socket, or else a program ("Testing the dialog" below). A headless run
