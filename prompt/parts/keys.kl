@@ -16,12 +16,14 @@ pub enum Cmd
   Search
   Help
   Back
+  Menu
   Nothing
 end
 
 --- The command of a key, from its xkb name and the text it produces. Up and `k`, Down and `j` move the focus up and down;
 --- Left and `h`, Right and `l` move it sideways, or change a slider that has the focus; Home and End go to the first and
---- the last item; Enter, Space and the keypad Enter press; Tab moves on; `/` searches; `?` shows the keys; Escape goes back.
+--- the last item; Enter, Space and the keypad Enter press; Tab moves on; `/` searches; `?` shows the keys; `m` opens the menu
+--- of the focused item (the tray); Escape goes back.
 pub fn cmd_of(name: string, text: string): Cmd
   match name
     "Up" => Prev
@@ -42,6 +44,7 @@ pub fn cmd_of(name: string, text: string): Cmd
     "Escape" => Back
     "slash" => Search
     "question" => Help
+    "m" => Menu
     _ => if text == "/" then Search else if text == "?" then Help else Nothing end end
   end
 end
@@ -72,6 +75,7 @@ test "slash and question mark search and show the keys, by their name or their t
   assert(cmd_of("/", "/") == Search)
   assert(cmd_of("question", "?") == Help)
   assert(cmd_of("?", "?") == Help)
+  assert(cmd_of("m", "m") == Menu)
   assert(cmd_of("a", "a") == Nothing)
 end
 

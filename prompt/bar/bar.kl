@@ -5,6 +5,7 @@ import "kachel/niri"
 import "panels"
 import "std/time"
 import "theme"
+import "tray"
 
 --- The title of a window, or "" when it has none.
 fn title_of(w: Option[niri.Window]): string
@@ -111,6 +112,12 @@ pub component Bar({output, width, height})
       max_width = theme.sizes.title_max,
     },
     Box { grow = 1 },
+    if tray.count() > 0 then
+      tray.Tray {
+        open_menu = fn(id) panels.open_menu(id, output) end,
+        open_list = fn() panels.open_list(output) end,
+      }
+    end,
     Control { output = output },
     Clock { output = output },
   })
