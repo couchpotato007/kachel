@@ -239,11 +239,13 @@ impl Calls {
         self.backend.connected()
     }
 
-    /// Writes the warning that no bus is there, once per bus of the run, and says so when it does (W0021).
-    pub fn warn_no_bus(&mut self, bus: u64) {
-        if self.no_bus_warned.insert(bus) {
+    /// Writes the warning that no bus is there, once per process, and says so when it does (W0021). `kachel test` starts
+    /// a session per test, and each would say the same (#413, as #409 for W0002).
+    pub fn warn_no_bus(&mut self, _bus: u64) {
+        static WARNED: std::sync::Once = std::sync::Once::new();
+        WARNED.call_once(|| {
             crate::logged_eprintln!("warning[W0021]: dbus: {NO_BUS}");
-        }
+        });
     }
 
     /// Writes the warning that the real bus `bus` cannot be reached, once per bus of the run, with the error of its
