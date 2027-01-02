@@ -19,10 +19,6 @@ pub component Over({output, width, height, body})
   }
 end
 
---- The ink of the veil: black and no color of the look, as it only takes light away. The ground of the look would lift what is
---- darker than itself, and the screen would turn grey.
-let ink = #000000
-
 --- The surface: it fades in over the glide of the veil and is gone at once when the dim ends.
 component Veil({output, width, height})
   Box {
@@ -30,7 +26,7 @@ component Veil({output, width, height})
       Panel {
         id = "veil-{output}", position = Middle, margin = 0px, keyboard = Never, click_through = true,
         width = width, height = height,
-        paint = [Fill(ink)],
+        paint = [Fill(theme.veil_ink)],
         opacity = veil_share,
         starting = { opacity = 0.0 ~ theme.motions.veil },
       },

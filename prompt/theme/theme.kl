@@ -351,3 +351,6 @@ end
 pub let float_leave = 200ms
 --- How long a screenshot waits for its file; a region that is left with Escape has none.
 pub let shot_wait = 60s
+--- The ink of the veil: black and no color of the look, as it only takes light away. The ground of the look would lift what is
+--- darker than itself, and the screen would turn grey.
+pub let veil_ink = #000000
