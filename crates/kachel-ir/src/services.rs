@@ -2205,14 +2205,18 @@ pub fn apps_op<H: ServiceHost>(
             let id = text(&args[0]).to_string();
             let action = text(&args[1]).to_string();
             let terminal = strings(&args[2]);
-            let latest = {
+            let (latest, has_niri) = {
                 let mut sched = h.state().sched.borrow_mut();
                 sched.apps.ensure_started();
-                sched.apps.latest()
+                (sched.apps.latest(), sched.niri_takes_actions())
             };
             let is_dir = |path: &str| std::path::Path::new(path).is_dir();
             let planned = crate::apps::plan_for(&latest, &id, &action, &terminal, &is_dir);
             Ok(match planned {
+                // niri starts the program (ADR 0112), so without niri nothing would be started.
+                Ok(crate::apps::Plan::Argv(_)) if !has_niri => {
+                    plan_owned(0, "niri starts the programs, and there is no niri here: NIRI_SOCKET is not set", &[])
+                }
                 Ok(crate::apps::Plan::Argv(argv)) => plan_owned(1, "", &argv),
                 Ok(crate::apps::Plan::DBus { action }) => plan_owned(2, &object_path(&id), &[id.clone(), action]),
                 Err(error) => plan_owned(0, &error, &[]),

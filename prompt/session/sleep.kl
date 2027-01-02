@@ -1,0 +1,97 @@
+--- The sleep of the computer: the shell holds a delay of logind for as long as the computer may sleep, so that the session
+--- is locked before it sleeps, also when something else suspends it (the guide `lock`, "Before a suspend", ADR 0118). On
+--- PrepareForSleep(true) the shell starts the lock program, and gives the delay back when logind's LockedHint says that the
+--- session is locked (at once, when it is locked already). logind waits for a delay for a limited time only. On
+--- PrepareForSleep(false), after the wake, the shell takes a new delay.
+
+import "kachel/dbus"
+import "kachel/lock"
+import "kachel/shell"
+import "std/array"
+
+--- The login manager of the system bus, and the session of this user, as logind gives it for `auto`.
+let logind = {bus = dbus.System, service = "org.freedesktop.login1", path = "/org/freedesktop/login1", interface = "org.freedesktop.login1.Manager"}
+
+--- The delay that the shell holds, or None. Whether the computer is going to sleep now, and the path of the session, which is
+--- "" until logind has answered for it.
+state delay: Option[dbus.Value] = None
+state sleeping = false
+state session_path = ""
+
+--- Whether the session is locked, as logind's LockedHint says; None before the session is known.
+fn locked_now(): Option[bool]
+  if session_path == "" then None else
+    match dbus.property({bus = dbus.System, service = "org.freedesktop.login1", path = session_path, interface = "org.freedesktop.login1.Session"}, "LockedHint")
+      Some(v) => dbus.as_bool(v)
+      None => None
+    end
+  end
+end
+
+--- Whether the shell holds a delay now.
+fn held(): bool
+  match delay
+    Some(_) => true
+    None => false
+  end
+end
+
+--- Takes a delay: logind answers with a descriptor, which it waits for until the delay is given back.
+fn take_delay()
+  dbus.call(logind, "Inhibit", [dbus.Str("sleep"), dbus.Str("Kachel"), dbus.Str("lock the screen"), dbus.Str("delay")], fn(r)
+    match r
+      Ok(values) => match array.first(values)
+        Some(v) => if dbus.hold(v) then delay = Some(v) end
+        None => ()
+      end
+      Err(e) => print("no delay before a sleep: {e.message}")
+    end
+  end)
+end
+
+--- Gives the delay back, so that logind may sleep.
+fn give_back()
+  match delay
+    Some(v) => do
+      dbus.release(v)
+      delay = None
+    end
+    None => ()
+  end
+end
+
+--- PrepareForSleep: before the sleep the session is locked; after the wake a new delay is taken.
+fn sleep_changed(s: dbus.Signal)
+  match array.first(s.args)
+    Some(v) => if dbus.as_bool(v) == Some(true) then
+      sleeping = true
+      lock.start("lock")
+      if locked_now() == Some(true) then give_back() end
+    else
+      sleeping = false
+      if not held() then take_delay() end
+    end
+    None => ()
+  end
+end
+
+--- Starts the watch of the sleep: `kachel`'s shell calls it once in `main`.
+pub fn watch_sleep()
+  dbus.on_signal({bus = dbus.System, service = "org.freedesktop.login1", path = "", interface = "org.freedesktop.login1.Manager", name = "PrepareForSleep"}, sleep_changed)
+  take_delay()
+  dbus.call(logind, "GetSession", [dbus.Str("auto")], fn(r)
+    match r
+      Ok(values) => match array.first(values)
+        Some(v) => match dbus.as_string(v)
+          Some(p) => do
+            session_path = p
+          end
+          None => ()
+        end
+        None => ()
+      end
+      Err(e) => print("no session of this user: {e.message}")
+    end
+  end)
+  shell.on_change(locked_now, fn(v) if sleeping and v == Some(true) then give_back() end end)
+end

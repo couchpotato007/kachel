@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # `kachel call workspaces previous` on the first workspace of the focused monitor has no workspace to go to:
 # it answers with an error and asks niri for nothing.
 source "$(dirname "$0")/lib.sh"

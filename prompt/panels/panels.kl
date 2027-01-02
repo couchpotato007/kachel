@@ -4,6 +4,7 @@
 --- panel adds its file and one line to `entries`. The order of `entries` is the order of the bar from the left.
 
 import "kachel/niri"
+import "kachel/tray" as sni
 import "parts"
 import "std/array"
 import "theme"
@@ -56,9 +57,9 @@ pub state help: bool = false
 --- The monitors that the bars are on, in the order they came: the one that a call uses when niri reports no focus.
 pub state outputs_seen: [string] = []
 
---- The panels, in the order of the bar from the left: the control center on the pill before the clock, the calendar on
---- the clock.
-pub derived entries: [Entry] = [control_entry, calendar_entry]
+--- The panels, in the order of the bar from the left: the media, the tray and its menu, the control center on the pill
+--- before the clock, and the calendar on the clock.
+pub derived entries: [Entry] = [media_entry, tray_entry, tray_menu_entry, control_entry, calendar_entry]
 
 --- The place of a panel in `entries`, counted from 0.
 fn index_of(name: string): int
@@ -92,6 +93,7 @@ pub fn open_on(name: string, output: string)
     Some(p) => if p.output == output then (if index_of(name) > index_of(p.name) then SweepRight else SweepLeft end) else Opening end
     None => Opening
   end
+  left_panel()
   opened = Some({name = name, output = output})
   last = name
   help = false
@@ -101,14 +103,41 @@ pub fn open_on(name: string, output: string)
   end
 end
 
+--- Shows the panel `name` on `output` with the change `how`, as the tray does: it reads no entry of the table, so that an
+--- entry's own keys can call it (the table holds those entries). The caller sets what the panel starts with.
+pub fn switch_to(name: string, output: string, how: Change)
+  left_panel()
+  change = how
+  opened = Some({name = name, output = output})
+  last = name
+  help = false
+end
+
 --- Closes the open panel, if one is open.
 pub fn close()
   match opened
     Some(_) => do
+      left_panel()
       change = Closing
       opened = None
       help = false
     end
+    None => ()
+  end
+end
+
+--- What the open panel leaves behind: the menu of the tray is closed in its item too, so the item is told it is closed.
+fn left_panel()
+  match opened
+    Some(p) => if p.name == "tray-menu" then sni.close_menu() end
+    None => ()
+  end
+end
+
+--- Closes the panel `name` when it is open, on whatever monitor: a panel closes when what it shows has gone.
+pub fn close_if(name: string)
+  match opened
+    Some(p) => if p.name == name then close() end
     None => ()
   end
 end
@@ -126,7 +155,7 @@ pub fn register(name: string)
 end
 
 --- The monitor that has the focus, as niri reports it; without niri, the first monitor of the shell.
-fn focused_output(): Option[string]
+pub fn focused_output(): Option[string]
   match array.find(niri.workspaces, fn(w) w.is_focused end)
     Some(w) => w.output
     None => array.first(outputs_seen)
@@ -195,7 +224,7 @@ end
 pub fn press(name: string, text: string): bool
   match parts.cmd_of(name, text)
     parts.Back => do
-      if help then help = false else close() end
+      if help then help = false else if not command(parts.Back) then close() end end
       true
     end
     parts.Help => do

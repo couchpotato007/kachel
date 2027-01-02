@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # The gallery by mouse: a click chooses a row and turns a tile, the wheel moves the slider a step, a press that is
 # only a click does not set the slider, and a drag sets it to where the pointer is.
 source "$(dirname "$0")/lib.sh"

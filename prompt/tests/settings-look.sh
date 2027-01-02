@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # The look page changes the shell at once: floating puts the panels of the bar a gap under it, and a preset sets the look as
 # a whole, the four values of its record; a value changed after a preset says "changed from" its name.
 source "$(dirname "$0")/lib.sh"
@@ -63,7 +63,7 @@ insp key surface="$W" key=Down >/dev/null; insp wait >/dev/null
 insp key surface="$W" key=Down >/dev/null; insp wait >/dev/null
 insp key surface="$W" key=Right >/dev/null; insp wait >/dev/null
 expect_text "the font row turns to the DejaVu Sans" "$W" "DejaVu Sans"
-expect_in "the font is written to the file" "$(cat "$XDG_CONFIG_HOME/kachel/settings.json")" '"font_bundled": true'
+expect_in "the font is written to the file" "$(cat "$XDG_CONFIG_HOME/kachel/settings.json")" '"font": "DejaVu Sans"'
 insp key surface="$W" key=Down >/dev/null; insp wait >/dev/null
 insp key surface="$W" key=Right >/dev/null; insp wait >/dev/null
 expect_text "the font size steps up to 14 px" "$W" "14 px"

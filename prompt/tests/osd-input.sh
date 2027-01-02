@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # The card takes no input: it is click-through and takes no keyboard. A click on it reaches nothing, and a key is not handled.
 source "$(dirname "$0")/lib.sh"
 

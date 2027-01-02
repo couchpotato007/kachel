@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # The cursor of the calendar moves by keys: by a day with the arrows and hl, by a week with jk, and Enter brings it back to
 # today. It is a ring of its own, which is on today too, so it is seen on the accent of today. Each key is recorded once,
 # so the glide of the cursor is read from the first and the last value of the record.

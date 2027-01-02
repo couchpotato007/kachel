@@ -126,7 +126,8 @@ end
   lighter faces, then the heavier ones; below 400 the lighter faces come first, above 500 the heavier ones. An upright
   face is taken before an italic one. There is no synthetic bold: a family without a bold face is drawn in its regular.
 - A string literal `font = "Name"` that no face of `fonts/` has is W0018 at the literal, with the similar names of the
-  project, and the bundled font is used. A name that is computed while the program runs is warned about on stderr once
+  project, and the bundled font is used. A name that is computed while the program runs (`font = name`, a font the user
+  chose) is found in the same places; only one that is in none of them is warned about on stderr once
   per name (W0018), and drawn in the bundled font.
 - A file of `fonts/` that cannot be read as a font is W0019 once, with its name and the reason. The other faces stay
   usable, and `check` does not fail. A program without `font` reads nothing in `fonts/`.

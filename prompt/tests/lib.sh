@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Helpers for the headless tests. A test sources this file, starts the shell or the gallery with fakes,
 # asks its inspector what a user would see, asks the fake niri what was requested, and then ends with `finish`.
 #
@@ -242,4 +242,58 @@ settings_call() { kachel call --socket "$SOCK" "$@"; }
 # when it is shut.
 settings_window() {
   insp --json find id=settings-title | grep -oE '"surface":"window-[0-9]+"' | head -1 | grep -oE 'window-[0-9]+'
+}
+
+# surface_of ID: the surface (`panel-N`) of the first node with this id, as `find` gives it; empty when there is none.
+surface_of() {
+  insp --json find id="$1" | grep -oE '"surface":"panel-[0-9]+"' | head -1 | grep -oE 'panel-[0-9]+'
+}
+
+# settle: lets the answers of the fakes and the handlers that wait for them come in, then waits for the shell to be idle.
+settle() {
+  insp wait >/dev/null
+  sleep 0.1
+  insp wait >/dev/null
+}
+
+# start_lock PROGRAM [--fake NAME=FILE ...]: runs the lock program headless with its inspector and the fake log, as
+# start_shell does for a shell, and ends with stop_shell or the end of the test. The password of a fake lock is in its
+# file and is searched for by the tests; no output holds it.
+start_lock() {
+  local program="$1"; shift
+  # The settings of the shell live in the configuration directory: a test keeps its own, never the one of the user.
+  export XDG_CONFIG_HOME="$TMP/config"
+  mkdir -p "$XDG_CONFIG_HOME/kachel"
+  local log_arg=""
+  case "$*" in *niri=*|*fs=*|*dbus=*) log_arg="--fake-log=$FAKE_LOG" ;; esac
+  kachel lock "$program" --headless --inspect-socket "$SOCK" $log_arg "$@" >"$LOG" 2>&1 &
+  PID=$!
+  local i
+  for i in $(seq 1 200); do
+    if [ -S "$SOCK" ] && insp tree >/dev/null 2>&1; then return 0; fi
+    if ! kill -0 "$PID" 2>/dev/null; then break; fi
+    sleep 0.05
+  done
+  FAILED+=("the lock did not start: $(head -c 400 "$LOG")")
+  finish_now
+}
+
+# wait_exit: waits up to 5 s for the run of PID to end, and answers its exit status; 124 when it does not end in time.
+wait_exit() {
+  local i
+  for i in $(seq 1 100); do
+    if ! kill -0 "$PID" 2>/dev/null; then wait "$PID"; return $?; fi
+    sleep 0.05
+  done
+  return 124
+}
+
+# wait_until CMD...: runs CMD until it succeeds, for up to 10 s of real time (an answer of a helper comes in real time).
+wait_until() {
+  local i
+  for i in $(seq 1 200); do
+    if "$@" >/dev/null 2>&1; then return 0; fi
+    sleep 0.05
+  done
+  return 1
 }

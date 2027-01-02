@@ -1,0 +1,265 @@
+--- The body of the clipboard: the search field, the question, the list and the status line. A row shows its entry: a text as
+--- its first line, the chosen one as up to `chosen_lines` lines, and a picture as its thumbnail and its size. At the right of
+--- a row is its note: the lines of a text that has more than one, else the time since the copy. The chosen row has its two
+--- buttons. Hovering a row chooses it, so the buttons are on the row under the pointer. One pill marks the chosen row and
+--- glides to the next one.
+
+import "kachel/clipboard" as history
+import "parts"
+import "std/array"
+import "std/option"
+import "std/str"
+import "std/time"
+import "theme"
+
+--- The rows that the list shows at a time, and the lines of the chosen text that it shows.
+pub let shown_rows = 7
+pub let chosen_lines = 5
+
+fn px_of(l: Length): int
+  int(float(l))
+end
+
+fn inner_w(): Length
+  px(float(theme.sizes.clip_width) - 2.0 * float(theme.sizes.frame_pad))
+end
+
+fn is_picture(e: history.Entry): bool
+  match e.kind
+    history.Picture => true
+    history.Text => false
+  end
+end
+
+--- The lines that a row shows: the chosen text up to `chosen_lines`, any other text only its first line.
+fn shown_lines(e: history.Entry, is_chosen: bool): int
+  if is_chosen then min(line_count(e.text), chosen_lines) else 1 end
+end
+
+--- The height of a row in pixels, from its entry and whether it is chosen.
+fn height_of(e: history.Entry, is_chosen: bool): int
+  row_height(
+    is_picture(e), shown_lines(e, is_chosen), px_of(theme.sizes.row), px_of(theme.sizes.clip_line),
+    px_of(theme.sizes.clip_pad), px_of(theme.sizes.clip_thumb),
+  )
+end
+
+--- The note at the right of a row: a pinned picture says that it is pinned for this run only; else the number of lines of a
+--- text with more than one, or the time since the copy.
+fn note_of(e: history.Entry, now: Time): string
+  if is_picture(e) and array.contains(pinned, e.id) then
+    "this run"
+  else
+    if is_picture(e) or line_count(e.text) < 2 then
+      age_text(age_of(e.id, now))
+    else
+      "{line_count(e.text)} lines"
+    end
+  end
+end
+
+--- The dot before a row: the accent when it is chosen, and smaller and in `line` when it is not.
+component Dot({chosen})
+  Box {
+    width = theme.sizes.dot,
+    height = theme.sizes.dot,
+    justify = Center,
+    align = Center,
+    Box {
+      width = if chosen then theme.sizes.dot else theme.sizes.dot_small end ~ theme.motions.knob,
+      height = if chosen then theme.sizes.dot else theme.sizes.dot_small end ~ theme.motions.knob,
+      radius = if chosen then theme.sizes.dot_radius else theme.sizes.dot_small_radius end ~ theme.motions.knob,
+      paint = [Fill(if chosen then theme.colors.accent else theme.colors.line end)] ~ theme.motions.colour,
+    },
+  }
+end
+
+--- A small button of a row: a press runs `on_click`.
+component Button({id, text, on_click})
+  Box {
+    id = id,
+    on_click = on_click,
+    padding_x = theme.sizes.button_pad_x,
+    padding_y = theme.sizes.button_pad_y,
+    radius = theme.sizes.button_radius,
+    paint = [Fill(theme.colors.raised)] ~ theme.motions.colour,
+    hover = { paint = [Fill(theme.colors.idle)] },
+    Text { text = text, size = theme.sizes.note_size },
+  }
+end
+
+--- The thumbnail of a picture, as wide as its proportions say, or a dot while its preview is made.
+fn thumb(e: history.Entry): Element
+  let w = if e.height > 0 then px(float(theme.sizes.clip_thumb) * float(e.width) / float(e.height)) else theme.sizes.clip_thumb end
+  match e.preview
+    Some(b) => Box { width = w, height = theme.sizes.clip_thumb, radius = theme.sizes.button_radius, paint = [Image(b)] }
+    None => Box {
+      width = w, height = theme.sizes.clip_thumb, justify = Center, align = Center,
+      Text { text = "…", color = theme.colors.dim },
+    }
+  end
+end
+
+--- The content of a picture row: its thumbnail and its size, such as `1920 × 1080`.
+fn picture(e: history.Entry): Element
+  Row {
+    gap = theme.sizes.row_gap,
+    align = Center,
+    grow = 1,
+    min_width = 0px,
+    shrink = 1,
+    thumb(e),
+    Text { text = "{e.width} × {e.height}", min_width = 0px, shrink = 1 },
+  }
+end
+
+--- The content of a text row: its first line, or its lines when it is chosen, each cut with an ellipsis at the width.
+fn lines(e: history.Entry, is_chosen: bool): Element
+  let shown = if is_chosen then array.map(lines_of(e.text, chosen_lines), fn(l) str.trim_start(l) end) else [first_line(e.text)] end
+  Column {
+    grow = 1,
+    min_width = 0px,
+    shrink = 1,
+    align = Stretch,
+    for i in range(0, len(shown)) key i do
+      Text { text = shown[i], min_width = 0px, shrink = 1 },
+    end,
+  }
+end
+
+--- The two buttons of the chosen row: pin or unpin it, and delete it.
+component Buttons({e})
+  Row {
+    gap = theme.sizes.button_gap,
+    Button {
+      id = "pin-{e.id}", text = if array.contains(pinned, e.id) then "unpin" else "pin" end,
+      on_click = fn() toggle_pin(e.id) end,
+    },
+    Button { id = "del-{e.id}", text = "delete", on_click = fn() history.remove(e.id) end },
+  }
+end
+
+--- The entries that the list shows, from the first of the window on, and the window's first index. Read in bindings, so
+--- that a change of the list, of the choice or of the query reaches the rows (a `let` in a component is read once).
+fn first_index(): int
+  window_start(len(listed), current, shown_rows)
+end
+
+fn window(): [history.Entry]
+  array.take(array.drop(listed, first_index()), shown_rows)
+end
+
+--- The id of the chosen entry, or -1 while none is.
+fn chosen_id(): int
+  listed_id_at(current)
+end
+
+fn row_heights(): [int]
+  array.map(window(), fn(e) height_of(e, e.id == chosen_id()) end)
+end
+
+--- The height of the whole list, and the top and the height of the pill that marks the chosen row.
+fn list_height(): int
+  array.fold(row_heights(), 0, fn(acc, h) acc + h end)
+end
+
+fn pill_top(): int
+  offset_of(row_heights(), current - first_index())
+end
+
+fn pill_height(): int
+  option.unwrap_or(array.get(row_heights(), current - first_index()), 0)
+end
+
+--- One row of the list: the dot, the mark of a pin, the content, the note, and the buttons of the chosen row. A press copies
+--- the entry and closes the clipboard. It rises with the rows above it, one line step after another.
+component Item({e, is_chosen, line})
+  Box {
+    id = "row-{e.id}",
+    height = px(float(height_of(e, is_chosen))),
+    width = inner_w(),
+    on_click = fn() copy(e.id) end,
+    on_hover = fn(h) if h then choice = e.id end end,
+    starting = { opacity = 0.0 ~ theme.rise(line, 0), translate_y = theme.sizes.rise_from ~ theme.rise(line, 0) },
+    Row {
+      width = inner_w(),
+      height = px(float(height_of(e, is_chosen))),
+      align = Center,
+      gap = theme.sizes.row_gap,
+      padding_x = theme.sizes.row_pad,
+      Dot { chosen = is_chosen },
+      if array.contains(pinned, e.id) then
+        Box {
+          width = theme.sizes.mark, height = theme.sizes.dot_small, radius = theme.sizes.dot_small_radius,
+          paint = [Fill(theme.colors.accent)],
+        },
+      end,
+      if is_picture(e) then picture(e) else lines(e, is_chosen) end,
+      Text {
+        id = "row-{e.id}-note", text = note_of(e, time.now(theme.clipboard_tick)),
+        size = theme.sizes.note_size, color = theme.colors.dim,
+      },
+      if is_chosen then Buttons { e = e } end,
+    },
+  }
+end
+
+--- The body of the clipboard: its keys, its search field, its question, its list and its status line. The search is the
+--- field that has the focus, so a letter is text; the keys that a field does not take come here.
+pub component Body()
+  Box {
+    on_key = fn(k) if k.alt or k.super then false else press(k.name, k.text, k.ctrl, k.shift) end end,
+    Column {
+      width = inner_w(),
+      gap = theme.sizes.frame_gap,
+      parts.Field {
+        id = "clip-search", text = query, placeholder = "search", autofocus = true, width = inner_w(),
+        on_change = fn(t) edit(t) end, on_submit = fn(t) submit() end,
+      },
+      if asking then
+        parts.Dialog {
+          id = "clip-ask", question = "delete all but the pinned?", buttons = ["delete", "keep"],
+          on_choose = fn(i) answer(i) end,
+        },
+      end,
+      if len(listed) == 0 then
+        Text {
+          id = "clip-empty",
+          text = if query == "" then "nothing copied yet" else "no match" end,
+          color = theme.colors.dim,
+        },
+      end,
+      if len(listed) > 0 then
+        Box {
+          width = inner_w(),
+          height = px(float(list_height())),
+          Box {
+            id = "clip-cursor",
+            place = TopLeft,
+            width = inner_w(),
+            height = px(float(pill_height())) ~ theme.motions.cursor,
+            translate_y = px(float(pill_top())) ~ theme.motions.cursor,
+            radius = theme.sizes.row_radius,
+            paint = [Fill(theme.colors.raised)] ~ theme.motions.colour,
+          },
+          Column {
+            width = inner_w(),
+            align = Stretch,
+            for i in range(0, len(window())) key window()[i].id do
+              Item { e = window()[i], is_chosen = window()[i].id == chosen_id(), line = i },
+            end,
+          },
+        },
+      end,
+      parts.Status {
+        id = "clip-status",
+        keys = [
+          {keysym = "Enter", does = "copy"},
+          {keysym = "Ctrl-p", does = "pin"},
+          {keysym = "Ctrl-d", does = "delete"},
+          {keysym = "Esc", does = "close"},
+        ],
+      },
+    },
+  }
+end

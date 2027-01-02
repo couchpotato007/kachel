@@ -34,8 +34,8 @@ pub derived look_page: Page = {
     },
     {
       id = "look.font", label = "font", words = "typeface family letters text bundled",
-      note = if look_now.font_bundled then "DejaVu Sans" else "Cascadia Mono" end,
-      changed = option.is_some(own_now.look.font_bundled),
+      note = look_now.font,
+      changed = option.is_some(own_now.look.font),
     },
     {
       id = "look.font_size", label = "font size", words = "text letters big small size",

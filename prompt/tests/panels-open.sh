@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Panels by mouse: a click on a module of the bar opens its panel under it, on the monitor of that bar. A second click
 # on the same module closes it, a click on the other module moves the panel to it, and a click beside the panel closes it.
 source "$(dirname "$0")/lib.sh"

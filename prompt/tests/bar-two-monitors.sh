@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Two monitors: one bar per monitor, each with the workspaces of its own monitor, the clock, and the title
 # of the focused window on the monitor that has the focus only.
 source "$(dirname "$0")/lib.sh"

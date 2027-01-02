@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # PipeWire goes away and comes back with the volume it had: neither the going nor the coming back is a change, and the next
 # change after it is shown.
 source "$(dirname "$0")/lib.sh"

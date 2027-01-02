@@ -1,0 +1,173 @@
+--- The launcher: a field that starts programs and switches to open windows. This file has the state, the ranking of the
+--- entries, and what opening, typing, moving, starting and closing do. `surface.kl` draws it, `programs.kl` and `windows.kl`
+--- are its sources (each a function over a query), and `rank.kl` is the order. It is open on one monitor at a time.
+
+import "kachel/apps"
+import "kachel/niri"
+import "panels"
+import "std/array"
+import "std/str"
+import "std/time"
+import "parts"
+import "theme"
+
+--- A source of the launcher: its name, and its results for a query with the context of the search.
+type Source = {name: string, results: fn(string, Ctx) -> [Hit]}
+
+--- The sources, in the order they are listed: a program of the same score comes before a window.
+let sources: [Source] = [
+  {name = "programs", results = programs_results},
+  {name = "windows", results = windows_results},
+]
+
+--- The terminal that a program with `Terminal=true` runs in. The launcher has no setting for it yet (FINDINGS.md).
+let terminal = ["foot"]
+
+--- The monitor the launcher is open on, or None when it is closed.
+pub state open_on: Option[string] = None
+
+--- The text of the field.
+pub state query: string = ""
+
+--- The index of the chosen entry in `hits`, and the index of the first row that the list shows.
+pub state chosen: int = 0
+pub state top: int = 0
+
+--- The reason of the last start that failed or of a save that failed, shown in the launcher until the text changes.
+pub state notice: string = ""
+
+--- The time of the search in whole seconds: it is read when the launcher opens, so the ranking does not change while it is open.
+pub state stamp: int = 0
+
+--- The entries that match the query, best first.
+pub derived hits: [Hit] = order(array.fold(sources, [], fn(acc, s) array.concat(acc, s.results(query, {uses = uses, now = stamp})) end))
+
+--- The rows that the list shows: `launcher_rows` of the entries, from the first one the list shows.
+pub derived visible: [Hit] = array.take(array.drop(hits, top), theme.launcher_rows)
+
+--- The first row that the list shows, so that the chosen row is among the rows: the rows move only when the choice leaves
+--- them, and then only as far as it takes.
+pub fn view_top(chosen: int, top: int, rows: int): int
+  if chosen < top then
+    chosen
+  else if chosen >= top + rows then
+    chosen - rows + 1
+  else
+    top
+  end end
+end
+
+--- The time now, in whole seconds since the epoch.
+fn now_secs(): int
+  match str.parse_int(time.format(time.current(), "%s"))
+    Some(s) => s
+    None => 0
+  end
+end
+
+--- Whether the launcher is open on `output`.
+pub fn is_open(output: string): bool
+  open_on == Some(output)
+end
+
+--- Opens the launcher on `output` with an empty field.
+pub fn open(output: string)
+  open_on = Some(output)
+  query = ""
+  chosen = 0
+  top = 0
+  notice = ""
+  stamp = now_secs()
+end
+
+--- Closes the launcher.
+pub fn close()
+  open_on = None
+end
+
+--- Opens the launcher on the focused monitor, or does nothing when it is open there already.
+pub fn open_focused()
+  match panels.focused_output()
+    Some(output) => if is_open(output) then () else open(output) end
+    None => ()
+  end
+end
+
+--- Opens the launcher on the focused monitor, or closes it when it is open there: a click on the prompt and
+--- `kachel call launcher toggle` do this.
+pub fn toggle(output: string)
+  if is_open(output) then close() else open(output) end
+end
+
+--- `kachel call launcher toggle` toggles it on the focused monitor.
+pub fn toggle_focused()
+  match panels.focused_output()
+    Some(output) => toggle(output)
+    None => ()
+  end
+end
+
+--- Sets the text of the field: the choice goes back to the first entry, and a notice is dropped.
+pub fn edit(text: string)
+  query = text
+  chosen = 0
+  top = 0
+  notice = ""
+end
+
+--- Moves the choice by `by` entries, kept inside the list, and the rows with it.
+pub fn move_by(by: int)
+  if len(hits) > 0 then
+    chosen = parts.step(chosen, len(hits), by)
+    top = view_top(chosen, top, theme.launcher_rows)
+  end
+end
+
+--- Escape: clears a text that is typed, and answers true; with an empty field it answers false, and the launcher closes.
+pub fn back(): bool
+  if query == "" then
+    false
+  else
+    edit("")
+    true
+  end
+end
+
+--- Starts the entry at `at`: a program is started and counted, a window is focused. A start that fails is told in the
+--- launcher, and the launcher stays open.
+pub fn start(at: int)
+  match array.get(hits, at)
+    Some(h) => run(h)
+    None => ()
+  end
+end
+
+--- Runs one entry, as `start` does.
+fn run(h: Hit)
+  match h.target
+    Program(id) => match apps.start(id, terminal)
+      Ok(_) => do
+        uses = record(uses, id, now_secs())
+        save(fn(reason) do
+          notice = "could not save the counts: {reason}"
+        end end)
+        close()
+      end
+      Err(reason) => do
+        notice = reason
+      end
+    end
+    Window(id) => do
+      niri.focus_window(id)
+      close()
+    end
+  end
+end
+
+test "the rows move only when the choice leaves them"
+  assert(view_top(0, 0, 8) == 0)
+  assert(view_top(7, 0, 8) == 0)
+  assert(view_top(8, 0, 8) == 1)
+  assert(view_top(3, 5, 8) == 3)
+  assert(view_top(12, 5, 8) == 5)
+end

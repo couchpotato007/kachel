@@ -1,0 +1,122 @@
+--- The rows of the session menu and the rules that pick them: what a row is called, the letter that chooses it, whether it
+--- asks first, and the question it asks. A row that the machine cannot do is left out before the menu shows it.
+
+import "kachel/power"
+import "std/array"
+
+--- The rows: lock, log out, suspend, hibernate, restart and power off.
+pub enum Action
+  Lock
+  LogOut
+  Suspend
+  Hibernate
+  Restart
+  PowerOff
+end
+
+--- Every row, in the order of the menu.
+pub let all: [Action] = [Lock, LogOut, Suspend, Hibernate, Restart, PowerOff]
+
+--- The text of a row, in lower case.
+pub fn name_of(a: Action): string
+  match a
+    Lock => "lock"
+    LogOut => "log out"
+    Suspend => "suspend"
+    Hibernate => "hibernate"
+    Restart => "restart"
+    PowerOff => "power off"
+  end
+end
+
+--- The letter that chooses a row; it is also the note the row shows.
+pub fn key_of(a: Action): string
+  match a
+    Lock => "l"
+    LogOut => "o"
+    Suspend => "s"
+    Hibernate => "h"
+    Restart => "r"
+    PowerOff => "p"
+  end
+end
+
+--- The row that a letter chooses, or None for any other key.
+pub fn chosen_by(name: string): Option[Action]
+  array.find(all, fn(a) key_of(a) == name end)
+end
+
+--- What logind does for a row, when logind does something for it: lock and log out do not go through logind.
+pub fn step_of(a: Action): Option[power.Step]
+  match a
+    Suspend => Some(power.Suspend)
+    Hibernate => Some(power.Hibernate)
+    Restart => Some(power.Restart)
+    PowerOff => Some(power.PowerOff)
+    _ => None
+  end
+end
+
+--- Whether a row is on the menu: lock and log out always are, the others when `can` says the machine can do them.
+pub fn shown(a: Action, can: fn(power.Step) -> bool): bool
+  match step_of(a)
+    Some(s) => can(s)
+    None => true
+  end
+end
+
+--- Whether a row asks first. Lock and suspend do not; log out, restart and power off can lose the work of open windows.
+pub fn asks(a: Action): bool
+  match a
+    LogOut => true
+    Restart => true
+    PowerOff => true
+    _ => false
+  end
+end
+
+--- The question of a row, with the number of open windows: "restart? 7 windows are open", "restart?" when there are none.
+pub fn question(a: Action, windows: int): string
+  let count = if windows == 0 then "" else if windows == 1 then " 1 window is open" else " {windows} windows are open" end end
+  "{name_of(a)}?{count}"
+end
+
+test "each row has its text and its letter, and the letters choose the rows"
+  assert(name_of(LogOut) == "log out")
+  assert(name_of(PowerOff) == "power off")
+  assert(chosen_by("s") == Some(Suspend))
+  assert(chosen_by("p") == Some(PowerOff))
+  assert(chosen_by("j") == None)
+  assert(chosen_by("h") == Some(Hibernate))
+end
+
+test "without logind there are only lock and log out"
+  let none = fn(s) false end
+  assert(shown(Lock, none))
+  assert(shown(LogOut, none))
+  assert(not shown(Suspend, none))
+  assert(not shown(Hibernate, none))
+  assert(not shown(Restart, none))
+  assert(not shown(PowerOff, none))
+end
+
+test "a row that logind can do is shown, and one it cannot is left out"
+  let all_but_hibernate = fn(s) not (s == power.Hibernate) end
+  assert(shown(Suspend, all_but_hibernate))
+  assert(not shown(Hibernate, all_but_hibernate))
+end
+
+test "lock and suspend do not ask; log out, restart and power off do"
+  assert(not asks(Lock))
+  assert(not asks(Suspend))
+  assert(not asks(Hibernate))
+  assert(asks(LogOut))
+  assert(asks(Restart))
+  assert(asks(PowerOff))
+end
+
+test "the question counts the open windows, and says one as one"
+  assert(question(Restart, 7) == "restart? 7 windows are open")
+  assert(question(PowerOff, 1) == "power off? 1 window is open")
+  assert(question(LogOut, 0) == "log out?")
+end

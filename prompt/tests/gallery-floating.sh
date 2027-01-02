@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # The floating surface in the gallery: it opens on a click as a surface of its own, with a gap of 8 px to the edges it
 # sits on, a frame with its title, and the font of the shell; Escape closes it, and a click on the surface's text does not.
 source "$(dirname "$0")/lib.sh"

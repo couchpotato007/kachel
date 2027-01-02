@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # The short display comes while a panel is open: a change of the volume shows its card, and the panel stays open with its
 # content, and the card goes away on its own 1.5 s after the change.
 source "$(dirname "$0")/lib.sh"

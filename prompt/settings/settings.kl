@@ -19,7 +19,7 @@ import "theme"
 pub type Kept = {look: look.Own}
 
 --- Nothing set: every value is the one below.
-pub let kept_empty: Kept = {look = {floating = None, corners = None, density = None, transparency = None, font_bundled = None, font_size = None}}
+pub let kept_empty: Kept = {look = {floating = None, corners = None, density = None, transparency = None, font = None, font_size = None}}
 
 fn check_kept(k: Kept): Result[(), string]
   look.check(k.look)
@@ -144,13 +144,19 @@ pub fn offer_calls()
   calls.offer("settings", "close", close)
 end
 
---- Starts the settings: reads both files, applies the look they give, and follows them from now on. Call it in `main`.
-pub fn start()
+--- Reads both files, applies the look they give, and follows them from now on: all that a program without the window
+--- needs, such as the lock screen.
+pub fn follow()
   store.start(own_plan)
   store.start(below_plan)
-  store.on_broken(own_plan, fn(why) asked = false end)
   theme.use_look(look.make(look_now))
   shell.on_change(fn() look_now end, fn(s) theme.use_look(look.make(s)) end)
+end
+
+--- Starts the settings of the shell: `follow`, and the window with its calls. Call it in `main`.
+pub fn start()
+  follow()
+  store.on_broken(own_plan, fn(why) asked = false end)
   offer_calls()
 end
 
@@ -170,7 +176,7 @@ fn reset(id: string)
     "look.corners" => {o with corners = None}
     "look.density" => {o with density = None}
     "look.transparency" => {o with transparency = None}
-    "look.font" => {o with font_bundled = None}
+    "look.font" => {o with font = None}
     "look.font_size" => {o with font_size = None}
     _ => o
   end
@@ -178,6 +184,11 @@ fn reset(id: string)
     Ok(_) => ()
     Err(_) => ()
   end
+end
+
+--- The font `by` places after `f` in the list; it stays at the ends.
+fn font_step(f: string, by: int): string
+  theme.fonts[math.clamp(option_or(array.index_of(theme.fonts, f), 0) + by, 0, len(theme.fonts) - 1)]
 end
 
 fn density_step(d: string, by: int): string
@@ -220,7 +231,7 @@ fn step(id: string, by: int)
     "look.corners" => save({s with corners = math.clamp(s.corners + 2 * by, look.corners_min, look.corners_max)})
     "look.density" => save({s with density = density_step(s.density, by)})
     "look.transparency" => save({s with transparency = math.clamp(s.transparency + 5 * by, 0, look.transparency_max)})
-    "look.font" => save({s with font_bundled = not s.font_bundled})
+    "look.font" => save({s with font = font_step(s.font, by)})
     "look.font_size" => save({s with font_size = math.clamp(s.font_size + by, look.font_size_min, look.font_size_max)})
     "look.preset" => apply_preset(look.presets[math.clamp(index_of_preset() + by, 0, len(look.presets) - 1)].name)
     _ => ()
@@ -484,7 +495,7 @@ end
 --- The right side: the results of a search, or the page with its settings and what is under them.
 component Right()
   Scroll {
-    id = "settings-page", grow = 1, height = theme.sizes.settings_body, bar_width = 4px, padding_right = theme.sizes.settings_gutter,
+    id = "settings-page", grow = 1, shrink = 1, min_height = 0px, bar_width = 4px, padding_right = theme.sizes.settings_gutter,
     Column {
       gap = theme.sizes.frame_gap,
       align = Stretch,
@@ -520,21 +531,27 @@ component Body()
   Column {
     gap = theme.sizes.frame_gap,
     grow = 1,
+    shrink = 1,
+    min_height = 0px,
     padding = theme.sizes.frame_pad,
     Row {
       gap = theme.sizes.section_gap,
       align = Stretch,
       align_self = Stretch,
       grow = 1,
+      shrink = 1,
+      min_height = 0px,
       Column { gap = theme.sizes.frame_gap, Search {}, PageList {} },
       Right {},
     },
     Broken {},
-    parts.Status { keys = keys_now() },
-    Text {
-      id = "settings-problem", text = problem(), color = theme.colors.dim, size = theme.sizes.note_size,
-      max_width = theme.sizes.settings_text,
-    },
+    Box { shrink = 0, parts.Status { keys = keys_now() } },
+    if problem() != "" then
+      Text {
+        id = "settings-problem", text = problem(), color = theme.colors.dim, size = theme.sizes.note_size,
+        max_width = theme.sizes.settings_text, shrink = 0,
+      }
+    end,
   }
 end
 

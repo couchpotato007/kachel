@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # The title of the focused window is dim, and a long one is cut to the bar's room with an ellipsis. The whole title
 # stays in the shell's tree, as the text of the node, so a test can read it.
 source "$(dirname "$0")/lib.sh"

@@ -31,8 +31,16 @@ pub type Sizes = {
   panel_tab: Length, panel_margin: Length, seam_join: Length,
   float_gap: Length, float_edge: Length, float_from: Length, rise_from: Length,
   osd_bottom: Length, osd_width: Length, osd_track: Length,
+  clip_width: Length, clip_thumb: Length, clip_line: Length, clip_pad: Length,
+  tray_cell: Length, tray_gap: Length, tray_icon: Length, tray_dot: Length, tray_menu_w: Length, tray_tip_w: Length,
+  tray_row: Length, tray_mark: Length, tray_sep: Length, tray_menu_h: Length, tray_status: Length,
+  media_w: Length, media_text: Length, media_letter: Length, media_cover: Length, media_cover_radius: Length,
+  media_gap: Length, media_time_w: Length, media_slider_w: Length, media_button_w: Length, media_panel_w: Length, media_panel_h: Length,
+  icon: Length, launcher_width: Length,
+  lock_clock: Length, lock_date: Length, lock_near: Length, lock_gap: Length, lock_field: Length, lock_margin: Length, shake: Length,
+  dialog_width: Length,
   settings_width: Length, settings_height: Length, settings_min_width: Length, settings_min_height: Length,
-  settings_side: Length, settings_list: Length, settings_text: Length, settings_sample: Length, settings_body: Length,
+  settings_side: Length, settings_list: Length, settings_text: Length, settings_sample: Length,
   settings_gutter: Length, dialog_text: Length,
 }
 
@@ -44,10 +52,15 @@ pub type Motions = {
   panel_fade: Motion, line_step: Duration,
   float_in: Motion, float_fade: Motion, float_out: Motion,
   osd_fade: Motion, osd_scale: Motion, osd_out: Motion, osd_value: Motion,
+  breath: Motion, shake: Motion, lock_leave: Motion,
 }
 
 --- The whole look: what the user can replace.
-pub type Look = {colors: Colors, sizes: Sizes, motions: Motions, title_weight: int, floating: bool, font_bundled: bool}
+pub type Look = {colors: Colors, sizes: Sizes, motions: Motions, title_weight: int, floating: bool, font: string}
+
+--- The fonts that the user can choose: the family in `fonts/`, and the one that Kachel brings, whose name for an element is "".
+--- A font more is its file in `fonts/` and its name here.
+pub let fonts = ["Cascadia Mono", "DejaVu Sans"]
 
 --- The look of the first start.
 pub let default_look: Look = {
@@ -78,8 +91,16 @@ pub let default_look: Look = {
     panel_tab = 40px, panel_margin = 8px, seam_join = 30px,
     float_gap = 8px, float_edge = 24px, float_from = 24px, rise_from = 8px,
     osd_bottom = 96px, osd_width = 240px, osd_track = 160px,
+    clip_width = 540px, clip_thumb = 48px, clip_line = 18px, clip_pad = 6px,
+    tray_cell = 26px, tray_gap = 6px, tray_icon = 16px, tray_dot = 6px, tray_menu_w = 360px, tray_tip_w = 320px,
+    tray_row = 26px, tray_mark = 10px, tray_sep = 9px, tray_menu_h = 260px, tray_status = 18px,
+    media_w = 260px, media_text = 220px, media_letter = 36px, media_cover = 96px, media_cover_radius = 16px,
+    media_gap = 12px, media_time_w = 56px, media_slider_w = 208px, media_button_w = 40px, media_panel_w = 360px, media_panel_h = 324px,
+    icon = 18px, launcher_width = 540px,
+    lock_clock = 72px, lock_date = 20px, lock_near = 10px, lock_gap = 32px, lock_field = 300px, lock_margin = 48px, shake = 10px,
+    dialog_width = 420px,
     settings_width = 720px, settings_height = 480px, settings_min_width = 560px, settings_min_height = 340px,
-    settings_side = 170px, settings_list = 314px, settings_text = 520px, settings_sample = 200px, settings_body = 380px,
+    settings_side = 170px, settings_list = 314px, settings_text = 520px, settings_sample = 200px,
     settings_gutter = 12px, dialog_text = 300px,
   },
   motions = {
@@ -101,10 +122,13 @@ pub let default_look: Look = {
     osd_scale = Spring({duration = 460ms, bounce = 0.35}),
     osd_out = Ease(140ms),
     osd_value = Spring({duration = 360ms, bounce = 0.3}),
+    breath = Ease(breath_time),
+    shake = Spring({duration = shake_step, bounce = 0.2}),
+    lock_leave = Ease(linger_time),
   },
   title_weight = 600,
   floating = false,
-  font_bundled = false,
+  font = "Cascadia Mono",
 }
 
 --- The look the shell shows now. The settings of the user replace it.
@@ -125,31 +149,20 @@ pub fn rise(line: int, wait: int): Motion
 end
 
 --- The face of the shell: the font, the size and the colour of every text under it, in one place, so that no surface
---- can forget them. The font is Cascadia Mono, from the `fonts` folder of the project. The name is a literal here, as a
---- literal is the only name the project's fonts are read for (FINDINGS.md); a name computed from `look` is drawn in
---- the bundled font. The element it returns fills the width of its surface, as a root element does.
+--- can forget them. The font is Cascadia Mono, from the `fonts` folder of the project. until the user
+--- chooses another one. The element it returns fills its surface, as a root element does, and does not grow over it.
 pub fn face(body: Element): Element
-  if font_bundled then
-    Row {
-      grow = 1,
-      align_self = Stretch,
-      font = "",
-      size = sizes.text_size,
-      color = colors.text ~ motions.colour,
-      align = Stretch,
-      body,
-    }
-  else
-    Row {
-      grow = 1,
-      align_self = Stretch,
-      font = "Cascadia Mono",
-      size = sizes.text_size,
-      color = colors.text ~ motions.colour,
-      align = Stretch,
-      body,
-    }
-  end
+  Row {
+    grow = 1,
+    shrink = 1,
+    min_height = 0px,
+    align_self = Stretch,
+    font = if look.font == "DejaVu Sans" then "" else look.font end,
+    size = sizes.text_size,
+    color = colors.text ~ motions.colour,
+    align = Stretch,
+    body,
+  }
 end
 
 --- How long the clock waits between two of its readings.
@@ -158,6 +171,19 @@ pub let clock_tick = 1s
 --- How long the calendar waits between two of its readings: the day changes once in a while.
 pub let calendar_tick = 60s
 
+--- How long the pointer rests on a tray item before its tooltip shows.
+pub let tray_tip_wait = 500ms
+--- The weight of the lock screen's clock: a light face, the nearest one that the font has.
+pub let lock_weight = 300
+
+--- The lock screen: the prompt breathes once per `breath_time` while a check runs, a refusal shakes the field in swings of
+--- `shake_step` (five of them), three refusals in a row make the field wait `lock_wait`, and the screen fades for `linger_time` after a
+--- right password (the session opens after it).
+pub let breath_time = 900ms
+pub let shake_step = 60ms
+pub let lock_wait = 3s
+pub let linger_time = 300ms
+
 --- The scale that a floating surface starts from, and returns to.
 pub let float_scale = 0.92
 
@@ -165,12 +191,16 @@ pub let float_scale = 0.92
 pub let osd_hold = 1500ms
 pub let osd_scale_from = 0.92
 
+--- How long the clipboard waits between two readings of the time it shows: the ages of its entries change once in a while.
+pub let clipboard_tick = 60s
+--- How many rows the launcher shows at once; the rest scroll.
+pub let launcher_rows = 8
+
 pub derived colors = look.colors
 pub derived sizes = look.sizes
 pub derived motions = look.motions
 pub derived title_weight = look.title_weight
 pub derived floating = look.floating
-pub derived font_bundled = look.font_bundled
 
 --- The contrast of two colors, from 1 to 21 (WCAG 2): text needs 4.5.
 fn contrast(a: Color, b: Color): float

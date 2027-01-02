@@ -1,0 +1,151 @@
+--- The content of the media panel: the cover and the track at the top, the place with its times under them, the three
+--- buttons, and below them the list of the players when there are several. An action that the player cannot do is dim and
+--- takes no focus. The focus is `focus` of `media.kl`; the keys come in through `command`. The list's rows rise one after
+--- another, as the lines of the other panels do, after `wait` (`theme.rise`).
+
+import "kachel/media" as mpris
+import "parts"
+import "std/array"
+import "std/option"
+import "std/str"
+import "theme"
+
+--- The width of the content of the panel: the panel less its padding on both sides.
+fn inner_w(): float
+  float(theme.sizes.media_panel_w) - 2.0 * float(theme.sizes.frame_pad)
+end
+
+--- The width of the column of the texts, beside the cover.
+fn text_w(): float
+  inner_w() - float(theme.sizes.media_cover) - float(theme.sizes.media_gap)
+end
+
+--- The title of a player: its title, or its name when it has none.
+fn title_of(p: mpris.Player): string
+  if p.title == "" then p.name else p.title end
+end
+
+--- The first letter of a name, in capitals: the cover of a player without one.
+fn initial(name: string): string
+  str.upper(str.slice(name, 0, 1))
+end
+
+--- The panel's content: the shown player's, or a short text while none is listed.
+pub component Body({wait = 0})
+  match shown
+    Some(p) => Player { p = p, wait = wait }
+    None => Text { id = "media-none", text = "no players", color = theme.colors.dim }
+  end
+end
+
+--- The cover of a player: its picture with round corners, or its first letter on the raised ground while it has none.
+--- A picture that cannot be read is the same as none.
+component Art({id, name})
+  Box {
+    width = theme.sizes.media_cover, height = theme.sizes.media_cover, radius = theme.sizes.media_cover_radius,
+    justify = Center, align = Center,
+    paint = [Fill(theme.colors.raised)] ~ theme.motions.colour,
+    match mpris.cover(id)
+      Some(path) => Box {
+        id = "media-cover",
+        width = theme.sizes.media_cover, height = theme.sizes.media_cover, radius = theme.sizes.media_cover_radius,
+        paint = [Image(path, {fit = Cover})],
+      }
+      None => Text {
+        id = "media-letter", text = initial(name), size = theme.sizes.media_letter,
+        color = theme.colors.accent, weight = theme.title_weight,
+      }
+    end,
+  }
+end
+
+--- A button of the panel: its label, dim and not pressed when the player cannot do it, and its ring while it has the focus.
+component Key({id, label, enabled, current, on_press})
+  Box {
+    id = id,
+    width = theme.sizes.media_button_w, height = theme.sizes.pill, radius = theme.sizes.pill_radius,
+    justify = Center, align = Center,
+    focusable = false,
+    color = if enabled then theme.colors.text else theme.colors.idle end ~ theme.motions.colour,
+    paint = (if current then
+      [Fill(theme.colors.raised), Border(theme.sizes.focus_line, theme.colors.accent)]
+    else
+      [Fill(theme.colors.raised)]
+    end) ~ theme.motions.colour,
+    on_click = fn() if enabled then on_press() end end,
+    Text { text = label, weight = theme.title_weight },
+  }
+end
+
+--- The place of the track: the time, the slider and the length, or "live" for a track without a length.
+component Place({p})
+  if length_ms(p) > 0 then
+    Row {
+      id = "media-place",
+      gap = theme.sizes.key_inner,
+      align = Center,
+      Text { id = "media-now", text = clock_text(place_ms(p.id)), width = theme.sizes.media_time_w, color = theme.colors.dim },
+      parts.Slider {
+        id = "media-slider", value = fraction(place_ms(p.id), length_ms(p)), on_change = fn(v) seek_share(v) end,
+        current = focus == 3, managed = true, width = theme.sizes.media_slider_w,
+      },
+      Text { id = "media-length", text = clock_text(length_ms(p)), width = theme.sizes.media_time_w, color = theme.colors.dim },
+    }
+  else
+    Text { id = "media-live", text = "live", color = theme.colors.dim }
+  end
+end
+
+--- The rows of the list that are shown: a window of `rows_shown` rows, around the focused one.
+fn visible(): [mpris.Player]
+  array.take(array.drop(rows, row_start()), rows_shown)
+end
+
+--- The content of the panel for the shown player `p`.
+component Player({p, wait})
+  Column {
+    id = "media-panel",
+    width = px(inner_w()),
+    gap = theme.sizes.frame_gap,
+    Row {
+      gap = theme.sizes.media_gap,
+      Art { id = p.id, name = p.name },
+      Column {
+        gap = theme.sizes.key_inner,
+        Text {
+          id = "media-title", text = title_of(p), width = px(text_w()),
+          color = theme.colors.text, weight = theme.title_weight,
+        },
+        Text { id = "media-artist", text = p.artist, width = px(text_w()), color = theme.colors.dim },
+        Text { id = "media-album", text = p.album, width = px(text_w()), color = theme.colors.dim },
+      },
+    },
+    Place { p = p },
+    Row {
+      id = "media-buttons",
+      gap = theme.sizes.button_gap,
+      Key {
+        id = "media-previous", label = "◂◂", enabled = p.can_previous, current = focus == 0,
+        on_press = fn() previous_of(p) end,
+      },
+      Key {
+        id = "media-play", label = if is_playing(p.playback) then "‖" else "▶" end, enabled = p.can_toggle,
+        current = focus == 1, on_press = fn() toggle_of(p) end,
+      },
+      Key {
+        id = "media-next", label = "▸▸", enabled = p.can_next, current = focus == 2,
+        on_press = fn() next_of(p) end,
+      },
+    },
+    if len(rows) > 0 then
+      parts.List {
+        id = "media-players",
+        items = array.map(visible(), fn(q) {id = q.id, name = q.name, note = word_of(q.playback)} end),
+        chosen = option.unwrap_or(array.index_of(array.map(visible(), fn(q) q.id end), p.id), -1),
+        focus = if focus >= 4 then focus - 4 - row_start() else -1 end,
+        on_choose = fn(i) choose_at(row_start() + i) end,
+        managed = true, width = px(inner_w()), wait = wait,
+      }
+    end,
+  }
+end

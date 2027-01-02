@@ -57,6 +57,9 @@ wheel and keys, but a click on its track does nothing.
     -- as it should be
     Box { on_click = fn(p) ... end }            -- p has x and y, as on_drag's press has
 
+Again: media/panel.kl, the place of the media panel. A drag on the track jumps the track; a click on it cannot, as the press
+has no place. The order asked for a click to jump too, and that part is not done.
+
 ## 4. `key` cannot name a parameter or a field: it is a keyword, and the error does not say so
 Kind: awkward · Weight: low · Ticket: #360 · Issue: none
 
@@ -278,6 +281,10 @@ transform moves it and not the bounds.
     The guide says: `bounds` is the layout box, `painted` the box that is drawn after the transforms, and `painted` is
     given only when it differs from `bounds`.
 
+Again: the drag test of the media panel (tests/media-panel-mouse.sh). The slider sits in a frame that the panel moves with
+`translate_x`; the `bounds` of the tree are the layout without that move, so a pointer at the centre of the bounds hits the stage
+background (its `on_click` closes the panel). The test presses the nodes by `node=` instead.
+
 ## 21. `find` gives no bounds, and `tree --json` puts a node's `id` after its children, so a test cannot read a node's box by its id
 Kind: awkward · Weight: medium · Ticket: #360 · Issue: none
 
@@ -294,6 +301,8 @@ test that reads a box would have to carry the same helper.
 
 Again: `settings/settings.kl` and the tests of the settings (#362): the frame of a panel is found by the painted y of its title, as `node_chunk` gives no box for a node with children.
 
+Again: tests/media-panel-mouse.sh: the box of the frame `panel-frame` cannot be read by its id in the JSON (the id comes
+after the children), so the test takes the slider's node and not the frame's box.
 
 ## 22. A child of a box fills the box's width only through its own width, which the styles guide does not say
 Kind: docs · Weight: medium · Ticket: #360 · Issue: none
@@ -415,6 +424,9 @@ true, but a reader of the window example does not learn that the way to show a f
     -- as it should be
     the same warning, and the window guide says: a floating surface of a window is shown from a bar on an output (the bar of one line)
 
+Again: `polkit/dialog.kl`, `Over`: the administrator dialog is a `Floating` too, so it sits in a bar of its own (`main.kl` wraps the
+bar in it), and `Over` repeats the three lines of `osd/osd.kl`'s `Over` for the same reason.
+
 ## 36. Without niri a call has no monitor that has the focus; the program must keep its own list of outputs
 Kind: missing · Weight: low · Ticket: #361 · Issue: none
 
@@ -443,6 +455,9 @@ and `centre_of` reads it; the panels get the centre as a function prop. Nothing 
     an element that reports its box, e.g. `on_bounds = fn(b) ... end`, or the guide says that a popup anchored to the element
     is placed under it without the program computing a place
 
+Again: bar/modules.kl and bar/bar.kl: the media module is added in two places, the table of the modules (its width, the order
+from the right) and the row of the bar (where it stands). The module is shown only while a player is listed, so the table is derived.
+
 ## 38. A `let` of state in a component is read once, so a cursor that reads the state in a `let` does not move, and no diagnostic says so
 Kind: awkward · Weight: high · Ticket: #361 · Issue: none
 
@@ -459,6 +474,9 @@ follows the state.
     -- as it should be
     a warning (W-code) for a `let` in a component that reads state, naming the prop to write instead, or the `let` is made
     again when the state changes
+
+Again: media/label.kl: a `let ink = ...` of the prop `open` was read once, so the module kept the colour of its first open or
+closed state. The colour is now written in each property.
 
 ## 39. A panel does not take the font of the tree it is written in, and no guide says whether it does
 Kind: docs · Weight: medium · Ticket: #361 · Issue: none
@@ -512,6 +530,9 @@ status line and the frame, so a change of the content shows as a failing test an
     control_h = 267px, calendar_h = 262px   -- measured from the tree, set by hand
     -- as it should be
     a frame that animates to the height its content has (a measured size, or `height = content` while it moves)
+
+Again: panels/media.kl: the height of the panel is 324 px, set by looking at the pictures; the list is a window of three rows
+so that the height holds any number of players, and a panel with one player has a gap below the status line.
 
 ## 43. `insp wait` does not refresh a glide that moves only the paint, so a key's glide is read from a `record`
 Kind: awkward · Weight: low · Ticket: #361 · Issue: none
@@ -610,6 +631,8 @@ and the command line sees no error.
     a function that `calls.offer` offers may answer after a callback (as `activation_token` does), or a set that is sent can
     be waited for
 
+Again: `kachel call session suspend` (`session/session.kl`, #378) answers `Ok` when the suspend is sent; a refusal of logind is printed to the program log only, as here.
+
 ## 55. A panel's margin counts from the surface's edge, so a card that stands 96 px above the edge has a margin 20 px less than its padding
 Kind: docs · Weight: low · Ticket: #373 · Issue: none
 
@@ -634,6 +657,8 @@ and end by themselves, but each is a timer until it fires.
     time.after(theme.osd_hold, fn() hide_if(mine) end)   -- no handle; `mine` is the counter
     -- as it should be
     a handle from `time.after` that `time.cancel` ends, or the guide says that a timer ends when its callback has run
+
+Again: the lock screen (`lock/screen.kl`, #378) runs its shake, its wait and its breath on `time.after`, and each timer ends only its own change: a generation number or a step number says which one is current.
 
 ## 57. `record` takes only some actions as `do=`, the guide does not list them, and a call cannot be recorded
 Kind: docs · Weight: low · Ticket: #373 · Issue: none
@@ -662,16 +687,9 @@ of the binary has no call name to follow. The short display offers `brightness u
 ## 70. A window's children do not fill its height, so the status line of a tall window sits under the content
 Kind: docs · Weight: medium · Ticket: #362 · Issue: none
 
-A mistake of the program, not of Kachel: the surfaces guide says that the children of a window are laid out in the size
-the compositor gives, and to use `grow` and `align_self = Stretch`. The settings window did that, but its page held more
-than the window's height, so the content was taller than the window and the status line stood under it. A page is a
-`Scroll` of the height of its place now (`theme.sizes.settings_body`), and the window is 480 px high by default so that the
-look page fits. The text was misread: a child that stretches to the window does not shrink a content that is taller than it.
-
-    -- as it is
-    the body holds a page as tall as its content, so the window cannot fit it and the status line is under the window.
-    -- as it should be
-    the window gives the body its height, and the page takes the rest of it (the guide says so already).
+A mistake of the program, not of Kachel: a child that stretches to the window does not shrink a content that is taller than
+it. The page held more than the window's height, so the status line stood under the window. What makes a page fill the rest
+of a window is in 81.
 
 ## 71. A font cannot be chosen at run time: the project has one family, and a name that is no family is drawn in DejaVu
 Kind: missing · Weight: high · Ticket: #362 · Issue: #406
@@ -687,9 +705,9 @@ font in `fonts/`, which is not this ticket's to do.
     -- as it should be
     a face that a name chosen at run time selects among the fonts of `fonts/`, or a list of the fonts the project has.
 
-Round 2: the look page offers the two fonts that the documentation lets a program name: `Cascadia Mono`, a family of
-`fonts/`, and `font = ""`, the bundled DejaVu Sans. Those are a fixed list of two, as the docs offer no list of the fonts
-that are installed, so a program cannot offer the fonts of the computer.
+Fixed in #406: a name that is computed at run time selects among the families of `fonts/`. The look keeps the font as a name,
+and the look page offers the two there are: `Cascadia Mono` and DejaVu Sans, which Kachel brings and an element names with
+`font = ""`. The list is fixed (`theme.fonts`), as a program cannot read which fonts the project or the computer has.
 
 ## 72. A program cannot read an environment variable, so the path of the defaults file is a constant
 Kind: missing · Weight: medium · Ticket: #362 · Issue: none
@@ -730,6 +748,8 @@ of its arguments changes. The workaround is a keyed `for`, as the panels use it:
     a call of a function value that is read from a changed value is made again, or the guide says that a call without
     arguments is kept.
 
+Fixed in #405: such a call is made again when the function it calls changes.
+
 ## 75. A dialog's question runs out of its window with no ellipsis, as its text has no width
 Kind: bug · Weight: medium · Ticket: #362 · Issue: none
 
@@ -738,20 +758,18 @@ window's edge, and its last words were cut by the edge. The styles guide says a 
 box of this text is its own width. The question was shortened. Also the lines of the page's problem text needed a
 `max_width` of their own.
 
-    -- as it should be
-    the dialog takes a `max_width`, and its question is cut with "…" or wraps, as a text of a row does.
-
-## 76. A list has a width given as a number, so it cannot fill its column, and a narrow window cuts its rows
-Kind: missing · Weight: medium · Ticket: #362 · Issue: none
-
-`parts.List` and `parts.Field` take a fixed width (280 px for a field). The settings window is one the user can tile. At the
-smallest window (560 px) a list of 450 px ran past the window, and the notes of its rows were cut with no ellipsis. The list is
-314 px now, which leaves the page narrow at the default size (720 px). The program cannot read the size of the window it is in,
-so a width that fills the column is not possible. `Field` got a `width` parameter, as a small change of `parts/field.kl`.
+`parts.Dialog` has a width now, and its question is a wrapping `Row` of one `Text` for each word, as a `Text` is one line.
+The administrator's dialog (#380) breaks its lines by a function of its own.
 
     -- as it should be
-    a list or a field that takes the width its parent gives (`grow`, or `align_self = Stretch` in a row), or a way to read
-    the size of the window.
+    a `Text` with a `max_width` breaks over lines when `wrap = true`.
+
+## 76. A list with a width given as a number cannot fill its column, and a narrow window cuts its rows
+Kind: docs · Weight: low · Ticket: #362 · Issue: none
+
+`parts.List` took a fixed width. At the smallest settings window it ran past the edge, and the notes of its rows were cut
+with no ellipsis. Kachel has the way: the list and its rows have `align_self = Stretch`, and the cursor, a layer as wide as
+the rows, is a box in the same column with a negative margin. `width` is the least width of a list now.
 
 ## 77. A list marks one row with its dot, so a list whose rows can each be changed has no way to mark them
 Kind: awkward · Weight: low · Ticket: #362 · Issue: none
@@ -795,15 +813,866 @@ when the page is read.
     -- as it should be
     a value of the running program, or of `kachel/shell`, with the version of the binary.
 
-## 81. A scroll cannot take the height that its window has left, so a page of a resizable window has a fixed height
-Kind: missing · Weight: medium · Ticket: #362 · Issue: none
+## 81. What makes a scroll take the height that its window has left is not in one place of the docs
+Kind: docs · Weight: medium · Ticket: #362 · Issue: none
 
-The settings window should let its page area grow with the window, with the status line at the foot. A `Scroll` takes the
-height of its content, and `grow`, `shrink` and `align_self` on the `Scroll`, its row and its column did not shrink it under
-the window's height: the tree kept the content's height, and the status line stayed below the window. The page is a
-`Scroll` of a fixed height (`theme.sizes.settings_body`, 380 px), and the default window is 480 px high so that the look
-page fits at its default size. At the smallest window (560 by 340) the status line is out of the window. A resized window
-does not grow the page.
+First written down as a missing feature, which it is not. The page of the settings window had a fixed height, as `grow = 1`
+alone on the `Scroll` kept the height of its content. It takes three things: `grow = 1, shrink = 1, min_height = 0px` on
+every level from the root of the window down to the `Scroll` (one level without them keeps the height of the content for all
+under it), and `shrink = 0` on the lines that must keep their height, such as the status line.
 
+    -- as it is
+    Scroll { grow = 1, ... }                                 -- as tall as its content, the foot is out of the window
     -- as it should be
-    a `Scroll` with `grow = 1` takes the height left by its siblings, and a status line stays at the foot at any size.
+    the surfaces guide shows a window with a page that scrolls and a foot that stays, with these properties on each level.
+
+## 135. Pinned texts cannot stay over a restart: the clipboard keeps its history in memory only, and the order asks for them to stay
+Kind: docs · Weight: medium · Ticket: #376 · Issue: none
+
+`kachel doc kachel/clipboard` says the history is "in memory only" and "ends with the shell (ADR 0115)". The order wants pinned texts
+to stay over a restart "as the guide allows". The guide allows none, so the pins last while the shell runs, and a pinned picture's row
+says "this run". A text that a program keeps in its own file would be a copy of what ADR 0115 keeps out of files. The choice is the
+user's.
+
+    -- as it is
+    a pin is a list of ids in the shell's memory, lost at the restart
+    -- as it should be
+    the guide says whether a program may keep pinned copies in a file, and how that file is protected (see 146)
+
+## 136. A text of the history is its first 1000 characters, so a longer text cannot be pinned whole and its line count stops at 1000
+Kind: missing · Weight: medium · Ticket: #376 · Issue: none
+
+`kachel/clipboard` keeps a text "recorded in full in bytes", but `Entry.text` holds "the first 1000 characters". A row can show the
+first line and the lines of the first 1000 characters; the note "N lines" of a longer text counts only those. Nothing tells a program
+that the text was cut, and `put` is the only way to get the whole text back to the clipboard.
+
+    -- as it is
+    text = first 1000 characters; the note counts the lines of those
+    -- as it should be
+    a flag `truncated` on `Entry`, or the text in full when a program asks for it (`entries()` is a source and must stay cheap)
+
+## 137. An entry has no time of its copy, so a program stamps each new id itself
+Kind: missing · Weight: low · Ticket: #376 · Issue: none
+
+The row's note is "the time since the copy" ("2 min"). `Entry` has `id`, `kind`, `size`, `text`, `width`, `height` and `preview`, and no
+time. The clipboard stamps the ids it sees with `time.current()` in a `shell.on_change` over `entries()`, and an entry that was there
+at the start gets the start's time. An entry copied while the shell was not watching cannot be dated.
+
+    -- as it is
+    a watch over the ids, a `state` of (id, Time) pairs, and the start's time for the entries that were there
+    -- as it should be
+    `Entry` carries the time it was recorded (`copied: Time`), as `size` carries the bytes
+
+## 138. The limit of 100 entries applies to the entries of a fake before `main` sets its limits, so a fake keeps only its newest 100
+Kind: awkward · Weight: low · Ticket: #376 · Issue: none
+
+The guide says: "A hot reload brings the defaults back, but nothing is dropped until the next copy or `set_limits`, so a program that
+sets larger limits at its start loses nothing." The program sets its limits in `main`, but the entries of `--fake clipboard=FILE` are
+recorded when the run starts, before `main` runs. A fake with 200 entries therefore keeps 100. The test `tests/clipboard-scale.sh` works
+around it by giving the rest as events. On a display the history starts with the selection only, so the loss does not happen there.
+
+    -- as it is
+    --fake clipboard with 200 entries: 100 kept (the default limit), before `set_limits` in `main`
+    -- as it should be
+    the fake's entries are trimmed by the limits the program sets at its start, or the guide says that the fake's entries are read at the
+    start with the default limits
+
+## 139. A focused search field keeps Home, End and Delete for its text, so a list under it takes the arrows only
+Kind: awkward · Weight: low · Ticket: #376 · Issue: none
+
+`kachel doc guide surfaces`, "Text fields": a focused field takes the text keys, BackSpace and Delete, Left and Right, Home and End,
+and Return goes to `on_submit`. The panel's keys therefore get Up and Down, Escape, Tab and Ctrl-letters, not Home, End or Delete.
+The order names Delete as a way to delete an entry and does not name Home and End. The clipboard deletes with Ctrl-d and Delete (which
+works after a click on the body, whose focus is not the field), and it moves the choice with the arrows only, which the scale test
+checks.
+
+    -- as it is
+    a `Delete` key in the list reaches `on_key` only when no field has the focus
+    -- as it should be
+    the guide says which keys a field takes before an `on_key` of its ancestors, and whether a focused field can pass one on (it cannot
+    today), so that a list can be written with a search field over it
+
+## 140. A list row is a name and a note, so a row with a thumbnail, several lines and buttons cannot use `parts.List` or `parts.RowItem`
+Kind: awkward · Weight: medium · Ticket: #376 · Issue: none
+
+`parts/list.kl` gives `RowItem` a `name` and a `note` only. The clipboard rows need a thumbnail of 48 px, up to five lines for the
+chosen text, a pin mark and two buttons on the chosen row, and a cursor pill that glides over rows of different heights. So the
+clipboard has its own row, its own pill and its own dot (a copy of `RowItem`'s). A row that takes a content element would let the list
+serve both.
+
+    -- as it is
+    RowItem { id, name, note, chosen, on_click, line, wait }   -- text only
+    -- as it should be
+    RowItem takes `content` (an element for the name), and `List` takes row heights, so that the pill can glide over them
+
+## 141. A `let` in a component body is read once, and only element props and the selectors of `if` and `for` follow a state
+Kind: docs · Weight: medium · Ticket: #376 · Issue: none
+
+`kachel doc guide language`, "Every element prop is a binding: re-evaluated when what it reads changes": the guide does not say that a
+`let` in a component body is evaluated once per instance. The first version of the clipboard body computed its list and its count in
+`let`s: the search filtered the field and not the list, and the "no match" text never came. The fix is to call functions in the props
+and in the selectors: `if len(listed) == 0`, `for i in range(0, len(window())) key window()[i].id`. The shell's own `Control` has
+`let wait = enter_wait()`, which is right only because it is read once on purpose.
+
+    -- as it is
+    let count = len(listed)      -- read once; a change of `listed` does not reach it
+    -- as it should be
+    the guide says that a `let` in a component is read when the component is made, and that a binding must be a prop, an `if` or a `for`
+
+## 142. A text is one line, and the height of a line is in no guide and no theme
+Kind: missing · Weight: low · Ticket: #376 · Issue: none
+
+A chosen clipboard text shows up to five lines, each a `Text`, and the row's height is the lines times a line height. The line height
+of the 13 px bundled font is not in the guides, so `theme.sizes.clip_line` (18 px) was set by measuring the tree. A text that is taller
+than that would overlap the next row, and nothing warns about it.
+
+    -- as it is
+    Text per line; the height of a line measured by hand (18 px for 13 px text)
+    -- as it should be
+    a `Text` with `lines` and its height, or the guide says the line height of a font at a size
+
+## 143. A floating surface under a bar that covers its whole output is placed from the output's top, so it must be moved down by the bar
+Kind: awkward · Weight: low · Ticket: #376 · Issue: none
+
+`parts/floating.kl`'s `Under` places the panel at `float_gap` from the top of its output. The shell's bars cover the whole output (the
+stage and the short display need that), so a floating surface under the bar would lie over it. The fix is a `top` parameter of
+`Floating` (a shared change, named in the report; the default is 0 px, so the gallery is unchanged). `Panel` has no offset of its own.
+
+    -- as it is
+    Panel { position = TopCenter, margin = 8px }   -- from the output's top
+    -- as it should be
+    a margin that the bar's height counts in, or a `Panel` that is placed relative to its bar
+
+## 144. The clipboard guide sends the reader to `examples/bar` for the panel, and its search rule is given only there
+Kind: docs · Weight: low · Ticket: #376 · Issue: none
+
+`kachel doc kachel/clipboard`, "A history to choose from": the panel is "the sample bar (`examples/bar`, `clip.kl`)", and the search rule
+("every word occurs in its text, case folded; a picture matches by the words `picture WIDTHxHEIGHT`") is stated for that sample. A
+reader of the binary has no rule to copy, so the clipboard's search is its own rule (`clipboard/rules.kl`, `matches`). The pin, the
+delete-all question and the Escape rules are not in the guide at all; the order names them.
+
+    -- as it is
+    "the sample bar (`examples/bar`, `clip.kl`) shows the history as a panel"
+    -- as it should be
+    the search rule and the keys of a history panel in the guide itself, as `calls` gives its offers
+
+## 145. The history's limit trims pinned entries too, so a pin lasts while its entry is among the newest 200
+Kind: missing · Weight: low · Ticket: #376 · Issue: none
+
+`set_limits` trims "the oldest entries first", and a pinned entry is an entry like the others. The clipboard sets 200 entries, so a pin
+on an entry that becomes the 201st oldest is lost: the watch drops the id, and the pin goes with it. The package has no way to keep an
+entry (a "pinned" flag, or a limit that skips some entries).
+
+    -- as it is
+    set_limits({entries = 200, ...}) removes the oldest, pinned or not
+    -- as it should be
+    an entry that a program keeps (a `keep` flag, or a limit that counts the others only)
+
+## 146. The services guide does not say what rights `fs.write` gives a file, so a private file cannot be asked for
+Kind: docs · Weight: low · Ticket: #376 · Issue: none
+
+`kachel doc guide services`, "Files": `fs.write` "replaces the file without leaving half of it", and says nothing of the file's mode. The
+order asks for pinned texts to be "readable only by the user if that can be done". No guide says whether it can be done, and no call
+sets a mode. This is why the clipboard keeps no file at all (see 135).
+
+    -- as it is
+    fs.write(path, text, callback)   -- the mode of the file is not named
+    -- as it should be
+    the guide names the mode of a new file, and whether a program may ask for another one (such as 0600)
+## 105. The fake D-Bus does not route a call from a unique sender name, so an item that registers that way is not found
+Kind: tooling · Weight: medium · Ticket: #374 · Issue: none
+
+A `call` event in `--fake dbus=FILE` with `sender` set to a unique name (`:1.3`) never reaches the fake service, and `GetNameOwner`
+to a name that no fake answers gets no reply. The shell then cannot read the item. The tray tests register items with the
+well-known name as `sender` (`org.kde.StatusNotifierItem-103-1`), which works, but the guide does not say so.
+
+    -- as it is
+    a call from sender ":1.3" is silently dropped; the item never appears
+    -- as it should be
+    the guide says that the fake routes by well-known name, or the fake answers `GetNameOwner` for declared services
+
+## 106. A `stop` event of the fake removes no item, because it emits no NameOwnerChanged
+Kind: tooling · Weight: medium · Ticket: #374 · Issue: none
+
+`{"stop": NAME}` makes the service unreachable, but the fake bus does not send `NameOwnerChanged`, so the shell keeps the item
+on the bar. An item that goes away in a real session announces it on the bus. The tests get the removal through a `signal`
+event of `NameOwnerChanged` from a declared `org.freedesktop.DBus` service, which the guide does not show.
+
+    -- as it is
+    stop NAME leaves the item on the bar
+    -- as it should be
+    `stop` emits NameOwnerChanged for the name, or the guide shows the signal form of a removal
+
+## 107. A `set` event and a property change do not reach the shell's item state
+Kind: tooling · Weight: medium · Ticket: #374 · Issue: none
+
+A `set` event that changes `Status` to `NeedsAttention` after registration has no effect on the item the shell shows. The only
+way to test the attention dot is to register the item already in that state (`Status` in the fake file at start).
+
+    -- as it is
+    {"set": {... "name": "Status", "value": "NeedsAttention"}} leaves the item "Active"
+    -- as it should be
+    a change of a property reaches the item, or the guide says that a property is read once, at registration
+
+## 108. `insp wait` and `clock.advance settle=true` run the fake timeline on, so a test must keep its events after its checks
+Kind: docs · Weight: medium · Ticket: #374 · Issue: none
+
+A click on an item sends its D-Bus call only after the clock has moved (the activation token path), so a test needs
+`insp wait` after the click. But `wait` and `settle` advance the fake clock, and every later event of the fake's timeline
+runs in that time. A timeline with a removal at 1.3 s removed the item during a check that was meant for 0.2 s. The guide of
+the inspector does not say that `wait` moves the fake clock.
+
+    -- as it is
+    wait and settle move the clock, and the guide does not say so
+    -- as it should be
+    the inspector guide says that `wait` and `settle` advance the fake clock (and the fake timelines with it)
+
+## 109. The tray guide sends the reader to `examples/bar/tray.kl`, which a reader of the guide cannot follow
+Kind: docs · Weight: low · Ticket: #374 · Issue: none
+
+`kachel doc guide tray` points to `examples/bar/tray.kl` for the sample. The tray belongs to the shell `prompt` in this
+ticket, so the sample is not where the reader needs to look.
+
+    -- as it is
+    see examples/bar/tray.kl
+    -- as it should be
+    the guide names a sample that the tray guide's own examples build, or the sample's path is kept current
+
+## 110. A panel command that opens another panel cannot read the panel list, so it needs a helper that reads none of it
+Kind: awkward · Weight: medium · Ticket: #374 · Issue: none
+
+A panel's `command` that calls `open_on` reads the `entries` list through the entry lookup. When the tray's entries are in
+`entries`, the package has a cycle, and `kachel check` reports `E0204` (cyclic initialization) with the chain of names,
+not the fix. The tray works around it with a helper (`switch_to`) that reads no entry, and its entries have a no-op
+`on_open`. The rule behind this is in no guide.
+
+    -- as it is
+    E0204 cyclic initialization, without the reason that a command reads the entry list
+    -- as it should be
+    the guide (or the error) says that a panel's command must not reach its own entry list, with the helper that avoids it
+
+## 111. The painted position of a gliding node is not in the tree's layout bounds, so a centring check needs `painted_of`
+Kind: docs · Weight: medium · Ticket: #374 · Issue: none
+
+A panel frame glides in with a motion on `x`, so `tree` and `centre_of` report where it lays out, not where it is painted.
+A check of "the menu is centred under its icon" read 18 px off until the frame had come to rest, and read the cursor of the
+menu (a node with an id) instead. The inspector guide names `find` and `tree` and does not say which of the two positions
+each one gives.
+
+    -- as it is
+    tree gives the layout bounds; the painted position is hidden in the JSON
+    -- as it should be
+    the guide names the painted position and says when a motion has ended
+
+## 112. `--json tree` puts a node's `id` after its children, so a tool that reads the first match of an `id` reads the wrong box
+Kind: tooling · Weight: low · Ticket: #374 · Issue: none
+
+In the JSON of `tree`, the `id` of a node with children comes after the children, so a text search for `"id":"x"` finds the
+id of a child first. `find --json` gives the path and is the reliable form. The test helpers in `tests/lib.sh` use `find`.
+
+    -- as it is
+    `--json tree` with `grep` gives the wrong bounds for a node with children
+    -- as it should be
+    the JSON of `tree` gives the id before the children, or the guide says to read ids with `find`
+
+## 113. A row that is wider than its frame clips its last key without any warning
+Kind: awkward · Weight: low · Ticket: #374 · Issue: none
+
+The key line of the menu needs about 285 px, and the frame gave 212 px. The Row clipped "Esc back" to "Es" and "? keys" to
+"? ke" without a check, a warning or a `tree` entry that says it overflows. The screenshot showed it, the tree did not.
+
+    -- as it is
+    clipped text, no warning, and the tree reports the box size only
+    -- as it should be
+    `kachel check` or the tree says when a child is wider than its parent's inner width
+
+## 114. A run with no D-Bus fake prints a warning once a shell asks for the tray, so the no-niri test had to get a fake
+Kind: awkward · Weight: low · Ticket: #374 · Issue: none
+
+`sni.start()` asks for D-Bus at start, and with no `--fake dbus` and no `--real dbus` the run prints
+`warning[W0021]: dbus: no D-Bus connection`. The correct warning, but the no-niri test (which expects no stderr) now needs a
+D-Bus fake with no visible item. Any test of a shell that starts the tray has this.
+
+    -- as it is
+    W0021 on every run of a shell that calls `sni.start()` without a fake
+    -- as it should be
+    the tray's start is quiet when the bus is missing and the shell has no item to show, or the guide says so
+
+## 115. `pgrep` is not installed in the environment, so a process search needs `ps -eo`
+Kind: tooling · Weight: low · Ticket: #374 · Issue: none
+
+`pgrep` and `pkill` answer "command not found" in the worktree's shell. `ps -eo pid,args | grep` works, and the tests
+stop their shells with the pid of the run. The environment notes do not list the tools that exist.
+
+    -- as it is
+    pgrep: command not found
+    -- as it should be
+    the environment notes list the process tools that exist
+## 120. `kachel/media` has no shuffle and no repeat, so the panel leaves out the two buttons that MPRIS has
+Kind: missing · Weight: medium · Ticket: #375 · Issue: none
+
+The order asks for shuffle and repeat "where the player can". `kachel doc kachel/media` and `kachel doc guide media` name
+play, next, previous and seek, and no way to read or set `Shuffle` or `LoopStatus`, and no call does. The panel has no buttons
+for them.
+
+    -- as it is
+    toggle, next, previous, seek; no shuffle, no repeat
+    -- as it should be
+    shuffle and repeat as actions with a mark each (`can_shuffle`, `can_repeat`), or the guide says the service has neither
+
+## 121. The media and D-Bus guides send the reader to files of the repository
+Kind: docs · Weight: low · Ticket: #375 · Issue: none
+
+`kachel doc kachel/media` says the limits of covers are in `docs/guides/media.md`, and `kachel doc guide dbus` names the golden
+case `inspect/bar_media` for a fake player. Neither path is in the binary's documentation of the package; a reader of the
+binary cannot follow them.
+
+    -- as it is
+    "(the limits and the cache: docs/guides/media.md)"; "(the golden case `inspect/bar_media`)"
+    -- as it should be
+    the limits written in the guide itself, and the fake player of the guide written out as a `fake=dbus` block
+
+## 122. `players()` is empty right after `start()`, and no guide says that the players come later
+Kind: docs · Weight: low · Ticket: #375 · Issue: none
+
+`media.start()` takes in the players "that are on the bus", but the names and the properties are read after the call. A program
+that reads `players()` in `main` sees none; with a fake of one player it printed `0` and then `none`, and one read after 300 ms
+of `time.after` gave the player. The bar follows the change, so the module appears later, but the guide does not say this.
+
+    -- as it is
+    media.start(); print(len(media.players()))     -- 0
+    -- as it should be
+    the guide says that the list fills once the reads are answered, and that a binding or `shell.on_change` sees the change
+
+## 123. A headless run that starts `kachel/media` prints `W0021` unless it has a D-Bus fake, and the guide does not say so
+Kind: docs · Weight: medium · Ticket: #375 · Issue: none
+
+The bar of the prompt starts the media service in every run. A headless run without `--fake dbus` prints
+`warning[W0021]: dbus: no D-Bus connection: run with --real dbus or with --fake dbus=FILE`, which is right for a program that uses
+the bus, but the media guide does not say that its headless run needs a fake. The test of the bar without niri expected an empty
+stderr, so it now gives an empty fake bus (`fakes/no-services.json`).
+
+    -- as it is
+    a headless run of a shell with the media module: W0021 on stderr, no text about it in `media`
+    -- as it should be
+    the media guide says that a headless run gives the players of a `--fake dbus` file (an empty one lists none), as the dbus guide does
+
+## 124. The dbus guide names the types of values but not how a fake writes a dictionary, so the form was found by trial
+Kind: docs · Weight: medium · Ticket: #375 · Issue: none
+
+`kachel doc guide dbus`, "Values", names `Dict(key, value, entries)` and `Array(signature, values)`; the fake file takes them "as
+`json.encode` tags them", and `{"Str": "x"}` is shown. The form of a dictionary in the file (`Metadata` of a player, `a{sv}`) and of
+a variant in it is not shown. The fake that worked is `{"Dict": ["s", "v", [[{"Str": "xesam:title"}, {"Variant": {"Str": "Song"}}]]]}`,
+and the `Array` of strings `{"Array": ["s", [{"Str": "Band"}]]}`. Without the names of MPRIS's properties (which the guide leaves to the
+service) a fake player is a guess.
+
+    -- as it is
+    "Values are written as json.encode tags them: {"Str": "x"}, {"Int32": 4}"
+    -- as it should be
+    one example of each container in the fake file: a dictionary of variants, an array of strings, and an int64
+
+## 125. `wait` answers while a repeating timer of the place runs, so a test cannot show that a timer is off with it
+Kind: docs · Weight: medium · Ticket: #375 · Issue: none
+
+`kachel doc guide inspector`: `wait` answers once "no timer of the program is due within a frame", and E0035 when "a repeating
+timer ... keeps the shell busy". The place of a playing player is read on a 500 ms grid (`kachel doc kachel/media`), and with the
+panel open and the player playing, `wait` answered `{"waited": 16}` while the place moved (`clock.advance by=2000` changed
+`0:43` to `0:45`). So `wait` does not show the timer. The test (tests/media-timers.sh) counts the frames that the stage presents
+instead: with the clock moved on, a closed panel and a paused player present none.
+
+    -- as it is
+    wait answers at once with a timer of 500 ms that is not due in the frame
+    -- as it should be
+    the inspector guide says that a timer is busy when it repeats, or it lists the timers that run (their period and owner)
+
+## 126. A list that the program moves cannot use `in_view`, since its cursor glides by a translation (not tried)
+Kind: missing · Weight: low · Ticket: #375 · Issue: none
+
+The surfaces guide: "`in_view = true` ... the element ... its place in the content of its innermost `Scroll` ... changed" scrolls
+the element into view. The cursor of a managed list (`parts.List`) moves by `translate_y` with a glide, and its place in the content
+does not change. The guide does not say whether a translation counts. The media list shows a window of three rows centred on the
+focus instead (`window_start` in media/media.kl). Not tried: a `Scroll` with `in_view` on the focused row.
+
+    -- as it is
+    a managed list's `Scroll` stays where it was, so the focused row can leave the view
+    -- as it should be
+    the guide says whether `in_view` follows an element that glides by `translate_y`, or a `Scroll` can be moved to an element by the program
+
+## 127. A fake D-Bus answers `SetPosition` without a `Seeked` signal, so the place of a track stays where it was after a seek
+Kind: tooling · Weight: low · Ticket: #375 · Issue: none
+
+The real players announce a seek with `Seeked`, and kachel watches it (`DbusWatch` in `--fake-log`). The fake answers the call with
+nothing and sends no signal, so a test that seeks and reads the place gets the old place. The keyboard test checks the direction of a
+jump against the place of the last `SetPosition`, and the fake needs a scripted `signal` event to show the new place.
+
+    -- as it is
+    a `SetPosition` of a fake player changes nothing that a read shows
+    -- as it should be
+    the fake sends the `Seeked` signal of a `SetPosition` or `Seek` unless the file says otherwise, or the dbus guide says it does not
+## 90. Home and End cannot move the list, as the field takes them before the list sees them
+Kind: missing · Weight: medium · Ticket: #366 · Issue: none
+
+The order asks Home and End to go to the first and the last entry while the field is empty. The surfaces guide ("Text fields")
+says the keys a focused field takes come before any `on_key`, and Home and End are among them, also on an empty text. So the
+launcher's `on_key` never sees them. No guide says that a field passes a key on when its text is empty.
+
+    -- as it is
+    Home and End move the cursor of the field, also when the field is empty
+    -- as it should be
+    a field that is empty passes Home and End on, or a prop of `TextField` says which keys it takes
+
+## 91. Withdrawn: a picture of a surface shows the margin around a frame as transparent
+Kind: docs · Weight: low · Ticket: #366 · Issue: none
+
+The title of a frame seemed to lose its upper part in `pictures/366/3-rest.png`. It is drawn whole: the half above the line
+lies over the transparent margin of the surface, and a viewer that drops the transparency hides it. Nothing to change in the
+frame; look at such a picture over a grey ground.
+
+## 92. A fake of the files hides the pictures too, and a picture that is there is reported as a missing file
+Kind: docs · Weight: medium · Ticket: #366 · Issue: none
+
+`--fake fs=DIR` gives the files of `DIR` as `/` (`kachel doc guide services`, "Files"). The same fake is used to read a picture:
+with it, an icon that is in `KACHEL_ICON_DIRS` is read from `DIR`, and the run warns `W0017 cannot show the image ...: the file is
+missing`. The file is there. The tools and services guides do not say that pictures follow the fake.
+
+    -- as it is
+    a run with `--fake fs` shows no picture of a file outside `DIR`, and the warning says the file is missing
+    -- as it should be
+    the guide says that `--fake fs` covers the pictures too, and the warning names the fake when it is the reason
+
+## 93. Without niri a start answers Ok and starts nothing, so the launcher counts a start that did not happen
+Kind: bug · Weight: high · Ticket: #366 · Issue: #407
+
+The order asks that the launcher still starts programs without niri. `apps.start` goes through `niri.spawn` only (`kachel doc guide
+apps`, "Starting a program"). Without niri `niri.spawn` does nothing, with the warning of a missing backend (`kachel doc kachel/niri`),
+and `apps.start` answers `Ok(())`. The `App` record has no command line, and `kachel/niri` has no question whether niri is
+connected, so the launcher cannot start the program another way or tell that niri is missing. A detour exists (`std/proc` with
+`setsid -f gtk-launch ID`, which outlives the shell), but it adds a tool that the shell does not have, and it is the user's
+decision. The launcher counts such a start, which is wrong; `tests/launcher-no-niri.sh` checks only the list and the close.
+
+    -- as it is
+    apps.start("gimp", terminal) answers Ok(()) without niri, and nothing runs
+    -- as it should be
+    apps.start answers Err when there is no connection to niri, or starting works without niri, and `kachel/niri` says
+    whether it is connected
+
+## 94. The terminal of a program with `Terminal=true` is a literal, as nothing gives the user's terminal
+Kind: missing · Weight: medium · Ticket: #366 · Issue: none
+
+`apps.start(id, terminal)` needs the argv of the terminal (`kachel doc guide apps`). No guide gives the user's terminal, the
+variable `TERMINAL`, or a setting of a program, so `launcher/launcher.kl` uses `["foot"]`. On another machine htop opens in foot.
+
+    -- as it is
+    let terminal = ["foot"]
+    -- as it should be
+    the terminal of the user, from `$TERMINAL` or from the settings of the shell (`kachel doc kachel/settings`)
+
+## 95. The apps guide sends the reader to `examples/bar/launcher.kl` and `examples/bar/uses/uses.kl`, files of the repository
+Kind: docs · Weight: low · Ticket: #366 · Issue: none
+
+"`examples/bar/launcher.kl` is the launcher of the sample bar ... `examples/bar/uses/uses.kl` counts how often an entry was
+chosen". A reader of the binary has no such files, and the counting of the uses is not in the guide's text. Not opened, as the
+rules say.
+
+    -- as it is
+    the guide names two files of the repository for the launcher and its counts
+    -- as it should be
+    the guide says how the counts are kept, or a `kachel doc` example shows it
+
+## 96. A time cannot be kept as a time: `Time` is not serde and has no number form
+Kind: awkward · Weight: low · Ticket: #366 · Issue: none
+
+The counts need the time of the last use across runs. `std/time` gives `current`, `between`, `plus` and `format`, and `Time`
+is not one of the serde types (`kachel doc guide services`). The launcher keeps whole seconds: `time.format(t, "%s")` read with
+`str.parse_int` (`launcher/launcher.kl`, `now_secs`). A conversion of `Time` to an int and back would be plain.
+
+    -- as it is
+    str.parse_int(time.format(time.current(), "%s"))
+    -- as it should be
+    time.seconds(t): int and a way back, or `Time` in the serde types
+
+## 97. A text with the matched letters in the accent cannot be cut with an ellipsis
+Kind: awkward · Weight: low · Ticket: #366 · Issue: none
+
+A `Text` ends a cut line in "…" (`kachel doc guide styles`). A name that is drawn letter by letter, to colour the matched ones,
+is a Row of Texts, and a Row cuts nothing. So `launcher/rank.kl` (`fit`) cuts the title to a count of characters before it
+marks them, which is close to the font's width but not exact.
+
+    -- as it is
+    a Row of one Text per character, without a cut
+    -- as it should be
+    a text with runs of colour that is cut like a `Text`
+
+## 98. A component that holds only a Panel takes the gap of the row it is in, so the prompt moved 12 px
+Kind: awkward · Weight: low · Ticket: #366 · Issue: none
+
+The bar's row has `gap = bar_gap`. The launcher's surface was a `Column` holding a `Floating` (a Panel) and was one child of that
+row: the Panel takes no room (`kachel doc guide surfaces`, "Panels"), but the Column still took a gap, and the prompt moved from
+14 px to 26 px (the test `bar-look` failed). The surface now sits inside the prompt's box, which has no gap.
+
+    -- as it is
+    a Column that holds only a Panel is a child of a row with a gap
+    -- as it should be
+    a component that holds only a Panel takes neither room nor a gap, as the Panel does
+
+## 99. A fake icon theme needs an `index.theme`, which the icons guide does not say
+Kind: docs · Weight: low · Ticket: #366 · Issue: none
+
+The icons guide says a theme is searched in the directories of `KACHEL_ICON_DIRS`. A `hicolor` directory with `18x18/apps/firefox.png`
+alone gives `None` from `icons.find`. With an `index.theme` that names `Directories=18x18/apps` it finds the file. The guide does
+not say that the index is needed.
+
+    -- as it is
+    icons.find("firefox", 18, 1.0) is None for a hicolor directory without an index
+    -- as it should be
+    the guide says that a theme needs its `index.theme`, with the directories it lists
+
+## 100. A record has no optional field, so a shared list takes functions for the icon and the marks of its rows
+Kind: awkward · Weight: low · Ticket: #366 · Issue: none
+
+`parts.List` takes its rows as records `{id, name, note}`. The launcher needs an icon and marks per row, and the other callers
+of `List` (the gallery, the control center) have no such fields. A record that has them and may leave them out does not exist,
+so `List` takes the functions `icon_of(i)` and `marks_of(i)` with defaults. This works, but the rows of a list cannot carry
+their own decoration.
+
+    -- as it is
+    parts.List { items = rows, icon_of = fn(i) ... end, marks_of = fn(i) ... end }
+    -- as it should be
+    a record field that may be left out (a default in the type), so the rows carry their icon and marks
+## 150. A headless run logs `niri.spawn` and `lock.start` and starts no program, and no guide says so
+Kind: docs · Weight: medium · Ticket: #378 · Issue: none
+
+The session menu starts the lock and log out through the compositor. The tests have to run them without a compositor, and the fake
+niri is the only place for that. `kachel doc guide services` and `guide tools` list the fake's actions by example (`FocusWorkspace`),
+and do not name `Spawn`; neither says whether the fake runs the program. Tried: the fake log gets `{"Spawn":{"command":["kachel","lock","--","lock"]}}`
+for `lock.start("lock")`, and no process starts.
+
+    -- as it is
+    the fake log lists the actions by example; whether a spawn runs is not said
+    -- as it should be
+    the guide names the `Spawn` line of the fake log and says that a fake niri starts no program
+
+## 151. `kachel/niri` has no action that ends the session, so log out spawns the niri command line
+Kind: missing · Weight: medium · Ticket: #378 · Issue: none
+
+"Log out" is a row of the session menu. `kachel/niri` has focus, spawn, `power_off_monitors` and `change_monitor`, and no quit;
+`kachel/power` has no logout step (its `Step` is Suspend, Hibernate, Restart and PowerOff). The menu spawns
+`niri msg action quit --skip-confirmation` through `niri.spawn`, which is a command line of niri and not of Kachel.
+
+    -- as it is
+    niri.spawn(["niri", "msg", "action", "quit", "--skip-confirmation"])
+    -- as it should be
+    a logout action in `kachel/niri` (or a step of `kachel/power`), with its refusal as a result
+
+## 152. `parts.Floating` takes no `on_key`, so a floating surface cannot take the keys it shows
+Kind: missing · Weight: medium · Ticket: #378 · Issue: none
+
+The session menu reads its arrows, letters and Enter on its own surface. A `Panel` takes `on_key` at its root, where a key with
+nothing focused starts (`kachel doc guide surfaces`, Keyboard). `Floating` built the panel without that prop, so the menu had no
+place for its keys. Added `on_key = fn(k) false end` to `Floating` (a default, so the other users are the same); named in the report.
+
+    -- as it is
+    Floating { id, title, spot, keyboard, on_dismiss, body }    -- no key handler
+    -- as it should be
+    Floating passes on its keys, as the panel does
+
+## 153. A dialog cannot start with a button focused, so "focus on cancel" is not expressible with `parts.Dialog`
+Kind: awkward · Weight: medium · Ticket: #378 · Issue: none
+
+The question of a row that asks first has its focus on cancel when it opens, Enter answers cancel, and Left or Right choose the
+row. `parts.Dialog` shows a focus only after Tab, Enter or Space (`kachel doc guide surfaces`, Focus); the dialog has no prop for
+the focused button, and `autofocus` is for a `TextField` only. The menu draws its own two buttons (`session/menu.kl`).
+
+    -- as it is
+    Tab is the only way to a button's focus; the first button is the accent, whether it has the focus or not
+    -- as it should be
+    a `focus` prop on `Dialog`, or a way to give a focusable element the focus at its start
+
+## 154. The title of a frame looked cut at its top in the gallery and in the session menu, which was a misreading of the picture
+Kind: docs · Weight: low · Ticket: #378 · Issue: none
+
+First entry said `bug`, and it is no bug. The screenshot is a PNG with a transparent margin, and the frame's title is light text; it was
+looked at on white, so the top of the letters was not visible and looked cut. The tree is as the frame's comment says: the row is one
+line high (`[54.0,24.0 46.0x1.0]`) and the 17 px text stands in it (`[58.0,16.0 38.0x17.0]`), drawn whole on the dark ground. The
+misunderstanding lies with the writer, who read the picture on white; Kachel is not at fault. Pictures: `.agent-notes/m18/pictures/378/gallery-floating-title.png`
+and `session-menu.png`; read them on the ground colour of the theme, not on white.
+
+    -- as it is
+    a screenshot with a transparent margin is read on white, and a light title on it looks cut
+    -- as it should be
+    the docs or the picture tool say that a screenshot has a transparent margin, so the ground shows in the colour of the theme
+
+## 155. `parts.Field` could not show a secret, a width of its own, a fading prompt or a shake
+Kind: missing · Weight: low · Ticket: #378 · Issue: none
+
+The lock screen needs a field of 300 px, with its text as dots, a prompt that breathes while a check runs, and a shake on a
+refusal. `Field` had a fixed width and no secret text, and its prompt and its row had no motion. Added `width`, `secret`,
+`prompt_opacity` and `shift` as defaulted props, and an id `{id}-pill` on the row; the defaults keep the look of every other user.
+
+    -- as it is
+    Field({id, text, placeholder, prompt, on_change, on_submit, autofocus})
+    -- as it should be
+    the props of the field that a surface needs, as the ones of `TextField` are passed on
+
+## 156. A panel's size follows its longest text, so a long refusal makes the session menu as wide as the text
+Kind: awkward · Weight: medium · Ticket: #378 · Issue: none
+
+A refusal of logind of 170 characters made the menu 1673 px wide on a 1920 px output: a panel is "as large as its content
+(max-content)" (`kachel doc guide surfaces`), and the text is not cut without a width. The styles guide says a line is cut at its
+`width` or `max_width` with "…", which works once the text has a width (`width = list_width` on the note; picture
+picture `.agent-notes/m18/pictures/378/session-long-note.png`). Nothing in the surfaces guide says that a long text widens a
+floating surface.
+
+    -- as it is
+    a text without a width widens the panel to its whole text
+    -- as it should be
+    the surfaces guide says that a panel's text is cut at a width the author sets, or wraps, with an example
+
+## 157. The keyboard guide says nothing is read without a follower, and a handler read gives the light anyway
+Kind: docs · Weight: low · Ticket: #378 · Issue: none
+
+`kachel doc kachel/keyboard`: the light is "polled only while a binding or `shell.on_change` follows it; nothing is read otherwise".
+The lock reads `keyboard.caps_lock()` in its refusal handler, with no binding following it, and gets `Some(true)` under
+`--fake keyboard=FILE`. The guide does not say what such a one-off read gives, or that it is allowed.
+
+    -- as it is
+    "nothing is read otherwise"
+    -- as it should be
+    the guide says that a call in a handler reads the light now, and what it returns
+
+## 158. A shell that asks a service without a bus prints a warning on every headless start
+Kind: awkward · Weight: medium · Ticket: #378 · Issue: none
+
+`power.start()` and `dbus.on_signal` in `main` ask the bus. Without `--fake dbus=FILE` or `--real dbus`, each headless run prints
+`warning[W0021]: dbus: no D-Bus connection`. The test `bar-no-niri` has to be given a fake bus to stay quiet, and a program cannot
+say quietly that a service is absent. `kachel doc guide power` says the values are empty without UPower, and does not say that
+the warning comes.
+
+    -- as it is
+    a warning on stderr for an absent bus in a headless run
+    -- as it should be
+    the warning is for a run that asks for a bus, or the guide says that a headless run without a bus prints it
+
+## 159. The lock guide sends the reader to `examples/bar` for the session, the lock and the sleep package
+Kind: docs · Weight: medium · Ticket: #378 · Issue: none
+
+`kachel doc guide lock` names `examples/bar/session/session.kl`, the lock in `examples/bar/lock` and `examples/bar/sleep/sleep.kl`
+for the locking and for the sleep delay. From the binary alone, the sleep delay had to be written from the guide's own text: its
+signal, its `Inhibit` with "delay", and the release at `LockedHint`. The sample's code was not read.
+
+    -- as it is
+    the guide's explanation points to the sample bar for the code
+    -- as it should be
+    the guide has the package, or its reference in the guide, for someone who has only the binary
+
+## 160. The dbus guide's example answers `Fd(0)` and prints "delay held", while its text says `dbus.hold` refuses `Fd(0)`
+Kind: docs · Weight: medium · Ticket: #378 · Issue: none
+
+`kachel doc guide dbus`, "Holding a descriptor": `dbus.hold` "returns false ... for `Fd(0)`", but the example's fake answers
+`{"Fd": 0}`, and its output block says "delay held" and "released". Run as written, it prints `delay held` and logs one
+`DbusHoldFd`. The sleep package uses `{"Fd": 9}` in its fake, and that one is held.
+
+    -- as it is
+    the text says Fd(0) is refused by hold; the example holds it
+    -- as it should be
+    the example uses another descriptor, or its output says "no descriptor"
+
+## 161. The lock's check runs on a fake clock only with `--fake time=FILE`, which the lock's fake line does not name
+Kind: docs · Weight: low · Ticket: #378 · Issue: none
+
+`kachel doc guide lock` gives `kachel lock DIR --headless --fake lock=FILE` and says the check's time is on "the fake clock
+(optional)". Without `--fake time=FILE` the inspector's `clock.advance` answers E0014, so a test cannot pass the delay of a check.
+With the clock file it works.
+
+    -- as it is
+    --fake lock=FILE, and "the fake clock" without its flag
+    -- as it should be
+    the headless line names `--fake time=FILE` as well
+
+## 162. `on_right_click` is tied to elements with `on_click`, but a `Box` with only `on_right_click` works
+Kind: docs · Weight: low · Ticket: #378 · Issue: none
+
+`kachel doc guide surfaces`, "Other buttons and the wheel": "`on_right_click` and `on_middle_click` are props of the elements that
+take `on_click`". The bar's prompt is a `Box` with `on_right_click` and no `on_click`, and a right click opens the menu (the test
+`session-menu`). The guide does not say whether that is meant.
+
+    -- as it is
+    the props belong to elements that take on_click
+    -- as it should be
+    the guide says whether a right click needs an on_click
+
+## 163. The lock guide does not name the words of a refused password
+Kind: docs · Weight: low · Ticket: #378 · Issue: none
+
+`lock.check` answers "`Err(text)` for a refusal", and the screen shows that text under the field. The guide gives no text for a
+wrong password, so the words a user will see ("wrong password" in the fake) are not known from the guide. The screen shows the text
+as it comes, and the reason for Caps Lock is the program's own.
+
+    -- as it is
+    Err(text) with no example of the text
+    -- as it should be
+    the guide gives the words of a refused password, or says that they come from PAM
+
+## 164. A power action that waits for logind shows nothing while it waits
+Kind: missing · Weight: low · Ticket: #378 · Issue: none
+
+`kachel/power`: "logind may ask the user, so the limit is a minute". The session menu keeps its rows after a press on suspend, restart
+or power off, and nothing shows that the request is out. `kachel/power` has no busy state, and the menu has none of its own.
+
+    -- as it is
+    a press looks the same until logind answers, or fails after a minute
+    -- as it should be
+    a pending state of the action that a surface can show
+## 165. The question of polkit has no icon, so a dialog cannot show the icon that the request names
+Kind: missing · Weight: medium · Ticket: #380 · Issue: none
+
+The order asks for the icon of what asks, and `kachel doc kachel/polkit` gives the fields of a `Question`: `id`, `message`,
+`action`, `program`, `user`, `users`, `step`, `error`, `note`, `busy` and `waiting`. The icon name that polkit sends with
+`BeginAuthentication` is not among them, and the guide does not say it is dropped. The dialog shows the message and the
+program's name instead.
+
+    -- as it is
+    Question has no icon: the icon name of BeginAuthentication is not kept
+    -- as it should be
+    Question has an `icon` field (the name, "" for none), and the polkit guide says how to show it with `icons.find`
+
+## 166. A text field cannot be locked, and an edit that `on_change` refuses still shows in the field
+Kind: missing · Weight: medium · Ticket: #380 · Issue: none
+
+While the helper checks a password the field must not take edits. `kachel doc guide surfaces` lists the props of a
+`TextField`, and none makes it read-only or disabled. A `TextField` whose `on_change` ignores the edit still shows the
+typed characters: with the program's text still "right" (five dots), typing "xx" made the field show two dots, and the
+state kept "right". The dialog therefore takes the field away while the helper checks, and shows "checking" in its place.
+
+    -- as it is
+    TextField { text = typed, on_change = fn(t) if busy then () else typed = t end }   -- the edit still shows
+    -- as it should be
+    TextField { ..., disabled = true }   -- or: the field shows what the program's text says while disabled
+
+## 167. `wait` answers before a call from the bus has reached the shell, so a test cannot read the answer of a fake `after_ms` call at once
+Kind: docs · Weight: medium · Ticket: #380 · Issue: none
+
+`kachel doc guide inspector` says `wait` answers when "no surface's motion runs, no picture or its colors are read, and no
+timer of the program is due within a frame". A call from the bus (the fake's `after_ms` event, and the helper's answer after
+it) is none of these: after `clock.advance` and `wait`, the question of polkit was not yet in the tree, and it came a moment
+later. Every test that reads the dialog has to poll for it.
+
+    -- as it is
+    clock.advance by=1500; wait   -- the question is not in the tree yet
+    -- as it should be
+    `wait` also waits for the bus calls that are due, or the guide says that a bus call is not awaited by `wait`, and how a
+    test reads it then
+
+## 168. Which D-Bus error means "another agent is registered" is not documented
+Kind: docs · Weight: low · Ticket: #380 · Issue: none
+
+`kachel doc kachel/polkit` names `OtherAgent` as the kind of a problem for another agent of the session. It does not say which
+answer of polkit gives it. A fake that answers `RegisterAuthenticationAgent` with `org.freedesktop.PolicyKit1.Error.Failed` and
+the message "An authentication agent already exists for the given subject" gives `OtherAgent`: the mapping follows the message,
+or the name, and neither is written down.
+
+    -- as it is
+    problem(): OtherAgent   -- another agent of the session is registered already
+    -- as it should be
+    the guide lists the polkit answer that gives OtherAgent (its error name and message), so that a fake can make it
+
+## 169. A second agent is told once, but the shell cannot try to register again when that agent goes
+Kind: missing · Weight: medium · Ticket: #380 · Issue: none
+
+The order asks that the shell tries again when the other agent goes, "if the documentation has a way". `kachel doc guide
+polkit` says `start()` is called once in `main`, and that a reload runs it again. Nothing says that the registration is
+retried when polkit's other agent goes, and no call of the package retries it. Without a reload, a shell whose agent was
+refused stays without the dialog until it is restarted.
+
+    -- as it is
+    start(): ()        -- registers once; a refusal stays until a reload
+    -- as it should be
+    the agent registers again when polkit's other agent goes (or start() has a retry, which the guide names)
+
+## 170. Without a bus, the polkit start warns on stderr, so a part that needs a bus cannot stay silent
+Kind: awkward · Weight: medium · Ticket: #380 · Issue: none
+
+A headless run with no `--fake dbus` and no `--real dbus` answers every bus call with `W0021`. The polkit start makes the
+register call at once, so `kachel run` prints `warning[W0021]: dbus: no D-Bus connection` on stderr, once. The order says a part
+without its service shows no error. The package cannot ask whether there is a bus without calling it, so the warning stays
+in every run that starts the shell without one. The existing test `bar-no-niri` asserts that the run prints nothing to stderr, so
+it now gives the run a bus fake with no services (`fakes/no-services.json`), which answers silently.
+
+    -- as it is
+    warning[W0021]: dbus: no D-Bus connection: run with `--real dbus` or with `--fake dbus=FILE`   -- from polkit's start
+    -- as it should be
+    a way to ask whether polkit is on a bus, that does not warn, or a start that waits until a bus is there
+
+## 171. The helper of polkit starts for each question as it arrives, though the guide says when a question is shown
+Kind: bug · Weight: low · Ticket: #380 · Issue: #408
+
+`kachel doc guide polkit` says: "The conversation opens when the question is shown, so the helper's prompt is there when the
+user looks." With two questions that arrive together, the helper is started twice at once, and the second question is not
+shown until the first is answered. The helper's log has two lines before any answer.
+
+    -- as it is
+    two BeginAuthentication calls: two helpers started at once; the second question is waiting
+    -- as it should be
+    the helper of a question starts when that question is shown (the first one), as the guide says
+
+## 172. A text is one line, so a long message is cut with an ellipsis, and the dialog breaks it by hand
+Kind: missing · Weight: medium · Ticket: #380 · Issue: none
+
+`kachel doc guide styles` says a line wider than its box is cut and ends in "…". There is no way to let a `Text` take more
+lines, so a message of a few sentences shows its first line only, and the rest is lost. The dialog breaks its message at the
+spaces into lines of 44 characters (the face is monospace) and gives each line to a `Text`: `polkit/rules.kl`, `lines_of`. A
+proportional face would need the width of the text, which no guide gives.
+
+    -- as it is
+    Text { text = "Make a change to the system, and this message is quite long ..." }   -- cut at one line
+    -- as it should be
+    Text { text = "...", wrap = true }   -- or: the guide says how a text takes several lines, and how many characters a line holds
+
+## 173. A field of a new question does not get the focus when the question's content is the one on screen
+Kind: awkward · Weight: medium · Ticket: #380 · Issue: none
+
+`kachel doc guide surfaces` says `autofocus = true` gives the focus to a field "that appears new in the shown tree". When the
+first question is refused with Tab and Enter, the dialog's content stays the same tree (its field is the same node), so the
+second question's field is not new: the focus stays on the refuse button, and typing fails with E0025. The dialog keys its
+content by the question's id, so that every question is a new tree.
+
+    -- as it is
+    a field in the same place keeps its node: autofocus does not apply to the next question
+    -- as it should be
+    the guide says that a field whose `if` or `for` item is replaced is new, and how to make a new question new (a `key`)
+
+## 174. The step of polkit is a wait with no text while the helper checks an answer, and the guide does not say so
+Kind: docs · Weight: low · Ticket: #380 · Issue: none
+
+`kachel doc kachel/polkit` says `step` is "what the helper asks for now", and gives `Secret`, `Shown` and `Wait`. While the
+helper checks a typed password, the step is `Wait("")` (the text is empty, and no prompt is open); the guide does not say
+that the step changes while a check runs. The dialog reads `busy` for it.
+
+    -- as it is
+    step = Wait("")   -- while the helper checks the password, no prompt is open
+    -- as it should be
+    the guide says that the step is a wait while an answer is checked, and `busy` is the way to know it
+
+## 175. A question that names no account has an empty `user`, and the helper is started with an empty argument
+Kind: docs · Weight: low · Ticket: #380 · Issue: none
+
+`kachel doc kachel/polkit` says `user` is "the account the helper is started for", and `users` gives each account with its
+`label` ("uid N" for an account without a name). For an account without a name, `user` is "" and the helper's argument is
+"" too (the helper's log has an empty line). The guide says the label is shown, but does not say that `user` is then empty.
+
+    -- as it is
+    Question.user = ""   -- for the account uid 4242, which has no name
+    -- as it should be
+    the guide says that `user` is "" for an account without a name, and that the helper then gets "" (use the label)
+
+## 176. The button of a row is written twice: `parts.Dialog` keeps its own copy of the look of a button
+Kind: awkward · Weight: low · Ticket: #380 · Issue: none
+
+`parts/dialog.kl` draws its buttons inline, and the administrator dialog needs a row of buttons with a field above it, which
+`parts.Dialog` cannot take. A `parts.Button` is added at the end of `parts/dialog.kl`, with the same look; `Dialog` keeps its
+inline copy, since its own code is not to be renamed or reformatted. Two copies of one look should become one component.
+
+    -- as it is
+    Dialog { for i in ... Box { ...the button look... } }   -- and parts.Button, the same look again
+    -- as it should be
+    Dialog uses parts.Button for each of its buttons

@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Gimp
+GenericName=image editor
+Exec=gimp
+Terminal=false

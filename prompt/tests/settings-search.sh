@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # The search of the settings: `/` opens a field, the letters search every page at once, Enter goes to the setting on its
 # page with the focus on it, and Escape leaves the search. A search that finds nothing says so.
 source "$(dirname "$0")/lib.sh"
@@ -14,7 +14,9 @@ pages_before=$(bounds_of "$W" settings-pages)
 insp key surface="$W" key=slash >/dev/null
 insp wait >/dev/null
 expect_eq "the field ends where the hint ends, and its text starts where the hint's text does" \
-  "$(bounds_of "$W" settings-search | awk '{ printf "%.1f %.1f", $1 + $3, $1 }')" "$(awk '{ printf "%.1f %.1f", $1 + $3, $1 + 12 }' <<< "$hint")"
+  "$(bounds_of "$W" settings-search | awk '{ printf "%.1f %.1f", $1 + $3, $1 }')" "$(awk '{ printf "%.1f %.1f", $1 + $3, $1 + 14 }' <<< "$hint")"
+expect_eq "the / stays in front of the field, where the hint has it" \
+  "$(bounds_of "$W" settings-search-prompt | awk '{ print ($3 >= 7 ? $1 : "squeezed") }')" "$(awk '{ print $1 }' <<< "$hint")"
 expect_eq "nothing below the field moves when it opens" "$(bounds_of "$W" settings-pages)" "$pages_before"
 insp key surface="$W" key=Escape >/dev/null
 insp wait >/dev/null

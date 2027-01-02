@@ -1,0 +1,537 @@
+--- The panels of the tray, two entries of `panels`: the list of the items, which `kachel call tray focus` and the `+N` pill
+--- open, and the menu of one item, which a right click and `kachel call tray open` open. Both hang from the bar like the
+--- other panels; the list is for the keyboard alone: Enter activates the focused item, `m` opens its menu. The menu is the
+--- menu that the item sends (`kachel/tray`): its rows, check and radio marks, separators, disabled rows, icons, and a
+--- submenu, which replaces the rows with a back row. Escape and Left go back one level, Right and Enter go in.
+
+import "kachel/icons"
+import "kachel/shell"
+import "kachel/tray" as sni
+import "parts"
+import "std/array"
+import "std/str"
+import "tray"
+import "theme"
+
+--- The item of the menu panel, the submenus that are open (outermost first, by their ids), and the row of the menu that
+--- has the cursor, counted over the rows that take it.
+pub state menu_item: string = ""
+pub state menu_path: [int] = []
+pub state menu_focus: int = 0
+
+--- Whether the menu was opened from the list: Escape at its top goes back to the list.
+pub state menu_from_list: bool = false
+
+--- The item of the list that has the focus.
+pub state list_focus: int = 0
+
+--- The rows of the menu at its top level, or of the submenu that is open.
+fn menu_top(): [sni.Entry]
+  match sni.menu()
+    Some(m) => m.entries
+    None => []
+  end
+end
+
+fn menu_level(path: [int]): [sni.Entry]
+  match array.last(path)
+    Some(p) => sni.entries(p)
+    None => menu_top()
+  end
+end
+
+--- The back row, which is the first row of a submenu; its id -1 is the one the menu's actions do not know.
+fn menu_back(): sni.Entry
+  { id = -1, kind = sni.Normal, label = "‹ back", icon = "", picture = None, enabled = true, mark = sni.Unmarked }
+end
+
+--- The rows as the menu shows them: the back row in a submenu, then the entries of the level.
+fn menu_rows(): [sni.Entry]
+  if len(menu_path) > 0 then array.concat([menu_back()], menu_level(menu_path)) else menu_top() end
+end
+
+--- Whether a row takes the cursor: a separator and a disabled row do not.
+fn menu_takes(e: sni.Entry): bool
+  match e.kind
+    sni.Separator => false
+    _ => e.enabled
+  end
+end
+
+fn menu_cursors(): [sni.Entry]
+  array.filter(menu_rows(), menu_takes)
+end
+
+fn menu_cursor(): Option[sni.Entry]
+  array.get(menu_cursors(), menu_focus)
+end
+
+fn menu_has_cursor(): bool
+  match menu_cursor()
+    Some(_) => true
+    None => false
+  end
+end
+
+--- The title of the menu: the item's text at the top, and the text of the submenu that is open.
+fn menu_title(): string
+  match array.last(menu_path)
+    Some(p) => do
+      let parent = array.take(menu_path, len(menu_path) - 1)
+      match array.find(menu_level(parent), fn(e) e.id == p end)
+        Some(e) => e.label
+        None => ""
+      end
+    end
+    None => match tray.item_of(menu_item)
+      Some(i) => tray.label(i)
+      None => ""
+    end
+  end
+end
+
+--- The height of a row of the menu: a separator is a short gap with its line, any other row is a row.
+fn menu_row_h(e: sni.Entry): float
+  match e.kind
+    sni.Separator => float(theme.sizes.tray_sep)
+    _ => float(theme.sizes.tray_row)
+  end
+end
+
+--- The place of the cursor: the height of the rows above the row that has it.
+fn menu_cursor_top(): float
+  match menu_cursor()
+    Some(e) => do
+      let above = array.take(menu_rows(), menu_row_index(e.id))
+      array.fold(above, 0.0, fn(acc, r) acc + menu_row_h(r) end)
+    end
+    None => 0.0
+  end
+end
+
+fn menu_row_index(id: int): int
+  match array.index_of(array.map(menu_rows(), fn(r) r.id end), id)
+    Some(i) => i
+    None => 0
+  end
+end
+
+--- The height of the rows of the menu, and the most of them that the panel shows before its content scrolls.
+fn menu_content_h(): float
+  min(array.fold(menu_rows(), 0.0, fn(acc, r) acc + menu_row_h(r) end), float(theme.sizes.tray_menu_h))
+end
+
+--- Moves the cursor of the menu by `by` rows that take it, and stops at the ends.
+fn menu_move(by: int): bool
+  let n = len(menu_cursors())
+  if n == 0 then
+    false
+  else
+    menu_focus = parts.step(menu_focus, n, by)
+    true
+  end
+end
+
+--- Goes into the submenu `e`: its rows replace the rows, and the cursor is on the back row.
+fn menu_enter(e: sni.Entry): bool
+  match e.kind
+    sni.Submenu => do
+      menu_path = array.concat(menu_path, [e.id])
+      menu_focus = 0
+      sni.open_submenu(e.id)
+      true
+    end
+    _ => false
+  end
+end
+
+--- Goes back one level: out of a submenu, with the cursor on the submenu's row; at the top, to the list when the menu came
+--- from it. Nothing else is a level, so the answer is false there and Escape closes the panel.
+fn menu_go_back(): bool
+  match array.last(menu_path)
+    Some(p) => do
+      menu_path = array.take(menu_path, len(menu_path) - 1)
+      sni.close_submenu(p)
+      menu_focus = match array.index_of(array.map(menu_cursors(), fn(e) e.id end), p)
+        Some(i) => i
+        None => 0
+      end
+      true
+    end
+    None => if menu_from_list then to_list() else false end
+  end
+end
+
+--- Opens the list again, on the monitor of the menu. The list is the one on the left of the menu, so it comes from the left.
+fn to_list(): bool
+  match opened
+    Some(p) => do
+      list_focus = 0
+      switch_to("tray", p.output, SweepLeft)
+      true
+    end
+    None => false
+  end
+end
+
+--- Does what a row does when it is chosen: the back row goes back, a submenu is entered, and any other row is sent to its
+--- item, which closes the menu.
+fn menu_choose_row(e: sni.Entry): bool
+  if e.id == -1 then
+    menu_go_back()
+  else
+    match e.kind
+      sni.Submenu => menu_enter(e)
+      _ => do
+        sni.choose(e.id)
+        close()
+        true
+      end
+    end
+  end
+end
+
+fn menu_choose(): bool
+  match menu_cursor()
+    Some(e) => menu_choose_row(e)
+    None => false
+  end
+end
+
+--- The keys of the menu. It answers whether the key was taken.
+fn menu_command(c: parts.Cmd): bool
+  match c
+    parts.Prev => menu_move(-1)
+    parts.Next => menu_move(1)
+    parts.First => do
+      menu_focus = 0
+      true
+    end
+    parts.Last => do
+      menu_focus = max(len(menu_cursors()) - 1, 0)
+      true
+    end
+    parts.Choose => menu_choose()
+    parts.After => match menu_cursor()
+      Some(e) => menu_enter(e)
+      None => false
+    end
+    parts.Before => menu_go_back()
+    parts.Back => menu_go_back()
+    _ => false
+  end
+end
+
+--- Clicks on a row of the menu: the cursor moves to the row, and the row is chosen as the keys choose it.
+fn menu_click(e: sni.Entry)
+  match array.index_of(array.map(menu_cursors(), fn(r) r.id end), e.id)
+    Some(i) => do
+      menu_focus = i
+    end
+    None => ()
+  end
+  if menu_choose_row(e) then () end
+end
+
+--- Opens the menu of the item `id` on the monitor `output`, from the list or from the bar, as `how` moves the frame. An
+--- item without a menu gets its ContextMenu instead, as a right click sends it.
+fn open_menu_of(id: string, output: string, from_list: bool, how: Change)
+  match tray.item_of(id)
+    Some(i) => match i.menu
+      "" => sni.context_menu(id)
+      _ => open_menu_item(i, output, from_list, how)
+    end
+    None => ()
+  end
+end
+
+--- The menu of `i` opens at its top, unless its menu is open already: the same item's menu does nothing. The keys of the
+--- list come here too, so this goes by `switch_to` and not by `open_on`, which reads the table of the panels.
+fn open_menu_item(i: sni.Item, output: string, from_list: bool, how: Change)
+  if not (is_open("tray-menu", output) and menu_item == i.id) then
+    menu_item = i.id
+    menu_from_list = from_list
+    menu_path = []
+    menu_focus = 0
+    switch_to("tray-menu", output, how)
+    sni.open_menu(i.id)
+  end
+end
+
+--- The change that opens a tray panel on `output`: the tray is at the left of the bar, so a panel on that monitor is moved
+--- over to the left, and nothing that is open there is a plain opening.
+fn tray_change(output: string): Change
+  match opened
+    Some(p) => if p.output == output then SweepLeft else Opening end
+    None => Opening
+  end
+end
+
+--- Opens the menu of the item `id` on `output`; the bar's callback for a right click and a left click of a menu-only item.
+pub fn open_menu(id: string, output: string)
+  open_menu_of(id, output, false, tray_change(output))
+end
+
+--- Opens the list of the items on `output`; the bar's callback for the `+N` pill.
+pub fn open_list(output: string)
+  list_focus = 0
+  open_on("tray", output)
+end
+
+--- Presses an item of the list: an item that is only a menu opens its menu, and any other is activated and the list closes.
+fn press_item(i: sni.Item)
+  if i.only_menu then
+    match opened
+      Some(p) => open_menu_of(i.id, p.output, true, SweepRight)
+      None => ()
+    end
+  else
+    sni.activate(i.id)
+    close()
+  end
+end
+
+--- The rows of the list: the items that show, each with its note.
+fn list_rows(): [{id: string, name: string, note: string}]
+  array.map(tray.shown(), fn(i) {id = i.id, name = tray.label(i), note = note_of(i)} end)
+end
+
+fn note_of(i: sni.Item): string
+  match i.status
+    sni.Attention => "attention"
+    _ => ""
+  end
+end
+
+fn list_move(by: int): bool
+  let n = tray.count()
+  if n == 0 then
+    false
+  else
+    list_focus = parts.step(list_focus, n, by)
+    true
+  end
+end
+
+fn list_command(c: parts.Cmd): bool
+  match c
+    parts.Prev => list_move(-1)
+    parts.Next => list_move(1)
+    parts.First => do
+      list_focus = 0
+      true
+    end
+    parts.Last => do
+      list_focus = max(tray.count() - 1, 0)
+      true
+    end
+    parts.Choose => match array.get(tray.shown(), list_focus)
+      Some(i) => do
+        press_item(i)
+        true
+      end
+      None => false
+    end
+    parts.Menu => match array.get(tray.shown(), list_focus)
+      Some(i) => do
+        match opened
+          Some(p) => open_menu_of(i.id, p.output, true, SweepRight)
+          None => ()
+        end
+        true
+      end
+      None => false
+    end
+    _ => false
+  end
+end
+
+--- The list of the items, with its cursor: one row for each item that shows.
+component TrayList()
+  let wait = enter_wait()
+  Column {
+    width = px(float(theme.sizes.list_width) - 2.0 * float(theme.sizes.frame_pad)),
+    parts.List {
+      id = "tray-list", items = list_rows(), chosen = -1, focus = list_focus, managed = true,
+      on_choose = fn(i) match array.get(tray.shown(), i)
+        Some(item) => press_item(item)
+        None => ()
+      end end,
+      width = px(float(theme.sizes.list_width) - 2.0 * float(theme.sizes.frame_pad)), wait = wait,
+    },
+  }
+end
+
+--- The width of the rows of the menu: the panel less its padding on both sides.
+fn menu_w(): Length
+  px(float(theme.sizes.tray_menu_w) - 2.0 * float(theme.sizes.frame_pad))
+end
+
+--- A mark of a row: a check (a square) or a radio (a round dot) that is on or off; nothing for no mark.
+component Mark({mark})
+  match mark
+    sni.Check(on) => Box {
+      width = theme.sizes.tray_mark, height = theme.sizes.tray_mark, radius = 2px,
+      paint = [Border(theme.sizes.frame_line, theme.colors.line), Fill(if on then theme.colors.accent else theme.colors.raised end)],
+    }
+    sni.Radio(on) => Box {
+      width = theme.sizes.tray_mark, height = theme.sizes.tray_mark, radius = theme.sizes.tray_mark,
+      paint = [Border(theme.sizes.frame_line, theme.colors.line), Fill(if on then theme.colors.accent else theme.colors.raised end)],
+    }
+    sni.Unmarked => Box { width = theme.sizes.tray_mark, height = theme.sizes.tray_mark }
+  end
+end
+
+--- One row of the menu: a separator is a line, any other row has its mark, its icon, its label and, for a submenu, an arrow.
+component MenuRow({e, line, wait})
+  match e.kind
+    sni.Separator => Line { n = line, wait = wait, body = Box {
+      width = menu_w(), height = theme.sizes.tray_sep, justify = Center, align = Center,
+      Box { id = "tray-menu-line-{line}", width = menu_w(), height = theme.sizes.frame_line, paint = [Fill(theme.colors.line)] },
+    } }
+    _ => Line { n = line, wait = wait, body = Row {
+      id = if e.id == -1 then "tray-menu-back" else "tray-menu-{e.id}" end,
+      width = menu_w(),
+      height = theme.sizes.tray_row,
+      align = Center,
+      gap = theme.sizes.row_gap,
+      padding_x = theme.sizes.row_pad,
+      color = if e.enabled then theme.colors.text else theme.colors.dim end,
+      on_click = fn() if e.enabled then menu_click(e) end end,
+      Mark { mark = e.mark },
+      match e.icon
+        "" => Box { width = theme.sizes.tray_icon, height = theme.sizes.tray_icon }
+        name => match icons.find(name, int(float(theme.sizes.tray_icon)), 1.0)
+          Some(p) => Box { width = theme.sizes.tray_icon, height = theme.sizes.tray_icon, paint = [Image(p)] }
+          None => Box { width = theme.sizes.tray_icon, height = theme.sizes.tray_icon }
+        end
+      end,
+      Text { text = e.label, grow = 1 },
+      if is_submenu(e) then Text { text = "›", color = theme.colors.dim } end,
+    } }
+  end
+end
+
+fn is_submenu(e: sni.Entry): bool
+  match e.kind
+    sni.Submenu => true
+    _ => false
+  end
+end
+
+--- The rows of the menu, with the cursor pill that glides to the row that has it.
+component TrayMenu()
+  let wait = enter_wait()
+  Box {
+    width = menu_w(),
+    Box {
+      id = "tray-menu-cursor",
+      place = TopLeft,
+      width = menu_w(),
+      height = px(float(theme.sizes.tray_row) - 2.0 * float(theme.sizes.cursor_inset)),
+      radius = theme.sizes.row_radius,
+      translate_y = px(menu_cursor_top() + float(theme.sizes.cursor_inset)) ~ theme.motions.cursor,
+      opacity = if menu_has_cursor() then 1.0 else 0.0 end ~ theme.motions.colour,
+      paint = [Fill(theme.colors.raised)] ~ theme.motions.colour,
+    },
+    Column {
+      width = menu_w(),
+      for (i, e) in array.enumerate(menu_rows()) key e.id do
+        MenuRow { e = e, line = i, wait = wait },
+      end,
+    },
+  }
+end
+
+--- The list of the items on the bar: its rows, and its height from their number.
+derived tray_entry: Entry = {
+  name = "tray", title = "tray", width = theme.sizes.list_width, height = list_height(),
+  status = [
+    {keysym = "Up Down", does = "move"},
+    {keysym = "Enter", does = "activate"},
+    {keysym = "m", does = "menu"},
+    {keysym = "Esc", does = "close"},
+  ],
+  help = [
+    {keysym = "Up Down", does = "move, also j k and Tab"},
+    {keysym = "Home End", does = "the first and the last item"},
+    {keysym = "Enter Space", does = "activate the item"},
+    {keysym = "m", does = "open its menu"},
+    {keysym = "Esc", does = "close"},
+    {keysym = "?", does = "every key"},
+  ],
+  body = fn() TrayList {} end,
+  command = list_command,
+  on_open = fn() end,
+  lines = tray.count(),
+}
+
+--- The height of the list: its rows, the gap and the status line, in the frame's padding.
+fn list_height(): Length
+  px(2.0 * float(theme.sizes.frame_pad) + float(tray.count()) * float(theme.sizes.row) + float(theme.sizes.frame_gap) + float(theme.sizes.tray_status))
+end
+
+--- The menu of one item: its rows, and its height from them, up to the most that it shows.
+derived tray_menu_entry: Entry = {
+  name = "tray-menu", title = menu_title(), width = theme.sizes.tray_menu_w, height = menu_height(),
+  status = [
+    {keysym = "Up Down", does = "move"},
+    {keysym = "Enter", does = "choose"},
+    {keysym = "Esc", does = "back"},
+  ],
+  help = [
+    {keysym = "Up Down", does = "move, also j k and Tab"},
+    {keysym = "Right Left", does = "into a submenu, and back"},
+    {keysym = "Enter Space", does = "choose a row"},
+    {keysym = "Esc", does = "back, then close"},
+    {keysym = "?", does = "every key"},
+  ],
+  body = fn() TrayMenu {} end,
+  command = menu_command,
+  on_open = fn() end,
+  lines = len(menu_rows()),
+}
+
+fn menu_height(): Length
+  px(2.0 * float(theme.sizes.frame_pad) + menu_content_h() + float(theme.sizes.frame_gap) + float(theme.sizes.tray_status))
+end
+
+--- The keys of the tray from `kachel call tray focus`: the list opens on the focused monitor, and its items are the ones
+--- the bar shows. It fails without items, in words.
+pub fn focus_call(): Result[(), string]
+  if tray.count() == 0 then
+    Err("the tray has no items")
+  else
+    match focused_output()
+      Some(o) => Ok(open_list(o))
+      None => Err("no monitor has the focus")
+    end
+  end
+end
+
+--- `kachel call tray open NAME`: the menu of the item whose id is NAME, or whose text has NAME in it, on the focused
+--- monitor. It fails when no item or more than one has it.
+pub fn open_call(name: string): Result[(), string]
+  let found = array.filter(sni.items(), fn(i) i.id == name or str.contains(tray.label(i), name) end)
+  match len(found)
+    0 => Err("there is no item {name}")
+    1 => match focused_output()
+      Some(o) => Ok(open_menu(found[0].id, o))
+      None => Err("no monitor has the focus")
+    end
+    _ => Err("more than one item has {name}")
+  end
+end
+
+--- Closes the menu of the tray when its item goes, and the list when no item shows; the panels follow the tray.
+pub fn watch_tray()
+  shell.on_change(fn() menu_item_gone() end, fn(gone) if gone then close_if("tray-menu") end end)
+  shell.on_change(fn() tray.count() == 0 end, fn(none) if none then close_if("tray") end end)
+end
+
+fn menu_item_gone(): bool
+  match tray.item_of(menu_item)
+    Some(_) => false
+    None => menu_item != ""
+  end
+end

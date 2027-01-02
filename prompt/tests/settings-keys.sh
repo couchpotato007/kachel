@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # The settings window by the keyboard alone: Enter goes into the settings of a page, Up and Down move the focus, Left and Right
 # change a value, Tab moves between the pages and the settings, Escape goes back and then closes. A change is written to the
 # file of the user at once.

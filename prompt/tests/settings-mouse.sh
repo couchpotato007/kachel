@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # The settings window by the mouse: a click on a page opens it, a click on a setting changes it, and a click on the search
 # hint opens the search field.
 source "$(dirname "$0")/lib.sh"

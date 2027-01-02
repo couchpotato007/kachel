@@ -1004,6 +1004,11 @@ impl Sched {
         }
     }
 
+    /// Whether an action can reach niri (see `Backend::takes_actions`).
+    pub(crate) fn niri_takes_actions(&self) -> bool {
+        self.niri_backend.as_ref().is_some_and(|backend| backend.takes_actions())
+    }
+
     /// Makes a niri action. The events that the fake reports for it come back; the socket reports none (ADR 0029).
     pub(crate) fn niri_act(&mut self, action: niri_ipc::Action) -> Vec<niri_ipc::Event> {
         self.niri_start();

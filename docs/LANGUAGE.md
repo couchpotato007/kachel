@@ -693,7 +693,7 @@ end
 ```
 
 Children may be control flow: `if`, `match` (no commas between arms), `for ... key k` (a `for` places one element per item). A call giving an element is made
-again when an argument changes; a component body that is an `if` or `match` follows its state (ADR 0108). The key is
+again when an argument changes, or the function when it is a value (`page.body()`); a component body that is an `if` or `match` follows its state (ADR 0108). The key is
 required (`E0112`), `eq` and `hash`, and unique (`E0508` at run time). A property inside control flow is `E0113`.
 
 A `for` pattern that destructures the item binds each name as a derived value, as in `for (i, w) in rows key i` and

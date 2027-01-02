@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # The brightness on the short display: the calls `brightness up` and `down` set the level by 5 % and show it as a track;
 # a change made by the kernel (a key, another program) shows the same way, and restarts the time of the card.
 source "$(dirname "$0")/lib.sh"

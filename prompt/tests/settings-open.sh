@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # The settings window, opened by a call: `kachel call settings open PAGE` opens it on a page (or moves it there), an unknown page
 # is an error that names the pages, `toggle` closes and opens it, and `close` closes it. The window is a window of the compositor.
 source "$(dirname "$0")/lib.sh"

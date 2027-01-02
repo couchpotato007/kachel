@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # The defaults file lies below the file of the user: what the user has not set comes from it, `r` takes the user's value
 # away so that the defaults show again, and a later change of the defaults reaches the values the user did not set.
 source "$(dirname "$0")/lib.sh"

@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Runs every test of the shell and prints one line per test: `PASS name` or `FAIL name`, with the details of a
 # failure under it. The headless tests run side by side, as they do not depend on each other, at most
 # `JOBS` (8) at a time. The exit status is

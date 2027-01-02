@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Alacritty
+GenericName=terminal
+Exec=alacritty
+Terminal=false

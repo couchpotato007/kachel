@@ -679,6 +679,18 @@ pub fn closure_with_instance(func: u64, instance: u64, env: Vec<Part>, words: &[
     p
 }
 
+/// Whether two closures are the same function with the same environment, word by word: a function literal that is
+/// evaluated again over the same values gives the same closure (ADR 0108, amendment). Heap values in the environment are
+/// the same only when they are one object.
+///
+/// # Safety
+/// `a` and `b` must be live closure objects of this runtime.
+pub unsafe fn same_closure(a: u64, b: u64) -> bool {
+    let words = object_words(a);
+    a == b
+        || (std::ptr::eq(descriptor_of(a), descriptor_of(b)) && (CLOSURE_CODE..words).all(|i| word(a, i) == word(b, i)))
+}
+
 /// The instance id of the closure `p`, or `NO_INSTANCE` for a built-in.
 ///
 /// # Safety

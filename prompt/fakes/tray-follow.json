@@ -1,0 +1,1285 @@
+{
+ "services": {
+  "org.kde.StatusNotifierItem-101-1": {
+   "bus": "session",
+   "objects": {
+    "/StatusNotifierItem": {
+     "org.kde.StatusNotifierItem": {
+      "properties": {
+       "Id": {
+        "Str": "network"
+       },
+       "Title": {
+        "Str": "network"
+       },
+       "Status": {
+        "Str": "Active"
+       },
+       "IconName": {
+        "Str": "network-wireless"
+       },
+       "ItemIsMenu": {
+        "Bool": false
+       },
+       "Menu": {
+        "Path": "/MenuBar"
+       },
+       "ToolTip": {
+        "Struct": [
+         {
+          "Str": ""
+         },
+         {
+          "Array": [
+           "(iiay)",
+           []
+          ]
+         },
+         {
+          "Str": "network"
+         },
+         {
+          "Str": "wired: connected"
+         }
+        ]
+       }
+      },
+      "methods": {
+       "Activate": {
+        "answer": []
+       },
+       "SecondaryActivate": {
+        "answer": []
+       },
+       "ContextMenu": {
+        "answer": []
+       },
+       "Scroll": {
+        "answer": []
+       }
+      }
+     }
+    },
+    "/MenuBar": {
+     "com.canonical.dbusmenu": {
+      "methods": {
+       "GetLayout": {
+        "answer": [
+         {
+          "UInt32": 1
+         },
+         {
+          "Struct": [
+           {
+            "Int32": 0
+           },
+           {
+            "Dict": [
+             "s",
+             "v",
+             []
+            ]
+           },
+           {
+            "Array": [
+             "v",
+             [
+              {
+               "Variant": {
+                "Struct": [
+                 {
+                  "Int32": 1
+                 },
+                 {
+                  "Dict": [
+                   "s",
+                   "v",
+                   [
+                    [
+                     {
+                      "Str": "label"
+                     },
+                     {
+                      "Variant": {
+                       "Str": "Wi-Fi"
+                      }
+                     }
+                    ],
+                    [
+                     {
+                      "Str": "toggle-type"
+                     },
+                     {
+                      "Variant": {
+                       "Str": "checkmark"
+                      }
+                     }
+                    ],
+                    [
+                     {
+                      "Str": "toggle-state"
+                     },
+                     {
+                      "Variant": {
+                       "Int32": 1
+                      }
+                     }
+                    ]
+                   ]
+                  ]
+                 },
+                 {
+                  "Array": [
+                   "v",
+                   []
+                  ]
+                 }
+                ]
+               }
+              },
+              {
+               "Variant": {
+                "Struct": [
+                 {
+                  "Int32": 2
+                 },
+                 {
+                  "Dict": [
+                   "s",
+                   "v",
+                   [
+                    [
+                     {
+                      "Str": "label"
+                     },
+                     {
+                      "Variant": {
+                       "Str": "_Airplane mode"
+                      }
+                     }
+                    ],
+                    [
+                     {
+                      "Str": "toggle-type"
+                     },
+                     {
+                      "Variant": {
+                       "Str": "checkmark"
+                      }
+                     }
+                    ],
+                    [
+                     {
+                      "Str": "toggle-state"
+                     },
+                     {
+                      "Variant": {
+                       "Int32": 0
+                      }
+                     }
+                    ]
+                   ]
+                  ]
+                 },
+                 {
+                  "Array": [
+                   "v",
+                   []
+                  ]
+                 }
+                ]
+               }
+              },
+              {
+               "Variant": {
+                "Struct": [
+                 {
+                  "Int32": 3
+                 },
+                 {
+                  "Dict": [
+                   "s",
+                   "v",
+                   [
+                    [
+                     {
+                      "Str": "type"
+                     },
+                     {
+                      "Variant": {
+                       "Str": "separator"
+                      }
+                     }
+                    ]
+                   ]
+                  ]
+                 },
+                 {
+                  "Array": [
+                   "v",
+                   []
+                  ]
+                 }
+                ]
+               }
+              },
+              {
+               "Variant": {
+                "Struct": [
+                 {
+                  "Int32": 4
+                 },
+                 {
+                  "Dict": [
+                   "s",
+                   "v",
+                   [
+                    [
+                     {
+                      "Str": "label"
+                     },
+                     {
+                      "Variant": {
+                       "Str": "VPN"
+                      }
+                     }
+                    ],
+                    [
+                     {
+                      "Str": "children-display"
+                     },
+                     {
+                      "Variant": {
+                       "Str": "submenu"
+                      }
+                     }
+                    ]
+                   ]
+                  ]
+                 },
+                 {
+                  "Array": [
+                   "v",
+                   [
+                    {
+                     "Variant": {
+                      "Struct": [
+                       {
+                        "Int32": 5
+                       },
+                       {
+                        "Dict": [
+                         "s",
+                         "v",
+                         [
+                          [
+                           {
+                            "Str": "label"
+                           },
+                           {
+                            "Variant": {
+                             "Str": "home"
+                            }
+                           }
+                          ],
+                          [
+                           {
+                            "Str": "toggle-type"
+                           },
+                           {
+                            "Variant": {
+                             "Str": "radio"
+                            }
+                           }
+                          ],
+                          [
+                           {
+                            "Str": "toggle-state"
+                           },
+                           {
+                            "Variant": {
+                             "Int32": 1
+                            }
+                           }
+                          ]
+                         ]
+                        ]
+                       },
+                       {
+                        "Array": [
+                         "v",
+                         []
+                        ]
+                       }
+                      ]
+                     }
+                    },
+                    {
+                     "Variant": {
+                      "Struct": [
+                       {
+                        "Int32": 6
+                       },
+                       {
+                        "Dict": [
+                         "s",
+                         "v",
+                         [
+                          [
+                           {
+                            "Str": "label"
+                           },
+                           {
+                            "Variant": {
+                             "Str": "work"
+                            }
+                           }
+                          ],
+                          [
+                           {
+                            "Str": "toggle-type"
+                           },
+                           {
+                            "Variant": {
+                             "Str": "radio"
+                            }
+                           }
+                          ],
+                          [
+                           {
+                            "Str": "toggle-state"
+                           },
+                           {
+                            "Variant": {
+                             "Int32": 0
+                            }
+                           }
+                          ],
+                          [
+                           {
+                            "Str": "enabled"
+                           },
+                           {
+                            "Variant": {
+                             "Bool": false
+                            }
+                           }
+                          ]
+                         ]
+                        ]
+                       },
+                       {
+                        "Array": [
+                         "v",
+                         []
+                        ]
+                       }
+                      ]
+                     }
+                    }
+                   ]
+                  ]
+                 }
+                ]
+               }
+              },
+              {
+               "Variant": {
+                "Struct": [
+                 {
+                  "Int32": 7
+                 },
+                 {
+                  "Dict": [
+                   "s",
+                   "v",
+                   [
+                    [
+                     {
+                      "Str": "type"
+                     },
+                     {
+                      "Variant": {
+                       "Str": "separator"
+                      }
+                     }
+                    ]
+                   ]
+                  ]
+                 },
+                 {
+                  "Array": [
+                   "v",
+                   []
+                  ]
+                 }
+                ]
+               }
+              },
+              {
+               "Variant": {
+                "Struct": [
+                 {
+                  "Int32": 8
+                 },
+                 {
+                  "Dict": [
+                   "s",
+                   "v",
+                   [
+                    [
+                     {
+                      "Str": "label"
+                     },
+                     {
+                      "Variant": {
+                       "Str": "_Settings"
+                      }
+                     }
+                    ]
+                   ]
+                  ]
+                 },
+                 {
+                  "Array": [
+                   "v",
+                   []
+                  ]
+                 }
+                ]
+               }
+              },
+              {
+               "Variant": {
+                "Struct": [
+                 {
+                  "Int32": 9
+                 },
+                 {
+                  "Dict": [
+                   "s",
+                   "v",
+                   [
+                    [
+                     {
+                      "Str": "label"
+                     },
+                     {
+                      "Variant": {
+                       "Str": "Quit"
+                      }
+                     }
+                    ],
+                    [
+                     {
+                      "Str": "enabled"
+                     },
+                     {
+                      "Variant": {
+                       "Bool": false
+                      }
+                     }
+                    ]
+                   ]
+                  ]
+                 },
+                 {
+                  "Array": [
+                   "v",
+                   []
+                  ]
+                 }
+                ]
+               }
+              }
+             ]
+            ]
+           }
+          ]
+         }
+        ]
+       },
+       "AboutToShow": {
+        "answer": [
+         {
+          "Bool": false
+         }
+        ]
+       },
+       "Event": {
+        "answer": []
+       }
+      }
+     }
+    }
+   }
+  },
+  "org.kde.StatusNotifierItem-102-1": {
+   "bus": "session",
+   "objects": {
+    "/StatusNotifierItem": {
+     "org.kde.StatusNotifierItem": {
+      "properties": {
+       "Id": {
+        "Str": "bluetooth"
+       },
+       "Title": {
+        "Str": "bluetooth"
+       },
+       "Status": {
+        "Str": "Passive"
+       },
+       "IconName": {
+        "Str": "bluetooth"
+       },
+       "ItemIsMenu": {
+        "Bool": true
+       },
+       "Menu": {
+        "Path": "/MenuBar"
+       }
+      },
+      "methods": {
+       "Activate": {
+        "answer": []
+       },
+       "SecondaryActivate": {
+        "answer": []
+       },
+       "ContextMenu": {
+        "answer": []
+       },
+       "Scroll": {
+        "answer": []
+       }
+      }
+     }
+    },
+    "/MenuBar": {
+     "com.canonical.dbusmenu": {
+      "methods": {
+       "GetLayout": {
+        "answer": [
+         {
+          "UInt32": 1
+         },
+         {
+          "Struct": [
+           {
+            "Int32": 0
+           },
+           {
+            "Dict": [
+             "s",
+             "v",
+             []
+            ]
+           },
+           {
+            "Array": [
+             "v",
+             [
+              {
+               "Variant": {
+                "Struct": [
+                 {
+                  "Int32": 1
+                 },
+                 {
+                  "Dict": [
+                   "s",
+                   "v",
+                   [
+                    [
+                     {
+                      "Str": "label"
+                     },
+                     {
+                      "Variant": {
+                       "Str": "Wi-Fi"
+                      }
+                     }
+                    ],
+                    [
+                     {
+                      "Str": "toggle-type"
+                     },
+                     {
+                      "Variant": {
+                       "Str": "checkmark"
+                      }
+                     }
+                    ],
+                    [
+                     {
+                      "Str": "toggle-state"
+                     },
+                     {
+                      "Variant": {
+                       "Int32": 1
+                      }
+                     }
+                    ]
+                   ]
+                  ]
+                 },
+                 {
+                  "Array": [
+                   "v",
+                   []
+                  ]
+                 }
+                ]
+               }
+              },
+              {
+               "Variant": {
+                "Struct": [
+                 {
+                  "Int32": 2
+                 },
+                 {
+                  "Dict": [
+                   "s",
+                   "v",
+                   [
+                    [
+                     {
+                      "Str": "label"
+                     },
+                     {
+                      "Variant": {
+                       "Str": "_Airplane mode"
+                      }
+                     }
+                    ],
+                    [
+                     {
+                      "Str": "toggle-type"
+                     },
+                     {
+                      "Variant": {
+                       "Str": "checkmark"
+                      }
+                     }
+                    ],
+                    [
+                     {
+                      "Str": "toggle-state"
+                     },
+                     {
+                      "Variant": {
+                       "Int32": 0
+                      }
+                     }
+                    ]
+                   ]
+                  ]
+                 },
+                 {
+                  "Array": [
+                   "v",
+                   []
+                  ]
+                 }
+                ]
+               }
+              },
+              {
+               "Variant": {
+                "Struct": [
+                 {
+                  "Int32": 3
+                 },
+                 {
+                  "Dict": [
+                   "s",
+                   "v",
+                   [
+                    [
+                     {
+                      "Str": "type"
+                     },
+                     {
+                      "Variant": {
+                       "Str": "separator"
+                      }
+                     }
+                    ]
+                   ]
+                  ]
+                 },
+                 {
+                  "Array": [
+                   "v",
+                   []
+                  ]
+                 }
+                ]
+               }
+              },
+              {
+               "Variant": {
+                "Struct": [
+                 {
+                  "Int32": 4
+                 },
+                 {
+                  "Dict": [
+                   "s",
+                   "v",
+                   [
+                    [
+                     {
+                      "Str": "label"
+                     },
+                     {
+                      "Variant": {
+                       "Str": "VPN"
+                      }
+                     }
+                    ],
+                    [
+                     {
+                      "Str": "children-display"
+                     },
+                     {
+                      "Variant": {
+                       "Str": "submenu"
+                      }
+                     }
+                    ]
+                   ]
+                  ]
+                 },
+                 {
+                  "Array": [
+                   "v",
+                   [
+                    {
+                     "Variant": {
+                      "Struct": [
+                       {
+                        "Int32": 5
+                       },
+                       {
+                        "Dict": [
+                         "s",
+                         "v",
+                         [
+                          [
+                           {
+                            "Str": "label"
+                           },
+                           {
+                            "Variant": {
+                             "Str": "home"
+                            }
+                           }
+                          ],
+                          [
+                           {
+                            "Str": "toggle-type"
+                           },
+                           {
+                            "Variant": {
+                             "Str": "radio"
+                            }
+                           }
+                          ],
+                          [
+                           {
+                            "Str": "toggle-state"
+                           },
+                           {
+                            "Variant": {
+                             "Int32": 1
+                            }
+                           }
+                          ]
+                         ]
+                        ]
+                       },
+                       {
+                        "Array": [
+                         "v",
+                         []
+                        ]
+                       }
+                      ]
+                     }
+                    },
+                    {
+                     "Variant": {
+                      "Struct": [
+                       {
+                        "Int32": 6
+                       },
+                       {
+                        "Dict": [
+                         "s",
+                         "v",
+                         [
+                          [
+                           {
+                            "Str": "label"
+                           },
+                           {
+                            "Variant": {
+                             "Str": "work"
+                            }
+                           }
+                          ],
+                          [
+                           {
+                            "Str": "toggle-type"
+                           },
+                           {
+                            "Variant": {
+                             "Str": "radio"
+                            }
+                           }
+                          ],
+                          [
+                           {
+                            "Str": "toggle-state"
+                           },
+                           {
+                            "Variant": {
+                             "Int32": 0
+                            }
+                           }
+                          ],
+                          [
+                           {
+                            "Str": "enabled"
+                           },
+                           {
+                            "Variant": {
+                             "Bool": false
+                            }
+                           }
+                          ]
+                         ]
+                        ]
+                       },
+                       {
+                        "Array": [
+                         "v",
+                         []
+                        ]
+                       }
+                      ]
+                     }
+                    }
+                   ]
+                  ]
+                 }
+                ]
+               }
+              },
+              {
+               "Variant": {
+                "Struct": [
+                 {
+                  "Int32": 7
+                 },
+                 {
+                  "Dict": [
+                   "s",
+                   "v",
+                   [
+                    [
+                     {
+                      "Str": "type"
+                     },
+                     {
+                      "Variant": {
+                       "Str": "separator"
+                      }
+                     }
+                    ]
+                   ]
+                  ]
+                 },
+                 {
+                  "Array": [
+                   "v",
+                   []
+                  ]
+                 }
+                ]
+               }
+              },
+              {
+               "Variant": {
+                "Struct": [
+                 {
+                  "Int32": 8
+                 },
+                 {
+                  "Dict": [
+                   "s",
+                   "v",
+                   [
+                    [
+                     {
+                      "Str": "label"
+                     },
+                     {
+                      "Variant": {
+                       "Str": "_Settings"
+                      }
+                     }
+                    ]
+                   ]
+                  ]
+                 },
+                 {
+                  "Array": [
+                   "v",
+                   []
+                  ]
+                 }
+                ]
+               }
+              },
+              {
+               "Variant": {
+                "Struct": [
+                 {
+                  "Int32": 9
+                 },
+                 {
+                  "Dict": [
+                   "s",
+                   "v",
+                   [
+                    [
+                     {
+                      "Str": "label"
+                     },
+                     {
+                      "Variant": {
+                       "Str": "Quit"
+                      }
+                     }
+                    ],
+                    [
+                     {
+                      "Str": "enabled"
+                     },
+                     {
+                      "Variant": {
+                       "Bool": false
+                      }
+                     }
+                    ]
+                   ]
+                  ]
+                 },
+                 {
+                  "Array": [
+                   "v",
+                   []
+                  ]
+                 }
+                ]
+               }
+              }
+             ]
+            ]
+           }
+          ]
+         }
+        ]
+       },
+       "AboutToShow": {
+        "answer": [
+         {
+          "Bool": false
+         }
+        ]
+       },
+       "Event": {
+        "answer": []
+       }
+      }
+     }
+    }
+   }
+  },
+  "org.kde.StatusNotifierItem-103-1": {
+   "bus": "session",
+   "objects": {
+    "/StatusNotifierItem": {
+     "org.kde.StatusNotifierItem": {
+      "properties": {
+       "Id": {
+        "Str": "discord"
+       },
+       "Title": {
+        "Str": "discord"
+       },
+       "Status": {
+        "Str": "Active"
+       },
+       "IconName": {
+        "Str": "discord"
+       },
+       "ItemIsMenu": {
+        "Bool": false
+       }
+      },
+      "methods": {
+       "Activate": {
+        "answer": []
+       },
+       "SecondaryActivate": {
+        "answer": []
+       },
+       "ContextMenu": {
+        "answer": []
+       },
+       "Scroll": {
+        "answer": []
+       }
+      }
+     }
+    }
+   }
+  },
+  "org.kde.StatusNotifierItem-104-1": {
+   "bus": "session",
+   "objects": {
+    "/StatusNotifierItem": {
+     "org.kde.StatusNotifierItem": {
+      "properties": {
+       "Id": {
+        "Str": "battery"
+       },
+       "Title": {
+        "Str": "battery"
+       },
+       "Status": {
+        "Str": "NeedsAttention"
+       },
+       "IconName": {
+        "Str": "battery"
+       },
+       "ItemIsMenu": {
+        "Bool": false
+       },
+       "AttentionIconName": {
+        "Str": "battery-caution"
+       }
+      },
+      "methods": {
+       "Activate": {
+        "answer": []
+       },
+       "SecondaryActivate": {
+        "answer": []
+       },
+       "ContextMenu": {
+        "answer": []
+       },
+       "Scroll": {
+        "answer": []
+       }
+      }
+     }
+    }
+   }
+  },
+  "org.freedesktop.DBus": {
+   "bus": "session",
+   "objects": {
+    "/org/freedesktop/DBus": {
+     "org.freedesktop.DBus": {
+      "methods": {}
+     }
+    }
+   }
+  }
+ },
+ "events": [
+  {
+   "after_ms": 100,
+   "call": {
+    "service": "org.kde.StatusNotifierWatcher",
+    "path": "/StatusNotifierWatcher",
+    "interface": "org.kde.StatusNotifierWatcher",
+    "method": "RegisterStatusNotifierItem",
+    "args": [
+     {
+      "Str": "/StatusNotifierItem"
+     }
+    ],
+    "sender": "org.kde.StatusNotifierItem-101-1"
+   }
+  },
+  {
+   "after_ms": 120,
+   "call": {
+    "service": "org.kde.StatusNotifierWatcher",
+    "path": "/StatusNotifierWatcher",
+    "interface": "org.kde.StatusNotifierWatcher",
+    "method": "RegisterStatusNotifierItem",
+    "args": [
+     {
+      "Str": "/StatusNotifierItem"
+     }
+    ],
+    "sender": "org.kde.StatusNotifierItem-102-1"
+   }
+  },
+  {
+   "after_ms": 140,
+   "call": {
+    "service": "org.kde.StatusNotifierWatcher",
+    "path": "/StatusNotifierWatcher",
+    "interface": "org.kde.StatusNotifierWatcher",
+    "method": "RegisterStatusNotifierItem",
+    "args": [
+     {
+      "Str": "/StatusNotifierItem"
+     }
+    ],
+    "sender": "org.kde.StatusNotifierItem-103-1"
+   }
+  },
+  {
+   "after_ms": 160,
+   "call": {
+    "service": "org.kde.StatusNotifierWatcher",
+    "path": "/StatusNotifierWatcher",
+    "interface": "org.kde.StatusNotifierWatcher",
+    "method": "RegisterStatusNotifierItem",
+    "args": [
+     {
+      "Str": "/StatusNotifierItem"
+     }
+    ],
+    "sender": "org.kde.StatusNotifierItem-104-1"
+   }
+  },
+  {
+   "after_ms": 700,
+   "signal": {
+    "service": "org.freedesktop.DBus",
+    "path": "/org/freedesktop/DBus",
+    "interface": "org.freedesktop.DBus",
+    "name": "NameOwnerChanged",
+    "args": [
+     {
+      "Str": "org.kde.StatusNotifierItem-103-1"
+     },
+     {
+      "Str": ":1.3"
+     },
+     {
+      "Str": ""
+     }
+    ]
+   }
+  },
+  {
+   "after_ms": 900,
+   "start": "org.kde.StatusNotifierItem-103-1"
+  },
+  {
+   "after_ms": 910,
+   "call": {
+    "service": "org.kde.StatusNotifierWatcher",
+    "path": "/StatusNotifierWatcher",
+    "interface": "org.kde.StatusNotifierWatcher",
+    "method": "RegisterStatusNotifierItem",
+    "args": [
+     {
+      "Str": "/StatusNotifierItem"
+     }
+    ],
+    "sender": "org.kde.StatusNotifierItem-103-1"
+   }
+  },
+  {
+   "after_ms": 2500,
+   "signal": {
+    "service": "org.freedesktop.DBus",
+    "path": "/org/freedesktop/DBus",
+    "interface": "org.freedesktop.DBus",
+    "name": "NameOwnerChanged",
+    "args": [
+     {
+      "Str": "org.kde.StatusNotifierItem-103-1"
+     },
+     {
+      "Str": ":1.3"
+     },
+     {
+      "Str": ""
+     }
+    ]
+   }
+  },
+  {
+   "after_ms": 3400,
+   "start": "org.kde.StatusNotifierItem-103-1"
+  },
+  {
+   "after_ms": 3410,
+   "call": {
+    "service": "org.kde.StatusNotifierWatcher",
+    "path": "/StatusNotifierWatcher",
+    "interface": "org.kde.StatusNotifierWatcher",
+    "method": "RegisterStatusNotifierItem",
+    "args": [
+     {
+      "Str": "/StatusNotifierItem"
+     }
+    ],
+    "sender": "org.kde.StatusNotifierItem-103-1"
+   }
+  },
+  {
+   "after_ms": 3600,
+   "signal": {
+    "service": "org.freedesktop.DBus",
+    "path": "/org/freedesktop/DBus",
+    "interface": "org.freedesktop.DBus",
+    "name": "NameOwnerChanged",
+    "args": [
+     {
+      "Str": "org.kde.StatusNotifierItem-101-1"
+     },
+     {
+      "Str": ":1.1"
+     },
+     {
+      "Str": ""
+     }
+    ]
+   }
+  },
+  {
+   "after_ms": 3800,
+   "start": "org.kde.StatusNotifierItem-101-1"
+  },
+  {
+   "after_ms": 3810,
+   "call": {
+    "service": "org.kde.StatusNotifierWatcher",
+    "path": "/StatusNotifierWatcher",
+    "interface": "org.kde.StatusNotifierWatcher",
+    "method": "RegisterStatusNotifierItem",
+    "args": [
+     {
+      "Str": "/StatusNotifierItem"
+     }
+    ],
+    "sender": "org.kde.StatusNotifierItem-101-1"
+   }
+  }
+ ]
+}

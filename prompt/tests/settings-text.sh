@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # The texts of the settings window are not cut: a text that is wider than its place shows an ellipsis, and none does in any
 # preset, at the default size and at the smallest size of the window. The value texts stay whole.
 source "$(dirname "$0")/lib.sh"
@@ -34,5 +34,15 @@ done
 # The smallest window: its minimum size is 560 by 340.
 insp window surface="$W" action=resize width=560 height=340 >/dev/null; insp wait >/dev/null
 expect_eq "the smallest window cuts no text" "$(cut_count)" "0"
+
+foot_inside() { awk -v s="$(bounds_of "$W" status)" -v h="$1" 'BEGIN { split(s, b, " "); print (b[2] + b[4] <= h && b[4] >= 14 ? "yes" : "no") }'; }
+expect_eq "the status line stays whole inside the smallest window" "$(foot_inside 340)" "yes"
+small=$(bounds_of "$W" settings-page | cut -d' ' -f4)
+
+# A tall window: the page takes the height that is left.
+insp window surface="$W" action=resize width=720 height=700 >/dev/null; insp wait >/dev/null
+expect_eq "the status line is inside the tall window" "$(foot_inside 700)" "yes"
+tall=$(bounds_of "$W" settings-page | cut -d' ' -f4)
+expect_num "the page is as much taller as the window" "$(awk -v a="$tall" -v b="$small" 'BEGIN { printf "%.2f", a - b }')" "360.00"
 
 finish "the texts of the settings window are not cut"

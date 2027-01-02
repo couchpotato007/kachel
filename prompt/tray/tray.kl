@@ -1,0 +1,248 @@
+--- The tray of the bar: the items of running programs, each a pill with its icon, in a row at the right of the bar, left of the
+--- control pill. This file has the rules of the row (which items show, how many cells it takes, where a cell is), the
+--- tooltip's state, and the surface: `Tray` is the row, `Icon` a pill, `More` the `+N` pill of the items that fold. The
+--- menus and the list are the panels of `panels/tray.kl`; this package does not import `panels`, which imports it, so the
+--- bar gives the row the callbacks that open them.
+--- The items come from `kachel/tray`, imported as `sni`.
+
+import "kachel/icons"
+import "kachel/tray" as sni
+import "std/array"
+import "std/str"
+import "std/time"
+import "theme"
+
+--- Up to this many items show as icons. With more, `folded` icons show and a `+N` pill stands for the rest.
+pub let max_icons = 6
+pub let folded = 5
+
+--- The items that the tray shows: all but the passive ones, in the order they came.
+pub fn shown(): [sni.Item]
+  array.filter(sni.items(), fn(i) not is_passive(i) end)
+end
+
+fn is_passive(i: sni.Item): bool
+  match i.status
+    sni.Passive => true
+    _ => false
+  end
+end
+
+fn is_attention(i: sni.Item): bool
+  match i.status
+    sni.Attention => true
+    _ => false
+  end
+end
+
+--- The number of items that show.
+pub fn count(): int
+  len(shown())
+end
+
+--- The text of an item: its title, else its program, else its id.
+pub fn label(i: sni.Item): string
+  if i.title != "" then i.title else if i.app != "" then i.app else i.id end end
+end
+
+--- The icons that show for `n` items: all of them up to `max_icons`, else `folded`.
+pub fn icons_shown(n: int): int
+  if n > max_icons then folded else n end
+end
+
+--- The items that the `+N` pill stands for.
+pub fn folded_count(n: int): int
+  n - icons_shown(n)
+end
+
+--- The cells of the row: its icons, and the `+N` pill when items fold.
+pub fn cells(n: int): int
+  icons_shown(n) + (if folded_count(n) > 0 then 1 else 0 end)
+end
+
+--- The width of the row for `n` items: nothing for none.
+pub fn width(n: int): Length
+  let c = cells(n)
+  if c == 0 then 0px else px(float(c) * float(theme.sizes.tray_cell) + float(c - 1) * float(theme.sizes.tray_gap)) end
+end
+
+--- The centre of the cell `index` (counted from the left of the row), as a distance from the left edge of the row.
+pub fn cell_centre(index: int): float
+  float(index) * (float(theme.sizes.tray_cell) + float(theme.sizes.tray_gap)) + float(theme.sizes.tray_cell) / 2.0
+end
+
+--- The cell of the item `id` in the row: an item that folds is the `+N` pill. -1 when the item does not show.
+pub fn cell_of(id: string): int
+  let ids = array.map(shown(), fn(i) i.id end)
+  match array.index_of(ids, id)
+    Some(i) => if i < icons_shown(len(ids)) then i else icons_shown(len(ids)) end
+    None => -1
+  end
+end
+
+--- The item of an id, or None.
+pub fn item_of(id: string): Option[sni.Item]
+  array.find(sni.items(), fn(i) i.id == id end)
+end
+
+--- The item that the tooltip shows, or "", and how many hover changes there were: a timer shows the tooltip of the
+--- hover it was started for, and only while that hover holds.
+pub state tip_item: string = ""
+state tip_hovers: int = 0
+
+fn hover(id: string, h: bool)
+  tip_hovers = tip_hovers + 1
+  tip_item = ""
+  if h then
+    let mine = tip_hovers
+    time.after(theme.tray_tip_wait, fn() show_tip(id, mine) end)
+  end
+end
+
+fn show_tip(id: string, mine: int)
+  if tip_hovers == mine then
+    tip_item = id
+  end
+end
+
+--- The first letter of an item's text, in lower case: its mark when it has no icon.
+fn letter(i: sni.Item): string
+  match array.first(str.chars(label(i)))
+    Some(c) => str.lower(c)
+    None => ""
+  end
+end
+
+--- The picture of an item: its icon file at the size of the icon, else the pixels it sends; None for neither.
+fn picture_of(i: sni.Item): Option[Paint]
+  match sni.file(i, int(float(theme.sizes.tray_icon)), 1.0)
+    Some(p) => Some(Image(p))
+    None => match i.picture
+      Some(b) => Some(Image(b))
+      None => None
+    end
+  end
+end
+
+--- The tooltip card of an item: its title and the lines of its text, under the icon.
+component Tip({item})
+  Column {
+    paint = [
+      Shadow({y = theme.sizes.shadow_y, blur = theme.sizes.shadow_blur, color = theme.colors.shadow}),
+      Fill(theme.colors.ground),
+      Border(theme.sizes.frame_line, theme.colors.line),
+    ] ~ theme.motions.colour,
+    radius = theme.sizes.frame_radius,
+    padding = theme.sizes.tray_dot,
+    gap = 2px,
+    max_width = theme.sizes.tray_tip_w,
+    theme.face(Column {
+      gap = 2px,
+      Text { text = if item.tooltip_title != "" then item.tooltip_title else label(item) end, weight = theme.title_weight },
+      for line in str.lines(item.tooltip_text) key line do
+        Text { text = line, color = theme.colors.dim, size = theme.sizes.note_size },
+      end,
+    }),
+  }
+end
+
+--- The pill of one item: its icon, or its letter, with an accent dot while it asks for attention. A press runs the
+--- item's action: the left click, the middle click and the wheel go to the program, and the right click opens its menu
+--- through `open_menu`, as does the left click of an item that is only a menu.
+component Icon({item, open_menu})
+  Box {
+    id = "tray-{label(item)}",
+    width = theme.sizes.tray_cell,
+    height = theme.sizes.tray_cell,
+    radius = theme.sizes.pill_radius,
+    justify = Center,
+    align = Center,
+    paint = [] ~ theme.motions.colour,
+    hover = { paint = [Fill(theme.colors.raised)] },
+    on_click = fn() if item.only_menu then open_menu(item.id) else sni.activate(item.id) end end,
+    on_middle_click = fn() sni.secondary(item.id) end,
+    on_right_click = fn() open_menu(item.id) end,
+    on_wheel = fn(w) sni.scroll(item.id, w.dx, w.dy) end,
+    on_hover = fn(h) hover(item.id, h) end,
+    match picture_of(item)
+      Some(p) => Box { width = theme.sizes.tray_icon, height = theme.sizes.tray_icon, paint = [p] }
+      None => Text { text = letter(item), color = theme.colors.text, weight = theme.title_weight }
+    end,
+    if is_attention(item) then
+      Box {
+        id = "tray-dot-{label(item)}",
+        place = TopRight,
+        x = -2px,
+        y = 2px,
+        width = theme.sizes.tray_dot,
+        height = theme.sizes.tray_dot,
+        radius = theme.sizes.tray_dot,
+        paint = [Fill(theme.colors.accent)],
+      }
+    end,
+    if tip_item == item.id then
+      Popup { placement = Below, offset = 4px, padding = theme.sizes.shadow_blur, Tip { item = item } }
+    end,
+  }
+end
+
+--- The `+N` pill: the items that fold behind it. A click opens the list of the items.
+component More({count, open})
+  Box {
+    id = "tray-more",
+    width = theme.sizes.tray_cell,
+    height = theme.sizes.tray_cell,
+    radius = theme.sizes.pill_radius,
+    justify = Center,
+    align = Center,
+    hover = { paint = [Fill(theme.colors.raised)] },
+    on_click = fn() open() end,
+    Text { text = "+{count}", color = theme.colors.dim, size = theme.sizes.note_size },
+  }
+end
+
+--- The row of the tray on a bar: one pill for each item that shows, and the `+N` pill of the rest. The bar shows it only
+--- while an item shows (see `bar/bar.kl`). `open_menu(id)` opens the menu of an item, `open_list()` the list of the items.
+pub component Tray({open_menu, open_list})
+  Row {
+    id = "tray",
+    gap = theme.sizes.tray_gap,
+    for it in array.take(shown(), icons_shown(count())) key it.id do
+      Icon { item = it, open_menu = open_menu },
+    end,
+    if folded_count(count()) > 0 then
+      More { count = folded_count(count()), open = open_list }
+    end,
+  }
+end
+
+test "up to six items are six icons, and more fold into five icons and a pill"
+  assert(cells(0) == 0)
+  assert(cells(6) == 6)
+  assert(folded_count(6) == 0)
+  assert(icons_shown(7) == 5)
+  assert(folded_count(7) == 2)
+  assert(cells(7) == 6)
+end
+
+test "the row is as wide as its cells, with the gap between them, and nothing for no item"
+  assert(width(0) == 0px)
+  assert(width(1) == 26px)
+  assert(width(2) == 58px)
+  assert(width(7) == 186px)
+end
+
+test "a cell's centre is half a cell in, and the cells are a cell and a gap apart"
+  assert(cell_centre(0) == 13.0)
+  assert(cell_centre(1) == 45.0)
+end
+
+test "the tooltip of a hover shows only while that hover holds"
+  tip_hovers = 1
+  tip_item = ""
+  show_tip("a", 1)
+  assert(tip_item == "a")
+  tip_item = ""
+  show_tip("a", 0)
+  assert(tip_item == "")
+end

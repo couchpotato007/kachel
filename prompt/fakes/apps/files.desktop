@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Files
+GenericName=file manager
+Exec=nautilus
+Terminal=false

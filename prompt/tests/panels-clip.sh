@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Nothing of a panel is painted outside its frame while it opens: its content is clipped to the frame at 100 ms, and the
 # clipping box lies in the frame.
 source "$(dirname "$0")/lib.sh"

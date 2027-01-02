@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # The look of the bar, read from the tree: 14 px at the sides, 12 px between the prompt and the marks, marks 6 px apart,
 # a title at most 420 px wide, and the prompt and the clock as pills that show a ground only when the pointer is on them.
 source "$(dirname "$0")/lib.sh"

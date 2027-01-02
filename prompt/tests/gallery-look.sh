@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # The look of the parts, read from the tree of the gallery: a row fills its list, its note stands at the right edge, a
 # row is 32 px high with a cursor pill of 30 px inside it, and every text takes its colour and size from the theme.
 source "$(dirname "$0")/lib.sh"

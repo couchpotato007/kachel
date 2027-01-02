@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # The card glides in and out: its opacity and its scale run while it appears, the track glides at a new value, and
 # nothing is animated once it has left.
 source "$(dirname "$0")/lib.sh"

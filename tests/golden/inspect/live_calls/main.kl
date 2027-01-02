@@ -109,6 +109,33 @@ component Late()
   }
 end
 
+-- Two functions without an argument, and the one that a `derived` record holds (#405). `chosen` is computed again at each
+-- click on `picks`, which its `note` reads, with the same function.
+component Count({name}: {name: string})
+  state n = 0
+  Text { id = name, text = "{name} {n}", on_click = fn() n += 1 end }
+end
+
+fn old_page(): Element
+  Count { name = "count_fn" }
+end
+
+fn new_page(): Element
+  Text { text = "new page" }
+end
+
+derived chosen = {
+  note = "{picks}",
+  page = if one.title == "old" then old_page else new_page end,
+  literal = if one.title == "old" then fn() Count { name = "count_literal" } end else fn() Text { text = "new literal" } end end,
+  framed = if one.title == "old" then fn() Count { name = "count_prop" } end else fn() Text { text = "new prop" } end end,
+}
+
+-- A component that calls the function of a prop.
+component Framed({body}: {body: fn() -> Element})
+  Row { body() }
+end
+
 component Sections()
   Column {
     -- A call as a child of a component.
@@ -141,6 +168,10 @@ component Sections()
     Row { id = "ret_early", Early { n = one } },
     -- A generic function, at two types.
     Row { id = "generic", show(one.id), show(one.title) },
+    -- A call of a function value is made again when the value is another function, and only then.
+    Row { id = "value", chosen.page() },
+    Row { id = "value_literal", chosen.literal() },
+    Row { id = "value_prop", Framed { body = chosen.framed } },
   }
 end
 
@@ -154,7 +185,7 @@ component Frame({output})
 end
 
 pub fn main()
-  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Frame {output = "HEADLESS-1"})
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Frame { output = "HEADLESS-1" })
   time.after(100ms, fn()
     flag = true
   end)

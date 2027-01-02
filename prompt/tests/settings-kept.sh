@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # The settings of the user are kept over a restart, and only what the user changed is in the file. A broken file is shown
 # with its reason, the shell runs on with the last good values, and nothing is written over the file without the answer.
 source "$(dirname "$0")/lib.sh"

@@ -1,0 +1,55 @@
+--- The windows of the launcher: the open windows that match the query, by title and app id. A window is shown with the
+--- workspace it stands on. Without niri there are none.
+
+import "kachel/icons"
+import "kachel/niri"
+import "std/array"
+import "std/fuzzy"
+import "theme"
+
+--- The text of an optional text, or "" when there is none.
+fn text_of(t: Option[string]): string
+  match t
+    Some(s) => s
+    None => ""
+  end
+end
+
+--- The title of a window: its title, else its app id, else "window".
+fn title_of(w: niri.Window): string
+  let t = text_of(w.title)
+  let app = text_of(w.app_id)
+  if t != "" then t else if app != "" then app else "window" end end
+end
+
+--- The note of a window: its workspace's index, when its workspace is known.
+fn note_of(w: niri.Window): string
+  match w.workspace_id
+    Some(id) => match array.find(niri.workspaces, fn(x) x.id == id end)
+      Some(ws) => "window · ws {ws.idx}"
+      None => "window"
+    end
+    None => "window"
+  end
+end
+
+--- The file of the icon of a window's app id, or "" when the theme has none.
+fn window_icon(app: string): string
+  if app == "" then "" else match icons.find(app, int(float(theme.sizes.icon)), 1.0)
+    Some(path) => path
+    None => ""
+  end end
+end
+
+--- The entry of a window with its matched characters of the title.
+fn window_hit(w: niri.Window, marks: [int], score: int): Hit
+  let (title, shown) = fit(title_of(w), marks, title_chars)
+  let (note, _) = fit(note_of(w), [], note_chars)
+  {target = Window(w.id), title = title, note = note, icon = window_icon(text_of(w.app_id)), marks = shown, score = score}
+end
+
+--- The windows that match `query`, best first. The title and the app id are searched.
+pub fn windows_results(query: string, ctx: Ctx): [Hit]
+  let found = fuzzy.search(niri.windows, query, fn(w)[title_of(w), text_of(w.app_id)] end)
+  array.map(found, fn(m) window_hit(m.item, m.positions[0], m.score) end)
+end
