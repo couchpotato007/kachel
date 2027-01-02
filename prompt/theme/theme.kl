@@ -51,6 +51,8 @@ pub type Sizes = {
   signal_w: Length, signal_gap: Length, signal_h: Length,
   control_line: Length,
   sound_w: Length, sound_sign_w: Length, sound_step_w: Length, sound_step_h: Length,
+  dropdown_w: Length, heading_h: Length,
+  switch_w: Length, switch_h: Length, switch_knob: Length, switch_inset: Length, switch_radius: Length, level_words: Length,
 }
 
 --- How things move: a spring for the cursor, the marks and the knob, a curve for the colors, and the panels and the
@@ -114,7 +116,7 @@ pub let default_look: Look = {
     icon = 18px, launcher_width = 540px,
     lock_clock = 72px, lock_date = 20px, lock_near = 10px, lock_gap = 32px, lock_field = 300px, lock_margin = 48px, shake = 10px,
     dialog_width = 420px,
-    settings_width = 720px, settings_height = 480px, settings_min_width = 560px, settings_min_height = 340px,
+    settings_width = 860px, settings_height = 640px, settings_min_width = 560px, settings_min_height = 340px,
     settings_side = 170px, settings_list = 210px, settings_text = 520px, settings_sample = 200px, settings_action = 280px,
     settings_gutter = 12px, dialog_text = 300px,
     swatch = 8px, swatch_target = 14px, swatch_radius = 4px, settings_pane = 480px, settings_note = 100px,
@@ -123,6 +125,8 @@ pub let default_look: Look = {
     load_w = 34px, load_bar = 4px, load_h = 16px, battery_w = 72px, battery_body = 28px, battery_h = 12px, signal_w = 4px, signal_gap = 2px, signal_h = 14px,
     control_line = 17px,
     sound_w = 360px, sound_sign_w = 20px, sound_step_w = 3px, sound_step_h = 14px,
+    dropdown_w = 320px, heading_h = 22px,
+    switch_w = 36px, switch_h = 20px, switch_knob = 14px, switch_inset = 3px, switch_radius = 10px, level_words = 64px,
   },
   motions = {
     cursor = Spring({duration = 420ms, bounce = 0.25}),

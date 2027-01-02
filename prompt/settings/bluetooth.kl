@@ -1,39 +1,47 @@
 --- The Bluetooth page of the settings: the switch of the adapter, the adapter itself when there are two, its visibility and its
---- search; then the paired devices, and the devices the search found. Each row is a setting whose id starts with "bluetooth.": the
---- package `bluetooth` acts on it (`step`), and its words and notes come from `bluetooth/rows.kl`.
+--- search; then the paired devices, and the devices the search found. A row's press is the package's `step` of its id (it pairs
+--- a found device, opens the menu of a paired one); the words and notes come from `bluetooth/rows.kl`.
 
 import "bluetooth"
 import "std/array"
 import "theme"
 
---- The page of Bluetooth. Its rows say the values in words; the paired devices and the found ones come after the adapter's rows.
+--- The page of Bluetooth: the adapter's switch and rows, then the paired devices and the devices the search found.
 pub derived bluetooth_page: Page = {
   name = "bluetooth",
   title = "bluetooth",
   own_rows = false,
-  settings = array.concat(
-    [
-      {id = "bluetooth.power", label = "bluetooth", words = "on off switch radio adapter", note = bluetooth.power_note(), changed = false, dots = []},
-      {id = "bluetooth.adapter", label = "adapter", words = "which choose two", note = bluetooth.adapter_name(), changed = false, dots = []},
-      {id = "bluetooth.visible", label = "visible", words = "discoverable others time find", note = bluetooth.visible_note(), changed = false, dots = []},
-      {id = "bluetooth.allow", label = "let devices pair", words = "pair others outside allow", note = bluetooth.allow_note(), changed = false, dots = []},
-      {id = "bluetooth.search", label = "search", words = "scan find new devices pair", note = bluetooth.search_note(), changed = false, dots = []},
-    ],
-    array.concat(device_rows(), found_rows()),
-  ),
+  sections = [
+    {title = "", settings = array.concat([
+      {
+        id = "bluetooth.power", label = "bluetooth", words = "on off switch radio adapter", note = bluetooth.power_note(), changed = false,
+        controls = [Switch({on = bluetooth.adapter_on, set = fn(b) bluetooth.set_adapter(b) end})],
+        reset = fn() end, press = fn() bluetooth.set_adapter(not bluetooth.adapter_on) end,
+      },
+      bt_row("bluetooth.adapter", "adapter", "which choose two", bluetooth.adapter_name(), false, "change"),
+      bt_row("bluetooth.visible", "visible", "discoverable others time find", bluetooth.visible_note(), false, "change"),
+      bt_row("bluetooth.allow", "let devices pair", "pair others outside allow", bluetooth.allow_note(), false, "change"),
+      bt_row("bluetooth.search", "search", "scan find new devices pair", bluetooth.search_note(), false, "change"),
+    ], array.concat(device_rows(), found_rows()))},
+  ],
   below = fn() Column {} end,
 }
 
+--- A row that the package acts on by its id: a press runs `bluetooth.step` of it, and its button says `verb`.
+fn bt_row(id: string, label: string, words: string, note: string, changed: bool, verb: string): Setting
+  {
+    id = id, label = label, words = words, note = note, changed = changed,
+    controls = [Press({words = verb, run = fn() bluetooth.step(id, 1) end})],
+    reset = fn() end, press = fn() bluetooth.step(id, 1) end,
+  }
+end
+
 --- The rows of the paired devices: the name, the kind as the words to find it by, and trust as the note.
 fn device_rows(): [Setting]
-  array.map(bluetooth.devices, fn(d) {
-    id = bluetooth.device_row(d), label = bluetooth.name_of(d), words = d.kind, note = bluetooth.device_note(d), changed = d.trusted, dots = [],
-  } end)
+  array.map(bluetooth.devices, fn(d) bt_row(bluetooth.device_row(d), bluetooth.name_of(d), d.kind, bluetooth.device_note(d), d.trusted, "menu") end)
 end
 
 --- The rows of the devices that the search found and that are not paired: a press pairs them.
 fn found_rows(): [Setting]
-  array.map(bluetooth.found, fn(d) {
-    id = bluetooth.found_row(d), label = bluetooth.name_of(d), words = d.kind, note = bluetooth.found_note(d), changed = false, dots = [],
-  } end)
+  array.map(bluetooth.found, fn(d) bt_row(bluetooth.found_row(d), bluetooth.name_of(d), d.kind, bluetooth.found_note(d), false, "pair") end)
 end

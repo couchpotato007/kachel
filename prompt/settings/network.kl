@@ -18,8 +18,8 @@ pub derived network_page: Page = {
   name = "network",
   title = "network",
   own_rows = false,
-  settings = [],
-  below = fn() NetworkBody {} end,
+  sections = [],
+  below = fn() Box { margin_left = parts.label_inset(), NetworkBody {} } end,
 }
 
 --- A control that the keys reach: its `tag` (its kind, and the name of the network for a saved one), its `kind`, the name of

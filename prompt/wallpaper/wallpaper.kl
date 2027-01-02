@@ -131,26 +131,17 @@ pub derived problem: string = match store.write_problem(plan)
   end
 end
 
---- The fit of the pictures, as the page's row turns it.
-pub fn turn_fit()
-  match save({now with fit = fit_step(now.fit)})
+--- Sets the fit of the pictures, as the page's choice sets it.
+pub fn set_fit(fit: string)
+  match save({now with fit = fit})
     Ok(_) => ()
     Err(_) => ()
   end
 end
 
---- A key of a row of the page that changes the wallpaper: `by` steps the fit, the scope. `r` (`reset`) takes the choice away.
-pub fn step(id: string, by: int)
-  match id
-    "wallpaper.fit" => turn_fit()
-    "wallpaper.scope" => do scope = scope_step(scope, outputs, by) end
-    _ => ()
-  end
-end
-
---- `r` on a row: the choice of the scope is taken away, on the row of the picture.
-pub fn reset(id: string)
-  if id == "wallpaper.picture" then forget_choice() end
+--- Sets the scope that the page shows: "all" for all monitors, or the name of a monitor.
+pub fn set_scope(s: string)
+  scope = s
 end
 
 --- `kachel call wallpaper next`: the picture after the one of all monitors, in the folder.

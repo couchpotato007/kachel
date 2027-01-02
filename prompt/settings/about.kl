@@ -1,21 +1,31 @@
---- The about page: the version of the kachel that runs the shell, and the keys of the window. It has no values to set; it is
---- here so that the search finds its texts, and so that a page is opened by its name as any other.
+--- The about page: the version of the kachel that runs the shell, and the keys of the window, which a row opens. It has no
+--- values to set; it is here so that the search finds its texts, and so that a page is opened by its name as any other.
 
 import "std/proc"
 import "std/str"
 import "parts"
 import "theme"
 
---- The about page. Its settings are read only.
+--- Whether the keys are open behind their row.
+pub state keys_open = false
+
+--- The about page: the version, and the keys behind their row.
 pub derived about_page: Page = {
   name = "about",
   title = "about",
-  settings = [
-    {id = "about.version", label = "version", words = "release build about kachel", note = version_text, changed = false, dots = []},
-    {id = "about.keys", label = "keys", words = "keyboard shortcuts help", note = "see below", changed = false, dots = []},
-  ],
   own_rows = false,
-  below = fn() Keys {} end,
+  sections = [{title = "", settings = [
+    {
+      id = "about.version", label = "version", words = "release build about kachel", note = "", changed = false,
+      controls = [Words(version_text)], reset = fn() end, press = fn() end,
+    },
+    {
+      id = "about.keys", label = "keys", words = "keyboard shortcuts help", note = "", changed = false,
+      controls = [Press({words = if keys_open then "close" else "open" end, run = fn() keys_open = not keys_open end})],
+      reset = fn() keys_open = false end, press = fn() keys_open = not keys_open end,
+    },
+  ]}],
+  below = fn() Box { margin_left = parts.label_inset(), KeysRow {} } end,
 }
 
 --- The version of the kachel that runs the shell, from `kachel --version`, which is asked once the page is shown.
@@ -23,6 +33,11 @@ derived version_text: string = match proc.run(["kachel", "--version"], proc.defa
   Pending => "..."
   Done(Ok(o)) => str.trim(o.stdout)
   Done(Err(why)) => why
+end
+
+--- The keys under the page, while their row is open: a component, so that it is drawn again when the row opens.
+component KeysRow()
+  if keys_open then Keys {} else Column {} end
 end
 
 --- The keys of the window, one row for each.
@@ -42,9 +57,10 @@ end
 
 --- The keys of the window, as `?` and this page show them.
 pub let window_keys = [
-  {keysym = "Up Down", does = "move, also k and j"},
-  {keysym = "Enter", does = "open a page, or change a setting"},
-  {keysym = "Left Right", does = "change the focused setting, also h and l"},
+  {keysym = "Up Down", does = "move between the settings, also k and j"},
+  {keysym = "Enter", does = "open a page, open a choice, or press a setting"},
+  {keysym = "Left Right", does = "switch on or off, move a level, move the colour ring"},
+  {keysym = "in a list", does = "Up Down move, Enter chooses, Esc closes; type to filter a long one"},
   {keysym = "Tab", does = "move between the pages and the settings"},
   {keysym = "r", does = "take the user's value of the setting away"},
   {keysym = "Space", does = "show or hide a module of the bar"},

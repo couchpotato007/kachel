@@ -4,7 +4,7 @@
 source "$(dirname "$0")/lib.sh"
 export XDG_STATE_HOME="$TMP/state"
 
-colors() { insp state.get path=themes; }
+colors() { insp --json state.get path=themes; }
 
 # ground_values JSON: the colors that the ground of the window takes over the frames of a recording, in their order.
 ground_values() {
@@ -16,10 +16,14 @@ settings_call settings open themes >/dev/null 2>&1
 insp wait >/dev/null
 W=$(settings_window)
 
-insp key surface="$W" key=Tab >/dev/null; insp wait >/dev/null
+insp key surface="$W" key=Return >/dev/null; insp wait >/dev/null
 for _ in 1 2 3 4 5 6; do insp key surface="$W" key=Down >/dev/null; insp wait >/dev/null; done
-# The change glides: the ground of the window goes through colors in between, and ends at the light one.
-rec=$(insp --json record do=click surface="$W" node=#settings-rows-6 png=false)
+# The mode is a choice: Enter opens its dropdown, Down moves to light, and Enter chooses it. The change glides: the ground of
+# the window goes through colors in between, and ends at the light one (recorded over the key of the dropdown).
+insp key surface="$W" key=Return >/dev/null; insp wait >/dev/null
+P=$(insp --json tree | grep -oE '"popup-[0-9]+"' | head -1 | tr -d '"')
+insp key surface="$P" key=Down >/dev/null; insp wait >/dev/null
+rec=$(insp --json record do=key surface="$P" key=Return png=false)
 vals=$(ground_values "$rec")
 expect_eq "the ground starts at the dark colour" "$(printf '%s\n' "$vals" | head -1)" "#221f26ff"
 expect_eq "and ends at the light colour" "$(printf '%s\n' "$vals" | tail -1)" "#f6efe7ff"
@@ -43,7 +47,6 @@ expect_in "another mode is refused in words" "$bad" "theme mode is light, dark o
 settings_call theme set nord >/dev/null 2>&1; insp wait >/dev/null
 settings_call theme mode light >/dev/null 2>&1; insp wait >/dev/null
 expect_in "nord in light keeps its dark ground" "$(colors)" '"ground":"#2e3440ff"'
-expect_text "the mode row says the dark is kept" "$W" "dark kept"
 expect_text "and the page says nord has no light version" "$W" "nord has no light version: it keeps its dark colors"
 
 # Gruvbox has one in both modes: light is its own ground.

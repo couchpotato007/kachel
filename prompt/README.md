@@ -17,7 +17,7 @@ niri configuration. You bind the calls in niri yourself (see "niri").
   computer does not have is left out.
 
   ![The control panel](guide/control.png)
-- **Settings window** (`kachel call settings open look`): the look, the themes and the keys.
+- **Settings window** (`kachel call settings open look`): the look, the themes, the wallpaper, the bar, the network, the Bluetooth, the sound, the power, the notifications and the keys. A choice opens its list; a click outside the list closes only the list.
 
   ![The settings window](guide/settings.png)
 - **Lock screen** (`kachel lock`): the clock, the date, the battery and a field for the password. Only the password of the user
@@ -158,8 +158,9 @@ No surface writes its keys; the settings window and every panel list all of thei
 | Surface | Key | What it does |
 |---------|-----|--------------|
 | settings window | `Up Down` | moves; also `k` and `j` |
-| settings window | `Enter` | opens a page, or changes a setting |
-| settings window | `Left Right` | changes the focused setting; also `h` and `l` |
+| settings window | `Enter` | opens a page, presses a setting, or opens the list of a choice |
+| settings window | `Left Right` | turns a switch, moves a level; also `h` and `l` |
+| settings window, in a list | `Up Down Home End` | moves the cursor of the list; `Enter` or `Space` chooses, `Esc` closes; type to filter a list of more than eight |
 | settings window | `Tab` | moves between the pages and the settings |
 | settings window | `r` | takes the user's value of the setting away |
 | settings window | `/` | searches all the settings |

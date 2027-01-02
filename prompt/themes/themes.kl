@@ -225,58 +225,12 @@ pub fn problem(): string
   end
 end
 
---- The ring of the dots of a row of the theme page: the accent slot on the accent row, else none (-1).
-pub fn dot_chosen(id: string): int
-  if id == "theme.accent" then accent_slot else -1 end
+--- Takes the accent the user chose away, so that the accent of the table or the palette file shows again.
+pub fn take_accent(): Result[(), string]
+  store.change(plan, {choice with accent = None})
 end
 
---- A click on a dot of a row of the theme page: the accent row takes the slot of the dot, a family row chooses its family.
-pub fn pick(id: string, j: int): Result[(), string]
-  if id == "theme.accent" then set_accent(j) else step(id, 0) end
-end
-
---- The step of a row of the theme page by `by`: a family row chooses its family, the mode row toggles, the accent row moves
---- its slot by `by` (from 0 to 15), and the palette row is changed by its field. Returns what the store said.
-pub fn step(id: string, by: int): Result[(), string]
-  if id == "theme.mode" then
-    set_mode("toggle")
-  else
-    if id == "theme.accent" then
-      set_accent(math.clamp(accent_slot + by, 0, 15))
-    else
-      if str.starts_with(id, "theme.family.") then
-        set_theme(theme.families[family_index(id)])
-      else
-        Ok(())
-      end
-    end
-  end
-end
-
---- The index of the family of a row id `theme.family.N`.
-fn family_index(id: string): int
-  math.clamp(int_of(str.slice(id, 13, str.len(id))), 0, len(theme.families) - 1)
-end
-
---- The number that the text spells; 0 for a text that is no number.
-fn int_of(s: string): int
-  option.unwrap_or(str.parse_int(s), 0)
-end
-
---- Takes the user's value of a row of the theme page away: the family, the mode, the accent or the palette file, as the first
---- start has it.
-pub fn reset_row(id: string): Result[(), string]
-  if id == "theme.mode" then
-    set_mode("dark")
-  else
-    if id == "theme.accent" then
-      store.change(plan, {choice with accent = None})
-    else
-      if id == "theme.palette" then
-        store.change(plan, {choice with palette = None})
-      else
-        if str.starts_with(id, "theme.family.") then set_theme(choice_default.name) else Ok(()) end
-      end
-    end
-  end
+--- Takes the palette file the user chose away, so that the one of Home Manager (or none) shows again.
+pub fn take_palette(): Result[(), string]
+  store.change(plan, {choice with palette = None})
 end

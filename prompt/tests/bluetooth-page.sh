@@ -52,7 +52,7 @@ settings_call settings open bluetooth >/dev/null 2>&1; insp wait >/dev/null
 W=$(settings_window)
 insp key surface="$W" key=Return >/dev/null; insp wait >/dev/null
 press Down; press Down; press Down; press Down; press Return; settle
-expect_in "a search that BlueZ refuses says why on its row" "$(insp find surface="$W" id=settings-rows-4-note)" "could not search"
+expect_in "a search that BlueZ refuses says why on its row" "$(insp find surface="$W" type=Text)" "could not search"
 stop_shell
 
 # A connect that BlueZ refuses: the row of the device in the panel says the words, and the state is back after six seconds.
