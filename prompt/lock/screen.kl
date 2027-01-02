@@ -3,11 +3,11 @@
 --- make the field wait. While a check runs, the prompt breathes. The battery is at the bottom right, where there is one.
 
 import "kachel/keyboard"
+import "clock"
 import "kachel/lock"
 import "kachel/niri"
 import "kachel/power"
 import "std/array"
-import "std/str"
 import "std/time"
 import "parts"
 
@@ -137,14 +137,14 @@ component Screen({output})
         gap = theme.sizes.lock_near,
         Text {
           id = "lock-clock",
-          text = time.format(time.now(theme.clock_tick), "%H:%M"),
+          text = clock.hour_text(time.now(theme.clock_tick)),
           size = theme.sizes.lock_clock,
           weight = theme.lock_weight,
           color = theme.colors.text,
         },
         Text {
           id = "lock-date",
-          text = str.lower(time.format(time.now(theme.clock_tick), "%A %d %B")),
+          text = clock.date_text(time.now(theme.clock_tick)),
           size = theme.sizes.lock_date,
           color = theme.colors.dim,
         },

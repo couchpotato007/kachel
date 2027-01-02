@@ -1,0 +1,165 @@
+--- The time page of the settings: the network time (a switch, or words when the system has no service), the time zone (a choice
+--- of the zones of the system), and the clock: the seconds, 12 or 24 hours and the date format, which the shell keeps itself
+--- (`clock`). The system's answers come from `kachel/region`; a refusal stays in the row with the reason that the system gives.
+--- Without timedate1 the two system rows are left out.
+
+import "clock"
+import "kachel/region"
+import "kachel/shell"
+import "parts"
+import "std/array"
+import "std/option"
+import "theme"
+
+--- What a system answer left: a change is being asked of the system (its row shows "waiting"), and the reason of the last refusal.
+pub state time_zone_waiting = false
+pub state time_zone_note = ""
+pub state time_ntp_waiting = false
+pub state time_ntp_note = ""
+
+--- The page: the rows of the system (when timedate1 is there), then the clock. The reasons of a refusal lie below the rows.
+pub derived time_page: Page = {
+  name = "time",
+  title = "time",
+  own_rows = false,
+  sections = time_sections(),
+  below = fn() TimeNotes {} end,
+}
+
+--- The reasons of the system's refusals, whole: a row shows only `failed`.
+component TimeNotes()
+  Column {
+    gap = theme.sizes.key_inner, margin_left = label_inset(),
+    if time_ntp_note != "" then
+      parts.Reason { id = "time-ntp-reason", text = time_ntp_note }
+    end,
+    if zone_reason() != "" then
+      parts.Reason { id = "time-zone-reason", text = zone_reason() }
+    end,
+  }
+end
+
+--- Why the zone cannot be set: the configuration of the system fixes it, or the reason of the last refusal; "" otherwise.
+fn zone_reason(): string
+  option.unwrap_or(region.zone_fixed(), time_zone_note)
+end
+
+fn time_sections(): [Section]
+  let system = if region.available() then [{title = "", settings = [ntp_setting(), zone_setting()]}] else [] end
+  array.concat(system, [{title = "clock", settings = clock_settings()}])
+end
+
+--- The network time: a switch that asks the system, or words when the system has no network time service.
+fn ntp_setting(): Setting
+  {
+    id = "time.ntp", label = "network time", words = "network time ntp internet sync synchronized clock",
+    note = row_note(time_ntp_waiting, time_ntp_note), inside = false, changed = false,
+    controls = ntp_controls(), reset = fn() end, press = fn() end,
+  }
+end
+
+--- The word that a row shows while its change is asked of the system, or after a refusal.
+fn row_note(waiting: bool, reason: string): string
+  if waiting then "waiting" else if reason != "" then "failed" else "" end end
+end
+
+fn ntp_controls(): [Control]
+  if region.can_network_time() then
+    [Switch({on = region.network_time(), set = fn(v) set_ntp(v) end})]
+  else
+    [Words("not on this system")]
+  end
+end
+
+fn set_ntp(on: bool)
+  if not time_ntp_waiting then
+    time_ntp_waiting = true
+    region.set_network_time(on, fn(r) ntp_answered(r) end)
+  end
+end
+
+fn ntp_answered(r: Result[(), region.Problem])
+  time_ntp_waiting = false
+  match r
+    Ok(_) => do time_ntp_note = "" end
+    Err(p) => do time_ntp_note = p.text end
+  end
+end
+
+--- The time zone: a choice of all the zones of the system; its list filters by typing when it is long. The zone shown changes when
+--- the system announces it, not when it is asked. Where the configuration of the system fixes the zone, it is words.
+fn zone_setting(): Setting
+  let zones = region.zones()
+  let fixed = option.is_some(region.zone_fixed())
+  {
+    id = "time.zone", label = "time zone", words = "zone timezone time zone city country region place",
+    note = if fixed then "" else row_note(time_zone_waiting, time_zone_note) end, inside = false, changed = false,
+    controls = if fixed then [Words(region.zone())] else [Choice({
+      options = array.map(zones, fn(z) {name = z, note = ""} end),
+      chosen = option.unwrap_or(array.index_of(zones, region.zone()), -1), none = region.zone(),
+      pick = fn(i) set_zone(zones[i]) end,
+    })] end,
+    reset = fn() end, press = fn() end,
+  }
+end
+
+fn set_zone(name: string)
+  if not time_zone_waiting then
+    time_zone_waiting = true
+    region.set_zone(name, fn(r) zone_answered(r) end)
+  end
+end
+
+fn zone_answered(r: Result[(), region.Problem])
+  time_zone_waiting = false
+  match r
+    Ok(_) => do time_zone_note = "" end
+    Err(p) => do time_zone_note = p.text end
+  end
+end
+
+--- The clock's rows: the seconds (a switch), the hours and the date format (choices). Each is kept by `clock`, and its `r` takes
+--- the value back to the default.
+fn clock_settings(): [Setting]
+  let now = clock.values
+  [
+    {
+      id = "time.seconds", label = "seconds", words = "seconds second show clock", note = "", inside = false,
+      changed = now.seconds, controls = [Switch({on = now.seconds, set = fn(v) clock_put({now with seconds = v}) end})],
+      reset = fn() clock_put({now with seconds = clock.defaults.seconds}) end, press = fn() end,
+    },
+    {
+      id = "time.hours", label = "hours", words = "hours 12 24 am pm clock", note = "", inside = false,
+      changed = now.hours != clock.defaults.hours,
+      controls = [Choice({
+        options = array.map(clock.hour_names, fn(n) {name = n, note = ""} end),
+        chosen = option.unwrap_or(array.index_of(clock.hours, now.hours), -1), none = "24 hours",
+        pick = fn(i) clock_put({now with hours = clock.hours[i]}) end,
+      })],
+      reset = fn() clock_put({now with hours = clock.defaults.hours}) end, press = fn() end,
+    },
+    {
+      id = "time.date", label = "date format", words = "date format day month year dotted iso long", note = "", inside = false,
+      changed = now.date != clock.defaults.date,
+      controls = [Choice({
+        options = array.map(clock.date_names, fn(n) {name = n, note = ""} end),
+        chosen = option.unwrap_or(array.index_of(clock.dates, now.date), -1), none = "long",
+        pick = fn(i) clock_put({now with date = clock.dates[i]}) end,
+      })],
+      reset = fn() clock_put({now with date = clock.defaults.date}) end, press = fn() end,
+    },
+  ]
+end
+
+--- Keeps the clock's values; the shell's file refuses a value that is not a choice, and then the values stay.
+fn clock_put(next: clock.Clock)
+  match clock.change(next)
+    Ok(_) => ()
+    Err(_) => ()
+  end
+end
+
+--- The time page asks timedate1 for its zones when it is shown: the list is long, so it is not read before.
+pub fn time_follow()
+  shell.on_change(fn() open and page == "time" end, fn(on) if on then region.load_zones() end end)
+end

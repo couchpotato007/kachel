@@ -13,9 +13,11 @@ import "daynight"
 import "dock"
 import "energy"
 import "idle"
+import "layout" as keyboard
 import "kachel/calls"
 import "kachel/network"
 import "kachel/power"
+import "kachel/region"
 import "kachel/shell"
 import "kachel/tray" as sni
 import "media"
@@ -71,6 +73,7 @@ end
 pub fn main()
   network.start()
   power.start()
+  region.start()
   energy.start()
   control.start()
   bluetooth.start_questions()
@@ -172,5 +175,7 @@ pub fn main()
   calls.offer("overview", "close", overview.close)
   calls.offer("launcher", "open", launcher.open_focused)
   calls.offer("launcher", "close", launcher.close)
+  calls.offer("keyboard", "next", keyboard.next)
+  calls.offer("keyboard", "layout", keyboard.switch_to)
   launcher.offer(commands.table)
 end

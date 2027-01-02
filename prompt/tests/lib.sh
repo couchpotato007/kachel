@@ -514,3 +514,28 @@ drag_steps() {
 # settle_colours: a change that reads a picture first (the colours of the wallpaper) is done by a worker thread, so the frames
 # are waited for a while, not once.
 settle_colours() { local i; for i in 1 2 3 4 5 6 7 8 9 10; do insp wait >/dev/null; sleep 0.1; done; }
+
+# popup_type TEXT: types TEXT into the open list of a choice, one character at a time. Each key makes the list a new popup
+# surface (`popup-N`), so the surface is found again for each character; the popup in the end is the one to read.
+popup_type() {
+  local i ch P
+  for ((i = 0; i < ${#1}; i++)); do
+    ch="${1:i:1}"
+    P=$(insp --json tree | grep -oE '"popup-[0-9]+"' | head -1 | tr -d '"')
+    insp type surface="$P" text="$ch" >/dev/null 2>&1; insp wait >/dev/null
+  done
+}
+
+# popup_now: the surface of the open popup, as `popup-N`; empty when none is open.
+popup_now() { insp --json tree | grep -oE '"popup-[0-9]+"' | head -1 | tr -d '"'; }
+
+# popup_click NODE: clicks the open popup where the node with this id is (a row of a list has no id of its own, its text has one).
+popup_click() {
+  local P x y
+  P=$(popup_now)
+  read -r x y _ _ <<< "$(bounds_of "$P" "$1")"
+  insp click surface="$P" x=$(( ${x%.*} + 5 )) y=$(( ${y%.*} + 5 )) >/dev/null; insp wait >/dev/null
+}
+
+# reason_of SURFACE ID: the words of a `parts.Reason`, joined by spaces (each word is a text of its own, so that the line can break).
+reason_of() { insp find surface="$1" type=Text | grep "id=\"$2-[0-9]" | sed 's/.* text="\(.*\)"$/\1/' | tr '\n' ' '; }

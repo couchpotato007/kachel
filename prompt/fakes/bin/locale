@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# A stand-in for `locale -a`, put first on the PATH of a test: the locales that the computer of the test has.
+printf "%s\n" C C.UTF-8 de_DE.UTF-8 en_US.UTF-8 POSIX

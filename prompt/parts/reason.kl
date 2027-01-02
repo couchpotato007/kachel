@@ -1,0 +1,14 @@
+--- A reason in words, such as a refusal of the system: dim, and broken into as many lines as it needs, because a `Text` is one line.
+
+import "std/str"
+import "theme"
+
+--- `id` names the whole for `find`, its words are `{id}-0`, `{id}-1` and so on; `text` is the reason, `width` the room for a line.
+pub component Reason({id, text, width = theme.sizes.settings_text})
+  Row {
+    id = id, wrap = true, max_width = width, gap = theme.sizes.key_inner, align = Start,
+    for i in range(0, len(str.split(text, " "))) key i do
+      Text { id = "{id}-{i}", text = str.split(text, " ")[i], color = theme.colors.dim, size = theme.sizes.note_size }
+    end,
+  }
+end

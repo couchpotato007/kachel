@@ -1,0 +1,191 @@
+--- The language and keyboard page of the settings: the language and the formats (choices of the locales that the computer has,
+--- from `locale -a`), set with locale1 through the system bus, with the note "after the next login"; and the keyboard layouts of
+--- niri, one line each, the one in use marked, a click or Enter on another one switches to it. A layout is added in niri's
+--- configuration only: the line that says where is closed behind "add a layout". Without locale1 the two locale rows are left out.
+
+import "kachel/dbus"
+import "kachel/niri"
+import "kachel/region"
+import "kachel/shell"
+import "layout" as keyboard
+import "parts"
+import "std/array"
+import "std/option"
+import "std/proc"
+import "std/str"
+import "theme"
+
+--- The locales of the computer, as `locale -a` lists them; read when the page is shown.
+pub state lang_installed: [string] = []
+
+--- Whether a set is being asked of locale1, and the reason of the last refusal.
+pub state lang_waiting = false
+pub state lang_note = ""
+
+--- Whether the line about niri's configuration is open.
+pub state lang_add_open = false
+
+--- The categories of `LC_*` that the formats choice sets together.
+let lang_format_names: [string] = ["LC_TIME", "LC_NUMERIC", "LC_MONETARY", "LC_MEASUREMENT", "LC_PAPER"]
+
+--- The page: the two locale rows (when locale1 is there), then the keyboard layouts. The reasons of a refusal lie below the rows.
+pub derived language_page: Page = {
+  name = "language",
+  title = "language",
+  own_rows = false,
+  sections = language_sections(),
+  below = fn() LanguageNotes {} end,
+}
+
+fn language_sections(): [Section]
+  let locale = if region.available() then [{title = "", settings = [language_setting(), formats_setting()]}] else [] end
+  array.concat(locale, [{title = "keyboard layouts", settings = array.concat(layout_rows(), array.concat([add_setting()], where_setting()))}])
+end
+
+--- The reasons of the refusals of locale1 and of niri, whole.
+component LanguageNotes()
+  Column {
+    gap = theme.sizes.key_inner, margin_left = label_inset(),
+    if lang_note != "" then
+      parts.Reason { id = "lang-reason", text = lang_note }
+    end,
+    if keyboard.problem != "" then
+      parts.Reason { id = "lang-layout-reason", text = keyboard.problem }
+    end,
+  }
+end
+
+--- The note of the two locale rows: what they wait for, or the refusal, else that the language is set after the next login.
+fn lang_row_note(): string
+  if lang_waiting then "waiting" else if lang_note != "" then "failed" else "after the next login" end end
+end
+
+--- The language: a choice of the installed locales; the one in use is the language of the computer.
+fn language_setting(): Setting
+  {
+    id = "lang.language", label = "language", words = "language locale lang country english german", note = lang_row_note(),
+    inside = false, changed = false,
+    controls = [Choice({
+      options = array.map(lang_installed, fn(n) {name = n, note = ""} end),
+      chosen = option.unwrap_or(array.index_of(lang_installed, region.language()), -1), none = region.language(),
+      pick = fn(i) set_language(lang_installed[i]) end,
+    })],
+    reset = fn() end, press = fn() end,
+  }
+end
+
+--- The formats: a choice of the installed locales for the numbers, dates, measures and paper.
+fn formats_setting(): Setting
+  let value = format_value("LC_TIME")
+  {
+    id = "lang.formats", label = "formats", words = "formats format numbers dates time measures paper locale", note = lang_row_note(),
+    inside = false, changed = false,
+    controls = [Choice({
+      options = array.map(lang_installed, fn(n) {name = n, note = ""} end),
+      chosen = option.unwrap_or(array.index_of(lang_installed, value), -1), none = if value == "" then "not set" else value end,
+      pick = fn(i) set_formats(lang_installed[i]) end,
+    })],
+    reset = fn() end, press = fn() end,
+  }
+end
+
+--- The value of a locale1 format (`LC_TIME`), or "" when it is not set.
+fn format_value(name: string): string
+  option.unwrap_or(option.map(array.find(region.formats(), fn(f) f.name == name end), fn(f) f.value end), "")
+end
+
+--- One line for each keyboard layout of niri: its name, and the words "in use" for the one in use, else a press that switches.
+fn layout_rows(): [Setting]
+  array.map(keyboard.layouts, fn(l) layout_row(l) end)
+end
+
+fn layout_row(l: niri.KeyboardLayout): Setting
+  {
+    id = "lang.layout-{l.index}", label = l.name, words = "keyboard layout {l.name}", note = "", inside = false, changed = false,
+    controls = if l.current then [Words("in use")] else [Press({words = "switch", run = fn() keyboard.switch_to(l.index) end})] end,
+    reset = fn() end, press = fn() if l.current then () else keyboard.switch_to(l.index) end end,
+  }
+end
+
+--- Adding a layout is niri's configuration: a line that opens behind "add a layout" and says where it is.
+fn add_setting(): Setting
+  {
+    id = "lang.add", label = "add a layout", words = "add new layout keyboard configuration niri", note = "", inside = false,
+    changed = false, controls = [Fold({open = lang_add_open, toggle = fn() lang_add_open = not lang_add_open end})],
+    reset = fn() end, press = fn() lang_add_open = not lang_add_open end,
+  }
+end
+
+--- The line that says where a layout is added, in niri's configuration; it is shown while "add a layout" is open.
+fn where_setting(): [Setting]
+  if lang_add_open then
+    [{id = "lang.where", label = "niri's configuration", words = "config file input keyboard xkb layout", note = "", inside = true,
+      changed = false, controls = [Words("input \{ keyboard \{ xkb \{ layout \"us,de\" } } }")], reset = fn() end, press = fn() end}]
+  else
+    []
+  end
+end
+
+--- The locale1 object of the system bus: the language and the formats are set there.
+fn locale_target(): dbus.Target
+  { bus = dbus.System, service = "org.freedesktop.locale1", path = "/org/freedesktop/locale1", interface = "org.freedesktop.locale1" }
+end
+
+--- The values of locale1 for a language and formats: `LANG` first, then the formats that are set.
+fn locale_values(lang: string, fmts: [region.Format]): [string]
+  array.map(array.concat([{name = "LANG", value = lang}], fmts), fn(f) "{f.name}={f.value}" end)
+end
+
+--- The formats with the categories of the choice set to `value`; a category that is not set is added.
+fn formats_with(fmts: [region.Format], value: string): [region.Format]
+  array.fold(lang_format_names, fmts, fn(acc, name)
+    if array.any(acc, fn(f) f.name == name end) then
+      array.map(acc, fn(f) if f.name == name then {name = name, value = value} else f end end)
+    else
+      array.concat(acc, [{name = name, value = value}])
+    end
+  end)
+end
+
+fn set_language(name: string)
+  if not lang_waiting then
+    lang_waiting = true
+    set_locale(locale_values(name, region.formats()))
+  end
+end
+
+fn set_formats(name: string)
+  if not lang_waiting then
+    lang_waiting = true
+    set_locale(locale_values(region.language(), formats_with(region.formats(), name)))
+  end
+end
+
+--- Sends locale1 the values, and asks the administrator when the system asks for it (`interactive`).
+fn set_locale(values: [string])
+  dbus.call(locale_target(), "SetLocale", [dbus.Array("s", array.map(values, fn(v) dbus.Str(v) end)), dbus.Bool(true)],
+    fn(r) locale_answered(r) end)
+end
+
+fn locale_answered(r: Result[[dbus.Value], dbus.Error])
+  lang_waiting = false
+  match r
+    Ok(_) => do lang_note = "" end
+    Err(e) => do lang_note = e.message end
+  end
+end
+
+--- Reads the locales that `locale -a` lists; the choices of the page are made from them.
+fn lang_load()
+  proc.spawn(["locale", "-a"], proc.defaults, fn(r)
+    match r
+      Ok(o) => do lang_installed = array.filter(array.map(str.lines(o.stdout), fn(l) str.trim(l) end), fn(l) l != "" end) end
+      Err(_) => do lang_installed = [] end
+    end
+  end)
+end
+
+--- The page reads the locales when it is shown.
+pub fn lang_follow()
+  shell.on_change(fn() open and page == "language" end, fn(on) if on then lang_load() end end)
+end
