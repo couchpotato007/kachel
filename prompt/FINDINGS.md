@@ -3988,7 +3988,7 @@ A saved network row needs a name, a 100 px state box and a 280 px actions box; a
     the fit check reports a control that the page clips, not only text.
 
 ## 525. An element in a match arm is rebuilt on each change of the value, so a drag stops after one move and a switch does not glide
-Kind: bug · Weight: high · Ticket: #422 · Issue: none
+Kind: bug · Weight: high · Ticket: #422 · Issue: #427
 
 `match c` in `ControlView` matched the whole control, so a level's value changed the arm's payload and Kachel built the slider anew at each change. The new element had no drag in progress, so a drag moved the level once (668 down, then 676 gave 14 px, and 690, 720 and 650 gave nothing), and a motion started at its end, so switches and sliders did not glide. The same holds for any match arm that holds an element with a drag, a motion, a state, a popup or a field whose value changes while it is shown: the media seek, the sound output and the OSD card had it too. The fix matches on a payload-free kind (`kind_of`) and reads the payload through accessors, or uses an `if` with `is_some`. The test is `tests/drag-follow.sh`, and the settings test `tests/settings-mouse.sh` passes at 180 px.
 
