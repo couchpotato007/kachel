@@ -1,0 +1,12 @@
+-- The program of `scripts/prompt-sandbox.py test`: a bar with one text, which a click changes.
+
+import "kachel/shell"
+
+component Root()
+  state greeting = "hello"
+  Row { id = "row", on_click = fn() greeting = "goodbye" end, Text { text = greeting } }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = 30px}, Root {}) end)
+end
