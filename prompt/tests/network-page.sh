@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# The network page of the settings: the saved Wi-Fi networks with "connect by itself" and forget (asked first), the details of
+# the connected adapter, and the join of a hidden network (its name, WPA or open, the password with Return).
+source "$(dirname "$0")/lib.sh"
+
+SECRET="hidden-pass-5519"
+start_shell "$ROOT" --fake niri="$FAKES/niri-one.json" --fake time="$FAKES/clock.json" --fake dbus="$FAKES/network.json" --fake-log="$FAKE_LOG"
+insp wait >/dev/null
+settings_call settings open network >/dev/null; settle
+w1=$(settings_window)
+expect_text "the page lists the saved networks" "$w1" "saved networks"
+expect_text "the connected saved network is named" "$w1" "Home"
+expect_text "the page says the address is missing when there is none" "$w1" "address no address"
+expect_text "the saved network connects by itself" "$w1" "connect by itself: on"
+
+# Forget asks first, and keep does nothing.
+insp click surface="$w1" node=#known-0-forget >/dev/null; settle
+expect_text "forget asks about the name" "$w1" "forget Home?"
+insp click surface="$w1" node=#known-0-forget-no >/dev/null; settle
+expect_not_in "keep forgets nothing" "$(fake_log dbus Delete)" '"method":"Delete"'
+
+# Forget deletes the saved connections of the name.
+insp click surface="$w1" node=#known-0-forget >/dev/null; settle
+insp click surface="$w1" node=#known-0-forget-yes >/dev/null; settle
+expect_in "forget deletes the saved connection" "$(fake_log dbus Delete)" '"method":"Delete"'
+
+# A hidden network: its name, WPA, and the password with Return.
+insp click surface="$w1" node=#hidden-name >/dev/null; settle
+insp type surface="$w1" text=Hidden-Cabin >/dev/null; settle
+insp click surface="$w1" node=#hidden-password >/dev/null; settle
+insp type surface="$w1" text="$SECRET" >/dev/null; settle
+expect_not_in "the password is in no tree of the shell" "$(insp --json tree)" "$SECRET"
+insp key surface="$w1" key=Return >/dev/null; settle
+# The SSID goes to NetworkManager as bytes: "Hidden-Cabin" in base64.
+expect_in "the hidden network is joined with its name" "$(fake_log dbus AddAndActivateConnection)" "SGlkZGVuLUNhYmlu"
+expect_in "the join of the hidden network carries the password" "$(fake_log dbus AddAndActivateConnection)" "$SECRET"
+finish "the network page of the settings"

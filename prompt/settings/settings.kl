@@ -65,7 +65,7 @@ pub type Page = {name: string, title: string, settings: [Setting], below: fn() -
 pub type Hit = {page: string, title: string, id: string, label: string, words: string}
 
 --- The pages, in the order of the list on the left.
-pub derived pages: [Page] = [look_page, bar_page, themes_page, notifications.rules_page, power_page, about_page, wallpaper_page]
+pub derived pages: [Page] = [look_page, bar_page, themes_page, notifications.rules_page, power_page, network_page, about_page, wallpaper_page]
 
 --- Whether the window is open, and the page it shows; the focused setting of the page, and the pane that has the keys.
 pub state open = false
@@ -547,7 +547,7 @@ end
 
 --- The settings of the page, as the rows of a list; the focused one has the cursor, the changed ones the accent dot.
 component Rows()
-  if current_page.own_rows then
+  if current_page.own_rows or len(current_page.settings) == 0 then
     Column {}
   else
     parts.List {

@@ -12,7 +12,7 @@ s1=$(stage_of DP-1)
 press() { insp key surface="$s1" key="$1" "${@:2}" >/dev/null; settle; }
 focus() { insp --json state.get path=control | grep -oE '"focus":[0-9]+' | grep -oE '[0-9]+$'; }
 
-# Items: 0 to 3 the tiles (two in a row), 4 the volume, 5 the brightness, 6 to 8 the profiles.
+# Items: 0 to 4 the tiles (two in a row; the Wi-Fi tile is 1), 5 the volume, 6 the brightness, 7 to 9 the profiles.
 expect_eq "the focus starts on the first tile" "$(focus)" "0"
 press Right
 expect_eq "Right moves to the second tile of the row" "$(focus)" "1"
@@ -22,32 +22,33 @@ press Down
 expect_eq "Down moves to the next item, the third tile" "$(focus)" "2"
 press Left
 expect_eq "Left stops at the start of the row" "$(focus)" "2"
-# The third tile is the keep awake of the idle package: Space turns it on, Enter turns it off again.
+# The fourth tile is the keep awake of the idle package: Space turns it on, Enter turns it off again.
+press Right
 press space
 expect_in "Space turns the keep awake on" "$(insp --json state.get path=idle)" '"awake":true'
 press Return
 expect_in "Enter turns it off again" "$(insp --json state.get path=idle)" '"awake":false'
-press Right
+press Down
 press space
 expect_in "Space turns do not disturb on, and the file keeps it" "$(cat "$XDG_CONFIG_HOME/notifications/settings.json")" '"dnd": true'
 press Home
 expect_eq "Home goes to the first item" "$(focus)" "0"
 press End
-expect_eq "End goes to the last item, the third profile" "$(focus)" "8"
+expect_eq "End goes to the last item, the third profile" "$(focus)" "9"
 press Left; press Left
-expect_eq "Left moves across the profiles" "$(focus)" "6"
+expect_eq "Left moves across the profiles" "$(focus)" "7"
 press Left
-expect_eq "Left stops at the first profile" "$(focus)" "6"
+expect_eq "Left stops at the first profile" "$(focus)" "7"
 press Return
 expect_in "Enter chooses the first profile" "$(fake_log dbus ActiveProfile)" '"Str":"power-saver"'
 
 # The sliders: Up from the first profile reaches the brightness, Right raises it by a step, and the volume takes the keys too.
 press Up
-expect_eq "Up moves to the brightness" "$(focus)" "5"
+expect_eq "Up moves to the brightness" "$(focus)" "6"
 press Right
 expect_in "Right raises the brightness by 5 %" "$(fake_log brightness)" '"level":450'
 press Up
-expect_eq "Up moves to the volume" "$(focus)" "4"
+expect_eq "Up moves to the volume" "$(focus)" "5"
 press l
 expect_in "l raises the volume by 5 %" "$(fake_log audio)" '"volume":0.45'
 press h; press h

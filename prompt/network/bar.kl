@@ -1,0 +1,34 @@
+--- The sign of the network in the bar: four bars of rising height, lit to the strength of a Wi-Fi network; a wired sign (a
+--- square) for a cable; all dim without a connection. Drawn, not an icon. The name is not in the bar: the panel has it.
+
+import "kachel/network" as nm
+import "std/option"
+import "theme"
+
+--- The bars that are lit for the link of the machine: 4 for a cable, the bars of a Wi-Fi network, 1 while it joins, else 0.
+pub derived lit: int = match nm.link()
+  Some(nm.Cable) => 4
+  Some(nm.Wifi(w)) => w.bars
+  Some(nm.Joining(_)) => 1
+  _ => 0
+end
+
+--- The sign: four bars, or the square of a cable, in the accent, and dim where nothing is lit.
+pub component Sign()
+  Row {
+    id = "network-sign", gap = theme.sizes.signal_gap, align = End,
+    if option.is_some(nm.link()) and nm.link() == Some(nm.Cable) then
+      Box {
+        id = "network-wired", width = theme.sizes.signal_h, height = theme.sizes.signal_h,
+        paint = [Border(theme.sizes.focus_line, theme.colors.accent)] ~ theme.motions.colour,
+      }
+    else
+      for i in range(0, 4) key i do
+        Box {
+          id = "network-bar-{i}", width = theme.sizes.signal_w, height = px(float(theme.sizes.signal_h) * float(i + 1) / 4.0),
+          paint = [Fill(if i < lit then theme.colors.accent else theme.colors.line end)] ~ theme.motions.colour,
+        },
+      end
+    end,
+  }
+end

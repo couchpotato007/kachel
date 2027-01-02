@@ -15,6 +15,7 @@ import "kachel/power"
 import "kachel/shell"
 import "kachel/tray" as sni
 import "media"
+import "network" as wifi
 import "launcher"
 import "notifications"
 import "osd"
@@ -25,6 +26,14 @@ import "settings"
 import "std/math"
 import "theme"
 import "wallpaper"
+
+--- The network panel opens on the focused monitor: the Wi-Fi tile's `›` and `kachel call network open` ask for it by `request`.
+fn open_network()
+  match panels.focused_output()
+    Some(output) => panels.open_on("network", output)
+    None => ()
+  end
+end
 
 --- The bar moved to the other edge: every bar of every monitor moves with it, and the panels and the tips follow the look of
 --- the edge (`theme.bar_bottom`).
@@ -71,9 +80,12 @@ pub fn main()
             output = o.name,
             body = session.Over {
               output = o.name,
-              body = polkit.Over {
+              body = wifi.Over {
                 output = o.name,
-                body = bar.Bar { output = o.name, width = px(float(o.width)), height = px(float(o.height)) },
+                body = polkit.Over {
+                  output = o.name,
+                  body = bar.Bar { output = o.name, width = px(float(o.width)), height = px(float(o.height)) },
+                },
               },
             },
           },
@@ -92,6 +104,9 @@ pub fn main()
   calls.offer("panels", "close", panels.close)
   calls.offer("clipboard", "toggle", clipboard.toggle_focused)
   control.offer_calls()
+  wifi.offer_calls()
+  shell.on_change(fn() wifi.saved_now end, fn(v) wifi.read_saved() end)
+  shell.on_change(fn() wifi.request end, fn(v) open_network() end)
   calls.offer("tray", "focus", panels.focus_call)
   calls.offer("tray", "open", panels.open_call)
   calls.offer("media", "play-pause", media.play_pause)

@@ -10,7 +10,7 @@ insp wait >/dev/null
 s1=$(stage_of DP-1)
 
 # The brightness: a key asks, logind refuses, and the readout says why until the refusal is over.
-for i in 1 2 3 4 5; do insp key surface="$s1" key=Down >/dev/null; done; settle
+for i in 1 2 3 4 5 6; do insp key surface="$s1" key=Down >/dev/null; done; settle
 insp key surface="$s1" key=Right >/dev/null; settle
 expect_in "the brightness readout says the refusal" "$(insp find surface="$s1" type=Text)" 'text="logind refused: busy"'
 expect_no_text "the refused level is not shown" "$s1" "brightness 45 %"

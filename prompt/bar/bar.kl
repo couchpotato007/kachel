@@ -9,6 +9,7 @@ import "kachel/power"
 import "kachel/system"
 import "launcher"
 import "media"
+import "network" as wifi
 import "notifications"
 import "panels"
 import "session"
@@ -77,6 +78,13 @@ component Control({output})
   Module {
     id = "control-pill", name = "control", output = output, width = width_of("control"),
     text = Text { text = "ctl" },
+  }
+end
+
+--- The network: the sign of the link in a pill that opens the network panel.
+component Network({output})
+  Module {
+    id = "network-pill", name = "network", output = output, width = width_of("network"), text = wifi.Sign {},
   }
 end
 
@@ -231,6 +239,7 @@ fn element_of(name: string, output: string, w: float): Element
     "load" => Load { output = output }
     "battery" => Battery { output = output }
     "control" => Control { output = output }
+    "network" => Network { output = output }
     "clock" => Clock { output = output }
     _ => Box {}
   end
