@@ -26,10 +26,11 @@ pub type Sizes = {
   key_gap: Length, key_inner: Length, button_pad_x: Length, button_pad_y: Length, button_gap: Length, button_radius: Length,
   text_size: Length, note_size: Length, title_size: Length,
   gallery_width: Length, gallery_height: Length, section_gap: Length,
+  osd_bottom: Length, osd_width: Length, osd_track: Length,
 }
 
---- How things move: a spring for the cursor, the marks and the knob, a curve for the colors.
-pub type Motions = {cursor: Motion, mark: Motion, knob: Motion, colour: Motion}
+--- How things move: a spring for the cursor, the marks and the knob, a curve for the colors, and those of the short display.
+pub type Motions = {cursor: Motion, mark: Motion, knob: Motion, colour: Motion, osd_fade: Motion, osd_scale: Motion, osd_out: Motion, osd_value: Motion}
 
 --- The whole look: what the user can replace.
 pub type Look = {colors: Colors, sizes: Sizes, motions: Motions, title_weight: int}
@@ -58,12 +59,17 @@ pub let default_look: Look = {
     key_gap = 16px, key_inner = 6px, button_pad_x = 12px, button_pad_y = 6px, button_gap = 8px, button_radius = 8px,
     text_size = 13px, note_size = 12px, title_size = 13px,
     gallery_width = 760px, gallery_height = 900px, section_gap = 20px,
+    osd_bottom = 96px, osd_width = 240px, osd_track = 160px,
   },
   motions = {
     cursor = Spring({duration = 420ms, bounce = 0.25}),
     mark = Spring({duration = 380ms, bounce = 0.45}),
     knob = Spring({duration = 360ms, bounce = 0.3}),
     colour = Ease(230ms),
+    osd_fade = Ease(160ms),
+    osd_scale = Spring({duration = 460ms, bounce = 0.35}),
+    osd_out = Ease(140ms),
+    osd_value = Spring({duration = 360ms, bounce = 0.3}),
   },
   title_weight = 600,
 }
@@ -87,6 +93,10 @@ end
 
 --- How long the clock waits between two of its readings.
 pub let clock_tick = 1s
+
+--- How long the short display stays after the last change, and the scale it starts from when it appears.
+pub let osd_hold = 1500ms
+pub let osd_scale_from = 0.92
 
 pub derived colors = look.colors
 pub derived sizes = look.sizes
