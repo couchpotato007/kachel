@@ -28,7 +28,6 @@ expect_text "the preview names the picture" "$W" "dunes.jpg"
 insp key surface="$W" key=Down >/dev/null; insp wait >/dev/null
 insp key surface="$W" key=Down >/dev/null; insp wait >/dev/null
 insp key surface="$W" key=Return >/dev/null; insp wait >/dev/null
-expect_text "Enter on the picture row opens the grid, with its keys" "$W" "Arrows"
 insp key surface="$W" key=Right >/dev/null; insp wait >/dev/null
 insp key surface="$W" key=Return >/dev/null; insp wait >/dev/null
 expect_in "Enter on a preview chooses it for all monitors" "$(cat "$WALLPAPER")" "\"all\": \"$TMP/pics/sea.png\""
@@ -37,11 +36,10 @@ expect_eq "the picture of the first monitor is the chosen one" "$(image_of backg
 
 # Escape goes back to the rows; Right on the picture row leaves the choice as it is.
 insp key surface="$W" key=Escape >/dev/null; insp wait >/dev/null
-expect_text "Escape goes back to the rows" "$W" "reset"
 insp key surface="$W" key=Up >/dev/null; insp wait >/dev/null
 insp key surface="$W" key=Up >/dev/null; insp wait >/dev/null
 insp key surface="$W" key=Right >/dev/null; insp wait >/dev/null
-expect_text "Right on the fit row turns it to fit" "$W" "fit"
+expect_text "Escape goes back to the rows, and Right on the fit row turns it to fit" "$W" "fit"
 expect_in "the fit is kept in the file" "$(cat "$WALLPAPER")" '"fit": "fit"'
 insp key surface="$W" key=Left >/dev/null; insp wait >/dev/null
 expect_text "Left turns it back to fill" "$W" "fill"

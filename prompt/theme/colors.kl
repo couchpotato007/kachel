@@ -18,9 +18,11 @@ let idle_share = 0.303
 let shadow = #00000042
 
 --- The contrast that a text needs on the ground and on the raised surface (WCAG 2: 4.5), that the dim text and the accent
---- need on the ground (3 and 4.5), and that the line needs on the ground (1.5, a line that shows but does not shout).
+--- need on the ground (4.5, as the notes are small), that the dim text needs on the raised surface of a chosen row, and that
+--- the line needs on the ground (1.5, a line that shows but does not shout).
 let text_contrast = 4.5
-let dim_contrast = 3.0
+let dim_contrast = 4.5
+let dim_raised_contrast = 3.5
 let accent_contrast = 4.5
 let line_contrast = 1.5
 
@@ -54,10 +56,12 @@ end
 --- The tints of a theme that has none: steps from the ground towards the text, the dim text and the line moved away from the
 --- ground where they are too close to it.
 fn derive_tints(ground: Color, text: Color, pole: Color): Tints
+  let raised = mix_at(ground, text, raised_share)
   {
-    raised = mix_at(ground, text, raised_share),
+    raised = raised,
     line = toward(mix_at(ground, text, line_share), pole, fn(c) contrast(c, ground) >= line_contrast end),
-    dim = toward(mix_at(ground, text, dim_share), pole, fn(c) contrast(c, ground) >= dim_contrast end),
+    dim = toward(mix_at(ground, text, dim_share), pole, fn(c) contrast(c, ground) >= dim_contrast
+        and contrast(c, raised) >= dim_raised_contrast end),
     idle = mix_at(ground, text, idle_share),
   }
 end
@@ -96,9 +100,22 @@ test "every theme in both modes reads: text, dim text, accent and line on the gr
     assert(contrast(c.text, c.ground) >= text_contrast)
     assert(contrast(c.text, c.raised) >= text_contrast)
     assert(contrast(c.dim, c.ground) >= dim_contrast)
+    assert(contrast(c.dim, c.raised) >= dim_raised_contrast)
     assert(contrast(c.accent, c.ground) >= accent_contrast)
     assert(contrast(c.ground, c.accent) >= accent_contrast)
     assert(contrast(c.line, c.ground) >= line_contrast)
+  end
+end
+
+test "every accent that the user can choose reads in every theme: on the ground, under the ink of a filled pill, and as a sign on a tile"
+  for t in themes do
+    for a in slots(t.palette) do
+      let c = colors_of(t.palette.background, t.palette.foreground, a, t.tints)
+      assert(contrast(c.accent, c.ground) >= accent_contrast)
+      assert(contrast(c.accent, c.raised) >= 3.0)
+      assert(contrast(c.warn, c.ground) >= accent_contrast)
+      assert(contrast(c.idle, c.ground) >= 1.5)
+    end
   end
 end
 

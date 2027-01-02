@@ -36,7 +36,9 @@ l=$(field_surface)
 insp type surface="$l" text='= 6 * 7' >/dev/null
 insp wait >/dev/null
 insp key surface="$l" key=Return >/dev/null
-insp wait >/dev/null
+# The program runs beside the shell, and its end is not the work that `wait` waits for.
+notice_shown() { insp --json find surface="$l" id=launcher-notice | grep -q launcher-notice; }
+wait_until notice_shown
 expect_node "a failed clipboard command is shown instead of silently closing" "$l" "launcher-notice"
 expect_in "the clipboard failure explains the reason" "$(insp --json find surface="$l" id=launcher-notice)" 'clipboard unavailable'
 

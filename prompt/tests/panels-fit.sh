@@ -19,6 +19,11 @@ expect_num "the slider ends at the inner right edge of the frame" "$(right_of "$
 expect_num "the list ends at the inner right edge of the frame" "$(right_of "$(bounds_of "$s1" control-profiles)")" "$inner"
 expect_in "the text of the control center is in the font of the shell" "$(insp --json tree surface="$s1")" '"font":"Cascadia Mono"'
 
+# The control center hangs at the right edge of the screen: its shape is drawn past the edge, so that it has no line, no
+# corner and no strip of the desktop there, and the edge itself is joined as the bar is.
+shape_right() { insp --json tree surface="$s1" | grep -oE '"x1":[0-9.]+' | head -1 | cut -d: -f2; }
+expect_eq "a panel at the edge of the screen is drawn past it" "$(awk -v x="$(shape_right)" 'BEGIN { print (x > 1920 ? "yes" : "no") }')" "yes"
+
 outside() { texts_outside "$s1" 14; }
 expect_num "the title of the control center is in the middle of the line of its frame" "$(title_off "$s1" control)" "0"
 expect_eq "no text of the control center is outside its frame" "$(outside)" "0"
