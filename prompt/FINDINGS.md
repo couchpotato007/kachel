@@ -1805,6 +1805,7 @@ The styles guide says a line is cut when its box is narrower, and that the box i
 its `max_width` or a `Row`. A `Text` in a `Column` that sits in a `Row` of the face of a panel got no width from the `Column`:
 the text ran on at its full width (991 px in a 308 px card), although it had `shrink = 1` and `min_width = 0px`. It worked
 once the `Column` had `grow = 1`, `shrink = 1`, `min_width = 0px`, and the line had a `Row` of its own around it.
+The clipboard had the same: a line of 10 000 characters measured 7 617 px in `clipboard/rows.kl` and ran under the buttons.
 
     -- as it is
     Column { Text { text = long, min_width = 0px, shrink = 1 } }   -- 991 px in a 308 px card, no ellipsis
