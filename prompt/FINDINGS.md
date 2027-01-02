@@ -4739,3 +4739,142 @@ Kind: missing · Weight: low · Ticket: #385 · Issue: none
 The guide says the power key needs niri's `disable-power-key-handling`, and that without it niri suspends before a bind runs. A
 shell cannot write niri's configuration, so the power key of the page is words: "set by niri". The order allowed this ("say so").
 Not a defect of Kachel; noted so that the user can add the two lines of the guide if they want a choice.
+
+## 420. The network guide sends to files of the repository: `examples/bar`, `tests/golden`, a Rust test and `docs/guides/dbus.md`
+Kind: docs · Weight: medium · Ticket: #384 · Issue: none
+
+The network guide names the sample bar (`examples/bar`) for the page, the fake files `tests/golden/run/network_wireguard` and
+`tests/golden/inspect/bar_vpn_import`, the Rust test `crates/kachel-cli/tests/network_vpn.rs`, and `docs/guides/dbus.md` ("Fakes and
+the real bus") for the service `org.kachel.Nmcli`. A program that is written from the binary cannot open any of them, and the guide
+gives no copy of what they contain. The fake of the network is shown in the guide (a minimal one), but not the fake of a VPN, of a
+hotspot or of a profile with addresses.
+
+    -- as it is
+    "The golden cases are `run/network_hotspot` ... The sample bar has the row ..."
+    -- as it should be
+    The guide gives the minimal fake for each feature it names (a VPN, a hotspot, a profile with addresses), in the guide itself.
+
+## 421. The hotspot's reason stays "the adapter is not read yet" on a computer whose Wi-Fi adapter is read but has no permission to share
+Kind: bug · Weight: medium · Ticket: #384 · Issue: none
+
+With a fake whose Wi-Fi adapter is read (and connected) but whose `GetPermissions` has no `wifi.share.protected`, `hotspot_ability`
+answers `Unable` with "the adapter is not read yet", and it never changes. The reason is false after the adapter has been read, and
+a user reads it as "wait". The guide says "Before the adapter and the permission are read it is `Unable`", so the reason of a read
+permission that is absent should say so.
+
+    -- as it is
+    hotspot_ability("") -> Unable("the adapter is not read yet")   -- adapter read, permission absent
+    -- as it should be
+    hotspot_ability("") -> Unable("this computer may not share its Wi-Fi")  (or the reason of the missing permission)
+
+## 422. A secret field's text is shown by `state.get` once the field has taken Return, though the guide says it is hidden
+Kind: awkward · Weight: medium · Ticket: #384 · Issue: none
+
+The surfaces guide says the text of a secret field is hidden "while a secret field holds it". A `state` that keeps the typed text
+(`hs_password`, the field's `text`) was shown in full by `state.get path=network` after Return, while the field was still in the
+tree at rest (dots). The test that checked "the password is in no state" failed for it. The page now hands the password to the call
+at Return and empties the state there (as the hidden network's join does), so the state holds it only while the field has the keys.
+The guide should say for which moments the state is masked.
+
+    -- as it is
+    state.get shows the raw text after Return, the field at rest still in the tree
+    -- as it should be
+    The guide says: "the state is masked while the field has the keys; after Return it is not" (or the masking follows the field)
+
+## 423. No random source: a hotspot password cannot be suggested
+Kind: missing · Weight: low · Ticket: #384 · Issue: none
+
+The order asks that a suggested password is offered when the password of a hotspot is empty. The std packages of the guides
+(`services`, `std/json`, `std/re`, `std/time`, `std/proc`, `std/fs`) give no random number, and no `std` function of one is found by
+`kachel doc`. Not done: the field shows "8 to 63 characters", and the package refuses a short password in words.
+
+    -- as it should be
+    A `std/random` with a number or a string of a given length, or `std/crypto` with a generator of passwords; the guide names it.
+
+## 424. `std/fs` cannot delete a file: an empty file stands in for a removed one
+Kind: missing · Weight: medium · Ticket: #384 · Issue: none
+
+The addresses of a trial are kept in a file until the trial ends (so that a shell that ends during the countdown gives them back at its
+start). When the trial ends the file is written empty, and "empty" means "none" when it is read. The guide has `fs.read`, `fs.write`,
+`fs.list` and `fs.watch`; there is no delete, so a file without a use stays on the disk.
+
+    -- as it should be
+    fs.remove(path, callback) with Ok(()) or Err(text), as fs.write has.
+
+## 425. A secret field has one node id at rest and another while it is typed
+Kind: docs · Weight: low · Ticket: #384 · Issue: none
+
+At rest a `Field` is a `Text` with the id `<id>-value`; while it has the keys (`editing`) it is a `TextField` with the id `<id>`. A test
+that clicked `<id>-value` a second time, while the field still had the keys, found no node ("no node with the id"). The inspector
+guide and the surfaces guide do not say that the id changes. A `find id=<id>` also finds nothing at rest.
+
+    -- as it should be
+    The surfaces guide, Text fields: "at rest the node is `<id>-value` (a text); while it is edited it is a TextField with the id `<id>`."
+
+## 426. The list of a dropdown is a popup surface, and the guides do not say how to send it keys or clicks
+Kind: docs · Weight: low · Ticket: #384 · Issue: none
+
+A `Choice` opens its list as a `popup-N` surface (the rows are `<id>-list-rows-<i>` on it). A click or a key on the window does nothing
+for the list; the test had to find the `popup-N` in the tree first, as `daynight-page.sh` does. The parts guide names the ids of the
+list, not the surface that the keys go to.
+
+    -- as it should be
+    The dropdown's guide: "the list is a popup: find its surface as `popup-N` in `tree`; its keys and clicks go to that surface."
+
+## 428. Importing an OpenVPN file goes through `nmcli`, not D-Bus
+Kind: missing · Weight: medium · Ticket: #384 · Issue: none
+
+The order says no `nmcli` unless D-Bus cannot do it. `import_vpn` of a `.ovpn` file (and `import_openvpn`) calls the service
+`org.kachel.Nmcli`, which starts `nmcli connection import type openvpn file PATH` in a run that is not headless. NetworkManager's
+D-Bus has `AddConnection` for an OpenVPN connection as for WireGuard, with the values that nmcli reads from the file. Not done here:
+the page's import is tested with a WireGuard file only; an `.ovpn` file is not run in any test.
+
+    -- as it should be
+    An OpenVPN import over `org.freedesktop.NetworkManager.Settings.AddConnection`, with a parser of the file in the package (as the
+    WireGuard import has), so that no process is started.
+
+## 429. The guide names neither the type of the hotspot nor the values of the ability, the band, the profile's method
+Kind: docs · Weight: low · Ticket: #384 · Issue: none
+
+`hotspot()` "is the hotspot" (an `Option`, as the code shows, not said); `hotspot_ability` gives `Able`, `EndsWifi(name)`, or
+`Unable(reason)` in its text only; `hotspot_bands` gives `Any`, `Ghz2`, `Ghz5` with no type name; a profile's `method` is `Automatic`
+or `Manual` in the text of the guide, while the enum of `Method` has `auto` and `manual` in its own text. The types were found by
+compiling the code with `kachel check`.
+
+    -- as it should be
+    The network guide gives the type of each of these (`Option[Hotspot]`, `HotspotAbility`, `Band`), and the names of the `Method` variants.
+
+## 427. `address_from` accepts `999.1.1.1/24`: a host that is not an IPv4 address is only refused once a profile is checked
+Kind: missing · Weight: medium · Ticket: #384 · Issue: none
+
+`nm.address_from` answers `Ok` for an address whose octets are out of range. The refusal comes only from `nm.check_profile`, which needs
+a profile to check, so a text that is wrong by itself (the `network address` call, before any connection is read) is not refused at
+once. The package keeps its own text check in `network/addresses.kl` (`host_ok`) until the package checks the octets.
+
+    -- as it is
+    nm.address_from("999.1.1.1/24") -> Ok(...)
+    -- as it should be
+    nm.address_from("999.1.1.1/24") -> Err("IPv4 address 1: 999.1.1.1 is not an IPv4 address")
+
+## 438. Matching a `nm.Problem` against `nm.Missing` fails with "expected Kind, found Problem"
+Kind: docs · Weight: medium · Ticket: #384 · Issue: none
+
+The variants of a problem (`Missing`, `Canceled`, `Password`...) are the variants of its field `kind`, not of the `Problem` itself.
+`match p` with the pattern `nm.Missing` gives `error[E0301]: expected Kind, found Problem` at the pattern, which points at the wrong
+thing. The code in `network/state.kl` matches `p.kind`; I did not check the guide on this point.
+
+    -- as it should be
+    The network guide says: "A problem has the fields `text` and `kind`; the variants (`Missing`, `Canceled`, ...) are the kinds."
+    The error at the pattern should say: "match the kind: write `p.kind`".
+
+## 439. A call cannot answer after an asynchronous read: `network address` starts the read and answers before the result is known
+Kind: missing · Weight: medium · Ticket: #384 · Issue: none
+
+`calls.offer` takes a function that answers `Result[(), string]` at once. `network address` needs the profile of the connection first
+(an asynchronous `read_profile`), so the call answers `Ok` when the read has started, and a failure of the read (no such connection,
+a rule of NetworkManager) is only noted at the page. A caller of `kachel call` cannot see that failure.
+
+    -- as it is
+    kachel call network address 10.2.2.2/24 10.2.2.1 1.1.1.1  -> exit 0, the NetworkManager rule fault shows later, at the page
+    -- as it should be
+    a call that waits for its asynchronous part, or the guide says that a call answers when it has started.

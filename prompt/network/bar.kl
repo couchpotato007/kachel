@@ -41,5 +41,21 @@ pub component Sign({open = false})
         },
       end
     end,
+    if vpn_active then lock(open) end,
+  }
+end
+
+--- The lock of an active VPN: a ring on a small body, drawn in the ink of the sign. It is at the end of the sign.
+fn lock(open: bool): Element
+  Column {
+    id = "network-vpn", align = Center,
+    Box {
+      width = theme.sizes.lock_arc, height = theme.sizes.lock_arc, radius = theme.sizes.lock_arc,
+      paint = [Border(theme.sizes.frame_line, lit_ink(open))] ~ theme.motions.colour,
+    },
+    Box {
+      width = theme.sizes.lock_w, height = theme.sizes.lock_h, radius = theme.sizes.dot_small_radius,
+      paint = [Fill(lit_ink(open))] ~ theme.motions.colour,
+    },
   }
 end

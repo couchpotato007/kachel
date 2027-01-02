@@ -1,0 +1,135 @@
+--- The hotspot of the network page: the computer shares its Wi-Fi adapter as an access point with a password. The page has the
+--- name, the password and the band; the switch starts the hotspot and stops it. The password is kept only while it is typed, and
+--- is cleared once the hotspot is on. A hotspot that would end the Wi-Fi connection says so in its note, before it is switched on.
+
+import "kachel/network" as nm
+import "std/array"
+
+--- The name that the hotspot is given on the page: "Kachel" until the user types another.
+pub state hs_name: string = "Kachel"
+
+--- The password that the page has typed; "" keeps the password of the saved hotspot.
+pub state hs_password: string = ""
+
+--- Whether the password is shown in clear: the eye of the page.
+pub state hs_shown: bool = false
+
+--- The place of the band that the page has chosen in the bands of the adapter.
+pub state hs_band: int = 0
+
+--- What the first Wi-Fi adapter can do for a hotspot: able, able only if the Wi-Fi network ends, or unable with a reason.
+pub derived hs_ability: nm.HotspotAbility = nm.hotspot_ability(wifi_id)
+
+--- Whether the adapter can have a hotspot at all: the fields are shown only then.
+pub derived hs_can: bool = match hs_ability
+  nm.Unable(_) => false
+  _ => true
+end
+
+--- The bands that the adapter offers for its hotspot.
+pub derived hs_bands: [nm.Band] = nm.hotspot_bands(wifi_id)
+
+--- Whether the hotspot is on or starting: its switch.
+pub derived hs_running: bool = match nm.hotspot()
+  Some(h) => h.on or h.starting
+  None => false
+end
+
+--- The words of a band, as the choice shows them.
+pub fn band_name(b: nm.Band): string
+  match b
+    nm.Any => "any band"
+    nm.Ghz2 => "2.4 GHz"
+    nm.Ghz5 => "5 GHz"
+  end
+end
+
+--- The band that the page has chosen, or any band when the list has none there.
+fn band_now(): nm.Band
+  if hs_band >= 0 and hs_band < len(hs_bands) then hs_bands[hs_band] else nm.Any end
+end
+
+--- The band names in the order of the adapter's bands.
+pub derived hs_band_names: [string] = array.map(hs_bands, fn(b) band_name(b) end)
+
+--- The note of the hotspot's row: a failure or a note of the last press, else what the adapter says.
+pub fn hs_note(): string
+  match noted("hotspot")
+    Some(t) => t
+    None => match hs_ability
+      nm.Able => ""
+      nm.EndsWifi(name) => "ends the connection to {name}"
+      nm.Unable(why) => why
+    end
+  end
+end
+
+--- The switch: starts the hotspot with the name and the password that is typed (none keeps the saved one), or stops it.
+pub fn set_hotspot(on: bool)
+  if on then
+    let pw = hs_password
+    hs_password = ""
+    open_with(pw)
+  else
+    nm.close_hotspot(fn(r) hotspot_done(r) end)
+  end
+end
+
+--- Return in the password's field: the password goes to the hotspot at once, as the join of a hidden network does, and the
+--- state keeps nothing of it. A short password is refused in words, with no call.
+pub fn password_submitted(t: string)
+  hs_password = ""
+  open_with(t)
+end
+
+--- Starts the hotspot with `pw`. A password of the wrong length is refused with no call.
+fn open_with(pw: string)
+  if pw != "" and not long_enough(pw) then
+    note("hotspot", "at least {min_password} characters")
+  else
+    nm.open_hotspot(wifi_id, {name = hs_name, password = pw, band = band_now()}, fn(r) hotspot_done(r) end)
+  end
+end
+
+fn hotspot_done(r: Result[(), nm.Problem])
+  match r
+    Ok(_) => do
+      notes = array.filter(notes, fn(n) n.item != "hotspot" end)
+    end
+    Err(p) => match failure_of(p)
+      Some(f) => note("hotspot", failure_words(f))
+      None => ()
+    end
+  end
+end
+
+--- The eye: shows the password in clear, or hides it.
+pub fn toggle_shown()
+  hs_shown = not hs_shown
+end
+
+--- The band that the choice picked.
+pub fn pick_band(i: int)
+  hs_band = i
+end
+
+--- The name typed in the hotspot's field.
+pub fn hs_name_typed(t: string)
+  hs_name = t
+end
+
+--- The password typed in the hotspot's field.
+pub fn password_typed(t: string)
+  hs_password = t
+end
+
+--- `kachel call network hotspot`: switches the hotspot. A computer that cannot share says why.
+pub fn hotspot_call(): Result[(), string]
+  match hs_ability
+    nm.Unable(why) => Err(why)
+    _ => do
+      set_hotspot(not hs_running)
+      Ok(())
+    end
+  end
+end

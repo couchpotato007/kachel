@@ -77,6 +77,14 @@ pub fn row_named(name: string): Option[Row]
   array.find(rows, fn(r) r.name == name end)
 end
 
+--- Whether the problem is that NetworkManager is missing.
+pub fn wifi_missing(p: nm.Problem): bool
+  match p.kind
+    nm.Missing => true
+    _ => false
+  end
+end
+
 --- The words of a problem of the package, or None when the problem is none to show (a cancel is not shown).
 pub fn failure_of(p: nm.Problem): Option[Failure]
   match p.kind
@@ -311,6 +319,11 @@ pub fn offer_calls()
   calls.offer("network", "toggle", toggle_call)
   calls.offer("network", "open", open_call)
   calls.offer("network", "connect", connect_call)
+  calls.offer("network", "vpn", vpn_call)
+  calls.offer("network", "hotspot", hotspot_call)
+  calls.offer("network", "address", address_call)
+  calls.offer("network", "keep", keep_call)
+  calls.offer("network", "back", back_call)
 end
 
 --- A saved Wi-Fi connection as the page has it: its settings path, whether it connects by itself, and, when the system keeps
