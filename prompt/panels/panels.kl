@@ -1,6 +1,7 @@
 --- The panels of the shell: the control center and the calendar open under their module of the bar, one at a time on
---- the whole shell. This file has the state, the opening and the closing, the table of the panels, and the keys of the
---- open one. A new panel is one entry in `entries`, its content in a file of its own, and its keys in `command`.
+--- the whole shell. This file has the state, the opening and the closing, and the table of the panels. A panel is one
+--- file of this package: its entry (`derived <name>_entry`), its content, its keys and what runs when it opens, so a new
+--- panel adds its file and one line to `entries`. The order of `entries` is the order of the bar from the left.
 
 import "kachel/niri"
 import "parts"
@@ -19,6 +20,27 @@ pub enum Change
   SweepLeft
 end
 
+--- A key of a status line or of `?`: the key, and what it does.
+pub type Key = {keysym: string, does: string}
+
+--- A panel of the table: `name`; `title`, the text at the bottom of its frame; `width` and `height` in logical pixels;
+--- `status`, the keys of its status line; `help`, every key it takes, as `?` shows them; `body`, its content; `command`,
+--- which answers whether it took a key; `on_open`, what runs when it opens; and `lines`, how many lines its content has
+--- before the status line, which rises after them.
+pub type Entry = {
+  name: string, title: string, width: Length, height: Length,
+  status: [Key], help: [Key],
+  body: fn() -> Element, command: fn(parts.Cmd) -> bool, on_open: fn() -> (), lines: int,
+}
+
+--- A line of a panel: its content rises after the lines above it, `n` steps after `wait` (see `theme.rise`).
+pub component Line({n, wait, body})
+  Box {
+    starting = { opacity = 0.0 ~ theme.rise(n, wait), translate_y = theme.sizes.rise_from ~ theme.rise(n, wait) },
+    body,
+  }
+end
+
 --- The panel that is open now, if one is.
 pub state opened: Option[Open] = None
 
@@ -28,50 +50,27 @@ pub state last: string = "control"
 --- How the frame changed last, which picks its motions.
 pub state change: Change = Opening
 
---- Whether `?` shows the keys of the open panel in place of its content.
+--- Whether `?` shows every key of the open panel in place of its content.
 pub state help: bool = false
 
---- A panel of the table: its name, its title (the text at the bottom of its frame), its size in logical pixels, and the
---- keys of its status line, each a record `{keysym, does}`.
-pub type Entry = {name: string, title: string, width: Length, height: Length, keys: [{keysym: string, does: string}]}
+--- The monitors that the bars are on, in the order they came: the one that a call uses when niri reports no focus.
+pub state outputs_seen: [string] = []
 
 --- The panels, in the order of the bar from the left: the control center on the pill before the clock, the calendar on
 --- the clock.
-pub derived entries: [Entry] = [
-  {
-    name = "control", title = "control", width = theme.sizes.control_w, height = theme.sizes.control_h,
-    keys = [
-      {keysym = "Up Down", does = "move"},
-      {keysym = "Enter", does = "press"},
-      {keysym = "Esc", does = "close"},
-    ],
-  },
-  {
-    name = "calendar", title = "calendar", width = theme.sizes.calendar_w, height = theme.sizes.calendar_h,
-    keys = [
-      {keysym = "h l", does = "day"},
-      {keysym = "j k", does = "week"},
-      {keysym = "Esc", does = "close"},
-    ],
-  },
-]
+pub derived entries: [Entry] = [control_entry, calendar_entry]
 
---- The keys that every panel shows in `?`, in front of its own.
-pub let common_keys: [{keysym: string, does: string}] = [
-  {keysym = "?", does = "the keys"},
-]
+--- The place of a panel in `entries`, counted from 0.
+fn index_of(name: string): int
+  match array.index_of(array.map(entries, fn(e) e.name end), name)
+    Some(i) => i
+    None => 0
+  end
+end
 
 --- The panel of a name, or None when there is none.
 pub fn entry_of(name: string): Option[Entry]
   array.find(entries, fn(e) e.name == name end)
-end
-
---- The rank of a panel from the left of the bar: a move to a panel of a higher rank sweeps to the right.
-fn rank(name: string): int
-  match name
-    "control" => 0
-    _ => 1
-  end
 end
 
 --- Whether the panel `name` is the one that is open on `output`.
@@ -90,13 +89,16 @@ end
 --- Opens the panel `name` on `output`. Another panel that is open moves to it, and a panel on another monitor closes.
 pub fn open_on(name: string, output: string)
   change = match opened
-    Some(p) => if p.output == output then (if rank(name) > rank(p.name) then SweepRight else SweepLeft end) else Opening end
+    Some(p) => if p.output == output then (if index_of(name) > index_of(p.name) then SweepRight else SweepLeft end) else Opening end
     None => Opening
   end
   opened = Some({name = name, output = output})
   last = name
   help = false
-  calendar_day = 0
+  match entry_of(name)
+    Some(e) => e.on_open()
+    None => ()
+  end
 end
 
 --- Closes the open panel, if one is open.
@@ -116,10 +118,7 @@ pub fn toggle(name: string, output: string)
   if is_open(name, output) then close() else open_on(name, output) end
 end
 
---- The monitors that the bars are on, in the order they came: the one that a call uses when niri reports no focus.
-pub state outputs_seen: [string] = []
-
---- Notes that a bar is on `name`.
+--- Notes that a bar is on the monitor `name`.
 pub fn register(name: string)
   if not array.contains(outputs_seen, name) then
     outputs_seen = array.concat(outputs_seen, [name])
@@ -148,43 +147,44 @@ pub fn toggle_focused(name: string): Result[(), string]
   end
 end
 
---- The content of a panel.
+--- The content of the open panel `name`, or nothing when there is no such panel.
 pub fn body(name: string): Element
-  match name
-    "control" => Control {}
-    "calendar" => Calendar {}
-    _ => Box {}
+  match entry_of(name)
+    Some(e) => e.body()
+    None => Box {}
   end
 end
 
---- The keys of the status line of a panel: its own, the short ones.
-pub fn status_of(name: string): [{keysym: string, does: string}]
+--- The keys of the status line of a panel, with `?` at its end, which shows the rest.
+pub fn status_of(name: string): [Key]
   match entry_of(name)
-    Some(e) => e.keys
+    Some(e) => array.concat(e.status, [{keysym = "?", does = "keys"}])
     None => []
   end
 end
 
---- The keys of the open panel that it does not take itself, in the order of `?`.
-pub fn keys_of(name: string): [{keysym: string, does: string}]
+--- Every key of a panel, as `?` shows them.
+pub fn keys_of(name: string): [Key]
   match entry_of(name)
-    Some(e) => array.concat(e.keys, common_keys)
-    None => common_keys
+    Some(e) => e.help
+    None => []
   end
 end
 
---- The motion of a delayed line: the n-th line of a panel waits n steps, so the lines rise one after another.
-pub fn rise(n: int): Motion
-  Delay(ms(n * int(float(theme.motions.line_step))), theme.motions.panel_fade)
+--- The time before the lines of new content rise: a change waits for the old content to leave, an opening does not.
+pub fn enter_wait(): int
+  match change
+    Opening => 0
+    _ => int(float(theme.fade_time))
+  end
 end
 
 --- The command of a key for the open panel: its own, or nothing when no panel is open.
 pub fn command(c: parts.Cmd): bool
   match opened
-    Some(p) => match p.name
-      "control" => control_command(c)
-      "calendar" => calendar_command(c)
-      _ => false
+    Some(p) => match entry_of(p.name)
+      Some(e) => e.command(c)
+      None => false
     end
     None => false
   end
@@ -207,10 +207,16 @@ pub fn press(name: string, text: string): bool
 end
 
 test "a panel is found by its name, and an unknown name is none"
-  assert(entry_of("calendar") != None)
-  assert(entry_of("nothing") == None)
+  match entry_of("calendar")
+    Some(e) => assert(e.name == "calendar")
+    None => panic("the calendar is in the table")
+  end
+  match entry_of("nothing")
+    Some(_) => panic("there is no panel of that name")
+    None => ()
+  end
 end
 
-test "a move to a panel on the right sweeps to the right, and back to the left"
-  assert(rank("control") < rank("calendar"))
+test "the panels are in the order of the bar from the left"
+  assert(index_of("control") < index_of("calendar"))
 end

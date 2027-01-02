@@ -108,7 +108,7 @@ pub component Gallery()
           heading("list: Up, Down, Home and End choose a row; a click chooses too"),
           Row {
             gap = theme.sizes.section_gap,
-            parts.List { id = "list", items = rows, chosen, on_choose = fn(i) chosen = i end },
+            parts.List { id = "list", items = rows, chosen, focus = chosen, on_choose = fn(i) chosen = i end },
             Text { id = "readout-chosen", text = "chosen {chosen}" },
           },
           heading("row: a chosen row and a row that is not"),
@@ -174,7 +174,7 @@ pub component Gallery()
             },
           end,
           Text { id = "readout-search", text = "search {query}" },
-          parts.List { id = "search-list", items = matching(query), chosen = -1, on_choose = fn(i)() end },
+          parts.List { id = "search-list", items = matching(query), chosen = -1, focus = -1, on_choose = fn(i)() end },
           heading("the same slider at its ends, for the sample"),
           Row {
             gap = theme.sizes.section_gap,

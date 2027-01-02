@@ -1,5 +1,6 @@
 --- The calendar: the month as a grid, with today marked and a cursor on one day. The arrows and `hjkl` move the cursor
---- by a day and by a week, Enter goes back to today, and a click on a day moves the cursor there.
+--- by a day and by a week, Enter goes back to today, and a click on a day moves the cursor there. Its lines rise one
+--- after another: the title 1, the days of the week 2, and the six weeks 3 to 8; the status line comes after them.
 
 import "parts"
 import "std/math"
@@ -92,37 +93,40 @@ fn title_of(t: Time): string
   "{month_names[month - 1]} {year}"
 end
 
+--- The width of a day: the width of the content, which is the panel less its padding, over the seven days of a week.
+fn day_w(): float
+  (float(theme.sizes.calendar_w) - 2.0 * float(theme.sizes.frame_pad)) / 7.0
+end
+
 --- The content of the calendar: its title, its days of the week, and its grid with the cursor and today.
 pub component Calendar()
+  let wait = enter_wait()
   Column {
-    width = px(float(theme.sizes.calendar_w) - 2.0 * float(theme.sizes.frame_pad)),
+    width = px(7.0 * day_w()),
     gap = theme.sizes.frame_gap,
-    Text {
-      id = "calendar-title", text = title_of(time.now(theme.calendar_tick)), weight = theme.title_weight,
-      color = theme.colors.text, starting = { opacity = 0.0 ~ rise(1) },
-    },
-    Row {
-      starting = { opacity = 0.0 ~ rise(2) },
+    Line { n = 1, wait = wait, body = Text {
+      id = "calendar-title", text = title_of(time.now(theme.calendar_tick)), weight = theme.title_weight, color = theme.colors.text,
+    } },
+    Line { n = 2, wait = wait, body = Row {
       for i in range(0, 7) key i do
         Box {
-          width = theme.sizes.cal_cell, justify = Center, align = Center,
+          width = px(day_w()), justify = Center, align = Center,
           Text { text = day_names[i], size = theme.sizes.note_size, color = theme.colors.dim },
         },
       end,
-    },
+    } },
     Box {
       id = "calendar-grid",
-      width = px(7.0 * float(theme.sizes.cal_cell)),
+      width = px(7.0 * day_w()),
       height = px(6.0 * float(theme.sizes.cal_row)),
-      starting = { opacity = 0.0 ~ rise(3) },
-      grid_cursor(time.now(theme.calendar_tick)),
       for r in range(0, 6) key r do
-        Row {
+        Line { n = 3 + r, wait = wait, body = Row {
           for c in range(0, 7) key c do
             grid_cell(time.now(theme.calendar_tick), r, c),
           end,
-        },
+        } },
       end,
+      grid_cursor(),
     },
   }
 end
@@ -139,7 +143,7 @@ fn grid_cell(t: Time, r: int, c: int): Element
   let day = day_at(t, r, c)
   let (year, month, today) = date_of(t)
   Box {
-    width = theme.sizes.cal_cell,
+    width = px(day_w()),
     height = theme.sizes.cal_row,
     justify = Center,
     align = Center,
@@ -153,21 +157,65 @@ fn grid_cell(t: Time, r: int, c: int): Element
   }
 end
 
---- The cursor: a ring round the day it is on, which glides to the next day.
-fn grid_cursor(t: Time): Element
-  let (year, month, today) = date_of(t)
-  let at = cursor_of(t)
-  let (row, col) = cell_of(year, month, at)
+--- The cursor: a ring round the day it is on, which glides to the next day. It is drawn over the days, and on today it is
+--- in the ground, so that it shows on the accent of today too.
+--- The row and the column of the cursor in the grid. They are functions, not lets: a `let` of the state is read once when its
+--- component is made, and the cursor must follow the keys.
+fn cursor_row(): int
+  let (row, col) = cursor_cell()
+  row
+end
+
+fn cursor_col(): int
+  let (row, col) = cursor_cell()
+  col
+end
+
+fn cursor_cell(): (int, int)
+  let (year, month, today) = date_of(time.now(theme.calendar_tick))
+  cell_of(year, month, cursor_of(time.now(theme.calendar_tick)))
+end
+
+--- Whether the cursor is on today.
+fn on_today(): bool
+  let (year, month, today) = date_of(time.now(theme.calendar_tick))
+  cursor_of(time.now(theme.calendar_tick)) == today
+end
+
+fn grid_cursor(): Element
   Box {
+    id = "calendar-cursor",
     place = TopLeft,
-    width = theme.sizes.cal_cell,
+    width = px(day_w()),
     height = theme.sizes.cal_row,
     radius = theme.sizes.pill_radius,
-    translate_x = px(float(col) * float(theme.sizes.cal_cell)) ~ theme.motions.cursor,
-    translate_y = px(float(row) * float(theme.sizes.cal_row)) ~ theme.motions.cursor,
-    paint = [Border(theme.sizes.focus_line, theme.colors.text)],
+    translate_x = px(float(cursor_col()) * day_w()) ~ theme.motions.cursor,
+    translate_y = px(float(cursor_row()) * float(theme.sizes.cal_row)) ~ theme.motions.cursor,
+    paint = [Border(theme.sizes.focus_line, if on_today() then theme.colors.ground else theme.colors.text end)] ~ theme.motions.colour,
   }
 end
+
+--- The entry of the calendar in the table of the panels. It opens on today.
+pub derived calendar_entry: Entry = {
+  name = "calendar", title = "calendar", width = theme.sizes.calendar_w, height = theme.sizes.calendar_h,
+  status = [
+    {keysym = "h l", does = "day"},
+    {keysym = "j k", does = "week"},
+    {keysym = "Esc", does = "close"},
+  ],
+  help = [
+    {keysym = "Left Right", does = "the day, also h l"},
+    {keysym = "Up Down", does = "the week, also j k"},
+    {keysym = "Home End", does = "the first and the last day of the month"},
+    {keysym = "Enter Space", does = "back to today"},
+    {keysym = "Esc", does = "close"},
+    {keysym = "?", does = "every key"},
+  ],
+  body = fn() Calendar {} end,
+  command = calendar_command,
+  on_open = fn() calendar_day = 0 end,
+  lines = 8,
+}
 
 test "the months have their days, and February has 29 in a leap year"
   assert(days_in(2027, 1) == 31)

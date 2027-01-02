@@ -423,6 +423,114 @@ a shell without niri, nor a way to ask which output the calling shell is on.
     a source of the outputs of `shell.each_output` (the names it reported), and the guide of `calls` names the monitor a call
     should use without niri
 
+## 37. A program cannot read the place or the size of an element, so a panel that hangs from a module needs the widths of the modules
+Kind: missing · Weight: high · Ticket: #361 · Issue: none
+
+A panel opens under its module of the bar, so its place depends on the widths of the modules to its right. The bounds of the tree
+are for the inspector only; no function, `on_layout` or prop gives a component its own box or the box of another element. The
+ticket that adds modules would have to change the widths in two places. The widths are now one table, `modules` in `bar/modules.kl`,
+and `centre_of` reads it; the panels get the centre as a function prop. Nothing else in the shell knows a width of a module.
+
+    -- as it is
+    bar/modules.kl: modules = [{name = "calendar", width = clock_w}, {name = "control", width = module_w}]
+    -- as it should be
+    an element that reports its box, e.g. `on_bounds = fn(b) ... end`, or the guide says that a popup anchored to the element
+    is placed under it without the program computing a place
+
+## 38. A `let` of state in a component is read once, so a cursor that reads the state in a `let` does not move, and no diagnostic says so
+Kind: awkward · Weight: high · Ticket: #361 · Issue: none
+
+The calendar cursor bound its row and its column with `let (row, col) = cell_of(..., cursor_of(t))` in the function that builds it.
+The keys changed the state, the day moved in the state, and the ring stayed on today: nothing in the tree or the check says why.
+The guide says it ("Still made once: ... a plain `let` of a prop or of state"), in "What follows its state", far from the
+examples of the tree. The fix is a function call in each prop (`translate_x = px(float(cursor_col()) * day_w()) ~ ...`), which
+follows the state.
+
+    -- as it is
+    fn grid_cursor(t: Time): Element
+      let (row, col) = cell_of(year, month, cursor_of(t))   -- read once
+      Box { translate_x = px(float(col) * day_w()) ~ theme.motions.cursor, ... }
+    -- as it should be
+    a warning (W-code) for a `let` in a component that reads state, naming the prop to write instead, or the `let` is made
+    again when the state changes
+
+## 39. A panel does not take the font of the tree it is written in, and no guide says whether it does
+Kind: docs · Weight: medium · Ticket: #361 · Issue: none
+
+The stage and the floating surface are panels, so the text of the control center came in the bundled font, while the bar
+(`theme.face`, a `Row` with `font = "Cascadia Mono"`) shows its text in Cascadia Mono. The styles guide says that `font` is
+inherited "until one sets its own", and the surfaces guide says that a panel is a surface of its own; neither says whether the
+inheritance crosses a surface. The fix is `theme.face` at the root of each panel (`panels/stage.kl`, `parts/floating.kl`), which
+the tree shows as `"font":"Cascadia Mono"` on each text.
+
+    -- as it is
+    (surfaces guide, "Panels") a panel is "a surface of its own"; (styles guide) font "passes on to its children"
+    -- as it should be
+    one sentence in the panels section: "A panel's text does not inherit font, size or color of the tree it is written in; set them at its root"
+
+## 40. A text wider than its row is cut at the edge of its clip with no ellipsis and no warning
+Kind: awkward · Weight: medium · Ticket: #361 · Issue: none
+
+The status line of the control center has four keys; at the default gaps its last item ("? keys") is a few pixels wider than the
+312 px of the content. The text is cut where the clip of the content is, with no "…" and no diagnostic, so the "s" of "keys" is not shown.
+The styles guide says that a line wider than its own box is cut "and ends in '…'"; the cut here is at the clip of a parent, which
+the guide does not mention. The fix was a smaller gap (`status_gap`) and a wider calendar, found by looking at the picture.
+
+    -- as it is
+    Row { gap = 16px, ... 4 items } in a 312 px Scroll -> "? ke" cut, no "…", no W-code
+    -- as it should be
+    W-code or "…" at the clip, or the guide says a text in a clipped parent is cut without "…"
+
+## 41. A box has no clip, so a `Scroll` with its bar hidden is the only way to cut content to a frame that moves
+Kind: missing · Weight: medium · Ticket: #361 · Issue: none
+
+A frame that grows while its content keeps its final layout needs its content cut at the frame's edge. The nodes have no `clip`
+or `overflow` prop (the styles guide names none), so the content is put in a `Scroll` with `bar_width = 0px`. That works, but a
+`Scroll` still takes the wheel when its content is longer than its box, and its name says a scrolling list. A `Box` with `clip =
+true` (or the guide saying that a `Box` with `paint` and children does not cut them) would say what is meant.
+
+    -- as it is
+    Scroll { width = span ~ motion, height = h ~ motion, bar_width = 0px, for n in shown key n do ... end }
+    -- as it should be
+    Box { clip = true, width = ..., height = ..., ... }, or the guide says which element cuts its children and which does not
+
+## 42. A panel's height is a number the program cannot measure from its content, so it is kept in the table and checked by a test
+Kind: missing · Weight: medium · Ticket: #361 · Issue: none
+
+A panel with no `height` is as large as its content, but its frame has to move from 0 to its height, so the program needs the
+height as a number. It cannot read the height of its content (see 37), so the table holds it: 267 px for the control center and
+262 px for the calendar, with the status line and one padding under it. `panels-fit.sh` checks the padding of 14 px between the
+status line and the frame, so a change of the content shows as a failing test and not as an empty strip.
+
+    -- as it is
+    control_h = 267px, calendar_h = 262px   -- measured from the tree, set by hand
+    -- as it should be
+    a frame that animates to the height its content has (a measured size, or `height = content` while it moves)
+
+## 43. `insp wait` does not refresh a glide that moves only the paint, so a key's glide is read from a `record`
+Kind: awkward · Weight: low · Ticket: #361 · Issue: none
+
+A `translate_x` that changes with a key is not in the layout, and after `insp key` and `insp wait` the tree still gives the `painted`
+box of before the key. The same key recorded with `record do=key` shows the glide in its course. The inspector guide says that
+`painted` is given "where it differs from the layout"; it does not say that the tree is stale after a key until a frame is drawn.
+
+    -- as it is
+    insp key key=l; insp wait; insp tree   -- painted x of the cursor is the one before the key
+    -- as it should be
+    `wait` draws the frames it waits for, or the guide says that a tree after a key is read from a `record`
+
+## 44. The frames of a `record` are not spread evenly, although the guide says they are
+Kind: docs · Weight: low · Ticket: #361 · Issue: none
+
+`record ... frames=25 for=400ms` gives frames at 0, 16, 32, ... 160, 176, 208, 224, ... (the gap from 176 to 208 is 32 ms, between
+two steps of 16). The inspector guide says "the frames of the motion spread evenly over it". A test that reads the value at 50 ms
+takes the frame at 48 ms, which it does not have to be; the tests use the frame at a known time from the JSON `frames` list.
+
+    -- as it is
+    frames: [0,16,32,48,64,80,96,112,128,144,160,176,208,224,240,256,...]
+    -- as it should be
+    evenly spread frames (as the guide says), or the guide says that the frames are at the times of the motion's own steps
+
 ## 50. A child that its container stretches on one axis cannot fill the other, so a panel laid over a bar shrinks the bar
 Kind: awkward · Weight: high · Ticket: #373 · Issue: none
 

@@ -8,10 +8,11 @@ import "theme"
 --- `id` names the row for `find`; its name and note get `{id}-name` and `{id}-note`.
 --- `name` and `note` are the texts; the name is in the text colour, the note dim.
 --- `chosen` marks the row with the accent dot; `on_click` runs when the row is pressed.
---- `focusable` is false for a row of a list, which the list's own focus takes.
-pub component RowItem({id, name, note, chosen = false, on_click, focusable = true})
+--- `focusable` is false for a row of a list, which the list's own focus takes. `line` and `wait` time its rise (`theme.rise`).
+pub component RowItem({id, name, note, chosen = false, on_click, focusable = true, line = 0, wait = 0})
   Row {
     id = id,
+    starting = { opacity = 0.0 ~ theme.rise(line, wait), translate_y = theme.sizes.rise_from ~ theme.rise(line, wait) },
     height = theme.sizes.row,
     align = Center,
     gap = theme.sizes.row_gap,
@@ -57,20 +58,19 @@ fn pick(i: int, on_choose: fn(int) -> ()): bool
   true
 end
 
---- The list of `items`, each a record `{id, name, note}`, with the row `chosen` (an index, -1 for none) marked by the
---- cursor. `on_choose(i)` is called with the index of the row that a click or an arrow key picks.
---- `id` names the list for `find`; its cursor gets `{id}-cursor`, and each row `{id}-{i}`.
---- `items` is a list of records `{id, name, note}`; `chosen` is the index of the chosen row, -1 for none. `current` draws
---- the ring of the focus on the cursor when the caller keeps the focus itself (a panel does). `managed` leaves the keys to the
---- caller: the list passes them on.
-pub component List({id, items, chosen, on_choose, current = false, managed = false})
+--- The list of `items`, each a record `{id, name, note}`. Two marks: the pill is the cursor, and it glides to the row `focus`
+--- (-1 for none, and then the pill stays on the first row while it fades out); the dot is on the row `chosen` (-1 for none). `on_choose(i)` is called with the index of the row that a
+--- click or an arrow key picks. `id` names the list for `find`; its cursor gets `{id}-cursor`, and each row `{id}-{i}`.
+--- `managed` leaves the keys to the caller, who moves `focus`: the list passes them on. `line` is the line of its first row,
+--- and `wait` the time before the first one rises (the rows come one line apart, see `theme.rise`).
+pub component List({id, items, chosen, focus, on_choose, managed = false, width = theme.sizes.list_width, line = 0, wait = 0})
   Box {
     id = id,
     focusable = true,
-    width = theme.sizes.list_width,
+    width = width,
     on_key = fn(k)
       if managed then false else
-        match next_choice(k.name, chosen, len(items))
+        match next_choice(k.name, focus, len(items))
           Some(i) => pick(i, on_choose)
           None => false
         end
@@ -79,19 +79,15 @@ pub component List({id, items, chosen, on_choose, current = false, managed = fal
     Box {
       id = "{id}-cursor",
       place = TopLeft,
-      width = theme.sizes.list_width,
+      width = width,
       height = px(float(theme.sizes.row) - 2.0 * float(theme.sizes.cursor_inset)),
       radius = theme.sizes.row_radius,
-      translate_y = px(float(theme.sizes.row) * float(chosen) + float(theme.sizes.cursor_inset)) ~ theme.motions.cursor,
-      opacity = if chosen < 0 then 0.0 else 1.0 end ~ theme.motions.colour,
-      paint = (if current then
-        [Fill(theme.colors.raised), Border(theme.sizes.focus_line, theme.colors.accent)]
-      else
-        [Fill(theme.colors.raised)]
-      end) ~ theme.motions.colour,
+      translate_y = px(float(theme.sizes.row) * float(max(focus, 0)) + float(theme.sizes.cursor_inset)) ~ theme.motions.cursor,
+      opacity = if focus < 0 then 0.0 else 1.0 end ~ theme.motions.colour,
+      paint = [Fill(theme.colors.raised)] ~ theme.motions.colour,
     },
     Column {
-      width = theme.sizes.list_width,
+      width = width,
       align = Stretch,
       for i in range(0, len(items)) key i do
         RowItem {
@@ -101,6 +97,8 @@ pub component List({id, items, chosen, on_choose, current = false, managed = fal
           note = items[i].note,
           chosen = chosen == i,
           on_click = fn() on_choose(i) end,
+          line = line + i,
+          wait = wait,
         },
       end,
     },

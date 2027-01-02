@@ -5,9 +5,9 @@ source "$(dirname "$0")/lib.sh"
 
 start_shell "$ROOT" --fake niri="$FAKES/niri-keys.json" --fake time="$FAKES/clock.json" --fake keyboard="$FAKES/keyboard.json"
 
-card_surface() { insp tree | grep -o 'surface panel-[0-9]*' | head -1 | sed 's/surface //'; }
+card_surface() { card_of DP-1; }
 
-expect_not_in "nothing shows at the start: the light and the layout are what they are" "$(insp tree)" "surface panel"
+expect_eq "nothing shows at the start: the light and the layout are what they are" "$(card_of DP-1)" ""
 
 insp clock.advance by=1000 >/dev/null  # the fake turns Caps Lock on at 1000 ms
 expect_text "Caps Lock on shows on" "$(card_surface)" "on"

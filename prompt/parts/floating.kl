@@ -29,6 +29,6 @@ pub component Floating({id, title, spot = Centre, keyboard = OnDemand, on_dismis
       translate_y = -theme.sizes.float_from ~ theme.motions.float_in,
     },
     exiting = { opacity = 0.0 ~ theme.motions.float_out },
-    Frame { title = title, body = body },
+    theme.face(Frame { title = title, body = body }),
   }
 end

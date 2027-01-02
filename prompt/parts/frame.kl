@@ -8,9 +8,11 @@ import "theme"
 --- The title of a frame: its text stands in a gap of the frame's edge line, at the top left or the bottom left. The gap is
 --- the line's own height, painted in the ground, so the line is left out behind the text and nothing is painted outside
 --- the frame. The text is centred on the line. `title` is the text, and `edge` is `Top` or `Bottom`.
-pub component Title({title, edge = Top})
+pub component Title({title, edge = Top, wait = 0})
   Row {
     place = if edge == Top then TopLeft else BottomLeft end,
+    starting = { opacity = 0.0 ~ theme.rise(0, wait) },
+    exiting = { opacity = 0.0 ~ theme.motions.panel_fade },
     x = theme.sizes.title_inset,
     y = if edge == Top then -theme.sizes.frame_pad else theme.sizes.frame_pad end,
     height = theme.sizes.frame_line,

@@ -5,11 +5,11 @@ import "theme"
 
 --- `id` names the tile for `find`; `name` is its title, `state_text` its state in words (such as "on"), and `on` says
 --- whether it is on. `on_click` is run by a press, Enter or Space; the caller changes `on` there. `current` draws the
---- ring of the focus when the caller keeps the focus itself (a panel does).
-pub component Tile({id, name, state_text, on, on_click, current = false})
+--- ring of the focus when the caller keeps the focus itself (a panel does). `width` is the width of the tile.
+pub component Tile({id, name, state_text, on, on_click, current = false, width = theme.sizes.tile_width})
   Column {
     id = id,
-    width = theme.sizes.tile_width,
+    width = width,
     height = theme.sizes.tile_height,
     padding = theme.sizes.tile_pad,
     radius = theme.sizes.tile_radius,
