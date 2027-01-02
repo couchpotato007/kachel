@@ -1,0 +1,329 @@
+{
+ "services": {
+  "org.freedesktop.UPower": {
+   "bus": "system",
+   "objects": {
+    "/org/freedesktop/UPower": {
+     "org.freedesktop.UPower": {
+      "properties": {
+       "OnBattery": {
+        "Bool": true
+       },
+       "DaemonVersion": {
+        "Str": "1.2"
+       }
+      },
+      "methods": {
+       "EnumerateDevices": {
+        "answer": [
+         {
+          "Array": [
+           "o",
+           [
+            {
+             "Path": "/org/freedesktop/UPower/devices/battery_BAT0"
+            },
+            {
+             "Path": "/org/freedesktop/UPower/devices/mouse_hid"
+            }
+           ]
+          ]
+         }
+        ]
+       }
+      }
+     }
+    },
+    "/org/freedesktop/UPower/devices/DisplayDevice": {
+     "org.freedesktop.UPower.Device": {
+      "properties": {
+       "IsPresent": {
+        "Bool": true
+       },
+       "Percentage": {
+        "Double": 64.0
+       },
+       "State": {
+        "UInt32": 2
+       },
+       "TimeToFull": {
+        "Int64": 0
+       },
+       "TimeToEmpty": {
+        "Int64": 11400
+       }
+      }
+     }
+    },
+    "/org/freedesktop/UPower/devices/battery_BAT0": {
+     "org.freedesktop.UPower.Device": {
+      "properties": {
+       "Model": {
+        "Str": "Laptop battery"
+       },
+       "NativePath": {
+        "Str": "BAT0"
+       },
+       "Type": {
+        "UInt32": 2
+       },
+       "PowerSupply": {
+        "Bool": true
+       },
+       "IsPresent": {
+        "Bool": true
+       },
+       "Percentage": {
+        "Double": 64.0
+       },
+       "State": {
+        "UInt32": 2
+       },
+       "TimeToEmpty": {
+        "Int64": 11400
+       },
+       "TimeToFull": {
+        "Int64": 0
+       },
+       "Capacity": {
+        "Double": 92.0
+       },
+       "ChargeCycles": {
+        "Int32": 312
+       },
+       "EnergyRate": {
+        "Double": 7.4
+       },
+       "ChargeThresholdSupported": {
+        "Bool": true
+       },
+       "ChargeThresholdEnabled": {
+        "Bool": false
+       },
+       "ChargeStartThreshold": {
+        "UInt32": 40
+       },
+       "ChargeEndThreshold": {
+        "UInt32": 80
+       }
+      },
+      "methods": {
+       "EnableChargeThreshold": {
+        "answer": []
+       }
+      }
+     }
+    },
+    "/org/freedesktop/UPower/devices/mouse_hid": {
+     "org.freedesktop.UPower.Device": {
+      "properties": {
+       "Model": {
+        "Str": "Wireless mouse"
+       },
+       "NativePath": {
+        "Str": "hid-mouse"
+       },
+       "Type": {
+        "UInt32": 5
+       },
+       "PowerSupply": {
+        "Bool": false
+       },
+       "IsPresent": {
+        "Bool": true
+       },
+       "Percentage": {
+        "Double": 62.0
+       },
+       "State": {
+        "UInt32": 0
+       }
+      }
+     }
+    }
+   }
+  },
+  "org.freedesktop.UPower.PowerProfiles": {
+   "bus": "system",
+   "objects": {
+    "/org/freedesktop/UPower/PowerProfiles": {
+     "org.freedesktop.UPower.PowerProfiles": {
+      "properties": {
+       "ActiveProfile": {
+        "Str": "balanced"
+       },
+       "Profiles": {
+        "Array": [
+         "a{sv}",
+         [
+          {
+           "Dict": [
+            "s",
+            "v",
+            [
+             [
+              {
+               "Str": "Profile"
+              },
+              {
+               "Variant": {
+                "Str": "power-saver"
+               }
+              }
+             ]
+            ]
+           ]
+          },
+          {
+           "Dict": [
+            "s",
+            "v",
+            [
+             [
+              {
+               "Str": "Profile"
+              },
+              {
+               "Variant": {
+                "Str": "balanced"
+               }
+              }
+             ]
+            ]
+           ]
+          },
+          {
+           "Dict": [
+            "s",
+            "v",
+            [
+             [
+              {
+               "Str": "Profile"
+              },
+              {
+               "Variant": {
+                "Str": "performance"
+               }
+              }
+             ]
+            ]
+           ]
+          }
+         ]
+        ]
+       }
+      }
+     },
+     "org.freedesktop.DBus.Properties": {
+      "methods": {
+       "Set": {
+        "answer": []
+       }
+      }
+     }
+    }
+   }
+  },
+  "org.freedesktop.login1": {
+   "bus": "system",
+   "objects": {
+    "/org/freedesktop/login1": {
+     "org.freedesktop.login1.Manager": {
+      "properties": {
+       "LidClosed": {
+        "Bool": false
+       }
+      },
+      "methods": {
+       "CanSuspend": {
+        "answer": [
+         {
+          "Str": "yes"
+         }
+        ]
+       },
+       "CanHibernate": {
+        "answer": [
+         {
+          "Str": "no"
+         }
+        ]
+       },
+       "CanPowerOff": {
+        "answer": [
+         {
+          "Str": "yes"
+         }
+        ]
+       },
+       "Suspend": {
+        "answer": []
+       },
+       "Hibernate": {
+        "answer": []
+       },
+       "PowerOff": {
+        "answer": []
+       },
+       "Inhibit": {
+        "answer": [
+         {
+          "Fd": 9
+         }
+        ]
+       },
+       "ListInhibitors": {
+        "answer": [
+         {
+          "Array": [
+           "(ssssuu)",
+           [
+            {
+             "Struct": [
+              {
+               "Str": "idle"
+              },
+              {
+               "Str": "Firefox"
+              },
+              {
+               "Str": "playing a video"
+              },
+              {
+               "Str": "block"
+              },
+              {
+               "UInt32": 1000
+              },
+              {
+               "UInt32": 4242
+              }
+             ]
+            }
+           ]
+          ]
+         }
+        ]
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ "events": [
+  {
+   "after_ms": 300,
+   "set": {
+    "service": "org.freedesktop.login1",
+    "path": "/org/freedesktop/login1",
+    "interface": "org.freedesktop.login1.Manager",
+    "name": "LidClosed",
+    "value": {
+     "Bool": true
+    }
+   }
+  }
+ ]
+}

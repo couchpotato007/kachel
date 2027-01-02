@@ -4344,3 +4344,96 @@ A trust switch on the Bluetooth page sends `Set Trusted` and the fake answers wi
     the fake refuses `Set` of `Trusted`; a test that changes the devices of a fake edits two places
     -- as it should be
     the fake has a success for the property writes, and a fake's objects are made from one table
+
+## 430. A Duration has no number to read: its units are ms and s only, and its division gives a Duration of the count
+Kind: missing · Weight: medium · Ticket: #385 · Issue: none
+
+The battery's time left is a `Duration`, and the page says it in minutes and hours. `kachel doc language` and the power guide do not say
+how to get a count out of a Duration. The units are px, ms and s (the error names them); `min` and `h` are E0109. `float(d)`, `int(d)`,
+`d * 2` and `d / 2` are E0301. `d / 60s` is accepted, but its type is a Duration, and its text is the count: 5400s / 60s shows as `90ms`.
+The page reads the count from that text (`energy/rules.kl`, `count_of`), which is a workaround and not a reading of a number.
+
+    -- as it is
+    let r: float = d / 60s          -- E0301: expected float, found Duration
+    print(show(d / 60s))            -- "90ms": the count, as a text
+    -- as it should be
+    let minutes: int = int(d / 60s) -- or a `Duration` to `float` in seconds, documented with the units
+
+## 431. The first value of a source is not reported to `on_change`, and the guide does not say how a program learns it
+Kind: docs · Weight: low · Ticket: #385 · Issue: none
+
+The power guide says "Only a change from open to closed is a closing" and that `shell.on_change` runs its handler "on each change,
+not for the value at the start". It does not say how a program knows the value at the start. A program that acts on a closing
+(the lid) wrote `lid_open = false` at its start, so a lid that was open was never seen as open: the closing did nothing, and the
+test showed it. The value had to be read at `start` and kept as the last seen value (`energy/energy.kl`, `lid_seen`).
+
+    -- as it is
+    shell.on_change(power.lid_closed, fn(closed) lid_changed(closed) end)  -- the start value is not passed
+    -- as it should be
+    The guide says: read the value at the start of the program (`power.lid_closed()`), because `on_change` does not report it.
+
+## 432. `watch_blockers` is one switch for all its users, so one user that turns it off empties the list for the others
+Kind: awkward · Weight: medium · Ticket: #385 · Issue: none
+
+`watch_blockers(false)` empties the list of the blockers. Two users want it: the idle stages (they dim, lock and suspend while a
+program keeps the machine awake) and the power page (it shows the blockers while it is open). Each turning the watch off would empty
+the list of the other. Worked around: one owner (`energy.start`) turns the watch on while the page is open or `idle.watch_wanted()`
+says the stages need it, and `idle` no longer calls `watch_blockers` itself. The guide should say that the watch has one owner, or
+count its users.
+
+    -- as it is
+    idle:        shell.on_change(watch_wanted, fn(on) power.watch_blockers(on) end)
+    power page:  shell.on_change(page_open, fn(on) power.watch_blockers(on) end)   -- turns idle's list off
+    -- as it should be
+    power.watch_blockers(who: string, on: bool)   -- or a counted watch: on while any user wants it
+
+## 433. A charge limit can only be switched on or off: a threshold cannot be chosen
+Kind: missing · Weight: medium · Ticket: #385 · Issue: none
+
+`set_limit(id, on, callback)` switches UPower's limit on or off; the thresholds are those the battery has (`start` and `stop` of
+`Limit`). The order asks the limit as a level, or as a choice where the hardware knows only some values. Neither can be set: the row
+is a switch, and the note shows the stop threshold in words ("up to 80 %"). The check of the page is met (the limit is set where
+there is one), the choice of the threshold is not, and it is not done here.
+
+    -- as it is
+    power.set_limit(id, on, cb)          -- on or off only
+    -- as it should be
+    power.set_limit(id, start, stop, cb) -- the thresholds that UPower's `EnableChargeThreshold`-style interface takes, with the range of the hardware
+
+## 434. The fake log does not record a `set` event of a property
+Kind: tooling · Weight: low · Ticket: #385 · Issue: none
+
+A fake file's `set` event changes a property and announces it, but `--fake-log` writes only the calls of the shell. A test cannot show
+that the change came, except by what the shell does in reaction. To see the reaction I had to trace it with a `print` in the handler.
+
+    -- as it should be
+    The fake log has a line for each `set` event of the file, such as {"FakeSet": {"name": "LidClosed", "value": ...}}.
+
+## 435. The clock of a run with the inspector stands still until `clock.advance`, and the output of a run killed by a timeout is lost
+Kind: docs · Weight: low · Ticket: #385 · Issue: none
+
+The D-Bus guide says the `events` of a fake file "happen on the loop's clock". With `--inspect-socket` that clock stands still until the
+inspector sends `clock.advance`, so a `LidClosed` event at 300 ms never happened in my first runs, and the handler was not called.
+This is said in the D-Bus guide ("With --inspect-socket the clock stands still"), but not at the event. Also, a `print` of a run that a
+`timeout` kills is lost: stdout is buffered, so a trace showed nothing until the run had ended normally.
+
+    -- as it should be
+    The power guide's fake example says that the clock must be advanced by the inspector when the run has one, and that prints
+    are written when the run ends.
+
+## 436. The guide names no UPower properties for the health, the cycles and the power, nor the method of the blockers
+Kind: docs · Weight: low · Ticket: #385 · Issue: none
+
+`Pack` has `health`, `cycles` and `watts`, and `blockers()` reads logind's inhibitor locks. The guide does not say which UPower
+properties or which logind method they come from. The names that the fake needs (`Capacity`, `ChargeCycles`, `EnergyRate`, and
+`ListInhibitors` with the tuples `(ssssuu)`) were found by trying; they are written into `fakes/power-laptop.json`.
+
+    -- as it should be
+    The power guide lists the source of each value of `Pack` and `Blocker`, and the fake example has them.
+
+## 437. The power key is niri's, and the shell cannot take it without a change of niri's configuration
+Kind: missing · Weight: low · Ticket: #385 · Issue: none
+
+The guide says the power key needs niri's `disable-power-key-handling`, and that without it niri suspends before a bind runs. A
+shell cannot write niri's configuration, so the power key of the page is words: "set by niri". The order allowed this ("say so").
+Not a defect of Kachel; noted so that the user can add the two lines of the guide if they want a choice.

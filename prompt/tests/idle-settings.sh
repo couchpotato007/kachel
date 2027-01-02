@@ -19,14 +19,16 @@ expect_in "the hint says the screens come before the lock" "$(insp find surface=
 key() { insp key surface="$W" key="$1" >/dev/null; insp wait >/dev/null; }
 popup() { insp --json tree | grep -oE '"popup-[0-9]+"' | head -1 | tr -d '"'; }
 pkey() { insp key surface="$P" key="$1" >/dev/null; insp wait >/dev/null; }
-key Return
-key Return
+# The page starts with the battery rows: the row of the mains dim is focused by a click on its name, and its dropdown is opened by a
+# click on its value, as a mouse does it.
+insp click surface="$W" node=#power.mains.dim-name >/dev/null; insp wait >/dev/null
+insp click surface="$W" node=#power.mains.dim-choice >/dev/null; insp wait >/dev/null
 P=$(popup)
 pkey Down
 pkey Return
 expect_in "Down and Enter in the dropdown move the mains dim to 10 min" "$(insp find surface="$W" type=Text)" "10 min"
 expect_in "the change is written to the file of the user" "$(fake_log fs)" 'mains_dim\": 10'
-key Return
+insp click surface="$W" node=#power.mains.dim-choice >/dev/null; insp wait >/dev/null
 P=$(popup)
 pkey Home
 pkey Return

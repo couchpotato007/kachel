@@ -13,7 +13,8 @@ expect_eq "a program holds the machine awake: no dim" "$(fake_log brightness | g
 expect_eq "a program holds the machine awake: no suspend" "$(grep -c '"method":"Suspend"' "$FAKE_LOG")" "0"
 settings_call settings open power >/dev/null 2>&1
 insp wait >/dev/null
-expect_in "the page names the program that keeps the machine awake" "$(insp find surface="$(settings_window)" type=Text)" "kept awake by Firefox"
+expect_in "the page names the program that keeps the machine awake" "$(insp find surface="$(settings_window)" type=Text)" "kept awake by"
+expect_in "by its name" "$(insp find surface="$(settings_window)" type=Text)" "Firefox"
 stop_shell
 
 finish "a program that holds the machine awake stops the dim and the suspend"

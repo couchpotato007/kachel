@@ -1,16 +1,20 @@
---- The power page: the times of the idle stages, each a choice of its times, in a section for the mains and one for the battery
---- (one section without a title when there is no battery). A time that the stages come in the wrong order for is shown under the
---- page with a hint; a file that is broken is shown with its reason; and the programs that keep the machine awake are named while
---- the page is open. The values are kept by `idle`.
+--- The power page: the battery of the computer with its time left and, closed, its details; the devices with their levels; the
+--- charge limit of each battery that has one; the power profile; the times of the idle stages, each a choice of its times, in
+--- a section for the mains and one for the battery (one section without a title when there is no battery); what the lid and
+--- the power key do; and the programs that keep the machine awake. A line of a service that is not there is left out. The
+--- values of the stages are kept by `idle`; the rest by `energy`.
 
+import "energy"
 import "idle"
 import "kachel/power"
+import "kachel/shell"
 import "std/array"
 import "std/option"
+import "std/str"
 import "parts"
 import "theme"
 
---- The page of the idle stages. Each row is a choice of the time of its stage; its `r` takes the time back to the default.
+--- The page of the power. Each row of the stages is a choice of the time of its stage; its `r` takes the time back to the default.
 pub derived power_page: Page = {
   name = "power",
   title = "power",
@@ -19,8 +23,144 @@ pub derived power_page: Page = {
   below = fn() Box { margin_left = parts.label_inset(), Notes {} } end,
 }
 
---- The sections of the stages: one for each source of power, or one without a title when the computer has no battery.
+--- The sections in their order. Each service that the computer does not have leaves its section out.
 fn power_sections(): [Section]
+  var out: [Section] = []
+  match power.battery()
+    Some(b) => do out = append(out, battery_section(b)) end
+    None => ()
+  end
+  if len(power.peripherals()) > 0 then
+    out = append(out, {title = "devices", settings = device_rows()})
+  end
+  if len(limit_rows()) > 0 then
+    out = append(out, {title = "charge limit", settings = limit_rows()})
+  end
+  if len(power.profiles()) > 0 then
+    out = append(out, {title = "", settings = [profile_setting()]})
+  end
+  out = array.concat(out, stage_sections())
+  out = append(out, {title = "buttons", settings = button_rows()})
+  if len(power.blockers()) > 0 then
+    out = append(out, {title = "kept awake by", settings = blocker_rows()})
+  end
+  out
+end
+
+--- The battery of the computer: its percent, what it does and its time left, and the details of each battery, closed.
+fn battery_section(b: power.Battery): Section
+  var rows: [Setting] = [
+    {id = "power.battery", label = "battery", words = "charge level percent time left charging",
+      note = "", changed = false, controls = [Words(energy.battery_text(b.charge, b.percent, b.left))],
+      reset = fn() end, press = fn() end},
+    {id = "power.details", label = "details", words = "health cycles watts capacity power rate",
+      note = "", changed = false, controls = [Fold({open = energy.details_open, toggle = fn() energy.toggle_details() end})],
+      reset = fn() end, press = fn() energy.toggle_details() end},
+  ]
+  if energy.details_open then
+    for i in range(0, len(power.batteries())) do
+      let text = energy.details_text(power.batteries()[i])
+      if text != "" then
+        rows = append(rows, {id = "power.detail.{i}", label = power.batteries()[i].name, words = "",
+          note = "", changed = false, controls = [Words(text)], reset = fn() end, press = fn() end})
+      end
+    end
+  end
+  {title = "", settings = rows}
+end
+
+--- One line for each device that UPower lists (a mouse, a headset, ...), with its level.
+fn device_rows(): [Setting]
+  var rows: [Setting] = []
+  let all = power.peripherals()
+  for i in range(0, len(all)) do
+    rows = append(rows, {id = "power.device-{i}", label = all[i].name, words = "device level battery", note = energy.kind_text(all[i].kind),
+      changed = false, controls = [Words(energy.level_text(all[i].percent))], reset = fn() end, press = fn() end})
+  end
+  rows
+end
+
+--- The charge limit of each battery that has one: a switch, and the threshold in its note, or why UPower refused it.
+fn limit_rows(): [Setting]
+  var rows: [Setting] = []
+  let all = power.batteries()
+  for i in range(0, len(all)) do
+    match all[i].limit
+      Some(l) => do rows = append(rows, {id = "power.limit-{i}", label = all[i].name,
+        words = "charge limit threshold stop start battery",
+        note = option.unwrap_or(energy.refusal_of("limit:{all[i].id}"), energy.limit_text(l)), changed = false,
+        controls = [Switch({on = l.on, set = fn(v) energy.set_limit(all[i].id, v) end})],
+        reset = fn() end, press = fn() end}) end
+      None => ()
+    end
+  end
+  rows
+end
+
+--- The power profile: a choice of the profiles the service has. A profile that is held back says why, in its note.
+fn profile_setting(): Setting
+  let names = power.profiles()
+  {id = "power.profile", label = "profile", words = "power profile performance balanced saver",
+    note = option.unwrap_or(energy.refusal_of("profile"), held_back()), changed = false,
+    controls = [Choice({
+      options = array.map(names, fn(n) {name = n, note = ""} end),
+      chosen = option.unwrap_or(array.index_of(names, option.unwrap_or(power.profile(), "")), -1), none = "unknown",
+      pick = fn(i) energy.choose_profile(names[i]) end,
+    })],
+    reset = fn() end, press = fn() end}
+end
+
+fn held_back(): string
+  match power.limited()
+    Some(why) => "held back: {why}"
+    None => ""
+  end
+end
+
+--- What the lid and the power key do. The lid is a choice when the shell can hold logind's handling of it; a lid that logind
+--- keeps is words, and the power key is niri's: it is said so. Without logind there is no lid line.
+fn button_rows(): [Setting]
+  array.concat(lid_rows(), [
+    {id = "power.key", label = "power key", words = "power button niri suspend", note = "",
+      changed = false, controls = [Words("set by niri")], reset = fn() end, press = fn() end},
+  ])
+end
+
+fn lid_rows(): [Setting]
+  match power.take_problem(power.Lid)
+    Some(p) => match p.kind
+      power.Missing => []
+      _ => [{id = "power.lid", label = "lid", words = "lid close cover laptop", note = "", changed = false,
+        controls = [Words("set by the system")], reset = fn() end, press = fn() end}]
+    end
+    None => [lid_choice()]
+  end
+end
+
+fn lid_choice(): Setting
+  let names = energy.lid_names
+  {id = "power.lid", label = "lid", words = "lid close cover laptop suspend lock", note = option.unwrap_or(energy.refusal_of("lid"), ""),
+    changed = energy.buttons_now.lid != "system", reset = fn() energy.set_lid("system") end, press = fn() end,
+    controls = [Choice({
+      options = array.map(names, fn(n) {name = n, note = ""} end),
+      chosen = option.unwrap_or(array.index_of(names, energy.buttons_now.lid), -1), none = "system",
+      pick = fn(i) energy.set_lid(names[i]) end,
+    })]}
+end
+
+--- The programs that keep the machine awake, each with its reason, while the page is open.
+fn blocker_rows(): [Setting]
+  var rows: [Setting] = []
+  let all = power.blockers()
+  for i in range(0, len(all)) do
+    rows = append(rows, {id = "power.awake-{i}", label = all[i].who, words = "awake {all[i].why}", note = "",
+      changed = false, controls = [Words(all[i].why)], reset = fn() end, press = fn() end})
+  end
+  rows
+end
+
+--- The times of the stages: the mains and the battery in their own sections, or one section without a title without a battery.
+fn stage_sections(): [Section]
   if option.is_some(power.battery()) then
     [{title = "on mains", settings = stages_of("mains")}, {title = "on battery", settings = stages_of("battery")}]
   else
@@ -47,7 +187,7 @@ fn stage_setting(r: idle.Row): Setting
   }
 end
 
---- The hints, the broken file and the programs that hold the machine awake, under the rows of the page.
+--- The hints and the broken file, under the rows of the page.
 component Notes()
   Column {
     gap = theme.sizes.key_inner,
@@ -58,8 +198,10 @@ component Notes()
       Some(why) => Text { id = "power-broken", text = "power file: {why}", color = theme.colors.dim, size = theme.sizes.note_size, max_width = theme.sizes.settings_text }
       None => Column {}
     end,
-    for i in range(0, len(idle.kept_awake())) key i do
-      Text { text = "kept awake by {idle.kept_awake()[i]}", color = theme.colors.dim, size = theme.sizes.note_size, max_width = theme.sizes.settings_text },
-    end,
   }
+end
+
+--- The blockers are asked while the power page is open: the settings tell the package when it is.
+pub fn follow_page()
+  shell.on_change(fn() open and page == "power" end, fn(on) energy.show_page(on) end)
 end
