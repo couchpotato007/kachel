@@ -5,20 +5,43 @@
 
 import "std/array"
 import "std/math"
+import "std/option"
+import "std/time"
 import "parts"
 import "theme"
 
+--- What a level holds. `mute` is for a sound: its words are then a button that turns the sound off and on, and the slider is pale
+--- while it is off.
+pub type LevelOf = {
+  value: float, low: float, high: float, by: float, words: fn(float) -> string, set: fn(float) -> (),
+  mute: Option[{on: bool, set: fn(bool) -> ()}],
+}
+
 --- A control of a setting. `Switch` is on or off, `Choice` one of its `options` (`chosen` is its place, -1 for none, which
---- shows `none`), `Level` a number from `low` to `high` that moves by `by`, `Press` an action with its words, `Words` text that
---- only shows, and `Colors` a row of dots, of which `chosen` is in use.
+--- shows `none`), `Pick` the same where the row has no room for the name (only its sign is drawn), `Level` a number from `low` to `high` that moves by `by`, `Press` an action with its words, `Words` text that
+--- only shows, and `Colors` a row of dots, of which `chosen` is in use. `Level` shows `words` of its value (the value it holds
+--- while a drag runs). `Fold` is a row that opens: `open` says whether its rows are drawn, `toggle` opens or shuts them.
+--- `Ask` is a button that asks first: its first press shows `sure` in the warning tone, the second runs `run`; the ask is
+--- taken back after `theme.ask_wait`, or when the focus moves. `Letters` are letters that act on the row while it has the focus
+--- (the window calls them and `?` lists them); it draws nothing.
 pub enum Control
   Switch({on: bool, set: fn(bool) -> ()})
   Choice({options: [{name: string, note: string}], chosen: int, pick: fn(int) -> (), none: string})
-  Level({value: float, low: float, high: float, by: float, words: string, set: fn(float) -> ()})
+  Pick({options: [{name: string, note: string}], chosen: int, pick: fn(int) -> (), none: string})
+  Level(LevelOf)
   Press({words: string, run: fn() -> ()})
   Words(string)
   Colors({colors: [Color], chosen: int, pick: fn(int) -> ()})
+  Fold({open: bool, toggle: fn() -> ()})
+  Ask({id: string, words: string, sure: string, run: fn() -> ()})
+  Letters({keys: [Key]})
 end
+
+--- A letter of a row: `letter` is the key, `words` what it does (for `?`), and `run` does it.
+pub type Key = {letter: string, words: string, run: fn() -> ()}
+
+--- The id of the ask that is open (its first press was made), "" for none.
+pub state asking = ""
 
 --- A setting: `id` names it for `find` and the search, `label` is its name and `words` more words to find it by, `note` a dim
 --- text after the label ("" for none), `controls` what it shows at its right, `changed` says whether the user has set it (the
@@ -73,7 +96,8 @@ end
 --- A switch: a small pill with a knob that glides; on is the accent.
 component SwitchView({id, on, set})
   Box {
-    id = id, width = theme.sizes.switch_w, height = theme.sizes.switch_h, radius = theme.sizes.switch_radius,
+    id = id, shrink = 0, width = theme.sizes.switch_w, height = theme.sizes.switch_h, radius = theme.sizes.switch_radius,
+    on_click = fn() set(not on) end,
     paint = [Fill(if on then theme.colors.accent else theme.colors.idle end)] ~ theme.motions.colour,
     Box {
       place = MiddleLeft,
@@ -88,11 +112,11 @@ end
 --- or the list is open. The chevron points down while the list is shut and up while it is open.
 component ValueView({text, open})
   Row {
-    height = theme.sizes.pill, align = Center, gap = theme.sizes.key_inner,
+    height = theme.sizes.pill, align = Center, gap = theme.sizes.key_inner, shrink = 0,
     padding_x = theme.sizes.pill_pad, radius = theme.sizes.pill_radius, margin_right = -theme.sizes.pill_pad,
     paint = if open then [Fill(theme.colors.raised)] else [] end ~ theme.motions.colour,
     hover = { paint = [Fill(theme.colors.raised)] },
-    Text { text = text, color = theme.colors.text },
+    if text != "" then Text { text = text, color = theme.colors.text, max_width = theme.sizes.settings_note } end,
     Text { text = if open then "▴" else "▾" end, color = theme.colors.dim, size = theme.sizes.note_size },
   }
 end
@@ -115,10 +139,14 @@ pub fn kind_of(c: Control): string
   match c
     Switch(_) => "switch"
     Choice(_) => "choice"
+    Pick(_) => "pick"
     Level(_) => "level"
     Press(_) => "press"
     Words(_) => "words"
     Colors(_) => "colors"
+    Fold(_) => "fold"
+    Ask(_) => "ask"
+    Letters(_) => "letters"
   end
 end
 
@@ -132,14 +160,15 @@ end
 pub fn choice_in(c: Control): {options: [{name: string, note: string}], chosen: int, pick: fn(int) -> (), none: string}
   match c
     Choice(ch) => ch
+    Pick(ch) => ch
     _ => {options = [], chosen = -1, pick = fn(i: int) end, none = ""}
   end
 end
 
-pub fn level_in(c: Control): {value: float, low: float, high: float, by: float, words: string, set: fn(float) -> ()}
+pub fn level_in(c: Control): LevelOf
   match c
     Level(lv) => lv
-    _ => {value = 0.0, low = 0.0, high = 1.0, by = 1.0, words = "", set = fn(f: float) end}
+    _ => {value = 0.0, low = 0.0, high = 1.0, by = 1.0, words = fn(f: float) "" end, set = fn(f: float) end, mute = None}
   end
 end
 
@@ -164,27 +193,122 @@ pub fn colors_in(c: Control): {colors: [Color], chosen: int, pick: fn(int) -> ()
   end
 end
 
+pub fn fold_in(c: Control): {open: bool, toggle: fn() -> ()}
+  match c
+    Fold(f) => f
+    _ => {open = false, toggle = fn() end}
+  end
+end
+
+pub fn ask_in(c: Control): {id: string, words: string, sure: string, run: fn() -> ()}
+  match c
+    Ask(a) => a
+    _ => {id = "", words = "", sure = "", run = fn() end}
+  end
+end
+
+pub fn keys_in(c: Control): [Key]
+  match c
+    Letters(k) => k.keys
+    _ => []
+  end
+end
+
+--- The letters of a setting: the keys of all its `Letters` controls, in the order of the controls.
+pub fn keys_of(s: Setting): [Key]
+  array.fold(s.controls, [], fn(acc, c) array.concat(acc, keys_in(c)) end)
+end
+
 component LevelView({id, c, current})
   derived lv = level_in(c)
+  derived off = option.unwrap_or(option.map(lv.mute, fn(m) m.on end), false)
+  state held: Option[float] = None
   Row {
-    gap = theme.sizes.row_gap, align = Center,
-    parts.Slider {
-      id = id, value = fraction(lv.value, lv.low, lv.high), current = current, managed = true, width = theme.sizes.settings_slider_w,
+    gap = theme.sizes.row_gap, align = Center, shrink = 0,
+    Box { opacity = (if off then theme.pale else 1.0 end) ~ theme.motions.colour, shrink = 0, parts.Slider {
+      id = id, value = option.unwrap_or(held, fraction(lv.value, lv.low, lv.high)), current = current, managed = true, width = theme.sizes.settings_slider_w,
+      on_hold = fn(h: Option[float]) do held = h end end,
       on_change = fn(f) lv.set(level_of(f, lv.low, lv.high, lv.by)) end,
-    },
-    Row {
-      width = theme.sizes.level_words, justify = End,
-      Text { id = "{id}-words", text = lv.words, color = theme.colors.text, shrink = 0 },
-    },
+    } },
+    if option.is_some(lv.mute) then
+      Row {
+        id = "{id}-mute", width = theme.sizes.level_words + theme.sizes.pill_pad + theme.sizes.pill_pad, height = theme.sizes.pill, shrink = 0,
+        align = Center, justify = End, padding_x = theme.sizes.pill_pad, radius = theme.sizes.pill_radius,
+        margin_left = -theme.sizes.pill_pad, margin_right = -theme.sizes.pill_pad,
+        paint = [] ~ theme.motions.colour,
+        hover = { paint = [Fill(theme.colors.raised)] },
+        on_click = fn() turn_mute(lv.mute) end,
+        Text { id = "{id}-words", text = lv.words(shown_level(lv, held)), color = if off then theme.colors.dim else theme.colors.text end, shrink = 0 },
+      }
+    else
+      Row {
+        width = theme.sizes.level_words, justify = End, shrink = 0,
+        Text { id = "{id}-words", text = lv.words(shown_level(lv, held)), color = theme.colors.text, shrink = 0 },
+      }
+    end,
   }
 end
 
+fn turn_mute(mute: Option[{on: bool, set: fn(bool) -> ()}])
+  match mute
+    Some(m) => m.set(not m.on)
+    None => ()
+  end
+end
+
+--- The value a level shows: the value it holds while a drag runs (snapped like the drag), else the value it has.
+fn shown_level(lv: LevelOf, held: Option[float]): float
+  match held
+    Some(f) => level_of(f, lv.low, lv.high, lv.by)
+    None => lv.value
+  end
+end
+
+--- A row that opens: a small sign at the right that turns while it is open. A click on the sign opens or shuts it.
+component FoldView({id, open, toggle})
+  Box {
+    id = id, height = theme.sizes.pill, padding_x = theme.sizes.pill_pad, radius = theme.sizes.pill_radius,
+    justify = Center, align = Center, margin_right = -theme.sizes.pill_pad,
+    hover = { paint = [Fill(theme.colors.raised)] },
+    on_click = toggle,
+    Text { text = if open then "▴" else "▾" end, color = theme.colors.dim, size = theme.sizes.note_size },
+  }
+end
+
+--- A button that asks first. Its first press shows its `sure` words in the warning tone; the second press runs it. The ask is
+--- taken back after `theme.ask_wait` (the timer does nothing when another ask has been made since).
+component AskView({id, words, sure, run})
+  Box {
+    id = id, height = theme.sizes.pill, padding_x = theme.sizes.pill_pad, radius = theme.sizes.pill_radius,
+    justify = Center, align = Center,
+    paint = (if asking == id then [Fill(theme.colors.warn)] else [Fill(theme.colors.raised)] end) ~ theme.motions.colour,
+    hover = { paint = [Fill(theme.colors.accent)] },
+    on_click = fn() press_ask(id, run) end,
+    Text { text = if asking == id then sure else words end, color = if asking == id then theme.solid else theme.colors.text end },
+  }
+end
+
+--- A press on an ask: the first one asks, the second one (while the ask is open) runs the action.
+pub fn press_ask(id: string, run: fn() -> ())
+  if asking == id then
+    do
+      asking = ""
+      run()
+    end
+  else
+    do
+      asking = id
+      time.after(theme.ask_wait, fn() if asking == id then asking = "" end end)
+    end
+  end
+end
+
 --- A choice: a dropdown whose trigger is its value. The list of the row is open while `opened` names this setting.
-component ChoiceView({s, c})
+component ChoiceView({s, c, brief})
   derived ch = choice_in(c)
   parts.Dropdown {
     id = "{s.id}-choice", entries = ch.options, chosen = ch.chosen, open = opened == s.id, width = theme.sizes.level_words,
-    trigger = ValueView { text = choice_text(ch.options, ch.chosen, ch.none), open = opened == s.id },
+    trigger = ValueView { text = if brief then "" else choice_text(ch.options, ch.chosen, ch.none) end, open = opened == s.id },
     on_open = fn() opened = s.id end,
     on_close = fn() opened = "" end,
     on_pick = fn(i) do opened = "" ch.pick(i) end end,
@@ -195,10 +319,14 @@ end
 component ControlView({s, c, current})
   match kind_of(c)
     "switch" => SwitchView { id = "{s.id}-switch", on = switch_in(c).on, set = switch_in(c).set }
-    "choice" => ChoiceView { s = s, c = c }
+    "choice" => ChoiceView { s = s, c = c, brief = false }
+    "pick" => ChoiceView { s = s, c = c, brief = true }
     "level" => LevelView { id = "{s.id}-level", c = c, current = current }
     "press" => PressView { words = press_in(c).words, run = press_in(c).run }
     "words" => Text { text = words_in(c), color = theme.colors.dim }
+    "fold" => FoldView { id = "{s.id}-fold", open = fold_in(c).open, toggle = fold_in(c).toggle }
+    "ask" => AskView { id = ask_in(c).id, words = ask_in(c).words, sure = ask_in(c).sure, run = ask_in(c).run }
+    "letters" => Box {}
     "colors" => parts.Swatches { id = "{s.id}-colors", colors = colors_in(c).colors, chosen = colors_in(c).chosen, on_pick = colors_in(c).pick }
     _ => Box {}
   end
@@ -214,14 +342,14 @@ pub component SettingRow({s, n, current})
     radius = theme.sizes.row_radius,
     on_click = fn() press_row(s) end,
     Box {
-      width = theme.sizes.dot, height = theme.sizes.dot, radius = theme.sizes.dot_radius,
+      width = theme.sizes.dot, height = theme.sizes.dot, radius = theme.sizes.dot_radius, shrink = 0,
       paint = [Fill(if s.changed then theme.colors.accent else theme.solid end)] ~ theme.motions.colour,
     },
-    Text { id = "{s.id}-name", text = s.label, color = theme.colors.text, grow = 1, shrink = 0 },
+    Text { id = "{s.id}-name", text = s.label, color = theme.colors.text, grow = 1, shrink = 1, min_width = 0px },
     if s.note != "" then
       Text { id = "{s.id}-note", text = s.note, size = theme.sizes.note_size, color = theme.colors.dim, shrink = 0 }
     end,
-    for (i, c) in array.enumerate(s.controls) key i do
+    for (i, c) in array.enumerate(array.filter(s.controls, fn(c) kind_of(c) != "letters" end)) key i do
       ControlView { s = s, c = c, current = current },
     end,
   }
@@ -234,6 +362,8 @@ pub fn press_row(s: Setting)
     Some(Switch(sw)) => sw.set(not sw.on)
     Some(Choice(_)) => do opened = if opened == s.id then "" else s.id end end
     Some(Press(p)) => p.run()
+    Some(Fold(f)) => f.toggle()
+    Some(Ask(a)) => press_ask(a.id, a.run)
     _ => s.press()
   end
 end

@@ -3996,3 +3996,53 @@ Kind: bug · Weight: high · Ticket: #422 · Issue: #427
     a drag moves a slider once; the element of a match arm is new at each change of the scrutinee's value
     -- as it should be
     an element in a match arm stays while its arm stays chosen; only its props follow the value, as the guide says for a drag.
+
+## 371. A page cannot read the width of its window, so a row cannot choose what to show on a narrow window
+Kind: awkward · Weight: low · Ticket: #423 · Issue: none
+
+The output of a program should show its name where the page is wide and only a small arrow where it is narrow. A page has no way to ask for its width, so the row shows the arrow at every width.
+
+    -- as it is
+    a page cannot read its width; a row cannot leave a control out on a narrow window
+    -- as it should be
+    the guide says whether a page can read the width it gets (a prop or a callback on resize); until then a row is the same at every width
+
+## 372. A click on a control inside a row does not reach the row, so a switch needs a click of its own
+Kind: awkward · Weight: medium · Ticket: #423 · Issue: none
+
+The switch is a `Box` with no `on_click`, placed in a row whose `on_click` runs `press_row`. A click on the switch did nothing, so the mute of a program did not change. A click on the row (its label) does reach the row. The guide does not say whether a click on a child without a handler passes to the parent. The fix is an `on_click` on the switch itself (`SwitchView`), which is a change in `settings/controls.kl`.
+
+    -- as it is
+    a click on a switch in a row does nothing; only a click on the row's label or its empty parts turns it
+    -- as it should be
+    the guide says that a click on a child without a handler goes to the parent, or it says it does not
+
+## 373. A choice shows its value at full length, so a long value runs past its box
+Kind: bug · Weight: medium · Ticket: #423 · Issue: none
+
+A `Dropdown`'s trigger (`ValueView` in `settings/controls.kl`) had a `Text` with no `max_width`. A profile with a long title ("Analog Surround 8 Output") made the trigger wider than the page: its right edge was at 820 px in a page of 720 px. The trigger text now has `max_width = settings_note` (100 px) and is cut with an ellipsis. The guide does not say that a `Text` in a `Row` that is not stretched keeps its natural width.
+
+    -- as it is
+    a long value of a choice runs past the choice's box and the page
+    -- as it should be
+    the guide says a text in a row keeps its natural width unless it has a `max_width`, and `Dropdown` takes a max width for its value
+
+## 374. A record type has no default fields, so a new field for all settings would touch every page
+Kind: awkward · Weight: medium · Ticket: #423 · Issue: none
+
+The order proposed a `keys` field on `Setting` with an empty default. The language has no default for record fields, so a new field means a literal change in every page (about thirty `Setting` literals). The letters of a row are a control instead (`Letters({keys})` in `settings/controls.kl`), which is drawn as nothing; the window reads them from the row's controls. Other pages stay as they are.
+
+    -- as it is
+    a new field of a record type is a change of every literal that builds the type
+    -- as it should be
+    the guide says whether a record field can be optional (or has a default), and what to do when it cannot
+
+## 376. A search result in a closed row finds the row, but does not open it
+Kind: awkward · Weight: medium · Ticket: #423 · Issue: none
+
+The search of the settings finds a setting by its words, and Enter goes to its page with the row in focus. The balance of the sound page is in the devices row, which is closed (its rows are in the page only while it is open), so the search finds the row "devices" and not the balance. The order said that a result in a closed section opens it; that is not done. `tests/sound-page-search.sh` checks what happens now: the row is found and Enter on it opens it.
+
+    -- as it is
+    a search for a setting in a closed row finds the row, and the setting is not on the page until the row is opened
+    -- as it should be
+    a result in a closed row opens it, so the setting is shown at once

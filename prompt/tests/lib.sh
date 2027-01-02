@@ -437,3 +437,76 @@ print("; ".join(worst[:3]))
 
 # ink_gap PNG: the columns between the ink of the picture and its right edge (see ink.py).
 ink_gap() { python3 -I "$ROOT/tests/ink.py" "$1"; }
+
+# Drags and switches of the surfaces (used by drag-follow.sh and settings-sound-drag.sh): text_of, slider_of, knob_x,
+# slider_knob_x, at and drag_steps, see drag-follow.sh for what they read.
+# text_of SURFACE ID: the text of the node with this id, in the tree of the surface.
+text_of() { insp --json tree surface="$1" | python3 -c '
+import json, sys
+def walk(n, i):
+    if n.get("id") == i:
+        return n.get("props", {}).get("text", "")
+    for c in n.get("children", []):
+        r = walk(c, i)
+        if r is not None:
+            return r
+print(walk(json.load(sys.stdin)["surfaces"][sys.argv[1]]["root"], sys.argv[2]) or "")' "$1" "$2"; }
+# slider_of SURFACE ID: the box of the Slider with this id, as "x y w h".
+slider_of() { insp --json tree surface="$1" | python3 -c '
+import json, sys
+def walk(n, i):
+    if n.get("type") == "Slider" and n.get("props", {}).get("id") == i:
+        return n["bounds"]
+    for c in n.get("children", []):
+        r = walk(c, i)
+        if r:
+            return r
+b = walk(json.load(sys.stdin)["surfaces"][sys.argv[1]]["root"], sys.argv[2])
+print(b["x"], b["y"], b["w"], b["h"])' "$1" "$2"; }
+# knob_x SURFACE ID: the painted x of the knob, the first child of the switch with this id.
+knob_x() { insp --json tree surface="$1" | python3 -c '
+import json, sys
+def walk(n, i):
+    if n.get("id") == i:
+        return n
+    for c in n.get("children", []):
+        r = walk(c, i)
+        if r:
+            return r
+k = walk(json.load(sys.stdin)["surfaces"][sys.argv[1]]["root"], sys.argv[2])["children"][0]
+print(k.get("painted", k["bounds"])["x"])' "$1" "$2"; }
+# slider_knob_x SURFACE ID: the painted x of the knob of a slider, whose id is ID.
+slider_knob_x() { insp --json tree surface="$1" | python3 -c '
+import json, sys
+def walk(n, i):
+    if n.get("id") == i:
+        return n
+    for c in n.get("children", []):
+        r = walk(c, i)
+        if r:
+            return r
+k = walk(json.load(sys.stdin)["surfaces"][sys.argv[1]]["root"], sys.argv[2])
+print(k.get("painted", k["bounds"])["x"])' "$1" "$2"; }
+at() { awk -v x="$1" -v w="$2" -v f="$3" 'BEGIN { printf "%d", x + w * f }'; }
+# drag_steps SURFACE ID READOUT FRACTIONS...: presses the track at the first fraction, moves through the others, then back to
+# the first, and prints the readout after each move of the drag (a move to the place it is at changes nothing).
+drag_steps() {
+  local s="$1" id="$2" ro="$3"; shift 3
+  local x y w h px py f first
+  read -r x y w h <<< "$(slider_of "$s" "$id")"
+  first="$1"
+  px=$(at "$x" "$w" "$first"); py=$(awk -v y="$y" -v h="$h" 'BEGIN { printf "%d", y + h / 2 }')
+  insp pointer surface="$s" x="$px" y="$py" action=move >/dev/null; insp wait >/dev/null
+  insp pointer surface="$s" x="$px" y="$py" action=down >/dev/null; insp wait >/dev/null
+  # A press only picks the slider: the level changes with the first move of the drag.
+  insp pointer surface="$s" x="$px" y="$py" action=move >/dev/null; insp wait >/dev/null
+  for f in "${@:2}"; do
+    px=$(at "$x" "$w" "$f")
+    insp pointer surface="$s" x="$px" y="$py" action=move >/dev/null; insp wait >/dev/null
+    echo "$(text_of "$s" "$ro")"
+  done
+  px=$(at "$x" "$w" "$first")
+  insp pointer surface="$s" x="$px" y="$py" action=move >/dev/null; insp wait >/dev/null
+  echo "$(text_of "$s" "$ro")"
+  insp pointer surface="$s" x="$px" y="$py" action=up >/dev/null; insp wait >/dev/null
+}
