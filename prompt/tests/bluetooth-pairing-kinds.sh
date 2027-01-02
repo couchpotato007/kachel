@@ -14,7 +14,7 @@ ask() {
   settings_call settings open bluetooth >/dev/null 2>&1; insp wait >/dev/null
   W=$(settings_window)
   insp key surface="$W" key=Return >/dev/null; insp wait >/dev/null
-  for i in 1 2 3; do insp key surface="$W" key=Down >/dev/null; insp wait >/dev/null; done
+  for i in 1 2; do insp key surface="$W" key=Down >/dev/null; insp wait >/dev/null; done
   insp key surface="$W" key=Return >/dev/null; insp wait >/dev/null
   insp clock.advance by=4000 >/dev/null 2>&1; insp wait >/dev/null
   wait_until sh -c "insp --json find id=bluetooth-pair-0 | grep -q panel- || insp --json find id=bluetooth-code | grep -q panel-" 2>/dev/null

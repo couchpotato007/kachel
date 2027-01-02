@@ -18,6 +18,9 @@ pub derived adapter: Option[radio.Adapter] = pick_adapter(radio.adapters(), chos
 --- The devices of all adapters, connected first, as the service lists them.
 pub derived devices: [radio.Device] = radio.devices()
 
+--- The device that a connect or a disconnect is on its way for, "" for none: its row says so while the answer is due.
+pub state busy: string = ""
+
 --- The devices that the last search found and that are not paired yet.
 pub derived found: [radio.Device] = radio.found()
 
@@ -134,6 +137,7 @@ end
 
 --- Connects a device that is not connected, and disconnects one that is: the press of its row, Enter and a click do it.
 pub fn press_device(d: radio.Device)
+  busy = d.id
   if d.connected then
     radio.disconnect(d.id, fn(r) answered(d.id, r) end)
   else
@@ -147,8 +151,13 @@ pub fn trusted_now(id: string): bool
 end
 
 --- Trusts the device `id`, or takes the trust away.
+pub fn set_trust(id: string, on: bool)
+  radio.set_trusted(id, on, fn(r) answered(id, r) end)
+end
+
+--- Trusts the device `id` when it is not trusted, and the other way round: the letter of a row does it.
 pub fn toggle_trust(id: string)
-  radio.set_trusted(id, not trusted_now(id), fn(r) answered(id, r) end)
+  set_trust(id, not trusted_now(id))
 end
 
 --- Pairs the found device `id`; its words stand in its row while it fails.
@@ -166,18 +175,18 @@ pub fn rename(id: string, name: string)
   radio.rename(id, name, fn(r) answered(id, r) end)
 end
 
---- Lets other devices pair with this computer, or takes that away: the page's row does it.
-pub fn allow_toggle()
-  radio.allow_pairing(not radio.pairing_allowed(), fn(r) answered("allow", r) end)
+--- Lets other devices pair with this computer, or takes that away: the page's switch does it.
+pub fn set_allow(on: bool)
+  radio.allow_pairing(on, fn(r) answered("allow", r) end)
 end
 
---- Starts or stops the search of the chosen adapter.
-pub fn search_toggle()
+--- Starts or stops the search of the chosen adapter: the page's switch does it.
+pub fn set_search(on: bool)
   match adapter
-    Some(a) => if a.searching then
-      radio.stop_search(a.id)
-    else
+    Some(a) => if on then
       radio.search(a.id, fn(r) answered("search", r) end)
+    else
+      radio.stop_search(a.id)
     end
     None => ()
   end
@@ -194,6 +203,22 @@ pub fn page_closed()
     if a.searching then
       radio.stop_search(a.id)
     end
+  end
+end
+
+--- The adapter that the shell acts on is the one at place `i` of the adapters BlueZ lists: the page's choice does it.
+pub fn choose(i: int)
+  match array.get(radio.adapters(), i)
+    Some(a) => do chosen = a.id end
+    None => ()
+  end
+end
+
+--- The choice of the visibility now: "hidden" (0) once the time of the last choice is over.
+pub fn visible_now(): int
+  match adapter
+    Some(a) => if a.visible then visible_pick else 0 end
+    None => 0
   end
 end
 
@@ -227,6 +252,7 @@ end
 
 --- One action is answered: a refusal is shown in its place, and a cancel (the user refused a pairing) is no refusal.
 fn answered(id: string, r: Result[(), radio.Problem])
+  if busy == id then busy = "" end
   match r
     Ok(_) => ()
     Err(p) => match p.kind

@@ -1,11 +1,10 @@
---- The rows of the Bluetooth page: the ids that name them, their words, and what a press on each does. The page itself is in
---- `settings/bluetooth.kl`; its rows are settings whose ids start with "bluetooth.", and `step` acts on them.
+--- The rows of the Bluetooth page: the ids that name them and the words and notes they show. The page itself is in
+--- `settings/bluetooth.kl`, which draws its controls; the rows take their state from this package.
 
 import "kachel/bluetooth" as radio
-import "std/array"
 import "std/option"
 
---- The row of a paired device, and the row of a device that the search found.
+--- The id of a paired device's row, and of a device that the search found.
 pub fn device_row(d: radio.Device): string
   "bluetooth.device:{d.id}"
 end
@@ -14,101 +13,23 @@ pub fn found_row(d: radio.Device): string
   "bluetooth.found:{d.id}"
 end
 
---- The words of a paired device: blocked, trusted or not trusted. A refusal of the device stands in its place.
+--- The note of a paired device: a refusal of it, else that it is blocked, else its battery, else its kind.
 pub fn device_note(d: radio.Device): string
-  option.unwrap_or(failure_of(d.id), if d.blocked then "blocked" else if d.trusted then "trusted" else "not trusted" end end)
+  match failure_of(d.id)
+    Some(text) => text
+    None => if d.blocked then "blocked" else if battery_text(d.battery) != "" then battery_text(d.battery) else d.kind end end
+  end
 end
 
---- The words of the adapter's switch: on, off, or blocked while a switch or the radio kill switch holds it. A refusal stands in.
+--- The note of the adapter's switch: a refusal of it, else "blocked" while a switch or the radio kill switch holds it, else "".
 pub fn power_note(): string
   option.unwrap_or(failure_of("adapter"), match adapter
-    Some(a) => if a.blocked then "blocked" else if a.on then "on" else "off" end end
-    None => "no adapter"
+    Some(a) => if a.blocked then "blocked" else "" end
+    None => ""
   end)
 end
 
---- The name of the chosen adapter, or "none".
-pub fn adapter_name(): string
-  option.unwrap_or(option.map(adapter, fn(a) a.name end), "none")
-end
-
---- The visibility: the choice, with "on" while the adapter is visible to others.
-pub fn visible_note(): string
-  let shown = match adapter
-    Some(a) => a.visible
-    None => false
-  end
-  option.unwrap_or(failure_of("visible"), if shown then "visible, {visible_labels[visible_pick]}" else "hidden" end)
-end
-
---- Whether other devices may pair with this computer: "on" or "off", and a refusal of the allowing stands in.
-pub fn allow_note(): string
-  option.unwrap_or(failure_of("allow"), if radio.pairing_allowed() then "on" else "off" end)
-end
-
---- The search: "searching" while one runs, else "off".
-pub fn search_note(): string
-  option.unwrap_or(failure_of("search"), if searching() then "searching" else "off" end)
-end
-
---- Acts on the row `id` of the page, as Enter (by 1) and the arrows (by -1 or 1) do: the switch turns, the visibility and the
---- adapter choose their next value, the search starts or stops, a found device is paired, and a paired one opens its menu.
-pub fn step(id: string, by: int)
-  if id == "bluetooth.power" then
-    set_adapter(not adapter_on)
-  else if id == "bluetooth.adapter" then
-    choose_adapter(by)
-  else if id == "bluetooth.visible" then
-    set_visibility(wrap(visible_now() + by, len(visible_labels)))
-  else if id == "bluetooth.allow" then
-    allow_toggle()
-  else if id == "bluetooth.search" then
-    search_toggle()
-  else
-    match array.find(found, fn(d) found_row(d) == id end)
-      Some(d) => pair(d.id)
-      None => match array.find(devices, fn(d) device_row(d) == id end)
-        Some(d) => ask_for("menu", d.id, name_of(d))
-        None => ()
-      end
-    end
-  end end end end end
-end
-
---- The choice that the visibility has now: "hidden" once the time of the last choice is over.
-fn visible_now(): int
-  match adapter
-    Some(a) => if a.visible then visible_pick else 0 end
-    None => 0
-  end
-end
-
---- The next adapter of the list, counted by `by` and kept in turn: the one the shell acts on from now on.
-fn choose_adapter(by: int)
-  let list = radio.adapters()
-  if len(list) > 1 then
-    let at = option.unwrap_or(array.index_of(array.map(list, fn(a) a.id end), adapter_id()), 0)
-    chosen = list[wrap(at + by, len(list))].id
-  end
-end
-
-fn adapter_id(): string
-  option.unwrap_or(option.map(adapter, fn(a) a.id end), "")
-end
-
---- `i` kept in 0 to `n - 1`, in turn: the step past the last choice is the first.
-fn wrap(i: int, n: int): int
-  if n <= 0 then 0 else ((i % n) + n) % n end
-end
-
-test "a step kept in turn is never past the last choice, and a negative step comes back from the first"
-  assert(wrap(4, 4) == 0)
-  assert(wrap(-1, 4) == 3)
-  assert(wrap(2, 4) == 2)
-  assert(wrap(0, 0) == 0)
-end
-
---- The note of a found device: "pair", or the words of a refusal of the pairing.
-pub fn found_note(d: radio.Device): string
-  option.unwrap_or(failure_of(d.id), "pair")
+--- The note of a row of the page that has no words of its own: the refusal of the row `id` while it stands, else `words`.
+pub fn note_of_row(id: string, words: string): string
+  option.unwrap_or(failure_of(id), words)
 end

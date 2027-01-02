@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The first two rows of the bar page: the position (top or bottom) and the hiding. Left and Right set the position as on the look
+# The first two rows of the bar page: the position (top or bottom, a choice) and the hiding (a switch). Left and Right set the position as on the look
 # page, a click turns it, and Space turns the hiding; both are written to the file of the bar.
 source "$(dirname "$0")/lib.sh"
 
@@ -18,8 +18,9 @@ expect_in "the bar is at the bottom now" "$(insp --json tree surface=bar-DP-1)" 
 insp key surface="$W" key=Left >/dev/null; insp wait >/dev/null
 expect_not_in "Left puts the bar back at the top: the default is not written" "$(cat "$XDG_CONFIG_HOME/bar/settings.json")" '"position"'
 
-insp click surface="$W" node=#bar-row-bar.hide >/dev/null; insp wait >/dev/null
+insp click surface="$W" node=#bar.hide-switch >/dev/null; insp wait >/dev/null
 expect_in "a click turns the hiding on" "$(cat "$XDG_CONFIG_HOME/bar/settings.json")" '"hide": true'
+insp key surface="$W" key=Down >/dev/null; insp wait >/dev/null
 insp key surface="$W" key=space >/dev/null; insp wait >/dev/null
 expect_not_in "Space turns the hiding off again: the default is not written" "$(cat "$XDG_CONFIG_HOME/bar/settings.json")" '"hide"'
 stop_shell

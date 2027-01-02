@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# The Bluetooth page of the settings, by keyboard: its rows say the adapter's switch, the visibility, the search and the paired
-# devices in words; Enter on the search starts it and sends BlueZ the discovery; a blocked adapter says so on its row; and a
-# connect that BlueZ refuses says why in the row of the panel, where it was asked for.
+# The Bluetooth page of the settings, by keyboard: the switch of the adapter, the visibility, the search and the paired devices
+# as lines with their action; Enter on the search starts it and sends BlueZ the discovery; a blocked adapter says so on its
+# switch; and a refused search says why on its row.
 source "$(dirname "$0")/lib.sh"
 
 start_shell "$ROOT" --fake niri="$FAKES/niri-one.json" --fake time="$FAKES/clock.json" --fake dbus="$FAKES/bluetooth.json"
@@ -13,14 +13,15 @@ sent() { cat "$FAKE_LOG" 2>/dev/null; }
 press() { insp key surface="$W" key="$1" >/dev/null; insp wait >/dev/null; }
 
 expect_text "the page lists the paired keyboard" "$W" "Keyboard"
-expect_text "the keyboard says it is trusted" "$W" "trusted"
-expect_text "the switch says on" "$W" "on"
+expect_text "the keyboard shows its battery" "$W" "80 %"
+expect_text "the connected keyboard offers to disconnect" "$W" "disconnect"
+expect_node "the switch of the adapter is there" "$W" bluetooth.power-switch
+expect_text "the visibility is hidden" "$W" "hidden"
 
 # Down three times reaches the search: Enter starts the discovery on the adapter.
-press Down; press Down; press Down; press Down
+press Down; press Down; press Down
 press Return
 expect_in "Enter on the search sends the discovery to BlueZ" "$(sent)" '"method":"StartDiscovery"'
-expect_text "the search row says it searches" "$W" "searching"
 # Closing the settings ends the search: a discovery disturbs Bluetooth audio, so none runs with no page open.
 settings_call settings close >/dev/null 2>&1; insp wait >/dev/null
 expect_in "closing the page stops the discovery" "$(sent)" '"method":"StopDiscovery"'
@@ -51,7 +52,7 @@ insp wait >/dev/null
 settings_call settings open bluetooth >/dev/null 2>&1; insp wait >/dev/null
 W=$(settings_window)
 insp key surface="$W" key=Return >/dev/null; insp wait >/dev/null
-press Down; press Down; press Down; press Down; press Return; settle
+press Down; press Down; press Down; press Return; settle
 expect_in "a search that BlueZ refuses says why on its row" "$(insp find surface="$W" type=Text)" "could not search"
 stop_shell
 
@@ -66,4 +67,4 @@ expect_in "the refused connect is sent" "$(cat "$FAKE_LOG" 2>/dev/null)" '"metho
 expect_text "the row says why BlueZ refused" "$S" "could not connect"
 stop_shell
 
-finish "the Bluetooth settings page: rows, discovery, a blocked adapter and a refused connect"
+finish "the Bluetooth settings page: rows, discovery, a blocked adapter and a refused search"
