@@ -842,7 +842,7 @@ Found there and fixed (branch `m15-unlock-red`): the screen flashed red on each 
 
 ## M16 to M18 planned
 Settled with the user in a grilling session (2026-12-31); ADR 0121 to 0123, SPEC 10.15 and 13. Spec issues: M16 #316 (tickets #317 to #333), M17
-#334, M18 #335. The specs of M17 and M18 are drafts: the user reviews them in a grilling session after M16, and the tickets come after that.
+#334, M18 #335. Both specs were reviewed with the user later (M17 on 2027-01-01, M18 on 2027-01-02).
 - **M16 "System services":** network, Bluetooth and power are built in with all their system settings; cards and profiles in `kachel/audio`.
 - **M17 "System capabilities":** `kachel/system`, `kachel/nightlight`, `kachel/polkit`, `kachel/settings`, `std/http`, DDC/CI, time and language.
 - **M18 "Validation shell":** `prompt/`, written from the documentation alone. Scope and look:
@@ -857,7 +857,9 @@ Settled with the user in a grilling session (2026-12-31); ADR 0121 to 0123, SPEC
     transparency, glow, CRT, amount of motion, font; 3 to 4 presets.
   - Not in it: greeter, plugins, other compositors, side bars, screen time, calendar accounts, image editor, Tailscale.
 - The user has for the acceptance of M16: Bluetooth headphones, a Bluetooth keyboard, a battery without a charge limit, a WireGuard VPN. The rest is marked in the guides as not checked on real hardware.
-- Prepared, untracked, in `.agent-notes/`: `wo-look.md` for the three drafts of the look (`lazy`, `glow`, `soft`), not begun.
+- The three drafts of the look (`lazy`, `glow`, `soft`) are in `drafts/look/` (#357), with film strips, one start command each (`README.md`) and
+  11 findings (`FINDINGS.md`). The bar's line and the frame are one contour on one surface: whole in all 336 grabs on a nested niri, at scale 1 and 1.25;
+  on two surfaces it tears. Not checked: a real display, and the cost on the laptop while a panel moves.
 
 ## M16 in progress
 Integration branch `m16-system-services`, one ticket after another.
@@ -1026,7 +1028,11 @@ Integration branch `m16-system-services`, one ticket after another.
     Each guide says what was not checked on real hardware. Measured in ADR 0110, "Measured in #356".
 - M17 is done: the user accepted it on 2027-01-02. Which points of the list were tried on which machine is not recorded, so the guides keep
   their notes on what was not checked on real hardware. Merged into `main`.
-- Next: M18 (#335) is still a draft for a grilling session with the user.
+- M18 (#335) was settled with the user in a grilling session (2027-01-02, ADR 0123 "Amended in the M18 session"): two stages, the drafts of the look as the
+  first ticket, the agents in a narrow sandbox. Tickets #357 to #398 (M18-01 to M18-42); stage 2 begins after
+  #383, when the user has changed over. #357 is done.
+  The look is chosen (#358): the draft `soft`, as it is (ADR 0123 "The look"); the mix `drafts/look/mix.kl` was seen and not taken.
+  Next: #359 (the sandbox).
 - Done: #329 (branch `m16-329`): WireGuard and OpenVPN (ADR 0121 "Built (#329)", ADR 0122 "Built (#329): the secrets of a save"). `kachel/network`
   reads a WireGuard file as NetworkManager does, adds, reads and saves WireGuard connections, and imports an OpenVPN file through the service
   `org.kachel.Nmcli` (nmcli, started only by a real, non-headless bus); the kinds `NoPlugin` and `NoProgram` are new. The sample bar has the row

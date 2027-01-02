@@ -904,6 +904,7 @@ example code (ADR 0089, "Amended for M15"). The validation shell (section 14) co
 In the M16 session (2026-12-31) the services became built in, and M16 "System services", M17 "System capabilities" and M18 "Validation shell" were
 planned (ADR 0121 to 0123). Spec issues: #316, #334 and #335; the tickets of M17 and M18 are cut when the milestone before them is done.
 In the M17 session (2027-01-01) #337, decoding in generic functions (ADR 0124), the spectrum and Caps Lock joined M17, and `std/http` grew (ADR 0125).
+In the M18 session (2027-01-02) the validation shell got two stages, and the drafts of its look became its first ticket (ADR 0123).
 
 ## 14. Open questions
 - A built-in display that was turned off at the dock stays dark when the dock is taken away while the shell does not run (M11, ADR 0095).
@@ -923,7 +924,7 @@ In the M17 session (2027-01-01) #337, decoding in generic functions (ADR 0124), 
   (ADR 0019), in particular arithmetic with units (`2px * 3px` is allowed, `width * 2` is not; a `scale(l, f)`
   built-in or "unit times float" are candidates); single-line strings (whether multi-line raw strings are needed for
   help texts, templates and commands); and whether isolated parts are needed.
-  - What it would copy from `examples/bar` (looked at in #314): `network` (about 1200 lines), `bluetooth` (1100), `power` (430) and `settings` (530)
+  - Nothing is copied from `examples/bar` (ADR 0123). What a copy would have taken before M16 and M17 (looked at in #314): `network` (about 1200 lines), `bluetooth` (1100), `power` (430) and `settings` (530)
     use only `kachel/*` and `std/*`, so a second shell takes them unchanged, but for the path of the settings file and their own fields. More than
     3000 lines that every shell needs are a sign that they belong into `kachel/*`; the settings (reading, checking, writing, a broken file) are the
     clearest case, since only their fields differ. `control.kl` and `preferences.kl` are the look of the bar and need its `theme`: not to copy.

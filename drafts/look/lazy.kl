@@ -1,0 +1,270 @@
+--- Draft `lazy` (#357): a quiet terminal program in the manner of lazygit. Square, one accent, short and exact motion:
+--- the frame draws itself out of the line of the bar, texts type themselves, the cursor is an inverted line.
+import "kachel/shell"
+import "kachel/calls"
+import "std/math"
+import "std/str"
+import "std/array"
+import "common" as m
+
+let ground = #0f1115
+let line = #3a3f4b
+let accent = #9ccf7e
+let ink = #c9ced8
+let dim = #6f7787
+let glyph = 7.8
+let bar_height = 28px
+let canvas_height = 320px
+
+fn nearest_side(x: float, left: float, w: float): float
+  if x - left < left + w - x then x - left else left + w - x end
+end
+
+-- The line of the bar and the frame of its panel, as one line on one surface. `draw` runs from the joints with the bar down
+-- both sides to the middle of the bottom edge, while the line between the joints draws back.
+fn canvas(input, p: {x: float, w: float, h: float, draw: float, title: float, line: Vec4, accent: Vec4, fill: Vec4})
+  let x = math.floor(p.x * input.scale + 0.5) / input.scale
+  let w = math.floor(p.w * input.scale + 0.5) / input.scale
+  let h = math.floor(p.h * input.scale + 0.5) / input.scale
+  let half = w * 0.5
+  let e = nearest_side(input.pos.x, x, w)
+  let y = input.pos.y
+  let reach = p.draw * (h + half)
+  let top = y < 1.0 and (e < 1.0 or e < (1.0 - p.draw) * half)
+  let side = e >= 0.0 and e < 1.0 and y < h + 1.0 and y < reach
+  let titled = input.pos.x > x + 12.0 and input.pos.x < x + 12.0 + p.title
+  let bottom = e >= 0.0 and y >= h and y < h + 1.0 and h + e < reach and not titled
+  let warm = p.draw * math.clamp(1.0 + e / 90.0, 0.0, 1.0)
+  if side or bottom then
+    p.accent
+  else if top then
+    p.line * (1.0 - warm) + p.accent * warm
+  else if e >= 0.0 and y < h + 1.0 then
+    p.fill * math.clamp(p.draw * 2.0, 0.0, 1.0)
+  else
+    vec4(0.0, 0.0, 0.0, 0.0)
+  end end end
+end
+
+-- A frame of its own, for what floats: it runs from the title both ways round and closes at the far corner.
+fn frame(input, p: {draw: float, title: float, line: Vec4, fill: Vec4})
+  let s = input.size
+  let x = input.pos.x
+  let y = input.pos.y
+  let round = 2.0 * (s.x + s.y)
+  let along = if y < 1.0 then x else if x > s.x - 1.0 then s.x + y else if y > s.y - 1.0 then 2.0 * s.x + s.y - x else round - y end end end
+  let path = if along < round - along then along else round - along end
+  let edge = x < 1.0 or y < 1.0 or x > s.x - 1.0 or y > s.y - 1.0
+  let titled = y < 1.0 and x > 12.0 and x < 12.0 + p.title
+  if edge and path < p.draw * round * 0.5 and not titled then
+    p.line
+  else
+    p.fill * math.clamp(p.draw * 2.0, 0.0, 1.0)
+  end
+end
+
+fn width_of(s: string): float float(str.len(s)) * glyph end
+
+component Module({n, name, label, width, on, on_click})
+  Row {
+    id = name, width, align_self = Stretch, justify = Center, gap = 6px, on_click,
+    color = if on then accent else ink end ~ Ease(120ms), hover = { color = accent },
+    Text { text = "[{n}]", color = if on then accent else dim end ~ Ease(120ms) },
+    Text { text = label },
+  }
+end
+
+component Lines({entries, width})
+  Box {
+    width = px(width), height = px(float(len(entries)) * 22.0),
+    Box { width = px(width), height = 22px, translate_y = px(float(m.row) * 22.0) ~ Ease(90ms), paint = [Fill(accent)],
+      opacity = 1.0, starting = { opacity = 0.0 ~ Delay(140ms, Linear(1ms)) } },
+    for (i, e) in array.enumerate(entries) key i do
+      Row {
+        y = px(float(i) * 22.0), width = px(width), height = 22px, padding_x = 8px, justify = Between,
+        on_click = fn() m.choose(i) end, focusable = false,
+        color = if m.row == i then ground else ink end ~ Ease(90ms),
+        Text { text = m.typed(e.name, (m.panel_tick - 5 - i) * 3) },
+        Text { text = m.typed(e.note, (m.panel_tick - 8 - i) * 3), color = if m.row == i then ground else dim end ~ Ease(90ms) },
+      },
+    end,
+  }
+end
+
+component Hint({text, h})
+  Text { text = m.typed(text, (m.panel_tick - 10) * 4), y = px(h - 30.0), x = 16px, color = dim, size = 12px }
+end
+
+fn size_of(module: int): (float, float)
+  if module == 1 then (340.0, 172.0) else if module == 2 then (300.0, 168.0) else (190.0, 70.0 + float(m.weeks()) * 20.0) end end
+end
+
+fn place_of(module: int, width: float): m.Place
+  let (w, h) = size_of(module)
+  let centre = if module == 1 then width - 272.0 else if module == 2 then width - 147.0 else width - 57.0 end end
+  m.place(centre, w, h, width, 12.0)
+end
+
+fn title_of(module: int): string
+  if module == 1 then "[1]-net" else if module == 2 then "[2]-vol" else "[3]-cal" end end
+end
+
+fn meter(volume: int): string
+  let full = volume * 24 / 100
+  str.repeat("█", full) .. str.repeat("░", 24 - full)
+end
+
+component Content({module, width})
+  let at = place_of(module, width)
+  Box {
+    x = px(at.x), y = 0px, width = px(at.w), height = px(at.h), on_click = fn()() end, focusable = false,
+    exiting = { opacity = 0.0 ~ Linear(50ms) },
+    if module == 1 then
+      Box { x = 8px, y = 14px, Lines { entries = m.networks, width = at.w - 16.0 } },
+      Hint { text = "j/k move  tab next  esc close", h = at.h },
+    else
+      if module == 2 then
+        Row { x = 16px, y = 14px, gap = 10px, Text { text = m.typed(meter(m.volume), (m.panel_tick - 4) * 3), color = accent }, Text { text = "{m.volume}%" } },
+        Box { x = 8px, y = 44px, Lines { entries = m.sinks, width = at.w - 16.0 } },
+        Hint { text = "h/l volume  j/k output", h = at.h },
+      else
+        Month {},
+      end,
+    end,
+    Text { text = m.typed(title_of(module), (m.panel_tick - 6) * 2), x = 12px, y = px(at.h - 8.0), padding_x = 6px, paint = [Fill(ground)], color = accent, weight = 700 },
+  }
+end
+
+component Month()
+  Box {
+    x = 16px, y = 14px,
+    Text { text = m.typed(m.month_name(), m.panel_tick * 2 - 8), color = ink, weight = 700 },
+    Text { text = m.typed("mo tu we th fr sa su", m.panel_tick * 2 - 12), y = 24px, color = dim },
+    Box {
+      x = px(float(today_column()) * 3.0 * glyph - 3.0), y = px(46.0 + float(today_line()) * 20.0), width = px(2.0 * glyph + 6.0), height = 20px,
+      paint = [Fill(accent)], starting = { opacity = 0.0 ~ Delay(260ms, Linear(1ms)) },
+    },
+    for (i, l) in array.enumerate(m.month_lines()) key i do
+      Text { text = m.typed(l, m.panel_tick * 2 - 14 - i * 2), y = px(48.0 + float(i) * 20.0) },
+    end,
+    Text { text = str.trim("{m.today()}"), x = px(float(today_column()) * 3.0 * glyph + if m.today() < 10 then glyph else 0.0 end),
+      y = px(48.0 + float(today_line()) * 20.0), color = ground, weight = 700, starting = { opacity = 0.0 ~ Delay(260ms, Linear(1ms)) } },
+  }
+end
+
+fn today_column(): int
+  let (c, _) = m.day_place(m.today())
+  c
+end
+
+fn today_line(): int
+  let (_, l) = m.day_place(m.today())
+  l
+end
+
+component Canvas({output, width})
+  derived open = m.module != 0 and m.output == output
+  derived at = place_of(m.last, width)
+  Panel {
+    position = TopLeft, width = px(width), height = canvas_height, click_through = not open,
+    keyboard = if open then Exclusive else Never end, on_key = fn(k) m.panel_key(k.name) end,
+    font = "JetBrains Mono", size = 13px, color = ink,
+    Box {
+      id = "canvas", width = px(width), height = canvas_height, on_click = m.close, focusable = false,
+      paint = [Shader(canvas, {
+        x = at.x ~ if m.fresh then Linear(0ms) else Ease(160ms) end,
+        w = at.w ~ if m.fresh then Linear(0ms) else Ease(160ms) end,
+        h = at.h ~ if m.fresh then Linear(0ms) else Ease(160ms) end,
+        draw = if open then 1.0 else 0.0 end ~ if open then EaseInOut(240ms) else EaseOut(140ms) end,
+        title = width_of(title_of(m.last)) + 12.0, line, accent, fill = ground,
+      })],
+      for n in if open then [m.module] else [] end key n do
+        Content { module = n, width },
+      end,
+    },
+  }
+end
+
+component Launcher()
+  derived rows = len(m.matches)
+  Panel {
+    position = TopCenter, margin = 140px, width = 520px, height = 260px, keyboard = Exclusive,
+    font = "JetBrains Mono", size = 13px, color = ink, on_dismiss = m.close_launcher, on_key = fn(k) m.launcher_key(k.name) end,
+    exiting = { opacity = 0.0 ~ Linear(80ms) },
+    Box {
+      Box {
+        id = "launcher", y = 9px, width = 520px, height = px(54.0 + float(rows) * 24.0) ~ Ease(110ms),
+        paint = [Shader(frame, {draw = 1.0 ~ EaseInOut(260ms), title = width_of("run") + 12.0, line = accent, fill = ground})],
+        starting = { paint = [Shader(frame, {draw = 0.0, title = width_of("run") + 12.0, line = accent, fill = ground})] ~ EaseInOut(260ms) },
+        Text { text = "run", x = 12px, y = -8px, padding_x = 6px, paint = [Fill(ground)], color = accent, weight = 700 },
+        Text { text = "❯", x = 16px, y = 14px, color = accent, weight = 700 },
+        TextField { id = "query", text = m.query, x = 34px, y = 14px, width = 440px, autofocus = true, cursor_color = #00000000,
+          on_change = m.set_query, on_submit = fn(_) m.start_chosen() end },
+        Box { x = 34px, y = 14px, translate_x = px(width_of(m.query)) ~ Ease(60ms), width = px(glyph), height = 17px, paint = [Fill(accent)] },
+        Text { text = "{rows}", place = TopRight, x = -16px, y = 14px, color = dim },
+        if rows > 0 then
+          Box { x = 8px, y = 42px, width = 504px, height = 24px, translate_y = px(float(m.chosen) * 24.0) ~ Ease(90ms), paint = [Fill(accent)] },
+        end,
+        for (i, e) in array.enumerate(m.matches) key i do
+          Row { x = 8px, y = px(42.0 + float(i) * 24.0), width = 504px, height = 24px, padding_x = 10px, justify = Between,
+            color = if m.chosen == i then ground else ink end ~ Ease(90ms),
+            Text { text = m.typed(e.name, (m.launcher_tick - 5 - i) * 3) },
+            Text { text = m.typed(e.note, (m.launcher_tick - 8 - i) * 3), color = if m.chosen == i then ground else dim end ~ Ease(90ms),
+              min_width = 0px, max_width = 300px, shrink = 1 },
+          },
+        end,
+      },
+    },
+  }
+end
+
+component Toast()
+  Panel {
+    position = BottomRight, margin = 12px, width = 320px, height = 84px, keyboard = Never, font = "JetBrains Mono", size = 13px, color = ink,
+    exiting = { opacity = 0.0 ~ Linear(100ms) },
+    Box {
+      Box {
+        id = "toast", y = 9px, width = 320px, height = 74px, on_click = m.hide_toast,
+        paint = [Shader(frame, {draw = 1.0, title = width_of(m.toast_title) + 12.0, line, fill = ground})],
+        starting = { paint = [Shader(frame, {draw = 0.0, title = width_of(m.toast_title) + 12.0, line, fill = ground})] ~ EaseInOut(260ms) },
+        Text { text = m.toast_title, x = 12px, y = -8px, padding_x = 6px, paint = [Fill(ground)], color = accent, weight = 700 },
+        for (i, l) in array.enumerate(m.toast_lines) key i do
+          Text { text = m.typed(l, (m.toast_tick - 6) * 2 - i * 12), x = 16px, y = px(16.0 + float(i) * 20.0), color = if i == 0 then ink else dim end },
+        end,
+      },
+    },
+  }
+end
+
+component Bar({output, width})
+  Row {
+    font = "JetBrains Mono", size = 13px, color = ink, paint = [Fill(ground)], padding_x = 12px, justify = Between,
+    Row {
+      gap = 10px, align_self = Stretch,
+      Text { id = "prompt", text = "❯", color = accent, weight = 700, on_click = m.toggle_launcher },
+      Row {
+        for w in m.workspaces_of(output) key w.id do
+          Text { text = " {w.idx} ", on_click = fn() m.focus(w.id) end, color = if w.is_active then ground else dim end ~ Ease(100ms),
+            paint = [Fill(if w.is_active then accent else #00000000 end)] ~ Ease(100ms) },
+        end,
+      },
+      Text { text = m.window_title(), color = dim, max_width = 420px },
+    },
+    Row {
+      align_self = Stretch,
+      Text { id = "bell", text = "!", color = dim, hover = { color = accent }, on_click = m.show_toast, padding_x = 10px },
+      Module { n = 1, name = "net", label = "home-5g", width = 130px, on = m.module == 1 and m.output == output, on_click = fn() m.toggle(output, 1) end },
+      Module { n = 2, name = "vol", label = "{m.volume}%", width = 90px, on = m.module == 2 and m.output == output, on_click = fn() m.toggle(output, 2) end },
+      Module { n = 3, name = "cal", label = m.clock(), width = 90px, on = m.module == 3 and m.output == output, on_click = fn() m.toggle(output, 3) end },
+    },
+    Canvas { output, width },
+    if m.launcher == output then Launcher {} end,
+    if m.toast == output then Toast {} end,
+  }
+end
+
+pub fn main()
+  calls.offer("launcher", "toggle", m.toggle_launcher)
+  calls.offer("toast", "show", m.show_toast)
+  shell.each_output(fn(o) shell.bar({output = o.name, anchor = Top, height = bar_height}, Bar { output = o.name, width = float(o.width) }) end)
+end

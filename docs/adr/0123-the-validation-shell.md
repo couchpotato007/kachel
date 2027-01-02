@@ -23,6 +23,33 @@ scope of Noctalia and DankMaterialShell, for the user's daily use.
    battery. The numbers are estimates and are reviewed after the first measurement.
 7. **It comes in M18**, after the services (M16, M17). Drafts of the look are made before.
 
+## Amended in the M18 session (2027-01-02, decided by the user)
+1. **The drafts of the look are the first ticket**, and the user's choice is the second; all parts of the shell are blocked by it, the sandbox is not. The main session writes
+   the drafts from the documentation alone. Their code is thrown away.
+2. **Two stages.** After the first the user changes over to the shell, and the budgets are measured and set anew. Issue #335 lists the parts of each.
+3. **A blocker** is a user story that cannot be met even with a detour, or a budget that Kachel itself breaks. Everything else but a bug is a finding.
+4. **The outside is enforced:** the agents run in a narrow sandbox that sees the folder of the shell and the packaged binary, without the repository and
+   the Nix daemon. The main session gives no hints from the sources; a hint that is needed is a finding.
+5. **Nix gives defaults, the shell's own file wins.** A Home Manager module starts the shell as a service; "reset" goes back to the default of Nix. The
+   shell can read its 16 colors from a file, so that a theme managed by Nix holds here too.
+6. **Color files:** always for niri; for GTK, the terminals and `gsettings` a switch each, off by default.
+7. **No change of Kachel for screenshots and the overview:** screenshots go through `niri msg action`, and the overview shows icon and title, no live
+   pictures.
+
+## The look (#358, 2027-01-02, decided by the user)
+The user chose the draft `soft` (`drafts/look/soft.kl`, film strips in `drafts/look/strips/soft/`), as it is. A mix, `lazy` with the round shapes of
+`soft`, was built and seen; `soft` was still better. Nothing is taken from the other drafts; `glow` was too much cyberpunk. What that means:
+- **Frames:** one line of about 1 px around the bar's panel, the launcher and the toast, with the title in the frame, and a soft shadow.
+- **Corners:** 16 px at frames; the joints of panel and bar are curved by a smooth minimum (up to 30 px). Cursors, modules and today's cell are pills.
+- **Colors:** warm and dark: ground `#221f26`, raised `#332e39`, line `#7d6f7c`, text `#ece3dc`, dim `#9a8d97`, one accent `#f2b394`. They are the
+  defaults; the color file still replaces them.
+- **Font:** Cascadia Mono, 13 px. The bar is 36 px high.
+- **Motion:** springs with a small bounce (0.2 to 0.35, for small marks up to 0.5). The panel grows out of the bar like a drop (420 to 480 ms) and
+  goes back without a bounce (220 ms). On a change of module one side leads (360 ms) and the other follows (560 ms). Texts rise and fade in, 35 ms apart.
+- **Glow:** none. This narrows point 4 of the decision; shaders draw the shape and the shadow.
+- **The seam:** the bar paints only its ground. One panel as wide as the output, always open right below it and click-through while closed, draws the
+  line of the bar and the frame of the panel as one shape. Two surfaces that each draw a part tear while they move.
+
 ## Details (proposed by Claude, for review)
 - The agents work in a directory outside the repository that holds the shell and the binary alone. The main session copies the result into `prompt/`.
 - Findings are in `prompt/FINDINGS.md`, each with a number, a kind (bug, missing, awkward, gap in the documentation, tooling), a weight and the code
