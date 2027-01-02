@@ -345,3 +345,9 @@ test "the idle mark is visible on the ground but dimmer than the accent"
   assert(contrast(c.idle, c.ground) >= 1.5)
   assert(contrast(c.accent, c.ground) > contrast(c.idle, c.ground))
 end
+
+--- How long a floating surface takes to leave the screen (its exit at the full look, and a frame more): a screenshot is taken
+--- after it, so that the picture does not show the menu.
+pub let float_leave = 200ms
+--- How long a screenshot waits for its file; a region that is left with Escape has none.
+pub let shot_wait = 60s

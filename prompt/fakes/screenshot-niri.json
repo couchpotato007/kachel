@@ -1,0 +1,47 @@
+{
+ "events": [
+  {
+   "call": {
+    "service": "org.freedesktop.Notifications",
+    "path": "/org/freedesktop/Notifications",
+    "interface": "org.freedesktop.Notifications",
+    "method": "Notify",
+    "sender": ":1.200",
+    "args": [
+     {
+      "Str": "niri"
+     },
+     {
+      "UInt32": 0
+     },
+     {
+      "Str": ""
+     },
+     {
+      "Str": "Screenshot captured"
+     },
+     {
+      "Str": ""
+     },
+     {
+      "Array": [
+       "s",
+       []
+      ]
+     },
+     {
+      "Dict": [
+       "s",
+       "v",
+       []
+      ]
+     },
+     {
+      "Int32": -1
+     }
+    ]
+   },
+   "after_ms": 3000
+  }
+ ]
+}

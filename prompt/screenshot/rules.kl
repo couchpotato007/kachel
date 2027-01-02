@@ -1,0 +1,184 @@
+--- The rules of the screenshots: which shots there are, the command of niri that takes each one, the file a shot is
+--- saved as, and the words of the notices. They are pure; the state, the menu and the calls are in their own files.
+--- niri takes the picture and copies it to the clipboard itself; the shell only chooses where the file goes.
+
+import "std/array"
+import "std/str"
+
+--- The three shots of the menu and of the calls.
+pub enum Target
+  Region
+  Window
+  Monitor
+end
+
+--- The words of a shot, as the menu and the calls name it.
+pub fn name_of(t: Target): string
+  match t
+    Region => "region"
+    Window => "window"
+    Monitor => "monitor"
+  end
+end
+
+--- The letter that takes a shot from the menu, and is its note.
+pub fn key_of(t: Target): string
+  match t
+    Region => "r"
+    Window => "w"
+    Monitor => "m"
+  end
+end
+
+--- The shot that a letter takes, or None for another key.
+pub fn taken_by(name: string): Option[Target]
+  array.find([Region, Window, Monitor], fn(t) key_of(t) == name end)
+end
+
+--- Whether a shot leaves a file. The region always does: niri's selection has no switch for the file. A window or a monitor
+--- leaves one unless the user chose "clipboard only".
+pub fn keeps_file(t: Target, clipboard_only: bool): bool
+  match t
+    Region => true
+    _ => not clipboard_only
+  end
+end
+
+--- The name of the row that says where the pictures go: the row is the choice that it leads to.
+pub fn where_name(clipboard_only: bool): string
+  if clipboard_only then "clipboard only" else "file and clipboard" end
+end
+
+--- The command of niri that takes a shot. `window` is the id of the window (used by a window only), `path` is the file
+--- to write when the shot keeps one. niri's picture is always copied to the clipboard.
+pub fn niri_args(t: Target, window: int, keeps: bool, path: string): [string]
+  let head = match t
+    Region => ["niri", "msg", "action", "screenshot"]
+    Window => ["niri", "msg", "action", "screenshot-window", "--id", "{window}"]
+    Monitor => ["niri", "msg", "action", "screenshot-screen"]
+  end
+  let disk = match t
+    Region => []
+    _ => ["--write-to-disk", if keeps then "true" else "false" end]
+  end
+  let file = if keeps then ["--path", path] else [] end
+  array.concat(head, array.concat(disk, file))
+end
+
+--- The name of the file of a shot, from its time as `YYYY-MM-DD-hh-mm-ss`: the name is not one of `taken`, so a second shot
+--- in the same second gets `-2`, and so on.
+pub fn file_name(stamp: string, taken: [string]): string
+  pick(stamp, 1, taken)
+end
+
+fn pick(stamp: string, n: int, taken: [string]): string
+  let base = if n == 1 then "screenshot-{stamp}.png" else "screenshot-{stamp}-{n}.png" end
+  if array.contains(taken, base) then pick(stamp, n + 1, taken) else base end
+end
+
+--- The folder that `xdg-user-dirs` gives the pictures, from the user-dirs file: the line `XDG_PICTURES_DIR="..."` among others,
+--- with `$HOME` or an absolute path, a trailing slash left out. "" when the file has no such line.
+pub fn dirs_value(text: string, home: string): string
+  match array.find(str.lines(text), fn(l) str.starts_with(str.trim(l), "XDG_PICTURES_DIR=") end)
+    Some(line) => expand(unquote(str.trim(str.replace(str.trim(line), "XDG_PICTURES_DIR=", ""))), home)
+    None => ""
+  end
+end
+
+fn unquote(v: string): string
+  if str.len(v) >= 2 and str.starts_with(v, "\"") and str.ends_with(v, "\"") then str.slice(v, 1, str.len(v) - 1) else v end
+end
+
+fn expand(v: string, home: string): string
+  let full = if str.starts_with(v, "$\{HOME}") then home .. str.slice(v, 7, str.len(v))
+  else if str.starts_with(v, "$HOME") then home .. str.slice(v, 5, str.len(v))
+  else v end end
+  without_slash(full)
+end
+
+fn without_slash(v: string): string
+  if str.len(v) > 1 and str.ends_with(v, "/") then without_slash(str.slice(v, 0, str.len(v) - 1)) else v end
+end
+
+--- The folder of the pictures: `$XDG_PICTURES_DIR` when it is set, else the user-dirs file's folder, else `~/Pictures`, and
+--- then `Screenshots` in it. `xdg` is the variable (or ""), `dirs` the text of the user-dirs file (or "").
+pub fn pictures_dir(xdg: string, dirs: string, home: string): string
+  let from_file = dirs_value(dirs, home)
+  let pictures = if xdg != "" then xdg else if from_file != "" then from_file else "{home}/Pictures" end end
+  "{pictures}/Screenshots"
+end
+
+--- The summary that niri gives its own notice of a shot. The shell shows it only for a shot that it did not ask for.
+pub let niri_notice = "Screenshot captured"
+
+--- The text of the notices that the shell sends.
+pub let saved_words = "screenshot saved"
+pub let copied_words = "screenshot copied"
+pub let failed_words = "screenshot failed"
+pub let asks_delete = "delete screenshot?"
+pub let no_window = "no window has the focus"
+
+test "each shot has its word and its letter, and the letters take the shots"
+  assert(name_of(Window) == "window")
+  assert(key_of(Monitor) == "m")
+  assert(taken_by("r") == Some(Region))
+  assert(taken_by("x") == None)
+end
+
+test "the region always keeps a file; a window or a monitor keeps one unless the user chose the clipboard only"
+  assert(keeps_file(Region, true))
+  assert(keeps_file(Window, false))
+  assert(not keeps_file(Monitor, true))
+end
+
+test "the region is taken with niri's selection and the file that the shell names"
+  assert(niri_args(Region, -1, true, "/p/a.png") == ["niri", "msg", "action", "screenshot", "--path", "/p/a.png"])
+end
+
+test "a window is taken by its id, and writes a file only when it keeps one"
+  assert(niri_args(Window, 7, true, "/p/a.png") == ["niri", "msg", "action", "screenshot-window", "--id", "7", "--write-to-disk", "true", "--path", "/p/a.png"])
+  assert(niri_args(Window, 7, false, "/p/a.png") == ["niri", "msg", "action", "screenshot-window", "--id", "7", "--write-to-disk", "false"])
+end
+
+test "a monitor is the screen that niri has focused, and says whether it writes a file"
+  assert(niri_args(Monitor, -1, false, "") == ["niri", "msg", "action", "screenshot-screen", "--write-to-disk", "false"])
+end
+
+test "the file is named by its second, and a second shot in the same second gets a new name"
+  assert(file_name("2027-01-02-15-04-05", []) == "screenshot-2027-01-02-15-04-05.png")
+  assert(file_name("2027-01-02-15-04-05", ["screenshot-2027-01-02-15-04-05.png"]) == "screenshot-2027-01-02-15-04-05-2.png")
+  assert(file_name("2027-01-02-15-04-05", ["screenshot-2027-01-02-15-04-05.png", "screenshot-2027-01-02-15-04-05-2.png"]) == "screenshot-2027-01-02-15-04-05-3.png")
+end
+
+test "the folder of the pictures is the environment variable, else the user-dirs file, else the home folder"
+  let dirs = "XDG_PICTURES_DIR=\"$HOME/Bilder\"\n"
+  assert(pictures_dir("/x/pics", dirs, "/home/u") == "/x/pics/Screenshots")
+  assert(pictures_dir("", dirs, "/home/u") == "/home/u/Bilder/Screenshots")
+  assert(pictures_dir("", "", "/home/u") == "/home/u/Pictures/Screenshots")
+end
+
+test "the user-dirs file gives the German folder, with $HOME expanded"
+  assert(dirs_value("XDG_PICTURES_DIR=\"$HOME/Bilder\"\n", "/home/u") == "/home/u/Bilder")
+  assert(dirs_value("XDG_PICTURES_DIR=\"$\{HOME}/Bilder\"", "/home/u") == "/home/u/Bilder")
+end
+
+test "the user-dirs file may give an absolute path, with other lines and comments around it"
+  let text = "# user directories\nXDG_DESKTOP_DIR=\"$HOME/Desktop\"\nXDG_PICTURES_DIR=\"/data/pics\"\n"
+  assert(dirs_value(text, "/home/u") == "/data/pics")
+  assert(dirs_value("# XDG_PICTURES_DIR=\"$HOME/Bilder\"\n", "/home/u") == "")
+end
+
+test "a missing line or an empty file gives no folder"
+  assert(dirs_value("XDG_DESKTOP_DIR=\"$HOME/Desktop\"\n", "/home/u") == "")
+  assert(dirs_value("", "/home/u") == "")
+end
+
+test "a trailing slash is not kept, and $HOME alone is the home folder"
+  assert(dirs_value("XDG_PICTURES_DIR=\"$HOME/Bilder/\"", "/home/u") == "/home/u/Bilder")
+  assert(dirs_value("XDG_PICTURES_DIR=\"$HOME/\"", "/home/u") == "/home/u")
+end
+
+test "the row of the where-choice names what it leads to"
+  assert(where_name(false) == "file and clipboard")
+  assert(where_name(true) == "clipboard only")
+end

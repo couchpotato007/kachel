@@ -26,7 +26,7 @@ niri configuration. You bind the calls in niri yourself (see "niri").
   ![The lock screen](guide/lock.png)
 - Also there, without a picture here: the panels for the network, Bluetooth, the sound, the media, the notifications, the
   calendar and the tray (`panels toggle NAME`), the clipboard (`clipboard toggle`), the session menu (`session toggle`), the
-  question of polkit, the wallpaper, and the short display of the volume and the brightness.
+  screenshot menu (`screenshot open`), the question of polkit, the wallpaper, and the short display of the volume and the brightness.
 
 A panel has its name in the line of its frame. It hangs on the bar and, at the side of the monitor, merges with the edge; with
 "floating" it has a gap and a frame of its own.
@@ -95,6 +95,9 @@ binds {
     XF86AudioPlay allow-when-locked=true { spawn "kachel" "call" "media" "play-pause"; }
     XF86AudioNext allow-when-locked=true { spawn "kachel" "call" "media" "next"; }
     XF86AudioPrev allow-when-locked=true { spawn "kachel" "call" "media" "previous"; }
+    Print { spawn "kachel" "call" "screenshot" "region"; }
+    Ctrl+Print { spawn "kachel" "call" "screenshot" "window"; }
+    Alt+Print { spawn "kachel" "call" "screenshot" "monitor"; }
 }
 ```
 
@@ -150,6 +153,13 @@ A running shell answers `kachel call TARGET NAME [ARGS]`. `kachel call --list` l
 | `launcher toggle` | opens the launcher, or closes it |
 | `launcher open` | opens the launcher |
 | `launcher close` | closes the launcher |
+| `screenshot open` | opens the screenshot menu on the focused monitor, or closes it |
+| `screenshot region` | takes a region that niri lets you pick, into a file of the pictures |
+| `screenshot window` | takes the focused window, into a file (an error when no window has the focus) |
+| `screenshot monitor` | takes the focused screen, into a file |
+
+The pictures go to `Screenshots` in the pictures folder of the user: `XDG_PICTURES_DIR` when it is set, else the folder that
+`user-dirs.dirs` of the configuration names (on a German system `~/Bilder`), else `~/Pictures`.
 
 ## Keys
 

@@ -3,6 +3,27 @@
 # the title stands in the line, and no text of a tile is cut.
 source "$(dirname "$0")/lib.sh"
 
+# menu_texts_outside SURFACE PAD: how many texts of the surface do not lie PAD px inside the box of its node `screenshot-menu`.
+menu_texts_outside() {
+  insp --json tree surface="$1" | python3 -c '
+import json, sys
+pad = float(sys.argv[1]); frame = None; texts = []
+def walk(n):
+    global frame
+    if isinstance(n, list):
+        for c in n: walk(c)
+        return
+    if not isinstance(n, dict): return
+    if n.get("id") == "screenshot-menu" and frame is None: frame = n.get("bounds")
+    if n.get("type") == "Text" and n.get("bounds"): texts.append(n["bounds"])
+    for v in n.values():
+        if isinstance(v, (dict, list)): walk(v)
+walk(json.load(sys.stdin))
+if not frame or not texts: print("no frame or no text"); sys.exit()
+print(sum(1 for t in texts if t["x"] < frame["x"] + pad - .01 or t["y"] < frame["y"] + pad - .01
+          or t["x"] + t["w"] > frame["x"] + frame["w"] - pad + .01 or t["y"] + t["h"] > frame["y"] + frame["h"] - pad + .01))' "$2"
+}
+
 for look in compact,13 normal,13 roomy,13 normal,10 normal,18 roomy,18; do
   density="${look%,*} with a font of ${look#*,} px"
   mkdir -p "$TMP/config/kachel"
@@ -21,6 +42,11 @@ for look in compact,13 normal,13 roomy,13 normal,10 normal,18 roomy,18; do
     expect_eq "the keys of the $panel panel are inside when the look is $density" "$(texts_outside panel-1 8)" "0"
     insp key surface=panel-1 key=Escape >/dev/null; settle
   done
+  # The screenshot menu is a floating surface, without a frame of the panels: its texts lie inside its own box, 8 px in.
+  kachel call --socket "$SOCK" screenshot open >/dev/null
+  settle
+  expect_eq "the texts of the screenshot menu are inside when the look is $density" "$(menu_texts_outside "$(surface_of screenshot-menu)" 8)" "0"
+  insp key surface="$(surface_of screenshot-menu)" key=Escape >/dev/null; settle
   stop_shell
   # The list of the tray has its own shell: its items come from the fake of the bus.
   start_shell "$ROOT" --fake niri="$FAKES/niri-one.json" --fake time="$FAKES/clock.json" --fake dbus="$FAKES/tray-list-many.json"

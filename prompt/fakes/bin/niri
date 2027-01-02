@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# A stand-in for niri, put first on the PATH of a test: it answers `niri msg action screenshot...` as niri does, and never
+# runs the real niri. Its arguments go to $STAND_NIRI_LOG, one line each.
+#   STAND_NIRI_MODE_FILE: a file whose text is the mode, read at each call, so a test changes it while the shell runs.
+#   STAND_NIRI_MODE: the mode when that file is not set: ok (default) writes a picture to --path; refuse exits 1 with a
+#                    reason; escape (a region left with Escape) writes nothing and exits 0.
+#   STAND_NIRI_DELAY: seconds before the picture is written: the command returns at once, as niri's does.
+set -u
+FAKES="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+echo "$*" >> "${STAND_NIRI_LOG:?}"
+path=""
+prev=""
+for a in "$@"; do
+  if [ "$prev" = "--path" ]; then path="$a"; fi
+  prev="$a"
+done
+mode="${STAND_NIRI_MODE:-ok}"
+if [ -n "${STAND_NIRI_MODE_FILE:-}" ]; then mode="$(cat "$STAND_NIRI_MODE_FILE")"; fi
+case "$mode" in
+  refuse)
+    echo "niri: no such action" >&2
+    exit 1 ;;
+  escape)
+    exit 0 ;;
+  *)
+    if [ -n "$path" ]; then
+      ( sleep "${STAND_NIRI_DELAY:-0}"; cp "$FAKES/clip.png" "$path" ) >/dev/null 2>&1 &
+    fi
+    exit 0 ;;
+esac
