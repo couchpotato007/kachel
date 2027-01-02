@@ -158,9 +158,14 @@ pub fn submit()
   end
 end
 
+--- Deletes the chosen entry: the choice goes to the row that takes its place, or to the one above at the end of the list.
 fn remove_chosen()
   match chosen()
-    Some(e) => history.remove(e.id)
+    Some(e) => do
+      let below = listed_id_at(current + 1)
+      choice = if below == -1 then listed_id_at(current - 1) else below end
+      history.remove(e.id)
+    end
     None => ()
   end
 end

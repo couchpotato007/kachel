@@ -15,6 +15,9 @@ expect_in "the call opens the network panel" "$(insp --json find id=network-item
 settings_call network connect Cafe >/dev/null; settle
 expect_in "the call connects a saved network in range" "$(fake_log dbus ActivateConnection)" 'ActivateConnection'
 
+settings_call network connect Home >/dev/null; settle
+expect_not_in "a call for the network that is connected leaves it connected" "$(cat "$FAKE_LOG")" '"Disconnect"'
+
 out=$(settings_call network connect Nothing 2>&1); status=$?
 expect_status "a call for a network out of range fails" "$status" "1"
 expect_in "the call says which network is not in range" "$out" "there is no network Nothing in range here"

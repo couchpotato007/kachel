@@ -117,7 +117,8 @@ component Battery()
   end
 end
 
---- The screen of one monitor: the clock, the date, the field (on the focused monitor) and the reason, over the ground.
+--- The screen of one monitor: the clock, the date, the field (on the focused monitor) and the reason, over the ground. The
+--- ground is solid whatever the transparency is: behind a lock screen there is only black.
 component Screen({output})
   theme.face(Box {
     id = "lock-{output}",
@@ -125,7 +126,7 @@ component Screen({output})
     align = Center,
     justify = Center,
     padding = theme.sizes.lock_margin,
-    paint = [Fill(theme.colors.ground)] ~ theme.motions.colour,
+    paint = [Fill(theme.solid)] ~ theme.motions.colour,
     opacity = if leaving then 0.0 else 1.0 end ~ theme.motions.lock_leave,
     Column {
       align = Center,

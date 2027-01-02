@@ -11,7 +11,7 @@ pub component Label({open = false})
   Text {
     id = "notifications-count",
     text = if unread == 0 then "•" else "• {unread}" end,
-    color = if open then theme.colors.ground else if unread == 0 then theme.colors.dim else theme.colors.accent end end ~ theme.motions.colour,
+    color = if open then theme.solid else if unread == 0 then theme.colors.dim else theme.colors.accent end end ~ theme.motions.colour,
   }
 end
 
@@ -32,7 +32,10 @@ pub derived rules_page: {name: string, title: string, settings: [{id: string, la
 component Hint()
   Column {
     gap = theme.sizes.key_inner,
-    Text { text = "normal: toasts, counted as unread", color = theme.colors.dim, size = theme.sizes.note_size },
+    if len(programs) == 0 then
+      Text { id = "notifications-none", text = "no programs yet", color = theme.colors.dim, size = theme.sizes.note_size },
+    end,
+    Text { id = "notifications-modes", text = "normal: toasts, counted as unread", color = theme.colors.dim, size = theme.sizes.note_size },
     Text { text = "no toast: history only", color = theme.colors.dim, size = theme.sizes.note_size },
     Text { text = "silent: history, not counted", color = theme.colors.dim, size = theme.sizes.note_size },
     Text { text = "no history: nowhere", color = theme.colors.dim, size = theme.sizes.note_size },

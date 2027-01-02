@@ -25,7 +25,7 @@ derived version_text: string = match proc.run(["kachel", "--version"], proc.defa
   Done(Err(why)) => why
 end
 
---- The keys of the window, as the status line gives them, and the rest.
+--- The keys of the window, one row for each.
 component Keys()
   Column {
     id = "about-keys",
@@ -40,13 +40,16 @@ component Keys()
   }
 end
 
---- The keys of the window, in the order of the status line.
+--- The keys of the window, as `?` and this page show them.
 pub let window_keys = [
   {keysym = "Up Down", does = "move, also k and j"},
   {keysym = "Enter", does = "open a page, or change a setting"},
   {keysym = "Left Right", does = "change the focused setting, also h and l"},
   {keysym = "Tab", does = "move between the pages and the settings"},
   {keysym = "r", does = "take the user's value of the setting away"},
+  {keysym = "Space", does = "show or hide a module of the bar"},
+  {keysym = "Shift arrows", does = "move a module of the bar"},
   {keysym = "/", does = "search all the settings"},
+  {keysym = "?", does = "these keys"},
   {keysym = "Esc", does = "back, then close"},
 ]

@@ -59,7 +59,7 @@ pub fn step(id: string, by: int)
   else if id == "bluetooth.adapter" then
     choose_adapter(by)
   else if id == "bluetooth.visible" then
-    set_visibility(wrap(visible_pick + 1, len(visible_labels)))
+    set_visibility(wrap(visible_now() + by, len(visible_labels)))
   else if id == "bluetooth.allow" then
     allow_toggle()
   else if id == "bluetooth.search" then
@@ -73,6 +73,14 @@ pub fn step(id: string, by: int)
       end
     end
   end end end end end
+end
+
+--- The choice that the visibility has now: "hidden" once the time of the last choice is over.
+fn visible_now(): int
+  match adapter
+    Some(a) => if a.visible then visible_pick else 0 end
+    None => 0
+  end
 end
 
 --- The next adapter of the list, counted by `by` and kept in turn: the one the shell acts on from now on.

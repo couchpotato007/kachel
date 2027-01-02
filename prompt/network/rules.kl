@@ -137,21 +137,18 @@ pub fn sorted(rows: [Row]): [Row]
   end)
 end
 
-test "the panel is as high as its rows, at most eight, with its padding, the gap and the line of its keys"
+test "the panel is as high as its rows, at most eight, and its padding"
   let pad = float(theme.sizes.frame_pad)
-  let gap = float(theme.sizes.frame_gap)
-  let keys = float(theme.sizes.control_keys)
   let row = float(theme.sizes.row)
-  assert(height_of(0) == 2.0 * pad + gap + keys)
-  assert(height_of(3) == 2.0 * pad + 3.0 * row + gap + keys)
+  assert(height_of(0) == 2.0 * pad)
+  assert(height_of(3) == 2.0 * pad + 3.0 * row)
   assert(height_of(12) == height_of(8))
 end
 
 --- The rows of the list that are seen at once: the rest scrolls.
 pub let visible_rows = 8
 
---- The height of the panel with `items` rows: the rows that are seen, its padding, the gap and the line of its keys.
+--- The height of the panel with `items` rows: the rows that are seen, and its padding.
 pub fn height_of(items: int): float
   2.0 * float(theme.sizes.frame_pad) + float(min(items, visible_rows)) * float(theme.sizes.row)
-    + float(theme.sizes.frame_gap) + float(theme.sizes.control_keys)
 end

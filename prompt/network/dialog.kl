@@ -1,6 +1,6 @@
 --- The password dialog: the question for a network that is secured and not saved, as a floating surface in the centre of the
 --- focused monitor, titled with the network's name. Return joins with the text in the field; a shorter text shakes the field,
---- a wrong one shakes it and says so. The text is not kept by any state. Escape and Cancel close it. The dialog goes when the
+--- a wrong one shakes it and says so. The text is kept only while it is typed. Escape and Cancel close it. The dialog goes when the
 --- network is out of range or NetworkManager leaves, and then its words say so.
 
 import "kachel/niri"

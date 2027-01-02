@@ -1,5 +1,5 @@
 --- The content of the control center and its keys. The items are counted in the order they are drawn: the tiles (two in a
---- row), then the sliders, then the profiles of power. The arrows, Tab and `hjkl` move the focus over them, Left and Right
+--- row), then the sliders, then the profiles of power, then the row that opens the settings. The arrows, Tab and `hjkl` move the focus over them, Left and Right
 --- move it across a row of tiles and a row of profiles or change a slider, Enter and Space press a tile or choose a
 --- profile, and `m` opens the settings page of a tile.
 
@@ -14,8 +14,8 @@ fn inner_w(): float
   float(theme.sizes.control_w) - 2.0 * float(theme.sizes.frame_pad)
 end
 
---- The number of items: the tiles, the sliders and the profiles.
-pub derived item_count: int = len(tiles) + len(levels) + len(profiles)
+--- The number of items: the tiles, the sliders, the profiles and the settings.
+pub derived item_count: int = len(tiles) + len(levels) + len(profiles) + 1
 
 --- The item that has the focus, kept inside the items that are there.
 pub derived cursor: int = math.clamp(focus, 0, max(item_count - 1, 0))
@@ -99,7 +99,7 @@ component Profiles({at})
         Box {
           id = "profile-{profiles[i]}", width = px(cell_width()), height = theme.sizes.pill, radius = theme.sizes.pill_radius,
           justify = Center, align = Center,
-          color = if profile == Some(profiles[i]) then theme.colors.ground else theme.colors.text end ~ theme.motions.colour,
+          color = if profile == Some(profiles[i]) then theme.solid else theme.colors.text end ~ theme.motions.colour,
           paint = (if cursor == at + i then
             [Fill(if profile == Some(profiles[i]) then theme.colors.accent else theme.colors.raised end), Border(theme.sizes.focus_line, theme.colors.accent)]
           else
@@ -116,6 +116,24 @@ component Profiles({at})
   }
 end
 
+--- The last item: a row that opens the settings window.
+component Settings()
+  Box {
+    id = "control-settings", width = px(inner_w()), height = theme.sizes.pill, radius = theme.sizes.pill_radius,
+    justify = Center, align = Center,
+    paint = (if cursor == item_count - 1 then
+      [Fill(theme.colors.raised), Border(theme.sizes.focus_line, theme.colors.accent)]
+    else
+      [Fill(theme.colors.raised)]
+    end) ~ theme.motions.colour,
+    on_click = fn() do
+      focus = item_count - 1
+      open_settings()
+    end end,
+    Text { text = "settings", weight = theme.title_weight },
+  }
+end
+
 --- The width of one choice of the profiles: the row shares the inner width, less the gaps between the choices.
 fn cell_width(): float
   (inner_w() - float(theme.sizes.frame_gap) * float(max(len(profiles) - 1, 0))) / float(max(len(profiles), 1))
@@ -129,7 +147,7 @@ fn profile_word(): string
   end
 end
 
---- The content of the control center: the tiles in rows, the sliders, and the profiles. Each section rises after the one
+--- The content of the control center: the tiles in rows, the sliders, the profiles and the settings. Each section rises after the one
 --- above it; `wait` is the time before the first one (see `theme.rise`).
 pub component Control({wait = 0})
   Column {
@@ -154,12 +172,16 @@ pub component Control({wait = 0})
       Rising { n = rows_of(len(tiles)) + 1 + (if len(levels) > 0 then 1 else 0 end), wait = wait,
         body = Profiles { at = len(tiles) + len(levels) } }
     end,
+    Rising { n = rows_of(len(tiles)) + 3, wait = wait, body = Settings {} },
   }
 end
 
---- Enter and Space: a tile is pressed, a profile is chosen, and a slider does nothing.
+--- Enter and Space: a tile is pressed, a profile is chosen, the settings open, and a slider does nothing.
 fn choose(): bool
-  if cursor < len(tiles) then
+  if cursor == item_count - 1 then
+    open_settings()
+    true
+  else if cursor < len(tiles) then
     tap(tiles[cursor].id)
     true
   else
@@ -169,10 +191,10 @@ fn choose(): bool
       choose_profile(profiles[cursor - len(tiles) - len(levels)])
       true
     end
-  end
+  end end
 end
 
---- Left and Right: across a row of tiles, a change of a slider, or across the profiles.
+--- Left and Right: across a row of tiles, a change of a slider, or across the profiles. The settings are alone in their row.
 fn sideways(by: int): bool
   let n = len(tiles)
   let m = len(levels)
@@ -181,9 +203,9 @@ fn sideways(by: int): bool
   else
     if cursor < n + m then
       change_level(levels[cursor - n].id, step_of(levels[cursor - n], by))
-    else
+    else if cursor < item_count - 1 then
       focus = n + m + parts.step(cursor - n - m, len(profiles), by)
-    end
+    end end
   end
   true
 end

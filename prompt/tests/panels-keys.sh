@@ -14,7 +14,9 @@ expect_text "the control center is open" "$s1" "do not disturb"
 
 expect_eq "the first item has the focus" "$(focus)" "0"
 press Down >/dev/null
-expect_eq "Down stops at the only available tile" "$(focus)" "0"
+expect_eq "Down goes from the only tile to the settings" "$(focus)" "1"
+press Down >/dev/null
+expect_eq "Down stops at the settings, the last item" "$(focus)" "1"
 press Home >/dev/null
 expect_eq "Home goes to the first item" "$(focus)" "0"
 

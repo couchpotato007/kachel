@@ -9,6 +9,12 @@ insp wait >/dev/null
 insp click surface=bar-DP-1 node=#network-pill >/dev/null; settle
 s1=$(stage_of DP-1)
 
+# The rows are as wide as the content of the panel (340 px less 14 px of padding on both sides), as the rows of the Bluetooth
+# panel are: the cursor pill spans them, and the notes end at the padding of a row.
+expect_num "the rows are as wide as the content" "$(bounds_of "$s1" network-items-0 | awk '{print $3}')" 312
+expect_num "the cursor pill is as wide as the rows" "$(bounds_of "$s1" network-items-cursor | awk '{print $3}')" 312
+expect_num "the notes end at the padding of the row" "$(awk -v r="$(bounds_of "$s1" network-items-0 | awk '{print $1 + $3}')" -v n="$(bounds_of "$s1" network-items-0-note | awk '{print $1 + $3}')" 'BEGIN { print r - n }')" 14
+
 # The Wi-Fi row switches the radio off, the network service is asked.
 insp click surface="$s1" node=#network-items-0 >/dev/null; settle
 expect_in "a press on the Wi-Fi row asks the service to switch the radio" "$(fake_log dbus WirelessEnabled)" '"Bool":false'

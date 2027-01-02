@@ -81,7 +81,8 @@ component Key({id, label, enabled, current, on_press, pause = false})
   }
 end
 
---- The place of the track: the time, the slider and the length, or "live" for a track without a length.
+--- The place of the track: the time, the slider and the length, or "live" for a track without a length. The length is at the
+--- right edge of its column, so that it ends at the padding of the panel.
 component Place({p})
   if length_ms(p) > 0 then
     Row {
@@ -93,7 +94,10 @@ component Place({p})
         id = "media-slider", value = fraction(place_ms(p.id), length_ms(p)), on_change = fn(v) seek_share(v) end,
         current = focus == 3, managed = true, width = theme.sizes.media_slider_w,
       },
-      Text { id = "media-length", text = clock_text(length_ms(p)), width = theme.sizes.media_time_w, color = theme.colors.dim },
+      Box {
+        width = theme.sizes.media_time_w,
+        Text { id = "media-length", text = clock_text(length_ms(p)), place = MiddleRight, color = theme.colors.dim },
+      },
     }
   else
     Text { id = "media-live", text = "live", color = theme.colors.dim }

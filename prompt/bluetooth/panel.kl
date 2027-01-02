@@ -13,68 +13,62 @@ fn inner_w(): float
   float(theme.sizes.control_w) - 2.0 * float(theme.sizes.frame_pad)
 end
 
---- The rows that the panel shows at a time; a longer list scrolls with the focus.
+--- The rows that the panel shows at a time, the switch included; a longer list scrolls with the focus.
 pub let rows_shown = 5
 
 --- The focus, kept inside the switch and the devices.
 pub derived cursor: int = focus_row(focus, len(devices))
 
---- The first device of the list that is shown: the window is centred on the focused row.
+--- A row of the list: its name, its note, and whether its dot is the accent (the adapter is on, or the device is connected).
+type Shown = {name: string, note: string, on: bool}
+
+--- The switch, then the devices, as rows of the list.
+fn shown_rows(): [Shown]
+  array.concat([{name = "bluetooth", note = switch_words(), on = adapter_on}],
+    array.map(devices, fn(d) {name = name_of(d), note = row_note(d), on = d.connected} end))
+end
+
+--- The first row of the list that is shown: the window is centred on the focused row.
 fn row_start(): int
-  parts.window_start(len(devices), cursor - 1, rows_shown)
+  parts.window_start(len(devices) + 1, cursor, rows_shown)
 end
 
---- The devices that are shown now.
-fn visible(): [radio.Device]
-  array.take(array.drop(devices, row_start()), rows_shown)
+--- The rows that are shown now.
+fn visible(): [Shown]
+  array.take(array.drop(shown_rows(), row_start()), rows_shown)
 end
 
---- The height of the panel: its padding, the switch, the rows with their gaps, and the line of its keys.
-pub derived height: Length = px(2.0 * float(theme.sizes.frame_pad) + float(theme.sizes.control_line)
-    + float(theme.sizes.frame_gap) + float(rows_count()) * float(theme.sizes.row)
-    + float(max(rows_count() - 1, 0)) * float(theme.sizes.row_gap) + float(theme.sizes.frame_gap) + float(theme.sizes.control_keys))
-
---- The rows that the panel takes: the shown devices, or one line for the words of none.
+--- The rows that the panel takes: the switch and the devices, at most `rows_shown`.
 fn rows_count(): int
-  max(min(len(devices), rows_shown), 1)
+  min(len(devices) + 1, rows_shown)
 end
 
---- The lines of the content before the line of keys: the switch and the rows.
-pub derived lines: int = 1 + rows_count()
+--- The line of the text that says there are no devices, with the gap above it; none when there are devices.
+fn none_height(): float
+  if len(devices) == 0 then float(theme.sizes.frame_gap + theme.sizes.control_line) else 0.0 end
+end
 
---- The content of the panel.
+--- The height of the panel: its padding, the rows with their gaps, and the line of no devices.
+pub derived height: Length = px(2.0 * float(theme.sizes.frame_pad) + float(rows_count()) * float(theme.sizes.row)
+    + none_height())
+
+--- The content of the panel: the switch and the devices in one list, as the network panel lists its Wi-Fi switch and networks.
 pub component Body({wait = 0})
   Column {
     id = "bluetooth-panel",
     width = px(inner_w()),
     gap = theme.sizes.frame_gap,
-    Box {
-      id = "bluetooth-switch",
-      width = px(inner_w()), height = theme.sizes.control_line, align = Center, padding_x = theme.sizes.pill_pad,
-      on_click = fn() set_adapter(not adapter_on) end,
-      paint = (if cursor == 0 then
-        [Fill(theme.colors.raised), Border(theme.sizes.focus_line, theme.colors.accent)]
-      else
-        [Fill(theme.colors.raised)]
-      end) ~ theme.motions.colour,
-      Row {
-        width = px(inner_w() - 2.0 * float(theme.sizes.pill_pad)), justify = Between, align = Center,
-        Text { text = "bluetooth", color = theme.colors.text, weight = theme.title_weight },
-        Text { id = "bluetooth-state", text = switch_words(), color = theme.colors.dim },
-      },
+    parts.List {
+      id = "bluetooth-list",
+      items = array.map(visible(), fn(r) {name = r.name, note = r.note} end),
+      chosen = -1,
+      marked = array.map(visible(), fn(r) r.on end),
+      focus = cursor - row_start(),
+      on_choose = fn(i) press_at(row_start() + i) end,
+      managed = true, width = px(inner_w()), wait = wait,
     },
     if len(devices) == 0 then
       Text { id = "bluetooth-none", text = "no devices", color = theme.colors.dim }
-    else
-      parts.List {
-        id = "bluetooth-devices",
-        items = array.map(visible(), fn(d) {id = d.id, name = name_of(d), note = row_note(d)} end),
-        chosen = -1,
-        marked = array.map(visible(), fn(d) d.connected end),
-        focus = if cursor >= 1 then cursor - 1 - row_start() else -1 end,
-        on_choose = fn(i) press_device(visible()[i]) end,
-        managed = true, width = px(inner_w()), wait = wait,
-      }
     end,
   }
 end

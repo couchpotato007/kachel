@@ -12,8 +12,9 @@ niri configuration. You bind the calls in niri yourself (see "niri").
 - **Launcher** (`kachel call launcher toggle`): finds a program by its name.
 
   ![The launcher](guide/launcher.png)
-- **Control panel** (`kachel call panels toggle control`): the keep-awake and do-not-disturb switches, the level of the
-  brightness and the power profile.
+- **Control panel** (`kachel call panels toggle control`): a tile each for Wi-Fi, Bluetooth, flight mode, the night light, keep
+  awake and do not disturb, the levels of the volume and the brightness, the power profile, and the way to the settings. What the
+  computer does not have is left out.
 
   ![The control panel](guide/control.png)
 - **Settings window** (`kachel call settings open look`): the look, the themes and the keys.
@@ -23,9 +24,12 @@ niri configuration. You bind the calls in niri yourself (see "niri").
   opens the session.
 
   ![The lock screen](guide/lock.png)
-- Also there, without a picture here yet: the clipboard (`clipboard toggle`), the session menu (`session toggle`), the media panel
-  (`panels toggle media`), the calendar (`panels toggle calendar`), the tray menus and the question of polkit. The short display
-  for the volume and the brightness shows over the bar.
+- Also there, without a picture here: the panels for the network, Bluetooth, the sound, the media, the notifications, the
+  calendar and the tray (`panels toggle NAME`), the clipboard (`clipboard toggle`), the session menu (`session toggle`), the
+  question of polkit, the wallpaper, and the short display of the volume and the brightness.
+
+A panel has its name in the line of its frame. It hangs on the bar and, at the side of the monitor, merges with the edge; with
+"floating" it has a gap and a frame of its own.
 
 ## Start it without Nix
 
@@ -108,7 +112,7 @@ A running shell answers `kachel call TARGET NAME [ARGS]`. `kachel call --list` l
 
 | Call | What it does |
 |------|--------------|
-| `settings open NAME` | opens the settings window on a page: `look`, `themes` or `about` |
+| `settings open NAME` | opens the settings window on a page: `look`, `bar`, `themes`, `notifications`, `power`, `network`, `bluetooth`, `sound`, `about` or `wallpaper` |
 | `settings toggle` | opens the settings window, or closes it when it is open |
 | `settings close` | closes the settings window |
 | `theme set NAME` | chooses a colour family |
@@ -128,7 +132,7 @@ A running shell answers `kachel call TARGET NAME [ARGS]`. `kachel call --list` l
 | `workspaces focus N` | focuses the workspace N |
 | `workspaces next` | focuses the next workspace |
 | `workspaces previous` | focuses the previous workspace |
-| `panels toggle NAME` | opens the panel NAME, or closes it when it is open: `control`, `calendar` or `media` |
+| `panels toggle NAME` | opens the panel NAME, or closes it when it is open: `control`, `network`, `bluetooth`, `sound`, `media`, `notifications`, `calendar` or `tray` |
 | `panels close` | closes the open panel |
 | `clipboard toggle` | opens the clipboard history, or closes it |
 | `tray focus` | focuses the tray |
@@ -136,13 +140,20 @@ A running shell answers `kachel call TARGET NAME [ARGS]`. `kachel call --list` l
 | `media play-pause` | plays or pauses the player that is shown |
 | `media next` | the next track of the player that is shown |
 | `media previous` | the previous track of the player that is shown |
+| `control toggle NAME` | presses a tile: `wifi`, `bluetooth`, `flight`, `night-light`, `keep-awake` or `do-not-disturb` |
+| `network connect NAME`, `bluetooth connect NAME` | connects to a network that is saved, or to a paired device |
+| `sound output NAME` | chooses the output |
+| `idle awake MODE` | keeps the session awake: `on`, `off` or `toggle` |
+| `notifications dnd MODE` | do not disturb: `on`, `off` or `toggle` |
+| `wallpaper next` | the next picture of the folder |
+| `bar toggle` | shows a bar that hides itself and keeps it, until the next call |
 | `launcher toggle` | opens the launcher, or closes it |
 | `launcher open` | opens the launcher |
 | `launcher close` | closes the launcher |
 
 ## Keys
 
-Each surface writes its keys at its foot, as the status line shows them. Every surface also takes `?`, which shows all its keys.
+No surface writes its keys; the settings window and every panel list all of theirs with `?`.
 
 | Surface | Key | What it does |
 |---------|-----|--------------|
@@ -156,8 +167,9 @@ Each surface writes its keys at its foot, as the status line shows them. Every s
 | launcher | `Up Down` | moves the choice |
 | launcher | `Enter` | starts the chosen program |
 | launcher | `Esc` | closes |
-| control panel | `Up Down` | moves |
-| control panel | `Enter` | presses the focused item |
+| control panel | `Up Down` | moves; also `k`, `j` and `Tab` |
+| control panel | `Left Right` | moves across a row, or changes a slider; also `h` and `l` |
+| control panel | `Enter Space` | presses a tile, chooses a profile, opens the settings |
 | control panel | `Esc` | closes |
 
 ## Settings
@@ -230,3 +242,39 @@ themes page (`kachel call theme accent N`, from 0 to 15), which then wins.
 - **The lock says E0519**: the password cannot be checked. Check the PAM service (see "NixOS"); the session stays unlocked.
 - **The bar shows no window list or the launcher finds no window**: niri is not running, or the shell runs without it. The shell
   goes on and shows what it has.
+
+## Measure
+
+`measure.sh` measures the CPU and the memory of the shell in three windows: at rest after 5 s of settling (20 s), while a
+panel moves (the calendar is opened and closed every 500 ms, 20 s), and at rest again (10 s). The whole run takes about a minute.
+
+    bash measure.sh                   # headless: starts a shell of its own with the fakes, measures it and ends it
+    bash measure.sh --session [PID]   # the running shell of the session; without PID the one `kachel run` of a prompt folder
+
+A headless run draws its frames only when the script advances the fake clock, so its rest rows leave out the timers of the real
+clock, and its moving row is the cost of the frames asked for on a software renderer. These are not the figures of a session.
+The session mode only reads `/proc` and opens and closes the calendar with `kachel call`; it stops nothing. Without a PID it
+measures the one `kachel run` of this user whose folder is named `prompt`; with none or several it says so and ends with status 1.
+
+CPU is utime and stime of all threads, in per cent of one core. PSS and RSS come from `smaps_rollup`, in MiB. The times are the
+variables `MEASURE_SETTLE`, `MEASURE_REST`, `MEASURE_MOVE`, `MEASURE_AFTER` (seconds) and `MEASURE_PERIOD` (ms). `tests/measure.sh`
+and `tests/measure-session.sh` run with short times.
+
+First numbers, one run each, headless, on an AMD Ryzen 7 7800X3D with kachel 0.1.0 and the software Vulkan driver (lavapipe):
+
+```
+measure of the shell (version: kachel 0.1.0)
+shell: PID 3231336
+renderer: headless, offscreen (VK_ICD_FILENAMES: /nix/store/xq7vx5p6n47gg3w1xl40933ki5pg0jzp-mesa-26.3.2/share/vulkan/icd.d/lvp_icd.x86_64.json)
+machine: AMD Ryzen 7 7800X3D 8-Core Processor
+clock ticks: 100 per second
+
+what                                                                        CPU %   PSS MiB   RSS MiB
+at rest, after 5 s of settling, over 20 s                                     0.0      87.5     112.7
+while a panel moves (open and close every 500 ms), over 20 s                  9.8      95.7     120.8
+at rest again, over 10 s                                                      0.0      95.7     120.8
+
+frames drawn while moving: 5418
+```
+
+PSS was 95.7 MiB at the end of the moving window and 95.7 MiB at the end of the rest again.

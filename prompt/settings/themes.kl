@@ -63,15 +63,17 @@ fn short(path: string): string
   if str.len(path) <= 12 then path else "…{str.slice(path, str.len(path) - 11, str.len(path))}" end
 end
 
---- The line cut into pieces after each "/", the slash kept at the end of its piece, so that a long path breaks between its folders
---- and the pieces put together are the line again.
+--- The line of the configuration in runs of 24 characters: the row breaks it between the runs, so it is read whole even where a
+--- folder's name is wider than the column, and a run is never wider than the column.
 fn niri_pieces(line: string): [string]
-  let parts = str.split(line, "/")
-  let last = array.fold(parts, 0, fn(n, part) n + 1 end) - 1
-  array.map(array.enumerate(parts), fn(p)
-    let (i, part) = p
-    if i == last then part else "{part}/" end
-  end)
+  let cs = str.chars(line)
+  var out: [string] = []
+  var k = 0
+  while k < len(cs) do
+    out = array.concat(out, [str.join(array.take(array.drop(cs, k), 24), "")])
+    k += 24
+  end
+  out
 end
 
 --- The part of the page under its rows: the field of the palette file, the reason of a broken palette file, the color file
@@ -126,4 +128,12 @@ fn palette_submitted(path: string)
     Ok(_) => ()
     Err(_) => ()
   end
+end
+
+test "the line of the configuration is broken into runs of 24 characters, which join to the whole line"
+  let line = "include \"/a/folder-with-a-name-that-has-no-space-in-it-at-all/colors.kdl\""
+  let pieces = niri_pieces(line)
+  assert(len(pieces) > 1)
+  assert(array.all(pieces, fn(p) len(str.chars(p)) <= 24 end))
+  assert(str.join(pieces, "") == line)
 end

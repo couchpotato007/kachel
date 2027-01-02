@@ -11,6 +11,9 @@
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 FAKES="$ROOT/fakes"
+# A test never sees the session it is started from: without a fake of niri the shell would talk to the real one, and a run
+# with a fake clock would wait for it for ever.
+unset NIRI_SOCKET WAYLAND_DISPLAY
 export KACHEL_FONT_DIRS="${KACHEL_FONT_DIRS:-$ROOT/fonts}"
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/prompt-test.XXXXXX")"
 CHECKS=0
@@ -249,6 +252,15 @@ settings_start() {
   start_shell "$ROOT" --fake niri="$FAKES/niri-one.json" --fake time="$FAKES/clock.json"
 }
 
+# value_of PACKAGE NAME: the JSON value of one `state` or `derived` of a package; `state.get` itself answers all of them.
+value_of() {
+  insp --json state.get path="$1" | python3 -c '
+import json, sys
+answer = json.load(sys.stdin)
+both = {**answer["derived"], **answer["state"]}
+print(json.dumps(both[sys.argv[1]]))' "$2"
+}
+
 # settings_call ARGS...: `kachel call` with the socket of the test's shell.
 settings_call() { kachel call --socket "$SOCK" "$@"; }
 
@@ -344,3 +356,82 @@ image_of() {
 state_of() {
   insp --json tree surface="$1" | grep -oE '"Image":\{[^}]*"state":"[a-z]+"' | head -1 | grep -oE '"state":"[a-z]+"' | cut -d'"' -f4
 }
+
+# text_count SURFACE: how many texts of the surface are not empty.
+text_count() { insp --json tree surface="$1" | grep -oE '"text":"[^"]+"' | wc -l; }
+
+# texts_outside SURFACE PAD: how many texts of the open panel do not lie PAD px inside its frame. The title is not counted: it
+# stands in the line of the frame. Nothing is counted in a list that scrolls.
+texts_outside() {
+  insp --json tree surface="$1" | python3 -c '
+import json, sys
+pad = float(sys.argv[1]); frame = None; texts = []
+def walk(n, skip):
+    global frame
+    if isinstance(n, list):
+        for c in n: walk(c, skip)
+        return
+    if not isinstance(n, dict): return
+    i = str(n.get("id") or ""); b = n.get("bounds")
+    if i == "panel-frame": frame = b
+    skip = skip or i.startswith("panel-title-")
+    if b and n.get("type") == "Text" and not skip: texts.append(b)
+    for v in n.values():
+        if isinstance(v, (dict, list)): walk(v, skip)
+walk(json.load(sys.stdin), False)
+if not frame or not texts: print("no frame or no text"); sys.exit()
+print(sum(1 for t in texts if t["x"] < frame["x"] + pad - .01 or t["y"] < frame["y"] + pad - .01
+          or t["x"] + t["w"] > frame["x"] + frame["w"] - pad + .01 or t["y"] + t["h"] > frame["y"] + frame["h"] - pad + .01))' "$2"
+}
+
+# texts_cut SURFACE ID: how many texts below the nodes whose id starts with ID are cut: one that ends below its node, or one on a
+# line with less room than its letters need, by a letter of the text "settings" on the same surface (the small font of the state
+# has a quarter less).
+texts_cut() {
+  insp --json tree surface="$1" | python3 -c '
+import json, sys
+found = []; letter = []
+def walk(n, box):
+    if isinstance(n, list):
+        for c in n: walk(c, box)
+        return
+    if not isinstance(n, dict): return
+    b = n.get("bounds"); p = n.get("props") or {}; t = str(p.get("text") or "")
+    if b and not box and str(p.get("id") or "").startswith(sys.argv[1]): box = b
+    if b and n.get("type") == "Text":
+        if t == "settings": letter.append((b["w"] / 8, b["h"]))
+        if box: found.append((t, b, box))
+    for v in n.values():
+        if isinstance(v, (dict, list)): walk(v, box)
+walk(json.load(sys.stdin), None)
+if not found or not letter: print("no node or no text"); sys.exit()
+print(sum(1 for t, b, o in found if b["y"] + b["h"] > o["y"] + o["h"] + .01 or b["h"] < letter[0][1] * .6 or b["w"] < len(t) * letter[0][0] * .75 or (len(t) > 5 and abs(b["h"] - letter[0][1]) < 1.5 and b["w"] < len(t) * letter[0][0] - 1)))' "$2"
+}
+
+# title_off SURFACE NAME: how far the middle of the title is from the middle of the line at the foot of the frame, in whole
+# pixels (a title of an even height in a line of 1 px is half a pixel off).
+title_off() {
+  awk -v t="$(bounds_of "$1" "panel-title-$2")" -v f="$(bounds_of "$1" panel-frame)" 'BEGIN {
+    split(t, a, " "); split(f, b, " "); d = (a[2] + a[4] / 2) - (b[2] + b[4] - 0.5); printf "%d", (d < 0 ? -d : d) + 0.49 }'
+}
+
+# overflow_of WINDOW: the nodes of the window that reach past its width, as "type id right=X"; empty when none.
+overflow_of() {
+  insp --json tree surface="$1" | python3 -c '
+import json, sys
+s = json.load(sys.stdin)["surfaces"][sys.argv[1]]
+width = s["size"]["w"]
+worst = []
+def walk(n):
+    b = n.get("bounds")
+    if b and b["x"] + b["w"] > width + 0.5:
+        worst.append("%s %s right=%g" % (n.get("type"), n.get("id") or "", b["x"] + b["w"]))
+    for c in n.get("children", []):
+        walk(c)
+walk(s["root"])
+print("; ".join(worst[:3]))
+' "$1"
+}
+
+# ink_gap PNG: the columns between the ink of the picture and its right edge (see ink.py).
+ink_gap() { python3 -I "$ROOT/tests/ink.py" "$1"; }

@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# The list of the tray with many items: its rows are in a scroll that follows the keyboard cursor, and its line of keys at the
-# foot is whole (the words "Enter" and "Esc close" are inside the panel, not cut at its right edge).
+# The list of the tray with many items: its rows are in a scroll that follows the keyboard cursor.
 source "$(dirname "$0")/lib.sh"
 
 # inside INNER OUTER: whether the box INNER ("x y w h") lies inside the box OUTER, to the half pixel.
@@ -22,12 +21,9 @@ insp clock.advance settle=true >/dev/null
 panel=$(stage_of HEADLESS-1)
 expect_in "the list is open on the stage" "$panel" "panel-"
 
-# The line of keys lies inside the frame of the panel, which is the clipped body of the stage.
+# The view of the list lies inside the frame of the panel, which is the clipped body of the stage.
 frame=$(node_box "$panel" panel-body)
-status=$(node_box "$panel" status)
-expect_in "the line of keys has bounds" "$status" " "
-expect_eq "the line of keys, with Esc close, is inside the frame" "$(inside "$status" "$frame")" "yes"
-expect_text "the line of keys shows Esc close" "$panel" "close"
+expect_eq "the view of the list is inside the frame" "$(inside "$(node_box "$panel" tray-list-scroll)" "$frame")" "yes"
 
 # The cursor goes to the last item: its row, where it is painted, is in the view of the list's scroll.
 insp key surface="$panel" key=End >/dev/null

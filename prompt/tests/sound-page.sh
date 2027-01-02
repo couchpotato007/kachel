@@ -32,5 +32,8 @@ insp click surface="$w" node=#sound-port-1 >/dev/null; settle
 expect_in "a port of the default output is chosen" "$(fake_log audio)" '"AudioPort":{"id":40,"port":1}'
 
 expect_node "the default output has a balance" "$w" sound-balance
+# The balance has its name over the slider, and the place of the balance in words (centre, or left or right by a share).
+expect_text "the balance has its name" "$w" "balance"
+expect_text "the balance at its middle says centre" "$w" "centre"
 
 finish "the sound page of the settings"

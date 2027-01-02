@@ -58,6 +58,7 @@ pub fn main()
   network.start()
   power.start()
   control.start()
+  bluetooth.start_questions()
   settings.start()
   wallpaper.start()
   arrange.start()
@@ -85,6 +86,7 @@ pub fn main()
       output = o.name, width = px(float(o.width)), height = px(float(o.height)),
       body = notifications.Over {
         output = o.name,
+        panel_open = panels.is_open("notifications", o.name),
         body = osd.Over {
           output = o.name,
           body = clipboard.Over {

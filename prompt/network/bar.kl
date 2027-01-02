@@ -1,7 +1,9 @@
 --- The sign of the network in the bar: four bars of rising height, lit to the strength of a Wi-Fi network; a wired sign (a
---- square) for a cable; all dim without a connection. Drawn, not an icon. The name is not in the bar: the panel has it.
+--- square) for a cable; all dim without a connection. Drawn, not an icon. The name is not in the bar: the panel has it. While
+--- the module's panel is open, its pill is the accent, so the sign is in the ground.
 
 import "kachel/network" as nm
+import "std/color"
 import "std/option"
 import "theme"
 
@@ -13,20 +15,29 @@ pub derived lit: int = match nm.link()
   _ => 0
 end
 
---- The sign: four bars, or the square of a cable, in the accent, and dim where nothing is lit.
-pub component Sign()
+--- The ink of what is lit, and of what is not: the ground, whole or faint, on the accent of an open panel.
+fn lit_ink(open: bool): Color
+  if open then theme.solid else theme.colors.accent end
+end
+
+fn unlit_ink(open: bool): Color
+  if open then color.opacity(theme.solid, theme.faint_ink) else theme.colors.line end
+end
+
+--- The sign: four bars, or the square of a cable, in the accent, and dim where nothing is lit. `open` says whether its panel is open.
+pub component Sign({open = false})
   Row {
     id = "network-sign", gap = theme.sizes.signal_gap, align = End,
     if option.is_some(nm.link()) and nm.link() == Some(nm.Cable) then
       Box {
         id = "network-wired", width = theme.sizes.signal_h, height = theme.sizes.signal_h,
-        paint = [Border(theme.sizes.focus_line, theme.colors.accent)] ~ theme.motions.colour,
+        paint = [Border(theme.sizes.focus_line, lit_ink(open))] ~ theme.motions.colour,
       }
     else
       for i in range(0, 4) key i do
         Box {
           id = "network-bar-{i}", width = theme.sizes.signal_w, height = px(float(theme.sizes.signal_h) * float(i + 1) / 4.0),
-          paint = [Fill(if i < lit then theme.colors.accent else theme.colors.line end)] ~ theme.motions.colour,
+          paint = [Fill(if i < lit then lit_ink(open) else unlit_ink(open) end)] ~ theme.motions.colour,
         },
       end
     end,

@@ -79,7 +79,7 @@ pub component Slider({id, value, on_change, on_hold = fn(h: Option[float]) end, 
       width = width,
       height = theme.sizes.track,
       radius = theme.sizes.track_radius,
-      paint = [Fill(theme.colors.raised)] ~ theme.motions.colour,
+      paint = [Fill(theme.colors.idle)] ~ theme.motions.colour,
     },
     Box {
       place = MiddleLeft,

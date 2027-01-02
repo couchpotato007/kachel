@@ -16,7 +16,7 @@ pub component Tile({id, name, state_text, on, on_click, current = false, width =
     height = theme.sizes.tile_height,
     radius = theme.sizes.tile_radius,
     on_click = on_click,
-    color = if on then theme.colors.ground else theme.colors.text end ~ theme.motions.colour,
+    color = if on then theme.solid else theme.colors.text end ~ theme.motions.colour,
     paint = (if current then
       [Fill(if on then theme.colors.accent else theme.colors.raised end), Border(theme.sizes.focus_line, theme.colors.text)]
     else
@@ -48,21 +48,21 @@ pub component Tile({id, name, state_text, on, on_click, current = false, width =
         gap = 2px,
         align = Center,
         if sign != "" then
-          Text { text = sign, color = if on then theme.colors.ground else theme.colors.accent end ~ theme.motions.colour }
+          Text { text = sign, shrink = 0, color = if on then theme.solid else theme.colors.accent end ~ theme.motions.colour }
         end,
         Text { text = name, weight = theme.title_weight, grow = 1, shrink = 1, min_width = 0px },
         if has_more then
           Box {
             id = "{id}-more", width = 20px, height = 20px, shrink = 0, justify = Center, align = Center,
             on_click = on_more,
-            Text { text = "›", color = if on then theme.colors.ground else theme.colors.dim end ~ theme.motions.colour },
+            Text { text = "›", color = if on then theme.solid else theme.colors.dim end ~ theme.motions.colour },
           }
         end,
       },
       Text {
         text = state_text,
         size = theme.sizes.note_size,
-        color = if on then theme.colors.ground else theme.colors.dim end ~ theme.motions.colour,
+        color = if on then theme.solid else theme.colors.dim end ~ theme.motions.colour,
       },
     },
   }

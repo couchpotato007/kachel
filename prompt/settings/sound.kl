@@ -80,6 +80,16 @@ fn balance_items(): [PageItem]
   end)
 end
 
+--- The balance in words: "centre", or "left" or "right" with its share of the range in per cent.
+pub fn balance_words(b: float): string
+  let share = int(math.round(math.fabs(b) * 100.0))
+  if share == 0 then
+    "centre"
+  else
+    if b < 0.0 then "left {share} %" else "right {share} %" end
+  end
+end
+
 --- The place of the item that has the keys, kept inside the items that are there.
 fn at_cursor(): int
   math.clamp(sound_cursor, 0, max(len(sound_items) - 1, 0))
@@ -297,7 +307,7 @@ component Cards()
         gap = theme.sizes.key_inner,
         Text { id = "sound-card-{c.id}", text = c.title, color = theme.colors.dim, size = theme.sizes.note_size, max_width = theme.sizes.settings_text },
         Row {
-          gap = theme.sizes.frame_gap,
+          gap = theme.sizes.key_inner, wrap = true, align = Start, max_width = theme.sizes.settings_pane,
           for p in c.profiles key p.index do
             Box {
               id = "sound-profile-{c.id}-{p.index}", padding_x = theme.sizes.pill_pad, height = theme.sizes.pill, radius = theme.sizes.pill_radius,
@@ -306,7 +316,7 @@ component Cards()
               on_click = fn() do
                 press({kind = "profile", id = c.id, at = p.index})
               end end,
-              Text { text = p.title, color = if c.profile == Some(p.index) then theme.colors.ground else theme.colors.text end },
+              Text { text = p.title, color = if c.profile == Some(p.index) then theme.solid else theme.colors.text end, max_width = theme.sizes.settings_text },
             },
           end,
         },
@@ -328,7 +338,7 @@ component Ports()
           on_click = fn() do
             press({kind = "port", id = d.id, at = p.index})
           end end,
-          Text { text = p.title, color = if p.chosen then theme.colors.ground else theme.colors.text end, max_width = theme.sizes.settings_text },
+          Text { text = p.title, color = if p.chosen then theme.solid else theme.colors.text end, max_width = theme.sizes.settings_text },
         },
       end,
     end,
@@ -336,24 +346,40 @@ component Ports()
 end
 
 --- The balance of the default output, as a slider from left to right; a mono output has none, so the section is left out.
---- The slider holds the level of a drag.
+--- Over the slider its name and its place in words. The slider holds the level of a drag, and the words follow it.
 component Balance()
   state held: Option[float] = None
   Column {
     gap = theme.sizes.key_inner,
     for d in devices_of_output() key d.id do
       if option.is_some(audio.balance(d.id)) then
-        parts.Slider {
-          id = "sound-balance", value = option.unwrap_or(held, (option.unwrap_or(audio.balance(d.id), 0.0) + 1.0) / 2.0),
-          current = focused("balance", d.id, 0), managed = true, relative = true,
-          width = theme.sizes.settings_text,
-          on_hold = fn(h: Option[float]) do held = h end end,
-          on_pick = fn() do sound_cursor = item_index("balance", d.id, 0) end end,
-          on_change = fn(v) do
-            sound.answer(audio.set_balance(d.id, v * 2.0 - 1.0))
-          end end,
+        Column {
+          gap = theme.sizes.key_inner,
+          Row {
+            gap = theme.sizes.key_inner,
+            Text { id = "sound-balance-head", text = "balance", color = theme.colors.dim, size = theme.sizes.note_size },
+            Text { id = "sound-balance-value", text = balance_words(shown_balance(d.id, held)), color = theme.colors.dim, size = theme.sizes.note_size },
+          },
+          parts.Slider {
+            id = "sound-balance", value = option.unwrap_or(held, (option.unwrap_or(audio.balance(d.id), 0.0) + 1.0) / 2.0),
+            current = focused("balance", d.id, 0), managed = true, relative = true,
+            width = theme.sizes.settings_sample,
+            on_hold = fn(h: Option[float]) do held = h end end,
+            on_pick = fn() do sound_cursor = item_index("balance", d.id, 0) end end,
+            on_change = fn(v) do
+              sound.answer(audio.set_balance(d.id, v * 2.0 - 1.0))
+            end end,
+          },
         }
       end
     end,
   }
+end
+
+--- The balance that the slider shows: the level of a drag, else the service's.
+fn shown_balance(id: int, held: Option[float]): float
+  match held
+    Some(v) => v * 2.0 - 1.0
+    None => option.unwrap_or(audio.balance(id), 0.0)
+  end
 end

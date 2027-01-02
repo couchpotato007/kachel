@@ -22,12 +22,14 @@ pub fn awake_here(): bool
   logind_here()
 end
 
---- Follows logind so a lost service drops any descriptor still held by this process, and follows the keep awake of the
---- user: the descriptor is asked for while it is on, and given back when it is off.
+--- Follows logind: when it goes, a descriptor that is still held is dropped, and when it is back it is asked again. Follows the
+--- keep awake of the user: the descriptor is asked for while it is on, and given back when it is off.
 pub fn start_awake()
   shell.on_change(logind_here, fn(here)
     if not here then
       drop_awake()
+    else
+      if idle.awake then ask_awake() end
     end
   end)
   shell.on_change(fn() idle.awake end, fn(on)

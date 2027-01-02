@@ -15,13 +15,15 @@ import "theme"
 --- The rows of the list that are shown at most; the rest scroll with the choice. The panel is as high as its rows, up to this.
 pub let shown_rows = 8
 
---- The rows that the look's height of the panel is for: the panel has one row more or less for each row above or below.
-let look_rows = 5
-
---- The height of the panel: the switch, the keys and the rows it shows (one to `shown_rows`), as the look sets them.
+--- The height of the panel: what its body shows now, one under the other with the gap between, and the padding on both sides.
 pub fn panel_height(): Length
-  let rows = min(max(len(grouped), 1), shown_rows)
-  px(float(theme.sizes.notif_h) + float(rows - look_rows) * float(theme.sizes.row))
+  let gap = float(theme.sizes.frame_gap)
+  let line = float(theme.sizes.control_line)
+  let button = line + 2.0 * float(theme.sizes.button_pad_y)
+  let field = if searching then line + 2.0 * float(theme.sizes.field_pad_y) + gap else 0.0 end
+  let list = if len(grouped) == 0 then line else float(min(len(grouped), shown_rows)) * float(theme.sizes.row) end
+  let foot = if asking then gap + line + gap + button else if choice > 0 then gap + button else 0.0 end end
+  px(2.0 * float(theme.sizes.frame_pad) + field + float(theme.sizes.row) + gap + list + foot)
 end
 
 --- The text that a search looks at: the program, the title and the text of a notification.

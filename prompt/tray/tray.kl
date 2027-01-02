@@ -10,6 +10,7 @@ import "kachel/tray" as sni
 import "std/array"
 import "std/str"
 import "std/time"
+import "parts"
 import "theme"
 
 --- Up to this many items show as icons. With more, `folded` icons show and a `+N` pill stands for the rest.
@@ -115,7 +116,7 @@ end
 
 --- The picture of an item: its icon file at the size of the icon, else the pixels it sends; None for neither.
 fn picture_of(i: sni.Item): Option[Paint]
-  match sni.file(i, int(float(theme.sizes.tray_icon)), 1.0)
+  match sni.file(i, int(float(theme.sizes.tray_icon)), parts.icon_scale)
     Some(p) => Some(Image(p))
     None => match i.picture
       Some(b) => Some(Image(b))

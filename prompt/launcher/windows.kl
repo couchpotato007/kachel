@@ -5,6 +5,7 @@ import "kachel/icons"
 import "kachel/niri"
 import "std/array"
 import "std/fuzzy"
+import "parts"
 import "theme"
 
 --- The text of an optional text, or "" when there is none.
@@ -35,7 +36,7 @@ end
 
 --- The file of the icon of a window's app id, or "" when the theme has none.
 fn window_icon(app: string): string
-  if app == "" then "" else match icons.find(app, int(float(theme.sizes.icon)), 1.0)
+  if app == "" then "" else match icons.find(app, int(float(theme.sizes.icon)), parts.icon_scale)
     Some(path) => path
     None => ""
   end end

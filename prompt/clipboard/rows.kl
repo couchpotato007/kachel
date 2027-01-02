@@ -1,4 +1,4 @@
---- The body of the clipboard: the search field, the question, the list and the status line. A row shows its entry: a text as
+--- The body of the clipboard: the search field, the question and the list. A row shows its entry: a text as
 --- its first line, the chosen one as up to `chosen_lines` lines, and a picture as its thumbnail and its size. At the right of
 --- a row is its note: the lines of a text that has more than one, else the time since the copy. The chosen row has its two
 --- buttons. Hovering a row chooses it, so the buttons are on the row under the pointer. One pill marks the chosen row and
@@ -208,7 +208,7 @@ component Item({e, is_chosen, line})
   }
 end
 
---- The body of the clipboard: its keys, its search field, its question, its list and its status line. The search is the
+--- The body of the clipboard: its keys, its search field, its question and its list. The search is the
 --- field that has the focus, so a letter is text; the keys that a field does not take come here.
 pub component Body()
   Box {
@@ -255,15 +255,6 @@ pub component Body()
           },
         },
       end,
-      parts.Status {
-        id = "clip-status",
-        keys = [
-          {keysym = "Enter", does = "copy"},
-          {keysym = "Ctrl-p", does = "pin"},
-          {keysym = "Ctrl-d", does = "delete"},
-          {keysym = "Esc", does = "close"},
-        ],
-      },
     },
   }
 end

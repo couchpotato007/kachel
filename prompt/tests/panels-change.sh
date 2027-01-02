@@ -13,8 +13,8 @@ expect_in "the change is recorded as a change" "$reply" '"changed":true'
 frame=$(printf '%s' "$reply" | grep -oE '"id":"panel-frame".{0,600}' | head -1)
 expect_in "the frame is in the course of the change" "$frame" '"w":['
 heights=$(printf '%s' "$frame" | grep -oE '"h":\[[^]]*\]' | head -1)
-# The frame has the title band under its content (24 px), so the control center's two tiles make 134 px.
-expect_in "the frame starts at the height of the control center, which has its two tiles here" "$heights" '"h":[134.0'
+# The frame has its foot under its content (10 px), so the control center's tiles and its settings make 130 px.
+expect_in "the frame starts at the height of the control center, which has its two tiles here" "$heights" '"h":[130.0'
 if printf '%s' "$heights" | grep -qE '(\[|,)0\.0(,|\])'; then
   CHECKS=$((CHECKS + 1)); FAILED+=("the frame falls to no height during the change: $heights")
 else

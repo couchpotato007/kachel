@@ -6,11 +6,6 @@ import "theme"
 
 pub derived notifications_entry: Entry = {
   name = "notifications", title = "notifications", width = theme.sizes.notif_w, height = notifications.panel_height(),
-  status = [
-    {keysym = "Up Down", does = "move"},
-    {keysym = "Enter", does = "run"},
-    {keysym = "/", does = "search"},
-  ],
   help = [
     {keysym = "Up Down", does = "move, also j k and Tab"},
     {keysym = "Home End", does = "the first and the last item"},
@@ -27,5 +22,4 @@ pub derived notifications_entry: Entry = {
   command = notifications.command,
   keys = notifications.keys,
   on_open = fn() notifications.opened_panel() end,
-  lines = 2,
 }

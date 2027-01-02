@@ -22,9 +22,8 @@ pub fn tile_beside(i: int, by: int, count: int): int
 end
 
 --- The height of the content of the control center: its sections, one under the other with the gap between them. The
---- sections are the rows of tiles, the sliders (each a readout over its knob) and the profiles (a readout over a row of
---- choices); an empty one is left
---- out, and so is its gap.
+--- sections are the rows of tiles, the sliders (each a readout over its knob), the profiles (a readout over a row of
+--- choices) and the row that opens the settings. An empty one is left out, and so is its gap; the last one is always there.
 pub fn body_height(tiles: int, sliders: int, choices: bool): float
   let gap = float(theme.sizes.frame_gap)
   let rows = rows_of(tiles)
@@ -32,14 +31,13 @@ pub fn body_height(tiles: int, sliders: int, choices: bool): float
   let slider_h = float(theme.sizes.control_line) + float(theme.sizes.key_inner) + float(theme.sizes.knob)
   let sliders_h = if sliders == 0 then 0.0 else float(sliders) * slider_h + float(sliders - 1) * gap end
   let choices_h = if choices then float(theme.sizes.control_line) + float(theme.sizes.key_inner) + float(theme.sizes.pill) else 0.0 end
-  let sections = (if rows > 0 then 1 else 0 end) + (if sliders > 0 then 1 else 0 end) + (if choices then 1 else 0 end)
-  tiles_h + sliders_h + choices_h + gap * float(max(sections - 1, 0))
+  let sections = (if rows > 0 then 1 else 0 end) + (if sliders > 0 then 1 else 0 end) + (if choices then 1 else 0 end) + 1
+  tiles_h + sliders_h + choices_h + float(theme.sizes.pill) + gap * float(max(sections - 1, 0))
 end
 
---- The height of the whole panel: its padding on both sides, the content, the gap, and the line of its keys.
+--- The height of the whole panel: its padding on both sides and the content.
 pub fn panel_height(tiles: int, sliders: int, choices: bool): float
-  2.0 * float(theme.sizes.frame_pad) + body_height(tiles, sliders, choices) + float(theme.sizes.frame_gap)
-    + float(theme.sizes.control_keys)
+  2.0 * float(theme.sizes.frame_pad) + body_height(tiles, sliders, choices)
 end
 
 --- A level as a whole percent, rounded.
@@ -88,13 +86,13 @@ test "the height of the panel is its sections, the gaps between them and the pad
   let gap = float(theme.sizes.frame_gap)
   let pad = float(theme.sizes.frame_pad)
   let line = float(theme.sizes.control_line)
-  let keys = float(theme.sizes.control_keys)
-  assert(panel_height(0, 0, false) == 2.0 * pad + gap + keys)
+  let settings = float(theme.sizes.pill)
+  assert(panel_height(0, 0, false) == 2.0 * pad + settings)
   let tiles = 2.0 * float(theme.sizes.tile_height) + gap
   let sliders = 2.0 * (line + float(theme.sizes.key_inner) + float(theme.sizes.knob)) + gap
   let choices = line + float(theme.sizes.key_inner) + float(theme.sizes.pill)
-  assert(body_height(4, 2, true) == tiles + sliders + choices + 2.0 * gap)
-  assert(panel_height(4, 2, true) == 2.0 * pad + tiles + sliders + choices + 2.0 * gap + gap + keys)
+  assert(body_height(4, 2, true) == tiles + sliders + choices + settings + 3.0 * gap)
+  assert(panel_height(4, 2, true) == 2.0 * pad + tiles + sliders + choices + settings + 3.0 * gap)
 end
 
 test "a level is a percent, and a brightness is kept above its floor"

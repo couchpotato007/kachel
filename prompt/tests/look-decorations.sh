@@ -10,7 +10,7 @@ W=$(settings_window)
 settle
 expect_text "the glow starts at 0 percent" "$W" "0 %"
 expect_no_node "the default look types no title" "$W" "frame-title-sample-0"
-expect_in "the default look has no CRT" "$(insp --json state.get path=theme name=crt)" 'false'
+expect_eq "the default look has no CRT" "$(value_of theme crt)" 'false'
 
 # Mouse presses step the rows: glow (row 7) in steps of 10, CRT (row 8), motion (row 9), drawn in (row 10).
 insp click surface="$W" node=#settings-rows-7 >/dev/null
@@ -18,7 +18,7 @@ insp wait >/dev/null
 expect_text "a mouse click raises the glow to 10 percent" "$W" "10 %"
 insp click surface="$W" node=#settings-rows-8 >/dev/null
 insp wait >/dev/null
-expect_in "CRT is applied to the live look" "$(insp --json state.get path=theme name=crt)" 'true'
+expect_eq "CRT is applied to the live look" "$(value_of theme crt)" 'true'
 insp click surface="$W" node=#settings-rows-10 >/dev/null
 insp wait >/dev/null
 expect_node "drawn in types the sample title" "$W" "frame-title-sample-0"
@@ -40,10 +40,10 @@ keyboard_step() {
 keyboard_step 7
 expect_in "Enter raises the glow by 10 to 20 percent" "$(cat "$XDG_CONFIG_HOME/kachel/settings.json")" '"glow": 20'
 keyboard_step 8
-expect_in "Enter turns the CRT off again, and the default is not kept" "$(insp --json state.get path=theme name=crt)" 'false'
+expect_eq "Enter turns the CRT off again, and the default is not kept" "$(value_of theme crt)" 'false'
 keyboard_step 9
 expect_text "Enter chooses the less motion" "$W" "less"
-expect_in "less motion stops the drawing in of the running look" "$(insp --json state.get path=theme name=drawn)" 'false'
+expect_eq "less motion stops the drawing in of the running look" "$(value_of theme drawn)" 'false'
 expect_in "the choice is part of the user's file" "$(cat "$XDG_CONFIG_HOME/kachel/settings.json")" '"motion": "less"'
 
 # Settings window closed and opened again: the values are read from the file, and less motion types no title.

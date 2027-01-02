@@ -1,6 +1,6 @@
 --- The state of the network: the Wi-Fi and wired adapters of NetworkManager, the list of the networks, and what the last
---- presses did. The actions are here: a press on a row, the radio, the password dialog and the calls. No password is kept in
---- a state: the dialog passes the text it got on Return to the join, and forgets it.
+--- presses did. The actions are here: a press on a row, the radio, the password dialog and the calls. The password is
+--- in a state only while it is typed (`typed`, `hidden_typed`): Return passes it to the join, and the state is emptied.
 
 import "kachel/calls"
 import "kachel/network" as nm
@@ -114,7 +114,7 @@ end
 
 --- The end of an action on a row: a success clears its note, a failure is shown in the row, a cancel is not.
 fn done(name: string, r: Result[(), nm.Problem])
-  pending = ""
+  if pending == name then pending = "" end
   match r
     Ok(_) => do
       notes = array.filter(notes, fn(n) n.item != name end)
@@ -160,7 +160,9 @@ end
 pub fn submit(text: string)
   match asking
     Some(a) => do
-      if not long_enough(text) then
+      if pending == a.name then
+        ()
+      else if not long_enough(text) then
         dialog_words = "at least {min_password} characters"
         shake_from(0)
       else if not in_range(a.name) then
@@ -170,7 +172,7 @@ pub fn submit(text: string)
         pending = a.name
         typed = ""
         nm.join_on(a.adapter, a.name, text, fn(res) joined(a.name, res) end)
-      end end
+      end end end
     end
     None => ()
   end
@@ -181,9 +183,26 @@ fn in_range(name: string): bool
 end
 
 --- The end of the dialog's join: success closes the dialog, a wrong password shakes it and says so, another failure is
---- shown in the row of the network, and a cancel closes nothing.
+--- shown in the row of the network, and a cancel closes nothing. When the dialog was closed meanwhile, or asks for another
+--- network, the join ends as one of the row does, and the dialog that is open keeps what it has.
 fn joined(name: string, r: Result[(), nm.Problem])
-  pending = ""
+  if not asks_for(name) then
+    done(name, r)
+  else
+    pending = ""
+    dialog_joined(name, r)
+  end
+end
+
+--- Whether the dialog is open and asks for the network `name`.
+fn asks_for(name: string): bool
+  match asking
+    Some(a) => a.name == name
+    None => false
+  end
+end
+
+fn dialog_joined(name: string, r: Result[(), nm.Problem])
   match r
     Ok(_) => do
       asking = None
@@ -277,12 +296,13 @@ pub fn toggle_call(): Result[(), string]
   end end
 end
 
---- `kachel call network connect NAME`: presses the row of the network NAME, which must be in range here.
+--- `kachel call network connect NAME`: presses the row of the network NAME, which must be in range here. A network that is
+--- connected or joining already is left as it is: a press would end it.
 pub fn connect_call(name: string): Result[(), string]
   if not has_wifi then Err("no wi-fi here")
   else match row_named(name)
-    Some(_) => do
-      press(name)
+    Some(r) => do
+      if not (r.connected or r.joining) then press(name) end
       Ok(())
     end
     None => Err("there is no network {name} in range here")

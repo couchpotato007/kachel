@@ -44,8 +44,8 @@ expect_text "the sharp preset sets the corners to 0" "$W" "0 px"
 expect_text "and the density to compact" "$W" "compact"
 expect_text "the preset row names the preset" "$W" "sharp"
 expect_in "the file holds the preset's values" "$(cat "$XDG_CONFIG_HOME/kachel/settings.json")" '"density": "compact"'
-expect_in "the sharp preset keeps no glow, which is the default" "$(insp --json state.get path=theme name=glow)" '0'
-expect_in "the sharp preset turns CRT decoration off" "$(insp --json state.get path=theme name=crt)" 'false'
+expect_eq "the sharp preset keeps no glow, which is the default" "$(value_of theme glow)" '0'
+expect_eq "the sharp preset turns CRT decoration off" "$(value_of theme crt)" 'false'
 # Density scales the sizes of the rows, gaps and paddings alike: a compact row is 0.8 of a normal one (32 px, so 25.6 px,
 # which the layout takes as whole pixels: 26 px).
 expect_in "the compact density makes the rows 0.8 of the normal height" \
@@ -70,5 +70,17 @@ insp key surface="$W" key=Down >/dev/null; insp wait >/dev/null
 insp key surface="$W" key=Right >/dev/null; insp wait >/dev/null
 expect_text "the font size steps up to 14 px" "$W" "14 px"
 expect_in "the font size is written to the file" "$(cat "$XDG_CONFIG_HOME/kachel/settings.json")" '"font_size": 14'
+
+stop_shell
+
+# After a restart the preset row goes on from the preset that the look has, not from the first one.
+printf '{"look": {"corners": 0, "density": "compact"}}' > "$TMP/config/kachel/settings.json"
+settings_start
+settings_call settings open look >/dev/null 2>&1; insp wait >/dev/null
+W=$(settings_window)
+insp key surface="$W" key=Return >/dev/null; insp wait >/dev/null
+for i in 1 2 3 4; do insp key surface="$W" key=Down >/dev/null; insp wait >/dev/null; done
+insp key surface="$W" key=Return >/dev/null; insp wait >/dev/null
+expect_in "the preset after sharp is float" "$(cat "$TMP/config/kachel/settings.json")" '"corners": 20'
 
 finish "the look page changes the shell"

@@ -29,6 +29,11 @@ pub state top: int = 0
 --- The reason of the last start that failed or of a save that failed, shown in the launcher until the text changes.
 pub state notice: string = ""
 
+--- The number of the program that the launcher waits for (`wl-copy`, `xdg-open`), 0 for none: the end of an older one, or of
+--- one that the launcher no longer waits for, closes nothing.
+state awaited: int = 0
+state runs: int = 0
+
 --- The time of the search in whole seconds: it is read when the launcher opens, so the ranking does not change while it is open.
 pub state stamp: int = 0
 
@@ -89,6 +94,7 @@ end
 --- Closes the launcher.
 pub fn close()
   open_on = None
+  awaited = 0
 end
 
 --- Opens the launcher on the focused monitor, or does nothing when it is open there already.
@@ -151,7 +157,8 @@ pub fn start(at: int)
 end
 
 --- Runs one entry, as `start` does. A copy and an open are started as programs (`wl-copy`, `xdg-open`), and the launcher
---- closes when they are done, or tells why they failed. A command runs its function; one that fails says so here.
+--- closes when they are done, or tells why they failed; one that still runs after `launcher_wait` is at work (`xdg-open` may
+--- stay until the program of the file ends), so the launcher closes then. A command runs its function; one that fails says so here.
 fn run(h: Hit)
   match h.target
     Program(id) => match apps.start(id, terminal)
@@ -170,14 +177,23 @@ fn run(h: Hit)
       niri.focus_window(id)
       close()
     end
-    Copy(text) => proc.spawn(["wl-copy"], {proc.defaults with stdin = text}, fn(r) finish(r, "could not copy") end)
-    Open(path) => proc.spawn(["xdg-open", path], proc.defaults, fn(r) finish(r, "could not open") end)
+    Copy(text) => help(["wl-copy"], text, "could not copy")
+    Open(path) => help(["xdg-open", path], "", "could not open")
     Run(words) => match find_entry(words)
       Some(e) => e.run(e.arg, command_finished)
       None => ()
     end
     Info => ()
   end
+end
+
+--- Starts a program that ends the launcher, with `text` on its input; `what` is said in front of the reason of a failure.
+fn help(argv: [string], text: string, what: string)
+  runs = runs + 1
+  let n = runs
+  awaited = n
+  proc.spawn(argv, {proc.defaults with stdin = text}, fn(r) if awaited == n then finish(r, what) end end)
+  time.after(theme.launcher_wait, fn() if awaited == n then close() end end)
 end
 
 --- The answer of a command: the launcher closes, or shows the command's reason and stays open.
@@ -192,6 +208,7 @@ end
 
 --- The end of a started program: the launcher closes, or says what failed, with `what` in front of the reason.
 fn finish(r: Result[proc.Output, string], what: string)
+  awaited = 0
   match r
     Ok(output) => if output.status == 0 then close() else do
       let reason = str.trim(output.stderr)

@@ -4,6 +4,7 @@
 
 import "std/array"
 import "std/str"
+import "theme"
 
 --- Whether a text matches a query: every word of the query occurs in the text, ignoring case. The words are what the
 --- query has between its spaces; an empty query matches every text.
@@ -29,6 +30,16 @@ end
 --- The first row of a list that is shown: at most `rows` rows, with the chosen one among them, centred when it can be.
 pub fn window_start(count: int, chosen: int, rows: int): int
   max(0, min(chosen - rows / 2, count - rows))
+end
+
+--- The width of the content of a panel: the width of the panel less the padding on both sides. The rows of a list take it, so
+--- that their cursor pill and their notes end at the padding.
+pub fn content_w(): float
+  float(theme.sizes.control_w) - 2.0 * float(theme.sizes.frame_pad)
+end
+
+test "the content of a panel is 340 px less 14 px of padding on both sides"
+  assert(content_w() == 312.0)
 end
 
 test "the search takes the words of the query that are in the text, whatever their case"

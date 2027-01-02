@@ -63,7 +63,6 @@ print("same" if dnd and row and dnd[0]["bounds"]["h"] == row[0]["bounds"]["h"] e
 FULL_H=$(panel_h)
 expect_text "the rows show the program and the time since" "$S" "mail · now"
 expect_text "a row says who wrote and what" "$S" "Ann Lee: Fourth message"
-expect_text "the status line shows search" "$S" "search"
 insp key surface="$S" key=question >/dev/null
 insp wait >/dev/null
 # The help sets each description word by word (a row that wraps), so its words are read in the order the panel has them.

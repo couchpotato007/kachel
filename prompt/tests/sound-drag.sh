@@ -12,7 +12,7 @@ s1=$(stage_of DP-1)
 read -r vx vy vw vh <<< "$(bounds_of "$s1" sound-out | sed 's/\.[0-9]*//g')"
 read -r fw _ <<< "$(bounds_of "$s1" panel-frame | awk '{print int($3)}')"
 sw=$(insp --json tree surface="$s1" | grep -o '"size":{"w":[0-9]*' | head -1 | grep -o '[0-9]*$')
-ox=$(( sw - fw - 8 ))
+ox=$(( sw - fw ))
 cx=$(( ox + vx + vw / 2 ))
 cy=$(( vy + vh / 2 ))
 

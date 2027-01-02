@@ -18,6 +18,12 @@ row_of() {
 insp click surface=bar-DP-1 node=#media-pill >/dev/null
 insp wait >/dev/null
 expect_text "the panel shows the title of the shown player" "$s1" "Song"
+# The length is drawn up to the right edge of the content, and the track ends before the length starts.
+len_box=$(bounds_of "$s1" media-length)
+track=$(bounds_of "$s1" media-slider)
+insp screenshot surface="$s1" node=#media-length --out "$TMP/length.png" >/dev/null
+expect_num "the length is drawn up to the right edge of its box" "$(ink_gap "$TMP/length.png")" 0
+expect_eq "the track ends before the length starts" "$(awk -v t="$(echo "$track" | awk '{print $1 + $3}')" -v l="$(echo "$len_box" | awk '{print $1}')" 'BEGIN { print (t != "" && l != "" && t <= l) ? "yes" : "no" }')" "yes"
 expect_text "the artist under it" "$s1" "Band"
 expect_text "the album under it" "$s1" "Record"
 expect_text "the length of the track is at the end of the place" "$s1" "3:20"

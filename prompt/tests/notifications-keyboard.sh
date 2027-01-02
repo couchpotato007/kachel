@@ -18,11 +18,13 @@ insp key surface="$S" key=slash text=/ >/dev/null
 insp type surface="$S" text=Tea >/dev/null
 insp wait >/dev/null
 expect_text "the keyboard search filters the history" "$S" "Timer: Tea is ready"
+expect_eq "the panel has the height for the search" "$(texts_outside "$S" 14)" "0"
 expect_no_text "the keyboard search hides other notifications" "$S" "Fourth message"
 insp key surface="$S" key=Escape >/dev/null
 insp key surface="$S" key=D text=D >/dev/null
 insp wait >/dev/null
 expect_node "the clear key asks before removing the history" "$S" notifications-ask-0
+expect_eq "and the height for the question" "$(texts_outside "$S" 14)" "0"
 insp key surface="$S" key=Return >/dev/null
 insp wait >/dev/null
 expect_text "Enter clears the history" "$S" "no notifications"

@@ -375,6 +375,8 @@ search works only because `/` creates the field, so the field is new when it app
 Again: `settings/settings.kl` (#362): the search field is mounted only while the search is open, with `autofocus`, so that `/` gives it the focus; a field that exists already cannot be given the focus.
 
 
+Again: `settings/network.kl` (#382): the name and the password of a hidden network are fields only while the cursor is on them, mounted with `autofocus`, so that the keys of the page can give them the focus; the other fields of the page are drawn as boxes.
+
 ## 32. A `Box` does not centre a child on its cross axis, so a text on a line of one pixel hangs below it
 Kind: docs · Weight: low · Ticket: #361 · Issue: none
 
@@ -1829,7 +1831,7 @@ scrolled list takes the wrong place, and it passed or failed by chance. The help
     the text tree gives the painted box of a node when it is not its layout box, as the JSON does
 
 ## 192. A line of keys wider than its panel is cut with no ellipsis, and a panel's width is fixed
-Kind: bug · Weight: high · Ticket: none · Issue: none
+Kind: bug · Weight: high · Ticket: none · Issue: none · Status: gone with #382 (the line of keys was taken away, `?` lists the keys)
 
 The line of keys of the tray list has five keys, 382 px wide at the normal size. The list was 280 px wide (252 px of inner
 width), so "Esc close" ran past the frame and was not drawn: the status row does not shrink and has no ellipsis, and a panel
@@ -2060,7 +2062,7 @@ never bubbles up to the panel's keys. The search passes `on_submit = fn(t) submi
     on_submit optional in the field, or a name for "let Return bubble"
 
 ## 237. The title of a frame is cut at its top: its text is taller than the 1 px line that holds it
-Kind: bug · Weight: medium · Ticket: #372 · Issue: none
+Kind: bug · Weight: medium · Ticket: #372 · Issue: none · Status: fixed in #382 (the title stands whole in the line, in the prompt itself)
 
 `parts/frame.kl` `Title` is a `Row` one frame line (1 px) high with the text in it. In a headless picture the upper part of the
 title text is cut, at the clipboard panel as well as at the notifications panel and at the toasts: "clipboard", "notifications",
@@ -2280,7 +2282,7 @@ not the exact floating gap. An earlier suspicion that `painted_of` read a child 
     an inspector answer gives the surface's output-relative bounds, or the guide shows a reliable way to derive them
 
 ## 209. The title of an attached panel is half cut where its frame meets the surface's edge, at a top bar and at a bottom bar
-Kind: awkward · Weight: medium · Ticket: #365 · Issue: none
+Kind: awkward · Weight: medium · Ticket: #365 · Issue: none · Status: fixed in #382 (the title stands whole in the line, in the prompt itself)
 
 The title of a frame stands on its edge line, centred on it (`parts/frame.kl`, `Title`: a 1 px row with the text, text 17 px
 tall). An attached panel's title is on the edge away from its bar: the bottom edge for a top bar, the top edge for a bottom
@@ -2351,7 +2353,7 @@ keys only for the number that the layout gives. `tests/panels-fit.sh` checks tha
     a way to ask the height of a text at a size and a face (before the layout), or a line height in the look
 
 ## 224. The title of a bottom frame is cut by the surface of its stage
-Kind: bug · Weight: medium · Ticket: #368 · Issue: none
+Kind: bug · Weight: medium · Ticket: #368 · Issue: none · Status: fixed in #382 (the title stands whole in the line, in the prompt itself)
 
 The frame of a panel has its title at the bottom left, centred on the bottom line (`parts.Title` with `edge = Bottom`, from
 `panels/stage.kl`). Its lower half lies below the bottom line, and the surface of the stage ends on that line, so the lower
@@ -2664,7 +2666,7 @@ settings guide and the look's file say nothing about the two names.
     the guide lists the allowed fonts, and the module's option lists them too, so the evaluation stops with the reason
 
 ## 302. The keys of the settings window depend on the pane that has them, and the page list shows only some
-Kind: awkward · Weight: low · Ticket: #381 · Issue: none
+Kind: awkward · Weight: low · Ticket: #381 · Issue: none · Status: gone with #382 (the line of keys was taken away, `?` lists the keys)
 
 With the pages focused the status line shows Up Down, Enter, Tab, / and Esc. `Left Right` and `r` appear only after Enter
 has moved into a page. A guide that lists the keys of the window has to say which pane each key belongs to.
@@ -2675,7 +2677,7 @@ has moved into a page. A guide that lists the keys of the window has to say whic
     the guide names the key per pane, or the status line shows the keys of both panes at the start
 
 ## 303. The control panel's status line shows the keys of the focused part only
-Kind: awkward · Weight: low · Ticket: #381 · Issue: none
+Kind: awkward · Weight: low · Ticket: #381 · Issue: none · Status: gone with #382 (the line of keys was taken away, `?` lists the keys)
 
 At rest the control panel shows `Up Down move`, `Enter press`, `Esc close` and `? keys`. `Enter Space`, `Left Right` and
 `Home End` appear only when the switches or the slider have the focus, so a reader of the panel does not see them at first.
@@ -2686,7 +2688,7 @@ At rest the control panel shows `Up Down move`, `Enter press`, `Esc close` and `
     the guide lists every key of the panel, and the status line shows the keys that change the focused part
 
 ## 304. The title of the control panel is cut under the status line in the picture
-Kind: bug · Weight: medium · Ticket: #381 · Issue: none
+Kind: bug · Weight: medium · Ticket: #381 · Issue: none · Status: fixed in #382 (the title stands whole in the line, in the prompt itself)
 
 Screenshot of `kachel call panels toggle control` on a headless 1920x1044 output: the status line wraps to a second line and
 the panel's title `control` is cut at the foot of the panel, half of it under the edge. Picture: `prompt/guide/control.png`.
@@ -2697,7 +2699,7 @@ the panel's title `control` is cut at the foot of the panel, half of it under th
     the title is inside the panel, and a status line that does not fit is cut with an ellipsis
 
 ## 305. The title of the launcher sits half above the frame in the picture
-Kind: bug · Weight: medium · Ticket: #381 · Issue: none
+Kind: bug · Weight: medium · Ticket: #381 · Issue: none · Status: fixed in #382 (the title stands whole in the line, in the prompt itself)
 
 Screenshot of `kachel call launcher open`, headless: the title `run` is on the top edge of the floating frame and cut at its
 top. Picture: `prompt/guide/launcher.png`. The same kind of mistake as the title finding 154 was about, found again at another
@@ -2892,7 +2894,7 @@ the control list's cut, the `--fake fs` home, and the inspector's panic). This p
     the ranges of the orders do not overlap the numbers in use
 
 ## 276. The title of the password dialog is cut by the edge of its floating frame
-Kind: bug · Weight: medium · Ticket: #369 · Issue: none
+Kind: bug · Weight: medium · Ticket: #369 · Issue: none · Status: fixed in #382 (the title stands whole in the line, in the prompt itself)
 
 In the password dialog (a `Floating` in the centre) the title "Office" sits half above the frame's top edge, so its upper half is
 cut; the frame's line runs through the text. It is the same fault as 209 (attached panels) and 224 (bottom frames), in a floating
@@ -2902,6 +2904,8 @@ surface. Not fixed here: the frame is shared.
     Floating { title = "Office", spot = Centre, ... }  -- the title is cut at the top of the frame
     -- as it should be
     the title is inside the frame, as the other floating titles are
+
+Again: the details of a polkit question (`polkit/dialog.kl`, #382) show the title of the dialog cut at its top in the picture `.agent-notes/m18/pictures/382/polkit-details-by-keys.png`, as here.
 
 ## 277. The shake of a field is written twice: in `polkit` and in `network`
 Kind: awkward · Weight: low · Ticket: #369 · Issue: none
@@ -3138,3 +3142,289 @@ documented way for a page of its own to take the keys, and I did not read a guid
     a page of its own gives its content a focus and takes the keys it asks for (the docs name how)
 
 Resolved in the follow-up to #371: the sound page has a key hook (`sound_key`, as the bar page has `arrange_key`), a cursor over its items, and tests/sound-page-keys.sh runs it with the keyboard alone.
+
+## 330. `kachel call --pid` finds only the default socket, so a headless shell with `--inspect-socket` needs `--socket`
+Kind: awkward · Weight: low · Ticket: #382 · Issue: none
+
+A headless shell started with `--inspect-socket PATH` has its socket at PATH. `kachel call --pid PID` looks for
+`$XDG_RUNTIME_DIR/kachel/PID.sock` and answers E0011 "no inspector socket", while `kachel call --socket PATH` works. The help
+of `call` says that `--pid` finds the socket by the id and names `--socket` as the other way, but it does not say that the
+two places differ for a headless run. The measurement of a running shell (`measure.sh --session`) takes `MEASURE_SOCKET` for
+that reason; I found it by trying, not in the docs.
+
+    -- as it is
+    call --pid PID: E0011 for a headless run with --inspect-socket; call --socket PATH: works
+    -- as it should be
+    the help of call (or the inspector guide) says that --pid reaches only the default socket, and names --socket for a run with --inspect-socket
+
+## 331. A headless run without `--inspect-socket` and with `--fake time` ends at once with status 0, and no socket appears
+Kind: awkward · Weight: low · Ticket: #382 · Issue: none
+
+The inspector guide says a shell's socket opens "at `$XDG_RUNTIME_DIR/kachel/PID.sock` or at `--inspect-socket`". Started headless
+with `--fake niri=... --fake time=...` and no `--inspect-socket`, the run printed the D-Bus warning W0021 and ended with status 0
+within three seconds; the directory `kachel/` under `XDG_RUNTIME_DIR` stayed empty. With `--inspect-socket` the same run stays
+up. I did not find out why it ends; the guides do not say that a run without `--inspect-socket` ends, or when.
+
+    -- as it is
+    headless, --fake time, no --inspect-socket: ends at once, status 0, no socket, no error
+    -- as it should be
+    the inspector guide says that the run ends without --inspect-socket on a fake clock (or the run stays up for its socket)
+
+## 332. A headless run measures its rest without the timers of the real clock: the fake clock stands still, and the real clock refuses `clock.advance`
+Kind: missing · Weight: medium · Ticket: #382 · Issue: none
+
+The measurement of the shell (`measure.sh`, #382) is to run headless with the fakes the order names, and the clock among them.
+With `--fake time` the clock moves only by `kachel inspect clock.advance`, so at rest no timer of the real clock runs: the rest
+rows show the shell without its real timers (the bar's clock minute, the idle checks). Without `--fake time` the clock is real,
+and a calendar opened headless draws its frames in real time (3 frames before, 88 after one real second), but
+`kachel inspect clock.advance` is refused there with E0014. No guide says whether a headless run on a real clock can be measured
+in the same way as a session, or which fakes it needs to stay off the real services. The rest figures are therefore labelled
+in the output as not the figures of a session.
+
+    -- as it is
+    a headless rest figure without the real clock's timers; on a real clock the panel moves in real time but cannot be advanced
+    -- as it should be
+    the guides say how to measure a headless shell on a real clock with its fakes (or that the fake clock is the only headless measure)
+
+## 333. A tree's `frames` count is per surface: a total of the frames the shell drew has to be added up from every surface
+Kind: awkward · Weight: low · Ticket: #382 · Issue: none
+
+The tree gives `"frames"` on each surface (`background-DP-1`, `bar-DP-1`, `panel-1`), and the counts of the surfaces differ. A
+measurement of what the shell drew over a window has to read the tree before and after every change and add up the counts
+itself; a surface that is removed would take its count with it, and the tree does not say which surface is new. The inspector
+guide says `frames` "counts the frames presented" for a tree, not for the shell.
+
+    -- as it is
+    frames per surface; the total of the shell is the sum the caller makes
+    -- as it should be
+    the tree (or `wait`) gives a total of the frames of the shell next to the per-surface counts, or the guide says that the sum is the caller's
+
+## 334. A headless run with a fake clock but without a fake niri talks to the niri of the session, and its `inspect wait` never ends
+Kind: awkward · Weight: medium · Ticket: #382 · Issue: none
+
+Tests of the tray (`tray-menu-keys`, `tray-menu-mouse`, `tray-tip-cut`, `tray-tooltip`) start a headless shell with the fake clock and
+no `--fake niri`. With `NIRI_SOCKET` and `WAYLAND_DISPLAY` set from the session, the shell connects to the real niri; on the
+fake clock `kachel inspect wait` then never ends, and the test hangs. I did not find in the guides I read that a run
+without `--fake niri` reads the variables of the session. The variables must be unset by hand (`tests/lib.sh` or the environment). The
+measurement script unsets them itself in its headless mode.
+
+    -- as it is
+    headless, fake clock, no fake niri, NIRI_SOCKET set: the shell uses the real niri; `inspect wait` hangs
+    -- as it should be
+    a headless run does not connect to a niri of the session (or the guide says that it does, and how to stop it)
+
+## 320. The PIN and the passkey of a pairing are typed in a plain field, so the code is in the tree and in the state while it is typed
+Kind: bug · Weight: high · Ticket: #382 · Issue: to be opened by the main session · Status: fixed in #382, a mistake of the prompt and not of Kachel
+
+`parts.Field` hides its text only with `secret = true`, and that defaults to false. The code field of a pairing (`bluetooth/questions.kl`,
+`TypeCode`) did not set it, so `kachel inspect --json tree`, `find` and `state.get path=bluetooth` held the PIN or the passkey while
+it was typed. The pairing test (`tests/bluetooth-pairing-kinds.sh`) types a PIN and checks that BlueZ gets it, but no output for it.
+Fixed: `secret = true` on the code field. `tests/stage-passwords.sh` checks each place while the secret is typed and after it went.
+
+    -- as it is
+    text="7391508" in the tree, in `find` and in `state.get path=bluetooth` while the code is typed
+    -- as it should be
+    the code shows as dots, and no output, state, log or file holds it
+
+## 321. The settings page of the network has no key that reaches its controls
+Kind: missing · Weight: high · Ticket: #382 · Issue: none
+
+The page has no settings of its own (`own_rows = false`), so Up and Down move over nothing. "connect by itself" and forget of each
+saved network, the WPA and open kind, and the name and the password of a hidden network (or its join) were mouse-only: after Tab
+and Down, Return and typing reached no field. The keys of the window (`settings/settings.kl`, `press_key`) have a
+hook for the pages that have a cursor (the bar and the sound page). Fixed: `network_key` in `settings/network.kl` gives the page a
+cursor over its controls, in the order they are drawn; a field is mounted with `autofocus` while the cursor is on it. Tested in
+`tests/network-page.sh` (keyboard block, which failed first with 9 checks failed).
+
+    -- as it is
+    Tab, Return, Down, End, Up and typing on the page change nothing; the name is typed nowhere
+    -- as it should be
+    the controls of the page take the keys as the sound page does, with the cursor on the one that Enter presses
+
+## 322. The details of a polkit question cannot be opened by the keys
+Kind: missing · Weight: medium · Ticket: #382 · Issue: none
+
+The details were a `Box` with an `on_click`, drawn above the password field. The surfaces guide says Tab stops at every element with
+`on_click`, in the order of the tree, so Tab from the field reached "refuse" and never the details; and the box had no `focused`
+look, so the focus could not be seen on it either. Fixed: a `parts.Button` (which has the focus look) placed after the field, so that
+Tab from the field reaches it. `tests/polkit-keys.sh` opens the details with Tab and Return.
+
+    -- as it is
+    Tab from the password field goes to "refuse"; the action id is not reachable without a click
+    -- as it should be
+    Tab from the field reaches "details"; Return shows the action id
+
+## 323. After Tab, the error of a field that has no focus tells the reader to send Tab
+Kind: awkward · Weight: low · Ticket: #382 · Issue: none
+
+`kachel inspect ... type` on a settings window that has no field focused answers "no TextField has the focus: click the field or send
+Tab first". In the settings window Tab moves between the pages and the settings (the keys of `settings/settings.kl`), so the hint
+leads the reader to a page, not to the field. The hint is from the binary, and it is right for a dialog only.
+
+    -- as it is
+    E0025 "click the field or send Tab first", after Tab moved the window to its pages
+    -- as it should be
+    the hint names what moves the focus there (a click, or the element's own key), or says that the window has none
+
+## 324. A page that moves its own cursor cannot draw the focus ring on a `parts.Button`
+Kind: missing · Weight: low · Ticket: #382 · Issue: none
+
+`parts.Button` draws the focus line only when the keyboard focus has the element (`focused = {...}`). A page whose keys move a cursor of
+its own (`network_key`) has no way to show which button it has, as the slider does with its `current` flag. Added: a `current = false`
+flag on `parts.Button` (`parts/dialog.kl`, a small change to a shared part; the default paint is the same as before).
+
+    -- as it is
+    the ring of a button is the focus of the window only
+    -- as it should be
+    a button takes `current = true` and draws the same ring
+
+## 325. The status line of the network page lists keys that do nothing there, and leaves out Enter
+Kind: awkward · Weight: low · Ticket: #382 · Issue: none · Status: gone with #382 (the line of keys was taken away, `?` lists the keys)
+
+The line of the keys of a page with no settings of its own is the generic one (`keys_now` in `settings/settings.kl`): "Left Right change"
+and "r reset" stay on the page, where neither does anything, and "Enter choose" is missing although the page now takes it. Not changed
+here: the status lines belong to another part of `prompt` (the order says so); the picture is `.agent-notes/m18/pictures/382/network-keys-name.png`.
+
+    -- as it is
+    Up Down move, Left Right change, r reset, Tab pages, Esc back
+    -- as it should be
+    the line of the page's own keys: Up Down move, Enter press, Tab pages, Esc back
+
+## 326. A headless run does not keep a saved change of a NetworkManager connection, so the page shows the old value
+Kind: missing · Weight: low · Ticket: #382 · Issue: none
+
+`fakes/network.json` answers `GetSettings` from a fixed profile, and it records an `Update` call without storing it. Pressing "connect by
+itself" sends `autoconnect = false` (seen in the fake log), but the label stays "on", so a test can only read the call, not the page
+after it. The guide of the fakes does not say that a write is kept or not.
+
+    -- as it is
+    the label after a press is still "on"
+    -- as it should be
+    the fake keeps a written profile, or its guide says that a write is only recorded
+
+## 327. A fake cannot show that polkit's helper got the password, only that the shell keeps it out
+Kind: missing · Weight: low · Ticket: #382 · Issue: none
+
+The password of a polkit question goes to the helper on its standard input (`fakes/polkit-helper.sh` reads it with `read`), and no fake
+records that input. `tests/stage-passwords.sh` can therefore show that the secret is in no output, state, log or file, but not that the
+helper received it. The test says so; the polkit test checks the words of a wrong password instead.
+
+    -- as it is
+    no fake records the answer the helper reads
+    -- as it should be
+    the fake log has the answer, or the helper's guide names where it is recorded
+
+## 340. A child of a row is not shrunk below its natural width unless it sets `min_width = 0px`, so the root of a window stretches past the window
+Kind: awkward · Weight: high · Ticket: #382 · Issue: none
+
+The settings window's body is a `Column` in the root row of the window. With only `grow = 1, shrink = 1` it kept its natural
+width (727 px in a 720 px window) and nothing clipped it: the children of the body overflowed the window. The styles guide
+says `shrink` is the flex factor, but not that the minimum of a child is its natural width. The `Scroll` of the page needed
+`min_width = 0px` for the same reason.
+
+    -- as it is: the body has grow = 1, shrink = 1, min_height = 0px, and is 727 px wide in a 720 px window
+    -- as it should be: the guide says that a child's minimum width is its natural width, and that min_width = 0px lets it shrink
+
+## 341. A `Text` with `max_width` in a column sets the column's width, so a long name pushes the whole page wider than its pane
+Kind: docs · Weight: medium · Ticket: #382 · Issue: none
+
+The styles guide explains that a line in a `Row` is cut with an ellipsis when the text sets `min_width = 0px` and `shrink = 1`.
+It does not say what happens in a `Column`: there the text's natural width (up to its `max_width`) becomes the column's
+natural width, and the column's parent takes it. The program names of the sound page (60 characters, `max_width = 520px`)
+made the page 457 px wide in a 450 px pane. Fixed by `min_width = 0px` on the window body; the names are not cut.
+
+    -- as it is: a Text in a Column has no way to follow the width of its parent
+    -- as it should be: the guide says which widths a Column gives its children, and how a long text in a Column is cut
+
+## 342. The inspector's bounds of a `Text` are its box, not the glyphs, so a right-aligned text cannot be checked by bounds
+Kind: missing · Weight: high · Ticket: #382 · Issue: none
+
+A `Text` with `width = 56px` reports `bounds.w = 56` whether its glyphs are at the left or at the right of the box. The length
+of the media panel ("3:20") was drawn 26 px short of the panel's right padding while its bounds ended exactly there. The
+test had to read the pixels of a screenshot (`tests/ink.py`). The scene JSON has no natural width of a text.
+
+    -- as it is: `tree` gives the box of a text, `computed.width` the width the text was given
+    -- as it should be: a `computed` value of the text's measured width, so a test can see where the glyphs end
+
+## 343. There is no built-in that turns a `range` into an array
+Kind: missing · Weight: low · Ticket: #382 · Issue: none
+
+The language guide says `range(a, b)` is a `Range`, and that `for` takes its ints. `array.map(range(...), ...)` is E0301
+("expected [a], found Range"). The only way I found to build an array of ints or of pieces is a `while` loop over a `var`.
+`append(xs, v)` exists; a `range` conversion would make the loop unnecessary.
+
+    -- as it is: let out: [string] = []; var k = 0; while k < n do out = append(out, ...); k += 24 end
+    -- as it should be: array.from_range(range(0, n)) or a documented equivalent
+
+## 344. The notifications package cannot import the panels to see whether its panel is open, so the toasts take the state as a prop from `main.kl`
+Kind: docs · Weight: medium · Ticket: #382 · Issue: none
+
+`panels` imports `panels/notifications.kl`, which imports the notifications package; a direct import from the notifications
+package of `panels` would be a cycle (E0205). I did not read the notifications guide for this, so I do not know whether it
+names a way. I passed `panel_open = panels.is_open("notifications", o.name)` from `main.kl`.
+
+    -- as it is: no documented way for two packages that a panel table joins to know each other's state
+    -- as it should be: a guide that says the host passes the state down, or a place for shared state
+
+## 345. A headless run without `--fake niri` connects to the niri of the real session, and its `inspect wait` never ends
+Kind: bug · Weight: high · Ticket: #382 · Issue: none
+
+A shell started with `kachel run --headless --inspect-socket S --fake time=F` (no `--fake niri`) found the real session's
+`NIRI_SOCKET` and `WAYLAND_DISPLAY`, and the tray tests then hung: `inspect wait` waits for a real session. The coordinator
+found this and env.sh now unsets both variables. I did not read the surfaces guide for what `--headless` promises.
+
+    -- as it is: a headless run without a fake niri uses the niri of the session
+    -- as it should be: a headless run without a fake niri has no niri of the session
+
+## 346. `kachel test .` prints two warnings on every run: the JIT note of `std/fs` and the missing D-Bus connection
+Kind: tooling · Weight: low · Ticket: #382 · Issue: none
+
+`kachel check .` is silent; `kachel test .` prints `W0011` (the JIT does not compile a service of the standard library
+outside a session) and `W0021` (no D-Bus connection) before its count of passed tests. The tests do not use either service,
+so the warnings look like failures to a reader.
+
+    -- as it is: two warnings before "312 passed, 0 failed"
+    -- as it should be: the tests of a package that has no D-Bus do not warn about it
+
+## 347. A parenthesised `if` expression needs `end`, and the error names `)` rather than the missing keyword
+Kind: docs · Weight: low · Ticket: #382 · Issue: none
+
+`pub derived lines: int = rows_count() + (if len(devices) == 0 then 1 else 0)` is E0101 "expected `end`, found `)`" at the
+closing parenthesis. The guide shows `if ... then ... else ... end` as the form of the expression, so it is my error, but the
+message does not say that an `if` expression always ends with `end`.
+
+    -- as it is: expected `end`, found `)`
+    -- as it should be: "an if expression ends with `end`: add it before the `)`"
+
+## 349. The test of a fake whose file has no `services` key reads the same as one with no services, and the `no-services` fake name does not say so
+Kind: docs · Weight: low · Ticket: #382 · Issue: none
+
+`fakes/no-services.json` has `{"services": {}}`. Used as `--fake dbus=`, it makes the notifications empty; the name suggests
+that the D-Bus is absent, which it is not. I used it for the empty notifications page.
+
+    -- as it is: the name of a fake says what it lacks
+    -- as it should be: the guide of the fakes lists what an empty services map does
+
+## 350. A component cannot ask for the scale of the output it is drawn on, so an icon is looked up for the largest one
+Kind: missing · Weight: low · Ticket: #382 · Issue: none
+
+`icons.find(name, size, scale)` and `tray.file(item, size, scale)` need a scale, but nothing tells a component on which output its surface
+is. Every call of the shell passed `1.0`, so the icons were blurred on a scaled output, and no check or test of the stage saw it. The
+detour is `parts.icon_scale`, the largest scale of `niri.outputs`: sharp everywhere, and a smaller output scales the file down.
+
+    -- as it is
+    icons.find(app, 18, parts.icon_scale)   -- the largest scale of all outputs
+    -- as it should be
+    icons.find(app, 18)                     -- the scale of the surface that draws it
+
+## 351. `state.get` takes an argument that it does not know and says nothing: `name=crt` answers the whole state
+Kind: awkward · Weight: medium · Ticket: #382 · Issue: none
+
+`kachel inspect state.get path=theme name=crt` looks as if it asked for one value. It answers every state and derived value of the package,
+with status 0 and no warning. Seven checks of the stage searched that answer for `true`, `false` or `0`, so they passed whatever the value
+was. `tests/lib.sh` now has `value_of PACKAGE NAME`, which takes the value out of the answer.
+
+    -- as it is
+    state.get path=theme name=crt      -- the whole package, status 0
+    -- as it should be
+    state.get path=theme name=crt      -- the one value, or an error: `state.get` does not take `name`

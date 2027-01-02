@@ -13,7 +13,7 @@ press() { insp key surface="$s1" key="$1" "${@:2}" >/dev/null; settle; }
 focus() { insp --json state.get path=control | grep -oE '"focus":[0-9]+' | grep -oE '[0-9]+$'; }
 
 # Items: 0 to 5 the tiles (two in a row; the Wi-Fi tile is 1, the Bluetooth tile is the last, 5), 6 the volume, 7 the brightness,
-# 8 to 10 the profiles.
+# 8 to 10 the profiles, 11 the row that opens the settings.
 expect_eq "the focus starts on the first tile" "$(focus)" "0"
 press Right
 expect_eq "Right moves to the second tile of the row" "$(focus)" "1"
@@ -35,7 +35,11 @@ expect_in "Space turns do not disturb on, and the file keeps it" "$(cat "$XDG_CO
 press Home
 expect_eq "Home goes to the first item" "$(focus)" "0"
 press End
-expect_eq "End goes to the last item, the third profile" "$(focus)" "10"
+expect_eq "End goes to the last item, the settings" "$(focus)" "11"
+press Left
+expect_eq "the settings are alone in their row" "$(focus)" "11"
+press Up
+expect_eq "Up moves to the third profile" "$(focus)" "10"
 press Left; press Left
 expect_eq "Left moves across the profiles" "$(focus)" "8"
 press Left
@@ -61,5 +65,10 @@ expect_eq "m on a slider does not open the settings" "$(settings_window | wc -l 
 press Home
 press m
 expect_eq "m on a tile opens the settings" "$(settings_window | wc -l | tr -d ' ')" "1"
+settings_call settings close >/dev/null 2>&1; settle
+expect_eq "the settings are closed again" "$(settings_window | wc -l | tr -d ' ')" "0"
+[ -n "$(bounds_of "$s1" control-settings)" ] || { insp click surface=bar-DP-1 node=#control-pill >/dev/null; settle; }
+press End; press Return
+expect_eq "Enter on the last item opens the settings" "$(settings_window | wc -l | tr -d ' ')" "1"
 
 finish "the control center by keyboard alone"

@@ -186,7 +186,7 @@ fn track(percent: int, muted: bool): Element
       width = theme.sizes.osd_track,
       height = theme.sizes.track,
       radius = theme.sizes.track_radius,
-      paint = [Fill(if muted then theme.colors.line else theme.colors.raised end)] ~ theme.motions.colour,
+      paint = [Fill(if muted then theme.colors.line else theme.colors.idle end)] ~ theme.motions.colour,
       Box {
         place = MiddleLeft,
         width = if muted then 0px else px(float(theme.sizes.osd_track) * float(min(percent, 100)) / 100.0) end ~ theme.motions.osd_value,

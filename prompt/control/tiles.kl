@@ -96,6 +96,14 @@ fn ids(): string
   array.fold(tiles, "", fn(acc, t) if acc == "" then t.id else "{acc}, {t.id}" end end)
 end
 
+--- Opens the settings at their first page: the last item of the control center does this.
+pub fn open_settings()
+  match settings.open_page(settings.pages[0].name)
+    Ok(_) => ()
+    Err(_) => ()
+  end
+end
+
 --- Opens the page of the settings of the tile `id`. A page that the settings do not have opens the first page.
 pub fn more(id: string)
   if id == "wifi" then

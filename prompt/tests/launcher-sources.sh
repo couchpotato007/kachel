@@ -12,6 +12,8 @@ SH
 cat >"$TMP/bin/xdg-open" <<'SH'
 #!/usr/bin/env bash
 printf '%s' "$1" >"$TEST_OPEN"
+# The program of the file is open for a while, and xdg-open waits for it.
+exec sleep 20
 SH
 cat >"$TMP/bin/find" <<'SH'
 #!/usr/bin/env bash
@@ -47,6 +49,9 @@ expect_in "the file kind has a visible sign" "$(insp --json find surface="$l" id
 insp key surface="$l" key=Return >/dev/null
 wait_until test -f "$TEST_OPEN"
 expect_eq "Enter opens the chosen file path" "$(cat "$TEST_OPEN")" "/home/user/Documents/notes.txt"
+launcher_gone() { ! insp --json find id=launcher-field | grep -q '"surface":"panel'; }
+wait_until launcher_gone
+expect_eq "the launcher closes while the program of the file is still open" "$(launcher_gone && echo yes)" "yes"
 
 kachel call --socket "$SOCK" launcher open >/dev/null 2>&1
 insp wait >/dev/null

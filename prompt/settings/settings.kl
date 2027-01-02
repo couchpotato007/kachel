@@ -45,9 +45,6 @@ pub derived below_now: Kept = store.current(below_plan)
 --- The values of the look in use.
 pub derived look_now: look.Settings = look.resolve(own_now.look, below_now.look)
 
---- A key of the status line: the key, and what it does.
-type Key = {keysym: string, does: string}
-
 --- The part of the window that has the keys when no search is open: the pages on the left, or the settings of the page.
 pub enum Pane
   Pages
@@ -175,7 +172,7 @@ pub fn start()
   offer_calls()
 end
 
---- Writes the look of `next`, keeping only what differs from the defaults file. A refusal stays in the status line.
+--- Writes the look of `next`, keeping only what differs from the defaults file. A refusal stays at the foot of the window.
 fn save(next: look.Settings)
   match store.change(own_plan, {look = look.keep(next, below_now.look)})
     Ok(_) => ()
@@ -272,8 +269,12 @@ fn step(id: string, by: int)
   end
 end
 
+--- The place of the preset whose values the look has, else of the last one chosen.
 fn index_of_preset(): int
-  option_or(array.index_of(array.map(look.presets, fn(p) p.name end), preset), 0)
+  match array.index_of(array.map(look.presets, fn(p) p.s == look_now end), true)
+    Some(i) => i
+    None => option_or(array.index_of(array.map(look.presets, fn(p) p.name end), preset), 0)
+  end
 end
 
 fn focused_id(): string
@@ -447,50 +448,8 @@ fn press_key(k: {name: string, text: string, ctrl: bool, alt: bool, shift: bool,
     else if pane == Grid then grid_pane(k.name, k.text)
     else if pane == Content and page == "bar" and not help and arrange_key(k.name, k.shift) then true
     else if pane == Content and page == "sound" and not help and sound_key(k.name, k.text) then true
-    else page_key(k.name, k.text) end end end end
-  end
-end
-
---- The status line of the keys, for the place that has the keys.
-fn keys_now(): [Key]
-  if help then
-    [{keysym = "Esc", does = "back"}, {keysym = "?", does = "keys"}]
-  else
-    if searching then
-      [{keysym = "Up Down", does = "move"}, {keysym = "Enter", does = "go"}, {keysym = "Esc", does = "leave search"}]
-    else
-      if pane == Grid then
-        [{keysym = "Arrows", does = "move"}, {keysym = "Enter", does = "choose"}, {keysym = "/", does = "search"}, {keysym = "Esc", does = "back"}]
-      else
-        if pane == Content and page == "sound" then
-          [
-            {keysym = "Up Down", does = "move"}, {keysym = "Left Right", does = "change"},
-            {keysym = "Enter", does = "choose"}, {keysym = "Tab", does = "pages"}, {keysym = "Esc", does = "back"},
-          ]
-        else
-          if pane == Content and page == "bar" then
-            [
-              {keysym = "Up Down", does = "move"}, {keysym = "Left Right", does = "set"},
-              {keysym = "Shift arrows", does = "arrange"}, {keysym = "Space", does = "toggle"},
-              {keysym = "r", does = "reset"}, {keysym = "Esc", does = "back"},
-            ]
-          else
-            if pane == Content then
-              [
-                {keysym = "Up Down", does = "move"}, {keysym = "Left Right", does = "change"},
-                {keysym = "r", does = "reset"}, {keysym = "Tab", does = "pages"}, {keysym = "Esc", does = "back"},
-              ]
-            else
-              [
-                {keysym = "Up Down", does = "move"}, {keysym = "Enter", does = "open"},
-                {keysym = "Tab", does = "settings"}, {keysym = "/", does = "search"}, {keysym = "?", does = "keys"},
-                {keysym = "Esc", does = "close"},
-              ]
-            end
-          end
-        end
-      end
-    end
+    else if pane == Content and page == "network" and not help and network_key(k.name, k.text) then true
+    else page_key(k.name, k.text) end end end end end
   end
 end
 
@@ -646,6 +605,7 @@ component Body()
     grow = 1,
     shrink = 1,
     min_height = 0px,
+    min_width = 0px,
     padding = theme.sizes.frame_pad,
     Row {
       gap = theme.sizes.section_gap,
@@ -658,7 +618,6 @@ component Body()
       Right {},
     },
     Broken {},
-    Box { shrink = 0, parts.Status { keys = keys_now() } },
     if problem() != "" then
       Text {
         id = "settings-problem", text = problem(), color = theme.colors.dim, size = theme.sizes.note_size,

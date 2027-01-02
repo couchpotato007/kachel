@@ -14,9 +14,9 @@ expect_no_node "flight mode is left out without radios" "$s1" "tile-flight"
 expect_no_node "the night light is left out without a display" "$s1" "tile-night-light"
 expect_no_node "the volume is left out without an output" "$s1" "control-volume"
 expect_no_node "the profiles are left out without the service" "$s1" "control-profiles"
-expect_text "the panel still has its keys" "$s1" "move"
+expect_node "the settings are there" "$s1" "control-settings"
 
-# One row of two tiles, and the line of keys: 2 x 14 + 56 + 10 + 16 = 110, and the title band of the frame (24) makes 134.
-expect_num "the frame is the height of the two tiles and the keys, with its title band" "$(bounds_of "$s1" panel-frame | awk '{ print $4 }')" "134"
+# One row of two tiles and the row of the settings: 2 x 14 + 56 + 10 + 26 = 120, and the foot of the frame (10) makes 130.
+expect_num "the frame is the height of the tiles and the settings, with its foot" "$(bounds_of "$s1" panel-frame | awk '{ print $4 }')" "130"
 
 finish "the control center without its services"
