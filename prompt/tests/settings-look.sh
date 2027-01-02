@@ -44,6 +44,8 @@ expect_text "the sharp preset sets the corners to 0" "$W" "0 px"
 expect_text "and the density to compact" "$W" "compact"
 expect_text "the preset row names the preset" "$W" "sharp"
 expect_in "the file holds the preset's values" "$(cat "$XDG_CONFIG_HOME/kachel/settings.json")" '"density": "compact"'
+expect_in "the sharp preset keeps no glow, which is the default" "$(insp --json state.get path=theme name=glow)" '0'
+expect_in "the sharp preset turns CRT decoration off" "$(insp --json state.get path=theme name=crt)" 'false'
 # Density scales the sizes of the rows, gaps and paddings alike: a compact row is 0.8 of a normal one (32 px, so 25.6 px,
 # which the layout takes as whole pixels: 26 px).
 expect_in "the compact density makes the rows 0.8 of the normal height" \

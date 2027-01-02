@@ -3,11 +3,16 @@
 --- the bar has it). `body` is the content. The title is placed from the content's corner, inside the padding, so its
 --- offset from that corner is the padding plus the lift that centres it on the line.
 
+import "std/array"
+import "std/color"
+import "std/math"
+import "std/str"
 import "theme"
 
 --- The title of a frame: its text stands in a gap of the frame's edge line, at the top left or the bottom left. The gap is
 --- the line's own height, painted in the ground, so the line is left out behind the text and nothing is painted outside
---- the frame. The text is centred on the line. `title` is the text, and `edge` is `Top` or `Bottom`.
+--- the frame. The text is centred on the line. `title` is the text, and `edge` is `Top` or `Bottom`. With the drawing in
+--- on, its letters type themselves (`TypedTitle`), else it is one text.
 pub component Title({title, edge = Top, wait = 0})
   Row {
     place = if edge == Top then TopLeft else BottomLeft end,
@@ -19,24 +24,98 @@ pub component Title({title, edge = Top, wait = 0})
     align = Center,
     padding_x = theme.sizes.title_pad,
     paint = [Fill(theme.colors.ground)] ~ theme.motions.colour,
-    Text {
-      text = title, color = theme.colors.accent, size = theme.sizes.title_size, weight = theme.title_weight,
-    },
+    if theme.drawn then
+      TypedTitle { title = title, wait = wait }
+    else
+      Text {
+        text = title, color = theme.colors.accent, size = theme.sizes.title_size, weight = theme.title_weight,
+      }
+    end,
+  }
+end
+
+--- The letters of a title, each one typed in after the one before it (`theme.type_in`).
+component TypedTitle({title, wait})
+  derived chars = str.chars(title)
+  Row {
+    for i in range(0, len(chars)) key i do
+      Text {
+        id = "frame-title-{title}-{i}",
+        text = chars[i], color = theme.colors.accent, size = theme.sizes.title_size, weight = theme.title_weight,
+        starting = { opacity = 0.0 ~ theme.type_in(i, wait) },
+      },
+    end,
+  }
+end
+
+--- The line of a frame that is drawn in: it runs round once, from the bottom, clockwise, as `progress` goes from 0 to 1.
+--- The distance to the rounded outline decides where the line is; the angle round the centre decides how far it has run.
+fn drawn_line(input, p: {progress: float, line: Color, radius: float})
+  let cx = input.pos.x - input.size.x / 2.0
+  let cy = input.pos.y - input.size.y / 2.0
+  let qx = math.fabs(cx) - (input.size.x / 2.0 - p.radius)
+  let qy = math.fabs(cy) - (input.size.y / 2.0 - p.radius)
+  let outside = math.sqrt(max(qx, 0.0) * max(qx, 0.0) + max(qy, 0.0) * max(qy, 0.0))
+  let d = outside + min(max(qx, qy), 0.0) - p.radius
+  let cover = math.clamp(1.0 - math.fabs(d + 0.5), 0.0, 1.0)
+  let f = (math.atan2(cx, -cy) + math.pi) / (2.0 * math.pi)
+  let reached = if p.progress >= 1.0 then 1.0 else 1.0 - math.smoothstep(p.progress - 0.01, p.progress, f) end
+  let a = cover * reached * vec4(p.line).w
+  let c = vec4(p.line)
+  vec4(c.x * a, c.y * a, c.z * a, a)
+end
+
+--- Fine lines over the frame and a slight darkening towards its edges: the CRT look, without any time.
+fn crt_lines(input, p: {amount: float})
+  let x = input.pos.x / input.size.x - 0.5
+  let y = input.pos.y / input.size.y - 0.5
+  let edge = math.smoothstep(0.3, 0.75, math.sqrt(x * x + y * y))
+  let lines = 0.5 + 0.5 * math.sin(input.pos.y * 1.8)
+  vec4(0.0, 0.0, 0.0, p.amount * (0.05 * lines + 0.12 * edge))
+end
+
+--- The paint of a frame: its shadow and its glow, its ground, and its line: a border, or when drawn in, the line that runs
+--- round at `progress`. `crt` adds the lines of the CRT. No time is read, so a frame draws nothing at rest.
+fn frame_paint(drawn: bool, progress: float, crt: bool): [Paint]
+  let glow = float(theme.glow_amount) / 500.0
+  let line = if drawn then
+    [Shader(drawn_line, {progress = progress, line = theme.colors.line, radius = float(theme.sizes.frame_radius)})]
+  else
+    [Border(theme.sizes.frame_line, theme.colors.line)]
+  end
+  let scan = [Shader(crt_lines, {amount = if crt then 1.0 else 0.0 end})]
+  let base = [
+    Shadow({y = theme.sizes.shadow_y, blur = theme.sizes.shadow_blur, color = theme.colors.shadow}),
+    Shadow({blur = theme.sizes.shadow_blur, color = color.opacity(theme.colors.accent, glow)}),
+    Fill(theme.colors.ground),
+  ]
+  array.concat(array.concat(base, line), scan)
+end
+
+--- The motion of the paint: the colours glide as always, and a drawn-in frame runs its line round once (`theme.drawn_time`).
+fn frame_motion(): Motion
+  if theme.drawn then Linear(theme.drawn_time) else theme.motions.colour end
+end
+
+--- The frame with its title and its content. `paint` is the paint now, and `starting` the paint it starts from.
+component FrameBox({title, edge, body, paint, starting})
+  Box {
+    padding = theme.sizes.frame_pad,
+    radius = theme.sizes.frame_radius,
+    starting = { paint = starting },
+    paint = paint ~ frame_motion(),
+    body,
+    Title { title = title, edge = edge },
   }
 end
 
 --- `title` is the text in the gap of the line, `edge` is `Top` or `Bottom` (where the title stands), and `body` is the
---- content: any element, which the frame pads.
+--- content: any element, which the frame pads. Its paint is the same whether the frame is drawn in or not: a change of the
+--- look does not switch the frame to another component while its surface is live (FINDINGS 191).
 pub component Frame({title, edge = Top, body})
-  Box {
-    padding = theme.sizes.frame_pad,
-    radius = theme.sizes.frame_radius,
-    paint = [
-      Shadow({y = theme.sizes.shadow_y, blur = theme.sizes.shadow_blur, color = theme.colors.shadow}),
-      Fill(theme.colors.ground),
-      Border(theme.sizes.frame_line, theme.colors.line),
-    ] ~ theme.motions.colour,
-    body,
-    Title { title = title, edge = edge },
+  FrameBox {
+    title = title, edge = edge, body = body,
+    paint = frame_paint(theme.drawn, 1.0, theme.crt),
+    starting = frame_paint(theme.drawn, 0.0, theme.crt),
   }
 end

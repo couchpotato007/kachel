@@ -21,7 +21,7 @@ import "themes"
 pub type Kept = {look: look.Own}
 
 --- Nothing set: every value is the one below.
-pub let kept_empty: Kept = {look = {floating = None, corners = None, density = None, transparency = None, font = None, font_size = None}}
+pub let kept_empty: Kept = {look = look.own_empty}
 
 fn check_kept(k: Kept): Result[(), string]
   look.check(k.look)
@@ -154,7 +154,11 @@ pub fn follow()
   store.start(below_plan)
   themes.follow()
   theme.use_look(look.make(look_now, themes.colors))
-  shell.on_change(fn() look_now end, fn(s) theme.use_look(look.make(s, themes.colors)) end)
+  theme.use_decoration(look_now.glow, look_now.crt, look_now.drawn, look_now.motion)
+  shell.on_change(fn() look_now end, fn(s)
+    theme.use_look(look.make(s, themes.colors))
+    theme.use_decoration(s.glow, s.crt, s.drawn, s.motion)
+  end)
   shell.on_change(fn() themes.colors end, fn(c) theme.use_look(look.make(look_now, c)) end)
 end
 
@@ -183,6 +187,10 @@ fn reset(id: string)
     "look.transparency" => {o with transparency = None}
     "look.font" => {o with font = None}
     "look.font_size" => {o with font_size = None}
+    "look.glow" => {o with glow = None}
+    "look.crt" => {o with crt = None}
+    "look.drawn" => {o with drawn = None}
+    "look.motion" => {o with motion = None}
     _ => o
   end
   match store.change(own_plan, {look = next})
@@ -194,6 +202,11 @@ end
 --- The font `by` places after `f` in the list; it stays at the ends.
 fn font_step(f: string, by: int): string
   theme.fonts[math.clamp(option_or(array.index_of(theme.fonts, f), 0) + by, 0, len(theme.fonts) - 1)]
+end
+
+fn motion_step(m: string, by: int): string
+  let i = option_or(array.index_of(look.motions, m), 0)
+  look.motions[math.clamp(i + by, 0, len(look.motions) - 1)]
 end
 
 fn density_step(d: string, by: int): string
@@ -238,6 +251,10 @@ fn step(id: string, by: int)
     "look.transparency" => save({s with transparency = math.clamp(s.transparency + 5 * by, 0, look.transparency_max)})
     "look.font" => save({s with font = font_step(s.font, by)})
     "look.font_size" => save({s with font_size = math.clamp(s.font_size + by, look.font_size_min, look.font_size_max)})
+    "look.glow" => save({s with glow = math.clamp(s.glow + 10 * by, 0, look.glow_max)})
+    "look.crt" => save({s with crt = not s.crt})
+    "look.drawn" => save({s with drawn = not s.drawn})
+    "look.motion" => save({s with motion = motion_step(s.motion, by)})
     "look.preset" => apply_preset(look.presets[math.clamp(index_of_preset() + by, 0, len(look.presets) - 1)].name)
     _ => themes_step(id, by)
   end

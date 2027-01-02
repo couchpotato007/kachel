@@ -102,7 +102,7 @@ end
 --- shape, joined by fillets. Inside the shape is the ground, except the line of the bar, which is left out under the frame;
 --- its outline is 1 px in `line`. The joined shape is a distance `joined`, so the outline is where it is near 0. A soft
 --- shadow lies under the frame, and it fades out as the frame closes. A closed frame leaves the line alone.
-fn seam(input, p: {x0: float, x1: float, top: float, h: float, radius: float, join: float, line: Color, ground: Color, shadow: Color})
+fn seam(input, p: {x0: float, x1: float, top: float, h: float, radius: float, join: float, line: Color, ground: Color, shadow: Color, glow: float, accent: Color, progress: float})
   let x = input.pos.x
   let y = input.pos.y
   let frame = frame_distance(x, y, p.x0, p.x1, p.top, p.h, p.radius)
@@ -111,15 +111,49 @@ fn seam(input, p: {x0: float, x1: float, top: float, h: float, radius: float, jo
   let joined = smin(frame, strip, fillet)
   let cover = math.clamp(0.5 - joined, 0.0, 1.0)
   let edge = math.clamp(0.5 - math.fabs(joined), 0.0, 1.0)
+  let cx = (p.x0 + p.x1) / 2.0 - x
+  let cy = p.top + p.h / 2.0 - y
+  let f = (math.atan2(cx, -cy) + math.pi) / (2.0 * math.pi)
+  let reached = if p.progress >= 1.0 then 1.0 else 1.0 - math.smoothstep(p.progress - 0.01, p.progress, f) end
+  let drawn = edge * reached
   let inner = vec4(if joined < -1.0 then p.ground else p.line end)
   let l = vec4(p.line)
-  let r = inner.x * (1.0 - edge) + l.x * edge
-  let g = inner.y * (1.0 - edge) + l.y * edge
-  let b = inner.z * (1.0 - edge) + l.z * edge
+  let r = inner.x * (1.0 - drawn) + l.x * drawn
+  let g = inner.y * (1.0 - drawn) + l.y * drawn
+  let b = inner.z * (1.0 - drawn) + l.z * drawn
   let sd = frame_distance(x, y - 4.0, p.x0, p.x1, p.top, p.h, p.radius)
   let sa = vec4(p.shadow).w * (1.0 - math.smoothstep(-4.0, 20.0, sd)) * math.clamp(p.h / 8.0, 0.0, 1.0)
-  let a = cover * (vec4(p.ground).w * (1.0 - edge) + edge)
-  vec4(r * a, g * a, b * a, a + sa * (1.0 - cover))
+  let a = cover * (vec4(p.ground).w * (1.0 - drawn) + drawn)
+  let halo = p.glow * 0.04 * (1.0 - math.smoothstep(0.0, 20.0, math.fabs(frame)))
+  let accent = vec4(p.accent)
+  vec4(
+    r * a + accent.x * halo,
+    g * a + accent.y * halo,
+    b * a + accent.z * halo,
+    math.clamp(a + sa * (1.0 - cover) + halo, 0.0, 1.0),
+  )
+end
+
+--- The seam of the stage: its line, its shadow and its glow. With the drawing in on, the line runs round once as the panel opens.
+--- No time is read, so a stage at rest draws nothing.
+component StaticSeam({output, width, height, centre})
+  Box {
+    place = TopLeft, width = width, height = height,
+    paint = [Shader(seam, {
+      x0 = shape_on(output, float(width), centre).x0 ~ side_motion(change, true),
+      x1 = shape_on(output, float(width), centre).x1 ~ side_motion(change, false),
+      top = shape_on(output, float(width), centre).top ~ height_motion(change),
+      h = shape_on(output, float(width), centre).h ~ height_motion(change),
+      radius = float(theme.sizes.frame_radius),
+      join = if theme.floating then 0.0 else float(theme.sizes.seam_join) end,
+      line = theme.colors.line ~ theme.motions.colour,
+      ground = theme.colors.ground ~ theme.motions.colour,
+      shadow = theme.colors.shadow ~ theme.motions.colour,
+      glow = float(theme.glow_amount) / 100.0,
+      accent = theme.colors.accent,
+      progress = (if theme.drawn and not open_on_stage(output) then 0.0 else 1.0 end) ~ Linear(theme.drawn_time),
+    })],
+  }
 end
 
 --- The stage of a monitor: the panel that is open on `output` hangs from the bar there, with its content in the frame.
@@ -137,22 +171,7 @@ pub component Stage({output, width, height, centre})
       width = width,
       height = height,
       on_click = fn() close() end,
-      Box {
-        place = TopLeft,
-        width = width,
-        height = height,
-        paint = [Shader(seam, {
-          x0 = shape_on(output, float(width), centre).x0 ~ side_motion(change, true),
-          x1 = shape_on(output, float(width), centre).x1 ~ side_motion(change, false),
-          top = shape_on(output, float(width), centre).top ~ height_motion(change),
-          h = shape_on(output, float(width), centre).h ~ height_motion(change),
-          radius = float(theme.sizes.frame_radius),
-          join = if theme.floating then 0.0 else float(theme.sizes.seam_join) end,
-          line = theme.colors.line ~ theme.motions.colour,
-          ground = theme.colors.ground ~ theme.motions.colour,
-          shadow = theme.colors.shadow ~ theme.motions.colour,
-        })],
-      },
+      StaticSeam { output = output, width = width, height = height, centre = centre },
       Box {
         id = "panel-frame",
         place = TopLeft,

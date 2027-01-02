@@ -29,7 +29,7 @@ pub derived look_page: Page = {
       note = "{look_now.transparency} %", changed = option.is_some(own_now.look.transparency), dots = [],
     },
     {
-      id = "look.preset", label = "preset", words = "soft sharp float glass theme",
+      id = "look.preset", label = "preset", words = "soft sharp float glass tube theme",
       note = preset_note(), changed = false, dots = [],
     },
     {
@@ -40,6 +40,22 @@ pub derived look_page: Page = {
     {
       id = "look.font_size", label = "font size", words = "text letters big small size",
       note = "{look_now.font_size} px", changed = option.is_some(own_now.look.font_size), dots = [],
+    },
+    {
+      id = "look.glow", label = "glow", words = "light halo frame accent",
+      note = "{look_now.glow} %", changed = option.is_some(own_now.look.glow), dots = [],
+    },
+    {
+      id = "look.crt", label = "CRT", words = "scanlines screen tube",
+      note = if look_now.crt then "on" else "off" end, changed = option.is_some(own_now.look.crt), dots = [],
+    },
+    {
+      id = "look.motion", label = "motion", words = "less reduced decoration type frame",
+      note = look_now.motion, changed = option.is_some(own_now.look.motion), dots = [],
+    },
+    {
+      id = "look.drawn", label = "drawn in", words = "draw frame title type animation",
+      note = if look_now.drawn then "on" else "off" end, changed = option.is_some(own_now.look.drawn), dots = [],
     },
   ],
   below = fn() Sample {} end,
