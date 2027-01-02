@@ -67,8 +67,8 @@ kachel call audio volume +5
 kachel call kachel greet -- -x
 ```
 
-- The result `()` prints nothing. A string is printed as it is; other values as Kachel prints them (`5`, `1.5`, `true`), each
-  with a line end. A non-finite float is a JSON null, so it is printed as `null`.
+- The result `()` prints nothing, and so does `Ok(())`. A string is printed as it is; other values as Kachel prints them
+  (`5`, `1.5`, `true`), each with a line end. A non-finite float is a JSON null, so it is printed as `null`.
 - `--json` prints `{"result": VALUE}` on stdout, or `{"error": {"code", "message"}}` for an error.
 - Without `--json`, an error is `error[CODE]: MESSAGE` on stderr.
 - Exit code 0 when the call answered, 1 for an error, 2 for a usage error (as the other commands).

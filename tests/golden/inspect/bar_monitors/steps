@@ -34,6 +34,8 @@ c_move: inspect --socket {socket} pointer surface=window-1 x=266 y=146 action=mo
 c_down: inspect --socket {socket} pointer surface=window-1 action=down
 c_start: inspect --socket {socket} pointer surface=window-1 x=276 y=146 action=move
 c_drag: inspect --socket {socket} pointer surface=window-1 x=386 y=168 action=move
+# The box that gives way glides to its place; the carried one is under the pointer at once (`b_during`).
+c_gives_way: settle
 c_during: inspect --socket {socket} --json tree surface=window-1
 c_up: inspect --socket {socket} pointer surface=window-1 x=386 y=168 action=up
 c_log: inspect --socket {socket} --json fake.log service=niri

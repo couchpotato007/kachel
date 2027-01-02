@@ -1910,6 +1910,9 @@ impl<'c, 'p, 'f, M: Module> FnCompiler<'c, 'p, 'f, M> {
         // An intrinsic of the standard library has no file, and it is compiled where it is called: a native that the JIT
         // does not compile is refused at this call, in the caller's file (not in the intrinsic's).
         if let ExprKind::Native { native, .. } = &callee.body.kind {
+            if intrinsic && is_service(*native) && !self.unit.session {
+                return Err(self.unsupported(OUTSIDE_A_SESSION, &e.span));
+            }
             if intrinsic && !native_compiled(*native, self.unit.session) {
                 return Err(self.unsupported("a call of a standard library native (not compiled yet)", &e.span));
             }
@@ -3228,10 +3231,7 @@ impl<'c, 'p, 'f, M: Module> FnCompiler<'c, 'p, 'f, M> {
     /// it (as a failed signal does, `propagate_panic`). Only a session runs services (E0017 otherwise).
     fn service_call(&mut self, e: &Expr, native: Native, args: &[Expr]) -> Result<Out, JitError> {
         if !self.unit.session {
-            return Err(self.unsupported(
-                "a service of the standard library (time, processes, niri, shell) outside a session",
-                &e.span,
-            ));
+            return Err(self.unsupported(OUTSIDE_A_SESSION, &e.span));
         }
         let Some(func) = self.func else {
             return Err(self.unsupported("a service of the standard library in a built-in wrapper", &e.span));
@@ -4538,6 +4538,9 @@ fn machine_type(ty: &Ty, file: &str, span: &Span) -> Result<Option<types::Type>,
         None => Err(unsupported(format!("a value of type {ty}"), file, span)),
     }
 }
+
+/// Why a program without a session (`kachel test`, `kachel run` of a program that opens nothing) has no code for a service.
+const OUTSIDE_A_SESSION: &str = "a service of the standard library (time, processes, niri, shell) outside a session";
 
 /// Whether the JIT compiles the standard library native `native`: the float, math, string, array, map, regular expression
 /// and JSON natives (`json.decode` is lowered with its type, not as a native), and the services when the code runs in a

@@ -47,6 +47,7 @@ d_select_off: inspect --socket {socket} click surface=window-1 node=#off-DP-2
 d_select_off_wait: advance 1300ms
 d_on: inspect --socket {socket} click surface=window-1 node=#turn-on
 d_on_wait: advance 1300ms
+d_on_settle: settle
 d_on_tree: inspect --socket {socket} --json tree surface=window-1
 d_on_keep: inspect --socket {socket} click surface=window-1 node=#keep
 d_on_keep_wait: advance 1300ms

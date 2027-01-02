@@ -10,31 +10,37 @@ t200: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
 settle
 end: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
 # Opacity: the hover starts a run at its first value, then the run goes on and ends.
-inspect --socket {socket} pointer surface=bar-HEADLESS-1 node=0/0/4 action=move
+inspect --socket {socket} pointer surface=bar-HEADLESS-1 node=#fade action=move
 fade_start: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
 advance 100ms
 fade_mid: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
 settle
 fade_end: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
 # Translate: the next hover moves the pointer off `fade`, and `lift` starts its run.
-inspect --socket {socket} pointer surface=bar-HEADLESS-1 node=0/0/5 action=move
+inspect --socket {socket} pointer surface=bar-HEADLESS-1 node=#lift action=move
 lift_start: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
 advance 100ms
 lift_mid: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
 settle
 lift_end: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
 # Padding: a layout value, so the frame runs the layout again.
-inspect --socket {socket} pointer surface=bar-HEADLESS-1 node=0/0/6 action=move
+inspect --socket {socket} pointer surface=bar-HEADLESS-1 node=#grow action=move
 grow_start: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
 advance 100ms
 grow_mid: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
 settle
 grow_end: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
 # Colour after a delay: 50 ms in the delay, then 150 ms more (100 ms into the run), then the end.
-inspect --socket {socket} pointer surface=bar-HEADLESS-1 node=0/0/7 action=move
+inspect --socket {socket} pointer surface=bar-HEADLESS-1 node=#delay action=move
 advance 50ms
 delay_wait: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
 advance 150ms
 delay_mid: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
 settle
 delay_end: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# The place in a hover block: 10 px to the right over 200 ms.
+inspect --socket {socket} pointer surface=bar-HEADLESS-1 node=#entering action=move
+advance 100ms
+place_mid: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+settle
+place_end: inspect --socket {socket} --json tree surface=bar-HEADLESS-1

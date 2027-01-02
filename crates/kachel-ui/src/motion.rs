@@ -57,11 +57,15 @@ pub enum Field {
     TranslateX,
     TranslateY,
     Scale,
+    /// The `x` of a placed child (M6-02, #399).
+    X,
+    /// The `y` of a placed child.
+    Y,
 }
 
 impl Field {
     /// Every field, the colours first (the order of the animations of a node).
-    pub const ALL: [Field; 27] = [
+    pub const ALL: [Field; 29] = [
         Field::Color,
         Field::BarColor,
         Field::PlaceholderColor,
@@ -89,6 +93,8 @@ impl Field {
         Field::TranslateX,
         Field::TranslateY,
         Field::Scale,
+        Field::X,
+        Field::Y,
     ];
 
     /// The name of the field in the scene.
@@ -121,6 +127,8 @@ impl Field {
             Field::TranslateX => "translate_x",
             Field::TranslateY => "translate_y",
             Field::Scale => "scale",
+            Field::X => "x",
+            Field::Y => "y",
         }
     }
 
@@ -162,6 +170,8 @@ impl Field {
             Field::TranslateX => Value::Length(c.translate[0]),
             Field::TranslateY => Value::Length(c.translate[1]),
             Field::Scale => Value::Length(c.scale),
+            Field::X => Value::Length(c.offset[0]),
+            Field::Y => Value::Length(c.offset[1]),
         })
     }
 
@@ -196,6 +206,8 @@ impl Field {
             (Field::TranslateX, Value::Length(x)) => c.translate[0] = x,
             (Field::TranslateY, Value::Length(x)) => c.translate[1] = x,
             (Field::Scale, Value::Length(x)) => c.scale = x,
+            (Field::X, Value::Length(x)) => c.offset[0] = x,
+            (Field::Y, Value::Length(x)) => c.offset[1] = x,
             _ => unreachable!("`{}` is set with a value of its own kind", self.name()),
         }
     }
@@ -2673,7 +2685,11 @@ mod tests {
             field.set(&mut c, value);
             assert_eq!(field.get(&c), Some(value), "{}", field.name());
         }
-        assert_eq!(Field::ALL.len(), 27, "the three colours of a text field (#254, #255) are fields too");
+        assert_eq!(
+            Field::ALL.len(),
+            29,
+            "the three colours of a text field (#254, #255) and `x`, `y` (#399) are fields too"
+        );
         let names: std::collections::HashSet<&str> = Field::ALL.iter().map(|f| f.name()).collect();
         assert_eq!(names.len(), Field::ALL.len(), "the names are unique");
     }

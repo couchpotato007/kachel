@@ -29,7 +29,8 @@ end
   `E0327` (ADR 0083).
 - The first value never animates. A value without a `~` jumps.
 - A color, an opacity, a transform and a paint change paint only: the layout of the last frame is reused
-  (`layout: reused`). A length (`width`, `padding`, `gap`, `size`, ...) lays out again on every frame of its glide.
+  (`layout: reused`). A length (`width`, `padding`, `gap`, `size`, the `x` and `y` of a placed child, ...) lays out again
+  on every frame of its glide.
 - `padding ~ m` and `margin ~ m` drive the four sides.
 - An inherited text color follows the color its ancestor shows.
 

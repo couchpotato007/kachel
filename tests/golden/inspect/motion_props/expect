@@ -61,3 +61,20 @@ step:delay_wait #delay animations[0].progress = 0.0
 step:delay_wait #delay paint_shown[0].layer.Fill = "#334155ff"
 step:delay_mid #delay paint_shown[0].layer.Fill = "#298dc6ff"
 step:delay_end #delay animations = absent
+
+# The place of a placed child (`x`, `y`; Linear 200 ms, #399) glides as its size does: half-way at 100 ms, there at 200 ms.
+# Its parent is at x = 4 px.
+step:first #placed animations = absent
+step:first #placed bounds.x = 4
+step:t100 #placed animations[0].property = "x"
+step:t100 #placed animations[1].property = "y"
+step:t100 #placed bounds.x = 14
+step:t200 #placed bounds.x = 24
+step:end #placed bounds.x = 24
+step:end #placed animations = absent
+# The same in `starting` (20 to 30 px) and in `hover` (30 to 40 px).
+step:t100 #entering animations[0].property = "x"
+step:t100 #entering bounds.x = 29
+step:end #entering bounds.x = 34
+step:place_mid #entering bounds.x = 39
+step:place_end #entering bounds.x = 44

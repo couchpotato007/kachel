@@ -83,8 +83,10 @@ fn run(args: &CallArgs) -> Result<(), Failure> {
     }
     match &value {
         Json::Null => {
-            // `()` prints nothing; a null of another type (a float that is not finite, which JSON writes as null) is shown.
-            if result_type(&socket, target, name).as_deref() != Some("()") {
+            // `()` prints nothing, and so does the `Ok(())` of a `Result` (#400); a null of another type (a float that is not
+            // finite, which JSON writes as null) is shown.
+            let unit = result_type(&socket, target, name).is_some_and(|ty| ty == "()" || ty.starts_with("Result[(), "));
+            if !unit {
                 println!("null");
             }
         }

@@ -3254,7 +3254,14 @@ fn query_symbols(path: &str, root: &PathBuf, json: bool) -> ExitCode {
             .iter()
             .map(|s| {
                 let qualified = if s.package.is_empty() { s.name.clone() } else { format!("{}.{}", s.package, s.name) };
-                format!("{} {} {qualified}: {}\n", s.visibility, s.kind, s.ty.clone().unwrap_or_default())
+                let mut text =
+                    format!("{} {} {qualified}: {}\n", s.visibility, s.kind, s.ty.clone().unwrap_or_default());
+                // The doc comment stands below its item, indented.
+                for line in s.doc.iter().flat_map(|doc| doc.lines()) {
+                    text.push_str(format!("  {line}").trim_end());
+                    text.push('\n');
+                }
+                text
             })
             .collect()
     })

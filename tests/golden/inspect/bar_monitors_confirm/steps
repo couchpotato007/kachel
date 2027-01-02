@@ -1,6 +1,7 @@
 # The editor opens on DP-1 as in `bar_monitors` (a). The countdown (`monitors.kl`, patience 15 s) runs on the fake clock.
 open: inspect --socket {socket} click surface=bar-DP-1 node=0/0/0/0/3
 open_settle: settle
+# The boxes glide to a new place, so each tree of a changed arrangement is taken after `settle`.
 # b: DP-2 is dragged as in `bar_monitors` (b): the release sets three monitors, and the question starts at 15 s.
 b_move: inspect --socket {socket} pointer surface=window-1 x=446 y=176 action=move
 b_down: inspect --socket {socket} pointer surface=window-1 action=down
@@ -11,6 +12,7 @@ b_arranged: inspect --socket {socket} --json tree surface=window-1
 b_14: advance 14000ms
 b_question: inspect --socket {socket} --json tree surface=window-1
 b_15: advance 1000ms
+b_settle: settle
 b_tree: inspect --socket {socket} --json tree surface=window-1
 b_log: inspect --socket {socket} --json fake.log service=niri
 # d: the drag of b, and 10 s later one of DP-2 to below the others: the question starts again at 15 s, so after another 10 s it says
@@ -28,6 +30,7 @@ d_second: inspect --socket {socket} --json tree surface=window-1
 d_20: advance 10000ms
 d_question: inspect --socket {socket} --json tree surface=window-1
 d_25: advance 5000ms
+d_settle: settle
 d_tree: inspect --socket {socket} --json tree surface=window-1
 # e: a drag, then `Go back` is clicked: the settings before the drag are set at once, and the question is gone.
 e_move: inspect --socket {socket} pointer surface=window-1 x=446 y=176 action=move
@@ -37,6 +40,7 @@ e_drag: inspect --socket {socket} pointer surface=window-1 x=139 y=179 action=mo
 e_up: inspect --socket {socket} pointer surface=window-1 x=139 y=179 action=up
 e_arranged: inspect --socket {socket} --json tree surface=window-1
 e_back: inspect --socket {socket} click surface=window-1 node=#go-back
+e_settle: settle
 e_tree: inspect --socket {socket} --json tree surface=window-1
 # c: a drag, then Escape: the change goes back at once and the editor stays open; a second Escape closes it.
 c_move: inspect --socket {socket} pointer surface=window-1 x=446 y=176 action=move
@@ -46,6 +50,7 @@ c_drag: inspect --socket {socket} pointer surface=window-1 x=139 y=179 action=mo
 c_up: inspect --socket {socket} pointer surface=window-1 x=139 y=179 action=up
 c_arranged: inspect --socket {socket} --json tree surface=window-1
 c_escape: inspect --socket {socket} key surface=window-1 key=Escape
+c_back: settle
 c_tree: inspect --socket {socket} --json tree surface=window-1
 c_escape2: inspect --socket {socket} key surface=window-1 key=Escape
 c_settle: settle

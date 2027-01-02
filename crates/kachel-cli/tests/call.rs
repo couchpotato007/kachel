@@ -45,6 +45,10 @@ fn reset()
   total = 0
 end
 
+fn apply(): Result[(), string]
+  Ok(())
+end
+
 fn divide(n: int): int
   10 / n
 end
@@ -68,6 +72,7 @@ pub fn main()
   calls.offer("kachel", "big", big)
   calls.offer("kachel", "check", check)
   calls.offer("kachel", "reset", reset)
+  calls.offer("kachel", "apply", apply)
   calls.offer("kachel", "divide", divide)
   calls.offer("kachel", "spin", spin)
   shell.bar({output = "HEADLESS-1", anchor = Top, height = 40px}, Bar {})
@@ -217,17 +222,19 @@ fn a_float_and_a_bool_are_printed_as_kachel_prints_them() {
     }
 }
 
-/// A function with the result `()` prints nothing and exits with 0.
+/// A function with the result `()`, or `Ok(())` of a `Result` (#400), prints nothing and exits with 0.
 #[test]
 fn a_unit_result_prints_nothing() {
     for backend in BACKENDS {
         let dir = scratch(&format!("unit-{backend}"));
         let runtime = runtime_of(&dir);
         let _shell = Shell::start(&runtime, &dir.join("p"), PROGRAM, backend);
-        let out = call(&runtime, &["kachel", "reset"]);
-        assert_eq!(out.status.code(), Some(0), "{backend}: {}", text(&out.stderr));
-        assert_eq!(text(&out.stdout), "", "{backend}");
-        assert_eq!(text(&out.stderr), "", "{backend}");
+        for function in ["reset", "apply"] {
+            let out = call(&runtime, &["kachel", function]);
+            assert_eq!(out.status.code(), Some(0), "{backend} {function}: {}", text(&out.stderr));
+            assert_eq!(text(&out.stdout), "", "{backend} {function}");
+            assert_eq!(text(&out.stderr), "", "{backend} {function}");
+        }
     }
 }
 
@@ -309,6 +316,7 @@ kachel scale(x: float, double: bool): float
 kachel big(n: int): bool
 kachel check(n: int): Result[int, string]
 kachel reset
+kachel apply: Result[(), string]
 kachel divide(n: int): int
 kachel spin: int
 ";

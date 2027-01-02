@@ -89,11 +89,13 @@ fn planned(places: [monitors.Place], held: Option[Held]): [monitors.Place]
   end
 end
 
--- One monitor: its name and its logical size. The one the keys move has a border in the accent color.
-component Screen({place, view, selected, on_press, on_drag})
+-- One monitor: its name and its logical size. The one the keys move has a border in the accent color. A box that is carried
+-- stays under the pointer; otherwise a change of its place glides.
+component Screen({place, view, selected, carried, on_press, on_drag})
+  derived moves = if carried then Ease(0ms) else theme.glide end
   Box {
     id = "screen-{place.name}", place = TopLeft, justify = Center, align = Center, radius = 4px,
-    x = px(view.x + float(place.x) * view.factor) ~ theme.glide, y = px(view.y + float(place.y) * view.factor) ~ theme.glide,
+    x = px(view.x + float(place.x) * view.factor) ~ moves, y = px(view.y + float(place.y) * view.factor) ~ moves,
     width = px(float(place.width) * view.factor), height = px(float(place.height) * view.factor),
     paint = [Fill(theme.colors.button), Border(if selected then 2px else 1px end, if selected then theme.colors.accent else theme.colors.quiet end)] ~ theme.glide,
     on_click = on_press, on_drag = on_drag,
@@ -324,7 +326,7 @@ component Arrange()
           end,
           for p in monitors.shown key p.name do
             Screen {
-              place = shown_place(p, plan, held), view, selected = p.name == selected,
+              place = shown_place(p, plan, held), view, selected = p.name == selected, carried = held_name(held) == Some(p.name),
               on_press = fn() select(p.name) end, on_drag = fn(d) drag(p.name, d) end,
             },
           end,

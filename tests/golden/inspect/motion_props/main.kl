@@ -7,6 +7,20 @@ import "kachel/palette" as p
 component Bar({output})
   state open = false
   Row { padding = 4px, gap = 4px,
+    -- The place of a placed child (#399): x 0 to 20 px and y 0 to 10 px over 200 ms, with the click on `curve`.
+    Box { width = 40px, height = 20px,
+      Box {
+        id = "placed", width = 10px, height = 10px, place = TopLeft, paint = [Fill(#eab308ff)],
+        x = if open then 20px else 0px end ~ Linear(200ms), y = if open then 10px else 0px end ~ Linear(200ms),
+      },
+      -- It enters from 10 px left of its place, and its hover block moves it 10 px to the right.
+      if open then
+        Box {
+          id = "entering", width = 10px, height = 10px, place = TopLeft, x = 30px ~ Linear(200ms), paint = [Fill(#a855f7ff)],
+          starting = { x = 20px ~ Linear(200ms) }, hover = { x = 40px },
+        }
+      end,
+    },
     -- A width with a curve: 100 px to 200 px over 200 ms.
     Box {
       id = "curve", height = 10px, paint = [Fill(#3b82f6ff)],
@@ -52,5 +66,5 @@ component Bar({output})
 end
 
 pub fn main()
-  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {output = "HEADLESS-1"})
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar { output = "HEADLESS-1" })
 end
