@@ -254,7 +254,8 @@ panel moves (the calendar is opened and closed every 500 ms, 20 s), and at rest 
 A headless run draws its frames only when the script advances the fake clock, so its rest rows leave out the timers of the real
 clock, and its moving row is the cost of the frames asked for on a software renderer. These are not the figures of a session.
 The session mode only reads `/proc` and opens and closes the calendar with `kachel call`; it stops nothing. Without a PID it
-measures the one `kachel run` of this user whose folder is named `prompt`; with none or several it says so and ends with status 1.
+measures the one `kachel run` of this user whose folder is `prompt` or its copy in the Nix store
+(the service); with none or several it says so and ends with status 1.
 
 CPU is utime and stime of all threads, in per cent of one core. PSS and RSS come from `smaps_rollup`, in MiB. The times are the
 variables `MEASURE_SETTLE`, `MEASURE_REST`, `MEASURE_MOVE`, `MEASURE_AFTER` (seconds) and `MEASURE_PERIOD` (ms). `tests/measure.sh`

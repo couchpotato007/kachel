@@ -50,15 +50,17 @@ kachel_run() {
   return 1
 }
 
-# prompt_run PID: true when the process is a `kachel run` of a folder named prompt.
+# prompt_run PID: true when the process is a `kachel run` of a folder named prompt, or of its copy in the Nix store
+# (`/nix/store/HASH-prompt`), which the service of Home Manager runs.
 prompt_run() {
   local -a argv
   mapfile -d '' -t argv < "$PROC/$1/cmdline" 2>/dev/null || return 1
   kachel_run "$1" || return 1
   local a b
   for a in "${argv[@]:1}"; do
-    b="${a%/}"; b="${b##*/}"
-    [ "$b" = prompt ] && return 0
+    b="${a%/}"
+    case "$b" in /nix/store/*-prompt) return 0 ;; esac
+    [ "${b##*/}" = prompt ] && return 0
   done
   return 1
 }

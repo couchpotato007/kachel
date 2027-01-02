@@ -3200,7 +3200,7 @@ guide says `frames` "counts the frames presented" for a tree, not for the shell.
     the tree (or `wait`) gives a total of the frames of the shell next to the per-surface counts, or the guide says that the sum is the caller's
 
 ## 334. A headless run with a fake clock but without a fake niri talks to the niri of the session, and its `inspect wait` never ends
-Kind: awkward · Weight: medium · Ticket: #382 · Issue: none
+Kind: awkward · Weight: medium · Ticket: #382 · Issue: #420 · Status: the same as 345
 
 Tests of the tray (`tray-menu-keys`, `tray-menu-mouse`, `tray-tip-cut`, `tray-tooltip`) start a headless shell with the fake clock and
 no `--fake niri`. With `NIRI_SOCKET` and `WAYLAND_DISPLAY` set from the session, the shell connects to the real niri; on the
@@ -3367,7 +3367,7 @@ names a way. I passed `panel_open = panels.is_open("notifications", o.name)` fro
     -- as it should be: a guide that says the host passes the state down, or a place for shared state
 
 ## 345. A headless run without `--fake niri` connects to the niri of the real session, and its `inspect wait` never ends
-Kind: bug · Weight: high · Ticket: #382 · Issue: none
+Kind: bug · Weight: high · Ticket: #382 · Issue: #420
 
 A shell started with `kachel run --headless --inspect-socket S --fake time=F` (no `--fake niri`) found the real session's
 `NIRI_SOCKET` and `WAYLAND_DISPLAY`, and the tray tests then hung: `inspect wait` waits for a real session. The coordinator
@@ -3418,7 +3418,7 @@ detour is `parts.icon_scale`, the largest scale of `niri.outputs`: sharp everywh
     icons.find(app, 18)                     -- the scale of the surface that draws it
 
 ## 351. `state.get` takes an argument that it does not know and says nothing: `name=crt` answers the whole state
-Kind: awkward · Weight: medium · Ticket: #382 · Issue: none
+Kind: awkward · Weight: medium · Ticket: #382 · Issue: #421
 
 `kachel inspect state.get path=theme name=crt` looks as if it asked for one value. It answers every state and derived value of the package,
 with status 0 and no warning. Seven checks of the stage searched that answer for `true`, `false` or `0`, so they passed whatever the value

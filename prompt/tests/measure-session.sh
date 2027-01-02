@@ -17,11 +17,12 @@ expect_eq "the shell is still running after it was measured" "$(kill -0 "$PID" 2
 insp clock.advance settle=true >/dev/null
 expect_eq "the calendar is shut after the run" "$(surface_of calendar-grid)" ""
 
-# Without a PID the shell is looked for in the process table: none, or several, is a failure that says so.
+# Without a PID the shell is looked for in the process table: none, or several, is a failure that says so. The second one is
+# the service of Home Manager, whose folder is a path of the Nix store (`HASH-prompt`).
 procs="$TMP/proc"
 mkdir -p "$procs/100" "$procs/101" "$procs/102" "$TMP/empty"
 printf 'kachel\0run\0--no-reload\0/home/user/prompt\0' > "$procs/100/cmdline"
-printf 'kachel\0run\0/home/user/prompt/\0' > "$procs/101/cmdline"
+printf '/nix/store/abc-kachel-0.1.0/bin/kachel\0run\0--no-reload\0/nix/store/4n1fdhx5ibyfclrdar5pispzxf7wqcw2-prompt\0' > "$procs/101/cmdline"
 printf 'bash\0' > "$procs/102/cmdline"
 
 out=$(MEASURE_PROC="$TMP/empty" bash "$ROOT/measure.sh" --session 2>&1)
