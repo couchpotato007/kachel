@@ -1,0 +1,134 @@
+--- The pure rules of the clipboard: what an entry shows, which entries match a search, where the cursor is and how tall each
+--- row is. No state and no element here, so each rule is a `test` beside it.
+
+import "std/array"
+import "std/str"
+
+--- Whether a text matches a query: every word of the query occurs in the text, ignoring case. The words are what the
+--- query has between its spaces; an empty query matches every text.
+pub fn matches(text: string, query: string): bool
+  let hay = str.lower(text)
+  array.all(str.split(str.lower(str.trim(query)), " "), fn(w) w == "" or str.contains(hay, w) end)
+end
+
+--- The first line of a text, with the spaces at its start taken away. A text with no line is "".
+pub fn first_line(text: string): string
+  match array.first(str.lines(text))
+    Some(line) => str.trim_start(line)
+    None => ""
+  end
+end
+
+--- The first `n` lines of a text.
+pub fn lines_of(text: string, n: int): [string]
+  array.take(str.lines(text), n)
+end
+
+--- The number of lines of a text.
+pub fn line_count(text: string): int
+  len(str.lines(text))
+end
+
+--- The time since a copy, in words: "now" within a minute, then minutes, hours and days.
+pub fn age_text(ms: int): string
+  let m = ms / 60000
+  if m < 1 then
+    "now"
+  else
+    if m < 60 then
+      "{m} min"
+    else
+      if m < 1440 then "{m / 60} h" else "{m / 1440} d" end
+    end
+  end
+end
+
+--- The first row of the list that is shown: at most `rows` rows, with the chosen one among them, centred when it can be.
+pub fn window_start(count: int, chosen: int, rows: int): int
+  max(0, min(chosen - rows / 2, count - rows))
+end
+
+--- The height of a row in pixels. A picture is its thumbnail and its padding; a text is one row, or, when it shows more
+--- than one line (the chosen one does), its lines and its padding.
+pub fn row_height(picture: bool, shown_lines: int, row: int, line: int, pad: int, thumb: int): int
+  if picture then
+    thumb + 2 * pad
+  else
+    if shown_lines > 1 then shown_lines * line + 2 * pad else row end
+  end
+end
+
+--- The top of the row at `index`: the heights of the rows above it, added up.
+pub fn offset_of(heights: [int], index: int): int
+  array.fold(array.take(heights, index), 0, fn(acc, h) acc + h end)
+end
+
+--- The index of the entry with the id `id`, or 0 when it is not there (the first row is the choice then).
+pub fn index_of_id(ids: [int], id: int): int
+  match array.index_of(ids, id)
+    Some(i) => i
+    None => 0
+  end
+end
+
+--- The entries with the pinned ones first, each group in its own order.
+pub fn pinned_first(xs: [a], is_pinned: fn(a) -> bool): [a]
+  array.concat(array.filter(xs, is_pinned), array.filter(xs, fn(x) not is_pinned(x) end))
+end
+
+test "a search matches when every word of the query is in the text, ignoring case"
+  assert(matches("Hello World", ""))
+  assert(matches("Hello World", "  "))
+  assert(matches("Hello World", "hello"))
+  assert(matches("Hello World", "WORLD hello"))
+  assert(not matches("Hello World", "hello there"))
+  assert(matches("picture 1920x1080", "1920x1080"))
+end
+
+test "the first line of a text is its first line, with the spaces at its start taken away"
+  assert(first_line("   indented\nsecond") == "indented")
+  assert(first_line("one\ntwo") == "one")
+  assert(first_line("") == "")
+  assert(line_count("one\ntwo\nthree") == 3)
+  assert(line_count("one") == 1)
+  assert(lines_of("a\nb\nc\nd", 2) == ["a", "b"])
+end
+
+test "an age is now, then minutes, hours and days"
+  assert(age_text(0) == "now")
+  assert(age_text(59999) == "now")
+  assert(age_text(120000) == "2 min")
+  assert(age_text(3600000) == "1 h")
+  assert(age_text(86400000) == "1 d")
+end
+
+test "the list shows at most `rows` rows and keeps the chosen one among them"
+  assert(window_start(3, 2, 7) == 0)
+  assert(window_start(200, 0, 7) == 0)
+  assert(window_start(200, 100, 7) == 97)
+  assert(window_start(200, 199, 7) == 193)
+  assert(window_start(200, -1, 7) == 0)
+end
+
+test "a row is as tall as its picture, or as its lines when it is chosen, else one row"
+  assert(row_height(false, 1, 32, 18, 6, 48) == 32)
+  assert(row_height(false, 3, 32, 18, 6, 48) == 66)
+  assert(row_height(true, 1, 32, 18, 6, 48) == 60)
+end
+
+test "the top of a row is the sum of the rows above it"
+  assert(offset_of([32, 66, 32], 0) == 0)
+  assert(offset_of([32, 66, 32], 2) == 98)
+  assert(offset_of([32, 66, 32], 3) == 130)
+end
+
+test "the choice is kept by its id, and falls back to the first row"
+  assert(index_of_id([5, 3, 1], 3) == 1)
+  assert(index_of_id([5, 3, 1], 9) == 0)
+  assert(index_of_id([], 9) == 0)
+end
+
+test "pinned entries come first, each group in its order"
+  let pinned = pinned_first([1, 2, 3, 4], fn(x) x == 3 or x == 1 end)
+  assert(pinned == [1, 3, 2, 4])
+end

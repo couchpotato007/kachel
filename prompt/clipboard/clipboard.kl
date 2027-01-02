@@ -1,0 +1,294 @@
+--- The clipboard: the history of what was copied, as a panel under the bar of the focused monitor. `kachel call clipboard
+--- toggle` opens it and closes it again. This file has the state, the actions and the keys; the rows and the body are in
+--- `rows.kl`, and `Over` lays the panel over a bar. The history itself is `kachel/clipboard`, which records while the
+--- shell runs; what is pinned lasts as long as the shell does, as the history does (FINDINGS.md, 135).
+
+import "bar"
+import "kachel/calls"
+import "kachel/clipboard" as history
+import "kachel/niri"
+import "kachel/shell"
+import "panels"
+import "parts"
+import "std/array"
+import "std/time"
+import "theme"
+
+--- The limits of the history: 200 entries (the package keeps 100 by default), and the byte limits of the package.
+pub let history_limit = 200
+pub let history_total = 33554432
+pub let history_entry = 8388608
+
+--- The output that shows the clipboard, or "" when it is closed.
+pub state shown_on: string = ""
+
+--- The text of the search field, and the id of the chosen entry (-1 while none is chosen).
+pub state query: string = ""
+pub state choice: int = -1
+
+--- Whether the question "delete all but the pinned" is asked.
+pub state asking: bool = false
+
+--- The ids of the pinned entries, in the order they were pinned.
+pub state pinned: [int] = []
+--- The time each entry was first seen, by its id.
+pub state arrived: [(int, Time)] = []
+
+--- The entries of the list: the pinned ones first, then the rest, newest first, and only those that match the query.
+pub derived listed: [history.Entry] = pinned_first(
+  array.filter(history.entries(), fn(e) matches(text_of(e), query) end),
+  fn(e) array.contains(pinned, e.id) end,
+)
+
+--- The index of the chosen entry in `listed`: the first one when the choice is not in the list.
+pub derived current: int = index_of_id(array.map(listed, fn(e) e.id end), choice)
+
+--- The text that a search looks at: the text of an entry, or the size of a picture.
+fn text_of(e: history.Entry): string
+  match e.kind
+    history.Picture => "picture {e.width}x{e.height}"
+    history.Text => e.text
+  end
+end
+
+--- The entry that is chosen, or None when the list is empty.
+pub fn chosen(): Option[history.Entry]
+  array.get(listed, current)
+end
+
+--- The time of the entry `id` when it was first seen, or the time now when it is not known (a copy that came in this turn).
+fn arrived_at(id: int, now: Time): Time
+  match array.find(arrived, fn(a) arrived_id(a) == id end)
+    Some(a) => arrived_time(a)
+    None => now
+  end
+end
+
+fn arrived_id(a: (int, Time)): int
+  let (id, _) = a
+  id
+end
+
+fn arrived_time(a: (int, Time)): Time
+  let (_, t) = a
+  t
+end
+
+--- The time since the entry `id` was first seen, in milliseconds.
+pub fn age_of(id: int, now: Time): int
+  int(float(time.between(arrived_at(id, now), now)))
+end
+
+--- Stamps the entries that are new with the time now, and drops the pins of the entries that are gone. Called at each change
+--- of the list of ids.
+fn seen(ids: [int])
+  let now = time.current()
+  let known = array.filter(arrived, fn(a) array.contains(ids, arrived_id(a)) end)
+  let fresh = array.filter(ids, fn(i) not array.any(arrived, fn(a) arrived_id(a) == i end) end)
+  arrived = array.concat(known, array.map(fresh, fn(i)(i, now) end))
+  pinned = array.filter(pinned, fn(p) array.contains(ids, p) end)
+end
+
+--- Starts the watch of the history: the limits are set, and the entries that are there are stamped with the time of the start.
+pub fn start()
+  history.set_limits({entries = history_limit, total = history_total, entry = history_entry})
+  arrived = array.map(history.entries(), fn(e)(e.id, time.current()) end)
+  shell.on_change(fn() array.map(history.entries(), fn(e) e.id end) end, fn(ids) seen(ids) end)
+end
+
+--- Closes the clipboard: its search is emptied and its question is dropped. The pins stay.
+pub fn close()
+  shown_on = ""
+  query = ""
+  asking = false
+  choice = -1
+end
+
+--- `kachel call clipboard toggle`: opens the clipboard on the focused monitor, closing the panels, or closes it again.
+pub fn toggle_focused(): Result[(), string]
+  if shown_on != "" then
+    close()
+    Ok(())
+  else
+    match bar.focused_output(niri.workspaces)
+      Some(output) => do
+        panels.close()
+        shown_on = output
+        Ok(())
+      end
+      None => Err("no monitor has the focus")
+    end
+  end
+end
+
+--- Moves the choice by `by` rows, and stops at the ends of the list.
+fn move(by: int)
+  let n = len(listed)
+  if n > 0 then
+    choice = listed_id_at(parts.step(current, n, by))
+  end
+end
+
+fn listed_id_at(i: int): int
+  match array.get(listed, i)
+    Some(e) => e.id
+    None => -1
+  end
+end
+
+--- Puts the entry on the clipboard and closes the clipboard.
+pub fn copy(id: int)
+  history.put(id)
+  close()
+end
+
+fn copy_chosen()
+  match chosen()
+    Some(e) => copy(e.id)
+    None => ()
+  end
+end
+
+--- Return: answers the question with delete when it is asked, else copies the chosen entry.
+pub fn submit()
+  if asking then
+    delete_unpinned()
+  else
+    copy_chosen()
+  end
+end
+
+fn remove_chosen()
+  match chosen()
+    Some(e) => history.remove(e.id)
+    None => ()
+  end
+end
+
+--- Pins an entry, or unpins it when it is pinned already.
+pub fn toggle_pin(id: int)
+  pinned = if array.contains(pinned, id) then array.filter(pinned, fn(p) p != id end) else array.concat(pinned, [id]) end
+end
+
+fn pin_chosen()
+  match chosen()
+    Some(e) => toggle_pin(e.id)
+    None => ()
+  end
+end
+
+--- Deletes every entry that is not pinned; the pinned ones stay.
+pub fn delete_unpinned()
+  asking = false
+  for e in history.entries() do
+    if not array.contains(pinned, e.id) then
+      history.remove(e.id)
+    end
+  end
+end
+
+--- The answer of the question: the first button deletes, the second keeps the entries.
+pub fn answer(i: int)
+  if i == 0 then
+    delete_unpinned()
+  else
+    asking = false
+  end
+end
+
+--- The search field changed: the question is dropped, as any key that is not one of the question's.
+pub fn edit(text: string)
+  query = text
+  asking = false
+end
+
+--- Escape takes the question back, then empties the search; with nothing to take it closes the clipboard (the panel does).
+fn escape(): bool
+  if asking then
+    asking = false
+    true
+  else
+    if query != "" then
+      query = ""
+      true
+    else
+      false
+    end
+  end
+end
+
+--- A key with Ctrl: Ctrl-d deletes the chosen entry, Ctrl-Shift-d asks about the rest, Ctrl-p pins the chosen one.
+fn ctrl_press(name: string, shift: bool): bool
+  if name == "d" or name == "D" then
+    if shift then
+      asking = true
+    else
+      remove_chosen()
+    end
+    true
+  else
+    if name == "p" or name == "P" then
+      pin_chosen()
+      true
+    else
+      false
+    end
+  end
+end
+
+--- A key without Ctrl: the arrows and hjkl move the choice, Home and End go to its ends, Enter copies (or answers the
+--- question with delete), Escape goes back and Delete deletes the chosen entry. It answers whether the key was taken.
+fn plain_press(name: string, text: string): bool
+  match parts.cmd_of(name, text)
+    parts.Prev => do
+      move(-1)
+      true
+    end
+    parts.Next => do
+      move(1)
+      true
+    end
+    parts.First => do
+      move(-len(listed))
+      true
+    end
+    parts.Last => do
+      move(len(listed))
+      true
+    end
+    parts.Choose => do
+      submit()
+      true
+    end
+    parts.Back => escape()
+    _ => if name == "Delete" then
+      remove_chosen()
+      true
+    else
+      false
+    end
+  end
+end
+
+--- Every key of the clipboard, as its body passes it on. Alt and Super are not its keys.
+pub fn press(name: string, text: string, ctrl: bool, shift: bool): bool
+  if ctrl then ctrl_press(name, shift) else plain_press(name, text) end
+end
+
+--- The panel of the clipboard on `output`: it hangs under the bar, in the centre, while it is shown there.
+pub component Over({output, body})
+  Box {
+    align = Stretch,
+    justify = Center,
+    body,
+    Box {
+      if shown_on == output then
+        parts.Floating {
+          id = "clipboard", title = "clipboard", spot = parts.Under, keyboard = Exclusive,
+          top = theme.sizes.bar_height, on_dismiss = fn() close() end,
+          body = Body {},
+        },
+      end,
+    },
+  }
+end

@@ -1,0 +1,10 @@
+{
+  "entries": [
+    {"text": "oldest"},
+    {"picture": "clip.png"},
+    {"text": "   indented first\nsecond line\nthird line"},
+    {"text": "pw", "secret": true},
+    {"text": "last copy"}
+  ],
+  "events": []
+}
