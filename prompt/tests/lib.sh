@@ -344,3 +344,24 @@ image_of() {
 state_of() {
   insp --json tree surface="$1" | grep -oE '"Image":\{[^}]*"state":"[a-z]+"' | head -1 | grep -oE '"state":"[a-z]+"' | cut -d'"' -f4
 }
+
+# overflow_of WINDOW: the nodes of the window that reach past its width, as "type id right=X"; empty when none.
+overflow_of() {
+  insp --json tree surface="$1" | python3 -c '
+import json, sys
+s = json.load(sys.stdin)["surfaces"][sys.argv[1]]
+width = s["size"]["w"]
+worst = []
+def walk(n):
+    b = n.get("bounds")
+    if b and b["x"] + b["w"] > width + 0.5:
+        worst.append("%s %s right=%g" % (n.get("type"), n.get("id") or "", b["x"] + b["w"]))
+    for c in n.get("children", []):
+        walk(c)
+walk(s["root"])
+print("; ".join(worst[:3]))
+' "$1"
+}
+
+# ink_gap PNG: the columns between the ink of the picture and its right edge (see ink.py).
+ink_gap() { python3 -I "$ROOT/tests/ink.py" "$1"; }

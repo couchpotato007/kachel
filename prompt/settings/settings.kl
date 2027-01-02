@@ -646,6 +646,7 @@ component Body()
     grow = 1,
     shrink = 1,
     min_height = 0px,
+    min_width = 0px,
     padding = theme.sizes.frame_pad,
     Row {
       gap = theme.sizes.section_gap,

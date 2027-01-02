@@ -3138,3 +3138,94 @@ documented way for a page of its own to take the keys, and I did not read a guid
     a page of its own gives its content a focus and takes the keys it asks for (the docs name how)
 
 Resolved in the follow-up to #371: the sound page has a key hook (`sound_key`, as the bar page has `arrange_key`), a cursor over its items, and tests/sound-page-keys.sh runs it with the keyboard alone.
+
+## 340. A child of a row is not shrunk below its natural width unless it sets `min_width = 0px`, so the root of a window stretches past the window
+Kind: awkward · Weight: high · Ticket: #382 · Issue: none
+
+The settings window's body is a `Column` in the root row of the window. With only `grow = 1, shrink = 1` it kept its natural
+width (727 px in a 720 px window) and nothing clipped it: the children of the body overflowed the window. The styles guide
+says `shrink` is the flex factor, but not that the minimum of a child is its natural width. The `Scroll` of the page needed
+`min_width = 0px` for the same reason.
+
+    -- as it is: the body has grow = 1, shrink = 1, min_height = 0px, and is 727 px wide in a 720 px window
+    -- as it should be: the guide says that a child's minimum width is its natural width, and that min_width = 0px lets it shrink
+
+## 341. A `Text` with `max_width` in a column sets the column's width, so a long name pushes the whole page wider than its pane
+Kind: docs · Weight: medium · Ticket: #382 · Issue: none
+
+The styles guide explains that a line in a `Row` is cut with an ellipsis when the text sets `min_width = 0px` and `shrink = 1`.
+It does not say what happens in a `Column`: there the text's natural width (up to its `max_width`) becomes the column's
+natural width, and the column's parent takes it. The program names of the sound page (60 characters, `max_width = 520px`)
+made the page 457 px wide in a 450 px pane. Fixed by `min_width = 0px` on the window body; the names are not cut.
+
+    -- as it is: a Text in a Column has no way to follow the width of its parent
+    -- as it should be: the guide says which widths a Column gives its children, and how a long text in a Column is cut
+
+## 342. The inspector's bounds of a `Text` are its box, not the glyphs, so a right-aligned text cannot be checked by bounds
+Kind: missing · Weight: high · Ticket: #382 · Issue: none
+
+A `Text` with `width = 56px` reports `bounds.w = 56` whether its glyphs are at the left or at the right of the box. The length
+of the media panel ("3:20") was drawn 26 px short of the panel's right padding while its bounds ended exactly there. The
+test had to read the pixels of a screenshot (`tests/ink.py`). The scene JSON has no natural width of a text.
+
+    -- as it is: `tree` gives the box of a text, `computed.width` the width the text was given
+    -- as it should be: a `computed` value of the text's measured width, so a test can see where the glyphs end
+
+## 343. There is no built-in that turns a `range` into an array
+Kind: missing · Weight: low · Ticket: #382 · Issue: none
+
+The language guide says `range(a, b)` is a `Range`, and that `for` takes its ints. `array.map(range(...), ...)` is E0301
+("expected [a], found Range"). The only way I found to build an array of ints or of pieces is a `while` loop over a `var`.
+`append(xs, v)` exists; a `range` conversion would make the loop unnecessary.
+
+    -- as it is: let out: [string] = []; var k = 0; while k < n do out = append(out, ...); k += 24 end
+    -- as it should be: array.from_range(range(0, n)) or a documented equivalent
+
+## 344. The notifications package cannot import the panels to see whether its panel is open, so the toasts take the state as a prop from `main.kl`
+Kind: docs · Weight: medium · Ticket: #382 · Issue: none
+
+`panels` imports `panels/notifications.kl`, which imports the notifications package; a direct import from the notifications
+package of `panels` would be a cycle (E0205). I did not read the notifications guide for this, so I do not know whether it
+names a way. I passed `panel_open = panels.is_open("notifications", o.name)` from `main.kl`.
+
+    -- as it is: no documented way for two packages that a panel table joins to know each other's state
+    -- as it should be: a guide that says the host passes the state down, or a place for shared state
+
+## 345. A headless run without `--fake niri` connects to the niri of the real session, and its `inspect wait` never ends
+Kind: bug · Weight: high · Ticket: #382 · Issue: none
+
+A shell started with `kachel run --headless --inspect-socket S --fake time=F` (no `--fake niri`) found the real session's
+`NIRI_SOCKET` and `WAYLAND_DISPLAY`, and the tray tests then hung: `inspect wait` waits for a real session. The coordinator
+found this and env.sh now unsets both variables. I did not read the surfaces guide for what `--headless` promises.
+
+    -- as it is: a headless run without a fake niri uses the niri of the session
+    -- as it should be: a headless run without a fake niri has no niri of the session
+
+## 346. `kachel test .` prints two warnings on every run: the JIT note of `std/fs` and the missing D-Bus connection
+Kind: tooling · Weight: low · Ticket: #382 · Issue: none
+
+`kachel check .` is silent; `kachel test .` prints `W0011` (the JIT does not compile a service of the standard library
+outside a session) and `W0021` (no D-Bus connection) before its count of passed tests. The tests do not use either service,
+so the warnings look like failures to a reader.
+
+    -- as it is: two warnings before "312 passed, 0 failed"
+    -- as it should be: the tests of a package that has no D-Bus do not warn about it
+
+## 347. A parenthesised `if` expression needs `end`, and the error names `)` rather than the missing keyword
+Kind: docs · Weight: low · Ticket: #382 · Issue: none
+
+`pub derived lines: int = rows_count() + (if len(devices) == 0 then 1 else 0)` is E0101 "expected `end`, found `)`" at the
+closing parenthesis. The guide shows `if ... then ... else ... end` as the form of the expression, so it is my error, but the
+message does not say that an `if` expression always ends with `end`.
+
+    -- as it is: expected `end`, found `)`
+    -- as it should be: "an if expression ends with `end`: add it before the `)`"
+
+## 349. The test of a fake whose file has no `services` key reads the same as one with no services, and the `no-services` fake name does not say so
+Kind: docs · Weight: low · Ticket: #382 · Issue: none
+
+`fakes/no-services.json` has `{"services": {}}`. Used as `--fake dbus=`, it makes the notifications empty; the name suggests
+that the D-Bus is absent, which it is not. I used it for the empty notifications page.
+
+    -- as it is: the name of a fake says what it lacks
+    -- as it should be: the guide of the fakes lists what an empty services map does

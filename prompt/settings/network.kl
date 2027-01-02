@@ -44,53 +44,61 @@ component NetworkBody()
   }
 end
 
---- One saved network: its name, whether it is connected, "connect by itself", and forget (or what the system keeps).
+--- One saved network: its name, then its state and its actions, each in a column of its own, so that the rows line up: the
+--- state is "connected" or "saved", the actions are "connect by itself" and forget (asked first), or what the system keeps.
 component Saved({i, c})
   Row {
     id = "known-{i}", gap = theme.sizes.button_gap, align = Center,
     Text { text = c.name, grow = 1, shrink = 1, min_width = 0px },
-    Text { text = if c.active then "connected" else "saved" end, color = theme.colors.dim, size = theme.sizes.note_size },
-    match wifi.saved_of(c.id)
-      Some(s) => if s.managed != "" then
-        Text { id = "known-{i}-managed", text = s.managed, color = theme.colors.dim, size = theme.sizes.note_size, max_width = theme.sizes.settings_text }
-      else
-        Row {
-          gap = theme.sizes.button_gap,
-          parts.Button {
-            id = "known-{i}-auto", text = if s.auto then "connect by itself: on" else "connect by itself: off" end,
-            on_click = fn() wifi.set_auto(s.id, not s.auto) end,
-          },
-          if wifi.forgetting == c.name then
-            Row {
-              gap = theme.sizes.button_gap,
-              Text { text = "forget {c.name}?" },
-              parts.Button { id = "known-{i}-forget-yes", text = "forget", accent = true, on_click = fn() wifi.forget_saved(c.name) end },
-              parts.Button { id = "known-{i}-forget-no", text = "keep", on_click = fn() wifi.keep_forget() end },
-            }
-          else
-            parts.Button { id = "known-{i}-forget", text = "forget", on_click = fn() wifi.ask_forget(c.name) end }
-          end,
-        }
-      end
-      None => Text { text = "reading", color = theme.colors.dim, size = theme.sizes.note_size }
-    end,
+    Box {
+      id = "known-{i}-state", width = theme.sizes.settings_note,
+      Text { text = if c.active then "connected" else "saved" end, color = theme.colors.dim, size = theme.sizes.note_size },
+    },
+    Box {
+      id = "known-{i}-actions", width = theme.sizes.settings_action,
+      match wifi.saved_of(c.id)
+        Some(s) => if s.managed != "" then
+          Text { id = "known-{i}-managed", text = s.managed, color = theme.colors.dim, size = theme.sizes.note_size, max_width = theme.sizes.settings_sample }
+        else
+          Row {
+            gap = theme.sizes.button_gap, wrap = true,
+            parts.Button {
+              id = "known-{i}-auto", text = if s.auto then "connect by itself: on" else "connect by itself: off" end,
+              on_click = fn() wifi.set_auto(s.id, not s.auto) end,
+            },
+            if wifi.forgetting == c.name then
+              Row {
+                gap = theme.sizes.button_gap,
+                Text { text = "forget {c.name}?" },
+                parts.Button { id = "known-{i}-forget-yes", text = "forget", accent = true, on_click = fn() wifi.forget_saved(c.name) end },
+                parts.Button { id = "known-{i}-forget-no", text = "keep", on_click = fn() wifi.keep_forget() end },
+              }
+            else
+              parts.Button { id = "known-{i}-forget", text = "forget", on_click = fn() wifi.ask_forget(c.name) end }
+            end,
+          }
+        end
+        None => Text { text = "reading", color = theme.colors.dim, size = theme.sizes.note_size }
+      end,
+    },
   }
 end
 
---- The details of the connected Wi-Fi adapter: a line for each value it has. A value that is missing has no line.
+--- The details of the connected Wi-Fi adapter: a line for each value it has, its dim label and its value in columns. A value
+--- that is missing has no line.
 component Details()
   match nm.details(wifi.wifi_id)
     Some(d) => Column {
       gap = theme.sizes.key_inner,
-      Text { id = "network-address", text = "address {addresses_of(d)}" },
-      if len(d.gateways) > 0 then Text { text = "gateway {str.join(d.gateways, ", ")}" } end,
-      if len(d.dns) > 0 then Text { text = "dns {str.join(d.dns, ", ")}" } end,
+      Pair { id = "network-address", label = "address", value = addresses_of(d) },
+      if len(d.gateways) > 0 then Pair { id = "network-gateway", label = "gateway", value = str.join(d.gateways, ", ") } end,
+      if len(d.dns) > 0 then Pair { id = "network-dns", label = "dns", value = str.join(d.dns, ", ") } end,
       match d.speed
-        Some(s) => Text { text = "speed {s} Mbit/s" }
+        Some(s) => Pair { id = "network-speed", label = "speed", value = "{s} Mbit/s" }
         None => Column {}
       end,
       match d.band
-        Some(b) => Text { text = "band {b}" }
+        Some(b) => Pair { id = "network-band", label = "band", value = b }
         None => Column {}
       end,
     }
@@ -98,8 +106,21 @@ component Details()
   end
 end
 
+--- One detail: its dim label in a column of its own, and its value beside it, so that the values of the details line up.
+component Pair({id, label, value})
+  Row {
+    id = id, gap = theme.sizes.button_gap, align = Start,
+    Box {
+      id = "{id}-label", width = theme.sizes.settings_note,
+      Text { text = label, color = theme.colors.dim, size = theme.sizes.note_size },
+    },
+    Text { id = "{id}-value", text = value, max_width = theme.sizes.settings_text },
+  }
+end
+
+--- The value of the address: its addresses, or none.
 fn addresses_of(d: nm.Details): string
-  if len(d.addresses) == 0 then wifi.failure_words(wifi.NoAddress) else str.join(d.addresses, ", ") end
+  if len(d.addresses) == 0 then "none" else str.join(d.addresses, ", ") end
 end
 
 --- The join of a hidden network: its name, the kind (WPA or open), the password (Return joins) or the join button for an open one.

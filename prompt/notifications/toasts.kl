@@ -138,14 +138,16 @@ component Toast({n})
   }
 end
 
---- The toasts on `output`, in a panel under the bar at the top right. The panel is open while there is a toast to show.
-pub component Over({output, body})
+--- The toasts on `output`, in a panel under the bar at the top right. The panel is open while there is a toast to show. No toast
+--- shows while the notifications panel is open on `output` (`panel_open`): what comes in is in the panel's list, and the toasts
+--- show again when it closes, those whose time is not over.
+pub component Over({output, body, panel_open = false})
   Box {
     align = Stretch,
     justify = Center,
     body,
     Box {
-      if shown_on == Some(output) and len(stack) > 0 then
+      if shown_on == Some(output) and len(stack) > 0 and not panel_open then
         Panel {
           id = "toasts", position = TopRight, margin = 0px,
           keyboard = Never, padding = theme.sizes.float_gap,
