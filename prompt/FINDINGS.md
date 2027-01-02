@@ -985,6 +985,7 @@ sets a mode. This is why the clipboard keeps no file at all (see 135).
     fs.write(path, text, callback)   -- the mode of the file is not named
     -- as it should be
     the guide names the mode of a new file, and whether a program may ask for another one (such as 0600)
+
 ## 105. The fake D-Bus does not route a call from a unique sender name, so an item that registers that way is not found
 Kind: tooling · Weight: medium · Ticket: #374 · Issue: none
 
@@ -1114,6 +1115,7 @@ stop their shells with the pid of the run. The environment notes do not list the
     pgrep: command not found
     -- as it should be
     the environment notes list the process tools that exist
+
 ## 120. `kachel/media` has no shuffle and no repeat, so the panel leaves out the two buttons that MPRIS has
 Kind: missing · Weight: medium · Ticket: #375 · Issue: none
 
@@ -1215,6 +1217,7 @@ jump against the place of the last `SetPosition`, and the fake needs a scripted 
     a `SetPosition` of a fake player changes nothing that a read shows
     -- as it should be
     the fake sends the `Seeked` signal of a `SetPosition` or `Seek` unless the file says otherwise, or the dbus guide says it does not
+
 ## 90. Home and End cannot move the list, as the field takes them before the list sees them
 Kind: missing · Weight: medium · Ticket: #366 · Issue: none
 
@@ -1345,6 +1348,7 @@ their own decoration.
     parts.List { items = rows, icon_of = fn(i) ... end, marks_of = fn(i) ... end }
     -- as it should be
     a record field that may be left out (a default in the type), so the rows carry their icon and marks
+
 ## 150. A headless run logs `niri.spawn` and `lock.start` and starts no program, and no guide says so
 Kind: docs · Weight: medium · Ticket: #378 · Issue: none
 
@@ -1529,6 +1533,7 @@ or power off, and nothing shows that the request is out. `kachel/power` has no b
     a press looks the same until logind answers, or fails after a minute
     -- as it should be
     a pending state of the action that a surface can show
+
 ## 165. The question of polkit has no icon, so a dialog cannot show the icon that the request names
 Kind: missing · Weight: medium · Ticket: #380 · Issue: none
 
@@ -1975,6 +1980,7 @@ when the assertion passes.
     -- as it should be
     kachel inspect ... ends with success or the CLI's normal pipe-status behavior, and no panic or panic text,
     because the downstream `awk` process closed its read end after finding the wanted line
+
 ## 230. Floating surfaces cannot stack: one `Floating` is one surface at one spot, so a stack of toasts is one panel
 Kind: missing · Weight: medium · Ticket: #372 · Issue: none
 
@@ -2162,6 +2168,7 @@ with a hint of one long line; it now has four short lines.
     lock/settings/settings.kl:15:8: error[E0207]: unknown package `notifications`
     -- as it should be
     the lock's package list says which packages it shares, and the page's `below` gets a width of its own
+
 ## 200. A module after a text cannot be placed, since the program measures no text, so the title takes the room that is left
 Kind: awkward · Weight: medium · Ticket: #365 · Issue: none
 
@@ -2298,6 +2305,7 @@ and not the painted title, which is why the suite passes.
     -- as it should be
     the attached panel's surface takes the half of the title's height beyond the frame, or the title stands inside the frame's
     padding; and a test asserts that the title's painted bounds lie inside the stage
+
 ## 220. The rising line of a panel is in `panels`, so another package has to copy it
 Kind: missing · Weight: low · Ticket: #368 · Issue: none
 
@@ -2424,6 +2432,7 @@ when another program changes it.
     events: {"after_ms": N, "taken": true}
     -- as it should be
     a source of the temperature that is on the colours (or the fake's event sets the temperature, and it is reported by temperature())
+
 ## 255. The idle and lock guides send the reader to `examples/bar` for the stages, the session and the sleep
 Kind: docs · Weight: medium · Ticket: #379 · Issue: none
 
@@ -2557,6 +2566,7 @@ in `/tmp/tmp.AeX4W9TV9p/control.png` (opened with the control pill of the bar, a
     the panel's height is 267 px; the name "control" is drawn half under the keys line
     -- as it should be
     the panel's height follows its content, or a name or a line that does not fit is shown with an ellipsis, never cut
+
 ## 268. `--fake fs` does not give a child process the same fake home directory
 Kind: awkward · Weight: medium · Ticket: #367 · Issue: none
 
@@ -2626,6 +2636,7 @@ debounce included), and each key of the typing takes 11 to 18 ms. A real `find` 
     proc.run(argv, opts)     -- the whole stdout, at exit; proc.lines(argv, opts, keep) -- the last lines
     -- as it should be
     a source of the first `keep` lines of a process, or a line callback while it runs
+
 ## 307. A read-only palette installed by Home Manager needs to be a default, not a saved theme choice
 Kind: awkward · Weight: medium · Ticket: #381 · Issue: none
 
@@ -2721,7 +2732,6 @@ names (`control`, `calendar`, `media`) are in no guide.
     there is no panel zzz
     -- as it should be
     there is no panel zzz; the panels are control, calendar, media
-
 
 ## 310. The guides do not show how a decorative time shader follows power and visibility
 Kind: awkward · Weight: medium · Ticket: #364 · Issue: none
@@ -3441,6 +3451,7 @@ its text.
     Scroll { max_height = h, Column { width = px(content_w()), align = Stretch, parts.List { ... } } }
     -- as it should be
     Scroll { max_height = h, parts.List { ... } }     -- a vertical `Scroll` holds its content to its own width
+
 ## 390. `kachel/niri` has no action that takes a screenshot, so the shell runs the `niri msg action` command
 Kind: missing · Weight: medium · Ticket: #392 · Issue: none
 
@@ -3548,6 +3559,7 @@ program by its text; the guide does not say which app name niri sends, so the sh
 
     -- as it is: the summary "Screenshot captured", compared as a string, with deadlines kept in the screenshot package
     -- as it should be: a rule that sees the sender's application name, or a notifications guide that describes notices of compositors
+
 ## 400. A `let` in a component body is read once, so a value that changes does not reach the element
 Kind: docs · Weight: high · Ticket: #393 · Issue: none
 
@@ -3652,6 +3664,7 @@ do not describe.
 
     -- as it is: `shell.on_change(read, f)` in `main`, with `read` gated by a state of the package
     -- as it should be: the surfaces or services guide has a line on recording a source over time in a package
+
 ## 380. `kachel/niri` has no action to close a window or to move it to another workspace; niri's index is per monitor of the window
 Kind: missing · Weight: medium · Ticket: #391 · Issue: none
 
@@ -3837,6 +3850,7 @@ is read when the component is made, and that a `derived` value follows what it r
     let levels = if reads then audio.spectrum(bands, 30) else array.repeat(0.0, bands) end
     -- as it should be
     derived levels = if reads then audio.spectrum(bands, 30) else array.repeat(0.0, bands) end
+
 ## 360. `kachel fmt --check` without a path stops at once with E0024, and the message does not say a path is needed
 Kind: tooling · Weight: low · Ticket: #422 · Issue: none
 
@@ -3996,3 +4010,53 @@ Kind: bug · Weight: high · Ticket: #422 · Issue: #427
     a drag moves a slider once; the element of a match arm is new at each change of the scrutinee's value
     -- as it should be
     an element in a match arm stays while its arm stays chosen; only its props follow the value, as the guide says for a drag.
+
+## 371. A page cannot read the width of its window, so a row cannot choose what to show on a narrow window
+Kind: awkward · Weight: low · Ticket: #423 · Issue: none
+
+The output of a program should show its name where the page is wide and only a small arrow where it is narrow. A page has no way to ask for its width, so the row shows the arrow at every width.
+
+    -- as it is
+    a page cannot read its width; a row cannot leave a control out on a narrow window
+    -- as it should be
+    the guide says whether a page can read the width it gets (a prop or a callback on resize); until then a row is the same at every width
+
+## 372. A click on a control inside a row does not reach the row, so a switch needs a click of its own
+Kind: awkward · Weight: medium · Ticket: #423 · Issue: none
+
+The switch is a `Box` with no `on_click`, placed in a row whose `on_click` runs `press_row`. A click on the switch did nothing, so the mute of a program did not change. A click on the row (its label) does reach the row. The guide does not say whether a click on a child without a handler passes to the parent. The fix is an `on_click` on the switch itself (`SwitchView`), which is a change in `settings/controls.kl`.
+
+    -- as it is
+    a click on a switch in a row does nothing; only a click on the row's label or its empty parts turns it
+    -- as it should be
+    the guide says that a click on a child without a handler goes to the parent, or it says it does not
+
+## 373. A choice shows its value at full length, so a long value runs past its box
+Kind: bug · Weight: medium · Ticket: #423 · Issue: none
+
+A `Dropdown`'s trigger (`ValueView` in `settings/controls.kl`) had a `Text` with no `max_width`. A profile with a long title ("Analog Surround 8 Output") made the trigger wider than the page: its right edge was at 820 px in a page of 720 px. The trigger text now has `max_width = settings_note` (100 px) and is cut with an ellipsis. The guide does not say that a `Text` in a `Row` that is not stretched keeps its natural width.
+
+    -- as it is
+    a long value of a choice runs past the choice's box and the page
+    -- as it should be
+    the guide says a text in a row keeps its natural width unless it has a `max_width`, and `Dropdown` takes a max width for its value
+
+## 374. A record type has no default fields, so a new field for all settings would touch every page
+Kind: awkward · Weight: medium · Ticket: #423 · Issue: none
+
+The order proposed a `keys` field on `Setting` with an empty default. The language has no default for record fields, so a new field means a literal change in every page (about thirty `Setting` literals). The letters of a row are a control instead (`Letters({keys})` in `settings/controls.kl`), which is drawn as nothing; the window reads them from the row's controls. Other pages stay as they are.
+
+    -- as it is
+    a new field of a record type is a change of every literal that builds the type
+    -- as it should be
+    the guide says whether a record field can be optional (or has a default), and what to do when it cannot
+
+## 376. A search result in a closed row finds the row, but does not open it
+Kind: awkward · Weight: medium · Ticket: #423 · Issue: none
+
+The search of the settings finds a setting by its words, and Enter goes to its page with the row in focus. The balance of the sound page is in the devices row, which is closed (its rows are in the page only while it is open), so the search finds the row "devices" and not the balance. The order said that a result in a closed section opens it; that is not done. `tests/sound-page-search.sh` checks what happens now: the row is found and Enter on it opens it.
+
+    -- as it is
+    a search for a setting in a closed row finds the row, and the setting is not on the page until the row is opened
+    -- as it should be
+    a result in a closed row opens it, so the setting is shown at once

@@ -1,37 +1,26 @@
---- The sound page: the volume, the mute and the output of each program that plays; the cards with their profiles; the ports
---- of the default output; and its balance. What a device does not have is left out. The values are the service's, and the
---- page sets them through `sound/actions.kl`, so the panel and the bar show the same. The keys go over the items in the order
---- they are drawn (`sound_key`): Up and Down move, Left and Right change a volume or the balance, Enter chooses a mute, an
---- output, a profile or a port. A drag holds the level it shows while the pointer is down, as the panel does.
+--- The sound page: the output and the input, each a choice with its volume and mute; each program that plays as a row with its
+--- volume, its mute and, with more than one output, its output; and the devices as one row that opens, with the profile of each
+--- card, the port of each output with several ports and the balance of the default output. A row is data: its controls set the
+--- service through the `sound` package, so the panel and the bar show the same. The window keys move over the rows; a program
+--- row has its letters: `m` mutes the program, `o` opens its output.
 
 import "kachel/audio"
-import "parts"
 import "sound"
 import "std/array"
 import "std/math"
 import "std/option"
 import "theme"
 
---- An item that the keys reach: its kind (`volume`, `mute`, `output`, `profile`, `port` or `balance`), the id of its program,
---- card or device, and its index (the profile or the port; 0 otherwise).
-pub type PageItem = {kind: string, id: int, at: int}
+--- Whether the devices row is open: its rows (profiles, ports, balance) are in the page only then.
+pub state devices_open: bool = false
 
---- The item that has the keys, counted over `sound_items`.
-pub state sound_cursor: int = 0
-
---- The page of the sound: it draws its own content below (`below`). Its settings are the words that the search finds it by;
---- each one opens the page.
+--- The page of the sound. Its settings are the words that the search finds it by; the sections hold the rows.
 pub derived sound_page: Page = {
   name = "sound",
   title = "sound",
-  own_rows = true,
-  sections = [{title = "", settings = [
-    {id = "sound.programs", label = "programs", words = "volume mute output program stream playing", note = "", changed = false, controls = [], reset = fn() end, press = fn() end},
-    {id = "sound.cards", label = "cards and profiles", words = "card profile codec headset analog", note = "", changed = false, controls = [], reset = fn() end, press = fn() end},
-    {id = "sound.ports", label = "ports", words = "port jack headphones plug output", note = "", changed = false, controls = [], reset = fn() end, press = fn() end},
-    {id = "sound.balance", label = "balance", words = "balance left right channel", note = "", changed = false, controls = [], reset = fn() end, press = fn() end},
-  ]}],
-  below = fn() Column { margin_left = parts.label_inset(), align = Stretch, Sound {} } end,
+  own_rows = false,
+  sections = array.concat(array.concat(output_sections(), input_sections()), array.concat(program_sections(), [devices_section()])),
+  below = fn() Column {} end,
 }
 
 --- The streams that play: a recording stream or one that listens to an output is not a program's sound.
@@ -47,343 +36,195 @@ fn devices_of_output(): [audio.Device]
   end
 end
 
---- The items the keys reach, in the order the page draws them: the volume, mute and output of each program; the profiles of
---- each card that has some; the ports of the default output; and its balance.
-pub derived sound_items: [PageItem] = array.concat(
-  array.concat(program_items(), profile_items()),
-  array.concat(port_items(), balance_items()),
-)
-
-fn program_items(): [PageItem]
-  array.fold(playing_streams(), [], fn(acc, s) array.concat(acc, [
-    {kind = "volume", id = s.id, at = 0},
-    {kind = "mute", id = s.id, at = 0},
-    {kind = "output", id = s.id, at = 0},
-  ]) end)
-end
-
-fn profile_items(): [PageItem]
-  array.fold(audio.cards(), [], fn(acc, c) array.fold(c.profiles, acc, fn(a, p)
-    array.concat(a, [{kind = "profile", id = c.id, at = p.index}])
-  end) end)
-end
-
-fn port_items(): [PageItem]
-  array.fold(devices_of_output(), [], fn(acc, d) array.fold(audio.ports(d.id), acc, fn(a, p)
-    array.concat(a, [{kind = "port", id = d.id, at = p.index}])
-  end) end)
-end
-
-fn balance_items(): [PageItem]
-  array.fold(devices_of_output(), [], fn(acc, d)
-    if option.is_some(audio.balance(d.id)) then array.concat(acc, [{kind = "balance", id = d.id, at = 0}]) else acc end
-  end)
-end
-
---- The balance in words: "centre", or "left" or "right" with its share of the range in per cent.
+--- The balance in words: "centre", or "L" or "R" with its share of the range in per cent.
 pub fn balance_words(b: float): string
   let share = int(math.round(math.fabs(b) * 100.0))
   if share == 0 then
     "centre"
   else
-    if b < 0.0 then "left {share} %" else "right {share} %" end
+    if b < 0.0 then "L {share} %" else "R {share} %" end
   end
 end
 
---- The place of the item that has the keys, kept inside the items that are there.
-fn at_cursor(): int
-  math.clamp(sound_cursor, 0, max(len(sound_items) - 1, 0))
+--- The names of devices as the choices of a list of them.
+fn device_options(ds: [audio.Device]): [{name: string, note: string}]
+  array.map(ds, fn(d) {name = d.title, note = ""} end)
 end
 
---- Whether the item of this kind, id and index has the keys.
-fn focused(kind: string, id: int, at: int): bool
-  if len(sound_items) == 0 then
-    false
+--- The place of the device `chosen` in `ds`, or -1 for none.
+fn place_of(ds: [audio.Device], chosen: Option[audio.Device]): int
+  match chosen
+    Some(c) => option.unwrap_or(array.index_of(array.map(ds, fn(d) d.id end), c.id), -1)
+    None => -1
+  end
+end
+
+--- The output and the input: a choice of the device, and the volume and mute of the device in use. A kind without devices is
+--- left out.
+fn output_sections(): [Section]
+  if len(sound.outputs) == 0 then
+    []
   else
-    let i = sound_items[at_cursor()]
-    i.kind == kind and i.id == id and i.at == at
+    [{title = "output", settings = array.concat(
+      [device_choice("sound.output", "output", "output speakers device default sink", sound.outputs, sound.output, fn(i: int) sound.choose_output(sound.outputs[i]) end)],
+      device_volume("sound.volume", "volume", sound.output))}]
   end
 end
 
---- The stream of the program `id`, while it plays.
-fn stream_of(id: int): Option[audio.Stream]
-  array.find(playing_streams(), fn(s) s.id == id end)
+fn input_sections(): [Section]
+  if len(sound.microphones) == 0 then
+    []
+  else
+    [{title = "input", settings = array.concat(
+      [device_choice("sound.input", "input", "input microphone mic record", sound.microphones, sound.microphone, fn(i: int) sound.choose_microphone(sound.microphones[i]) end)],
+      device_volume("sound.mic-volume", "volume", sound.microphone))}]
+  end
 end
 
---- The next output that a program can play on, in the order of the outputs; after the last one it follows the default again.
-fn next_output(s: audio.Stream): Result[(), string]
+--- A row that chooses a device of `ds`; `pick` chooses the one at a place.
+fn device_choice(id: string, label: string, words: string, ds: [audio.Device], chosen: Option[audio.Device], pick: fn(int) -> ()): Setting
+  {
+    id = id, label = label, words = words, note = "", changed = false,
+    controls = [Choice({options = device_options(ds), chosen = place_of(ds, chosen), none = "none", pick = pick})],
+    reset = fn() end, press = fn() end,
+  }
+end
+
+--- The volume and the mute of a device, as one row: none when the device is not there.
+fn device_volume(id: string, label: string, chosen: Option[audio.Device]): [Setting]
+  match chosen
+    Some(d) => [{
+      id = id, label = label, words = "volume level loud quiet percent mute", note = "", changed = false,
+      controls = [
+        Level({value = d.volume, low = 0.0, high = sound.page_cap, by = sound.step,
+          words = fn(v: float) sound.volume_words(v, d.muted) end,
+          set = fn(v: float) sound.answer(audio.set_volume(d.id, v)) end,
+          mute = Some({on = d.muted, set = fn(b: bool) sound.answer(audio.set_muted(d.id, b)) end})}),
+        Letters({keys = [{letter = "m", words = "mute or unmute it", run = fn() sound.answer(audio.set_muted(d.id, not d.muted)) end}]}),
+      ],
+      reset = fn() end, press = fn() end,
+    }]
+    None => []
+  end
+end
+
+--- The programs that play, one row each; the section is left out when none plays.
+fn program_sections(): [Section]
+  if len(playing_streams()) == 0 then
+    []
+  else
+    [{title = "programs", settings = array.map(playing_streams(), fn(s) program_setting(s) end)}]
+  end
+end
+
+--- One program: its name, its volume, its mute and, with more than one output, its output as a choice. `m` mutes it, `o` opens
+--- its output.
+fn program_setting(s: audio.Stream): Setting
+  {
+    id = "sound.program.{s.id}", label = s.app, words = "program stream volume mute output {s.binary}", note = "", changed = false,
+    controls = array.concat(array.concat([
+      Level({value = s.volume, low = 0.0, high = sound.page_cap, by = sound.step,
+        words = fn(v: float) sound.volume_words(v, s.muted) end,
+        set = fn(v: float) sound.answer(audio.set_volume(s.id, v)) end,
+        mute = Some({on = s.muted, set = fn(b: bool) sound.answer(audio.set_muted(s.id, b)) end})}),
+    ], if len(sound.outputs) > 1 then [program_output(s)] else [] end),
+      [Letters({keys = [
+        {letter = "m", words = "mute or unmute the program", run = fn() sound.answer(audio.set_muted(s.id, not s.muted)) end},
+        {letter = "o", words = "choose the output of the program", run = fn() opened = "sound.program.{s.id}" end},
+      ]})]),
+    reset = fn() end, press = fn() end,
+  }
+end
+
+--- The output a program plays on: "default" while it follows the default output, else the device it is on.
+fn program_output(s: audio.Stream): Control
+  Pick({
+    options = array.concat([{name = "default", note = ""}], device_options(sound.outputs)),
+    chosen = program_place(s), none = "default",
+    pick = fn(i: int) sound.answer(audio.set_stream_device(s.id, if i == 0 then None else Some(sound.outputs[i - 1].id) end)) end,
+  })
+end
+
+--- The place of a program's output in the list of `program_output`: 0 for the default, else the device's place plus one.
+fn program_place(s: audio.Stream): int
   if audio.follows_default(s.id) then
-    match array.first(sound.outputs)
-      Some(d) => audio.set_stream_device(s.id, Some(d.id))
-      None => Err("there is no output")
-    end
+    0
   else
     match audio.stream_device(s.id)
-      Some(cur) => match option.map(array.index_of(array.map(sound.outputs, fn(d) d.id end), cur.id), fn(i) i + 1 end)
-        Some(next) => if next < len(sound.outputs) then audio.set_stream_device(s.id, Some(sound.outputs[next].id)) else audio.set_stream_device(s.id, None) end
-        None => audio.set_stream_device(s.id, None)
-      end
-      None => audio.set_stream_device(s.id, None)
+      Some(d) => option.unwrap_or(array.index_of(array.map(sound.outputs, fn(o) o.id end), d.id), -1) + 1
+      None => 0
     end
   end
 end
 
---- Chooses the item: a mute is flipped, an output goes to the next one, a profile or a port is chosen. A slider takes nothing.
-fn activate(i: PageItem): bool
-  match i.kind
-    "mute" => match stream_of(i.id)
-      Some(s) => do
-        sound.answer(audio.set_muted(s.id, not s.muted))
-        true
-      end
-      None => false
-    end
-    "output" => match stream_of(i.id)
-      Some(s) => do
-        sound.answer(next_output(s))
-        true
-      end
-      None => false
-    end
-    "profile" => do
-      sound.answer(audio.set_profile(i.id, i.at))
-      true
-    end
-    "port" => do
-      sound.answer(audio.set_port(i.id, i.at))
-      true
-    end
-    _ => false
+--- The devices row: one row that opens, and under it (while it is open) the profile of each card, the port of each output with
+--- several ports, and the balance of the default output.
+fn devices_section(): Section
+  { title = "", settings = array.concat([{
+    id = "sound.devices", label = "devices", words = "cards profile port ports balance headset analog jack", note = "", changed = false,
+    controls = [Fold({open = devices_open, toggle = fn() devices_open = not devices_open end})],
+    reset = fn() end, press = fn() end,
+  }], if devices_open then card_and_port_rows() else [] end) }
+end
+
+fn card_and_port_rows(): [Setting]
+  array.concat(array.concat(profile_rows(), port_rows()), balance_rows())
+end
+
+--- The profile of each card that has profiles: a choice, the available profiles first and the others last, dim.
+fn profile_rows(): [Setting]
+  array.map(array.filter(audio.cards(), fn(c) len(c.profiles) > 0 end), fn(c) profile_row(c) end)
+end
+
+fn profile_row(c: audio.Card): Setting
+  let ordered = array.concat(array.filter(c.profiles, fn(p) p.available end), array.filter(c.profiles, fn(p) not p.available end))
+  {
+    id = "sound.profile.{c.id}", label = "profile", words = "card codec headset analog profile", note = c.title, changed = false,
+    controls = [Choice({
+      options = array.map(ordered, fn(p) {name = p.title, note = if p.available then "" else "unavailable" end} end),
+      chosen = profile_place(c, ordered), none = "none",
+      pick = fn(i: int) sound.answer(audio.set_profile(c.id, ordered[i].index)) end,
+    })],
+    reset = fn() end, press = fn() end,
+  }
+end
+
+--- The place of the card's profile in `ordered`, or -1 for none.
+fn profile_place(c: audio.Card, ordered: [audio.Profile]): int
+  match c.profile
+    Some(k) => option.unwrap_or(array.index_of(array.map(ordered, fn(p) p.index end), k), -1)
+    None => -1
   end
 end
 
---- A press on an item: the item gets the keys, and is chosen. A handler of a press takes no answer.
-fn press(i: PageItem)
-  sound_cursor = item_index(i.kind, i.id, i.at)
-  if activate(i) then () end
+--- The port of each output that has more than one: a choice of its ports.
+fn port_rows(): [Setting]
+  array.map(array.filter(sound.outputs, fn(d) len(audio.ports(d.id)) > 1 end), fn(d) port_row(d) end)
 end
 
---- Moves a slider of the item by one step: a volume by 5 %, the balance by 5 % of its range.
-fn nudge(i: PageItem, by: int): bool
-  match i.kind
-    "volume" => match stream_of(i.id)
-      Some(s) => do
-        sound.answer(audio.set_volume(s.id, sound.stepped(s.volume, by > 0, sound.page_cap)))
-        true
-      end
-      None => false
-    end
-    "balance" => match array.find(devices_of_output(), fn(d) d.id == i.id end)
-      Some(d) => do
-        let b = option.unwrap_or(audio.balance(d.id), 0.0) + float(by) * sound.step
-        sound.answer(audio.set_balance(d.id, math.clamp(b, -1.0, 1.0)))
-        true
-      end
-      None => false
-    end
-    _ => false
-  end
-end
-
---- The keys of the sound page; it answers whether it took the key. Tab and Escape are the window's: they go back to the pages.
-pub fn sound_key(name: string, text: string): bool
-  if name == "Tab" or name == "ISO_Left_Tab" or name == "Escape" or len(sound_items) == 0 then
-    false
-  else
-    match parts.cmd_of(name, text)
-      parts.Prev => move_cursor(-1)
-      parts.Next => move_cursor(1)
-      parts.First => do sound_cursor = 0 true end
-      parts.Last => do sound_cursor = len(sound_items) - 1 true end
-      parts.Before => nudge(sound_items[at_cursor()], -1)
-      parts.After => nudge(sound_items[at_cursor()], 1)
-      parts.Choose => activate(sound_items[at_cursor()])
-      _ => false
-    end
-  end
-end
-
-fn move_cursor(by: int): bool
-  sound_cursor = parts.step(at_cursor(), len(sound_items), by)
-  true
-end
-
---- The ring that an item with the keys shows: its border in the accent, over its fill.
-fn ring(kind: string, id: int, at: int, fill: Color): [Paint]
-  if focused(kind, id, at) then
-    [Fill(fill), Border(theme.sizes.focus_line, theme.colors.accent)]
-  else
-    [Fill(fill)]
-  end
-end
-
---- The four sections of the page: the programs, the cards, the ports and the balance of the default output.
-component Sound()
-  Column {
-    gap = theme.sizes.section_gap,
-    align = Stretch,
-    if option.is_some(sound.refusal) then
-      Text { id = "sound-refusal", text = option.unwrap_or(sound.refusal, ""), color = theme.colors.accent, max_width = theme.sizes.settings_text }
-    end,
-    Programs {},
-    Cards {},
-    Ports {},
-    Balance {},
+fn port_row(d: audio.Device): Setting
+  let ports = audio.ports(d.id)
+  {
+    id = "sound.port.{d.id}", label = "port", words = "port jack headphones plug output", note = d.title, changed = false,
+    controls = [Choice({
+      options = array.map(ports, fn(p) {name = p.title, note = ""} end),
+      chosen = option.unwrap_or(array.index_of(array.map(ports, fn(p) p.chosen end), true), -1), none = "none",
+      pick = fn(i: int) sound.answer(audio.set_port(d.id, ports[i].index)) end,
+    })],
+    reset = fn() end, press = fn() end,
   }
 end
 
---- The programs that play: a row for each, with its name, its volume (up to 150 %), its mute and its output.
-component Programs()
-  Column {
-    align = Stretch,
-    gap = theme.sizes.key_inner,
-    Text { id = "sound-programs-head", text = "programs", color = theme.colors.dim, size = theme.sizes.note_size },
-    if len(playing_streams()) == 0 then
-      Text { id = "sound-programs-none", text = "no programs play", color = theme.colors.dim, size = theme.sizes.note_size }
-    end,
-    for s in playing_streams() key s.id do
-      Program { s = s },
-    end,
-  }
-end
-
---- One program: its name over a line of its volume, its mute and the output it plays on. The name is cut with an ellipsis in
---- its line, and the output in its pill, so the line stays in the page. The volume slider holds the level of a drag.
-component Program({s})
-  state held: Option[float] = None
-  Column {
-    gap = theme.sizes.key_inner, align = Stretch,
-    Row {
-      Text { id = "sound-program-{s.id}", text = s.app, grow = 1, shrink = 1, min_width = 0px },
-    },
-    Row {
-      gap = theme.sizes.key_inner,
-      align = Center,
-      parts.Slider {
-        id = "sound-volume-{s.id}", value = option.unwrap_or(held, min(s.volume / sound.page_cap, 1.0)),
-        current = focused("volume", s.id, 0), managed = true, relative = true,
-        width = theme.sizes.settings_slider_w,
-        on_hold = fn(h: Option[float]) do held = h end end,
-        on_pick = fn() do sound_cursor = item_index("volume", s.id, 0) end end,
-        on_change = fn(v) do
-          sound.answer(audio.set_volume(s.id, v * sound.page_cap))
-        end end,
-      },
-      Box {
-        id = "sound-mute-{s.id}", padding_x = theme.sizes.pill_pad, height = theme.sizes.pill, radius = theme.sizes.pill_radius,
-        justify = Center, align = Center, paint = ring("mute", s.id, 0, theme.colors.raised),
-        on_click = fn() do
-          press({kind = "mute", id = s.id, at = 0})
-        end end,
-        Text { text = if s.muted then "unmute" else "mute" end, color = theme.colors.text },
-      },
-      Box {
-        id = "sound-output-{s.id}", padding_x = theme.sizes.pill_pad, height = theme.sizes.pill, radius = theme.sizes.pill_radius,
-        justify = Center, align = Center, paint = ring("output", s.id, 0, theme.colors.raised),
-        on_click = fn() do
-          press({kind = "output", id = s.id, at = 0})
-        end end,
-        Text { text = device_words(s), color = theme.colors.dim, max_width = theme.sizes.settings_note },
-      },
-    },
-  }
-end
-
---- The place of an item among `sound_items`, or 0 when it is not there.
-fn item_index(kind: string, id: int, at: int): int
-  option.unwrap_or(array.index_of(array.map(sound_items, fn(i) "{i.kind}:{i.id}:{i.at}" end), "{kind}:{id}:{at}"), 0)
-end
-
---- The output a program plays on: its name, or "default" while it follows the default output.
-fn device_words(s: audio.Stream): string
-  match audio.stream_device(s.id)
-    Some(d) => d.title
-    None => "default"
-  end
-end
-
---- The cards of the sound server, each with its profiles as choices. A card with no profiles is left out.
-component Cards()
-  Column {
-    gap = theme.sizes.key_inner,
-    for c in array.filter(audio.cards(), fn(c) len(c.profiles) > 0 end) key c.id do
-      Column {
-        gap = theme.sizes.key_inner,
-        Text { id = "sound-card-{c.id}", text = c.title, color = theme.colors.dim, size = theme.sizes.note_size, max_width = theme.sizes.settings_text },
-        Row {
-          gap = theme.sizes.key_inner, wrap = true, align = Start, max_width = theme.sizes.settings_pane,
-          for p in c.profiles key p.index do
-            Box {
-              id = "sound-profile-{c.id}-{p.index}", padding_x = theme.sizes.pill_pad, height = theme.sizes.pill, radius = theme.sizes.pill_radius,
-              justify = Center, align = Center,
-              paint = ring("profile", c.id, p.index, if c.profile == Some(p.index) then theme.colors.accent else theme.colors.raised end) ~ theme.motions.colour,
-              on_click = fn() do
-                press({kind = "profile", id = c.id, at = p.index})
-              end end,
-              Text { text = p.title, color = if c.profile == Some(p.index) then theme.solid else theme.colors.text end, max_width = theme.sizes.settings_text },
-            },
-          end,
-        },
-      },
-    end,
-  }
-end
-
---- The ports of the default output as choices; a device without ports has none, so the section is left out.
-component Ports()
-  Column {
-    gap = theme.sizes.key_inner,
-    for d in devices_of_output() key d.id do
-      for p in audio.ports(d.id) key p.index do
-        Box {
-          id = "sound-port-{p.index}", padding_x = theme.sizes.pill_pad, height = theme.sizes.pill, radius = theme.sizes.pill_radius,
-          justify = Center, align = Center,
-          paint = ring("port", d.id, p.index, if p.chosen then theme.colors.accent else theme.colors.raised end) ~ theme.motions.colour,
-          on_click = fn() do
-            press({kind = "port", id = d.id, at = p.index})
-          end end,
-          Text { text = p.title, color = if p.chosen then theme.solid else theme.colors.text end, max_width = theme.sizes.settings_text },
-        },
-      end,
-    end,
-  }
-end
-
---- The balance of the default output, as a slider from left to right; a mono output has none, so the section is left out.
---- Over the slider its name and its place in words. The slider holds the level of a drag, and the words follow it.
-component Balance()
-  state held: Option[float] = None
-  Column {
-    gap = theme.sizes.key_inner,
-    for d in devices_of_output() key d.id do
-      if option.is_some(audio.balance(d.id)) then
-        Column {
-          gap = theme.sizes.key_inner,
-          Row {
-            gap = theme.sizes.key_inner,
-            Text { id = "sound-balance-head", text = "balance", color = theme.colors.dim, size = theme.sizes.note_size },
-            Text { id = "sound-balance-value", text = balance_words(shown_balance(d.id, held)), color = theme.colors.dim, size = theme.sizes.note_size },
-          },
-          parts.Slider {
-            id = "sound-balance", value = option.unwrap_or(held, (option.unwrap_or(audio.balance(d.id), 0.0) + 1.0) / 2.0),
-            current = focused("balance", d.id, 0), managed = true, relative = true,
-            width = theme.sizes.settings_sample,
-            on_hold = fn(h: Option[float]) do held = h end end,
-            on_pick = fn() do sound_cursor = item_index("balance", d.id, 0) end end,
-            on_change = fn(v) do
-              sound.answer(audio.set_balance(d.id, v * 2.0 - 1.0))
-            end end,
-          },
-        }
-      end
-    end,
-  }
-end
-
---- The balance that the slider shows: the level of a drag, else the service's.
-fn shown_balance(id: int, held: Option[float]): float
-  match held
-    Some(v) => v * 2.0 - 1.0
-    None => option.unwrap_or(audio.balance(id), 0.0)
+--- The balance of the default output, when it has one: a level from left to right.
+fn balance_rows(): [Setting]
+  match array.first(devices_of_output())
+    Some(d) => if option.is_some(audio.balance(d.id)) then [{
+      id = "sound.balance", label = "balance", words = "balance left right channel", note = "", changed = false,
+      controls = [Level({value = option.unwrap_or(audio.balance(d.id), 0.0), low = -1.0, high = 1.0, by = sound.step,
+        words = fn(v: float) balance_words(v) end,
+        set = fn(v: float) sound.answer(audio.set_balance(d.id, v)) end, mute = None})],
+      reset = fn() end, press = fn() end,
+    }] else [] end
+    None => []
   end
 end
