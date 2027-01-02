@@ -55,7 +55,6 @@ pub type Sizes = {
   load_panel_w: Length, load_panel_h: Length, load_graph_h: Length, load_cell_gap: Length, load_row: Length, load_head: Length,
   load_col_cpu: Length, load_col_mem: Length, load_track_w: Length, load_used_w: Length,
   overview_label: Length, overview_tile: Length, overview_foot: Length, overview_head: Length,
-  sound_w: Length, sound_sign_w: Length, sound_step_w: Length, sound_step_h: Length,
   dropdown_w: Length, heading_h: Length,
   switch_w: Length, switch_h: Length, switch_knob: Length, switch_inset: Length, switch_radius: Length, level_words: Length,
 }
@@ -134,7 +133,6 @@ pub let default_look: Look = {
     load_panel_w = 520px, load_panel_h = 560px, load_graph_h = 44px, load_cell_gap = 28px, load_row = 24px, load_head = 18px,
     load_col_cpu = 52px, load_col_mem = 80px, load_track_w = 150px, load_used_w = 140px,
     overview_label = 40px, overview_tile = 200px, overview_foot = 4px, overview_head = 16px,
-    sound_w = 360px, sound_sign_w = 20px, sound_step_w = 3px, sound_step_h = 14px,
     dropdown_w = 320px, heading_h = 22px,
     switch_w = 36px, switch_h = 20px, switch_knob = 14px, switch_inset = 3px, switch_radius = 10px, level_words = 64px,
   },
