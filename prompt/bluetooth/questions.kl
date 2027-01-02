@@ -1,7 +1,7 @@
 --- The questions of the Bluetooth part, shown as a floating surface on the focused monitor, one at a time. A pairing that asks
 --- comes first (the package's own, or one that another device starts): its question is the one of BlueZ. The others are the
---- questions of the page, which ask first: a switch off with a keyboard, a mouse or a tablet on the adapter, the menu of a
---- device (rename, trust, remove), the new name, and the removal. Escape refuses the pairing, or cancels the question of the page.
+--- questions of the page, which ask first: a switch off with a keyboard, a mouse or a tablet on the adapter, and the new name of a
+--- device. Escape refuses the pairing, or cancels the question of the page.
 
 import "kachel/bluetooth" as radio
 import "kachel/niri"
@@ -11,8 +11,7 @@ import "std/array"
 import "std/option"
 import "theme"
 
---- A question of the page: its `kind` ("switch", "menu", "rename" or "remove"), the id of the adapter or device it is about, and its
---- name.
+--- A question of the page: its `kind` ("switch" or "rename"), the id of the adapter or device it is about, and its name.
 pub type Ask = {kind: string, id: string, name: string}
 
 --- The question of the page that is shown, or None.
@@ -131,29 +130,6 @@ fn switch_choice(i: int, id: string)
   if i == 0 then switch_now(id, false) end
 end
 
---- A choice of the menu of a device: rename, trust or untrust, remove, or cancel.
-fn menu_choice(i: int, a: Ask)
-  if i == 0 then
-    ask_for("rename", a.id, a.name)
-  else
-    if i == 1 then
-      close()
-      toggle_trust(a.id)
-    else
-      if i == 2 then
-        ask_for("remove", a.id, a.name)
-      else
-        close()
-      end
-    end
-  end
-end
-
-fn remove_choice(i: int, a: Ask)
-  close()
-  if i == 0 then remove(a.id) end
-end
-
 --- The rename of a device: the field holds the name, and Enter or the button renames it.
 fn rename_now(a: Ask, t: string)
   close()
@@ -166,15 +142,6 @@ component Asking({a})
     "switch" => parts.Dialog {
       id = "bluetooth-ask", question = "{a.name} is connected over Bluetooth: it stops working when the adapter is off.",
       buttons = ["switch off", "cancel"], on_choose = fn(i) switch_choice(i, a.id) end,
-    }
-    "menu" => parts.Dialog {
-      id = "bluetooth-ask", question = a.name,
-      buttons = ["rename", if trusted_now(a.id) then "untrust" else "trust" end, "remove", "cancel"],
-      on_choose = fn(i) menu_choice(i, a) end,
-    }
-    "remove" => parts.Dialog {
-      id = "bluetooth-ask", question = "remove {a.name}? it has to be paired again to connect.",
-      buttons = ["remove", "cancel"], on_choose = fn(i) remove_choice(i, a) end,
     }
     _ => Rename { a = a }
   end

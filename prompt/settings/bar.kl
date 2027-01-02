@@ -1,13 +1,14 @@
---- The bar page: the edge of the bar and whether it hides itself, then the modules of the bar in their groups. Keys and mouse
---- arrange them: Left and Right, or a click, set the edge and the hiding; Shift with Up and Down moves the focused module within
---- the bar, Shift with Left and Right sends it to the next group, Space takes it out or in, and a drag drops its row on another
---- row, or on the name of a group or an empty one. `r` puts the modules back to the first start. The arrangement and the edge are kept by
---- `arrange`. A row's note says why a module is left out, and is empty otherwise.
+--- The bar page: the edge of the bar (a choice) and whether it hides itself (a switch), then the modules of the bar in their
+--- groups, each a row with a switch: on in the bar, off when not used. The rows are drawn as the settings are (`SettingRow`), so
+--- a click and Enter do what their switch or choice does. Keys and mouse arrange the modules: Shift with Up and Down moves the
+--- focused module within the bar, Shift with Left and Right sends it to the next group, Space takes it out or in, and a drag drops
+--- its row on another row, or on the name of a group or an empty one. Left and Right still set the edge and the hiding. `r` puts
+--- the modules back to the first start. The arrangement and the edge are kept by `arrange`. A row's note says why a module is
+--- left out, and is empty otherwise.
 
 import "arrange"
 import "parts"
 import "std/array"
-import "std/math"
 import "theme"
 
 --- The rows before the modules: the edge of the bar, and the hiding. The focus counts them: the module of layout index `k`
@@ -38,27 +39,42 @@ fn group_title(g: string): string
   end
 end
 
---- The setting of a module: its id is `bar.NAME`, so that the search and the focus find it like any setting.
-fn setting_of(p: arrange.Placed): Setting
+--- The setting of a module: its id is `bar.NAME`, so that the search and the focus find it like any setting. Its switch puts the
+--- module in the bar or takes it out.
+fn module_setting(p: arrange.Placed): Setting
   {
     id = "bar.{p.name}", label = title_of(p.name), words = "bar modules {group_title(p.group)}",
-    note = arrange.missing(p.name), changed = p.group != home_of(p.name), controls = [], reset = fn() arrange.reset() end, press = fn() end,
+    note = arrange.missing(p.name), changed = p.group != home_of(p.name),
+    controls = [Switch({on = p.group != "off", set = fn(b: bool) set_module(p.name, b) end})],
+    reset = fn() arrange.reset() end, press = fn() end,
   }
 end
 
---- The setting of the edge: `top` or `bottom`, set by Left and Right.
+--- Puts the module `name` in the bar (`on`) or takes it out, and the focus stays on it.
+fn set_module(name: string, on: bool)
+  save_and_focus(arrange.with_used(arrange.layout, name, on), name)
+end
+
+--- The setting of the edge: `top` or `bottom`, a choice.
 fn edge_setting(): Setting
   {
     id = "bar.position", label = "position", words = "edge top bottom bar at",
-    note = arrange.position, changed = arrange.position != "top", controls = [], reset = fn() arrange.reset() end, press = fn() end,
+    note = "", changed = arrange.position != "top",
+    controls = [Choice({
+      options = [{name = "top", note = ""}, {name = "bottom", note = ""}], chosen = if arrange.bottom then 1 else 0 end, none = "top",
+      pick = fn(i: int) arrange.set_position(if i == 0 then "top" else "bottom" end) end,
+    })],
+    reset = fn() arrange.reset() end, press = fn() end,
   }
 end
 
---- The setting of the hiding: on or off, set by Left, Right or Space.
+--- The setting of the hiding: a switch.
 fn hide_setting(): Setting
   {
     id = "bar.hide", label = "hide itself", words = "hide slide out away pointer auto",
-    note = if arrange.hiding then "on" else "off" end, changed = arrange.hiding, controls = [], reset = fn() arrange.reset() end, press = fn() end,
+    note = "", changed = arrange.hiding,
+    controls = [Switch({on = arrange.hiding, set = fn(b: bool) arrange.set_hide(b) end})],
+    reset = fn() arrange.reset() end, press = fn() end,
   }
 end
 
@@ -67,7 +83,7 @@ pub derived bar_page: Page = {
   name = "bar",
   title = "bar",
   own_rows = true,
-  sections = [{title = "", settings = array.concat([edge_setting(), hide_setting()], array.map(arrange.layout, fn(p) setting_of(p) end))}],
+  sections = [{title = "", settings = array.concat([edge_setting(), hide_setting()], array.map(arrange.layout, fn(p) module_setting(p) end))}],
   below = fn() Arrange {} end,
 }
 
@@ -210,33 +226,35 @@ fn drops_behind(i: int): bool
   from < i and arrange.layout[from].group == arrange.layout[i].group
 end
 
---- A row of the edge or the hiding: its dot, its name and its value, and a click turns it.
+--- A row of the edge or the hiding: its setting drawn as a row, and the focus ring on it while it has the focus.
 component HeadRow({i, s})
   Box {
-    id = "bar-row-{s.id}",
+    id = "bar-row-{s.id}", align = Stretch,
     radius = theme.sizes.row_radius,
     paint = if focus == i then [Fill(theme.colors.raised)] else [] end ~ theme.motions.colour,
-    on_click = fn() do focus = i toggle_row(s.id) end end,
-    parts.RowItem {
-      id = "{s.id}-row", name = s.label, note = s.note, chosen = s.changed,
-      focusable = false, on_click = fn() do focus = i toggle_row(s.id) end end,
+    on_click = fn() focus = i end,
+    Column {
+      align = Stretch,
+      align_self = Stretch,
+      SettingRow { s = s, n = i, current = focus == i },
     },
   }
 end
 
---- A row of a module: its dot, its name and the reason it is missing, and the drag that moves it. `i` is its place in the
+--- A row of a module: its switch, its name and the reason it is missing, and the drag that moves it. `i` is its place in the
 --- arrangement. While another row is dragged over it, a line shows the side on which a drop would put that one.
 component ArrangeRow({i, p})
   Box {
-    id = "bar-row-{p.name}",
+    id = "bar-{p.name}",
     radius = theme.sizes.row_radius,
     paint = if focus == i + head then [Fill(theme.colors.raised)] else [] end ~ theme.motions.colour,
     on_click = fn() focus = i + head end,
     on_hover = fn(h) hover_row(i, h) end,
     on_drag = fn(d) drag_row(p.name, d.phase) end,
-    parts.RowItem {
-      id = "bar-{p.name}", name = title_of(p.name), note = arrange.missing(p.name), chosen = p.group != "off",
-      focusable = false, on_click = fn() focus = i + head end,
+    Column {
+      align = Stretch,
+      align_self = Stretch,
+      SettingRow { s = module_setting(p), n = i + head, current = focus == i + head },
     },
     if grabbed != "" and grabbed != p.name and over_row == i then
       Box {

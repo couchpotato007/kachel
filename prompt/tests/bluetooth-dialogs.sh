@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The questions of Bluetooth, as floating surfaces on the monitor: switching off an adapter with a keyboard on it asks first;
-# the menu of a device removes it only after the question; and a pairing that the page starts shows BlueZ's question, which
+# the forget of a paired device removes it only after its second press; and a pairing that the page starts shows BlueZ's question, which
 # Escape refuses.
 source "$(dirname "$0")/lib.sh"
 sent() { cat "$FAKE_LOG" 2>/dev/null; }
@@ -26,49 +26,33 @@ insp click surface="$Q" node=#bluetooth-ask-0 >/dev/null; insp wait >/dev/null
 expect_in "switch off sends the power of the adapter to BlueZ" "$(sent)" '"method":"Set"'
 stop_shell
 
-# The menu of a paired device: remove asks, and only its first button removes it.
+# The rest of a paired device: `o` opens its trust, rename and forget; trust is a switch, rename asks for the name, and forget asks
+# first and removes the device only at the second press.
 start_shell "$ROOT" --fake niri="$FAKES/niri-two.json" --fake time="$FAKES/clock.json" --fake dbus="$FAKES/bluetooth.json"
 insp wait >/dev/null
 settings_call settings open bluetooth >/dev/null 2>&1; insp wait >/dev/null
 W=$(settings_window)
 insp key surface="$W" key=Return >/dev/null; insp wait >/dev/null
-for i in 1 2 3 4 5; do insp key surface="$W" key=Down >/dev/null; insp wait >/dev/null; done
+for i in 1 2 3 4; do insp key surface="$W" key=Down >/dev/null; insp wait >/dev/null; done
+insp key surface="$W" key=o >/dev/null; insp wait >/dev/null
+expect_text "o opens the rest of a paired device" "$W" "rename"
+insp key surface="$W" key=Down >/dev/null; insp wait >/dev/null
 insp key surface="$W" key=Return >/dev/null; insp wait >/dev/null
-wait_until sh -c "test -n \"\$(dialog_of bluetooth-ask-3)\""
-Q=$(dialog_of bluetooth-ask-3)
-expect_node "Enter on a device opens its menu" "$Q" bluetooth-ask-3
-insp click surface="$Q" node=#bluetooth-ask-2 >/dev/null; insp wait >/dev/null
-wait_until sh -c "test -n \"\$(dialog_of bluetooth-ask-1)\""
-Q=$(dialog_of bluetooth-ask-1)
-expect_node "remove asks first" "$Q" bluetooth-ask-1
-expect_eq "nothing is removed before the answer" "$(sent | grep -c 'RemoveDevice')" "0"
-insp click surface="$Q" node=#bluetooth-ask-0 >/dev/null; insp wait >/dev/null
-expect_in "the first button removes the device" "$(sent)" '"method":"RemoveDevice"'
-stop_shell
-
-# The menu's trust and rename: the trust is set on the device, and a rename sends the new name as the alias.
-start_shell "$ROOT" --fake niri="$FAKES/niri-two.json" --fake time="$FAKES/clock.json" --fake dbus="$FAKES/bluetooth.json"
-insp wait >/dev/null
-settings_call settings open bluetooth >/dev/null 2>&1; insp wait >/dev/null
-W=$(settings_window)
+expect_in "the trust switch takes the trust away from the keyboard" "$(sent)" '"Trusted"'
+insp key surface="$W" key=Down >/dev/null; insp wait >/dev/null
 insp key surface="$W" key=Return >/dev/null; insp wait >/dev/null
-for i in 1 2 3 4 5; do insp key surface="$W" key=Down >/dev/null; insp wait >/dev/null; done
-insp key surface="$W" key=Return >/dev/null; insp wait >/dev/null
-wait_until sh -c "test -n \"\$(dialog_of bluetooth-ask-3)\""
-Q=$(dialog_of bluetooth-ask-3)
-insp click surface="$Q" node=#bluetooth-ask-1 >/dev/null; insp wait >/dev/null
-expect_in "the menu's trust takes the trust away from the keyboard" "$(sent)" '"Trusted"'
-insp key surface="$W" key=Return >/dev/null; insp wait >/dev/null
-wait_until sh -c "test -n \"\$(dialog_of bluetooth-ask-3)\""
-Q=$(dialog_of bluetooth-ask-3)
-insp click surface="$Q" node=#bluetooth-ask-0 >/dev/null; insp wait >/dev/null
 wait_until sh -c "test -n \"\$(dialog_of bluetooth-name)\""
 Q=$(dialog_of bluetooth-name)
-insp click surface="$Q" node=#bluetooth-name >/dev/null; insp wait >/dev/null
+expect_node "rename asks for the name in its own question" "$Q" bluetooth-name
 insp type surface="$Q" text=Keys >/dev/null; insp wait >/dev/null
 insp key surface="$Q" key=Return >/dev/null; insp wait >/dev/null
 expect_in "a rename sends the new name as the alias" "$(sent)" '"Alias"'
-stop_shell
+insp key surface="$W" key=Down >/dev/null; insp wait >/dev/null
+insp key surface="$W" key=Return >/dev/null; insp wait >/dev/null
+expect_text "forget asks first" "$W" "really?"
+expect_eq "nothing is removed before the answer" "$(sent | grep -c 'RemoveDevice')" "0"
+insp key surface="$W" key=Return >/dev/null; insp wait >/dev/null
+expect_in "the second press removes the device" "$(sent)" '"method":"RemoveDevice"'
 stop_shell
 
 # A device that is not ours asks to pair: the page lets devices pair, BlueZ's confirmation of the code is shown as a question,
@@ -80,7 +64,7 @@ settings_call settings open bluetooth >/dev/null 2>&1; insp wait >/dev/null
 W=$(settings_window)
 press() { insp key surface="$W" key="$1" >/dev/null; insp wait >/dev/null; }
 press Return
-press Down; press Down; press Down; press Return
+press Down; press Down; press Return
 expect_in "letting devices pair registers the agent with BlueZ" "$(sent)" '"method":"RegisterAgent"'
 # The fake's clock runs the fake's events: BlueZ asks the agent for the code once the page has let devices pair.
 insp clock.advance by=4000 >/dev/null 2>&1; insp wait >/dev/null

@@ -1,47 +1,189 @@
---- The Bluetooth page of the settings: the switch of the adapter, the adapter itself when there are two, its visibility and its
---- search; then the paired devices, and the devices the search found. A row's press is the package's `step` of its id (it pairs
---- a found device, opens the menu of a paired one); the words and notes come from `bluetooth/rows.kl`.
+--- The Bluetooth page of the settings: the switch of the adapter, and with it the adapter when there are two, the visibility,
+--- the allowing of pairing and the search. Then the paired devices, one line each with its action; the open one shows its trust
+--- and its forget. The search's devices come last, with a press that pairs them. The rows are data: the controls act through the
+--- `bluetooth` package, which the panel and the bar share.
 
 import "bluetooth"
+import "kachel/bluetooth" as radio
 import "std/array"
-import "theme"
+import "std/option"
 
---- The page of Bluetooth: the adapter's switch and rows, then the paired devices and the devices the search found.
+--- The paired device whose trust and forget are open, "" for none: one at a time.
+pub state opened_device: string = ""
+
+--- The page of Bluetooth: the adapter's settings, the paired devices and the devices that the search found.
 pub derived bluetooth_page: Page = {
   name = "bluetooth",
   title = "bluetooth",
   own_rows = false,
-  sections = [
-    {title = "", settings = array.concat([
-      {
-        id = "bluetooth.power", label = "bluetooth", words = "on off switch radio adapter", note = bluetooth.power_note(), changed = false,
-        controls = [Switch({on = bluetooth.adapter_on, set = fn(b) bluetooth.set_adapter(b) end})],
-        reset = fn() end, press = fn() bluetooth.set_adapter(not bluetooth.adapter_on) end,
-      },
-      bt_row("bluetooth.adapter", "adapter", "which choose two", bluetooth.adapter_name(), false, "change"),
-      bt_row("bluetooth.visible", "visible", "discoverable others time find", bluetooth.visible_note(), false, "change"),
-      bt_row("bluetooth.allow", "let devices pair", "pair others outside allow", bluetooth.allow_note(), false, "change"),
-      bt_row("bluetooth.search", "search", "scan find new devices pair", bluetooth.search_note(), false, "change"),
-    ], array.concat(device_rows(), found_rows()))},
-  ],
+  sections = if option.is_some(bluetooth.adapter) then bt_adapter_sections() else [{title = "", settings = [bt_no_adapter()]}] end,
   below = fn() Column {} end,
 }
 
---- A row that the package acts on by its id: a press runs `bluetooth.step` of it, and its button says `verb`.
-fn bt_row(id: string, label: string, words: string, note: string, changed: bool, verb: string): Setting
+--- The rows of an adapter that is there: its switch; while it is off, that is all.
+fn bt_adapter_sections(): [Section]
+  if not bluetooth.adapter_on then
+    [{title = "", settings = [bt_power()]}]
+  else
+    array.concat([{title = "", settings = array.concat(array.concat([bt_power()], bt_adapter_choice()), [
+      bt_visible(), bt_allow(), bt_search(),
+    ])}], array.concat(bt_devices_section(), bt_found_section()))
+  end
+end
+
+--- Without an adapter, one line says so.
+fn bt_no_adapter(): Setting
   {
-    id = id, label = label, words = words, note = note, changed = changed,
-    controls = [Press({words = verb, run = fn() bluetooth.step(id, 1) end})],
-    reset = fn() end, press = fn() bluetooth.step(id, 1) end,
+    id = "bluetooth.none", label = "bluetooth", words = "adapter none missing", note = "", changed = false,
+    controls = [Words("no adapter")], reset = fn() end, press = fn() end,
   }
 end
 
---- The rows of the paired devices: the name, the kind as the words to find it by, and trust as the note.
-fn device_rows(): [Setting]
-  array.map(bluetooth.devices, fn(d) bt_row(bluetooth.device_row(d), bluetooth.name_of(d), d.kind, bluetooth.device_note(d), d.trusted, "menu") end)
+--- The switch of the adapter; its note is a refusal or that it is blocked.
+fn bt_power(): Setting
+  {
+    id = "bluetooth.power", label = "bluetooth", words = "on off switch radio adapter", note = bluetooth.power_note(), changed = false,
+    controls = [Switch({on = bluetooth.adapter_on, set = fn(b: bool) bluetooth.set_adapter(b) end})],
+    reset = fn() end, press = fn() bluetooth.set_adapter(not bluetooth.adapter_on) end,
+  }
 end
 
---- The rows of the devices that the search found and that are not paired: a press pairs them.
-fn found_rows(): [Setting]
-  array.map(bluetooth.found, fn(d) bt_row(bluetooth.found_row(d), bluetooth.name_of(d), d.kind, bluetooth.found_note(d), false, "pair") end)
+--- The choice of the adapter that the shell acts on: only with two or more adapters.
+fn bt_adapter_choice(): [Setting]
+  let list = radio.adapters()
+  if len(list) < 2 then
+    []
+  else
+    [{
+      id = "bluetooth.adapter", label = "adapter", words = "which choose two", note = "", changed = false,
+      controls = [Choice({
+        options = array.map(list, fn(a) {name = a.name, note = ""} end),
+        chosen = option.unwrap_or(array.index_of(array.map(list, fn(a) a.id end), option.unwrap_or(option.map(bluetooth.adapter, fn(a) a.id end), "")), -1),
+        none = "none", pick = fn(i: int) bluetooth.choose(i) end,
+      })],
+      reset = fn() end, press = fn() end,
+    }]
+  end
+end
+
+--- The time the adapter is visible to others: the choices of the package, and a refusal of the visibility.
+fn bt_visible(): Setting
+  {
+    id = "bluetooth.visible", label = "visible", words = "discoverable others time find", note = bluetooth.note_of_row("visible", ""), changed = false,
+    controls = [Choice({
+      options = array.map(bluetooth.visible_labels, fn(s) {name = s, note = ""} end),
+      chosen = bluetooth.visible_now(), none = "hidden", pick = fn(i: int) bluetooth.set_visibility(i) end,
+    })],
+    reset = fn() end, press = fn() end,
+  }
+end
+
+--- Whether other devices may pair with this computer.
+fn bt_allow(): Setting
+  {
+    id = "bluetooth.allow", label = "let devices pair", words = "pair others outside allow", note = bluetooth.note_of_row("allow", ""), changed = false,
+    controls = [Switch({on = radio.pairing_allowed(), set = fn(b: bool) bluetooth.set_allow(b) end})],
+    reset = fn() end, press = fn() end,
+  }
+end
+
+--- The search: on while the adapter searches, and a refusal of it stands in the note.
+fn bt_search(): Setting
+  {
+    id = "bluetooth.search", label = "search", words = "scan find new devices pair", note = bluetooth.note_of_row("search", ""), changed = false,
+    controls = [Switch({on = bluetooth.searching(), set = fn(b: bool) bluetooth.set_search(b) end})],
+    reset = fn() end, press = fn() end,
+  }
+end
+
+--- The paired devices, one line each; while one is open, its trust and its forget follow it.
+fn bt_devices_section(): [Section]
+  [{title = "devices", settings = if len(bluetooth.devices) == 0 then [{
+    id = "bluetooth.nodevices", label = "no devices", words = "none paired empty", note = "", changed = false,
+    controls = [], reset = fn() end, press = fn() end,
+  }] else array.fold(bluetooth.devices, [], fn(acc, d) array.concat(acc, bt_device_rows(d)) end) end}]
+end
+
+--- The line of a paired device: its name, its note, its one action and the sign that opens the rest (trust, rename, forget).
+--- `t` trusts it, `o` opens the rest.
+fn bt_device_rows(d: radio.Device): [Setting]
+  let is_open = opened_device == d.id
+  let line = {
+    id = bluetooth.device_row(d), label = bluetooth.name_of(d), words = "{d.kind} trust forget connect disconnect", note = bluetooth.device_note(d),
+    changed = false,
+    controls = [bt_device_action(d), Fold({open = is_open, toggle = fn() do opened_device = if is_open then "" else d.id end end end}),
+      Letters({keys = [
+        {letter = "t", words = "trust or untrust it", run = fn() bluetooth.toggle_trust(d.id) end},
+        {letter = "o", words = "open or shut trust, rename and forget", run = fn() do opened_device = if is_open then "" else d.id end end end},
+      ]})],
+    reset = fn() end, press = fn() end,
+  }
+  if is_open then [line, bt_trust(d), bt_rename(d), bt_forget(d)] else [line] end
+end
+
+--- The one action of a device: connect, or disconnect when it is connected; while the answer is due, the words that say so.
+fn bt_device_action(d: radio.Device): Control
+  if bluetooth.busy == d.id then
+    Words(if d.connected then "disconnecting" else "connecting" end)
+  else
+    Press({words = if d.connected then "disconnect" else "connect" end, run = fn() bluetooth.press_device(d) end})
+  end
+end
+
+--- Trust, a switch under an open device.
+fn bt_trust(d: radio.Device): Setting
+  {
+    id = "bluetooth.trust:{d.id}", label = "trust", words = "trusted trust", note = "", changed = false,
+    controls = [Switch({on = d.trusted, set = fn(b: bool) bluetooth.set_trust(d.id, b) end})],
+    reset = fn() end, press = fn() end,
+  }
+end
+
+--- Rename, a press that asks for the new name in a question of its own, under an open device.
+fn bt_rename(d: radio.Device): Setting
+  {
+    id = "bluetooth.rename:{d.id}", label = "rename", words = "name change", note = "", changed = false,
+    controls = [Press({words = "rename", run = fn() bluetooth.ask_for("rename", d.id, bluetooth.name_of(d)) end})],
+    reset = fn() end, press = fn() end,
+  }
+end
+
+--- Forget, which asks first, under an open device.
+fn bt_forget(d: radio.Device): Setting
+  {
+    id = "bluetooth.forget:{d.id}", label = "forget", words = "remove unpair delete", note = "", changed = false,
+    controls = [Ask({id = "{d.id}-forget", words = "forget", sure = "really?", run = fn() bluetooth.remove(d.id) end})],
+    reset = fn() end, press = fn() end,
+  }
+end
+
+--- The rows of the devices that the search found, or the one word "searching" while it finds none yet.
+fn bt_found_rows(): [Setting]
+  if len(bluetooth.found) == 0 then
+    [{
+      id = "bluetooth.searching", label = "searching", words = "scan find", note = "", changed = false,
+      controls = [], reset = fn() end, press = fn() end,
+    }]
+  else
+    array.map(bluetooth.found, fn(d) bt_found_row(d) end)
+  end
+end
+
+--- The devices that the search found and that are not paired: a line each with its press that pairs it. Shown while a search
+--- runs or has found one.
+fn bt_found_section(): [Section]
+  if len(bluetooth.found) == 0 and not bluetooth.searching() then
+    []
+  else
+    [{title = "found", settings = bt_found_rows()}]
+  end
+end
+
+fn bt_found_row(d: radio.Device): Setting
+  {
+    id = bluetooth.found_row(d), label = bluetooth.name_of(d), words = "{d.kind} pair new", note = bluetooth.note_of_row(d.id, d.kind),
+    changed = false,
+    controls = [Press({words = "pair", run = fn() bluetooth.pair(d.id) end})],
+    reset = fn() end, press = fn() end,
+  }
 end

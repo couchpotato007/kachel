@@ -132,6 +132,11 @@ fn rank_of(group: string): int
   end
 end
 
+--- The arrangement with the module `name` used (`on`) or not used: a module that is so already stays as it is.
+pub fn with_used(list: [Placed], name: string, on: bool): [Placed]
+  if (list[index_in(list, name)].group != "off") == on then list else toggled(list, name) end
+end
+
 --- The arrangement with the module `name` sent `by` groups away among left, centre and right (a step of 1 to the next group),
 --- to the end of that group. A module that is not used stays as it is, and so does one at the end already.
 pub fn regrouped(list: [Placed], name: string, by: int): [Placed]

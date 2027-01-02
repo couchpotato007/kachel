@@ -4314,3 +4314,33 @@ Found while the dock was a `shell.bar` on the output of the bar: both were named
     two bars on one output share the name `bar-OUTPUT`; the second replaces the first
     -- as it should be
     every surface has its own name, or the inspector and the snapshot keep both
+
+## 377. A click on a switch of a row does not move the focus to the row, so a key after it acts on the row that had the focus
+Kind: awkward · Weight: medium · Ticket: #423 · Issue: none
+
+On the bar page a row is a `SettingRow`; its switch has its own click (`SwitchView`), and that click does not reach the row's `on_click`. The focus stays on the row that had it: after a click on the switch of "hide itself", Space turned "position" instead. `tests/bar-edge-page.sh` presses Down before Space now. A click on the empty part of a row does nothing either (a press at the far right of a row in the probe changed nothing); only the label, the switch and the value take it.
+
+    -- as it is
+    a click on a control of a row does the control's action, and the focus stays where it was
+    -- as it should be
+    the guide says whether a click on a control reaches the row (and so the focus), and whether the empty part of a row takes a click
+
+## 378. A test that clicks the node of a row clicks only that node's own handler, not the control in its centre
+Kind: docs · Weight: medium · Ticket: #423 · Issue: none
+
+`insp click surface=W node=#bar-row-bar.hide` ran the `on_click` of the box with that id (it sets the focus) and not the switch under the centre of the box, so the test saw no change. The real pointer at the same place toggles the switch. The tests now click the switch node (`#bar.hide-switch`), as a user presses it. The guide of the inspector does not say which handler a `click node=` runs.
+
+    -- as it is
+    `click node=#id` runs the handler of the node; a control in the node is not reached
+    -- as it should be
+    the inspector's guide says that `click node=` runs the node's own handler, and how to click what is under its centre
+
+## 379. The fake of BlueZ refuses a write of `Trusted`, and its answer to `GetManagedObjects` is a literal that a test must edit as well
+Kind: missing · Weight: medium · Ticket: #423 · Issue: none
+
+A trust switch on the Bluetooth page sends `Set Trusted` and the fake answers with an error, so the page shows "could not change the trust" on the row; the test checks that the write was sent and not that it worked. Changing a fake's devices for a test (`tests/bluetooth-rows.sh`) needs two edits: the object in `services.org.bluez.objects` and the entry in the answer of `GetManagedObjects` (a literal `Dict` in the fake), or BlueZ's list is not changed. No fake of a property write that succeeds exists yet.
+
+    -- as it is
+    the fake refuses `Set` of `Trusted`; a test that changes the devices of a fake edits two places
+    -- as it should be
+    the fake has a success for the property writes, and a fake's objects are made from one table
