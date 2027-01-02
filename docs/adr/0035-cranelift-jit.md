@@ -40,6 +40,10 @@ would have to be ported, and because animations (M5) need it.
    bar of M8 (321 lines instead of 2659, without the packages of the services) takes 60 ms with the same compiler. A release
    build runs without Cranelift's verifier since then (1.21 to 1.02 s, medians of 10). What to do about the rest is #275.
 12. **Targets.** x86_64 and aarch64. Automated tests run on x86_64 only.
+13. **Code memory (proposed, decided by Claude, for review).** A unit reserves 1 GiB of address space and puts its code there. Its
+   functions reach each other with 32 bits, and with a mapping for each piece of code the kernel could put two of them further
+   apart, which ended the compile of a running shell with E0026 (#425). A reservation takes no memory. Without one (a limit of
+   the address space) the unit falls back to single mappings.
 
 ## Consequences
 - Every language feature exists in two backends; the interpreter is the differential-test oracle (ADR 0003, amended).

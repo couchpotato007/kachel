@@ -32,7 +32,7 @@ use cranelift_codegen::ir::{
 use cranelift_codegen::isa::CallConv;
 use cranelift_codegen::settings::{self, Configurable};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
-use cranelift_jit::{JITBuilder, JITModule};
+use cranelift_jit::{ArenaMemoryProvider, JITBuilder, JITModule};
 use cranelift_module::{default_libcall_names, FuncId, Linkage, Module};
 use cranelift_object::{ObjectBuilder, ObjectModule};
 use kachel_diag::Span;
@@ -178,6 +178,11 @@ enum ClosureJob {
     Item(usize),
     Builtin(Builtin, Ty),
 }
+
+/// The address space a unit reserves for its code (ADR 0035, point 13). The functions of a unit reach each other with 32
+/// bits, so they must lie within 2 GiB; mappings of their own can be further apart. A reservation takes no memory, only the
+/// pages that are filled do.
+const CODE_RESERVE: usize = 1 << 30;
 
 /// The whole compilation: the module, and the functions declared and still to compile.
 struct Unit<'p, M: Module = JITModule> {
@@ -446,6 +451,10 @@ impl<'p> Unit<'p, JITModule> {
             .finish(settings::Flags::new(flags))
             .expect("the host ISA is built with the default flags");
         let mut builder = JITBuilder::with_isa(isa, default_libcall_names());
+        // Without a reservation a program still runs wherever the kernel puts its mappings near each other.
+        if let Ok(arena) = ArenaMemoryProvider::new_with_size(CODE_RESERVE) {
+            builder.memory_provider(Box::new(arena));
+        }
         builder.symbol("kachel_jit_new_state", runtime::kachel_jit_new_state as *const u8);
         builder.symbol("kachel_jit_new_derived", runtime::kachel_jit_new_derived as *const u8);
         builder.symbol("kachel_jit_signal_read", runtime::kachel_jit_signal_read as *const u8);

@@ -740,6 +740,9 @@ mod source_tests;
 mod alloc_tests;
 
 #[cfg(test)]
+mod distance_tests;
+
+#[cfg(test)]
 mod cross_tests;
 
 #[cfg(test)]
