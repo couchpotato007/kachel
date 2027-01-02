@@ -28,8 +28,9 @@ scope of Noctalia and DankMaterialShell, for the user's daily use.
    the drafts from the documentation alone. Their code is thrown away.
 2. **Two stages.** After the first the user changes over to the shell, and the budgets are measured and set anew. Issue #335 lists the parts of each.
 3. **A blocker** is a user story that cannot be met even with a detour, or a budget that Kachel itself breaks. Everything else but a bug is a finding.
-4. **The outside is enforced:** the agents run in a narrow sandbox that sees the folder of the shell and the packaged binary, without the repository and
-   the Nix daemon. The main session gives no hints from the sources; a hint that is needed is a finding.
+4. **The outside is a rule of the work order, not a wall** (changed by the user on the same day, after a narrow sandbox was built and tried in #359 and
+   #360: not worth its effort). The agents are ordinary Haiku agents of the main session in the repository. The order tells them what is out of
+   bounds, and the main session looks through their commands afterwards. The main session gives no hints from the sources; a hint that is needed is a finding.
 5. **Nix gives defaults, the shell's own file wins.** A Home Manager module starts the shell as a service; "reset" goes back to the default of Nix. The
    shell can read its 16 colors from a file, so that a theme managed by Nix holds here too.
 6. **Color files:** always for niri; for GTK, the terminals and `gsettings` a switch each, off by default.
@@ -51,11 +52,12 @@ The user chose the draft `soft` (`drafts/look/soft.kl`, film strips in `drafts/l
   line of the bar and the frame of the panel as one shape. Two surfaces that each draw a part tear while they move.
 
 ## Details (proposed by Claude, for review)
-- The agents work in a directory outside the repository that holds the shell and the binary alone. The main session copies the result into `prompt/`.
+- The agents work in `prompt/`, in a worktree of their own when several work at once, with the packaged binary (`nix build .#kachel`), not with a
+  build from the sources. An agent that read a source says so, and what it took from there is a finding.
 - Findings are in `prompt/FINDINGS.md`, each with a number, a kind (bug, missing, awkward, gap in the documentation, tooling), a weight and the code
   as it is and as it should be. Blockers and bugs are also issues. The summary is `docs/validation-shell.md`.
 - An agent that misunderstood the documentation is a finding too.
 
 ## Alternatives
-- **A repository of its own:** the first plan; the user wants it here for now. The rule about sources then has to be kept by the working directory.
+- **A repository of its own:** the first plan; the user wants it here for now. The rule about sources then has to be kept by the work order.
 - **Growing `examples/bar`:** its author knows the sources, so it would not show what the documentation lacks.

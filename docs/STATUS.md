@@ -1029,7 +1029,7 @@ Integration branch `m16-system-services`, one ticket after another.
 - M17 is done: the user accepted it on 2027-01-02. Which points of the list were tried on which machine is not recorded, so the guides keep
   their notes on what was not checked on real hardware. Merged into `main`.
 - M18 (#335) was settled with the user in a grilling session (2027-01-02, ADR 0123 "Amended in the M18 session"): two stages, the drafts of the look as the
-  first ticket, the agents in a narrow sandbox. Tickets #357 to #398 (M18-01 to M18-42); stage 2 begins after
+  first ticket, the agents kept from the sources by their work order. Tickets #357 to #398 (M18-01 to M18-42); stage 2 begins after
   #383, when the user has changed over. #357 is done.
   The look is chosen (#358): the draft `soft`, as it is (ADR 0123 "The look"); the mix `drafts/look/mix.kl` was seen and not taken.
   #359 is done: `scripts/prompt-sandbox.py` makes the sandbox, its `test` shows what can be reached and what cannot, and `run` starts a Haiku

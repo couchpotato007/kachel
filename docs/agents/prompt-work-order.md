@@ -1,6 +1,6 @@
 # The work order for a part of `prompt`
 
-The template for an instance that builds a part of the shell from the outside (ADR 0123). The main session copies it, fills in the
+The template for a Haiku agent that builds a part of the shell from the outside (ADR 0123). The main session copies it, fills in the
 part in capitals, and adds no hint that comes from the sources of Kachel.
 
     # TITLE OF THE TICKET (#N)
@@ -12,9 +12,11 @@ part in capitals, and adds no hint that comes from the sources of Kachel.
     THE ACCEPTANCE CRITERIA
 
     ## Rules
-    - The shell is in `/work/prompt`, and your commands run there. Kachel is the binary `kachel`. What you know about it comes from `kachel doc`,
+    - The shell is in `WORKTREE/prompt`. Work and write only there. Kachel is the binary `STORE PATH/bin/kachel`; put it on the PATH. What you know about it comes from `kachel doc`,
       `kachel doc guides`, `kachel doc guide NAME`, `kachel explain CODE`, and from trying. Do not guess from other languages: look it up.
-    - There are no sources, no examples and no web. When a guide sends you to `examples/bar` or to an ADR, that is a finding.
+    - You write this as somebody who has only the binary. Do not open, search or list anything of the repository outside `prompt/`: no `crates/`,
+      `docs/`, `examples/`, `drafts/`, `tests/`, `.scratch/`, no git history, and no web. This goes before the "Start here" of `CLAUDE.md`. If you
+      read something of it all the same, say so in the report. Do not commit, and do not touch GitHub. When a guide sends you to `examples/bar` or to an ADR, that is a finding.
     - Test first: write the headless test or the package `test`, see it fail, then write the code. A part is driven as a user does (open, press,
       type, by mouse and by keyboard alone), with the fake of its service and without it.
     - `kachel check` is clean and the files are formatted with `kachel fmt` before you report.
