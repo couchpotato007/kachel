@@ -23,7 +23,7 @@ key Left
 expect_text "Left lowers the corners" "$W" "14 px"
 
 key Tab
-for _ in 1 2 3 4 5 6 7 8 9 10; do key Down; done
+for _ in 1 2 3 4 5 6 7 8 9 10 11; do key Down; done
 expect_text "Tab goes to the pages, and Down moves to the about page" "$W" "keys"
 key Tab
 key Down

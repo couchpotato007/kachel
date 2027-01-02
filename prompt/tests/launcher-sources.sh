@@ -34,7 +34,7 @@ expect_node "emoji search shows a matching row" "$l" "launcher-list-0"
 expect_in "the emoji result names its kind" "$(insp --json find surface="$l" id=launcher-list-0-note)" '"text":"emoji"'
 expect_in "the emoji kind has a visible sign" "$(insp --json find surface="$l" id=launcher-list-0-sign)" '"text":"👍"'
 insp key surface="$l" key=Return >/dev/null
-wait_until test -f "$TEST_COPY"
+wait_until test -s "$TEST_COPY"
 expect_eq "Enter copies the emoji" "$(cat "$TEST_COPY")" "👍"
 
 wait_until bash -c 'test -f "$1"' _ "$TEST_COPY"

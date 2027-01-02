@@ -4204,3 +4204,113 @@ the choice shows `-1` (none) with the words of the time. Half hours would need 4
     `Choice` with `chosen = -1` and `none = "21:30"`: the list does not show which entry is near
     -- as it should be
     the dropdown takes a `none` that is also a place of the list, or the guide of `parts.Dropdown` says how to show a value between its entries.
+
+## 480. `kachel/apps` starts a program in a headless run without niri with `Ok`, where its guide says `Err` for no niri
+Kind: bug · Weight: medium · Ticket: #390 · Issue: none
+
+`apps.start("firefox", [])` with no `--fake niri` and no `NIRI_SOCKET` answers `Ok` and logs nothing. The guide says an `Err` names "no niri (`NIRI_SOCKET` is not set)". The dock therefore shows no reason for a pinned program that cannot start, and the test of "no niri" can only check that the icon stays.
+
+    -- as it is
+    apps.start answers Ok; the program does not start; no warning
+    -- as it should be
+    Err "no niri: NIRI_SOCKET is not set", as the guide says, also in a headless run
+
+## 481. `kachel/niri` has no action to close a window
+Kind: missing · Weight: medium · Ticket: #390 · Issue: none
+
+The dock's "close all" needs to close the windows of a program. `kachel/niri` has `focus_window` and `spawn`, but no `close_window`. I used `niri.spawn(["niri", "msg", "action", "close-window", "--id", ID])`, which is what the session menu does for quit. That call is not checked by niri's types and is not seen by the fake niri as a window action.
+
+    -- as it is
+    a program closes its windows by spawning `niri msg` by hand
+    -- as it should be
+    `niri.close_window(id)` as an action, with a refusal as `W0005` like the other actions
+
+## 482. The inspector's `click` on the label of a settings row does nothing; the row's own id works
+Kind: awkward · Weight: low · Ticket: #390 · Issue: none
+
+A row of a settings page is a `Row` with `on_click` (`settings-rows-N`), and the label inside it is a `Text` with an id (`{id}-name`). `click node=#dock.on-name` answered "clicked nothing", while `click node=#settings-rows-0` turned the switch. The inspector does not pass a click on a text of the row to the row's handler, or it needs a `Text` to have `on_click` of its own.
+
+    -- as it is
+    click on the label of a row: nothing; click on `settings-rows-N`: the switch turns
+    -- as it should be
+    a click on a child without `on_click` reaches the nearest ancestor with one, as it does for a real pointer, and the inspector does the same
+
+## 483. `key` is a keyword of `for`, and the error at a function named `key` does not say so
+Kind: awkward · Weight: low · Ticket: #390 · Issue: none
+
+`fn key(output: string, name: string, shift: bool)` gave "expected identifier, found `key`" at the name, and the same word in a call gave "expected expression". The error does not say that `key` is a keyword of the `for` form, which is the reason.
+
+    -- as it is
+    E0101: expected identifier, found `key`
+    -- as it should be
+    E0101 names `key` as a keyword (the `for ... key K do` form) and suggests another name
+
+## 484. The statement form of `for` has no `key`, and the element form has it; the guide does not say so
+Kind: docs · Weight: low · Ticket: #390 · Issue: none
+
+In a function body `for w in windows key w.id do ... end` gave "expected `do`, found `key`". The element form (`for x in xs key k do Element end` inside a `Column`) takes the key. The language reference does not say that a statement `for` has no key.
+
+    -- as it is
+    E0101: expected `do`, found `key`
+    -- as it should be
+    The reference says the statement form is `for x in xs do ... end`, and that a keyed `for` is an element form only, or the error says so
+
+## 485. I guessed `str.from_int`, which `std/str` does not have; I did not look it up first
+Kind: docs · Weight: low · Ticket: #390 · Issue: none
+
+I wrote `"#" + str.from_int(w.id)` from another language's habit. The compiler says "package `str` has no item `from_int`" and `+` on strings is refused with "use .." The string interpolation `"#{w.id}"` does what I wanted. Looking it up in `kachel doc std/str` would have saved the round trip.
+
+    -- as it is
+    E0210: package `str` has no item `from_int`; E0310 string does not support +
+    -- as it should be
+    The guide of strings shows that `"{n}"` gives the text of a number, or names the function that does it
+
+## 486. A panel belongs to a surface, so a dock with no bar of its own needs a holding surface
+Kind: awkward · Weight: low · Ticket: #390 · Issue: none
+
+First version: the dock was a `shell.bar` of its own per monitor, so that the keys had a panel. Now the dock is a `Panel` in the root of the bar of its output (`dock.Host` in `bar/bar.kl`), and the panel is a surface `panel-N` of its own. The bar holds it; the guides do not say that a bar's tree must hold a panel for it to be placed, and the panel's zone and position are not in the tree of the bar.
+
+    -- as it is
+    a panel is placed by its output and its anchor; the holding bar only draws the panel's place as a zero-size node
+    -- as it should be
+    the guide says that a panel in a bar is a surface of its own, placed on the output of the bar, and `inspect tree` gives the place of a panel on its output
+
+## 487. Hiding a dock is a panel that shrinks to a strip at the edge, as the dock's pill slides out
+Kind: missing · Weight: low · Ticket: #390 · Issue: none
+
+The panel keeps its position; while hidden its size is the strip of the mark (4 px) across the edge, and the pill inside it slides out and fades, after the wait of `theme.hide_wait`. A pointer on the strip brings it back. `tests/dock-hide.sh` checks the state and the pointer, and `pictures/390/dock-film.png` shows four frames of the going.
+
+    -- as it is
+    the strip is a panel size; the film strip is one picture, the frames are not checked by a test
+    -- as it should be
+    the inspector gives a painted place of a node, so the slide can be asserted without a picture
+
+## 488. The launcher's terminal is a private constant, so the dock cannot start a program that runs in a terminal
+Kind: awkward · Weight: low · Ticket: #390 · Issue: none
+
+`launcher/launcher.kl` has `let terminal = ["foot"]`, which is not exported. The dock starts with `apps.start(id, [])`, so a program with `Terminal=true` gives the `Err` "needs a terminal" in words. The user has no setting for the terminal (as the launcher's own comment says).
+
+    -- as it is
+    two packages need the terminal of the user and each has its own
+    -- as it should be
+    one setting of the terminal, read by the launcher and the dock
+
+## 489. A pointer drag of an icon can be driven by the inspector, with the places read from the tree
+Kind: awkward · Weight: low · Ticket: #390 · Issue: none
+
+First version: the drag had rule tests only, because the dock shared its surface name with the bar (FINDINGS 490). Now: `on_drag` on each icon, a line at the drop place, the drop writes the order (`rules.dropped_order`). `tests/dock-drag.sh` presses on the icon's centre (from `bounds_of`), moves in steps and releases; the inspector's `pointer` takes surface pixels, so the places come from the tree and not from the node.
+
+    -- as it is
+    the pointer is driven by surface pixels that the test reads from the tree
+    -- as it should be
+    `pointer node=#id` with a move in px, so that a drag is aimed at a node without arithmetic
+
+## 490. Two bars on one output share the name `bar-OUTPUT`, so a second one replaces the first in the inspector and in the snapshot
+Kind: bug · Weight: low · Ticket: #390 · Issue: none
+
+Found while the dock was a `shell.bar` on the output of the bar: both were named `bar-DP-1`, and a headless snapshot kept only the second. The dock is now a panel (`panel-N`), so the case is no longer hit by the dock. Kept as a bug for any other part that opens a second bar on one output.
+
+    -- as it is
+    two bars on one output share the name `bar-OUTPUT`; the second replaces the first
+    -- as it should be
+    every surface has its own name, or the inspector and the snapshot keep both

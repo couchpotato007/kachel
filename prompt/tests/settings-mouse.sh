@@ -45,7 +45,7 @@ insp click surface="$W" node=#settings-title >/dev/null
 insp wait >/dev/null
 expect_eq "a press outside closes the dropdown" "$(insp --json tree | grep -oE '"popup-[0-9]+"' | head -1)" ""
 
-insp click surface="$W" node=#settings-pages-10 >/dev/null
+insp click surface="$W" node=#settings-pages-11 >/dev/null
 insp wait >/dev/null
 expect_text "a click on the about page opens it" "$W" "keys"
 

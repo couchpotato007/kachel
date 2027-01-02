@@ -3,7 +3,7 @@
 # page, with the fakes that fill the pages (the programs of the sound server, the network, Bluetooth and the notifications).
 source "$(dirname "$0")/lib.sh"
 
-PAGES="look bar themes notifications power network bluetooth sound about wallpaper"
+PAGES="look bar dock themes notifications power network bluetooth sound about wallpaper"
 
 # fit_pages RUN-NAME: opens every page of the settings in the shell that runs, and checks each one.
 fit_pages() {

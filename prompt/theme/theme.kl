@@ -57,6 +57,7 @@ pub type Sizes = {
   overview_label: Length, overview_tile: Length, overview_foot: Length, overview_head: Length,
   dropdown_w: Length, heading_h: Length,
   switch_w: Length, switch_h: Length, switch_knob: Length, switch_inset: Length, switch_radius: Length, level_words: Length,
+  dock_icon: Length, dock_mark: Length, dock_gap: Length, dock_sign: Length, dock_sign_line: Length,
 }
 
 --- How things move: a spring for the cursor, the marks and the knob, a curve for the colors, and the panels and the
@@ -134,6 +135,7 @@ pub let default_look: Look = {
     load_col_cpu = 52px, load_col_mem = 80px, load_track_w = 150px, load_used_w = 140px,
     overview_label = 40px, overview_tile = 200px, overview_foot = 4px, overview_head = 16px,
     dropdown_w = 320px, heading_h = 22px,
+    dock_icon = 36px, dock_mark = 4px, dock_gap = 8px, dock_sign = 10px, dock_sign_line = 2px,
     switch_w = 36px, switch_h = 20px, switch_knob = 14px, switch_inset = 3px, switch_radius = 10px, level_words = 52px,
   },
   motions = {

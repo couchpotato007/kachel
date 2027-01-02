@@ -1,0 +1,180 @@
+--- The rules of the dock: which programs it shows and in what order, what the marks under an icon say, where a click goes,
+--- and how the pinned programs move. Pure: no state and no element here, so each rule is a `test` beside it.
+
+import "std/array"
+import "std/math"
+import "std/str"
+
+--- A window as the dock reads it: its id, its program (the app id, "" when it has none), and its state.
+pub type Win = {id: int, app: string, focused: bool, urgent: bool}
+
+--- A program of the dock: its id (the desktop file without `.desktop`), whether the user pinned it, and its windows in order.
+pub type Entry = {id: string, pinned: bool, windows: [Win]}
+
+--- The sign of one window under an icon: the focused window is a short line, the others a dot; an urgent one is in the warning tone.
+pub type Sign = {focused: bool, urgent: bool}
+
+--- The most signs a program shows: a program with more windows still shows three.
+pub let max_signs = 3
+
+--- The key that groups a window: its app id, or its own id when it has none, so that each such window is a program of its own.
+pub fn key_of(w: Win): string
+  if w.app == "" then "#{w.id}" else w.app end
+end
+
+--- The windows that belong to the program `key`, in the order of the list.
+fn windows_of(group: string, windows: [Win]): [Win]
+  array.filter(windows, fn(w) key_of(w) == group end)
+end
+
+--- The programs that are running, each once, in the order their first window is listed.
+fn running_keys(windows: [Win]): [string]
+  array.fold(windows, [], fn(acc, w) if array.contains(acc, key_of(w)) then acc else array.concat(acc, [key_of(w)]) end end)
+end
+
+--- The entries of the dock: the pinned programs in the order of the user, then the running ones that are not pinned. A pinned
+--- program without a window is an entry too, so that it can be started.
+pub fn entries_of(pins: [string], windows: [Win]): [Entry]
+  let pinned = array.map(pins, fn(p) {id = p, pinned = true, windows = windows_of(p, windows)} end)
+  let loose = array.filter(running_keys(windows), fn(k) not array.contains(pins, k) end)
+  array.concat(pinned, array.map(loose, fn(k) {id = k, pinned = false, windows = windows_of(k, windows)} end))
+end
+
+--- The signs of an entry: one for each of its first `max_signs` windows, in the order of the windows.
+pub fn signs_of(e: Entry): [Sign]
+  array.map(array.take(e.windows, max_signs), fn(w) {focused = w.focused, urgent = w.urgent} end)
+end
+
+--- The order of the pinned programs after a drop: the running order `ids` with the program at `from` moved to `to`, and of that
+--- order the ones that are pinned. A running program that lands in the pinned part (before `len(pinned)`) is pinned too; a pinned
+--- one stays pinned wherever it lands.
+pub fn dropped_order(ids: [string], pinned: [string], from: int, to: int): [string]
+  let moved_ids = moved_in(ids, from, to)
+  let dragged = ids[from]
+  let pin_now = (to < len(pinned)) or array.contains(pinned, dragged)
+  array.filter(moved_ids, fn(id) array.contains(pinned, id) or (id == dragged and pin_now) end)
+end
+
+--- The list with the item at `from` taken out and put at `to`, both kept inside the list.
+fn moved_in(list: [string], from: int, to: int): [string]
+  let t = math.clamp(to, 0, len(list) - 1)
+  array.insert(array.remove(list, from), t, list[from])
+end
+
+--- Where a click on a program goes: with no window the program starts (None). Otherwise the window that was used last, or the
+--- first one when that one is gone; a click on the same program again goes to the window after it, and wraps round.
+pub fn target_of(windows: [Win], last: int, again: bool): Option[int]
+  if len(windows) == 0 then
+    None
+  else
+    match array.index_of(array.map(windows, fn(w) w.id end), last)
+      Some(i) => Some(windows[if again then (if i + 1 >= len(windows) then 0 else i + 1 end) else i end].id)
+      None => Some(windows[0].id)
+    end
+  end
+end
+
+--- The pinned programs with `id` added at the end, or unchanged when it is pinned already.
+pub fn pinned_with(pins: [string], id: string): [string]
+  if array.contains(pins, id) then pins else array.concat(pins, [id]) end
+end
+
+--- The pinned programs without `id`.
+pub fn pinned_without(pins: [string], id: string): [string]
+  array.filter(pins, fn(p) p != id end)
+end
+
+--- The pinned programs with `id` moved to the place `to` (counted from 0, kept inside the list). An id that is not pinned
+--- leaves the list as it is.
+pub fn moved_pin(pins: [string], id: string, to: int): [string]
+  match array.index_of(pins, id)
+    Some(i) => array.insert(array.remove(pins, i), math.clamp(to, 0, len(pins) - 1), id)
+    None => pins
+  end
+end
+
+--- The place a pinned program is dragged to: `from` moved by the way `dx` in px, one place per `pitch` px, kept inside `count`.
+pub fn drag_place(from: int, dx: float, pitch: float, count: int): int
+  math.clamp(from + int(math.round(dx / pitch)), 0, count - 1)
+end
+
+--- The place of the focus after a key that moves it by `by`, kept inside the `count` icons. Nothing to move stays at 0.
+pub fn step_focus(at: int, count: int, by: int): int
+  if count == 0 then 0 else math.clamp(at + by, 0, count - 1) end
+end
+
+--- The letter that stands for a program without an icon: its first letter, or "?" for a program with no name.
+pub fn letter_of(name: string): string
+  let first = str.chars(name)
+  if len(first) == 0 then "?" else first[0] end
+end
+
+test "the pinned programs come first in the order of the user, then the running ones that are not pinned"
+  let windows = [
+    {id = 1, app = "firefox", focused = false, urgent = false},
+    {id = 2, app = "htop", focused = true, urgent = false},
+    {id = 3, app = "firefox", focused = false, urgent = false},
+    {id = 4, app = "", focused = false, urgent = false},
+  ]
+  let names = fn(es: [Entry]) array.map(es, fn(e) "{e.id} {len(e.windows)} {e.pinned}" end) end
+  assert(names(entries_of(["alacritty", "firefox"], windows)) == ["alacritty 0 true", "firefox 2 true", "htop 1 false", "#4 1 false"])
+end
+
+test "a window without an app id is a program of its own, and a pinned program with no window stays in the dock"
+  assert(key_of({id = 7, app = "", focused = false, urgent = false}) == "#7")
+  assert(entries_of([], []) == [])
+  assert(len(entries_of(["calculator"], [])) == 1)
+end
+
+test "a click goes to the window used last, then on to the next one, and starts a program with no window"
+  let ws = [{id = 1, app = "a", focused = false, urgent = false}, {id = 2, app = "a", focused = false, urgent = false}]
+  assert(target_of([], -1, false) == None)
+  assert(target_of(ws, -1, false) == Some(1))
+  assert(target_of(ws, 2, false) == Some(2))
+  assert(target_of(ws, 1, true) == Some(2))
+  assert(target_of(ws, 2, true) == Some(1))
+  assert(target_of(ws, 9, true) == Some(1))
+end
+
+test "a pinned program is added once, removed, and moved to a place that is kept inside the list"
+  assert(pinned_with(["a", "b"], "c") == ["a", "b", "c"])
+  assert(pinned_with(["a", "b"], "a") == ["a", "b"])
+  assert(pinned_without(["a", "b", "c"], "b") == ["a", "c"])
+  assert(moved_pin(["a", "b", "c"], "c", 0) == ["c", "a", "b"])
+  assert(moved_pin(["a", "b", "c"], "a", 9) == ["b", "c", "a"])
+  assert(moved_pin(["a", "b"], "z", 0) == ["a", "b"])
+end
+
+test "each window under an icon is a sign, the focused one a line and at most three"
+  let e = {id = "firefox", pinned = true, windows = [
+    {id = 1, app = "firefox", focused = false, urgent = false},
+    {id = 2, app = "firefox", focused = true, urgent = false},
+    {id = 3, app = "firefox", focused = false, urgent = true},
+    {id = 4, app = "firefox", focused = false, urgent = false},
+  ]}
+  assert(signs_of(e) == [{focused = false, urgent = false}, {focused = true, urgent = false}, {focused = false, urgent = true}])
+  assert(signs_of({id = "x", pinned = false, windows = []}) == [])
+end
+
+test "a drop reorders the pinned programs; a running one dropped in the pinned part is pinned"
+  let ids = ["a", "b", "c", "d"]
+  assert(dropped_order(ids, ["a", "b"], 1, 0) == ["b", "a"])
+  assert(dropped_order(ids, ["a", "b"], 0, 2) == ["b", "a"])
+  assert(dropped_order(ids, ["a", "b"], 2, 0) == ["c", "a", "b"])
+  assert(dropped_order(ids, ["a", "b"], 3, 1) == ["a", "d", "b"])
+  assert(dropped_order(ids, ["a", "b"], 3, 3) == ["a", "b"])
+end
+
+test "a drag moves by one place per pitch, and the focus stops at the ends"
+  assert(drag_place(1, 40.0, 40.0, 4) == 2)
+  assert(drag_place(1, -60.0, 40.0, 4) == 0)
+  assert(drag_place(3, 200.0, 40.0, 4) == 3)
+  assert(step_focus(0, 3, -1) == 0)
+  assert(step_focus(2, 3, 1) == 2)
+  assert(step_focus(0, 0, 1) == 0)
+end
+
+test "a program without a name is a question mark, else its first letter"
+  assert(letter_of("firefox") == "f")
+  assert(letter_of("") == "?")
+end
