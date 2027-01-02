@@ -1,0 +1,117 @@
+--- The VPNs of the network page and of the bar: a switch turns a saved VPN on or off, "remove" deletes its saved connection
+--- (the page asks first), and "import" adds a WireGuard or OpenVPN file as a connection that is not activated. The path of the file
+--- is typed on the page and kept only while it is typed. A failure is shown in the row of its VPN, or in the import row.
+
+import "kachel/network" as nm
+import "std/array"
+import "std/option"
+
+--- The path of the file that "import" takes, as it is typed on the page.
+pub state vpn_path: string = ""
+
+--- Whether a VPN is active: the bar shows its lock.
+pub derived vpn_active: bool = array.any(nm.vpns(), fn(v) v.on end)
+
+--- The words of a VPN's row: a failure or a note of the row, else "connected" while it is on, "joining" while it comes up.
+pub fn vpn_note(v: nm.Vpn): string
+  match noted(vpn_item(v.id))
+    Some(t) => t
+    None => if v.joining then "joining" else if v.on then "connected" else "" end end
+  end
+end
+
+--- The key of the notes of a VPN's row, by the settings path of its connection.
+fn vpn_item(id: string): string
+  "vpn:{id}"
+end
+
+--- Switches the VPN `id` on or off. A failure is shown in its row.
+pub fn set_vpn(id: string, on: bool)
+  nm.set_vpn(id, on, fn(r) vpn_done(id, r) end)
+end
+
+fn vpn_done(id: string, r: Result[(), nm.Problem])
+  match r
+    Ok(_) => do
+      notes = array.filter(notes, fn(n) n.item != vpn_item(id) end)
+    end
+    Err(p) => match failure_of(p)
+      Some(f) => note(vpn_item(id), failure_words(f))
+      None => ()
+    end
+  end
+end
+
+--- Deletes the saved connection of a VPN. The page has asked first.
+pub fn remove_vpn(id: string)
+  nm.remove_connection(id, fn(r) removed(id, r) end)
+end
+
+fn removed(id: string, r: Result[(), nm.Problem])
+  match r
+    Ok(_) => ()
+    Err(p) => match failure_of(p)
+      Some(f) => note(vpn_item(id), failure_words(f))
+      None => ()
+    end
+  end
+end
+
+--- The path that the page has typed: the file is read and its connection is added, and the path is cleared on success.
+pub fn import_vpn_now()
+  nm.import_vpn(vpn_path, fn(r) imported(r) end)
+end
+
+fn imported(r: Result[string, nm.Problem])
+  match r
+    Ok(_) => do
+      vpn_path = ""
+      notes = array.filter(notes, fn(n) n.item != "vpn-import" end)
+    end
+    Err(p) => match failure_of(p)
+      Some(f) => note("vpn-import", failure_words(f))
+      None => ()
+    end
+  end
+end
+
+--- The path that the page has typed into the import field.
+pub fn vpn_path_typed(t: string)
+  vpn_path = t
+end
+
+--- Whether a VPN is saved here: the control center's tile is there only then.
+pub derived vpn_here: bool = len(nm.vpns()) > 0
+
+--- The words of the VPN tile: the name of the active VPN, else "off".
+pub fn vpn_line(): string
+  match array.find(nm.vpns(), fn(v) v.on end)
+    Some(v) => v.name
+    None => "off"
+  end
+end
+
+--- The VPN tile's press: the active VPNs go off; with none active, the first saved VPN comes on.
+pub fn vpn_press()
+  if vpn_active then
+    for v in nm.vpns() do
+      if v.on then set_vpn(v.id, false) end
+    end
+  else
+    match array.find(nm.vpns(), fn(v) true end)
+      Some(v) => set_vpn(v.id, true)
+      None => ()
+    end
+  end
+end
+
+--- The call `kachel call network vpn NAME`: switches the VPN NAME, which must be saved here.
+pub fn vpn_call(name: string): Result[(), string]
+  match array.find(nm.vpns(), fn(v) v.name == name end)
+    Some(v) => do
+      set_vpn(v.id, not v.on)
+      Ok(())
+    end
+    None => Err("there is no vpn {name} here")
+  end
+end

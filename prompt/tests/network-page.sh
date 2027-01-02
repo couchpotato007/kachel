@@ -100,6 +100,7 @@ key Down
 key Down
 key Down
 key Down
+key Down
 key Return
 expect_text "Return on forget asks first" "$k" "really?"
 key Return

@@ -28,8 +28,135 @@ fn net_sections(): [Section]
   if len(nm.adapters()) == 0 then
     [{title = "", settings = array.concat([no_network()], flight_rows())}]
   else
-    array.concat([{title = "", settings = status_rows()}], networks_section())
+    array.concat(array.concat(array.concat([{title = "", settings = status_rows()}], networks_section()), vpn_sections()), hotspot_sections())
   end
+end
+
+--- The hotspot section: the switch, and closed below it the name, the password (an eye shows it) and the band.
+fn hotspot_sections(): [Section]
+  if wifi.has_wifi then [{title = "hotspot", settings = hotspot_rows()}] else [] end
+end
+
+fn hotspot_rows(): [Setting]
+  let is_open = opened_fold == "hotspot"
+  let head = match wifi.hs_ability
+    nm.Unable(why) => {
+      id = "network.hotspot", label = "share wi-fi", words = "hotspot access point", note = "", inside = false, changed = false,
+      controls = [Words(why)], reset = fn() end, press = fn() end,
+    }
+    _ => {
+      id = "network.hotspot", label = "share wi-fi", words = "hotspot access point password", note = wifi.hs_note(), inside = false, changed = false,
+      controls = [
+        Switch({on = wifi.hs_running, set = fn(b: bool) wifi.set_hotspot(b) end}),
+        Fold({open = is_open, toggle = fn() toggle_fold("hotspot") end}),
+        Letters({keys = [{letter = "o", words = "open or shut the fold", run = fn() toggle_fold("hotspot") end}]}),
+      ],
+      reset = fn() end, press = fn() end,
+    }
+  end
+  if is_open and wifi.hs_can then array.concat([head], hotspot_fields()) else [head] end
+end
+
+fn hotspot_fields(): [Setting]
+  [
+    {
+      id = "network.hotspot-name", label = "name", words = "ssid network name", note = "", inside = true, changed = false,
+      controls = [Field(hotspot_name_field())], reset = fn() end, press = fn() begin_edit("hs-name") end,
+    },
+    {
+      id = "network.hotspot-password", label = "password", words = "wpa secret key show hide eye", note = "", inside = true, changed = false,
+      controls = [
+        Field(hotspot_password_field()),
+        Press({words = if wifi.hs_shown then "hide" else "show" end, run = fn() wifi.toggle_shown() end}),
+        Letters({keys = [{letter = "s", words = "show or hide the password", run = fn() wifi.toggle_shown() end}]}),
+      ],
+      reset = fn() end, press = fn() begin_edit("hs-password") end,
+    },
+    {
+      id = "network.hotspot-band", label = "band", words = "frequency 2.4 5 ghz", note = "", inside = true, changed = false,
+      controls = [Choice({options = array.map(wifi.hs_band_names, fn(n) {name = n, note = ""} end), chosen = wifi.hs_band, pick = fn(i: int) wifi.pick_band(i) end, none = "any band"})],
+      reset = fn() end, press = fn() end,
+    },
+  ]
+end
+
+fn hotspot_name_field(): FieldSpec
+  {
+    id = "hotspot-name", text = wifi.hs_name, placeholder = "name", editing = editing_field == "hs-name", secret = false,
+    hits = [], hits_open = false, change = fn(t: string) wifi.hs_name_typed(t) end,
+    submit = fn(t: string) stop_editing() end,
+    pick = fn(i: int) end, close = fn() end, start = fn() begin_edit("hs-name") end,
+  }
+end
+
+fn hotspot_password_field(): FieldSpec
+  {
+    id = "hotspot-password", text = wifi.hs_password, placeholder = "8 to 63 characters", editing = editing_field == "hs-password", secret = not wifi.hs_shown,
+    hits = [], hits_open = false, change = fn(t: string) wifi.password_typed(t) end,
+    submit = fn(t: string) do stop_editing() wifi.password_submitted(t) end end,
+    pick = fn(i: int) end, close = fn() end, start = fn() begin_edit("hs-password") end,
+  }
+end
+
+--- The VPN section: a row for each saved VPN, with its switch, and at the end the import of a file. Without a VPN only the import.
+fn vpn_sections(): [Section]
+  [{title = "vpn", settings = array.concat(
+    array.fold(array.enumerate(nm.vpns()), [], fn(acc, p) array.concat(acc, vpn_entry(p)) end),
+    import_rows(),
+  )}]
+end
+
+--- One VPN of the enumerated list, as its rows.
+fn vpn_entry(p: (int, nm.Vpn)): [Setting]
+  let (i, v) = p
+  vpn_rows(i, v)
+end
+
+--- One VPN: its switch, and with its fold open, "remove", asked first.
+fn vpn_rows(i: int, v: nm.Vpn): [Setting]
+  let is_open = opened_fold == vpn_key(v)
+  let row = {
+    id = "network.vpn-{i}", label = v.name, words = "vpn tunnel connection switch", note = wifi.vpn_note(v), inside = false, changed = false,
+    controls = [
+      Switch({on = v.on, set = fn(b: bool) wifi.set_vpn(v.id, b) end}),
+      Fold({open = is_open, toggle = fn() toggle_fold(vpn_key(v)) end}),
+      Letters({keys = [{letter = "o", words = "open or shut the fold", run = fn() toggle_fold(vpn_key(v)) end}]}),
+    ],
+    reset = fn() end, press = fn() end,
+  }
+  let remove = {
+    id = "network.vpn-remove-row-{i}", label = "", words = "remove delete", note = "", inside = true, changed = false,
+    controls = [Ask({id = "network.vpn-remove-{i}", words = "remove", sure = "really?", run = fn() wifi.remove_vpn(v.id) end})],
+    reset = fn() end, press = fn() end,
+  }
+  if is_open then [row, remove] else [row] end
+end
+
+fn vpn_key(v: nm.Vpn): string
+  "vpn:{v.id}"
+end
+
+--- The import: the path of a WireGuard or OpenVPN file, typed in a field, and "import" adds it.
+fn import_rows(): [Setting]
+  [
+    {
+      id = "network.vpn-path", label = "file", words = "vpn wireguard openvpn path import add", note = option.unwrap_or(wifi.noted("vpn-import"), ""), inside = false, changed = false,
+      controls = [
+        Field(vpn_field()),
+        Press({words = "import", run = fn() wifi.import_vpn_now() end}),
+      ],
+      reset = fn() end, press = fn() begin_edit("vpn") end,
+    },
+  ]
+end
+
+fn vpn_field(): FieldSpec
+  {
+    id = "vpn-path", text = wifi.vpn_path, placeholder = "path to a .conf or .ovpn file", editing = editing_field == "vpn", secret = false,
+    hits = [], hits_open = false, change = fn(t: string) wifi.vpn_path_typed(t) end,
+    submit = fn(t: string) do stop_editing() wifi.import_vpn_now() end end,
+    pick = fn(i: int) end, close = fn() end, start = fn() begin_edit("vpn") end,
+  }
 end
 
 --- Without NetworkManager or an adapter, one line says so.
@@ -68,8 +195,26 @@ end
 
 fn wired_rows(): [Setting]
   match wifi.wired
-    Some(_) => [wired_row()]
+    Some(a) => wired_fold(a)
     None => []
+  end
+end
+
+--- The wired line: a fold, which holds the details of the cable and its addresses while it is open.
+fn wired_fold(a: nm.Adapter): [Setting]
+  let is_open = opened_fold == "wired"
+  let row = {
+    id = "network.wired", label = "wired", words = "cable ethernet lan", note = "connected", inside = false, changed = false,
+    controls = [
+      Fold({open = is_open, toggle = fn() toggle_fold("wired") end}),
+      Letters({keys = [{letter = "o", words = "open or shut the fold", run = fn() toggle_fold("wired") end}]}),
+    ],
+    reset = fn() end, press = fn() end,
+  }
+  if is_open then
+    array.concat([row], array.concat(details_rows("network.wired", a.id), addresses_rows("network.wired-", a.id)))
+  else
+    [row]
   end
 end
 
@@ -91,13 +236,6 @@ end
 
 fn set_wifi(on: bool)
   if on != wifi.radio_on then wifi.toggle_wifi() end
-end
-
-fn wired_row(): Setting
-  {
-    id = "network.wired", label = "wired", words = "cable ethernet lan", note = "", inside = false, changed = false,
-    controls = [Words("connected")], reset = fn() end, press = fn() end,
-  }
 end
 
 --- The saved networks and the hidden network. The rows below the switch are left out while the radio is off.
@@ -158,7 +296,7 @@ fn saved_known(i: int, c: nm.Connection, s: wifi.Saved): [Setting]
       reset = fn() end, press = fn() end,
     }
     if is_open then
-      array.concat(array.concat([row, auto], if c.active then details_rows(i) else [] end), [forget_row(i, c)])
+      array.concat(array.concat(array.concat([row, auto], if c.active then details_rows("network.saved-{i}", wifi.wifi_id) else [] end), if c.active then addresses_rows("network.", wifi.wifi_id) else [] end), [forget_row(i, c)])
     else
       [row]
     end
@@ -186,11 +324,11 @@ fn forget_row(i: int, c: nm.Connection): Setting
 end
 
 --- The details of the joined network, one row for each value it has; a missing value has no row.
-fn details_rows(i: int): [Setting]
-  match nm.details(wifi.wifi_id)
+fn details_rows(pre: string, adapter: string): [Setting]
+  match nm.details(adapter)
     Some(d) => array.map(
       array.filter(detail_pairs(d), fn(p) p.value != "" end),
-      fn(p) detail_row(i, p.label, p.value) end,
+      fn(p) detail_row(pre, p.label, p.value) end,
     )
     None => []
   end
@@ -213,9 +351,9 @@ fn speed_words(d: nm.Details): string
   end
 end
 
-fn detail_row(i: int, label: string, value: string): Setting
+fn detail_row(pre: string, label: string, value: string): Setting
   {
-    id = "network.saved-{i}-{label}", label = label, words = "address gateway dns speed band", note = "", inside = true, changed = false,
+    id = "{pre}-{label}", label = label, words = "address gateway dns speed band", note = "", inside = true, changed = false,
     controls = [Words(value)], reset = fn() end, press = fn() end,
   }
 end
@@ -223,6 +361,88 @@ end
 --- Opens the fold of the row `row_id`, or shuts it when it is open: one fold is open at a time.
 fn toggle_fold(row_id: string)
   opened_fold = if opened_fold == row_id then "" else row_id end
+  wifi.close_section()
+end
+
+--- The addresses of the active connection: a section that opens under the joined network, with its method and, by hand, its fields,
+--- "apply" (a trial, kept only when the user keeps it) and the trial's row while it runs.
+fn addresses_rows(pre: string, adapter: string): [Setting]
+  let is_here = wifi.ad_open and wifi.ad_adapter == adapter
+  let head = {
+    id = "{pre}addresses", label = "addresses", words = "ip address gateway router dns routes static manual automatic",
+    note = if is_here then "" else if wifi.ad_by_hand then "by hand" else "automatic" end end, inside = true, changed = false,
+    controls = [
+      Fold({open = is_here, toggle = fn() wifi.toggle_section(adapter) end}),
+      Letters({keys = [{letter = "o", words = "open or shut the section", run = fn() wifi.toggle_section(adapter) end}]}),
+    ],
+    reset = fn() end, press = fn() end,
+  }
+  if is_here then array.concat([head], addresses_fields(pre)) else [head] end
+end
+
+fn addresses_fields(pre: string): [Setting]
+  array.concat(
+    array.concat([method_row(pre)], if wifi.ad_by_hand then by_hand_rows(pre) else [] end),
+    array.concat([apply_row(pre)], trial_rows(pre)),
+  )
+end
+
+fn method_row(pre: string): Setting
+  {
+    id = "{pre}addr-method", label = "method", words = "automatic by hand dhcp static", note = "", inside = true, changed = false,
+    controls = [Choice({
+      options = [{name = "automatic", note = ""}, {name = "by hand", note = ""}],
+      chosen = if wifi.ad_by_hand then 1 else 0 end, pick = fn(i: int) wifi.pick_method(i) end, none = "automatic",
+    })],
+    reset = fn() end, press = fn() end,
+  }
+end
+
+fn by_hand_rows(pre: string): [Setting]
+  [
+    addr_row("{pre}addr-address", "address", "ip address prefix", "{pre}addr-address", wifi.ad_address, "address/prefix, ...", "ipv4.addresses", fn(t: string) wifi.set_address(t) end),
+    addr_row("{pre}addr-router", "router", "gateway", "{pre}addr-router", wifi.ad_router, "router", "ipv4.gateway", fn(t: string) wifi.set_router(t) end),
+    addr_row("{pre}addr-dns", "dns", "servers name resolver", "{pre}addr-dns", wifi.ad_dns, "servers, separated by commas", "ipv4.dns", fn(t: string) wifi.set_dns(t) end),
+    addr_row("{pre}addr-routes", "routes", "extra route target next hop", "{pre}addr-routes", wifi.ad_routes, "target/prefix router, ...", "ipv4.routes", fn(t: string) wifi.set_routes(t) end),
+  ]
+end
+
+--- One field of the section: its text, and the reason of its fault under it, in the note of the row.
+fn addr_row(id: string, label: string, words: string, field_id: string, text: string, placeholder: string, prefix: string, change: fn(string) -> ()): Setting
+  {
+    id = id, label = label, words = words, note = wifi.reason_of(prefix), inside = true, changed = false,
+    controls = [Field({
+      id = field_id, text = text, placeholder = placeholder, editing = editing_field == field_id, secret = false,
+      hits = [], hits_open = false, change = change, submit = fn(t: string) stop_editing() end,
+      pick = fn(i: int) end, close = fn() end, start = fn() begin_edit(field_id) end,
+    })],
+    reset = fn() end, press = fn() begin_edit(field_id) end,
+  }
+end
+
+fn apply_row(pre: string): Setting
+  {
+    id = "{pre}addr-apply", label = "", words = "apply change addresses", note = option.unwrap_or(wifi.noted("addresses"), ""), inside = true, changed = false,
+    controls = [Press({words = "apply", run = fn() wifi.apply_now() end})],
+    reset = fn() end, press = fn() end,
+  }
+end
+
+--- The trial's row while it runs: the seconds left, "keep" and "go back".
+fn trial_rows(pre: string): [Setting]
+  if wifi.trial_open then
+    [{
+      id = "{pre}addr-trial", label = "keep these addresses?", words = "keep trial back undo", note = "back in {wifi.trial_left} s", inside = true, changed = false,
+      controls = [
+        Press({words = "keep", run = fn() wifi.keep_now() end}),
+        Press({words = "go back", run = fn() wifi.back_now() end}),
+        Letters({keys = [{letter = "b", words = "go back to the old addresses", run = fn() wifi.back_now() end}]}),
+      ],
+      reset = fn() end, press = fn() end,
+    }]
+  else
+    []
+  end
 end
 
 --- The hidden network's row: its fold, and under it, when open, its name, its kind, the password and the join.

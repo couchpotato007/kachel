@@ -1,0 +1,567 @@
+--- The addresses of a connection on the network page: the joined Wi-Fi network's and a wired connection's, each shown in its own
+--- fold. Automatic, or by hand with the addresses (a list, separated by commas), the router, the DNS servers and the extra routes. The
+--- fields are checked while they are typed, with the reason at the field. "apply" makes a trial: the new addresses are kept only when
+--- the user says so ("keep"); else they go back by themselves after the trial's seconds, and "go back" brings them back at once. The
+--- calls `network address`, `network keep` and `network back` do the same with the settings closed. The profile is read when the
+--- section opens, and again when the connection of the adapter changes; "apply" never writes to another connection.
+
+import "kachel/network" as nm
+import "std/array"
+import "std/fs"
+import "std/json"
+import "std/option"
+import "std/str"
+
+--- The fields of the section: by hand or automatic, and the texts of the fields as they are typed.
+pub type Fields = {by_hand: bool, address: string, router: string, dns: string, routes: string}
+
+--- Whether the section is open: its rows are shown under the connection of the adapter `ad_adapter`.
+pub state ad_open: bool = false
+
+--- The adapter whose connection the section shows: the wired one or the Wi-Fi one.
+pub state ad_adapter: string = ""
+
+--- The connection that the profile was read from; "" when none is read.
+pub state ad_conn: string = ""
+
+--- The profile of the connection as it was read; None until it is read.
+pub state ad_profile: Option[nm.Profile] = None
+
+--- The fields of the section, as they are typed.
+pub state ad_by_hand: bool = false
+pub state ad_address: string = ""
+pub state ad_router: string = ""
+pub state ad_dns: string = ""
+pub state ad_routes: string = ""
+
+--- Whether the running trial was started from the page: only such a trial is taken back when the page closes.
+pub state trial_on_page: bool = false
+
+--- Whether the file of the old addresses holds addresses that are not given back yet.
+pub state file_holds_old: bool = false
+
+--- Whether the old addresses of the file have been given back, or are being given back, in this run.
+pub state restore_done: bool = false
+
+--- The fields as they are now.
+pub derived ad_fields: Fields = {by_hand = ad_by_hand, address = ad_address, router = ad_router, dns = ad_dns, routes = ad_routes}
+
+--- The faults of the fields as they are typed: none when the section is automatic, not read yet, or right.
+pub derived ad_faults: [nm.Fault] = match ad_profile
+  Some(p) => faults_of(p, ad_fields)
+  None => []
+end
+
+fn faults_of(p: nm.Profile, f: Fields): [nm.Fault]
+  match profile_of(p, f)
+    Ok(_) => []
+    Err(fs) => fs
+  end
+end
+
+--- The reason at a field: the first fault whose field name starts with `prefix`, or "" for none.
+pub fn reason_of(prefix: string): string
+  match array.find(ad_faults, fn(f) str.starts_with(f.field, prefix) end)
+    Some(f) => f.text
+    None => ""
+  end
+end
+
+--- The entries of a list field: separated by commas, the blanks around them dropped, none for an empty field.
+pub fn entries(text: string): [string]
+  array.filter(array.map(str.split(text, ","), fn(e) str.trim(e) end), fn(e) e != "" end)
+end
+
+test "a list field has its entries, split by commas, with no blanks and no empty entry"
+  assert(entries("1.1.1.1, 8.8.8.8") == ["1.1.1.1", "8.8.8.8"])
+  assert(entries(" , ") == [])
+  assert(entries("") == [])
+end
+
+--- The host of an address or a route: the text before its slash.
+fn host_of(text: string): string
+  str.split(text, "/")[0]
+end
+
+--- Whether a text is an IPv4 host: four numbers from 0 to 255, with dots between. Checked before NetworkManager is asked.
+fn host_ok(host: string): bool
+  let parts = str.split(host, ".")
+  len(parts) == 4 and array.all(parts, fn(p) octet_ok(p) end)
+end
+
+fn octet_ok(p: string): bool
+  match str.parse_int(p)
+    Some(n) => n >= 0 and n <= 255
+    None => false
+  end
+end
+
+test "an IPv4 host has four numbers from 0 to 255"
+  assert(host_ok("192.168.1.50"))
+  assert(host_ok("0.0.0.0"))
+  assert(not host_ok("999.1.1.1"))
+  assert(not host_ok("10.1.1"))
+  assert(not host_ok("10.1.1.x"))
+end
+
+--- A route typed as `TARGET/PREFIX NEXT-HOP`. A route of another form is a fault of the routes.
+fn route_from(entry: string): Result[nm.Route, nm.Fault]
+  let parts = array.filter(str.split(entry, " "), fn(s) s != "" end)
+  if len(parts) != 2 then
+    Err({field = "ipv4.routes", text = "a route is a target and a next hop: {entry}"})
+  else
+    route_parts(parts[0], parts[1])
+  end
+end
+
+fn route_parts(target: string, hop: string): Result[nm.Route, nm.Fault]
+  if not host_ok(host_of(target)) then
+    Err({field = "ipv4.routes", text = "IPv4 route {host_of(target)} is not an IPv4 address"})
+  else
+    match nm.address_from(target)
+      Ok(a) => Ok({dest = a.address, prefix = a.prefix, next_hop = hop, metric = None})
+      Err(e) => Err({field = "ipv4.routes", text = e})
+    end
+  end
+end
+
+test "a route is its target with the prefix, and its next hop; another form is a fault of the routes"
+  match route_from("10.0.0.0/8 192.168.1.1")
+    Ok(r) => assert(r.dest == "10.0.0.0" and r.prefix == 8 and r.next_hop == "192.168.1.1")
+    Err(_) => assert(false)
+  end
+  match route_from("10.0.0.0/8")
+    Ok(_) => assert(false)
+    Err(f) => assert(f.field == "ipv4.routes")
+  end
+end
+
+--- A route that is unchanged (the same target, prefix and next hop) keeps the metric it had in `old`.
+pub fn metric_from(old: [nm.Route], r: nm.Route): nm.Route
+  match array.find(old, fn(o) o.dest == r.dest and o.prefix == r.prefix and o.next_hop == r.next_hop end)
+    Some(o) => {r with metric = o.metric}
+    None => r
+  end
+end
+
+test "an unchanged route keeps its metric, a new route has none"
+  let old = [{dest = "10.0.0.0", prefix = 8, next_hop = "192.168.1.1", metric = Some(100)}]
+  let same = metric_from(old, {dest = "10.0.0.0", prefix = 8, next_hop = "192.168.1.1", metric = None})
+  assert(option.unwrap_or(same.metric, 0) == 100)
+  let fresh = metric_from(old, {dest = "172.16.0.0", prefix = 12, next_hop = "192.168.1.1", metric = None})
+  assert(option.is_none(fresh.metric))
+end
+
+--- The addresses of the field, one for each entry; an entry that is not an address is left out (its fault is reported apart).
+fn addresses_of(text: string): [nm.Address]
+  array.fold(entries(text), [], fn(acc, e) array.concat(acc, address_ok(e)) end)
+end
+
+fn address_ok(e: string): [nm.Address]
+  match nm.address_from(e)
+    Ok(a) => [a]
+    Err(_) => []
+  end
+end
+
+test "every entry of the address field is an address"
+  assert(len(addresses_of("192.168.1.50/24, 10.0.0.5/8")) == 2)
+  assert(len(addresses_of("")) == 0)
+end
+
+--- The faults of the typed fields: every address of the list, and every route of the extra routes, that is not right.
+fn typed_faults(f: Fields): [nm.Fault]
+  array.concat(
+    address_faults(f.address),
+    array.concat(
+      array.fold(entries(f.routes), [], fn(acc, e) array.concat(acc, route_fault(e)) end),
+      array.concat(host_fault("ipv4.gateway", "gateway", f.router), array.fold(entries(f.dns), [], fn(acc, d) array.concat(acc, host_fault("ipv4.dns", "DNS server", d)) end)),
+    ),
+  )
+end
+
+--- A host that is not an IPv4 host is a fault of its field, with `what` named; an empty text is no fault.
+fn host_fault(field: string, what: string, host: string): [nm.Fault]
+  if host == "" or host_ok(host) then [] else [{field = field, text = "{what} {host} is not an IPv4 address"}] end
+end
+
+fn address_faults(text: string): [nm.Fault]
+  if len(entries(text)) == 0 then address_fault(text) else listed_faults(text) end
+end
+
+fn listed_faults(text: string): [nm.Fault]
+  array.fold(array.enumerate(entries(text)), [], fn(acc, p) array.concat(acc, indexed_fault(p)) end)
+end
+
+fn indexed_fault(p: (int, string)): [nm.Fault]
+  let (k, e) = p
+  if not host_ok(host_of(e)) then [{field = "ipv4.addresses.{k + 1}", text = "IPv4 address {k + 1}: {host_of(e)} is not an IPv4 address"}]
+  else address_text_fault(k, e) end
+end
+
+fn address_text_fault(k: int, e: string): [nm.Fault]
+  match nm.address_from(e)
+    Ok(_) => []
+    Err(t) => [{field = "ipv4.addresses.{k + 1}", text = t}]
+  end
+end
+
+fn address_fault(text: string): [nm.Fault]
+  match nm.address_from(text)
+    Ok(_) => []
+    Err(e) => [{field = "ipv4.addresses.1", text = e}]
+  end
+end
+
+fn route_fault(entry: string): [nm.Fault]
+  match route_from(entry)
+    Ok(_) => []
+    Err(fault) => [fault]
+  end
+end
+
+fn route_ok(entry: string): [nm.Route]
+  match route_from(entry)
+    Ok(r) => [r]
+    Err(_) => []
+  end
+end
+
+--- The profile that the fields make on `p`. Automatic clears the addresses, the router, the DNS servers and the routes. By hand,
+--- the faults of the typed texts come first, then the faults that NetworkManager's rules give (`check_profile`).
+pub fn profile_of(p: nm.Profile, f: Fields): Result[nm.Profile, [nm.Fault]]
+  if not f.by_hand then
+    Ok({p with ipv4 = {p.ipv4 with method = nm.Automatic, addresses = [], gateway = "", dns = [], routes = []}})
+  else
+    by_hand_checked(p, f)
+  end
+end
+
+fn by_hand_checked(p: nm.Profile, f: Fields): Result[nm.Profile, [nm.Fault]]
+  let typed = typed_faults(f)
+  if len(typed) > 0 then Err(typed) else checked(by_hand_profile(p, f)) end
+end
+
+fn checked(next: nm.Profile): Result[nm.Profile, [nm.Fault]]
+  let faults = nm.check_profile(next)
+  if len(faults) > 0 then Err(faults) else Ok(next) end
+end
+
+fn by_hand_profile(p: nm.Profile, f: Fields): nm.Profile
+  let routes = array.fold(entries(f.routes), [], fn(acc, e) array.concat(acc, route_ok(e)) end)
+  let kept = array.map(routes, fn(r) metric_from(p.ipv4.routes, r) end)
+  {p with ipv4 = {p.ipv4 with method = nm.Manual, addresses = addresses_of(f.address), gateway = f.router, dns = entries(f.dns), routes = kept}}
+end
+
+--- The fields of a profile, as the section shows them: its addresses, router, DNS servers and routes.
+fn fields_of(p: nm.Profile): Fields
+  {
+    by_hand = p.ipv4.method == nm.Manual, address = str.join(array.map(p.ipv4.addresses, fn(a) nm.address_to(a) end), ", "),
+    router = p.ipv4.gateway, dns = str.join(p.ipv4.dns, ", "), routes = str.join(array.map(p.ipv4.routes, fn(r) route_text(r) end), ", "),
+  }
+end
+
+fn route_text(r: nm.Route): string
+  "{nm.address_to({address = r.dest, prefix = r.prefix})} {r.next_hop}"
+end
+
+--- The adapter's connection is read, and its fields shown. Nothing is read when the adapter has no connection.
+pub fn read_now()
+  let id = nm.profile_on(ad_adapter)
+  if id != "" then read_conn(id) end
+end
+
+fn read_conn(id: string)
+  ad_conn = id
+  nm.read_profile(id, fn(r) addr_read_done(r) end)
+end
+
+fn addr_read_done(r: Result[nm.Profile, nm.Problem])
+  match r
+    Ok(p) => show_profile(p)
+    Err(e) => note("addresses", e.text)
+  end
+end
+
+fn show_profile(p: nm.Profile)
+  ad_profile = Some(p)
+  show_fields(fields_of(p))
+end
+
+fn show_fields(f: Fields)
+  ad_by_hand = f.by_hand
+  ad_address = f.address
+  ad_router = f.router
+  ad_dns = f.dns
+  ad_routes = f.routes
+end
+
+--- The section of `adapter` opens or shuts: opening reads its connection. Another adapter's section is shut first.
+pub fn toggle_section(adapter: string)
+  if ad_open and ad_adapter == adapter then close_section() else open_on(adapter) end
+end
+
+fn open_on(adapter: string)
+  ad_open = true
+  ad_adapter = adapter
+  read_now()
+end
+
+--- The section shuts, and forgets its profile: the next opening reads it again.
+pub fn close_section()
+  ad_open = false
+  ad_profile = None
+  ad_conn = ""
+end
+
+--- The connection that the open section shows, "" when it is shut or its adapter has none. The page watches it.
+pub fn shown_conn(): string
+  if ad_open and ad_adapter != "" then nm.profile_on(ad_adapter) else "" end
+end
+
+--- The connection of the adapter has changed while the section is open: its profile is read again, or the section closes when
+--- there is no connection any more.
+pub fn connection_changed(id: string)
+  if ad_open and id == "" then close_section()
+  else if ad_open and id != ad_conn then read_now() end end
+end
+
+--- The method chosen in the choice: 0 automatic, 1 by hand.
+pub fn pick_method(i: int)
+  ad_by_hand = i == 1
+end
+
+--- The file that keeps the addresses before a trial, without secrets: a shell that ends during the trial gives them back at its start.
+fn trial_file(): string
+  "{fs.state_dir()}/kachel/network-trial.json"
+end
+
+fn keep_old(p: nm.Profile)
+  file_holds_old = true
+  fs.write(trial_file(), json.encode(p), fn(r) file_done(r) end)
+end
+
+fn file_done(r: Result[(), string])
+  match r
+    Ok(_) => ()
+    Err(why) => note("addresses", "the old addresses are not kept: {why}")
+  end
+end
+
+--- The trial has ended, kept or taken back or out of seconds: the file holds no old addresses any more. Only a change from open to shut
+--- writes the file, so the start does not empty a file that is not given back yet.
+pub fn trial_changed(open: bool)
+  if not open and file_holds_old then trial_over() end
+end
+
+fn trial_over()
+  trial_on_page = false
+  file_holds_old = false
+  fs.write(trial_file(), "", fn(r) file_done(r) end)
+  if ad_open then read_now() end
+  match nm.trial_problem()
+    Some(p) => note("addresses", "the new addresses stay: {p.text}")
+    None => ()
+  end
+end
+
+--- Whether NetworkManager is there: the restore waits for it.
+pub fn nm_there(): bool
+  nm.available()
+end
+
+--- At the start, once NetworkManager is there: the addresses that a trial of the last run did not end are given back.
+--- Called in `main`, and again when NetworkManager appears.
+pub fn restore_trial()
+  if restore_done or not nm.available() then () else restore_file() end
+end
+
+fn restore_file()
+  restore_done = true
+  match fs.read(trial_file())
+    Ok(text) => restore_text(text)
+    Err(_) => ()
+  end
+end
+
+fn restore_text(text: string)
+  if text != "" then restore(text) end
+end
+
+fn restore(text: string)
+  let r: Result[nm.Profile, string] = json.decode(text)
+  match r
+    Ok(p) => nm.save_profile(p, fn(s) restored(s) end)
+    Err(_) => trial_over()
+  end
+end
+
+--- Given back: the file is emptied. Missing NetworkManager leaves the file as it is, for the next run; another failure is noted.
+fn restored(r: Result[(), nm.Problem])
+  match r
+    Ok(_) => trial_over()
+    Err(p) => restore_failed(p)
+  end
+end
+
+fn restore_failed(p: nm.Problem)
+  if wifi_missing(p) then restore_done = false else restore_other(p) end
+end
+
+fn restore_other(p: nm.Problem)
+  note("addresses", p.text)
+  trial_over()
+end
+
+--- Apply: the fields become a trial of the connection that is shown. The trial is not started when a field is not right: its reason
+--- stays at the field, and when the adapter has another connection than the one shown, the page reads it again first.
+pub fn apply_now()
+  match ad_profile
+    Some(p) => apply_on(p)
+    None => note("addresses", "not read yet")
+  end
+end
+
+fn apply_on(p: nm.Profile)
+  if nm.profile_on(ad_adapter) != ad_conn then note("addresses", "the connection changed: read it again")
+  else apply_fields(p) end
+end
+
+fn apply_fields(p: nm.Profile)
+  match profile_of(p, ad_fields)
+    Ok(next) => start_trial(p, next, true)
+    Err(_) => note("addresses", "check the fields")
+  end
+end
+
+--- The answer of a start. Without a trial (a refusal, or a change that needed none) there is nothing to give back later.
+fn applied(next: nm.Profile, r: Result[(), nm.Problem])
+  match r
+    Ok(_) => show_next(next)
+    Err(p) => trial_failed(p)
+  end
+  if not nm.trial_open() then trial_over() end
+end
+
+fn show_next(next: nm.Profile)
+  ad_profile = Some(next)
+end
+
+fn trial_failed(p: nm.Problem)
+  match failure_of(p)
+    Some(f) => note("addresses", failure_words(f))
+    None => ()
+  end
+end
+
+--- Keep: the trial's addresses stay.
+pub fn keep_now()
+  nm.keep_trial(fn(r) trial_ended(r) end)
+end
+
+--- Go back: the addresses before the trial come back at once.
+pub fn back_now()
+  nm.take_back(fn(r) trial_ended(r) end)
+end
+
+fn trial_ended(r: Result[(), nm.Problem])
+  match r
+    Ok(_) => read_now()
+    Err(p) => trial_failed(p)
+  end
+end
+
+--- The trial of `next`: the addresses of `old` are kept in the file first, so that a shell that ends now gives them back.
+fn start_trial(old: nm.Profile, next: nm.Profile, from_page: bool)
+  trial_on_page = from_page
+  keep_old(old)
+  nm.try_profile(next, fn(r) applied(next, r) end)
+end
+
+--- The typed texts of the fields.
+pub fn set_address(t: string)
+  ad_address = t
+end
+
+pub fn set_router(t: string)
+  ad_router = t
+end
+
+pub fn set_dns(t: string)
+  ad_dns = t
+end
+
+pub fn set_routes(t: string)
+  ad_routes = t
+end
+
+--- The settings window has closed: a trial that the page started still runs goes back, as "go back" does. A trial of a call stays.
+pub fn page_closed()
+  if trial_open and trial_on_page then back_now() end
+end
+
+--- Whether a trial of the addresses runs: its row shows the seconds left.
+pub derived trial_open: bool = option.is_some(nm.trial())
+
+--- The seconds that the trial has left, 0 when none runs.
+pub derived trial_left: int = match nm.trial()
+  Some(t) => t.left
+  None => 0
+end
+
+--- `network keep`: the trial's addresses stay. Without a trial, an error.
+pub fn keep_call(): Result[(), string]
+  if trial_open then keep_ok() else Err("no address trial runs") end
+end
+
+fn keep_ok(): Result[(), string]
+  keep_now()
+  Ok(())
+end
+
+--- `network back`: the trial is taken back at once. Without a trial, an error.
+pub fn back_call(): Result[(), string]
+  if trial_open then back_ok() else Err("no address trial runs") end
+end
+
+fn back_ok(): Result[(), string]
+  back_now()
+  Ok(())
+end
+
+--- `kachel call network address ADDRESS ROUTER DNS`: by hand, with these values, as a trial of the wired connection, or of the Wi-Fi
+--- one when no cable is connected. The routes of the connection stay. A text that is wrong by itself is an error at once; the
+--- connection is read in the call, and its trial starts then, with the reasons of a failure noted at the page.
+pub fn address_call(address: string, router: string, dns: string): Result[(), string]
+  let typed = typed_faults({by_hand = true, address = address, router = router, dns = dns, routes = ""})
+  if len(typed) > 0 then Err(typed[0].text) else call_adapter(address, router, dns) end
+end
+
+fn call_adapter(address: string, router: string, dns: string): Result[(), string]
+  let id = match wired
+    Some(a) => a.id
+    None => wifi_id
+  end
+  let conn = nm.profile_on(id)
+  if conn == "" then Err("no connection to change here") else call_read(conn, address, router, dns) end
+end
+
+fn call_read(conn: string, address: string, router: string, dns: string): Result[(), string]
+  nm.read_profile(conn, fn(r) call_read_done(r, address, router, dns) end)
+  Ok(())
+end
+
+fn call_read_done(r: Result[nm.Profile, nm.Problem], address: string, router: string, dns: string)
+  match r
+    Ok(p) => call_profile(p, address, router, dns)
+    Err(e) => note("addresses", e.text)
+  end
+end
+
+fn call_profile(p: nm.Profile, address: string, router: string, dns: string)
+  let base = fields_of(p)
+  match profile_of(p, {base with by_hand = true, address = address, router = router, dns = dns})
+    Ok(next) => start_trial(p, next, false)
+    Err(fs) => note("addresses", fs[0].text)
+  end
+end
