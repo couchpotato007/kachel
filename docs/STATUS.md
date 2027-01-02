@@ -1080,7 +1080,12 @@ Integration branch `m16-system-services`, one ticket after another.
   #391 is done: `prompt/overview/`. Moving and closing windows was tested with a stand-in for `niri msg` only.
   #390 is done: `prompt/dock/`, looked at on a nested niri at every edge. It found #429: a panel with a negative `exclusive_zone` now ignores the
   zones of the others, headless too; the stage of the panels and the veil of the dim use it.
-  In work: #423, #389, #396, #385; then the rest of stage 2. Done of stage 2: #388, #390, #391, #392, #393, #395, #422.
+  #396 is done: transitions of the wallpaper, colours from the picture as a family of their own, and the mode by time of day.
+  #423 is done: the pages for sound, network, Bluetooth and the bar are one line per thing, the rest opens on demand; `prompt/flight/` holds the
+  flight mode. The user's settings findings of stage 1 are all worked in.
+  #389 is done: `prompt/weather/` (Open-Meteo, off until a place is set) and `prompt/dates/`. Tested against a stand-in for the service only.
+  #385 is done: `prompt/energy/` and the page "power". Charge limit, profiles, the lid and hibernation were tested with fakes only.
+  In work: #384, #387, #397; then #386 and #394. Done of stage 2: #385, #388, #389, #390, #391, #392, #393, #395, #396, #422, #423.
 - Done: #329 (branch `m16-329`): WireGuard and OpenVPN (ADR 0121 "Built (#329)", ADR 0122 "Built (#329): the secrets of a save"). `kachel/network`
   reads a WireGuard file as NetworkManager does, adds, reads and saves WireGuard connections, and imports an OpenVPN file through the service
   `org.kachel.Nmcli` (nmcli, started only by a real, non-headless bus); the kinds `NoPlugin` and `NoProgram` are new. The sample bar has the row
