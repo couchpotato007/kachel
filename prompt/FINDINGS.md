@@ -375,6 +375,8 @@ search works only because `/` creates the field, so the field is new when it app
 Again: `settings/settings.kl` (#362): the search field is mounted only while the search is open, with `autofocus`, so that `/` gives it the focus; a field that exists already cannot be given the focus.
 
 
+Again: `settings/network.kl` (#382): the name and the password of a hidden network are fields only while the cursor is on them, mounted with `autofocus`, so that the keys of the page can give them the focus; the other fields of the page are drawn as boxes.
+
 ## 32. A `Box` does not centre a child on its cross axis, so a text on a line of one pixel hangs below it
 Kind: docs · Weight: low · Ticket: #361 · Issue: none
 
@@ -2903,6 +2905,8 @@ surface. Not fixed here: the frame is shared.
     -- as it should be
     the title is inside the frame, as the other floating titles are
 
+Again: the details of a polkit question (`polkit/dialog.kl`, #382) show the title of the dialog cut at its top in the picture `.agent-notes/m18/pictures/382/polkit-details-by-keys.png`, as here.
+
 ## 277. The shake of a field is written twice: in `polkit` and in `network`
 Kind: awkward · Weight: low · Ticket: #369 · Issue: none
 
@@ -3208,3 +3212,104 @@ measurement script unsets them itself in its headless mode.
     headless, fake clock, no fake niri, NIRI_SOCKET set: the shell uses the real niri; `inspect wait` hangs
     -- as it should be
     a headless run does not connect to a niri of the session (or the guide says that it does, and how to stop it)
+
+## 320. The PIN and the passkey of a pairing are typed in a plain field, so the code is in the tree and in the state while it is typed
+Kind: bug · Weight: high · Ticket: #382 · Issue: to be opened by the main session
+
+`parts.Field` hides its text only with `secret = true`, and that defaults to false. The code field of a pairing (`bluetooth/questions.kl`,
+`TypeCode`) did not set it, so `kachel inspect --json tree`, `find` and `state.get path=bluetooth` held the PIN or the passkey while
+it was typed. The pairing test (`tests/bluetooth-pairing-kinds.sh`) types a PIN and checks that BlueZ gets it, but no output for it.
+Fixed: `secret = true` on the code field. `tests/stage-passwords.sh` checks each place while the secret is typed and after it went.
+
+    -- as it is
+    text="7391508" in the tree, in `find` and in `state.get path=bluetooth` while the code is typed
+    -- as it should be
+    the code shows as dots, and no output, state, log or file holds it
+
+## 321. The settings page of the network has no key that reaches its controls
+Kind: missing · Weight: high · Ticket: #382 · Issue: none
+
+The page has no settings of its own (`own_rows = false`), so Up and Down move over nothing. "connect by itself" and forget of each
+saved network, the WPA and open kind, and the name and the password of a hidden network (or its join) were mouse-only: after Tab
+and Down, Return and typing reached no field. The keys of the window (`settings/settings.kl`, `press_key`) have a
+hook for the pages that have a cursor (the bar and the sound page). Fixed: `network_key` in `settings/network.kl` gives the page a
+cursor over its controls, in the order they are drawn; a field is mounted with `autofocus` while the cursor is on it. Tested in
+`tests/network-page.sh` (keyboard block, which failed first with 9 checks failed).
+
+    -- as it is
+    Tab, Return, Down, End, Up and typing on the page change nothing; the name is typed nowhere
+    -- as it should be
+    the controls of the page take the keys as the sound page does, with the cursor on the one that Enter presses
+
+## 322. The details of a polkit question cannot be opened by the keys
+Kind: missing · Weight: medium · Ticket: #382 · Issue: none
+
+The details were a `Box` with an `on_click`, drawn above the password field. The surfaces guide says Tab stops at every element with
+`on_click`, in the order of the tree, so Tab from the field reached "refuse" and never the details; and the box had no `focused`
+look, so the focus could not be seen on it either. Fixed: a `parts.Button` (which has the focus look) placed after the field, so that
+Tab from the field reaches it. `tests/polkit-keys.sh` opens the details with Tab and Return.
+
+    -- as it is
+    Tab from the password field goes to "refuse"; the action id is not reachable without a click
+    -- as it should be
+    Tab from the field reaches "details"; Return shows the action id
+
+## 323. After Tab, the error of a field that has no focus tells the reader to send Tab
+Kind: awkward · Weight: low · Ticket: #382 · Issue: none
+
+`kachel inspect ... type` on a settings window that has no field focused answers "no TextField has the focus: click the field or send
+Tab first". In the settings window Tab moves between the pages and the settings (the keys of `settings/settings.kl`), so the hint
+leads the reader to a page, not to the field. The hint is from the binary, and it is right for a dialog only.
+
+    -- as it is
+    E0025 "click the field or send Tab first", after Tab moved the window to its pages
+    -- as it should be
+    the hint names what moves the focus there (a click, or the element's own key), or says that the window has none
+
+## 324. A page that moves its own cursor cannot draw the focus ring on a `parts.Button`
+Kind: missing · Weight: low · Ticket: #382 · Issue: none
+
+`parts.Button` draws the focus line only when the keyboard focus has the element (`focused = {...}`). A page whose keys move a cursor of
+its own (`network_key`) has no way to show which button it has, as the slider does with its `current` flag. Added: a `current = false`
+flag on `parts.Button` (`parts/dialog.kl`, a small change to a shared part; the default paint is the same as before).
+
+    -- as it is
+    the ring of a button is the focus of the window only
+    -- as it should be
+    a button takes `current = true` and draws the same ring
+
+## 325. The status line of the network page lists keys that do nothing there, and leaves out Enter
+Kind: awkward · Weight: low · Ticket: #382 · Issue: none
+
+The line of the keys of a page with no settings of its own is the generic one (`keys_now` in `settings/settings.kl`): "Left Right change"
+and "r reset" stay on the page, where neither does anything, and "Enter choose" is missing although the page now takes it. Not changed
+here: the status lines belong to another part of `prompt` (the order says so); the picture is `.agent-notes/m18/pictures/382/network-keys-name.png`.
+
+    -- as it is
+    Up Down move, Left Right change, r reset, Tab pages, Esc back
+    -- as it should be
+    the line of the page's own keys: Up Down move, Enter press, Tab pages, Esc back
+
+## 326. A headless run does not keep a saved change of a NetworkManager connection, so the page shows the old value
+Kind: missing · Weight: low · Ticket: #382 · Issue: none
+
+`fakes/network.json` answers `GetSettings` from a fixed profile, and it records an `Update` call without storing it. Pressing "connect by
+itself" sends `autoconnect = false` (seen in the fake log), but the label stays "on", so a test can only read the call, not the page
+after it. The guide of the fakes does not say that a write is kept or not.
+
+    -- as it is
+    the label after a press is still "on"
+    -- as it should be
+    the fake keeps a written profile, or its guide says that a write is only recorded
+
+## 327. A fake cannot show that polkit's helper got the password, only that the shell keeps it out
+Kind: missing · Weight: low · Ticket: #382 · Issue: none
+
+The password of a polkit question goes to the helper on its standard input (`fakes/polkit-helper.sh` reads it with `read`), and no fake
+records that input. `tests/stage-passwords.sh` can therefore show that the secret is in no output, state, log or file, but not that the
+helper received it. The test says so; the polkit test checks the words of a wrong password instead.
+
+    -- as it is
+    no fake records the answer the helper reads
+    -- as it should be
+    the fake log has the answer, or the helper's guide names where it is recorded
