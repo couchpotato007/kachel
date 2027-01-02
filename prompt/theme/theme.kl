@@ -194,6 +194,9 @@ end
 
 --- The fade of the `less` motion, and the time of `none` (every change at once): the two amounts of motion that are not the look.
 pub let less_fade = 120ms
+
+--- The opacity of a control whose thing is off, such as the slider of a muted sound.
+pub let pale = 0.4
 pub let no_time = 0ms
 --- The spectrum of the media panel and the bar: the bars rise quickly, and sink to a thin line in 300 ms when the player pauses.
 pub let visualizer_rise = 60ms
@@ -256,6 +259,9 @@ pub let linger_time = 300ms
 
 --- How long the bar waits without the pointer before it slides out, when it hides itself.
 pub let hide_wait = 800ms
+
+--- How long an ask (a button that asks first) waits for its second press, before it is taken back.
+pub let ask_wait = 4s
 
 --- Whether the bar is at the bottom of its outputs: the panels, the floating surfaces and the popups follow it.
 pub state bar_bottom: bool = false

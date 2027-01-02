@@ -23,9 +23,11 @@ expect_in "Enter chooses the row with the focus" "$(fake_log audio)" '"AudioDefa
 
 settings_call settings open sound >/dev/null; settle
 w=$(settings_window)
-# The window is 720 px wide: each profile ends inside it.
-for i in 0 1 2 3 4 5 6 7 8; do
-  expect_eq "profile $i ends inside the page" "$(bounds_of "$w" "sound-profile-30-$i" | awk '{ print ($1 + $3 <= 720) ? "yes" : "no, at " $1 + $3 }')" "yes"
-done
+insp window surface="$w" action=resize width=640 height=400 >/dev/null; settle
+insp click surface="$w" node=#sound.devices-fold >/dev/null; settle
+# At the smallest window the choices of the page end inside its scrolled part, also with the long names of the profiles.
+edge() { bounds_of "$w" "$1" | awk -v e="$(bounds_of "$w" settings-page | awk '{ print $1 + $3 }')" '{ print ($1 + $3 <= e) ? "yes" : "no, at " $1 + $3 }'; }
+expect_eq "the profile choice ends inside the page" "$(edge sound.profile.30-choice)" "yes"
+expect_eq "the output choice ends inside the page" "$(edge sound.output-choice)" "yes"
 
 finish "the long lists of the sound"

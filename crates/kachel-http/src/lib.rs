@@ -201,6 +201,24 @@ pub fn shown(url: &str) -> String {
     format!("{scheme}://{host}{}{query}", &tail[..path_end])
 }
 
+/// The address as it is sent: a space and each letter outside ASCII after the host is written with its percent codes (its UTF-8
+/// bytes), as a browser does it. What has codes already stays, and so do the signs with a meaning (`&`, `+`, `#`): only the
+/// program knows whether they belong to a value. A host outside ASCII stays too, and is refused by `check`.
+pub fn encoded(url: &str) -> String {
+    let host = url.find("://").map_or(0, |at| at + 3);
+    let tail = url[host..].find(['/', '?', '#']).map_or(url.len(), |at| host + at);
+    let mut out = url[..tail].to_string();
+    for c in url[tail..].chars() {
+        if c == ' ' || !c.is_ascii() {
+            let mut bytes = [0; 4];
+            out.extend(c.encode_utf8(&mut bytes).bytes().map(|b| format!("%{b:02X}")));
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 /// The one rule of a request before it is sent: the headers are valid, and the address is allowed (see `parse`). The
 /// client and the fake of `std/http` both use it. The reason names no header value and no query.
 pub fn check(url: &str, headers: &[(String, String)]) -> Result<(), Failure> {
@@ -597,6 +615,21 @@ fn valid_header(name: &str, value: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A space and a letter outside ASCII after the host get their codes; codes, signs with a meaning, line ends and the host stay.
+    #[test]
+    fn a_letter_outside_ascii_is_sent_with_its_codes() {
+        assert_eq!(
+            encoded("https://h.test/Süd?q=Bad Köstritz&x=%20+#ø"),
+            "https://h.test/S%C3%BCd?q=Bad%20K%C3%B6stritz&x=%20+#%C3%B8"
+        );
+        assert_eq!(encoded("https://h.test?q=日"), "https://h.test?q=%E6%97%A5");
+        for same in ["https://münchen.test/x", "https://h.test", "münchen", "", "https://h.test/a\r\nb"] {
+            assert_eq!(encoded(same), same);
+        }
+        assert!(matches!(check(&encoded("https://h.test/a\r\nb"), &[]), Err(Failure::Invalid(_))));
+        assert!(check(&encoded("https://h.test/?q=München"), &[]).is_ok());
+    }
 
     /// `shown` is safe for any string: no user part, no query value, no fragment, valid or not.
     #[test]
