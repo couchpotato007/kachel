@@ -5,9 +5,9 @@ import "theme"
 
 --- `id` names the field for `find`; `text` is what it shows, `placeholder` what it shows while it is empty, and `prompt`
 --- the sign in front of it. `on_change(t)` is told each edit, and `on_submit(t)` the text when Return is pressed.
-pub component Field({id, text, placeholder = "", prompt = "❯", on_change, on_submit, autofocus = false})
+pub component Field({id, text, placeholder = "", prompt = "❯", on_change, on_submit, autofocus = false, width = theme.sizes.field_width})
   Row {
-    width = theme.sizes.field_width,
+    width = width,
     align = Center,
     gap = theme.sizes.key_inner,
     Text { text = prompt, color = theme.colors.accent, weight = theme.title_weight },

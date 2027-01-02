@@ -126,7 +126,7 @@ pub fn register(name: string)
 end
 
 --- The monitor that has the focus, as niri reports it; without niri, the first monitor of the shell.
-fn focused_output(): Option[string]
+pub fn focused_output(): Option[string]
   match array.find(niri.workspaces, fn(w) w.is_focused end)
     Some(w) => w.output
     None => array.first(outputs_seen)

@@ -5,6 +5,7 @@
 import "bar"
 import "kachel/calls"
 import "kachel/shell"
+import "launcher"
 import "osd"
 import "panels"
 import "std/math"
@@ -25,4 +26,7 @@ pub fn main()
   calls.offer("workspaces", "previous", bar.previous)
   calls.offer("panels", "toggle", panels.toggle_focused)
   calls.offer("panels", "close", panels.close)
+  calls.offer("launcher", "toggle", launcher.toggle_focused)
+  calls.offer("launcher", "open", launcher.open_focused)
+  calls.offer("launcher", "close", launcher.close)
 end
