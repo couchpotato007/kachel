@@ -85,6 +85,7 @@ The keys are bindings of niri. Copy this block into `binds` of your niri configu
 ```kdl
 binds {
     Mod+D { spawn "kachel" "call" "launcher" "toggle"; }
+    Mod+O { spawn "kachel" "call" "overview" "toggle"; }
     Mod+Shift+S { spawn "kachel" "call" "session" "toggle"; }
     Mod+Alt+L allow-when-locked=true { spawn "kachel" "lock"; }
     XF86AudioRaiseVolume allow-when-locked=true { spawn "kachel" "call" "volume" "up"; }
@@ -150,6 +151,9 @@ A running shell answers `kachel call TARGET NAME [ARGS]`. `kachel call --list` l
 | `launcher toggle` | opens the launcher, or closes it |
 | `launcher open` | opens the launcher |
 | `launcher close` | closes the launcher |
+| `overview toggle` | opens the overview of the workspaces and windows, or closes it |
+| `overview open` | opens the overview |
+| `overview close` | closes the overview |
 
 ## Keys
 
@@ -166,6 +170,11 @@ No surface writes its keys; the settings window and every panel list all of thei
 | settings window | `Esc` | goes back, then closes |
 | launcher | `Up Down` | moves the choice |
 | launcher | `Enter` | starts the chosen program |
+| overview | `Left Right Up Down` | moves the cursor over the windows and the lines |
+| overview | `Enter` | goes to the window or the workspace |
+| overview | `x` | closes the window |
+| overview | `Shift Up Down` | moves the window to the line beside it |
+| overview | `/` | searches windows and workspaces |
 | launcher | `Esc` | closes |
 | control panel | `Up Down` | moves; also `k`, `j` and `Tab` |
 | control panel | `Left Right` | moves across a row, or changes a slider; also `h` and `l` |

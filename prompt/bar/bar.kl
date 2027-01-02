@@ -12,6 +12,7 @@ import "launcher"
 import "media"
 import "network" as wifi
 import "notifications"
+import "overview"
 import "parts"
 import "panels"
 import "session"
@@ -365,5 +366,6 @@ pub component Bar({output, width, height})
         },
       end,
     },
+    overview.Surface { output = output },
   })
 end

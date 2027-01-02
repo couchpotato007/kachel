@@ -20,6 +20,7 @@ import "network" as wifi
 import "launcher"
 import "notifications"
 import "osd"
+import "overview"
 import "panels"
 import "polkit"
 import "sound"
@@ -135,6 +136,9 @@ pub fn main()
   calls.offer("media", "next", media.next)
   calls.offer("media", "previous", media.previous)
   calls.offer("launcher", "toggle", launcher.toggle_focused)
+  calls.offer("overview", "toggle", overview.toggle_focused)
+  calls.offer("overview", "open", overview.open_focused)
+  calls.offer("overview", "close", overview.close)
   calls.offer("launcher", "open", launcher.open_focused)
   calls.offer("launcher", "close", launcher.close)
   launcher.offer(commands.table)

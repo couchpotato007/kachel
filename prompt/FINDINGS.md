@@ -3428,3 +3428,100 @@ was. `tests/lib.sh` now has `value_of PACKAGE NAME`, which takes the value out o
     state.get path=theme name=crt      -- the whole package, status 0
     -- as it should be
     state.get path=theme name=crt      -- the one value, or an error: `state.get` does not take `name`
+
+## 380. `kachel/niri` has no action to close a window or to move it to another workspace; niri's index is per monitor of the window
+Kind: missing · Weight: medium · Ticket: #391 · Issue: none
+
+The overview closes a window with `x` and moves one with Shift Up and Down, and a drag of a tile onto another line moves it there. The
+module has `focus_window`, `focus_workspace` and `spawn`, but no close and no move. The overview runs `niri msg action` through
+`std/proc`, as the session menu runs `niri msg action quit` through `niri.spawn`: `close-window --id N`, and `move-window-to-workspace
+--window-id N --focus false REF`.
+
+The reference follows niri 26.04: an index counts on the monitor that the WINDOW is on, while a name is found on every monitor. So a
+numbered workspace of another monitor is reached in two steps: `move-window-to-monitor --id N OUTPUT`, and, when that has ended with status
+0, `move-window-to-workspace` with the index. A named workspace is its name on any monitor. The choice is the pure rule `move_plan` in
+`overview/rules.kl`; a refusal of niri is shown in the overview (`could not move the window: ...`, `could not close the window: ...`), and
+the second step does not run after a refusal. The tests put a fake `niri` on the PATH (`fakes/bin/niri`), so no test reaches a real niri.
+
+    -- as it is: niri.spawn(["niri", "msg", "action", "move-window-to-workspace", "--window-id", "10", "--focus", "false", "2"]) (no status, no refusal)
+    -- as it should be: niri.close_window(10, callback) and niri.move_window(10, WorkspaceRef, callback) with the monitor of the window, and the
+       index of another monitor reached through its window's monitor
+
+## 381. `kachel/niri` does not give a window's place in the scrolling layout, so windows of a workspace come in id order
+Kind: missing · Weight: medium · Ticket: #391 · Issue: none
+
+The overview should show a workspace's windows in niri's order of columns. `niri.Window` has no `layout` (niri's IPC has
+`pos_in_scrolling_layout`), so the tiles of a line follow the order of the ids, which is the order in which they were opened.
+
+    -- as it is: type Window = {id, title, app_id, pid, workspace_id, is_focused, is_floating, is_urgent}
+    -- as it should be: the same record with `column` and `tile` (niri's pos_in_scrolling_layout), or a sorted list of the windows
+
+## 382. A key reaches a surface's `on_key` only from a focused element: the handler of the body did not get the keys
+Kind: docs · Weight: medium · Ticket: #391 · Issue: none
+
+I put `on_key` on the root `Box` of the body of a floating surface, and with nothing focused no key reached it: the inspector's `key`
+answered with the surface's root and nothing took it. The keys reached the `on_key` of the `Floating` itself (its `on_key` prop, "the keys
+of the surface that nothing in the content takes"). The surfaces guide says that a key with nothing focused starts at the surface's root,
+but not that the root is the only element that gets it, nor that a `Box` with `on_key` is not on that path.
+
+    -- as it is: the keys of a floating surface with no focus go to the surface's root, which is the frame, not the content
+    -- as it should be: the guide says that `on_key` of the surface (Floating) is the one that gets the keys while nothing has the focus
+
+## 383. A fake niri keeps what an action changed for the rest of the run, so a run that reads the focus must start its own
+Kind: docs · Weight: low · Ticket: #391 · Issue: none
+
+`FocusWindow` in the fake changes the focused window for the rest of the run: a test that focuses window 10 and then opens the
+overview again finds window 10 focused. The fakes guide says that actions are recorded (`--fake-log`), but not that they are applied.
+
+    -- as it is: the fake applies the focus, and the next open of a surface starts from it
+    -- as it should be: the fakes guide says so, or there is a way to reset the fake
+
+## 384. On a fake clock, `settle` moves the clock to the next due event, so events that are due soon come in before the first key
+Kind: awkward · Weight: low · Ticket: #391 · Issue: none
+
+A fake of niri with `events` at 400 ms and 800 ms had both of them applied by the first `settle` after the call that opened the
+overview. To test a cursor that sits on a window before a change I had to put the events at 3 s and 3.5 s and advance the clock by hand.
+
+    -- as it is: settle runs the clock on to the next event and beyond when nothing else is due
+    -- as it should be: a helper that waits for the frames without moving the clock (or the guide says that settle moves the clock)
+
+## 385. A cursor that glides over a wrapped grid of tiles cannot be driven: the laid-out place of a node is not known to the program
+Kind: missing · Weight: low · Ticket: #391 · Issue: none
+
+The rules ask for one cursor pill that glides to the chosen row. A `List` does this with a `translate_y` from the row index. The overview
+has tiles in rows that wrap, so the place of a cursor depends on the width of the line, and the program cannot read it. The cursor is a
+ring that fades instead of a pill that glides.
+
+    -- as it is: a ring on the tile (`paint` with a `Border`), which changes at once
+    -- as it should be: a way to read the box of a node (or a `Row` of a fixed wrap count), to drive a `translate` of the cursor with `~ theme.motions.cursor`
+
+## 386. A `Border` on a box that holds a wrapped row draws its edges through the tiles when the box is lit
+Kind: bug · Weight: low · Ticket: #391 · Issue: none
+
+A line of the overview that is the drop target had `paint = [Fill(raised), Border(focus_line, accent)]`. The picture of a drag showed
+small pieces of the border at every tile's edge, at the top and the bottom of the line, outside the lit box. Changing the paint to a
+fill of the line colour removed them. I did not find out why.
+
+    -- as it is: a Border on a Box whose children wrap draws pieces of its edge outside the box
+    -- as it should be: the Border is drawn only on the edge of the box (see the picture in .agent-notes/m18/pictures/391/drag.png of the first try)
+
+## 387. A launcher takes its table of commands once, when it is offered, so a command that depends on niri cannot leave itself out
+Kind: missing · Weight: low · Ticket: #391 · Issue: none
+
+`launcher.offer(cs)` sets the table one time, at the start of the shell, and niri has not reported its workspaces by then. So the entry
+`overview` is in the table also without niri; it does nothing there (the call opens nothing, because `overview` is not offered without
+niri).
+
+    -- as it is: offer(cs) assigns the table once; a derived table read at the start sees no workspace
+    -- as it should be: the table follows the values it reads, or a command has a condition of its own that the launcher checks
+
+## 388. A Text in a column is not cut by the width of its column: a title too long for its tile ran over the tile's edge
+Kind: awkward · Weight: medium · Ticket: #391 · Issue: none
+
+The titles of the tiles were in a `Column` whose width was set; the `Text` in it kept its natural width, so it ran past the tile. Only a
+`Text` with a `width` of its own, or one in a `Row` that has a width, is cut with an ellipsis. The guides of `styles` and `widgets` do not
+say which of the two cuts a text.
+
+    -- as it is: Column { width = px(w), Text { text = long, min_width = 0px, shrink = 1 } }: the text is not cut
+    -- as it should be: the guide says that a text is cut by its own width (or by the row it is in), and that a column gives its children its width
+

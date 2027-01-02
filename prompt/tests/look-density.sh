@@ -21,6 +21,13 @@ for look in compact,13 normal,13 roomy,13 normal,10 normal,18 roomy,18; do
     expect_eq "the keys of the $panel panel are inside when the look is $density" "$(texts_outside panel-1 8)" "0"
     insp key surface=panel-1 key=Escape >/dev/null; settle
   done
+  # The overview has no panel frame: its content stays inside its width at each density and font size.
+  kachel call --socket "$SOCK" overview toggle >/dev/null
+  settle
+  ov=$(insp --json find id=overview-body | grep -oE '"surface":"panel-[0-9]+"' | head -1 | grep -oE 'panel-[0-9]+')
+  expect_eq "no node of the overview reaches past its width when the look is $density" "$(overflow_of "$ov")" ""
+  kachel call --socket "$SOCK" overview close >/dev/null
+  settle
   stop_shell
   # The list of the tray has its own shell: its items come from the fake of the bus.
   start_shell "$ROOT" --fake niri="$FAKES/niri-one.json" --fake time="$FAKES/clock.json" --fake dbus="$FAKES/tray-list-many.json"
