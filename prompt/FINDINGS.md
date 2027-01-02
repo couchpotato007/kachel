@@ -985,6 +985,7 @@ sets a mode. This is why the clipboard keeps no file at all (see 135).
     fs.write(path, text, callback)   -- the mode of the file is not named
     -- as it should be
     the guide names the mode of a new file, and whether a program may ask for another one (such as 0600)
+
 ## 105. The fake D-Bus does not route a call from a unique sender name, so an item that registers that way is not found
 Kind: tooling · Weight: medium · Ticket: #374 · Issue: none
 
@@ -1114,6 +1115,7 @@ stop their shells with the pid of the run. The environment notes do not list the
     pgrep: command not found
     -- as it should be
     the environment notes list the process tools that exist
+
 ## 120. `kachel/media` has no shuffle and no repeat, so the panel leaves out the two buttons that MPRIS has
 Kind: missing · Weight: medium · Ticket: #375 · Issue: none
 
@@ -1215,6 +1217,7 @@ jump against the place of the last `SetPosition`, and the fake needs a scripted 
     a `SetPosition` of a fake player changes nothing that a read shows
     -- as it should be
     the fake sends the `Seeked` signal of a `SetPosition` or `Seek` unless the file says otherwise, or the dbus guide says it does not
+
 ## 90. Home and End cannot move the list, as the field takes them before the list sees them
 Kind: missing · Weight: medium · Ticket: #366 · Issue: none
 
@@ -1345,6 +1348,7 @@ their own decoration.
     parts.List { items = rows, icon_of = fn(i) ... end, marks_of = fn(i) ... end }
     -- as it should be
     a record field that may be left out (a default in the type), so the rows carry their icon and marks
+
 ## 150. A headless run logs `niri.spawn` and `lock.start` and starts no program, and no guide says so
 Kind: docs · Weight: medium · Ticket: #378 · Issue: none
 
@@ -1529,6 +1533,7 @@ or power off, and nothing shows that the request is out. `kachel/power` has no b
     a press looks the same until logind answers, or fails after a minute
     -- as it should be
     a pending state of the action that a surface can show
+
 ## 165. The question of polkit has no icon, so a dialog cannot show the icon that the request names
 Kind: missing · Weight: medium · Ticket: #380 · Issue: none
 
@@ -1975,6 +1980,7 @@ when the assertion passes.
     -- as it should be
     kachel inspect ... ends with success or the CLI's normal pipe-status behavior, and no panic or panic text,
     because the downstream `awk` process closed its read end after finding the wanted line
+
 ## 230. Floating surfaces cannot stack: one `Floating` is one surface at one spot, so a stack of toasts is one panel
 Kind: missing · Weight: medium · Ticket: #372 · Issue: none
 
@@ -2162,6 +2168,7 @@ with a hint of one long line; it now has four short lines.
     lock/settings/settings.kl:15:8: error[E0207]: unknown package `notifications`
     -- as it should be
     the lock's package list says which packages it shares, and the page's `below` gets a width of its own
+
 ## 200. A module after a text cannot be placed, since the program measures no text, so the title takes the room that is left
 Kind: awkward · Weight: medium · Ticket: #365 · Issue: none
 
@@ -2298,6 +2305,7 @@ and not the painted title, which is why the suite passes.
     -- as it should be
     the attached panel's surface takes the half of the title's height beyond the frame, or the title stands inside the frame's
     padding; and a test asserts that the title's painted bounds lie inside the stage
+
 ## 220. The rising line of a panel is in `panels`, so another package has to copy it
 Kind: missing · Weight: low · Ticket: #368 · Issue: none
 
@@ -2424,6 +2432,7 @@ when another program changes it.
     events: {"after_ms": N, "taken": true}
     -- as it should be
     a source of the temperature that is on the colours (or the fake's event sets the temperature, and it is reported by temperature())
+
 ## 255. The idle and lock guides send the reader to `examples/bar` for the stages, the session and the sleep
 Kind: docs · Weight: medium · Ticket: #379 · Issue: none
 
@@ -2557,6 +2566,7 @@ in `/tmp/tmp.AeX4W9TV9p/control.png` (opened with the control pill of the bar, a
     the panel's height is 267 px; the name "control" is drawn half under the keys line
     -- as it should be
     the panel's height follows its content, or a name or a line that does not fit is shown with an ellipsis, never cut
+
 ## 268. `--fake fs` does not give a child process the same fake home directory
 Kind: awkward · Weight: medium · Ticket: #367 · Issue: none
 
@@ -2626,6 +2636,7 @@ debounce included), and each key of the typing takes 11 to 18 ms. A real `find` 
     proc.run(argv, opts)     -- the whole stdout, at exit; proc.lines(argv, opts, keep) -- the last lines
     -- as it should be
     a source of the first `keep` lines of a process, or a line callback while it runs
+
 ## 307. A read-only palette installed by Home Manager needs to be a default, not a saved theme choice
 Kind: awkward · Weight: medium · Ticket: #381 · Issue: none
 
@@ -2721,7 +2732,6 @@ names (`control`, `calendar`, `media`) are in no guide.
     there is no panel zzz
     -- as it should be
     there is no panel zzz; the panels are control, calendar, media
-
 
 ## 310. The guides do not show how a decorative time shader follows power and visibility
 Kind: awkward · Weight: medium · Ticket: #364 · Issue: none
@@ -3441,6 +3451,7 @@ its text.
     Scroll { max_height = h, Column { width = px(content_w()), align = Stretch, parts.List { ... } } }
     -- as it should be
     Scroll { max_height = h, parts.List { ... } }     -- a vertical `Scroll` holds its content to its own width
+
 ## 390. `kachel/niri` has no action that takes a screenshot, so the shell runs the `niri msg action` command
 Kind: missing · Weight: medium · Ticket: #392 · Issue: none
 
@@ -3548,6 +3559,7 @@ program by its text; the guide does not say which app name niri sends, so the sh
 
     -- as it is: the summary "Screenshot captured", compared as a string, with deadlines kept in the screenshot package
     -- as it should be: a rule that sees the sender's application name, or a notifications guide that describes notices of compositors
+
 ## 400. A `let` in a component body is read once, so a value that changes does not reach the element
 Kind: docs · Weight: high · Ticket: #393 · Issue: none
 
@@ -3652,6 +3664,7 @@ do not describe.
 
     -- as it is: `shell.on_change(read, f)` in `main`, with `read` gated by a state of the package
     -- as it should be: the surfaces or services guide has a line on recording a source over time in a package
+
 ## 380. `kachel/niri` has no action to close a window or to move it to another workspace; niri's index is per monitor of the window
 Kind: missing · Weight: medium · Ticket: #391 · Issue: none
 
@@ -3837,6 +3850,7 @@ is read when the component is made, and that a `derived` value follows what it r
     let levels = if reads then audio.spectrum(bands, 30) else array.repeat(0.0, bands) end
     -- as it should be
     derived levels = if reads then audio.spectrum(bands, 30) else array.repeat(0.0, bands) end
+
 ## 360. `kachel fmt --check` without a path stops at once with E0024, and the message does not say a path is needed
 Kind: tooling · Weight: low · Ticket: #422 · Issue: none
 
@@ -3936,6 +3950,66 @@ Kind: awkward · Weight: medium · Ticket: #422 · Issue: none
     E0204: cyclic initialisation of `rows`
     -- as it should be
     E0204 names both declarations and the import that makes the cycle.
+
+## 520. A test that reads `bounds` of a row in a `Scroll` is misled: the row is scrolled on the screen, `bounds` is the place in the layout
+Kind: awkward · Weight: high · Ticket: #422 · Issue: none
+
+A Window of 300 by 200 px holds a `Scroll { max_height = 120px }` with 20 rows, each `Text { in_view = cur == n }`; Down moves `cur` by one. The `in_view` scroll works: after nine keys the Scroll offset is 175 and row 9 is painted at y 91 while its `bounds` say y 266. The settings window at 640 by 400 scrolls the same way. My test read `bounds` and reported rows 7 to 10 as out of view, which was wrong. The test now reads `painted` (fallback `bounds` when a node has none). The mini program is kept at `/tmp/claude-1000/s/514076376713/scratchpad/m18/mini-inview/main.kl`. The docs should say that `bounds` is the layout place and `painted` the place on the screen, and that a test of a scrolled element reads `painted`.
+
+    -- as it is
+    a test reads `bounds` of a row in a Scroll and reports it out of view, though it is painted in view
+    -- as it should be
+    the docs say: a scrolled element is checked by `painted`; `bounds` is the place before the scroll.
+
+## 521. A `Text` in a stretched `Column` keeps its natural width, so it cannot be cut to the column's width
+Kind: awkward · Weight: medium · Ticket: #422 · Issue: none
+
+A program name in a `Column { align = Stretch }` stayed 457 px wide in a page of 382 px: `shrink = 1` and `min_width = 0px` act along the main axis only, and Stretch does not narrow. The name shows an ellipsis only inside a `Row` that is itself stretched (`Row { Text { grow = 1, shrink = 1, min_width = 0px } }`). The guide's text section does not say this.
+
+    -- as it is
+    the name overflows the page; only a Row around it makes the ellipsis work
+    -- as it should be
+    the guide says a Text in a Column is cut to the column's width, or says it is not.
+
+## 522. `record` spreads its frames evenly over the motion, so a film strip cannot show chosen times
+Kind: awkward · Weight: low · Ticket: #422 · Issue: none
+
+The opening of the preset list runs 400 ms; `record do=key ... frames=5` answered the times 0, 96, 208, 304 and 400 ms, and `--json` without `frames` answered 0, 32, 80, 112, 144, 176, 224, ... 400. The request was 0, 40, 80, 140 and 220 ms. Stepping the fake clock with `clock.advance by=40` after a key answered `{"advanced":0}` and the screenshot of the popup failed. The picture is `pictures/422/film-preset-open.png`.
+
+    -- as it is
+    the frames are at the times the motion gives; no way to ask for a time, and `clock.advance` does not step a motion that a key started
+    -- as it should be
+    a `record` with `at=[0, 40, 80, 140, 220]`, or `clock.advance` steps a running motion.
+
+## 523. A size that a page and a panel both use cannot be changed for the page alone
+Kind: awkward · Weight: low · Ticket: #422 · Issue: none
+
+`theme.sizes.slider_width` is the default width of the control center, media and sound panel sliders as well as of the settings sliders. The settings window needs 180 px to fit at 640 by 400 while the panels keep 220 px, so the settings use a new size `settings_slider_w` in the same record. Nothing in the theme tells which size belongs to which surface.
+
+    -- as it is
+    a change to the settings size moves the panels too, unless a new size is added
+    -- as it should be
+    a theme size that is set per surface, or a note in the theme of what uses a size.
+
+## 524. The settings page at 640 by 400 has no horizontal scroll, so a row wider than the page is cut without a sign
+Kind: bug · Weight: medium · Ticket: #422 · Issue: none
+
+A saved network row needs a name, a 100 px state box and a 280 px actions box; at 640 by 400 the page is 368 px wide, so the "forget" button ran past the page edge. No test reported it: a button is not text, and the text check looks for ellipses only. The row now puts its actions on a second line. The same goes for a Text with a long name that a Column does not cut (see 521).
+
+    -- as it is
+    a row wider than the page is clipped with no ellipsis and no sign; settings-text passes
+    -- as it should be
+    the fit check reports a control that the page clips, not only text.
+
+## 525. An element in a match arm is rebuilt on each change of the value, so a drag stops after one move and a switch does not glide
+Kind: bug · Weight: high · Ticket: #422 · Issue: #427
+
+`match c` in `ControlView` matched the whole control, so a level's value changed the arm's payload and Kachel built the slider anew at each change. The new element had no drag in progress, so a drag moved the level once (668 down, then 676 gave 14 px, and 690, 720 and 650 gave nothing), and a motion started at its end, so switches and sliders did not glide. The same holds for any match arm that holds an element with a drag, a motion, a state, a popup or a field whose value changes while it is shown: the media seek, the sound output and the OSD card had it too. The fix matches on a payload-free kind (`kind_of`) and reads the payload through accessors, or uses an `if` with `is_some`. The test is `tests/drag-follow.sh`, and the settings test `tests/settings-mouse.sh` passes at 180 px.
+
+    -- as it is
+    a drag moves a slider once; the element of a match arm is new at each change of the scrutinee's value
+    -- as it should be
+    an element in a match arm stays while its arm stays chosen; only its props follow the value, as the guide says for a drag.
 
 ## 480. `kachel/apps` starts a program in a headless run without niri with `Ok`, where its guide says `Err` for no niri
 Kind: bug · Weight: medium · Ticket: #390 · Issue: none

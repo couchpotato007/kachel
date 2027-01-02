@@ -138,7 +138,7 @@ pub derived look_page: Page = {
       },
     ]},
   ],
-  below = fn() Sample {} end,
+  below = fn() Box { margin_top = theme.sizes.section_gap, Sample {} } end,
 }
 
 --- A sample of the look: a frame with a row, a slider and a text, drawn with the values in use.
@@ -148,7 +148,6 @@ component Sample()
     body = Column {
       gap = theme.sizes.frame_gap,
       parts.RowItem { id = "sample-row", name = "a row", note = "note", chosen = true, focusable = false, on_click = fn() end },
-      Text { id = "sample-text", text = "the text, in the text colour" },
     },
   }
 end
