@@ -20,6 +20,15 @@ context.objects = [
  { factory = adapter args = { factory.name = support.null-audio-sink node.name = mic node.description = "Mic" media.class = Audio/Source/Virtual audio.position = [ MONO ] } }
 ]
 CONF
+  # Without this WirePlumber takes the machine's own sound cards, Bluetooth and cameras: the tests would touch real devices,
+  # and a listing would have more than the three.
+  conf="$XDG_CONFIG_HOME/wireplumber/wireplumber.conf.d"
+  mkdir -p "$conf"
+  cat > "$conf/kachel-no-hardware.conf" <<CONF
+wireplumber.profiles = {
+  main = { hardware.audio = disabled, hardware.bluetooth = disabled, hardware.video-capture = disabled }
+}
+CONF
   setpriv --pdeathsig KILL pipewire >"$dir/pipewire.log" 2>&1 &
   AUDIO_PW_PID=$!
   echo "$AUDIO_PW_PID" > "$dir/pipewire.pid"
