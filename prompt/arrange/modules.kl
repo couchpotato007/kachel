@@ -7,6 +7,7 @@ import "kachel/media"
 import "kachel/power"
 import "kachel/system"
 import "kachel/tray" as sni
+import "sound"
 import "std/array"
 import "std/option"
 import "theme"
@@ -25,6 +26,7 @@ pub derived modules: [Module] = [
   {name = "tray", title = "tray", home = "right", width = 0px, panel = "tray"},
   {name = "battery", title = "battery", home = "right", width = theme.sizes.battery_w, panel = ""},
   {name = "notifications", title = "notifications", home = "right", width = theme.sizes.module_w, panel = "notifications"},
+  {name = "sound", title = "sound", home = "right", width = theme.sizes.module_w, panel = "sound"},
   {name = "control", title = "control", home = "right", width = theme.sizes.module_w, panel = "control"},
   {name = "clock", title = "clock", home = "right", width = theme.sizes.clock_w, panel = "calendar"},
   {name = "load", title = "load", home = "off", width = theme.sizes.load_w, panel = ""},
@@ -53,6 +55,7 @@ pub fn missing(name: string): string
   match name
     "media" => if len(media.players()) > 0 then "" else "no media player" end
     "tray" => if len(array.filter(sni.items(), fn(i) not passive(i) end)) > 0 then "" else "no tray item" end
+    "sound" => if option.is_some(sound.output) then "" else "no output" end
     "load" => if option.is_some(system.memory(theme.load_tick)) then "" else "no system reading" end
     "battery" => if option.is_some(power.battery()) then "" else "no battery" end
     _ => ""

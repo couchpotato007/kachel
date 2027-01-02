@@ -152,6 +152,7 @@ fn density_of(sz: theme.Sizes, k: float): theme.Sizes
     calendar_h = around(sz.calendar_h, 46px, k), cal_row = scale(sz.cal_row, k),
     preview_h = scale(sz.preview_h, k), preview_gap = scale(sz.preview_gap, k),
     notif_h = around(sz.notif_h, 160px, k), notif_w = beside(sz.notif_w, sz.frame_pad, k),
+    sound_w = beside(sz.sound_w, sz.frame_pad, k), sound_step_h = scale(sz.sound_step_h, k),
   }
 end
 

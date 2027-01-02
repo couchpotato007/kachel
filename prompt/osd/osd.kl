@@ -7,6 +7,7 @@ import "bar"
 import "kachel/audio"
 import "kachel/brightness"
 import "kachel/calls"
+import "sound"
 import "kachel/keyboard"
 import "kachel/niri"
 import "kachel/shell"
@@ -76,7 +77,11 @@ fn show_change(change: Option[Shown])
 end
 
 fn sound_seen(now: Option[Sound])
-  show_change(sound_change(sound_last, now))
+  let quiet = match now
+    Some(s) => sound.take_silent(s.percent)
+    None => false
+  end
+  show_change(if quiet then None else sound_change(sound_last, now) end)
   sound_last = now
 end
 
@@ -110,7 +115,7 @@ end
 --- The volume of the default output, one step up or down, or its mute.
 fn sound_step(up: bool): Result[(), string]
   match audio.output()
-    Some(d) => audio.set_volume(d.id, volume_level(d.volume, step, up))
+    Some(d) => sound.set_volume_result(d, sound.stepped(d.volume, up, sound.bar_cap), sound.bar_cap)
     None => Err("there is no output")
   end
 end
@@ -125,7 +130,7 @@ end
 
 pub fn volume_mute(): Result[(), string]
   match audio.output()
-    Some(d) => audio.set_muted(d.id, not d.muted)
+    Some(d) => sound.toggle_mute_result(d)
     None => Err("there is no output")
   end
 end

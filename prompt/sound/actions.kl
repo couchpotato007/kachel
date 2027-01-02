@@ -1,0 +1,69 @@
+--- The actions of the sound: what a press, a wheel, a key and a call do to the service. The bar, the panel, the page and the
+--- calls all use these, so the volume is set in one place. A refusal of the service is kept in `state.kl` and shown where
+--- the change was made.
+
+import "kachel/audio"
+import "std/math"
+
+--- Sets the volume of the device `d` to `v`, kept between 0 and `cap` (the bar and the panel stop at 100 %, the page goes to
+--- 150 %). The answer of the service is the result: a caller shows its refusal where it stands.
+pub fn set_volume_result(d: audio.Device, v: float, cap: float): Result[(), string]
+  audio.set_volume(d.id, math.clamp(v, 0.0, cap))
+end
+
+--- Mutes the device `d`, or unmutes it; the volume stays. The answer of the service is the result.
+pub fn toggle_mute_result(d: audio.Device): Result[(), string]
+  audio.set_muted(d.id, not d.muted)
+end
+
+--- Sets the volume of the device `d` to `v` and keeps the refusal of the service for the sound's own readout.
+pub fn set_volume(d: audio.Device, v: float, cap: float)
+  answer(set_volume_result(d, v, cap))
+end
+
+--- A wheel over the bar's module: one step up or down for the default output, and the OSD is kept silent for it.
+pub fn wheel(up: bool)
+  match output
+    Some(d) => do
+      let v = stepped(d.volume, up, bar_cap)
+      silent = Some(percent(v))
+      set_volume(d, v, bar_cap)
+    end
+    None => ()
+  end
+end
+
+--- Whether the reading of the default output at `percent` is the change that the wheel made, so that the OSD shows none for
+--- it. The flag is cleared by the first reading after the wheel, whatever it is.
+pub fn take_silent(percent: int): bool
+  match silent
+    Some(p) => do
+      silent = None
+      p == percent
+    end
+    None => false
+  end
+end
+
+--- Mutes the device `d`, or unmutes it, and keeps the refusal for the sound's own readout.
+pub fn toggle_mute(d: audio.Device)
+  answer(toggle_mute_result(d))
+end
+
+--- The middle press on the bar's module: mutes the default output, or unmutes it.
+pub fn mute_default()
+  match output
+    Some(d) => toggle_mute(d)
+    None => ()
+  end
+end
+
+--- Chooses the output `d` as the default.
+pub fn choose_output(d: audio.Device)
+  answer(audio.set_default(d.id))
+end
+
+--- Chooses the microphone `d` as the default.
+pub fn choose_microphone(d: audio.Device)
+  answer(audio.set_default(d.id))
+end

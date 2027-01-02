@@ -1,0 +1,28 @@
+--- The sound panel: the output and the microphone with their sliders and their lists. It hangs from the sound module of the
+--- bar, before the control pill. Its content and its keys are in `sound/`; this file only gives them their place in the table
+--- of the panels.
+
+import "sound"
+import "theme"
+
+pub derived sound_entry: Entry = {
+  name = "sound", title = "sound", width = theme.sizes.sound_w, height = sound.height,
+  status = [
+    {keysym = "Up Down", does = "move"},
+    {keysym = "Enter", does = "choose"},
+    {keysym = "Esc", does = "close"},
+  ],
+  help = [
+    {keysym = "Up Down", does = "move, also j k and Tab"},
+    {keysym = "Left Right", does = "the volume of the slider, also h l"},
+    {keysym = "Home End", does = "the first and the last item"},
+    {keysym = "Enter", does = "choose the device of the row"},
+    {keysym = "Esc", does = "close"},
+    {keysym = "?", does = "every key"},
+  ],
+  body = fn() sound.Body { wait = enter_wait() } end,
+  command = sound.command,
+  on_open = fn() sound.opened() end,
+  lines = sound.lines,
+  keys = fn(k) false end,
+}

@@ -7,6 +7,7 @@ import "arrange"
 import "kachel/niri"
 import "kachel/tray" as sni
 import "parts"
+import "sound"
 import "std/array"
 import "theme"
 
@@ -66,7 +67,7 @@ pub state outputs_seen: [string] = []
 
 --- The panels, in the order of the bar from the left: the media, the tray and its menu, the control center on the pill
 --- before the clock, and the calendar on the clock.
-pub derived entries: [Entry] = [media_entry, tray_entry, tray_menu_entry, control_entry, notifications_entry, calendar_entry]
+pub derived entries: [Entry] = [media_entry, tray_entry, tray_menu_entry, sound_entry, control_entry, notifications_entry, calendar_entry]
 
 --- The place of a panel's module in the user's arrangement, counted from 0.
 fn index_in(layout: [arrange.Placed], name: string): int
@@ -269,4 +270,18 @@ test "panel sweeps follow the chosen module order"
   let reversed = [{name = "clock", group = "left"}, {name = "control", group = "right"}]
   assert(index_in(default_order, "control") < index_in(default_order, "calendar"))
   assert(index_in(reversed, "calendar") < index_in(reversed, "control"))
+end
+
+--- `kachel call sound open`: opens the sound panel on the monitor that has the focus, when there is an output to show.
+pub fn open_sound(): Result[(), string]
+  match sound.output
+    Some(_) => match focused_output()
+      Some(output) => do
+        open_on("sound", output)
+        Ok(())
+      end
+      None => Err("no monitor has the focus")
+    end
+    None => Err("there is no output to show")
+  end
 end
