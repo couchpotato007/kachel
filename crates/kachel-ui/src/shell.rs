@@ -83,6 +83,10 @@ pub struct Shell<'s, 'a, B: SurfaceBackend> {
     pub(crate) awaits_first_frame: bool,
     /// Gets the panics of the handlers as they happen (ADR 0031).
     reporter: Option<Reporter>,
+    /// Whether the panics of components and callbacks go to the reporter as they happen (`report_as_they_happen`).
+    live_panics: bool,
+    /// Whether such a panic was reported: the exit code of the run knows it by this.
+    reported_live: bool,
     /// The bars the backend refused to open (E0016).
     refused: usize,
     /// The hot reload of the shell (ADR 0034).
@@ -179,6 +183,8 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             texture_limit: None,
             pictures_changed: false,
             reporter: None,
+            live_panics: false,
+            reported_live: false,
             refused: 0,
             reload: Reload::new(),
             frame_due: Rc::new(Cell::new(false)),
@@ -308,6 +314,34 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         self.reporter = Some(Box::new(report));
     }
 
+    /// The panics of the components and of the callbacks go to the reporter as they happen too (ADR 0023, point 6): a shell runs
+    /// until it is ended from outside, so a report at the end of `run` is never seen. `run` does not return them then;
+    /// `reported_live` says that there was one.
+    pub fn report_as_they_happen(&mut self) {
+        self.live_panics = true;
+    }
+
+    /// Whether a panic of a component or of a callback was reported as it happened.
+    pub fn reported_live(&self) -> bool {
+        self.reported_live
+    }
+
+    /// Reports the panics that the tree and the callbacks hold now, when they are reported as they happen.
+    fn report_live(&mut self) {
+        if !self.live_panics {
+            return;
+        }
+        let callbacks = self.tree.runtime().take_panics();
+        if self.tree.panics.is_empty() && callbacks.is_empty() {
+            return;
+        }
+        self.reported_live = true;
+        self.report_content_panics();
+        for panic in &callbacks {
+            self.report(panic);
+        }
+    }
+
     /// Installs the memory release (ADR 0058): `f` runs once when `run` has started `main`, before its loop, and once more
     /// after the first frame that is presented. Never more often. After a reload it runs after the first frame only.
     pub fn after_main_starts(&mut self, f: impl FnMut() + 'static) {
@@ -323,7 +357,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
 
     /// Runs `main` and then the loop until nothing is pending (SPEC 7): the events are handled, the trees of the surfaces are
     /// settled, and the surfaces with changes are rendered, in each iteration (SPEC 10.4). Returns the panics of the callbacks
-    /// and of the components, in order. A panic of `main` ends the run, and so does the first frame the GPU cannot draw
+    /// and of the components that were not reported as they happened, in order. A panic of `main` ends the run, and so does the first frame the GPU cannot draw
     /// (`render_error`).
     pub fn run(&mut self, main: FnId) -> Result<Vec<Panic>, Panic> {
         self.render.attach(self.tree.runtime());
@@ -391,6 +425,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
             self.tree.panics.clear();
             self.tree.panic_components.clear();
         }
+        self.report_live();
         let mut panics = self.tree.runtime().take_panics();
         panics.splice(0..0, std::mem::take(&mut self.tree.panics));
         Ok(panics)
@@ -726,6 +761,7 @@ impl<'s, 'a, B: SurfaceBackend> Shell<'s, 'a, B> {
         if !self.tree.panics.is_empty() && self.content_failed() {
             return;
         }
+        self.report_live();
         let runtime = self.tree.runtime();
         if runtime.is_fake() {
             let now = runtime.frame_time_ms();

@@ -1,0 +1,53 @@
+import "kachel/shell"
+import "std/option"
+
+import "std/time"
+
+-- A panic of a component and one of a callback in a shell that runs on (ADR 0023, point 6): each is on stderr and in `logs` as it
+-- happens, not at the end of the run, which a shell never reaches.
+state names = ["a", "b"]
+state guarded = Some(1)
+state numbers = [10, 20]
+
+component List()
+  Row {
+    for x in names key x do Text { text = x }, end,
+  }
+end
+
+component Shown({v})
+  Text { id = "shown", text = "{v}" }
+end
+
+-- A binding behind a guard (#404): when the guard turns false, the binding is gone and does not fail. The same for an item of a
+-- `for` that reads a list which got shorter.
+component Guards()
+  derived again = guarded
+  Row {
+    if option.is_some(guarded) then
+      Text { id = "guard", text = "{option.unwrap(guarded)}" },
+      Shown { v = option.unwrap(again) },
+      if option.unwrap(guarded) > 0 then Text { id = "inner", text = "inner" } end,
+    else
+      Text { id = "none", text = "none" },
+    end,
+    for i in range(0, len(numbers)) key i do Text { id = "number-{i}", text = "{numbers[i]}" }, end,
+  }
+end
+
+component Bar()
+  Row { height = 30px, gap = 4px,
+    Text { id = "twice", text = "twice", on_click = fn() names = ["a", "a"] end },
+    Text { id = "later", text = "later", on_click = fn() time.after(1ms, fn() panic("boom in a callback") end) end },
+    Text { id = "unguard", text = "unguard", on_click = fn()
+      guarded = None
+      numbers = [30]
+    end },
+    Guards {},
+    List {},
+  }
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 30px}, Bar {})
+end

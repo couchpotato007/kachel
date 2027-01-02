@@ -39,6 +39,11 @@ records the details it left open. Tickets #21 (reactive props and children) and 
    as `file:line:col`. Paint: background `#bf616a`, white text `Name: CODE` at 12px, sized from the text. The panic is
    printed on stderr (JSON with `--json`) and `kachel render` still writes the PNG and JSON and exits 0. A root that
    panics is an error node that fills the surface.
+   In `kachel run` it is printed as it happens, and is in `logs`, as is the panic of a callback (#403): a shell runs until it is
+   ended from outside, so it was never printed at the end of the run. The exit code of a run that ends by itself stays 101.
+   A failure of a binding counts only when the tree has settled and the binding is still there (#404): in the flush in which
+   `if option.is_some(x) then` turns false, `option.unwrap(x)` in its branch runs once more, and so does `xs[i]` in an item of a
+   `for` whose list got shorter; both are gone before they can fail the component.
 7. **Component defaults move into the instance.** The lowered element carries only the props given. The instance fills
    the others by calling their default functions (`root_props`), so a panicking default replaces its own component and
    not the caller.

@@ -1,0 +1,4 @@
+panic[E0508]: two items of a `for` in an element have the same key
+  at <closure> (main.kl:14:24)
+panic[E0505]: boom in a callback
+  at <lambda> (main.kl:41:79)

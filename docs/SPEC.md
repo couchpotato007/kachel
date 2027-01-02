@@ -421,6 +421,8 @@ end
 - Semantics are those of fine-grained signals (like SolidJS): glitch-free, updates in topological order, batched per
   frame. Dependencies are tracked at runtime; resolving them statically at compile time is a later optimization with
   the same semantics.
+- A binding in the branch of an `if` or `match`, or in an item of a `for`, never fails its component because its guard
+  turned false or its item went away: a failure counts only when the tree has settled and the binding is still there.
 - **No effect system.** A binding or `derived` value that writes `state` or calls an action panics with `E0510`, with
   the location of the write and of the binding.
 - A value glides to each new value with `~` (section 10.7).
