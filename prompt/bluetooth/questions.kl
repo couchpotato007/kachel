@@ -103,7 +103,7 @@ component TypeCode({p, what})
     Text { id = "bluetooth-pair-question", text = "type the code that {p.name} asks for, {what}" },
     parts.Field {
       id = "bluetooth-code", width = theme.sizes.dialog_width, text = code_text, placeholder = "code", prompt = "❯",
-      on_change = fn(t) code_text = t end, on_submit = fn(t) send_code(t) end, autofocus = true,
+      secret = true, on_change = fn(t) code_text = t end, on_submit = fn(t) send_code(t) end, autofocus = true,
     },
     if code_error != "" then
       Text { id = "bluetooth-code-error", text = code_error, color = theme.colors.accent }

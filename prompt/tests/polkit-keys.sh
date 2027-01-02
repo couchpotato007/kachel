@@ -13,6 +13,13 @@ P=$(surface_of polkit-dialog)
 dialog_gone() { [ -z "$(surface_of polkit-dialog)" ]; }
 expect_in "the field has the focus when the question opens" "$(insp --json tree surface="$P")" '"focused":true'
 
+# Tab reaches the details, Enter opens them: the action id is shown, and the question is still the first one.
+insp key surface="$P" key=Tab >/dev/null
+insp key surface="$P" key=Return >/dev/null
+insp wait >/dev/null
+expect_text "Tab and Enter open the details of the question" "$P" "org.example.make"
+expect_no_text "the details refuse nothing" "$P" "Second"
+
 insp key surface="$P" key=Tab >/dev/null
 insp key surface="$P" key=Return >/dev/null
 insp wait >/dev/null

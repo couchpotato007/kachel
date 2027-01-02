@@ -61,17 +61,6 @@ component Content({q})
         end,
       }
     end,
-    Row {
-      gap = theme.sizes.key_gap,
-      Box {
-        id = "polkit-details",
-        on_click = fn() details = not details end,
-        Text { text = "details", color = theme.colors.dim },
-      },
-      if details then
-        Text { id = "polkit-action", text = q.action, color = theme.colors.dim },
-      end,
-    },
     if len(q.users) > 1 then
       parts.List {
         id = "polkit-accounts", width = theme.sizes.dialog_width, items = accounts_of(q), chosen = chosen_index(q.users, q.user),
@@ -99,6 +88,13 @@ component Content({q})
         }
       end
     end,
+    Row {
+      gap = theme.sizes.key_gap,
+      parts.Button { id = "polkit-details", text = "details", on_click = fn() details = not details end },
+      if details then
+        Text { id = "polkit-action", text = q.action, color = theme.colors.dim },
+      end,
+    },
     if q.error != "" or refused != "" then
       Text {
         id = "polkit-error",
