@@ -34,11 +34,6 @@ pub fn is_fit(name: string): bool
   name == "fit"
 end
 
---- The fit after a press of Left or Right: the two fits take turns.
-pub fn fit_step(name: string): string
-  if name == "fit" then "fill" else "fit" end
-end
-
 --- The cell that a key moves the cursor of a grid to: `dx` cells to the side and `dy` rows down, in a grid of `n` cells
 --- that has `cols` cells in a row. The cursor stays in the grid.
 pub fn move(at: int, n: int, cols: int, dx: int, dy: int): int
@@ -49,13 +44,6 @@ end
 pub fn matching(names: [string], query: string): [string]
   let q = str.lower(query)
   array.filter(names, fn(n) str.contains(str.lower(n), q) end)
-end
-
---- The scope after `scope` when it moves by `by`: `all` for all monitors, then the monitors by name. It stays at the ends.
-pub fn scope_step(scope: string, outputs: [string], by: int): string
-  let scopes = array.concat(["all"], outputs)
-  let i = option.unwrap_or(array.index_of(scopes, scope), 0)
-  scopes[math.clamp(i + by, 0, len(scopes) - 1)]
 end
 
 --- The name of a scope in words: `all monitors`, or the monitor's name.
@@ -117,14 +105,6 @@ test "the search finds the names that contain its text, in any case"
   assert(matching(["Dunes.png", "night.jpg", "sea.png"], "NI") == ["night.jpg"])
   assert(matching(["a.png", "b.png"], "") == ["a.png", "b.png"])
   assert(matching(["a.png"], "zzz") == [])
-end
-
-test "the scope takes turns from all monitors through the monitors, and stays at the ends"
-  assert(scope_step("all", ["DP-1", "DP-2"], 1) == "DP-1")
-  assert(scope_step("DP-1", ["DP-1", "DP-2"], 1) == "DP-2")
-  assert(scope_step("DP-2", ["DP-1", "DP-2"], 1) == "DP-2")
-  assert(scope_step("DP-1", ["DP-1", "DP-2"], -1) == "all")
-  assert(scope_step("all", [], -1) == "all")
 end
 
 test "a choice for all monitors, or for one, and r takes it away again"

@@ -1,28 +1,56 @@
---- The wallpaper page: the fit, the monitor that a choice is for (all of them, or one), and the picture of it. Under the rows
---- are the folder of the pictures and their grid of previews, which the package `wallpaper` draws. The values are kept by
---- `wallpaper`, in its own file, and the keys of the rows reach it through `settings.kl`.
+--- The wallpaper page: the fit and the monitor that a choice is for (all of them, or one), and the picture of it, which opens
+--- the grid. Under the rows are the folder of the pictures and their grid of previews, which the package `wallpaper` draws. The
+--- values are kept by `wallpaper`, in its own file, and the rows set them through its functions.
 
+import "parts"
+import "std/array"
+import "std/option"
 import "wallpaper"
 
---- The wallpaper page. Its rows say the values in words; `r` takes the choice of the monitor away.
+--- The fits, in the order of the choice, and what each one does.
+let fits = [{name = "fill", note = "covers the screen, cut at the edges"}, {name = "fit", note = "the whole picture, with bars"}]
+
+--- The wallpaper page. The picture's row opens the grid below the rows, where the cursor chooses a picture.
 pub derived wallpaper_page: Page = {
   name = "wallpaper",
   title = "wallpaper",
   own_rows = false,
-  settings = [
+  sections = [{title = "", settings = [
     {
       id = "wallpaper.fit", label = "fit", words = "fill fit cover contain size picture",
-      note = wallpaper.now.fit, changed = wallpaper.now.fit != wallpaper.kept_empty.fit, dots = [],
+      note = "", changed = wallpaper.now.fit != wallpaper.kept_empty.fit,
+      controls = [Choice({
+        options = fits, chosen = if wallpaper.now.fit == "fit" then 1 else 0 end, none = wallpaper.now.fit,
+        pick = fn(i) wallpaper.set_fit(fits[i].name) end,
+      })],
+      reset = fn() wallpaper.set_fit(wallpaper.kept_empty.fit) end, press = fn() end,
     },
     {
       id = "wallpaper.scope", label = "monitors", words = "monitor show on display output all for",
-      note = wallpaper.scope_name(wallpaper.scope), changed = false, dots = [],
+      note = "", changed = false,
+      controls = [Choice({
+        options = array.map(array.concat(["all"], wallpaper.outputs), fn(s) {name = wallpaper.scope_name(s), note = ""} end),
+        chosen = scope_place(), none = wallpaper.scope_name(wallpaper.scope),
+        pick = fn(i) wallpaper.set_scope(scope_at(i)) end,
+      })],
+      reset = fn() end, press = fn() end,
     },
     {
       id = "wallpaper.picture", label = "picture", words = "image background file choice wallpaper",
-      note = wallpaper.picture_note(wallpaper.scope),
-      changed = wallpaper.own_of(wallpaper.now.picks, wallpaper.now.all, wallpaper.scope) != "", dots = [],
+      note = "", changed = wallpaper.own_of(wallpaper.now.picks, wallpaper.now.all, wallpaper.scope) != "",
+      controls = [Press({words = wallpaper.picture_note(wallpaper.scope), run = fn() pane = Grid end})],
+      reset = fn() wallpaper.forget_choice() end, press = fn() pane = Grid end,
     },
-  ],
-  below = fn() wallpaper.Picker {} end,
+  ]}],
+  below = fn() Box { margin_left = parts.label_inset(), wallpaper.Picker {} } end,
 }
+
+--- The place of the scope in the choice: 0 for all monitors, then the monitors in their order.
+fn scope_place(): int
+  option.unwrap_or(array.index_of(array.concat(["all"], wallpaper.outputs), wallpaper.scope), 0)
+end
+
+--- The scope that the place `i` of the choice is.
+fn scope_at(i: int): string
+  array.concat(["all"], wallpaper.outputs)[i]
+end

@@ -203,10 +203,48 @@ fn track(percent: int, muted: bool): Element
 end
 
 --- The card of what is shown: its title in the frame's gap, and its content.
-fn card(s: Shown): Element
+--- The parts of what is shown, read by `card`: a match on the value itself would build the track anew at each change of its
+--- percent, and the bar of the value would then start its motion at its end instead of gliding.
+fn is_track(s: Shown): bool
   match s
-    Track(title, percent, muted) => theme.face(parts.Frame { title = title, body = track(percent, muted) })
-    Word(title, word) => theme.face(parts.Frame { title = title, body = Row { width = theme.sizes.osd_width, Text { text = word } } })
+    Track(_, _, _) => true
+    Word(_, _) => false
+  end
+end
+
+fn title_of(s: Shown): string
+  match s
+    Track(t, _, _) => t
+    Word(t, _) => t
+  end
+end
+
+fn percent_of(s: Shown): int
+  match s
+    Track(_, p, _) => p
+    Word(_, _) => 0
+  end
+end
+
+fn muted_of(s: Shown): bool
+  match s
+    Track(_, _, m) => m
+    Word(_, _) => false
+  end
+end
+
+fn word_of(s: Shown): string
+  match s
+    Word(_, w) => w
+    Track(_, _, _) => ""
+  end
+end
+
+fn card(s: Shown): Element
+  if is_track(s) then
+    theme.face(parts.Frame { title = title_of(s), body = track(percent_of(s), muted_of(s)) })
+  else
+    theme.face(parts.Frame { title = title_of(s), body = Row { width = theme.sizes.osd_width, Text { text = word_of(s) } } })
   end
 end
 

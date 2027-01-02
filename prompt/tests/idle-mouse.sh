@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The idle stages by mouse: a click on a row of the power page (a mains row and a battery row) moves its time to the next choice, and a click on the
-# keep awake tile of the control center turns the keep awake of the idle stages on and off.
+# The idle stages by mouse: a click on a time of the power page (a mains row and a battery row) opens its dropdown, a click on
+# an entry chooses it, and a click on the keep awake tile of the control center turns the keep awake of the idle stages on and off.
 source "$(dirname "$0")/lib.sh"
 
 mkdir -p "$TMP/fs/home/user/.config/idle"
@@ -9,12 +9,20 @@ start_shell "$ROOT" --fake niri="$FAKES/niri-one.json" --fake time="$FAKES/clock
 settings_call settings open power >/dev/null 2>&1
 insp wait >/dev/null
 W=$(settings_window)
+popup() { insp --json tree | grep -oE '"popup-[0-9]+"' | head -1 | tr -d '"'; }
 insp click surface="$W" node=#settings-rows-0 >/dev/null
 insp wait >/dev/null
-expect_in "a click moves the mains dim to the next choice" "$(insp find surface="$W" id=settings-rows-0-note)" "10 min"
+P=$(popup)
+expect_eq "a click on the mains dim opens its dropdown" "$([ -n "$P" ] && echo yes)" "yes"
+insp key surface="$P" key=Down >/dev/null; insp wait >/dev/null
+insp key surface="$P" key=Return >/dev/null; insp wait >/dev/null
+expect_in "a click chooses the next time: the mains dim is 10 min" "$(insp find surface="$W" type=Text)" "10 min"
 insp click surface="$W" node=#settings-rows-4 >/dev/null
 insp wait >/dev/null
-expect_in "a click on a battery row moves the battery dim to the next choice" "$(insp find surface="$W" id=settings-rows-4-note)" "5 min"
+P=$(popup)
+insp key surface="$P" key=Home >/dev/null; insp wait >/dev/null
+insp key surface="$P" key=Return >/dev/null; insp wait >/dev/null
+expect_in "the battery dim goes to never from its dropdown" "$(insp find surface="$W" type=Text)" "never"
 settings_call settings close >/dev/null 2>&1
 insp wait >/dev/null
 

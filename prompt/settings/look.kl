@@ -1,65 +1,144 @@
---- The look page: floating or attached panels, the corners, the density, the transparency and the preset, and under them a
---- sample that is drawn with the look in use. Each value is one setting of the page; the values are kept by `settings.kl`.
+--- The look page: the preset, then the shape (panels, corners, density, transparency), the text (font, size) and the effects
+--- (glow, CRT, motion, drawn in), and under them a sample that is drawn with the look in use. Each setting says its controls
+--- and what they set; the values are kept by `settings.kl`.
 
+import "std/array"
 import "std/option"
 import "look"
 import "parts"
 import "theme"
 
---- The look page. A setting the user has set is marked (the dot), and its note says the value in words.
+--- The note of each preset, in words, in the list of the presets.
+let preset_notes = ["the first start", "square, compact", "floating, roomy", "see-through", "glow, crt, drawn in"]
+
+--- The presets as the dropdown lists them: the name of each, and its note.
+fn preset_options(): [{name: string, note: string}]
+  var out: [{name: string, note: string}] = []
+  for i in range(0, len(look.presets)) do
+    out = append(out, {name = look.presets[i].name, note = preset_notes[i]})
+  end
+  out
+end
+
+--- The place of the preset whose values the look has, or -1 for a look of the user's own.
+fn preset_place(): int
+  option.unwrap_or(array.index_of(array.map(look.presets, fn(p) p.s == look_now end), true), -1)
+end
+
+--- The look page. A setting the user has set is marked (the dot).
 pub derived look_page: Page = {
   name = "look",
   title = "look",
-  settings = [
-    {
-      id = "look.floating", label = "floating", words = "attached float panels bar frame gap",
-      note = if look_now.floating then "floating" else "attached" end,
-      changed = option.is_some(own_now.look.floating), dots = [],
-    },
-    {
-      id = "look.corners", label = "corners", words = "radius round square rounded",
-      note = "{look_now.corners} px", changed = option.is_some(own_now.look.corners), dots = [],
-    },
-    {
-      id = "look.density", label = "density", words = "size spacing height compact roomy",
-      note = look_now.density, changed = option.is_some(own_now.look.density), dots = [],
-    },
-    {
-      id = "look.transparency", label = "transparency", words = "glass see-through opacity ground",
-      note = "{look_now.transparency} %", changed = option.is_some(own_now.look.transparency), dots = [],
-    },
-    {
-      id = "look.preset", label = "preset", words = "soft sharp float glass tube theme",
-      note = preset_note(), changed = false, dots = [],
-    },
-    {
-      id = "look.font", label = "font", words = "typeface family letters text bundled",
-      note = look_now.font,
-      changed = option.is_some(own_now.look.font), dots = [],
-    },
-    {
-      id = "look.font_size", label = "font size", words = "text letters big small size",
-      note = "{look_now.font_size} px", changed = option.is_some(own_now.look.font_size), dots = [],
-    },
-    {
-      id = "look.glow", label = "glow", words = "light halo frame accent",
-      note = "{look_now.glow} %", changed = option.is_some(own_now.look.glow), dots = [],
-    },
-    {
-      id = "look.crt", label = "CRT", words = "scanlines screen tube",
-      note = if look_now.crt then "on" else "off" end, changed = option.is_some(own_now.look.crt), dots = [],
-    },
-    {
-      id = "look.motion", label = "motion", words = "less reduced decoration type frame",
-      note = look_now.motion, changed = option.is_some(own_now.look.motion), dots = [],
-    },
-    {
-      id = "look.drawn", label = "drawn in", words = "draw frame title type animation",
-      note = if look_now.drawn then "on" else "off" end, changed = option.is_some(own_now.look.drawn), dots = [],
-    },
-  ],
   own_rows = false,
-  below = fn() Sample {} end,
+  sections = [
+    {title = "", settings = [
+      {
+        id = "look.preset", label = "preset", words = "soft sharp float glass tube theme",
+        note = "", changed = false,
+        controls = [Choice({
+          options = preset_options(),
+          chosen = preset_place(), none = "own",
+          pick = fn(i) save(look.presets[i].s) end,
+        })],
+        reset = fn() save(look.builtin) end, press = fn() end,
+      },
+    ]},
+    {title = "shape", settings = [
+      {
+        id = "look.floating", label = "panels", words = "attached float panels bar frame gap",
+        note = "", changed = option.is_some(own_now.look.floating),
+        controls = [Choice({
+          options = [{name = "attached", note = "hang under the bar"}, {name = "floating", note = "own frame, in the middle"}],
+          chosen = if look_now.floating then 1 else 0 end, none = "attached",
+          pick = fn(i) save({look_now with floating = i == 1}) end,
+        })],
+        reset = fn() take_own(fn(o) {o with floating = None} end) end, press = fn() end,
+      },
+      {
+        id = "look.corners", label = "corners", words = "radius round square rounded",
+        note = "", changed = option.is_some(own_now.look.corners),
+        controls = [Level({
+          value = float(look_now.corners), low = float(look.corners_min), high = float(look.corners_max), by = 2.0,
+          words = "{look_now.corners} px", set = fn(v) save({look_now with corners = int(v)}) end,
+        })],
+        reset = fn() take_own(fn(o) {o with corners = None} end) end, press = fn() end,
+      },
+      {
+        id = "look.density", label = "density", words = "size spacing height compact roomy",
+        note = "", changed = option.is_some(own_now.look.density),
+        controls = [Choice({
+          options = [{name = "compact", note = "smaller rows"}, {name = "normal", note = "the first start"}, {name = "roomy", note = "larger rows"}],
+          chosen = option.unwrap_or(array.index_of(look.densities, look_now.density), -1), none = look_now.density,
+          pick = fn(i) save({look_now with density = look.densities[i]}) end,
+        })],
+        reset = fn() take_own(fn(o) {o with density = None} end) end, press = fn() end,
+      },
+      {
+        id = "look.transparency", label = "transparency", words = "glass see-through opacity ground",
+        note = "", changed = option.is_some(own_now.look.transparency),
+        controls = [Level({
+          value = float(look_now.transparency), low = 0.0, high = float(look.transparency_max), by = 5.0,
+          words = "{look_now.transparency} %", set = fn(v) save({look_now with transparency = int(v)}) end,
+        })],
+        reset = fn() take_own(fn(o) {o with transparency = None} end) end, press = fn() end,
+      },
+    ]},
+    {title = "text", settings = [
+      {
+        id = "look.font", label = "font", words = "typeface family letters text bundled",
+        note = "", changed = option.is_some(own_now.look.font),
+        controls = [Choice({
+          options = array.map(theme.fonts, fn(f) {name = f, note = ""} end),
+          chosen = option.unwrap_or(array.index_of(theme.fonts, look_now.font), -1), none = look_now.font,
+          pick = fn(i) save({look_now with font = theme.fonts[i]}) end,
+        })],
+        reset = fn() take_own(fn(o) {o with font = None} end) end, press = fn() end,
+      },
+      {
+        id = "look.font_size", label = "font size", words = "text letters big small size",
+        note = "", changed = option.is_some(own_now.look.font_size),
+        controls = [Level({
+          value = float(look_now.font_size), low = float(look.font_size_min), high = float(look.font_size_max), by = 1.0,
+          words = "{look_now.font_size} px", set = fn(v) save({look_now with font_size = int(v)}) end,
+        })],
+        reset = fn() take_own(fn(o) {o with font_size = None} end) end, press = fn() end,
+      },
+    ]},
+    {title = "effects", settings = [
+      {
+        id = "look.glow", label = "glow", words = "light halo frame accent",
+        note = "", changed = option.is_some(own_now.look.glow),
+        controls = [Level({
+          value = float(look_now.glow), low = 0.0, high = float(look.glow_max), by = 10.0,
+          words = "{look_now.glow} %", set = fn(v) save({look_now with glow = int(v)}) end,
+        })],
+        reset = fn() take_own(fn(o) {o with glow = None} end) end, press = fn() end,
+      },
+      {
+        id = "look.crt", label = "CRT", words = "scanlines screen tube",
+        note = "", changed = option.is_some(own_now.look.crt),
+        controls = [Switch({on = look_now.crt, set = fn(b) save({look_now with crt = b}) end})],
+        reset = fn() take_own(fn(o) {o with crt = None} end) end, press = fn() end,
+      },
+      {
+        id = "look.motion", label = "motion", words = "less reduced decoration type frame",
+        note = "", changed = option.is_some(own_now.look.motion),
+        controls = [Choice({
+          options = [{name = "full", note = "the look"}, {name = "less", note = "fades only"}, {name = "none", note = "at once"}],
+          chosen = option.unwrap_or(array.index_of(look.motions, look_now.motion), -1), none = look_now.motion,
+          pick = fn(i) save({look_now with motion = look.motions[i]}) end,
+        })],
+        reset = fn() take_own(fn(o) {o with motion = None} end) end, press = fn() end,
+      },
+      {
+        id = "look.drawn", label = "drawn in", words = "draw frame title type animation",
+        note = "", changed = option.is_some(own_now.look.drawn),
+        controls = [Switch({on = look_now.drawn, set = fn(b) save({look_now with drawn = b}) end})],
+        reset = fn() take_own(fn(o) {o with drawn = None} end) end, press = fn() end,
+      },
+    ]},
+  ],
+  below = fn() Box { margin_top = theme.sizes.section_gap, Sample {} } end,
 }
 
 --- A sample of the look: a frame with a row, a slider and a text, drawn with the values in use.
@@ -69,11 +148,6 @@ component Sample()
     body = Column {
       gap = theme.sizes.frame_gap,
       parts.RowItem { id = "sample-row", name = "a row", note = "note", chosen = true, focusable = false, on_click = fn() end },
-      parts.Slider {
-        id = "sample-slider", value = float(look_now.corners) / 24.0, on_change = fn(v) end,
-        managed = true, width = theme.sizes.settings_sample,
-      },
-      Text { id = "sample-text", text = "the text, in the text colour" },
     },
   }
 end

@@ -3837,3 +3837,162 @@ is read when the component is made, and that a `derived` value follows what it r
     let levels = if reads then audio.spectrum(bands, 30) else array.repeat(0.0, bands) end
     -- as it should be
     derived levels = if reads then audio.spectrum(bands, 30) else array.repeat(0.0, bands) end
+## 360. `kachel fmt --check` without a path stops at once with E0024, and the message does not say a path is needed
+Kind: tooling · Weight: low · Ticket: #422 · Issue: none
+
+The usage line shows `<PATH>` in the help, but the error names no argument and no example. Passing `.` works.
+
+    -- as it is
+    E0024: missing argument
+    -- as it should be
+    E0024 names `<PATH>` and shows `kachel fmt --check .`.
+
+## 361. A type annotation on a component prop is a parse error at the colon, and the error does not say that props take none
+Kind: awkward · Weight: medium · Ticket: #422 · Issue: none
+
+`Dropdown({id: string, entries: [Entry]})` gives E0101 "expected }, found :". The props are untyped and their types come from the use in the body, but the error does not say so, so the annotation is read as a syntax mistake.
+
+    -- as it is
+    E0101: expected }, found :
+    -- as it should be
+    The error says that a component's props take no type, and names the form without the annotation.
+
+## 362. An open `Popup` gets a new surface id when its content changes size, so a held `popup-N` stops being found
+Kind: awkward · Weight: medium · Ticket: #422 · Issue: none
+
+Typing into the filter of a dropdown made the list's surface `popup-2` while the test held `popup-1`: the next key and `find` reported "no open surface popup-1". The surfaces guide says each popup is named `popup-N`, counted from 1 per run, and does not say that a change of size gives it a new name.
+
+    -- as it is
+    E0025: no open surface `popup-1`
+    -- as it should be
+    The guide says a popup keeps its surface while it is open, or says that a resize replaces the surface and how a test finds the new one.
+
+## 363. The inspector's `key` takes a name as a string, and a digit is read as a number
+Kind: tooling · Weight: low · Ticket: #422 · Issue: none
+
+`insp key key=8` fails with "`key` must be a string". The keysym names for digits are not in the inspector's text, and `insp type` on a popup closed the popup in the run that was checked.
+
+    -- as it is
+    E0025: `key` must be a string
+    -- as it should be
+    The inspector's text says how to send a digit (a quoted name or `type`), and `type` keeps a popup open.
+
+## 364. Bounds come back as floats such as `708.0`, so shell arithmetic on them fails and the click goes to nowhere
+Kind: docs · Weight: low · Ticket: #422 · Issue: none
+
+`bounds_of` prints `x y w h` as floats. `$((x + 7))` stops with "x must be a number" and the command runs with an empty coordinate, which the inspector then passes on as no click. The test passed for the wrong reason until the value was printed.
+
+    -- as it is
+    E0025: `x` must be a number
+    -- as it should be
+    The inspector's `pointer` and `click` take floats, or the guide says the bounds are floats and gives an awk example.
+
+## 365. A press on a slider track without a move is a pick, and a level changes only when the pointer moves
+Kind: awkward · Weight: medium · Ticket: #422 · Issue: none
+
+`Slider` sets its value in `on_drag`, and a plain `click` is the `on_pick` of the track. A level that wants a click to set it cannot read the place of the press: `on_pick()` has no position. The test needed a down, a move of 8 px and an up to set the value.
+
+    -- as it is
+    a click on the track of `Slider` does nothing; a press with a move sets it
+    -- as it should be
+    `on_pick` gets the position of the press, or the guide says a click does not set a slider and shows the drag.
+
+## 366. A row inside a `Box` in a stretched column kept its content width: the writer missed that a Box aligns its child at `Start`
+Kind: docs · Weight: low · Ticket: #422 · Issue: none
+
+`Column { align = Stretch, Box { in_view = ..., Row {...} } }` left the rows at their content width, so the right edges differed by up to 50 px. The styles guide says a `Column` and a `Box` start their children with `Start` by default (its axis section), which I read as a column rule and not as a rule for a box inside a column. `Column { in_view = ..., align = Stretch, row }` fixed it.
+
+    -- as it is
+    rows of different width in a stretched column
+    -- as it should be
+    The writer reads the axis default of a Box; this is a finding about my reading, not a gap in Kachel.
+
+## 367. `state.get path=PACKAGE` prints the first state as text and the whole package only as JSON
+Kind: docs · Weight: low · Ticket: #422 · Issue: none
+
+The text form answers `state module_palette = ""`, which looks like one state was asked for. Only `--json` lists every state of the package, as I found when the test failed.
+
+    -- as it is
+    state module_palette = ""
+    -- as it should be
+    The text form lists the states of the package, or the inspector text says that `--json` gives all of them.
+
+## 368. A `below` closure that reads a state is not drawn again when the state changes
+Kind: bug · Weight: medium · Ticket: #422 · Issue: none
+
+`below = fn() if open then Keys {} else Column {} end end` did not show the keys after their row opened, while a component that reads the same state (`component KeysRow()`) did. I did not find in the guides what a closure in a page field is re-read on, so the finding is the observed behaviour.
+
+    -- as it is
+    the keys stay hidden after their row opens
+    -- as it should be
+    A closure that reads a state is drawn again when the state changes, or the guide says it is not.
+
+## 369. A name in one package that another package also uses gave E0204 (cyclic initialisation) at the use, not at the two declarations
+Kind: awkward · Weight: medium · Ticket: #422 · Issue: none
+
+`rows` in `settings.kl` and `rows` in `sound.kl` (a package that imports settings) gave E0204 "cyclic initialisation of `rows`" at the use of the name, not at the two declarations. The rename to `page_rows` removed it. The error does not say that the two names are different declarations that collide.
+
+    -- as it is
+    E0204: cyclic initialisation of `rows`
+    -- as it should be
+    E0204 names both declarations and the import that makes the cycle.
+
+## 520. A test that reads `bounds` of a row in a `Scroll` is misled: the row is scrolled on the screen, `bounds` is the place in the layout
+Kind: awkward · Weight: high · Ticket: #422 · Issue: none
+
+A Window of 300 by 200 px holds a `Scroll { max_height = 120px }` with 20 rows, each `Text { in_view = cur == n }`; Down moves `cur` by one. The `in_view` scroll works: after nine keys the Scroll offset is 175 and row 9 is painted at y 91 while its `bounds` say y 266. The settings window at 640 by 400 scrolls the same way. My test read `bounds` and reported rows 7 to 10 as out of view, which was wrong. The test now reads `painted` (fallback `bounds` when a node has none). The mini program is kept at `/tmp/claude-1000/s/514076376713/scratchpad/m18/mini-inview/main.kl`. The docs should say that `bounds` is the layout place and `painted` the place on the screen, and that a test of a scrolled element reads `painted`.
+
+    -- as it is
+    a test reads `bounds` of a row in a Scroll and reports it out of view, though it is painted in view
+    -- as it should be
+    the docs say: a scrolled element is checked by `painted`; `bounds` is the place before the scroll.
+
+## 521. A `Text` in a stretched `Column` keeps its natural width, so it cannot be cut to the column's width
+Kind: awkward · Weight: medium · Ticket: #422 · Issue: none
+
+A program name in a `Column { align = Stretch }` stayed 457 px wide in a page of 382 px: `shrink = 1` and `min_width = 0px` act along the main axis only, and Stretch does not narrow. The name shows an ellipsis only inside a `Row` that is itself stretched (`Row { Text { grow = 1, shrink = 1, min_width = 0px } }`). The guide's text section does not say this.
+
+    -- as it is
+    the name overflows the page; only a Row around it makes the ellipsis work
+    -- as it should be
+    the guide says a Text in a Column is cut to the column's width, or says it is not.
+
+## 522. `record` spreads its frames evenly over the motion, so a film strip cannot show chosen times
+Kind: awkward · Weight: low · Ticket: #422 · Issue: none
+
+The opening of the preset list runs 400 ms; `record do=key ... frames=5` answered the times 0, 96, 208, 304 and 400 ms, and `--json` without `frames` answered 0, 32, 80, 112, 144, 176, 224, ... 400. The request was 0, 40, 80, 140 and 220 ms. Stepping the fake clock with `clock.advance by=40` after a key answered `{"advanced":0}` and the screenshot of the popup failed. The picture is `pictures/422/film-preset-open.png`.
+
+    -- as it is
+    the frames are at the times the motion gives; no way to ask for a time, and `clock.advance` does not step a motion that a key started
+    -- as it should be
+    a `record` with `at=[0, 40, 80, 140, 220]`, or `clock.advance` steps a running motion.
+
+## 523. A size that a page and a panel both use cannot be changed for the page alone
+Kind: awkward · Weight: low · Ticket: #422 · Issue: none
+
+`theme.sizes.slider_width` is the default width of the control center, media and sound panel sliders as well as of the settings sliders. The settings window needs 180 px to fit at 640 by 400 while the panels keep 220 px, so the settings use a new size `settings_slider_w` in the same record. Nothing in the theme tells which size belongs to which surface.
+
+    -- as it is
+    a change to the settings size moves the panels too, unless a new size is added
+    -- as it should be
+    a theme size that is set per surface, or a note in the theme of what uses a size.
+
+## 524. The settings page at 640 by 400 has no horizontal scroll, so a row wider than the page is cut without a sign
+Kind: bug · Weight: medium · Ticket: #422 · Issue: none
+
+A saved network row needs a name, a 100 px state box and a 280 px actions box; at 640 by 400 the page is 368 px wide, so the "forget" button ran past the page edge. No test reported it: a button is not text, and the text check looks for ellipses only. The row now puts its actions on a second line. The same goes for a Text with a long name that a Column does not cut (see 521).
+
+    -- as it is
+    a row wider than the page is clipped with no ellipsis and no sign; settings-text passes
+    -- as it should be
+    the fit check reports a control that the page clips, not only text.
+
+## 525. An element in a match arm is rebuilt on each change of the value, so a drag stops after one move and a switch does not glide
+Kind: bug · Weight: high · Ticket: #422 · Issue: none
+
+`match c` in `ControlView` matched the whole control, so a level's value changed the arm's payload and Kachel built the slider anew at each change. The new element had no drag in progress, so a drag moved the level once (668 down, then 676 gave 14 px, and 690, 720 and 650 gave nothing), and a motion started at its end, so switches and sliders did not glide. The same holds for any match arm that holds an element with a drag, a motion, a state, a popup or a field whose value changes while it is shown: the media seek, the sound output and the OSD card had it too. The fix matches on a payload-free kind (`kind_of`) and reads the payload through accessors, or uses an `if` with `is_some`. The test is `tests/drag-follow.sh`, and the settings test `tests/settings-mouse.sh` passes at 180 px.
+
+    -- as it is
+    a drag moves a slider once; the element of a match arm is new at each change of the scrutinee's value
+    -- as it should be
+    an element in a match arm stays while its arm stays chosen; only its props follow the value, as the guide says for a drag.

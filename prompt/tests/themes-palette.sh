@@ -19,12 +19,14 @@ palette_json "#101820" "#e0e0e0" >"$PAL/good.json"
 settings_start
 settings_call settings open themes >/dev/null 2>&1; insp wait >/dev/null
 W=$(settings_window)
+# The files of the palette and of niri are behind the row "files" of the page: its row is the ninth (six families, mode, accent).
+insp click surface="$W" node=#settings-rows-8 >/dev/null; insp wait >/dev/null
 
 settings_call theme palette "$PAL/good.json" >/dev/null 2>&1; insp wait >/dev/null
 expect_in "the palette file is read: its ground is in use" "$(colors)" '"ground":"#101820ff"'
 expect_in "the palette file is kept in the choice" "$(colors)" "\"palette\":\"$PAL/good.json\""
 # The row shows the end of the path, and the field below it the whole path.
-expect_in "the page shows the file of the palette" "$(insp find surface="$W" type=Text)" "good.json"
+expect_in "the page shows the file of the palette" "$(insp find surface="$W" id=theme-palette)" "good.json"
 
 # A change of the file is followed.
 palette_json "#202830" "#e0e0e0" >"$PAL/good.json"; sleep 0.5; settle

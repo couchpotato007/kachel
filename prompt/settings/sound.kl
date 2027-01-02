@@ -25,13 +25,13 @@ pub derived sound_page: Page = {
   name = "sound",
   title = "sound",
   own_rows = true,
-  settings = [
-    {id = "sound.programs", label = "programs", words = "volume mute output program stream playing", note = "", changed = false, dots = []},
-    {id = "sound.cards", label = "cards and profiles", words = "card profile codec headset analog", note = "", changed = false, dots = []},
-    {id = "sound.ports", label = "ports", words = "port jack headphones plug output", note = "", changed = false, dots = []},
-    {id = "sound.balance", label = "balance", words = "balance left right channel", note = "", changed = false, dots = []},
-  ],
-  below = fn() Sound {} end,
+  sections = [{title = "", settings = [
+    {id = "sound.programs", label = "programs", words = "volume mute output program stream playing", note = "", changed = false, controls = [], reset = fn() end, press = fn() end},
+    {id = "sound.cards", label = "cards and profiles", words = "card profile codec headset analog", note = "", changed = false, controls = [], reset = fn() end, press = fn() end},
+    {id = "sound.ports", label = "ports", words = "port jack headphones plug output", note = "", changed = false, controls = [], reset = fn() end, press = fn() end},
+    {id = "sound.balance", label = "balance", words = "balance left right channel", note = "", changed = false, controls = [], reset = fn() end, press = fn() end},
+  ]}],
+  below = fn() Column { margin_left = parts.label_inset(), align = Stretch, Sound {} } end,
 }
 
 --- The streams that play: a recording stream or one that listens to an output is not a program's sound.
@@ -221,6 +221,7 @@ end
 component Sound()
   Column {
     gap = theme.sizes.section_gap,
+    align = Stretch,
     if option.is_some(sound.refusal) then
       Text { id = "sound-refusal", text = option.unwrap_or(sound.refusal, ""), color = theme.colors.accent, max_width = theme.sizes.settings_text }
     end,
@@ -234,6 +235,7 @@ end
 --- The programs that play: a row for each, with its name, its volume (up to 150 %), its mute and its output.
 component Programs()
   Column {
+    align = Stretch,
     gap = theme.sizes.key_inner,
     Text { id = "sound-programs-head", text = "programs", color = theme.colors.dim, size = theme.sizes.note_size },
     if len(playing_streams()) == 0 then
@@ -250,15 +252,17 @@ end
 component Program({s})
   state held: Option[float] = None
   Column {
-    gap = theme.sizes.key_inner,
-    Text { id = "sound-program-{s.id}", text = s.app, max_width = theme.sizes.settings_text },
+    gap = theme.sizes.key_inner, align = Stretch,
+    Row {
+      Text { id = "sound-program-{s.id}", text = s.app, grow = 1, shrink = 1, min_width = 0px },
+    },
     Row {
       gap = theme.sizes.key_inner,
       align = Center,
       parts.Slider {
         id = "sound-volume-{s.id}", value = option.unwrap_or(held, min(s.volume / sound.page_cap, 1.0)),
         current = focused("volume", s.id, 0), managed = true, relative = true,
-        width = theme.sizes.slider_width,
+        width = theme.sizes.settings_slider_w,
         on_hold = fn(h: Option[float]) do held = h end end,
         on_pick = fn() do sound_cursor = item_index("volume", s.id, 0) end end,
         on_change = fn(v) do

@@ -1,21 +1,51 @@
---- The power page: the times of the idle stages, on mains and on battery, each with a note in minutes or "never". A time
---- that the stages come in the wrong order for is shown under the page with a hint; a file that is broken is shown with its
---- reason; and the programs that keep the machine awake are named while the page is open. The values are kept by `idle`.
+--- The power page: the times of the idle stages, each a choice of its times, in a section for the mains and one for the battery
+--- (one section without a title when there is no battery). A time that the stages come in the wrong order for is shown under the
+--- page with a hint; a file that is broken is shown with its reason; and the programs that keep the machine awake are named while
+--- the page is open. The values are kept by `idle`.
 
 import "idle"
+import "kachel/power"
 import "std/array"
+import "std/option"
+import "parts"
 import "theme"
 
---- The page of the idle stages. Each row is one time: a change of it moves to the next choice, `r` takes it back.
+--- The page of the idle stages. Each row is a choice of the time of its stage; its `r` takes the time back to the default.
 pub derived power_page: Page = {
   name = "power",
   title = "power",
   own_rows = false,
-  settings = array.map(idle.rows, fn(r) {
-    id = r.id, label = r.label, words = r.words, note = idle.note(r.id), changed = idle.changed(r.id), dots = [],
-  } end),
-  below = fn() Notes {} end,
+  sections = power_sections(),
+  below = fn() Box { margin_left = parts.label_inset(), Notes {} } end,
 }
+
+--- The sections of the stages: one for each source of power, or one without a title when the computer has no battery.
+fn power_sections(): [Section]
+  if option.is_some(power.battery()) then
+    [{title = "on mains", settings = stages_of("mains")}, {title = "on battery", settings = stages_of("battery")}]
+  else
+    [{title = "", settings = stages_of("mains")}]
+  end
+end
+
+--- The settings of the stages of one source of power.
+fn stages_of(source: string): [Setting]
+  array.map(array.filter(idle.rows, fn(r) r.source == source end), fn(r) stage_setting(r) end)
+end
+
+--- The setting of one stage: its choice of the times, the time in use as the choice's value when it is none of them.
+fn stage_setting(r: idle.Row): Setting
+  let m = idle.minutes(r.id)
+  {
+    id = r.id, label = r.label, words = r.words, note = "", changed = idle.changed(r.id),
+    controls = [Choice({
+      options = array.map(idle.choices, fn(c) {name = idle.time_text(c), note = ""} end),
+      chosen = option.unwrap_or(array.index_of(idle.choices, m), -1), none = idle.time_text(m),
+      pick = fn(i) idle.set(r.id, idle.choices[i]) end,
+    })],
+    reset = fn() idle.reset(r.id) end, press = fn() end,
+  }
+end
 
 --- The hints, the broken file and the programs that hold the machine awake, under the rows of the page.
 component Notes()

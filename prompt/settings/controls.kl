@@ -1,0 +1,250 @@
+--- The model of the settings: a setting says its controls, and the window draws them and gives them their keys. A switch turns
+--- on and off; a choice opens its dropdown (`parts/dropdown.kl`); a level is a slider with its value in words; a press runs
+--- an action, and words only show something. The colour dots of the themes are `colors`. A page is data: its sections hold
+--- its settings, and each setting names its controls and what they set, once, where the page is. Nothing here knows a page.
+
+import "std/array"
+import "std/math"
+import "parts"
+import "theme"
+
+--- A control of a setting. `Switch` is on or off, `Choice` one of its `options` (`chosen` is its place, -1 for none, which
+--- shows `none`), `Level` a number from `low` to `high` that moves by `by`, `Press` an action with its words, `Words` text that
+--- only shows, and `Colors` a row of dots, of which `chosen` is in use.
+pub enum Control
+  Switch({on: bool, set: fn(bool) -> ()})
+  Choice({options: [{name: string, note: string}], chosen: int, pick: fn(int) -> (), none: string})
+  Level({value: float, low: float, high: float, by: float, words: string, set: fn(float) -> ()})
+  Press({words: string, run: fn() -> ()})
+  Words(string)
+  Colors({colors: [Color], chosen: int, pick: fn(int) -> ()})
+end
+
+--- A setting: `id` names it for `find` and the search, `label` is its name and `words` more words to find it by, `note` a dim
+--- text after the label ("" for none), `controls` what it shows at its right, `changed` says whether the user has set it (the
+--- accent dot), `reset` takes the user's value away (`r`), and `press` is what a click on its label does, for a row whose
+--- choice is a list of its own (the themes).
+pub type Setting = {id: string, label: string, words: string, note: string, controls: [Control], changed: bool, reset: fn() -> (), press: fn() -> ()}
+
+--- A section of a page: its title ("" for none) and its settings.
+pub type Section = {title: string, settings: [Setting]}
+
+--- The fraction of `v` between `low` and `high`, 0 at `low`.
+pub fn fraction(v: float, low: float, high: float): float
+  if high == low then 0.0 else (v - low) / (high - low) end
+end
+
+--- The value of a level at the fraction `f` of its track: snapped to the steps of `by` from `low`, and kept between the ends.
+pub fn level_of(f: float, low: float, high: float, by: float): float
+  let v = low + f * (high - low)
+  math.clamp(low + math.floor((v - low) / by + 0.5) * by, low, high)
+end
+
+--- The value after a step of `dir` (-1 or 1) by `by`, kept between the ends.
+pub fn stepped(v: float, low: float, high: float, by: float, dir: int): float
+  math.clamp(v + float(dir) * by, low, high)
+end
+
+test "a level snaps to its steps and stays between its ends"
+  assert(level_of(0.5, 0.0, 24.0, 2.0) == 12.0)
+  assert(level_of(0.52, 0.0, 24.0, 2.0) == 12.0)
+  assert(level_of(0.6, 0.0, 24.0, 2.0) == 14.0)
+  assert(level_of(1.0, 0.0, 24.0, 2.0) == 24.0)
+  assert(level_of(-0.3, 0.0, 24.0, 2.0) == 0.0)
+end
+
+test "a step moves a level by its step and stops at the ends"
+  assert(stepped(16.0, 0.0, 24.0, 2.0, 1) == 18.0)
+  assert(stepped(16.0, 0.0, 24.0, 2.0, -1) == 14.0)
+  assert(stepped(24.0, 0.0, 24.0, 2.0, 1) == 24.0)
+  assert(stepped(0.0, 0.0, 24.0, 2.0, -1) == 0.0)
+end
+
+test "the fraction of a level is 0 at its low end and 1 at its high end"
+  assert(fraction(10.0, 10.0, 18.0) == 0.0)
+  assert(fraction(18.0, 10.0, 18.0) == 1.0)
+end
+
+--- The value of a choice as the row shows it: its name, or its `none` when it has none chosen.
+fn choice_text(options: [{name: string, note: string}], chosen: int, none: string): string
+  if chosen < 0 or chosen >= len(options) then none else options[chosen].name end
+end
+
+--- A switch: a small pill with a knob that glides; on is the accent.
+component SwitchView({id, on, set})
+  Box {
+    id = id, width = theme.sizes.switch_w, height = theme.sizes.switch_h, radius = theme.sizes.switch_radius,
+    paint = [Fill(if on then theme.colors.accent else theme.colors.idle end)] ~ theme.motions.colour,
+    Box {
+      place = MiddleLeft,
+      translate_x = (if on then theme.sizes.switch_w - theme.sizes.switch_knob - theme.sizes.switch_inset else theme.sizes.switch_inset end) ~ theme.motions.knob,
+      width = theme.sizes.switch_knob, height = theme.sizes.switch_knob, radius = theme.sizes.switch_radius,
+      paint = [Fill(theme.colors.text)] ~ theme.motions.colour,
+    },
+  }
+end
+
+--- The value of a choice at the right of its row, with a small chevron: no box at rest, a raised pill when the pointer is on it
+--- or the list is open. The chevron points down while the list is shut and up while it is open.
+component ValueView({text, open})
+  Row {
+    height = theme.sizes.pill, align = Center, gap = theme.sizes.key_inner,
+    padding_x = theme.sizes.pill_pad, radius = theme.sizes.pill_radius, margin_right = -theme.sizes.pill_pad,
+    paint = if open then [Fill(theme.colors.raised)] else [] end ~ theme.motions.colour,
+    hover = { paint = [Fill(theme.colors.raised)] },
+    Text { text = text, color = theme.colors.text },
+    Text { text = if open then "▴" else "▾" end, color = theme.colors.dim, size = theme.sizes.note_size },
+  }
+end
+
+--- A press: a small pill with its words.
+component PressView({words, run})
+  Box {
+    height = theme.sizes.pill, align = Center, justify = Center, padding_x = theme.sizes.pill_pad,
+    radius = theme.sizes.pill_radius, paint = [Fill(theme.colors.raised)] ~ theme.motions.colour,
+    on_click = run,
+    hover = { paint = [Fill(theme.colors.accent)] },
+    Text { text = words, color = theme.colors.text },
+  }
+end
+
+--- A level: a slider of the fraction of the value (its keys are the window's), and its value in words in a column of its own.
+--- The payloads of a control, read by the views. A match on the control itself would build a new element at each change of its
+--- value, so the views match `kind_of` (no payload) and read the rest from these, which fall back to an empty control.
+pub fn kind_of(c: Control): string
+  match c
+    Switch(_) => "switch"
+    Choice(_) => "choice"
+    Level(_) => "level"
+    Press(_) => "press"
+    Words(_) => "words"
+    Colors(_) => "colors"
+  end
+end
+
+pub fn switch_in(c: Control): {on: bool, set: fn(bool) -> ()}
+  match c
+    Switch(sw) => sw
+    _ => {on = false, set = fn(b: bool) end}
+  end
+end
+
+pub fn choice_in(c: Control): {options: [{name: string, note: string}], chosen: int, pick: fn(int) -> (), none: string}
+  match c
+    Choice(ch) => ch
+    _ => {options = [], chosen = -1, pick = fn(i: int) end, none = ""}
+  end
+end
+
+pub fn level_in(c: Control): {value: float, low: float, high: float, by: float, words: string, set: fn(float) -> ()}
+  match c
+    Level(lv) => lv
+    _ => {value = 0.0, low = 0.0, high = 1.0, by = 1.0, words = "", set = fn(f: float) end}
+  end
+end
+
+pub fn press_in(c: Control): {words: string, run: fn() -> ()}
+  match c
+    Press(p) => p
+    _ => {words = "", run = fn() end}
+  end
+end
+
+pub fn words_in(c: Control): string
+  match c
+    Words(text) => text
+    _ => ""
+  end
+end
+
+pub fn colors_in(c: Control): {colors: [Color], chosen: int, pick: fn(int) -> ()}
+  match c
+    Colors(co) => co
+    _ => {colors = [], chosen = -1, pick = fn(i: int) end}
+  end
+end
+
+component LevelView({id, c, current})
+  derived lv = level_in(c)
+  Row {
+    gap = theme.sizes.row_gap, align = Center,
+    parts.Slider {
+      id = id, value = fraction(lv.value, lv.low, lv.high), current = current, managed = true, width = theme.sizes.settings_slider_w,
+      on_change = fn(f) lv.set(level_of(f, lv.low, lv.high, lv.by)) end,
+    },
+    Row {
+      width = theme.sizes.level_words, justify = End,
+      Text { id = "{id}-words", text = lv.words, color = theme.colors.text, shrink = 0 },
+    },
+  }
+end
+
+--- A choice: a dropdown whose trigger is its value. The list of the row is open while `opened` names this setting.
+component ChoiceView({s, c})
+  derived ch = choice_in(c)
+  parts.Dropdown {
+    id = "{s.id}-choice", entries = ch.options, chosen = ch.chosen, open = opened == s.id, width = theme.sizes.level_words,
+    trigger = ValueView { text = choice_text(ch.options, ch.chosen, ch.none), open = opened == s.id },
+    on_open = fn() opened = s.id end,
+    on_close = fn() opened = "" end,
+    on_pick = fn(i) do opened = "" ch.pick(i) end end,
+  }
+end
+
+--- One control of the row of setting `s`; `current` gives a slider the focus ring.
+component ControlView({s, c, current})
+  match kind_of(c)
+    "switch" => SwitchView { id = "{s.id}-switch", on = switch_in(c).on, set = switch_in(c).set }
+    "choice" => ChoiceView { s = s, c = c }
+    "level" => LevelView { id = "{s.id}-level", c = c, current = current }
+    "press" => PressView { words = press_in(c).words, run = press_in(c).run }
+    "words" => Text { text = words_in(c), color = theme.colors.dim }
+    "colors" => parts.Swatches { id = "{s.id}-colors", colors = colors_in(c).colors, chosen = colors_in(c).chosen, on_pick = colors_in(c).pick }
+    _ => Box {}
+  end
+end
+
+--- A row of a setting, the `n`th of the page: the dot of the user's value at the far left, the label and the dim note, and its controls at the right
+--- edge, so that the right edges of all rows line up. A click on the row does what `activate` does. `current` gives the focus
+--- ring to a slider on the row.
+pub component SettingRow({s, n, current})
+  Row {
+    id = "settings-rows-{n}", in_view = current,
+    height = theme.sizes.row, align = Center, gap = theme.sizes.row_gap, padding_x = theme.sizes.row_pad,
+    radius = theme.sizes.row_radius,
+    on_click = fn() press_row(s) end,
+    Box {
+      width = theme.sizes.dot, height = theme.sizes.dot, radius = theme.sizes.dot_radius,
+      paint = [Fill(if s.changed then theme.colors.accent else theme.solid end)] ~ theme.motions.colour,
+    },
+    Text { id = "{s.id}-name", text = s.label, color = theme.colors.text, grow = 1, shrink = 0 },
+    if s.note != "" then
+      Text { id = "{s.id}-note", text = s.note, size = theme.sizes.note_size, color = theme.colors.dim, shrink = 0 }
+    end,
+    for (i, c) in array.enumerate(s.controls) key i do
+      ControlView { s = s, c = c, current = current },
+    end,
+  }
+end
+
+--- What a click on a row, or Enter on it, does: a switch turns, a choice opens its list (or shuts it), a press runs, and a row
+--- whose first control is none of these runs its `press`. Words and levels do nothing there.
+pub fn press_row(s: Setting)
+  match array.first(s.controls)
+    Some(Switch(sw)) => sw.set(not sw.on)
+    Some(Choice(_)) => do opened = if opened == s.id then "" else s.id end end
+    Some(Press(p)) => p.run()
+    _ => s.press()
+  end
+end
+
+--- Left (`by` -1) and Right (1) on a setting: a switch goes off or on, a level moves by its step, and a colour row with a
+--- chosen colour moves its ring. A choice and the other controls do nothing: a choice is changed from its list.
+pub fn adjust_setting(s: Setting, by: int)
+  match array.first(s.controls)
+    Some(Switch(sw)) => sw.set(by > 0)
+    Some(Level(lv)) => lv.set(stepped(lv.value, lv.low, lv.high, lv.by, by))
+    Some(Colors(co)) => if co.chosen >= 0 then co.pick(math.clamp(co.chosen + by, 0, len(co.colors) - 1)) else () end
+    _ => ()
+  end
+end

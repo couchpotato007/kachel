@@ -2,7 +2,8 @@
 --- sets the look, with a live sample; `about` shows the version and the keys. The values are kept by `kachel/settings` in
 --- one file for the whole shell (`kachel/settings.json`, one record for each page), and a defaults file lies below it: what
 --- the user has not set comes from there, then from the built-in values. This file has the state, the pages table, the
---- search, the keys and the calls; a page is a file of this package (`look.kl`, `about.kl`).
+--- search, the keys and the calls; a page is a file of this package, which says its sections and their controls
+--- (`controls.kl` is the model of them). Each page owns its settings: nothing here steps or resets a setting by its id.
 
 import "kachel/calls"
 import "arrange"
@@ -13,6 +14,7 @@ import "std/array"
 import "std/fs"
 import "std/fuzzy"
 import "std/math"
+import "std/option"
 import "std/str"
 import "idle"
 import "look"
@@ -23,6 +25,11 @@ import "themes"
 import "wallpaper"
 
 --- The settings of the shell in one file: one record for each page.
+--- The x of the labels of the rows, counted from the row: its padding, the dot of a changed setting and the gap.
+fn label_inset(): Length
+  parts.label_inset()
+end
+
 pub type Kept = {look: look.Own}
 
 --- Nothing set: every value is the one below.
@@ -45,31 +52,40 @@ pub derived below_now: Kept = store.current(below_plan)
 --- The values of the look in use.
 pub derived look_now: look.Settings = look.resolve(own_now.look, below_now.look)
 
---- The part of the window that has the keys when no search is open: the pages on the left, or the settings of the page.
+--- The part of the window that has the keys when no search is open: the pages on the left, the settings of the page, or the
+--- grid of the wallpapers.
 pub enum Pane
   Pages
   Content
   Grid
 end
 
---- A setting: `id` names it, `label` is its name, `words` are more words to find it by, `note` is its value in words, and
---- `changed` says whether the user has set it (the accent dot). `dots` are colors that show after the label, as a row of dots.
-pub type Setting = {id: string, label: string, words: string, note: string, changed: bool, dots: [Color]}
-
---- A page: its `name` (what `kachel call settings open NAME` takes), its `title`, its settings, and what it shows under them.
-pub type Page = {name: string, title: string, settings: [Setting], below: fn() -> Element, own_rows: bool}
+--- A page: its `name` (what `kachel call settings open NAME` takes), its `title`, its sections, and what it shows under them.
+--- `own_rows` says that the page draws its rows itself (in `below`), so the window draws none of them.
+pub type Page = {name: string, title: string, sections: [Section], below: fn() -> Element, own_rows: bool}
 
 --- A setting of any page, as a search finds it: the page it is on, and the texts of the setting.
 pub type Hit = {page: string, title: string, id: string, label: string, words: string}
 
---- The pages, in the order of the list on the left.
-pub derived pages: [Page] = [look_page, bar_page, themes_page, notifications.rules_page, power_page, network_page, bluetooth_page, sound_page, about_page, wallpaper_page]
+--- The pages, in the order of the list on the left. The list has groups of pages, each group a space apart: `page_groups`
+--- says how many pages each holds, from the top.
+pub derived pages: [Page] = [
+  look_page, themes_page, wallpaper_page, bar_page,
+  network_page, bluetooth_page, sound_page,
+  power_page, rules_page,
+  about_page,
+]
+
+pub let page_groups: [parts.Section] = [{title = "", count = 4}, {title = "", count = 3}, {title = "", count = 2}, {title = "", count = 1}]
 
 --- Whether the window is open, and the page it shows; the focused setting of the page, and the pane that has the keys.
 pub state open = false
 pub state page = "look"
 pub state focus = 0
 pub state pane: Pane = Pages
+
+--- The id of the setting whose choice list is open: one at a time, "" for none.
+pub state opened = ""
 
 --- The search: whether it is open, its text, and the chosen result.
 pub state searching = false
@@ -78,9 +94,6 @@ pub state hit = 0
 
 --- Whether `?` shows the keys in place of the page.
 pub state help = false
-
---- The preset that the look was last set to, for the word "changed from".
-pub state preset = "soft"
 
 --- Whether the user has been asked about a broken settings file, so the question is not asked again for the same break.
 pub state asked = false
@@ -95,9 +108,22 @@ end
 --- The page that the window shows.
 pub derived current_page: Page = pages[index_of_page(page)]
 
+--- The settings of a page, in the order of its sections.
+pub fn settings_of(p: Page): [Setting]
+  array.fold(p.sections, [], fn(acc, s) array.concat(acc, s.settings) end)
+end
+
+--- The sections of a page as the rows of the window count them: a title and the number of its settings.
+pub fn counts_of(p: Page): [parts.Section]
+  array.map(p.sections, fn(s) {title = s.title, count = len(s.settings)} end)
+end
+
+--- The settings of the page that the window shows, in the order the cursor moves over them.
+pub derived page_rows: [Setting] = settings_of(current_page)
+
 fn all_hits(): [Hit]
   array.fold(pages, [], fn(acc, p)
-    array.concat(acc, array.map(p.settings, fn(s)
+    array.concat(acc, array.map(settings_of(p), fn(s)
       {page = p.name, title = p.title, id = s.id, label = s.label, words = s.words}
     end))
   end)
@@ -108,21 +134,28 @@ pub derived hits: [Hit] = all_hits()
 --- The settings that match the search, best first.
 pub derived found = fuzzy.search(hits, query, fn(h)[h.label, h.words, h.title] end)
 
---- Opens the window on the page `name`, or moves it there. An unknown name is an error that names the pages.
+--- Opens the window on the page `name`, or moves it there, with the search, the keys and the choice lists shut. An unknown name
+--- is an error that names the pages.
 pub fn open_page(name: string): Result[(), string]
   match array.find(pages, fn(p) p.name == name end)
     Some(_) => do
-      page = name
-      focus = 0
-      pane = Pages
-      searching = false
-      query = ""
-      help = false
+      show(name)
       open = true
       Ok(())
     end
     None => Err("no settings page {name}; the pages are {page_names()}")
   end
+end
+
+--- Shows the page `name` from its top, with the pages' keys, and nothing else open: what a click on a page does as well.
+fn show(name: string)
+  page = name
+  focus = 0
+  pane = Pages
+  searching = false
+  query = ""
+  help = false
+  opened = ""
 end
 
 fn page_names(): string
@@ -135,6 +168,7 @@ pub fn close()
   searching = false
   query = ""
   help = false
+  opened = ""
 end
 
 --- Opens the window, or closes it when it is open.
@@ -172,134 +206,45 @@ pub fn start()
   offer_calls()
 end
 
---- Writes the look of `next`, keeping only what differs from the defaults file. A refusal stays at the foot of the window.
-fn save(next: look.Settings)
-  match store.change(own_plan, {look = look.keep(next, below_now.look)})
+--- Writes the look of `next`, keeping only what differs from the defaults file. A refusal is kept for the page to show.
+pub fn save(next: look.Settings)
+  save_own({look = look.keep(next, below_now.look)})
+end
+
+--- Writes the values the user keeps as they are, with the last one a page changed. A refusal stays at the foot of the window.
+pub fn save_own(next: Kept)
+  match store.change(own_plan, next)
     Ok(_) => ()
     Err(_) => ()
   end
 end
 
---- Takes the user's value of a setting away, so that the value below shows again.
-fn reset(id: string)
-  idle.reset(id)
-  let o = own_now.look
-  let next = match id
-    "look.floating" => {o with floating = None}
-    "look.corners" => {o with corners = None}
-    "look.density" => {o with density = None}
-    "look.transparency" => {o with transparency = None}
-    "look.font" => {o with font = None}
-    "look.font_size" => {o with font_size = None}
-    "look.glow" => {o with glow = None}
-    "look.crt" => {o with crt = None}
-    "look.drawn" => {o with drawn = None}
-    "look.motion" => {o with motion = None}
-    _ => o
+--- The user's look as it is kept, with the value of `f` taken from it: the setting's reset.
+pub fn take_own(f: fn(look.Own) -> look.Own)
+  save_own({look = f(own_now.look)})
+end
+
+--- The setting that the focus is on, or None.
+pub fn focused_setting(): Option[Setting]
+  array.get(page_rows, focus)
+end
+
+--- The id of the focused setting, "" when there is none.
+pub fn focused_id(): string
+  match focused_setting()
+    Some(s) => s.id
+    None => ""
   end
-  match store.change(own_plan, {look = next})
-    Ok(_) => ()
-    Err(_) => ()
-  end
-end
-
---- The font `by` places after `f` in the list; it stays at the ends.
-fn font_step(f: string, by: int): string
-  theme.fonts[math.clamp(option_or(array.index_of(theme.fonts, f), 0) + by, 0, len(theme.fonts) - 1)]
-end
-
-fn motion_step(m: string, by: int): string
-  let i = option_or(array.index_of(look.motions, m), 0)
-  look.motions[math.clamp(i + by, 0, len(look.motions) - 1)]
-end
-
-fn density_step(d: string, by: int): string
-  let i = option_or(array.index_of(look.densities, d), 1)
-  look.densities[math.clamp(i + by, 0, len(look.densities) - 1)]
-end
-
-fn option_or(o: Option[int], d: int): int
-  match o
-    Some(i) => i
-    None => d
-  end
-end
-
---- The preset of `name`, set on the look.
-fn apply_preset(name: string)
-  match array.find(look.presets, fn(p) p.name == name end)
-    Some(p) => do
-      preset = name
-      save(p.s)
-    end
-    None => ()
-  end
-end
-
---- The note of the preset row: the name of the preset whose values the look has, else "changed from" the last one chosen.
-pub fn preset_note(): string
-  match array.find(look.presets, fn(p) p.s == look_now end)
-    Some(p) => p.name
-    None => "changed from {preset}"
-  end
-end
-
---- Moves the value of the setting `id` by `by` steps: a switch turns, a number moves by its step, a choice moves to its
---- neighbour, and the preset row goes to the next or the previous preset.
-fn step(id: string, by: int)
-  let s = look_now
-  match id
-    "look.floating" => save({s with floating = not s.floating})
-    "look.corners" => save({s with corners = math.clamp(s.corners + 2 * by, look.corners_min, look.corners_max)})
-    "look.density" => save({s with density = density_step(s.density, by)})
-    "look.transparency" => save({s with transparency = math.clamp(s.transparency + 5 * by, 0, look.transparency_max)})
-    "look.font" => save({s with font = font_step(s.font, by)})
-    "look.font_size" => save({s with font_size = math.clamp(s.font_size + by, look.font_size_min, look.font_size_max)})
-    "look.glow" => save({s with glow = math.clamp(s.glow + 10 * by, 0, look.glow_max)})
-    "look.crt" => save({s with crt = not s.crt})
-    "look.drawn" => save({s with drawn = not s.drawn})
-    "look.motion" => save({s with motion = motion_step(s.motion, by)})
-    "look.preset" => apply_preset(look.presets[math.clamp(index_of_preset() + by, 0, len(look.presets) - 1)].name)
-    "bar.position" => step_row(id, by)
-    "bar.hide" => step_row(id, by)
-    _ => do
-      idle.step(id, by)
-      if str.starts_with(id, "wallpaper.") then wallpaper.step(id, by) else if str.starts_with(id, "notifications.") then notifications.step_rule(id, by) else if str.starts_with(id, "bluetooth.") then bluetooth.step(id, by) else themes_step(id, by) end end end
-    end
-  end
-end
-
---- The place of the preset whose values the look has, else of the last one chosen.
-fn index_of_preset(): int
-  match array.index_of(array.map(look.presets, fn(p) p.s == look_now end), true)
-    Some(i) => i
-    None => option_or(array.index_of(array.map(look.presets, fn(p) p.name end), preset), 0)
-  end
-end
-
-fn focused_id(): string
-  let settings = current_page.settings
-  if focus < len(settings) then settings[focus].id else "" end
-end
-
-fn step_focus(by: int)
-  step(focused_id(), by)
-end
-
---- The setting `id` of a page, as its index in the list of the page.
-fn setting_index(p: Page, id: string): int
-  option_or(array.index_of(array.map(p.settings, fn(s) s.id end), id), 0)
 end
 
 fn move_page(by: int): bool
   let i = math.clamp(index_of_page(page) + by, 0, len(pages) - 1)
-  page = pages[i].name
-  focus = 0
+  show(pages[i].name)
   true
 end
 
 fn move_focus(by: int): bool
-  let n = len(current_page.settings)
+  let n = len(page_rows)
   if n > 0 then
     focus = parts.step(focus, n, by)
   end
@@ -323,16 +268,24 @@ fn go_hit(i: int): bool
       pane = Content
       searching = false
       query = ""
+      help = false
+      opened = ""
       true
     end
     None => false
   end
 end
 
+--- The place of the setting `id` among the settings of a page.
+fn setting_index(p: Page, id: string): int
+  option.unwrap_or(array.index_of(array.map(settings_of(p), fn(s) s.id end), id), 0)
+end
+
 fn start_search(): bool
   searching = true
   query = ""
   hit = 0
+  opened = ""
   true
 end
 
@@ -347,33 +300,21 @@ fn type_query(t: string)
   hit = 0
 end
 
+--- `r` takes the user's value of the focused setting away.
 fn reset_focus(): bool
-  let id = focused_id()
-  if page == "bar" then arrange.reset()
-  else if str.starts_with(id, "theme.") then themes_reset(id) else reset(id) end end
-  wallpaper.reset(focused_id())
+  match focused_setting()
+    Some(s) => s.reset()
+    None => ()
+  end
   true
 end
 
---- The rows of the theme page change the theme: their steps and resets are those of `themes`, which keeps a write that failed.
-fn themes_step(id: string, by: int)
-  match themes.step(id, by)
-    Ok(_) => ()
-    Err(_) => ()
-  end
-end
-
-fn themes_pick(id: string, j: int)
-  match themes.pick(id, j)
-    Ok(_) => ()
-    Err(_) => ()
-  end
-end
-
-fn themes_reset(id: string)
-  match themes.reset_row(id)
-    Ok(_) => ()
-    Err(_) => ()
+--- Left and Right on the focused setting: a switch goes off or on, a level moves by its step, a colour row moves its ring.
+--- A choice does nothing: its list is opened with Enter or a click.
+fn adjust(by: int): bool
+  match focused_setting()
+    Some(s) => do adjust_setting(s, by) true end
+    None => false
   end
 end
 
@@ -395,12 +336,20 @@ fn page_key(name: string, text: string): bool
         parts.Next => if pane == Pages then move_page(1) else move_focus(1) end
         parts.First => if pane == Pages then move_page(-100) else move_focus(-100) end
         parts.Last => if pane == Pages then move_page(100) else move_focus(100) end
-        parts.Before => if pane == Content then do step_focus(-1) true end else false end
-        parts.After => if pane == Content then do step_focus(1) true end else do pane = Content true end end
-        parts.Choose => if pane == Content then choose_row() else do pane = Content true end end
+        parts.Before => if pane == Content then adjust(-1) else false end
+        parts.After => if pane == Content then adjust(1) else do pane = Content true end end
+        parts.Choose => if pane == Content then press_focused() else do pane = Content true end end
         _ => false
       end
     end
+  end
+end
+
+--- Enter on the focused setting: what its row does (a switch turns, a choice opens its list, a press runs).
+fn press_focused(): bool
+  match focused_setting()
+    Some(s) => do press_row(s) true end
+    None => true
   end
 end
 
@@ -417,16 +366,6 @@ fn search_key(name: string, text: string): bool
   end
 end
 
---- Enter on a row steps it; on the row of the picture it opens the grid of the wallpaper page, which takes the keys then.
-fn choose_row(): bool
-  if focused_id() == "wallpaper.picture" then
-    do pane = Grid end
-  else
-    step_focus(1)
-  end
-  true
-end
-
 --- The keys of the grid of the wallpaper page: the package moves its cursor and chooses; Escape goes back to the rows.
 fn grid_pane(name: string, text: string): bool
   if wallpaper.grid_key(name, text, wallpaper.shown) then
@@ -439,7 +378,8 @@ fn grid_pane(name: string, text: string): bool
   end
 end
 
---- The key of the window: a key with Ctrl, Alt or Super is not the window's.
+--- The key of the window: a key with Ctrl, Alt or Super is not the window's. The pages that have keys of their own (the bar,
+--- the sound, the network) take theirs first.
 fn press_key(k: {name: string, text: string, ctrl: bool, alt: bool, shift: bool, super: bool}): bool
   if k.ctrl or k.alt or k.super then
     false
@@ -513,38 +453,35 @@ component Search()
   end
 end
 
---- The pages, as a list with the cursor on the page that shows.
+--- The pages, in their groups, with the cursor on the page that shows. A click shows the page, whatever else is open.
 component PageList()
-  parts.List {
-    id = "settings-pages", items = page_items, chosen = index_of_page(page), focus = index_of_page(page),
-    on_choose = fn(i) do page = pages[i].name focus = 0 pane = Pages end end,
-    managed = true, width = theme.sizes.settings_list,
+  Column {
+    id = "settings-pages-column", width = theme.sizes.settings_list, align = Stretch,
+    parts.Sections {
+      id = "settings-pages", sections = page_groups, focus = index_of_page(page),
+      row = fn(k) parts.RowItem {
+        id = "settings-pages-{k}", name = pages[k].title, note = changed_note(pages[k]),
+        chosen = k == index_of_page(page), focusable = false, on_click = fn() show(pages[k].name) end,
+      } end,
+    },
   }
 end
 
---- The names of the pages, with the number of their settings the user has changed.
-derived page_items = array.map(pages, fn(p) {name = p.title, note = changed_note(p)} end)
-
+--- The number of the settings of a page the user has changed, in words.
 fn changed_note(p: Page): string
-  let n = len(array.filter(p.settings, fn(s) s.changed end))
+  let n = len(array.filter(settings_of(p), fn(s) s.changed end))
   if n == 0 then "" else "{n} set" end
 end
 
---- The settings of the page, as the rows of a list; the focused one has the cursor, the changed ones the accent dot.
+--- The settings of the page, as sections with their controls; the focused one has the cursor. A page that draws its rows
+--- itself has none here.
 component Rows()
-  if current_page.own_rows or len(current_page.settings) == 0 then
+  if current_page.own_rows or len(page_rows) == 0 then
     Column {}
   else
-    parts.List {
-      id = "settings-rows",
-      items = array.map(current_page.settings, fn(s) {name = s.label, note = s.note} end),
-      chosen = -1, focus = focus, marked = array.map(current_page.settings, fn(s) s.changed end),
-      dots_of = fn(i) current_page.settings[i].dots end,
-      dot_chosen_of = fn(i) themes.dot_chosen(current_page.settings[i].id) end,
-      dot_pick = fn(i, j) themes_pick(current_page.settings[i].id, j) end,
-      note_width = theme.sizes.settings_note,
-      on_choose = fn(i) do focus = i step_focus(1) end end,
-      managed = true,
+    parts.Sections {
+      id = "settings-rows", sections = counts_of(current_page), focus = focus, inset = label_inset(),
+      row = fn(k) SettingRow { s = page_rows[k], n = k, current = k == focus } end,
     }
   end
 end
@@ -554,17 +491,20 @@ component Results()
   if len(found) == 0 then
     Text { id = "settings-none", text = "no setting matches", color = theme.colors.dim }
   else
-    parts.List {
-      id = "settings-results",
-      items = array.map(found, fn(m) {name = m.item.label, note = m.item.title} end),
-      chosen = -1, focus = hit,
-      on_choose = fn(i) discard(go_hit(i)) end,
-      managed = true,
+    Column {
+      width = theme.sizes.settings_pane, align = Stretch,
+      parts.List {
+        id = "settings-results",
+        items = array.map(found, fn(m) {name = m.item.label, note = m.item.title} end),
+        chosen = -1, focus = hit,
+        on_choose = fn(i) discard(go_hit(i)) end,
+        managed = true, width = theme.sizes.settings_pane,
+      },
     }
   end
 end
 
---- The right side: the results of a search, or the page with its settings and what is under them.
+--- The right side: the results of a search, the keys, or the page with its settings and what is under them.
 component Right()
   Scroll {
     id = "settings-page", grow = 1, shrink = 1, min_height = 0px, min_width = 0px, bar_width = 4px, padding_right = theme.sizes.settings_gutter,
@@ -587,7 +527,7 @@ component Right()
               gap = theme.sizes.frame_gap,
               align = Stretch,
               align_self = Stretch,
-              Text { id = "settings-title", text = p.title, color = theme.colors.accent, weight = theme.title_weight },
+              Text { id = "settings-title", text = p.title, color = theme.colors.accent, weight = theme.title_weight, margin_left = label_inset() },
               Rows {},
               p.below(),
             }
@@ -598,7 +538,7 @@ component Right()
   }
 end
 
---- The window's content: the search and the pages on the left, the page on the right, and the line of the keys below.
+--- The window's content: the search and the pages on the left, the page on the right, and the line of the problems below.
 component Body()
   Column {
     gap = theme.sizes.frame_gap,

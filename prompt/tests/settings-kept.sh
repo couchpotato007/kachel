@@ -10,11 +10,12 @@ settings_start
 settings_call settings open look >/dev/null 2>&1
 insp wait >/dev/null
 W=$(settings_window)
-insp click surface="$W" node=#settings-rows-1 >/dev/null
-insp wait >/dev/null
-insp click surface="$W" node=#settings-rows-1 >/dev/null
-insp wait >/dev/null
-expect_text "two clicks on the corners raise them to 20" "$W" "20 px"
+insp key surface="$W" key=Return >/dev/null; insp wait >/dev/null
+insp key surface="$W" key=Down >/dev/null; insp wait >/dev/null
+insp key surface="$W" key=Down >/dev/null; insp wait >/dev/null
+insp key surface="$W" key=Right >/dev/null; insp wait >/dev/null
+insp key surface="$W" key=Right >/dev/null; insp wait >/dev/null
+expect_text "two steps on the corners raise them to 20" "$W" "20 px"
 expect_eq "the file holds the corners and nothing else" "$(grep -c '"floating"' "$FILE_DIR/settings.json")" "0"
 stop_shell
 

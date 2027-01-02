@@ -88,6 +88,7 @@ expect_text "the unit's shell shows the corners of the defaults file" "$W" "12 p
 
 insp key surface="$W" key=Return >/dev/null; insp wait >/dev/null
 insp key surface="$W" key=Down >/dev/null; insp wait >/dev/null
+insp key surface="$W" key=Down >/dev/null; insp wait >/dev/null
 insp key surface="$W" key=Right >/dev/null; insp wait >/dev/null
 expect_text "the user sets the corners to 14" "$W" "14 px"
 expect_eq "the user's change goes to the user's file" "$(jq -c . "$XDG_CONFIG_HOME/kachel/settings.json" | jq -c '.look.corners')" "14"

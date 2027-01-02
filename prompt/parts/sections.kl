@@ -1,0 +1,101 @@
+--- Rows in sections: one cursor pill that glides over the rows of all sections, a dim small heading over each section that has
+--- a title, and `section_gap` between the sections. The rows are fixed high (`theme.sizes.row`), so the cursor knows where
+--- each row stands: `layout` says it, as a test beside it. The settings pages and the list of the pages use it.
+
+import "std/array"
+import "theme"
+
+--- A section: its title ("" for none) and the number of its rows.
+pub type Section = {title: string, count: int}
+
+--- Where the rows of the sections stand, from the top, and the height of all of them: the row `k` of the list, counted over the
+--- sections, is at `tops[k]`. A section after the first starts `gap` lower; a titled one has its heading of `heading` first.
+pub fn layout(sections: [Section], row: float, gap: float, heading: float): {tops: [float], height: float}
+  var tops: [float] = []
+  var y = 0.0
+  for si in range(0, len(sections)) do
+    if si > 0 then
+      y = y + gap
+    end
+    if sections[si].title != "" then
+      y = y + heading
+    end
+    for r in range(0, sections[si].count) do
+      tops = append(tops, y)
+      y = y + row
+    end
+  end
+  {tops = tops, height = y}
+end
+
+--- The rows of the sections as they are drawn: a cursor pill that glides to the row `focus` (-1 for none), then each section
+--- with its heading and its rows. `row(k)` draws the row `k`, counted over the sections, and `in_view` brings the focused row into
+--- view of a `Scroll` above it. `id` names the list for `find`; its cursor is `{id}-cursor`.
+pub component Sections({id, sections, focus, row, inset = 0px})
+  derived geo = layout(sections, float(theme.sizes.row), float(theme.sizes.section_gap), float(theme.sizes.heading_h))
+  Column {
+    id = id,
+    align = Stretch,
+    align_self = Stretch,
+    Box {
+      id = "{id}-cursor",
+      height = px(float(theme.sizes.row) - 2.0 * float(theme.sizes.cursor_inset)),
+      radius = theme.sizes.row_radius,
+      translate_y = px(cursor_top(geo.tops, focus) + float(theme.sizes.cursor_inset)) ~ theme.motions.cursor,
+      opacity = if focus < 0 then 0.0 else 1.0 end ~ theme.motions.colour,
+      paint = [glow(), Fill(theme.colors.raised)] ~ theme.motions.colour,
+    },
+    Column {
+      align = Stretch,
+      margin_top = px(-(float(theme.sizes.row) - 2.0 * float(theme.sizes.cursor_inset))),
+      gap = theme.sizes.section_gap,
+      for (si, sec) in array.enumerate(sections) key si do
+        Column {
+          align = Stretch,
+          if sec.title != "" then
+            Text {
+              id = "{id}-heading-{si}", text = sec.title, color = theme.colors.dim, size = theme.sizes.note_size,
+              height = theme.sizes.heading_h, align_self = Start, margin_left = inset,
+            }
+          end,
+          for k in range(first_of(sections, si), first_of(sections, si) + sec.count) key k do
+            row(k)
+          end,
+        },
+      end,
+    },
+  }
+end
+
+--- The place of the first row of section `si`, counted over the sections.
+fn first_of(sections: [Section], si: int): int
+  array.fold(array.take(sections, si), 0, fn(acc, s) acc + s.count end)
+end
+
+--- The top of the cursor for `focus`, or 0 when there is none.
+fn cursor_top(tops: [float], focus: int): float
+  if focus < 0 or focus >= len(tops) then 0.0 else tops[focus] end
+end
+
+test "the rows stand one under the other, a heading and a gap between the sections"
+  let l = layout([{title = "", count = 2}, {title = "theme", count = 2}], 32.0, 20.0, 22.0)
+  assert(l.tops == [0.0, 32.0, 106.0, 138.0])
+  assert(l.height == 170.0)
+end
+
+test "a section with no title has no heading, and an empty list has no height"
+  let l = layout([{title = "look", count = 1}], 32.0, 20.0, 22.0)
+  assert(l.tops == [22.0])
+  assert(l.height == 54.0)
+  assert(layout([], 32.0, 20.0, 22.0) == {tops = [], height = 0.0})
+end
+
+test "the cursor of no row stands at the top"
+  assert(cursor_top([0.0, 32.0], -1) == 0.0)
+  assert(cursor_top([0.0, 32.0], 1) == 32.0)
+end
+
+--- The x of the labels of the settings rows, counted from the row's left edge: its padding, the dot of a changed setting, and the gap.
+pub fn label_inset(): Length
+  theme.sizes.row_pad + theme.sizes.dot + theme.sizes.row_gap
+end
