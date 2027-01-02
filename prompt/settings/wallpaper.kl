@@ -1,0 +1,27 @@
+--- The wallpaper page: the fit, the monitor that a choice is for (all of them, or one), and the picture of it. Under the rows
+--- are the folder of the pictures and their grid of previews, which the package `wallpaper` draws. The values are kept by
+--- `wallpaper`, in its own file, and the keys of the rows reach it through `settings.kl`.
+
+import "wallpaper"
+
+--- The wallpaper page. Its rows say the values in words; `r` takes the choice of the monitor away.
+pub derived wallpaper_page: Page = {
+  name = "wallpaper",
+  title = "wallpaper",
+  settings = [
+    {
+      id = "wallpaper.fit", label = "fit", words = "fill fit cover contain size picture",
+      note = wallpaper.now.fit, changed = wallpaper.now.fit != wallpaper.kept_empty.fit, dots = [],
+    },
+    {
+      id = "wallpaper.scope", label = "monitors", words = "monitor show on display output all for",
+      note = wallpaper.scope_name(wallpaper.scope), changed = false, dots = [],
+    },
+    {
+      id = "wallpaper.picture", label = "picture", words = "image background file choice wallpaper",
+      note = wallpaper.picture_note(wallpaper.scope),
+      changed = wallpaper.own_of(wallpaper.now.picks, wallpaper.now.all, wallpaper.scope) != "", dots = [],
+    },
+  ],
+  below = fn() wallpaper.Picker {} end,
+}

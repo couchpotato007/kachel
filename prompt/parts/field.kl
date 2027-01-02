@@ -4,10 +4,10 @@
 import "theme"
 
 --- `id` names the field for `find`; `text` is what it shows, `placeholder` what it shows while it is empty, and `prompt`
---- the sign in front of it. `on_change(t)` is told each edit, and `on_submit(t)` the text when Return is pressed. `width`
+--- the sign in front of it. `on_change(t)` is told each edit, and `on_submit(t)` the text when Return is pressed (nothing when it is not given). `width`
 --- is the field's width, `secret` hides the text as dots (`TextField`), `prompt_opacity` fades the prompt, and `shift`
 --- moves the whole field sideways (a shake is a change of it).
-pub component Field({id, text, placeholder = "", prompt = "❯", on_change, on_submit, autofocus = false,
+pub component Field({id, text, placeholder = "", prompt = "❯", on_change, on_submit = fn(t) end, autofocus = false,
   width = theme.sizes.field_width, secret = false, prompt_opacity = 1.0, shift = 0px})
   Row {
     id = "{id}-pill",

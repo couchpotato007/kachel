@@ -44,6 +44,7 @@ pub type Sizes = {
   settings_side: Length, settings_list: Length, settings_text: Length, settings_sample: Length,
   settings_gutter: Length, dialog_text: Length,
   swatch: Length, swatch_target: Length, swatch_radius: Length, settings_pane: Length, settings_note: Length,
+  preview_w: Length, preview_h: Length, preview_gap: Length,
 }
 
 --- How things move: a spring for the cursor, the marks and the knob, a curve for the colors, and the panels and the
@@ -54,7 +55,7 @@ pub type Motions = {
   panel_fade: Motion, line_step: Duration,
   float_in: Motion, float_fade: Motion, float_out: Motion,
   osd_fade: Motion, osd_scale: Motion, osd_out: Motion, osd_value: Motion,
-  breath: Motion, shake: Motion, lock_leave: Motion,
+  breath: Motion, shake: Motion, lock_leave: Motion, wallpaper_fade: Motion,
 }
 
 --- The whole look: what the user can replace.
@@ -107,6 +108,7 @@ pub let default_look: Look = {
     settings_side = 170px, settings_list = 314px, settings_text = 520px, settings_sample = 200px,
     settings_gutter = 12px, dialog_text = 300px,
     swatch = 8px, swatch_target = 14px, swatch_radius = 4px, settings_pane = 480px, settings_note = 100px,
+    preview_w = 160px, preview_h = 90px, preview_gap = 10px,
   },
   motions = {
     cursor = Spring({duration = 420ms, bounce = 0.25}),
@@ -130,6 +132,7 @@ pub let default_look: Look = {
     breath = Ease(breath_time),
     shake = Spring({duration = shake_step, bounce = 0.2}),
     lock_leave = Ease(linger_time),
+    wallpaper_fade = Ease(wallpaper_fade_time),
   },
   title_weight = 600,
   floating = false,
@@ -200,6 +203,8 @@ pub let osd_scale_from = 0.92
 pub let clipboard_tick = 60s
 --- How many rows the launcher shows at once; the rest scroll.
 pub let launcher_rows = 8
+--- How long a new wallpaper takes to come up over the last one.
+pub let wallpaper_fade_time = 400ms
 
 pub derived colors = look.colors
 pub derived sizes = look.sizes

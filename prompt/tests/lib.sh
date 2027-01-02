@@ -332,3 +332,14 @@ for s in json.load(sys.stdin)["surfaces"].values():
 print(out or "")
 ' "$2"
 }
+
+# image_of SURFACE: the file of the picture that a surface draws first, "" when it draws none.
+image_of() {
+  insp --json tree surface="$1" | grep -oE '"Image":\{"fit":"[A-Za-z]+","slice":[0-9.]+,"state":"[a-z]+","file":"[^"]*"' \
+    | head -1 | sed -E 's/.*"file":"([^"]*)"/\1/'
+}
+
+# state_of SURFACE: the state of the first picture that a surface draws (ready, loading or failed); "" when none.
+state_of() {
+  insp --json tree surface="$1" | grep -oE '"Image":\{[^}]*"state":"[a-z]+"' | head -1 | grep -oE '"state":"[a-z]+"' | cut -d'"' -f4
+}
