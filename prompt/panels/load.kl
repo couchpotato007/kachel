@@ -1,0 +1,25 @@
+--- The load panel: the processor, the memory, the graphics card, the temperatures, the fans, the traffic, the disks and the
+--- processes of the computer. It hangs from the load module of the bar. Its content and its keys are in `load/`; this file
+--- only gives them their place in the table of the panels.
+
+import "load"
+import "theme"
+
+pub derived load_entry: Entry = {
+  name = "load", title = "load", width = theme.sizes.load_panel_w, height = theme.sizes.load_panel_h,
+  help = [
+    {keysym = "Up Down", does = "move, also j k and Tab"},
+    {keysym = "Home End", does = "the first and the last process"},
+    {keysym = "Enter x", does = "end the process: end, force or keep"},
+    {keysym = "Left Right", does = "the buttons of the question, also h l"},
+    {keysym = "/", does = "search the processes"},
+    {keysym = "c m n", does = "sort by processor, memory or name"},
+    {keysym = "f", does = "every sensor and every fan"},
+    {keysym = "Esc", does = "back, then close"},
+    {keysym = "?", does = "every key"},
+  ],
+  body = fn() load.Body {} end,
+  command = load.command,
+  keys = load.keys,
+  on_open = fn() load.opened() end,
+}

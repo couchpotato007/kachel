@@ -1,0 +1,287 @@
+--- The state of the load panel: the histories of the graphs, which are kept only while the panel is open, the order and the
+--- search of the processes, the cursor, the question that ends a process, and the word of a refusal. The readers of the
+--- graphs run while `watching` is on (the host sets it from the panel's state), so no source is read while the panel is shut.
+--- The processes and the sensors are read by the panel's content, which exists only while it is open.
+
+import "kachel/system"
+import "parts"
+import "std/array"
+import "std/option"
+import "std/time"
+import "theme"
+
+--- One reading of the graphs: the time of it, the share of the processor, of the memory and of the first graphics card that
+--- reports a load, and the bytes per second that the network adapters receive and send.
+pub type Sample = {at: Time, cpu: float, memory: float, gpu: float, down: float, up: float}
+
+--- The last `history_len` samples of each graph, the oldest first.
+pub type History = {cpu: [float], memory: [float], gpu: [float], down: [float], up: [float]}
+
+--- The question of ending a process: the process, its name, and the button that has the focus (0 end, 1 force, 2 keep).
+pub type Ask = {id: system.ProcessId, name: string, at: int}
+
+--- A refusal of the system for a process, in words.
+pub type Told = {id: system.ProcessId, text: string}
+
+--- Whether the panel is open, so that its graphs are read. Set by `watch` from the host.
+pub state watching: bool = false
+
+--- The samples of the graphs while the panel is open.
+pub state hist: History = {cpu = [], memory = [], gpu = [], down = [], up = []}
+
+--- The order of the processes: busiest first until the user sorts them.
+pub state order: Order = ByCpu
+
+--- Whether the search field is open, and its text.
+pub state searching: bool = false
+pub state query: string = ""
+
+--- The process that the cursor is on, kept by its number and start, so that a new order keeps it.
+pub state cursor: Option[system.ProcessId] = None
+
+--- The question that is open, if one is.
+pub state asking: Option[Ask] = None
+
+--- The last refusal, in words, and the process that got a stop (which then gets the force).
+pub state told: Option[Told] = None
+pub state stopped: Option[system.ProcessId] = None
+
+--- Whether `f` shows every temperature and every fan, not only the warmest three and the fans in one line.
+pub state more: bool = false
+
+--- The processes, as the system gives them, and the ones that the list shows: searched and in the order.
+pub derived procs: [system.Process] = system.processes(theme.load_tick)
+pub derived shown: [system.Process] = shown_list(procs, query, order)
+
+--- The place of the cursor in the list: the chosen process, or the first row while none is chosen (-1 for an empty list).
+pub derived cursor_at: int = if place_of(shown, cursor) < 0 and len(shown) > 0 then 0 else place_of(shown, cursor) end
+
+--- Whether the refusal of a process is for the process `id`.
+pub fn told_for(id: system.ProcessId): bool
+  match told
+    Some(t) => t.id == id
+    None => false
+  end
+end
+
+--- Whether a refusal is there for a process that the list does not show (it has ended): the panel tells it below the list.
+pub fn told_unlisted(): bool
+  match told
+    Some(t) => place_of(shown, Some(t.id)) < 0
+    None => false
+  end
+end
+
+--- The words of the refusal, or "" when there is none.
+pub fn told_text(): string
+  match told
+    Some(t) => t.text
+    None => ""
+  end
+end
+
+--- Starts or stops the reading of the graphs: the panel opens, or it is shut. Each time the histories start empty.
+pub fn watch(on: bool)
+  watching = on
+  hist = {cpu = [], memory = [], gpu = [], down = [], up = []}
+  if not on then
+    asking = None
+    told = None
+  end
+end
+
+--- The reading of the graphs, or None while the panel is shut: a binding of the host reads it, and each sample is added.
+pub fn sample(): Option[Sample]
+  if watching then Some(take()) else None end
+end
+
+--- One reading of the sources, at the time of the reading.
+fn take(): Sample
+  let at = time.now(theme.load_graph_tick)
+  let total = option.unwrap_or(option.map(system.memory(theme.load_graph_tick), fn(m) float(m.total) end), 0.0)
+  let used = option.unwrap_or(option.map(system.memory(theme.load_graph_tick), fn(m) float(m.used) end), 0.0)
+  {
+    at = at,
+    cpu = option.unwrap_or(option.map(system.cpu(theme.load_graph_tick), fn(c) c.load end), 0.0),
+    memory = if total > 0.0 then used / total else 0.0 end,
+    gpu = option.unwrap_or(first_load(system.graphics(theme.load_graph_tick)), 0.0),
+    down = array.fold(system.traffic(theme.load_graph_tick), 0.0, fn(acc, t) acc + t.received end),
+    up = array.fold(system.traffic(theme.load_graph_tick), 0.0, fn(acc, t) acc + t.sent end),
+  }
+end
+
+--- The load of the first card that reports one: None when no card does.
+fn first_load(cards: [system.Graphics]): Option[float]
+  match array.find(cards, fn(g) option.is_some(g.load) end)
+    Some(g) => g.load
+    None => None
+  end
+end
+
+--- Adds a sample to the histories (`record` is the host's handler of `sample`).
+pub fn record(s: Option[Sample])
+  match s
+    Some(x) => do hist = {
+      cpu = push(hist.cpu, x.cpu), memory = push(hist.memory, x.memory), gpu = push(hist.gpu, x.gpu),
+      down = push(hist.down, x.down), up = push(hist.up, x.up),
+    } end
+    None => ()
+  end
+end
+
+--- The panel opens: the focus starts on the first process, and nothing is asked, searched or refused.
+pub fn opened()
+  searching = false
+  query = ""
+  asking = None
+  told = None
+  stopped = None
+  more = false
+  cursor = None
+end
+
+--- Moves the cursor by `by` rows, kept inside the list.
+fn move(by: int)
+  let to = parts.step(cursor_at, len(shown), by)
+  match array.get(shown, to)
+    Some(p) => do cursor = Some(p.id) end
+    None => ()
+  end
+end
+
+--- The cursor to the row `i`, and the question about its process.
+pub fn ask_row(i: int)
+  match array.get(shown, i)
+    Some(p) => do
+      cursor = Some(p.id)
+      asking = Some({id = p.id, name = p.name, at = if stopped == Some(p.id) then 1 else 2 end})
+    end
+    None => ()
+  end
+end
+
+--- The question about the cursor's process, if there is one.
+fn ask_cursor()
+  ask_row(cursor_at)
+end
+
+--- Presses the button `at` of the question: end (stop), force or keep. Keep closes it; the other two send the signal.
+pub fn press(at: int)
+  match asking
+    Some(a) => do
+      asking = None
+      if at == 0 then send(a.id, true) else if at == 1 then send(a.id, false) else () end end
+    end
+    None => ()
+  end
+end
+
+--- Sends the stop (`stop`) or the force of a process, and tells the answer: the refusal of the system is shown at its row.
+fn send(id: system.ProcessId, stop: bool)
+  if stop then
+    system.stop(id, fn(r) answer(id, r, true) end)
+  else
+    system.force(id, fn(r) answer(id, r, false) end)
+  end
+end
+
+--- The answer of the system: a sent signal clears the refusal and, for a stop, offers the force; a refusal is kept in words.
+fn answer(id: system.ProcessId, r: Result[(), system.Problem], was_stop: bool)
+  match r
+    Ok(_) => do
+      told = None
+      stopped = if was_stop then Some(id) else None end
+    end
+    Err(p) => do
+      told = Some({id = id, text = p.text})
+      stopped = None
+    end
+  end
+end
+
+--- Moves the focus of the question to the button `by` steps away: left and right.
+fn side(by: int)
+  match asking
+    Some(a) => do asking = Some({id = a.id, name = a.name, at = parts.step(a.at, 3, by)}) end
+    None => ()
+  end
+end
+
+--- Enter or Space: presses the focused button of a question, else asks about the cursor's process.
+fn choose()
+  match asking
+    Some(a) => press(a.at)
+    None => ask_cursor()
+  end
+end
+
+--- Escape: back out of the question, then of the search; with neither open it is not taken, and the panel closes.
+fn back(): bool
+  match asking
+    Some(_) => do
+      asking = None
+      true
+    end
+    None => if searching then do
+      searching = false
+      query = ""
+      true
+    end else false end
+  end
+end
+
+--- The keys of the panel's body, as `parts.Cmd` gives them: the arrows move the cursor, Enter asks, `/` searches.
+pub fn command(c: parts.Cmd): bool
+  match c
+    parts.Prev => do
+      if asking == None then move(-1) end
+      asking == None
+    end
+    parts.Next => do
+      if asking == None then move(1) end
+      asking == None
+    end
+    parts.First => do
+      if asking == None then move(-len(shown) - 1) end
+      asking == None
+    end
+    parts.Last => do
+      if asking == None then move(len(shown) + 1) end
+      asking == None
+    end
+    parts.Before => if asking == None then false else do side(-1) true end end
+    parts.After => if asking == None then false else do side(1) true end end
+    parts.Choose => do
+      choose()
+      true
+    end
+    parts.Search => do
+      searching = true
+      true
+    end
+    parts.Back => back()
+    _ => false
+  end
+end
+
+--- The keys that are no commands: `c`, `m` and `n` sort, `x` asks about the cursor's process, and `f` shows every sensor.
+pub fn keys(k: string): bool
+  match order_of_key(k)
+    Some(o) => do
+      order = o
+      true
+    end
+    None => if k == "x" then do
+      ask_cursor()
+      true
+    end else if k == "f" then do
+      more = not more
+      true
+    end else false end end
+  end
+end
+
+--- The order of the processes by a click on its head.
+pub fn sort_by(o: Order)
+  order = o
+end

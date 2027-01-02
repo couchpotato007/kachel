@@ -1,0 +1,42 @@
+{
+ "cpu": {
+  "load": 0.35,
+  "cores": [
+   0.4,
+   0.3
+  ]
+ },
+ "memory": {
+  "total": 16000000000,
+  "used": 4000000000,
+  "available": 12000000000,
+  "swap_total": 0,
+  "swap_used": 0
+ },
+ "graphics": [],
+ "temperatures": [],
+ "fans": [],
+ "traffic": [],
+ "disks": [],
+ "processes": [
+  {
+   "pid": 101,
+   "start": 5000,
+   "name": "firefox",
+   "command": "firefox --new-window",
+   "user": "alice",
+   "cpu": 0.21,
+   "memory": 900000000
+  },
+  {
+   "pid": 102,
+   "start": 6000,
+   "name": "htop",
+   "command": "htop",
+   "user": "alice",
+   "cpu": 0.02,
+   "memory": 12000000
+  }
+ ],
+ "events": []
+}

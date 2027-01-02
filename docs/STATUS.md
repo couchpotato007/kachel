@@ -1072,7 +1072,12 @@ Integration branch `m16-system-services`, one ticket after another.
   #382 is done: the review of stage 1 (ADR 0123, "Changed in the review of stage 1"): titles in the frame line, no line of keys, panels that merge with the
   edge of the screen, a settings row in the control center, and bugs in most parts. `prompt/measure.sh` measures CPU and memory in about a minute
   (`--session` for the running shell). Checked with fakes and software rendering only.
-  Next: #383, the user changes over on the laptop; then stage 2 (#384 ff.).
+  #383: the user uses the shell every day since 2027-01-02. Their findings are #422 and #423 (calm settings with dropdowns), in work. The veil that
+  dims a monitor without a backlight is black now. Measured on the desktop: 4.4 % CPU and 284 MiB at rest, 20.8 % CPU while a panel moves
+  (memory: #424); the numbers of the laptop are open.
+  #392 is done: `prompt/screenshot/`, tried on a nested niri. The selection of a region and the click that opens the picture are not tested there.
+  #393 is done: `prompt/load/` with the graphs of a minute, temperatures, disks and the processes. Ending a process was tested with fakes only.
+  In work: #391, #395, #422; then #423 and the rest of stage 2.
 - Done: #329 (branch `m16-329`): WireGuard and OpenVPN (ADR 0121 "Built (#329)", ADR 0122 "Built (#329): the secrets of a save"). `kachel/network`
   reads a WireGuard file as NetworkManager does, adds, reads and saves WireGuard connections, and imports an OpenVPN file through the service
   `org.kachel.Nmcli` (nmcli, started only by a real, non-headless bus); the kinds `NoPlugin` and `NoProgram` are new. The sample bar has the row

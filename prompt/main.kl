@@ -18,6 +18,7 @@ import "kachel/tray" as sni
 import "media"
 import "network" as wifi
 import "launcher"
+import "load"
 import "notifications"
 import "osd"
 import "panels"
@@ -76,6 +77,8 @@ pub fn main()
   sni.start()
   panels.watch_tray()
   media.start()
+  shell.on_change(fn() panels.is_showing("load") end, fn(b) load.watch(b) end)
+  shell.on_change(fn() load.sample() end, fn(s) load.record(s) end)
   shell.on_change(fn() media.is_shown end, fn(shown) if not shown then panels.close_if("media") end end)
   shell.on_change(fn() settings.open end, fn(o) if not o then bluetooth.page_closed() end end)
   session.offer_calls()
@@ -136,6 +139,7 @@ pub fn main()
   calls.offer("bluetooth", "toggle", bluetooth.toggle_call)
   calls.offer("bluetooth", "connect", bluetooth.connect_call)
   calls.offer("bluetooth", "open", bluetooth.open_call)
+  calls.offer("load", "open", panels.open_load)
   calls.offer("media", "play-pause", media.play_pause)
   calls.offer("media", "next", media.next)
   calls.offer("media", "previous", media.previous)

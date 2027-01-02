@@ -128,6 +128,7 @@ component Load({output})
     paint = [] ~ theme.motions.colour,
     hover = { paint = [Fill(theme.colors.raised)] },
     on_hover = fn(h) hot = h end,
+    on_click = fn() panels.toggle("load", output) end,
     Row {
       gap = theme.sizes.mark_gap,
       align = Center,

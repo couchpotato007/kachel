@@ -3548,3 +3548,107 @@ program by its text; the guide does not say which app name niri sends, so the sh
 
     -- as it is: the summary "Screenshot captured", compared as a string, with deadlines kept in the screenshot package
     -- as it should be: a rule that sees the sender's application name, or a notifications guide that describes notices of compositors
+## 400. A `let` in a component body is read once, so a value that changes does not reach the element
+Kind: docs · Weight: high · Ticket: #393 · Issue: none
+
+The load panel first had `let told_here = told_for(p.id)` in a row, and `let shown_temps = if more then ... end` in the sensor
+list. A refusal that came in after the row was drawn never showed, and `f` never showed the warmest sensors beyond three. The
+same was found for the media label (FINDINGS 38). The language guide says that a `let` is fixed by first use, but not that
+this holds in a component body, so a reader does not know that a `let` there is a constant. A call in the place of the
+property (`if told_for(p.id) then`, `for t in hottest(temps, if more then len(temps) else 3 end)`) works.
+
+    -- as it is: a `let` in a component body keeps the value of its first build
+    -- as it should be: the guide says that a `let` in a component body is read once, and that a changing value is a binding
+
+## 401. The system fake's sensor `name` is the label, and I first took `part` for it
+Kind: docs · Weight: low · Ticket: #393 · Issue: none
+
+`kachel doc kachel/system` says that a temperature's `name` is the label (`Processor`, `Graphics`, `SSD`, or the sensor's own
+label) and that `part` is the category (`processor`, `graphics`, `disk`, ...). The fake's error E0513 names the `part` values
+but not `name`. My first fake had `"part": "Processor"` and `"name": "k10temp"`, and the panel showed `part`, so it showed
+the category as the label; the fake's error then said that `part` is a category, which made the mistake clear. The error of
+E0513 should say which field is a label.
+
+    -- as it is: the error names the allowed values of `part`; the label is `name`, and only the type doc says so
+    -- as it should be: the type doc and the fake's guide say that a panel shows `name`, and the fake's error says the same
+
+## 402. A fake's `events` cannot replace the list of processes, so a process that ends before its answer cannot be tested
+Kind: missing · Weight: medium · Ticket: #393 · Issue: none
+
+`fakes/load-gone.json` was written with `events: [{after_ms, processes: [...]}]` to make firefox disappear while the list still
+shows it (the list reads every 2 s). The fake refuses it: `unknown field processes, expected one of after_ms, cpu, memory,
+graphics, temperatures, fans, traffic, disks` (E0513). So the answer `Gone` of `stop`/`force` cannot be driven headless. The
+code path for it (the refusal is kept in words, `Err(problem)`) is in `load/state.kl` and is not covered by a test. The
+system guide does not say whether a fake can remove a process while the shell runs.
+
+    -- as it is: `events` replaces the processor, the memory and the sensor lists; not the processes
+    -- as it should be: `events` may replace `processes` too, or the fake has a flag that ends a process between two readings
+
+## 403. `texts_outside` in `tests/lib.sh` counts the texts of a `Scroll` that are clipped, against its own comment
+Kind: bug · Weight: medium · Ticket: #393 · Issue: none
+
+The helper's comment says "Nothing is counted in a list that scrolls", but the code skips only the titles (`panel-title-`).
+A list of 300 process rows in a `Scroll` gave 876 texts outside the frame, because the rows that the scroll does not show are
+in the tree with bounds outside the frame. The load tests count the texts of the panel except the rows of the list
+(`tests/load-many.sh`, `outside_but_rows`), which is a copy of the helper, and do not change the shared helper.
+
+    -- as it is: `texts_outside` counts every text with bounds outside the frame, clipped rows of a `Scroll` included
+    -- as it should be: a text inside a `Scroll` counts only inside the visible part of the scroll, as the comment says
+
+Corrected when the ticket was merged: a text that a `Scroll` inside the panel has moved out of its view is not counted.
+
+## 404. The content of a panel has its natural height, so a list that takes the height that is left makes the panel scroll
+Kind: awkward · Weight: high · Ticket: #393 · Issue: none
+
+The stage puts the body of a panel into a `Scroll` of the panel's inner height (`panel-body`), and gives the body itself no
+height. A `Scroll { grow = 1, shrink = 1, min_height = 0px }` inside the body therefore takes its natural height, which is the
+whole list, and the body is taller than the frame. A row that the list brings into view (`in_view`) then scrolls the panel's
+own `panel-body` and moves the graphs out of the frame: the first screenshot of 300 processes showed the list at the top of
+the frame and the graphs gone. The fix is a body root that has the inner height of the frame (`height = px(inner_h)`), so that
+the list gets what is left. The styles guide and the rule "grow, shrink and min_height down to the Scroll" do not say that
+the root of a panel must have a height.
+
+    -- as it is: a body with `grow = 1, shrink = 1, min_height = 0px` in a panel is as high as its content
+    -- as it should be: the guide says that the body of a panel is given the inner height of its frame, or that its root needs `height`
+
+## 405. `find` and its JSON give no `computed.ellipsis`, so a cut text cannot be found by the inspector
+Kind: missing · Weight: low · Ticket: #393 · Issue: none
+
+The styles guide says that `computed.ellipsis` is true on a text whose line is cut to its box. `kachel inspect --json find`
+gives the node with its `props` and no `computed`; the check of a cut name needed the whole tree (`node_chunk` in
+`tests/lib.sh`).
+
+    -- as it is: `find` gives `type`, `id`, `text` and the path
+    -- as it should be: `find --json` gives `computed` as `tree` does, or `find` takes `ellipsis=true`
+
+## 406. A panel has no handler for its closing, so the host has to watch it to start and stop a reading
+Kind: missing · Weight: medium · Ticket: #393 · Issue: none
+
+The entry of a panel has `on_open` and no `on_close`. The load panel reads its graphs only while it is open, so `main.kl`
+has `shell.on_change(fn() panels.is_showing("load") end, fn(b) load.watch(b) end)`, which the panel table could carry itself.
+The same applies to the media and the sound panels, which do their own cleanup when they close.
+
+    -- as it is: `on_open` is the only hook of an entry; closing is seen by a `shell.on_change` in `main`
+    -- as it should be: an entry with `on_close`, or a guide line that says how a panel learns that it is shut
+
+## 407. A filled graph of a history needs one element per sample: a shader takes scalar parameters only
+Kind: missing · Weight: low · Ticket: #393 · Issue: none
+
+The graphs of the load panel are 60 boxes each, one per sample, filled from the bottom (six graphs with 60 columns come to
+about 360 boxes). A shader would draw a line in one element, but the shader parameters are `float`, `Length`, `Color`, `int`
+and `bool` (the styles guide), so a history of 60 values cannot be passed to it. A `Path` or a list-valued parameter would
+draw a line of one element.
+
+    -- as it is: a history is drawn with one Box per sample
+    -- as it should be: a paint that draws a line through a list of values, or a shader parameter that is an array of floats
+
+## 408. `shell.on_change` is the only place where a history can be recorded, so the readings of a panel are wired in `main.kl`
+Kind: awkward · Weight: low · Ticket: #393 · Issue: none
+
+A component cannot accumulate a sample, and a package cannot read a source by itself while its panel is shut except through
+a binding that `main` hands to `shell.on_change`. The load package has `sample()` (None while shut) and `record()`, and
+`main.kl` wires them in two lines. It works; it spreads the panel over two files, which the styles and the surfaces guides
+do not describe.
+
+    -- as it is: `shell.on_change(read, f)` in `main`, with `read` gated by a state of the package
+    -- as it should be: the surfaces or services guide has a line on recording a source over time in a package

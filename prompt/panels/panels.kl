@@ -66,7 +66,7 @@ pub state outputs_seen: [string] = []
 
 --- The panels, in the order of the bar from the left: the media, the tray and its menu, the control center on the pill
 --- before the clock, and the calendar on the clock.
-pub derived entries: [Entry] = [media_entry, tray_entry, tray_menu_entry, bluetooth_entry, control_entry, network_entry, sound_entry, notifications_entry, calendar_entry]
+pub derived entries: [Entry] = [media_entry, tray_entry, tray_menu_entry, bluetooth_entry, control_entry, network_entry, sound_entry, notifications_entry, calendar_entry, load_entry]
 
 --- The place of a panel's module in the user's arrangement, counted from 0.
 fn index_in(layout: [arrange.Placed], name: string): int
@@ -118,6 +118,14 @@ pub fn switch_to(name: string, output: string, how: Change)
   opened = Some({name = name, output = output})
   last = name
   help = false
+end
+
+--- Whether the panel `name` is open on any monitor: the load panel reads its graphs only then.
+pub fn is_showing(name: string): bool
+  match opened
+    Some(p) => p.name == name
+    None => false
+  end
 end
 
 --- Closes the open panel, if one is open.
@@ -274,5 +282,16 @@ pub fn open_sound(): Result[(), string]
       None => Err("no monitor has the focus")
     end
     None => Err("there is no output to show")
+  end
+end
+
+--- `kachel call load open`: opens the load panel on the monitor that has the focus.
+pub fn open_load(): Result[(), string]
+  match focused_output()
+    Some(output) => do
+      open_on("load", output)
+      Ok(())
+    end
+    None => Err("no monitor has the focus")
   end
 end

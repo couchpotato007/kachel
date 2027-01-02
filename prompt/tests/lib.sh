@@ -361,24 +361,26 @@ state_of() {
 text_count() { insp --json tree surface="$1" | grep -oE '"text":"[^"]+"' | wc -l; }
 
 # texts_outside SURFACE PAD: how many texts of the open panel do not lie PAD px inside its frame. The title is not counted: it
-# stands in the line of the frame. Nothing is counted in a list that scrolls.
+# stands in the line of the frame. A text that a list has scrolled out of its view is not counted.
 texts_outside() {
   insp --json tree surface="$1" | python3 -c '
 import json, sys
 pad = float(sys.argv[1]); frame = None; texts = []
-def walk(n, skip):
+def walk(n, skip, view):
     global frame
     if isinstance(n, list):
-        for c in n: walk(c, skip)
+        for c in n: walk(c, skip, view)
         return
     if not isinstance(n, dict): return
     i = str(n.get("id") or ""); b = n.get("bounds")
     if i == "panel-frame": frame = b
     skip = skip or i.startswith("panel-title-")
-    if b and n.get("type") == "Text" and not skip: texts.append(b)
+    if n.get("type") == "Scroll" and i != "panel-body": view = b
+    gone = view and b and (b["y"] >= view["y"] + view["h"] or b["y"] + b["h"] <= view["y"])
+    if b and n.get("type") == "Text" and not skip and not gone: texts.append(b)
     for v in n.values():
-        if isinstance(v, (dict, list)): walk(v, skip)
-walk(json.load(sys.stdin), False)
+        if isinstance(v, (dict, list)): walk(v, skip, view)
+walk(json.load(sys.stdin), False, None)
 if not frame or not texts: print("no frame or no text"); sys.exit()
 print(sum(1 for t in texts if t["x"] < frame["x"] + pad - .01 or t["y"] < frame["y"] + pad - .01
           or t["x"] + t["w"] > frame["x"] + frame["w"] - pad + .01 or t["y"] + t["h"] > frame["y"] + frame["h"] - pad + .01))' "$2"

@@ -1,0 +1,5 @@
+--- The load package: the processor, the memory, the graphics card, the temperatures, the fans, the traffic and the disks of
+--- the computer, and its processes, in one panel under the load module of the bar. This file is the package's entry; the
+--- rest is beside it: `rules.kl` (pure: the history, the words of the values, the order and the search), `state.kl` (the
+--- state, the readers of the graphs while the panel is open, the question that ends a process) and `panel.kl` (the content).
+--- The panel's entry is `panels/load.kl`.
