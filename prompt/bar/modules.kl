@@ -3,17 +3,24 @@
 --- from the right, with the gap of the bar between two of them. The program reads no position of a module, as it has none
 --- to read (FINDINGS.md, 37).
 
+import "panels"
 import "std/array"
 import "theme"
+import "tray"
 
 --- A module of the bar: the name of the panel it opens, and its width.
 pub type Module = {name: string, width: Length}
 
 --- The modules, from the right edge of the bar: the clock, which opens the calendar, and the control pill in front of it.
-pub derived modules: [Module] = [
+pub derived modules: [Module] = array.concat([
   {name = "calendar", width = theme.sizes.clock_w},
   {name = "control", width = theme.sizes.module_w},
-]
+], tray_module())
+
+--- The module of the tray, when an item shows: it is the row of the items, left of the control pill.
+fn tray_module(): [Module]
+  if tray.count() > 0 then [{name = "tray", width = tray.width(tray.count())}] else [] end
+end
 
 --- The width of the module of a panel, or 0 when no module opens it.
 pub fn width_of(name: string): Length
@@ -38,10 +45,18 @@ fn centre_from(name: string, edge: float, rest: [Module]): Option[float]
   end
 end
 
---- The horizontal centre of the module of the panel `name` on a bar `width` wide, in logical pixels.
+--- The horizontal centre of the module of the panel `name` on a bar `width` wide, in logical pixels. The menu of a tray item
+--- hangs from its own icon, which is a cell of the tray's row; the list of the tray hangs from the row.
 pub fn centre_of(name: string, width: float): float
-  match centre_from(name, width - float(theme.sizes.bar_pad), modules)
-    Some(c) => c
+  let group = if name == "tray-menu" then "tray" else name end
+  match centre_from(group, width - float(theme.sizes.bar_pad), modules)
+    Some(c) => if name == "tray-menu" then tray_cell_centre(c) else c end
     None => 0.0
   end
+end
+
+--- The centre of the icon of the tray menu, given the centre `c` of the row of the tray: its cell, from the row's left edge.
+fn tray_cell_centre(c: float): float
+  let left = c - float(tray.width(tray.count())) / 2.0
+  left + tray.cell_centre(max(tray.cell_of(panels.menu_item), 0))
 end

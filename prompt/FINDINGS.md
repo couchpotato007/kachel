@@ -652,3 +652,133 @@ of the binary has no call name to follow. The short display offers `brightness u
     kachel call brightness change +5   -- from a bar that the guide does not show
     -- as it should be
     the guide says that a program offers its own call names, with the offer in the guide itself (as `calls` does)
+
+## 105. The fake D-Bus does not route a call from a unique sender name, so an item that registers that way is not found
+Kind: tooling · Weight: medium · Ticket: #374 · Issue: none
+
+A `call` event in `--fake dbus=FILE` with `sender` set to a unique name (`:1.3`) never reaches the fake service, and `GetNameOwner`
+to a name that no fake answers gets no reply. The shell then cannot read the item. The tray tests register items with the
+well-known name as `sender` (`org.kde.StatusNotifierItem-103-1`), which works, but the guide does not say so.
+
+    -- as it is
+    a call from sender ":1.3" is silently dropped; the item never appears
+    -- as it should be
+    the guide says that the fake routes by well-known name, or the fake answers `GetNameOwner` for declared services
+
+## 106. A `stop` event of the fake removes no item, because it emits no NameOwnerChanged
+Kind: tooling · Weight: medium · Ticket: #374 · Issue: none
+
+`{"stop": NAME}` makes the service unreachable, but the fake bus does not send `NameOwnerChanged`, so the shell keeps the item
+on the bar. An item that goes away in a real session announces it on the bus. The tests get the removal through a `signal`
+event of `NameOwnerChanged` from a declared `org.freedesktop.DBus` service, which the guide does not show.
+
+    -- as it is
+    stop NAME leaves the item on the bar
+    -- as it should be
+    `stop` emits NameOwnerChanged for the name, or the guide shows the signal form of a removal
+
+## 107. A `set` event and a property change do not reach the shell's item state
+Kind: tooling · Weight: medium · Ticket: #374 · Issue: none
+
+A `set` event that changes `Status` to `NeedsAttention` after registration has no effect on the item the shell shows. The only
+way to test the attention dot is to register the item already in that state (`Status` in the fake file at start).
+
+    -- as it is
+    {"set": {... "name": "Status", "value": "NeedsAttention"}} leaves the item "Active"
+    -- as it should be
+    a change of a property reaches the item, or the guide says that a property is read once, at registration
+
+## 108. `insp wait` and `clock.advance settle=true` run the fake timeline on, so a test must keep its events after its checks
+Kind: docs · Weight: medium · Ticket: #374 · Issue: none
+
+A click on an item sends its D-Bus call only after the clock has moved (the activation token path), so a test needs
+`insp wait` after the click. But `wait` and `settle` advance the fake clock, and every later event of the fake's timeline
+runs in that time. A timeline with a removal at 1.3 s removed the item during a check that was meant for 0.2 s. The guide of
+the inspector does not say that `wait` moves the fake clock.
+
+    -- as it is
+    wait and settle move the clock, and the guide does not say so
+    -- as it should be
+    the inspector guide says that `wait` and `settle` advance the fake clock (and the fake timelines with it)
+
+## 109. The tray guide sends the reader to `examples/bar/tray.kl`, which a reader of the guide cannot follow
+Kind: docs · Weight: low · Ticket: #374 · Issue: none
+
+`kachel doc guide tray` points to `examples/bar/tray.kl` for the sample. The tray belongs to the shell `prompt` in this
+ticket, so the sample is not where the reader needs to look.
+
+    -- as it is
+    see examples/bar/tray.kl
+    -- as it should be
+    the guide names a sample that the tray guide's own examples build, or the sample's path is kept current
+
+## 110. A panel command that opens another panel cannot read the panel list, so it needs a helper that reads none of it
+Kind: awkward · Weight: medium · Ticket: #374 · Issue: none
+
+A panel's `command` that calls `open_on` reads the `entries` list through the entry lookup. When the tray's entries are in
+`entries`, the package has a cycle, and `kachel check` reports `E0204` (cyclic initialization) with the chain of names,
+not the fix. The tray works around it with a helper (`switch_to`) that reads no entry, and its entries have a no-op
+`on_open`. The rule behind this is in no guide.
+
+    -- as it is
+    E0204 cyclic initialization, without the reason that a command reads the entry list
+    -- as it should be
+    the guide (or the error) says that a panel's command must not reach its own entry list, with the helper that avoids it
+
+## 111. The painted position of a gliding node is not in the tree's layout bounds, so a centring check needs `painted_of`
+Kind: docs · Weight: medium · Ticket: #374 · Issue: none
+
+A panel frame glides in with a motion on `x`, so `tree` and `centre_of` report where it lays out, not where it is painted.
+A check of "the menu is centred under its icon" read 18 px off until the frame had come to rest, and read the cursor of the
+menu (a node with an id) instead. The inspector guide names `find` and `tree` and does not say which of the two positions
+each one gives.
+
+    -- as it is
+    tree gives the layout bounds; the painted position is hidden in the JSON
+    -- as it should be
+    the guide names the painted position and says when a motion has ended
+
+## 112. `--json tree` puts a node's `id` after its children, so a tool that reads the first match of an `id` reads the wrong box
+Kind: tooling · Weight: low · Ticket: #374 · Issue: none
+
+In the JSON of `tree`, the `id` of a node with children comes after the children, so a text search for `"id":"x"` finds the
+id of a child first. `find --json` gives the path and is the reliable form. The test helpers in `tests/lib.sh` use `find`.
+
+    -- as it is
+    `--json tree` with `grep` gives the wrong bounds for a node with children
+    -- as it should be
+    the JSON of `tree` gives the id before the children, or the guide says to read ids with `find`
+
+## 113. A row that is wider than its frame clips its last key without any warning
+Kind: awkward · Weight: low · Ticket: #374 · Issue: none
+
+The key line of the menu needs about 285 px, and the frame gave 212 px. The Row clipped "Esc back" to "Es" and "? keys" to
+"? ke" without a check, a warning or a `tree` entry that says it overflows. The screenshot showed it, the tree did not.
+
+    -- as it is
+    clipped text, no warning, and the tree reports the box size only
+    -- as it should be
+    `kachel check` or the tree says when a child is wider than its parent's inner width
+
+## 114. A run with no D-Bus fake prints a warning once a shell asks for the tray, so the no-niri test had to get a fake
+Kind: awkward · Weight: low · Ticket: #374 · Issue: none
+
+`sni.start()` asks for D-Bus at start, and with no `--fake dbus` and no `--real dbus` the run prints
+`warning[W0021]: dbus: no D-Bus connection`. The correct warning, but the no-niri test (which expects no stderr) now needs a
+D-Bus fake with no visible item. Any test of a shell that starts the tray has this.
+
+    -- as it is
+    W0021 on every run of a shell that calls `sni.start()` without a fake
+    -- as it should be
+    the tray's start is quiet when the bus is missing and the shell has no item to show, or the guide says so
+
+## 115. `pgrep` is not installed in the environment, so a process search needs `ps -eo`
+Kind: tooling · Weight: low · Ticket: #374 · Issue: none
+
+`pgrep` and `pkill` answer "command not found" in the worktree's shell. `ps -eo pid,args | grep` works, and the tests
+stop their shells with the pid of the run. The environment notes do not list the tools that exist.
+
+    -- as it is
+    pgrep: command not found
+    -- as it should be
+    the environment notes list the process tools that exist

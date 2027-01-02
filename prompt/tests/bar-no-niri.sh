@@ -1,10 +1,10 @@
 #!/bin/bash
-# Without niri the bar shows the clock and nothing else, and the run reports no error and no warning.
+# Without niri the bar shows the clock and nothing else (a passive tray item shows nothing), and the run reports no error and no warning.
 source "$(dirname "$0")/lib.sh"
 
 unset NIRI_SOCKET  # a session of niri would otherwise connect the shell to it
 
-start_shell "$ROOT" --fake time="$FAKES/clock.json"
+start_shell "$ROOT" --fake dbus="$FAKES/tray-passive.json" --fake time="$FAKES/clock.json"
 
 tree=$(insp tree)
 expect_in "there is one bar, on the headless output" "$tree" "surface bar-HEADLESS-1"

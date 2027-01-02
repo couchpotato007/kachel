@@ -31,6 +31,8 @@ pub type Sizes = {
   panel_tab: Length, panel_margin: Length, seam_join: Length,
   float_gap: Length, float_edge: Length, float_from: Length, rise_from: Length,
   osd_bottom: Length, osd_width: Length, osd_track: Length,
+  tray_cell: Length, tray_gap: Length, tray_icon: Length, tray_dot: Length, tray_menu_w: Length, tray_tip_w: Length,
+  tray_row: Length, tray_mark: Length, tray_sep: Length, tray_menu_h: Length, tray_status: Length,
 }
 
 --- How things move: a spring for the cursor, the marks and the knob, a curve for the colors, and the panels and the
@@ -75,6 +77,8 @@ pub let default_look: Look = {
     panel_tab = 40px, panel_margin = 8px, seam_join = 30px,
     float_gap = 8px, float_edge = 24px, float_from = 24px, rise_from = 8px,
     osd_bottom = 96px, osd_width = 240px, osd_track = 160px,
+    tray_cell = 26px, tray_gap = 6px, tray_icon = 16px, tray_dot = 6px, tray_menu_w = 360px, tray_tip_w = 320px,
+    tray_row = 26px, tray_mark = 10px, tray_sep = 9px, tray_menu_h = 260px, tray_status = 18px,
   },
   motions = {
     cursor = Spring({duration = 420ms, bounce = 0.25}),
@@ -130,6 +134,9 @@ pub let clock_tick = 1s
 
 --- How long the calendar waits between two of its readings: the day changes once in a while.
 pub let calendar_tick = 60s
+
+--- How long the pointer rests on a tray item before its tooltip shows.
+pub let tray_tip_wait = 500ms
 
 --- The scale that a floating surface starts from, and returns to.
 pub let float_scale = 0.92
