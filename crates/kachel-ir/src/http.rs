@@ -162,7 +162,7 @@ pub fn request_of(args: &[Owned]) -> Request {
     Request {
         method: method_code.unwrap_or(Method::Get),
         method_known: method_code.is_some(),
-        url: words::text_of(url).unwrap_or_default().to_string(),
+        url: kachel_http::encoded(words::text_of(url).unwrap_or_default()),
         headers,
         body,
         time_ms: (time.words()[0] as i64).clamp(0, MAX_TIME_MS),

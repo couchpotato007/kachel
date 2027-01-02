@@ -22,6 +22,9 @@ pub fn main()
   http.get("http://8.8.8.8/x", [], http.limits(), fn(r) show("literal", r) end)
   -- Another scheme is refused as well.
   http.get("ftp://files.test/x", [], http.limits(), fn(r) show("ftp", r) end)
+  -- A space and a letter outside ASCII are sent with their codes: the fake names the address once with the codes, once without.
+  http.get("https://api.test/search?name=Bad Köstritz", [], http.limits(), fn(r) show("umlaut", r) end)
+  http.get("https://api.test/search?name=%C3%85lesund", [], http.limits(), fn(r) show("codes", r) end)
   print("started")
 end
 
