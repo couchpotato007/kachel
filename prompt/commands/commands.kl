@@ -4,6 +4,7 @@
 --- menu, which asks. `main` hands the table to the launcher.
 
 import "bar"
+import "overview"
 import "clipboard"
 import "launcher"
 import "media"
@@ -68,6 +69,7 @@ pub derived table: [launcher.Command] = [
     run = sync(fn(a: string) panels.toggle_focused(a) end)},
   {words = "panel close", note = "panels", choices = [], run = sync(fn(a: string) do panels.close() Ok(()) end end)},
   {words = "clipboard", note = "clipboard history", choices = [], run = sync(fn(a: string) clipboard.toggle_focused() end)},
+  {words = "overview", note = "workspaces and windows", choices = [], run = sync(fn(a: string) do overview.toggle_focused() Ok(()) end end)},
   {words = "media play-pause", note = "media", choices = [], run = sync(fn(a: string) media.play_pause() end)},
   {words = "media next", note = "media", choices = [], run = sync(fn(a: string) media.next() end)},
   {words = "media previous", note = "media", choices = [], run = sync(fn(a: string) media.previous() end)},

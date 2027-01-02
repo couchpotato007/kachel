@@ -1077,7 +1077,8 @@ Integration branch `m16-system-services`, one ticket after another.
   (memory: #424); the numbers of the laptop are open.
   #392 is done: `prompt/screenshot/`, tried on a nested niri. The selection of a region and the click that opens the picture are not tested there.
   #393 is done: `prompt/load/` with the graphs of a minute, temperatures, disks and the processes. Ending a process was tested with fakes only.
-  In work: #391, #395, #422; then #423 and the rest of stage 2.
+  #391 is done: `prompt/overview/`. Moving and closing windows was tested with a stand-in for `niri msg` only.
+  In work: #395, #422; then #423 and the rest of stage 2.
 - Done: #329 (branch `m16-329`): WireGuard and OpenVPN (ADR 0121 "Built (#329)", ADR 0122 "Built (#329): the secrets of a save"). `kachel/network`
   reads a WireGuard file as NetworkManager does, adds, reads and saves WireGuard connections, and imports an OpenVPN file through the service
   `org.kachel.Nmcli` (nmcli, started only by a real, non-headless bus); the kinds `NoPlugin` and `NoProgram` are new. The sample bar has the row

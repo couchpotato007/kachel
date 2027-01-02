@@ -85,6 +85,7 @@ The keys are bindings of niri. Copy this block into `binds` of your niri configu
 ```kdl
 binds {
     Mod+D { spawn "kachel" "call" "launcher" "toggle"; }
+    Mod+O { spawn "kachel" "call" "overview" "toggle"; }
     Mod+Shift+S { spawn "kachel" "call" "session" "toggle"; }
     Mod+Alt+L allow-when-locked=true { spawn "kachel" "lock"; }
     XF86AudioRaiseVolume allow-when-locked=true { spawn "kachel" "call" "volume" "up"; }
@@ -157,6 +158,9 @@ A running shell answers `kachel call TARGET NAME [ARGS]`. `kachel call --list` l
 | `screenshot region` | takes a region that niri lets you pick, into a file of the pictures |
 | `screenshot window` | takes the focused window, into a file (an error when no window has the focus) |
 | `screenshot monitor` | takes the focused screen, into a file |
+| `overview toggle` | opens the overview of the workspaces and windows, or closes it |
+| `overview open` | opens the overview |
+| `overview close` | closes the overview |
 
 The pictures go to `Screenshots` in the pictures folder of the user: `XDG_PICTURES_DIR` when it is set, else the folder that
 `user-dirs.dirs` of the configuration names (on a German system `~/Bilder`), else `~/Pictures`.
@@ -174,6 +178,11 @@ No surface writes its keys; the settings window and every panel list all of thei
 | settings window | `r` | takes the user's value of the setting away |
 | settings window | `/` | searches all the settings |
 | settings window | `Esc` | goes back, then closes |
+| overview | `Left Right Up Down` | moves the cursor over the windows and the lines |
+| overview | `Enter` | goes to the window or the workspace |
+| overview | `x` | closes the window |
+| overview | `Shift Up Down` | moves the window to the line beside it |
+| overview | `/` | searches windows and workspaces |
 | launcher | `Up Down` | moves the choice |
 | launcher | `Enter` | starts the chosen program |
 | launcher | `Esc` | closes |

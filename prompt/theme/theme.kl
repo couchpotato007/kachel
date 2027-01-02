@@ -53,6 +53,7 @@ pub type Sizes = {
   network_w: Length, sound_w: Length, sound_sign_w: Length, sound_step_w: Length, sound_step_h: Length,
   load_panel_w: Length, load_panel_h: Length, load_graph_h: Length, load_cell_gap: Length, load_row: Length, load_head: Length,
   load_col_cpu: Length, load_col_mem: Length, load_track_w: Length, load_used_w: Length,
+  overview_label: Length, overview_tile: Length, overview_foot: Length, overview_head: Length,
 }
 
 --- How things move: a spring for the cursor, the marks and the knob, a curve for the colors, and the panels and the
@@ -127,6 +128,7 @@ pub let default_look: Look = {
     network_w = 400px, sound_w = 360px, sound_sign_w = 20px, sound_step_w = 3px, sound_step_h = 14px,
     load_panel_w = 520px, load_panel_h = 560px, load_graph_h = 44px, load_cell_gap = 28px, load_row = 24px, load_head = 18px,
     load_col_cpu = 52px, load_col_mem = 80px, load_track_w = 150px, load_used_w = 140px,
+    overview_label = 40px, overview_tile = 200px, overview_foot = 4px, overview_head = 16px,
   },
   motions = {
     cursor = Spring({duration = 420ms, bounce = 0.25}),

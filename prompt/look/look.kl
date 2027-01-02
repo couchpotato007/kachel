@@ -243,6 +243,7 @@ fn text_of(sz: theme.Sizes, size: int): theme.Sizes
     load_col_cpu = scale(sz.load_col_cpu, f), load_col_mem = scale(sz.load_col_mem, f),
     load_track_w = scale(sz.load_track_w, f), load_used_w = scale(sz.load_used_w, f),
     row = scale(sz.row, f), tile_width = scale(sz.tile_width, f), tile_height = scale(sz.tile_height, f), control_line = scale(sz.control_line, f),
+    overview_label = scale(sz.overview_label, f), overview_tile = scale(sz.overview_tile, f), overview_foot = scale(sz.overview_foot, f), overview_head = scale(sz.overview_head, f),
     key_w = scale(sz.key_w, f), clip_line = scale(sz.clip_line, f),
     toast_w = scale(sz.toast_w, f), launcher_width = scale(sz.launcher_width, f), clip_width = scale(sz.clip_width, f), dialog_width = scale(sz.dialog_width, f),
     dialog_text = scale(sz.dialog_text, f), osd_width = scale(sz.osd_width, f), osd_track = scale(sz.osd_track, f), tray_tip_w = scale(sz.tray_tip_w, f),
