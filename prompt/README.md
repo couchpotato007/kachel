@@ -231,3 +231,39 @@ themes page (`kachel call theme accent N`, from 0 to 15), which then wins.
 - **The lock says E0519**: the password cannot be checked. Check the PAM service (see "NixOS"); the session stays unlocked.
 - **The bar shows no window list or the launcher finds no window**: niri is not running, or the shell runs without it. The shell
   goes on and shows what it has.
+
+## Measure
+
+`measure.sh` measures the CPU and the memory of the shell in three windows: at rest after 5 s of settling (20 s), while a
+panel moves (the calendar is opened and closed every 500 ms, 20 s), and at rest again (10 s). The whole run takes about a minute.
+
+    bash measure.sh                   # headless: starts a shell of its own with the fakes, measures it and ends it
+    bash measure.sh --session [PID]   # the running shell of the session; without PID the one `kachel run` of a prompt folder
+
+A headless run draws its frames only when the script advances the fake clock, so its rest rows leave out the timers of the real
+clock, and its moving row is the cost of the frames asked for on a software renderer. These are not the figures of a session.
+The session mode only reads `/proc` and opens and closes the calendar with `kachel call`; it stops nothing. Without a PID it
+measures the one `kachel run` of this user whose folder is named `prompt`; with none or several it says so and ends with status 1.
+
+CPU is utime and stime of all threads, in per cent of one core. PSS and RSS come from `smaps_rollup`, in MiB. The times are the
+variables `MEASURE_SETTLE`, `MEASURE_REST`, `MEASURE_MOVE`, `MEASURE_AFTER` (seconds) and `MEASURE_PERIOD` (ms). `tests/measure.sh`
+and `tests/measure-session.sh` run with short times.
+
+First numbers, one run each, headless, on an AMD Ryzen 7 7800X3D with kachel 0.1.0 and the software Vulkan driver (lavapipe):
+
+```
+measure of the shell (version: kachel 0.1.0)
+shell: PID 3231336
+renderer: headless, offscreen (VK_ICD_FILENAMES: /nix/store/xq7vx5p6n47gg3w1xl40933ki5pg0jzp-mesa-26.3.2/share/vulkan/icd.d/lvp_icd.x86_64.json)
+machine: AMD Ryzen 7 7800X3D 8-Core Processor
+clock ticks: 100 per second
+
+what                                                                        CPU %   PSS MiB   RSS MiB
+at rest, after 5 s of settling, over 20 s                                     0.0      87.5     112.7
+while a panel moves (open and close every 500 ms), over 20 s                  9.8      95.7     120.8
+at rest again, over 10 s                                                      0.0      95.7     120.8
+
+frames drawn while moving: 5418
+```
+
+PSS was 95.7 MiB at the end of the moving window and 95.7 MiB at the end of the rest again.
