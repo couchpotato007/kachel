@@ -1,0 +1,484 @@
+--- The screenshots of the shell: a menu, and the calls `kachel call screenshot`, take a picture with niri's own actions, and
+--- the shell says where it went. The menu closes and has left the screen before niri is asked. A region is picked by niri's
+--- own selection; a window is the one that had the focus before the menu opened. niri answers at once and writes the file
+--- later, so the shell watches the folder and tells the file when it is there. niri's own notice of a shot that the shell
+--- asked for is dropped (`takes`). This file has the state, the actions and the calls; `menu.kl` has the surface and
+--- `rules.kl` the pure rules.
+---
+--- The shell cannot read its environment, so the folder of the pictures comes from `sh` once at start (FINDINGS 392).
+
+import "kachel/calls"
+import "kachel/dbus"
+import "kachel/niri"
+import "kachel/settings" as store
+import "kachel/shell"
+import "parts"
+import "std/array"
+import "std/fs"
+import "std/proc"
+import "std/str"
+import "std/time"
+import "theme"
+
+--- What the user keeps: whether the pictures stay in the clipboard only. The file holds only what the user changed.
+pub type Kept = {clipboard_only: bool}
+
+let defaults: Kept = {clipboard_only = false}
+
+let plan = {file = store.file("screenshot"), defaults = defaults, check = fn(k: Kept) Ok(()) end}
+
+--- What the user has set, as it is in use now.
+pub derived kept: Kept = store.current(plan)
+
+--- The monitor whose menu is open, or None. The cursor is the row that the arrows move, from 0.
+pub state open: Option[string] = None
+state cursor: int = 0
+
+--- The window that had the focus when the menu opened: a window shot takes it.
+state window_before: Option[int] = None
+
+--- The words under the rows: why a row did nothing, or "" when there is nothing to say.
+state note: string = ""
+
+--- The folder of the pictures, once `sh` has said it; "" until then.
+state dir: string = ""
+
+--- The text of `user-dirs.dirs` in the configuration folder, read once at start ("" when there is none).
+state dirs: string = ""
+
+--- A shot that waits for its file: its number, its file name and its path. The shot that is asked for last is the one waited for.
+type Wait = {id: int, name: string, path: string}
+state wait: Option[Wait] = None
+state seq: int = 0
+
+--- A notice that the shell sent: its number, the file it is about, and whether it is the question of a delete.
+type Ours = {id: int, path: string, asks: bool}
+state ours: [Ours] = []
+
+--- The moments until which a notice of niri still counts as the one of a shot that the shell asked for.
+state expected: [Time] = []
+
+--- The folder of the pictures: the one that `sh` gave, else the one of the user-dirs file, else `~/Pictures`.
+fn folder(): string
+  if dir == "" then pictures_dir("", dirs, fs.home_dir()) else dir end
+end
+
+--- The listing of the folder; an error while it is missing.
+derived listing: Result[[fs.Entry], string] = fs.list(folder())
+
+--- Whether the file `name` is in the folder now.
+fn listed(name: string): bool
+  match listing
+    Ok(es) => len(array.filter(es, fn(e) e.name == name end)) > 0
+    Err(_) => false
+  end
+end
+
+--- The names of the files of the folder, for a new name that is not taken.
+fn taken(): [string]
+  match listing
+    Ok(es) => array.map(es, fn(e) e.name end)
+    Err(_) => []
+  end
+end
+
+--- Whether the file that the shot waits for is there.
+derived arrived: bool = match wait
+  Some(w) => listed(w.name)
+  None => false
+end
+
+--- The time in the local zone, as the name of a file.
+fn stamp(): string
+  time.format(time.current(), "%Y-%m-%d-%H-%M-%S")
+end
+
+--- The window that has the focus, or -1.
+fn focused_window(): int
+  match niri.focused_window
+    Some(w) => w.id
+    None => -1
+  end
+end
+
+--- The output that has the focus: the monitor of the menu and of `kachel call screenshot open`.
+fn focused_output(): Option[string]
+  match array.find(niri.workspaces, fn(w) w.is_focused end)
+    Some(w) => w.output
+    None => None
+  end
+end
+
+--- The text of a failed run: its message, else its stderr, else its status.
+fn reason_of(r: Result[proc.Output, string]): string
+  match r
+    Ok(o) => if str.trim(o.stderr) == "" then "exit status {o.status}" else str.trim(o.stderr) end
+    Err(reason) => reason
+  end
+end
+
+--- Tells a refusal or a failure of a shot: a notice of the shell with the reason.
+fn fail(reason: string)
+  notify(failed_words, reason, "", [], false, "")
+end
+
+--- Notes that niri sends a notice of the shot that is asked for now, for a minute.
+fn expect_niri()
+  expected = array.concat(expected, [time.plus(time.current(), theme.shot_wait)])
+end
+
+--- Whether a notice of niri is the one of a shot that the shell asked for: it is dropped, and its deadline is used up.
+pub fn takes(title: string): bool
+  let now = time.current()
+  let live = array.filter(expected, fn(t) t > now end)
+  if title == niri_notice and len(live) > 0 then
+    expected = array.drop(live, 1)
+    true
+  else
+    expected = live
+    false
+  end
+end
+
+--- The service of the notifications of the session: the shell's own, since the shell owns its name.
+let notifications_service = {bus = dbus.Session, service = "org.freedesktop.Notifications",
+  path = "/org/freedesktop/Notifications", interface = "org.freedesktop.Notifications"}
+
+--- Sends a notice of the shell through the notification service, which owns the name: the picture is a file (its preview), the
+--- actions are (name, label) pairs, and `asks` marks the question of a delete. The answer keeps its number.
+fn notify(summary: string, body: string, picture: string, actions: [(string, string)], asks: bool, path: string)
+  let flat = array.fold(actions, [], fn(acc, p)
+    let (name, label) = p
+    array.concat(acc, [dbus.Str(name), dbus.Str(label)])
+  end)
+  let hints = if picture == "" then [] else [(dbus.Str("image-path"), dbus.Variant(dbus.Str(picture)))] end
+  let timeout = if asks then 0 else -1 end
+  dbus.call(notifications_service, "Notify", [dbus.Str("screenshot"), dbus.UInt32(0), dbus.Str(""), dbus.Str(summary),
+    dbus.Str(body), dbus.Array("s", flat), dbus.Dict("s", "v", hints), dbus.Int32(timeout)],
+    fn(r) answered(r, path, asks) end)
+end
+
+--- The number of a notice, once the service has answered; the notices of the shell are kept for their actions.
+fn answered(r: Result[[dbus.Value], dbus.Error], path: string, asks: bool)
+  match r
+    Ok(values) => match array.get(values, 0)
+      Some(v) => match dbus.as_int(v)
+        Some(id) => do
+          ours = array.take(array.concat([{id = id, path = path, asks = asks}], ours), 20)
+        end
+        None => ()
+      end
+      None => ()
+    end
+    Err(_) => ()
+  end
+end
+
+--- The file that a shot was asked to write is there: the notice of it comes with its actions.
+fn saved()
+  match wait
+    Some(w) => do
+      wait = None
+      notify(saved_words, w.name, w.path, [("default", "open"), ("copy", "copy path"), ("delete", "delete")], false, w.path)
+    end
+    None => ()
+  end
+end
+
+--- The clipboard only: the picture is in the clipboard, and no file is waited for.
+fn copied()
+  notify(copied_words, "", "", [], false, "")
+end
+
+--- A shot that keeps a file waits for it: the wait ends after a minute, when the file did not come (a region left with Escape).
+fn wait_for(id: int, name: string, path: string)
+  if id == seq then
+    wait = Some({id = id, name = name, path = path})
+    time.after(theme.shot_wait, fn()
+      match wait
+        Some(w) => if w.id == id then do
+          wait = None
+          print("screenshot: no file {name} after a minute")
+        end end
+        None => ()
+      end
+    end)
+  end
+end
+
+--- niri has answered the shot: a refusal is told with its reason, else the shot is waited for or copied.
+fn answered_shot(id: int, name: string, path: string, keeps: bool, r: Result[proc.Output, string])
+  match r
+    Ok(o) => if o.status == 0 then do
+      expect_niri()
+      if keeps then wait_for(id, name, path) else copied() end
+    end else fail(reason_of(r)) end
+    Err(_) => fail(reason_of(r))
+  end
+end
+
+--- Takes a shot now: the folder is made, then niri takes the picture. A new shot ends the wait for the old one.
+fn shoot(t: Target, window: int)
+  seq = seq + 1
+  wait = None
+  let id = seq
+  let keeps = keeps_file(t, kept.clipboard_only)
+  let name = file_name(stamp(), taken())
+  let path = "{folder()}/{name}"
+  proc.spawn(["mkdir", "-p", folder()], proc.defaults, fn(made)
+    proc.spawn(niri_args(t, window, keeps, path), proc.defaults, fn(r) answered_shot(id, name, path, keeps, r) end)
+  end)
+end
+
+--- Closes the menu, and takes the shot once the menu has left the screen.
+fn shoot_later(t: Target, window: int)
+  close()
+  time.after(theme.float_leave, fn() shoot(t, window) end)
+end
+
+--- Opens the menu on `output`, with the cursor on its first row and the focused window remembered.
+fn open_on(output: string)
+  open = Some(output)
+  cursor = 0
+  window_before = match niri.focused_window
+    Some(w) => Some(w.id)
+    None => None
+  end
+  note = ""
+end
+
+--- Closes the menu.
+pub fn close()
+  open = None
+  note = ""
+end
+
+--- Opens the menu on the focused monitor, or closes it when it is open there.
+fn toggle_focused(): Result[(), string]
+  match focused_output()
+    Some(o) => do
+      if open == Some(o) then close() else open_on(o) end
+      Ok(())
+    end
+    None => Err("no monitor has the focus")
+  end
+end
+
+--- Switches the choice of where the pictures go, and keeps it over a restart.
+fn toggle_where()
+  match store.change(plan, {kept with clipboard_only = not kept.clipboard_only})
+    Ok(_) => ()
+    Err(_) => ()
+  end
+end
+
+--- A window shot from the menu takes the window that had the focus when it opened; without one the menu says so.
+fn shoot_window_from_menu()
+  match window_before
+    Some(w) => shoot_later(Window, w)
+    None => do
+      note = no_window
+    end
+  end
+end
+
+--- Runs a shot from the menu: the region and the monitor close it, a window takes the one that had the focus when it opened.
+fn run_row(t: Target)
+  match t
+    Region => do
+      shoot_later(Region, -1)
+    end
+    Monitor => do
+      shoot_later(Monitor, -1)
+    end
+    Window => shoot_window_from_menu()
+  end
+end
+
+--- Runs the row at `i` of the menu: the three shots, and the choice of where the pictures go, which keeps the menu open.
+pub fn choose(i: int)
+  match i
+    0 => run_row(Region)
+    1 => run_row(Window)
+    2 => run_row(Monitor)
+    _ => toggle_where()
+  end
+end
+
+--- Whether a key is the one that presses the row under the cursor.
+fn is_enter(name: string): bool
+  name == "Return" or name == "KP_Enter" or name == "space"
+end
+
+--- A letter of the menu: `r`, `w` or `m` takes that shot at once.
+fn letter(name: string): bool
+  match taken_by(name)
+    Some(t) => do
+      run_row(t)
+      true
+    end
+    None => false
+  end
+end
+
+--- The keys that are not the arrows: Escape closes the menu, `c` switches the choice, Enter runs the row under the cursor,
+--- and a letter takes its shot. Another key is not taken.
+fn other_key(name: string): bool
+  match name
+    "Escape" => do
+      close()
+      true
+    end
+    "c" => do
+      toggle_where()
+      true
+    end
+    _ => if is_enter(name) then enter_row() else letter(name) end
+  end
+end
+
+--- Enter runs the row under the cursor.
+fn enter_row(): bool
+  choose(cursor)
+  true
+end
+
+--- A key of the menu, when it is open: the arrows, Home and End move the cursor (`parts.next_choice`); it answers whether the
+--- key was taken.
+pub fn press(name: string): bool
+  match parts.next_choice(name, cursor, 4)
+    Some(i) => do
+      cursor = i
+      true
+    end
+    None => other_key(name)
+  end
+end
+
+--- `kachel call screenshot open`: opens the menu on the focused monitor.
+pub fn open_call(): Result[(), string]
+  toggle_focused()
+end
+
+--- `kachel call screenshot region|window|monitor`: takes the shot at once, without the menu. A window without focus is refused.
+pub fn shot_call(t: Target): Result[(), string]
+  let w = focused_window()
+  if t == Window and w < 0 then
+    Err(no_window)
+  else
+    shoot_later(t, w)
+    Ok(())
+  end
+end
+
+--- The answer of a press on a notice: the picture is opened, its path copied, or the delete asked for; a question's answer deletes.
+fn invoked(s: dbus.Signal)
+  let id = int_arg(s.args, 0)
+  let what = text_arg(s.args, 1)
+  match array.find(ours, fn(o) o.id == id end)
+    Some(o) => act(o, what)
+    None => ()
+  end
+end
+
+--- Reads the number of argument `i` of a signal; -1 when it is not a number.
+fn int_arg(args: [dbus.Value], i: int): int
+  match array.get(args, i)
+    Some(v) => match dbus.as_int(v)
+      Some(n) => n
+      None => -1
+    end
+    None => -1
+  end
+end
+
+--- Reads the text of argument `i` of a signal; "" when it is not text.
+fn text_arg(args: [dbus.Value], i: int): string
+  match array.get(args, i)
+    Some(v) => match dbus.as_string(v)
+      Some(s) => s
+      None => ""
+    end
+    None => ""
+  end
+end
+
+--- What a press does to a notice of the shell: the picture is opened or its path copied, and a delete is asked first.
+--- The answer of the question deletes the picture, or keeps it.
+fn act(o: Ours, what: string)
+  if o.asks then
+    if what == "yes" then remove(o.path) else () end
+  else
+    match what
+      "default" => open_file(o.path)
+      "open" => open_file(o.path)
+      "copy" => copy_path(o.path)
+      "delete" => notify(asks_delete, file_of(o.path), "", [("yes", "delete"), ("no", "keep")], true, o.path)
+      _ => ()
+    end
+  end
+end
+
+--- Opens a picture with the program of the user, and tells a failure.
+fn open_file(path: string)
+  proc.spawn(["xdg-open", path], proc.defaults, fn(r) failed_run(r) end)
+end
+
+--- Tells a run that failed or that answered a status other than 0.
+fn failed_run(r: Result[proc.Output, string])
+  match r
+    Ok(o) => if o.status == 0 then () else fail(reason_of(r)) end
+    Err(_) => fail(reason_of(r))
+  end
+end
+
+--- Copies the path of a picture to the clipboard.
+fn copy_path(path: string)
+  proc.spawn(["wl-copy"], {proc.defaults with stdin = path}, fn(r)() end)
+end
+
+--- Deletes a picture that the user asked for, and tells a failure.
+fn remove(path: string)
+  proc.spawn(["rm", "--", path], proc.defaults, fn(r)
+    failed_run(r)
+  end)
+end
+
+fn region_call(): Result[(), string]
+  shot_call(Region)
+end
+
+fn window_call(): Result[(), string]
+  shot_call(Window)
+end
+
+fn monitor_call(): Result[(), string]
+  shot_call(Monitor)
+end
+
+--- Starts the screenshots: the choice is read and followed, the folder of the pictures is asked of the shell, a press on a
+--- notice of the shell runs its action, and a file that a shot waits for is told when it arrives. Call it in `main`.
+pub fn start()
+  store.start(plan)
+  dirs = match fs.read(fs.config_dir() .. "/user-dirs.dirs")
+    Ok(text) => text
+    Err(_) => ""
+  end
+  proc.spawn(["sh", "-c", "printf %s \"$XDG_PICTURES_DIR\""], proc.defaults, fn(r)
+    match r
+      Ok(out) => do
+        dir = pictures_dir(str.trim(out.stdout), dirs, fs.home_dir())
+      end
+      Err(_) => do
+        dir = pictures_dir("", dirs, fs.home_dir())
+      end
+    end
+  end)
+  dbus.on_signal({bus = dbus.Session, service = "org.freedesktop.Notifications", path = "", interface = "", name = "ActionInvoked"},
+    fn(s) invoked(s) end)
+  shell.on_change(fn() arrived end, fn(a) if a then saved() end end)
+  calls.offer("screenshot", "open", open_call)
+  calls.offer("screenshot", "region", region_call)
+  calls.offer("screenshot", "window", window_call)
+  calls.offer("screenshot", "monitor", monitor_call)
+end

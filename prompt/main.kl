@@ -22,6 +22,7 @@ import "notifications"
 import "osd"
 import "panels"
 import "polkit"
+import "screenshot"
 import "sound"
 import "session"
 import "settings"
@@ -71,6 +72,7 @@ pub fn main()
   osd.offer_calls()
   clipboard.start()
   notifications.start()
+  screenshot.start()
   sni.start()
   panels.watch_tray()
   media.start()
@@ -99,7 +101,10 @@ pub fn main()
                   output = o.name,
                   body = bluetooth.Over {
                     output = o.name,
-                    body = bar.Bar { output = o.name, width = px(float(o.width)), height = px(float(o.height)) },
+                    body = screenshot.Over {
+                      output = o.name,
+                      body = bar.Bar { output = o.name, width = px(float(o.width)), height = px(float(o.height)) },
+                    },
                   },
                 },
               },

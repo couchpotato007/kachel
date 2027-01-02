@@ -11,6 +11,7 @@ import "kachel/network"
 import "osd"
 import "panels"
 import "session"
+import "screenshot"
 import "settings"
 import "std/str"
 import "theme"
@@ -79,4 +80,8 @@ pub derived table: [launcher.Command] = [
   {words = "theme mode", note = "theme", choices = ["light", "dark", "toggle"], run = sync(fn(a: string) themes.set_mode(a) end)},
   {words = "theme reset", note = "theme", choices = [], run = sync(fn(a: string) themes.reset() end)},
   {words = "wifi", note = "network", choices = ["on", "off"], run = wifi},
+  {words = "screenshot", note = "screenshot menu", choices = [], run = sync(fn(a: string) screenshot.open_call() end)},
+  {words = "screenshot region", note = "screenshot", choices = [], run = sync(fn(a: string) screenshot.shot_call(screenshot.Region) end)},
+  {words = "screenshot window", note = "screenshot", choices = [], run = sync(fn(a: string) screenshot.shot_call(screenshot.Window) end)},
+  {words = "screenshot monitor", note = "screenshot", choices = [], run = sync(fn(a: string) screenshot.shot_call(screenshot.Monitor) end)},
 ]

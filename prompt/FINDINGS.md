@@ -3441,3 +3441,110 @@ its text.
     Scroll { max_height = h, Column { width = px(content_w()), align = Stretch, parts.List { ... } } }
     -- as it should be
     Scroll { max_height = h, parts.List { ... } }     -- a vertical `Scroll` holds its content to its own width
+## 390. `kachel/niri` has no action that takes a screenshot, so the shell runs the `niri msg action` command
+Kind: missing · Weight: medium · Ticket: #392 · Issue: none
+
+niri's screenshot actions (`screenshot`, `screenshot-window`, `screenshot-screen`) are in its IPC only as the command line
+`niri msg action screenshot ...`. The guide of `kachel/niri` lists the actions that focus, start programs and change monitors,
+and no screenshot. The shell therefore starts `niri msg action` with `std/proc.spawn`, and the answer is the command's status, not
+niri's IPC answer. The command returns at once; the file comes later, and nothing in the guide says so.
+
+    -- as it is: niri.screenshot is not offered; the shell spawns `niri msg action screenshot --path ...`
+    -- as it should be: niri.screenshot(kind, path, callback), with the file written or the refusal of niri as the answer
+
+## 391. The headless fake bus does not answer a shell's call to its own served name, so the shell's own notice is never shown or answered
+Kind: tooling · Weight: high · Ticket: #392 · Issue: none
+
+The shell serves `org.freedesktop.Notifications` and owns it. A `dbus.call` of its own `Notify` to that name is logged by the
+fake (`DbusCall`) but is never answered, so the callback gets no id and the notice is never on a toast. Without the id, a press on the
+notice (`ActionInvoked`) cannot be matched to it, and the actions (open, copy path, delete) cannot be tested headless. A fake file
+that declares the name under `services` makes the name unowned instead (`ServiceUnknown` for niri's own notice), which breaks
+the service as well. The tests check the request in the fake log, and the click and the toast are left to a real session.
+
+    -- as it is: a headless run has no answer and no toast for a notice that the shell posts to itself
+    -- as it should be: the fake bus routes a call to a served name of the same program, or the shell has a call that posts a notice
+
+## 392. The folder of the pictures is in `user-dirs.dirs`, and Kachel can read neither that file nor an environment variable in a library
+Kind: missing · Weight: low · Ticket: #392 · Issue: none
+
+The folder of the pictures is the one of xdg-user-dirs: `XDG_PICTURES_DIR` is normally not an environment variable but a line of
+`$XDG_CONFIG_HOME/user-dirs.dirs` (`fs.config_dir()`), such as `XDG_PICTURES_DIR="$HOME/Bilder"` on a German system. The shell reads the
+file with `std/fs.read` at start and parses it in a pure rule (`dirs_value`, with its tests). The order is: the environment variable if
+it is set, else the file, else `~/Pictures`. No module of the standard library gives an environment variable, so the variable is still
+asked of `sh` once at start: `std/proc.spawn(["sh", "-c", "printf %s "$XDG_PICTURES_DIR""])`.
+
+    -- as it is: the variable through sh, the file through fs.read, and the parsing in the shell
+    -- as it should be: std/env.get("XDG_PICTURES_DIR"), and a std/fs or xdg helper that reads the user directories
+
+## 393. There is no one-shot check that a file exists: `std/fs` has `read` (text only) and the `list` source
+Kind: missing · Weight: medium · Ticket: #392 · Issue: none
+
+A shot waits for its file. `fs.read` gives an error for a PNG (not UTF-8), so it cannot tell that a picture is there. The only
+way found is `fs.list(dir)`, a source of the folder's entries: a derived value `arrived = listed(wait.name)` changes when the file comes,
+and `shell.on_change` runs the notice. That works, but the source needs the folder to exist first (an error until then), and
+the folder is made by a process (see 394).
+
+    -- as it is: derived arrived = listed(name) over fs.list(folder)
+    -- as it should be: fs.exists(path) as a source, or a read of a binary file (fs.read_bytes)
+
+## 394. `std/fs` cannot remove a file, so a delete runs `rm`, and `std/fs` cannot make a folder either
+Kind: missing · Weight: low · Ticket: #392 · Issue: none
+
+A delete the user asked for removes the picture. `std/fs` writes and reads files and makes the folders of a write, but it has no
+remove and no `mkdir`. The shell runs `rm -- PATH` and `mkdir -p DIR` with `std/proc.spawn`, and reads the status of each.
+
+    -- as it is: proc.spawn(["rm", "--", path], ...) and proc.spawn(["mkdir", "-p", dir], ...)
+    -- as it should be: fs.remove(path, callback) and fs.make_dir(path, callback)
+
+## 395. The theme has no duration of a floating surface's exit, so the shot waits for a constant chosen by hand
+Kind: missing · Weight: low · Ticket: #392 · Issue: none
+
+The menu must have left the screen before niri is asked. Its exit is `theme.motions.float_out`, a `Motion` (`Ease(140ms)` at the full
+look, 120 ms for `less`, none for `none`), and no function gives its duration. The shell waits `theme.float_leave` (200 ms, a constant
+in `theme/`), which is over all three looks plus a frame.
+
+    -- as it is: time.after(theme.float_leave, fn() shoot(...) end), with 200 ms chosen by hand
+    -- as it should be: a "when this surface has left the screen" hook, or the duration of a Motion
+
+## 396. On a fake clock `wait` does not run a timer that a call set, so a shot waits for `clock.advance`
+Kind: docs · Weight: medium · Ticket: #392 · Issue: none
+
+The inspector guide says that on a fake clock `wait` moves the clock itself. After `call target=screenshot name=region`, the shot
+timer of 200 ms was not run by `wait`: the state showed no shot, and the shot came with `clock.advance by=300`. The timer was set inside
+a call's handler. The guide does not say whether `wait` runs the timers of a call.
+
+    -- as it is: `wait` answers once nothing moves; the 200 ms timer of a call is still pending
+    -- as it should be: the guide says that `wait` runs the timers that a handler of a call set, or says that it does not
+
+## 397. A child process cannot ask the shell with `kachel inspect` while the fake clock advances, so its answer is an error
+Kind: tooling · Weight: medium · Ticket: #392 · Issue: none
+
+A stand-in for niri ran `kachel inspect --socket S find id=...` to see whether the menu had left the screen. While `clock.advance`
+ran, the request failed with `E0013 cannot talk to ... (os error 11)`, three times, and the check read the error text as an answer.
+Run on an idle shell, the same command works. The order of the menu and the shot is therefore checked by the fake clock instead
+(niri is not asked within 100 ms of the key).
+
+    -- as it is: E0013 "Resource temporarily unavailable" for an inspector call from a child during clock.advance
+    -- as it should be: the inspector answers a child's request while the clock advances, or says that it cannot answer
+
+## 398. The notification guide does not say how a program posts its own notice, so the shell calls its own service over D-Bus
+Kind: docs · Weight: medium · Ticket: #392 · Issue: none
+
+The shell's notice of a screenshot (its preview, its actions, its click) must go through the notification service of the shell.
+The guide of `kachel/notifications` has no function that posts a notice: "It draws nothing" and the service owns the name. The only
+way found is `dbus.call` of `Notify` to `org.freedesktop.Notifications`, the name that the service owns, with the actions and the
+`image-path` hint by hand, and the id of the answer to match `ActionInvoked` (see 391).
+
+    -- as it is: dbus.call(notifications_service, "Notify", [...8 values...], fn(r) ... end)
+    -- as it should be: notifications.post({app, title, text, picture, actions, time}, fn(id) ... end), with the actions of `invoke`
+
+## 399. The notification guide does not name niri's own notice of a screenshot, so the shell drops it by its summary text
+Kind: missing · Weight: low · Ticket: #392 · Issue: none
+
+niri sends its own notice for each screenshot, with the summary "Screenshot captured" and no button. The shell shows it only for a
+shot that it did not ask for, so the rule of the notifications drops a notice with this summary while a shot is expected (a deadline
+of 60 s per shot, used up by the notice). Nothing in the guides says that niri sends it, or that a program may drop a notice of another
+program by its text; the guide does not say which app name niri sends, so the shell cannot tell the notice by its sender.
+
+    -- as it is: the summary "Screenshot captured", compared as a string, with deadlines kept in the screenshot package
+    -- as it should be: a rule that sees the sender's application name, or a notifications guide that describes notices of compositors

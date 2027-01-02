@@ -8,6 +8,7 @@ import "kachel/calls"
 import "kachel/notifications" as service
 import "kachel/settings" as store
 import "kachel/shell"
+import "screenshot"
 import "std/array"
 
 --- What the user keeps: do not disturb, and a rule for each program that has one.
@@ -43,7 +44,7 @@ end
 
 --- The rule of the service: the mode of the program of the notification, and the time it asked for.
 fn rule(n: service.Notification, asked: Duration): service.Verdict
-  verdict(mode_for(kept.rules, n.app), asked)
+  if screenshot.takes(n.title) then service.Drop else verdict(mode_for(kept.rules, n.app), asked) end
 end
 
 --- Starts the notifications: the file is read and followed, the service owns the name with its rule, and do not disturb is
