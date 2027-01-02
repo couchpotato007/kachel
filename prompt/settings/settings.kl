@@ -378,6 +378,14 @@ fn grid_pane(name: string, text: string): bool
   end
 end
 
+--- Whether the focused setting is the place of the day, whose row takes Delete.
+fn on_place(): bool
+  match focused_setting()
+    Some(s) => s.id == "day.place"
+    None => false
+  end
+end
+
 --- The key of the window: a key with Ctrl, Alt or Super is not the window's. The pages that have keys of their own (the bar,
 --- the sound, the network) take theirs first.
 fn press_key(k: {name: string, text: string, ctrl: bool, alt: bool, shift: bool, super: bool}): bool
@@ -389,7 +397,8 @@ fn press_key(k: {name: string, text: string, ctrl: bool, alt: bool, shift: bool,
     else if pane == Content and page == "bar" and not help and arrange_key(k.name, k.shift) then true
     else if pane == Content and page == "sound" and not help and sound_key(k.name, k.text) then true
     else if pane == Content and page == "network" and not help and network_key(k.name, k.text) then true
-    else page_key(k.name, k.text) end end end end end
+    else if page == "day" and not help and day_key(k.name, on_place()) then true
+    else page_key(k.name, k.text) end end end end end end
   end
 end
 

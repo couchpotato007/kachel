@@ -1,46 +1,86 @@
---- The page of the day and night: the place that the sun needs (typed and searched by Enter, or given as coordinates), the night
---- light (off, on, with the sun, or at fixed times, with its warmth), and light and dark (by hand, with the sun, or at fixed
---- times). The values are `daynight` and `place`; the page only shows them and sets them. Without the night light's protocol its
---- section is left out.
+--- The page of the day and night: the place that the sun needs (one row at the top, typed in its field, searched by Enter, or given as
+--- coordinates), the night light (off, on, with the sun, or at fixed times, with its warmth), and light and dark (by hand, with the
+--- sun, or at fixed times). The values are `daynight` and `place`; the page only shows them and sets them. Without the night light's
+--- protocol its section is left out.
 
 import "std/array"
 import "std/option"
+import "std/str"
 import "kachel/nightlight"
 import "daynight"
-import "parts"
 import "place"
-import "theme"
 import "themes"
 
---- The text in the field of the place, as it was typed, and whether the field has the keys: Enter on the row of the place gives it
---- them, since the keys of the page do not reach a field below its rows.
+--- The field of the place: whether it has the keys, and the text it shows while it has them (empty when Enter or a click on the row
+--- gives them). Its view is `settings/field.kl`, and the values are the setting's control (`settings/controls.kl`).
 pub state day_typed = ""
 pub state day_editing = false
 
---- The page: the place, the night light and light and dark, and the field of the place under them.
+--- The line about the service, shown while the field has the keys.
+let sent_line = "a name is sent to open-meteo.com on enter"
+
+--- The page: the place in its row, the night light and light and dark. Nothing lies below the rows.
 pub derived day_page: Page = {
   name = "day",
   title = "day and night",
   own_rows = false,
   sections = day_sections(),
-  below = fn() Box { margin_left = parts.label_inset(), DayBelow {} } end,
+  below = fn() Column {} end,
 }
 
 fn day_sections(): [Section]
-  array.concat([{title = "", settings = [place_setting()]}], array.concat(night_section(), shade_section()))
+  array.concat(place_sections(), array.concat(night_section(), shade_section()))
 end
 
---- The place as a row: its name and a press that takes it away; none when there is none.
+--- The row of the place, and under it the notes: the search's line (dim) and, while the field has the keys, the line about the service.
+fn place_sections(): [Section]
+  let note = if place.waiting then "searching" elseif place.note != "" then place.note else "" end
+  let sent = if day_editing then sent_line else "" end
+  array.concat([{title = "", settings = [place_setting()]}], array.concat(titled(note), titled(sent)))
+end
+
+--- A line under the rows: a section with a heading and no rows; none for an empty text.
+fn titled(text: string): [Section]
+  if text == "" then [] else [{title = text, settings = []}] end
+end
+
+--- The place as a row: its field is the row's control, and the dot shows the place is set.
 fn place_setting(): Setting
   {
     id = "day.place", label = "place", words = "place location sun town city coordinates latitude longitude",
     note = "", changed = option.is_some(place.here),
-    controls = match place.here
-      Some(p) => [Words(p.name)]
-      None => [Words("none")]
-    end,
-    reset = fn() place_remove() end, press = fn() day_editing = true end,
+    controls = [Field(field_spec())],
+    reset = fn() place_remove() end, press = fn() start_editing() end,
   }
+end
+
+--- The field of the row: the text typed while it has the keys, else the chosen name, else nothing (its placeholder).
+fn field_spec(): FieldSpec
+  {
+    id = "day-place", text = shown_text(), placeholder = "a town, or 52.37, 9.73", editing = day_editing,
+    hits = array.map(place.hits, fn(h) {name = h.name, note = place.region_of(h)} end), hits_open = place.hits_open,
+    change = fn(t) day_typed = t end, submit = fn(t) submitted(t) end,
+    pick = fn(i) chosen_hit(i) end, close = fn() place.close_hits() end, start = fn() start_editing() end,
+  }
+end
+
+fn shown_text(): string
+  if day_editing then day_typed else chosen_name() end
+end
+
+fn chosen_name(): string
+  match place.here
+    Some(p) => p.name
+    None => ""
+  end
+end
+
+--- Enter or a click on the row gives the field the keys, with its text empty; while it has them, a press does nothing more.
+fn start_editing()
+  if day_editing then () else do
+    day_typed = ""
+    day_editing = true
+  end end
 end
 
 fn place_remove()
@@ -141,62 +181,36 @@ fn hour_setting(id: string, label: string, minute: int, default: int, set: fn(in
   }
 end
 
---- Enter in the field: the text is searched, or taken as coordinates.
+--- Enter in the field: an empty text takes the place away; a name or coordinates are searched. Coordinates that are in range are the
+--- place at once, and the field gives the keys back to the page.
 fn submitted(text: string)
-  place.search(text)
+  if str.trim(text) == "" then do
+    day_result(place.remove())
+    day_editing = false
+  end else do
+    place.search(text)
+    if option.is_some(place.coords(text)) and place.note == "" then do day_editing = false end else () end
+  end end
 end
 
---- The field of the place. A field takes the keys at its creation when it asks for them, so the field is made again when the row
---- of the place gives it the keys (`day_editing`); the text it shows is the page's own (`day_typed`).
-component PlaceField({auto})
-  parts.Field {
-    id = "day-place", text = day_typed, placeholder = "a town, or 52.37, 9.73", autofocus = auto,
-    on_change = fn(t) day_typed = t end, on_submit = fn(t) submitted(t) end,
-    width = theme.sizes.field_width,
-  }
+--- A hit chosen in the list: it is the place, and the field gives the keys back to the page.
+fn chosen_hit(i: int)
+  place.choose(i)
+  day_editing = false
 end
 
---- Under the rows: the field of the place, its note, the hits as a list to choose from, and the line about the service.
-component DayBelow()
-  Column {
-    gap = theme.sizes.key_inner,
-    align = Start,
-    Row {
-      gap = theme.sizes.key_inner,
-      align = Center,
-      Text { text = "find a place", color = theme.colors.text, weight = theme.title_weight },
-      match day_editing
-        true => PlaceField { auto = true }
-        false => PlaceField { auto = false }
-      end,
-    },
-    if place.waiting then
-      Text { id = "day-waiting", text = "searching", color = theme.colors.dim, size = theme.sizes.note_size }
-    elseif place.note != "" then
-      Text { id = "day-note", text = place.note, color = theme.colors.dim, size = theme.sizes.note_size, max_width = theme.sizes.settings_pane }
-    end,
-    if len(place.hits) > 0 then
-      parts.Dropdown {
-        id = "day-hits", entries = array.map(place.hits, fn(h) {name = h.name, note = place.region_of(h)} end),
-        chosen = -1, open = place.hits_open, width = theme.sizes.field_width,
-        trigger = Text { id = "day-hits-count", text = "{len(place.hits)} found", color = theme.colors.dim, size = theme.sizes.note_size },
-        on_open = fn() end,
-        on_close = fn() place.close_hits() end,
-        on_pick = fn(i) place.choose(i) end,
-      }
-    end,
-    if option.is_some(place.here) then
-      Box {
-        id = "day-remove", height = theme.sizes.pill, align = Center, justify = Center, padding_x = theme.sizes.pill_pad,
-        radius = theme.sizes.pill_radius, paint = [Fill(theme.colors.raised)] ~ theme.motions.colour,
-        on_click = fn() place_remove() end,
-        hover = { paint = [Fill(theme.colors.accent)] },
-        Text { text = "remove the place", color = theme.colors.text },
-      }
-    end,
-    Text {
-      id = "day-sent", text = "a name is sent to open-meteo.com on enter",
-      color = theme.colors.dim, size = theme.sizes.note_size, max_width = theme.sizes.settings_pane,
-    },
-  }
+--- The keys of the page while its field has the keys: Escape closes the hits first, and then gives the keys back to the page; every
+--- other key is the field's. Without the keys, Delete on the row of the place takes the place away. It answers whether the key was taken.
+pub fn day_key(name: string, on_place: bool): bool
+  if day_editing then do
+    if name == "Escape" then close_or_leave() else () end
+    name != "Return"
+  end else if on_place and name == "Delete" then do
+    place_remove()
+    true
+  end else false end end
+end
+
+fn close_or_leave()
+  if place.hits_open then place.close_hits() else do day_editing = false end end
 end

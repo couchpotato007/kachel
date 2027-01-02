@@ -11,8 +11,11 @@ import "theme"
 --- A control of a setting. `Switch` is on or off, `Choice` one of its `options` (`chosen` is its place, -1 for none, which
 --- shows `none`), `Level` a number from `low` to `high` that moves by `by`, `Press` an action with its words, `Words` text that
 --- only shows, and `Colors` a row of dots, of which `chosen` is in use.
+pub type FieldSpec = {id: string, text: string, placeholder: string, editing: bool, hits: [{name: string, note: string}], hits_open: bool, change: fn(string) -> (), submit: fn(string) -> (), pick: fn(int) -> (), close: fn() -> (), start: fn() -> ()}
+
 pub enum Control
   Switch({on: bool, set: fn(bool) -> ()})
+  Field(FieldSpec)
   Choice({options: [{name: string, note: string}], chosen: int, pick: fn(int) -> (), none: string})
   Level({value: float, low: float, high: float, by: float, words: string, set: fn(float) -> ()})
   Press({words: string, run: fn() -> ()})
@@ -114,6 +117,7 @@ end
 pub fn kind_of(c: Control): string
   match c
     Switch(_) => "switch"
+    Field(_) => "field"
     Choice(_) => "choice"
     Level(_) => "level"
     Press(_) => "press"
@@ -147,6 +151,13 @@ pub fn press_in(c: Control): {words: string, run: fn() -> ()}
   match c
     Press(p) => p
     _ => {words = "", run = fn() end}
+  end
+end
+
+pub fn field_in(c: Control): FieldSpec
+  match c
+    Field(f) => f
+    _ => {id = "", text = "", placeholder = "", editing = false, hits = [], hits_open = false, change = fn(t: string) end, submit = fn(t: string) end, pick = fn(i: int) end, close = fn() end, start = fn() end}
   end
 end
 
@@ -195,6 +206,7 @@ end
 component ControlView({s, c, current})
   match kind_of(c)
     "switch" => SwitchView { id = "{s.id}-switch", on = switch_in(c).on, set = switch_in(c).set }
+    "field" => FieldView { f = field_in(c) }
     "choice" => ChoiceView { s = s, c = c }
     "level" => LevelView { id = "{s.id}-level", c = c, current = current }
     "press" => PressView { words = press_in(c).words, run = press_in(c).run }

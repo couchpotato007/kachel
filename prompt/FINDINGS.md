@@ -3952,7 +3952,12 @@ Kind: awkward · Weight: medium · Ticket: #422 · Issue: none
     E0204 names both declarations and the import that makes the cycle.
 
 ## 460. `std/str` has no bytes and no percent-encoding, so a place name with a letter outside ASCII cannot be put into an address
-Kind: missing · Weight: medium · Ticket: #388 · Issue: none
+Kind: missing · Weight: medium · Ticket: #388 · Issue: #428 (fixed)
+
+Fixed: Kachel sends a space and a letter outside ASCII in the path and the query with their percent codes (`München` as
+`M%C3%BCnchen`, `kachel doc guide http`). `place/rules.kl` no longer replaces the space and keeps only the signs that a query reads
+(`%`, `&`, `+`, `#`, `?`, `=`, `/`) as codes; tests/place-search.sh types `München`, `Ørsta` and a name with a space, and chooses them.
+The text below is the state before the fix.
 
 The geocoding search puts the typed name into the query of `https://geocoding-api.open-meteo.com/v1/search?name=...`. The guide of
 `std/http` says an address must be valid, and `std/str` has `chars`, `replace` and `slice`, but no way to get the UTF-8 bytes of a
@@ -4012,7 +4017,9 @@ The field of the place is below the rows of its page. `parts.Field {autofocus = 
 not take the keys: its `autofocus` is read when the field is made, and the field was made once, when the page opened. Tab did not reach
 it either (eight presses). Making the field again with `match editing` (`true => PlaceField {auto = true}`, `false => ...`) gave the
 keys to it, so the keyboard path works now; that is a trick. The guides that `kachel doc guides` lists do not say that `autofocus` is
-read only at creation (there is no guide of `parts`).
+read only at creation (there is no guide of `parts`). Round 2: `autofocus` is read only at the creation of a field, nothing else:
+turning it on later does nothing, so a field that must take the keys is made again (a `match` on the state). The row of the place
+now makes its field that way (`settings/field.kl`).
 
     -- as it is
     the field keeps the keys only after a click, or after it is made again by a `match`
@@ -4063,6 +4070,9 @@ works, but the guide should say what a follow logs.
 ## 468. A settings page has no text field as a control, so a page with a place draws its own field under its rows
 Kind: missing · Weight: low · Ticket: #388 · Issue: none
 
+Fixed in round 2: `Field` is a control of `settings/controls.kl` (its view in `settings/field.kl`), in the row of the place, and
+`below` of the page is empty. The text below is the state before.
+
 `settings/controls.kl` has switch, choice, level, press, words and colours, but no field. The place needs typed text, which the themes
 page also draws by hand (`parts.Field` in `below`). The field is a control of its own here, with its keys (see 464) and its list of hits
 (`parts.Dropdown` in `below`). A control `Field({text, on_change, on_submit})` would keep these pages in the data form, and it is the
@@ -4084,6 +4094,33 @@ the choice shows `-1` (none) with the words of the time. Half hours would need 4
     `Choice` with `chosen = -1` and `none = "21:30"`: the list does not show which entry is near
     -- as it should be
     the dropdown takes a `none` that is also a place of the list, or the guide of `parts.Dropdown` says how to show a value between its entries.
+
+## 470. A field that a key of a row makes takes the keys only after a second Enter, and a click on the row gives them at once
+Kind: bug · Weight: medium · Ticket: #388 · Issue: none
+
+The place row makes its field (`settings/field.kl`) when its press sets `day_editing`, so that `autofocus` is read at the creation
+(FINDINGS 464). A click on the row gives the field the keys at once. An Enter on the focused row only makes the field, without the keys:
+a letter typed after one Enter goes nowhere (the error E0025 from the inspector). A second Enter (its key going on to the page) gives the
+keys to the field; `tests/daynight-keys.sh` types after two Enters. The cause is not known: a key that the window consumes does not
+give the focus, and no other key tried (Right, a timer that makes the field again one tick later, a press that returns false) did.
+The row test (`tests/place-row.sh`) checks the two Enters. Fixing it needs the keys of a new field, or a guide that says how.
+
+    -- as it is
+    one Enter on a focused row makes a field with no keys; the second Enter gives them
+    -- as it should be
+    one Enter gives the keys to the field it makes, as a click does
+
+## 471. A click on a row does not move the keys of the page to the content pane, so Escape closes the window after a click
+Kind: bug · Weight: low · Ticket: #388 · Issue: none
+
+The rows of the settings page take a click (`press_row`) without changing `pane` from `Pages` to `Content`, which an Enter does. So
+after a click on the row of the place, Escape goes to the page keys, which close the window. The page's own keys (`day_key`) now read
+the keys in either pane so that an editing field keeps them; the rest of the page still needs a click through `Content`.
+
+    -- as it is
+    a click on a row leaves the focus on the pages, so Escape closes the window
+    -- as it should be
+    a click on a row is a click on the content, as an Enter is
 
 ## 520. A test that reads `bounds` of a row in a `Scroll` is misled: the row is scrolled on the screen, `bounds` is the place in the layout
 Kind: awkward · Weight: high · Ticket: #422 · Issue: none

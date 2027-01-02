@@ -15,7 +15,7 @@ insp type surface="$W" text=Hannover >/dev/null; settle
 expect_eq "typing by keys sends no request" "$(requests)" "0"
 insp key surface="$W" key=Return >/dev/null; settle
 expect_eq "Enter sends the name once" "$(requests)" "1"
-expect_in "the hits open" "$(insp find surface="$W" id=day-hits-count)" "2 found"
+expect_in "the hits open under the field" "$(insp --json tree | grep -oE '"popup-[0-9]+"')" "popup-"
 P=$(insp --json tree | grep -oE '"popup-[0-9]+"' | head -1 | tr -d '"')
 insp key surface="$P" key=Down >/dev/null; insp wait >/dev/null
 insp key surface="$P" key=Return >/dev/null; settle

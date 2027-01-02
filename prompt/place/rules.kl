@@ -18,21 +18,21 @@ pub type Hit = {name: string, latitude: float, longitude: float, admin1: Option[
 --- The answer of the search: its hits, left out when there are none.
 type Answer = {results: Option[[Hit]]}
 
---- The address of the search for `name`. The characters an address cannot hold are written with their percent codes; a letter
---- outside ASCII stays as it is, and the request is then refused (FINDINGS 460).
+--- The address of the search for `name`. The signs that a query reads (`%`, `&`, `+`, `#`, `?`, `=`, `/`) are written with their
+--- percent codes here, so that the name reaches the service as one value. A space and a letter outside ASCII are not replaced:
+--- the HTTP client sends them with their codes (FINDINGS 460, fixed by issue #428).
 pub fn query_url(name: string): string
   "https://geocoding-api.open-meteo.com/v1/search?name={escape(name)}&count=8&language=en&format=json"
 end
 
 fn escape(name: string): string
   let a = str.replace(name, "%", "%25")
-  let b = str.replace(a, " ", "%20")
-  let c = str.replace(b, "&", "%26")
-  let d = str.replace(c, "+", "%2B")
-  let e = str.replace(d, "#", "%23")
-  let f = str.replace(e, "?", "%3F")
-  let g = str.replace(f, "=", "%3D")
-  str.replace(g, "/", "%2F")
+  let b = str.replace(a, "&", "%26")
+  let c = str.replace(b, "+", "%2B")
+  let d = str.replace(c, "#", "%23")
+  let e = str.replace(d, "?", "%3F")
+  let f = str.replace(e, "=", "%3D")
+  str.replace(f, "/", "%2F")
 end
 
 --- The pattern of two numbers with a comma between them: `52.37, 9.73`, `-33.9,-70.6`.
@@ -94,9 +94,11 @@ test "coordinates are read from two numbers with a comma, and a name is no coord
   assert(option.is_none(coords("52.37")))
 end
 
-test "the search address carries the name with its spaces and signs written as codes"
-  assert(query_url("Bad Oeynhausen") == "https://geocoding-api.open-meteo.com/v1/search?name=Bad%20Oeynhausen&count=8&language=en&format=json")
+test "the search address carries the signs of a query as codes; a space and a letter outside ASCII go on as they are"
+  assert(query_url("Bad Oeynhausen") == "https://geocoding-api.open-meteo.com/v1/search?name=Bad Oeynhausen&count=8&language=en&format=json")
   assert(str.contains(query_url("a&b=c?"), "name=a%26b%3Dc%3F&"))
+  assert(str.contains(query_url("100%+#"), "name=100%25%2B%23&"))
+  assert(str.contains(query_url("München"), "name=München&"))
 end
 
 test "an answer without results has no hits, and a broken one is an error in words"

@@ -1,0 +1,44 @@
+import "std/array"
+import "parts"
+import "theme"
+
+--- The field of the place, as a control of a row: a text field that shows the chosen name (or the text typed while it has the
+--- keys, or its placeholder), with the hits of a search open under it in a list (`parts.Dropdown`). The values are the control's
+--- (`FieldSpec` in `controls.kl`); the page sets them. `autofocus` is read only when a field is made, so the field is made again
+--- for each state of `editing`: a row that gives it the keys makes it with the keys (FINDINGS 464).
+
+--- The field with its keys or without them: `editing` is the state that a `match` makes the field again for.
+component FieldView({f})
+  FieldState { f = f }
+end
+
+--- The field in the state of `editing`.
+component FieldState({f})
+  match f.editing
+    true => FieldOn { f = f }
+    false => FieldOff { f = f }
+  end
+end
+
+--- The two kinds of the field are two components, so that a change of `editing` makes a field of its own.
+component FieldOn({f})
+  FieldBox { f = f, auto = true }
+end
+
+component FieldOff({f})
+  FieldBox { f = f, auto = false }
+end
+
+--- The field, and the list of its hits directly under it. A click on the field toggles the list, which a click outside shuts too.
+component FieldBox({f, auto})
+  parts.Dropdown {
+    id = "{f.id}-hits", entries = array.map(f.hits, fn(h) {name = h.name, note = h.note} end), chosen = -1,
+    open = f.hits_open and len(f.hits) > 0, width = theme.sizes.field_width,
+    trigger = parts.Field {
+      id = f.id, text = f.text, placeholder = f.placeholder, autofocus = auto,
+      on_change = fn(t) f.change(t) end, on_submit = fn(t) f.submit(t) end,
+      width = theme.sizes.field_width,
+    },
+    on_open = fn() f.start() end, on_close = fn() f.close() end, on_pick = fn(i) f.pick(i) end,
+  }
+end
