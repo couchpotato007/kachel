@@ -28,6 +28,7 @@ use std::path::PathBuf;
 use serde::Deserialize;
 use serde_json::json;
 
+use super::serve::PROPERTIES;
 use super::value::{self, Value};
 use super::watch::{Update, Watch};
 use super::{
@@ -786,7 +787,25 @@ impl FakeBus {
                     })
                     .map(|(id, watch)| (*id, watch.clone()))
                     .collect();
-                affected.into_iter().filter_map(|(id, watch)| self.current(&watch).map(|u| (id, u))).collect()
+                let mut updates: Vec<(u64, Update)> =
+                    affected.into_iter().filter_map(|(id, watch)| self.current(&watch).map(|u| (id, u))).collect();
+                // A real service announces the change with a signal, which a program can watch itself (#426).
+                updates.extend(self.happen_now(&FakeWhat::Signal {
+                    service: service.clone(),
+                    path: path.clone(),
+                    interface: PROPERTIES.into(),
+                    name: "PropertiesChanged".into(),
+                    args: vec![
+                        Value::Str(interface.clone()),
+                        Value::Dict(
+                            "s".into(),
+                            "v".into(),
+                            vec![(Value::Str(name.clone()), Value::Variant(Box::new(value.clone())))],
+                        ),
+                        Value::Array("s".into(), Vec::new()),
+                    ],
+                }));
+                updates
             }
             FakeWhat::Call { .. } | FakeWhat::Cover { .. } => Vec::new(),
             FakeWhat::Signal { service, path, interface, name, args } => {
@@ -1104,6 +1123,41 @@ mod tests {
         assert_eq!(
             bus.current(&property(0, "org.example.A", "Title")),
             Some(Update::Property(Some(Value::Str("y".into()))))
+        );
+    }
+
+    /// A program that watches `PropertiesChanged` itself, as `kachel/media` does, sees a `set` too (#426).
+    #[test]
+    fn a_set_sends_the_signal_of_the_change_to_those_who_watch_it() {
+        let mut bus = fake_of(&script(""));
+        let watch = |interface: &str| Watch::Signal {
+            bus: 0,
+            service: "org.example.A".into(),
+            path: "/a".into(),
+            interface: interface.into(),
+            name: "PropertiesChanged".into(),
+        };
+        bus.watch(1, &watch(PROPERTIES));
+        bus.watch(2, &watch("org.example.Iface"));
+        let updates = bus.happen_now(&FakeWhat::Set {
+            service: "org.example.A".into(),
+            path: "/a".into(),
+            interface: "org.example.Iface".into(),
+            name: "Title".into(),
+            value: Value::Str("y".into()),
+        });
+        let [(1, Update::Signal { path, interface, name, args, .. })] = updates.as_slice() else {
+            panic!("one signal for the watch of the properties, not {updates:?}");
+        };
+        assert_eq!((path.as_str(), interface.as_str(), name.as_str()), ("/a", PROPERTIES, "PropertiesChanged"));
+        let changed = vec![(Value::Str("Title".into()), Value::Variant(Box::new(Value::Str("y".into()))))];
+        assert_eq!(
+            args,
+            &vec![
+                Value::Str("org.example.Iface".into()),
+                Value::Dict("s".into(), "v".into(), changed),
+                Value::Array("s".into(), Vec::new()),
+            ]
         );
     }
 
