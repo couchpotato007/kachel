@@ -66,7 +66,7 @@ pub state outputs_seen: [string] = []
 
 --- The panels, in the order of the bar from the left: the media, the tray and its menu, the control center on the pill
 --- before the clock, and the calendar on the clock.
-pub derived entries: [Entry] = [media_entry, tray_entry, tray_menu_entry, control_entry, notifications_entry, calendar_entry]
+pub derived entries: [Entry] = [media_entry, tray_entry, tray_menu_entry, control_entry, network_entry, notifications_entry, calendar_entry]
 
 --- The place of a panel's module in the user's arrangement, counted from 0.
 fn index_in(layout: [arrange.Placed], name: string): int

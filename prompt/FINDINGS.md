@@ -2805,3 +2805,140 @@ surface is open, and it stops on battery. Covered and screen-off are not done.
     the flicker runs whenever a frame is open, on mains and with the CRT on
     -- as it should be
     a surface state (visible, covered, screen off) that a component can read, so that a time-driven decoration stops with it
+
+## 269. A `TextField` is always controlled, so a typed password has to sit in a state; the guide does not say so
+Kind: awkward · Weight: medium · Ticket: #369 · Issue: none
+
+`TextField` requires `text` and `on_change`. A field whose `text` is a constant "" drops what is typed at once: the inspector's
+`type` reply shows the field empty with the cursor at 0. The password dialog therefore keeps its text in a `state` of the package.
+The inspector masks it: `state.get`, the tree and the logs show `<secret text>` (inspector guide, "secret = true"), so the rule
+"no state holds the password" holds only through that masking. The guide for fields ("styles", "surfaces") does not say that a
+field is controlled, nor that a secret field's state is masked.
+
+    -- as it is
+    TextField { id, text = "", on_change = ... }  -- typed text is dropped; a `text` state must hold it
+    -- as it should be
+    the guide says that a TextField is controlled by `text` and `on_change`, and that a secret state is masked everywhere
+
+## 270. There is no way to put a new text on the clipboard, so "a click copies" cannot be built
+Kind: missing · Weight: medium · Ticket: #369 · Issue: none
+
+`kachel/clipboard` offers `put(id)` for an entry of its history, and nothing that puts a text the program has made. The network
+page's details (address, gateway, DNS, speed, band) are meant to copy on a click. Without a call for a new text they are shown
+only, and the copy is left out.
+
+    -- as it is
+    clipboard.put(id)          -- an entry that is already in the history
+    -- as it should be
+    clipboard.copy(text)       -- a text the program has, on the clipboard (with the secret marker when it is a secret)
+
+## 271. The guide does not say what makes a saved connection read-only, so the "system manages it" line cannot be tested
+Kind: unclear · Weight: medium · Ticket: #369 · Issue: none
+
+`kachel/network` has `Access` with `ReadOnly(reason)` for "a connection that only an administrator may change or that another
+program made". The guide gives no rule for it. A saved connection with `connection.permissions = ["user:someone"]` in the fake
+still reads as `MayChange` (the page keeps its "forget" button). The page shows the reason when `access` is `ReadOnly`, but no
+headless run reaches that branch.
+
+    -- as it is
+    ReadOnly(reason)  -- "for a connection that only an administrator may change or that another program made"
+    -- as it should be
+    the guide names the NetworkManager property (or the flag) that makes a connection read-only, with an example
+
+## 272. `connections()` of `kachel/network` is public and gives the saved connections with their settings paths, but the guide does not name it
+Kind: unclear · Weight: medium · Ticket: #369 · Issue: none
+
+`kachel query symbols kachel/network` lists `pub fn connections(): [Connection]` with `id` (the settings path), `name`, `kind`
+and `active`. The guide's "What it gives" lists `vpns()` and `networks_on(adapter)` and no list of the saved Wi-Fi connections. A
+page that lists them, and reads "connect by itself" with `read_profile` and `save_profile`, is built on this function only because
+the symbols were searched.
+
+    -- as it is
+    the guide: saved VPNs (`vpns()`), Wi-Fi networks in range (`networks_on`); no saved Wi-Fi list
+    -- as it should be
+    the guide names `connections()` with `ConnKind` and says how to get the path of a saved Wi-Fi connection
+
+## 273. The `dbus` guide sends its reader to repository paths (`crates/`, `tests/golden/`)
+Kind: awkward · Weight: low · Ticket: #369 · Issue: none
+
+The section "The OpenVPN import" of `kachel doc guide dbus` names `tests/golden/run/network_openvpn` and
+`crates/kachel-cli/tests/network_vpn.rs` as the place where the fake is shown. A reader who has only the binary cannot open them.
+This is the same kind of finding as 264, in another guide.
+
+    -- as it is
+    "`tests/golden/run/network_openvpn` and `crates/kachel-cli/tests/network_vpn.rs` show it"
+    -- as it should be
+    the fake shown in the guide itself, with its run, and no repository path
+
+## 274. A settings page with no rows of its own draws an empty list with its cursor pill
+Kind: bug · Weight: low · Ticket: #369 · Issue: none
+
+`Rows` in `settings/settings.kl` draws a `parts.List` of the page's settings. A page with `own_rows = false` and no settings (the
+network page, whose content is `below`) gets an empty list that still draws the cursor pill at row 0: a band across the page,
+under its first line. Fixed with one condition in `Rows` (`or len(current_page.settings) == 0`), which is a change of a shared
+file; the fix is named in the report.
+
+    -- as it is
+    if current_page.own_rows then Column {} else parts.List { items = [] ... }
+    -- as it should be
+    a page without rows draws no list (the condition above)
+
+## 275. The numbers 265 to 268 of the findings were already used when this ticket began
+Kind: awkward · Weight: low · Ticket: #369 · Issue: none
+
+The order gives the range 265 to 279 for #369. Findings 265 to 268 were already written by other parts (the inspector's timers,
+the control list's cut, the `--fake fs` home, and the inspector's panic). This part's findings start at 269 to avoid them.
+
+    -- as it is
+    the order: "Findings 265 to 279"; FINDINGS.md already has 265 to 268
+    -- as it should be
+    the ranges of the orders do not overlap the numbers in use
+
+## 276. The title of the password dialog is cut by the edge of its floating frame
+Kind: bug · Weight: medium · Ticket: #369 · Issue: none
+
+In the password dialog (a `Floating` in the centre) the title "Office" sits half above the frame's top edge, so its upper half is
+cut; the frame's line runs through the text. It is the same fault as 209 (attached panels) and 224 (bottom frames), in a floating
+surface. Not fixed here: the frame is shared.
+
+    -- as it is
+    Floating { title = "Office", spot = Centre, ... }  -- the title is cut at the top of the frame
+    -- as it should be
+    the title is inside the frame, as the other floating titles are
+
+## 277. The shake of a field is written twice: in `polkit` and in `network`
+Kind: awkward · Weight: low · Ticket: #369 · Issue: none
+
+`polkit/polkit.kl` has `shake_from` and the steps of a shake; `network/state.kl` has the same two pieces for the password field.
+"Reuse before you build" says it belongs in `parts/`, and moving it means changing `polkit`, which another part owns. Left as two
+copies for now.
+
+    -- as it is
+    polkit: nudge, shake_steps, shake_from ; network: nudge, shake_steps, shake_from
+    -- as it should be
+    one shake in parts/ that both take
+
+## 278. A wrong password cannot be tested headless: NetworkManager's reason 7 comes from a device state signal, timed by the fake
+Kind: missing · Weight: medium · Ticket: #369 · Issue: none
+
+`kachel/network` gives `Password` with "wrong password" for reason 7, which it reads from the device's state change after the
+activation is accepted. The fake's `AddAndActivateConnection` answers at once with an accepted path; a `signal` event of the device
+would have to come after the join started, at a time the test does not know. So the shake of a wrong password and its words
+("wrong password" in the dialog) are in the rules and the code, but no headless run shows them.
+
+    -- as it is
+    the fake: events happen at a fixed time from the start; a join starts at a time the test does not choose
+    -- as it should be
+    a fake event that waits for the next call, or a fake answer that carries the reason
+
+## 279. A call on a property does not change the property in the fake, so a test cannot see the radio follow a press
+Kind: missing · Weight: low · Ticket: #369 · Issue: none
+
+`Properties.Set` of `WirelessEnabled` is answered, and the log shows the call. The fake's property keeps its value: only a `set`
+event changes it (dbus guide, "A call never changes a property"). So the Wi-Fi row stays "on" after a press that asked for "off",
+and the tests check the call in the fake log, not the row.
+
+    -- as it is
+    a call to Set: answered, the property unchanged; the row shows the old state
+    -- as it should be
+    the fake takes the value of a Set as the next state, as an option of the interface (the guide says it does not)

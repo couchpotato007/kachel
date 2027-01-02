@@ -47,6 +47,7 @@ pub type Sizes = {
   preview_w: Length, preview_h: Length, preview_gap: Length,
   toast_w: Length, toast_pic: Length, notif_w: Length, notif_h: Length,
   load_w: Length, load_bar: Length, load_h: Length, battery_w: Length, battery_body: Length, battery_h: Length,
+  signal_w: Length, signal_gap: Length, signal_h: Length,
   control_line: Length, control_keys: Length,
 }
 
@@ -117,7 +118,7 @@ pub let default_look: Look = {
     swatch = 8px, swatch_target = 14px, swatch_radius = 4px, settings_pane = 480px, settings_note = 100px,
     preview_w = 160px, preview_h = 90px, preview_gap = 10px,
     toast_w = 360px, toast_pic = 40px, notif_w = 400px, notif_h = 296px,
-    load_w = 34px, load_bar = 4px, load_h = 16px, battery_w = 72px, battery_body = 28px, battery_h = 12px,
+    load_w = 34px, load_bar = 4px, load_h = 16px, battery_w = 72px, battery_body = 28px, battery_h = 12px, signal_w = 4px, signal_gap = 2px, signal_h = 14px,
     control_line = 17px, control_keys = 16px,
   },
   motions = {
@@ -252,6 +253,9 @@ pub let night_glide = 2s
 
 --- How long a refusal of a control stays in the line of its item, in words, before the line shows its state again.
 pub let refusal_hold = 4s
+
+--- How long a failure stands in its row of the network list.
+pub let network_hold = 6s
 
 --- How long the clipboard waits between two readings of the time it shows: the ages of its entries change once in a while.
 pub let clipboard_tick = 60s

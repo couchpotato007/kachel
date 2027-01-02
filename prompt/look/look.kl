@@ -188,7 +188,7 @@ fn density_of(sz: theme.Sizes, k: float): theme.Sizes
     rise_from = scale(sz.rise_from, k), settings_gutter = scale(sz.settings_gutter, k),
     tray_row = scale(sz.tray_row, k), tray_sep = scale(sz.tray_sep, k), tray_menu_h = scale(sz.tray_menu_h, k),
     tray_list_h = scale(sz.tray_list_h, k),
-    clip_pad = scale(sz.clip_pad, k), load_h = scale(sz.load_h, k), battery_h = scale(sz.battery_h, k),
+    clip_pad = scale(sz.clip_pad, k), load_h = scale(sz.load_h, k), battery_h = scale(sz.battery_h, k), signal_gap = scale(sz.signal_gap, k), signal_h = scale(sz.signal_h, k),
     media_gap = scale(sz.media_gap, k), media_panel_h = around(sz.media_panel_h, 160px, k),
     control_w = beside(sz.control_w, sz.frame_pad, k), calendar_w = beside(sz.calendar_w, sz.frame_pad, k),
     media_panel_w = beside(sz.media_panel_w, sz.frame_pad, k), tray_menu_w = beside(sz.tray_menu_w, sz.frame_pad, k),

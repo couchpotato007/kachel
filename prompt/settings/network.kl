@@ -1,0 +1,132 @@
+--- The network page of the settings: the saved Wi-Fi networks with "connect by itself" and forget (asked first; a system
+--- connection is read-only with its reason), the details of the connected Wi-Fi adapter, and the join of a hidden network.
+--- The state is in the package `network`; this page only shows it and calls its functions.
+
+import "kachel/network" as nm
+import "network" as wifi
+import "parts"
+import "std/array"
+import "std/option"
+import "std/str"
+import "theme"
+
+--- The page: it has no rows of its own; its content is `Content` below the settings.
+pub derived network_page: Page = {
+  name = "network",
+  title = "network",
+  own_rows = false,
+  settings = [],
+  below = fn() NetworkBody {} end,
+}
+
+--- The saved Wi-Fi networks, the details of the connected adapter and the hidden network's join, one under the other.
+component NetworkBody()
+  Column {
+    gap = theme.sizes.frame_gap,
+    align = Stretch,
+    Text { text = "saved networks", color = theme.colors.dim, size = theme.sizes.note_size },
+    if len(wifi.saved_now) == 0 then
+      Text { id = "network-saved-none", text = "no saved networks", color = theme.colors.dim }
+    else
+      Column {
+        gap = theme.sizes.key_inner,
+        for (i, c) in array.enumerate(wifi.saved_now) key c.id do
+          Saved { i = i, c = c },
+        end,
+      }
+    end,
+    match wifi.noted("saved")
+      Some(t) => Text { id = "network-saved-note", text = t, color = theme.colors.accent }
+      None => Column {}
+    end,
+    Details {},
+    Hidden {},
+  }
+end
+
+--- One saved network: its name, whether it is connected, "connect by itself", and forget (or what the system keeps).
+component Saved({i, c})
+  Row {
+    id = "known-{i}", gap = theme.sizes.button_gap, align = Center,
+    Text { text = c.name, grow = 1, shrink = 1, min_width = 0px },
+    Text { text = if c.active then "connected" else "saved" end, color = theme.colors.dim, size = theme.sizes.note_size },
+    match wifi.saved_of(c.id)
+      Some(s) => if s.managed != "" then
+        Text { id = "known-{i}-managed", text = s.managed, color = theme.colors.dim, size = theme.sizes.note_size, max_width = theme.sizes.settings_text }
+      else
+        Row {
+          gap = theme.sizes.button_gap,
+          parts.Button {
+            id = "known-{i}-auto", text = if s.auto then "connect by itself: on" else "connect by itself: off" end,
+            on_click = fn() wifi.set_auto(s.id, not s.auto) end,
+          },
+          if wifi.forgetting == c.name then
+            Row {
+              gap = theme.sizes.button_gap,
+              Text { text = "forget {c.name}?" },
+              parts.Button { id = "known-{i}-forget-yes", text = "forget", accent = true, on_click = fn() wifi.forget_saved(c.name) end },
+              parts.Button { id = "known-{i}-forget-no", text = "keep", on_click = fn() wifi.keep_forget() end },
+            }
+          else
+            parts.Button { id = "known-{i}-forget", text = "forget", on_click = fn() wifi.ask_forget(c.name) end }
+          end,
+        }
+      end
+      None => Text { text = "reading", color = theme.colors.dim, size = theme.sizes.note_size }
+    end,
+  }
+end
+
+--- The details of the connected Wi-Fi adapter: a line for each value it has. A value that is missing has no line.
+component Details()
+  match nm.details(wifi.wifi_id)
+    Some(d) => Column {
+      gap = theme.sizes.key_inner,
+      Text { id = "network-address", text = "address {addresses_of(d)}" },
+      if len(d.gateways) > 0 then Text { text = "gateway {str.join(d.gateways, ", ")}" } end,
+      if len(d.dns) > 0 then Text { text = "dns {str.join(d.dns, ", ")}" } end,
+      match d.speed
+        Some(s) => Text { text = "speed {s} Mbit/s" }
+        None => Column {}
+      end,
+      match d.band
+        Some(b) => Text { text = "band {b}" }
+        None => Column {}
+      end,
+    }
+    None => Column {}
+  end
+end
+
+fn addresses_of(d: nm.Details): string
+  if len(d.addresses) == 0 then wifi.failure_words(wifi.NoAddress) else str.join(d.addresses, ", ") end
+end
+
+--- The join of a hidden network: its name, the kind (WPA or open), the password (Return joins) or the join button for an open one.
+component Hidden()
+  Column {
+    gap = theme.sizes.key_inner,
+    Text { text = "join a hidden network", color = theme.colors.dim, size = theme.sizes.note_size },
+    parts.Field {
+      id = "hidden-name", width = theme.sizes.dialog_text, text = wifi.hidden_name, placeholder = "name", prompt = "",
+      on_change = fn(t) wifi.name_typed(t) end,
+    },
+    Row {
+      gap = theme.sizes.button_gap,
+      parts.Button { id = "hidden-wpa", text = "wpa", accent = wifi.hidden_secure, on_click = fn() wifi.set_secure(true) end },
+      parts.Button { id = "hidden-open", text = "open", accent = not wifi.hidden_secure, on_click = fn() wifi.set_secure(false) end },
+    },
+    if wifi.hidden_secure then
+      parts.Field {
+        id = "hidden-password", width = theme.sizes.dialog_text, text = wifi.hidden_typed, placeholder = "password", prompt = "❯",
+        secret = true, on_change = fn(t) wifi.hidden_typed_changed(t) end, on_submit = fn(t) wifi.join_hidden_now(t) end,
+      }
+    else
+      parts.Button { id = "hidden-join", text = "join", accent = true, on_click = fn() wifi.join_hidden_now("") end }
+    end,
+    match wifi.noted("hidden")
+      Some(t) => Text { id = "hidden-note", text = t, color = theme.colors.accent }
+      None => Column {}
+    end,
+  }
+end

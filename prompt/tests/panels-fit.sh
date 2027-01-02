@@ -15,7 +15,7 @@ insp click surface=bar-DP-1 node=#control-pill >/dev/null
 insp wait >/dev/null
 frame=$(bounds_of "$s1" panel-frame)
 inner=$(awk '{ print $1 + $3 - 14 }' <<< "$frame")
-expect_num "the second tile ends at the inner right edge of the frame" "$(right_of "$(bounds_of "$s1" tile-do-not-disturb)")" "$inner"
+expect_num "the second tile of a row ends at the inner right edge of the frame" "$(right_of "$(bounds_of "$s1" tile-keep-awake)")" "$inner"
 expect_num "the slider ends at the inner right edge of the frame" "$(right_of "$(bounds_of "$s1" control-volume)")" "$inner"
 expect_num "the list ends at the inner right edge of the frame" "$(right_of "$(bounds_of "$s1" control-profiles)")" "$inner"
 expect_num "the frame ends a padding and the title band under the status line" \

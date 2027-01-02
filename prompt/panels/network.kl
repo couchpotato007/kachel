@@ -1,0 +1,26 @@
+--- The network in the table of the panels: its content and keys are in `network/`, and this file gives them their place in the
+--- table. Its height follows its rows (see `network/rules.kl`).
+
+import "network" as wifi
+import "theme"
+
+pub derived network_entry: Entry = {
+  name = "network", title = "network", width = theme.sizes.control_w, height = px(wifi.height_of(len(wifi.items))),
+  status = [
+    {keysym = "Up Down", does = "move"},
+    {keysym = "Enter", does = "press"},
+    {keysym = "Esc", does = "close"},
+  ],
+  help = [
+    {keysym = "Up Down", does = "move, also j k and Tab"},
+    {keysym = "Home End", does = "the first and the last row"},
+    {keysym = "Enter Space", does = "press the row: switch Wi-Fi, connect, disconnect, join"},
+    {keysym = "Esc", does = "close"},
+    {keysym = "?", does = "every key"},
+  ],
+  body = fn() wifi.Content {} end,
+  command = wifi.command,
+  on_open = fn() wifi.opened() end,
+  lines = len(wifi.items),
+  keys = fn(k) false end,
+}

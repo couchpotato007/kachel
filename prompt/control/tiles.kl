@@ -8,6 +8,7 @@ import "notifications"
 import "settings"
 import "std/array"
 import "std/option"
+import "network" as wifi
 import "theme"
 
 --- A tile: its id (what `kachel call control toggle` takes), its title and sign, whether it is on, whether it waits for an
@@ -23,8 +24,10 @@ pub derived tiles: [Tile] = array.filter(all_tiles(), fn(t) t.here end)
 
 fn all_tiles(): [Tile]
   [
-    {id = "flight", title = "flight mode", sign = "✈", on = if pending > 0 then not wanted else record.on end,
-      busy = pending > 0, line = if record.on then "on" else "off" end, here = radios_here(), page = "network"},
+    {id = "flight", title = "flight mode", sign = "✈", on = if pending > 0 then not wanted else flight_on() end,
+      busy = pending > 0, line = if flight_on() then "on" else "off" end, here = radios_here(), page = "network"},
+    {id = "wifi", title = "wi-fi", sign = "≈", on = wifi.radio_on, busy = false, line = wifi.tile_line,
+      here = wifi.has_wifi, page = ""},
     {id = "night-light", title = "night light", sign = "☾", on = night_on(), busy = false,
       line = night_line(), here = night_here(), page = "display"},
     {id = "keep-awake", title = "keep awake", sign = "◉", on = idle.awake, busy = awake_pending,
@@ -78,9 +81,10 @@ end
 
 fn toggle_tile(id: string)
   if id == "flight" then flight_press()
+  else if id == "wifi" then wifi.toggle_wifi()
   else if id == "night-light" then night_press()
   else if id == "keep-awake" then idle.toggle_awake()
-  else notifications.toggle_dnd() end end end
+  else notifications.toggle_dnd() end end end end
 end
 
 --- The ids of the tiles that are here, for a reason.
@@ -90,6 +94,14 @@ end
 
 --- Opens the page of the settings of the tile `id`. A page that the settings do not have opens the first page.
 pub fn more(id: string)
+  if id == "wifi" then
+    wifi.request_panel()
+  else
+    open_page_of(id)
+  end
+end
+
+fn open_page_of(id: string)
   match array.find(tiles, fn(t) t.id == id end)
     Some(t) => match settings.open_page(t.page)
       Ok(_) => ()

@@ -41,7 +41,13 @@ end
 
 --- The tile's press: flight mode turns to the other state, unless switches are under way.
 pub fn flight_press()
-  if pending == 0 then set_flight(not record.on) end
+  if pending == 0 then set_flight(not flight_on()) end
+end
+
+--- Whether flight mode is on, as the radios report it: there is a radio to switch, and every one of them is off. A switch by
+--- another program shows at once; the record only decides what comes back when flight mode ends.
+pub fn flight_on(): bool
+  radios_here() and not network.wifi_on() and not array.any(bluetooth.adapters(), fn(a) a.on end)
 end
 
 fn set_flight(on: bool)

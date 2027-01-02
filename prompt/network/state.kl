@@ -1,0 +1,444 @@
+--- The state of the network: the Wi-Fi and wired adapters of NetworkManager, the list of the networks, and what the last
+--- presses did. The actions are here: a press on a row, the radio, the password dialog and the calls. No password is kept in
+--- a state: the dialog passes the text it got on Return to the join, and forgets it.
+
+import "kachel/calls"
+import "kachel/network" as nm
+import "std/array"
+import "std/option"
+import "std/time"
+import "theme"
+
+--- A failure or a note, shown in the row or the switch `item` until `network_hold` has passed: `serial` tells a new one from an
+--- old timer.
+pub type Note = {item: string, text: string, serial: int}
+
+--- The password dialog is open for the network `name` on the adapter `adapter` (its id).
+pub type Ask = {name: string, adapter: string}
+
+--- The row of the list that the panel has the focus on, counted over its items (the switch, the wired row, then the networks).
+pub state focus: int = 0
+
+--- The network that is being joined or connected by a press, "" for none.
+pub state pending: string = ""
+
+--- The failures and the notes of the rows and of the switch, each for `network_hold`.
+pub state notes: [Note] = []
+state serial: int = 0
+
+--- The dialog's network, or None when there is no dialog.
+pub state asking: Option[Ask] = None
+
+--- The words of the dialog: what the last Return refused, in words; "" for none.
+pub state dialog_words: string = ""
+
+--- The offset of the dialog's field while it shakes, moved by the steps of `shake_steps`.
+pub state nudge: Length = 0px
+
+--- Whether the password of the dialog is shown in clear.
+pub state revealed: bool = false
+
+--- Counted by the `›` of the Wi-Fi tile and by `kachel call network open`: the shell opens the panel when it changes.
+pub state request: int = 0
+
+--- The text of the dialog's password field. A secret field: the inspector shows it masked, in the tree, the states and the logs.
+--- It is emptied when the dialog ends and after a wrong password.
+pub state typed: string = ""
+
+--- The text of the password field of the hidden network's join (secret as well, and emptied when the join ends).
+pub state hidden_typed: string = ""
+
+--- The name of the network whose forgetting the page asks about, "" for none.
+pub state forgetting: string = ""
+
+--- The steps of a shake, as parts of `theme.sizes.shake`: out, back, smaller, back, and rest.
+let shake_steps: [float] = [1.0, -1.0, 0.5, -0.5, 0.0]
+
+--- The first Wi-Fi adapter's id, or "" when there is none: its networks are the list.
+pub derived wifi_id: string = match array.find(nm.adapters(), fn(a) a.wifi end)
+  Some(a) => a.id
+  None => ""
+end
+
+--- Whether there is a Wi-Fi adapter to show.
+pub derived has_wifi: bool = wifi_id != ""
+
+--- The wired adapter that is connected, if there is one: its row is shown in the panel.
+pub derived wired: Option[nm.Adapter] = array.find(nm.adapters(), fn(a) not a.wifi and a.status == nm.Connected end)
+
+--- The Wi-Fi networks around the first Wi-Fi adapter, as rows of the list, in their order.
+pub derived rows: [Row] = if wifi_id == "" then [] else sorted(array.map(nm.networks_on(wifi_id), fn(n) as_row(n) end)) end
+
+--- A network of the package as a row. The join that is under way, by a press or by the dialog, is shown as joining.
+fn as_row(n: nm.Network): Row
+  let r = row(n.name, n.connected, n.known, n.secured, n.supported, n.bars)
+  {r with joining = n.joining or pending == n.name}
+end
+
+--- The row of a name, when it is in range.
+pub fn row_named(name: string): Option[Row]
+  array.find(rows, fn(r) r.name == name end)
+end
+
+--- The words of a problem of the package, or None when the problem is none to show (a cancel is not shown).
+pub fn failure_of(p: nm.Problem): Option[Failure]
+  match p.kind
+    nm.Password => Some(Wrong)
+    nm.Canceled => None
+    nm.NotFound => Some(Other("no such network"))
+    nm.Missing => Some(Other("no network manager"))
+    nm.NoAdapter => Some(Other("no wi-fi here"))
+    _ => Some(Other(p.text))
+  end
+end
+
+--- Shows `text` in the item `item` for `network_hold`.
+fn note(item: string, text: string)
+  serial = serial + 1
+  let s = serial
+  notes = array.concat(array.filter(notes, fn(n) n.item != item end), [{item = item, text = text, serial = s}])
+  time.after(theme.network_hold, fn() clear_note(item, s) end)
+end
+
+fn clear_note(item: string, s: int)
+  notes = array.filter(notes, fn(n) not (n.item == item and n.serial == s) end)
+end
+
+--- The note of the item `item` while it shows, or None.
+pub fn noted(item: string): Option[string]
+  match array.find(notes, fn(n) n.item == item end)
+    Some(n) => Some(n.text)
+    None => None
+  end
+end
+
+--- The end of an action on a row: a success clears its note, a failure is shown in the row, a cancel is not.
+fn done(name: string, r: Result[(), nm.Problem])
+  pending = ""
+  match r
+    Ok(_) => do
+      notes = array.filter(notes, fn(n) n.item != name end)
+    end
+    Err(p) => match failure_of(p)
+      Some(f) => note(name, failure_words(f))
+      None => ()
+    end
+  end
+end
+
+--- A press on the row of the network `name`: it joins, connects, disconnects or cancels, as the row says. A network of
+--- another kind (enterprise, WEP) is refused in its row, with no call. A secured one that is not saved asks for the password.
+pub fn press(name: string)
+  match row_named(name)
+    Some(r) => act(r)
+    None => note(name, "not in range")
+  end
+end
+
+fn act(r: Row)
+  if r.joining then
+    nm.cancel_join_on(wifi_id)
+  else if r.connected then
+    nm.disconnect_on(wifi_id, fn(res) done(r.name, res) end)
+  else if not r.supported then
+    note(r.name, failure_words(Other("not supported")))
+  else if r.known then
+    pending = r.name
+    nm.connect_on(wifi_id, r.name, fn(res) done(r.name, res) end)
+  else if r.secured then
+    asking = Some({name = r.name, adapter = wifi_id})
+    dialog_words = ""
+    revealed = false
+  else
+    pending = r.name
+    nm.join_on(wifi_id, r.name, "", fn(res) done(r.name, res) end)
+  end end end end end
+end
+
+--- Return in the dialog's field: a password of eight characters or more joins the network; a shorter one shakes the field.
+--- The text is passed on and kept nowhere else.
+pub fn submit(text: string)
+  match asking
+    Some(a) => do
+      if not long_enough(text) then
+        dialog_words = "at least {min_password} characters"
+        shake_from(0)
+      else if not in_range(a.name) then
+        dialog_words = failure_words(OutOfReach)
+        shake_from(0)
+      else
+        pending = a.name
+        typed = ""
+        nm.join_on(a.adapter, a.name, text, fn(res) joined(a.name, res) end)
+      end end
+    end
+    None => ()
+  end
+end
+
+fn in_range(name: string): bool
+  option.is_some(row_named(name))
+end
+
+--- The end of the dialog's join: success closes the dialog, a wrong password shakes it and says so, another failure is
+--- shown in the row of the network, and a cancel closes nothing.
+fn joined(name: string, r: Result[(), nm.Problem])
+  pending = ""
+  match r
+    Ok(_) => do
+      asking = None
+      dialog_words = ""
+    end
+    Err(p) => match failure_of(p)
+      Some(Wrong) => do
+        typed = ""
+        dialog_words = failure_words(Wrong)
+        shake_from(0)
+      end
+      Some(f) => do
+        asking = None
+        note(name, failure_words(f))
+      end
+      None => ()
+    end
+  end
+end
+
+--- Closes the dialog without a join: Escape, Cancel.
+pub fn cancel_ask()
+  asking = None
+  dialog_words = ""
+  typed = ""
+end
+
+--- The dialog's field has been typed in.
+pub fn typed_changed(t: string)
+  typed = t
+end
+
+--- The hidden network's field has been typed in.
+pub fn hidden_typed_changed(t: string)
+  hidden_typed = t
+end
+
+--- One step of the shake: the field moves to the step's offset, then the next step starts after `shake_step`.
+fn shake_from(i: int)
+  if i < len(shake_steps) then
+    nudge = px(float(theme.sizes.shake) * shake_steps[i])
+    time.after(theme.shake_step, fn() shake_from(i + 1) end)
+  end
+end
+
+--- Switches the radio of the Wi-Fi adapters: the answer is a note of the switch when it fails.
+pub fn toggle_wifi()
+  nm.set_wifi(not nm.wifi_on(), fn(r) wifi_done(r) end)
+end
+
+fn wifi_done(r: Result[(), nm.Problem])
+  match r
+    Ok(_) => do
+      notes = array.filter(notes, fn(n) n.item != "wifi" end)
+    end
+    Err(p) => match failure_of(p)
+      Some(f) => note("wifi", failure_words(f))
+      None => ()
+    end
+  end
+end
+
+--- The words of the Wi-Fi switch: "on", "off", or "off, blocked" when a hardware switch holds it.
+pub fn wifi_words(): string
+  if nm.wifi_on() then "on"
+  else if nm.wifi_blocked() then "off, blocked by a switch"
+  else "off" end end
+end
+
+--- Asks for a new scan when the panel opens: the search runs only while the panel is open.
+pub fn opened()
+  if has_wifi then nm.scan_on(wifi_id) end
+end
+
+--- Asks the shell to open the network panel: the shell sees it by `request`, and opens the panel on the focused monitor.
+pub fn request_panel()
+  request = request + 1
+end
+
+--- `kachel call network open`: the panel opens.
+pub fn open_call(): Result[(), string]
+  request_panel()
+  Ok(())
+end
+
+--- `kachel call network toggle`: switches the radio.
+pub fn toggle_call(): Result[(), string]
+  if not has_wifi then Err("no wi-fi here") else do
+    toggle_wifi()
+    Ok(())
+  end end
+end
+
+--- `kachel call network connect NAME`: presses the row of the network NAME, which must be in range here.
+pub fn connect_call(name: string): Result[(), string]
+  if not has_wifi then Err("no wi-fi here")
+  else match row_named(name)
+    Some(_) => do
+      press(name)
+      Ok(())
+    end
+    None => Err("there is no network {name} in range here")
+  end end
+end
+
+--- Offers the calls of the network. Call it in `main`, once.
+pub fn offer_calls()
+  calls.offer("network", "toggle", toggle_call)
+  calls.offer("network", "open", open_call)
+  calls.offer("network", "connect", connect_call)
+end
+
+--- A saved Wi-Fi connection as the page has it: its settings path, whether it connects by itself, and, when the system keeps
+--- it, the words why it cannot be changed ("" when it can).
+pub type Saved = {id: string, auto: bool, managed: string}
+
+--- The saved Wi-Fi connections, read by `read_saved`; a connection not read yet is not in the list.
+pub state saved: [Saved] = []
+
+--- The name of the saved network whose forgetting the page asks about, "" for none (see `forgetting`).
+pub state hidden_name: string = ""
+
+--- Whether the hidden network has a password (WPA) or is open.
+pub state hidden_secure: bool = true
+
+--- The saved Wi-Fi connections, as NetworkManager lists them: the id (its settings path), the name and whether it is active.
+pub derived saved_now: [nm.Connection] = array.filter(nm.connections(), fn(c) c.kind == nm.ConnWifi end)
+
+--- Reads the settings of each saved Wi-Fi connection into `saved`: whether it connects by itself, and what the system keeps.
+pub fn read_saved()
+  for c in saved_now do
+    nm.read_profile(c.id, fn(r) read_done(c.id, r) end)
+  end
+end
+
+fn read_done(id: string, r: Result[nm.Profile, nm.Problem])
+  match r
+    Ok(p) => saved_put({id = id, auto = p.autoconnect, managed = managed_words(p.access)})
+    Err(_) => ()
+  end
+end
+
+fn saved_put(s: Saved)
+  saved = array.concat(array.filter(saved, fn(x) x.id != s.id end), [s])
+end
+
+--- The words of what the system keeps: "" when the connection may change.
+fn managed_words(a: nm.Access): string
+  match a
+    nm.ReadOnly(why) => why
+    _ => ""
+  end
+end
+
+--- The saved record of the connection `id`, when it was read.
+pub fn saved_of(id: string): Option[Saved]
+  array.find(saved, fn(s) s.id == id end)
+end
+
+--- Turns "connect by itself" of the saved connection `id` to `on`: the settings are read again and written with the change.
+pub fn set_auto(id: string, on: bool)
+  nm.read_profile(id, fn(r) auto_read(r, on) end)
+end
+
+fn auto_read(r: Result[nm.Profile, nm.Problem], on: bool)
+  match r
+    Ok(p) => nm.save_profile({p with autoconnect = on}, fn(s) auto_saved(p.name, s) end)
+    Err(p) => note("saved", failure_words(Other(p.text)))
+  end
+end
+
+fn auto_saved(name: string, r: Result[(), nm.Problem])
+  match r
+    Ok(_) => read_saved()
+    Err(p) => note("saved", failure_words(Other(p.text)))
+  end
+end
+
+--- Forgets the saved networks of the name `name`: the page asks first, and a refusal is shown on the page.
+pub fn forget_saved(name: string)
+  nm.forget(name, fn(r) forgot(name, r) end)
+end
+
+fn forgot(name: string, r: Result[(), nm.Problem])
+  forgetting = ""
+  match r
+    Ok(_) => read_saved()
+    Err(p) => match failure_of(p)
+      Some(f) => note("saved", failure_words(f))
+      None => ()
+    end
+  end
+end
+
+--- Joins a hidden network on the first Wi-Fi adapter: a WPA password is the text the page has (Return in its field), an open
+--- network has none. A password shorter than the minimum is refused in words, with no call.
+pub fn join_hidden_now(text: string)
+  if hidden_name == "" then
+    note("hidden", "no name")
+  else if hidden_secure and not long_enough(text) then
+    note("hidden", "at least {min_password} characters")
+  else
+    pending = hidden_name
+    hidden_typed = ""
+    let security = if hidden_secure then nm.WpaPassword(text) else nm.NoPassword end
+    nm.join_hidden(wifi_id, hidden_name, security, fn(r) hidden_done(r) end)
+  end end
+end
+
+fn hidden_done(r: Result[(), nm.Problem])
+  pending = ""
+  match r
+    Ok(_) => do
+      hidden_name = ""
+      hidden_typed = ""
+      notes = array.filter(notes, fn(n) n.item != "hidden" end)
+    end
+    Err(p) => match failure_of(p)
+      Some(f) => note("hidden", failure_words(f))
+      None => ()
+    end
+  end
+end
+
+--- Whether the radio of the Wi-Fi adapters is on: the tile's switch.
+pub derived radio_on: bool = nm.wifi_on()
+
+--- The line of the Wi-Fi tile: the name of the network, "wired", joining, "off" while the radio is off, or "no connection".
+pub derived tile_line: string = if not radio_on then "off" else link_line() end
+
+fn link_line(): string
+  match nm.link()
+    Some(nm.Cable) => link_words(Cable)
+    Some(nm.Wifi(w)) => link_words(Wifi(w.name))
+    Some(nm.Joining(name)) => link_words(Joining(name))
+    _ => link_words(Offline)
+  end
+end
+
+--- The name typed in the hidden network's field.
+pub fn name_typed(t: string)
+  hidden_name = t
+end
+
+--- The hidden network's kind: a WPA password (true) or open (false).
+pub fn set_secure(on: bool)
+  hidden_secure = on
+end
+
+--- The page asks before a forget: the name of the saved network is shown with its two answers.
+pub fn ask_forget(name: string)
+  forgetting = name
+end
+
+--- The page keeps the saved network: the question is closed.
+pub fn keep_forget()
+  forgetting = ""
+end

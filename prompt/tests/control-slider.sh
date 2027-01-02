@@ -21,7 +21,7 @@ cx=$(( ox + vx + vw / 2 ))
 cy=$(( vy + vh / 2 ))
 
 insp click surface="$s1" node=#control-volume >/dev/null; settle
-expect_in "a press on the track moves the focus to its slider" "$(insp --json state.get path=control)" '"focus":4'
+expect_in "a press on the track moves the focus to its slider" "$(insp --json state.get path=control)" '"focus":5'
 expect_eq "a press without a drag sends no volume" "$(fake_log audio AudioVolume | grep -c AudioVolume)" "0"
 
 # The volume that the last call to the audio service set.
