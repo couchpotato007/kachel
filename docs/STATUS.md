@@ -1087,7 +1087,8 @@ Integration branch `m16-system-services`, one ticket after another.
   #385 is done: `prompt/energy/` and the page "power". Charge limit, profiles, the lid and hibernation were tested with fakes only.
   #387 is done: `prompt/clock/`, `prompt/layout/` and the pages "time" and "language"; the system's answers were tested with fakes only.
   #397 is done: `prompt/programs/` writes the colours for terminals and GTK; loading them in a real terminal is for the acceptance.
-  In work: #384, #386, #394. Done of stage 2: #385, #387, #388, #389, #390, #391, #392, #393, #395, #396, #397, #422, #423.
+  #384 is done: VPN, hotspot and the addresses of a connection in `prompt/network/`; an OpenVPN file and a real NetworkManager are for the acceptance.
+  In work: #386, #394. Done of stage 2: #384, #385, #387, #388, #389, #390, #391, #392, #393, #395, #396, #397, #422, #423.
 - Done: #329 (branch `m16-329`): WireGuard and OpenVPN (ADR 0121 "Built (#329)", ADR 0122 "Built (#329): the secrets of a save"). `kachel/network`
   reads a WireGuard file as NetworkManager does, adds, reads and saves WireGuard connections, and imports an OpenVPN file through the service
   `org.kachel.Nmcli` (nmcli, started only by a real, non-headless bus); the kinds `NoPlugin` and `NoProgram` are new. The sample bar has the row
