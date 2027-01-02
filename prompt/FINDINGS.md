@@ -2157,3 +2157,139 @@ with a hint of one long line; it now has four short lines.
     lock/settings/settings.kl:15:8: error[E0207]: unknown package `notifications`
     -- as it should be
     the lock's package list says which packages it shares, and the page's `below` gets a width of its own
+## 200. A module after a text cannot be placed, since the program measures no text, so the title takes the room that is left
+Kind: awkward · Weight: medium · Ticket: #365 · Issue: none
+
+The bar lays its modules out from their widths, and `place` in `bar/modules.kl` gives the title the room that the others leave
+(at most its 420 px). The title's text may be shorter, so a short title leaves a gap of the title's full room before the next
+module. The program has no way to read the width of a text, so it cannot pack the modules after a title tightly. The same
+holds for any module after a text of unknown width.
+
+    -- as it is
+    a `Text` has no width the program can read; the title's slot is the room that is left, so "browser" leaves 420 px
+    -- as it should be
+    a `Text` gives its measured width to the program (a derived value), so the slot is the text's width, capped at its maximum
+
+## 201. A package that the settings reach must be linked into the lock program by hand, and the lock's links are not checked
+Kind: awkward · Weight: low · Ticket: #365 · Issue: none
+
+`lock/` links the packages it uses (`fonts`, `look`, `parts`, `settings`, `theme`) by symlinks. The lock imports `settings`, and the
+settings now import `arrange` (the module table and the arrangement), so `lock/arrange` has to be linked too. Without it the lock
+fails with E0207 only when it runs, which a check of the shell does not show. `kachel check` of `lock/` would show it, but nothing
+runs it against the shell's own packages.
+
+    -- as it is
+    lock/arrange -> ../arrange   (added by hand; otherwise E0207 "unknown package" at start of the lock)
+    -- as it should be
+    a program's package list follows its imports, or `kachel check` of each program is part of the tests
+
+## 202. A press by coordinates on a row cut off by a `Scroll` is not delivered, while a click by node reaches the same row
+Kind: misleading · Weight: medium · Ticket: #365 · Issue: none
+
+On the settings page the rows of the bar page run past the visible part of the page's `Scroll` (the window is 480 px tall). A
+`pointer ... action=down` at the centre of the row at the bottom gives `"pressed": null`, so no drag starts. A `click node=` on the
+same row reports the row as clicked, and the row at the top, which is visible, takes the press. The guide says a click needs its
+release inside the visible part of every `Scroll` above it, but it does not say that a `pointer` press is refused there while
+`click` is not.
+
+    -- as it is
+    pointer down at the row cut off by the Scroll: pressed null; click node=#row: clicked
+    -- as it should be
+    the guide says that a press and a click both need the visible part, or that `click` is refused too
+
+## 203. The sweep of a panel initially followed the fixed panel table, not the arrangement
+Kind: awkward · Weight: low · Ticket: #365 · Issue: none
+
+`panels.open_on` originally decided the sweep direction from the fixed order of `panels.entries`. A user who moved the clock to
+the left of the control pill still got a sweep based on the table. Built in #365: `panels` reads the shared `arrange` package and
+uses each panel's module place; it does not import `bar`, so the dependency stays acyclic. The package test uses a reversed layout
+and confirms the sweep order follows it.
+
+    -- as it was
+    index_of("calendar") > index_of("control") always, so the sweep goes right from control to calendar
+    -- as it is now
+    index_in(arrange.layout, "calendar") > index_in(arrange.layout, "control")
+
+## 204. The ticket says "right: ... load (off by default)", which can mean a module in the right group that is not shown, or one that is not used
+Kind: docs · Weight: low · Ticket: #365 · Issue: none
+
+A group list and an on/off state are two things; the order lists the load between the tray and the battery "(off by default)".
+The build makes the load a module of the group `off` by default, placed after the used modules, and it joins a group when the
+user takes it in. The order file of the ticket should say which of the two it means.
+
+    -- as it is
+    right: media, tray, load (off by default), battery, control, clock
+    -- as it should be
+    either load in the right group and hidden, which needs a third state, or load in "not used" (built this way)
+
+## 205. A settings page is a list of settings, so a page with its own layout needs a test in the shared window
+Kind: awkward · Weight: low · Ticket: #365 · Issue: none
+
+`settings/settings.kl` draws every page as the same list of rows (`Rows`), with the focus and the keys of the rows. The bar page
+draws its rows itself (`Arrange`, with its groups and its drag), so the shared `Rows` has to check the page's name (`if page ==
+"bar"`) to draw nothing. A page that draws itself needs a way to say so, and the page list should not know the bar.
+
+    -- as it is
+    component Rows()
+      if page == "bar" then Column {} else parts.List { ... } end
+    -- as it should be
+    a page says whether it draws its own rows (a field of `Page`), and `Rows` takes only the pages that do not
+
+## 206. A stage attached to a bottom bar needs its own mirrored geometry
+Kind: missing · Weight: medium · Ticket: #365 · Issue: none
+
+The existing stage (`panels/stage.kl`) was anchored at the top, with its frame growing down. For a bottom bar the stage must be
+anchored at the bottom, its frame must grow up, and its seam shader must be mirrored. The surface guide did not describe this
+composition. Built in #365: the stage and frame follow the chosen edge, the seam mirrors, and the panel-title edge changes too;
+`tests/bar-bottom.sh` and `tests/bar-panels-two.sh` exercise the attached panel on the bottom edge.
+
+    -- as it was
+    Panel { position = TopLeft, ... } with a frame that begins above the stage
+    -- as it is now
+    Panel { position = if bottom then BottomLeft else TopLeft end, ... } with mirrored stage geometry
+
+## 207. A bar cannot stop reserving its height, so "hide itself" cannot give the space back while it is on
+Kind: missing · Weight: high · Ticket: #365 · Issue: none
+
+The bar is a `shell.bar` surface, 36 px tall, and the docs of `kachel/shell` say it is a bar with its height, without an option
+to reserve no space (only `background` says "reserves no space"). The hiding slides the ground out of the surface (`bar/bar.kl`,
+`hidden_offset`, with a 2 px strip left) and the surface keeps its 36 px band, so the windows still keep that band while the bar
+hides. Built: the slide, the strip, the return by edge, by an open panel and by `kachel call bar toggle` (`tests/bar-hide.sh`).
+Not built: the space. A fix would make the bar a `Panel` with a changing `exclusive_zone` (a Panel's exclusive zone is changed in
+place, as the inspector's Panel props show), which means `main.kl` opens the bars as panels instead of `shell.bar`. Not done in #365.
+
+    -- as it is
+    shell.bar({output, anchor, height}, root) keeps 36 px of the output while hidden
+    -- as it should be
+    a bar whose exclusive zone is 0 while it hides (a Panel with exclusive_zone changed), or a shell.bar option for it
+
+## 208. A floating surface's exact gap from the bar is hard to check headlessly
+Kind: missing · Weight: low · Ticket: #365 · Issue: none
+
+The floating session menu is expected to keep the look's 8 px gap from a bottom bar. The inspector reports the panel's tree and
+margin, but not its output-relative origin, so `tests/bar-bottom.sh` confirms that the menu opens and that the OSD clears the bar,
+not the exact floating gap. An earlier suspicion that `painted_of` read a child instead of `bar-ground` was wrong: the new
+`bar-hide` assertion confirms the ground's own painted width is the full 1920 px surface.
+
+    -- as it is
+    the surface tree has no output-relative origin to compare with the bar
+    -- as it should be
+    an inspector answer gives the surface's output-relative bounds, or the guide shows a reliable way to derive them
+
+## 209. The title of an attached panel is half cut where its frame meets the surface's edge, at a top bar and at a bottom bar
+Kind: awkward · Weight: medium · Ticket: #365 · Issue: none
+
+The title of a frame stands on its edge line, centred on it (`parts/frame.kl`, `Title`: a 1 px row with the text, text 17 px
+tall). An attached panel's title is on the edge away from its bar: the bottom edge for a top bar, the top edge for a bottom
+bar. There the text reaches 8 px past the frame, and the panel's surface ends at the frame, so that half is cut. Measured in
+this run with `insp --json tree` on a top bar: the frame ends at y 262 and the title's Row is at y 261 (h 1), while its Text is
+painted at y 253 to 270. A screenshot of the same panel shows "calendar" cut at its lower edge. On a bottom bar (`control`,
+`calendar`) the top half is cut the same way (pictures `r365-top-calendar-check.png` and `r365-bottom-calendar.png` in the
+notes' pictures folder). The tests check the frame's bounds
+and not the painted title, which is why the suite passes.
+
+    -- as it is
+    the title's Text overhangs the frame by 8 px on the side away from the bar, and the panel's surface clips it
+    -- as it should be
+    the attached panel's surface takes the half of the title's height beyond the frame, or the title stands inside the frame's
+    padding; and a test asserts that the title's painted bounds lie inside the stage

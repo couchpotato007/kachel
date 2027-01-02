@@ -1,0 +1,79 @@
+--- The modules of the bar, as data: one table with the name of each module, the title the settings show, the group it stands in
+--- by default, its width and the panel it opens; and whether its hardware or service is there (`missing`). The bar lays them
+--- out (`bar/modules.kl`), and the settings page lists them (`settings/bar.kl`). The package holds no window and no state, so
+--- the lock screen can read the arrangement too.
+
+import "kachel/media"
+import "kachel/power"
+import "kachel/system"
+import "kachel/tray" as sni
+import "std/array"
+import "std/option"
+import "theme"
+
+--- A module of the table: its name, the title the settings show, the group it stands in by default (`left`, `centre`,
+--- `right` or `off`), its width, and the panel it opens. The width of the title, the marks and the tray is 0 here: they
+--- give their own (`width_now`).
+pub type Module = {name: string, title: string, home: string, width: Length, panel: string}
+
+--- The modules, in their default order.
+pub derived modules: [Module] = [
+  {name = "prompt", title = "prompt", home = "left", width = theme.sizes.prompt_width, panel = ""},
+  {name = "workspaces", title = "workspaces", home = "left", width = 0px, panel = ""},
+  {name = "title", title = "window title", home = "left", width = 0px, panel = ""},
+  {name = "media", title = "media", home = "right", width = theme.sizes.media_w, panel = "media"},
+  {name = "tray", title = "tray", home = "right", width = 0px, panel = "tray"},
+  {name = "battery", title = "battery", home = "right", width = theme.sizes.battery_w, panel = ""},
+  {name = "notifications", title = "notifications", home = "right", width = theme.sizes.module_w, panel = "notifications"},
+  {name = "control", title = "control", home = "right", width = theme.sizes.module_w, panel = "control"},
+  {name = "clock", title = "clock", home = "right", width = theme.sizes.clock_w, panel = "calendar"},
+  {name = "load", title = "load", home = "off", width = theme.sizes.load_w, panel = ""},
+]
+
+--- The table's line of a module, or None when there is none.
+pub fn module_of(name: string): Option[Module]
+  array.find(modules, fn(m) m.name == name end)
+end
+
+--- The module that a panel hangs from: the tray's menu hangs from the tray, the other panels from the module that opens them.
+pub fn module_of_panel(panel: string): string
+  if panel == "tray-menu" then
+    "tray"
+  else
+    match array.find(modules, fn(m) m.panel == panel end)
+      Some(m) => m.name
+      None => panel
+    end
+  end
+end
+
+--- Why the module `name` is left out now, or "" when its hardware or service is there. The bar and the page show the reason.
+--- A tray item counts when it shows: a passive one does not, as in the tray of the bar.
+pub fn missing(name: string): string
+  match name
+    "media" => if len(media.players()) > 0 then "" else "no media player" end
+    "tray" => if len(array.filter(sni.items(), fn(i) not passive(i) end)) > 0 then "" else "no tray item" end
+    "load" => if option.is_some(system.memory(theme.load_tick)) then "" else "no system reading" end
+    "battery" => if option.is_some(power.battery()) then "" else "no battery" end
+    _ => ""
+  end
+end
+
+fn passive(i: sni.Item): bool
+  match i.status
+    sni.Passive => true
+    _ => false
+  end
+end
+
+test "a panel hangs from its module, and the tray's menu from the tray"
+  assert(module_of_panel("calendar") == "clock")
+  assert(module_of_panel("control") == "control")
+  assert(module_of_panel("tray-menu") == "tray")
+  assert(module_of_panel("nothing") == "nothing")
+end
+
+test "the table has every module once, and each group is one of the four"
+  assert(len(array.filter(modules, fn(m) m.home == "left" or m.home == "centre" or m.home == "right" or m.home == "off" end)) == len(modules))
+  assert(len(array.filter(modules, fn(m) m.name == "clock" end)) == 1)
+end

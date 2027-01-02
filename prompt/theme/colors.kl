@@ -39,6 +39,7 @@ pub fn colors_of(ground: Color, text: Color, accent: Color, tints: Option[Tints]
     ground = ground, raised = given.raised, line = given.line, text = text_now, dim = given.dim,
     accent = toward(accent, pole, fn(c) contrast(c, ground) >= accent_contrast end),
     idle = given.idle, shadow = shadow,
+    warn = toward(#e38b6b, pole, fn(c) contrast(c, ground) >= accent_contrast end),
   }
 end
 

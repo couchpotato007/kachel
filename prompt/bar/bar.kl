@@ -1,12 +1,20 @@
---- The bar of one monitor: the prompt, the workspaces of the monitor as marks, the title of the focused window on the
---- focused monitor, and the clock in a pill at the right. The bar is the ground only, with no frame.
+--- The bar of one monitor: its modules, each in the slot that `place` gives it (`modules.kl`), in the order and the groups
+--- of the user's arrangement (`layout.kl`). The modules are the prompt, the workspaces of the monitor as marks, the title of
+--- the focused window on the focused monitor, the media, the tray, the load, the battery, the control pill and the clock.
+--- The bar is the ground only, with no frame.
 
+import "arrange"
 import "kachel/niri"
-import "media"
+import "kachel/power"
+import "kachel/system"
 import "launcher"
+import "media"
 import "notifications"
 import "panels"
 import "session"
+import "std/array"
+import "std/math"
+import "std/option"
 import "std/time"
 import "theme"
 import "tray"
@@ -37,11 +45,11 @@ end
 
 --- A module that opens a panel: a pill that shows its ground only while the pointer is on it, and takes the accent, with its
 --- text in the ground, while its panel is open on this monitor. A press opens the panel, or closes it when it is open; a
---- middle press runs `middle`. Its width is the one of `modules`.
-component Module({id, name, output, text, middle = fn() end})
+--- middle press runs `middle`. Its `width` is the one of its module in the table (`width_of`).
+component Module({id, name, output, text, width, middle = fn() end})
   Box {
     id = id,
-    width = width_of(name),
+    width = width,
     height = theme.sizes.pill,
     radius = theme.sizes.pill_radius,
     padding_x = theme.sizes.pill_pad,
@@ -59,7 +67,7 @@ end
 --- The clock: the hour and the minute, in the pill that opens the calendar.
 component Clock({output})
   Module {
-    id = "clock-pill", name = "calendar", output = output,
+    id = "clock-pill", name = "calendar", output = output, width = width_of("clock"),
     text = Text { id = "clock", text = time.format(time.now(theme.clock_tick), "%H:%M") },
   }
 end
@@ -67,7 +75,7 @@ end
 --- The control center's pill, in front of the clock.
 component Control({output})
   Module {
-    id = "control-pill", name = "control", output = output,
+    id = "control-pill", name = "control", output = output, width = width_of("control"),
     text = Text { text = "ctl" },
   }
 end
@@ -91,53 +99,248 @@ component Prompt({output})
   }
 end
 
-pub component Bar({output, width, height})
-  theme.face(Row {
-    id = "bar",
-    grow = 1,
-    height = theme.sizes.bar_height,
+--- The load: the processor and the memory as two thin bars that stand upright, each as high as its share. The numbers show on
+--- a tip under the module while the pointer is on it. The readers run only while the module is in the bar.
+component Load({output})
+  state hot = false
+  derived cpu = option.unwrap_or(option.map(system.cpu(theme.load_tick), fn(c) c.load end), 0.0)
+  derived mem = option.unwrap_or(option.map(system.memory(theme.load_tick), fn(m) float(m.used) / float(m.total) end), 0.0)
+  Box {
+    id = "load",
+    width = theme.sizes.load_w,
+    height = theme.sizes.pill,
+    radius = theme.sizes.pill_radius,
+    justify = Center,
     align = Center,
-    padding_x = theme.sizes.bar_pad,
-    gap = theme.sizes.bar_gap,
-    paint = [Fill(theme.colors.ground)] ~ theme.motions.colour,
-    on_click = fn() panels.close() end,
-    panels.Stage {
-      output = output, width = width, height = px(float(height) - float(theme.sizes.bar_height)),
-      centre = centre_of,
-    },
-    Prompt { output = output },
+    paint = [] ~ theme.motions.colour,
+    hover = { paint = [Fill(theme.colors.raised)] },
+    on_hover = fn(h) hot = h end,
     Row {
       gap = theme.sizes.mark_gap,
-      for w in on_output(niri.workspaces, output) key w.id do
-        Mark { ws = w },
-      end,
+      align = Center,
+      Stick { share = cpu },
+      Stick { share = mem },
     },
-    Text {
+    if hot then
+      Popup {
+        placement = if theme.bar_bottom then Above else Below end, offset = theme.sizes.tray_gap,
+        Box {
+          id = "load-tip", padding_x = theme.sizes.pill_pad, padding_y = theme.sizes.tray_gap, radius = theme.sizes.pill_radius,
+          paint = [Fill(theme.colors.raised)],
+          Text { id = "load-text", text = "cpu {percent(cpu)} %  mem {percent(mem)} %", color = theme.colors.text },
+        },
+      },
+    end,
+  }
+end
+
+--- A share of a whole as a number of per cent, rounded.
+fn percent(share: float): int
+  int(math.round(share * 100.0))
+end
+
+--- One bar of the load: as high as its share, in the accent, on a track in `idle`.
+component Stick({share})
+  Box {
+    width = theme.sizes.load_bar,
+    height = theme.sizes.load_h,
+    radius = theme.sizes.track_radius,
+    paint = [Fill(theme.colors.idle)] ~ theme.motions.colour,
+    Box {
+      place = BottomLeft,
+      width = theme.sizes.load_bar,
+      height = px(float(theme.sizes.load_h) * math.clamp(share, 0.0, 1.0)) ~ theme.motions.knob,
+      radius = theme.sizes.track_radius,
+      paint = [Fill(theme.colors.accent)] ~ theme.motions.colour,
+    },
+  }
+end
+
+--- The battery: a pill that fills with the charge, its percent beside it. It is accent while it charges, in `warn` below 15
+--- per cent, and in the text colour otherwise. Without a battery it is not in the bar.
+component Battery({output})
+  derived bat = power.battery()
+  match bat
+    Some(b) => Row {
+      id = "battery",
+      gap = theme.sizes.mark_gap,
+      align = Center,
+      width = theme.sizes.battery_w,
+      height = theme.sizes.pill,
+      Box {
+        id = "battery-body",
+        width = theme.sizes.battery_body,
+        height = theme.sizes.battery_h,
+        radius = theme.sizes.track_radius,
+        paint = [Border(theme.sizes.frame_line, theme.colors.line)] ~ theme.motions.colour,
+        Box {
+          place = TopLeft,
+          width = px(float(theme.sizes.battery_body) * math.clamp(float(b.percent) / 100.0, 0.0, 1.0)) ~ theme.motions.knob,
+          height = theme.sizes.battery_h,
+          radius = theme.sizes.track_radius,
+          paint = [Fill(battery_colour(b.charge, b.percent))] ~ theme.motions.colour,
+        },
+      },
+      Text {
+        id = "battery-text", text = "{b.percent}%", size = theme.sizes.note_size,
+        color = battery_colour(b.charge, b.percent) ~ theme.motions.colour,
+      },
+    }
+    None => Box {}
+  end
+end
+
+--- The colour of a battery: the accent while it charges, `warn` below 15 per cent, else the text colour.
+fn battery_colour(charge: power.Charge, pct: int): Color
+  match charge
+    power.Charging => theme.colors.accent
+    _ => if pct < 15 then theme.colors.warn else theme.colors.text end
+  end
+end
+
+--- The element of a module in its slot, `w` wide: the title takes the room of its slot.
+fn element_of(name: string, output: string, w: float): Element
+  match name
+    "prompt" => Prompt { output = output }
+    "workspaces" => Row {
+      id = "workspaces",
+      gap = theme.sizes.mark_gap,
+      for ws in on_output(niri.workspaces, output) key ws.id do
+        Mark { ws = ws },
+      end,
+    }
+    "title" => Text {
       id = "title",
       text = if focused_output(niri.workspaces) == Some(output) then title_of(niri.focused_window) else "" end,
       color = theme.colors.dim,
       min_width = 0px,
-      shrink = 1,
-      max_width = theme.sizes.title_max,
-    },
-    Box { grow = 1 },
-    if media.is_shown then
-      Module {
-        id = "media-pill", name = "media", output = output, middle = media.middle,
-        text = media.Label { open = panels.is_open("media", output) },
-      },
-    end,
-    if tray.count() > 0 then
-      tray.Tray {
-        open_menu = fn(id) panels.open_menu(id, output) end,
-        open_list = fn() panels.open_list(output) end,
-      }
-    end,
-    Module {
-      id = "notifications-pill", name = "notifications", output = output,
+      max_width = px(w),
+    }
+    "notifications" => Module {
+      id = "notifications-pill", name = "notifications", output = output, width = width_of("notifications"),
       text = notifications.Label { open = panels.is_open("notifications", output) },
+    }
+    "media" => Module {
+      id = "media-pill", name = "media", output = output, width = width_of("media"), middle = media.middle,
+      text = media.Label { open = panels.is_open("media", output) },
+    }
+    "tray" => tray.Tray {
+      open_menu = fn(id) panels.open_menu(id, output) end,
+      open_list = fn() panels.open_list(output) end,
+    }
+    "load" => Load { output = output }
+    "battery" => Battery { output = output }
+    "control" => Control { output = output }
+    "clock" => Clock { output = output }
+    _ => Box {}
+  end
+end
+
+--- The bars that hide themselves. `hidden_on` holds the outputs whose bar is out of sight, and `pinned_on` those that the
+--- user showed with `kachel call bar toggle`: they stay until the next call. `leave_gen` keeps a separate timer generation for
+--- each output, so pointer movement on one monitor does not cancel another monitor's hide timer.
+pub state hidden_on: [string] = []
+pub state pinned_on: [string] = []
+pub state leave_gen: [{output: string, generation: int}] = []
+
+--- Whether the bar of `output` is out of sight now: it hides, and no panel is open on its monitor (a panel brings it back).
+fn is_hidden(output: string): bool
+  array.contains(hidden_on, output) and panels.name_on(output) == None
+end
+
+--- How far a hidden bar is moved out of its band: up at the top, down at the bottom, and leaves a strip of 2 px at the edge, so
+--- that the pointer that comes to the edge finds the bar.
+fn hidden_offset(): Length
+  let h = float(theme.sizes.bar_height) - 2.0
+  if arrange.bottom then px(h) else px(-h) end
+end
+
+--- The current hide timer generation for `output`, or 0 when it has none.
+fn generation_of(output: string): int
+  match array.find(leave_gen, fn(g) g.output == output end)
+    Some(g) => g.generation
+    None => 0
+  end
+end
+
+--- Starts a new hide timer generation for one output, leaving the others alone.
+fn next_generation(output: string): int
+  let next = generation_of(output) + 1
+  leave_gen = array.concat(array.filter(leave_gen, fn(g) g.output != output end), [{output = output, generation = next}])
+  next
+end
+
+--- The pointer comes to the bar (`h` true) or leaves it. Coming back shows the bar at once; leaving starts the wait after
+--- which it goes out, when the setting hides it, the bar is not pinned, and no panel is open on its monitor.
+pub fn pointer(output: string, h: bool)
+  let mine = next_generation(output)
+  if h then
+    hidden_on = array.filter(hidden_on, fn(o) o != output end)
+  else
+    if arrange.hiding then
+      time.after(theme.hide_wait, fn() slide_out(output, mine) end)
+    end
+  end
+end
+
+fn slide_out(output: string, mine: int)
+  if mine == generation_of(output) and arrange.hiding and not array.contains(pinned_on, output) and panels.name_on(output) == None then
+    hidden_on = array.concat(array.filter(hidden_on, fn(o) o != output end), [output])
+  end
+end
+
+--- Forgets the hidden bars, when the setting is turned off: every bar shows again.
+pub fn forget()
+  hidden_on = []
+  pinned_on = []
+  leave_gen = array.map(leave_gen, fn(g) {output = g.output, generation = g.generation + 1} end)
+end
+
+--- `kachel call bar toggle`: shows or hides the bar of the monitor that has the focus. A bar that is shown this way stays
+--- until the next call.
+pub fn toggle_focused(): Result[(), string]
+  match panels.focused_output()
+    Some(output) => do
+      if array.contains(hidden_on, output) then
+        hidden_on = array.filter(hidden_on, fn(o) o != output end)
+        pinned_on = array.concat(pinned_on, [output])
+      else
+        hidden_on = array.concat(hidden_on, [output])
+        pinned_on = array.filter(pinned_on, fn(o) o != output end)
+      end
+      Ok(())
+    end
+    None => Err("no monitor has the focus")
+  end
+end
+
+--- The bar of one monitor: its ground, with the modules in their slots (`place`), and the stage of the panels beside it. The
+--- ground slides out of the band when the bar hides; the band itself stays, so the pointer that comes to the edge finds the bar.
+pub component Bar({output, width, height})
+  theme.face(Box {
+    id = "bar",
+    grow = 1,
+    height = theme.sizes.bar_height,
+    on_click = fn() panels.close() end,
+    on_hover = fn(h) pointer(output, h) end,
+    panels.Stage {
+      output = output, width = width, height = px(float(height) - float(theme.sizes.bar_height)),
+      centre = fn(name, w) centre_of(output, name, w) end,
     },
-    Control { output = output },
-    Clock { output = output },
+    Box {
+      id = "bar-ground",
+      place = TopLeft,
+      width = width,
+      height = theme.sizes.bar_height,
+      translate_y = if is_hidden(output) then hidden_offset() else px(0.0) end ~ theme.motions.hide,
+      paint = [Fill(theme.colors.ground)] ~ theme.motions.colour,
+      for s in place(arrange.layout, output, float(width)) key s.name do
+        Box {
+          x = px(s.x), width = px(s.w), height = theme.sizes.bar_height,
+          justify = Center, align = Start,
+          element_of(s.name, output, s.w),
+        },
+      end,
+    },
   })
 end

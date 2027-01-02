@@ -8,6 +8,7 @@ import "wallpaper"
 pub derived wallpaper_page: Page = {
   name = "wallpaper",
   title = "wallpaper",
+  own_rows = false,
   settings = [
     {
       id = "wallpaper.fit", label = "fit", words = "fill fit cover contain size picture",

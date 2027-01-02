@@ -42,6 +42,7 @@ pub derived look_page: Page = {
       note = "{look_now.font_size} px", changed = option.is_some(own_now.look.font_size), dots = [],
     },
   ],
+  own_rows = false,
   below = fn() Sample {} end,
 }
 

@@ -1,0 +1,252 @@
+--- The bar page: the edge of the bar and whether it hides itself, then the modules of the bar in their groups. Keys and mouse
+--- arrange them: Left and Right, or a click, set the edge and the hiding; Shift with Up and Down moves the focused module within
+--- the bar, Shift with Left and Right sends it to the next group, Space takes it out or in, a drag moves its row, and a drag
+--- onto an empty group puts it there. `r` puts the modules back to the first start. The arrangement and the edge are kept by
+--- `arrange`. A row's note says why a module is left out, and is empty otherwise.
+
+import "arrange"
+import "parts"
+import "std/array"
+import "std/math"
+import "theme"
+
+--- The rows before the modules: the edge of the bar, and the hiding. The focus counts them: the module of layout index `k`
+--- has the focus `k + head`.
+let head = 2
+
+--- The title of a module, as the page shows it.
+fn title_of(name: string): string
+  match arrange.module_of(name)
+    Some(m) => m.title
+    None => name
+  end
+end
+
+--- The group of a module by default, which the dot of the page marks when it is changed.
+fn home_of(name: string): string
+  match arrange.module_of(name)
+    Some(m) => m.home
+    None => ""
+  end
+end
+
+--- The name of a group on the page.
+fn group_title(g: string): string
+  match g
+    "off" => "not used"
+    _ => g
+  end
+end
+
+--- The setting of a module: its id is `bar.NAME`, so that the search and the focus find it like any setting.
+fn setting_of(p: arrange.Placed): Setting
+  {
+    id = "bar.{p.name}", label = title_of(p.name), words = "bar modules {group_title(p.group)}",
+    note = arrange.missing(p.name), changed = p.group != home_of(p.name), dots = [],
+  }
+end
+
+--- The setting of the edge: `top` or `bottom`, set by Left and Right.
+fn edge_setting(): Setting
+  {
+    id = "bar.position", label = "position", words = "edge top bottom bar at",
+    note = arrange.position, changed = arrange.position != "top", dots = [],
+  }
+end
+
+--- The setting of the hiding: on or off, set by Left, Right or Space.
+fn hide_setting(): Setting
+  {
+    id = "bar.hide", label = "hide itself", words = "hide slide out away pointer auto",
+    note = if arrange.hiding then "on" else "off" end, changed = arrange.hiding, dots = [],
+  }
+end
+
+--- The page of the bar: the two rows of the edge and the hiding, then one row for each module.
+pub derived bar_page: Page = {
+  name = "bar",
+  title = "bar",
+  own_rows = true,
+  settings = array.concat([edge_setting(), hide_setting()], array.map(arrange.layout, fn(p) setting_of(p) end)),
+  below = fn() Arrange {} end,
+}
+
+--- Sets the edge or the hiding to what `by` asks: Left and Right set the edge, and any step turns the hiding.
+pub fn step_row(id: string, by: int)
+  if id == "bar.position" then
+    if by < 0 then arrange.set_position("top") else arrange.set_position("bottom") end
+  else
+    arrange.set_hide(not arrange.hiding)
+  end
+end
+
+--- Sets the edge or the hiding by a click or Space: it turns the value.
+fn toggle_row(id: string)
+  if id == "bar.position" then
+    arrange.set_position(if arrange.bottom then "top" else "bottom" end)
+  else
+    arrange.set_hide(not arrange.hiding)
+  end
+end
+
+--- The module that the focus is on, or "" when the focus is on a row before the modules.
+fn focused_name(): string
+  match array.get(arrange.layout, focus - head)
+    Some(p) => p.name
+    None => ""
+  end
+end
+
+--- Saves the arrangement `next` and puts the focus on the module `name` in it.
+fn save_and_focus(next: [arrange.Placed], name: string)
+  arrange.save(next)
+  focus = head + arrange.place_of(next, name)
+end
+
+--- Moves the focused module by `by` places within the bar.
+fn move_focused(by: int)
+  let name = focused_name()
+  if name != "" then save_and_focus(arrange.moved(arrange.layout, name, focus - head + by), name) end
+end
+
+--- Sends the focused module `by` groups along, left, centre and right.
+fn regroup_focused(by: int)
+  let name = focused_name()
+  if name != "" then save_and_focus(arrange.regrouped(arrange.layout, name, by), name) end
+end
+
+--- Takes the focused module out, or in.
+fn toggle_module()
+  let name = focused_name()
+  if name != "" then save_and_focus(arrange.toggled(arrange.layout, name), name) end
+end
+
+--- The keys of the arrangement: Space turns the focused row (the edge, the hiding, or a module out or in), Shift with Up and
+--- Down moves a module, and Shift with Left and Right sends it to the next group. It answers whether it took the key.
+pub fn arrange_key(name: string, shift: bool): bool
+  if name == "space" then
+    if focus < head then toggle_row(focused_id()) else toggle_module() end
+    true
+  else
+    if shift and focus >= head and (name == "Up" or name == "Down") then
+      move_focused(if name == "Up" then -1 else 1 end)
+      true
+    else
+      if shift and focus >= head and (name == "Left" or name == "Right") then
+        regroup_focused(if name == "Left" then -1 else 1 end)
+        true
+      else
+        false
+      end
+    end
+  end
+end
+
+--- The drag of a module's row. `grabbed` is the module of the press, `grab_at` its place in the arrangement when the press
+--- came, and `over` the empty group that the pointer is on now (a drop there puts the module in it).
+state grabbed = ""
+state grab_at = 0
+state over = ""
+
+--- A drag of the row of `name`, which stood at place `i` of the arrangement. Its place follows the way of the pointer, one row
+--- for each row-height of it; at the end it goes into the empty group under the pointer, if there is one.
+fn drag_row(name: string, i: int, phase: Drag, dy: Length)
+  if phase == DragStart then
+    grabbed = name
+    grab_at = i
+  else
+    if phase == DragMove and grabbed == name then
+      let target = math.clamp(grab_at + int(math.round(float(dy) / float(theme.sizes.row))), 0, len(arrange.layout) - 1)
+      save_and_focus(arrange.moved(arrange.layout, name, target), name)
+    else
+      if phase != DragMove and grabbed == name and over != "" then
+        arrange.place_in(name, over)
+        focus = head + arrange.place_of(arrange.layout, name)
+      end
+      if phase != DragMove then
+        grabbed = ""
+        over = ""
+      end
+    end
+  end
+end
+
+--- The pointer comes to an empty group (`h` true) or leaves it, during a drag or not.
+fn hover_group(g: string, h: bool)
+  if h then
+    over = g
+  else
+    if over == g then over = "" end
+  end
+end
+
+--- A row of the edge or the hiding: its dot, its name and its value, and a click turns it.
+component HeadRow({i, s})
+  Box {
+    id = "bar-row-{s.id}",
+    radius = theme.sizes.row_radius,
+    paint = if focus == i then [Fill(theme.colors.raised)] else [] end ~ theme.motions.colour,
+    on_click = fn() do focus = i toggle_row(s.id) end end,
+    parts.RowItem {
+      id = "{s.id}-row", name = s.label, note = s.note, chosen = s.changed,
+      focusable = false, on_click = fn() do focus = i toggle_row(s.id) end end,
+    },
+  }
+end
+
+--- A row of a module: its dot, its name and the reason it is missing, and the drag that moves it. `i` is its place in the
+--- arrangement.
+component ArrangeRow({i, p})
+  Box {
+    id = "bar-row-{p.name}",
+    radius = theme.sizes.row_radius,
+    paint = if focus == i + head then [Fill(theme.colors.raised)] else [] end ~ theme.motions.colour,
+    on_click = fn() focus = i + head end,
+    on_drag = fn(d) drag_row(p.name, i, d.phase, d.dy) end,
+    parts.RowItem {
+      id = "bar-{p.name}", name = title_of(p.name), note = arrange.missing(p.name), chosen = p.group != "off",
+      focusable = false, on_click = fn() focus = i + head end,
+    },
+  }
+end
+
+--- The drop zone of an empty group: the word "empty", which a drag of a module onto it puts the module into.
+component Drop({g})
+  Box {
+    id = "bar-drop-{g}",
+    height = theme.sizes.row,
+    radius = theme.sizes.row_radius,
+    justify = Center,
+    align = Start,
+    paint = if over == g then [Fill(theme.colors.raised)] else [] end ~ theme.motions.colour,
+    on_hover = fn(h) hover_group(g, h) end,
+    Text { id = "bar-empty-{g}", text = "empty", color = theme.colors.dim, size = theme.sizes.note_size },
+  }
+end
+
+--- The edge and the hiding, then the modules in their groups: each group has its heading, and an empty one its drop zone.
+component Arrange()
+  Column {
+    id = "bar-arrange",
+    align = Stretch,
+    align_self = Stretch,
+    for (i, s) in array.enumerate([edge_setting(), hide_setting()]) key s.id do
+      HeadRow { i = i, s = s },
+    end,
+    for g in arrange.groups key g do
+      Column {
+        id = "bar-group-{g}",
+        align = Stretch,
+        Text { id = "bar-heading-{g}", text = group_title(g), color = theme.colors.dim, size = theme.sizes.note_size, margin_top = theme.sizes.row_gap },
+        if len(array.filter(arrange.layout, fn(p) p.group == g end)) == 0 then
+          Drop { g = g },
+        end,
+        for (i, p) in array.enumerate(arrange.layout) key p.name do
+          if p.group == g then
+            ArrangeRow { i = i, p = p },
+          end,
+        end,
+      },
+    end,
+  }
+end

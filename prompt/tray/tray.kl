@@ -191,7 +191,7 @@ component Icon({item, open_menu})
       }
     end,
     if tip_item == item.id then
-      Popup { placement = Below, offset = 4px, padding = theme.sizes.shadow_blur, Tip { item = item } }
+      Popup { placement = if theme.bar_bottom then Above else Below end, offset = 4px, padding = theme.sizes.shadow_blur, Tip { item = item } }
     end,
   }
 end

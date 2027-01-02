@@ -13,6 +13,7 @@ import "themes"
 pub derived themes_page: Page = {
   name = "themes",
   title = "themes",
+  own_rows = false,
   settings = array.concat(array.map(array.enumerate(theme.families), fn(p) family_row(p) end), [
     {
       id = "theme.mode", label = "mode", words = "light dark day night",

@@ -17,9 +17,10 @@ end
 
 --- The page of the rules in the settings: each program that has sent a notification, or has a rule, with its mode. Left and
 --- Right change the mode (`step_rule`, called by the settings window).
-pub derived rules_page: {name: string, title: string, settings: [{id: string, label: string, words: string, note: string, changed: bool, dots: [Color]}], below: fn() -> Element} = {
+pub derived rules_page: {name: string, title: string, settings: [{id: string, label: string, words: string, note: string, changed: bool, dots: [Color]}], below: fn() -> Element, own_rows: bool} = {
   name = "notifications",
   title = "notifications",
+  own_rows = false,
   settings = array.map(programs, fn(p) {
     id = "notifications.rule.{p}", label = p, words = "notification toast program mode {p}",
     note = word_of(mode_of(p)), changed = mode_of(p) != Normal, dots = [],

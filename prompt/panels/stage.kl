@@ -100,13 +100,14 @@ fn frame_distance(x: float, y: float, x0: float, x1: float, top: float, h: float
   outside + min(max(qx, qy), 0.0) - r
 end
 
---- The seam: the line of the bar (1 px, at the top of the stage) and the frame of the open panel hang together as one
+--- The seam: the line of the bar (1 px, at the top of the stage, or at its bottom when the bar is at the bottom: then `flip`
+--- mirrors the stage, so the same geometry serves both) and the frame of the open panel hang together as one
 --- shape, joined by fillets. Inside the shape is the ground, except the line of the bar, which is left out under the frame;
 --- its outline is 1 px in `line`. The joined shape is a distance `joined`, so the outline is where it is near 0. A soft
 --- shadow lies under the frame, and it fades out as the frame closes. A closed frame leaves the line alone.
-fn seam(input, p: {x0: float, x1: float, top: float, h: float, radius: float, join: float, line: Color, ground: Color, shadow: Color})
+fn seam(input, p: {x0: float, x1: float, top: float, h: float, radius: float, join: float, line: Color, ground: Color, shadow: Color, height: float, flip: float})
   let x = input.pos.x
-  let y = input.pos.y
+  let y = if p.flip > 0.5 then p.height - input.pos.y else input.pos.y end
   let frame = frame_distance(x, y, p.x0, p.x1, p.top, p.h, p.radius)
   let strip = math.fabs(y - 0.5) - 0.5
   let fillet = p.join * math.clamp(p.h / 8.0, 0.0, 1.0)
@@ -129,7 +130,7 @@ end
 pub component Stage({output, width, height, centre})
   Panel {
     id = "stage-{output}",
-    position = TopLeft,
+    position = if theme.bar_bottom then BottomLeft else TopLeft end,
     width = width,
     height = height,
     keyboard = if open_on_stage(output) then Exclusive else Never end,
@@ -150,6 +151,8 @@ pub component Stage({output, width, height, centre})
           h = shape_on(output, float(width), centre).h ~ height_motion(change),
           radius = float(theme.sizes.frame_radius),
           join = if theme.floating then 0.0 else float(theme.sizes.seam_join) end,
+          height = float(height),
+          flip = if theme.bar_bottom then 1.0 else 0.0 end,
           line = theme.colors.line ~ theme.motions.colour,
           ground = theme.colors.ground ~ theme.motions.colour,
           shadow = theme.colors.shadow ~ theme.motions.colour,
@@ -157,10 +160,10 @@ pub component Stage({output, width, height, centre})
       },
       Box {
         id = "panel-frame",
-        place = TopLeft,
+        place = if theme.bar_bottom then BottomLeft else TopLeft end,
         padding = theme.sizes.frame_pad,
         translate_x = x0_on(output, float(width), centre) ~ side_motion(change, true),
-        translate_y = y0_on(output, float(width), centre) ~ height_motion(change),
+        translate_y = signed_y0(output, float(width), centre) ~ height_motion(change),
         width = span_on(output, float(width), centre) ~ side_motion(change, false),
         height = h_on(output, float(width), centre) ~ height_motion(change),
         on_click = fn() end,
@@ -174,7 +177,7 @@ pub component Stage({output, width, height, centre})
           end,
         },
         for n in shown_on(output) key n do
-          parts.Title { id = "panel-title-{n}", title = entry_title(n), edge = Bottom, wait = enter_wait() },
+          parts.Title { id = "panel-title-{n}", title = entry_title(n), edge = if theme.bar_bottom then Top else Bottom end, wait = enter_wait() },
         end,
       },
     }),
@@ -243,6 +246,11 @@ end
 --- The top of the frame's box: 0 when attached, the gap under the bar when it floats.
 fn y0_on(output: string, width: float, centre: fn(string, float) -> float): Length
   px(max(shape_on(output, width, centre).top, 0.0))
+end
+
+--- The top of the frame's box as it is placed: the gap under the bar when it floats, lifted up by that gap at the bottom.
+fn signed_y0(output: string, width: float, centre: fn(string, float) -> float): Length
+  if theme.bar_bottom then px(-max(shape_on(output, width, centre).top, 0.0)) else y0_on(output, width, centre) end
 end
 
 fn open_on_stage(output: string): bool

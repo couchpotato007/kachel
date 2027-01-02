@@ -14,6 +14,7 @@ pub derived about_page: Page = {
     {id = "about.version", label = "version", words = "release build about kachel", note = version_text, changed = false, dots = []},
     {id = "about.keys", label = "keys", words = "keyboard shortcuts help", note = "see below", changed = false, dots = []},
   ],
+  own_rows = false,
   below = fn() Keys {} end,
 }
 
