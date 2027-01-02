@@ -243,7 +243,7 @@ fn text_of(sz: theme.Sizes, size: int): theme.Sizes
     dialog_text = scale(sz.dialog_text, f), osd_width = scale(sz.osd_width, f), osd_track = scale(sz.osd_track, f), tray_tip_w = scale(sz.tray_tip_w, f),
     lock_field = scale(sz.lock_field, f), field_width = scale(sz.field_width, f),
     settings_width = scale(sz.settings_width, f), settings_height = scale(sz.settings_height, f), settings_side = scale(sz.settings_side, f), settings_list = scale(sz.settings_list, f),
-    settings_text = scale(sz.settings_text, f), settings_sample = scale(sz.settings_sample, f), settings_pane = scale(sz.settings_pane, f), settings_note = scale(sz.settings_note, f),
+    settings_text = scale(sz.settings_text, f), settings_sample = scale(sz.settings_sample, f), settings_action = scale(sz.settings_action, f), settings_pane = scale(sz.settings_pane, f), settings_note = scale(sz.settings_note, f),
   }
 end
 

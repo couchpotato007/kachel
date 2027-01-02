@@ -72,9 +72,15 @@ fn focused_tag(): string
   end
 end
 
---- Whether the control with this tag has the cursor; the paint of the controls asks it.
+--- Whether the control with this tag has the keys: the page has them, and the cursor is on the control.
 fn net_at(tag: string): bool
-  focused_tag() == tag
+  pane == Content and focused_tag() == tag
+end
+
+--- Gives the keys to the control with this tag, for a click on a field that does not have them.
+fn net_take(tag: string)
+  pane = Content
+  net_cursor = tag
 end
 
 --- Moves the cursor by `by` controls, and stops at the first and the last.
@@ -183,62 +189,61 @@ component NetworkBody()
   }
 end
 
---- One saved network: its name, whether it is connected, "connect by itself", and forget (or what the system keeps).
+--- One saved network: its name, then its state and its actions, each in a column of its own, so that the rows line up: the
+--- state is "connected" or "saved", the actions are "connect by itself" and forget (asked first), or what the system keeps.
 component Saved({i, c})
   Row {
     id = "known-{i}", gap = theme.sizes.button_gap, align = Center,
     Text { text = c.name, grow = 1, shrink = 1, min_width = 0px },
-    Text { text = if c.active then "connected" else "saved" end, color = theme.colors.dim, size = theme.sizes.note_size },
-    match wifi.saved_of(c.id)
-      Some(s) => if s.managed != "" then
-        Text { id = "known-{i}-managed", text = s.managed, color = theme.colors.dim, size = theme.sizes.note_size, max_width = theme.sizes.settings_text }
-      else
-        Row {
-          gap = theme.sizes.button_gap,
-          parts.Button {
-            id = "known-{i}-auto", text = if s.auto then "connect by itself: on" else "connect by itself: off" end,
-            current = net_at("auto:{c.name}"), on_click = fn() wifi.set_auto(s.id, not s.auto) end,
-          },
-          if wifi.forgetting == c.name then
-            Row {
-              gap = theme.sizes.button_gap,
-              Text { text = "forget {c.name}?" },
-              parts.Button {
-                id = "known-{i}-forget-yes", text = "forget", accent = true, current = net_at("yes:{c.name}"),
-                on_click = fn() wifi.forget_saved(c.name) end,
-              },
-              parts.Button {
-                id = "known-{i}-forget-no", text = "keep", current = net_at("keep:{c.name}"),
-                on_click = fn() wifi.keep_forget() end,
-              },
-            }
-          else
+    Box {
+      id = "known-{i}-state", width = theme.sizes.settings_note,
+      Text { text = if c.active then "connected" else "saved" end, color = theme.colors.dim, size = theme.sizes.note_size },
+    },
+    Box {
+      id = "known-{i}-actions", width = theme.sizes.settings_action,
+      match wifi.saved_of(c.id)
+        Some(s) => if s.managed != "" then
+          Text { id = "known-{i}-managed", text = s.managed, color = theme.colors.dim, size = theme.sizes.note_size, max_width = theme.sizes.settings_sample }
+        else
+          Row {
+            gap = theme.sizes.button_gap, wrap = true,
             parts.Button {
-              id = "known-{i}-forget", text = "forget", current = net_at("forget:{c.name}"),
-              on_click = fn() wifi.ask_forget(c.name) end,
-            }
-          end,
-        }
-      end
-      None => Text { text = "reading", color = theme.colors.dim, size = theme.sizes.note_size }
-    end,
+              id = "known-{i}-auto", text = if s.auto then "connect by itself: on" else "connect by itself: off" end,
+              current = net_at("auto:{c.name}"), on_click = fn() wifi.set_auto(s.id, not s.auto) end,
+            },
+            if wifi.forgetting == c.name then
+              Row {
+                gap = theme.sizes.button_gap,
+                Text { text = "forget {c.name}?" },
+                parts.Button { id = "known-{i}-forget-yes", text = "forget", accent = true, current = net_at("yes:{c.name}"), on_click = fn() wifi.forget_saved(c.name) end },
+                parts.Button { id = "known-{i}-forget-no", text = "keep", current = net_at("keep:{c.name}"), on_click = fn() wifi.keep_forget() end },
+              }
+            else
+              parts.Button { id = "known-{i}-forget", text = "forget", current = net_at("forget:{c.name}"), on_click = fn() wifi.ask_forget(c.name) end }
+            end,
+          }
+        end
+        None => Text { text = "reading", color = theme.colors.dim, size = theme.sizes.note_size }
+      end,
+    },
   }
 end
 
---- The details of the connected Wi-Fi adapter: a line for each value it has. A value that is missing has no line.
+--- The details of the connected Wi-Fi adapter: a line for each value it has, its dim label and its value in columns. A value
+--- that is missing has no line.
 component Details()
   match nm.details(wifi.wifi_id)
     Some(d) => Column {
       gap = theme.sizes.key_inner,
-      Text { id = "network-address", text = "address {addresses_of(d)}" },
-      if len(d.gateways) > 0 then Text { text = "gateway {str.join(d.gateways, ", ")}" } end,
-      if len(d.dns) > 0 then Text { text = "dns {str.join(d.dns, ", ")}" } end,
+      Pair { id = "network-address", label = "address", value = addresses_of(d) },
+      if len(d.gateways) > 0 then Pair { id = "network-gateway", label = "gateway", value = str.join(d.gateways, ", ") } end,
+      if len(d.dns) > 0 then Pair { id = "network-dns", label = "dns", value = str.join(d.dns, ", ") } end,
       match d.speed
-        Some(s) => Text { text = "speed {s} Mbit/s" }
+        Some(s) => Pair { id = "network-speed", label = "speed", value = "{s} Mbit/s" }
         None => Column {}
       end,
       match d.band
-        Some(b) => Text { text = "band {b}" }
+        Some(b) => Pair { id = "network-band", label = "band", value = b }
         None => Column {}
       end,
     }
@@ -246,12 +251,41 @@ component Details()
   end
 end
 
-fn addresses_of(d: nm.Details): string
-  if len(d.addresses) == 0 then wifi.failure_words(wifi.NoAddress) else str.join(d.addresses, ", ") end
+--- One detail: its dim label in a column of its own, and its value beside it, so that the values of the details line up.
+component Pair({id, label, value})
+  Row {
+    id = id, gap = theme.sizes.button_gap, align = Start,
+    Box {
+      id = "{id}-label", width = theme.sizes.settings_note,
+      Text { text = label, color = theme.colors.dim, size = theme.sizes.note_size },
+    },
+    Text { id = "{id}-value", text = value, max_width = theme.sizes.settings_text },
+  }
 end
 
---- The name of a hidden network: a field while the cursor is on it (it takes the keys then), else the name in a box that a
---- click moves the cursor to.
+--- The value of the address: its addresses, or none.
+fn addresses_of(d: nm.Details): string
+  if len(d.addresses) == 0 then "none" else str.join(d.addresses, ", ") end
+end
+
+--- A field that does not have the keys: it looks like one, and a click on it gives it the keys (`tag` names its control).
+component RestingField({id, tag, sign, shown, placeholder})
+  Row {
+    width = theme.sizes.dialog_text, align = Center, gap = theme.sizes.key_inner,
+    Text { text = sign, color = theme.colors.accent, weight = theme.title_weight, shrink = 0 },
+    Box {
+      id = id, grow = 1, shrink = 1, min_width = 0px, padding_x = theme.sizes.field_pad, padding_y = theme.sizes.field_pad_y,
+      radius = theme.sizes.field_radius, paint = [Fill(theme.colors.raised)] ~ theme.motions.colour,
+      on_click = fn() net_take(tag) end,
+      Text {
+        text = if shown == "" then placeholder else shown end, min_width = 0px, shrink = 1,
+        color = if shown == "" then theme.colors.dim else theme.colors.text end,
+      },
+    },
+  }
+end
+
+--- The name of a hidden network: a field with the focus while the cursor is on it, since it takes the keys then.
 component HiddenName()
   if net_at("name") then
     parts.Field {
@@ -259,17 +293,11 @@ component HiddenName()
       autofocus = true, on_change = fn(t) wifi.name_typed(t) end,
     }
   else
-    Box {
-      id = "hidden-name", width = theme.sizes.dialog_text, on_click = fn() net_cursor = "name" end,
-      Text {
-        text = if wifi.hidden_name == "" then "name" else wifi.hidden_name end,
-        color = if wifi.hidden_name == "" then theme.colors.dim else theme.colors.text end,
-      },
-    }
+    RestingField { id = "hidden-name", tag = "name", sign = "", shown = wifi.hidden_name, placeholder = "name" }
   end
 end
 
---- The password of a hidden network, the same way as its name: a field while the cursor is on it, else dots in a box.
+--- The password of a hidden network, the same way as its name; at rest it shows dots, always the same number.
 component HiddenPassword()
   if net_at("password") then
     parts.Field {
@@ -278,12 +306,9 @@ component HiddenPassword()
       on_submit = fn(t) wifi.join_hidden_now(t) end,
     }
   else
-    Box {
-      id = "hidden-password", width = theme.sizes.dialog_text, on_click = fn() net_cursor = "password" end,
-      Text {
-        text = if wifi.hidden_typed == "" then "password" else "••••••••" end,
-        color = if wifi.hidden_typed == "" then theme.colors.dim else theme.colors.text end,
-      },
+    RestingField {
+      id = "hidden-password", tag = "password", sign = "❯", placeholder = "password",
+      shown = if wifi.hidden_typed == "" then "" else "••••••••" end,
     }
   end
 end

@@ -109,6 +109,7 @@ pub component Content()
         id = "network-scroll", max_height = px(float(theme.sizes.row) * float(visible_rows)), min_height = 0px,
         parts.List {
           id = "network-items", items = array.map(items, fn(i) {name = i.name, note = i.note} end),
+          width = px(parts.content_w()),
           chosen = -1, focus = focus, marked = array.map(items, fn(i) i.chosen end),
           on_choose = fn(i) do focus = i discard(choose()) end end, managed = true,
         },

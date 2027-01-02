@@ -10,7 +10,17 @@ settings_call settings open network >/dev/null; settle
 w1=$(settings_window)
 expect_text "the page lists the saved networks" "$w1" "saved networks"
 expect_text "the connected saved network is named" "$w1" "Home"
-expect_text "the page says the address is missing when there is none" "$w1" "address no address"
+# The details are in columns: a dim label in one, the value in the next, and the value of a missing address is none.
+expect_text "the address has its label" "$w1" "address"
+expect_text "the address is none when there is none" "$w1" "none"
+expect_node "the address line has its value" "$w1" network-address-value
+# The saved networks are in columns: the state and the actions of each row start at the same place in every row.
+expect_node "the second saved network is listed" "$w1" known-1
+expect_node "the saved network has its state cell" "$w1" known-0-state
+expect_node "the saved network has its actions cell" "$w1" known-0-actions
+expect_node "the second saved network has its actions cell" "$w1" known-1-actions
+expect_eq "the states of the saved networks line up" "$(bounds_of "$w1" known-0-state | awk '{print $1}')" "$(bounds_of "$w1" known-1-state | awk '{print $1}')"
+expect_eq "the actions of the saved networks line up" "$(bounds_of "$w1" known-0-actions | awk '{print $1}')" "$(bounds_of "$w1" known-1-actions | awk '{print $1}')"
 expect_text "the saved network connects by itself" "$w1" "connect by itself: on"
 
 # Forget asks first, and keep does nothing.

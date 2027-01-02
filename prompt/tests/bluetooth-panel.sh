@@ -13,6 +13,13 @@ insp click surface=bar-DP-1 node=#bluetooth-pill >/dev/null
 insp wait >/dev/null
 expect_text "the keyboard row shows its kind and its battery" "$s1" "keyboard · 80 %"
 expect_text "the paired headphones are listed with their kind" "$s1" "headphones"
+# The switch is the first row of the list, as the Wi-Fi switch is in the network panel: a row of the same height, the
+# cursor pill of the list, and no box of its own.
+expect_node "the switch is the first row of the list" "$s1" bluetooth-list-0
+expect_no_node "the switch has no box of its own" "$s1" bluetooth-switch
+expect_num "the switch row is as high as a row of the list" "$(bounds_of "$s1" bluetooth-list-0 | awk '{print $4}')" 32
+# The rows are as wide as the content of the panel: the panel is 340 px less the padding of 14 px on both sides.
+expect_num "the rows are as wide as the content" "$(bounds_of "$s1" bluetooth-list-0 | awk '{print $3}')" 312
 press() { insp key surface="$s1" key="$1" "${@:2}"; }
 sent() { cat "$FAKE_LOG" 2>/dev/null; }
 
