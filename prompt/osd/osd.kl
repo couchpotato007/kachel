@@ -211,6 +211,7 @@ pub component Display({output})
   Box {
     if showing and bar.focused_output(niri.workspaces) == Some(output) then
       Panel {
+        id = "osd-{output}",
         position = BottomCenter,
         margin = theme.sizes.osd_bottom - theme.sizes.shadow_blur,
         padding = theme.sizes.shadow_blur,
@@ -226,13 +227,12 @@ pub component Display({output})
   }
 end
 
---- A bar of one output with the display of that output laid over it. The display takes no room in the bar. The bar is
---- centred in the surface and the ground is painted here too: the bar alone would keep its content height (FINDINGS.md, 50).
+--- A bar of one output with the display of that output laid over it. The display takes no room in the bar. The bar fills the
+--- surface and paints its ground, once (FINDINGS.md, 50 and 51).
 pub component Over({output, body})
   Box {
     align = Stretch,
     justify = Center,
-    paint = [Fill(theme.colors.ground)] ~ theme.motions.colour,
     body,
     Display { output = output },
   }

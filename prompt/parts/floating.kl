@@ -1,0 +1,34 @@
+--- A floating surface: a frame of its own on a surface of its own, with a gap to the bar, in one of three places. The
+--- launcher, the dialogs and the toasts are built on it. It comes in with a fade, a scale and a slide from above, and goes
+--- out with a fade, and it takes the keyboard as its `keyboard` mode says.
+
+import "theme"
+
+--- The places of a floating surface: `Under` is the centre under the bar, `Centre` the centre of the output, and
+--- `Corner` the bottom right. `Under` keeps the gap to the bar, and `Corner` the gap to the edges of the output.
+pub enum Spot
+  Under
+  Centre
+  Corner
+end
+
+--- `id` names the surface for `find`; `title` is the text at the top left of its frame; `spot` is its place; `keyboard`
+--- is how it takes the keys (`Exclusive` while it is open, `OnDemand` after a click); `on_dismiss` runs when it is
+--- dismissed by a press outside it, or by an Escape that nothing takes. `body` is its content.
+pub component Floating({id, title, spot = Centre, keyboard = OnDemand, on_dismiss = fn() end, body})
+  Panel {
+    id = id,
+    position = if spot == Under then TopCenter else if spot == Corner then BottomRight else Middle end end,
+    margin = if spot == Corner then theme.sizes.float_edge else theme.sizes.float_gap end,
+    keyboard = keyboard,
+    on_dismiss = on_dismiss,
+    padding = theme.sizes.float_edge,
+    starting = {
+      opacity = 0.0 ~ theme.motions.float_fade,
+      scale = theme.float_scale ~ theme.motions.float_in,
+      translate_y = -theme.sizes.float_from ~ theme.motions.float_in,
+    },
+    exiting = { opacity = 0.0 ~ theme.motions.float_out },
+    theme.face(Frame { title = title, body = body }),
+  }
+end

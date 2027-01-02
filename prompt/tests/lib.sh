@@ -191,3 +191,38 @@ finish_now() {
   echo "  files: $TMP"
   exit 1
 }
+
+# stage_of OUTPUT: the name of the panel surface (the stage) of OUTPUT, as `panel-N`.
+stage_of() {
+  insp --json find id="stage-$1" | grep -oE '"surface":"panel-[0-9]+"' | head -1 | grep -oE 'panel-[0-9]+'
+}
+
+# card_of OUTPUT: the surface of the short display (the card) of OUTPUT, as `panel-N`; empty when no card is shown there.
+# The card is found by its id, `osd-OUTPUT`, and not by the first panel of the tree, which is the stage of a bar.
+card_of() {
+  insp --json find id="osd-$1" | grep -oE '"surface":"panel-[0-9]+"' | head -1 | grep -oE 'panel-[0-9]+'
+}
+
+# cards_shown OUTPUT...: how many of the outputs show a card.
+cards_shown() {
+  local o n=0
+  for o in "$@"; do
+    if [ -n "$(card_of "$o")" ]; then n=$((n + 1)); fi
+  done
+  echo "$n"
+}
+
+# course_of JSON ID: the entry of the course of a `record` (`--json`) for the node with this id, on one line; empty when the
+# node is not in the course.
+course_of() { printf '%s' "$1" | sed 's/{"surface":/\n/g' | grep -F "\"id\":\"$2\"" | head -1; }
+
+# values_of ENTRY PROP: the values of a prop of a course entry, in the order of the frames.
+values_of() { printf '%s' "$1" | grep -oE "\"$2\":\[[^]]*\]" | head -1 | sed -E 's/^"[^"]*":\[//; s/\]$//'; }
+
+# value_at VALUES INDEX: the value at the INDEX-th frame (from 0) of a list of values from values_of.
+value_at() { printf '%s' "$1" | tr ',' '\n' | sed -n "$(( $2 + 1 ))p"; }
+
+# frames_of SURFACE: the number of frames the surface has presented, as the tree reports them.
+frames_of() {
+  insp --json tree surface="$1" | grep -oE '"frames":[0-9]+' | head -1 | grep -oE '[0-9]+'
+}

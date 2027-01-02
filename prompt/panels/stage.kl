@@ -1,0 +1,258 @@
+--- The stage of a monitor: one surface under the bar, as wide as the monitor, for the panels that hang on the bar. It
+--- draws the line of the bar and the frame of the open panel as one shape, in one shader: the ground inside it, and a line
+--- of 1 px round its outline, so the joints between the line and the frame are fillets in the ground. The content of the
+--- panel is clipped to the frame, and keeps its layout while the frame moves. While no panel is open the stage is
+--- click-through and shows the line alone.
+
+import "parts"
+import "std/math"
+import "theme"
+
+--- The frame of a panel, in the logical pixels of its stage: the left and the right side, and the height (the bottom
+--- line of the frame lies at `h`, the line of the bar at 0).
+pub type Shape = {x0: float, x1: float, h: float}
+
+--- The frame of the panel `name` on a stage `width` wide: under its module, which `centre` gives, and kept inside the
+--- stage by its margin.
+pub fn frame_of(name: string, width: float, centre: fn(string, float) -> float): Shape
+  let w = float(entry_width(name))
+  let margin = float(theme.sizes.panel_margin)
+  let x0 = math.clamp(centre(name, width) - w / 2.0, margin, width - margin - w)
+  {x0 = x0, x1 = x0 + w, h = float(entry_height(name))}
+end
+
+--- The frame of a stage with no panel open: a narrow tab at the module of the last panel, with no height.
+pub fn closed_frame(last: string, width: float, centre: fn(string, float) -> float): Shape
+  let c = centre(last, width)
+  {x0 = c - float(theme.sizes.panel_tab), x1 = c + float(theme.sizes.panel_tab), h = 0.0}
+end
+
+--- The frame that a stage of `output` shows now.
+pub fn shape_on(output: string, width: float, centre: fn(string, float) -> float): Shape
+  match name_on(output)
+    Some(name) => frame_of(name, width, centre)
+    None => closed_frame(last, width, centre)
+  end
+end
+
+fn entry_width(name: string): Length
+  match entry_of(name)
+    Some(e) => e.width
+    None => 0px
+  end
+end
+
+fn entry_height(name: string): Length
+  match entry_of(name)
+    Some(e) => e.height
+    None => 0px
+  end
+end
+
+--- The motion of a side: the side that goes ahead of a change springs first, the one that follows later. A panel that
+--- closes collapses without a bounce.
+fn side_motion(c: Change, left: bool): Motion
+  match c
+    Opening => theme.motions.panel_side
+    Closing => theme.motions.panel_close
+    SweepRight => if left then theme.motions.panel_follow else theme.motions.panel_lead end
+    SweepLeft => if left then theme.motions.panel_lead else theme.motions.panel_follow end
+  end
+end
+
+--- The motion of the height: a closing panel falls without a bounce, an opening one springs.
+fn height_motion(c: Change): Motion
+  match c
+    Closing => theme.motions.panel_close
+    _ => theme.motions.panel_height
+  end
+end
+
+--- The smooth minimum of two distances: a fillet of `k` where the two shapes meet, and the minimum where `k` is 0.
+fn smin(a: float, b: float, k: float): float
+  if k < 0.001 then
+    min(a, b)
+  else
+    let h = math.clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0)
+    math.mix(b, a, h) - k * h * (1.0 - h)
+  end
+end
+
+--- The distance to the frame, which is a rectangle from above the stage down to `h`, with round bottom corners.
+fn frame_distance(x: float, y: float, x0: float, x1: float, h: float, radius: float): float
+  let cx = (x0 + x1) / 2.0
+  let bw = (x1 - x0) / 2.0
+  let top = -40.0
+  let bh = (h - top) / 2.0
+  let cy = (h + top) / 2.0
+  let r = min(radius, min(bw, bh))
+  let qx = math.fabs(x - cx) - (bw - r)
+  let qy = math.fabs(y - cy) - (bh - r)
+  let outside = math.sqrt(max(qx, 0.0) * max(qx, 0.0) + max(qy, 0.0) * max(qy, 0.0))
+  outside + min(max(qx, qy), 0.0) - r
+end
+
+--- The seam: the line of the bar (1 px, at the top of the stage) and the frame of the open panel hang together as one
+--- shape, joined by fillets. Inside the shape is the ground, except the line of the bar, which is left out under the frame;
+--- its outline is 1 px in `line`. The joined shape is a distance `joined`, so the outline is where it is near 0. A soft
+--- shadow lies under the frame, and it fades out as the frame closes. A closed frame leaves the line alone.
+fn seam(input, p: {x0: float, x1: float, h: float, radius: float, join: float, line: Color, ground: Color, shadow: Color})
+  let x = input.pos.x
+  let y = input.pos.y
+  let frame = frame_distance(x, y, p.x0, p.x1, p.h, p.radius)
+  let strip = math.fabs(y - 0.5) - 0.5
+  let fillet = p.join * math.clamp(p.h / 8.0, 0.0, 1.0)
+  let joined = smin(frame, strip, fillet)
+  let cover = math.clamp(0.5 - joined, 0.0, 1.0)
+  let edge = math.clamp(0.5 - math.fabs(joined), 0.0, 1.0)
+  let inner = vec4(if joined < -1.0 then p.ground else p.line end)
+  let l = vec4(p.line)
+  let r = inner.x * (1.0 - edge) + l.x * edge
+  let g = inner.y * (1.0 - edge) + l.y * edge
+  let b = inner.z * (1.0 - edge) + l.z * edge
+  let sd = frame_distance(x, y - 4.0, p.x0, p.x1, p.h, p.radius)
+  let sa = vec4(p.shadow).w * (1.0 - math.smoothstep(-4.0, 20.0, sd)) * math.clamp(p.h / 8.0, 0.0, 1.0)
+  vec4(r * cover, g * cover, b * cover, cover + sa * (1.0 - cover))
+end
+
+--- The stage of a monitor: the panel that is open on `output` hangs from the bar there, with its content in the frame.
+--- `centre` gives the centre of a module of the bar (see `bar/modules.kl`): the frame hangs from it.
+pub component Stage({output, width, height, centre})
+  Panel {
+    id = "stage-{output}",
+    position = TopLeft,
+    width = width,
+    height = height,
+    keyboard = if open_on_stage(output) then Exclusive else Never end,
+    click_through = not open_on_stage(output),
+    on_key = fn(k) if k.ctrl or k.alt or k.super then false else press(k.name, k.text) end end,
+    theme.face(Box {
+      width = width,
+      height = height,
+      on_click = fn() close() end,
+      Box {
+        place = TopLeft,
+        width = width,
+        height = height,
+        paint = [Shader(seam, {
+          x0 = shape_on(output, float(width), centre).x0 ~ side_motion(change, true),
+          x1 = shape_on(output, float(width), centre).x1 ~ side_motion(change, false),
+          h = shape_on(output, float(width), centre).h ~ height_motion(change),
+          radius = float(theme.sizes.frame_radius),
+          join = float(theme.sizes.seam_join),
+          line = theme.colors.line,
+          ground = theme.colors.ground,
+          shadow = theme.colors.shadow,
+        })],
+      },
+      Box {
+        id = "panel-frame",
+        place = TopLeft,
+        padding = theme.sizes.frame_pad,
+        translate_x = x0_on(output, float(width), centre) ~ side_motion(change, true),
+        width = span_on(output, float(width), centre) ~ side_motion(change, false),
+        height = h_on(output, float(width), centre) ~ height_motion(change),
+        on_click = fn() end,
+        Scroll {
+          id = "panel-body",
+          width = inner_span_on(output, float(width), centre) ~ side_motion(change, false),
+          height = inner_h_on(output, float(width), centre) ~ height_motion(change),
+          bar_width = 0px,
+          for n in shown_on(output) key n do
+            panel_column(n),
+          end,
+        },
+        for n in shown_on(output) key n do
+          parts.Title { title = entry_title(n), edge = Bottom, wait = enter_wait() },
+        end,
+      },
+    }),
+  }
+end
+
+--- The panels that the frame shows: the open one, as a name, so that the old one leaves and the new one rises when it changes.
+fn shown_on(output: string): [string]
+  match name_on(output)
+    Some(name) => [name]
+    None => []
+  end
+end
+
+--- The content of a panel in its frame: its body, then its status line, which rises after the last line of the body. It
+--- fades out when it leaves, and it is placed at the top left, so that a leaving and an arriving panel overlap.
+fn panel_column(name: string): Element
+  let wait = enter_wait()
+  let lines = match entry_of(name)
+    Some(e) => e.lines
+    None => 0
+  end
+  Column {
+    id = "{name}-content",
+    place = TopLeft,
+    width = px(inner_width(name)),
+    gap = theme.sizes.frame_gap,
+    exiting = { opacity = 0.0 ~ theme.motions.panel_fade },
+    if help then KeysView { keys = keys_of(name) } else body(name) end,
+    Line { n = lines + 1, wait = wait, body = parts.Status { keys = status_of(name) } },
+  }
+end
+
+--- The width of the content of a panel: the frame less its padding on both sides.
+fn inner_width(name: string): float
+  float(entry_width(name)) - 2.0 * float(theme.sizes.frame_pad)
+end
+
+--- The size of the content of the frame: the frame less its padding on each side. It is clipped to this box, so what
+--- the content is laid out as, and the frame moves over it, is cut at the frame's edge.
+fn inner_span_on(output: string, width: float, centre: fn(string, float) -> float): Length
+  let s = shape_on(output, width, centre)
+  px(max(s.x1 - s.x0 - 2.0 * float(theme.sizes.frame_pad), 0.0))
+end
+
+fn inner_h_on(output: string, width: float, centre: fn(string, float) -> float): Length
+  px(max(shape_on(output, width, centre).h - 2.0 * float(theme.sizes.frame_pad), 0.0))
+end
+
+--- The sides and the height of the frame on a stage, as lengths for the layout of its box.
+fn x0_on(output: string, width: float, centre: fn(string, float) -> float): Length
+  px(shape_on(output, width, centre).x0)
+end
+
+fn span_on(output: string, width: float, centre: fn(string, float) -> float): Length
+  let s = shape_on(output, width, centre)
+  px(s.x1 - s.x0)
+end
+
+fn h_on(output: string, width: float, centre: fn(string, float) -> float): Length
+  px(shape_on(output, width, centre).h)
+end
+
+fn open_on_stage(output: string): bool
+  match name_on(output)
+    Some(_) => true
+    None => false
+  end
+end
+
+fn entry_title(name: string): string
+  match entry_of(name)
+    Some(e) => e.title
+    None => ""
+  end
+end
+
+--- The keys of a panel in `?`: one row for each key, the key in the text colour and what it does beside it.
+component KeysView({keys})
+  Column {
+    id = "panel-keys",
+    gap = theme.sizes.key_gap,
+    Text { text = "keys", weight = theme.title_weight, color = theme.colors.accent },
+    for k in keys key k.keysym do
+      Row {
+        gap = theme.sizes.key_inner,
+        Text { text = k.keysym, weight = theme.title_weight, color = theme.colors.text, min_width = 120px },
+        Text { text = k.does, color = theme.colors.dim },
+      },
+    end,
+  }
+end

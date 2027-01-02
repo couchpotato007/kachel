@@ -6,11 +6,11 @@ source "$(dirname "$0")/lib.sh"
 start_shell "$ROOT" --fake niri="$FAKES/niri-two.json" --fake time="$FAKES/clock.json" --fake audio="$FAKES/audio-away.json"
 
 insp clock.advance by=1000 >/dev/null  # PipeWire goes away
-expect_not_in "going away shows nothing" "$(insp tree)" "surface panel"
+expect_eq "going away shows nothing" "$(card_of DP-1)" ""
 insp clock.advance by=1000 >/dev/null  # and comes back with the same volume
-expect_not_in "coming back shows nothing" "$(insp tree)" "surface panel"
+expect_eq "coming back shows nothing" "$(card_of DP-1)" ""
 
 kachel call --socket "$SOCK" volume up >/dev/null 2>&1
-expect_text "the next change after it is shown" panel-1 "45%"
+expect_text "the next change after it is shown" "$(card_of DP-1)" "45%"
 
 finish

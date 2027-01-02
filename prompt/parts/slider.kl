@@ -43,34 +43,36 @@ fn apply(v: float, on_change: fn(float) -> ()): bool
 end
 
 --- `id` names the track for `find`; its knob gets `{id}-knob`. `value` is the level from 0 to 1, and `on_change(v)` is
---- told each new level: by a drag, a wheel notch, an arrow or Home and End.
-pub component Slider({id, value, on_change})
+--- told each new level: by a drag, a wheel notch, an arrow or Home and End. `current` draws the ring of the focus when
+--- the caller keeps the focus itself (a panel does). `managed` leaves the keys to the caller: the slider passes them on.
+pub component Slider({id, value, on_change, current = false, managed = false, width = theme.sizes.slider_width})
   Box {
     id = id,
     focusable = true,
-    width = theme.sizes.slider_width,
+    width = width,
     height = theme.sizes.knob,
     radius = theme.sizes.knob_radius,
     focused = { paint = [Border(theme.sizes.focus_line, theme.colors.accent)] },
-    on_key = fn(k) apply_key(k.name, value, on_change) end,
+    paint = if current then [Border(theme.sizes.focus_line, theme.colors.accent)] else [] end,
+    on_key = fn(k) if managed then false else apply_key(k.name, value, on_change) end end,
     on_wheel = fn(w)
       on_change(clamp01(value + (if w.dy < 0px then slider_step else -slider_step end)))
     end,
     on_drag = fn(d)
       if d.phase != DragCancel then
-        on_change(value_at(float(d.x + d.dx), float(theme.sizes.slider_width)))
+        on_change(value_at(float(d.x + d.dx), float(width)))
       end
     end,
     Box {
       place = Middle,
-      width = theme.sizes.slider_width,
+      width = width,
       height = theme.sizes.track,
       radius = theme.sizes.track_radius,
       paint = [Fill(theme.colors.raised)] ~ theme.motions.colour,
     },
     Box {
       place = MiddleLeft,
-      width = px(value * float(theme.sizes.slider_width - theme.sizes.knob) + float(theme.sizes.knob) / 2.0) ~ theme.motions.knob,
+      width = px(value * float(width - theme.sizes.knob) + float(theme.sizes.knob) / 2.0) ~ theme.motions.knob,
       height = theme.sizes.track,
       radius = theme.sizes.track_radius,
       paint = [Fill(theme.colors.accent)] ~ theme.motions.colour,
@@ -78,7 +80,7 @@ pub component Slider({id, value, on_change})
     Box {
       id = "{id}-knob",
       place = MiddleLeft,
-      translate_x = px(value * float(theme.sizes.slider_width - theme.sizes.knob)) ~ theme.motions.knob,
+      translate_x = px(value * float(width - theme.sizes.knob)) ~ theme.motions.knob,
       width = theme.sizes.knob,
       height = theme.sizes.knob,
       radius = theme.sizes.knob_radius,

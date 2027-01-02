@@ -333,6 +333,204 @@ each line starts with the parameter's name in a fixed form.
     A doc comment of a parameter in a form the tools read, such as a line `--- @title the text in the gap of the line`
     (or the guide names a form for it).
 
+## 30. A duplicate key in a `for` is an `Error` node in the tree, and nothing reaches stderr or `logs`
+Kind: bug · Weight: medium · Ticket: #361 · Issue: #403
+
+Two items of a `for` with the same `key` (here a `Status` whose key list had `Esc` twice, once from the panel and once from
+the common keys) turned the whole list into one `Error` node. `kachel inspect tree --json` gives the reason (E0508, "two items
+of a `for` in an element have the same key"), but the run prints nothing to stderr and `logs` is empty. A headless test that
+only reads the text of the screen sees a missing panel content with no message. The compile check does not see it either,
+since the keys are computed at run time.
+
+    -- as it is
+    (run prints nothing; tree: Error [..] props {code: "E0508", message: "two items of a `for` ..."})
+    -- as it should be
+    warning[E0508]: two items of a `for` in Dup have the same key "a" (at main.kl:5); the element is shown as an error
+
+## 31. A program cannot move the focus to a field that already exists
+Kind: missing · Weight: medium · Ticket: #361 · Issue: none
+
+The panels keep their own focus in a state, so that the arrows move it over their items. A panel with a search has to put
+the focus into a field that is already on the screen (a field that stays while its list filters). The guides give
+`autofocus = true` for a field that appears new, and Tab for the others, but no call sets the focus of a node. The gallery's
+search works only because `/` creates the field, so the field is new when it appears.
+
+    -- as it is
+    if searching then TextField { ... autofocus = true, ... } end   -- works: the field is new
+    -- as it should be
+    a focus call for a node id, or an `autofocus` that follows a state change of a field that stays (the guide says so)
+
+## 32. A `Box` does not centre a child on its cross axis, so a text on a line of one pixel hangs below it
+Kind: docs · Weight: low · Ticket: #361 · Issue: none
+
+`kachel doc guide styles` says `align` places the children on the cross axis and a `Box` starts with `align = Start`, and
+gives `Center` as a value, but not that a `Box` stacks its children so that `align` and `justify` do not centre them
+vertically in a box of a fixed height. The text of a title on a one-pixel gap was drawn from the top of the box and hung
+7 px below its line. A `Row` with `align = Center` centres it.
+
+    -- as it is
+    Box { height = 1px, align = Center, justify = Center, Text { text = "control" } }   -- text starts at the top edge
+    -- as it should be
+    Row { height = 1px, align = Center, Text { text = "control" } }                     -- text centred on the line
+
+## 33. A call of `if` with `elif` is "undefined name", with no hint that the language has no `elif`
+Kind: awkward · Weight: low · Ticket: #361 · Issue: none
+
+The language guide has `if ... then ... else ... end` with no `elif`. Writing one gives `error[E0201]: undefined name `elif``
+at the word, with no hint that the form is nested `if`.
+
+    -- as it is
+    error[E0201]: undefined name `elif`  (label: not defined in this scope)
+    -- as it should be
+    error[E0201]: `elif` is not a keyword of Kachel; write a nested `if ... else if ... end end`
+
+## 34. A variant of an enum from another package is "not a variant of any enum in scope", with no hint to qualify it
+Kind: awkward · Weight: low · Ticket: #361 · Issue: none
+
+An enum `Cmd` of the package `parts` is used in `panels` as `Prev` and gives E0201 ("not a variant of any enum in scope"). The
+name has to be written `parts.Prev`. The guide says a bare variant name must be unique in its package (E0213) but not how a
+variant of another package is named.
+
+    -- as it is
+    error[E0201]: undefined name `Prev`  (label: not a variant of any enum in scope)
+    -- as it should be
+    error[E0201]: undefined name `Prev`; the variant of `parts.Cmd` is written `parts.Prev`
+
+## 35. A panel in a window is not a surface: it is skipped with W0014, and a demo of a floating surface needs a bar
+Kind: docs · Weight: medium · Ticket: #361 · Issue: none
+
+`kachel doc guide surfaces` says a panel in a window is not shown (W0014), and that is what happened: the gallery's floating
+dialog, a panel inside its window, never became a surface. The gallery had to put the dialog on a bar of one line on each
+output. The warning text says that a panel needs an output, which is
+true, but a reader of the window example does not learn that the way to show a floating surface from a window is a bar.
+
+    -- as it is
+    warning[W0014]: panel `0/0/0/0/0/21[0]0/0` is skipped: a panel needs an output, and `shell.window` belongs to none
+    -- as it should be
+    the same warning, and the window guide says: a floating surface of a window is shown from a bar on an output (the bar of one line)
+
+## 36. Without niri a call has no monitor that has the focus; the program must keep its own list of outputs
+Kind: missing · Weight: low · Ticket: #361 · Issue: none
+
+`kachel call panels toggle control` has to open the panel on "the focused monitor". With niri it is the monitor of the
+focused workspace. Without niri (and in the headless runs of the tests) `niri.workspaces` is empty, so the program keeps its
+own list of the monitors that `shell.each_output` reported, and uses the first. The guides give no call for the monitors of
+a shell without niri, nor a way to ask which output the calling shell is on.
+
+    -- as it is
+    (no monitor has the focus) for `kachel call` without niri
+    -- as it should be
+    a source of the outputs of `shell.each_output` (the names it reported), and the guide of `calls` names the monitor a call
+    should use without niri
+
+## 37. A program cannot read the place or the size of an element, so a panel that hangs from a module needs the widths of the modules
+Kind: missing · Weight: high · Ticket: #361 · Issue: none
+
+A panel opens under its module of the bar, so its place depends on the widths of the modules to its right. The bounds of the tree
+are for the inspector only; no function, `on_layout` or prop gives a component its own box or the box of another element. The
+ticket that adds modules would have to change the widths in two places. The widths are now one table, `modules` in `bar/modules.kl`,
+and `centre_of` reads it; the panels get the centre as a function prop. Nothing else in the shell knows a width of a module.
+
+    -- as it is
+    bar/modules.kl: modules = [{name = "calendar", width = clock_w}, {name = "control", width = module_w}]
+    -- as it should be
+    an element that reports its box, e.g. `on_bounds = fn(b) ... end`, or the guide says that a popup anchored to the element
+    is placed under it without the program computing a place
+
+## 38. A `let` of state in a component is read once, so a cursor that reads the state in a `let` does not move, and no diagnostic says so
+Kind: awkward · Weight: high · Ticket: #361 · Issue: none
+
+The calendar cursor bound its row and its column with `let (row, col) = cell_of(..., cursor_of(t))` in the function that builds it.
+The keys changed the state, the day moved in the state, and the ring stayed on today: nothing in the tree or the check says why.
+The guide says it ("Still made once: ... a plain `let` of a prop or of state"), in "What follows its state", far from the
+examples of the tree. The fix is a function call in each prop (`translate_x = px(float(cursor_col()) * day_w()) ~ ...`), which
+follows the state.
+
+    -- as it is
+    fn grid_cursor(t: Time): Element
+      let (row, col) = cell_of(year, month, cursor_of(t))   -- read once
+      Box { translate_x = px(float(col) * day_w()) ~ theme.motions.cursor, ... }
+    -- as it should be
+    a warning (W-code) for a `let` in a component that reads state, naming the prop to write instead, or the `let` is made
+    again when the state changes
+
+## 39. A panel does not take the font of the tree it is written in, and no guide says whether it does
+Kind: docs · Weight: medium · Ticket: #361 · Issue: none
+
+The stage and the floating surface are panels, so the text of the control center came in the bundled font, while the bar
+(`theme.face`, a `Row` with `font = "Cascadia Mono"`) shows its text in Cascadia Mono. The styles guide says that `font` is
+inherited "until one sets its own", and the surfaces guide says that a panel is a surface of its own; neither says whether the
+inheritance crosses a surface. The fix is `theme.face` at the root of each panel (`panels/stage.kl`, `parts/floating.kl`), which
+the tree shows as `"font":"Cascadia Mono"` on each text.
+
+    -- as it is
+    (surfaces guide, "Panels") a panel is "a surface of its own"; (styles guide) font "passes on to its children"
+    -- as it should be
+    one sentence in the panels section: "A panel's text does not inherit font, size or color of the tree it is written in; set them at its root"
+
+## 40. A text wider than its row is cut at the edge of its clip with no ellipsis and no warning
+Kind: awkward · Weight: medium · Ticket: #361 · Issue: none
+
+The status line of the control center has four keys; at the default gaps its last item ("? keys") is a few pixels wider than the
+312 px of the content. The text is cut where the clip of the content is, with no "…" and no diagnostic, so the "s" of "keys" is not shown.
+The styles guide says that a line wider than its own box is cut "and ends in '…'"; the cut here is at the clip of a parent, which
+the guide does not mention. The fix was a smaller gap (`status_gap`) and a wider calendar, found by looking at the picture.
+
+    -- as it is
+    Row { gap = 16px, ... 4 items } in a 312 px Scroll -> "? ke" cut, no "…", no W-code
+    -- as it should be
+    W-code or "…" at the clip, or the guide says a text in a clipped parent is cut without "…"
+
+## 41. A box has no clip, so a `Scroll` with its bar hidden is the only way to cut content to a frame that moves
+Kind: missing · Weight: medium · Ticket: #361 · Issue: none
+
+A frame that grows while its content keeps its final layout needs its content cut at the frame's edge. The nodes have no `clip`
+or `overflow` prop (the styles guide names none), so the content is put in a `Scroll` with `bar_width = 0px`. That works, but a
+`Scroll` still takes the wheel when its content is longer than its box, and its name says a scrolling list. A `Box` with `clip =
+true` (or the guide saying that a `Box` with `paint` and children does not cut them) would say what is meant.
+
+    -- as it is
+    Scroll { width = span ~ motion, height = h ~ motion, bar_width = 0px, for n in shown key n do ... end }
+    -- as it should be
+    Box { clip = true, width = ..., height = ..., ... }, or the guide says which element cuts its children and which does not
+
+## 42. A panel's height is a number the program cannot measure from its content, so it is kept in the table and checked by a test
+Kind: missing · Weight: medium · Ticket: #361 · Issue: none
+
+A panel with no `height` is as large as its content, but its frame has to move from 0 to its height, so the program needs the
+height as a number. It cannot read the height of its content (see 37), so the table holds it: 267 px for the control center and
+262 px for the calendar, with the status line and one padding under it. `panels-fit.sh` checks the padding of 14 px between the
+status line and the frame, so a change of the content shows as a failing test and not as an empty strip.
+
+    -- as it is
+    control_h = 267px, calendar_h = 262px   -- measured from the tree, set by hand
+    -- as it should be
+    a frame that animates to the height its content has (a measured size, or `height = content` while it moves)
+
+## 43. `insp wait` does not refresh a glide that moves only the paint, so a key's glide is read from a `record`
+Kind: awkward · Weight: low · Ticket: #361 · Issue: none
+
+A `translate_x` that changes with a key is not in the layout, and after `insp key` and `insp wait` the tree still gives the `painted`
+box of before the key. The same key recorded with `record do=key` shows the glide in its course. The inspector guide says that
+`painted` is given "where it differs from the layout"; it does not say that the tree is stale after a key until a frame is drawn.
+
+    -- as it is
+    insp key key=l; insp wait; insp tree   -- painted x of the cursor is the one before the key
+    -- as it should be
+    `wait` draws the frames it waits for, or the guide says that a tree after a key is read from a `record`
+
+## 44. The frames of a `record` are not spread evenly, although the guide says they are
+Kind: docs · Weight: low · Ticket: #361 · Issue: none
+
+`record ... frames=25 for=400ms` gives frames at 0, 16, 32, ... 160, 176, 208, 224, ... (the gap from 176 to 208 is 32 ms, between
+two steps of 16). The inspector guide says "the frames of the motion spread evenly over it". A test that reads the value at 50 ms
+takes the frame at 48 ms, which it does not have to be; the tests use the frame at a known time from the JSON `frames` list.
+
+    -- as it is
+    frames: [0,16,32,48,64,80,96,112,128,144,160,176,208,224,240,256,...]
+    -- as it should be
+    evenly spread frames (as the guide says), or the guide says that the frames are at the times of the motion's own steps
+
 ## 50. A child that its container stretches on one axis cannot fill the other, so a panel laid over a bar shrinks the bar
 Kind: awkward · Weight: high · Ticket: #373 · Issue: none
 

@@ -3,10 +3,12 @@
 
 import "theme"
 
---- `keys` is a list of records `{keysym, does}`, and each pair is shown in that order, with the gap between them.
-pub component Status({keys})
+--- `keys` is a list of records `{keysym, does}`, and each pair is shown in that order, with the gap between them. `id`
+--- names the line for `find`.
+pub component Status({keys, id = "status"})
   Row {
-    gap = theme.sizes.key_gap,
+    id = id,
+    gap = theme.sizes.status_gap,
     for k in keys key k.keysym do
       Row {
         gap = theme.sizes.key_inner,

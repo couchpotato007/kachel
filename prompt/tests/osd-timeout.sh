@@ -7,21 +7,21 @@ start_shell "$ROOT" --fake niri="$FAKES/niri-two.json" --fake time="$FAKES/clock
 
 kachel call --socket "$SOCK" volume up >/dev/null 2>&1   # at 0 ms: 45 %
 insp clock.advance by=1400 >/dev/null
-expect_in "the card is there 1.4 s after the change" "$(insp tree)" "surface panel-1"
+expect_in "the card is there 1.4 s after the change" "$(card_of DP-1)" "panel-"
 
 insp clock.advance by=200 >/dev/null
 insp clock.advance settle=true >/dev/null
-expect_not_in "the card has left 1.5 s after the change" "$(insp tree)" "surface panel"
+expect_eq "the card has left 1.5 s after the change" "$(card_of DP-1)" ""
 
 kachel call --socket "$SOCK" volume up >/dev/null 2>&1   # at 1600 ms: 50 %
 insp clock.advance by=1000 >/dev/null
 kachel call --socket "$SOCK" volume up >/dev/null 2>&1   # at 2600 ms: 55 %, which starts the 1.5 s again
 insp clock.advance by=1000 >/dev/null                    # at 3600 ms
-expect_text "a change in the time starts it again: the card is there 1 s after" panel-2 "55%"
+expect_text "a change in the time starts it again: the card is there 1 s after" "$(card_of DP-1)" "55%"
 
 insp clock.advance by=600 >/dev/null
 insp clock.advance settle=true >/dev/null
-expect_not_in "the card leaves 1.5 s after the last change" "$(insp tree)" "surface panel"
+expect_eq "the card leaves 1.5 s after the last change" "$(card_of DP-1)" ""
 
 idle=$(insp wait timeout=1000 2>&1)
 expect_status "no timer runs while the card is hidden: the shell is idle" "$?" "0"

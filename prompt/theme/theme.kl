@@ -23,14 +23,25 @@ pub type Sizes = {
   focus_line: Length,
   track: Length, track_radius: Length, knob: Length, knob_radius: Length, slider_width: Length,
   field_width: Length, field_radius: Length, field_pad: Length, field_pad_y: Length,
-  key_gap: Length, key_inner: Length, button_pad_x: Length, button_pad_y: Length, button_gap: Length, button_radius: Length,
+  key_gap: Length, key_inner: Length, status_gap: Length, button_pad_x: Length, button_pad_y: Length, button_gap: Length, button_radius: Length,
   text_size: Length, note_size: Length, title_size: Length,
   gallery_width: Length, gallery_height: Length, section_gap: Length,
+  module_w: Length, clock_w: Length, control_w: Length, control_h: Length,
+  calendar_w: Length, calendar_h: Length, cal_cell: Length, cal_row: Length, today_ring: Length,
+  panel_tab: Length, panel_margin: Length, seam_join: Length,
+  float_gap: Length, float_edge: Length, float_from: Length, rise_from: Length,
   osd_bottom: Length, osd_width: Length, osd_track: Length,
 }
 
---- How things move: a spring for the cursor, the marks and the knob, a curve for the colors, and those of the short display.
-pub type Motions = {cursor: Motion, mark: Motion, knob: Motion, colour: Motion, osd_fade: Motion, osd_scale: Motion, osd_out: Motion, osd_value: Motion}
+--- How things move: a spring for the cursor, the marks and the knob, a curve for the colors, and the panels and the
+--- floating surfaces and the short display: the height and the sides of a panel, the change between two panels, the rise of its lines.
+pub type Motions = {
+  cursor: Motion, mark: Motion, knob: Motion, colour: Motion,
+  panel_height: Motion, panel_side: Motion, panel_close: Motion, panel_lead: Motion, panel_follow: Motion,
+  panel_fade: Motion, line_step: Duration,
+  float_in: Motion, float_fade: Motion, float_out: Motion,
+  osd_fade: Motion, osd_scale: Motion, osd_out: Motion, osd_value: Motion,
+}
 
 --- The whole look: what the user can replace.
 pub type Look = {colors: Colors, sizes: Sizes, motions: Motions, title_weight: int}
@@ -56,9 +67,13 @@ pub let default_look: Look = {
     focus_line = 2px,
     track = 6px, track_radius = 3px, knob = 18px, knob_radius = 9px, slider_width = 220px,
     field_width = 280px, field_radius = 15px, field_pad = 12px, field_pad_y = 7px,
-    key_gap = 16px, key_inner = 6px, button_pad_x = 12px, button_pad_y = 6px, button_gap = 8px, button_radius = 8px,
+    key_gap = 16px, key_inner = 6px, status_gap = 8px, button_pad_x = 12px, button_pad_y = 6px, button_gap = 8px, button_radius = 8px,
     text_size = 13px, note_size = 12px, title_size = 13px,
     gallery_width = 760px, gallery_height = 900px, section_gap = 20px,
+    module_w = 48px, clock_w = 64px, control_w = 340px, control_h = 267px,
+    calendar_w = 280px, calendar_h = 262px, cal_cell = 30px, cal_row = 26px, today_ring = 3px,
+    panel_tab = 40px, panel_margin = 8px, seam_join = 30px,
+    float_gap = 8px, float_edge = 24px, float_from = 24px, rise_from = 8px,
     osd_bottom = 96px, osd_width = 240px, osd_track = 160px,
   },
   motions = {
@@ -66,6 +81,16 @@ pub let default_look: Look = {
     mark = Spring({duration = 380ms, bounce = 0.45}),
     knob = Spring({duration = 360ms, bounce = 0.3}),
     colour = Ease(230ms),
+    panel_height = Spring({duration = 480ms, bounce = 0.3}),
+    panel_side = Spring({duration = 420ms, bounce = 0.25}),
+    panel_close = Ease(220ms),
+    panel_lead = Spring({duration = 360ms, bounce = 0.2}),
+    panel_follow = Spring({duration = 560ms, bounce = 0.28}),
+    panel_fade = Ease(fade_time),
+    line_step = 35ms,
+    float_in = Spring({duration = 460ms, bounce = 0.35}),
+    float_fade = Ease(160ms),
+    float_out = Ease(140ms),
     osd_fade = Ease(160ms),
     osd_scale = Spring({duration = 460ms, bounce = 0.35}),
     osd_out = Ease(140ms),
@@ -76,6 +101,15 @@ pub let default_look: Look = {
 
 --- The look the shell shows now. The settings of the user replace it.
 pub state look: Look = default_look
+
+--- How long a line of a panel takes to fade, and how long the old content takes to leave before the new one rises.
+pub let fade_time = 110ms
+
+--- The motion of a line that rises: it waits `wait` ms, and then `line` steps of `line_step` after that, so that the lines
+--- of a panel come one after another, each a step after the one before it.
+pub fn rise(line: int, wait: int): Motion
+  Delay(ms(wait + line * int(float(motions.line_step))), motions.panel_fade)
+end
 
 --- The face of the shell: the font, the size and the colour of every text under it, in one place, so that no surface
 --- can forget them. The font is Cascadia Mono, from the `fonts` folder of the project. The name is a literal here, as a
@@ -93,6 +127,12 @@ end
 
 --- How long the clock waits between two of its readings.
 pub let clock_tick = 1s
+
+--- How long the calendar waits between two of its readings: the day changes once in a while.
+pub let calendar_tick = 60s
+
+--- The scale that a floating surface starts from, and returns to.
+pub let float_scale = 0.92
 
 --- How long the short display stays after the last change, and the scale it starts from when it appears.
 pub let osd_hold = 1500ms

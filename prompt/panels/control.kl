@@ -1,0 +1,154 @@
+--- The control center: two switches without a service behind them, a slider and a list of three rows. Its focus moves
+--- over the six items in the order they are drawn: the two switches, the slider, and the three rows. The arrows and
+--- `hjkl` move it, Enter and Space press the item, and Left and Right change the slider. Its lines rise one after another:
+--- the switches 1 and 2, the slider 3, its readout 4, the rows 5 to 7, and its status line 8.
+
+import "parts"
+import "std/math"
+import "theme"
+
+--- The items of the control center, counted from the first switch: 0 and 1 the switches, 2 the slider, 3 to 5 the rows.
+pub let control_items = 6
+
+pub state control_focus: int = 0
+pub state keep_awake: bool = false
+pub state do_not_disturb: bool = false
+pub state control_level: float = 0.5
+pub state control_row: int = 0
+
+--- The rows of the list: the profiles of power. Nothing is changed by them yet.
+pub let control_rows = [
+  {id = "balanced", name = "balanced", note = "default"},
+  {id = "performance", name = "performance", note = "more power"},
+  {id = "saver", name = "power saver", note = "less power"},
+]
+
+--- A level as a whole percent, rounded.
+pub fn percent(v: float): int
+  int(v * 100.0 + 0.5)
+end
+
+--- Moves the focus by `by` items, and stops at the ends.
+fn focus_by(by: int): bool
+  control_focus = parts.step(control_focus, control_items, by)
+  true
+end
+
+--- Left and Right: on a switch they move the focus to the left or the right switch; on the slider they change it;
+--- on a row they do nothing.
+fn sideways(by: int): bool
+  if control_focus < 2 then
+    control_focus = if by < 0 then 0 else 1 end
+    true
+  else
+    if control_focus == 2 then
+      control_level = math.clamp(control_level + float(by) * parts.slider_step, 0.0, 1.0)
+      true
+    else
+      false
+    end
+  end
+end
+
+--- Enter and Space: a switch turns, a row is chosen, and the slider does nothing.
+fn choose(): bool
+  if control_focus == 0 then
+    keep_awake = not keep_awake
+    true
+  else
+    if control_focus == 1 then
+      do_not_disturb = not do_not_disturb
+      true
+    else
+      if control_focus == 2 then
+        false
+      else
+        control_row = control_focus - 3
+        true
+      end
+    end
+  end
+end
+
+--- The command of a key in the control center. It answers whether the key was taken.
+pub fn control_command(c: parts.Cmd): bool
+  match c
+    parts.Prev => focus_by(-1)
+    parts.Next => focus_by(1)
+    parts.First => focus_by(-control_items)
+    parts.Last => focus_by(control_items)
+    parts.Before => sideways(-1)
+    parts.After => sideways(1)
+    parts.Choose => choose()
+    _ => false
+  end
+end
+
+--- The row that the focus is on, or -1 when it is on a switch or the slider.
+fn row_focus(): int
+  if control_focus >= 3 then control_focus - 3 else -1 end
+end
+
+--- The width of the content: the panel, less its padding on both sides.
+fn inner_w(): float
+  float(theme.sizes.control_w) - 2.0 * float(theme.sizes.frame_pad)
+end
+
+--- The content of the control center: its switches, its slider with the level in words, and its list. The switches share
+--- the width of the content, and so do the slider and the list.
+pub component Control()
+  let wait = enter_wait()
+  Column {
+    width = px(inner_w()),
+    gap = theme.sizes.frame_gap,
+    Row {
+      gap = theme.sizes.frame_gap,
+      Line { n = 1, wait = wait, body = parts.Tile {
+        id = "tile-awake", name = "keep awake", state_text = if keep_awake then "on" else "off" end, on = keep_awake,
+        on_click = fn() keep_awake = not keep_awake end, current = control_focus == 0,
+        width = px((inner_w() - float(theme.sizes.frame_gap)) / 2.0),
+      } },
+      Line { n = 2, wait = wait, body = parts.Tile {
+        id = "tile-dnd", name = "do not disturb", state_text = if do_not_disturb then "on" else "off" end,
+        on = do_not_disturb, on_click = fn() do_not_disturb = not do_not_disturb end, current = control_focus == 1,
+        width = px((inner_w() - float(theme.sizes.frame_gap)) / 2.0),
+      } },
+    },
+    Column {
+      gap = theme.sizes.key_inner,
+      Line { n = 3, wait = wait, body = parts.Slider {
+        id = "control-level", value = control_level, on_change = fn(v) control_level = v end,
+        current = control_focus == 2, managed = true, width = px(inner_w()),
+      } },
+      Line { n = 4, wait = wait, body = Text {
+        id = "control-readout", text = "level {percent(control_level)} %", color = theme.colors.dim,
+      } },
+    },
+    parts.List {
+      id = "control-rows", items = control_rows, chosen = control_row, focus = row_focus(),
+      on_choose = fn(i) control_row = i end, managed = true, width = px(inner_w()), line = 5, wait = wait,
+    },
+  }
+end
+
+--- The entry of the control center in the table of the panels.
+pub derived control_entry: Entry = {
+  name = "control", title = "control", width = theme.sizes.control_w, height = theme.sizes.control_h,
+  status = [
+    {keysym = "Up Down", does = "move"},
+    {keysym = "Enter", does = "press"},
+    {keysym = "Esc", does = "close"},
+  ],
+  help = [
+    {keysym = "Up Down", does = "move, also j k and Tab"},
+    {keysym = "Left Right", does = "the switches and the slider, also h l"},
+    {keysym = "Home End", does = "the first and the last item"},
+    {keysym = "Enter Space", does = "turn a switch, choose a row"},
+    {keysym = "Esc", does = "close"},
+    {keysym = "?", does = "every key"},
+  ],
+  body = fn() Control {} end,
+  command = control_command,
+  on_open = fn() end,
+  lines = 7,
+}

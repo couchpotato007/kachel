@@ -1,0 +1,222 @@
+--- The panels of the shell: the control center and the calendar open under their module of the bar, one at a time on
+--- the whole shell. This file has the state, the opening and the closing, and the table of the panels. A panel is one
+--- file of this package: its entry (`derived <name>_entry`), its content, its keys and what runs when it opens, so a new
+--- panel adds its file and one line to `entries`. The order of `entries` is the order of the bar from the left.
+
+import "kachel/niri"
+import "parts"
+import "std/array"
+import "theme"
+
+--- The panel that is open, and the monitor it is open on.
+pub type Open = {name: string, output: string}
+
+--- What the last change did to the frame of the panels: it opened one from nothing, closed it, or moved it to the right
+--- or to the left. A move springs its side that goes ahead first.
+pub enum Change
+  Opening
+  Closing
+  SweepRight
+  SweepLeft
+end
+
+--- A key of a status line or of `?`: the key, and what it does.
+pub type Key = {keysym: string, does: string}
+
+--- A panel of the table: `name`; `title`, the text at the bottom of its frame; `width` and `height` in logical pixels;
+--- `status`, the keys of its status line; `help`, every key it takes, as `?` shows them; `body`, its content; `command`,
+--- which answers whether it took a key; `on_open`, what runs when it opens; and `lines`, how many lines its content has
+--- before the status line, which rises after them.
+pub type Entry = {
+  name: string, title: string, width: Length, height: Length,
+  status: [Key], help: [Key],
+  body: fn() -> Element, command: fn(parts.Cmd) -> bool, on_open: fn() -> (), lines: int,
+}
+
+--- A line of a panel: its content rises after the lines above it, `n` steps after `wait` (see `theme.rise`).
+pub component Line({n, wait, body})
+  Box {
+    starting = { opacity = 0.0 ~ theme.rise(n, wait), translate_y = theme.sizes.rise_from ~ theme.rise(n, wait) },
+    body,
+  }
+end
+
+--- The panel that is open now, if one is.
+pub state opened: Option[Open] = None
+
+--- The panel that was opened last: the frame of a closed panel narrows at its module.
+pub state last: string = "control"
+
+--- How the frame changed last, which picks its motions.
+pub state change: Change = Opening
+
+--- Whether `?` shows every key of the open panel in place of its content.
+pub state help: bool = false
+
+--- The monitors that the bars are on, in the order they came: the one that a call uses when niri reports no focus.
+pub state outputs_seen: [string] = []
+
+--- The panels, in the order of the bar from the left: the control center on the pill before the clock, the calendar on
+--- the clock.
+pub derived entries: [Entry] = [control_entry, calendar_entry]
+
+--- The place of a panel in `entries`, counted from 0.
+fn index_of(name: string): int
+  match array.index_of(array.map(entries, fn(e) e.name end), name)
+    Some(i) => i
+    None => 0
+  end
+end
+
+--- The panel of a name, or None when there is none.
+pub fn entry_of(name: string): Option[Entry]
+  array.find(entries, fn(e) e.name == name end)
+end
+
+--- Whether the panel `name` is the one that is open on `output`.
+pub fn is_open(name: string, output: string): bool
+  opened == Some({name = name, output = output})
+end
+
+--- The panel that is open on `output`, if one is.
+pub fn name_on(output: string): Option[string]
+  match opened
+    Some(p) => if p.output == output then Some(p.name) else None end
+    None => None
+  end
+end
+
+--- Opens the panel `name` on `output`. Another panel that is open moves to it, and a panel on another monitor closes.
+pub fn open_on(name: string, output: string)
+  change = match opened
+    Some(p) => if p.output == output then (if index_of(name) > index_of(p.name) then SweepRight else SweepLeft end) else Opening end
+    None => Opening
+  end
+  opened = Some({name = name, output = output})
+  last = name
+  help = false
+  match entry_of(name)
+    Some(e) => e.on_open()
+    None => ()
+  end
+end
+
+--- Closes the open panel, if one is open.
+pub fn close()
+  match opened
+    Some(_) => do
+      change = Closing
+      opened = None
+      help = false
+    end
+    None => ()
+  end
+end
+
+--- Opens the panel `name` on `output`, or closes it when it is open there already: a click on its module does this.
+pub fn toggle(name: string, output: string)
+  if is_open(name, output) then close() else open_on(name, output) end
+end
+
+--- Notes that a bar is on the monitor `name`.
+pub fn register(name: string)
+  if not array.contains(outputs_seen, name) then
+    outputs_seen = array.concat(outputs_seen, [name])
+  end
+end
+
+--- The monitor that has the focus, as niri reports it; without niri, the first monitor of the shell.
+fn focused_output(): Option[string]
+  match array.find(niri.workspaces, fn(w) w.is_focused end)
+    Some(w) => w.output
+    None => array.first(outputs_seen)
+  end
+end
+
+--- `kachel call panels toggle NAME`: toggles the panel on the monitor that has the focus.
+pub fn toggle_focused(name: string): Result[(), string]
+  match entry_of(name)
+    None => Err("there is no panel {name}")
+    Some(_) => match focused_output()
+      Some(output) => do
+        toggle(name, output)
+        Ok(())
+      end
+      None => Err("no monitor has the focus")
+    end
+  end
+end
+
+--- The content of the open panel `name`, or nothing when there is no such panel.
+pub fn body(name: string): Element
+  match entry_of(name)
+    Some(e) => e.body()
+    None => Box {}
+  end
+end
+
+--- The keys of the status line of a panel, with `?` at its end, which shows the rest.
+pub fn status_of(name: string): [Key]
+  match entry_of(name)
+    Some(e) => array.concat(e.status, [{keysym = "?", does = "keys"}])
+    None => []
+  end
+end
+
+--- Every key of a panel, as `?` shows them.
+pub fn keys_of(name: string): [Key]
+  match entry_of(name)
+    Some(e) => e.help
+    None => []
+  end
+end
+
+--- The time before the lines of new content rise: a change waits for the old content to leave, an opening does not.
+pub fn enter_wait(): int
+  match change
+    Opening => 0
+    _ => int(float(theme.fade_time))
+  end
+end
+
+--- The command of a key for the open panel: its own, or nothing when no panel is open.
+pub fn command(c: parts.Cmd): bool
+  match opened
+    Some(p) => match entry_of(p.name)
+      Some(e) => e.command(c)
+      None => false
+    end
+    None => false
+  end
+end
+
+--- A key of the stage: Escape goes back out of `?` first, then closes the panel; `?` shows the keys; the rest is the
+--- open panel's own. It answers whether the key was taken.
+pub fn press(name: string, text: string): bool
+  match parts.cmd_of(name, text)
+    parts.Back => do
+      if help then help = false else close() end
+      true
+    end
+    parts.Help => do
+      help = not help
+      true
+    end
+    _ => command(parts.cmd_of(name, text))
+  end
+end
+
+test "a panel is found by its name, and an unknown name is none"
+  match entry_of("calendar")
+    Some(e) => assert(e.name == "calendar")
+    None => panic("the calendar is in the table")
+  end
+  match entry_of("nothing")
+    Some(_) => panic("there is no panel of that name")
+    None => ()
+  end
+end
+
+test "the panels are in the order of the bar from the left"
+  assert(index_of("control") < index_of("calendar"))
+end

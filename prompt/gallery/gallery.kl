@@ -2,6 +2,8 @@
 --- test can read what a control did.
 
 import "parts"
+import "std/array"
+import "std/str"
 
 import "theme"
 
@@ -11,12 +13,41 @@ state bluetooth = false
 state level = 0.5
 state typed = ""
 state answer = "none"
+state searching = false
+state query = ""
+state floating = false
 
 let rows = [
   {id = "a", name = "Alacritty", note = "terminal"},
   {id = "b", name = "Blender", note = "3d suite"},
   {id = "c", name = "Calculator", note = "numbers"},
 ]
+
+let programs = [
+  {id = "calendar", name = "Calendar", note = "dates"},
+  {id = "notes", name = "Notes", note = "text"},
+  {id = "camera", name = "Camera", note = "photos"},
+]
+
+--- The programs whose name has the query in it, ignoring case.
+fn matching(query: string): [{id: string, name: string, note: string}]
+  array.filter(programs, fn(p) str.contains(str.lower(p.name), str.lower(query)) end)
+end
+
+--- A key of the gallery: `/` opens the search, and Escape leaves it. It answers whether the key was taken.
+fn press(name: string, text: string): bool
+  match parts.cmd_of(name, text)
+    parts.Search => do
+      searching = true
+      true
+    end
+    parts.Back => if searching then do
+      searching = false
+      true
+    end else false end
+    _ => false
+  end
+end
 
 fn percent(v: float): int
   int(v * 100.0 + 0.5)
@@ -33,6 +64,24 @@ fn heading(text: string): Element
   Text { text, color = theme.colors.dim, size = theme.sizes.note_size, weight = theme.title_weight }
 end
 
+--- The floating dialog of the gallery. It is a panel, so it stands on a bar (a window shows no panel as a surface): the
+--- gallery's `main` puts this on every monitor, in a bar of one line.
+pub component Overlay({output})
+  Column {
+    if floating then
+      parts.Floating {
+        id = "floating", title = "build", spot = parts.Centre,
+        keyboard = Exclusive, on_dismiss = fn() floating = false end,
+        body = parts.Dialog {
+          id = "floating-dialog", question = "kachel: 412 tests passed",
+          buttons = ["Restart", "Later"],
+          on_choose = fn(i) floating = false end,
+        },
+      },
+    end,
+  }
+end
+
 pub component Gallery()
   Window {
     title = "prompt gallery",
@@ -43,6 +92,7 @@ pub component Gallery()
     min_height = theme.sizes.gallery_height,
     paint = [Fill(theme.colors.ground)],
     on_close = fn()() end,
+    on_key = fn(k) if k.ctrl or k.alt or k.super then false else press(k.name, k.text) end end,
     theme.face(
       Scroll {
         padding = theme.sizes.section_gap,
@@ -58,7 +108,7 @@ pub component Gallery()
           heading("list: Up, Down, Home and End choose a row; a click chooses too"),
           Row {
             gap = theme.sizes.section_gap,
-            parts.List { id = "list", items = rows, chosen, on_choose = fn(i) chosen = i end },
+            parts.List { id = "list", items = rows, chosen, focus = chosen, on_choose = fn(i) chosen = i end },
             Text { id = "readout-chosen", text = "chosen {chosen}" },
           },
           heading("row: a chosen row and a row that is not"),
@@ -101,12 +151,30 @@ pub component Gallery()
             ],
           },
           heading("dialog: Tab moves between the buttons, Enter presses one"),
-          parts.Dialog {
-            id = "dialog", title = "build", question = "kachel: 412 tests passed",
-            buttons = ["Restart", "Later"],
-            on_choose = fn(i) answer = if i == 0 then "Restart" else "Later" end end,
+          parts.Frame {
+            title = "build",
+            body = parts.Dialog {
+              id = "dialog", question = "kachel: 412 tests passed",
+              buttons = ["Restart", "Later"],
+              on_choose = fn(i) answer = if i == 0 then "Restart" else "Later" end end,
+            },
           },
           Text { id = "readout-answer", text = "answer {answer}" },
+          heading("floating: a surface of its own, with a gap to the bar and a frame; Escape closes it"),
+          Row {
+            gap = theme.sizes.section_gap,
+            Text { id = "open-floating", text = "open the floating dialog", on_click = fn() floating = true end },
+            Text { id = "readout-floating", text = if floating then "floating open" else "floating closed" end },
+          },
+          heading("search: / opens a field that has the focus; Escape leaves the field"),
+          if searching then
+            parts.Field {
+              id = "search", text = query, placeholder = "search", prompt = "/",
+              on_change = fn(t) query = t end, on_submit = fn(t)() end, autofocus = true,
+            },
+          end,
+          Text { id = "readout-search", text = "search {query}" },
+          parts.List { id = "search-list", items = matching(query), chosen = -1, focus = -1, on_choose = fn(i)() end },
           heading("the same slider at its ends, for the sample"),
           Row {
             gap = theme.sizes.section_gap,

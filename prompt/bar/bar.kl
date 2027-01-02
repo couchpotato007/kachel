@@ -2,6 +2,7 @@
 --- focused monitor, and the clock in a pill at the right. The bar is the ground only, with no frame.
 
 import "kachel/niri"
+import "panels"
 import "std/time"
 import "theme"
 
@@ -29,18 +30,39 @@ component Mark({ws})
   }
 end
 
---- The clock: the hour and the minute, in a pill that shows its ground only while the pointer is on it.
-component Clock()
+--- A module that opens a panel: a pill that shows its ground only while the pointer is on it, and takes the accent, with its
+--- text in the ground, while its panel is open on this monitor. A press opens the panel, or closes it when it is open. Its
+--- width is the one of `modules`.
+component Module({id, name, output, text})
   Box {
-    id = "clock-pill",
+    id = id,
+    width = width_of(name),
     height = theme.sizes.pill,
     radius = theme.sizes.pill_radius,
     padding_x = theme.sizes.pill_pad,
     justify = Center,
     align = Center,
-    paint = [] ~ theme.motions.colour,
-    hover = { paint = [Fill(theme.colors.raised)] },
-    Text { id = "clock", text = time.format(time.now(theme.clock_tick), "%H:%M") },
+    color = if panels.is_open(name, output) then theme.colors.ground else theme.colors.text end ~ theme.motions.colour,
+    paint = if panels.is_open(name, output) then [Fill(theme.colors.accent)] else [] end ~ theme.motions.colour,
+    hover = { paint = [Fill(if panels.is_open(name, output) then theme.colors.accent else theme.colors.raised end)] },
+    on_click = fn() panels.toggle(name, output) end,
+    text,
+  }
+end
+
+--- The clock: the hour and the minute, in the pill that opens the calendar.
+component Clock({output})
+  Module {
+    id = "clock-pill", name = "calendar", output = output,
+    text = Text { id = "clock", text = time.format(time.now(theme.clock_tick), "%H:%M") },
+  }
+end
+
+--- The control center's pill, in front of the clock.
+component Control({output})
+  Module {
+    id = "control-pill", name = "control", output = output,
+    text = Text { text = "ctl" },
   }
 end
 
@@ -59,13 +81,20 @@ component Prompt()
   }
 end
 
-pub component Bar({output})
+pub component Bar({output, width, height})
   theme.face(Row {
+    id = "bar",
     grow = 1,
+    height = theme.sizes.bar_height,
     align = Center,
     padding_x = theme.sizes.bar_pad,
     gap = theme.sizes.bar_gap,
     paint = [Fill(theme.colors.ground)] ~ theme.motions.colour,
+    on_click = fn() panels.close() end,
+    panels.Stage {
+      output = output, width = width, height = px(float(height) - float(theme.sizes.bar_height)),
+      centre = centre_of,
+    },
     Prompt {},
     Row {
       gap = theme.sizes.mark_gap,
@@ -82,6 +111,7 @@ pub component Bar({output})
       max_width = theme.sizes.title_max,
     },
     Box { grow = 1 },
-    Clock {},
+    Control { output = output },
+    Clock { output = output },
   })
 end

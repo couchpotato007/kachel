@@ -1,0 +1,47 @@
+--- The modules of the bar on its right, from the edge inwards, and the one place that knows their widths: a panel hangs
+--- from the centre of its module, which `centre_of` gives. A module is one line of `modules`, in the order of the bar
+--- from the right, with the gap of the bar between two of them. The program reads no position of a module, as it has none
+--- to read (FINDINGS.md, 37).
+
+import "std/array"
+import "theme"
+
+--- A module of the bar: the name of the panel it opens, and its width.
+pub type Module = {name: string, width: Length}
+
+--- The modules, from the right edge of the bar: the clock, which opens the calendar, and the control pill in front of it.
+pub derived modules: [Module] = [
+  {name = "calendar", width = theme.sizes.clock_w},
+  {name = "control", width = theme.sizes.module_w},
+]
+
+--- The width of the module of a panel, or 0 when no module opens it.
+pub fn width_of(name: string): Length
+  match array.find(modules, fn(m) m.name == name end)
+    Some(m) => m.width
+    None => 0px
+  end
+end
+
+--- The centre of the module of `name` on a bar `width` wide, counted from the right edge, or None when there is none.
+fn centre_from(name: string, edge: float, rest: [Module]): Option[float]
+  match array.first(rest)
+    Some(m) => do
+      let w = float(m.width)
+      if m.name == name then
+        Some(edge - w / 2.0)
+      else
+        centre_from(name, edge - w - float(theme.sizes.bar_gap), array.remove(rest, 0))
+      end
+    end
+    None => None
+  end
+end
+
+--- The horizontal centre of the module of the panel `name` on a bar `width` wide, in logical pixels.
+pub fn centre_of(name: string, width: float): float
+  match centre_from(name, width - float(theme.sizes.bar_pad), modules)
+    Some(c) => c
+    None => 0.0
+  end
+end

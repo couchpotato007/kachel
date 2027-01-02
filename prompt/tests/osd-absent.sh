@@ -12,7 +12,7 @@ out=$(kachel call --socket "$SOCK" brightness up 2>&1); expect_status "brightnes
 expect_in "the reason is that there is no backlight" "$out" "there is no backlight"
 
 insp clock.advance by=3000 >/dev/null
-expect_not_in "no card shows without the services" "$(insp tree)" "surface panel"
+expect_eq "no card shows without the services" "$(card_of DP-1)" ""
 expect_in "the bar is there" "$(insp tree)" "surface bar-DP-1"
 
 finish
