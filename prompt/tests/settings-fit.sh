@@ -36,7 +36,7 @@ density_fit() {
   settings_start
   settings_call settings open look >/dev/null 2>&1; insp wait >/dev/null
   W=$(settings_window)
-  insp window surface="$W" action=resize width=560 height=340 >/dev/null; settle
+  insp window surface="$W" action=resize width=640 height=400 >/dev/null; settle
   insp key surface="$W" key=Return >/dev/null; insp wait >/dev/null
   insp key surface="$W" key=Return >/dev/null; insp wait >/dev/null; settle
   P=$(insp --json tree | grep -oE '"popup-[0-9]+"' | head -1 | tr -d '"')

@@ -25,9 +25,9 @@ label_x=$(left_of look.corners-name)
 expect_num "the title starts at the x of the labels" "$label_x" "$(left_of settings-title)"
 expect_num "the heading of the section starts at the x of the labels" "$label_x" "$(left_of settings-rows-heading-1)"
 
-# The whole look page fits the default window without a scroll: the sample at its foot ends inside the page.
+# The whole look page fits the default window without a scroll: the sample row at its foot ends inside the page.
 page_bottom=$(bounds_of "$W" settings-page | awk '{ print $2 + $4 }')
-sample_bottom=$(bounds_of "$W" sample-text | awk '{ print $2 + $4 }')
+sample_bottom=$(bounds_of "$W" sample-row | awk '{ print $2 + $4 }')
 expect_eq "the sample of the look page ends inside the page at the default size" \
   "$(awk -v s="$sample_bottom" -v p="$page_bottom" 'BEGIN { print (s != "" && s <= p) ? "yes" : "no" }')" "yes"
 

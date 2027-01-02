@@ -3528,3 +3528,53 @@ Kind: awkward · Weight: medium · Ticket: #422 · Issue: none
     E0204: cyclic initialisation of `rows`
     -- as it should be
     E0204 names both declarations and the import that makes the cycle.
+
+## 520. A test that reads `bounds` of a row in a `Scroll` is misled: the row is scrolled on the screen, `bounds` is the place in the layout
+Kind: awkward · Weight: high · Ticket: #422 · Issue: none
+
+A Window of 300 by 200 px holds a `Scroll { max_height = 120px }` with 20 rows, each `Text { in_view = cur == n }`; Down moves `cur` by one. The `in_view` scroll works: after nine keys the Scroll offset is 175 and row 9 is painted at y 91 while its `bounds` say y 266. The settings window at 640 by 400 scrolls the same way. My test read `bounds` and reported rows 7 to 10 as out of view, which was wrong. The test now reads `painted` (fallback `bounds` when a node has none). The mini program is kept at `/tmp/claude-1000/s/514076376713/scratchpad/m18/mini-inview/main.kl`. The docs should say that `bounds` is the layout place and `painted` the place on the screen, and that a test of a scrolled element reads `painted`.
+
+    -- as it is
+    a test reads `bounds` of a row in a Scroll and reports it out of view, though it is painted in view
+    -- as it should be
+    the docs say: a scrolled element is checked by `painted`; `bounds` is the place before the scroll.
+
+## 521. A `Text` in a stretched `Column` keeps its natural width, so it cannot be cut to the column's width
+Kind: awkward · Weight: medium · Ticket: #422 · Issue: none
+
+A program name in a `Column { align = Stretch }` stayed 457 px wide in a page of 382 px: `shrink = 1` and `min_width = 0px` act along the main axis only, and Stretch does not narrow. The name shows an ellipsis only inside a `Row` that is itself stretched (`Row { Text { grow = 1, shrink = 1, min_width = 0px } }`). The guide's text section does not say this.
+
+    -- as it is
+    the name overflows the page; only a Row around it makes the ellipsis work
+    -- as it should be
+    the guide says a Text in a Column is cut to the column's width, or says it is not.
+
+## 522. `record` spreads its frames evenly over the motion, so a film strip cannot show chosen times
+Kind: awkward · Weight: low · Ticket: #422 · Issue: none
+
+The opening of the preset list runs 400 ms; `record do=key ... frames=5` answered the times 0, 96, 208, 304 and 400 ms, and `--json` without `frames` answered 0, 32, 80, 112, 144, 176, 224, ... 400. The request was 0, 40, 80, 140 and 220 ms. Stepping the fake clock with `clock.advance by=40` after a key answered `{"advanced":0}` and the screenshot of the popup failed. The picture is `pictures/422/film-preset-open.png`.
+
+    -- as it is
+    the frames are at the times the motion gives; no way to ask for a time, and `clock.advance` does not step a motion that a key started
+    -- as it should be
+    a `record` with `at=[0, 40, 80, 140, 220]`, or `clock.advance` steps a running motion.
+
+## 523. A size that a page and a panel both use cannot be changed for the page alone
+Kind: awkward · Weight: low · Ticket: #422 · Issue: none
+
+`theme.sizes.slider_width` is the default width of the control center, media and sound panel sliders as well as of the settings sliders. The settings window needs 180 px to fit at 640 by 400 while the panels keep 220 px, so the settings use a new size `settings_slider_w` in the same record. Nothing in the theme tells which size belongs to which surface.
+
+    -- as it is
+    a change to the settings size moves the panels too, unless a new size is added
+    -- as it should be
+    a theme size that is set per surface, or a note in the theme of what uses a size.
+
+## 524. The settings page at 640 by 400 has no horizontal scroll, so a row wider than the page is cut without a sign
+Kind: bug · Weight: medium · Ticket: #422 · Issue: none
+
+A saved network row needs a name, a 100 px state box and a 280 px actions box; at 640 by 400 the page is 368 px wide, so the "forget" button ran past the page edge. No test reported it: a button is not text, and the text check looks for ellipses only. The row now puts its actions on a second line. The same goes for a Text with a long name that a Column does not cut (see 521).
+
+    -- as it is
+    a row wider than the page is clipped with no ellipsis and no sign; settings-text passes
+    -- as it should be
+    the fit check reports a control that the page clips, not only text.

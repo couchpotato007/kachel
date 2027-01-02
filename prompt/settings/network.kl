@@ -189,15 +189,19 @@ component NetworkBody()
   }
 end
 
---- One saved network: its name, then its state and its actions, each in a column of its own, so that the rows line up: the
---- state is "connected" or "saved", the actions are "connect by itself" and forget (asked first), or what the system keeps.
+--- One saved network: its name and its state on the first line, its actions on the line below (they wrap there, so a narrow
+--- window keeps them inside the page): the state is "connected" or "saved", the actions are "connect by itself" and forget
+--- (asked first), or what the system keeps.
 component Saved({i, c})
-  Row {
-    id = "known-{i}", gap = theme.sizes.button_gap, align = Center,
-    Text { text = c.name, grow = 1, shrink = 1, min_width = 0px },
-    Box {
-      id = "known-{i}-state", width = theme.sizes.settings_note,
-      Text { text = if c.active then "connected" else "saved" end, color = theme.colors.dim, size = theme.sizes.note_size },
+  Column {
+    gap = theme.sizes.button_gap, align = Stretch,
+    Row {
+      id = "known-{i}", gap = theme.sizes.button_gap, align = Center,
+      Text { text = c.name, grow = 1, shrink = 1, min_width = 0px },
+      Box {
+        id = "known-{i}-state", width = theme.sizes.settings_note,
+        Text { text = if c.active then "connected" else "saved" end, color = theme.colors.dim, size = theme.sizes.note_size },
+      },
     },
     Box {
       id = "known-{i}-actions", width = theme.sizes.settings_action,
