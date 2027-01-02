@@ -3254,7 +3254,11 @@ impl<'a> Checker<'a> {
                 Some(name) if !name.is_empty() => {
                     (files.has_family(self.shader_root, name), files.similar(self.shader_root, name, 3))
                 }
-                _ => (true, Vec::new()),
+                // A computed name is looked up by the run, in the catalogue that the program carries.
+                _ => {
+                    files.project(self.shader_root);
+                    (true, Vec::new())
+                }
             }
         };
         let Some(name) = fixed else { return };

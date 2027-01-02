@@ -33,3 +33,15 @@ or `match` that is the body of a component. A toast that is replaced under its i
 
 The lowering makes the regions out of what the IR has (`Child::Select`); neither backend and no runtime helper changes. The root of an
 instance can be a region.
+
+## Amendment: the function of a call is compared too (#405)
+
+Status: proposed (decided by Claude, for review)
+
+`page.body()` has no argument, so point 2 made it once: a `derived` page that changed kept the content of the old one, with no message.
+
+- **A function that is a value** (a `state`, a `derived`, a prop, a field) is compared as an argument is, and the call is made with the
+  compared value. A function of the program cannot change and is not compared.
+- **Two closures are the same** when they are one function with the same captured values, word by word, and a captured heap value is the
+  same only as the same object. So a `derived` that builds its record again with the same literals keeps the instances. `==` on functions
+  stays an error; only the comparison of the signals sees this.

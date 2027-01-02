@@ -17,12 +17,17 @@ step:start #ret_early children[0].children[0].props.text = "early old"
 step:start #generic children[0].props.text = "gen 1"
 step:start #generic children[1].props.text = "gen old"
 step:start #mode props.text = "narrow"
+step:start #value children[0].children[0].props.text = "count_fn 0"
+step:start #value_literal children[0].children[0].props.text = "count_literal 0"
+step:start #value_prop children[0].children[0].children[0].children[0].props.text = "count_prop 0"
 
 # Two clicks on the tally and the padded counter: each counts once, and the literal of `press` adds one per click.
 step:clicks_tree #tally props.text = "old 1"
 step:clicks_tree #pad_count props.text = "old 1"
 step:picks_tree #picks props.text = "picks 2"
 step:picks_tree #press props.text = "old"
+# A function value that is computed again and is the same function (#405): the count in its element stays.
+step:picks_tree #count_fn props.text = "count_fn 1"
 
 # The flag changes: the call under `if` shows the value; the tally, whose argument is equal, keeps its count of 1.
 step:flag_tree #call_if children[0].props.text = "face old"
@@ -46,6 +51,10 @@ step:one_tree #picks props.text = "picks 2"
 step:one_tree #ret children[0].children[0].props.text = "ret new"
 step:one_tree #ret_early children[0].children[0].props.text = "other"
 step:one_tree #generic children[1].props.text = "gen new"
+# Another function value (#405): the call is made again, for a named function, a literal and a prop.
+step:one_tree #value children[0].props.text = "new page"
+step:one_tree #value_literal children[0].props.text = "new literal"
+step:one_tree #value_prop children[0].children[0].children[0].props.text = "new prop"
 
 # The literal of `press` still writes the state when it is clicked after the change.
 step:press_tree #picks props.text = "picks 3"

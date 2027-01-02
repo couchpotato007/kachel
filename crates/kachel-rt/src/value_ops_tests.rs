@@ -192,6 +192,27 @@ fn equality_follows_the_interpreter() {
 }
 
 #[test]
+fn closures_are_equal_by_their_function_and_the_words_of_their_environment() {
+    install();
+    let start = live_objects();
+    {
+        let f = Ty::Fn(Vec::new(), Box::new(Ty::Int));
+        let of = |func: u64, n: u64| owned(&f, vec![crate::closure_new(func, vec![(Ty::Int, vec![false])], &[n])]);
+        let (a, b, other_value, other_function) = (of(7, 1), of(7, 1), of(7, 2), of(8, 1));
+        assert!(eq(&f, a.words(), a.words()));
+        assert!(eq(&f, a.words(), b.words()));
+        assert!(!eq(&f, a.words(), other_value.words()));
+        assert!(!eq(&f, a.words(), other_function.words()));
+        let empty = owned(&f, vec![crate::closure_new(7, Vec::new(), &[])]);
+        assert!(!eq(&f, a.words(), empty.words()), "another environment");
+        // A captured string is the same only as one object.
+        let text = |s: &str| owned(&f, vec![crate::closure_new(7, vec![(Ty::Str, vec![true])], &[str_new(s)])]);
+        assert!(!eq(&f, text("x").words(), text("x").words()));
+    }
+    assert_eq!(live_objects(), start);
+}
+
+#[test]
 fn order_follows_the_interpreter() {
     install();
     let start = live_objects();

@@ -259,8 +259,8 @@ pub fn eq(ty: &Ty, a: &[u64], b: &[u64]) -> bool {
         Ty::Regex => regex_pattern(a[0]) == regex_pattern(b[0]),
         // SAFETY: both are bytes words of live bytes objects.
         Ty::Bytes => unsafe { crate::bytes_get(a[0]) == crate::bytes_get(b[0]) },
-        // Closures are equal only to themselves.
-        Ty::Fn(..) => a[0] == b[0],
+        // SAFETY: both are closure words, live while the borrowed values are.
+        Ty::Fn(..) => unsafe { crate::heap::same_closure(a[0], b[0]) },
         Ty::Array(elem) => {
             let (xs, ys) = (elements(elem, a[0]), elements(elem, b[0]));
             xs.len() == ys.len() && xs.iter().zip(&ys).all(|(x, y)| eq(elem, x, y))
