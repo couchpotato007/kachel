@@ -10,12 +10,12 @@ mkdir -p "$TMP/config/wallpaper"
 printf '{"folder": "%s", "all": "%s"}' "$TMP/pics" "$TMP/pics/sea.png" >"$WALLPAPER"
 
 start_shell "$ROOT" --fake niri="$FAKES/niri-two.json" --fake time="$FAKES/clock.json"
-settle
+settle_colours
 expect_eq "the choice in the file shows at the start" "$(image_of background-DP-1)" "$TMP/pics/sea.png"
 
 settings_call wallpaper set "$TMP/pics/dunes.jpg" >/dev/null 2>&1
 expect_status "set answers with success" "$?" "0"
-settle
+settle_colours
 expect_eq "set shows the picture on the first monitor" "$(image_of background-DP-1)" "$TMP/pics/dunes.jpg"
 expect_eq "set shows the picture on the second monitor" "$(image_of background-DP-2)" "$TMP/pics/dunes.jpg"
 expect_in "set is written to the file" "$(cat "$WALLPAPER")" "\"all\": \"$TMP/pics/dunes.jpg\""
@@ -26,16 +26,16 @@ expect_in "the error says it is no picture" "$err" "not a picture"
 expect_in "the choice stays after the error" "$(cat "$WALLPAPER")" "\"all\": \"$TMP/pics/dunes.jpg\""
 
 settings_call wallpaper next >/dev/null 2>&1
-settle
+settle_colours
 expect_eq "next goes on to the next picture of the folder" "$(image_of background-DP-1)" "$TMP/pics/sea.png"
 settings_call wallpaper next >/dev/null 2>&1
-settle
+settle_colours
 expect_eq "next goes round to the first picture" "$(image_of background-DP-1)" "$TMP/pics/dunes.jpg"
 stop_shell
 
 # The choice is kept over a restart: the new run shows the same picture at once.
 start_shell "$ROOT" --fake niri="$FAKES/niri-two.json" --fake time="$FAKES/clock.json"
-settle
+settle_colours
 expect_eq "the choice is kept over a restart" "$(image_of background-DP-2)" "$TMP/pics/dunes.jpg"
 stop_shell
 
@@ -55,11 +55,15 @@ W=$(settings_window); insp key surface="$W" key=Tab >/dev/null; insp wait >/dev/
 insp key surface="$W" key=Down >/dev/null; insp wait >/dev/null
 insp key surface="$W" key=Right >/dev/null; insp wait >/dev/null
 settings_call wallpaper set "$TMP/pics/dunes.jpg" >/dev/null 2>&1
+settle_colours
+insp clock.advance by=700 >/dev/null  # the change fades in after its colours
 settle
 expect_eq "set acts on all monitors, though the page shows the first one" "$(image_of background-DP-2)" "$TMP/pics/dunes.jpg"
 expect_not_in "set leaves no choice for the monitor the page shows" "$(cat "$WALLPAPER")" "DP-1"
 settings_call wallpaper set-monitor DP-2 "$TMP/pics/sea.png" >/dev/null 2>&1
 expect_status "set-monitor answers with success" "$?" "0"
+settle_colours
+insp clock.advance by=700 >/dev/null  # the change fades in after its colours
 settle
 expect_eq "set-monitor shows the picture on its monitor" "$(image_of background-DP-2)" "$TMP/pics/sea.png"
 expect_eq "and not on the other one" "$(image_of background-DP-1)" "$TMP/pics/dunes.jpg"

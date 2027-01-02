@@ -84,7 +84,8 @@ stop_shell
 # is darker than both pictures; a picture that cannot be read leaves the plain ground.
 # picture_count SURFACE: how many pictures the background has in its tree.
 picture_count() { for i in wallpaper-under wallpaper-picture; do insp --json find surface="$1" id=$i; done | grep -o '"surface"' | wc -l; }
-ready_count() { insp --json tree surface="$1" | grep -o '"state":"ready"' | wc -l; }
+# ready_count SURFACE: how many pictures of the surface are ready (the effect of a sweep has a state of its own, not counted).
+ready_count() { insp --json tree surface="$1" | grep -oE '"Image":\{[^}]*"state":"ready"' | wc -l; }
 choose_config "{\"folder\": \"$TMP/pics\", \"all\": \"$TMP/pics/sea.png\"}"
 start_shell "$ROOT" --fake niri="$FAKES/niri-two.json" --fake time="$FAKES/clock.json"
 settle

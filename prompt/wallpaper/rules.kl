@@ -46,6 +46,17 @@ pub fn matching(names: [string], query: string): [string]
   array.filter(names, fn(n) str.contains(str.lower(n), q) end)
 end
 
+--- The folder of a path: everything before its last slash ("" for a name without one).
+pub fn dir_of(path: string): string
+  let parts = str.split(path, "/")
+  str.join(array.take(parts, len(parts) - 1), "/")
+end
+
+test "the folder of a path is what comes before its name"
+  assert(dir_of("/home/u/Pictures/sea.png") == "/home/u/Pictures")
+  assert(dir_of("sea.png") == "")
+end
+
 --- The name of a scope in words: `all monitors`, or the monitor's name.
 pub fn scope_name(scope: string): string
   if scope == "all" then "all monitors" else scope end
@@ -160,4 +171,18 @@ test "the next picture wraps round, and a list of none has none"
   assert(next_of(paths, "/c.png") == "/a.png")
   assert(next_of(paths, "/x.png") == "/a.png")
   assert(next_of([], "/x.png") == "")
+end
+
+--- The transition of a change of picture: the choice (`fade`, `sweep` or `none`), or `none` when the motion is less or none,
+--- as the look has no decoration then.
+pub fn transition_of(kind: string, decorated: bool): string
+  if decorated then kind else "none" end
+end
+
+test "the transition is the choice, and none when the motion is less or none"
+  assert(transition_of("sweep", true) == "sweep")
+  assert(transition_of("fade", true) == "fade")
+  assert(transition_of("fade", false) == "none")
+  assert(transition_of("sweep", false) == "none")
+  assert(transition_of("none", true) == "none")
 end

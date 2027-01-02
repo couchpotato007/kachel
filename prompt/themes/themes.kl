@@ -5,6 +5,7 @@
 --- (`palettes.kl`, `colors.kl`), and the page is `settings/themes.kl`.
 
 import "kachel/calls"
+import "kachel/material"
 import "kachel/settings" as store
 import "kachel/shell"
 import "std/array"
@@ -23,9 +24,15 @@ pub type Choice = {name: string, dark: bool, accent: Option[int], palette: Optio
 --- The first start: soft, dark, the table's accent, and no explicit palette override.
 pub let choice_default: Choice = {name = "soft", dark = true, accent = None, palette = None}
 
+--- The family whose colours are made from the picture of the wallpaper: it is not in the table, and comes after its families.
+pub let wallpaper_family = "wallpaper"
+
+--- The families that the choice can name: the table's, then the one from the wallpaper.
+pub derived families: [string] = array.concat(theme.families, [wallpaper_family])
+
 fn check_choice(c: Choice): Result[(), string]
-  if not array.contains(theme.families, c.name) then
-    Err("theme must be one of {str.join(theme.families, ", ")}, not \"{c.name}\"")
+  if not array.contains(families, c.name) then
+    Err("theme must be one of {str.join(families, ", ")}, not \"{c.name}\"")
   else
     match c.accent
       Some(i) => if i < 0 or i > 15 then Err("theme.accent must be 0 to 15, not {i}") else Ok(()) end
@@ -101,13 +108,113 @@ fn shown_theme(): theme.Theme
 end
 
 fn table_theme(): theme.Theme
-  theme.of(choice.name, choice.dark)
+  record_of(choice.name, choice.dark)
 end
 
---- The slot of the accent that the shell uses now: the user's, else the palette file's or the table's.
+--- The record of a family in a mode: the table's, or the one made from the wallpaper (the soft one until a picture is made).
+pub fn record_of(name: string, dark: bool): theme.Theme
+  if name == wallpaper_family then wallpaper_theme(dark) else theme.of(name, dark) end
+end
+
+--- Whether the family has a record in the mode: the wallpaper's has both.
+pub fn has_mode(name: string, dark: bool): bool
+  name == wallpaper_family or theme.has_mode(name, dark)
+end
+
+--- The colours made from the picture of the wallpaper: the 16 colours of each mode, and the picture they were made from.
+pub type Picture = {path: string, stamp: string, dark: theme.Palette, light: theme.Palette}
+
+--- The picture that the colours in use were made from, "" when there are none. The wallpaper follows its file.
+pub derived colour_path: string = match picture_colours
+  Some(p) => p.path
+  None => ""
+end
+
+--- Whether the colours in use were made from a file with this stamp (`stamp`, the time the file was last written).
+pub fn kept_stamp_is(stamp: string): bool
+  match picture_colours
+    Some(p) => p.stamp == stamp
+    None => false
+  end
+end
+
+--- The colours of the last picture that was made, kept in the state folder: a start shows them at once.
+let colours_file = "{fs.state_dir()}/prompt/wallpaper-colors.json"
+
+--- The colours kept from the last start, or none when there are none (or the file is broken).
+let remembered_picture: Option[Picture] = recall_picture(fs.read(colours_file))
+
+fn recall_picture(text: Result[string, string]): Option[Picture]
+  match text
+    Ok(t) => decoded_picture(t)
+    Err(_) => None
+  end
+end
+
+fn decoded_picture(text: string): Option[Picture]
+  let p: Result[Picture, string] = json.decode(text)
+  match p
+    Ok(good) => Some(good)
+    Err(_) => None
+  end
+end
+
+state picture_colours: Option[Picture] = remembered_picture
+
+--- The record of the wallpaper family in a mode: the colours of the picture, else the soft record of the table.
+fn wallpaper_theme(dark: bool): theme.Theme
+  match picture_colours
+    Some(p) => {name = wallpaper_family, dark = dark, accent = 4, tints = None, palette = if dark then p.dark else p.light end}
+    None => theme.of("soft", dark)
+  end
+end
+
+--- The last request for colours: an answer to an earlier request is dropped, so that the last choice of a picture wins.
+state requested = 0
+
+--- Makes the colours of the picture `path`, then calls `done`, which changes the picture at the same moment. Of several requests
+--- that come one after another only the last is taken. A picture that cannot be read keeps the last colours, and `done` runs all the same.
+pub fn colours_then(path: string, stamp: string, done: fn() -> ())
+  requested += 1
+  let mine = requested
+  material.load_picture(path, material.TonalSpot, fn(r)
+    if mine == requested then
+      match r
+        Ok(s) => keep_colours(path, stamp, s)
+        Err(_) => ()
+      end
+      done()
+    end
+  end)
+end
+
+--- Whether the colours in hand were made from the picture `path`: a start makes them again only for another one.
+pub fn made_from(path: string): bool
+  match picture_colours
+    Some(p) => p.path == path
+    None => false
+  end
+end
+
+--- Keeps the colours of a scheme as the colours of the wallpaper family, and writes them to the state folder.
+fn keep_colours(path: string, stamp: string, s: material.Scheme)
+  let p: Picture = {path = path, stamp = stamp, dark = theme.palette_of(s.dark, true), light = theme.palette_of(s.light, false)}
+  picture_colours = Some(p)
+  fs.write(colours_file, json.encode(p), fn(r) written_colours(r) end)
+end
+
+fn written_colours(r: Result[(), string])
+  match r
+    Ok(_) => ()
+    Err(why) => print("the colours are not kept: {why}")
+  end
+end
+
+--- The slot of the accent that the shell uses now: the user's, else the table's; -1 while the palette brings an accent of its
+--- own (a palette file that names one, the wallpaper's colours), which is none of the 16.
 pub derived accent_slot: int = match choice.accent
   Some(i) => i
-  None => in_theme.accent
+  None => if option.is_some(in_theme.palette.accent) then -1 else in_theme.accent end
 end
 
 --- The accent color of the shell now.
