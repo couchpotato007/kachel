@@ -114,6 +114,19 @@
             GIT_CONFIG_VALUE_1 = "!gh auth git-credential";
           };
         };
+      # The shell `prompt` (ADR 0123): the packaged Kachel with the shell's files. `nix run .#prompt` starts it. Its files are in the
+      # store and never change, so nothing watches them. `kachel call` finds the running shell as any other.
+      prompt = pkgs:
+        let
+          files = pkgs.lib.fileset.toSource {
+            root = ./prompt;
+            fileset = pkgs.lib.fileset.difference ./prompt
+              (pkgs.lib.fileset.unions (map pkgs.lib.fileset.maybeMissing [ ./prompt/tests ./prompt/fakes ./prompt/gallery ./prompt/FINDINGS.md ]));
+          };
+        in
+        pkgs.writeShellScriptBin "prompt" ''
+          exec ${kachel pkgs}/bin/kachel run --no-reload ${files} "$@"
+        '';
       # What the sandbox in which `prompt/` is built has beside `kachel` (docs/agents/prompt-sandbox.md): a shell, the usual tools, and
       # the software GPU driver, without which a headless run draws nothing. No git, no gh, no nix.
       prompt-sandbox-tools = pkgs: pkgs.buildEnv {
@@ -197,6 +210,7 @@
         kachel-nvim = kachel-nvim pkgs;
         jailed-claude-code = jailed-claude-code pkgs { };
         prompt-sandbox-tools = prompt-sandbox-tools pkgs;
+        prompt = prompt pkgs;
       });
     };
 }
