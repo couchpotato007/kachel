@@ -26,10 +26,20 @@ pub type Sizes = {
   key_gap: Length, key_inner: Length, button_pad_x: Length, button_pad_y: Length, button_gap: Length, button_radius: Length,
   text_size: Length, note_size: Length, title_size: Length,
   gallery_width: Length, gallery_height: Length, section_gap: Length,
+  module_w: Length, clock_w: Length, control_w: Length, control_h: Length,
+  calendar_w: Length, calendar_h: Length, cal_cell: Length, cal_row: Length,
+  panel_tab: Length, panel_margin: Length, seam_join: Length,
+  float_gap: Length, float_edge: Length, float_from: Length, rise_from: Length,
 }
 
---- How things move: a spring for the cursor, the marks and the knob, a curve for the colors.
-pub type Motions = {cursor: Motion, mark: Motion, knob: Motion, colour: Motion}
+--- How things move: a spring for the cursor, the marks and the knob, a curve for the colors, and the panels and the
+--- floating surfaces: the height and the sides of a panel, the change between two panels, the rise of its lines.
+pub type Motions = {
+  cursor: Motion, mark: Motion, knob: Motion, colour: Motion,
+  panel_height: Motion, panel_side: Motion, panel_close: Motion, panel_lead: Motion, panel_follow: Motion,
+  panel_fade: Motion, line_step: Duration,
+  float_in: Motion, float_fade: Motion, float_out: Motion,
+}
 
 --- The whole look: what the user can replace.
 pub type Look = {colors: Colors, sizes: Sizes, motions: Motions, title_weight: int}
@@ -58,12 +68,26 @@ pub let default_look: Look = {
     key_gap = 16px, key_inner = 6px, button_pad_x = 12px, button_pad_y = 6px, button_gap = 8px, button_radius = 8px,
     text_size = 13px, note_size = 12px, title_size = 13px,
     gallery_width = 760px, gallery_height = 900px, section_gap = 20px,
+    module_w = 48px, clock_w = 64px, control_w = 340px, control_h = 292px,
+    calendar_w = 260px, calendar_h = 300px, cal_cell = 30px, cal_row = 26px,
+    panel_tab = 40px, panel_margin = 8px, seam_join = 30px,
+    float_gap = 8px, float_edge = 24px, float_from = 24px, rise_from = 8px,
   },
   motions = {
     cursor = Spring({duration = 420ms, bounce = 0.25}),
     mark = Spring({duration = 380ms, bounce = 0.45}),
     knob = Spring({duration = 360ms, bounce = 0.3}),
     colour = Ease(230ms),
+    panel_height = Spring({duration = 480ms, bounce = 0.3}),
+    panel_side = Spring({duration = 420ms, bounce = 0.25}),
+    panel_close = Ease(220ms),
+    panel_lead = Spring({duration = 360ms, bounce = 0.2}),
+    panel_follow = Spring({duration = 560ms, bounce = 0.28}),
+    panel_fade = Ease(110ms),
+    line_step = 35ms,
+    float_in = Spring({duration = 460ms, bounce = 0.35}),
+    float_fade = Ease(160ms),
+    float_out = Ease(140ms),
   },
   title_weight = 600,
 }
@@ -87,6 +111,12 @@ end
 
 --- How long the clock waits between two of its readings.
 pub let clock_tick = 1s
+
+--- How long the calendar waits between two of its readings: the day changes once in a while.
+pub let calendar_tick = 60s
+
+--- The scale that a floating surface starts from, and returns to.
+pub let float_scale = 0.92
 
 pub derived colors = look.colors
 pub derived sizes = look.sizes

@@ -1,0 +1,215 @@
+--- The stage of a monitor: one surface under the bar, as wide as the monitor, for the panels that hang on the bar. It
+--- draws the line of the bar and the frame of the open panel as one shape, in one shader, so the seam where the frame
+--- meets the line is clean. While no panel is open it is click-through and asks for no frame.
+
+import "parts"
+import "std/math"
+import "theme"
+
+--- The frame of a panel, in the logical pixels of its stage: the left and the right side, and the height (the bottom
+--- line of the frame lies at `h`, the line of the bar at 0).
+pub type Shape = {x0: float, x1: float, h: float}
+
+--- The centre of the module of a panel on a bar `width` wide: the clock, and the control pill in front of it.
+pub fn module_centre(name: string, width: float): float
+  let right = width - float(theme.sizes.bar_pad)
+  if name == "calendar" then
+    right - float(theme.sizes.clock_w) / 2.0
+  else
+    right - float(theme.sizes.clock_w) - float(theme.sizes.bar_gap) - float(theme.sizes.module_w) / 2.0
+  end
+end
+
+--- The frame of the panel `name` on a stage `width` wide: under its module, and kept inside the stage by its margin.
+pub fn frame_of(name: string, width: float): Shape
+  let w = float(entry_width(name))
+  let margin = float(theme.sizes.panel_margin)
+  let x0 = math.clamp(module_centre(name, width) - w / 2.0, margin, width - margin - w)
+  {x0 = x0, x1 = x0 + w, h = float(entry_height(name))}
+end
+
+--- The frame of a stage with no panel open: a narrow tab at the module of the last panel, with no height.
+pub fn closed_frame(last: string, width: float): Shape
+  let c = module_centre(last, width)
+  {x0 = c - float(theme.sizes.panel_tab), x1 = c + float(theme.sizes.panel_tab), h = 0.0}
+end
+
+--- The frame that a stage of `output` shows now.
+pub fn shape_on(output: string, width: float): Shape
+  match name_on(output)
+    Some(name) => frame_of(name, width)
+    None => closed_frame(last, width)
+  end
+end
+
+fn entry_width(name: string): Length
+  match entry_of(name)
+    Some(e) => e.width
+    None => 0px
+  end
+end
+
+fn entry_height(name: string): Length
+  match entry_of(name)
+    Some(e) => e.height
+    None => 0px
+  end
+end
+
+--- The motion of a side: the side that goes ahead of a change springs first, the one that follows later. A panel that
+--- closes collapses without a bounce.
+fn side_motion(c: Change, left: bool): Motion
+  match c
+    Opening => theme.motions.panel_side
+    Closing => theme.motions.panel_close
+    SweepRight => if left then theme.motions.panel_follow else theme.motions.panel_lead end
+    SweepLeft => if left then theme.motions.panel_lead else theme.motions.panel_follow end
+  end
+end
+
+--- The motion of the height: a closing panel falls without a bounce, an opening one springs.
+fn height_motion(c: Change): Motion
+  match c
+    Closing => theme.motions.panel_close
+    _ => theme.motions.panel_height
+  end
+end
+
+--- The smooth minimum of two distances: a fillet of `k` where the two shapes meet, and the minimum where `k` is 0.
+fn smin(a: float, b: float, k: float): float
+  if k < 0.001 then
+    min(a, b)
+  else
+    let h = math.clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0)
+    math.mix(b, a, h) - k * h * (1.0 - h)
+  end
+end
+
+--- The distance to the frame, which is a rectangle from above the stage down to `h`, with round bottom corners.
+fn frame_distance(x: float, y: float, x0: float, x1: float, h: float, radius: float): float
+  let cx = (x0 + x1) / 2.0
+  let bw = (x1 - x0) / 2.0
+  let top = -40.0
+  let bh = (h - top) / 2.0
+  let cy = (h + top) / 2.0
+  let r = min(radius, min(bw, bh))
+  let qx = math.fabs(x - cx) - (bw - r)
+  let qy = math.fabs(y - cy) - (bh - r)
+  let outside = math.sqrt(max(qx, 0.0) * max(qx, 0.0) + max(qy, 0.0) * max(qy, 0.0))
+  outside + min(max(qx, qy), 0.0) - r
+end
+
+--- The seam: the line of the bar along the top of the stage, the frame of the open panel hanging from it with round
+--- joints, its outline in `line`, its ground, and a soft shadow under it. The fillet grows from 0 while the frame
+--- opens, so a closed frame leaves the line as it is.
+fn seam(input, p: {x0: float, x1: float, h: float, radius: float, join: float, line: Color, ground: Color, shadow: Color})
+  let x = input.pos.x
+  let y = input.pos.y
+  let frame = frame_distance(x, y, p.x0, p.x1, p.h, p.radius)
+  let fillet = p.join * math.clamp(p.h / 8.0, 0.0, 1.0)
+  let bar = math.fabs(y - 0.5) - 0.5
+  let d = smin(frame, bar, fillet)
+  let a = math.clamp(0.5 - d, 0.0, 1.0)
+  let sd = frame_distance(x, y - 4.0, p.x0, p.x1, p.h, p.radius)
+  let sa = vec4(p.shadow).w * (1.0 - math.smoothstep(-4.0, 20.0, sd))
+  let c = vec4(if frame < -1.0 then p.ground else p.line end)
+  vec4(c.x * a, c.y * a, c.z * a, a + sa * (1.0 - a))
+end
+
+--- The stage of a monitor: the panel that is open on `output` hangs from the bar there, with its content in the frame.
+pub component Stage({output, width, height})
+  Panel {
+    id = "stage-{output}",
+    position = TopLeft,
+    width = width,
+    height = height,
+    keyboard = if open_on_stage(output) then Exclusive else Never end,
+    click_through = not open_on_stage(output),
+    on_key = fn(k) if k.ctrl or k.alt or k.super then false else press(k.name, k.text) end end,
+    Box {
+      width = width,
+      height = height,
+      on_click = fn() close() end,
+      Box {
+        place = TopLeft,
+        width = width,
+        height = height,
+        paint = [Shader(seam, {
+          x0 = shape_on(output, float(width)).x0 ~ side_motion(change, true),
+          x1 = shape_on(output, float(width)).x1 ~ side_motion(change, false),
+          h = shape_on(output, float(width)).h ~ height_motion(change),
+          radius = float(theme.sizes.frame_radius),
+          join = float(theme.sizes.seam_join),
+          line = theme.colors.line,
+          ground = theme.colors.ground,
+          shadow = theme.colors.shadow,
+        })],
+      },
+      Box {
+        id = "panel-frame",
+        place = TopLeft,
+        translate_x = x0_on(output, float(width)) ~ side_motion(change, true),
+        width = span_on(output, float(width)) ~ side_motion(change, false),
+        height = h_on(output, float(width)) ~ height_motion(change),
+        padding = theme.sizes.frame_pad,
+        on_click = fn() end,
+        match name_on(output)
+          Some(name) => if help then KeysView { keys = keys_of(name) } else Column {
+            gap = theme.sizes.frame_gap,
+            body(name),
+            parts.Status { keys = status_of(name) },
+          } end
+          None => Box {}
+        end,
+        match name_on(output)
+          Some(name) => parts.Title { title = entry_title(name), edge = Bottom }
+          None => Box {}
+        end,
+      },
+    },
+  }
+end
+
+--- The sides and the height of the frame on a stage, as lengths for the layout of its box.
+fn x0_on(output: string, width: float): Length
+  px(shape_on(output, width).x0)
+end
+
+fn span_on(output: string, width: float): Length
+  let s = shape_on(output, width)
+  px(s.x1 - s.x0)
+end
+
+fn h_on(output: string, width: float): Length
+  px(shape_on(output, width).h)
+end
+
+fn open_on_stage(output: string): bool
+  match name_on(output)
+    Some(_) => true
+    None => false
+  end
+end
+
+fn entry_title(name: string): string
+  match entry_of(name)
+    Some(e) => e.title
+    None => ""
+  end
+end
+
+--- The keys of a panel in `?`: one row for each key, the key in the text colour and what it does beside it.
+component KeysView({keys})
+  Column {
+    id = "panel-keys",
+    gap = theme.sizes.key_gap,
+    Text { text = "keys", weight = theme.title_weight, color = theme.colors.accent },
+    for k in keys key k.keysym do
+      Row {
+        gap = theme.sizes.key_inner,
+        Text { text = k.keysym, weight = theme.title_weight, color = theme.colors.text, min_width = 80px },
+        Text { text = k.does, color = theme.colors.dim },
+      },
+    end,
+  }
+end

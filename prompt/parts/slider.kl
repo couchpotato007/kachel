@@ -43,8 +43,9 @@ fn apply(v: float, on_change: fn(float) -> ()): bool
 end
 
 --- `id` names the track for `find`; its knob gets `{id}-knob`. `value` is the level from 0 to 1, and `on_change(v)` is
---- told each new level: by a drag, a wheel notch, an arrow or Home and End.
-pub component Slider({id, value, on_change})
+--- told each new level: by a drag, a wheel notch, an arrow or Home and End. `current` draws the ring of the focus when
+--- the caller keeps the focus itself (a panel does). `managed` leaves the keys to the caller: the slider passes them on.
+pub component Slider({id, value, on_change, current = false, managed = false})
   Box {
     id = id,
     focusable = true,
@@ -52,7 +53,8 @@ pub component Slider({id, value, on_change})
     height = theme.sizes.knob,
     radius = theme.sizes.knob_radius,
     focused = { paint = [Border(theme.sizes.focus_line, theme.colors.accent)] },
-    on_key = fn(k) apply_key(k.name, value, on_change) end,
+    paint = if current then [Border(theme.sizes.focus_line, theme.colors.accent)] else [] end,
+    on_key = fn(k) if managed then false else apply_key(k.name, value, on_change) end end,
     on_wheel = fn(w)
       on_change(clamp01(value + (if w.dy < 0px then slider_step else -slider_step end)))
     end,

@@ -324,3 +324,93 @@ each line starts with the parameter's name in a fixed form.
     -- as it should be
     A doc comment of a parameter in a form the tools read, such as a line `--- @title the text in the gap of the line`
     (or the guide names a form for it).
+
+## 30. A duplicate key in a `for` is an `Error` node in the tree, and nothing reaches stderr or `logs`
+Kind: bug · Weight: medium · Ticket: #361 · Issue: none
+
+Two items of a `for` with the same `key` (here a `Status` whose key list had `Esc` twice, once from the panel and once from
+the common keys) turned the whole list into one `Error` node. `kachel inspect tree --json` gives the reason (E0508, "two items
+of a `for` in an element have the same key"), but the run prints nothing to stderr and `logs` is empty. A headless test that
+only reads the text of the screen sees a missing panel content with no message. The compile check does not see it either,
+since the keys are computed at run time.
+
+    -- as it is
+    (run prints nothing; tree: Error [..] props {code: "E0508", message: "two items of a `for` ..."})
+    -- as it should be
+    warning[E0508]: two items of a `for` in Dup have the same key "a" (at main.kl:5); the element is shown as an error
+
+## 31. A program cannot move the focus to a field that already exists
+Kind: missing · Weight: medium · Ticket: #361 · Issue: none
+
+The panels keep their own focus in a state, so that the arrows move it over their items. A panel with a search has to put
+the focus into a field that is already on the screen (a field that stays while its list filters). The guides give
+`autofocus = true` for a field that appears new, and Tab for the others, but no call sets the focus of a node. The gallery's
+search works only because `/` creates the field, so the field is new when it appears.
+
+    -- as it is
+    if searching then TextField { ... autofocus = true, ... } end   -- works: the field is new
+    -- as it should be
+    a focus call for a node id, or an `autofocus` that follows a state change of a field that stays (the guide says so)
+
+## 32. A `Box` does not centre a child on its cross axis, so a text on a line of one pixel hangs below it
+Kind: docs · Weight: low · Ticket: #361 · Issue: none
+
+`kachel doc guide styles` says `align` places the children on the cross axis and a `Box` starts with `align = Start`, and
+gives `Center` as a value, but not that a `Box` stacks its children so that `align` and `justify` do not centre them
+vertically in a box of a fixed height. The text of a title on a one-pixel gap was drawn from the top of the box and hung
+7 px below its line. A `Row` with `align = Center` centres it.
+
+    -- as it is
+    Box { height = 1px, align = Center, justify = Center, Text { text = "control" } }   -- text starts at the top edge
+    -- as it should be
+    Row { height = 1px, align = Center, Text { text = "control" } }                     -- text centred on the line
+
+## 33. A call of `if` with `elif` is "undefined name", with no hint that the language has no `elif`
+Kind: awkward · Weight: low · Ticket: #361 · Issue: none
+
+The language guide has `if ... then ... else ... end` with no `elif`. Writing one gives `error[E0201]: undefined name `elif``
+at the word, with no hint that the form is nested `if`.
+
+    -- as it is
+    error[E0201]: undefined name `elif`  (label: not defined in this scope)
+    -- as it should be
+    error[E0201]: `elif` is not a keyword of Kachel; write a nested `if ... else if ... end end`
+
+## 34. A variant of an enum from another package is "not a variant of any enum in scope", with no hint to qualify it
+Kind: awkward · Weight: low · Ticket: #361 · Issue: none
+
+An enum `Cmd` of the package `parts` is used in `panels` as `Prev` and gives E0201 ("not a variant of any enum in scope"). The
+name has to be written `parts.Prev`. The guide says a bare variant name must be unique in its package (E0213) but not how a
+variant of another package is named.
+
+    -- as it is
+    error[E0201]: undefined name `Prev`  (label: not a variant of any enum in scope)
+    -- as it should be
+    error[E0201]: undefined name `Prev`; the variant of `parts.Cmd` is written `parts.Prev`
+
+## 35. A panel in a window is not a surface: it is skipped with W0014, and a demo of a floating surface needs a bar
+Kind: docs · Weight: medium · Ticket: #361 · Issue: none
+
+`kachel doc guide surfaces` says a panel in a window is not shown (W0014), and that is what happened: the gallery's floating
+dialog, a panel inside its window, never became a surface. The gallery had to put the dialog on a bar of one line on each
+output. The warning text says that a panel needs an output, which is
+true, but a reader of the window example does not learn that the way to show a floating surface from a window is a bar.
+
+    -- as it is
+    warning[W0014]: panel `0/0/0/0/0/21[0]0/0` is skipped: a panel needs an output, and `shell.window` belongs to none
+    -- as it should be
+    the same warning, and the window guide says: a floating surface of a window is shown from a bar on an output (the bar of one line)
+
+## 36. Without niri a call has no monitor that has the focus; the program must keep its own list of outputs
+Kind: missing · Weight: low · Ticket: #361 · Issue: none
+
+`kachel call panels toggle control` has to open the panel on "the focused monitor". With niri it is the monitor of the
+focused workspace. Without niri (and in the headless runs of the tests) `niri.workspaces` is empty, so the program keeps its
+own list of the monitors that `shell.each_output` reported, and uses the first. The guides give no call for the monitors of
+a shell without niri, nor a way to ask which output the calling shell is on.
+
+    -- as it is
+    (no monitor has the focus) for `kachel call` without niri
+    -- as it should be
+    a source of the outputs of `shell.each_output` (the names it reported), and the guide of `calls` names the monitor a call
+    should use without niri

@@ -1,9 +1,13 @@
 --- The gallery: every component in its states, in one window. It is how the parts are looked at. Run it with
---- `kachel run gallery`. Its `parts`, `theme` and `fonts` are symbolic links to the folders of the shell: a program in a
+--- `kachel run gallery`; its floating dialog stands on a bar of one line. Its `parts`, `theme` and `fonts` are symbolic links to the folders of the shell: a program in a
 --- subfolder reads the packages and the fonts of its root only (FINDINGS.md, 8 and 9).
 
 import "kachel/shell"
+import "theme"
 
 pub fn main()
   shell.window(Gallery {})
+  shell.each_output(fn(o)
+    shell.bar({output = o.name, anchor = Top, height = theme.sizes.frame_line}, Overlay { output = o.name })
+  end)
 end

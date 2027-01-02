@@ -191,3 +191,13 @@ finish_now() {
   echo "  files: $TMP"
   exit 1
 }
+
+# stage_of OUTPUT: the name of the panel surface (the stage) of OUTPUT, as `panel-N`.
+stage_of() {
+  insp --json find id="stage-$1" | grep -oE '"surface":"panel-[0-9]+"' | head -1 | grep -oE 'panel-[0-9]+'
+}
+
+# frames_of SURFACE: the number of frames the surface has presented, as the tree reports them.
+frames_of() {
+  insp --json tree surface="$1" | grep -oE '"frames":[0-9]+' | head -1 | grep -oE '[0-9]+'
+}

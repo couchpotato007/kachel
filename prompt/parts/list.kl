@@ -60,16 +60,20 @@ end
 --- The list of `items`, each a record `{id, name, note}`, with the row `chosen` (an index, -1 for none) marked by the
 --- cursor. `on_choose(i)` is called with the index of the row that a click or an arrow key picks.
 --- `id` names the list for `find`; its cursor gets `{id}-cursor`, and each row `{id}-{i}`.
---- `items` is a list of records `{id, name, note}`; `chosen` is the index of the chosen row, -1 for none.
-pub component List({id, items, chosen, on_choose})
+--- `items` is a list of records `{id, name, note}`; `chosen` is the index of the chosen row, -1 for none. `current` draws
+--- the ring of the focus on the cursor when the caller keeps the focus itself (a panel does). `managed` leaves the keys to the
+--- caller: the list passes them on.
+pub component List({id, items, chosen, on_choose, current = false, managed = false})
   Box {
     id = id,
     focusable = true,
     width = theme.sizes.list_width,
     on_key = fn(k)
-      match next_choice(k.name, chosen, len(items))
-        Some(i) => pick(i, on_choose)
-        None => false
+      if managed then false else
+        match next_choice(k.name, chosen, len(items))
+          Some(i) => pick(i, on_choose)
+          None => false
+        end
       end
     end,
     Box {
@@ -80,7 +84,11 @@ pub component List({id, items, chosen, on_choose})
       radius = theme.sizes.row_radius,
       translate_y = px(float(theme.sizes.row) * float(chosen) + float(theme.sizes.cursor_inset)) ~ theme.motions.cursor,
       opacity = if chosen < 0 then 0.0 else 1.0 end ~ theme.motions.colour,
-      paint = [Fill(theme.colors.raised)] ~ theme.motions.colour,
+      paint = (if current then
+        [Fill(theme.colors.raised), Border(theme.sizes.focus_line, theme.colors.accent)]
+      else
+        [Fill(theme.colors.raised)]
+      end) ~ theme.motions.colour,
     },
     Column {
       width = theme.sizes.list_width,

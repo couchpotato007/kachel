@@ -1,16 +1,24 @@
---- The shell: one bar per monitor, and the calls that move the workspaces (`kachel call workspaces focus 3`,
---- `kachel call workspaces next`, `kachel call workspaces previous`).
+--- The shell: one bar per monitor, with its panels, and the calls that move the workspaces (`kachel call workspaces focus 3`,
+--- `kachel call workspaces next`, `kachel call workspaces previous`) and open and close the panels (`kachel call panels
+--- toggle control`, `kachel call panels close`).
 
 import "bar"
 import "kachel/calls"
 import "kachel/shell"
+import "panels"
+import "std/math"
 import "theme"
 
 pub fn main()
   shell.each_output(fn(o)
-    shell.bar({output = o.name, anchor = Top, height = theme.sizes.bar_height}, bar.Bar { output = o.name })
+    panels.register(o.name)
+    shell.bar({output = o.name, anchor = Top, height = theme.sizes.bar_height}, bar.Bar {
+      output = o.name, width = px(float(o.width)), height = px(float(o.height)),
+    })
   end)
   calls.offer("workspaces", "focus", bar.focus)
   calls.offer("workspaces", "next", bar.next)
   calls.offer("workspaces", "previous", bar.previous)
+  calls.offer("panels", "toggle", panels.toggle_focused)
+  calls.offer("panels", "close", panels.close)
 end

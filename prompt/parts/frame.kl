@@ -5,6 +5,24 @@
 
 import "theme"
 
+--- The title of a frame: its text stands in a gap of the frame's edge line, at the top left or the bottom left. The gap is
+--- the line's own height, painted in the ground, so the line is left out behind the text and nothing is painted outside
+--- the frame. The text is centred on the line. `title` is the text, and `edge` is `Top` or `Bottom`.
+pub component Title({title, edge = Top})
+  Row {
+    place = if edge == Top then TopLeft else BottomLeft end,
+    x = theme.sizes.title_inset,
+    y = if edge == Top then -theme.sizes.frame_pad else theme.sizes.frame_pad end,
+    height = theme.sizes.frame_line,
+    align = Center,
+    padding_x = theme.sizes.title_pad,
+    paint = [Fill(theme.colors.ground)] ~ theme.motions.colour,
+    Text {
+      text = title, color = theme.colors.accent, size = theme.sizes.title_size, weight = theme.title_weight,
+    },
+  }
+end
+
 --- `title` is the text in the gap of the line, `edge` is `Top` or `Bottom` (where the title stands), and `body` is the
 --- content: any element, which the frame pads.
 pub component Frame({title, edge = Top, body})
@@ -17,15 +35,6 @@ pub component Frame({title, edge = Top, body})
       Border(theme.sizes.frame_line, theme.colors.line),
     ] ~ theme.motions.colour,
     body,
-    Box {
-      place = if edge == Top then TopLeft else BottomLeft end,
-      x = theme.sizes.title_inset,
-      y = if edge == Top then -(theme.sizes.frame_pad + theme.sizes.title_lift) else theme.sizes.frame_pad + theme.sizes.title_lift end,
-      padding_x = theme.sizes.title_pad,
-      paint = [Fill(theme.colors.ground)] ~ theme.motions.colour,
-      Text {
-        text = title, color = theme.colors.accent, size = theme.sizes.title_size, weight = theme.title_weight,
-      },
-    },
+    Title { title = title, edge = edge },
   }
 end
