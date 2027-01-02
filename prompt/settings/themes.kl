@@ -6,6 +6,7 @@ import "std/array"
 import "std/option"
 import "std/str"
 import "parts"
+import "programs"
 import "theme"
 import "themes"
 
@@ -36,14 +37,7 @@ pub derived themes_page: Page = {
         reset = fn() store_result(themes.take_accent()) end, press = fn() end,
       },
     ])},
-    {title = "files", settings = [
-      {
-        id = "theme.files", label = "for other programs", words = "palette file niri include colours json",
-        note = "", inside = false, changed = false,
-        controls = [Press({words = if more_files then "close" else "open" end, run = fn() more_files = not more_files end})],
-        reset = fn() more_files = false end, press = fn() more_files = not more_files end,
-      },
-    ]},
+    {title = "files", settings = files_rows()},
   ],
   below = fn() Box { margin_left = parts.label_inset(), Below {} } end,
 }
@@ -62,6 +56,56 @@ fn family_row(p: (int, string)): Setting
     reset = fn() family_set(themes.choice_default.name) end,
     press = fn() family_set(name) end,
   }
+end
+
+--- The row that opens the files of the palette and of the programs; while it is open, a row for each program under it.
+fn files_rows(): [Setting]
+  let opener: Setting = {
+    id = "theme.files", label = "for other programs", words = "palette file niri include colours json terminal",
+    note = "", inside = false, changed = false,
+    controls = [Press({words = if more_files then "close" else "open" end, run = fn() more_files = not more_files end})],
+    reset = fn() more_files = false end, press = fn() more_files = not more_files end,
+  }
+  if more_files then array.concat([opener], array.map(programs.names, fn(n) program_row(n) end)) else [opener] end
+end
+
+--- A program under the files: its switch, and a copy of its line when it is on (the line is shown under the page). Its note says that
+--- its file stays when it is off; its problem is shown under the page. The light or dark mode is `gsettings`, which has no file and no copy.
+fn program_row(name: string): Setting
+  let on = programs.is_on(name)
+  let copy = if on and name != "gsettings" then [Press({words = "copy", run = fn() programs.copy(name, programs.line_of(name)) end})] else [] end
+  {
+    id = "theme.program.{name}", label = program_label(name), words = program_words(name),
+    note = program_note(name, on), inside = true, changed = on != programs.default_on(name),
+    controls = array.concat([Switch({on = on, set = fn(b: bool) set_program(name, b) end})], copy),
+    reset = fn() set_program(name, programs.default_on(name)) end,
+    press = fn() set_program(name, not on) end,
+  }
+end
+
+--- The name of a program in words, as its row shows it.
+fn program_label(name: string): string
+  if name == "gsettings" then "light or dark" else name end
+end
+
+--- The words that find a program's row, besides its name.
+fn program_words(name: string): string
+  match name
+    "niri" => "colours window borders focus ring include"
+    "gsettings" => "dark light mode colour scheme gnome"
+    "gtk" => "theme colours libadwaita css"
+    _ => "terminal colours include"
+  end
+end
+
+--- The note of a program's row: that its file stays when it is off (the light or dark mode has no file).
+fn program_note(name: string, on: bool): string
+  if on or name == "gsettings" then "" else "the file stays" end
+end
+
+--- Turns a program's switch; a refusal of the store keeps the value in use.
+fn set_program(name: string, on: bool)
+  store_result(programs.set(name, on))
 end
 
 --- The name of a family in words: the family from the wallpaper is called so.
@@ -133,20 +177,39 @@ component ThemeFiles()
         max_width = theme.sizes.settings_pane,
       }
     end,
-    Text { id = "theme-niri", text = "niri: add this line to the configuration", color = theme.colors.text, weight = theme.title_weight },
+    for (name, text) in programs.problem_list() key name do
+      parts.Reason { id = "theme-problem-{name}", text = text, width = theme.sizes.settings_pane },
+    end,
+    for name in programs.files_on() key name do
+      ProgramLine { name = name },
+    end,
+  }
+end
+
+--- The line that includes the colour file of a program that is on, and where it goes: the line is broken into runs, so it is read whole.
+component ProgramLine({name})
+  Column {
+    gap = theme.sizes.frame_gap,
+    align = Stretch,
+    Text { text = "{program_label(name)}: add this line to its configuration", color = theme.colors.text, weight = theme.title_weight },
     Row {
-      id = "theme-niri-line", wrap = true, align = Start, max_width = theme.sizes.settings_pane,
-      for (i, piece) in array.enumerate(niri_pieces(themes.niri_line)) key i do
+      id = line_id(name), wrap = true, align = Start, max_width = theme.sizes.settings_pane,
+      for (i, piece) in array.enumerate(line_pieces(programs.line_of(name))) key i do
         Text { text = piece, color = theme.colors.dim },
       end,
     },
-    if themes.niri_problem != "" then
-      Text {
-        id = "theme-niri-problem", text = themes.niri_problem, color = theme.colors.dim, size = theme.sizes.note_size,
-        max_width = theme.sizes.settings_pane,
-      }
-    end,
+    Row {
+      wrap = true, align = Start, max_width = theme.sizes.settings_pane,
+      for (i, piece) in array.enumerate(line_pieces("in {programs.where_of(name)}")) key i do
+        Text { text = piece, color = theme.colors.dim, size = theme.sizes.note_size },
+      end,
+    },
   }
+end
+
+--- The node id of a program's line: the one of niri keeps the id of its test.
+fn line_id(name: string): string
+  if name == "niri" then "theme-niri-line" else "theme-{name}-line" end
 end
 
 --- The palette field: the path is set, and an empty path takes the palette file away. A refusal of the store stays on the
@@ -155,9 +218,9 @@ fn palette_submitted(path: string)
   store_result(themes.set_palette(path))
 end
 
---- The line of the configuration in runs of 24 characters: the row breaks it between the runs, so it is read whole even where a
+--- The line of a configuration in runs of 24 characters: the row breaks it between the runs, so it is read whole even where a
 --- folder's name is wider than the column, and a run is never wider than the column.
-fn niri_pieces(line: string): [string]
+fn line_pieces(line: string): [string]
   let cs = str.chars(line)
   var out: [string] = []
   var k = 0
@@ -170,7 +233,7 @@ end
 
 test "the line of the configuration is broken into runs of 24 characters, which join to the whole line"
   let line = "include \"/a/folder-with-a-name-that-has-no-space-in-it-at-all/colors.kdl\""
-  let pieces = niri_pieces(line)
+  let pieces = line_pieces(line)
   assert(len(pieces) > 1)
   assert(array.all(pieces, fn(p) len(str.chars(p)) <= 24 end))
   assert(str.join(pieces, "") == line)

@@ -21,6 +21,7 @@ import "idle"
 import "look"
 import "notifications"
 import "parts"
+import "programs"
 import "theme"
 import "themes"
 import "wallpaper"
@@ -195,6 +196,7 @@ pub fn follow()
   store.start(below_plan)
   clock.start()
   themes.follow()
+  programs.follow()
   theme.use_look(look.make(look_now, themes.colors))
   theme.use_decoration(look_now.glow, look_now.crt, look_now.drawn, look_now.motion)
   shell.on_change(fn() look_now end, fn(s)

@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# A stand-in for gsettings, put first on the PATH of a test: it logs its arguments to $STAND_GSETTINGS_LOG and never runs the
+# real gsettings. STAND_GSETTINGS_MODE=fail exits 1 with a reason on stderr, as gsettings does when its schema is missing.
+echo "$*" >> "${STAND_GSETTINGS_LOG:?}"
+if [ "${STAND_GSETTINGS_MODE:-ok}" = fail ]; then
+  echo "No schema named org.gnome.desktop.interface" >&2
+  exit 1
+fi

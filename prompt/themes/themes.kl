@@ -1,5 +1,5 @@
 --- The themes of the shell: the choice of the user (a family, light or dark, an accent slot, a palette file), the colors that it
---- makes, and the color file for niri. The choice is kept in its own file of the user, `themes/settings.json`, through
+--- makes. The colour files of the programs (niri too) are in `programs/`. The choice is kept in its own file of the user, `themes/settings.json`, through
 --- `kachel/settings`. A palette file is followed while the shell runs: a broken or missing one is told with its reason, and
 --- the last good colors stay. This file has the state and the calls; the table and the colour function are in `theme/`
 --- (`palettes.kl`, `colors.kl`), and the page is `settings/themes.kl`.
@@ -64,11 +64,6 @@ derived watched: Result[string, string] = if palette_path == "" then Ok("") else
 pub state palette_good: Option[theme.Palette] = None
 
 pub state palette_problem = ""
-
---- The last color file that was written for niri, and the reason why it could not be written (`""` when it could).
-state niri_written = ""
-
-pub state niri_problem = ""
 
 --- Reads the palette file when its text changes: a good one is kept, a broken one is told and the last good one stays.
 fn took(r: Result[string, string])
@@ -231,44 +226,8 @@ end
 --- The colors of the shell now: the one function of `colors.kl`, on the palette in use.
 pub derived colors: theme.Colors = theme.colors_of(in_theme.palette.background, in_theme.palette.foreground, accent_color(), in_theme.tints)
 
---- The color file for niri: the accent for the focus ring and the border when they are active, and the line for them when
---- they are not. niri reads it through an `include` line of its own configuration, which the page shows.
-fn niri_kdl(c: theme.Colors): string
-  "// written by the prompt shell: the colors of the window borders\n"
-    .. "layout \{\n"
-    .. "    focus-ring \{\n        active-color \"{c.accent}\"\n        inactive-color \"{c.line}\"\n    }\n"
-    .. "    border \{\n        active-color \"{c.accent}\"\n        inactive-color \"{c.line}\"\n    }\n"
-    .. "}\n"
-end
-
---- Where the color file is written: in the state directory of the shell.
-pub let niri_path = "{fs.state_dir()}/prompt/niri-colors.kdl"
-
---- Writes the color file for niri when its text changes from the last one written.
-fn write_niri(text: string)
-  if text != niri_written then
-    fs.write(niri_path, text, fn(r) written(text, r) end)
-  end
-end
-
-fn written(text: string, r: Result[(), string])
-  match r
-    Ok(_) => do
-      niri_written = text
-      niri_problem = ""
-    end
-    Err(why) => do niri_problem = "not written: {why}" end
-  end
-end
-
---- The colors file for niri in the text that the colors give.
-pub derived niri_text: string = niri_kdl(colors)
-
---- The line for the niri configuration that includes the color file.
-pub derived niri_line: string = "include \"{niri_path}\""
-
---- Starts the themes: reads the choice, reads the palette file, and writes the color file for niri. It follows the palette
---- file and the colors from now on. Called by `settings.follow`, before the look is made.
+--- Starts the themes: reads the choice and the palette file. It follows the palette file and the colors from now on. Called by
+--- `settings.follow`, before the look is made.
 pub fn follow()
   store.start(plan)
   match fs.read(module_palette_path)
@@ -276,9 +235,7 @@ pub fn follow()
     Err(_) => do module_palette = "" end
   end
   took(watched)
-  write_niri(niri_text)
   shell.on_change(fn() watched end, fn(r) took(r) end)
-  shell.on_change(fn() niri_text end, fn(t) write_niri(t) end)
 end
 
 --- Sets the family of the theme, and leaves the palette file: a theme is chosen from the table.

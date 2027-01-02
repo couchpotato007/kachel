@@ -1,0 +1,265 @@
+--- The colour files of the programs, as text: the colours of each file, the line that includes it in the configuration of its
+--- program, and where that configuration is. Pure: the palette and the colours come in as values; `programs.kl` writes the files.
+
+import "std/array"
+import "std/str"
+import "theme"
+
+--- The programs of the page, in its order. gsettings is not a file: it sets the light or dark mode of the programs.
+pub let names = ["niri", "foot", "kitty", "ghostty", "alacritty", "gtk", "gsettings"]
+
+--- The file that a program reads its colours from, in the state directory of the shell; "" for gsettings.
+pub fn file_name(name: string): string
+  match name
+    "niri" => "niri-colors.kdl"
+    "foot" => "foot-colors.ini"
+    "kitty" => "kitty-colors.conf"
+    "ghostty" => "ghostty-colors"
+    "alacritty" => "alacritty-colors.toml"
+    "gtk" => "gtk-colors.css"
+    _ => ""
+  end
+end
+
+--- A colour as foot takes it in its section: `rrggbb`, without the hash.
+fn bare(c: Color): string
+  str.replace("{c}", "#", "")
+end
+
+--- The colours of foot, in the `[colors]` section of its configuration: the ground, the text, the cursor and the selection, then
+--- the 16 colours (`regular` are 0 to 7, `bright` 8 to 15).
+pub fn foot_text(p: theme.Palette, c: theme.Colors): string
+  let slots = array.map(array.enumerate(theme.slots(p)), fn(q)
+    let (i, col) = q
+    if i < 8 then "regular{i}={bare(col)}" else "bright{i - 8}={bare(col)}" end
+  end)
+  str.join(array.concat([
+    "[colors]",
+    "background={bare(p.background)}",
+    "foreground={bare(p.foreground)}",
+    "cursor={bare(p.background)} {bare(c.accent)}",
+    "selection-foreground={bare(p.background)}",
+    "selection-background={bare(c.accent)}",
+  ], slots), "\n") .. "\n"
+end
+
+--- The colours of kitty: its names, and `color0` to `color15`.
+pub fn kitty_text(p: theme.Palette, c: theme.Colors): string
+  let slots = array.map(array.enumerate(theme.slots(p)), fn(q)
+    let (i, col) = q
+    "color{i} {col}"
+  end)
+  str.join(array.concat([
+    "background {p.background}",
+    "foreground {p.foreground}",
+    "cursor {c.accent}",
+    "cursor_text_color {p.background}",
+    "selection_background {c.accent}",
+    "selection_foreground {p.background}",
+  ], slots), "\n") .. "\n"
+end
+
+--- The colours of ghostty: its keys, and `palette = number=colour` for the 16 colours.
+pub fn ghostty_text(p: theme.Palette, c: theme.Colors): string
+  let slots = array.map(array.enumerate(theme.slots(p)), fn(q)
+    let (i, col) = q
+    "palette = {i}={col}"
+  end)
+  str.join(array.concat([
+    "background = {p.background}",
+    "foreground = {p.foreground}",
+    "cursor-color = {c.accent}",
+    "cursor-text = {p.background}",
+    "selection-background = {c.accent}",
+    "selection-foreground = {p.background}",
+  ], slots), "\n") .. "\n"
+end
+
+--- The names of the 16 colours of alacritty in their two tables: the normal ones, and the bright ones.
+let colour_names = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"]
+
+fn named_rows(cols: [Color]): [string]
+  array.map(array.enumerate(colour_names), fn(q)
+    let (i, n) = q
+    "{n} = \"{cols[i]}\""
+  end)
+end
+
+--- The colours of alacritty: its tables, with the ground, the text, the cursor and the selection, and the 16 colours.
+pub fn alacritty_text(p: theme.Palette, c: theme.Colors): string
+  let slots = theme.slots(p)
+  let head = [
+    "[colors.primary]", "background = \"{p.background}\"", "foreground = \"{p.foreground}\"", "",
+    "[colors.cursor]", "text = \"{p.background}\"", "cursor = \"{c.accent}\"", "",
+    "[colors.selection]", "text = \"{p.background}\"", "background = \"{c.accent}\"", "",
+  ]
+  let normal = array.concat(["[colors.normal]"], named_rows(array.take(slots, 8)))
+  let bright = array.concat(["[colors.bright]"], named_rows(array.drop(slots, 8)))
+  str.join(array.concat(array.concat(head, normal), array.concat([""], bright)), "\n") .. "\n"
+end
+
+--- The named colours that GTK 3 and libadwaita (GTK 4) read from a user's `gtk.css`, as `@define-color` lines.
+pub fn gtk_text(c: theme.Colors): string
+  let rows = [
+    ("theme_bg_color", c.ground), ("theme_fg_color", c.text), ("theme_base_color", c.ground), ("theme_text_color", c.text),
+    ("theme_selected_bg_color", c.accent), ("theme_selected_fg_color", c.ground), ("insensitive_fg_color", c.dim),
+    ("window_bg_color", c.ground), ("window_fg_color", c.text), ("view_bg_color", c.ground), ("view_fg_color", c.text),
+    ("headerbar_bg_color", c.raised), ("headerbar_fg_color", c.text), ("card_bg_color", c.raised), ("card_fg_color", c.text),
+    ("popover_bg_color", c.raised), ("popover_fg_color", c.text), ("sidebar_bg_color", c.raised), ("sidebar_fg_color", c.text),
+    ("accent_color", c.accent), ("accent_bg_color", c.accent), ("accent_fg_color", c.ground),
+    ("destructive_color", c.warn), ("destructive_bg_color", c.warn), ("destructive_fg_color", c.ground),
+  ]
+  str.join(array.map(rows, fn(r)
+    let (n, col) = r
+    "@define-color {n} {col};"
+  end), "\n") .. "\n"
+end
+
+--- The colours of niri: the accent for the focus ring and the border when they are active, and the line for them when they are
+--- not. niri reads the file through an `include` line of its own configuration.
+pub fn niri_text(c: theme.Colors): string
+  "// written by the prompt shell: the colors of the window borders\n"
+    .. "layout \{\n"
+    .. "    focus-ring \{\n        active-color \"{c.accent}\"\n        inactive-color \"{c.line}\"\n    }\n"
+    .. "    border \{\n        active-color \"{c.accent}\"\n        inactive-color \"{c.line}\"\n    }\n"
+    .. "}\n"
+end
+
+--- A path as the GTK URL takes it: a space is `%20`.
+fn file_url(path: string): string
+  str.replace(path, " ", "%20")
+end
+
+--- The line that includes the colour file `path` in the configuration of the program `name`, in the form that program reads.
+pub fn include_line(name: string, path: string): string
+  match name
+    "niri" => "include \"{path}\""
+    "foot" => "include={path}"
+    "kitty" => "include {path}"
+    "ghostty" => "config-file = {path}"
+    "alacritty" => "general.import = [\"{path}\"]"
+    "gtk" => "@import url(\"file://{file_url(path)}\");"
+    _ => ""
+  end
+end
+
+--- Where the configuration of the program `name` is, in the configuration directory `cfg`; GTK reads two files.
+pub fn where_text(name: string, cfg: string): string
+  match name
+    "niri" => "{cfg}/niri/config.kdl"
+    "foot" => "{cfg}/foot/foot.ini"
+    "kitty" => "{cfg}/kitty/kitty.conf"
+    "ghostty" => "{cfg}/ghostty/config"
+    "alacritty" => "{cfg}/alacritty/alacritty.toml"
+    "gtk" => "{cfg}/gtk-3.0/gtk.css and {cfg}/gtk-4.0/gtk.css"
+    _ => ""
+  end
+end
+
+--- The command that sets the light or dark mode for the programs that read the colour scheme of gsettings.
+pub fn scheme_argv(dark: bool): [string]
+  ["gsettings", "set", "org.gnome.desktop.interface", "color-scheme", if dark then "prefer-dark" else "prefer-light" end]
+end
+
+test "the colours of foot are its [colors] section, with the ground, the text, the cursor and the 16 colours"
+  let p = soft().palette
+  let c = soft_colors()
+  let rows = str.lines(foot_text(p, c))
+  assert(array.contains(rows, "[colors]"))
+  assert(array.contains(rows, "background={bare(p.background)}"))
+  assert(array.contains(rows, "foreground={bare(p.foreground)}"))
+  assert(array.contains(rows, "cursor={bare(p.background)} {bare(c.accent)}"))
+  assert(array.contains(rows, "selection-background={bare(c.accent)}"))
+  assert(array.contains(rows, "regular1={bare(p.color1)}"))
+  assert(array.contains(rows, "regular7={bare(p.color7)}"))
+  assert(array.contains(rows, "bright1={bare(p.color9)}"))
+  assert(array.contains(rows, "bright7={bare(p.color15)}"))
+end
+
+test "the colours of kitty are its own names, with the 16 colours as color0 to color15"
+  let p = soft().palette
+  let c = soft_colors()
+  let rows = str.lines(kitty_text(p, c))
+  assert(array.contains(rows, "background {p.background}"))
+  assert(array.contains(rows, "cursor {c.accent}"))
+  assert(array.contains(rows, "color1 {p.color1}"))
+  assert(array.contains(rows, "color15 {p.color15}"))
+end
+
+test "the colours of ghostty are keys with a hash, and its palette is number = colour"
+  let p = soft().palette
+  let c = soft_colors()
+  let rows = str.lines(ghostty_text(p, c))
+  assert(array.contains(rows, "background = {p.background}"))
+  assert(array.contains(rows, "cursor-color = {c.accent}"))
+  assert(array.contains(rows, "palette = 1={p.color1}"))
+  assert(array.contains(rows, "palette = 9={p.color9}"))
+end
+
+test "the colours of alacritty are tables, with the normal and the bright colours by name"
+  let p = soft().palette
+  let c = soft_colors()
+  let rows = str.lines(alacritty_text(p, c))
+  assert(array.contains(rows, "[colors.primary]"))
+  assert(array.contains(rows, "background = \"{p.background}\""))
+  assert(array.contains(rows, "[colors.normal]"))
+  assert(array.contains(rows, "red = \"{p.color1}\""))
+  assert(array.contains(rows, "[colors.bright]"))
+  assert(array.contains(rows, "white = \"{p.color15}\""))
+end
+
+test "the named colours of GTK are the ones of libadwaita and of GTK 3, as @define-color lines"
+  let c = soft_colors()
+  let rows = str.lines(gtk_text(c))
+  assert(array.contains(rows, "@define-color window_bg_color {c.ground};"))
+  assert(array.contains(rows, "@define-color theme_selected_bg_color {c.accent};"))
+  assert(array.contains(rows, "@define-color accent_color {c.accent};"))
+end
+
+test "the line that includes a file is the one the program reads, and a GTK path has its spaces encoded"
+  assert(include_line("foot", "/a/b/foot.ini") == "include=/a/b/foot.ini")
+  assert(include_line("kitty", "/a/b/kitty.conf") == "include /a/b/kitty.conf")
+  assert(include_line("ghostty", "/a/b/ghostty") == "config-file = /a/b/ghostty")
+  assert(include_line("alacritty", "/a/b/a.toml") == "general.import = [\"/a/b/a.toml\"]")
+  assert(include_line("gtk", "/a/my dir/gtk.css") == "@import url(\"file:///a/my%20dir/gtk.css\");")
+  assert(include_line("niri", "/a/b/n.kdl") == "include \"/a/b/n.kdl\"")
+end
+
+test "each program has its own file name, and gsettings has none"
+  assert(file_name("foot") == "foot-colors.ini")
+  assert(file_name("kitty") == "kitty-colors.conf")
+  assert(file_name("ghostty") == "ghostty-colors")
+  assert(file_name("alacritty") == "alacritty-colors.toml")
+  assert(file_name("gtk") == "gtk-colors.css")
+  assert(file_name("niri") == "niri-colors.kdl")
+  assert(file_name("gsettings") == "")
+end
+
+test "the configuration of each program is named where the user keeps it"
+  assert(where_text("foot", "/c") == "/c/foot/foot.ini")
+  assert(where_text("ghostty", "/c") == "/c/ghostty/config")
+  assert(where_text("gtk", "/c") == "/c/gtk-3.0/gtk.css and /c/gtk-4.0/gtk.css")
+end
+
+test "gsettings sets the colour scheme to dark or light"
+  assert(scheme_argv(true) == ["gsettings", "set", "org.gnome.desktop.interface", "color-scheme", "prefer-dark"])
+  assert(scheme_argv(false) == ["gsettings", "set", "org.gnome.desktop.interface", "color-scheme", "prefer-light"])
+end
+
+test "the niri colour file keeps its text: the focus ring and the border in the accent"
+  let c = soft_colors()
+  let text = niri_text(c)
+  assert(str.contains(text, "active-color \"{c.accent}\""))
+  assert(str.contains(text, "inactive-color \"{c.line}\""))
+end
+
+--- The soft theme in the dark mode, from the table of `theme/`: the colours of the tests come from there, not from a copy.
+fn soft(): theme.Theme
+  theme.of("soft", true)
+end
+
+--- The colours of the shell on the soft theme: the accent is its accent slot, and the tints are the ones of the table.
+fn soft_colors(): theme.Colors
+  let t = soft()
+  theme.colors_of(t.palette.background, t.palette.foreground, theme.slots(t.palette)[t.accent], t.tints)
+end
