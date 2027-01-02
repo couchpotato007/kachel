@@ -1306,20 +1306,38 @@ impl<'a> Lowerer<'a> {
         Child::Select { select: Box::new(select), branches: bodies }
     }
 
-    /// The region of a call that returns an element (ADR 0108, point 2). The selector gives the values of the compared
-    /// arguments (those that are not elements and not function literals); the branch makes the call with them, and
-    /// evaluates the other arguments in place. With nothing compared, or only literals, the call is one child.
+    /// Whether the callee of an element call is a value that can change (a `state`, a `derived`, a prop, a field of a
+    /// record), and not a function of the program or a function literal.
+    fn is_function_value(&self, callee: &AExpr) -> bool {
+        match self.model.res[callee.id.0 as usize] {
+            Some(Res::Item(g)) => self.global_of[g].is_some(),
+            _ => !matches!(callee.kind, AKind::Lambda { .. }),
+        }
+    }
+
+    /// The region of a call that returns an element (ADR 0108, point 2). The selector gives the function, when it is a
+    /// value, and the values of the compared arguments (those that are not elements and not function literals); the branch
+    /// makes the call with them, and evaluates the other arguments in place. With nothing compared, or only literals, the
+    /// call is one child.
     fn call_region(&mut self, x: &AExpr) -> Child {
         let AKind::Call { callee, args } = &x.kind else { unreachable!("a call region is a call") };
         let span = self.span(&x.span);
         let compared: Vec<usize> = (0..args.len())
             .filter(|&i| !matches!(args[i].kind, AKind::Lambda { .. }) && !has_element(&self.ty(args[i].id)))
             .collect();
-        if compared.iter().all(|&i| is_literal(&args[i])) {
+        let by_value = self.is_function_value(callee);
+        if !by_value && compared.iter().all(|&i| is_literal(&args[i])) {
             return Child::One(Box::new(self.expr(x)));
         }
+        // The compared values in order: the function first, when it is one of them.
+        let first_arg = usize::from(by_value);
+        let count = first_arg + compared.len();
         let select = self.closure(0, span, |lw| {
-            let mut values: Vec<Expr> = compared.iter().map(|&i| lw.expr(&args[i])).collect();
+            let mut values: Vec<Expr> = Vec::with_capacity(count);
+            if by_value {
+                values.push(lw.expr(callee));
+            }
+            values.extend(compared.iter().map(|&i| lw.expr(&args[i])));
             let value = if values.len() == 1 {
                 values.remove(0)
             } else {
@@ -1332,14 +1350,14 @@ impl<'a> Lowerer<'a> {
         });
         let value_ty = selector_value_ty(&select.ty);
         let parts: Vec<Ty> = match &value_ty {
-            Ty::Tuple(ts) if compared.len() > 1 => ts.clone(),
+            Ty::Tuple(ts) if count > 1 => ts.clone(),
             _ => vec![value_ty.clone()],
         };
         let ret = self.ty(x.id);
         let branch = self.closure_of(vec![value_ty.clone()], span, |lw| {
             let read = |k: usize| {
                 let local = Expr { ty: value_ty.clone().into(), span, kind: ExprKind::Local(0) };
-                if compared.len() == 1 {
+                if count == 1 {
                     return local;
                 }
                 Expr {
@@ -1350,11 +1368,11 @@ impl<'a> Lowerer<'a> {
             };
             let call_args: Vec<Expr> = (0..args.len())
                 .map(|i| match compared.iter().position(|&c| c == i) {
-                    Some(k) => read(k),
+                    Some(k) => read(first_arg + k),
                     None => lw.expr(&args[i]),
                 })
                 .collect();
-            let callee = lw.expr(callee);
+            let callee = if by_value { read(0) } else { lw.expr(callee) };
             let call = Expr {
                 ty: ret.clone().into(),
                 span,

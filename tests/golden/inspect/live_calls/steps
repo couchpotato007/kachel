@@ -3,6 +3,8 @@ start: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
 tally_click: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#tally
 pad_click: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#pad_count
 clicks_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=#count_fn
+# Each click on `press` computes `chosen` again, with the same functions.
 press_click: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#press
 inspect --socket {socket} click surface=bar-HEADLESS-1 node=#press
 picks_tree: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
