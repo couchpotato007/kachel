@@ -14,8 +14,8 @@ pub type Clock = {seconds: bool, hours: string, date: string}
 --- ISO one. The long one is the date of the lock screen from the start.
 pub let dates: [string] = ["long", "dotted", "iso"]
 
---- The names of the date formats on the page, as they look for the 2nd of January 2027 (the long one has the weekday too).
-pub let date_names: [string] = ["02 january", "02.01.2027", "2027-01-02"]
+--- The names of the date formats on the page, as they look for the 2nd of January 2027.
+pub let date_names: [string] = ["saturday 02 january", "02.01.2027", "2027-01-02"]
 
 --- The keys and the names of the hours on the page.
 pub let hours: [string] = ["24h", "12h"]

@@ -83,20 +83,20 @@ pkey Return
 expect_eq "Enter chooses the one that the filter leaves, and closes the list" "$(popup)" ""
 expect_text "the monitors show that one" "$W" "DP-8"
 
-# Home and End: on the nine monitors, End moves the cursor to the last entry and Home back to the first (all monitors).
+# Home and End belong to the text of the filter while it has the keys; after Tab they are the list's: End moves the cursor to the last entry and Home back to the first (all monitors).
 stop_shell
 start_shell "$ROOT" --fake niri="$FAKES/niri-nine.json" --fake time="$FAKES/clock.json"
 settings_call settings open wallpaper >/dev/null 2>&1; insp wait >/dev/null
 W=$(settings_window)
 key Return; key Down; key Return
 P=$(popup)
-insp key surface="$P" key=End >/dev/null; insp wait >/dev/null
+insp key surface="$P" key=Tab >/dev/null; insp key surface="$P" key=End >/dev/null; insp wait >/dev/null
 insp key surface="$P" key=Return >/dev/null; insp wait >/dev/null
 expect_text "End and Enter choose the last monitor" "$W" "DP-9"
 for _ in 1 2 3 4 5; do sleep 0.2; insp wait >/dev/null; done
 key Return; key Down; key Return
 P=$(popup)
-insp key surface="$P" key=End >/dev/null; insp wait >/dev/null
+insp key surface="$P" key=Tab >/dev/null; insp key surface="$P" key=End >/dev/null; insp wait >/dev/null
 insp key surface="$P" key=Home >/dev/null; insp wait >/dev/null
 insp key surface="$P" key=Return >/dev/null; insp wait >/dev/null
 expect_text "Home goes back to the first entry, all monitors" "$W" "all monitors"
