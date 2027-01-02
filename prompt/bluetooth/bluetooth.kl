@@ -177,7 +177,7 @@ pub fn search_toggle()
     Some(a) => if a.searching then
       radio.stop_search(a.id)
     else
-      radio.search(a.id, fn(r) answered(a.id, r) end)
+      radio.search(a.id, fn(r) answered("search", r) end)
     end
     None => ()
   end

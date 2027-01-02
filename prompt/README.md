@@ -12,8 +12,9 @@ niri configuration. You bind the calls in niri yourself (see "niri").
 - **Launcher** (`kachel call launcher toggle`): finds a program by its name.
 
   ![The launcher](guide/launcher.png)
-- **Control panel** (`kachel call panels toggle control`): the keep-awake and do-not-disturb switches, the level of the
-  brightness and the power profile.
+- **Control panel** (`kachel call panels toggle control`): a tile each for Wi-Fi, Bluetooth, flight mode, the night light, keep
+  awake and do not disturb, the levels of the volume and the brightness, the power profile, and the way to the settings. What the
+  computer does not have is left out.
 
   ![The control panel](guide/control.png)
 - **Settings window** (`kachel call settings open look`): the look, the themes and the keys.
@@ -23,9 +24,12 @@ niri configuration. You bind the calls in niri yourself (see "niri").
   opens the session.
 
   ![The lock screen](guide/lock.png)
-- Also there, without a picture here yet: the clipboard (`clipboard toggle`), the session menu (`session toggle`), the media panel
-  (`panels toggle media`), the calendar (`panels toggle calendar`), the tray menus and the question of polkit. The short display
-  for the volume and the brightness shows over the bar.
+- Also there, without a picture here: the panels for the network, Bluetooth, the sound, the media, the notifications, the
+  calendar and the tray (`panels toggle NAME`), the clipboard (`clipboard toggle`), the session menu (`session toggle`), the
+  question of polkit, the wallpaper, and the short display of the volume and the brightness.
+
+A panel has its name in the line of its frame. It hangs on the bar and, at the side of the monitor, merges with the edge; with
+"floating" it has a gap and a frame of its own.
 
 ## Start it without Nix
 
@@ -108,7 +112,7 @@ A running shell answers `kachel call TARGET NAME [ARGS]`. `kachel call --list` l
 
 | Call | What it does |
 |------|--------------|
-| `settings open NAME` | opens the settings window on a page: `look`, `themes` or `about` |
+| `settings open NAME` | opens the settings window on a page: `look`, `bar`, `themes`, `notifications`, `power`, `network`, `bluetooth`, `sound`, `about` or `wallpaper` |
 | `settings toggle` | opens the settings window, or closes it when it is open |
 | `settings close` | closes the settings window |
 | `theme set NAME` | chooses a colour family |
@@ -128,7 +132,7 @@ A running shell answers `kachel call TARGET NAME [ARGS]`. `kachel call --list` l
 | `workspaces focus N` | focuses the workspace N |
 | `workspaces next` | focuses the next workspace |
 | `workspaces previous` | focuses the previous workspace |
-| `panels toggle NAME` | opens the panel NAME, or closes it when it is open: `control`, `calendar` or `media` |
+| `panels toggle NAME` | opens the panel NAME, or closes it when it is open: `control`, `network`, `bluetooth`, `sound`, `media`, `notifications`, `calendar` or `tray` |
 | `panels close` | closes the open panel |
 | `clipboard toggle` | opens the clipboard history, or closes it |
 | `tray focus` | focuses the tray |
@@ -136,6 +140,13 @@ A running shell answers `kachel call TARGET NAME [ARGS]`. `kachel call --list` l
 | `media play-pause` | plays or pauses the player that is shown |
 | `media next` | the next track of the player that is shown |
 | `media previous` | the previous track of the player that is shown |
+| `control toggle NAME` | presses a tile: `wifi`, `bluetooth`, `flight`, `night-light`, `keep-awake` or `do-not-disturb` |
+| `network connect NAME`, `bluetooth connect NAME` | connects to a network that is saved, or to a paired device |
+| `sound output NAME` | chooses the output |
+| `idle awake MODE` | keeps the session awake: `on`, `off` or `toggle` |
+| `notifications dnd MODE` | do not disturb: `on`, `off` or `toggle` |
+| `wallpaper next` | the next picture of the folder |
+| `bar toggle` | shows a bar that hides itself and keeps it, until the next call |
 | `launcher toggle` | opens the launcher, or closes it |
 | `launcher open` | opens the launcher |
 | `launcher close` | closes the launcher |

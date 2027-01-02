@@ -5,11 +5,12 @@ import "kachel/apps"
 import "kachel/icons"
 import "std/array"
 import "std/fuzzy"
+import "parts"
 import "theme"
 
 --- The file of the icon of a program at the size of the row, or "" when the theme has none.
 fn program_icon(name: string): string
-  match icons.find(name, int(float(theme.sizes.icon)), 1.0)
+  match icons.find(name, int(float(theme.sizes.icon)), parts.icon_scale)
     Some(path) => path
     None => ""
   end

@@ -307,7 +307,7 @@ component Cards()
         gap = theme.sizes.key_inner,
         Text { id = "sound-card-{c.id}", text = c.title, color = theme.colors.dim, size = theme.sizes.note_size, max_width = theme.sizes.settings_text },
         Row {
-          gap = theme.sizes.frame_gap,
+          gap = theme.sizes.key_inner, wrap = true, align = Start, max_width = theme.sizes.settings_pane,
           for p in c.profiles key p.index do
             Box {
               id = "sound-profile-{c.id}-{p.index}", padding_x = theme.sizes.pill_pad, height = theme.sizes.pill, radius = theme.sizes.pill_radius,
@@ -316,7 +316,7 @@ component Cards()
               on_click = fn() do
                 press({kind = "profile", id = c.id, at = p.index})
               end end,
-              Text { text = p.title, color = if c.profile == Some(p.index) then theme.solid else theme.colors.text end },
+              Text { text = p.title, color = if c.profile == Some(p.index) then theme.solid else theme.colors.text end, max_width = theme.sizes.settings_text },
             },
           end,
         },

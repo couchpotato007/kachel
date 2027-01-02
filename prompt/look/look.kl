@@ -181,7 +181,7 @@ fn density_of(sz: theme.Sizes, k: float): theme.Sizes
     row = scale(sz.row, k), row_pad = scale(sz.row_pad, k), row_gap = scale(sz.row_gap, k),
     tile_height = around(sz.tile_height, 34px, k), tile_pad = scale(sz.tile_pad, k),
     field_pad = scale(sz.field_pad, k), field_pad_y = scale(sz.field_pad_y, k),
-    key_gap = scale(sz.key_gap, k), key_inner = scale(sz.key_inner, min(k, 1.0)), status_gap = scale(sz.status_gap, min(k, 1.0)),
+    key_gap = scale(sz.key_gap, k), key_inner = scale(sz.key_inner, min(k, 1.0)),
     button_pad_x = scale(sz.button_pad_x, k), button_pad_y = scale(sz.button_pad_y, k), button_gap = scale(sz.button_gap, k),
     section_gap = scale(sz.section_gap, k), panel_margin = scale(sz.panel_margin, k),
     float_gap = scale(sz.float_gap, k), float_edge = scale(sz.float_edge, k), float_from = scale(sz.float_from, k),

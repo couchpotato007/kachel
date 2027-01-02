@@ -252,6 +252,15 @@ settings_start() {
   start_shell "$ROOT" --fake niri="$FAKES/niri-one.json" --fake time="$FAKES/clock.json"
 }
 
+# value_of PACKAGE NAME: the JSON value of one `state` or `derived` of a package; `state.get` itself answers all of them.
+value_of() {
+  insp --json state.get path="$1" | python3 -c '
+import json, sys
+answer = json.load(sys.stdin)
+both = {**answer["derived"], **answer["state"]}
+print(json.dumps(both[sys.argv[1]]))' "$2"
+}
+
 # settings_call ARGS...: `kachel call` with the socket of the test's shell.
 settings_call() { kachel call --socket "$SOCK" "$@"; }
 

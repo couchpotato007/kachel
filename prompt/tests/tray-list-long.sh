@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# The list of the tray with many items: its rows are in a scroll that follows the keyboard cursor, and its line of keys at the
-# foot is whole (the words "Enter" and "Esc close" are inside the panel, not cut at its right edge).
+# The list of the tray with many items: its rows are in a scroll that follows the keyboard cursor.
 source "$(dirname "$0")/lib.sh"
 
 # inside INNER OUTER: whether the box INNER ("x y w h") lies inside the box OUTER, to the half pixel.

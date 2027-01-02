@@ -51,6 +51,22 @@ The user chose the draft `soft` (`drafts/look/soft.kl`, film strips in `drafts/l
 - **The seam:** the bar paints only its ground. One panel as wide as the output, always open right below it and click-through while closed, draws the
   line of the bar and the frame of the panel as one shape. Two surfaces that each draw a part tear while they move.
 
+## Changed in the review of stage 1 (#382, 2027-01-02)
+Decided by the user, who looked at the running shell:
+- **The title stands in the frame line**, over it, on the ground of the panel. Before, it was cut at the top edge.
+- **No line of keys** at the foot of a panel. `?` still shows the keys.
+- **A sign of the bar stays visible while its panel is open.**
+- **A panel at the edge of the screen merges with that edge:** no round corner and no line there. This holds for attached panels; a floating one
+  keeps its gap and its frame.
+
+Proposed by Claude, for review:
+- The control center ends in a row "settings". The window was there before, but only by a call, the launcher or `m`.
+- Toasts are hidden while the panel of the notifications is open, which shows the same texts.
+- The lock screen and the veil of the idle times are solid, whatever transparency the look has.
+- Icons are drawn for the largest scale of the connected outputs, because a component cannot ask for the scale of its own (finding 350).
+- The budgets are measured with `prompt/measure.sh`. First numbers, on a desktop with software rendering: 0.0 % CPU and 88 MiB at rest, 9.8 % and
+  96 MiB while a panel moves. The numbers of the laptop come in #383.
+
 ## Details (proposed by Claude, for review)
 - The agents work in `prompt/`, in a worktree of their own when several work at once, with the packaged binary (`nix build .#kachel`), not with a
   build from the sources. An agent that read a source says so, and what it took from there is a finding.

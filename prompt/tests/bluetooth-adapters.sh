@@ -24,6 +24,9 @@ insp key surface="$W" key=Down >/dev/null; insp wait >/dev/null
 insp key surface="$W" key=Down >/dev/null; insp wait >/dev/null
 insp key surface="$W" key=Return >/dev/null; insp wait >/dev/null
 expect_in "the visibility is set on the chosen adapter" "$(sent)" '"Discoverable"'
+# Left goes the other way: back to hidden.
+insp key surface="$W" key=Left >/dev/null; settle
+expect_eq "Left takes the visibility back" "$(value_of bluetooth visible_pick)" '3'
 stop_shell
 
 # A call names a device that is not there: it says so, and the tile of the control center has no refusal of its own.

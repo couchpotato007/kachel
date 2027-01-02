@@ -5,6 +5,7 @@
 
 import "kachel/bluetooth" as radio
 import "kachel/niri"
+import "kachel/shell"
 import "parts"
 import "std/array"
 import "std/option"
@@ -23,6 +24,14 @@ pub state name_text: string = ""
 --- The code that is typed for a pairing, and the words of its last refusal.
 pub state code_text: string = ""
 pub state code_error: string = ""
+
+--- Forgets the code of a pairing when its question goes, so that the next question starts empty. Call it in `main`.
+pub fn start_questions()
+  shell.on_change(fn() option.is_some(radio.pairing()) end, fn(asks)
+    code_text = ""
+    code_error = ""
+  end)
+end
 
 --- Asks the question `kind` about `id`, which is named `name`.
 pub fn ask_for(kind: string, id: string, name: string)
@@ -119,21 +128,7 @@ end
 --- A choice of the switch question: the first button switches the adapter off.
 fn switch_choice(i: int, id: string)
   close()
-  if i == 0 then switch_off(id) end
-end
-
-fn switch_off(id: string)
-  radio.set_on(id, false, fn(r) answered_switch(r) end)
-end
-
-fn answered_switch(r: Result[(), radio.Problem])
-  match r
-    Ok(_) => ()
-    Err(p) => match p.kind
-      radio.Canceled => ()
-      _ => radio.refuse()
-    end
-  end
+  if i == 0 then switch_now(id, false) end
 end
 
 --- A choice of the menu of a device: rename, trust or untrust, remove, or cancel.

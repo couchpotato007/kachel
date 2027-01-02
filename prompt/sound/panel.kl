@@ -107,15 +107,17 @@ component Section({section, title, base, device, devices})
   }
 end
 
---- The rows of a section's list, the window of `visible_rows` around the chosen one. A press on a row chooses it.
+--- The rows of a section's list, the window of `visible_rows` around the row with the focus, else around the chosen one. A press on a row chooses it.
 component List({section, base, devices})
+  derived at: int = if cursor > base and cursor <= base + len(devices) then cursor - base - 1 else -1 end
+  derived start: int = start_of(devices, at)
   parts.List {
     id = "sound-{section}-list",
-    items = array.map(window_of(devices), fn(d) {name = d.title, note = ""} end),
-    chosen = chosen_of(devices) - start_of(devices),
-    focus = if cursor > base and cursor <= base + len(devices) then cursor - base - 1 - start_of(devices) else -1 end,
+    items = array.map(array.take(array.drop(devices, start), visible_rows), fn(d) {name = d.title, note = ""} end),
+    chosen = chosen_of(devices) - start,
+    focus = if at >= 0 then at - start else -1 end,
     managed = true, width = px(inner_w()),
-    on_choose = fn(i) choose_row(section, start_of(devices) + i) end,
+    on_choose = fn(i) choose_row(section, start + i) end,
   }
 end
 
@@ -124,14 +126,10 @@ fn chosen_of(devices: [audio.Device]): int
   option.unwrap_or(array.index_of(array.map(devices, fn(d) d.default end), true), -1)
 end
 
---- The first row of the window of the list, so that its default row is in view.
-fn start_of(devices: [audio.Device]): int
-  parts.window_start(len(devices), chosen_of(devices), visible_rows)
-end
-
---- The rows of the list that are shown: the window of `visible_rows` from its first row.
-fn window_of(devices: [audio.Device]): [audio.Device]
-  array.take(array.drop(devices, start_of(devices)), visible_rows)
+--- The first row of the window of the list, so that the row `at` with the focus is in view, or the default row when the focus
+--- is not in the list (`at` is -1).
+fn start_of(devices: [audio.Device], at: int): int
+  parts.window_start(len(devices), if at >= 0 then at else chosen_of(devices) end, visible_rows)
 end
 
 --- Chooses the row `at` of the section: the output or the microphone becomes the default.

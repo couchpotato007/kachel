@@ -420,7 +420,7 @@ component MenuRow({e, line, wait, focus})
       Mark { mark = e.mark },
       match e.icon
         "" => Box { width = theme.sizes.tray_icon, height = theme.sizes.tray_icon }
-        name => match icons.find(name, int(float(theme.sizes.tray_icon)), 1.0)
+        name => match icons.find(name, int(float(theme.sizes.tray_icon)), parts.icon_scale)
           Some(p) => Box { width = theme.sizes.tray_icon, height = theme.sizes.tray_icon, paint = [Image(p)] }
           None => Box { width = theme.sizes.tray_icon, height = theme.sizes.tray_icon }
         end

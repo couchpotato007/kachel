@@ -70,7 +70,7 @@ end
 fn picture_of(n: service.Notification): [Paint]
   match n.picture
     Some(p) => [Image(p)]
-    None => match icons.find(n.icon, int(float(theme.sizes.toast_pic)), 1.0)
+    None => match icons.find(n.icon, int(float(theme.sizes.toast_pic)), parts.icon_scale)
       Some(path) => [Image(path)]
       None => []
     end

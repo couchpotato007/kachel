@@ -21,9 +21,10 @@ fn choose_named(name: string): Result[(), string]
   end
 end
 
---- Called when the panel opens: the focus starts on the first item.
+--- Called when the panel opens: the focus starts on the first item, and an old refusal is gone.
 pub fn opened()
   focus = 0
+  refusal = None
 end
 
 --- The height of the panel: what is there, by the rule of `rules.kl`.

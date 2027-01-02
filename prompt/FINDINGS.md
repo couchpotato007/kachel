@@ -1831,7 +1831,7 @@ scrolled list takes the wrong place, and it passed or failed by chance. The help
     the text tree gives the painted box of a node when it is not its layout box, as the JSON does
 
 ## 192. A line of keys wider than its panel is cut with no ellipsis, and a panel's width is fixed
-Kind: bug · Weight: high · Ticket: none · Issue: none
+Kind: bug · Weight: high · Ticket: none · Issue: none · Status: gone with #382 (the line of keys was taken away, `?` lists the keys)
 
 The line of keys of the tray list has five keys, 382 px wide at the normal size. The list was 280 px wide (252 px of inner
 width), so "Esc close" ran past the frame and was not drawn: the status row does not shrink and has no ellipsis, and a panel
@@ -2062,7 +2062,7 @@ never bubbles up to the panel's keys. The search passes `on_submit = fn(t) submi
     on_submit optional in the field, or a name for "let Return bubble"
 
 ## 237. The title of a frame is cut at its top: its text is taller than the 1 px line that holds it
-Kind: bug · Weight: medium · Ticket: #372 · Issue: none
+Kind: bug · Weight: medium · Ticket: #372 · Issue: none · Status: fixed in #382 (the title stands whole in the line, in the prompt itself)
 
 `parts/frame.kl` `Title` is a `Row` one frame line (1 px) high with the text in it. In a headless picture the upper part of the
 title text is cut, at the clipboard panel as well as at the notifications panel and at the toasts: "clipboard", "notifications",
@@ -2282,7 +2282,7 @@ not the exact floating gap. An earlier suspicion that `painted_of` read a child 
     an inspector answer gives the surface's output-relative bounds, or the guide shows a reliable way to derive them
 
 ## 209. The title of an attached panel is half cut where its frame meets the surface's edge, at a top bar and at a bottom bar
-Kind: awkward · Weight: medium · Ticket: #365 · Issue: none
+Kind: awkward · Weight: medium · Ticket: #365 · Issue: none · Status: fixed in #382 (the title stands whole in the line, in the prompt itself)
 
 The title of a frame stands on its edge line, centred on it (`parts/frame.kl`, `Title`: a 1 px row with the text, text 17 px
 tall). An attached panel's title is on the edge away from its bar: the bottom edge for a top bar, the top edge for a bottom
@@ -2353,7 +2353,7 @@ keys only for the number that the layout gives. `tests/panels-fit.sh` checks tha
     a way to ask the height of a text at a size and a face (before the layout), or a line height in the look
 
 ## 224. The title of a bottom frame is cut by the surface of its stage
-Kind: bug · Weight: medium · Ticket: #368 · Issue: none
+Kind: bug · Weight: medium · Ticket: #368 · Issue: none · Status: fixed in #382 (the title stands whole in the line, in the prompt itself)
 
 The frame of a panel has its title at the bottom left, centred on the bottom line (`parts.Title` with `edge = Bottom`, from
 `panels/stage.kl`). Its lower half lies below the bottom line, and the surface of the stage ends on that line, so the lower
@@ -2666,7 +2666,7 @@ settings guide and the look's file say nothing about the two names.
     the guide lists the allowed fonts, and the module's option lists them too, so the evaluation stops with the reason
 
 ## 302. The keys of the settings window depend on the pane that has them, and the page list shows only some
-Kind: awkward · Weight: low · Ticket: #381 · Issue: none
+Kind: awkward · Weight: low · Ticket: #381 · Issue: none · Status: gone with #382 (the line of keys was taken away, `?` lists the keys)
 
 With the pages focused the status line shows Up Down, Enter, Tab, / and Esc. `Left Right` and `r` appear only after Enter
 has moved into a page. A guide that lists the keys of the window has to say which pane each key belongs to.
@@ -2677,7 +2677,7 @@ has moved into a page. A guide that lists the keys of the window has to say whic
     the guide names the key per pane, or the status line shows the keys of both panes at the start
 
 ## 303. The control panel's status line shows the keys of the focused part only
-Kind: awkward · Weight: low · Ticket: #381 · Issue: none
+Kind: awkward · Weight: low · Ticket: #381 · Issue: none · Status: gone with #382 (the line of keys was taken away, `?` lists the keys)
 
 At rest the control panel shows `Up Down move`, `Enter press`, `Esc close` and `? keys`. `Enter Space`, `Left Right` and
 `Home End` appear only when the switches or the slider have the focus, so a reader of the panel does not see them at first.
@@ -2688,7 +2688,7 @@ At rest the control panel shows `Up Down move`, `Enter press`, `Esc close` and `
     the guide lists every key of the panel, and the status line shows the keys that change the focused part
 
 ## 304. The title of the control panel is cut under the status line in the picture
-Kind: bug · Weight: medium · Ticket: #381 · Issue: none
+Kind: bug · Weight: medium · Ticket: #381 · Issue: none · Status: fixed in #382 (the title stands whole in the line, in the prompt itself)
 
 Screenshot of `kachel call panels toggle control` on a headless 1920x1044 output: the status line wraps to a second line and
 the panel's title `control` is cut at the foot of the panel, half of it under the edge. Picture: `prompt/guide/control.png`.
@@ -2699,7 +2699,7 @@ the panel's title `control` is cut at the foot of the panel, half of it under th
     the title is inside the panel, and a status line that does not fit is cut with an ellipsis
 
 ## 305. The title of the launcher sits half above the frame in the picture
-Kind: bug · Weight: medium · Ticket: #381 · Issue: none
+Kind: bug · Weight: medium · Ticket: #381 · Issue: none · Status: fixed in #382 (the title stands whole in the line, in the prompt itself)
 
 Screenshot of `kachel call launcher open`, headless: the title `run` is on the top edge of the floating frame and cut at its
 top. Picture: `prompt/guide/launcher.png`. The same kind of mistake as the title finding 154 was about, found again at another
@@ -2894,7 +2894,7 @@ the control list's cut, the `--fake fs` home, and the inspector's panic). This p
     the ranges of the orders do not overlap the numbers in use
 
 ## 276. The title of the password dialog is cut by the edge of its floating frame
-Kind: bug · Weight: medium · Ticket: #369 · Issue: none
+Kind: bug · Weight: medium · Ticket: #369 · Issue: none · Status: fixed in #382 (the title stands whole in the line, in the prompt itself)
 
 In the password dialog (a `Floating` in the centre) the title "Office" sits half above the frame's top edge, so its upper half is
 cut; the frame's line runs through the text. It is the same fault as 209 (attached panels) and 224 (bottom frames), in a floating
@@ -3214,7 +3214,7 @@ measurement script unsets them itself in its headless mode.
     a headless run does not connect to a niri of the session (or the guide says that it does, and how to stop it)
 
 ## 320. The PIN and the passkey of a pairing are typed in a plain field, so the code is in the tree and in the state while it is typed
-Kind: bug · Weight: high · Ticket: #382 · Issue: to be opened by the main session
+Kind: bug · Weight: high · Ticket: #382 · Issue: to be opened by the main session · Status: fixed in #382, a mistake of the prompt and not of Kachel
 
 `parts.Field` hides its text only with `secret = true`, and that defaults to false. The code field of a pairing (`bluetooth/questions.kl`,
 `TypeCode`) did not set it, so `kachel inspect --json tree`, `find` and `state.get path=bluetooth` held the PIN or the passkey while
@@ -3279,7 +3279,7 @@ flag on `parts.Button` (`parts/dialog.kl`, a small change to a shared part; the 
     a button takes `current = true` and draws the same ring
 
 ## 325. The status line of the network page lists keys that do nothing there, and leaves out Enter
-Kind: awkward · Weight: low · Ticket: #382 · Issue: none
+Kind: awkward · Weight: low · Ticket: #382 · Issue: none · Status: gone with #382 (the line of keys was taken away, `?` lists the keys)
 
 The line of the keys of a page with no settings of its own is the generic one (`keys_now` in `settings/settings.kl`): "Left Right change"
 and "r reset" stay on the page, where neither does anything, and "Enter choose" is missing although the page now takes it. Not changed
@@ -3404,3 +3404,27 @@ that the D-Bus is absent, which it is not. I used it for the empty notifications
 
     -- as it is: the name of a fake says what it lacks
     -- as it should be: the guide of the fakes lists what an empty services map does
+
+## 350. A component cannot ask for the scale of the output it is drawn on, so an icon is looked up for the largest one
+Kind: missing · Weight: low · Ticket: #382 · Issue: none
+
+`icons.find(name, size, scale)` and `tray.file(item, size, scale)` need a scale, but nothing tells a component on which output its surface
+is. Every call of the shell passed `1.0`, so the icons were blurred on a scaled output, and no check or test of the stage saw it. The
+detour is `parts.icon_scale`, the largest scale of `niri.outputs`: sharp everywhere, and a smaller output scales the file down.
+
+    -- as it is
+    icons.find(app, 18, parts.icon_scale)   -- the largest scale of all outputs
+    -- as it should be
+    icons.find(app, 18)                     -- the scale of the surface that draws it
+
+## 351. `state.get` takes an argument that it does not know and says nothing: `name=crt` answers the whole state
+Kind: awkward · Weight: medium · Ticket: #382 · Issue: none
+
+`kachel inspect state.get path=theme name=crt` looks as if it asked for one value. It answers every state and derived value of the package,
+with status 0 and no warning. Seven checks of the stage searched that answer for `true`, `false` or `0`, so they passed whatever the value
+was. `tests/lib.sh` now has `value_of PACKAGE NAME`, which takes the value out of the answer.
+
+    -- as it is
+    state.get path=theme name=crt      -- the whole package, status 0
+    -- as it should be
+    state.get path=theme name=crt      -- the one value, or an error: `state.get` does not take `name`

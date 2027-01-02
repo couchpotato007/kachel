@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The menu of a tray item with many rows: the rows scroll, and the cursor's row is in the view when the keys move it to the
-# last row. The line of keys at the foot stays whole.
+# last row.
 source "$(dirname "$0")/lib.sh"
 
 inside() {

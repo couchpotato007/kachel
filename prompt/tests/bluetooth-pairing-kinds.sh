@@ -47,6 +47,18 @@ wait_until sh -c "test -z \"\$(dialog_of bluetooth-pair-0)\""
 expect_eq "the refusal closes the question" "$(dialog_of bluetooth-pair-0)" ""
 stop_shell
 
+# A code that was not sent is forgotten with its question: the next one starts empty.
+ask pin
+insp click surface="$Q" node=#bluetooth-pair-send >/dev/null; insp wait >/dev/null
+insp click surface="$Q" node=#bluetooth-code >/dev/null; insp wait >/dev/null
+insp type surface="$Q" text=98 >/dev/null; insp wait >/dev/null
+insp key surface="$Q" key=Escape >/dev/null; settle
+wait_until sh -c "test -z \"\$(dialog_of bluetooth-code)\""
+expect_eq "Escape closes the question of a code" "$(dialog_of bluetooth-code)" ""
+expect_eq "the code that was typed is forgotten" "$(value_of bluetooth code_text)" '""'
+expect_eq "and so are the words of its error" "$(value_of bluetooth code_error)" '""'
+stop_shell
+
 # A PIN to type: an empty PIN is refused in words and the question stays; a typed PIN goes back to BlueZ.
 ask pin
 expect_node "a PIN to type is a field" "$Q" bluetooth-code

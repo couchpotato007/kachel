@@ -60,9 +60,22 @@ fn set_flight(on: bool)
     for id in ids do switch_bluetooth(id, false) end
   else
     write({on = false, wifi = record.wifi, bluetooth = record.bluetooth})
-    if record.wifi and not network.wifi_on() then switch_wifi(true) end
+    let back = array.filter(bluetooth.adapters(), fn(a) not a.on and array.contains(record.bluetooth, a.id) end)
+    if record.wifi and network.has_wifi() or len(back) == 0 then
+      switch_back()
+    end
+    for a in back do switch_bluetooth(a.id, true) end
+  end
+end
+
+--- Turns Wi-Fi on when flight mode ends. When nothing is recorded (the radios went off one by one, by hand), it is the radio
+--- that comes back, or else the adapters, so that the press is never without an effect.
+fn switch_back()
+  if network.has_wifi() then
+    if not network.wifi_on() then switch_wifi(true) end
+  else
     for a in bluetooth.adapters() do
-      if not a.on and array.contains(record.bluetooth, a.id) then switch_bluetooth(a.id, true) end
+      if not a.on then switch_bluetooth(a.id, true) end
     end
   end
 end

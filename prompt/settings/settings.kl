@@ -269,8 +269,12 @@ fn step(id: string, by: int)
   end
 end
 
+--- The place of the preset whose values the look has, else of the last one chosen.
 fn index_of_preset(): int
-  option_or(array.index_of(array.map(look.presets, fn(p) p.name end), preset), 0)
+  match array.index_of(array.map(look.presets, fn(p) p.s == look_now end), true)
+    Some(i) => i
+    None => option_or(array.index_of(array.map(look.presets, fn(p) p.name end), preset), 0)
+  end
 end
 
 fn focused_id(): string

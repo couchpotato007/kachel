@@ -4,6 +4,9 @@
 # refusals in a row make the field wait 3 s. A right password opens the session (the program ends with 0).
 source "$(dirname "$0")/lib.sh"
 
+# A see-through look: behind a lock screen there is only black, so its ground stays solid (checked below).
+mkdir -p "$TMP/config/kachel"
+printf '{"look": {"transparency": 40}}' > "$TMP/config/kachel/settings.json"
 start_lock "$ROOT/lock" --fake niri="$FAKES/niri-two.json" --fake time="$FAKES/clock.json" --fake dbus="$FAKES/session.json" --fake lock="$FAKES/lock.json"
 
 expect_text "the first monitor shows the clock" lock-DP-1 "14:32"
@@ -13,6 +16,7 @@ expect_text "the battery is at the bottom right, where the computer has one" loc
 expect_node "the field is on the focused monitor" lock-DP-1 password
 expect_no_node "the field is not on the other monitor" lock-DP-2 password
 expect_text "the prompt stands in front of the field" lock-DP-1 "❯"
+expect_eq "the ground of the lock screen is solid in a see-through look" "$(insp --json tree surface=lock-DP-1 | grep -oE '"Fill":"#[0-9a-f]{8}"' | head -1)" '"Fill":"#221f26ff"'
 expect_in "the clock is 72 px" "$(insp --json tree surface=lock-DP-1)" '"size":72.0'
 expect_in "the clock is in a light weight" "$(insp --json tree surface=lock-DP-1)" '"weight":300'
 expect_in "the clock is in the font of the shell, as the bar is" "$(insp --json tree surface=lock-DP-1)" '"font":"Cascadia Mono"'

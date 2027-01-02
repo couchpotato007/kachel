@@ -1065,12 +1065,14 @@ Integration branch `m16-system-services`, one ticket after another.
   #364 is done: glow, CRT, drawn-in frames and motion are settings, all off by default. The CRT look is on the frame and the stage's seam only; a covered
   surface cannot be told (finding 197). #414 (a time shader did not redraw in a panel) was found by it and is fixed.
   Kachel bugs found and fixed on the way: #410, #411, #412 (a live switch between two components panicked), #413 (the D-Bus warning once per process).
-  Frame titles are cut at the top edge (findings 209, 224, 237, 276, 305); open.
   What was checked only with fakes is looked at in #383. #369 is done: `prompt/network/`. The read-only reason of a connection the system manages and a wrong password are not tested (findings 271, 278),
   and the details cannot be copied by click (finding 270).
   #370 is done: `prompt/bluetooth/`. Pairing started from the page is not tested (finding 284), and the battery has no warning colour (finding 282).
   #371 is done: `prompt/sound/`, with one place for the volume.
-  Next: #382, the review of stage 1.
+  #382 is done: the review of stage 1 (ADR 0123, "Changed in the review of stage 1"): titles in the frame line, no line of keys, panels that merge with the
+  edge of the screen, a settings row in the control center, and bugs in most parts. `prompt/measure.sh` measures CPU and memory in about a minute
+  (`--session` for the running shell). Checked with fakes and software rendering only.
+  Next: #383, the user changes over on the laptop; then stage 2 (#384 ff.).
 - Done: #329 (branch `m16-329`): WireGuard and OpenVPN (ADR 0121 "Built (#329)", ADR 0122 "Built (#329): the secrets of a save"). `kachel/network`
   reads a WireGuard file as NetworkManager does, adds, reads and saves WireGuard connections, and imports an OpenVPN file through the service
   `org.kachel.Nmcli` (nmcli, started only by a real, non-headless bus); the kinds `NoPlugin` and `NoProgram` are new. The sample bar has the row
