@@ -1051,8 +1051,21 @@ Integration branch `m16-system-services`, one ticket after another.
   #362 is done: `prompt/settings/` is the settings window (`kachel call settings open look`, search, keys) and `prompt/look/` the look as values:
   the user's file, a defaults file below it (`kachel/settings.json`, `kachel/defaults.json` in the configuration directory), and four presets. The lock screen follows it.
   A page is one entry of the table in `settings/`. #363 is done: `prompt/themes/`, families with a light and a dark side, accents, and palettes
-  written for other programs; niri's `include` line is tried on the real niri in #383. In work, side by side: #365, #367, #368, #372, #377, #379;
-  after them #364, #381 and #369 to #371.
+  written for other programs; niri's `include` line is tried on the real niri in #383. #377 is done: `prompt/wallpaper/`.
+  #365 is done: window title, load and battery are bar modules, chosen and ordered in the settings; a hidden bar still keeps its 36 px free (finding 207,
+  Kachel cannot stop reserving the height of a bar that is on).
+  #367 is done: the launcher also calculates, finds emoji and files and runs commands. Emoji show as empty boxes (finding 210), a replaced `find` is not
+  ended (finding 212); the speed with many files was measured on 50 000 fake paths only.
+  #368 is done: `prompt/control/`, the control center. A night light set by another program does not show in its tile (finding 228).
+  #372 is done: `prompt/notifications/` with toasts, history, do not disturb and rules. A second notification service that runs already is not reported
+  (finding 243), and a toast has no time line (finding 233).
+  #379 is done: idle times for battery and mains; that a brightness another program changed stays is unit-tested only.
+  #381 is done: the flake has `homeManagerModules.default` (`programs.prompt`), and `prompt/` has its README and guide with pictures. The unit was only
+  evaluated, not started; the guide has no pictures of clipboard, session menu, media, calendar, tray, polkit and OSD.
+  #364 is in work: glow, CRT, drawn-in frames and motion are settings; the CRT flicker does not show on a panel until #414 is fixed.
+  Kachel bugs found and fixed on the way: #410, #411, #412 (a live switch between two components panicked), #413 (the D-Bus warning once per process).
+  Frame titles are cut at the top edge (findings 209, 224, 237, 276, 305); open.
+  What was checked only with fakes is looked at in #383. In work: #369 to #371.
 - Done: #329 (branch `m16-329`): WireGuard and OpenVPN (ADR 0121 "Built (#329)", ADR 0122 "Built (#329): the secrets of a save"). `kachel/network`
   reads a WireGuard file as NetworkManager does, adds, reads and saves WireGuard connections, and imports an OpenVPN file through the service
   `org.kachel.Nmcli` (nmcli, started only by a real, non-headless bus); the kinds `NoPlugin` and `NoProgram` are new. The sample bar has the row
