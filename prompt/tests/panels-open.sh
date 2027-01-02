@@ -29,11 +29,11 @@ expect_in "the stage is click-through again" "$(insp --json tree surface="$s1")"
 # The control center opens, and a click on the clock moves the panel to the calendar.
 insp click surface=bar-DP-1 node=#control-pill >/dev/null
 insp wait >/dev/null
-expect_text "the control pill opens the control center" "$s1" "keep awake"
+expect_text "the control pill opens the control center" "$s1" "do not disturb"
 insp click surface=bar-DP-1 node=#clock-pill >/dev/null
 insp wait >/dev/null
 expect_text "a click on the clock moves the panel to the calendar" "$s1" "january 2027"
-expect_no_text "the control center is gone" "$s1" "keep awake"
+expect_no_text "the control center is gone" "$s1" "do not disturb"
 
 # A click on the stage beside the panel closes it.
 insp click surface="$s1" x=20 y=200 >/dev/null

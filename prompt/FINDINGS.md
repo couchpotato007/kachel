@@ -2293,3 +2293,129 @@ and not the painted title, which is why the suite passes.
     -- as it should be
     the attached panel's surface takes the half of the title's height beyond the frame, or the title stands inside the frame's
     padding; and a test asserts that the title's painted bounds lie inside the stage
+## 220. The rising line of a panel is in `panels`, so another package has to copy it
+Kind: missing · Weight: low · Ticket: #368 · Issue: none
+
+`panels/panels.kl` has `Line`, which makes a line of a panel rise after the lines above it. A package outside `panels` cannot
+take it: `panels/control.kl` imports the package `control`, so the package cannot import `panels` back (E0205). The control
+center's content therefore has its own `Rising`, with the same three lines of `theme.rise`. Media's panel has no such line and
+rises its list with `wait` only.
+
+    -- as it is
+    panels.Line { n = 3, wait = wait, body = ... }      -- not usable from a package that the table imports
+    control.Rising { n = 3, wait = wait, body = ... }   -- the copy in control/panel.kl
+    -- as it should be
+    parts.Line { n = 3, wait = wait, body = ... }       -- one component of parts/, which the panels and the packages take
+
+## 221. A press on a slider does not give the focus of its panel to the slider
+Kind: bug · Weight: medium · Ticket: #368 · Issue: none
+
+`parts.Slider` in `managed` mode passes the keys to its caller, and it gives no press to the caller: a click on its track
+sets the value only by a drag (`on_drag`), so the panel's focus stays on the item that had it before. Then Left and Right
+act on that item, not on the slider that was clicked. The panel sets its focus in `on_change` (a drag), not in a click.
+
+    -- as it is
+    click on the track of the brightness slider; Right       -- Right changes the tile that had the focus
+    -- as it should be
+    a press on a managed slider gives the panel a callback (like `on_click` of a row), so the panel moves its focus there
+
+Fixed in #368: `parts.Slider` calls `on_pick` on a press, and the control center sets its focus there. A separate `relative` mode
+keeps the control-center drag relative to its starting value without changing the pointer-position behaviour of other sliders.
+
+## 222. The order names `settings.open(page)`, and the settings have `open_page(name)`
+Kind: docs · Weight: low · Ticket: #368 · Issue: none
+
+The order of #368 says that "more…" opens the settings through `settings.open(page)`. The package of the window has
+`pub fn open_page(name: string): Result[(), string]`, and `open` is a state (a bool of the window). The order's name is not in
+the code; the panel calls `open_page`, and a page that does not exist opens the first page, as the order says.
+
+    -- as it is
+    settings.open(page)     -- in the order; no such function
+    -- as it should be
+    the order names the function that exists: settings.open_page(name)
+
+## 223. The height of a line of text is not known before the layout, so a panel cannot compute its height exactly
+Kind: missing · Weight: medium · Ticket: #368 · Issue: none
+
+The height of the control center follows its content by a rule (`control/rules.kl`, `panel_height`). The line of keys of the
+stage is not a fixed height: in one layout the line measured 17 px, in another 16 px, with the same keys. A `Text` is 16 or 17 px
+too, depending on the layout around it. The rule has to use a number, and the frame then ends one padding under the line of
+keys only for the number that the layout gives. `tests/panels-fit.sh` checks that padding and catches a change.
+
+    -- as it is
+    a text's height is known only after the layout: 16 px here, 17 px there, for the same face and size
+    -- as it should be
+    a way to ask the height of a text at a size and a face (before the layout), or a line height in the look
+
+## 224. The title of a bottom frame is cut by the surface of its stage
+Kind: bug · Weight: medium · Ticket: #368 · Issue: none
+
+The frame of a panel has its title at the bottom left, centred on the bottom line (`parts.Title` with `edge = Bottom`, from
+`panels/stage.kl`). Its lower half lies below the bottom line, and the surface of the stage ends on that line, so the lower
+part of the title is cut. The same happens in the draft of the calendar (`drafts/look/strips/soft/panel-cal.png`, the word
+"calendar"), and in the control center. "Nothing is cut without an ellipsis" is broken here.
+
+    -- as it is
+    the title "control" is drawn on the bottom line; its lower half is outside the stage's surface and is not painted
+    -- as it should be
+    the stage's surface is taller by the half line of the title, or the title stands inside the frame, above the line
+
+Again: `control/panel.kl` and the pictures of #368 (`rest.png`, `no-services.png`): the word "control" is cut at the bottom line.
+
+## 225. `kachel check .` panicked once on a package with several errors, in the diagnostic renderer
+Kind: bug · Weight: medium · Ticket: #368 · Issue: none
+
+While the control center was half written, `kachel check .` panicked in `crates/kachel-diag/src/lib.rs:24:25` with
+`end byte index 16445 is out of bounds for string of length 14568`. The shell had a parse error in one file (E0101), unknown
+packages in another (E0207), and a type error (E0312) whose message printed a whole record of the theme, about 15 KB. A small
+package with two files (a type error in one and an unknown field in the other) and a shell with the parse error and the type
+error did not panic, so the trigger is not known. The checker gave no diagnostic for the run.
+
+    -- as it is
+    thread 'main' panicked at crates/kachel-diag/src/lib.rs:24:25: end byte index 16445 is out of bounds for string of length 14568
+    -- as it should be
+    every error is printed, and a long type in a message is cut rather than indexed past its end
+
+## 226. The power guide does not say when a reading of the profile changes after `set_profile`
+Kind: docs · Weight: low · Ticket: #368 · Issue: none
+
+`kachel doc guide power` says `set_profile(name, callback)` sets a profile. It does not say whether `profile()` shows the new
+profile at once, as the audio guide says of a set volume ("shown at once, and it stays shown until PipeWire reports it"), or
+only when the service says so. In the fake, a `Set` call does not change the property (the dbus guide: "A call never changes a
+property"), so `profile()` keeps the old value until a `set` event of the file. The control center shows what the service
+reports, so it keeps the old profile until then; that is right, but the power guide should say it.
+
+    -- as it is
+    set_profile(name, cb)   -- no word on what profile() shows afterwards
+    -- as it should be
+    the guide says that profile() changes when the service reports it (PropertiesChanged), and that a fake needs a set event
+
+## 227. A `let` of state or of a derived value in a component is read once, and the checker says nothing
+Kind: missing · Weight: high · Ticket: #368 · Issue: none
+
+This is finding 38 again, met in #368: a tile and a slider read their table in a `let` of the component, and the tile did not
+change when the state did (a press changed the record and the tree kept "off"). The checker accepts it, the tree is right
+on the first frame, and no message says that the value is not followed. The fix is a read in each prop, as 38 says. A
+diagnostic for a `let` of state or of a `derived` value in a component body would catch it at once.
+
+    -- as it is
+    component TileView({i})
+      let t = tiles[i]          -- read once: the tile keeps the first value
+      parts.Tile { on = t.on, ... }
+    -- as it should be
+    parts.Tile { on = tiles[i].on, ... }      -- read in each prop, or a warning at the `let`
+
+## 228. The night light has no source for a temperature that another program sets, so its tile cannot show that change
+Kind: missing · Weight: medium · Ticket: #368 · Issue: none
+
+`kachel doc guide nightlight` says `temperature()` is "the temperature that is wanted, or None while the night light is off", the
+value of the last `set`. `problem()` says `Taken` when another program holds the colours of an output, but not what that program
+set. So the tile of the night light cannot show a colour set by another program, and the fake (`--fake nightlight=FILE`) has events
+only for `taken` and `outputs`, so the case cannot be tested either. Done-when of #368 asks that the night light shows the state
+when another program changes it.
+
+    -- as it is
+    temperature(): Option[int]      -- only the value of our own last set
+    events: {"after_ms": N, "taken": true}
+    -- as it should be
+    a source of the temperature that is on the colours (or the fake's event sets the temperature, and it is reported by temperature())

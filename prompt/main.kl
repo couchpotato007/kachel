@@ -6,6 +6,7 @@
 import "arrange"
 import "bar"
 import "clipboard"
+import "control"
 import "kachel/calls"
 import "kachel/power"
 import "kachel/shell"
@@ -33,6 +34,7 @@ end
 
 pub fn main()
   power.start()
+  control.start()
   settings.start()
   wallpaper.start()
   arrange.start()
@@ -81,6 +83,7 @@ pub fn main()
   calls.offer("panels", "toggle", panels.toggle_focused)
   calls.offer("panels", "close", panels.close)
   calls.offer("clipboard", "toggle", clipboard.toggle_focused)
+  control.offer_calls()
   calls.offer("tray", "focus", panels.focus_call)
   calls.offer("tray", "open", panels.open_call)
   calls.offer("media", "play-pause", media.play_pause)

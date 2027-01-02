@@ -1,0 +1,102 @@
+--- The tiles of the control center: a tile is a switch with a sign, a name, a line for its state and a page of the settings.
+--- Flight mode, the night light, keep awake and do not disturb are the tiles now; a tile whose service is not here is left
+--- out, so the panel shows no empty box. The table of the tiles is the one place that the keys, the mouse and the calls use.
+
+import "kachel/nightlight"
+import "notifications"
+import "settings"
+import "std/array"
+import "std/option"
+import "theme"
+
+--- A tile: its id (what `kachel call control toggle` takes), its title and sign, whether it is on, whether it waits for an
+--- answer, the words of its state, whether it is here, and the page of the settings that "more…" opens. A tile holds no
+--- function: a change of a derived value with a function in it is not seen, so a press is found by the id (`press`).
+pub type Tile = {id: string, title: string, sign: string, on: bool, busy: bool, line: string, here: bool, page: string}
+
+--- The night light's colour, in Kelvin, while it is on.
+pub let night_kelvin = 4000
+
+--- The tiles that the panel shows, in the order of the table.
+pub derived tiles: [Tile] = array.filter(all_tiles(), fn(t) t.here end)
+
+fn all_tiles(): [Tile]
+  [
+    {id = "flight", title = "flight mode", sign = "✈", on = if pending > 0 then not wanted else record.on end,
+      busy = pending > 0, line = if record.on then "on" else "off" end, here = radios_here(), page = "network"},
+    {id = "night-light", title = "night light", sign = "☾", on = night_on(), busy = false,
+      line = night_line(), here = night_here(), page = "display"},
+    {id = "keep-awake", title = "keep awake", sign = "◉", on = keep_awake, busy = awake_pending,
+      line = if awake_pending then "waiting" else if keep_awake then "on" else "off" end end,
+      here = awake_here(), page = "power"},
+    {id = "do-not-disturb", title = "do not disturb", sign = "◐", on = notifications.kept.dnd, busy = false,
+      line = if notifications.kept.dnd then "on" else "off" end, here = true, page = "notifications"},
+  ]
+end
+
+fn night_on(): bool
+  option.is_some(nightlight.temperature())
+end
+
+fn night_here(): bool
+  match nightlight.problem()
+    Some(p) => p.kind != nightlight.Missing
+    None => true
+  end
+end
+
+fn night_line(): string
+  match nightlight.problem()
+    Some(p) => p.text
+    None => if night_on() then "on" else "off" end
+  end
+end
+
+fn night_press()
+  if night_on() then nightlight.off() else nightlight.set(night_kelvin, theme.night_glide) end
+end
+
+--- Presses the tile `id`, as a click or Enter does. It answers with the reason when there is no such tile, or it is not here.
+pub fn press(id: string): Result[(), string]
+  match array.find(tiles, fn(t) t.id == id end)
+    Some(t) => do
+      toggle_tile(t.id)
+      Ok(())
+    end
+    None => Err("there is no tile {id} here; the tiles are {ids()}")
+  end
+end
+
+--- A press of a tile that is on the panel: the tile is there, so the answer of `press` is not needed.
+pub fn tap(id: string)
+  match press(id)
+    Ok(_) => ()
+    Err(why) => print("control: {why}")
+  end
+end
+
+fn toggle_tile(id: string)
+  if id == "flight" then flight_press()
+  else if id == "night-light" then night_press()
+  else if id == "keep-awake" then toggle_awake()
+  else notifications.toggle_dnd() end end end
+end
+
+--- The ids of the tiles that are here, for a reason.
+fn ids(): string
+  array.fold(tiles, "", fn(acc, t) if acc == "" then t.id else "{acc}, {t.id}" end end)
+end
+
+--- Opens the page of the settings of the tile `id`. A page that the settings do not have opens the first page.
+pub fn more(id: string)
+  match array.find(tiles, fn(t) t.id == id end)
+    Some(t) => match settings.open_page(t.page)
+      Ok(_) => ()
+      Err(_) => match settings.open_page(settings.pages[0].name)
+        Ok(_) => ()
+        Err(why) => print("control: {why}")
+      end
+    end
+    None => ()
+  end
+end

@@ -149,7 +149,7 @@ fn density_of(sz: theme.Sizes, k: float): theme.Sizes
     control_w = beside(sz.control_w, sz.frame_pad, k), calendar_w = beside(sz.calendar_w, sz.frame_pad, k),
     media_panel_w = beside(sz.media_panel_w, sz.frame_pad, k), tray_menu_w = beside(sz.tray_menu_w, sz.frame_pad, k),
     tray_list_w = beside(sz.tray_list_w, sz.frame_pad, k),
-    control_h = around(sz.control_h, 54px, k), calendar_h = around(sz.calendar_h, 46px, k), cal_row = scale(sz.cal_row, k),
+    calendar_h = around(sz.calendar_h, 46px, k), cal_row = scale(sz.cal_row, k),
     preview_h = scale(sz.preview_h, k), preview_gap = scale(sz.preview_gap, k),
     notif_h = around(sz.notif_h, 160px, k), notif_w = beside(sz.notif_w, sz.frame_pad, k),
   }

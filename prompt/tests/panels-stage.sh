@@ -32,7 +32,7 @@ insp wait >/dev/null
 expect_no_text "the call closes the panel" "$s" "january 2027"
 kachel call --socket "$SOCK" panels toggle control >/dev/null 2>&1
 insp wait >/dev/null
-expect_text "the call toggles the control center" "$s" "keep awake"
+expect_text "the call toggles the control center" "$s" "do not disturb"
 expect_in "the call lists its functions" "$(kachel call --socket "$SOCK" --list 2>&1)" "panels toggle"
 reply=$(kachel call --socket "$SOCK" panels toggle nothing 2>&1)
 expect_in "an unknown panel is an error of the call" "$reply" "no panel"

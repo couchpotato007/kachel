@@ -14,7 +14,7 @@ expect_eq "the two monitors have a stage each" "$([ -n "$s1" ] && [ -n "$s2" ] &
 
 # By call: the control center opens on the focused monitor.
 kachel call --socket "$SOCK" panels toggle control >/dev/null 2>&1; insp wait >/dev/null
-open_on() { for s in "$s1" "$s2"; do insp --json tree surface="$s" | grep -q '"id":"control-level"' && echo "$s"; done; }
+open_on() { for s in "$s1" "$s2"; do insp --json tree surface="$s" | grep -q '"id":"control-content"' && echo "$s"; done; }
 call_on=$(open_on)
 expect_eq "the call opens the control center on one monitor" "$([ -n "$call_on" ] && echo yes)" "yes"
 stage_h() { insp --json tree surface="$1" | grep -oE '"size":\{"w":[0-9.]+,"h":[0-9.]+' | head -1 | grep -oE '[0-9.]+$'; }

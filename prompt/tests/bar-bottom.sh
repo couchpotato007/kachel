@@ -22,7 +22,7 @@ expect_num "the frame ends at the bottom of the stage, at the bar" \
   "$(awk '{ print $2 + $4 }' <<< "$frame")" "${stage_h:-0}"
 expect_num "the frame is placed from the bar, so its top is at or above the stage's top" \
   "$(awk -v h="${stage_h:-0}" '{ print ($2 >= 0 ? 1 : 0) }' <<< "$frame")" "1"
-expect_in "the control center is open at the bottom" "$(insp --json tree surface="$s1")" '"id":"control-level"'
+expect_in "the control center is open at the bottom" "$(insp --json tree surface="$s1")" '"id":"control-volume"'
 
 # Nothing is left at the top of the stage: the frame hangs from the bottom.
 expect_in "the frame is not at the top edge of the stage" \

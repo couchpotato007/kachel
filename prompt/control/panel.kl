@@ -1,0 +1,224 @@
+--- The content of the control center and its keys. The items are counted in the order they are drawn: the tiles (two in a
+--- row), then the sliders, then the profiles of power. The arrows, Tab and `hjkl` move the focus over them, Left and Right
+--- move it across a row of tiles and a row of profiles or change a slider, Enter and Space press a tile or choose a
+--- profile, and `m` opens the settings page of a tile.
+
+import "parts"
+import "std/array"
+import "std/math"
+import "std/option"
+import "theme"
+
+--- The width of the content: the panel less its padding on both sides.
+fn inner_w(): float
+  float(theme.sizes.control_w) - 2.0 * float(theme.sizes.frame_pad)
+end
+
+--- The number of items: the tiles, the sliders and the profiles.
+pub derived item_count: int = len(tiles) + len(levels) + len(profiles)
+
+--- The item that has the focus, kept inside the items that are there.
+pub derived cursor: int = math.clamp(focus, 0, max(item_count - 1, 0))
+
+--- A section that rises after the sections above it, `n` steps after `wait` (see `theme.rise`).
+component Rising({n, wait, body})
+  Box {
+    starting = { opacity = 0.0 ~ theme.rise(n, wait), translate_y = theme.sizes.rise_from ~ theme.rise(n, wait) },
+    body,
+  }
+end
+
+--- A tile of the grid: the tile `i` of the table, with the focus ring when it has the focus. Each prop reads the table
+--- itself: a `let` in a component is read once, and the tile would not follow a change.
+component TileView({i})
+  parts.Tile {
+    id = "tile-{tiles[i].id}", name = tiles[i].title, sign = tiles[i].sign, on = tiles[i].on, busy = tiles[i].busy,
+    state_text = option.unwrap_or(refusal_of(tiles[i].id), tiles[i].line),
+    on_click = fn() do
+      focus = i
+      tap(tiles[i].id)
+    end end,
+    current = cursor == i, width = px((inner_w() - float(theme.sizes.frame_gap)) / 2.0),
+    has_more = true, on_more = fn() more(tiles[i].id) end,
+  }
+end
+
+--- A slider: its sign (a press on it does what the level says), its readout, and its track. A drag holds the level it
+--- shows while the pointer is down (`held`), so that a report of the service does not pull the knob back.
+component LevelView({i, at})
+  state held: Option[float] = None
+  Column {
+    gap = theme.sizes.key_inner,
+    Row {
+      gap = theme.sizes.key_inner,
+      align = Center,
+      Box {
+        id = "{levels[i].id}-sign",
+        width = theme.sizes.icon, height = theme.sizes.control_line, justify = Center, align = Center,
+        on_click = fn() do
+          focus = at
+          mute_level(levels[i].id)
+        end end,
+        Text { text = levels[i].sign, color = theme.colors.accent },
+      },
+      Text {
+        id = "{levels[i].id}-readout", text = readout_of(levels[i], option.unwrap_or(held, levels[i].value)),
+        color = if refusal_of(levels[i].id) == None then theme.colors.dim else theme.colors.accent end,
+      },
+    },
+    parts.Slider {
+      id = "control-{levels[i].id}", value = option.unwrap_or(held, levels[i].value), current = cursor == at,
+      managed = true, relative = true, width = px(inner_w()),
+      on_pick = fn() do focus = at end end,
+      on_hold = fn(h: Option[float]) do held = h end end,
+      on_change = fn(v) do
+        focus = at
+        change_level(levels[i].id, v)
+      end end,
+    },
+  }
+end
+
+--- The profiles of power: a line with the chosen one in words, and a row of one choice for each.
+component Profiles({at})
+  Column {
+    gap = theme.sizes.key_inner,
+    Row {
+      height = theme.sizes.control_line,
+      align = Center,
+      Text {
+        id = "control-profile-line",
+        text = option.unwrap_or(refusal_of("profile"), "profile {profile_word()}"),
+        color = if refusal_of("profile") == None then theme.colors.dim else theme.colors.accent end,
+      },
+    },
+    Row {
+      id = "control-profiles",
+      gap = theme.sizes.frame_gap,
+      for i in range(0, len(profiles)) key i do
+        Box {
+          id = "profile-{profiles[i]}", width = px(cell_width()), height = theme.sizes.pill, radius = theme.sizes.pill_radius,
+          justify = Center, align = Center,
+          color = if profile == Some(profiles[i]) then theme.colors.ground else theme.colors.text end ~ theme.motions.colour,
+          paint = (if cursor == at + i then
+            [Fill(if profile == Some(profiles[i]) then theme.colors.accent else theme.colors.raised end), Border(theme.sizes.focus_line, theme.colors.accent)]
+          else
+            [Fill(if profile == Some(profiles[i]) then theme.colors.accent else theme.colors.raised end)]
+          end) ~ theme.motions.colour,
+          on_click = fn() do
+            focus = at + i
+            choose_profile(profiles[i])
+          end end,
+          Text { text = word_of(profiles[i]), weight = theme.title_weight },
+        }
+      end,
+    },
+  }
+end
+
+--- The width of one choice of the profiles: the row shares the inner width, less the gaps between the choices.
+fn cell_width(): float
+  (inner_w() - float(theme.sizes.frame_gap) * float(max(len(profiles) - 1, 0))) / float(max(len(profiles), 1))
+end
+
+--- The words of the chosen profile, or "none" while none is chosen.
+fn profile_word(): string
+  match profile
+    Some(name) => word_of(name)
+    None => "none"
+  end
+end
+
+--- The content of the control center: the tiles in rows, the sliders, and the profiles. Each section rises after the one
+--- above it; `wait` is the time before the first one (see `theme.rise`).
+pub component Control({wait = 0})
+  Column {
+    width = px(inner_w()),
+    gap = theme.sizes.frame_gap,
+    for r in range(0, rows_of(len(tiles))) key r do
+      Rising { n = r + 1, wait = wait, body = Row {
+        gap = theme.sizes.frame_gap,
+        TileView { i = 2 * r },
+        if 2 * r + 1 < len(tiles) then TileView { i = 2 * r + 1 } end,
+      } }
+    end,
+    if len(levels) > 0 then
+      Rising { n = rows_of(len(tiles)) + 1, wait = wait, body = Column {
+        gap = theme.sizes.frame_gap,
+        for i in range(0, len(levels)) key levels[i].id do
+          LevelView { i = i, at = len(tiles) + i },
+        end,
+      } }
+    end,
+    if len(profiles) > 0 then
+      Rising { n = rows_of(len(tiles)) + 1 + (if len(levels) > 0 then 1 else 0 end), wait = wait,
+        body = Profiles { at = len(tiles) + len(levels) } }
+    end,
+  }
+end
+
+--- Enter and Space: a tile is pressed, a profile is chosen, and a slider does nothing.
+fn choose(): bool
+  if cursor < len(tiles) then
+    tap(tiles[cursor].id)
+    true
+  else
+    if cursor < len(tiles) + len(levels) then
+      false
+    else
+      choose_profile(profiles[cursor - len(tiles) - len(levels)])
+      true
+    end
+  end
+end
+
+--- Left and Right: across a row of tiles, a change of a slider, or across the profiles.
+fn sideways(by: int): bool
+  let n = len(tiles)
+  let m = len(levels)
+  if cursor < n then
+    focus = tile_beside(cursor, by, n)
+  else
+    if cursor < n + m then
+      change_level(levels[cursor - n].id, step_of(levels[cursor - n], by))
+    else
+      focus = n + m + parts.step(cursor - n - m, len(profiles), by)
+    end
+  end
+  true
+end
+
+--- The command of a key in the control center. It answers whether the key was taken.
+pub fn command(c: parts.Cmd): bool
+  match c
+    parts.Prev => move(-1)
+    parts.Next => move(1)
+    parts.First => move_to(0)
+    parts.Last => move_to(item_count - 1)
+    parts.Before => sideways(-1)
+    parts.After => sideways(1)
+    parts.Choose => choose()
+    parts.Menu => menu()
+    _ => false
+  end
+end
+
+fn move(by: int): bool
+  focus = parts.step(cursor, item_count, by)
+  true
+end
+
+fn move_to(at: int): bool
+  focus = max(at, 0)
+  true
+end
+
+--- `m` opens the settings page of the tile that has the focus.
+fn menu(): bool
+  if cursor < len(tiles) then
+    more(tiles[cursor].id)
+    true
+  else
+    false
+  end
+end

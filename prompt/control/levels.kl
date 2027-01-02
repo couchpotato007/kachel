@@ -1,0 +1,125 @@
+--- The levels of the control center: the volume of the default output, the brightness of up to three displays, and the
+--- profile of power. Each reads its service, as the service reports it, and sets it; a refusal of the service is shown in
+--- the line of the level (see `refuse`).
+
+import "kachel/audio"
+import "kachel/brightness"
+import "kachel/power"
+import "parts"
+import "std/array"
+import "std/math"
+import "std/option"
+
+--- A slider of the control center: its id ("volume", or "brightness-NAME" for a display), its sign, its readout in words and
+--- its value from 0 to 1. A change and a press on the sign are found by the id (`change_level`, `mute_level`): a derived
+--- value holds no function (see `Tile`).
+pub type Level = {id: string, sign: string, readout: string, value: float}
+
+--- The most displays that have a slider; a display past them is left out.
+pub let displays_shown = 3
+
+--- The default output, as the audio service reports it.
+pub derived output: Option[audio.Device] = audio.output()
+
+--- The displays, as the backlight reports them.
+pub derived displays: [brightness.Display] = array.take(brightness.displays(), displays_shown)
+
+--- The profiles of power that the machine has, and the one that is chosen.
+pub derived profiles: [string] = power.profiles()
+pub derived profile: Option[string] = power.profile()
+
+--- The sliders in their order: the volume, when there is an output, and one for each display.
+pub derived levels: [Level] = array.concat(volume_levels(), array.map(displays, fn(d) brightness_level(d) end))
+
+fn volume_levels(): [Level]
+  match output
+    Some(d) => [{id = "volume", sign = "♪", readout = volume_text(d.volume, d.muted), value = min(d.volume, 1.0)}]
+    None => []
+  end
+end
+
+fn brightness_level(d: brightness.Display): Level
+  { id = "brightness-{d.name}", sign = "☼", readout = brightness_text(d.value), value = d.value }
+end
+
+--- Sets the level `id` to `v`: the volume of the output, or the brightness of its display.
+pub fn change_level(id: string, v: float)
+  if id == "volume" then
+    match output
+      Some(d) => set_volume(d, v)
+      None => ()
+    end
+  else
+    match array.find(displays, fn(d) "brightness-{d.name}" == id end)
+      Some(d) => set_level(d, v)
+      None => ()
+    end
+  end
+end
+
+--- A press on the sign of the level `id`: the volume is muted or unmuted, and a brightness does nothing.
+pub fn mute_level(id: string)
+  if id == "volume" then
+    match output
+      Some(d) => toggle_mute(d)
+      None => ()
+    end
+  else
+    ()
+  end
+end
+
+--- The words of a level at the value `shown`: its refusal while one is shown, else its readout. A level that a drag holds
+--- reads the held value, not the service's.
+pub fn readout_of(l: Level, shown: float): string
+  option.unwrap_or(refusal_of(l.id), if shown == l.value then l.readout else words_at(l.id, shown) end)
+end
+
+fn words_at(id: string, v: float): string
+  if id == "volume" then volume_text(v, false) else brightness_text(v) end
+end
+
+--- Sets the volume of the output `d` to `v`, kept between 0 and 1.
+pub fn set_volume(d: audio.Device, v: float)
+  match audio.set_volume(d.id, held(v, 0.0))
+    Ok(_) => ()
+    Err(why) => refuse("volume", why)
+  end
+end
+
+--- Mutes the output `d`, or unmutes it; the volume stays.
+pub fn toggle_mute(d: audio.Device)
+  match audio.set_muted(d.id, not d.muted)
+    Ok(_) => ()
+    Err(why) => refuse("volume", why)
+  end
+end
+
+--- Sets the brightness of the display `d` to `v`, never below its floor.
+pub fn set_level(d: brightness.Display, v: float)
+  brightness.set(d.name, held(v, floor_of(d.levels)), fn(r) level_answer(d, r) end)
+end
+
+fn level_answer(d: brightness.Display, r: Result[(), brightness.Problem])
+  match r
+    Ok(_) => ()
+    Err(p) => refuse("brightness-{d.name}", p.text)
+  end
+end
+
+--- Chooses the power profile `name`.
+pub fn choose_profile(name: string)
+  power.set_profile(name, fn(r) profile_answer(r) end)
+end
+
+fn profile_answer(r: Result[(), power.Problem])
+  match r
+    Ok(_) => ()
+    Err(p) => refuse("profile", p.text)
+  end
+end
+
+--- The value that `by` key steps from the level `l` give, kept between 0 and 1.
+pub fn step_of(l: Level, by: int): float
+  math.clamp(l.value + float(by) * parts.slider_step, 0.0, 1.0)
+end

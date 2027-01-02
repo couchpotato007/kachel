@@ -1,5 +1,5 @@
---- A slider from 0 to 1: a drag sets it, the wheel moves it by a step, the arrows move it too, and Home and End go to its
---- ends. A press without a drag does not set it: a click gives no place on the track.
+--- A slider from 0 to 1: a drag sets the pointer's place over its width, the wheel moves it by a step, the arrows move it too, and Home and End go to its
+--- ends. `relative` makes a drag add the pointer's way to the value at its start. A click only calls `on_pick`.
 
 import "std/math"
 import "theme"
@@ -43,9 +43,14 @@ fn apply(v: float, on_change: fn(float) -> ()): bool
 end
 
 --- `id` names the track for `find`; its knob gets `{id}-knob`. `value` is the level from 0 to 1, and `on_change(v)` is
---- told each new level: by a drag, a wheel notch, an arrow or Home and End. `current` draws the ring of the focus when
---- the caller keeps the focus itself (a panel does). `managed` leaves the keys to the caller: the slider passes them on.
-pub component Slider({id, value, on_change, current = false, managed = false, width = theme.sizes.slider_width})
+--- told each new level: by a drag, a wheel notch, an arrow or Home and End. `on_hold(Some(v))` is told the level a drag
+--- holds while the pointer is down, and `on_hold(None)` when it ends, so that the caller shows the held level and not
+--- a report of the service in between. `on_pick()` is told a press on the track. `relative` makes a drag add its way to
+--- the starting value instead of setting the pointer's place. `current` draws the ring of the focus when the caller keeps
+--- the focus itself (a panel does). `managed` leaves the keys to the caller: the slider passes them on.
+pub component Slider({id, value, on_change, on_hold = fn(h: Option[float]) end, on_pick = fn() end,
+  current = false, managed = false, relative = false, width = theme.sizes.slider_width})
+  state start = 0.0
   Box {
     id = id,
     focusable = true,
@@ -58,9 +63,15 @@ pub component Slider({id, value, on_change, current = false, managed = false, wi
     on_wheel = fn(w)
       on_change(clamp01(value + (if w.dy < 0px then slider_step else -slider_step end)))
     end,
+    on_click = fn() on_pick() end,
     on_drag = fn(d)
-      if d.phase != DragCancel then
-        on_change(value_at(float(d.x + d.dx), float(width)))
+      if d.phase == DragStart then start = value end
+      if d.phase == DragCancel then
+        on_hold(None)
+      else
+        let v = if relative then clamp01(start + float(d.dx) / float(width)) else value_at(float(d.x + d.dx), float(width)) end
+        on_change(v)
+        if d.phase == DragEnd then on_hold(None) else on_hold(Some(v)) end
       end
     end,
     Box {
