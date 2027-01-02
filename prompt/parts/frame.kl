@@ -1,0 +1,29 @@
+--- A frame: a ground with one line round it, a soft shadow under it, and a title that stands in a gap of the line.
+--- `edge` is `Top` (the title at the top left, as the launcher has it) or `Bottom` (at the bottom left, as a panel of
+--- the bar has it). `body` is the content. The title is placed from the content's corner, inside the padding, so its
+--- offset from that corner is the padding plus the lift that centres it on the line.
+
+import "theme"
+
+pub component Frame({title, edge = Top, body})
+  Box {
+    padding = theme.sizes.frame_pad,
+    radius = theme.sizes.frame_radius,
+    paint = [
+      Shadow({y = theme.sizes.shadow_y, blur = theme.sizes.shadow_blur, color = theme.colors.shadow}),
+      Fill(theme.colors.ground),
+      Border(theme.sizes.frame_line, theme.colors.line),
+    ] ~ theme.motions.colour,
+    body,
+    Box {
+      place = if edge == Top then TopLeft else BottomLeft end,
+      x = theme.sizes.title_inset,
+      y = if edge == Top then -(theme.sizes.frame_pad + theme.sizes.title_lift) else theme.sizes.frame_pad + theme.sizes.title_lift end,
+      padding_x = theme.sizes.title_pad,
+      paint = [Fill(theme.colors.ground)] ~ theme.motions.colour,
+      Text {
+        text = title, color = theme.colors.accent, size = theme.sizes.title_size, weight = theme.title_weight,
+      },
+    },
+  }
+end

@@ -1,0 +1,30 @@
+--- A switch of the control center: its name, its state in words, and whether it is on. A press turns it, and so does
+--- Enter or Space when it has the focus. The caller keeps `on` and changes it in `on_click`.
+
+import "theme"
+
+pub component Tile({id, name, state_text, on, on_click})
+  Column {
+    id = id,
+    width = theme.sizes.tile_width,
+    height = theme.sizes.tile_height,
+    padding = theme.sizes.tile_pad,
+    radius = theme.sizes.tile_radius,
+    justify = Center,
+    on_click = on_click,
+    color = if on then theme.colors.ground else theme.colors.text end ~ theme.motions.colour,
+    paint = [Fill(if on then theme.colors.accent else theme.colors.raised end)] ~ theme.motions.colour,
+    focused = {
+      paint = [
+        Fill(if on then theme.colors.accent else theme.colors.raised end),
+        Border(theme.sizes.focus_line, theme.colors.text),
+      ],
+    },
+    Text { text = name, weight = theme.title_weight },
+    Text {
+      text = state_text,
+      size = theme.sizes.note_size,
+      color = if on then theme.colors.ground else theme.colors.dim end ~ theme.motions.colour,
+    },
+  }
+end

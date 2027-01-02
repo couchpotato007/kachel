@@ -1,0 +1,72 @@
+--- The bar of one monitor: the prompt, the workspaces of the monitor as marks, the title of the focused window on the
+--- focused monitor, and the clock in a pill at the right. The bar is the ground only, with no frame.
+
+import "kachel/niri"
+import "std/time"
+import "theme"
+
+--- The title of a window, or "" when it has none.
+fn title_of(w: Option[niri.Window]): string
+  match w
+    Some(w) => match w.title
+      Some(t) => t
+      None => ""
+    end
+    None => ""
+  end
+end
+
+--- A workspace as a mark: wide and in the accent when it is the active one, narrow and idle otherwise. A click
+--- focuses it.
+component Mark({ws})
+  Box {
+    id = "ws-{ws.idx}",
+    height = theme.sizes.mark,
+    width = if ws.is_active then theme.sizes.mark_wide else theme.sizes.mark end ~ theme.motions.mark,
+    radius = theme.sizes.mark_radius,
+    paint = [Fill(if ws.is_active then theme.colors.accent else theme.colors.idle end)] ~ theme.motions.colour,
+    on_click = fn() niri.focus_workspace(ws.id) end,
+  }
+end
+
+--- The clock: the hour and the minute, in a pill.
+component Clock()
+  Box {
+    height = theme.sizes.pill,
+    radius = theme.sizes.pill_radius,
+    padding_x = theme.sizes.pill_pad,
+    justify = Center,
+    align = Center,
+    paint = [Fill(theme.colors.raised)] ~ theme.motions.colour,
+    Text { id = "clock", text = time.format(time.now(theme.clock_tick), "%H:%M") },
+  }
+end
+
+pub component Bar({output})
+  theme.face(Row {
+    grow = 1,
+    align = Center,
+    padding_x = theme.sizes.bar_pad,
+    gap = theme.sizes.bar_gap,
+    paint = [Fill(theme.colors.ground)] ~ theme.motions.colour,
+    size = theme.sizes.text_size,
+    color = theme.colors.text ~ theme.motions.colour,
+    Text { text = "❯", color = theme.colors.accent, weight = theme.title_weight },
+    Row {
+      gap = theme.sizes.mark_gap,
+      for w in on_output(niri.workspaces, output) key w.id do
+        Mark { ws = w },
+      end,
+    },
+    Text {
+      id = "title",
+      text = if focused_output(niri.workspaces) == Some(output) then title_of(niri.focused_window) else "" end,
+      color = theme.colors.dim,
+      min_width = 0px,
+      shrink = 1,
+      max_width = theme.sizes.title_max,
+    },
+    Box { grow = 1 },
+    Clock {},
+  })
+end

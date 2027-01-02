@@ -1,0 +1,146 @@
+#!/bin/bash
+# Helpers for the headless tests. A test sources this file, starts the shell or the gallery with fakes,
+# asks its inspector what a user would see, asks the fake niri what was requested, and then ends with `finish`.
+#
+#   source "$(dirname "$0")/lib.sh"
+#   start_shell /work/prompt --fake niri="$FAKES/niri-two.json"
+#   expect_in "the clock shows the start time" "$(insp find surface=bar-DP-1 id=clock)" 'text="14:32"'
+#   finish "name of the test"
+#
+# A test prints one line, `PASS name` or `FAIL name`; details of a failed check follow it, indented.
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+FAKES="$ROOT/fakes"
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/prompt-test.XXXXXX")"
+CHECKS=0
+FAILED=()
+PID=""
+SOCK="$TMP/shell.sock"
+LOG="$TMP/run.log"
+FAKE_LOG="$TMP/fake.jsonl"
+
+# insp ARGS...: one inspector request to the shell of this test.
+insp() { kachel inspect --socket "$SOCK" "$@"; }
+
+# start_shell PROGRAM [--fake NAME=FILE ...]: runs the program headless, with its inspector and the fake log,
+# and waits until the inspector answers. The run goes on until stop_shell or the end of the test.
+start_shell() {
+  local program="$1"; shift
+  # --fake-log needs a fake of niri, of the files, or of D-Bus; a run with the clock alone has none.
+  local log_arg=""
+  case "$*" in *niri=*|*fs=*|*dbus=*) log_arg="--fake-log=$FAKE_LOG" ;; esac
+  kachel run --headless --inspect-socket "$SOCK" $log_arg "$@" "$program" >"$LOG" 2>&1 &
+  PID=$!
+  local i
+  for i in $(seq 1 200); do
+    if [ -S "$SOCK" ] && insp tree >/dev/null 2>&1; then return 0; fi
+    if ! kill -0 "$PID" 2>/dev/null; then break; fi
+    sleep 0.05
+  done
+  FAILED+=("the shell did not start: $(head -c 400 "$LOG")")
+  finish_now
+}
+
+# stop_shell: ends the run. The fake log is written as the requests come, so it can be read while the run goes on.
+stop_shell() {
+  if [ -n "$PID" ]; then
+    kill -TERM "$PID" 2>/dev/null
+    wait "$PID" 2>/dev/null
+    PID=""
+  fi
+}
+
+# expect_in DESCRIPTION TEXT PATTERN: TEXT has PATTERN (a fixed string).
+expect_in() {
+  CHECKS=$((CHECKS + 1))
+  if ! printf '%s' "$2" | grep -qF -- "$3"; then
+    FAILED+=("$1: expected \"$3\" in: $(printf '%s' "$2" | head -c 600)")
+  fi
+}
+
+# expect_not_in DESCRIPTION TEXT PATTERN: TEXT does not have PATTERN.
+expect_not_in() {
+  CHECKS=$((CHECKS + 1))
+  if printf '%s' "$2" | grep -qF -- "$3"; then
+    FAILED+=("$1: did not expect \"$3\" in: $(printf '%s' "$2" | head -c 600)")
+  fi
+}
+
+# expect_eq DESCRIPTION GOT WANT
+expect_eq() {
+  CHECKS=$((CHECKS + 1))
+  if [ "$2" != "$3" ]; then
+    FAILED+=("$1: got \"$2\", wanted \"$3\"")
+  fi
+}
+
+# expect_status DESCRIPTION STATUS WANT
+expect_status() {
+  expect_eq "$1 (exit status)" "$2" "$3"
+}
+
+# expect_node DESCRIPTION SURFACE ID: the surface has a node with this id.
+expect_node() {
+  CHECKS=$((CHECKS + 1))
+  if ! insp --json find surface="$2" id="$3" | grep -qF '"matches":[{'; then
+    FAILED+=("$1: no node #$3 on $2")
+  fi
+}
+
+# expect_no_node DESCRIPTION SURFACE ID: the surface has no node with this id.
+expect_no_node() {
+  CHECKS=$((CHECKS + 1))
+  if insp --json find surface="$2" id="$3" | grep -qF '"matches":[{'; then
+    FAILED+=("$1: node #$3 is on $2, and should not be")
+  fi
+}
+
+# expect_text DESCRIPTION SURFACE TEXT: a text node of the surface shows exactly TEXT.
+expect_text() {
+  CHECKS=$((CHECKS + 1))
+  if ! insp find surface="$2" type=Text | grep -qF "text=\"$3\""; then
+    FAILED+=("$1: no text \"$3\" on $2; the texts are: $(insp find surface="$2" type=Text | sed 's/.*text=/text=/' | tr '\n' ' ')")
+  fi
+}
+
+# expect_no_text DESCRIPTION SURFACE TEXT: no text node of the surface shows exactly TEXT.
+expect_no_text() {
+  CHECKS=$((CHECKS + 1))
+  if insp find surface="$2" type=Text | grep -qF "text=\"$3\""; then
+    FAILED+=("$1: the text \"$3\" is on $2, and should not be")
+  fi
+}
+
+# centre_of SURFACE ID: the centre of the node with this id, as "X Y" in the logical pixels of the surface.
+centre_of() {
+  local box
+  box=$(insp --json tree surface="$1" | sed 's/{"type":/\n/g' | grep -F "\"id\":\"$2\"" | head -1 \
+    | grep -o '"bounds":{[^}]*}' | head -1)
+  echo "$box" | sed -E 's/.*"x":([0-9.]+),"y":([0-9.]+),"w":([0-9.]+),"h":([0-9.]+).*/\1 \2 \3 \4/' \
+    | awk '{ printf "%d %d\n", $1 + $3 / 2, $2 + $4 / 2 }'
+}
+
+# fake_log SERVICE [MATCH]: the lines the fake of SERVICE recorded, as the inspector gives them.
+fake_log() {
+  if [ -n "${2:-}" ]; then insp fake.log service="$1" match="$2"; else insp fake.log service="$1"; fi
+}
+
+# finish NAME: prints the result of the test and ends it.
+finish() {
+  finish_now "$1"
+}
+
+finish_now() {
+  stop_shell
+  local name="${1:-$(basename "$0" .sh)}"
+  if [ "${#FAILED[@]}" -eq 0 ]; then
+    echo "PASS $name ($CHECKS checks)"
+    rm -rf "$TMP"
+    exit 0
+  fi
+  echo "FAIL $name ($CHECKS checks, ${#FAILED[@]} failed)"
+  local f
+  for f in "${FAILED[@]}"; do echo "  $f"; done
+  echo "  files: $TMP"
+  exit 1
+}

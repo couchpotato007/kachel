@@ -20,3 +20,234 @@ The form of an entry:
         ...
 
 A `bug` or a `blocker` also has an issue, which the main session opens. A finding that lies with the writer and not with Kachel says so.
+
+## 1. The guide of the fakes does not list the fields that a fake niri file needs
+Kind: docs · Weight: medium · Ticket: #360 · Issue: none
+
+`kachel doc guide tools` and the `--fake niri=FILE` text say the file has niri's own IPC shapes. A file with the shapes of
+the guide's example fails: each output and each of its modes needs `is_custom_mode`, which the text does not mention. The
+error names the field but not the struct, and its place is the end of the `outputs` map, not the entry that lacks it.
+
+    -- as it is
+    E0513: the fake niri file is not valid: missing field `is_custom_mode` at line 1 column 389
+    -- as it should be
+    The guide lists the fields of an output and of a mode, and the error names the struct that lacks the field and
+    points at it.
+
+## 2. niri can be asked to focus a workspace by id only, not by its number on the monitor
+Kind: missing · Weight: medium · Ticket: #360 · Issue: none
+
+`kachel doc kachel/niri` has `focus_workspace: fn(int)`, which takes the id. The number a user says (the `idx` of niri's
+`workspaces`) has to be looked up on the monitor first, in the shell, which then depends on the order of the list.
+
+    -- as it is
+    niri.focus_workspace(ws.id)   -- after a search of niri.workspaces for idx == n on the focused output
+    -- as it should be
+    niri.focus_workspace(reference)  -- with a reference of niri's own kind: an id, an index, or a name
+
+## 3. A click has no place, so a press without a drag cannot set a value on a track
+Kind: missing · Weight: medium · Ticket: #360 · Issue: none
+
+`on_click` takes no argument: `on_click = fn(p) ... end` is E0301 ("expected fn() -> (), found fn(a) -> ()"). `on_drag`
+gives `x` and `dx`, but a press of less than 4 px is a click and never reaches it. A slider can therefore be set by drag,
+wheel and keys, but a click on its track does nothing.
+
+    -- as it is
+    Box { on_click = fn() ... end }             -- no place of the press
+    -- as it should be
+    Box { on_click = fn(p) ... end }            -- p has x and y, as on_drag's press has
+
+## 4. `key` cannot name a parameter or a field: it is a keyword, and the error does not say so
+Kind: awkward · Weight: low · Ticket: #360 · Issue: none
+
+`fn next_choice(key: string, ...)`, `match key` and a record field `k.key` are E0101 "expected identifier, found `key`" (the
+same for `for k in keys key k.key do`). The language guide has no list of the words that are reserved.
+
+    -- as it is
+    error[E0101]: expected identifier, found `key`
+    -- as it should be
+    error[E0101]: `key` is a keyword, and cannot name a parameter or a field; the reserved words are in the language guide
+
+## 5. A length cannot be scaled by a float, so a size in a formula needs `px(float(...) * f)`
+Kind: awkward · Weight: medium · Ticket: #360 · Issue: none
+
+`theme.sizes.row * float(i)` and `value * theme.sizes.slider_width` are E0301 ("expected Length, found float"). The language
+guide says that units never mix with other types, which is why; but it gives no example of a length in a formula, so the way
+to write one is found only by trial: convert the length to a float, multiply, and make a length of it again.
+
+    -- as it is
+    y = theme.sizes.row * float(chosen)                 -- E0301
+    -- as it should be
+    y = px(float(theme.sizes.row) * float(chosen))      -- or a `Length * float` operator, with the guide showing it
+
+## 6. The offset of a placed child counts from the corner of the content, inside the padding
+Kind: docs · Weight: low · Ticket: #360 · Issue: none
+
+`kachel doc guide styles` says that `x` and `y` move a child "right and down from" one of the nine places of the box. In
+practice the place is the corner of the content, inside the box's `padding`: a title placed at `y = -8px` in a frame with
+`padding = 14px` sits 6 px below the frame's top edge, not 8 px above it. Seen in the gallery's screenshot.
+
+    -- as it is
+    place = TopLeft, y = -8px   -- in a box with padding 14px: 6 px below the top edge
+    -- as it should be
+    The guide says that the place is measured from the content's corner, inside the padding (or that it is the box's edge).
+
+## 7. A font whose name is computed while the shell runs is drawn in the bundled font, so a chosen font cannot be a project font
+Kind: missing · Weight: high · Ticket: #360 · Issue: none
+
+`derived font = look.font` with `look.font = "Cascadia Mono"`, used as `font = theme.font`, gives W0018 at run time
+(`the font Cascadia Mono is not in the project`) and the bundled DejaVu Sans. The same name as a literal in the element
+loads the file from `fonts/` and has no warning. The styles guide says a computed name is drawn in the bundled font, so
+this is the rule; but it means that a font the user picks while the shell runs cannot be one of the project's fonts.
+Worked around in `theme/theme.kl` (`pub fn face`): the name is a literal in the one place of the theme that sets the font.
+
+    -- as it is
+    font = theme.font              -- computed: DejaVu Sans, with W0018
+    -- as it should be
+    font = theme.font              -- the project's face, read from fonts/ for a name the user chose while the shell runs
+
+## 8. A program in a subfolder cannot import the packages of the project by their path
+Kind: awkward · Weight: high · Ticket: #360 · Issue: none
+
+The gallery is a program of its own (`kachel run gallery`) and needs `parts` and `theme` of the project root. The root of a
+program is the command-line directory, so `import "parts"` in `gallery/main.kl` is E0207 ("looked for the package in
+`gallery/parts`"). `import "../parts"` works under `kachel run gallery`, but under `kachel check .` from the project root
+the same file is E0207 ("looked for `/…/proj/../parts`"). The docs say paths are relative to the project root, and do not
+say which root a subfolder's program has.
+
+What works in both: symbolic links in the subfolder, `gallery/parts -> ../parts` and `gallery/theme -> ../theme`. The
+gallery's `main.kl` says so. Written down here because it is awkward: two links to keep in step, and `kachel check .`
+also reads them.
+
+    -- as it is
+    import "parts"          -- in gallery/: E0207 under `kachel run gallery`
+    import "../parts"       -- works only when gallery/ is the command-line directory
+    -- as it should be
+    The root of a subfolder's program is a setting the command line or the manifest can give, or the docs say how a
+    subfolder reaches the packages of its project.
+
+## 9. A program in a subfolder reads no fonts of the project, unless its `fonts` folder is a symbolic link
+Kind: awkward · Weight: medium · Ticket: #360 · Issue: none
+
+The fonts are read from `fonts/` of the program's root (finding 8). In `gallery/` a `font = "Cascadia Mono"` gives W0018
+("no font file of this family in fonts/") and the bundled font. `gallery/fonts -> ../fonts` fixes it, and the check is clean.
+
+    -- as it is
+    W0018: no font file of this family in fonts/ (from gallery/)
+    -- as it should be
+    The same root as finding 8: a subfolder's program reads the fonts of its project.
+
+## 10. A call that answers `Ok(())` prints `null`, though the guide says a `()` result prints nothing
+Kind: bug · Weight: low · Ticket: #360 · Issue: to open
+
+`kachel doc guide calls` says: "The result `()` prints nothing." A function that returns `Result[(), string]` and answers
+`Ok(())` prints `null`: the answer is `{"result": null}` in JSON, and the text form prints the null.
+
+    -- as it is
+    $ kachel call --socket S workspaces next
+    null
+    -- as it should be
+    (nothing, with exit status 0), as the guide says for `()`; or the guide says that an `Ok(())` prints null.
+
+## 11. `time.now` in a bar makes `kachel test` warn that the JIT cannot compile it, and run on the interpreter
+Kind: bug · Weight: low · Ticket: #360 · Issue: to open
+
+`kachel test .` prints for the bar's clock:
+`warning[W0011]: the JIT does not compile a call of a standard library native (not compiled yet) yet; this run uses the interpreter`.
+The clock works; the warning is noise for every user of `std/time`, and its wording ("not compiled yet ... yet") does not
+say what the user can do about it.
+
+    -- as it is
+    ./bar/bar.kl:40:45: warning[W0011]: the JIT does not compile a call of a standard library native (not compiled yet) yet; ...
+    -- as it should be
+    No warning for a std call the JIT does compile; for one it does not, a sentence that says what the user can do.
+
+## 12. `shell.window` shows nothing, and says nothing, for content that is not a `Window`
+Kind: awkward · Weight: low · Ticket: #360 · Issue: none
+
+`shell.window(Gallery {})` with a root that is a `Column` and not a `Window` opens a host surface that shows nothing. The
+surfaces guide says what `shell.window` renders outside a `Window` is not shown, and names W0014 for popups and panels only.
+The first probe of the gallery had this mistake and the run printed no warning.
+
+    -- as it is
+    (no output; the host surface is empty)
+    -- as it should be
+    warning: shell.window renders only Window elements; this root is a Column (and is not shown)
+
+## 13. A bar keeps the height it opened with: a theme that changes `sizes.bar_height` does not resize it
+Kind: missing · Weight: medium · Ticket: #360 · Issue: none
+
+`shell.bar` takes its `height` once, when the bar opens. Changing the theme's `bar_height` with `state.set path=theme`
+leaves the surface at 36 px (checked: `tree` and the surface size stay `h 36`). The components of the bar follow the
+theme; the surface does not. Worked around by reading the height once in `main.kl`; the limit is written here.
+
+    -- as it is
+    shell.bar({output, anchor = Top, height = theme.sizes.bar_height}, ...)   -- read once, at the opening
+    -- as it should be
+    A height that a binding can give (as a `Window` size does), or an action that resizes a bar in place.
+
+## 14. The JSON of a state is not documented: a `Length` is a number of pixels, a `Color` is `#rrggbbaa`
+Kind: docs · Weight: low · Ticket: #360 · Issue: none
+
+`state.set` and `state.get` take and give the values as JSON, and the guides do not say how a `Length`, a `Color` or a
+`Motion` is written. Found by trial: `"size": 9` is accepted for a `Length` and `"size": "9px"` is E0006; a color is read
+back as `"#221f26ff"`; a `Motion` is `{"Ease": 230}` and `{"Spring": {"bounce": 0.25, "duration": 420}}`.
+
+    -- as it is
+    (not written)
+    -- as it should be
+    The value forms of `serde`: a Length is its number of logical pixels, a Color its `#rrggbb` or `#rrggbbaa`, a Motion its variant.
+
+## 15. The guides do not say from which number a workspace's `idx` counts
+Kind: docs · Weight: low · Ticket: #360 · Issue: none
+
+`kachel doc kachel/niri` says `idx` is "the position on its output", and does not say whether the first workspace is 0 or 1.
+The bar marks are named `ws-IDX` and `kachel call workspaces focus N` takes `N` as the `idx`; the fakes and the tests count
+from 1, as niri's own numbering does. Whether that is right for the niri of a user is not checked here (no niri here).
+
+    -- as it is
+    idx: the position on its output
+    -- as it should be
+    idx: the number of the workspace on its output, from 1 (or 0), as niri numbers it
+
+## 16. A `~` on the `x` or `y` of a placed child does not glide: the child jumps, while `translate_x` and `translate_y` glide
+Kind: bug · Weight: medium · Ticket: #360 · Issue: to open
+
+`kachel doc guide motion` says a length glides with `~`. A child of a `Box` that is placed (`place = TopLeft`, with `y`
+or `x` set to a value that `~` glides) jumps to its new place in one frame: recorded with `kachel inspect record
+do=scroll node=#slider`, the knob's `x` went from 123 to 131 in the first frame, then rested. The same value written as
+`translate_x` (a transform, which does not change the layout) glides with the spring: 123, 131, 133.8, 133.35, 133.3. The
+list's cursor, moved the same way, showed the same jump, and the gallery now uses `translate_y` for it.
+
+    -- as it is
+    Box { place = MiddleLeft, x = value * w ~ Spring(...) }     -- jumps
+    -- as it should be
+    Box { place = MiddleLeft, translate_x = value * w ~ Spring(...) }   -- glides (the workaround used in parts/slider.kl)
+
+## 17. The form of the file for `--fake time=FILE` is only in the guide `services`
+Kind: docs · Weight: low · Ticket: #359 · Issue: none
+
+Whoever starts a headless shell reads `kachel run --help` and the guides `inspector` and `tools`. They name the option, not the form.
+
+    -- as it is
+    --fake time=FILE, in the help, in `inspector` and in `tools`
+    -- as it should be
+    The same, with the form or with "see `kachel doc guide services`".
+
+## 18. Guides send the reader to `examples/bar`, `crates/` and ADRs, which a user of the binary does not have
+Kind: docs · Weight: medium · Ticket: #359 · Issue: none
+
+    -- as it is
+    a link to a file of Kachel's repository
+    -- as it should be
+    The example in the guide itself, or no reference.
+
+## 19. `record` without `do=` answers "nothing changed", which reads like a failure
+Kind: tooling · Weight: low · Ticket: #359 · Issue: none
+
+A film strip of a shell at rest is empty by design, but the answer does not say that an action was missing.
+
+    -- as it is
+    nothing changed
+    -- as it should be
+    nothing changed: no action was given (`do=click node=#id`), and nothing moved by itself

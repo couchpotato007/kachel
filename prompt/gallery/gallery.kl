@@ -1,0 +1,120 @@
+--- Every part in its states. The controls that a key or a press changes write the readouts beside them, so that a
+--- test can read what a control did.
+
+import "parts"
+
+import "theme"
+
+state chosen = 0
+state wifi = true
+state bluetooth = false
+state level = 0.5
+state typed = ""
+state answer = "none"
+
+let rows = [
+  {id = "a", name = "Alacritty", note = "terminal"},
+  {id = "b", name = "Blender", note = "3d suite"},
+  {id = "c", name = "Calculator", note = "numbers"},
+]
+
+fn percent(v: float): int
+  int(v * 100.0 + 0.5)
+end
+
+test "a level shows as a whole percent, rounded"
+  assert(percent(0.5) == 50)
+  assert(percent(0.555) == 56)
+  assert(percent(0.0) == 0)
+  assert(percent(1.0) == 100)
+end
+
+fn heading(text: string): Element
+  Text { text, color = theme.colors.dim, size = theme.sizes.note_size, weight = theme.title_weight }
+end
+
+pub component Gallery()
+  Window {
+    title = "prompt gallery",
+    app_id = "prompt.gallery",
+    width = theme.sizes.gallery_width,
+    height = theme.sizes.gallery_height,
+    min_width = theme.sizes.gallery_width,
+    min_height = theme.sizes.gallery_height,
+    paint = [Fill(theme.colors.ground)],
+    on_close = fn()() end,
+    theme.face(
+      Scroll {
+        padding = theme.sizes.section_gap,
+        gap = theme.sizes.section_gap,
+        Column {
+          gap = theme.sizes.frame_gap,
+          heading("frame: the title at the top, and at the bottom"),
+          Row {
+            gap = theme.sizes.section_gap,
+            parts.Frame { title = "launcher", body = Text { text = "the title stands in a gap of the line" } },
+            parts.Frame { title = "panel", edge = Bottom, body = Text { text = "at the bottom left" } },
+          },
+          heading("list: Up, Down, Home and End choose a row; a click chooses too"),
+          Row {
+            gap = theme.sizes.section_gap,
+            parts.List { id = "list", items = rows, chosen, on_choose = fn(i) chosen = i end },
+            Text { id = "readout-chosen", text = "chosen {chosen}" },
+          },
+          heading("row: a chosen row and a row that is not"),
+          parts.RowItem { id = "row-chosen", name = "Files", note = "file manager", chosen = true, on_click = fn()() end },
+          parts.RowItem { id = "row-plain", name = "Firefox", note = "web browser", chosen = false, on_click = fn()() end },
+          heading("tile: a press, Enter or Space turns it"),
+          Row {
+            gap = theme.sizes.section_gap,
+            parts.Tile {
+              id = "tile-wifi", name = "wifi", state_text = if wifi then "on" else "off" end, on = wifi,
+              on_click = fn() wifi = not wifi end,
+            },
+            parts.Tile {
+              id = "tile-bluetooth", name = "bluetooth", state_text = if bluetooth then "on" else "off" end,
+              on = bluetooth, on_click = fn() bluetooth = not bluetooth end,
+            },
+          },
+          heading("slider: a drag, the wheel, the arrows, Home and End set it"),
+          Row {
+            gap = theme.sizes.section_gap,
+            parts.Slider { id = "slider", value = level, on_change = fn(v) level = v end },
+            Text { id = "readout-level", text = "level {percent(level)} %" },
+          },
+          heading("field: a prompt and a placeholder; each edit is read back"),
+          Row {
+            gap = theme.sizes.section_gap,
+            parts.Field {
+              id = "field", text = typed, placeholder = "program",
+              on_change = fn(t) typed = t end, on_submit = fn(t)() end,
+            },
+            Text { id = "readout-typed", text = "typed {typed}" },
+          },
+          parts.Field { id = "field-filled", text = "kachel", on_change = fn(t)() end, on_submit = fn(t)() end },
+          heading("status: the keys at the foot of a panel"),
+          parts.Status {
+            keys = [
+              {keysym = "Up Down", does = "move"},
+              {keysym = "Enter", does = "choose"},
+              {keysym = "Esc", does = "close"},
+            ],
+          },
+          heading("dialog: Tab moves between the buttons, Enter presses one"),
+          parts.Dialog {
+            id = "dialog", title = "build", question = "kachel: 412 tests passed",
+            buttons = ["Restart", "Later"],
+            on_choose = fn(i) answer = if i == 0 then "Restart" else "Later" end end,
+          },
+          Text { id = "readout-answer", text = "answer {answer}" },
+          heading("the same slider at its ends, for the sample"),
+          Row {
+            gap = theme.sizes.section_gap,
+            parts.Slider { id = "slider-0", value = 0.0, on_change = fn(v)() end },
+            parts.Slider { id = "slider-1", value = 1.0, on_change = fn(v)() end },
+          },
+        },
+      },
+    ),
+  }
+end

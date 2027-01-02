@@ -1,0 +1,110 @@
+--- A list of rows with one cursor: a pill behind the chosen row, which glides to the next row when the choice moves.
+--- Each row has a dot at its left: the accent when it is chosen, and smaller and in `line` when it is not.
+
+import "theme"
+
+--- One row: a dot, a name, and a note at the right. A row takes the focus by Tab and presses by Enter, unless a `List`
+--- holds it: the list moves its choice with the arrows.
+pub component RowItem({id, name, note, chosen = false, on_click, focusable = true})
+  Row {
+    id = id,
+    height = theme.sizes.row,
+    align = Center,
+    gap = theme.sizes.row_gap,
+    padding_x = theme.sizes.row_pad,
+    radius = theme.sizes.row_radius,
+    on_click = on_click,
+    focusable = focusable,
+    focused = { paint = [Border(theme.sizes.focus_line, theme.colors.accent)] },
+    Box {
+      width = theme.sizes.dot,
+      height = theme.sizes.dot,
+      justify = Center,
+      align = Center,
+      Box {
+        width = if chosen then theme.sizes.dot else theme.sizes.dot_small end ~ theme.motions.knob,
+        height = if chosen then theme.sizes.dot else theme.sizes.dot_small end ~ theme.motions.knob,
+        radius = if chosen then theme.sizes.dot_radius else theme.sizes.dot_small_radius end ~ theme.motions.knob,
+        paint = [Fill(if chosen then theme.colors.accent else theme.colors.line end)] ~ theme.motions.colour,
+      },
+    },
+    Text { text = name, grow = 1 },
+    Text { text = note, size = theme.sizes.note_size, color = theme.colors.dim },
+  }
+end
+
+--- The row that a key chooses, or None: Down and Up move by one row, Home and End go to the first and the last.
+pub fn next_choice(name: string, chosen: int, count: int): Option[int]
+  if count == 0 then
+    None
+  else
+    match name
+      "Down" => Some(min(chosen + 1, count - 1))
+      "Up" => Some(max(chosen - 1, 0))
+      "Home" => Some(0)
+      "End" => Some(count - 1)
+      _ => None
+    end
+  end
+end
+
+fn pick(i: int, on_choose: fn(int) -> ()): bool
+  on_choose(i)
+  true
+end
+
+--- The list of `items`, each a record `{id, name, note}`, with the row `chosen` (an index, -1 for none) marked by the
+--- cursor. `on_choose(i)` is called with the index of the row that a click or an arrow key picks.
+pub component List({id, items, chosen, on_choose})
+  Box {
+    id = id,
+    focusable = true,
+    width = theme.sizes.list_width,
+    on_key = fn(k)
+      match next_choice(k.name, chosen, len(items))
+        Some(i) => pick(i, on_choose)
+        None => false
+      end
+    end,
+    Box {
+      place = TopLeft,
+      width = theme.sizes.list_width,
+      height = theme.sizes.row,
+      radius = theme.sizes.row_radius,
+      translate_y = px(float(theme.sizes.row) * float(chosen)) ~ theme.motions.cursor,
+      opacity = if chosen < 0 then 0.0 else 1.0 end ~ theme.motions.colour,
+      paint = [Fill(theme.colors.raised)] ~ theme.motions.colour,
+    },
+    Column {
+      align = Stretch,
+      for i in range(0, len(items)) key i do
+        RowItem {
+          id = "{id}-{i}",
+          focusable = false,
+          name = items[i].name,
+          note = items[i].note,
+          chosen = chosen == i,
+          on_click = fn() on_choose(i) end,
+        },
+      end,
+    },
+  }
+end
+
+test "Down and Up move by one row and stop at the ends"
+  assert(next_choice("Down", 0, 3) == Some(1))
+  assert(next_choice("Down", 2, 3) == Some(2))
+  assert(next_choice("Up", 2, 3) == Some(1))
+  assert(next_choice("Up", 0, 3) == Some(0))
+end
+
+test "Home and End go to the first and the last row; another key chooses nothing"
+  assert(next_choice("Home", 2, 3) == Some(0))
+  assert(next_choice("End", 0, 3) == Some(2))
+  assert(next_choice("a", 0, 3) == None)
+end
+
+test "an empty list chooses nothing, whatever the key"
+  assert(next_choice("Down", 0, 0) == None)
+  assert(next_choice("End", 0, 0) == None)
+end

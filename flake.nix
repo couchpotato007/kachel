@@ -127,15 +127,6 @@
         pkgs.writeShellScriptBin "prompt" ''
           exec ${kachel pkgs}/bin/kachel run --no-reload ${files} "$@"
         '';
-      # What the sandbox in which `prompt/` is built has beside `kachel` (docs/agents/prompt-sandbox.md): a shell, the usual tools, and
-      # the software GPU driver, without which a headless run draws nothing. No git, no gh, no nix.
-      prompt-sandbox-tools = pkgs: pkgs.buildEnv {
-        name = "outside-tools";
-        paths = with pkgs; [
-          bashInteractive coreutils gnugrep gnused gawk findutils diffutils which jq python3 ripgrep procps mesa
-        ];
-        pathsToLink = [ "/bin" "/share/vulkan" ];
-      };
     in
     {
       devShells = forAllSystems (pkgs: {
@@ -209,7 +200,6 @@
         kachel = kachel pkgs;
         kachel-nvim = kachel-nvim pkgs;
         jailed-claude-code = jailed-claude-code pkgs { };
-        prompt-sandbox-tools = prompt-sandbox-tools pkgs;
         prompt = prompt pkgs;
       });
     };

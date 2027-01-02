@@ -1,0 +1,16 @@
+--- The shell: one bar per monitor, and the calls that move the workspaces (`kachel call workspaces focus 3`,
+--- `kachel call workspaces next`, `kachel call workspaces previous`).
+
+import "bar"
+import "kachel/calls"
+import "kachel/shell"
+import "theme"
+
+pub fn main()
+  shell.each_output(fn(o)
+    shell.bar({output = o.name, anchor = Top, height = theme.sizes.bar_height}, bar.Bar { output = o.name })
+  end)
+  calls.offer("workspaces", "focus", bar.focus)
+  calls.offer("workspaces", "next", bar.next)
+  calls.offer("workspaces", "previous", bar.previous)
+end

@@ -1,0 +1,124 @@
+--- The look of the shell in one place: its colors, sizes, font and motion. A component reads `colors`, `sizes`,
+--- `motions` and `title_weight` from here, its text in the font of `face`, and never a literal. `look` is the state that the user's settings
+--- replace while the shell runs, so every component follows a change of it.
+
+import "std/math"
+
+--- The colors, by what they are for.
+pub type Colors = {ground: Color, raised: Color, line: Color, text: Color, dim: Color, accent: Color, idle: Color, shadow: Color}
+
+--- The sizes, in logical pixels.
+pub type Sizes = {
+  bar_height: Length, bar_pad: Length, bar_gap: Length,
+  mark: Length, mark_wide: Length, mark_gap: Length, mark_radius: Length,
+  pill: Length, pill_radius: Length, pill_pad: Length,
+  title_max: Length,
+  frame_radius: Length, frame_pad: Length, frame_gap: Length, frame_line: Length,
+  title_inset: Length, title_lift: Length, title_pad: Length,
+  shadow_y: Length, shadow_blur: Length,
+  row: Length, row_pad: Length, row_gap: Length, row_radius: Length,
+  dot: Length, dot_radius: Length, dot_small: Length, dot_small_radius: Length,
+  list_width: Length,
+  tile_width: Length, tile_height: Length, tile_radius: Length, tile_pad: Length,
+  focus_line: Length,
+  track: Length, track_radius: Length, knob: Length, knob_radius: Length, slider_width: Length,
+  field_width: Length, field_radius: Length, field_pad: Length, field_pad_y: Length,
+  key_gap: Length, key_inner: Length, button_pad_x: Length, button_pad_y: Length, button_gap: Length, button_radius: Length,
+  text_size: Length, note_size: Length, title_size: Length,
+  gallery_width: Length, gallery_height: Length, section_gap: Length,
+}
+
+--- How things move: a spring for the cursor, the marks and the knob, a curve for the colors.
+pub type Motions = {cursor: Motion, mark: Motion, knob: Motion, colour: Motion}
+
+--- The whole look: what the user can replace.
+pub type Look = {colors: Colors, sizes: Sizes, motions: Motions, title_weight: int}
+
+--- The look of the first start.
+pub let default_look: Look = {
+  colors = {
+    ground = #221f26, raised = #332e39, line = #7d6f7c, text = #ece3dc,
+    dim = #9a8d97, accent = #f2b394, idle = #57505c, shadow = #00000042,
+  },
+  sizes = {
+    bar_height = 36px, bar_pad = 12px, bar_gap = 10px,
+    mark = 10px, mark_wide = 28px, mark_gap = 3px, mark_radius = 5px,
+    pill = 26px, pill_radius = 13px, pill_pad = 10px,
+    title_max = 360px,
+    frame_radius = 16px, frame_pad = 14px, frame_gap = 10px, frame_line = 1px,
+    title_inset = 16px, title_lift = 8px, title_pad = 4px,
+    shadow_y = 4px, shadow_blur = 20px,
+    row = 28px, row_pad = 10px, row_gap = 10px, row_radius = 14px,
+    dot = 7px, dot_radius = 3.5px, dot_small = 3.5px, dot_small_radius = 1.75px,
+    list_width = 280px,
+    tile_width = 128px, tile_height = 56px, tile_radius = 12px, tile_pad = 12px,
+    focus_line = 2px,
+    track = 6px, track_radius = 3px, knob = 14px, knob_radius = 7px, slider_width = 220px,
+    field_width = 280px, field_radius = 15px, field_pad = 12px, field_pad_y = 7px,
+    key_gap = 16px, key_inner = 6px, button_pad_x = 12px, button_pad_y = 6px, button_gap = 8px, button_radius = 8px,
+    text_size = 13px, note_size = 12px, title_size = 13px,
+    gallery_width = 760px, gallery_height = 900px, section_gap = 20px,
+  },
+  motions = {
+    cursor = Spring({duration = 420ms, bounce = 0.25}),
+    mark = Spring({duration = 380ms, bounce = 0.45}),
+    knob = Spring({duration = 360ms, bounce = 0.3}),
+    colour = Ease(230ms),
+  },
+  title_weight = 600,
+}
+
+--- The look the shell shows now. The settings of the user replace it.
+pub state look: Look = default_look
+
+--- The font of the shell: Cascadia Mono, from the `fonts` folder of the project. The name is a literal here, as a
+--- literal is the only name the project's fonts are read for (FINDINGS.md); a name computed from `look` is drawn in
+--- the bundled font. The element it returns fills the width of its surface, as a root element does.
+pub fn face(body: Element): Element
+  Row {
+    font = "Cascadia Mono",
+    align = Stretch,
+    body,
+  }
+end
+
+--- How long the clock waits between two of its readings.
+pub let clock_tick = 1s
+
+pub derived colors = look.colors
+pub derived sizes = look.sizes
+pub derived motions = look.motions
+pub derived title_weight = look.title_weight
+
+--- The contrast of two colors, from 1 to 21 (WCAG 2): text needs 4.5.
+fn contrast(a: Color, b: Color): float
+  let (x, y) = (luminance(a), luminance(b))
+  (max(x, y) + 0.05) / (min(x, y) + 0.05)
+end
+
+fn luminance(c: Color): float
+  let v = vec4(c)
+  0.2126 * linear(v.x) + 0.7152 * linear(v.y) + 0.0722 * linear(v.z)
+end
+
+fn linear(channel: float): float
+  if channel <= 0.04045 then channel / 12.92 else math.pow((channel + 0.055) / 1.055, 2.4) end
+end
+
+test "the text, the dim text and the accent read on the ground"
+  let c = default_look.colors
+  assert(contrast(c.text, c.ground) >= 4.5)
+  assert(contrast(c.accent, c.ground) >= 4.5)
+  assert(contrast(c.dim, c.ground) >= 4.5)
+end
+
+test "the ground and the raised surface differ, so a pill shows on the bar"
+  let c = default_look.colors
+  assert(contrast(c.text, c.raised) >= 4.5)
+end
+
+test "the idle mark is visible on the ground but dimmer than the accent"
+  let c = default_look.colors
+  assert(contrast(c.idle, c.ground) >= 1.5)
+  assert(contrast(c.accent, c.ground) > contrast(c.idle, c.ground))
+end

@@ -1,0 +1,9 @@
+--- The gallery: every component in its states, in one window. It is how the parts are looked at. Run it with
+--- `kachel run gallery`. Its `parts`, `theme` and `fonts` are symbolic links to the folders of the shell: a program in a
+--- subfolder reads the packages and the fonts of its root only (FINDINGS.md, 8 and 9).
+
+import "kachel/shell"
+
+pub fn main()
+  shell.window(Gallery {})
+end

@@ -1,0 +1,35 @@
+--- A frame with a question and a row of buttons. `on_choose(i)` is told the index of the button that was pressed. The
+--- first button is the accent. Tab moves between the buttons; Enter or Space presses the focused one.
+
+import "theme"
+
+pub component Dialog({id, title, question, buttons, on_choose})
+  Frame {
+    title = title,
+    body = Column {
+      gap = theme.sizes.frame_gap,
+      Text { id = "{id}-question", text = question },
+      Row {
+        gap = theme.sizes.button_gap,
+        for i in range(0, len(buttons)) key i do
+          Box {
+            id = "{id}-{i}",
+            on_click = fn() on_choose(i) end,
+            padding_x = theme.sizes.button_pad_x,
+            padding_y = theme.sizes.button_pad_y,
+            radius = theme.sizes.button_radius,
+            color = if i == 0 then theme.colors.ground else theme.colors.text end ~ theme.motions.colour,
+            paint = [Fill(if i == 0 then theme.colors.accent else theme.colors.raised end)] ~ theme.motions.colour,
+            focused = {
+              paint = [
+                Fill(if i == 0 then theme.colors.accent else theme.colors.raised end),
+                Border(theme.sizes.focus_line, theme.colors.text),
+              ],
+            },
+            Text { text = buttons[i], weight = theme.title_weight },
+          },
+        end,
+      },
+    },
+  }
+end
