@@ -152,7 +152,20 @@ fn percent(share: float): int
   int(math.round(share * 100.0))
 end
 
---- One bar of the load: as high as its share, in the accent, on a track in `idle`.
+--- The height of a bar of the load, in whole px: the load never stands still, and a change of less than a pixel would draw the
+--- bar of every monitor anew for nothing.
+fn stick_height(share: float, whole: float): float
+  math.round(whole * math.clamp(share, 0.0, 1.0))
+end
+
+test "a bar of the load is as high as its share, in whole px"
+  assert(stick_height(0.35, 16.0) == stick_height(0.36, 16.0))
+  assert(stick_height(0.5, 16.0) == 8.0)
+  assert(stick_height(1.4, 16.0) == 16.0)
+end
+
+--- One bar of the load: as high as its share, in the accent, on a track in `idle`. It has no motion: it changes every few
+--- seconds as long as the computer runs, and a spring would keep the bars of all monitors drawing.
 component Stick({share})
   Box {
     width = theme.sizes.load_bar,
@@ -162,7 +175,7 @@ component Stick({share})
     Box {
       place = BottomLeft,
       width = theme.sizes.load_bar,
-      height = px(float(theme.sizes.load_h) * math.clamp(share, 0.0, 1.0)) ~ theme.motions.knob,
+      height = px(stick_height(share, float(theme.sizes.load_h))),
       radius = theme.sizes.track_radius,
       paint = [Fill(theme.colors.accent)] ~ theme.motions.colour,
     },

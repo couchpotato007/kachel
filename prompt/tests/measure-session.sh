@@ -24,6 +24,10 @@ mkdir -p "$procs/100" "$procs/101" "$procs/102" "$TMP/empty"
 printf 'kachel\0run\0--no-reload\0/home/user/prompt\0' > "$procs/100/cmdline"
 printf '/nix/store/abc-kachel-0.1.0/bin/kachel\0run\0--no-reload\0/nix/store/4n1fdhx5ibyfclrdar5pispzxf7wqcw2-prompt\0' > "$procs/101/cmdline"
 printf 'bash\0' > "$procs/102/cmdline"
+# A process that has ended and is not waited for yet has an empty command line, and a headless run is a test and not the session.
+mkdir -p "$procs/103" "$procs/104"
+: > "$procs/103/cmdline"
+printf 'kachel\0run\0--headless\0/home/user/prompt\0' > "$procs/104/cmdline"
 
 out=$(MEASURE_PROC="$TMP/empty" bash "$ROOT/measure.sh" --session 2>&1)
 expect_status "no shell in the process table" $? 1
@@ -32,6 +36,7 @@ expect_in "none says that no shell is found" "$out" "no kachel run of a prompt f
 out=$(MEASURE_PROC="$procs" bash "$ROOT/measure.sh" --session 2>&1)
 expect_status "two shells in the process table" $? 1
 expect_in "several names how many match" "$out" "2 kachel runs of prompt folders match"
+expect_not_in "a process without a command line is passed over in silence" "$out" "argv"
 
 out=$(bash "$ROOT/measure.sh" --session 999999999 2>&1)
 expect_status "a PID that is not running" $? 1

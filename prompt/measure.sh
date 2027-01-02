@@ -44,19 +44,21 @@ now_ms() { echo $(( $(date +%s%N) / 1000000 )); }
 kachel_run() {
   local -a argv
   mapfile -d '' -t argv < "$PROC/$1/cmdline" 2>/dev/null || return 1
-  [ "${argv[0]##*/}" = kachel ] || return 1
+  # A process that has ended has an empty command line until it is waited for.
+  [ "${#argv[@]}" -gt 0 ] && [ "${argv[0]##*/}" = kachel ] || return 1
   local a
   for a in "${argv[@]:1}"; do [ "$a" = run ] && return 0; done
   return 1
 }
 
 # prompt_run PID: true when the process is a `kachel run` of a folder named prompt, or of its copy in the Nix store
-# (`/nix/store/HASH-prompt`), which the service of Home Manager runs.
+# (`/nix/store/HASH-prompt`), which the service of Home Manager runs. A headless run is a test, not the session.
 prompt_run() {
   local -a argv
   mapfile -d '' -t argv < "$PROC/$1/cmdline" 2>/dev/null || return 1
   kachel_run "$1" || return 1
   local a b
+  for a in "${argv[@]:1}"; do [ "$a" = --headless ] && return 1; done
   for a in "${argv[@]:1}"; do
     b="${a%/}"
     case "$b" in /nix/store/*-prompt) return 0 ;; esac
