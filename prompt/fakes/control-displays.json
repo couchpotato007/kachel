@@ -1,0 +1,34 @@
+{
+ "displays": [
+  {
+   "name": "panel_a",
+   "brightness": 400,
+   "max": 1000,
+   "type": "raw",
+   "output": "eDP-1"
+  },
+  {
+   "name": "panel_b",
+   "brightness": 400,
+   "max": 1000,
+   "type": "raw",
+   "output": "eDP-2"
+  },
+  {
+   "name": "panel_c",
+   "brightness": 400,
+   "max": 1000,
+   "type": "raw",
+   "output": "eDP-3"
+  },
+  {
+   "name": "panel_d",
+   "brightness": 400,
+   "max": 1000,
+   "type": "raw",
+   "output": "eDP-4"
+  }
+ ],
+ "refuse": null,
+ "events": []
+}

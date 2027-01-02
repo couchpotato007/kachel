@@ -1,0 +1,42 @@
+--- The state of the control center: its focus, do not disturb, the held keep-awake inhibitor, and the refusal that a
+--- control shows in words in its line for a while.
+
+import "std/time"
+import "theme"
+
+--- The item that has the focus, counted over the items in the order they are drawn: the tiles, the levels, the profiles.
+pub state focus: int = 0
+
+--- Whether this shell holds logind's idle inhibitor, and whether new notifications go only to the history.
+pub state keep_awake: bool = false
+pub state do_not_disturb: bool = false
+
+--- A refusal: the control it is about (the id of a tile or of a level, or "profile"), its words, and a serial, so that the
+--- timer of an old refusal does not clear a new one.
+pub type Refusal = {item: string, text: string, serial: int}
+
+pub state refusal: Option[Refusal] = None
+state serial: int = 0
+
+--- Shows `text` in the line of the control `item` for `theme.refusal_hold`.
+pub fn refuse(item: string, text: string)
+  serial = serial + 1
+  let s = serial
+  refusal = Some({item = item, text = text, serial = s})
+  time.after(theme.refusal_hold, fn() clear_refusal(s) end)
+end
+
+--- The refusal of the control `item` while it is shown, or None.
+pub fn refusal_of(item: string): Option[string]
+  match refusal
+    Some(r) => if r.item == item then Some(r.text) else None end
+    None => None
+  end
+end
+
+fn clear_refusal(s: int)
+  match refusal
+    Some(r) => if r.serial == s then refusal = None end
+    None => ()
+  end
+end

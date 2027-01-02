@@ -13,7 +13,7 @@ expect_in "the change is recorded as a change" "$reply" '"changed":true'
 frame=$(printf '%s' "$reply" | grep -oE '"id":"panel-frame".{0,600}' | head -1)
 expect_in "the frame is in the course of the change" "$frame" '"w":['
 heights=$(printf '%s' "$frame" | grep -oE '"h":\[[^]]*\]' | head -1)
-expect_in "the frame starts at the height of the control center" "$heights" '"h":[267.0'
+expect_in "the frame starts at the height of the control center, which has its two tiles here" "$heights" '"h":[110.0'
 if printf '%s' "$heights" | grep -qE '(\[|,)0\.0(,|\])'; then
   CHECKS=$((CHECKS + 1)); FAILED+=("the frame falls to no height during the change: $heights")
 else
@@ -27,7 +27,7 @@ expect_in "the sides move: the frame starts at the width of the control center" 
 # the control center here.
 rec=$(insp --json record do=click surface=bar-DP-1 node=#control-pill frames=25 for=400ms png=false)
 old=$(course_of "$rec" calendar-content)
-new=$(course_of "$rec" control-rows-0)
+new=$(course_of "$rec" tile-flight)
 expect_in "the old content is in the course" "$old" '"to":'
 old_op=$(values_of "$old" opacity)
 expect_in "50 ms after the change the old content is still there" \

@@ -3,7 +3,8 @@
 # ends one padding under its status line, and the text of a panel is in the font of the shell (the stage is a surface of its own).
 source "$(dirname "$0")/lib.sh"
 
-start_shell "$ROOT" --fake niri="$FAKES/niri-two.json" --fake time="$FAKES/clock.json"
+start_shell "$ROOT" --fake niri="$FAKES/niri-two.json" --fake time="$FAKES/clock.json" --fake dbus="$FAKES/control-dbus.json" \
+  --fake audio="$FAKES/audio.json" --fake brightness="$FAKES/control-brightness.json" --fake nightlight="$FAKES/control-nightlight.json"
 s1=$(stage_of DP-1)
 
 right_of() { awk '{ print $1 + $3 }' <<< "$1"; }
@@ -13,9 +14,9 @@ insp click surface=bar-DP-1 node=#control-pill >/dev/null
 insp wait >/dev/null
 frame=$(bounds_of "$s1" panel-frame)
 inner=$(awk '{ print $1 + $3 - 14 }' <<< "$frame")
-expect_num "the second tile ends at the inner right edge of the frame" "$(right_of "$(bounds_of "$s1" tile-dnd)")" "$inner"
-expect_num "the slider ends at the inner right edge of the frame" "$(right_of "$(bounds_of "$s1" control-level)")" "$inner"
-expect_num "the list ends at the inner right edge of the frame" "$(right_of "$(bounds_of "$s1" control-rows)")" "$inner"
+expect_num "the second tile ends at the inner right edge of the frame" "$(right_of "$(bounds_of "$s1" tile-do-not-disturb)")" "$inner"
+expect_num "the slider ends at the inner right edge of the frame" "$(right_of "$(bounds_of "$s1" control-volume)")" "$inner"
+expect_num "the list ends at the inner right edge of the frame" "$(right_of "$(bounds_of "$s1" control-profiles)")" "$inner"
 expect_num "the frame ends one padding under the status line" \
   "$(awk -v f="$(bottom_of "$frame")" -v s="$(bottom_of "$(bounds_of "$s1" status)")" 'BEGIN { printf "%.2f", f - s }')" "14.00"
 expect_in "the status line ends inside the frame" \

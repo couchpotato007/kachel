@@ -1,0 +1,75 @@
+--- Keep the session awake while the user asks: hold logind's `idle` inhibitor descriptor. The inhibitor lasts only while
+--- the descriptor is held, so the user's session resumes its own idle policy on release or when the shell ends.
+
+import "kachel/dbus"
+import "kachel/shell"
+
+import "std/array"
+
+state inhibitor: dbus.Value = dbus.Fd(0)
+
+pub state awake_pending: bool = false
+state request: int = 0
+
+fn logind_here(): bool
+  array.contains(dbus.names(dbus.System), "org.freedesktop.login1")
+end
+
+--- Whether the keep-awake tile has a service to act on.
+pub fn awake_here(): bool
+  logind_here()
+end
+
+--- Follows logind so a lost service drops the stale state and any descriptor still held by this process.
+pub fn start_awake()
+  shell.on_change(logind_here, fn(here)
+    if not here then
+      request = request + 1
+      awake_pending = false
+      keep_awake = false
+      dbus.release(inhibitor)
+      inhibitor = dbus.Fd(0)
+    end
+  end)
+end
+
+--- Toggles the inhibitor. The tile changes only when logind answers that it has taken or released the descriptor.
+pub fn toggle_awake()
+  if not awake_pending then
+    if keep_awake then
+      dbus.release(inhibitor)
+      inhibitor = dbus.Fd(0)
+      keep_awake = false
+    else
+      request = request + 1
+      let id = request
+      awake_pending = true
+      dbus.call(
+        {bus = dbus.System, service = "org.freedesktop.login1", path = "/org/freedesktop/login1", interface = "org.freedesktop.login1.Manager"},
+        "Inhibit", [dbus.Str("idle"), dbus.Str("Kachel"), dbus.Str("keep the session awake"), dbus.Str("block")],
+        fn(r) answer_awake(id, r) end,
+      )
+    end
+  end
+end
+
+fn answer_awake(id: int, r: Result[[dbus.Value], dbus.Error])
+  if id == request and awake_pending then
+    awake_pending = false
+    match r
+      Ok(values) =>
+        if len(values) > 0 then
+          let fd = values[0]
+          if dbus.hold(fd) then
+            inhibitor = fd
+            keep_awake = true
+          else
+            refuse("keep-awake", "logind did not return an inhibitor")
+          end
+        else
+          refuse("keep-awake", "logind did not return an inhibitor")
+        end
+      Err(e) => refuse("keep-awake", if e.message == "" then e.name else e.message end)
+    end
+  end
+end

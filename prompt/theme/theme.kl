@@ -26,7 +26,7 @@ pub type Sizes = {
   key_gap: Length, key_inner: Length, status_gap: Length, button_pad_x: Length, button_pad_y: Length, button_gap: Length, button_radius: Length,
   text_size: Length, note_size: Length, title_size: Length,
   gallery_width: Length, gallery_height: Length, section_gap: Length,
-  module_w: Length, clock_w: Length, control_w: Length, control_h: Length,
+  module_w: Length, clock_w: Length, control_w: Length,
   calendar_w: Length, calendar_h: Length, cal_cell: Length, cal_row: Length, today_ring: Length,
   panel_tab: Length, panel_margin: Length, seam_join: Length,
   float_gap: Length, float_edge: Length, float_from: Length, rise_from: Length,
@@ -42,6 +42,7 @@ pub type Sizes = {
   settings_width: Length, settings_height: Length, settings_min_width: Length, settings_min_height: Length,
   settings_side: Length, settings_list: Length, settings_text: Length, settings_sample: Length,
   settings_gutter: Length, dialog_text: Length,
+  control_line: Length, control_keys: Length,
 }
 
 --- How things move: a spring for the cursor, the marks and the knob, a curve for the colors, and the panels and the
@@ -86,7 +87,7 @@ pub let default_look: Look = {
     key_gap = 16px, key_inner = 6px, status_gap = 8px, button_pad_x = 12px, button_pad_y = 6px, button_gap = 8px, button_radius = 8px,
     text_size = 13px, note_size = 12px, title_size = 13px,
     gallery_width = 760px, gallery_height = 900px, section_gap = 20px,
-    module_w = 48px, clock_w = 64px, control_w = 340px, control_h = 267px,
+    module_w = 48px, clock_w = 64px, control_w = 340px,
     calendar_w = 280px, calendar_h = 262px, cal_cell = 30px, cal_row = 26px, today_ring = 3px,
     panel_tab = 40px, panel_margin = 8px, seam_join = 30px,
     float_gap = 8px, float_edge = 24px, float_from = 24px, rise_from = 8px,
@@ -102,6 +103,7 @@ pub let default_look: Look = {
     settings_width = 720px, settings_height = 480px, settings_min_width = 560px, settings_min_height = 340px,
     settings_side = 170px, settings_list = 314px, settings_text = 520px, settings_sample = 200px,
     settings_gutter = 12px, dialog_text = 300px,
+    control_line = 17px, control_keys = 16px,
   },
   motions = {
     cursor = Spring({duration = 420ms, bounce = 0.25}),
@@ -190,6 +192,12 @@ pub let float_scale = 0.92
 --- How long the short display stays after the last change, and the scale it starts from when it appears.
 pub let osd_hold = 1500ms
 pub let osd_scale_from = 0.92
+
+--- How long the night light takes to glide to its colour, and back.
+pub let night_glide = 2s
+
+--- How long a refusal of a control stays in the line of its item, in words, before the line shows its state again.
+pub let refusal_hold = 4s
 
 --- How long the clipboard waits between two readings of the time it shows: the ages of its entries change once in a while.
 pub let clipboard_tick = 60s
