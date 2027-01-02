@@ -16,6 +16,15 @@ component Bar({output})
   }
 end
 
+-- A panel that is declared in a background keeps drawing too: its shader reads the time (#414).
+component Back()
+  Box { id = "pback", width = 10px, height = 10px,
+    Panel { id = "ppanel", position = Middle,
+      Box { id = "pclock", width = 200px, height = 200px, paint = [Fill(#202020ff), Shader("time.wgsl")] } },
+  }
+end
+
 pub fn main()
+  shell.background({output = "HEADLESS-1"}, Back {})
   shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Bar {output = "HEADLESS-1"})
 end

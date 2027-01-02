@@ -1117,9 +1117,11 @@ impl<B: SurfaceBackend> RenderSide<B> {
         now: i64,
     ) -> bool {
         let open = &self.open[at];
+        // A child whose shader reads the time is drawn again, as its surface keeps drawing (#414).
         let still = request.exit.is_none()
             && !open.view.is_stale()
             && !open.view.is_running()
+            && !open.view.ticking()
             && !open.must_present
             && open.view.root().is_some();
         if !still {

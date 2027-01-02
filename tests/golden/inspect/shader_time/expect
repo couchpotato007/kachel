@@ -2,6 +2,12 @@
 step:ticking #clock props.paint[0].Shader.file = "time.wgsl"
 step:ticking #clock props.paint[0].Shader.state = "ready"
 step:ticking #clock animations = absent
+# The panel's box paints the shader after its fill. 500 ms later the panel has drawn on: its frames went from 1 to 33, so
+# its surface keeps drawing while it is open (#414).
+step:panel_rest . surfaces.panel-1.frames = 1
+step:panel_ticking #pclock props.paint[1].Shader.file = "time.wgsl"
+step:panel_ticking #pclock props.paint[1].Shader.state = "ready"
+step:panel_ticking . surfaces.panel-1.frames = 33
 # `settle` ends with the shader on screen.
 step:settled #clock props.paint[0].Shader.file = "time.wgsl"
 step:settled #clock animations = absent
