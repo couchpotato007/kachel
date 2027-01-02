@@ -2172,6 +2172,48 @@ fn a_time_shader_in_a_panel_draws_while_it_is_open_and_not_after_it_closed() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// A panel declared inside a background surface: its time shader keeps the panel drawing while it is open (ADR 0079,
+/// #414).
+#[test]
+fn a_time_shader_in_a_panel_of_a_background_keeps_drawing_while_open() {
+    let dir = std::env::temp_dir().join(format!("kachel-panel-bg-time-{}", std::process::id()));
+    fs::create_dir_all(&dir).expect("a directory");
+    fs::write(dir.join("time.wgsl"), TIME_SHADER).expect("the shader is written");
+    let file = dir.join("main.kl");
+    fs::write(&file, BACKGROUND_PANEL_PROGRAM).expect("the program is written");
+    let backend = Scripted { inner: Headless::default(), queued: Rc::default(), opened: Rc::new(Cell::new(0)) };
+    with_program_on(std::slice::from_ref(&file), FAKE, backend, |shell| {
+        assert!(shell.render.ticking(), "the open panel of the background shows a shader that reads the time");
+        let panel = shell.render.open.iter().position(|open| open.view.ticking()).expect("the panel draws the time");
+        let at_open = shell.render.open[panel].frames;
+        for _ in 0..5 {
+            shell.tree.runtime().advance(16).expect("a fake clock");
+            shell.frame();
+        }
+        assert!(shell.render.open[panel].frames > at_open, "the panel keeps drawing while it is open");
+    });
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A background whose box holds a panel with a box that paints with the shader `time.wgsl` (#414).
+const BACKGROUND_PANEL_PROGRAM: &str = r#"import "kachel/shell"
+
+component Card()
+  Box { width = 200px, height = 200px, paint = [Fill(#202020ff), Shader("time.wgsl")] }
+end
+
+component Bg()
+  Box {
+    width = 10px, height = 10px,
+    Panel { position = Middle, Card {} },
+  }
+end
+
+pub fn main()
+  shell.each_output(fn(o) shell.background({output = o.name}, Bg {}) end)
+end
+"#;
+
 /// A shader that reads `in.pointer` and paints its coordinates (M7-07, ADR 0079).
 const POINTER_SHADER: &str = "fn paint(in: Input) -> vec4f { return vec4f(in.pointer.x, in.pointer.y, 0.0, 1.0); }\n";
 

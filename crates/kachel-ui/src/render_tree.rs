@@ -609,6 +609,8 @@ impl RenderTree {
     /// nodes to draw from; the program hands them over again.
     pub(crate) fn begin_child(&mut self, node: Option<Node>, exit: Option<Exit>, now: i64) -> Option<Node> {
         self.child_in_view = in_view_places(self.root.as_ref());
+        // The shaders of the child read the time of this frame, also when its nodes are drawn again from its own (#414).
+        self.set_time(now);
         if let Some(exit) = exit {
             if let Some(mut shown) = self.root.take() {
                 if let Some(runs) = exit.runs {
