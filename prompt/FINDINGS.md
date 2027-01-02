@@ -334,7 +334,7 @@ each line starts with the parameter's name in a fixed form.
     (or the guide names a form for it).
 
 ## 30. A duplicate key in a `for` is an `Error` node in the tree, and nothing reaches stderr or `logs`
-Kind: bug · Weight: medium · Ticket: #361 · Issue: none
+Kind: bug · Weight: medium · Ticket: #361 · Issue: #403
 
 Two items of a `for` with the same `key` (here a `Status` whose key list had `Esc` twice, once from the panel and once from
 the common keys) turned the whole list into one `Error` node. `kachel inspect tree --json` gives the reason (E0508, "two items

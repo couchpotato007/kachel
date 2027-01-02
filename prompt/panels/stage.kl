@@ -105,7 +105,7 @@ fn seam(input, p: {x0: float, x1: float, h: float, radius: float, join: float, l
   let joined = smin(frame, strip, fillet)
   let cover = math.clamp(0.5 - joined, 0.0, 1.0)
   let edge = math.clamp(0.5 - math.fabs(joined), 0.0, 1.0)
-  let inner = vec4(if frame < -1.0 or (y > 1.0 and joined < -1.0) then p.ground else p.line end)
+  let inner = vec4(if joined < -1.0 then p.ground else p.line end)
   let l = vec4(p.line)
   let r = inner.x * (1.0 - edge) + l.x * edge
   let g = inner.y * (1.0 - edge) + l.y * edge
