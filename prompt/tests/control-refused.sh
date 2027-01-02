@@ -25,7 +25,7 @@ expect_in "the refused radio's words are on the tile" "$(insp find surface="$s1"
 
 # logind refuses the inhibitor; the tile stays off and says why.
 insp click surface="$s1" node=#tile-keep-awake >/dev/null; settle
-expect_in "a refused inhibitor does not turn keep awake on" "$(insp --json state.get path=control)" '"keep_awake":false'
+expect_in "a refused inhibitor does not turn keep awake on" "$(insp --json state.get path=idle)" '"awake":false'
 expect_in "the keep-awake tile says why logind refused" "$(insp find surface="$s1" type=Text)" 'text="inhibiting idle is denied"'
 
 finish "a refused change is told in words"

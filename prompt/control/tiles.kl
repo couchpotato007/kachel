@@ -2,6 +2,7 @@
 --- Flight mode, the night light, keep awake and do not disturb are the tiles now; a tile whose service is not here is left
 --- out, so the panel shows no empty box. The table of the tiles is the one place that the keys, the mouse and the calls use.
 
+import "idle"
 import "kachel/nightlight"
 import "notifications"
 import "settings"
@@ -26,8 +27,8 @@ fn all_tiles(): [Tile]
       busy = pending > 0, line = if record.on then "on" else "off" end, here = radios_here(), page = "network"},
     {id = "night-light", title = "night light", sign = "☾", on = night_on(), busy = false,
       line = night_line(), here = night_here(), page = "display"},
-    {id = "keep-awake", title = "keep awake", sign = "◉", on = keep_awake, busy = awake_pending,
-      line = if awake_pending then "waiting" else if keep_awake then "on" else "off" end end,
+    {id = "keep-awake", title = "keep awake", sign = "◉", on = idle.awake, busy = awake_pending,
+      line = if awake_pending then "waiting" else if idle.awake then "on" else "off" end end,
       here = awake_here(), page = "power"},
     {id = "do-not-disturb", title = "do not disturb", sign = "◐", on = notifications.kept.dnd, busy = false,
       line = if notifications.kept.dnd then "on" else "off" end, here = true, page = "notifications"},
@@ -78,7 +79,7 @@ end
 fn toggle_tile(id: string)
   if id == "flight" then flight_press()
   else if id == "night-light" then night_press()
-  else if id == "keep-awake" then toggle_awake()
+  else if id == "keep-awake" then idle.toggle_awake()
   else notifications.toggle_dnd() end end end
 end
 

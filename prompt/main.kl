@@ -7,6 +7,7 @@ import "arrange"
 import "bar"
 import "clipboard"
 import "control"
+import "idle"
 import "kachel/calls"
 import "kachel/power"
 import "kachel/shell"
@@ -41,6 +42,7 @@ pub fn main()
   theme.use_bar_edge(arrange.bottom)
   shell.on_change(fn() arrange.bottom end, fn(b) edge_changed(b) end)
   shell.on_change(fn() arrange.hiding end, fn(h) if not h then bar.forget() end end)
+  idle.start()
   shell.window(settings.Windows {})
   osd.start()
   osd.offer_calls()
@@ -56,17 +58,20 @@ pub fn main()
   shell.each_output(fn(o)
     panels.register(o.name)
     notifications.register(o.name)
-    shell.bar({output = o.name, anchor = if arrange.bottom then Bottom else Top end, height = theme.sizes.bar_height}, notifications.Over {
-      output = o.name,
-      body = osd.Over {
+    shell.bar({output = o.name, anchor = if arrange.bottom then Bottom else Top end, height = theme.sizes.bar_height}, idle.Over {
+      output = o.name, width = px(float(o.width)), height = px(float(o.height)),
+      body = notifications.Over {
         output = o.name,
-        body = clipboard.Over {
+        body = osd.Over {
           output = o.name,
-          body = session.Over {
+          body = clipboard.Over {
             output = o.name,
-            body = polkit.Over {
+            body = session.Over {
               output = o.name,
-              body = bar.Bar { output = o.name, width = px(float(o.width)), height = px(float(o.height)) },
+              body = polkit.Over {
+                output = o.name,
+                body = bar.Bar { output = o.name, width = px(float(o.width)), height = px(float(o.height)) },
+              },
             },
           },
         },

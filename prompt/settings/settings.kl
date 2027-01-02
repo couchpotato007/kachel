@@ -13,6 +13,7 @@ import "std/fs"
 import "std/fuzzy"
 import "std/math"
 import "std/str"
+import "idle"
 import "look"
 import "notifications"
 import "parts"
@@ -64,7 +65,7 @@ pub type Page = {name: string, title: string, settings: [Setting], below: fn() -
 pub type Hit = {page: string, title: string, id: string, label: string, words: string}
 
 --- The pages, in the order of the list on the left.
-pub derived pages: [Page] = [look_page, bar_page, themes_page, notifications.rules_page, about_page, wallpaper_page]
+pub derived pages: [Page] = [look_page, bar_page, themes_page, notifications.rules_page, power_page, about_page, wallpaper_page]
 
 --- Whether the window is open, and the page it shows; the focused setting of the page, and the pane that has the keys.
 pub state open = false
@@ -179,6 +180,7 @@ end
 
 --- Takes the user's value of a setting away, so that the value below shows again.
 fn reset(id: string)
+  idle.reset(id)
   let o = own_now.look
   let next = match id
     "look.floating" => {o with floating = None}
@@ -245,7 +247,10 @@ fn step(id: string, by: int)
     "look.preset" => apply_preset(look.presets[math.clamp(index_of_preset() + by, 0, len(look.presets) - 1)].name)
     "bar.position" => step_row(id, by)
     "bar.hide" => step_row(id, by)
-    _ => if str.starts_with(id, "wallpaper.") then wallpaper.step(id, by) else if str.starts_with(id, "notifications.") then notifications.step_rule(id, by) else themes_step(id, by) end end
+    _ => do
+      idle.step(id, by)
+      if str.starts_with(id, "wallpaper.") then wallpaper.step(id, by) else if str.starts_with(id, "notifications.") then notifications.step_rule(id, by) else themes_step(id, by) end end
+    end
   end
 end
 

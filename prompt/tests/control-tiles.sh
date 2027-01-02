@@ -16,11 +16,11 @@ expect_text "the tiles start off" "$s1" "off"
 
 # A press turns keep awake on; the next press turns it off again.
 insp click surface="$s1" node=#tile-keep-awake >/dev/null; settle
-expect_in "a press turns keep awake on after logind returns a descriptor" "$(insp --json state.get path=control)" '"keep_awake":true'
+expect_in "a press turns keep awake on after logind returns a descriptor" "$(insp --json state.get path=idle)" '"awake":true'
 expect_in "the call asks logind for an idle inhibitor" "$(fake_log dbus Inhibit)" '"Str":"idle"'
 expect_in "the shell holds the inhibitor descriptor" "$(fake_log dbus Inhibit)" 'DbusHoldFd'
 insp click surface="$s1" node=#tile-keep-awake >/dev/null; settle
-expect_in "a second press releases keep awake" "$(insp --json state.get path=control)" '"keep_awake":false'
+expect_in "a second press releases keep awake" "$(insp --json state.get path=idle)" '"awake":false'
 expect_in "the shell releases the inhibitor descriptor" "$(fake_log dbus Inhibit)" 'DbusReleaseFd'
 
 # Do not disturb is a plain switch.
@@ -42,12 +42,12 @@ expect_in "the flight record is on" "$(insp --json state.get path=control)" '"on
 
 # The "›" opens the settings and does not switch the tile: the page of flight mode is not there yet, so the first page shows.
 insp click surface="$s1" node=#tile-keep-awake-more >/dev/null; settle
-expect_in "the › of a tile does not switch it" "$(insp --json state.get path=control)" '"keep_awake":false'
+expect_in "the › of a tile does not switch it" "$(insp --json state.get path=idle)" '"awake":false'
 expect_eq "the › opens the settings window" "$(settings_window | wc -l | tr -d ' ')" "1"
 
 # By call: a tile is pressed by its name, and an unknown name is refused with the names that are there.
 settings_call control toggle keep-awake >/dev/null; settle
-expect_in "the call presses keep awake" "$(insp --json state.get path=control)" '"keep_awake":true'
+expect_in "the call presses keep awake" "$(insp --json state.get path=idle)" '"awake":true'
 out=$(settings_call control toggle nothing 2>&1); status=$?
 expect_status "an unknown tile is a failed call" "$status" "1"
 expect_in "the call names the tiles that are there" "$out" "there is no tile nothing here"

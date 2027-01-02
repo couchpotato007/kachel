@@ -2419,3 +2419,136 @@ when another program changes it.
     events: {"after_ms": N, "taken": true}
     -- as it should be
     a source of the temperature that is on the colours (or the fake's event sets the temperature, and it is reported by temperature())
+## 255. The idle and lock guides send the reader to `examples/bar` for the stages, the session and the sleep
+Kind: docs · Weight: medium · Ticket: #379 · Issue: none
+
+The idle guide says that the sample bar "has the whole of it" (its stages), and the lock guide names its session, sleep and lock
+screen files. A reader who has only the binary cannot open them, and the guide does not carry the code it means. Tried: the
+stages are written out in the guide only as a sketch of `niri.power_off_monitors()` and `lock.start`.
+
+    -- as it is
+    "The sample bar has the whole of it (`examples/bar/stages/stages.kl`)" and "(`examples/bar/sleep/sleep.kl`)"
+    -- as it should be
+    the guide carries a complete stage package, or the bar's package is a `kachel doc` example that the binary prints
+
+## 256. `kachel doc guide niri` and `kachel doc guide shell` name no guide, though the guides use both packages
+Kind: docs · Weight: low · Ticket: #379 · Issue: none
+
+The guide list gives `kachel/niri` under `services` and the surfaces under `surfaces`, but the guide names `niri` and `shell` do not
+exist (E0031). A reader who looks for the package's guide by its name is sent nowhere.
+
+    -- as it is
+    kachel doc guide niri  -> error[E0031]: no such guide for kachel doc
+    -- as it should be
+    the guide names are the package names, or the error names `services` and `surfaces` for them
+
+## 257. A value that glides is only a property, so a program cannot follow a glide of its own value
+Kind: missing · Weight: medium · Ticket: #379 · Issue: none
+
+The dim lowers a backlight over two seconds. `~` glides element properties and shader arguments only; a `float` held in a `state`
+has no glide, and no source gives its shown value. The brightness has to be stepped by timers (eight `time.after` steps), which
+is correct but means one timer per step and the steps are not animated frames.
+
+    -- as it is
+    a `state level = 0.4` set to 0.12 jumps; `level ~ Ease(2s)` is E0327 outside a property
+    -- as it should be
+    a motion on a program value (a source of its shown value) or a glide in `kachel/brightness`, so that the steps are not written by hand
+
+## 258. `kachel test .` prints the warning W0002 for niri once per test, in tests that never use niri
+Kind: misleading · Weight: low · Ticket: #379 · Issue: none
+
+With no `NIRI_SOCKET` every test of a package that loads `kachel/niri` prints W0002 on stderr: `kachel test` prints it once per
+TEST, not once per run, so a run of 106 unit tests prints 106 warnings that say the niri sources are empty. The warning is not about
+the test. Known as #409 in part: the warning about a missing niri is printed once per process there, which does not cover the
+once per test of `kachel test`.
+
+    -- as it is
+    106 lines of "warning[W0002]: the service `niri` has no backend" in a clean run, one per test
+    -- as it should be
+    the warning once per run, or only for a test that reads the service
+
+## 259. With `--fake fs=DIR` the settings are read from `DIR/home/user/.config`, not from `XDG_CONFIG_HOME`
+Kind: docs · Weight: medium · Ticket: #379 · Issue: none
+
+The settings guide says the file is in the configuration directory (`XDG_CONFIG_HOME`, else `~/.config`), and the test helper sets
+`XDG_CONFIG_HOME` to keep tests apart. With a fake file system the lookup goes to the fake home, so a test that writes the file in
+its `XDG_CONFIG_HOME` reads nothing. The fake log then shows the write at `/home/user/.config/idle/settings.json`.
+
+    -- as it is
+    the fake log: WriteFile /home/user/.config/idle/settings.json, while the test wrote $XDG_CONFIG_HOME/idle/settings.json
+    -- as it should be
+    the fs guide and the settings guide say that a fake file system replaces the configuration directory too
+
+## 260. A nested record of a settings file must be whole, though the guide says a missing field has its default
+Kind: docs · Weight: medium · Ticket: #379 · Issue: none
+
+The settings guide says "each field is optional: a field that the file does not have has its default". That holds for the top level
+only. A file `{"mains": {"lock": 20}}` is broken with `$.mains: missing field dim`, so the values fall back to the defaults. Tried
+with a record of two levels; the flat record of the package works.
+
+    -- as it is
+    the guide's rule for optional fields, and the error for the nested field
+    -- as it should be
+    the guide says "the top-level fields are optional; a nested record is whole, or its fields need a default in the type"
+
+## 262. `power.blockers()` has no signal, so a watch is a poll, and a rule that needs it early must start it early
+Kind: missing · Weight: medium · Ticket: #379 · Issue: none
+
+The programs that keep the machine awake are asked every 5 s while `watch_blockers(true)` is on, and the answer comes after the call.
+A dim that waits for the answer has to watch 30 s before it is due, which is a timer that runs while the user is idle, in the
+minute before a stage. logind has no signal for its inhibitors, but the guide does not say that the answer lags the watch by up to 5 s.
+
+    -- as it is
+    "the answer comes later than the call" and "every 5 seconds"; no bound on the lag, no signal
+    -- as it should be
+    the bound of the lag (5 s at most), and how a program waits for the first answer without a timer of its own
+
+## 263. The idle guide does not say whether a logind idle block (`systemd-inhibit --what=idle`) stops `idle.longer_than`
+Kind: docs · Weight: medium · Ticket: #379 · Issue: none
+
+The idle guide says "programs that keep the session awake are respected" and describes the compositor's inhibitor. A program that takes
+a logind block on `idle` is seen by `power.blockers()` and not by the source. Decided: the idle stages treat such a block as a
+program that holds the machine awake, the lock included (the unit test shows it for the lock; the headless test covers the dim and the suspend). The guide should say which of the two the source honours.
+
+    -- as it is
+    "programs that keep the session awake are respected" (the compositor only, by its description)
+    -- as it should be
+    the guide names both the compositor inhibitor and the logind block, and says which one `longer_than` honours
+
+## 264. `kachel doc kachel/idle` names a Rust source path of the repository
+Kind: docs · Weight: low · Ticket: #379 · Issue: none
+
+The package's own text ends with "The native reads (`kachel-ir/src/idle`) make the watches of the session". A program's reader has no
+such path, and the repository's layout is not part of the language's documentation.
+
+    -- as it is
+    "The native reads (`kachel-ir/src/idle`) make the watches of the session"
+    -- as it should be
+    "The watches of the session are made by the runtime" (without the path)
+
+## 265. The inspector has no view of a program's timers: `wait` says only whether one is due within a frame
+
+Kind: missing · Weight: low · Ticket: #379 · Issue: none
+
+A test that shows when a stage wakes (or that it does not) has no list of the timers of the program to read. The inspector guide
+names timers only as the condition of `wait` ("no timer of the program is due within a frame"), so an idle program with a timer
+that fires in an hour and an idle program with none answer the same. The test reads what the stage does (the lines of the fake
+log, the blocker polls in the fake dbus log) instead.
+
+    -- as it is
+    no request shows the timers that are set, the count of them, or the time of the next one
+    -- as it should be
+    a request that lists the timers of the program with the time each is due, or a fake log line for each timer that fires
+
+## 267. The control center's list is cut at the bottom: the name "control" of the panel shows half under the keys line
+Kind: bug · Weight: medium · Ticket: #379 · Issue: none
+
+With the keep awake and do not disturb switches, the slider, the level line and the three power rows, the panel's height of
+`control_h` (267 px) is too small for the content and the keys line: the panel's name at the bottom edge is drawn cut in
+half below the keys line. Nothing says what is cut, and the panel's `lines = 7` does not seem to count the switch row. Seen
+in `/tmp/tmp.AeX4W9TV9p/control.png` (opened with the control pill of the bar, at rest, headless, no battery).
+
+    -- as it is
+    the panel's height is 267 px; the name "control" is drawn half under the keys line
+    -- as it should be
+    the panel's height follows its content, or a name or a line that does not fit is shown with an ellipsis, never cut

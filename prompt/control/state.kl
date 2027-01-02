@@ -1,4 +1,4 @@
---- The state of the control center: its focus, the held keep-awake inhibitor, and the refusal that a
+--- The state of the control center: its focus, and the refusal that a
 --- control shows in words in its line for a while.
 
 import "std/time"
@@ -6,9 +6,6 @@ import "theme"
 
 --- The item that has the focus, counted over the items in the order they are drawn: the tiles, the levels, the profiles.
 pub state focus: int = 0
-
---- Whether this shell holds logind's idle inhibitor.
-pub state keep_awake: bool = false
 
 --- A refusal: the control it is about (the id of a tile or of a level, or "profile"), its words, and a serial, so that the
 --- timer of an old refusal does not clear a new one.

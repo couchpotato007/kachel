@@ -22,6 +22,11 @@ press Down
 expect_eq "Down moves to the next item, the third tile" "$(focus)" "2"
 press Left
 expect_eq "Left stops at the start of the row" "$(focus)" "2"
+# The third tile is the keep awake of the idle package: Space turns it on, Enter turns it off again.
+press space
+expect_in "Space turns the keep awake on" "$(insp --json state.get path=idle)" '"awake":true'
+press Return
+expect_in "Enter turns it off again" "$(insp --json state.get path=idle)" '"awake":false'
 press Right
 press space
 expect_in "Space turns do not disturb on, and the file keeps it" "$(cat "$XDG_CONFIG_HOME/notifications/settings.json")" '"dnd": true'

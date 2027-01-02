@@ -58,7 +58,7 @@ pub type Motions = {
   panel_fade: Motion, line_step: Duration, hide: Motion,
   float_in: Motion, float_fade: Motion, float_out: Motion,
   osd_fade: Motion, osd_scale: Motion, osd_out: Motion, osd_value: Motion,
-  breath: Motion, shake: Motion, lock_leave: Motion, wallpaper_fade: Motion,
+  breath: Motion, shake: Motion, lock_leave: Motion, wallpaper_fade: Motion, veil: Motion,
 }
 
 --- The whole look: what the user can replace.
@@ -141,6 +141,7 @@ pub let default_look: Look = {
     lock_leave = Ease(linger_time),
     wallpaper_fade = Ease(wallpaper_fade_time),
     hide = Ease(220ms),
+    veil = Ease(2s),
   },
   title_weight = 600,
   floating = false,
@@ -232,6 +233,11 @@ pub let clipboard_tick = 60s
 --- How long the notifications wait between two readings of the time since each one came: the ages change once in a while.
 pub let notification_tick = 60s
 pub let toast_leave = 2s
+
+--- How long the idle stages wait before a suspend may follow a change of the power supply, and the time between two steps of a
+--- dim glide (eight steps in 2 s).
+pub let idle_settle = 30s
+pub let dim_step = 250ms
 --- How many rows the launcher shows at once; the rest scroll.
 pub let launcher_rows = 8
 --- How long a new wallpaper takes to come up over the last one.
