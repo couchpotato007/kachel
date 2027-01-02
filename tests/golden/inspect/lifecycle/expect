@@ -84,3 +84,12 @@ step:c_out_100 #item_p paint_shown[1].alpha = 0.5
 step:c_out_100 #item_p paint_shown[2].layer = {"Fill": "#ff0000ff"}
 step:c_out_100 #item_p paint_shown[2].alpha = 0.5
 step:c_out_end #item_p . = absent
+
+# A live switch (#412): before the click the `if` picks `OtherFrame`; after it the condition is true, `PlainFrame` is in the
+# tree with the body in it, and the old component is gone. The body is 40 px wide in both.
+step:switch_first #switch_other bounds.w = 40
+step:switch_first #switch_plain . = absent
+step:switch_first #switch_body bounds.w = 40
+step:switch_after #switch_plain bounds.w = 40
+step:switch_after #switch_body bounds.w = 40
+step:switch_after #switch_other . = absent

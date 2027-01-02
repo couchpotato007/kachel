@@ -181,6 +181,10 @@ pub struct Tree<'s, 'a> {
     scopes: Vec<ScopeData>,
     packages: Vec<PackageScope>,
     owners: HashMap<NodeId, Owner>,
+    /// The elements that use a prop signal, in the order they were built, with their scope. An element value can be built
+    /// by two branches of an `if` (a body passed through a component in both of them), so its signals are released only
+    /// when the last of these elements goes (#412).
+    users: HashMap<NodeId, Vec<(Idx, usize)>>,
     /// The key of the `for` item being built, if any: the instances built for it are keyed by it.
     key_context: Option<String>,
     root: Idx,
@@ -232,6 +236,7 @@ impl<'s, 'a> Tree<'s, 'a> {
             scopes: Vec::new(),
             packages,
             owners: HashMap::new(),
+            users: HashMap::new(),
             key_context: None,
             root: usize::MAX,
             panics: Vec::new(),
@@ -314,6 +319,31 @@ impl<'s, 'a> Tree<'s, 'a> {
         self.births.get(birth.slot) == Some(&birth.number)
     }
 
+    /// The element `idx` stops using its prop signals `ids`. The signals that another element still uses stay, and the
+    /// owner of a signal moves to that element when it was this one. Returns the signals that no element uses any more.
+    fn unuse(&mut self, idx: Idx, ids: &[NodeId]) -> Vec<NodeId> {
+        let mut last = Vec::new();
+        for id in ids {
+            let Some(users) = self.users.get_mut(id) else {
+                last.push(*id);
+                continue;
+            };
+            users.retain(|(user, _)| *user != idx);
+            match users.last().copied() {
+                Some((other, scope)) => {
+                    if matches!(self.owners.get(id), Some(Owner { target: Target::Prop(p), .. }) if *p == idx) {
+                        self.owners.insert(*id, Owner { scope, target: Target::Prop(other) });
+                    }
+                }
+                None => {
+                    self.users.remove(id);
+                    last.push(*id);
+                }
+            }
+        }
+        last
+    }
+
     /// Releases signals: the session destroys them, and the tree forgets whom they belong to.
     fn release(&mut self, ids: &[NodeId]) {
         for id in ids {
@@ -340,7 +370,8 @@ impl<'s, 'a> Tree<'s, 'a> {
             }
             Entry::Element { props, children, .. } => {
                 let ids: Vec<NodeId> = props.iter().map(|(_, id)| *id).collect();
-                self.release(&ids);
+                let last = self.unuse(idx, &ids);
+                self.release(&last);
                 for child in children {
                     self.destroy(child);
                 }
@@ -546,6 +577,7 @@ impl<'s, 'a> Tree<'s, 'a> {
         let idx = self.alloc(Entry::Element { kind: element.kind, props, children, fresh: Cell::new(true) });
         for id in ids {
             self.owners.insert(id, Owner { scope, target: Target::Prop(idx) });
+            self.users.entry(id).or_default().push((idx, scope));
         }
         Ok(idx)
     }
@@ -1009,11 +1041,13 @@ impl<'s, 'a> Tree<'s, 'a> {
         if current == Some((owned_int(index as i64), value.clone())) {
             return Ok(());
         }
+        // The new branch is built before the old one is destroyed: both may use the same element values (#412).
         let old = self.take_groups(idx);
+        let built = self.group(&branches[index], vec![value.clone()], *span, owned_int(index as i64), value, scope);
         for group in old {
             self.destroy_group(group);
         }
-        let group = self.group(&branches[index], vec![value.clone()], *span, owned_int(index as i64), value, scope)?;
+        let group = built?;
         self.set_groups(idx, vec![group]);
         Ok(())
     }

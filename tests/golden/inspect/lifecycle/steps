@@ -60,3 +60,7 @@ advance 100ms
 c_out_100: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
 settle
 c_out_end: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# A live switch (#412): the condition changes while the surface is live, and the component the `if` picks is the one in the tree.
+switch_first: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+inspect --socket {socket} click surface=bar-HEADLESS-1 node=0/0/7/0
+switch_after: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
