@@ -126,7 +126,7 @@ pub component Control()
     },
     parts.List {
       id = "control-rows", items = control_rows, chosen = control_row, focus = row_focus(),
-      on_choose = fn(i) control_row = i end, managed = true, width = px(inner_w()), line = 5, wait = wait,
+      on_choose = fn(i) control_row = i end, managed = true, line = 5, wait = wait,
     },
   }
 end

@@ -7,10 +7,13 @@ import "kachel/calls"
 import "kachel/shell"
 import "osd"
 import "panels"
+import "settings"
 import "std/math"
 import "theme"
 
 pub fn main()
+  settings.start()
+  shell.window(settings.Windows {})
   osd.start()
   osd.offer_calls()
   shell.each_output(fn(o)

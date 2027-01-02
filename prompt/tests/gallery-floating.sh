@@ -16,7 +16,12 @@ s=$(insp tree | grep -oE '^surface panel-[0-9]+' | head -1 | cut -d' ' -f2)
 expect_in "the floating dialog is a surface of its own" "$s" "panel-"
 expect_in "it has a gap of 8 px to the edges it sits on" "$(insp --json tree surface="$s")" '"margin":8.0'
 expect_text "it has the title of its frame" "$s" "build"
-expect_text "and its question" "$s" "kachel: 412 tests passed"
+# The question breaks over lines within the width of the dialog (theme.sizes.dialog_text, 300 px): its words are texts of
+# their own, and the row of them is no wider than that.
+expect_text "and its question, word by word" "$s" "kachel: "
+expect_text "the words of the question go on" "$s" "412 "
+expect_in "the question is no wider than the dialog text" \
+  "$(awk -v w="$(bounds_of "$s" floating-dialog-question | awk '{ print $3 }')" 'BEGIN { print (w <= 300.01 ? "yes" : "no") }')" "yes"
 # A surface does not inherit the font of the tree it is written in, so the floating dialog sets the font of the shell itself.
 expect_in "its text is in the font of the shell" "$(insp --json tree surface="$s")" '"font":"Cascadia Mono"'
 

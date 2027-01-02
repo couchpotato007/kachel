@@ -31,6 +31,9 @@ pub type Sizes = {
   panel_tab: Length, panel_margin: Length, seam_join: Length,
   float_gap: Length, float_edge: Length, float_from: Length, rise_from: Length,
   osd_bottom: Length, osd_width: Length, osd_track: Length,
+  settings_width: Length, settings_height: Length, settings_min_width: Length, settings_min_height: Length,
+  settings_side: Length, settings_list: Length, settings_text: Length, settings_sample: Length, settings_body: Length,
+  settings_gutter: Length, dialog_text: Length,
 }
 
 --- How things move: a spring for the cursor, the marks and the knob, a curve for the colors, and the panels and the
@@ -44,7 +47,7 @@ pub type Motions = {
 }
 
 --- The whole look: what the user can replace.
-pub type Look = {colors: Colors, sizes: Sizes, motions: Motions, title_weight: int}
+pub type Look = {colors: Colors, sizes: Sizes, motions: Motions, title_weight: int, floating: bool, font_bundled: bool}
 
 --- The look of the first start.
 pub let default_look: Look = {
@@ -75,6 +78,9 @@ pub let default_look: Look = {
     panel_tab = 40px, panel_margin = 8px, seam_join = 30px,
     float_gap = 8px, float_edge = 24px, float_from = 24px, rise_from = 8px,
     osd_bottom = 96px, osd_width = 240px, osd_track = 160px,
+    settings_width = 720px, settings_height = 480px, settings_min_width = 560px, settings_min_height = 340px,
+    settings_side = 170px, settings_list = 314px, settings_text = 520px, settings_sample = 200px, settings_body = 380px,
+    settings_gutter = 12px, dialog_text = 300px,
   },
   motions = {
     cursor = Spring({duration = 420ms, bounce = 0.25}),
@@ -97,10 +103,17 @@ pub let default_look: Look = {
     osd_value = Spring({duration = 360ms, bounce = 0.3}),
   },
   title_weight = 600,
+  floating = false,
+  font_bundled = false,
 }
 
 --- The look the shell shows now. The settings of the user replace it.
 pub state look: Look = default_look
+
+--- Sets the look in use. The settings of the user call it, as only this package writes `look`.
+pub fn use_look(l: Look)
+  look = l
+end
 
 --- How long a line of a panel takes to fade, and how long the old content takes to leave before the new one rises.
 pub let fade_time = 110ms
@@ -116,13 +129,27 @@ end
 --- literal is the only name the project's fonts are read for (FINDINGS.md); a name computed from `look` is drawn in
 --- the bundled font. The element it returns fills the width of its surface, as a root element does.
 pub fn face(body: Element): Element
-  Row {
-    font = "Cascadia Mono",
-    size = sizes.text_size,
-    color = colors.text ~ motions.colour,
-    align = Stretch,
-    body,
-  }
+  if font_bundled then
+    Row {
+      grow = 1,
+      align_self = Stretch,
+      font = "",
+      size = sizes.text_size,
+      color = colors.text ~ motions.colour,
+      align = Stretch,
+      body,
+    }
+  else
+    Row {
+      grow = 1,
+      align_self = Stretch,
+      font = "Cascadia Mono",
+      size = sizes.text_size,
+      color = colors.text ~ motions.colour,
+      align = Stretch,
+      body,
+    }
+  end
 end
 
 --- How long the clock waits between two of its readings.
@@ -142,6 +169,8 @@ pub derived colors = look.colors
 pub derived sizes = look.sizes
 pub derived motions = look.motions
 pub derived title_weight = look.title_weight
+pub derived floating = look.floating
+pub derived font_bundled = look.font_bundled
 
 --- The contrast of two colors, from 1 to 21 (WCAG 2): text needs 4.5.
 fn contrast(a: Color, b: Color): float

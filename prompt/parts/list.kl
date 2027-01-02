@@ -62,12 +62,14 @@ end
 --- (-1 for none, and then the pill stays on the first row while it fades out); the dot is on the row `chosen` (-1 for none). `on_choose(i)` is called with the index of the row that a
 --- click or an arrow key picks. `id` names the list for `find`; its cursor gets `{id}-cursor`, and each row `{id}-{i}`.
 --- `managed` leaves the keys to the caller, who moves `focus`: the list passes them on. `line` is the line of its first row,
---- and `wait` the time before the first one rises (the rows come one line apart, see `theme.rise`).
-pub component List({id, items, chosen, focus, on_choose, managed = false, width = theme.sizes.list_width, line = 0, wait = 0})
+--- and `wait` the time before the first one rises (the rows come one line apart, see `theme.rise`). `marked`, when it is not
+--- empty, has a flag for each row, which gives its dot the accent (the dot of `chosen` is then not used): a list whose rows
+--- can each be changed shows which.
+pub component List({id, items, chosen, focus, on_choose, managed = false, line = 0, wait = 0, marked = []})
   Box {
     id = id,
     focusable = true,
-    width = width,
+    align_self = Stretch,
     on_key = fn(k)
       if managed then false else
         match next_choice(k.name, focus, len(items))
@@ -76,31 +78,33 @@ pub component List({id, items, chosen, focus, on_choose, managed = false, width 
         end
       end
     end,
-    Box {
-      id = "{id}-cursor",
-      place = TopLeft,
-      width = width,
-      height = px(float(theme.sizes.row) - 2.0 * float(theme.sizes.cursor_inset)),
-      radius = theme.sizes.row_radius,
-      translate_y = px(float(theme.sizes.row) * float(max(focus, 0)) + float(theme.sizes.cursor_inset)) ~ theme.motions.cursor,
-      opacity = if focus < 0 then 0.0 else 1.0 end ~ theme.motions.colour,
-      paint = [Fill(theme.colors.raised)] ~ theme.motions.colour,
-    },
     Column {
-      width = width,
       align = Stretch,
-      for i in range(0, len(items)) key i do
-        RowItem {
-          id = "{id}-{i}",
-          focusable = false,
-          name = items[i].name,
-          note = items[i].note,
-          chosen = chosen == i,
-          on_click = fn() on_choose(i) end,
-          line = line + i,
-          wait = wait,
-        },
-      end,
+      align_self = Stretch,
+      Box {
+        id = "{id}-cursor",
+        height = px(float(theme.sizes.row) - 2.0 * float(theme.sizes.cursor_inset)),
+        radius = theme.sizes.row_radius,
+        translate_y = px(float(theme.sizes.row) * float(max(focus, 0)) + float(theme.sizes.cursor_inset)) ~ theme.motions.cursor,
+        opacity = if focus < 0 then 0.0 else 1.0 end ~ theme.motions.colour,
+        paint = [Fill(theme.colors.raised)] ~ theme.motions.colour,
+      },
+      Column {
+        align = Stretch,
+        margin_top = px(-(float(theme.sizes.row) - 2.0 * float(theme.sizes.cursor_inset))),
+        for i in range(0, len(items)) key i do
+          RowItem {
+            id = "{id}-{i}",
+            focusable = false,
+            name = items[i].name,
+            note = items[i].note,
+            chosen = if len(marked) > 0 then marked[i] else chosen == i end,
+            on_click = fn() on_choose(i) end,
+            line = line + i,
+            wait = wait,
+          },
+        end,
+      },
     },
   }
 end

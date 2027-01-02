@@ -26,6 +26,9 @@ insp() { kachel inspect --socket "$SOCK" "$@"; }
 # and waits until the inspector answers. The run goes on until stop_shell or the end of the test.
 start_shell() {
   local program="$1"; shift
+  # The settings of the shell live in the configuration directory: a test keeps its own, never the one of the user.
+  export XDG_CONFIG_HOME="$TMP/config"
+  mkdir -p "$XDG_CONFIG_HOME/kachel"
   # --fake-log needs a fake of niri, of the files, or of D-Bus; a run with the clock alone has none.
   local log_arg=""
   case "$*" in *niri=*|*fs=*|*dbus=*) log_arg="--fake-log=$FAKE_LOG" ;; esac
@@ -225,4 +228,18 @@ value_at() { printf '%s' "$1" | tr ',' '\n' | sed -n "$(( $2 + 1 ))p"; }
 # frames_of SURFACE: the number of frames the surface has presented, as the tree reports them.
 frames_of() {
   insp --json tree surface="$1" | grep -oE '"frames":[0-9]+' | head -1 | grep -oE '[0-9]+'
+}
+
+# settings_start: starts the shell with the fakes of the settings tests (its configuration directory is the test's own).
+settings_start() {
+  start_shell "$ROOT" --fake niri="$FAKES/niri-one.json" --fake time="$FAKES/clock.json"
+}
+
+# settings_call ARGS...: `kachel call` with the socket of the test's shell.
+settings_call() { kachel call --socket "$SOCK" "$@"; }
+
+# settings_window: the surface of the open settings window, as `window-N` (a window that opens again is a new surface); empty
+# when it is shut.
+settings_window() {
+  insp --json find id=settings-title | grep -oE '"surface":"window-[0-9]+"' | head -1 | grep -oE 'window-[0-9]+'
 }
