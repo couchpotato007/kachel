@@ -1,0 +1,118 @@
+{
+ "services": {
+  "org.freedesktop.timedate1": {
+   "bus": "system",
+   "objects": {
+    "/org/freedesktop/timedate1": {
+     "org.freedesktop.timedate1": {
+      "properties": {
+       "Timezone": {
+        "Str": "Europe/Berlin"
+       },
+       "NTP": {
+        "Bool": true
+       },
+       "NTPSynchronized": {
+        "Bool": true
+       },
+       "CanNTP": {
+        "Bool": true
+       }
+      },
+      "methods": {
+       "ListTimezones": {
+        "answer": [
+         {
+          "Array": [
+           "s",
+           [
+            {
+             "Str": "Africa/Cairo"
+            },
+            {
+             "Str": "Africa/Lagos"
+            },
+            {
+             "Str": "America/Chicago"
+            },
+            {
+             "Str": "America/Los_Angeles"
+            },
+            {
+             "Str": "America/New_York"
+            },
+            {
+             "Str": "America/Sao_Paulo"
+            },
+            {
+             "Str": "Asia/Kolkata"
+            },
+            {
+             "Str": "Asia/Shanghai"
+            },
+            {
+             "Str": "Asia/Tokyo"
+            },
+            {
+             "Str": "Australia/Sydney"
+            },
+            {
+             "Str": "Europe/Berlin"
+            },
+            {
+             "Str": "Europe/London"
+            },
+            {
+             "Str": "Europe/Paris"
+            },
+            {
+             "Str": "Pacific/Auckland"
+            },
+            {
+             "Str": "UTC"
+            }
+           ]
+          ]
+         }
+        ]
+       },
+       "SetTimezone": {
+        "answer": []
+       },
+       "SetNTP": {
+        "answer": []
+       }
+      }
+     }
+    }
+   }
+  },
+  "org.freedesktop.locale1": {
+   "bus": "system",
+   "objects": {
+    "/org/freedesktop/locale1": {
+     "org.freedesktop.locale1": {
+      "properties": {
+       "Locale": {
+        "Array": [
+         "s",
+         [
+          {
+           "Str": "LANG=de_DE.UTF-8"
+          }
+         ]
+        ]
+       }
+      },
+      "methods": {
+       "SetLocale": {
+        "answer": []
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ "events": []
+}

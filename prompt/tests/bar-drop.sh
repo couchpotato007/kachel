@@ -25,7 +25,7 @@ drag_to() {
 drop() { insp pointer surface="$W" x="$cx" y="$dy" action=up >/dev/null; insp wait >/dev/null; }
 groups_now() { python3 -c 'import json, sys; print(" ".join(m["group"] + ":" + m["name"] for m in json.load(sys.stdin)["modules"] if m["group"] != "off"))' \
   < "$XDG_CONFIG_HOME/bar/settings.json"; }
-REST="right:tray right:battery right:bluetooth right:notifications right:network right:sound right:control right:clock"
+REST="right:tray right:battery right:bluetooth right:notifications right:network right:sound right:control right:layout right:clock"
 
 drag_to bar-prompt bar-drop-centre
 expect_no_node "no row is the target over an empty group" "$W" bar-drop-line

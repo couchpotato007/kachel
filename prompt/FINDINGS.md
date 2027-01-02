@@ -4739,3 +4739,117 @@ Kind: missing · Weight: low · Ticket: #385 · Issue: none
 The guide says the power key needs niri's `disable-power-key-handling`, and that without it niri suspends before a bind runs. A
 shell cannot write niri's configuration, so the power key of the page is words: "set by niri". The order allowed this ("say so").
 Not a defect of Kachel; noted so that the user can add the two lines of the guide if they want a choice.
+
+## 450. The zone list has no offset note: a zone's offset cannot be read from the services of Kachel
+Kind: missing · Weight: medium · Ticket: #387 · Issue: none
+
+The order asks for the time zones with the offset as the note of each (`Europe/Berlin  +01:00`). `kachel/region` gives only the names
+(`zones()`), and `std/time` formats a time only in the zone of the computer (finding 479). So the list shows the names, and the offset is
+not done. A binary zone file cannot be read with `std/fs` either (it reads UTF-8 text only).
+
+    -- as it is
+    region.zones(): [string]                       -- names only
+    time.format(t, "%z")                           -- the zone of the computer only
+    -- as it should be
+    region.offset(name: string): Option[int]       -- seconds east of UTC of the zone, now
+    or time.format_in(t, zone, "%z")
+
+## 451. The language and the formats cannot be set with `kachel/region`: the page calls locale1 itself
+Kind: missing · Weight: high · Ticket: #387 · Issue: none
+
+The region guide says that the language and the formats "cannot be set here", but the order asks that the language is set where the
+system allows it. The page sends locale1's `SetLocale` with `kachel/dbus` itself (system bus, `interactive` true, so polkit may ask):
+`LANG=...` and the `LC_*` pairs that are set, the categories that the choice does not name kept as they are. The answer is a refusal
+text, shown in words under the page. The ask and the values are the page's own code, and the region package knows nothing of them.
+
+    -- as it is
+    region.language() / region.formats()           -- read only
+    -- as it should be
+    region.set_language(name, formats, callback)   -- asks locale1 with the same `interactive` as set_zone
+
+## 452. The installed locales cannot be read from a service: the page runs `locale -a`
+Kind: missing · Weight: medium · Ticket: #387 · Issue: none
+
+locale1 gives the language in use, not the locales that are installed, and no service of Kachel lists them. The page runs `locale -a`
+through `std/proc` when it is shown. A headless test must put a stand-in of `locale` first on the PATH (`fakes/bin/locale`); without one
+the list is the one of the machine that runs the test.
+
+    -- as it is
+    proc.spawn(["locale", "-a"], ...)              -- the program of the machine
+    -- as it should be
+    region.locales(): [string]                     -- with a fake of the service in the headless runs
+
+## 453. The NixOS check of the zone reads the real `/etc` when the run has no `--fake fs`
+Kind: docs · Weight: medium · Ticket: #387 · Issue: none
+
+A run with `--fake dbus` and without `--fake fs` reads `/etc/static/localtime.mode` of the computer that runs it. On the NixOS computer of the
+user this file exists, so `set_zone` answers `Fixed` without any call, and a test without the fake file system sees that answer. The region
+guide says that the golden cases run on `--fake dbus` and `--fake fs`, but not that the check reads the real file otherwise. The tests of
+the time page give `--fake fs` with a fake `etc/` (`fakes/region-root`, `fakes/region-nixos`).
+
+    -- as it should be
+    The region guide says: without `--fake fs` the NixOS check reads the real /etc; a test gives a fake of it.
+
+## 454. A popup surface of a dropdown is a new surface with each key of its filter; the text of a row cannot be clicked
+Kind: tooling · Weight: medium · Ticket: #387 · Issue: none
+
+Typing into the filter of a long dropdown (more entries than its rows) makes a new popup surface for each key: `popup-1`, then `popup-2`,
+and so on. A `type` of a whole text on the first surface fails after its first key, and a test must find the open popup again after
+every key. Enter on the
+filtered list did nothing, because the field takes Return itself: the list now chooses in the field's `on_submit`. A click on the text of a row (`#...-list-rows-0-name`) does nothing: the row
+has no id of its own, so the test clicks its place on the popup surface (`bounds` of the text, then `click surface=popup-N x= y=`).
+Both were seen in the zone page's test; the bar's dropdown test uses the keys of an unfiltered list only.
+
+    -- as it should be
+    The filter keeps one popup surface while it is typed into, and each row has an id (`...-row-N`).
+
+## 455. The keys of `strftime` are not listed: `%-I`, `%P` and `%-d` were found by trying
+Kind: docs · Weight: low · Ticket: #387 · Issue: none
+
+The services guide says the time is formatted "by strftime (`%H:%M:%S`, `%Y-%m-%d`, ...)". A 12-hour clock without a zero in front and
+with lower-case am or pm needs `%-I` and `%P` (`2:32 pm`); `%p` gives `PM`. Which conversions and flags exist is not said; `%-d` and `%l`
+were also found by trying.
+
+    -- as it should be
+    The time guide lists the conversions and their flags, with one example of a 12-hour clock.
+
+## 456. A keyboard layout has no short name: the bar shows what is in brackets, else the first two letters
+Kind: missing · Weight: low · Ticket: #387 · Issue: none
+
+niri gives only the names of the configured layouts (`English (US)`, `German`), not their XKB codes (`us`, `de`). The bar's module shows the
+text in brackets (`US`), or for `German` the first two letters (`GE`), which is a guess. The order's module needs a short name of the layout
+in use.
+
+    -- as it should be
+    niri.KeyboardLayout has `short` (the XKB layout, such as `de`), as niri's configuration has it.
+
+## 457. The bar's clock slot has a fixed width: the clock with seconds or 12 hours is wider than it
+Kind: missing · Weight: medium · Ticket: #387 · Issue: none
+
+The slot of the clock was `theme.sizes.clock_w` (64 px) in the table of the arrangement. With seconds, `2:32:00 pm` is about 76 px. A text
+cannot be measured, so the table now reckons the slot from the number of characters and the advance of one (`clock.hour_chars`), which is
+right for the monospace font only.
+
+    -- as it should be
+    text.width("12:32:00 pm", size = 13px)   -- the width of a text in the font in use
+
+## 458. A long note of a settings row pushes its label and its control out of the row
+Kind: bug · Weight: high · Ticket: #387 · Issue: none
+
+`SettingRow` puts the note with `shrink = 0` and no `max_width`. A reason of about 90 characters (the text of `zone_fixed`) took the whole
+row: the label and the choice were outside the visible width, and only the note showed. The page avoids it now: the row shows one word
+(`failed`, `waiting`), and the reason lies whole below the rows (`parts.Reason`, a row of words that breaks, because a `Text` is one line). The shared row should limit the note itself.
+
+    -- as it is
+    Text { id = "{s.id}-note", text = s.note, ..., shrink = 0 }
+    -- as it should be
+    Text { ..., shrink = 1, max_width = theme.sizes.settings_note }   -- cut with an ellipsis
+
+## 459. A page title of more than about 18 characters is cut in the page list, and the look does not say the limit
+Kind: docs · Weight: low · Ticket: #387 · Issue: none
+
+The page "language and keyboard" (21 characters) is cut to `language and keyboa…` in the list on the left. The list's width is the look's, and
+no guide says how long a title of a page may be. The page is named `language`; the keyboard layouts are a section of it.
+
+    -- as it should be
+    The settings guide names the room of a page title, or the list takes the title's full width in the look.

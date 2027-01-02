@@ -63,8 +63,9 @@ insp key surface="$W" key=r >/dev/null; insp wait >/dev/null
 expect_num "after r the prompt is back at the left edge" "$(bounds_of bar-DP-1 prompt | awk '{ print $1 }')" "14"
 
 # Space on the load row puts the load in the bar; its bars read the system and its numbers show on hover.
-# The rows are the edge, the hiding and the modules: the bluetooth, the notifications, the network and the sound modules are rows before the load.
-for i in $(seq 1 14); do insp key surface="$W" key=Down >/dev/null; insp wait >/dev/null; done
+# The rows are the edge, the hiding and the modules: the bluetooth, the notifications, the network, the sound and the keyboard layout
+# modules are rows before the load.
+for i in $(seq 1 15); do insp key surface="$W" key=Down >/dev/null; insp wait >/dev/null; done
 insp key surface="$W" key=space >/dev/null; insp wait >/dev/null
 expect_node "the load is in the bar once it is used" bar-DP-1 load
 insp pointer surface=bar-DP-1 node=#load action=move >/dev/null; insp wait >/dev/null

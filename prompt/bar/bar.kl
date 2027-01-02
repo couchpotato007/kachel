@@ -7,9 +7,11 @@ import "arrange"
 import "bluetooth"
 import "dock"
 import "kachel/niri"
+import "clock"
 import "kachel/power"
 import "kachel/system"
 import "launcher"
+import "layout" as keyboard
 import "media"
 import "visualizer"
 import "weather"
@@ -73,11 +75,28 @@ component Module({id, name, output, text, width, middle = fn() end, wheel = fn(w
   }
 end
 
---- The clock: the hour and the minute, in the pill that opens the calendar.
+--- The clock: the hour and the minute (and the seconds, or 12 hours, as the time page chose), in the pill that opens the calendar.
 component Clock({output})
   Module {
     id = "clock-pill", name = "calendar", output = output, width = width_of("clock"),
-    text = Text { id = "clock", text = time.format(time.now(theme.clock_tick), "%H:%M") },
+    text = Text { id = "clock", text = clock.hour_text(time.now(theme.clock_tick)) },
+  }
+end
+
+--- The keyboard layout: the short name of the layout in use, in a pill. A click switches to the next layout of niri.
+component Layout({output})
+  Box {
+    id = "layout-pill",
+    width = width_of("layout"),
+    height = theme.sizes.pill,
+    radius = theme.sizes.pill_radius,
+    padding_x = theme.sizes.pill_pad,
+    justify = Center,
+    align = Center,
+    paint = [] ~ theme.motions.colour,
+    hover = { paint = [Fill(theme.colors.raised)] },
+    on_click = fn() keyboard.next() end,
+    Text { text = keyboard.current_short(), color = theme.colors.text },
   }
 end
 
@@ -281,6 +300,7 @@ fn element_of(name: string, output: string, w: float): Element
     "control" => Control { output = output }
     "network" => Network { output = output }
     "clock" => Clock { output = output }
+    "layout" => Layout { output = output }
     "weather" => Module {
       id = "weather-pill", name = "calendar", output = output, width = width_of("weather"),
       text = weather.Short {},

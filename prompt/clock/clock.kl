@@ -1,0 +1,114 @@
+--- The clock of the shell: whether the seconds show, 12 or 24 hours, and the date format. The choices are kept in the file of
+--- the clock (`clock/settings.json` of the configuration, one record), and the bar, the lock screen and the calendar read them
+--- here, so one choice changes every time that stands. The settings page sets them (`settings/time.kl`).
+
+import "kachel/settings" as store
+import "std/array"
+import "std/str"
+import "std/time"
+
+--- The values of the clock: `seconds` (whether they show), `hours` (`24h` or `12h`) and `date` (the key of the date format).
+pub type Clock = {seconds: bool, hours: string, date: string}
+
+--- The keys of the date formats, in the order of the page: the long one (`saturday 02 january`), the numeric one with dots and the
+--- ISO one. The long one is the date of the lock screen from the start.
+pub let dates: [string] = ["long", "dotted", "iso"]
+
+--- The names of the date formats on the page, as they look for the 2nd of January 2027 (the long one has the weekday too).
+pub let date_names: [string] = ["02 january", "02.01.2027", "2027-01-02"]
+
+--- The keys and the names of the hours on the page.
+pub let hours: [string] = ["24h", "12h"]
+pub let hour_names: [string] = ["24 hours", "12 hours"]
+
+--- Nothing set: 24 hours without seconds, and the long date.
+pub let defaults: Clock = {seconds = false, hours = "24h", date = "long"}
+
+--- The check of the values: the hours and the date are one of their keys, and the check names the field.
+fn check(c: Clock): Result[(), string]
+  if not array.contains(hours, c.hours) then
+    Err("clock.hours must be 24h or 12h, not \"{c.hours}\"")
+  else
+    if not array.contains(dates, c.date) then
+      Err("clock.date must be long, dotted or iso, not \"{c.date}\"")
+    else
+      Ok(())
+    end
+  end
+end
+
+let plan = {file = store.file("clock"), defaults = defaults, check = fn(c: Clock) check(c) end}
+
+--- The values in use; the bar, the lock screen and the calendar read them.
+pub derived values: Clock = store.current(plan)
+
+--- Starts the clock: reads its file now and follows it. Called once by the shell and by the lock screen, with the settings.
+pub fn start()
+  store.start(plan)
+end
+
+--- Sets the values; a refusal (a broken file, a wrong value) is returned and nothing changes.
+pub fn change(next: Clock): Result[(), string]
+  store.change(plan, next)
+end
+
+--- The strftime format of the hour: the hour and the minute, the seconds when they show, and the am or pm of 12 hours. The
+--- hour of 12 hours has no zero in front (`2:32 pm`).
+pub fn hour_format(c: Clock): string
+  let hm = if c.hours == "12h" then "%-I:%M" else "%H:%M" end
+  let secs = if c.seconds then ":%S" else "" end
+  let part = if c.hours == "12h" then " %P" else "" end
+  hm .. secs .. part
+end
+
+--- The most characters that the hour of these values has (`12:32:00 pm` has 11): the bar keeps the room for them.
+pub fn hour_chars(c: Clock): int
+  5 + (if c.seconds then 3 else 0 end) + (if c.hours == "12h" then 3 else 0 end)
+end
+
+--- The strftime format of a date style (`long`, `dotted` or `iso`); an unknown style is the long one.
+pub fn date_format(style: string): string
+  if style == "dotted" then
+    "%d.%m.%Y"
+  else
+    if style == "iso" then "%Y-%m-%d" else "%A %d %B" end
+  end
+end
+
+--- The hour and the minute of `t` in the values in use.
+pub fn hour_text(t: Time): string
+  time.format(t, hour_format(values))
+end
+
+--- The date of `t` in the date format in use, in lower case (`saturday 02 january`).
+pub fn date_text(t: Time): string
+  str.lower(time.format(t, date_format(values.date)))
+end
+
+test "24 hours show the hour and the minute, with the seconds when they are on"
+  assert(hour_format({seconds = false, hours = "24h", date = "long"}) == "%H:%M")
+  assert(hour_format({seconds = true, hours = "24h", date = "iso"}) == "%H:%M:%S")
+end
+
+test "12 hours show the hour without a zero and am or pm"
+  assert(hour_format({seconds = false, hours = "12h", date = "long"}) == "%-I:%M %P")
+  assert(hour_format({seconds = true, hours = "12h", date = "long"}) == "%-I:%M:%S %P")
+end
+
+test "the room of the hour grows with the seconds and the am or pm"
+  assert(hour_chars(defaults) == 5)
+  assert(hour_chars({seconds = true, hours = "12h", date = "long"}) == 11)
+end
+
+test "the date formats are the three keys, and an unknown key is the long one"
+  assert(date_format("long") == "%A %d %B")
+  assert(date_format("dotted") == "%d.%m.%Y")
+  assert(date_format("iso") == "%Y-%m-%d")
+  assert(date_format("other") == "%A %d %B")
+end
+
+test "the check refuses a value that is not one of the choices, and names the field"
+  assert(check(defaults) == Ok(()))
+  assert(check({seconds = true, hours = "13h", date = "long"}) == Err("clock.hours must be 24h or 12h, not \"13h\""))
+  assert(check({seconds = true, hours = "12h", date = "us"}) == Err("clock.date must be long, dotted or iso, not \"us\""))
+end

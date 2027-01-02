@@ -115,6 +115,7 @@ component DropList({id, entries, chosen, width, on_pick, on_close})
             id = "{id}-filter", text = query, placeholder = "filter", prompt = "/",
             width = px(float(theme.sizes.dropdown_w) - 2.0 * float(theme.sizes.frame_pad)),
             on_change = fn(t) do query = t cursor = 0 end end, autofocus = true,
+            on_submit = fn(t) if len(shown) > 0 then on_pick(shown[cursor]) end end,
           }
         end,
         if len(shown) == 0 then

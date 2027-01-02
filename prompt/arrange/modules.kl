@@ -9,6 +9,9 @@ import "kachel/network" as nm
 import "kachel/power"
 import "kachel/system"
 import "kachel/tray" as sni
+import "clock"
+import "layout" as keyboard
+import "parts"
 import "place"
 import "sound"
 import "std/array"
@@ -35,7 +38,8 @@ pub derived modules: [Module] = [
   {name = "network", title = "network", home = "right", width = theme.sizes.module_w, panel = "network"},
   {name = "sound", title = "sound", home = "right", width = theme.sizes.module_w, panel = "sound"},
   {name = "control", title = "control", home = "right", width = theme.sizes.module_w, panel = "control"},
-  {name = "clock", title = "clock", home = "right", width = theme.sizes.clock_w, panel = "calendar"},
+  {name = "layout", title = "keyboard layout", home = "right", width = theme.sizes.module_w, panel = ""},
+  {name = "clock", title = "clock", home = "right", width = clock_width(), panel = "calendar"},
   {name = "weather", title = "weather", home = "off", width = theme.sizes.weather_w, panel = "calendar"},
   {name = "load", title = "load", home = "off", width = theme.sizes.load_w, panel = "load"},
 ]
@@ -73,6 +77,7 @@ pub fn missing(name: string): string
     "battery" => if option.is_some(power.battery()) then "" else "no battery" end
     "network" => if len(nm.adapters()) > 0 then "" else "no network" end
     "weather" => if option.is_some(place.here) then "" else "no place" end
+    "layout" => keyboard.missing()
     _ => ""
   end
 end
@@ -94,4 +99,9 @@ end
 test "the table has every module once, and each group is one of the four"
   assert(len(array.filter(modules, fn(m) m.home == "left" or m.home == "centre" or m.home == "right" or m.home == "off" end)) == len(modules))
   assert(len(array.filter(modules, fn(m) m.name == "clock" end)) == 1)
+end
+
+--- The room of the clock in the bar: that of the hour and the minute, and more with the seconds or the am and pm.
+fn clock_width(): Length
+  px(float(theme.sizes.clock_w) + float(clock.hour_chars(clock.values) - 5) * parts.char_px)
 end

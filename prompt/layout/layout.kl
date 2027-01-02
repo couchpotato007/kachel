@@ -1,0 +1,93 @@
+--- The keyboard layouts of niri, for the bar and the settings: the short name of the layout in use, a click that switches to the
+--- next one, and the module that is left out while there is no choice (one layout, or no niri). The layouts are niri's; they are
+--- not added here. A refused switch is kept as `problem` for the page to show.
+
+import "kachel/niri"
+import "std/array"
+import "std/option"
+import "std/str"
+
+--- The layouts that niri has configured, followed as niri reports them.
+pub derived layouts: [niri.KeyboardLayout] = niri.keyboard_layouts()
+
+--- Why the module is left out with `n` layouts, or "" when there is a choice of two or more.
+pub fn reason(n: int): string
+  if n == 0 then
+    "no keyboard layouts"
+  else
+    if n == 1 then "one layout" else "" end
+  end
+end
+
+--- Why the module is left out now, or "" when it has a choice.
+pub fn missing(): string
+  reason(len(layouts))
+end
+
+--- The short name of a layout: what niri gives in brackets (`English (US)` is `US`), else its first two letters.
+pub fn short(name: string): string
+  match str.find(name, "(")
+    Some(open) => match str.find(name, ")")
+      Some(close) => if close > open + 1 then str.upper(str.slice(name, open + 1, close)) else str.upper(str.slice(name, 0, 2)) end
+      None => str.upper(str.slice(name, 0, 2))
+    end
+    None => str.upper(str.slice(name, 0, 2))
+  end
+end
+
+--- The index of the layout after `current` in `indices` (the indices niri lists), the first one after the last. With no current
+--- layout the first one is taken.
+pub fn following(indices: [int], current: int): int
+  let n = len(indices)
+  let at = option.unwrap_or(array.index_of(indices, current), -1)
+  indices[(at + 1) % n]
+end
+
+--- The short name of the layout in use, or "" when there is none.
+pub fn current_short(): string
+  match array.find(layouts, fn(l) l.current end)
+    Some(l) => short(l.name)
+    None => ""
+  end
+end
+
+--- Why the last switch was refused, or "" when it was not.
+pub state problem: string = ""
+
+--- Switches to the layout `index` of niri's list; a refusal is kept as `problem`.
+pub fn switch_to(index: int)
+  niri.switch_keyboard_layout(index, fn(r)
+    match r
+      Ok(_) => do problem = "" end
+      Err(text) => do problem = text end
+    end
+  end)
+end
+
+--- Switches to the next layout of the list, the first one after the last.
+pub fn next()
+  if len(layouts) > 1 then
+    let indices = array.map(layouts, fn(l) l.index end)
+    let current = option.unwrap_or(option.map(array.find(layouts, fn(l) l.current end), fn(l) l.index end), -1)
+    switch_to(following(indices, current))
+  end
+end
+
+test "the short name is what niri gives in brackets, else the first two letters"
+  assert(short("English (US)") == "US")
+  assert(short("German") == "GE")
+  assert(short("Ukrainian (phonetic)") == "PHONETIC")
+end
+
+test "the module is left out with no layout or one, and has its reason"
+  assert(reason(0) == "no keyboard layouts")
+  assert(reason(1) == "one layout")
+  assert(reason(2) == "")
+end
+
+test "the next layout follows the one in use, and the last one goes back to the first"
+  assert(following([0, 1], 0) == 1)
+  assert(following([0, 1], 1) == 0)
+  assert(following([0, 2, 5], 2) == 5)
+  assert(following([0, 2, 5], 5) == 0)
+end

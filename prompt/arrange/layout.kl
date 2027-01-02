@@ -31,6 +31,7 @@ pub let defaults: [Placed] = [
   {name = "network", group = "right"},
   {name = "sound", group = "right"},
   {name = "control", group = "right"},
+  {name = "layout", group = "right"},
   {name = "clock", group = "right"},
   {name = "load", group = "off"},
   {name = "visualizer", group = "off"},
