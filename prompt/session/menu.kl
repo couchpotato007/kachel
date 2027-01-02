@@ -57,8 +57,8 @@ component Body()
       Text { id = "session-note", text = note, color = theme.colors.dim, width = theme.sizes.list_width },
     end,
     match asking
-      Some(_) => parts.Status { keys = question_keys }
-      None => parts.Status { keys = row_keys }
+      Some(_) => parts.Status { id = "session-status", keys = question_keys }
+      None => parts.Status { id = "session-status", keys = row_keys }
     end,
   }
 end

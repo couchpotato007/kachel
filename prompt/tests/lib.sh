@@ -183,6 +183,10 @@ finish() {
 finish_now() {
   stop_shell
   local name="${1:-$(basename "$0" .sh)}"
+  # Two elements with one id on a surface are a fault of the shell: `find` and `click` would pick either.
+  if grep -qF 'W0015' "$LOG" 2>/dev/null; then
+    FAILED+=("duplicate element id: $(grep -F 'W0015' "$LOG" | head -3)")
+  fi
   if [ "${#FAILED[@]}" -eq 0 ]; then
     echo "PASS $name ($CHECKS checks)"
     rm -rf "$TMP"

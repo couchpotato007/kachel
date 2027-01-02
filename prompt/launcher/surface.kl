@@ -109,7 +109,7 @@ component Body()
         Text { id = "launcher-notice", text = notice, min_width = 0px, shrink = 1 }
       end,
     },
-    parts.Status { keys = keys },
+    parts.Status { id = "launcher-status", keys = keys },
   }
 end
 
