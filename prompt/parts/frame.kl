@@ -26,8 +26,10 @@ pub component Title({title, edge = Top, wait = 0, id})
 end
 
 --- `title` is the text in the gap of the line, `edge` is `Top` or `Bottom` (where the title stands), and `body` is the
---- content: any element, which the frame pads.
-pub component Frame({title, edge = Top, body})
+--- content: any element, which the frame pads. `id` names the frame: its title gets `frame-title-{id}`, which is the title
+--- itself unless the caller gives one (two frames with the same title, such as two toasts of one program, need their own).
+pub component Frame({title, edge = Top, body, id = ""})
+  derived title_id = if id == "" then title else id end
   Box {
     padding = theme.sizes.frame_pad,
     radius = theme.sizes.frame_radius,
@@ -37,6 +39,6 @@ pub component Frame({title, edge = Top, body})
       Border(theme.sizes.frame_line, theme.colors.line),
     ] ~ theme.motions.colour,
     body,
-    Title { id = "frame-title-{title}", title = title, edge = edge },
+    Title { id = "frame-title-{title_id}", title = title, edge = edge },
   }
 end

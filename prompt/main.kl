@@ -11,6 +11,7 @@ import "kachel/shell"
 import "kachel/tray" as sni
 import "media"
 import "launcher"
+import "notifications"
 import "osd"
 import "panels"
 import "polkit"
@@ -28,6 +29,7 @@ pub fn main()
   osd.start()
   osd.offer_calls()
   clipboard.start()
+  notifications.start()
   sni.start()
   panels.watch_tray()
   media.start()
@@ -37,15 +39,19 @@ pub fn main()
   polkit.start()
   shell.each_output(fn(o)
     panels.register(o.name)
-    shell.bar({output = o.name, anchor = Top, height = theme.sizes.bar_height}, osd.Over {
+    notifications.register(o.name)
+    shell.bar({output = o.name, anchor = Top, height = theme.sizes.bar_height}, notifications.Over {
       output = o.name,
-      body = clipboard.Over {
+      body = osd.Over {
         output = o.name,
-        body = session.Over {
+        body = clipboard.Over {
           output = o.name,
-          body = polkit.Over {
+          body = session.Over {
             output = o.name,
-            body = bar.Bar { output = o.name, width = px(float(o.width)), height = px(float(o.height)) },
+            body = polkit.Over {
+              output = o.name,
+              body = bar.Bar { output = o.name, width = px(float(o.width)), height = px(float(o.height)) },
+            },
           },
         },
       },

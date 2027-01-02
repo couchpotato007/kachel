@@ -45,6 +45,7 @@ pub type Sizes = {
   settings_gutter: Length, dialog_text: Length,
   swatch: Length, swatch_target: Length, swatch_radius: Length, settings_pane: Length, settings_note: Length,
   preview_w: Length, preview_h: Length, preview_gap: Length,
+  toast_w: Length, toast_pic: Length, notif_w: Length, notif_h: Length,
 }
 
 --- How things move: a spring for the cursor, the marks and the knob, a curve for the colors, and the panels and the
@@ -105,10 +106,11 @@ pub let default_look: Look = {
     lock_clock = 72px, lock_date = 20px, lock_near = 10px, lock_gap = 32px, lock_field = 300px, lock_margin = 48px, shake = 10px,
     dialog_width = 420px,
     settings_width = 720px, settings_height = 480px, settings_min_width = 560px, settings_min_height = 340px,
-    settings_side = 170px, settings_list = 314px, settings_text = 520px, settings_sample = 200px,
+    settings_side = 170px, settings_list = 210px, settings_text = 520px, settings_sample = 200px,
     settings_gutter = 12px, dialog_text = 300px,
     swatch = 8px, swatch_target = 14px, swatch_radius = 4px, settings_pane = 480px, settings_note = 100px,
     preview_w = 160px, preview_h = 90px, preview_gap = 10px,
+    toast_w = 360px, toast_pic = 40px, notif_w = 400px, notif_h = 296px,
   },
   motions = {
     cursor = Spring({duration = 420ms, bounce = 0.25}),
@@ -201,6 +203,9 @@ pub let osd_scale_from = 0.92
 
 --- How long the clipboard waits between two readings of the time it shows: the ages of its entries change once in a while.
 pub let clipboard_tick = 60s
+--- How long the notifications wait between two readings of the time since each one came: the ages change once in a while.
+pub let notification_tick = 60s
+pub let toast_leave = 2s
 --- How many rows the launcher shows at once; the rest scroll.
 pub let launcher_rows = 8
 --- How long a new wallpaper takes to come up over the last one.

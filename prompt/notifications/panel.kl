@@ -1,0 +1,289 @@
+--- The notifications panel: the history, under the bell pill of the bar. Its first row is the switch of do not disturb; below
+--- it the history of every kept notification, grouped by program, newest first, with the program and the time since each one
+--- came. The search is `/`, `d` deletes the chosen one, `D` clears all after a question, `n` switches do not disturb, and
+--- the menu of the chosen one (a button; delete, and clear all after a question) is for the mouse. Enter runs the default
+--- action of the chosen one. Opening the panel marks everything as read.
+
+import "kachel/notifications" as service
+import "parts"
+import "std/array"
+import "std/math"
+import "std/str"
+import "std/time"
+import "theme"
+
+--- The rows of the list that are shown at most; the rest scroll with the choice. The panel is as high as its rows, up to this.
+pub let shown_rows = 8
+
+--- The rows that the look's height of the panel is for: the panel has one row more or less for each row above or below.
+let look_rows = 5
+
+--- The height of the panel: the switch, the keys and the rows it shows (one to `shown_rows`), as the look sets them.
+pub fn panel_height(): Length
+  let rows = min(max(len(grouped), 1), shown_rows)
+  px(float(theme.sizes.notif_h) + float(rows - look_rows) * float(theme.sizes.row))
+end
+
+--- The text that a search looks at: the program, the title and the text of a notification.
+fn text_of(n: service.Notification): string
+  "{n.app} {n.title} {n.text}"
+end
+
+--- The kept notifications that match the search, grouped by program: the programs in the order of the history, and each
+--- group newest first.
+pub derived grouped: [service.Notification] = array.fold(programs, [],
+  fn(acc, p) array.concat(acc, array.filter(service.history(), fn(n) n.app == p and parts.matches(text_of(n), query) end)) end)
+
+--- The row that the choice is on: 0 is the switch of do not disturb, 1 and up the rows, and it stays in the list.
+pub derived choice: int = min(sel, len(grouped))
+
+--- The panel's state: the row of the choice, the search and its text, the menu of the chosen row and its button, and the
+--- question of clearing all.
+pub state sel: int = 0
+pub state searching: bool = false
+pub state query: string = ""
+pub state menu: bool = false
+pub state menu_at: int = 0
+pub state asking: bool = false
+
+--- The first of the rows that the list shows.
+fn first_row(): int
+  parts.window_start(len(grouped), choice - 1, shown_rows)
+end
+
+--- The name of a row: the title, and the text after it as one line, so that a row says who wrote and what.
+fn row_name(n: service.Notification): string
+  let body = str.join(str.lines(n.text), " ")
+  if n.title == "" then body else if body == "" then n.title else "{n.title}: {body}" end end
+end
+
+--- The rows that the list shows: the name of the notification, and the note is the program and the time since it came.
+fn rows(now: Time): [{id: string, name: string, note: string}]
+  array.map(array.take(array.drop(grouped, first_row()), shown_rows), fn(n)
+    {id = "notification-{n.id}", name = row_name(n),
+      note = "{n.app} · {parts.age_text(int(float(time.between(n.time, now))))}"}
+  end)
+end
+
+--- The notification of the choice, or None on the switch and when there is none.
+fn chosen(): Option[service.Notification]
+  if choice == 0 then None else array.get(grouped, choice - 1) end
+end
+
+--- Moves the choice by `by` rows, closing the menu and the question.
+fn move(by: int)
+  sel = math.clamp(choice + by, 0, len(grouped))
+  menu = false
+  asking = false
+end
+
+--- Deletes the chosen notification from the history, and its menu goes with it.
+fn delete_chosen()
+  match chosen()
+    Some(n) => do
+      service.dismiss(n.id)
+      menu = false
+    end
+    None => ()
+  end
+end
+
+--- The answer to the question of clearing all: the first button clears, the second keeps.
+fn answer(i: int)
+  asking = false
+  menu = false
+  if i == 0 then service.dismiss_all() end
+end
+
+--- Opens the panel: the history is read, and the choice is the first notification, if there is one.
+pub fn opened_panel()
+  mark_read()
+  sel = if len(grouped) > 0 then 1 else 0 end
+  menu = false
+  asking = false
+  searching = false
+  query = ""
+end
+
+--- Enter: answers the question, runs the menu's button, switches do not disturb, or runs the default action of the chosen notification.
+fn choose(): bool
+  if asking then
+    answer(0)
+  else
+    if menu then
+      if menu_at == 0 then delete_chosen() else asking = true end
+    else
+      if choice == 0 then
+        toggle_dnd()
+      else
+        match chosen()
+          Some(n) => service.invoke(n.id, "default")
+          None => ()
+        end
+      end
+    end
+  end
+  true
+end
+
+--- Left and Right move between the buttons of the menu; without a menu they are no key of the panel.
+fn side(at: int): bool
+  if menu then
+    menu_at = at
+    true
+  else
+    false
+  end
+end
+
+--- Enter in the search field: the field takes it, so it does what Enter does in the list.
+fn submit()
+  if choose() then () end
+end
+
+--- `/` opens the search: its field takes the focus when it appears.
+fn search(): bool
+  searching = true
+  true
+end
+
+--- The menu of the chosen notification opens or closes. A click on its button opens it: the menu is the mouse's way to delete,
+--- since the keys are `d` and `D`. The switch has none.
+fn toggle_menu()
+  if choice > 0 then
+    menu = not menu
+    menu_at = 0
+    asking = false
+  end
+end
+
+--- The keys that are no commands: `d` deletes the chosen notification, `D` asks before it clears all, and `n` switches do
+--- not disturb. It answers whether it took the key.
+pub fn keys(k: string): bool
+  if k == "d" then
+    delete_chosen()
+    true
+  else
+    if k == "D" then
+      asking = true
+      true
+    else
+      if k == "n" then
+        toggle_dnd()
+        true
+      else
+        false
+      end
+    end
+  end
+end
+
+--- Escape goes back out of the question, then the menu, then the search. With none of them open it is not taken: the panel closes.
+fn back(): bool
+  if asking then
+    asking = false
+    true
+  else
+    if menu then
+      menu = false
+      true
+    else
+      if searching then
+        searching = false
+        query = ""
+        true
+      else
+        false
+      end
+    end
+  end
+end
+
+--- The keys of the panel's body, as the panel passes them on. Escape goes back: out of the question, the menu and the search,
+--- then the panel closes (the answer is false).
+pub fn command(c: parts.Cmd): bool
+  match c
+    parts.Prev => do
+      move(-1)
+      true
+    end
+    parts.Next => do
+      move(1)
+      true
+    end
+    parts.First => do
+      move(-len(grouped) - 1)
+      true
+    end
+    parts.Last => do
+      move(len(grouped) + 1)
+      true
+    end
+    parts.Before => side(0)
+    parts.After => side(1)
+    parts.Choose => choose()
+    parts.Search => search()
+    parts.Back => back()
+    _ => false
+  end
+end
+
+--- The width of the body: the panel less its frame.
+fn inner_w(): Length
+  px(float(theme.sizes.notif_w) - 2.0 * float(theme.sizes.frame_pad))
+end
+
+--- The body of the panel: the switch, the search when it is open, the list, the menu of the chosen row and the question.
+pub component Body({wait = 0})
+  Column {
+    width = inner_w(),
+    gap = theme.sizes.frame_gap,
+    align = Stretch,
+    if searching then
+      parts.Field {
+        id = "notifications-search", text = query, placeholder = "search", autofocus = true,
+        on_change = fn(t) query = t end, on_submit = fn(t) submit() end,
+      },
+    end,
+    Row {
+      id = "notifications-dnd",
+      height = theme.sizes.row,
+      align = Center,
+      gap = theme.sizes.row_gap,
+      padding_x = theme.sizes.row_pad,
+      radius = theme.sizes.row_radius,
+      on_click = fn() toggle_dnd() end,
+      paint = if choice == 0 then [Border(theme.sizes.focus_line, theme.colors.accent)] else [] end,
+      Text { text = "do not disturb", grow = 1, min_width = 0px, shrink = 1 },
+      Text {
+        id = "notifications-dnd-state", text = if kept.dnd then "on" else "off" end,
+        color = if kept.dnd then theme.colors.accent else theme.colors.dim end,
+      },
+    },
+    if len(grouped) == 0 then
+      Text { id = "notifications-empty", text = "no notifications", color = theme.colors.dim }
+    else
+      parts.List {
+        id = "notifications-list", items = rows(time.now(theme.notification_tick)), chosen = -1,
+        focus = if choice == 0 then -1 else choice - 1 - first_row() end,
+        on_choose = fn(i) sel = first_row() + i + 1 end, managed = true, line = 1, wait = wait, marked = [],
+      },
+    end,
+    if choice > 0 and not menu and not asking then
+      parts.Button { id = "notifications-menu", text = "menu", on_click = fn() toggle_menu() end },
+    end,
+    if menu and not asking then
+      Row {
+        gap = theme.sizes.button_gap,
+        parts.Button { id = "notifications-delete", text = "delete", accent = menu_at == 0, on_click = fn() delete_chosen() end },
+        parts.Button { id = "notifications-clear", text = "clear all", accent = menu_at == 1, on_click = fn() asking = true end },
+      },
+    end,
+    if asking then
+      parts.Dialog {
+        id = "notifications-ask", question = "clear all {len(service.history())} notifications?", buttons = ["clear", "keep"],
+        on_choose = fn(i) answer(i) end,
+      },
+    end,
+  }
+end

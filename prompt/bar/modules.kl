@@ -16,6 +16,7 @@ pub type Module = {name: string, width: Length}
 pub derived modules: [Module] = array.concat([
   {name = "calendar", width = theme.sizes.clock_w},
   {name = "control", width = theme.sizes.module_w},
+  {name = "notifications", width = theme.sizes.module_w},
 ], array.concat(tray_module(), media_module()))
 
 --- The module of the tray, when an item shows: it is the row of the items, left of the control pill.

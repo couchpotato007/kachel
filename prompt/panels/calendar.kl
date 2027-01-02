@@ -223,6 +223,7 @@ pub derived calendar_entry: Entry = {
   ],
   body = fn() Calendar {} end,
   command = calendar_command,
+  keys = fn(k) false end,
   on_open = fn() calendar_day = 0 end,
   lines = 8,
 }

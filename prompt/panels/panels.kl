@@ -26,12 +26,13 @@ pub type Key = {keysym: string, does: string}
 
 --- A panel of the table: `name`; `title`, the text at the bottom of its frame; `width` and `height` in logical pixels;
 --- `status`, the keys of its status line; `help`, every key it takes, as `?` shows them; `body`, its content; `command`,
---- which answers whether it took a key; `on_open`, what runs when it opens; and `lines`, how many lines its content has
---- before the status line, which rises after them.
+--- which answers whether it took a key; `keys`, which answers whether it took a key that is no command, by the key's text
+--- (or its name when it has none); `on_open`, what runs when it opens; and `lines`, how many lines its content has
+--- before the status line, which rises after them. A panel with no keys of its own gives `keys = fn(k) false end`.
 pub type Entry = {
   name: string, title: string, width: Length, height: Length,
   status: [Key], help: [Key],
-  body: fn() -> Element, command: fn(parts.Cmd) -> bool, on_open: fn() -> (), lines: int,
+  body: fn() -> Element, command: fn(parts.Cmd) -> bool, keys: fn(string) -> bool, on_open: fn() -> (), lines: int,
 }
 
 --- A line of a panel: its content rises after the lines above it, `n` steps after `wait` (see `theme.rise`).
@@ -59,7 +60,7 @@ pub state outputs_seen: [string] = []
 
 --- The panels, in the order of the bar from the left: the media, the tray and its menu, the control center on the pill
 --- before the clock, and the calendar on the clock.
-pub derived entries: [Entry] = [media_entry, tray_entry, tray_menu_entry, control_entry, calendar_entry]
+pub derived entries: [Entry] = [media_entry, tray_entry, tray_menu_entry, control_entry, notifications_entry, calendar_entry]
 
 --- The place of a panel in `entries`, counted from 0.
 fn index_of(name: string): int
@@ -219,8 +220,19 @@ pub fn command(c: parts.Cmd): bool
   end
 end
 
+--- The keys of the open panel that are no commands: its own `keys` answers them. It answers whether the key was taken.
+pub fn own_key(k: string): bool
+  match opened
+    Some(p) => match entry_of(p.name)
+      Some(e) => e.keys(k)
+      None => false
+    end
+    None => false
+  end
+end
+
 --- A key of the stage: Escape goes back out of `?` first, then closes the panel; `?` shows the keys; the rest is the
---- open panel's own. It answers whether the key was taken.
+--- open panel's own, as a command or as its own key. It answers whether the key was taken.
 pub fn press(name: string, text: string): bool
   match parts.cmd_of(name, text)
     parts.Back => do
@@ -231,7 +243,7 @@ pub fn press(name: string, text: string): bool
       help = not help
       true
     end
-    _ => command(parts.cmd_of(name, text))
+    c => if command(c) then true else own_key(if text == "" then name else text end) end
   end
 end
 

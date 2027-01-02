@@ -1,8 +1,10 @@
---- The control center: two switches without a service behind them, a slider and a list of three rows. Its focus moves
+--- The control center: two switches (the second is do not disturb of the notifications, the first has no service), a slider and
+--- a list of three rows. Its focus moves
 --- over the six items in the order they are drawn: the two switches, the slider, and the three rows. The arrows and
 --- `hjkl` move it, Enter and Space press the item, and Left and Right change the slider. Its lines rise one after another:
 --- the switches 1 and 2, the slider 3, its readout 4, the rows 5 to 7, and its status line 8.
 
+import "notifications"
 import "parts"
 import "std/math"
 import "theme"
@@ -12,7 +14,6 @@ pub let control_items = 6
 
 pub state control_focus: int = 0
 pub state keep_awake: bool = false
-pub state do_not_disturb: bool = false
 pub state control_level: float = 0.5
 pub state control_row: int = 0
 
@@ -57,7 +58,7 @@ fn choose(): bool
     true
   else
     if control_focus == 1 then
-      do_not_disturb = not do_not_disturb
+      notifications.toggle_dnd()
       true
     else
       if control_focus == 2 then
@@ -109,8 +110,8 @@ pub component Control()
         width = px((inner_w() - float(theme.sizes.frame_gap)) / 2.0),
       } },
       Line { n = 2, wait = wait, body = parts.Tile {
-        id = "tile-dnd", name = "do not disturb", state_text = if do_not_disturb then "on" else "off" end,
-        on = do_not_disturb, on_click = fn() do_not_disturb = not do_not_disturb end, current = control_focus == 1,
+        id = "tile-dnd", name = "do not disturb", state_text = if notifications.kept.dnd then "on" else "off" end,
+        on = notifications.kept.dnd, on_click = fn() notifications.toggle_dnd() end, current = control_focus == 1,
         width = px((inner_w() - float(theme.sizes.frame_gap)) / 2.0),
       } },
     },
@@ -149,6 +150,7 @@ pub derived control_entry: Entry = {
   ],
   body = fn() Control {} end,
   command = control_command,
+  keys = fn(k) false end,
   on_open = fn() end,
   lines = 7,
 }

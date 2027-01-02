@@ -1970,3 +1970,190 @@ when the assertion passes.
     -- as it should be
     kachel inspect ... ends with success or the CLI's normal pipe-status behavior, and no panic or panic text,
     because the downstream `awk` process closed its read end after finding the wanted line
+## 230. Floating surfaces cannot stack: one `Floating` is one surface at one spot, so a stack of toasts is one panel
+Kind: missing · Weight: medium · Ticket: #372 · Issue: none
+
+`parts/floating.kl` puts one frame at `Under`, `Centre` or `Corner`, and a surface has one place. The toasts must stack at the
+top right, each a frame with its own title, and the next one below the last. The stack is one `Panel` with a `Column` of frames
+in `notifications/toasts.kl`, not a `Floating` per toast, and it gets no `TopRight` spot in `Floating`.
+
+    -- as it is
+    a Floating is at one spot; a second one at the same spot overlaps the first
+    -- as it should be
+    a spot for the top right below a bar, and a way to stack several floating surfaces in it (or one surface with frames)
+
+## 231. A panel's `margin` is one value for all its edges, so a top-right panel below a bar has the same gap on the right
+Kind: missing · Weight: medium · Ticket: #372 · Issue: none
+
+`kachel doc guide surfaces` says `margin` is "the gap to the edges the panel sits on". The toasts sit under a bar of 36 px with a
+gap of 8 px from the top, and 8 px from the right edge. One margin gives 44 px on both; the toast panel uses `padding` of the shadow
+for the clear area too, and the surface's box is its content. The right gap is therefore 44 px instead of 8 px.
+
+    -- as it is
+    Panel { position = TopRight, margin = 44px }   -- 44 px from the top and from the right
+    -- as it should be
+    a margin per edge, as `padding` has it (`margin_top`, `margin_right`), or a margin that a top-right panel takes from its top only
+
+## 232. Closing a toast takes the notification out of the history too, and the history is not kept "on" as the spec wants
+Kind: missing · Weight: medium · Ticket: #372 · Issue: none
+
+`kachel doc guide notifications` says `dismiss(id)` "leaves the screen and the history", and `dismiss_all()` the same for
+everything. The toast of a click, the middle click and the right click therefore remove the notification from the panel's list as
+well. The spec wants the history to go on. There is no action that takes a notification off the screen and keeps it in the
+history. Also the service's history limit counts shown notifications, so a toast that is shown is never dropped from the history.
+
+    -- as it is
+    dismiss(id): off the screen and out of the history; the sender is told
+    -- as it should be
+    hide(id): off the screen, kept in the history, the sender is not told (or a reason for it)
+
+## 233. A held notification cannot get a minimum time after the pointer leaves, and its remaining time cannot be read
+Kind: missing · Weight: medium · Ticket: #372 · Issue: none
+
+The spec says the time of a toast stands while the pointer is on it and "goes on with at least 2 s after it". `hold` and `release`
+give back "the time that was left", which can be 0.1 s. There is no way to ask for a minimum after `release`, and no source that
+gives the time left, so the thin line at the lower edge (the rest of the time, shown under the pointer only) cannot be drawn. The
+line is left out.
+
+    -- as it is
+    release(id): the time that was left, whatever it is
+    -- as it should be
+    release(id, at_least): the time goes on with at least `at_least`; and a source `remaining(id)` for the line of the rest
+
+## 234. The mode "no history" cannot be said: a shown notification is always in the history
+Kind: missing · Weight: low · Ticket: #372 · Issue: none
+
+The spec has four rules per program: normal, no toast, silent and no history. `kachel doc guide notifications` says a shown
+notification "is always in" the history. A toast without a history entry cannot be made, so "no history" is a `Drop`: no toast and
+no entry, and the sender is told that it closed. The difference between "no toast, no history" and "toast, no history" is lost.
+
+    -- as it is
+    Show(t) keeps the notification in the history; Keep keeps it there without a toast; Drop removes it
+    -- as it should be
+    a verdict that shows a toast and keeps nothing in the history (if the spec wants it)
+
+## 235. An attached panel's keys are commands only: a letter such as `d` or `n` cannot reach the panel's entry
+Kind: awkward · Weight: medium · Ticket: #372 · Issue: none
+
+`panels/panels.kl` gives each entry `command: fn(parts.Cmd) -> bool`, and `parts.cmd_of` maps the keys to `Cmd` values. A letter that
+is no `Cmd` is `Nothing`, which the entry receives as `Nothing` with no letter, so no panel can use `d` for delete or `n` for a
+switch. The clipboard is a `Floating` and has its own key handler, so it does not meet this. The notifications take delete and
+the switch from a menu (`m`, then buttons), and Delete (the key) is no `Cmd` either.
+
+    -- as it is
+    command(c: parts.Cmd): bool   -- `d` arrives as Nothing
+    -- as it should be
+    the entry gets the key's name and text as well, or the Cmd enum has Delete and a letter command the guide lists
+
+## 236. A text field needs an `on_submit` though a search needs none, and with one Return does not reach the panel
+Kind: awkward · Weight: low · Ticket: #372 · Issue: none
+
+`parts.Field` has `on_submit` as required (E0305), and `surfaces` says Return goes to `on_submit` "when there is one", so Return
+never bubbles up to the panel's keys. The search passes `on_submit = fn(t) submit() end`, which runs the panel's choice itself.
+
+    -- as it is
+    Field { ..., on_change = ... }   -- E0305: missing on_submit
+    -- as it should be
+    on_submit optional in the field, or a name for "let Return bubble"
+
+## 237. The title of a frame is cut at its top: its text is taller than the 1 px line that holds it
+Kind: bug · Weight: medium · Ticket: #372 · Issue: none
+
+`parts/frame.kl` `Title` is a `Row` one frame line (1 px) high with the text in it. In a headless picture the upper part of the
+title text is cut, at the clipboard panel as well as at the notifications panel and at the toasts: "clipboard", "notifications",
+"mail". The text's box is 17 px high at y = 12 in the tree, and the panel starts at y = 0, so the cut is not the panel's edge. The cause
+is not in the guides: the text is 17 px high inside a row that is 1 px high, and the cut is where the row ends.
+
+    -- as it is
+    the title's upper half is cut in the picture (the clipboard panel, the toast, the history)
+    -- as it should be
+    the title whole, centred on its line, as `Title` says it is
+
+## 238. A text in a column takes no width from the column: a long line is not cut unless the text has its own width
+Kind: awkward · Weight: medium · Ticket: #372 · Issue: none
+
+The styles guide says a line is cut when its box is "the width a `Row` gives it when the text sets `min_width = 0px` and `shrink
+= 1`". In a `Column` with `align = Stretch` the text keeps its full width: a title of 98 characters was 849 px wide inside a toast
+of 360 px and was not cut. Only `width = ...` on the text (or a `max_width`) cut it with an ellipsis.
+
+    -- as it is
+    Column { align = Stretch, Text { text = long } }   -- 849 px, not cut
+    -- as it should be
+    the guide says that the cross axis of a column does not give a width, and that `width`/`max_width` on the text is the way
+
+## 239. A component's root cannot be stretched to the width of its parent, so a frame inside a toast is as wide as its content
+Kind: awkward · Weight: low · Ticket: #372 · Issue: none
+
+A `parts.Frame` is a `Box` of its content's width, and a component takes no `align_self`. The toast's frame was 190 px wide for a
+short title and 297 px for a longer one inside a toast that is 360 px. The fix is a `Column` with `align = Stretch` around it, and
+a `width` on the row of the body. A component's props cannot say "fill the parent".
+
+    -- as it is
+    parts.Frame { title = ..., body = ... }   -- as wide as the body
+    -- as it should be
+    Frame takes the width of its parent, or a `width` prop
+
+## 240. The guide of `kachel/notifications` sends a reader to `examples/bar`, which a program cannot see
+Kind: docs · Weight: low · Ticket: #372 · Issue: none
+
+`kachel doc guide notifications` says the sample bar shows its toasts in `examples/bar/toasts.kl` (#269), and that the history of
+the sample bar is `examples/bar/history.kl`. A program that only has the binary has no such file, so the guide names two
+references that it cannot open. The toasts' layout has to be found by trying.
+
+    -- as it is
+    "The sample bar shows its toasts ... examples/bar/toasts.kl (#269)"
+    -- as it should be
+    the layout of a toast in the guide itself, or a reference that the binary has (`kachel doc`)
+
+## 241. The other toasts do not glide up when one leaves: a layout change is instant
+Kind: missing · Weight: low · Ticket: #372 · Issue: none
+
+The spec says the others glide up when a toast leaves. A `Column` places its children again at once, and a binding cannot give a
+child a position that glides from the old place to the new one (a `translate_y` from the old height is unknown to the program).
+The toasts leave to the right, as specified, and the others jump up.
+
+    -- as it is
+    the others jump up when one leaves the column
+    -- as it should be
+    a motion on the place of a child in a column, or the height of the leaving child as a value that the others glide from
+
+## 242. The list helpers of the clipboard belong in `parts/`: the notifications copy them, since importing the clipboard cycles
+Kind: missing · Weight: medium · Ticket: #372 · Issue: none
+
+`clipboard/rules.kl` has `matches`, `age_text` and `window_start`, which the notifications need as well. Importing `clipboard` from
+the notifications makes a cycle: `clipboard` imports `bar`, and the bar imports the notifications for its pill (E0205). The helpers
+are copied into `parts/lists.kl` with tests; the clipboard keeps its own copies. One of the two copies should go, and `parts/`
+should have the helpers.
+
+    -- as it is
+    clipboard/rules.kl: matches, age_text, window_start; parts/lists.kl: the same three
+    -- as it should be
+    one copy in parts/, used by the clipboard and the notifications
+
+## 243. Another notification daemon that runs already is not told to let go: the shell only waits in the bus queue
+Kind: missing · Weight: medium · Ticket: #372 · Issue: none
+
+The spec says another notification service that runs already is told. `kachel/notifications` `start` owns the name and, when another
+program owns it, waits in the queue of the bus (the dbus guide: W0022, the name is taken over when the other lets go). Nothing in the
+guide asks a running daemon to let go, and the shell has no call for it. Not done: the shell waits and takes the name over when the
+other daemon stops; it does not tell the other daemon.
+
+    -- as it is
+    own(name): waits in the queue (W0022); no message to the owner
+    -- as it should be
+    a way to ask the current owner to release the name (the spec's "told"), or a documented rule that the user stops the other daemon
+
+## 244. A package that the settings import drags into every program that has the settings: the lock needed a link to `notifications`
+Kind: awkward · Weight: medium · Ticket: #372 · Issue: none
+
+`lock/` shares its packages by symlinks: `lock/settings -> ../settings`, `lock/theme`, `lock/parts`, `lock/look`. The settings window
+has a page of the notifications' rules, so `settings` imports `notifications`, and the lock failed with E0207 (unknown package
+`notifications`). The fix is a symlink `lock/notifications -> ../notifications`. The lock does not start the service; the package is
+only there to be compiled. A package imported by a shared package must be shared too, and nothing says so. Also a page's `below`
+text that is wider than the window pushes the notes of the rows out of the window (no ellipsis at its edge), which the rules page met
+with a hint of one long line; it now has four short lines.
+
+    -- as it is
+    lock/settings/settings.kl:15:8: error[E0207]: unknown package `notifications`
+    -- as it should be
+    the lock's package list says which packages it shares, and the page's `below` gets a width of its own

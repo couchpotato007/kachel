@@ -11,6 +11,7 @@
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 FAKES="$ROOT/fakes"
+export KACHEL_FONT_DIRS="${KACHEL_FONT_DIRS:-$ROOT/fonts}"
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/prompt-test.XXXXXX")"
 CHECKS=0
 FAILED=()

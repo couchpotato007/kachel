@@ -13,6 +13,7 @@ import "std/fuzzy"
 import "std/math"
 import "std/str"
 import "look"
+import "notifications"
 import "parts"
 import "theme"
 import "themes"
@@ -62,7 +63,7 @@ pub type Page = {name: string, title: string, settings: [Setting], below: fn() -
 pub type Hit = {page: string, title: string, id: string, label: string, words: string}
 
 --- The pages, in the order of the list on the left.
-pub derived pages: [Page] = [look_page, themes_page, about_page, wallpaper_page]
+pub derived pages: [Page] = [look_page, themes_page, notifications.rules_page, about_page, wallpaper_page]
 
 --- Whether the window is open, and the page it shows; the focused setting of the page, and the pane that has the keys.
 pub state open = false
@@ -241,7 +242,7 @@ fn step(id: string, by: int)
     "look.font" => save({s with font = font_step(s.font, by)})
     "look.font_size" => save({s with font_size = math.clamp(s.font_size + by, look.font_size_min, look.font_size_max)})
     "look.preset" => apply_preset(look.presets[math.clamp(index_of_preset() + by, 0, len(look.presets) - 1)].name)
-    _ => if str.starts_with(id, "wallpaper.") then wallpaper.step(id, by) else themes_step(id, by) end
+    _ => if str.starts_with(id, "wallpaper.") then wallpaper.step(id, by) else if str.starts_with(id, "notifications.") then notifications.step_rule(id, by) else themes_step(id, by) end end
   end
 end
 
@@ -513,7 +514,7 @@ component PageList()
   parts.List {
     id = "settings-pages", items = page_items, chosen = index_of_page(page), focus = index_of_page(page),
     on_choose = fn(i) do page = pages[i].name focus = 0 pane = Pages end end,
-    managed = true,
+    managed = true, width = theme.sizes.settings_list,
   }
 end
 

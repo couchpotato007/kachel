@@ -4,6 +4,7 @@
 import "kachel/niri"
 import "media"
 import "launcher"
+import "notifications"
 import "panels"
 import "session"
 import "std/time"
@@ -132,6 +133,10 @@ pub component Bar({output, width, height})
         open_list = fn() panels.open_list(output) end,
       }
     end,
+    Module {
+      id = "notifications-pill", name = "notifications", output = output,
+      text = notifications.Label { open = panels.is_open("notifications", output) },
+    },
     Control { output = output },
     Clock { output = output },
   })
