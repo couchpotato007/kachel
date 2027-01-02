@@ -682,7 +682,7 @@ impl Gen<'_> {
             ExprKind::Local(slot) => Some(format!("v{slot}")),
             ExprKind::Instance(_) => self.refuse(&e.span, "a function value cannot run on the GPU".into()),
             ExprKind::Vector { args } => {
-                let Ty::Vec(n) = e.ty else {
+                let Ty::Vec(n) = *e.ty else {
                     return self.refuse(&e.span, "this vector cannot run on the GPU".into());
                 };
                 let parts = self.values(args)?;
@@ -693,7 +693,7 @@ impl Gen<'_> {
                     self.reads.insert(label.to_string());
                 }
                 let b = self.expr(base)?;
-                let member = if matches!(base.ty, Ty::Record(..)) { field_name(label) } else { label.to_string() };
+                let member = if matches!(*base.ty, Ty::Record(..)) { field_name(label) } else { label.to_string() };
                 Some(self.bind(format!("{b}.{member}")))
             }
             // A record of function values only is no value on the GPU: its members are evaluated, for their refusals.
@@ -741,7 +741,7 @@ impl Gen<'_> {
                 if let ExprKind::Builtin(b) = callee.kind {
                     return self.builtin(e, b, args);
                 }
-                if matches!(callee.ty, Ty::Fn(..)) && !matches!(callee.kind, ExprKind::Instance(_)) {
+                if matches!(*callee.ty, Ty::Fn(..)) && !matches!(callee.kind, ExprKind::Instance(_)) {
                     // The callee is evaluated: a `content` name is the picture, and a lambda or an `if` between
                     // function values is refused there (ADR 0083, point 2).
                     let callee_text = self.expr(callee)?;
@@ -762,7 +762,7 @@ impl Gen<'_> {
                 }
                 let parts = self.values(args)?;
                 let call = format!("{name}({})", parts.join(", "));
-                if matches!(e.ty, Ty::Unit) {
+                if matches!(*e.ty, Ty::Unit) {
                     self.push(format!("{call};"));
                     return None;
                 }
@@ -909,7 +909,7 @@ impl Gen<'_> {
 
     fn if_expr(&mut self, e: &Expr, cond: &Expr, then: &Expr, els: &Expr) -> Option<String> {
         let c = self.expr(cond)?;
-        let unit = matches!(e.ty, Ty::Unit);
+        let unit = matches!(*e.ty, Ty::Unit);
         let result = if unit { None } else { Some(self.temp()) };
         if let Some(t) = &result {
             let Some(wty) = self.wgsl_ty(&e.ty) else {
@@ -944,7 +944,7 @@ impl Gen<'_> {
     fn match_expr(&mut self, e: &Expr, scrutinee: &Expr, arms: &[crate::Arm]) -> Option<String> {
         let s = self.expr(scrutinee)?;
         let s = self.bind(s);
-        let unit = matches!(e.ty, Ty::Unit);
+        let unit = matches!(*e.ty, Ty::Unit);
         let result = if unit { None } else { Some(self.temp()) };
         if let Some(t) = &result {
             let Some(wty) = self.wgsl_ty(&e.ty) else {
@@ -1151,7 +1151,7 @@ impl Gen<'_> {
         let mut r = self.expr(rhs)?;
         // naga refuses an int `/` and `%` by a zero it can see, also through a `let`; from a `var` it is a value of the
         // run, where `x / 0` is `x` and `x % 0` is `0` (#198). A literal other than 0 needs none.
-        let int_division = matches!(op, BinOp::Div | BinOp::Rem) && matches!(rhs.ty, Ty::Int);
+        let int_division = matches!(op, BinOp::Div | BinOp::Rem) && matches!(*rhs.ty, Ty::Int);
         if int_division && !matches!(rhs.kind, ExprKind::Int(v) if v != 0) {
             let t = self.temp();
             self.push(format!("var {t} = {r};"));
@@ -1169,11 +1169,11 @@ impl Gen<'_> {
             BinOp::Eq | BinOp::Ne => {
                 if self.input.as_ref() == Some(&lhs.ty) {
                     // A comparison of the whole input reads each of its fields.
-                    if let Ty::Record(fields, _) = &lhs.ty {
+                    if let Ty::Record(fields, _) = &*lhs.ty {
                         self.reads.extend(fields.iter().map(|(label, _)| label.clone()));
                     }
                 }
-                let composite = matches!(lhs.ty, Ty::Vec(_) | Ty::Color | Ty::Tuple(_) | Ty::Record(..));
+                let composite = matches!(*lhs.ty, Ty::Vec(_) | Ty::Color | Ty::Tuple(_) | Ty::Record(..));
                 match (composite, op) {
                     (false, _) => format!("{l} {sym} {r}"),
                     (true, BinOp::Eq) => self.equal(&lhs.ty, &l, &r),
@@ -1233,7 +1233,7 @@ impl Gen<'_> {
     /// A top-level `let` that a shader reads: its initializer is a function without parameters, called at the read. A `let`
     /// that has no initializer (a source) is refused.
     fn global(&mut self, e: &Expr, global: usize) -> Option<String> {
-        if matches!(e.ty, Ty::Signal) {
+        if matches!(*e.ty, Ty::Signal) {
             return self
                 .refuse(&e.span, "package state cannot run on the GPU: hand its value over as a parameter".into());
         }
@@ -1249,18 +1249,18 @@ impl Gen<'_> {
     fn builtin(&mut self, e: &Expr, b: Builtin, args: &[Expr]) -> Option<String> {
         match (b, args) {
             (Builtin::Range, _) => self.refuse(&e.span, "a range as a value cannot run on the GPU".into()),
-            (Builtin::Float, [x]) if matches!(x.ty, Ty::Int) => {
+            (Builtin::Float, [x]) if matches!(*x.ty, Ty::Int) => {
                 let v = self.expr(x)?;
                 Some(self.bind(format!("f32({v})")))
             }
-            (Builtin::Float, [x]) if matches!(x.ty, Ty::Float | Ty::Length) => self.expr(x),
+            (Builtin::Float, [x]) if matches!(*x.ty, Ty::Float | Ty::Length) => self.expr(x),
             (Builtin::Px, [x]) => self.expr(x),
             (Builtin::Int, [x]) => {
                 let v = self.expr(x)?;
                 let v = self.opaque(x, v);
                 Some(self.bind(format!("i32({v})")))
             }
-            (Builtin::Min | Builtin::Max, [a, c]) if matches!(a.ty, Ty::Float | Ty::Length | Ty::Int) => {
+            (Builtin::Min | Builtin::Max, [a, c]) if matches!(*a.ty, Ty::Float | Ty::Length | Ty::Int) => {
                 let l = self.expr(a)?;
                 let r = self.expr(c)?;
                 let l = self.opaque(a, l);
@@ -1375,8 +1375,14 @@ pub fn attach_shader_functions(analysis: &mut kachel_sema::Analysis) -> Vec<Refu
     attach(analysis, &mut CheckedShaders::default()).0
 }
 
+/// `attach_shader_functions` for a caller that may run the program: the refusals, and the program of a run (`lower_for_run`)
+/// if the shaders needed it, so that it is not lowered again (#337).
+pub fn attach_and_lower(analysis: &mut kachel_sema::Analysis) -> (Vec<Refusal>, Option<Program>) {
+    attach(analysis, &mut CheckedShaders::default())
+}
+
 /// `attach_shader_functions` and `lower` in one, for a caller that needs both on one thread (a reload): the program is
-/// lowered once (#198). The program has errors if there are refusals, and is not to be run.
+/// lowered once (#198), as a run needs it (`lower_for_run`). The program has errors if there are refusals, and is not to be run.
 /// A shader whose WGSL `kept` holds is not checked again (ADR 0097).
 pub fn lower_with_shaders(
     analysis: &mut kachel_sema::Analysis,
@@ -1386,12 +1392,7 @@ pub fn lower_with_shaders(
     if !refusals.is_empty() {
         return Err(refusals);
     }
-    let Some(mut program) = lowered else {
-        return Ok(crate::lower(analysis));
-    };
-    // The only part of the program that the shaders change (see `lower`).
-    program.shaders = analysis.shaders.clone();
-    Ok(program)
+    Ok(lowered.unwrap_or_else(|| crate::lower_for_run(analysis)))
 }
 
 /// The shader functions that passed in the last round, by their WGSL and use (ADR 0097).
@@ -1400,7 +1401,7 @@ pub struct CheckedShaders {
     kept: BTreeMap<(String, kachel_shader::Use), Arc<kachel_shader::Compiled>>,
 }
 
-/// The refusals, and the program if it was lowered for them: with the shaders it had before.
+/// The refusals, and the program if it was lowered for them, with the shaders made here.
 fn attach(analysis: &mut kachel_sema::Analysis, kept: &mut CheckedShaders) -> (Vec<Refusal>, Option<Program>) {
     // A program that did not check is not lowered: its names may not resolve (the commands still report its errors).
     if analysis.diagnostics.iter().any(|d| d.severity == kachel_diag::Severity::Error) {
@@ -1410,7 +1411,7 @@ fn attach(analysis: &mut kachel_sema::Analysis, kept: &mut CheckedShaders) -> (V
     if !has_functions {
         return (Vec::new(), None);
     }
-    let program = crate::lower(analysis);
+    let mut program = crate::lower_for_run(analysis);
     let mut refusals: Vec<Refusal> = Vec::new();
     let mut before = std::mem::take(&mut kept.kept);
     let dynamic = dynamic_functions(&program);
@@ -1438,6 +1439,8 @@ fn attach(analysis: &mut kachel_sema::Analysis, kept: &mut CheckedShaders) -> (V
             }
         }
     }
+    // The only part of the program that the shaders change (see `lower`).
+    program.shaders = analysis.shaders.clone();
     (refusals, Some(program))
 }
 

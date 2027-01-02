@@ -3,12 +3,14 @@ import "kachel/notifications"
 import "kachel/shell"
 import "kachel/media"
 import "kachel/niri"
+import "kachel/nightlight"
 import "kachel/tray"
 import "monitors"
 import "kachel/bluetooth"
 import "flight"
 import "kachel/network"
 import "kachel/power"
+import "kachel/region"
 import "warnings"
 import "session"
 import "settings"
@@ -36,7 +38,7 @@ end
 -- (`wallpaper.enabled`, ADR 0091).
 pub fn main()
   monitors.start()
-  -- The settings come first: the services below that need a value read it. A broken file is told here, once.
+  -- The settings come first: the services below that need a value read it (`settings.read`, the package's `start`).
   settings.read()
   warnings.set_levels(settings.current().battery_low, settings.current().battery_very_low)
   notifications.start(notification_options())
@@ -46,6 +48,7 @@ pub fn main()
   tray.start()
   media.start()
   power.start()
+  region.start()
   -- The lid and the power key (#319, `switches.kl`): the settings say whether the bar takes the switches of logind.
   switches_start()
   warnings.start()
@@ -98,6 +101,8 @@ pub fn main()
   follow_theme()
   -- `kachel call bar date` shows or hides the date on every bar, from a terminal or a key binding of niri (ADR 0111).
   calls.offer("bar", "date", toggle_date)
+  -- `kachel call bar sun` makes the night light follow the sun at Berlin, an example place, and a second call ends it (#348).
+  calls.offer("bar", "sun", toggle_sun)
   -- `kachel call settings toggle` opens or closes the settings window (#306, `preferences.kl`).
   calls.offer("settings", "toggle", fn() preferences_toggle() end)
   -- `kachel call launcher toggle` opens the launcher on the focused output (#286).
@@ -134,6 +139,8 @@ pub fn main()
   shell.on_change(fn() len(power.profiles()) end, fn(n) control_profiles_changed(n) end)
   -- The OSD follows the volume and the microphone, whoever changes them (#290, `osd.kl`).
   osd_start()
+  -- The agent of polkit: a question for a password is shown by `polkit.kl` (#351).
+  polkit_start()
   shell.window(Editor {})
   shell.window(Picker {})
   shell.window(Preferences {})
@@ -147,5 +154,15 @@ end
 fn move_bars(to: Anchor)
   for o in niri.outputs do
     shell.move_bar({output = o.name, from = opposite(to), to = to})
+  end
+end
+
+-- The sun demo (#348): the night light follows the sun at Berlin (an example place) at 6000 K by day and 4000 K by night, gliding
+-- over 2 s at a change. A second call ends the follow and leaves the colours as they are.
+fn toggle_sun()
+  if nightlight.following() or option.is_some(nightlight.until()) then
+    nightlight.unfollow()
+  else
+    nightlight.follow(nightlight.Place(52.52, 13.405), 6000, 4000, 2s)
   end
 end

@@ -1,0 +1,22 @@
+-- kachel/audio (#355, ADR 0113): the spectrum of the default output, from the tones of `audio.json` on the fake. The program
+-- reads four bands at 30 values a second, then two bands at 100 a second, which the package keeps within 4 to 64 and 5 to 60.
+import "kachel/shell"
+import "kachel/audio"
+import "std/array"
+
+fn joined(xs: [float]): string
+  array.fold(xs, "", fn(acc, x) if acc == "" then "{x}" else "{acc} {x}" end end)
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 400px}, Panel {})
+end
+
+component Panel()
+  Column { gap = 2px,
+    -- Four bands, low to high: zeros before the first tones, then the loudest tone of each band.
+    Text { id = "bands", text = joined(audio.spectrum(4, 30)) },
+    -- Two bands are read as four, and a rate of 100 as 60: the length shows it.
+    Text { id = "clamped", text = "{len(audio.spectrum(2, 100))}" },
+  }
+end

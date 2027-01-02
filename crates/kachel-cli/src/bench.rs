@@ -148,15 +148,18 @@ fn measure(path: String, backend: Backend, runs: usize, compile_only: bool) -> R
 
 fn measure_here(path: &str, backend: Backend, runs: usize, compile_only: bool) -> Result<Measured, Vec<Diagnostic>> {
     let started = Instant::now();
-    let mut analysis = analyze(&[arg_of(path)]).map_err(|e| vec![driver_error("E0001", e.to_string(), path)])?;
+    let mut analysis =
+        analyze_again(&[arg_of(path)], Policy::Machine, &Overlay::default(), &mut Cache::without_queries())
+            .map_err(|e| vec![driver_error("E0001", e.to_string(), path)])?;
     let (mut errors, _warnings): (Vec<Diagnostic>, Vec<Diagnostic>) =
         std::mem::take(&mut analysis.diagnostics).into_iter().partition(|d| d.severity == Severity::Error);
     // The shader functions are checked as `check` checks them: a refused one is an error of the program.
-    errors.extend(kachel_ir::attach_shader_functions(&mut analysis).iter().map(crate::refusal_diagnostic));
+    let (refusals, lowered) = kachel_ir::attach_and_lower(&mut analysis);
+    errors.extend(refusals.iter().map(crate::refusal_diagnostic));
     if !errors.is_empty() {
         return Err(errors);
     }
-    let program = lower(&analysis);
+    let program = lowered.unwrap_or_else(|| lower_for_run(&analysis));
     let Some(main) = program.main else {
         return Err(vec![missing_main(path)]);
     };

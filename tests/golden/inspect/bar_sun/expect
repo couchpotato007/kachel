@@ -1,0 +1,9 @@
+# The call at 10:00 UTC (daytime in Berlin) sets the day temperature at once: one set, no glide.
+step:log_follow . . = [{"Nightlight":{"set":6000,"over_ms":0}}]
+# The tile of the control center says so.
+step:by_sun #control-nightlight-detail props.text = "By the sun"
+# A click on the tile wins until the sunset.
+step:held #control-nightlight-detail props.text = "Off until 14:53"
+# The second call ends the follow and the hold; the colours stay as the click left them.
+step:log_unfollow . . = [{"Nightlight":{"set":6000,"over_ms":0}},{"Nightlight":"off"}]
+step:ended #control-nightlight-detail props.text = "Off"

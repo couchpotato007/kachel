@@ -24,7 +24,9 @@ pub enum Native {
     Shell(ShellOp),
     Dbus(DbusOp),
     Icons(IconsOp),
+    Polkit(PolkitOp),
     Cover(CoverOp),
+    Http(HttpOp),
     Calls(CallsOp),
     Apps(AppsOp),
     Audio(AudioOp),
@@ -32,6 +34,10 @@ pub enum Native {
     Clipboard(ClipboardOp),
     Lock(LockOp),
     Idle(IdleOp),
+    Keyboard(KeyboardOp),
+    System(SystemOp),
+    Nightlight(NightlightOp),
+    Settings(SettingsOp),
 }
 
 impl Native {
@@ -67,6 +73,11 @@ pub enum NiriOp {
     Spawn,
     /// `power_off_monitors()`: an action that switches every monitor off (niri's `PowerOffMonitors {}`, #312, ADR 0118).
     PowerOffMonitors,
+    /// `keyboard_layouts_raw(): [(int, string, bool)]`: the configured layouts, as index, XKB name and whether it is the current one (#354).
+    KeyboardLayouts,
+    /// `switch_keyboard_layout_raw(index, callback)`: an action that switches to the layout `index`; the callback gets the error, which is
+    /// empty if there is none (#354).
+    SwitchKeyboardLayout,
 }
 
 impl NiriOp {
@@ -74,7 +85,12 @@ impl NiriOp {
     pub fn is_source(self) -> bool {
         matches!(
             self,
-            NiriOp::Outputs | NiriOp::Monitors | NiriOp::Workspaces | NiriOp::Windows | NiriOp::FocusedWindow
+            NiriOp::Outputs
+                | NiriOp::Monitors
+                | NiriOp::Workspaces
+                | NiriOp::Windows
+                | NiriOp::FocusedWindow
+                | NiriOp::KeyboardLayouts
         )
     }
 }
@@ -107,6 +123,16 @@ pub enum ProcOp {
     Lines,
     /// `spawn_raw(argv, stdin, env, cwd, callback)`: an action; the callback runs as a handler when the process exits.
     Spawn,
+}
+
+/// The operations of `std/http` (ADR 0125, #342, #343). `send_raw` is an action: it sends the request and calls the callback
+/// as a handler, with the code of the answer (0 for an answer, else the number of the `Kind`), its status, its headers
+/// as two arrays, its body, and the text of a problem.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum HttpOp {
+    /// `send_raw(method, url, names, values, body_kind, body, time, size, callback)`: a request of `method` (0 is `GET`,
+    /// 1 to 4 are `POST`, `PUT`, `PATCH` and `DELETE`) to `url` with the headers and the body, within the limits.
+    Send,
 }
 
 /// The operations of `kachel/media` (ADR 0104, #274). `cover_raw` is a source: the picture of an address, as a path, or
@@ -208,6 +234,28 @@ pub enum IconsOp {
     Broken,
 }
 
+/// The operations of `kachel/polkit` (ADR 0121, #351): the reads of the user of the run and of the names that polkit's details
+/// need, and the conversation with polkit's helper.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PolkitOp {
+    /// `uid_raw(): int`: the user id of the run.
+    Uid,
+    /// `user_name_raw(uid): string`: the name of the user, or the empty text.
+    UserName,
+    /// `comm_raw(pid): string`: the name of the process, or the empty text.
+    Comm,
+    /// `session_raw(): string`: the session of the run, for polkit's subject.
+    Session,
+    /// `locale_raw(): string`: the locale of the messages of polkit.
+    Locale,
+    /// `talk_raw(user, cookie, callback): int`: opens the conversation with the helper (an action); -1 when there is none.
+    Talk,
+    /// `send_raw(id, line): bool`: answers the open prompt with `line` (an action).
+    Send,
+    /// `stop_raw(id)`: ends the conversation (an action).
+    Stop,
+}
+
 /// The operations of `kachel/apps` (ADR 0112, #285). `List` is a source (the list of the programs, empty until the first
 /// reading); `Plan` is a function (the argv or the D-Bus call of a start, or the error); `Report` is an action that writes
 /// its text to the program log (the error of a D-Bus call).
@@ -232,6 +280,9 @@ pub enum AudioOp {
     /// `set_raw(what, id, value): string`: what to set (0 a volume, 1 a mute with 1.0 or 0.0, 2 the default with 0.0), the id
     /// and the value; the result is `""` or the error.
     Set,
+    /// `spectrum_raw(bands, rate): [float]`: a source, the levels of the bands of the default output, 0.0 to 1.0, low to high
+    /// (ADR 0113, amended for M17, #355). The reader starts with the first reader of the call and stops with the last.
+    Spectrum,
     /// `cards_raw(): ([...], [...])`: the cards with their profiles, and per device its card and its ports (ADR 0113, #330).
     Cards,
     /// `set_route_raw(what, id, other, value): string`: what to set (0 a card's profile, 1 a device's port, 2 a device's balance,
@@ -243,12 +294,47 @@ pub enum AudioOp {
 /// maximum. `Begin` and `Done` are the two halves of a set: a set asks for a level and ends when its answer comes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BrightnessOp {
-    /// `listing_raw(): [(string, float, int)]`: the displays, as name, value and maximum level.
+    /// `listing_raw(): [(string, float, int, string)]`: the displays, as name, value, maximum level and output (empty when not known).
     Listing,
-    /// `begin_raw(name, value): (int, string, int)`: tag 0 refused with the text, 1 ask logind for the level, 2 done already (the fake).
+    /// `begin_raw(name, value): (int, int, string, int)`: tag 0 refused with the kind (a code of `Kind`) and the text, 1 ask logind
+    /// for the level (the last value), 2 done already (the fake).
     Begin,
     /// `done_raw(name)`: an answer of logind for `name`, whatever it was; the last one reads the displays again.
     Done,
+    /// `ddc_set_raw(name, level, callback)`: an action that asks the external monitor `name` for `level`; the callback runs
+    /// later with (tag, code, text) as the `finish` of the package reads them (tag 0 is refused with the code, 1 is done).
+    Monitor,
+    /// `external_raw(): int`: the state of the rights of the external monitors (0 unknown, 1 ready, 2 no bus, 3 not allowed).
+    External,
+}
+
+/// The operations of `kachel/system` (ADR 0121, #344). Both are sources: `cpu_raw` and `memory_raw` take the interval.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SystemOp {
+    /// `cpu_raw(every: Duration): (bool, float, [float])`: whether a value is there, the load, and the load of each core.
+    Cpu,
+    /// `memory_raw(every: Duration): (bool, int, int, int, int, int)`: whether a value is there, then total, used, available,
+    /// swap total and swap used, in bytes.
+    Memory,
+    /// `processes_raw(every: Duration): [(int, int, string, string, string, float, int)]`: the processes, by number, as number,
+    /// start, name, command, user, share and resident bytes (ADR 0121, #346).
+    Processes,
+    /// `stop_raw(pid: int, start: int): (int, string)`: an action that sends SIGTERM to the process (ADR 0121, #346). The code is
+    /// 0 sent, 1 gone, 2 not allowed, 3 refused (with its text). Not in a binding (E0510).
+    Stop,
+    /// `force_raw(pid: int, start: int): (int, string)`: an action that sends SIGKILL, with the answers of `Stop`.
+    Force,
+    /// `graphics_raw(every: Duration)`: the cards, as (name, driver, load is there, load, total is there, total, used is there,
+    /// used), the memory in bytes (ADR 0121, #345).
+    Graphics,
+    /// `temperatures_raw(every: Duration)`: the sensors, as (name, part, celsius, high is there, high, critical is there, critical).
+    Temperatures,
+    /// `fans_raw(every: Duration)`: the fans, as (name, part, rpm).
+    Fans,
+    /// `traffic_raw(every: Duration)`: the adapters, as (name, received bytes per second, sent bytes per second).
+    Traffic,
+    /// `disks_raw(every: Duration)`: the disks, as (mount point, device, file system type, total, used, available), in bytes.
+    Disks,
 }
 
 /// The operations of `kachel/clipboard` (ADR 0115, #292). `Entries` is a source: the history, newest first, as tuples of id, kind
@@ -268,11 +354,45 @@ pub enum ClipboardOp {
     SetLimits,
 }
 
+/// The operations of `kachel/keyboard` (ADR 0121, #354). `CapsLock` is a source: the light of Caps Lock, as -1 when no keyboard
+/// reports one, 0 when it is off and 1 when it is on. Nothing is read until a program follows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum KeyboardOp {
+    /// `caps_lock_raw(): int`: -1 for none, 0 off, 1 on.
+    CapsLock,
+}
+
 /// The operations of `kachel/idle` (ADR 0118, #311). `LongerThan` is a source: whether the user has been idle for the time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum IdleOp {
     /// `longer_than_raw(time: Duration): bool`: a source, whether the user has done nothing for `time`.
     LongerThan,
+}
+
+/// The operations of `kachel/settings` (ADR 0121, point 6, #340). Both are pure text to text: the package decodes and checks the
+/// text it gets. A text that is no JSON object comes back as it is (`Merge`) or as "" (`Write`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SettingsOp {
+    /// `merge_raw(file: string, defaults: string): string`: the text of the file with each top-level field of the defaults
+    /// that the file does not have added; the fields of the file stay, unknown ones too.
+    Merge,
+    /// `write_raw(file: string, before: string, next: string, defaults: string): string`: the text of the file after a change
+    /// from `before` to `next` (both encoded values): only what changed is written, unknown fields stay, and a top-level field
+    /// equal to its default is left out.
+    Write,
+}
+
+/// The operations of `kachel/nightlight` (ADR 0121, #347). `Temperature` and `Problem` are sources; `Set` and `Off` are actions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum NightlightOp {
+    /// `temperature_raw(): (bool, int)`: whether the night light is on, and the temperature that is wanted.
+    Temperature,
+    /// `problem_raw(): (int, string)`: the kind (-1 none, 0 Missing, 1 Taken) and the text of the problem.
+    Problem,
+    /// `set_raw(kelvin: int, over: Duration)`: an action that glides the colours to the temperature.
+    Set,
+    /// `off_raw()`: an action that gives the colours back at once.
+    Off,
 }
 
 /// The operations of `kachel/lock` (ADR 0117, #307). `Claim`, `Check` and `Linger` are actions that work only in `kachel lock` (E0518);
@@ -605,6 +725,7 @@ pub const PACKAGES: &[StdPackage] = &[
     StdPackage { path: "kachel/lock", files: &[("lock.kl", include_str!("../kachel/lock/lock.kl"))] },
     StdPackage { path: "kachel/dbus", files: &[("dbus.kl", include_str!("../kachel/dbus/dbus.kl"))] },
     StdPackage { path: "kachel/power", files: &[("power.kl", include_str!("../kachel/power/power.kl"))] },
+    StdPackage { path: "kachel/region", files: &[("region.kl", include_str!("../kachel/region/region.kl"))] },
     StdPackage {
         path: "kachel/bluetooth",
         files: &[("bluetooth.kl", include_str!("../kachel/bluetooth/bluetooth.kl"))],
@@ -623,10 +744,21 @@ pub const PACKAGES: &[StdPackage] = &[
             ("hotspot.kl", include_str!("../kachel/network/hotspot.kl")),
         ],
     },
+    StdPackage { path: "kachel/keyboard", files: &[("keyboard.kl", include_str!("../kachel/keyboard/keyboard.kl"))] },
     StdPackage { path: "kachel/icons", files: &[("icons.kl", include_str!("../kachel/icons/icons.kl"))] },
+    StdPackage { path: "kachel/polkit", files: &[("polkit.kl", include_str!("../kachel/polkit/polkit.kl"))] },
     StdPackage { path: "kachel/apps", files: &[("apps.kl", include_str!("../kachel/apps/apps.kl"))] },
     StdPackage { path: "kachel/audio", files: &[("audio.kl", include_str!("../kachel/audio/audio.kl"))] },
     StdPackage { path: "kachel/idle", files: &[("idle.kl", include_str!("../kachel/idle/idle.kl"))] },
+    StdPackage { path: "kachel/system", files: &[("system.kl", include_str!("../kachel/system/system.kl"))] },
+    StdPackage { path: "kachel/settings", files: &[("settings.kl", include_str!("../kachel/settings/settings.kl"))] },
+    StdPackage {
+        path: "kachel/nightlight",
+        files: &[
+            ("nightlight.kl", include_str!("../kachel/nightlight/nightlight.kl")),
+            ("sun.kl", include_str!("../kachel/nightlight/sun.kl")),
+        ],
+    },
     StdPackage {
         path: "kachel/clipboard",
         files: &[("clipboard.kl", include_str!("../kachel/clipboard/clipboard.kl"))],
@@ -646,6 +778,7 @@ pub const PACKAGES: &[StdPackage] = &[
             ("menu.kl", include_str!("../kachel/tray/menu.kl")),
         ],
     },
+    StdPackage { path: "std/http", files: &[("http.kl", include_str!("../std/http/http.kl"))] },
     StdPackage { path: "kachel/media", files: &[("media.kl", include_str!("../kachel/media/media.kl"))] },
     StdPackage { path: "kachel/markup", files: &[("markup.kl", include_str!("../kachel/markup/markup.kl"))] },
     StdPackage { path: PALETTE_PATH, files: &[("palette.kl", include_str!("../kachel/palette/palette.kl"))] },
@@ -654,6 +787,102 @@ pub const PACKAGES: &[StdPackage] = &[
 
 /// The intrinsics of all standard packages.
 pub const INTRINSICS: &[Intrinsic] = &[
+    Intrinsic {
+        package: "kachel/settings",
+        name: "merge_raw",
+        signature: "fn(string, string) -> string",
+        native: Native::Settings(SettingsOp::Merge),
+        public: false,
+        doc: "The text of a settings file over its defaults, as an encoded record (ADR 0121, #340). Used by `read`.",
+    },
+    Intrinsic {
+        package: "kachel/settings",
+        name: "write_raw",
+        signature: "fn(string, string, string, string) -> string",
+        native: Native::Settings(SettingsOp::Write),
+        public: false,
+        doc: "The text of a settings file after a change, which writes only what changed (ADR 0121, #340). Used by `change`.",
+    },
+    Intrinsic {
+        package: "kachel/system",
+        name: "cpu_raw",
+        signature: "fn(Duration) -> (bool, float, [float])",
+        native: Native::System(SystemOp::Cpu),
+        public: false,
+        doc: "The source of `cpu`: whether the load is there, the load of the processor, and the load of each online core (ADR 0121). A time under 100 ms counts as 100 ms.",
+    },
+    Intrinsic {
+        package: "kachel/system",
+        name: "processes_raw",
+        signature: "fn(Duration) -> [(int, int, string, string, string, float, int)]",
+        native: Native::System(SystemOp::Processes),
+        public: false,
+        doc: "The source of `processes`: the processes by number, as number, start, name, command, user, share and resident bytes (ADR 0121, #346). A time under 500 ms counts as 500 ms.",
+    },
+    Intrinsic {
+        package: "kachel/system",
+        name: "stop_raw",
+        signature: "fn(int, int) -> (int, string)",
+        native: Native::System(SystemOp::Stop),
+        public: false,
+        doc: "The action of `stop`: sends SIGTERM to the process with the number and start, and answers the code (0 sent, 1 gone, 2 not allowed, 3 refused) with its text (ADR 0121, #346).",
+    },
+    Intrinsic {
+        package: "kachel/system",
+        name: "force_raw",
+        signature: "fn(int, int) -> (int, string)",
+        native: Native::System(SystemOp::Force),
+        public: false,
+        doc: "The action of `force`: sends SIGKILL to the process with the number and start, with the answers of `stop_raw` (ADR 0121, #346).",
+    },
+    Intrinsic {
+        package: "kachel/system",
+        name: "memory_raw",
+        signature: "fn(Duration) -> (bool, int, int, int, int, int)",
+        native: Native::System(SystemOp::Memory),
+        public: false,
+        doc: "The source of `memory`: whether the memory is there, then total, used, available, swap total and swap used, in bytes (ADR 0121). A time under 100 ms counts as 100 ms.",
+    },
+    Intrinsic {
+        package: "kachel/system",
+        name: "graphics_raw",
+        signature: "fn(Duration) -> [(string, string, bool, float, bool, int, bool, int)]",
+        native: Native::System(SystemOp::Graphics),
+        public: false,
+        doc: "The source of `graphics`: the cards, each as name, driver, whether the load is there and the load, whether the memory total is there and the total, and the same for the used memory (ADR 0121, #345). A time under 100 ms counts as 100 ms.",
+    },
+    Intrinsic {
+        package: "kachel/system",
+        name: "temperatures_raw",
+        signature: "fn(Duration) -> [(string, string, float, bool, float, bool, float)]",
+        native: Native::System(SystemOp::Temperatures),
+        public: false,
+        doc: "The source of `temperatures`: each sensor as name, part, celsius, whether the high limit is there and it, and whether the critical limit is there and it (ADR 0121, #345).",
+    },
+    Intrinsic {
+        package: "kachel/system",
+        name: "fans_raw",
+        signature: "fn(Duration) -> [(string, string, int)]",
+        native: Native::System(SystemOp::Fans),
+        public: false,
+        doc: "The source of `fans`: each fan as name, part and revolutions per minute (ADR 0121, #345). A time under 100 ms counts as 100 ms.",
+    },
+    Intrinsic {
+        package: "kachel/system",
+        name: "traffic_raw",
+        signature: "fn(Duration) -> [(string, float, float)]",
+        native: Native::System(SystemOp::Traffic),
+        public: false,
+        doc: "The source of `traffic`: each adapter as name, received and sent bytes per second; an adapter that is new has none until the next sample (ADR 0121, #345). A time under 100 ms counts as 100 ms.",
+    },
+    Intrinsic {
+        package: "kachel/system",
+        name: "disks_raw",
+        signature: "fn(Duration) -> [(string, string, string, int, int, int)]",
+        native: Native::System(SystemOp::Disks),
+        public: false,
+        doc: "The source of `disks`: each real file system as mount point, device, type, total, used and available bytes (ADR 0121, #345). A time under 100 ms counts as 100 ms.",
+    },
     Intrinsic {
         package: "std/fs",
         name: "read_raw",
@@ -693,6 +922,70 @@ pub const INTRINSICS: &[Intrinsic] = &[
         native: Native::Fs(FsOp::Dir),
         public: false,
         doc: "A directory of the user: state 0, config 1, cache 2, home 3.",
+    },
+    Intrinsic {
+        package: "kachel/polkit",
+        name: "talk_raw",
+        signature: "fn(string, string, fn(string, string) -> ()) -> int",
+        native: Native::Polkit(PolkitOp::Talk),
+        public: false,
+        doc: "The action of the conversation with polkit's helper for `user` and `cookie`: each line of the helper calls the callback with its tag and text, and the end calls it with `END`. -1 when there is no helper (a headless run has none unless `KACHEL_POLKIT_HELPER` names one). Not allowed in a binding (E0510).",
+    },
+    Intrinsic {
+        package: "kachel/polkit",
+        name: "send_raw",
+        signature: "fn(int, string) -> bool",
+        native: Native::Polkit(PolkitOp::Send),
+        public: false,
+        doc: "The action that answers the open prompt of conversation `id` with the line. False when the line has a line end or a NUL, or there is no such conversation.",
+    },
+    Intrinsic {
+        package: "kachel/polkit",
+        name: "stop_raw",
+        signature: "fn(int) -> ()",
+        native: Native::Polkit(PolkitOp::Stop),
+        public: false,
+        doc: "The action that ends conversation `id`: its helper is terminated and reaped. A conversation that is gone changes nothing.",
+    },
+    Intrinsic {
+        package: "kachel/polkit",
+        name: "uid_raw",
+        signature: "fn() -> int",
+        native: Native::Polkit(PolkitOp::Uid),
+        public: false,
+        doc: "The user id of the run.",
+    },
+    Intrinsic {
+        package: "kachel/polkit",
+        name: "user_name_raw",
+        signature: "fn(int) -> string",
+        native: Native::Polkit(PolkitOp::UserName),
+        public: false,
+        doc: "The name of the user with the id, or the empty text.",
+    },
+    Intrinsic {
+        package: "kachel/polkit",
+        name: "session_raw",
+        signature: "fn() -> string",
+        native: Native::Polkit(PolkitOp::Session),
+        public: false,
+        doc: "The session of the run from `XDG_SESSION_ID`, or the empty text (the package then asks logind).",
+    },
+    Intrinsic {
+        package: "kachel/polkit",
+        name: "locale_raw",
+        signature: "fn() -> string",
+        native: Native::Polkit(PolkitOp::Locale),
+        public: false,
+        doc: "The locale of the messages (`LC_ALL`, `LC_MESSAGES` or `LANG`), else `C`.",
+    },
+    Intrinsic {
+        package: "kachel/polkit",
+        name: "comm_raw",
+        signature: "fn(string) -> string",
+        native: Native::Polkit(PolkitOp::Comm),
+        public: false,
+        doc: "The name of the process with the id, or the empty text when it is gone.",
     },
     Intrinsic {
         package: "kachel/icons",
@@ -768,6 +1061,14 @@ pub const INTRINSICS: &[Intrinsic] = &[
     },
     Intrinsic {
         package: "kachel/audio",
+        name: "spectrum_raw",
+        signature: "fn(int, int) -> [float]",
+        native: Native::Audio(AudioOp::Spectrum),
+        public: false,
+        doc: "The source of `spectrum`: the levels of `bands` bands (4 to 64) of the default output, 0.0 to 1.0, low to high, values a second at `rate` (5 to 60). Zeros while nothing is known.",
+    },
+    Intrinsic {
+        package: "kachel/audio",
         name: "set_route_raw",
         signature: "fn(int, int, int, float) -> string",
         native: Native::Audio(AudioOp::Route),
@@ -789,6 +1090,38 @@ pub const INTRINSICS: &[Intrinsic] = &[
         native: Native::Idle(IdleOp::LongerThan),
         public: false,
         doc: "The source of `longer_than`: whether the user has done nothing for the time (ADR 0118). A time under 1 s counts as 1 s.",
+    },
+    Intrinsic {
+        package: "kachel/nightlight",
+        name: "temperature_raw",
+        signature: "fn() -> (bool, int)",
+        native: Native::Nightlight(NightlightOp::Temperature),
+        public: false,
+        doc: "The source of `temperature`: whether the night light is on, and the temperature that is wanted (0 while it is off). Its cell is written when it changes.",
+    },
+    Intrinsic {
+        package: "kachel/nightlight",
+        name: "problem_raw",
+        signature: "fn() -> (int, string)",
+        native: Native::Nightlight(NightlightOp::Problem),
+        public: false,
+        doc: "The source of `problem`: the kind of the problem (-1 none, 0 Missing, 1 Taken) and its text. Its cell is written when it changes.",
+    },
+    Intrinsic {
+        package: "kachel/nightlight",
+        name: "set_raw",
+        signature: "fn(int, Duration) -> ()",
+        native: Native::Nightlight(NightlightOp::Set),
+        public: false,
+        doc: "The action of `set`: glides the colours to the temperature over the time (at once for 0). Not allowed in a binding or `derived` value (E0510).",
+    },
+    Intrinsic {
+        package: "kachel/nightlight",
+        name: "off_raw",
+        signature: "fn() -> ()",
+        native: Native::Nightlight(NightlightOp::Off),
+        public: false,
+        doc: "The action of `off`: gives the colours back at once. Not allowed in a binding or `derived` value (E0510).",
     },
     Intrinsic {
         package: "kachel/clipboard",
@@ -873,18 +1206,34 @@ pub const INTRINSICS: &[Intrinsic] = &[
     Intrinsic {
         package: "kachel/brightness",
         name: "listing_raw",
-        signature: "fn() -> [(string, float, int)]",
+        signature: "fn() -> [(string, float, int, string)]",
         native: Native::Brightness(BrightnessOp::Listing),
         public: false,
-        doc: "The source of `displays` and `display`: the displays of the backlight, as name, value and maximum level, sorted (firmware, platform, raw, any other; then by name). Empty without a backlight.",
+        doc: "The source of `displays` and `display`: the displays of the backlight, as name, value, maximum level and output (empty when not known), sorted (firmware, platform, raw, any other; then by name). Empty without a backlight.",
     },
     Intrinsic {
         package: "kachel/brightness",
         name: "begin_raw",
-        signature: "fn(string, float) -> (int, string, int)",
+        signature: "fn(string, float) -> (int, int, string, int)",
         native: Native::Brightness(BrightnessOp::Begin),
         public: false,
-        doc: "The start of `set`: tag 0 is refused with the text, 1 asks logind for the level (the third value), 2 is done already (the fake). Not allowed in a binding or `derived` value (E0510).",
+        doc: "The start of `set`: tag 0 is refused with the kind (the second value: 3 Refused, 4 NoDisplay, 5 Invalid) and the text, 1 asks logind for the level (the last value), 2 is done already (the fake), 3 asks an external monitor (`ddc_set_raw`). Not allowed in a binding or `derived` value (E0510).",
+    },
+    Intrinsic {
+        package: "kachel/brightness",
+        name: "ddc_set_raw",
+        signature: "fn(string, int, fn(int, int, string) -> ()) -> ()",
+        native: Native::Brightness(BrightnessOp::Monitor),
+        public: false,
+        doc: "The action of `set` for an external monitor: the callback runs once, later, with the tag, the kind code and the text of the answer. Not allowed in a binding or `derived` value (E0510).",
+    },
+    Intrinsic {
+        package: "kachel/brightness",
+        name: "external_raw",
+        signature: "fn() -> int",
+        native: Native::Brightness(BrightnessOp::External),
+        public: false,
+        doc: "The state of the rights of the external monitors: 0 unknown, 1 ready, 2 no bus, 3 not allowed.",
     },
     Intrinsic {
         package: "kachel/brightness",
@@ -925,6 +1274,14 @@ pub const INTRINSICS: &[Intrinsic] = &[
         native: Native::Dbus(DbusOp::Property),
         public: false,
         doc: "The source of `property`: the value of the property as zero or one element, or none when there is none.",
+    },
+    Intrinsic {
+        package: "std/http",
+        name: "send_raw",
+        signature: "fn(int, string, [string], [string], int, string, Duration, int, fn(int, int, [string], [string], string, string) -> ()) -> ()",
+        native: Native::Http(HttpOp::Send),
+        public: false,
+        doc: "The action of `get` and `send`: sends the request (method 0 is GET; body kind 0 is none, 1 text, 2 JSON) within the limits, and calls the callback once with the answer (code 0) or the problem (codes 1 to 7, in the order of `Kind`), as a handler (ADR 0125, #342, #343).",
     },
     Intrinsic {
         package: "kachel/media",
@@ -1247,6 +1604,30 @@ pub const INTRINSICS: &[Intrinsic] = &[
         doc: "Switches every monitor off (an action). niri switches them on again at the next input. Not allowed in a binding or `derived` value (E0510).",
     },
     Intrinsic {
+        package: "kachel/niri",
+        name: "keyboard_layouts_raw",
+        signature: "fn() -> [(int, string, bool)]",
+        native: Native::Niri(NiriOp::KeyboardLayouts),
+        public: false,
+        doc: "The source of `keyboard_layouts`: the configured keyboard layouts as index, XKB name and whether it is the current one. Empty without niri.",
+    },
+    Intrinsic {
+        package: "kachel/niri",
+        name: "switch_keyboard_layout_raw",
+        signature: "fn(int, fn(string) -> ()) -> ()",
+        native: Native::Niri(NiriOp::SwitchKeyboardLayout),
+        public: false,
+        doc: "The action of `switch_keyboard_layout`: calls the callback with the error (empty if there is none). Not allowed in a binding or `derived` value (E0510).",
+    },
+    Intrinsic {
+        package: "kachel/keyboard",
+        name: "caps_lock_raw",
+        signature: "fn() -> int",
+        native: Native::Keyboard(KeyboardOp::CapsLock),
+        public: false,
+        doc: "The source of `caps_lock`: -1 when no keyboard reports a Caps Lock light, 0 when it is off, 1 when it is on. Read only while a program follows it.",
+    },
+    Intrinsic {
         package: "kachel/shell",
         name: "bar_raw",
         signature: "fn(string, int, Length, Element) -> ()",
@@ -1300,7 +1681,7 @@ pub const INTRINSICS: &[Intrinsic] = &[
         signature: "fn(Time, string) -> string",
         native: Native::Time(TimeOp::Format),
         public: true,
-        doc: "The time in the local zone, formatted by strftime (`%H:%M:%S`, `%Y-%m-%d`, ...). The zone is the one of `TZ`, or of the `--fake time` file, and UTC when neither names a valid zone. An invalid format gives the text `<invalid format>`.",
+        doc: "The time in the local zone, formatted by strftime (`%H:%M:%S`, `%Y-%m-%d`, ...). The zone is the one of the `--fake time` file; else the one of `TZ` when it is set; else the zone of the system (`/etc/localtime`, which a run with a real clock follows while it goes on). UTC when none of them names a valid zone, and for a copied file that is not a link. An invalid format gives the text `<invalid format>`.",
     },
     Intrinsic {
         package: "std/time",
@@ -1774,7 +2155,7 @@ pub const INTRINSICS: &[Intrinsic] = &[
         signature: "fn([a], fn(a, a) -> bool) -> [a]",
         native: Native::Array(ArrayOp::SortBy),
         public: true,
-        doc: "The elements in ascending order by `less` (a strict less-than); stable, so equal elements keep their order.",
+        doc: "The elements in the order of `less`: `less(a, b)` is true when `a` comes before `b`, so `fn(a, b) a.size > b.size end` puts the largest first. Stable: equal elements keep their order.",
     },
     Intrinsic {
         package: "std/map",

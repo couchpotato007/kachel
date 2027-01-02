@@ -41,10 +41,10 @@
             pname = "kachel";
             version = "0.1.0";
             # Only what the build reads: the workspace manifests, the crates (the bundled fonts and shaders are in crates/) and
-            # the feature guides that `kachel doc` embeds (ADR 0061).
+            # the language reference and the feature guides that `kachel doc` embeds (ADR 0061).
             src = pkgs.lib.fileset.toSource {
               root = ./.;
-              fileset = pkgs.lib.fileset.unions [ ./Cargo.toml ./Cargo.lock ./crates ./docs/guides ];
+              fileset = pkgs.lib.fileset.unions [ ./Cargo.toml ./Cargo.lock ./crates ./docs/LANGUAGE.md ./docs/guides ];
             };
             cargoExtraArgs = "--locked -p kachel-cli";
             strictDeps = true;

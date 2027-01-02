@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// One source file: the path it is reported under, and its text.
 #[derive(Debug, Clone)]
@@ -407,10 +407,14 @@ pub fn load(args: &[Arg], std_roots: &[&str], overlay: &Overlay, parses: &mut Pa
     }
 
     // Parse every package and resolve its imports. Packages found by an import are appended and
-    // processed in turn.
+    // processed in turn. All packages that are found and not parsed yet are parsed at the same time.
     let mut next = 0;
+    let mut parsed = 0;
     while next < loader.packages.len() {
-        parse_package(&mut loader.packages[next], parses);
+        if next == parsed {
+            parse_packages(&mut loader.packages[next..], parses);
+            parsed = loader.packages.len();
+        }
         if loader.packages[next].std {
             let package = loader.packages[next].name.clone();
             let items = item_names(&loader.packages[next]);
@@ -469,7 +473,7 @@ pub(crate) fn check_std_names(package: &str, items: &[String], intrinsics: &[&st
 #[derive(Default)]
 pub struct Parses {
     kept: HashMap<String, Parse>,
-    round: HashMap<String, Parse>,
+    round: Mutex<HashMap<String, Parse>>,
 }
 
 /// The parse of one file: what it was made from, and what it gave.
@@ -483,8 +487,8 @@ struct Parse {
 }
 
 impl Parses {
-    fn parse(&mut self, file: &SourceFile, first: u32) -> Parse {
-        let kept = self.kept.remove(&file.display).filter(|kept| kept.first == first && kept.text == file.text);
+    fn parse(&self, file: &SourceFile, first: u32) -> Parse {
+        let kept = self.kept.get(&file.display).filter(|kept| kept.first == first && kept.text == file.text).cloned();
         let parse = kept.unwrap_or_else(|| {
             let (ast, errors, after) = kachel_syntax::parse_from(&file.text, first);
             let errors = errors
@@ -502,17 +506,64 @@ impl Parses {
                 .collect();
             Parse { text: file.text.clone(), first, ast: Arc::new(ast), errors, after }
         });
-        self.round.insert(file.display.clone(), parse.clone());
+        self.round.lock().unwrap_or_else(PoisonError::into_inner).insert(file.display.clone(), parse.clone());
         parse
     }
 
     fn end_round(&mut self) {
-        self.kept = std::mem::take(&mut self.round);
+        self.kept = std::mem::take(self.round.get_mut().unwrap_or_else(PoisonError::into_inner));
     }
 }
 
+/// The most threads that parse, and the text that is worth a thread of its own: starting one takes about as long as parsing
+/// a few kilobytes (#337).
+const PARSE_THREADS: usize = 4;
+const PARSE_SHARE: usize = 32 << 10;
+
+/// The stack of a thread that parses: that of a main thread, since the parser recurses with the text.
+const PARSE_STACK: usize = 8 << 20;
+
+/// Parses `packages`, on several threads when there is enough text that the last round did not parse.
+fn parse_packages(packages: &mut [Package], parses: &Parses) {
+    let size = |package: &Package| -> usize {
+        let new = |file: &&SourceFile| parses.kept.get(&file.display).is_none_or(|kept| kept.text != file.text);
+        package.files.iter().filter(new).map(|file| file.text.len()).sum()
+    };
+    let text: usize = packages.iter().map(size).sum();
+    let threads = std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(PARSE_THREADS)
+        .min(packages.len())
+        .min(text / PARSE_SHARE);
+    if threads < 2 {
+        for package in packages {
+            parse_package(package, parses);
+        }
+        return;
+    }
+    // The largest package first, so that no thread starts it when the others have finished.
+    let mut open: Vec<&mut Package> = packages.iter_mut().collect();
+    open.sort_by_key(|package| size(package));
+    let open = Mutex::new(open);
+    let work = || loop {
+        let package = open.lock().unwrap_or_else(PoisonError::into_inner).pop();
+        match package {
+            Some(package) => parse_package(package, parses),
+            None => return,
+        }
+    };
+    std::thread::scope(|scope| {
+        for _ in 0..threads {
+            std::thread::Builder::new()
+                .stack_size(PARSE_STACK)
+                .spawn_scoped(scope, work)
+                .expect("a thread of the analysis starts");
+        }
+    });
+}
+
 /// Parses the files of a package with one id space, and keeps the syntax errors.
-fn parse_package(package: &mut Package, parses: &mut Parses) {
+fn parse_package(package: &mut Package, parses: &Parses) {
     let mut next_id = 0u32;
     for file in &package.files {
         let parse = parses.parse(file, next_id);

@@ -145,7 +145,7 @@ fn a_call_of_a_polymorphic_function_gets_the_matched_substitution() {
     assert_eq!(s.values().collect::<Vec<_>>(), vec![&Ty::Int]);
 
     // A monomorphic frame uses the callee's type as it is.
-    assert_eq!(concrete_in(&root, &call.ty), call.ty);
+    assert_eq!(concrete_in(&root, &call.ty), call.ty.to_ty());
 
     // A variable that the caller does not bind stays open in the match, and becomes `unit`.
     let open = Ty::Fn(vec![Ty::Var(x)], Box::new(Ty::Var(x)));

@@ -1,0 +1,33 @@
+-- std/http (ADR 0125, #343): each method with its body, against the fake. A body is answered only for the text that the fake
+-- names (`sent`), so an answer shows what was sent; a body that differs has no connection. A plain `http` request is allowed
+-- to an address at home (`address` of the fake) and refused to any other, before anything is sent. The token is in no output.
+import "std/http"
+import "std/json"
+
+pub fn main()
+  -- A text body, sent as `text/plain; charset=utf-8`: the fake answers its exact text.
+  http.send(http.Post, "https://api.test/items", [], http.Text("first"), http.limits(), fn(r) show("post", r) end)
+  -- A JSON body, written with `json.encode`, and a `Content-Type` of the program's own, which is kept.
+  let item = {name = "lamp", on = true}
+  http.send(http.Put, "https://api.test/items/1", [{name = "content-type", value = "application/merge-patch+json"}], http.Json(json.encode(item)), http.limits(), fn(r) show("put", r) end)
+  -- A `PATCH` with another text: no answer for it in the fake, so no connection.
+  http.send(http.Patch, "https://api.test/items/1", [], http.Text("other"), http.limits(), fn(r) show("patch", r) end)
+  -- A `DELETE` without a body: an answer with no body.
+  http.send(http.Delete, "https://api.test/items/1", [], http.NoBody, http.limits(), fn(r) show("delete", r) end)
+  -- A plain `http` request to an address at home: the fake says it is at 192.168.1.20, which is in the home network.
+  http.send(http.Post, "http://lamp.test/rpc/Switch.Toggle", [], http.Json("\{\"id\":0}"), http.limits(), fn(r) show("lamp", r) end)
+  -- The same name with an address on the internet: refused, and the problem names the rule.
+  http.send(http.Post, "http://far.test/x", [], http.NoBody, http.limits(), fn(r) show("far", r) end)
+  -- A plain `http` request to a literal address on the internet is refused before the fake is asked.
+  http.get("http://8.8.8.8/x", [], http.limits(), fn(r) show("literal", r) end)
+  -- Another scheme is refused as well.
+  http.get("ftp://files.test/x", [], http.limits(), fn(r) show("ftp", r) end)
+  print("started")
+end
+
+fn show(label: string, r: Result[http.Response, http.Problem])
+  match r
+    Ok(res) => print("{label} {res.status} {res.body}")
+    Err(p) => print("{label} problem: {p.text}")
+  end
+end

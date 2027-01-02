@@ -1,0 +1,4 @@
+# The first read misses: the monitor is not listed at 1 s. Its retry is due at 2 s (the first delay of a miss).
+step:tree_1000 #displays props.text = ""
+# At 2.1 s the retry has answered: the monitor is listed with its value.
+step:tree_2100 #displays props.text = "ddc:DP-4 0.2 of 100"

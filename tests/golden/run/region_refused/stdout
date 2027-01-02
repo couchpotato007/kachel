@@ -1,0 +1,4 @@
+empty invalid: time zone refused: no zone given
+reason: None zone 
+polkit not allowed: time zone refused: Interactive authentication required.
+ntp fixed: network time refused: NTP not supported

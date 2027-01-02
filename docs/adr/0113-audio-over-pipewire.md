@@ -124,3 +124,36 @@ Status of the points below: proposed (decided by Claude, for review).
 - **A profile that is not available can be chosen.** WirePlumber may then go back to the profile it chose: on the private PipeWire the headset of the
   test card reverted to analog after the set. Kachel shows the profile that PipeWire reports, and a wanted profile is shown for at most 5 s.
 - **Cards that are off** are listed with their profiles and no devices; a port can be chosen while it is unplugged.
+
+## Amended for M17 (decided by the user, 2027-01-01)
+`kachel/audio` gives the spectrum of what the default output plays, as levels per frequency band, for a visualizer. It is measured only while a program
+reads it. The alternative was `cava` as a helper program. Number and range of the bands and the rate are decided in the ticket.
+
+## Built (#355): the spectrum
+
+Status of the points below: proposed (decided by Claude, for review).
+
+- **`spectrum(bands, rate)`** in `kachel/audio`: `bands` values from 0.0 to 1.0, low to high, with `bands` held to 4 to 64 and `rate` to 5 to 60 in
+  the package. Each call site with its arguments is one reader (a source, as `idle.longer_than`). Zeros while nothing is known.
+- **The transform** (`audio/spectrum.rs`, no new crate): 2048 samples at 48 kHz, mono, Hann window, an own radix-2 FFT. The bands are spaced
+  evenly in the logarithm from 50 Hz to 16 kHz; a value is the loudest bin of its band in dB, from -70 dB (0.0) to 0 dB (1.0), linear in dB. A band
+  with no bin centre takes the level interpolated at its centre. A fall is at most 2.0 a second, a rise is at once.
+- **One capture stream** of libpipewire (`audio/capture.rs`) on the thread: `stream.capture.sink = true`, `node.passive = true`, `node.name =
+  kachel-spectrum`, format F32 at 48 kHz, with the realtime flag. Its callback copies the samples, as their mono mean, into an atomic ring buffer and
+  does nothing else. It exists while a reader exists and goes within one turn of the loop after the last one. Its buffers are not given back by a
+  lock; the loop reads the ring and sends the values of the due readers. A reader whose values are all zero and were sent as zero gets no frame.
+  The own stream is left out of the streams by its node name together with the process id of the run (`model.rs`), not by the name alone.
+- **A suspended output** gives no buffers: after 200 ms without samples the values fall to zero.
+- **A reader ends** with its owner: the source's scope (a component, a binding) releases it, and a reload's generation drops its readers.
+- **The fake:** `--fake audio=FILE` takes `"spectrum": [{"at_ms": N, "tones": [{"hz": H, "level": L}]}]`; each entry is a script event from `at_ms`
+  on, and a band takes the level of the loudest tone in it.
+- **The bar:** `examples/bar/sound.kl` shows 24 thin bars in the sound panel. The reader belongs to the panel's component, so it is read only
+  while the panel is open.
+- **The PipeWire test of the private PipeWire (#355)** repaired: WirePlumber is found in `/proc`, not by `pgrep`, which the devshell lacks.
+
+### Measured cost (#355)
+
+A release build of `kachel` (`run --headless --real audio`) against the private PipeWire, with a 1 kHz tone playing, for 30 s each, as CPU time
+(user and system) of the process, measured with `q.py --alone`. Program without a reader: 0.015 s (0.008 user, 0.007 system). Program with
+`audio.spectrum(24, 30)` read in 24 bars: 0.245 s (0.169 user, 0.076 system), about 0.8 % of one core. One run each; the bars were not shown on a
+real output. An earlier run under load, not alone, gave 0.330 s.

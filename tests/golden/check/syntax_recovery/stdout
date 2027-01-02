@@ -1,2 +1,3 @@
 syntax.kl:2:13: error[E0103]: unexpected character `$`
 syntax.kl:3:9: error[E0101]: expected `=`, found integer `2`
+syntax.kl:10:18: error[E0101]: an assignment is no arm body; write it in `do ... end`

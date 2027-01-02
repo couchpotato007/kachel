@@ -150,6 +150,7 @@ fn monomorphize_from(
     (dynamic, polymorphic_recursion): Dynamic,
     all_lets: bool,
 ) -> MonoProgram {
+    let _sharing = crate::shared_ty::Sharing::start();
     let read_globals = globals_of_dynamic(program, &dynamic);
     let copied = (!dynamic.is_empty()).then(|| Arc::new(program.clone()));
     let mut mono = Mono {
@@ -543,7 +544,7 @@ impl<'p> Mono<'p> {
             slots: func.slots,
             captures: func.captures.clone(),
             capture_tys: Vec::new(),
-            body: Expr { ty: Ty::Unit, span: func.body.span, kind: ExprKind::Unit },
+            body: Expr { ty: Ty::Unit.into(), span: func.body.span, kind: ExprKind::Unit },
         };
         self.instances.push(Instance { function, name, type_args: type_args.clone(), func });
         self.substs.push(subst);
@@ -731,7 +732,7 @@ impl<'p> Mono<'p> {
                                 &self.item_match(*function, &callee_ty),
                                 callee.span,
                             )),
-                            ty: callee_ty,
+                            ty: callee_ty.into(),
                             span: callee.span,
                         }
                     }
@@ -755,12 +756,12 @@ impl<'p> Mono<'p> {
             }
             other => self.map_children(other, &e.ty, &ty, s),
         };
-        Expr { ty, span: e.span, kind }
+        Expr { ty: ty.into(), span: e.span, kind }
     }
 
     /// The instance of component `function` used with `props` (already rewritten, so their types are concrete).
     fn component_instance(&mut self, function: FnId, props: &[(Arc<str>, Expr)], at: Span) -> usize {
-        let s = component_subst(self.program, function, props.iter().map(|(label, x)| (&**label, &x.ty)));
+        let s = component_subst(self.program, function, props.iter().map(|(label, x)| (&**label, &*x.ty)));
         self.instance(function, &s, at)
     }
 
@@ -799,9 +800,9 @@ impl<'p> Mono<'p> {
             K::Native { native, args, .. } => {
                 // The type arguments are solved from the generic argument types of the intrinsic's wrapper, against the
                 // concrete ones (ADR 0047): the interpreter does the same from its frame.
-                let generic: Vec<Ty> = args.iter().map(|a| a.ty.clone()).collect();
+                let generic: Vec<Ty> = args.iter().map(|a| a.ty.to_ty()).collect();
                 let args = self.all(args, s);
-                let concrete: Vec<Ty> = args.iter().map(|a| a.ty.clone()).collect();
+                let concrete: Vec<Ty> = args.iter().map(|a| a.ty.to_ty()).collect();
                 let tys = crate::native_type_tys(&generic, ret, &concrete, concrete_ret);
                 K::Native { native: *native, args, tys }
             }
@@ -829,7 +830,20 @@ impl<'p> Mono<'p> {
             K::Variant { enum_id, tag, args } => K::Variant { enum_id: *enum_id, tag: *tag, args: self.all(args, s) },
             K::Try { operand, ok_tag } => K::Try { operand: self.boxed(operand, s), ok_tag: *ok_tag },
             K::Assert { cond, text } => K::Assert { cond: self.boxed(cond, s), text: text.clone() },
-            K::JsonDecode { schema, arg } => K::JsonDecode { schema: schema.clone(), arg: self.boxed(arg, s) },
+            // A decode whose type has variables gets the schema of its instance's type (ADR 0124): the `Result` of the
+            // expression, closed, gives the decoded type.
+            K::JsonDecode { schema, arg } => {
+                let schema = match schema {
+                    Some(schema) => schema.clone(),
+                    None => {
+                        let Ty::Enum { args, .. } = concrete_ret else {
+                            unreachable!("json.decode has the type Result[a, string]")
+                        };
+                        crate::json::schema_of(self.program, &args[0])
+                    }
+                };
+                K::JsonDecode { schema: Some(schema), arg: self.boxed(arg, s) }
+            }
             K::Match { scrutinee, arms } => K::Match {
                 scrutinee: self.boxed(scrutinee, s),
                 arms: arms

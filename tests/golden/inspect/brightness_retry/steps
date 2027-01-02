@@ -1,0 +1,5 @@
+# A monitor whose first read misses (`"silent": 1`) is not listed at once, and it is read again 2 s after the miss.
+to_1000: advance 1000ms
+tree_1000: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+to_2100: advance 1100ms
+tree_2100: inspect --socket {socket} --json tree surface=bar-HEADLESS-1

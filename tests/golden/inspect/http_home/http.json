@@ -1,0 +1,5 @@
+{"answers": [
+  {"method": "GET", "url": "http://homeassistant.local:8123/api/states/light.desk", "address": "192.168.1.20", "status": 200, "body": "{\"entity_id\":\"light.desk\",\"state\":\"off\"}", "after_ms": 100},
+  {"method": "POST", "url": "http://homeassistant.local:8123/api/services/light/toggle", "sent": "{\"entity_id\":\"light.desk\"}", "address": "192.168.1.20", "status": 200, "body": "[]", "after_ms": 100},
+  {"method": "GET", "url": "http://homeassistant.local:8123/api/states/light.desk", "address": "192.168.1.20", "status": 200, "body": "{\"entity_id\":\"light.desk\",\"state\":\"on\"}", "after_ms": 100}
+]}

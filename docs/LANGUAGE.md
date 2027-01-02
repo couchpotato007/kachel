@@ -13,9 +13,9 @@ The compact reference for Kachel: what the compiler accepts today.
 
 **Finding things.** `kachel doc` lists the embedded packages, `kachel doc PKG` one package's functions, types and enums,
 and `kachel doc PKG.NAME` one item; `kachel doc guides` lists the feature guides, `kachel doc guide NAME` prints one.
-Each takes `--json`. The guides explain concepts across packages:
-- `styles`: the properties, paints and modifiers of the elements. `theming`: a theme package. `widgets`: a foreign widget as a package. `monitors`: arranging them, files for niri.
-- `motion`: values that glide (`~`), the frame clock and stepping through animations.
+Each takes `--json`. Numbers such as ADR 0121 or #351 and paths such as `examples/bar` or `tests/golden/...` are of Kachel's source repository:
+they say where a rule comes from, and no program needs them. The guides explain concepts across packages:
+- `styles`: the properties, paints and modifiers of the elements. `theming`: a theme package. `widgets`: a foreign widget as a package. `monitors`: arranging them, files for niri. `motion`: values that glide (`~`), the frame clock and stepping through animations.
 - `surfaces`: bars and backgrounds on the outputs of a shell, and `--headless`.
 - `services`: `std/json`, `std/re`, `std/time`, `std/proc`, `std/fs` and `kachel/niri`. `dbus`: calls, properties, names, signals and served objects of `kachel/dbus` (`own`, `serve`, `serve_on` on either bus, methods that answer later with `answer`, `owns`, a descriptor of an answer held with `hold` and closed with `release`), and `kachel dbus`, which makes a package from an interface, the client side or with `--serve` the serving side. `icons`: `kachel/icons` finds the file of an icon name (`kachel doc guide icons`). `notifications`: `kachel/notifications`, the notification service of the shell (`kachel doc guide notifications`). `tray`: `kachel/tray`, the tray of the shell with its items, clicks and wheel (`kachel doc guide tray`); `media`: `kachel/media`, the media players of the session with their tracks, places, actions and covers (`kachel doc guide media`); `kachel/markup`, the plain text of a body with markup.
 - `inspector`: `kachel inspect` and `kachel call` (`calls`), the requests and the functions of a running shell. `lock`: `kachel lock` and `kachel/lock`, the session lock and its setup with PAM. `idle`: `kachel/idle`, whether the user has done nothing for a time.
@@ -195,7 +195,7 @@ end
 
 A lambda is `fn(PARAMS) [: TYPE] ... end`, typed `fn(int, string) -> bool`. It captures the names around it at creation
 (a captured `var` keeps its value then). Assigning a captured variable is `E0206`; its own `var`s are fine. A function
-value prints as `<fn>`.
+value prints as `<fn>`. A `where serde a` function may decode into `a` (ADR 0124, `kachel doc guide services`).
 
 Functions and `let`s whose value is a lambda or literal are polymorphic (each use gets its own copy of the type); other
 `let`s and `var`s are fixed by first use. A parameter has one type in its body. Top-level functions may come in any
@@ -258,7 +258,7 @@ package. `kachel check DIR` checks all packages below `DIR`; `kachel run DIR` ru
 
 An item is `pub` (importers can use it), unmodified (the whole package can use it), or `local` (only its file; another
 file gets `E0209`). Using a non-`pub` item of another package is `E0208`; an item name used twice is `E0202`. A `---`
-comment above an item is its doc comment (`query symbols` shows it).
+comment above an item is its doc comment (`query symbols` shows it); each of its lines is `--- Text`.
 
 `import "PATH"` binds the last segment of PATH; `import "PATH" as NAME` binds NAME. Access is always qualified
 (`NAME.item`). Imports are top-level and visible in their file only; a local of the same name shadows one. `std/...` is

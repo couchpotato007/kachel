@@ -31,6 +31,14 @@ impl Live {
         Live::start_with(dir, program, change, &[])
     }
 
+    /// As `start`, but with the arguments `run_args` after `run --headless` instead of the clock alone (the fakes of a run,
+    /// such as `--fake http=http.json`). The directory gets `main.kl`; the files of the fakes are the caller's.
+    #[allow(dead_code)]
+    pub fn start_with_args(dir: &Path, program: &str, change: Option<&str>, run_args: &[&str]) -> Live {
+        fs::write(dir.join("main.kl"), program).expect("the program is written");
+        Live::spawn(dir, change, run_args, &[], ".")
+    }
+
     /// As `start`, with the environment entries `env` (a test fault of the JIT, for example).
     pub fn start_with(dir: &Path, program: &str, change: Option<&str>, env: &[(&str, &str)]) -> Live {
         fs::write(dir.join("main.kl"), program).expect("the program is written");
@@ -82,6 +90,22 @@ impl Live {
             &[("DBUS_SESSION_BUS_ADDRESS", session), ("DBUS_SYSTEM_BUS_ADDRESS", system)],
             ".",
         )
+    }
+
+    /// As `start_on_buses_fake_clock`, with the environment entries `env` as well (a stand-in helper, for example).
+    #[allow(dead_code)]
+    pub fn start_on_buses_fake_clock_env(
+        dir: &Path,
+        program: &str,
+        session: &str,
+        system: &str,
+        env: &[(&str, &str)],
+    ) -> Live {
+        fs::write(dir.join("main.kl"), program).expect("the program is written");
+        fs::write(dir.join("clock.json"), CLOCK).expect("the clock is written");
+        let mut all = vec![("DBUS_SESSION_BUS_ADDRESS", session), ("DBUS_SYSTEM_BUS_ADDRESS", system)];
+        all.extend_from_slice(env);
+        Live::spawn(dir, None, &["--real", "dbus", "--fake", "time=clock.json"], &all, ".")
     }
 
     /// As `start_on_buses`, on a fake clock (`--fake time=clock.json`): the test advances the timers and the debounce of a

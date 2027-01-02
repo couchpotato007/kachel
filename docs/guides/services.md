@@ -7,8 +7,35 @@ Connections to the outside: `std/json`, `std/re`, `std/time`, `std/proc`, `std/f
 `serde` holds for numbers, `bool`, `string`, `()`, `Length`, `Duration`, `Color`, tuples, records, arrays, maps with
 string keys and enums; functions, ranges and other map keys do not (`E0310`). `json.encode(v)` is compact JSON.
 `json.decode(s): Result[a, string]` takes its type from the expected type, which must be known (`E0323`) and must be a
-call (`E0324`). Records are objects; a `None` field is left out; enums are tagged by name (`{"Circle": 1.5}`). A wrong
+call (`E0324`). A function with `where serde a` may decode into its own `a`: the type comes from each call of the
+function, also through other generic functions and packages; a variable that nothing fixes, or a use that does not fix
+the variable of the function, is `E0323` (ADR 0124). Records are objects; a `None` field is left out; enums are tagged by name (`{"Circle": 1.5}`). A wrong
 shape is `Err` with the JSON path (ADR 0020).
+
+A function with `where serde a` decodes into `a`, and each call fixes `a`:
+
+```kachel run
+import "std/json"
+
+fn load(text: string, default: a): a where serde a
+  match json.decode(text)
+    Ok(value) => value
+    Err(_) => default
+  end
+end
+
+pub fn main()
+  let n: int = load("7", 0)
+  let names: [string] = load("[\"ann\", \"bo\"]", [])
+  print([n, len(names)])
+  print(load("not json", "none"))
+end
+```
+
+```output
+[7, 2]
+none
+```
 
 ```kachel run
 import "std/json"
@@ -79,6 +106,10 @@ A run ends when `main` has returned and no timer is pending; a live source keeps
 `run` and `render`) replaces the clock with `{"start", "tz", "until"}` (RFC 3339 times, IANA zone; `tz` defaults to UTC,
 `until` to start plus 60s); the loop jumps from timer to timer and stops after `until`. A panic in a callback aborts
 only that callback and is reported; the exit code is 101.
+`time.format(t, format)` shows a time in the local zone. The zone is the one of the `--fake time` file; else the one of `TZ` when
+it is set; else the zone of the system, which `/etc/localtime` links to. A change of the system's zone reaches every shown time
+while the program runs (ADR 0025). UTC is used when none of them names a known zone, and when `/etc/localtime` is a copied file
+and no link. `shell.on_change` calls its handler only when the text it reads is another one in the new zone.
 Reference: `kachel doc std/time`.
 
 ## Processes (`std/proc`)
@@ -207,6 +238,14 @@ Without `--fake niri=FILE` the state comes from the niri socket `$NIRI_SOCKET` (
 on a connection of their own. Without the variable there is no backend (`W0002`): the sources are empty and actions do
 nothing. A lost connection is reported once (`W0004`) and retried after 1s, doubling to 30s; a refused action is
 `W0005`; an unusable line is skipped with `W0006`.
+
+`niri.keyboard_layouts()` lists the configured keyboard layouts (ADR 0121, #354): `index`, the name as niri gives it (such as `English (US)`) and
+`current`. It follows niri's events, so it changes when a layout is switched by a key or by another program. `niri.switch_keyboard_layout(INDEX,
+callback)` switches to the layout at INDEX. The callback runs once: with `Ok` when the switch was sent, or with `Err`: `there is no keyboard
+layout N` (nothing is sent), `niri has no keyboard layouts` (there is no connection to niri), or `the connection to niri ended before it
+reported its keyboard layouts`. A switch called before niri has reported its layouts waits for them, so the first switch of a program is
+sent. niri's own answer to the switch is not waited for, so a refusal of niri is only logged (`W0005`). The configuration of niri is not
+edited: a layout that is not configured cannot be added here.
 
 `niri.change_monitor(NAME, CHANGES, callback)` changes a monitor at runtime (ADR 0094). The changes are the enum `Change`:
 `TurnOn`, `TurnOff`, `SetMode` (one of the monitor's `modes`), `SetScale`, `SetTransform`, `MoveTo`, `SetVrr`, and `AutoMode`,

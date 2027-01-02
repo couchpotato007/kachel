@@ -313,7 +313,10 @@ mod tests {
     /// The files with their names, separated by `== name` lines, after the name at `@` is renamed to `name`; or the
     /// refusal. The result is checked again: no errors, and the old name back gives the old texts.
     fn renamed(case: &str, files: &str, name: &str) -> Result<String, String> {
-        let dir = std::env::temp_dir().join(format!("kachel-rename-{}-{case}", std::process::id()));
+        // Tests of one process may name the same case: each call has a directory of its own.
+        static CALL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let call = CALL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("kachel-rename-{}-{call}-{case}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let mut marker = None;
         let mut written: Vec<(String, String)> = Vec::new();

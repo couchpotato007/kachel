@@ -1,0 +1,24 @@
+# The control center asks for the state of the plug when it opens (id 0, a GET): the answer says on, so the tile says On. The
+# tile is in the control center because the setting `lamp` names the plug.
+step:opened #control-lamp-title props.text = "Lamp"
+step:opened #control-lamp-detail props.text = "On"
+step:opened_requests . requests[0].id = 0
+step:opened_requests . requests[0].method = "GET"
+step:opened_requests . requests[0].address = "http://192.168.1.20/rpc/Switch.GetStatus?..."
+step:opened_requests . requests[0].state = "answered"
+step:opened_requests . requests[0].status = 200
+# The press is a POST of the 8-byte body `{"id":0}` (id 1). The second press does not ask: no third request yet. The list is in
+# the order the answers came: the GET (id 0), then the POST. The answer says the plug was on, so the tile says Off.
+step:toggled #control-lamp-detail props.text = "Off"
+step:toggled_requests . requests[1].id = 1
+step:toggled_requests . requests[1].method = "POST"
+step:toggled_requests . requests[1].sent = 8
+step:toggled_requests . requests[1].state = "answered"
+step:toggled_requests . requests[1].status = 200
+step:toggled_requests . requests[2] = absent
+# The control center opens again and asks again (id 2): the fake has no connection, so the tile says No connection.
+step:reopened #control-lamp-detail props.text = "No connection"
+step:reopened_requests . requests[2].id = 2
+step:reopened_requests . requests[2].state = "problem"
+step:reopened_requests . requests[2].problem = "no connection"
+step:reopened_requests . requests[3] = absent

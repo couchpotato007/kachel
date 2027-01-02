@@ -16,6 +16,7 @@ members = [
     "crates/kachel-image",
     "crates/kachel-font",
     "crates/kachel-cover",
+    "crates/kachel-http",
     "crates/kachel-lock",
     "crates/kachel-lock-test",
 ]

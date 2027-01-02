@@ -16,13 +16,14 @@ use crate::lock::Started;
 use crate::picture::{Outcome, Waiting};
 use crate::shell::{Anchor, Change, Watcher};
 use crate::signal::{self, Host, NodeId};
+use crate::system::{Key, Kind, Value as SystemValue};
 use crate::words;
 use crate::{nodes, proc as process, EnumDef, FnId, Panic, Program, Ty};
 use kachel_diag::Span;
 use kachel_rt::{self as rt, Owned};
 use kachel_std::{
-    AppsOp, AudioOp, BrightnessOp, CallsOp, ClipboardOp, CoverOp, DbusOp, FsOp, IconsOp, IdleOp, LockOp, NiriOp,
-    PictureOp, ProcOp, ShellOp, TimeOp,
+    AppsOp, AudioOp, BrightnessOp, CallsOp, ClipboardOp, CoverOp, DbusOp, FsOp, HttpOp, IconsOp, IdleOp, KeyboardOp,
+    LockOp, NightlightOp, NiriOp, PictureOp, PolkitOp, ProcOp, ShellOp, SystemOp, TimeOp,
 };
 use niri_ipc::{Action as NiriAction, WorkspaceReferenceArg};
 
@@ -200,6 +201,7 @@ pub fn niri_native<H: ServiceHost>(
         NiriOp::Spawn => "niri.spawn",
         NiriOp::ChangeMonitor => "niri.change_monitor",
         NiriOp::PowerOffMonitors => "niri.power_off_monitors",
+        NiriOp::SwitchKeyboardLayout => "niri.switch_keyboard_layout",
         _ => "niri.focus_window",
     };
     if let Some(panic) = action_in_computation(caller, name, span) {
@@ -209,6 +211,12 @@ pub fn niri_native<H: ServiceHost>(
         let callback = args.pop().expect("three arguments");
         let changes = crate::niri_change::changes(&args[1]);
         h.state().sched.borrow_mut().change_monitor(text(&args[0]), changes, callback, span);
+        return Ok(words::owned_unit());
+    }
+    if let NiriOp::SwitchKeyboardLayout = op {
+        let callback = args.pop().expect("two arguments");
+        let index = args[0].words()[0] as i64;
+        h.state().sched.borrow_mut().switch_keyboard_layout(index, callback, span);
         return Ok(words::owned_unit());
     }
     if let NiriOp::PowerOffMonitors = op {
@@ -310,6 +318,73 @@ pub fn shell_op<H: ServiceHost>(
             Ok(words::owned_unit())
         }
     }
+}
+
+/// The operations of `kachel/polkit` (ADR 0121, #351): the reads of the user, the names and the session of the run, and the
+/// conversation with polkit's helper. `Talk` opens it (an action: its lines call the callback, and it is -1 when there is no
+/// helper), `Send` answers the open prompt (false when the answer has a line end or a NUL, or there is no such conversation),
+/// and `Stop` ends it. The answer is wiped from the native buffer after its write; it is in no state and no log.
+pub fn polkit_op<H: ServiceHost>(
+    h: &mut H,
+    caller: Caller<'_>,
+    op: PolkitOp,
+    mut args: Vec<Owned>,
+    span: Span,
+) -> Result<Owned, Panic> {
+    Ok(match op {
+        PolkitOp::Uid => words::owned_int(crate::polkit::uid()),
+        PolkitOp::UserName => words::owned_str(&crate::polkit::user_name(args[0].words()[0] as i64)),
+        PolkitOp::Comm => words::owned_str(&crate::polkit::comm(text(&args[0]))),
+        PolkitOp::Session => words::owned_str(&crate::polkit::session()),
+        PolkitOp::Locale => words::owned_str(&crate::polkit::locale()),
+        PolkitOp::Talk => {
+            if let Some(panic) = action_in_computation(caller, "polkit.talk", span) {
+                return Err(panic);
+            }
+            let callback = args.pop().expect("three arguments");
+            let user = text(&args[0]).to_string();
+            let Some(link) = crate::polkit::talk::link() else {
+                return Ok(words::owned_int(-1));
+            };
+            match crate::polkit::talk::open(&link, &user) {
+                Err(_) => words::owned_int(-1),
+                Ok(pipe) => {
+                    // The socket gets the user as a line first; the program has it as its argument.
+                    let mut initial = Vec::new();
+                    if matches!(link, crate::polkit::talk::Link::Socket(_)) {
+                        initial.push(format!("{user}\n").into_bytes());
+                    }
+                    // The cookie is copied straight into the written line, which is wiped after its write: no copy of it stays.
+                    initial.push(format!("{}\n", text(&args[1])).into_bytes());
+                    let id = h.state().sched.borrow_mut().open_talk(callback, span, pipe, initial);
+                    words::owned_int(id as i64)
+                }
+            }
+        }
+        PolkitOp::Send => {
+            if let Some(panic) = action_in_computation(caller, "polkit.send", span) {
+                return Err(panic);
+            }
+            let id = args[0].words()[0] as i64;
+            let line = text(&args[1]);
+            let sent = if id < 0 || line.contains(['\n', '\0']) {
+                false
+            } else {
+                let mut bytes = line.as_bytes().to_vec();
+                bytes.push(b'\n');
+                h.state().sched.borrow().send_talk(id as u64, bytes)
+            };
+            words::owned_bool(sent)
+        }
+        PolkitOp::Stop => {
+            if let Some(panic) = action_in_computation(caller, "polkit.stop", span) {
+                return Err(panic);
+            }
+            let id = args[0].words()[0] as i64;
+            h.state().sched.borrow_mut().stop_talk(id as u64);
+            words::owned_unit()
+        }
+    })
 }
 
 /// The operations of `kachel/icons` (ADR 0106). Both are functions of their arguments and of the files that the lookup
@@ -1351,25 +1426,93 @@ pub fn audio_op<H: ServiceHost>(
             }
             Ok(words::owned_str(&result.err().unwrap_or_default()))
         }
+        AudioOp::Spectrum => {
+            // A reader per call site and arguments (`bands`, `rate`): its cell is written with each frame (ADR 0113, #355).
+            let cell = match open_source(h, caller, &args, span) {
+                Some(cell) => cell,
+                None => {
+                    let bands = args[0].words()[0] as i64 as usize;
+                    let rate = args[1].words()[0] as i64 as u32;
+                    let cell = h.state().signals.clone().cell(spectrum_value(&vec![0.0; bands]));
+                    let first = {
+                        let mut sched = h.state().sched.borrow_mut();
+                        sched.audio.ensure_started();
+                        sched.audio.spectrum_open(cell, bands, rate)
+                    };
+                    h.state().signals.clone().write(cell, spectrum_value(&first));
+                    let name = format!("source audio.spectrum({bands}, {rate})");
+                    record_source(h, caller, args, span, name, cell);
+                    cell
+                }
+            };
+            read_source(h, cell)
+        }
     }
 }
 
-/// The value of the listing of `kachel/brightness`: an array of (name, value, maximum level), as `listing_raw` gives them
-/// (ADR 0114). The values are floats, as their bits.
+/// The value of a spectrum: a list of the levels of its bands, as floats (ADR 0113, #355).
+pub fn spectrum_value(values: &[f64]) -> Owned {
+    let items: Vec<Vec<u64>> = values.iter().map(|v| vec![v.to_bits()]).collect();
+    let info = rt::type_info(&Ty::Array(Box::new(Ty::Float)));
+    Owned::new(rt::build::array(info, items), info)
+}
+
+/// The value of the listing of `kachel/brightness`: an array of (name, value, maximum level, output), as `listing_raw` gives
+/// them (ADR 0114). The values are floats, as their bits; an output that is not known is the empty text.
 pub fn brightness_value(displays: &[crate::brightness::Display]) -> Owned {
-    let display_ty = Ty::Tuple(vec![Ty::Str, Ty::Float, Ty::Int]);
+    let display_ty = Ty::Tuple(vec![Ty::Str, Ty::Float, Ty::Int, Ty::Str]);
     let items: Vec<Vec<u64>> = displays
         .iter()
         .map(|d| {
             rt::build::tuple(
                 rt::type_info(&display_ty),
-                vec![vec![rt::str_new(&d.name)], vec![d.value().to_bits()], vec![d.max as u64]],
+                vec![
+                    vec![rt::str_new(&d.name)],
+                    vec![d.value().to_bits()],
+                    vec![d.max as u64],
+                    vec![rt::str_new(d.output.as_deref().unwrap_or(""))],
+                ],
             )
         })
         .collect();
     let list_ty = Ty::Array(Box::new(display_ty));
     let info = rt::type_info(&list_ty);
     Owned::new(rt::build::array(info, items), info)
+}
+
+/// The value of the Caps Lock source (`caps_lock_raw`): -1 for none, 0 off, 1 on (ADR 0121, #354).
+pub fn caps_lock_value(light: Option<bool>) -> Owned {
+    words::owned_int(match light {
+        None => -1,
+        Some(false) => 0,
+        Some(true) => 1,
+    })
+}
+
+/// The operations of `kachel/keyboard` (ADR 0121, #354). `CapsLock` is a source: the cell of the light is written when it
+/// changes, and it is polled only while the cell exists (`kachel-ir/src/keyboard`).
+pub fn keyboard_op<H: ServiceHost>(
+    h: &mut H,
+    caller: Caller<'_>,
+    op: KeyboardOp,
+    args: Vec<Owned>,
+    span: Span,
+) -> Result<Owned, Panic> {
+    match op {
+        KeyboardOp::CapsLock => {
+            let cell = match open_source(h, caller, &args, span) {
+                Some(cell) => cell,
+                None => {
+                    let light = h.state().sched.borrow_mut().keyboard.start_following();
+                    let cell = h.state().signals.clone().cell(caps_lock_value(light));
+                    h.state().sched.borrow_mut().keyboard.follow(cell);
+                    record_source(h, caller, args, span, "source keyboard.caps_lock()".to_string(), cell);
+                    cell
+                }
+            };
+            read_source(h, cell)
+        }
+    }
 }
 
 /// The operations of `kachel/brightness` (ADR 0114, #291). `Listing` is a source: the cell of the displays is written when
@@ -1414,13 +1557,14 @@ pub fn brightness_op<H: ServiceHost>(
                 (outcome, changed)
             };
             write_brightness(h, changed);
-            let (tag, message, level) = match outcome {
-                Begin::Refused(message) => (0, message, 0),
-                Begin::Ask(level) => (1, String::new(), level),
-                Begin::Done => (2, String::new(), 0),
+            let (tag, kind, message, level) = match outcome {
+                Begin::Refused(refusal, message) => (0, refusal.code(), message, 0),
+                Begin::Ask(level) => (1, 0, String::new(), level),
+                Begin::Done => (2, 0, String::new(), 0),
+                Begin::Monitor(level) => (3, 0, String::new(), level),
             };
-            let info = rt::type_info(&Ty::Tuple(vec![Ty::Int, Ty::Str, Ty::Int]));
-            Ok(Owned::new(vec![tag as u64, rt::str_new(&message), level as u64], info))
+            let info = rt::type_info(&Ty::Tuple(vec![Ty::Int, Ty::Int, Ty::Str, Ty::Int]));
+            Ok(Owned::new(vec![tag as u64, kind as u64, rt::str_new(&message), level as u64], info))
         }
         BrightnessOp::Done => {
             let name = text(&args[0]).to_string();
@@ -1431,6 +1575,37 @@ pub fn brightness_op<H: ServiceHost>(
             };
             write_brightness(h, changed);
             Ok(words::owned_unit())
+        }
+        BrightnessOp::Monitor => {
+            if let Some(panic) = action_in_computation(caller, "brightness.set", span) {
+                return Err(panic);
+            }
+            let mut args = args;
+            let callback = args.remove(2);
+            let name = text(&args[0]).to_string();
+            let level = args[1].words()[0] as i64;
+            let (answered, changed) = {
+                let mut sched = h.state().sched.borrow_mut();
+                sched.brightness_start();
+                let answered =
+                    sched.brightness.ask_monitor(&name, level, crate::brightness::monitors::Caller { callback, span });
+                sched.schedule_monitor_ticks();
+                let changed = sched.brightness.refresh().map(|listing| (listing, sched.brightness.cells().to_vec()));
+                (answered, changed)
+            };
+            write_brightness(h, changed);
+            if !answered.is_empty() {
+                h.state().sched.borrow_mut().schedule(0, Action::MonitorAnswers(answered));
+            }
+            Ok(words::owned_unit())
+        }
+        BrightnessOp::External => {
+            let code = {
+                let mut sched = h.state().sched.borrow_mut();
+                sched.brightness_start();
+                sched.brightness.external().code()
+            };
+            Ok(words::owned_int(code))
         }
     }
 }
@@ -1492,6 +1667,243 @@ pub fn write_clipboard<H: ServiceHost>(h: &mut H) {
     }
 }
 
+/// The cell value of a measurement of `kachel/system` (ADR 0121): for the processor `(bool, float, [float])`, the flag that a value
+/// is there, the load, and the load of each core; for the memory `(bool, int, int, int, int, int)`, the flag, then total, used,
+/// available, swap total and swap used in bytes. Without a value the flag is false and the rest is zero.
+pub fn system_value(value: &SystemValue) -> Owned {
+    let float_ty = Ty::Float;
+    match value {
+        SystemValue::Cpu(cpu) => {
+            let (present, load, cores) = match cpu {
+                Some(cpu) => (true, cpu.load, cpu.cores.clone()),
+                None => (false, 0.0, Vec::new()),
+            };
+            let array_info = rt::type_info(&Ty::Array(Box::new(float_ty)));
+            let items: Vec<Vec<u64>> = cores.iter().map(|c| vec![c.to_bits()]).collect();
+            let ty = Ty::Tuple(vec![Ty::Bool, Ty::Float, Ty::Array(Box::new(Ty::Float))]);
+            let words = rt::build::tuple(
+                rt::type_info(&ty),
+                vec![vec![present as u64], vec![load.to_bits()], rt::build::array(array_info, items)],
+            );
+            Owned::new(words, rt::type_info(&ty))
+        }
+        SystemValue::Processes(list) => {
+            let item_ty = Ty::Tuple(vec![Ty::Int, Ty::Int, Ty::Str, Ty::Str, Ty::Str, Ty::Float, Ty::Int]);
+            let items: Vec<Vec<u64>> = list
+                .iter()
+                .map(|p| {
+                    rt::build::tuple(
+                        rt::type_info(&item_ty),
+                        vec![
+                            vec![p.pid as u64],
+                            vec![p.start as u64],
+                            vec![rt::str_new(&p.name)],
+                            vec![rt::str_new(&p.command)],
+                            vec![rt::str_new(&p.user)],
+                            vec![p.cpu.to_bits()],
+                            vec![p.memory as u64],
+                        ],
+                    )
+                })
+                .collect();
+            let list_ty = Ty::Array(Box::new(item_ty));
+            let info = rt::type_info(&list_ty);
+            Owned::new(rt::build::array(info, items), info)
+        }
+        SystemValue::Memory(memory) => {
+            let (present, fields) = match memory {
+                Some(m) => (true, [m.total, m.used, m.available, m.swap_total, m.swap_used]),
+                None => (false, [0; 5]),
+            };
+            let ty = Ty::Tuple(vec![Ty::Bool, Ty::Int, Ty::Int, Ty::Int, Ty::Int, Ty::Int]);
+            let mut fields_words = vec![vec![present as u64]];
+            fields_words.extend(fields.iter().map(|f| vec![*f as u64]));
+            Owned::new(rt::build::tuple(rt::type_info(&ty), fields_words), rt::type_info(&ty))
+        }
+        SystemValue::Graphics(cards) => {
+            // (name, driver, load is there, load, total is there, total, used is there, used)
+            let ty = Ty::Tuple(vec![Ty::Str, Ty::Str, Ty::Bool, Ty::Float, Ty::Bool, Ty::Int, Ty::Bool, Ty::Int]);
+            let items: Vec<Vec<u64>> = cards
+                .iter()
+                .map(|g| {
+                    rt::build::tuple(
+                        rt::type_info(&ty),
+                        vec![
+                            vec![rt::str_new(&g.name)],
+                            vec![rt::str_new(&g.driver)],
+                            vec![g.load.is_some() as u64],
+                            vec![g.load.unwrap_or(0.0).to_bits()],
+                            vec![g.memory_total.is_some() as u64],
+                            vec![g.memory_total.unwrap_or(0) as u64],
+                            vec![g.memory_used.is_some() as u64],
+                            vec![g.memory_used.unwrap_or(0) as u64],
+                        ],
+                    )
+                })
+                .collect();
+            list_value(&ty, items)
+        }
+        SystemValue::Temperatures(sensors) => {
+            // (name, part, celsius, high is there, high, critical is there, critical)
+            let ty = Ty::Tuple(vec![Ty::Str, Ty::Str, Ty::Float, Ty::Bool, Ty::Float, Ty::Bool, Ty::Float]);
+            let items: Vec<Vec<u64>> = sensors
+                .iter()
+                .map(|t| {
+                    rt::build::tuple(
+                        rt::type_info(&ty),
+                        vec![
+                            vec![rt::str_new(&t.name)],
+                            vec![rt::str_new(&t.part)],
+                            vec![t.celsius.to_bits()],
+                            vec![t.high.is_some() as u64],
+                            vec![t.high.unwrap_or(0.0).to_bits()],
+                            vec![t.critical.is_some() as u64],
+                            vec![t.critical.unwrap_or(0.0).to_bits()],
+                        ],
+                    )
+                })
+                .collect();
+            list_value(&ty, items)
+        }
+        SystemValue::Fans(fans) => {
+            let ty = Ty::Tuple(vec![Ty::Str, Ty::Str, Ty::Int]);
+            let items: Vec<Vec<u64>> = fans
+                .iter()
+                .map(|f| {
+                    rt::build::tuple(
+                        rt::type_info(&ty),
+                        vec![vec![rt::str_new(&f.name)], vec![rt::str_new(&f.part)], vec![f.rpm as u64]],
+                    )
+                })
+                .collect();
+            list_value(&ty, items)
+        }
+        SystemValue::Traffic(rates) => {
+            let ty = Ty::Tuple(vec![Ty::Str, Ty::Float, Ty::Float]);
+            let items: Vec<Vec<u64>> = rates
+                .iter()
+                .map(|r| {
+                    rt::build::tuple(
+                        rt::type_info(&ty),
+                        vec![vec![rt::str_new(&r.adapter)], vec![r.received.to_bits()], vec![r.sent.to_bits()]],
+                    )
+                })
+                .collect();
+            list_value(&ty, items)
+        }
+        SystemValue::Disks(disks) => {
+            let ty = Ty::Tuple(vec![Ty::Str, Ty::Str, Ty::Str, Ty::Int, Ty::Int, Ty::Int]);
+            let items: Vec<Vec<u64>> = disks
+                .iter()
+                .map(|d| {
+                    rt::build::tuple(
+                        rt::type_info(&ty),
+                        vec![
+                            vec![rt::str_new(&d.path)],
+                            vec![rt::str_new(&d.device)],
+                            vec![rt::str_new(&d.kind)],
+                            vec![d.total as u64],
+                            vec![d.used as u64],
+                            vec![d.available as u64],
+                        ],
+                    )
+                })
+                .collect();
+            list_value(&ty, items)
+        }
+    }
+}
+
+/// An array of the tuples `items` (each built for the type `item_ty`).
+fn list_value(item_ty: &Ty, items: Vec<Vec<u64>>) -> Owned {
+    let info = rt::type_info(&Ty::Array(Box::new(item_ty.clone())));
+    Owned::new(rt::build::array(info, items), info)
+}
+
+/// The operations of `kachel/system` (ADR 0121, #344). `Cpu` and `Memory` are sources: a reader opens one cell for its call
+/// site and interval, and the measurement of the interval is shared by every reader with it. A new measurement starts its
+/// fake timer at once; the real thread answers on its own.
+pub fn system_op<H: ServiceHost>(
+    h: &mut H,
+    caller: Caller<'_>,
+    op: SystemOp,
+    args: Vec<Owned>,
+    span: Span,
+) -> Result<Owned, Panic> {
+    let kind = match op {
+        SystemOp::Cpu => Kind::Cpu,
+        SystemOp::Memory => Kind::Memory,
+        SystemOp::Processes => Kind::Processes,
+        SystemOp::Stop => return signal_op(h, caller, false, args, span),
+        SystemOp::Force => return signal_op(h, caller, true, args, span),
+        SystemOp::Graphics => Kind::Graphics,
+        SystemOp::Temperatures => Kind::Temperatures,
+        SystemOp::Fans => Kind::Fans,
+        SystemOp::Traffic => Kind::Traffic,
+        SystemOp::Disks => Kind::Disks,
+    };
+    let key = Key::new(kind, args[0].words()[0] as i64);
+    let cell = match open_source(h, caller, &args, span) {
+        Some(cell) => cell,
+        None => {
+            let shown = h.state().sched.borrow().system.shown(key);
+            let cell = h.state().signals.clone().cell(system_value(&shown));
+            // A new fake measurement takes its first sample now, so the reader has a value at once; the ticks go on at the interval.
+            let first = {
+                let mut sched = h.state().sched.borrow_mut();
+                if sched.system.subscribe(key, cell) && sched.system.fake().is_some() {
+                    sched.system.fake_tick(key).and_then(|tick| {
+                        sched.schedule(tick.delay, Action::SystemTick { key });
+                        tick.changed.map(|(_, value)| value)
+                    })
+                } else {
+                    None
+                }
+            };
+            if let Some(value) = first {
+                h.state().signals.clone().write(cell, system_value(&value));
+            }
+            let name = format!("source system.{}({})", kind_name(kind), show_of(&args[0]));
+            record_source(h, caller, args, span, name, cell);
+            cell
+        }
+    };
+    read_source(h, cell)
+}
+
+fn kind_name(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Cpu => "cpu",
+        Kind::Memory => "memory",
+        Kind::Processes => "processes",
+        Kind::Graphics => "graphics",
+        Kind::Temperatures => "temperatures",
+        Kind::Fans => "fans",
+        Kind::Traffic => "traffic",
+        Kind::Disks => "disks",
+    }
+}
+
+/// The actions `stop` and `force` of `kachel/system` (ADR 0121, #346): a signal to the process with the number and start. The
+/// answer is the code (0 sent, 1 gone, 2 not allowed, 3 refused) and the text of a refusal. Not in a binding (E0510).
+fn signal_op<H: ServiceHost>(
+    h: &mut H,
+    caller: Caller<'_>,
+    force: bool,
+    args: Vec<Owned>,
+    span: Span,
+) -> Result<Owned, Panic> {
+    let name = if force { "processes.force" } else { "processes.stop" };
+    if let Some(panic) = action_in_computation(caller, name, span) {
+        return Err(panic);
+    }
+    let pid = args[0].words()[0] as i64;
+    let start = args[1].words()[0] as i64;
+    let answer = h.state().sched.borrow_mut().system.signal(pid, start, force);
+    let info = rt::type_info(&Ty::Tuple(vec![Ty::Int, Ty::Str]));
+    Ok(Owned::new(vec![answer.code() as u64, rt::str_new(&answer.text())], info))
+}
+
 /// The operations of `kachel/idle` (ADR 0118, #311). `LongerThan` is a source: its cell is opened once for each owner, call
 /// site and time, and a new time opens a source of its own. Its name is `source idle.longer_than(TIME)`.
 pub fn idle_op<H: ServiceHost>(
@@ -1516,6 +1928,104 @@ pub fn idle_op<H: ServiceHost>(
                 }
             };
             read_source(h, cell)
+        }
+    }
+}
+
+/// The value of the temperature of `kachel/nightlight`: (on, Kelvin), the Kelvin 0 while it is off (ADR 0121).
+pub fn nightlight_temperature_value(wanted: Option<i64>) -> Owned {
+    let info = rt::type_info(&Ty::Tuple(vec![Ty::Bool, Ty::Int]));
+    Owned::new(vec![wanted.is_some() as u64, wanted.unwrap_or(0) as u64], info)
+}
+
+/// The value of the problem of `kachel/nightlight`: (kind, text), the kind -1 when there is none (0 Missing, 1 Taken).
+pub fn nightlight_problem_value(problem: Option<&crate::nightlight::Problem>) -> Owned {
+    let info = rt::type_info(&Ty::Tuple(vec![Ty::Int, Ty::Str]));
+    let (tag, text) = match problem {
+        None => (-1, String::new()),
+        Some(p) => {
+            let tag = match p.kind {
+                crate::nightlight::Kind::Missing => 0,
+                crate::nightlight::Kind::Taken => 1,
+            };
+            (tag, p.text.clone())
+        }
+    };
+    Owned::new(vec![tag as u64, rt::str_new(&text)], info)
+}
+
+/// The value that a change of `kachel/nightlight` writes to its cell (ADR 0121).
+pub fn nightlight_change_value(change: &crate::nightlight::Change) -> Owned {
+    match change {
+        crate::nightlight::Change::Temperature(wanted) => nightlight_temperature_value(*wanted),
+        crate::nightlight::Change::Problem(problem) => nightlight_problem_value(problem.as_ref()),
+    }
+}
+
+/// Writes the changed values of `kachel/nightlight` to their cells (ADR 0121).
+pub fn write_nightlight<H: ServiceHost>(h: &mut H, changes: Vec<(NodeId, crate::nightlight::Change)>) {
+    for (cell, change) in changes {
+        h.state().signals.clone().write(cell, nightlight_change_value(&change));
+    }
+}
+
+/// The operations of `kachel/nightlight` (ADR 0121, #347). `Temperature` and `Problem` are sources: each cell is written when its
+/// value changes. `Set` and `Off` check the action context (E0510), then change the wanted temperature and the display.
+pub fn nightlight_op<H: ServiceHost>(
+    h: &mut H,
+    caller: Caller<'_>,
+    op: NightlightOp,
+    args: Vec<Owned>,
+    span: Span,
+) -> Result<Owned, Panic> {
+    match op {
+        NightlightOp::Temperature | NightlightOp::Problem => {
+            let cell = match open_source(h, caller, &args, span) {
+                Some(cell) => cell,
+                None => {
+                    let (cell, name) = {
+                        let mut sched = h.state().sched.borrow_mut();
+                        let (value, name) = if op == NightlightOp::Temperature {
+                            (
+                                nightlight_temperature_value(sched.nightlight.temperature()),
+                                "source nightlight.temperature()",
+                            )
+                        } else {
+                            let problem = sched.nightlight.problem();
+                            (nightlight_problem_value(problem.as_ref()), "source nightlight.problem()")
+                        };
+                        let cell = h.state().signals.clone().cell(value);
+                        if op == NightlightOp::Temperature {
+                            sched.nightlight.subscribe_temperature(cell);
+                        } else {
+                            sched.nightlight.subscribe_problem(cell);
+                        }
+                        (cell, name)
+                    };
+                    record_source(h, caller, args, span, name.to_string(), cell);
+                    cell
+                }
+            };
+            read_source(h, cell)
+        }
+        NightlightOp::Set | NightlightOp::Off => {
+            let name = if op == NightlightOp::Set { "nightlight.set" } else { "nightlight.off" };
+            if let Some(panic) = action_in_computation(caller, name, span) {
+                return Err(panic);
+            }
+            let changes = {
+                let mut sched = h.state().sched.borrow_mut();
+                if op == NightlightOp::Set {
+                    let kelvin = args[0].words()[0] as i64;
+                    let over_ms = (args[1].words()[0] as i64).max(0) as u64;
+                    sched.nightlight.set(kelvin, over_ms);
+                } else {
+                    sched.nightlight.off();
+                }
+                sched.nightlight.changes()
+            };
+            write_nightlight(h, changes);
+            Ok(words::owned_unit())
         }
     }
 }
@@ -1783,6 +2293,28 @@ pub fn proc_op<H: ServiceHost>(
     }
 }
 
+/// The operations of `std/http` (ADR 0125, #342, #343). `send_raw` is an action: the request waits in the service, and its
+/// callback runs as a handler when its answer comes (the fake's `after_ms`, or a thread of the pool), unless its owner has ended.
+pub fn http_op<H: ServiceHost>(
+    h: &mut H,
+    caller: Caller<'_>,
+    op: HttpOp,
+    args: Vec<Owned>,
+    span: Span,
+) -> Result<Owned, Panic> {
+    let HttpOp::Send = op;
+    let request = crate::http::request_of(&args);
+    // `get` is the `GET` of this action; the name of a refused call says which function it was.
+    let name = if request.method == kachel_http::Method::Get { "http.get" } else { "http.send" };
+    if let Some(panic) = action_in_computation(caller, name, span) {
+        return Err(panic);
+    }
+    let callback = args[8].clone();
+    let owner = h.state().owner;
+    h.state().sched.borrow_mut().http_send(request, callback, span, owner);
+    Ok(words::owned_unit())
+}
+
 /// The leading four arguments of a `*_raw` call on the runtime layout (`process::arg_types`), for `process::spec`.
 fn spec_args(args: &[Owned]) -> Vec<Owned> {
     args.iter().take(process::arg_types().len()).cloned().collect()
@@ -1848,11 +2380,13 @@ fn niri_source_name(op: NiriOp) -> &'static str {
         NiriOp::Workspaces => "workspaces",
         NiriOp::Windows => "windows",
         NiriOp::FocusedWindow => "focused_window",
+        NiriOp::KeyboardLayouts => "keyboard_layouts",
         NiriOp::FocusWorkspace
         | NiriOp::FocusWindow
         | NiriOp::ChangeMonitor
         | NiriOp::Spawn
-        | NiriOp::PowerOffMonitors => {
+        | NiriOp::PowerOffMonitors
+        | NiriOp::SwitchKeyboardLayout => {
             unreachable!("an action is not a source")
         }
     }

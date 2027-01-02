@@ -20,6 +20,8 @@ let sound_row_h = 24
 
 -- The panel is 300 px wide, with a padding of 12 px.
 let sound_panel_w = 300
+-- The spectrum of the output is 24 thin bars, 32 px high at most (#355).
+let sound_spectrum_h = 32
 
 -- The label of the button is at least this wide, so that "100%" and "140%" do not move the bar at each step.
 let sound_label_w = 34
@@ -296,6 +298,23 @@ component SoundDetails({d})
   }
 end
 
+--- The height of a bar of the spectrum, in px: at least 1 px, at most the height of the spectrum.
+fn spectrum_px(v: float): int
+  1 + int(math.clamp(v, 0.0, 1.0) * float(sound_spectrum_h - 1) + 0.5)
+end
+
+-- The spectrum of the output (#355): 24 bars, low to high. It reads `audio.spectrum` only while it is on the screen, which is
+-- while the panel is open: its source belongs to this component, so the stream of the spectrum ends with the panel.
+component SoundSpectrum()
+  derived levels = audio.spectrum(24, 30)
+  Row { id = "sound-spectrum", gap = 2px, height = pix(sound_spectrum_h), align = End, align_self = Stretch,
+    for i in range(0, len(levels)) key i do
+      Box { id = "sound-spectrum-{i}", width = pix(6), height = pix(spectrum_px(levels[i])), radius = 1px,
+        paint = [Fill(theme.colors.accent)] ~ theme.glide },
+    end,
+  }
+end
+
 --- The panel below the button: the default output with its slider and the list of the outputs; the same for the microphone;
 --- the programs with a slider each, when some play; and the last error. Without PipeWire it says so and nothing else.
 component SoundPanel({close})
@@ -389,6 +408,8 @@ component SoundPanel({close})
           Text { id = "sound-problem", text = sound_problem, size = 12px, color = theme.colors.urgent ~ theme.glide,
             max_width = pix(sound_panel_w - 24), min_width = 0px, shrink = 1 }
         end,
+        -- At the end, so that nothing above it moves (#355): the spectrum is read only while the panel is open.
+        SoundSpectrum {},
       end,
     },
   }

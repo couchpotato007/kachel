@@ -7,6 +7,7 @@ edition = "2021"
 # checked with `kachel-image`. Its own crate, so that its web client builds and tests alone.
 [dependencies]
 kachel-image = { path = "../kachel-image" }
+kachel-http = { path = "../kachel-http" }
 # Only the bundled web roots and rustls; the proxies, cookies and platform verifier are off. The provider is ring, given
 # to the agent in its TLS config (no process-wide install); ring is smaller in the binary than aws-lc-rs (ADR 0104).
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }

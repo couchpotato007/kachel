@@ -1,0 +1,6 @@
+{
+ "external": "ready",
+ "displays": [
+  {"name": "ddc:DP-4", "type": "ddc", "output": "DP-4", "brightness": 20, "max": 100, "silent": 1}
+ ]
+}

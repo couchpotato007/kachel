@@ -7,21 +7,28 @@ kachel/clipboard      The history of the copies of `kachel/clipboard` (ADR 0115,
 kachel/dbus           Methods of D-Bus services on the session bus and the system bus: the values of D-Bus, and the calls with their answers.
 kachel/icons          Icons by name: the file of an icon at a size, for example `find("firefox", 24, 1.0)`.
 kachel/idle           The idle source of `kachel/idle` (ADR 0118, #311): whether the user has done nothing for a time.
+kachel/keyboard       The Caps Lock light of the keyboards (ADR 0121, #354).
 kachel/lock           kachel/lock (ADR 0117, #307): the session lock of `kachel lock`.
 kachel/markup         The plain text of a body or a tooltip with markup: the known tags are removed (`br` is a line break), and the entities are decoded.
 kachel/material       Material 3 color schemes: the colors of a shell for light and for dark, made from one color or a picture.
 kachel/media          The media players of the session, as MPRIS describes them: the players that are listed, their tracks and places, and the actions that go back to them.
 kachel/network        The network of NetworkManager (ADR 0121): every adapter with its state, the link of the machine, the Wi-Fi networks around each adapter, the saved VPNs, and the details of a connected adapter.
+kachel/nightlight     The night light of `kachel/nightlight` (ADR 0121, #347): the colour temperature of the displays.
 kachel/niri           The niri compositor: outputs, monitors, workspaces, windows, and actions that focus, start programs and change monitors.
 kachel/notifications  The notification service of the shell: it owns `org.freedesktop.Notifications`, keeps the notifications on the screen and in the history, and reports closing and chosen actions.
 kachel/palette        The Tailwind v3 palette as `Color` constants (ADR 0076).
+kachel/polkit         The agent of polkit: the questions of a program that needs administrator rights, and the answers to them.
 kachel/power          The power of the computer (ADR 0121, #317): the battery of UPower, the power profiles of their service, and the actions of logind (suspend, hibernate, restart, power off).
+kachel/region         The region of the computer (ADR 0121, #353): the time zone and the network time of systemd's timedate1, and the language and the formats of its locale1.
+kachel/settings       The settings of a program (ADR 0121, point 6, #340): the file of a program's own settings, read, checked, followed and written, with the last good values kept while the file is broken.
 kachel/shell          The surfaces of a shell: bars on the outputs, anchored to an edge, backgrounds behind the windows, and windows of its own.
+kachel/system         The load of the processor and the memory (ADR 0121, #344): the whole processor and each core, and the memory and swap.
 kachel/tray           The tray of the shell: the items of running programs (StatusNotifierItems), with their icons, and the clicks and the wheel that go back to them.
 std/array             Functions on arrays: lookups, transforms, folds, sorting and sums.
 std/color             Colors made from other colors: `mix`, `opacity`, `lighter`, `darker`, and `parse` for a color written as text.
 std/fs                Small text files: read one directly, write one without leaving half a file, and the usual directories of the user.
 std/fuzzy             Fuzzy search of any list: the entries that match a query, best match first, with the matched positions (ADR 0112).
+std/http              Requests over `https` (and `http` to the home network): one request with headers and a body, within a time and a size limit, and one answer or one problem.
 std/json              Encoding and decoding of `serde` values as JSON.
 std/map               The operations of `Map[k, v]`: lookups, updates, and the keys and values in insertion order.
 std/math              Constants and functions on numbers: `pi`, `e`, the float functions, `abs`, `clamp` and the wrapping integer arithmetic.

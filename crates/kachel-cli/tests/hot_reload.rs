@@ -847,6 +847,32 @@ end
     assert!(text(&shell).contains("2s idle"), "{backend}: the watch is still idle after the reload");
 }
 
+/// A night light that is on is given back at a reload to a program that no longer uses `kachel/nightlight` (ADR 0121, #347): the
+/// user has no switch for it any more. (That a program which still uses it keeps it is in the golden `inspect/nightlight_reload`.)
+fn a_night_light_is_given_back_when_the_program_no_longer_uses_it(backend: &str) {
+    let dir = scratch("nightlight_reload", backend);
+    fs::write(dir.join("nightlight.json"), r#"{"outputs": ["eDP-1"]}"#).expect("the fake night light is written");
+    let program = r#"import "kachel/shell"
+import "kachel/nightlight"
+
+pub fn main()
+  nightlight.set(4000, 0s)
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 40px}, Bar {})
+end
+
+component Bar()
+  Text { text = "with" }
+end
+"#;
+    let shell = Shell::start_with(&dir, program, backend, &["--fake", "nightlight=nightlight.json"]);
+    let log = || shell.call("fake.log", json!({"service": "nightlight"})).to_string();
+    assert!(log().contains("4000"), "{backend}: the night light is on: {}", log());
+    assert!(!log().contains("off"), "{backend}: nothing is given back yet: {}", log());
+
+    shell.reload_after(&text_bar("without"));
+    assert!(log().contains(r#""off""#), "{backend}: the colours are given back: {}", log());
+}
+
 /// Windows of a bar (`bar_body`) and of `shell.window` (`host_body`), in the column of a component each.
 fn windows_shell(bar_body: &str, host_body: &str) -> String {
     let body = format!(
@@ -973,6 +999,27 @@ fn a_state_is_reset_when_its_type_changes(backend: &str) {
     shell.reload_after(&counter_bar("one", "state count = \"start\""));
 
     assert_eq!(shell.state("Bar/Counter", "count"), json!("start"), "the new type starts from its initializer");
+}
+
+/// A bar whose text is `show` of the value that the generic `load` decodes at the type its call gives it (ADR 0124): an
+/// edit that gives the call another type changes what is decoded.
+fn decoded_bar(call: &str) -> String {
+    bar(
+        &format!(
+            "import \"std/json\"\n\nfn load(text: string, default: a): a where serde a\n  match json.decode(text)\n    Ok(value) => value\n    Err(_) => default\n  end\nend\n\ncomponent Bar()\n  Text {{ text = show({call}) }}\nend\n"
+        ),
+        "Bar {}",
+    )
+}
+
+/// The type of a generic decode is the one its call gives it, also after an edit that changes that type (ADR 0124): the
+/// reload analyses the new call and decodes at its type.
+fn a_generic_decode_follows_the_type_of_its_call_after_an_edit(backend: &str) {
+    let dir = scratch("generic_decode", backend);
+    let shell = Shell::start(&dir, &decoded_bar("load(\"7\", 0)"), backend);
+    assert_eq!(shell.texts(), vec!["7".to_string()], "the int of the first call");
+    shell.reload_after(&decoded_bar("load(\"[1]\", [0])"));
+    assert_eq!(shell.texts(), vec!["[1]".to_string()], "the edit gives the call an array, and the decode follows");
 }
 
 /// A bar whose `Bar` has the state `pos`, of the initial value `init`, and a text that names it.
@@ -1668,6 +1715,62 @@ fn a_write_before_a_reload_is_read_after_it(backend: &str) {
     assert!(logs.to_string().contains(r#"Ok(\"one\")"#), "the second generation reads the note of the first: {logs}");
     let log = shell.call("fake.log", json!({"service": "fs"}));
     assert_eq!(log.as_array().map(Vec::len), Some(2), "both writes are in the fake log: {log}");
+}
+
+/// A program of `kachel/settings` (#340) whose record has the fields `clock` and `toast`, and `fields` more. `main` starts the
+/// settings, makes the change `change` once, and shows the values and the extra field `shown`.
+fn settings_program(fields: &str, extra: &str, change: &str, shown: &str) -> String {
+    format!(
+        r#"import "kachel/settings"
+import "kachel/shell"
+
+type Demo = {{clock: string, toast: int{fields}}}
+
+let plan = {{file = settings.file("demo"), defaults = {{clock = "24h", toast = 5{extra}}},
+  check = fn(s) Ok(()) end}}
+
+pub fn main()
+  settings.start(plan)
+  print("{{settings.change(plan, {{settings.current(plan) with {change}}})}}")
+  shell.bar({{output = "HEADLESS-1", anchor = Top, height = 30px}}, Text {{ text = shown() }})
+end
+
+fn shown(): string
+  "{{settings.current(plan).clock}} {{settings.current(plan).toast}}{shown}"
+end
+"#
+    )
+}
+
+/// The settings of `kachel/settings` are followed across a reload (ADR 0121, point 6; ADR 0053): the file of the first
+/// generation is read by the second, a change made by the first is kept in the file, and a field that the record gets by the
+/// edit has its default, while the fields the file gives stay.
+fn a_settings_file_is_followed_across_a_reload(backend: &str) {
+    let dir = scratch("settings_reload", backend);
+    fs::create_dir_all(dir.join("disk/home/user/.config/demo")).expect("the directory of the fake settings");
+    fs::write(dir.join("disk/home/user/.config/demo/settings.json"), "{\"clock\": \"12h\"}\n")
+        .expect("the settings file");
+    let shell = Shell::start_with(&dir, &settings_program("", "", "toast = 9", ""), backend, &["--fake", "fs=disk"]);
+    assert_eq!(
+        shell.texts(),
+        vec!["12h 9".to_string()],
+        "{backend}: the first generation reads the file and sets the toast"
+    );
+
+    let second =
+        settings_program(", label: string", ", label = \"\"", "label = \"x\"", " {settings.current(plan).label}");
+    shell.reload_after(&second);
+    assert_eq!(shell.status()["generation"], 2, "the reload ran");
+    assert_eq!(
+        shell.texts(),
+        vec!["12h 9 x".to_string()],
+        "{backend}: the second generation reads the file the first one wrote, and its change of the new field is in use"
+    );
+
+    let log = shell.call("fake.log", json!({"service": "fs"}));
+    assert_eq!(log.as_array().map(Vec::len), Some(2), "{backend}: the two changes are in the fake log: {log}");
+    let last = log[1]["WriteFile"]["text"].as_str().unwrap_or_default();
+    assert!(last.contains("\"label\": \"x\"") && last.contains("\"toast\": 9"), "{backend}: the file has both: {last}");
 }
 
 /// A program whose `main` writes `label/label.kl` to `two` before it opens its bar. The program is compiled from the
@@ -2517,10 +2620,10 @@ component Bar()
   }
 end
 
-fn answer(r: Result[(), string]): string
+fn answer(r: Result[(), brightness.Problem]): string
   match r
     Ok(_) => "ok"
-    Err(reason) => reason
+    Err(reason) => reason.text
   end
 end
 
@@ -2566,6 +2669,42 @@ fn scripted_brightness_and_a_set_go_on_across_a_reload(backend: &str) {
         json!([{"Brightness": {"name": "intel_backlight", "level": 450}}]),
         "{backend}: the set is in the fake log: {log}"
     );
+}
+
+/// The light of `kachel/keyboard` goes on across a reload (ADR 0121, ADR 0053): the light that is shown is kept by the new
+/// generation, and a step of the fake that waited at the reload arrives in it.
+const KEYBOARD_FAKE: &str = r#"{"caps_lock": false, "events": [{"after_ms": 3000, "caps_lock": true}]}"#;
+
+/// A bar that shows the light of Caps Lock as `caps on`, `caps off` or `caps none`.
+const KEYBOARD_BAR: &str = r#"import "kachel/shell"
+import "kachel/keyboard"
+
+fn show(light: Option[bool]): string
+  match light
+    Some(true) => "on"
+    Some(false) => "off"
+    None => "none"
+  end
+end
+
+pub fn main()
+  shell.bar({output = "HEADLESS-1", anchor = Top, height = 60px}, Column { Text { text = "caps {show(keyboard.caps_lock())}" } })
+end
+"#;
+
+/// The step of the fake that waits at the reload arrives in the new generation, and the light it sets is shown (#354).
+fn caps_lock_and_its_waiting_step_go_on_across_a_reload(backend: &str) {
+    let dir = scratch("keyboard_across", backend);
+    fs::write(dir.join("keyboard.json"), KEYBOARD_FAKE).expect("the fake keyboard file is written");
+    let shell = Shell::start_with(&dir, KEYBOARD_BAR, backend, &["--fake", "keyboard=keyboard.json"]);
+    assert_eq!(shell.texts(), vec!["caps off".to_string()], "the light starts off");
+
+    shell.reload_after(&format!("{KEYBOARD_BAR}-- an edit\n"));
+    assert_eq!(shell.status()["generation"], 2, "the reload ran");
+    assert_eq!(shell.texts(), vec!["caps off".to_string()], "{backend}: the new generation keeps the light");
+
+    shell.call("clock.advance", json!({"by": 3500}));
+    shell.wait_for(|| shell.texts() == vec!["caps on".to_string()], "the step that waited at the reload arrived");
 }
 
 /// The fake clipboard of the test (ADR 0115, #292): two copies at the start, `first` (id 0) and `second` (id 1), and a copy of
@@ -3010,6 +3149,7 @@ fn a_reload_drops_the_callback_of_an_open_join(backend: &str) {
 }
 
 on_both_backends!(
+    a_settings_file_is_followed_across_a_reload,
     a_reload_drops_the_callback_of_an_open_join,
     a_reload_keeps_the_network_package_working,
     a_reload_keeps_the_bluetooth_package_working,
@@ -3037,10 +3177,12 @@ on_both_backends!(
     an_autofocus_field_takes_the_first_key_and_keeps_its_cursor_across_a_reload,
     a_clipboard_is_kept_across_a_reload,
     an_idle_watch_is_kept_across_a_reload,
+    a_night_light_is_given_back_when_the_program_no_longer_uses_it,
     a_window_keeps_its_surface_its_size_and_its_state_across_a_reload,
     a_state_survives_an_edit_elsewhere,
     a_component_below_a_component_body_if_keeps_its_state_across_an_edit,
     a_state_is_reset_when_its_type_changes,
+    a_generic_decode_follows_the_type_of_its_call_after_an_edit,
     a_vector_state_survives_an_edit_elsewhere,
     a_vector_state_is_reset_when_its_type_changes,
     a_regex_in_state_survives_a_reload,
@@ -3057,6 +3199,7 @@ on_both_backends!(
     a_port_chosen_by_a_click_goes_on_across_a_reload,
     the_sets_of_a_bar_go_on_across_a_reload,
     scripted_brightness_and_a_set_go_on_across_a_reload,
+    caps_lock_and_its_waiting_step_go_on_across_a_reload,
     a_clipboard_history_and_its_ids_go_on_across_a_reload,
     a_write_before_a_reload_is_read_after_it,
     a_save_between_the_compile_and_the_watch_is_reloaded,

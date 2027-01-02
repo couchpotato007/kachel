@@ -1,13 +1,15 @@
-import "kachel/shell"
+import "kachel/settings" as ks
 import "std/array"
-import "std/fs"
 import "std/json"
 import "std/option"
 import "std/str"
 
--- The settings of the sample bar (#306): a JSON file in the configuration directory of the user. The file holds only what the
--- user changed; a missing entry has its default. The pure rules are here, and their tests run in the golden case
--- `test/bar_settings`.
+-- The settings of the sample bar (#306): a JSON file in the configuration directory of the user, `kachel-bar/settings.json`.
+-- The package `kachel/settings` (ADR 0121, point 6) reads, checks, follows and writes the file, and keeps the last good values;
+-- this module says what the settings are, how they are checked, and the views and setters the bar uses. The file keeps the
+-- names and the flat fields of the sample bar's own file (a file of an earlier version still works). The pure rules are here,
+-- and their tests run in the golden case `test/bar_settings`; the file is run by `run/bar_settings` and the `inspect/bar_settings*`
+-- cases.
 
 --- A stage of idleness (ADR 0118): whether it is on, and the minutes without input after which it happens (1 to 240).
 pub type Stage = {on: bool, minutes: int}
@@ -23,150 +25,148 @@ pub enum Which
 end
 
 --- The settings in use: the clock format, the edge of the bar, the time of a toast, the two battery levels in per cent, the six
---- stages of idleness, and whether the session is locked before a suspend (#313, ADR 0118).
+--- stages of idleness (each a switch and its minutes, as two fields of the file), whether the session is locked before a suspend
+--- (#313, ADR 0118), the closing of the lid and the power key (#319), whether the calendar shows the weather of the demo
+--- (`examples/bar/weather.kl`, #342), and the address of a lamp (`examples/bar/lamp.kl`, #343; "" is none). The weather is set in the
+--- file only, not in the preferences. The field names are the names of the file.
 pub type Settings = {clock: string, bar: string, toast_seconds: int, battery_low: int, battery_very_low: int,
-  battery_lock: Stage, battery_screens: Stage, battery_suspend: Stage, mains_lock: Stage, mains_screens: Stage,
-  mains_suspend: Stage, lock_before_suspend: bool, lid: string, power_key: string}
+  battery_lock: bool, battery_lock_minutes: int, battery_screens_off: bool, battery_screens_off_minutes: int,
+  battery_suspend: bool, battery_suspend_minutes: int, mains_lock: bool, mains_lock_minutes: int,
+  mains_screens_off: bool, mains_screens_off_minutes: int, mains_suspend: bool, mains_suspend_minutes: int,
+  lock_before_suspend: bool, lid: string, power_key: string, weather: bool, lamp: string}
 
 --- The defaults: a 24 hour clock, the bar at the top, toasts for 5 s, the low battery at 20 % and the very low one at 10 %.
 --- The stages are all off; on battery the lock comes after 5 min, the screens after 6 and the suspend after 15; on mains
 --- after 10, 15 and 30 min.
 pub fn defaults(): Settings
   { clock = "24h", bar = "top", toast_seconds = 5, battery_low = 20, battery_very_low = 10,
-    battery_lock = {on = false, minutes = 5}, battery_screens = {on = false, minutes = 6},
-    battery_suspend = {on = false, minutes = 15}, mains_lock = {on = false, minutes = 10},
-    mains_screens = {on = false, minutes = 15}, mains_suspend = {on = false, minutes = 30},
-    lock_before_suspend = false, lid = "system", power_key = "system" }
+    battery_lock = false, battery_lock_minutes = 5, battery_screens_off = false, battery_screens_off_minutes = 6,
+    battery_suspend = false, battery_suspend_minutes = 15, mains_lock = false, mains_lock_minutes = 10,
+    mains_screens_off = false, mains_screens_off_minutes = 15, mains_suspend = false, mains_suspend_minutes = 30,
+    lock_before_suspend = false, lid = "system", power_key = "system", weather = false, lamp = "" }
 end
 
--- The fields of the file, each optional: a field that is missing or null has its default.
-type Raw = {clock: Option[string], bar: Option[string], toast_seconds: Option[int], battery_low: Option[int],
-  battery_very_low: Option[int], battery_lock: Option[bool], battery_lock_minutes: Option[int],
-  battery_screens_off: Option[bool], battery_screens_off_minutes: Option[int], battery_suspend: Option[bool],
-  battery_suspend_minutes: Option[int], mains_lock: Option[bool], mains_lock_minutes: Option[int],
-  mains_screens_off: Option[bool], mains_screens_off_minutes: Option[int], mains_suspend: Option[bool],
-  mains_suspend_minutes: Option[int], lock_before_suspend: Option[bool], lid: Option[string], power_key: Option[string]}
-
--- The text of the file: a JSON object with one field per line, indented by two spaces, in the order of the fields. A field
--- that has its default is left out, so the file holds only what the user changed.
-pub fn text_of(s: Settings): string
-  let d = defaults()
-  let base = [
-    field_line("clock", s.clock != d.clock, json_string(s.clock)),
-    field_line("bar", s.bar != d.bar, json_string(s.bar)),
-    field_line("toast_seconds", s.toast_seconds != d.toast_seconds, "{s.toast_seconds}"),
-    field_line("battery_low", s.battery_low != d.battery_low, "{s.battery_low}"),
-    field_line("battery_very_low", s.battery_very_low != d.battery_very_low, "{s.battery_very_low}"),
-  ]
-  let stages = [
-    stage_lines("battery_lock", s.battery_lock, d.battery_lock),
-    stage_lines("battery_screens_off", s.battery_screens, d.battery_screens),
-    stage_lines("battery_suspend", s.battery_suspend, d.battery_suspend),
-    stage_lines("mains_lock", s.mains_lock, d.mains_lock),
-    stage_lines("mains_screens_off", s.mains_screens, d.mains_screens),
-    stage_lines("mains_suspend", s.mains_suspend, d.mains_suspend),
-    [field_line("lock_before_suspend", s.lock_before_suspend != d.lock_before_suspend, bool_text(s.lock_before_suspend))],
-    [field_line("lid", s.lid != d.lid, json_string(s.lid)), field_line("power_key", s.power_key != d.power_key, json_string(s.power_key))],
-  ]
-  let all = array.fold(stages, base, fn(acc, l) array.concat(acc, l) end)
-  let lines = array.filter(all, fn(line) line != "" end)
-  if len(lines) == 0 then "\{}\n" else "\{\n{joined(lines)}\n}\n" end
-end
-
-fn joined(lines: [string]): string
-  array.fold(lines, "", fn(acc, line) if acc == "" then line else "{acc},\n{line}" end end)
-end
-
-fn field_line(name: string, changed: bool, value: string): string
-  if changed then "  \"{name}\": {value}" else "" end
-end
-
-fn json_string(text: string): string
-  "\"{text}\""
-end
-
--- The two lines of a stage in the file: `NAME` for its switch and `NAME_minutes` for its time.
-fn stage_lines(name: string, s: Stage, d: Stage): [string]
-  [field_line(name, s.on != d.on, bool_text(s.on)), field_line("{name}_minutes", s.minutes != d.minutes, "{s.minutes}")]
-end
-
-fn bool_text(b: bool): string
-  if b then "true" else "false" end
-end
-
---- The settings of the text of the file, with the defaults for what is missing. An error names the first field that is
---- wrong, what is allowed, or the place of a JSON error. An unknown field is ignored.
-pub fn read_settings(text: string): Result[Settings, string]
-  let raw: Result[Raw, string] = json.decode(text)
-  match raw
-    Err(why) => Err(why)
-    Ok(r) => checked(r)
-  end
-end
-
-fn checked(r: Raw): Result[Settings, string]
-  let d = defaults()
-  let clock = option.unwrap_or(r.clock, d.clock)
-  let bar = option.unwrap_or(r.bar, d.bar)
-  let toast = option.unwrap_or(r.toast_seconds, d.toast_seconds)
-  let low = option.unwrap_or(r.battery_low, d.battery_low)
-  let very = option.unwrap_or(r.battery_very_low, d.battery_very_low)
-  let lid = option.unwrap_or(r.lid, d.lid)
-  let power_key = option.unwrap_or(r.power_key, d.power_key)
+--- The check of the values: the reason of the first rule that they break, which names the field; Ok when all hold. The package
+--- asks it of every value that is read from the file and every value that is written.
+pub fn check(s: Settings): Result[(), string]
   let stage_bad = first_error([
-    minutes_error("battery_lock", r.battery_lock_minutes),
-    minutes_error("battery_screens_off", r.battery_screens_off_minutes),
-    minutes_error("battery_suspend", r.battery_suspend_minutes),
-    minutes_error("mains_lock", r.mains_lock_minutes),
-    minutes_error("mains_screens_off", r.mains_screens_off_minutes),
-    minutes_error("mains_suspend", r.mains_suspend_minutes),
+    minutes_error("battery_lock", s.battery_lock_minutes),
+    minutes_error("battery_screens_off", s.battery_screens_off_minutes),
+    minutes_error("battery_suspend", s.battery_suspend_minutes),
+    minutes_error("mains_lock", s.mains_lock_minutes),
+    minutes_error("mains_screens_off", s.mains_screens_off_minutes),
+    minutes_error("mains_suspend", s.mains_suspend_minutes),
   ])
-  if clock != "24h" and clock != "12h" then
-    Err("clock must be \"24h\" or \"12h\", not \"{clock}\"")
-  elseif bar != "top" and bar != "bottom" then
-    Err("bar must be \"top\" or \"bottom\", not \"{bar}\"")
-  elseif toast < 1 or toast > 60 then
-    Err("toast_seconds must be from 1 to 60, not {toast}")
-  elseif low < 2 or low > 95 then
-    Err("battery_low must be from 2 to 95, not {low}")
-  elseif very < 1 or very > 94 then
-    Err("battery_very_low must be from 1 to 94, not {very}")
-  elseif very >= low then
-    Err("battery_very_low must be below battery_low, which is {low} here")
-  elseif not is_switch_word(lid) then
-    Err("lid must be \"system\", \"nothing\", \"lock\" or \"suspend\", not \"{lid}\"")
-  elseif not is_switch_word(power_key) then
-    Err("power_key must be \"system\", \"nothing\", \"lock\" or \"suspend\", not \"{power_key}\"")
+  if s.clock != "24h" and s.clock != "12h" then
+    Err("clock must be \"24h\" or \"12h\", not \"{s.clock}\"")
+  elseif s.bar != "top" and s.bar != "bottom" then
+    Err("bar must be \"top\" or \"bottom\", not \"{s.bar}\"")
+  elseif s.toast_seconds < 1 or s.toast_seconds > 60 then
+    Err("toast_seconds must be from 1 to 60, not {s.toast_seconds}")
+  elseif s.battery_low < 2 or s.battery_low > 95 then
+    Err("battery_low must be from 2 to 95, not {s.battery_low}")
+  elseif s.battery_very_low < 1 or s.battery_very_low > 94 then
+    Err("battery_very_low must be from 1 to 94, not {s.battery_very_low}")
+  elseif s.battery_very_low >= s.battery_low then
+    Err("battery_very_low must be below battery_low, which is {s.battery_low} here")
+  elseif not is_switch_word(s.lid) then
+    Err("lid must be \"system\", \"nothing\", \"lock\" or \"suspend\", not \"{s.lid}\"")
+  elseif not is_switch_word(s.power_key) then
+    Err("power_key must be \"system\", \"nothing\", \"lock\" or \"suspend\", not \"{s.power_key}\"")
   elseif stage_bad != "" then
     Err(stage_bad)
   else
-    Ok({clock = clock, bar = bar, toast_seconds = toast, battery_low = low, battery_very_low = very,
-      battery_lock = stage_of(r.battery_lock, r.battery_lock_minutes, d.battery_lock),
-      battery_screens = stage_of(r.battery_screens_off, r.battery_screens_off_minutes, d.battery_screens),
-      battery_suspend = stage_of(r.battery_suspend, r.battery_suspend_minutes, d.battery_suspend),
-      mains_lock = stage_of(r.mains_lock, r.mains_lock_minutes, d.mains_lock),
-      mains_screens = stage_of(r.mains_screens_off, r.mains_screens_off_minutes, d.mains_screens),
-      mains_suspend = stage_of(r.mains_suspend, r.mains_suspend_minutes, d.mains_suspend),
-      lock_before_suspend = option.unwrap_or(r.lock_before_suspend, d.lock_before_suspend), lid = lid, power_key = power_key})
+    Ok(())
   end
 end
 
--- A stage as the file gives it: each part that is missing has its default.
-fn stage_of(on: Option[bool], minutes: Option[int], d: Stage): Stage
-  { on = option.unwrap_or(on, d.on), minutes = option.unwrap_or(minutes, d.minutes) }
-end
-
--- The message of a stage time out of range, or "" when it is fine or missing. `name` is the field without `_minutes`.
-fn minutes_error(name: string, minutes: Option[int]): string
-  match minutes
-    Some(n) => if n < 1 or n > 240 then "{name}_minutes must be from 1 to 240, not {n}" else "" end
-    None => ""
-  end
+-- The message of a stage time out of range, or "" when it is fine. `name` is the field without `_minutes`.
+fn minutes_error(name: string, minutes: int): string
+  if minutes < 1 or minutes > 240 then "{name}_minutes must be from 1 to 240, not {minutes}" else "" end
 end
 
 -- The first message that is not "", or "" when there is none.
 fn first_error(errors: [string]): string
   array.fold(errors, "", fn(acc, e) if acc == "" then e else acc end end)
+end
+
+--- The plan of the file: `kachel-bar/settings.json`, the defaults, and the check. The package keeps the values in use.
+let plan = {file = ks.file("kachel-bar"), defaults = defaults(), check = fn(s) check(s) end}
+
+--- The file of the settings, as the package names it; the sample bar's own path, for the golden cases that read it.
+pub let file = ks.file("kachel-bar")
+
+--- The values in use: the last good ones, and the defaults while the file is missing. Every binding reads this one value.
+pub derived in_use: Settings = ks.current(plan)
+
+--- The settings in use: the last good ones, the defaults while the file is missing.
+pub fn current(): Settings
+  in_use
+end
+
+--- Why the file is not used, or None when it is good or missing.
+pub fn problem(): Option[string]
+  ks.broken(plan)
+end
+
+--- Why the last write failed, or "" when it did not.
+pub fn write_problem(): string
+  option.unwrap_or(ks.write_problem(plan), "")
+end
+
+--- Reads the file and follows it from now on, without telling anyone. The program reads the settings before the services that
+--- need them start; `follow` tells of a broken file once the notifications are there (#306).
+pub fn read()
+  ks.start(plan)
+end
+
+--- Tells `notify` the reason once when the file is, or goes from good to broken; a further broken edit does not tell again.
+pub fn follow(notify: fn(string) -> ())
+  ks.on_broken(plan, notify)
+end
+
+--- Starts the settings: `read` and `follow` at once. `notify` gets the reason when the file goes from good to broken.
+pub fn start(notify: fn(string) -> ())
+  read()
+  follow(notify)
+end
+
+--- Replaces a broken file by the last good values, which are written now.
+pub fn replace_broken()
+  ks.replace_broken(plan)
+end
+
+-- What a setter does: the package checks the new values, keeps them in use, and writes them. A broken file refuses the change
+-- (the package's `change` gives the reason), and the values stay.
+fn apply(next: Settings)
+  match ks.change(plan, next)
+    Ok(_) => ()
+    Err(_) => ()
+  end
+end
+
+--- The stage of a setting, in the settings given.
+pub fn stage_in(s: Settings, w: Which): Stage
+  match w
+    BatteryLock => {on = s.battery_lock, minutes = s.battery_lock_minutes}
+    BatteryScreens => {on = s.battery_screens_off, minutes = s.battery_screens_off_minutes}
+    BatterySuspend => {on = s.battery_suspend, minutes = s.battery_suspend_minutes}
+    MainsLock => {on = s.mains_lock, minutes = s.mains_lock_minutes}
+    MainsScreens => {on = s.mains_screens_off, minutes = s.mains_screens_off_minutes}
+    MainsSuspend => {on = s.mains_suspend, minutes = s.mains_suspend_minutes}
+  end
+end
+
+-- The settings with a stage set, in the settings given.
+fn with_stage(s: Settings, w: Which, st: Stage): Settings
+  match w
+    BatteryLock => {s with battery_lock = st.on, battery_lock_minutes = st.minutes}
+    BatteryScreens => {s with battery_screens_off = st.on, battery_screens_off_minutes = st.minutes}
+    BatterySuspend => {s with battery_suspend = st.on, battery_suspend_minutes = st.minutes}
+    MainsLock => {s with mains_lock = st.on, mains_lock_minutes = st.minutes}
+    MainsScreens => {s with mains_screens_off = st.on, mains_screens_off_minutes = st.minutes}
+    MainsSuspend => {s with mains_suspend = st.on, mains_suspend_minutes = st.minutes}
+  end
 end
 
 --- The format of the clock: 24 hours or 12 hours with AM and PM; with seconds while the pointer is on it.
@@ -200,27 +200,9 @@ fn min_int(a: int, b: int): int
   if a < b then a else b end
 end
 
---- The stage of a setting, in the settings given.
-pub fn stage_in(s: Settings, w: Which): Stage
-  match w
-    BatteryLock => s.battery_lock
-    BatteryScreens => s.battery_screens
-    BatterySuspend => s.battery_suspend
-    MainsLock => s.mains_lock
-    MainsScreens => s.mains_screens
-    MainsSuspend => s.mains_suspend
-  end
-end
-
-fn with_stage(s: Settings, w: Which, st: Stage): Settings
-  match w
-    BatteryLock => {s with battery_lock = st}
-    BatteryScreens => {s with battery_screens = st}
-    BatterySuspend => {s with battery_suspend = st}
-    MainsLock => {s with mains_lock = st}
-    MainsScreens => {s with mains_screens = st}
-    MainsSuspend => {s with mains_suspend = st}
-  end
+--- The stage of a setting, as it is in use.
+pub fn stage(w: Which): Stage
+  stage_in(current(), w)
 end
 
 --- The next time of a stage when the user steps it up or down: one minute up to 10, then 5 up to 60, then 15 up to 240. A
@@ -244,171 +226,39 @@ fn down_minutes(m: int): int
   else (m - 1) / 15 * 15 end
 end
 
---- The file of the settings: `kachel-bar/settings.json` in the configuration directory of the user.
-pub let file = "{fs.config_dir()}/kachel-bar/settings.json"
-
--- The values in use are the last good ones. `trouble` is why the file is not used (None when it is good or missing);
--- `told` is whether the program was told of it, so that it hears once when the file goes from good to broken (also across a
--- hot reload; the function itself is in no state, since a state that holds one makes every reload slow). `writing` counts the writes under way: the watch is ignored
--- meanwhile, so that our own write does not read back as an edit by hand.
-state now: Settings = defaults()
-state trouble: Option[string] = None
-state write_trouble: string = ""
-state writing: int = 0
-state told: bool = false
-
---- The settings in use: the last good ones, the defaults while the file is missing.
-pub fn current(): Settings
-  now
-end
-
---- Why the file is not used, or None when it is good or missing.
-pub fn problem(): Option[string]
-  trouble
-end
-
---- Why the last write failed, or "" when it did not.
-pub fn write_problem(): string
-  write_trouble
-end
-
--- `fs.read` puts "cannot read PATH: " before the reason. A file that is not there has the reason "there is no such file"
--- (`reason` in `crates/kachel-ir/src/fs.rs`); a file that cannot be read for any other reason is a problem like a broken one.
-fn is_missing(why: string): bool
-  why == "cannot read {file}: there is no such file"
-end
-
--- The only place that follows the file: its text, or its missing or unreadable state.
-fn take(r: Result[string, string])
-  match r
-    Ok(text) => taken(text)
-    Err(why) => if is_missing(why) then missing() else trouble = Some(why) end
-  end
-end
-
-fn missing()
-  now = defaults()
-  trouble = None
-end
-
-fn taken(text: string)
-  match read_settings(text)
-    Ok(s) => do
-      now = s
-      trouble = None
-    end
-    Err(why) => do
-      trouble = Some(why)
-    end
-  end
-end
-
--- Tells the program when the file goes from good to broken; a further broken edit does not tell it again.
-fn tell(why: Option[string], notify: fn(string) -> ())
-  match why
-    Some(reason) => if not told then
-      told = true
-      notify(reason)
-    end
-    None => do
-      told = false
-    end
-  end
-end
-
--- The answer of a write: the writes under way go down, and the file is read once the last one is done.
-fn answered(r: Result[(), string])
-  writing = max_int(writing - 1, 0)
-  match r
-    Ok(_) => if writing == 0 then take(fs.read(file)) end
-    Err(why) => do
-      write_trouble = why
-    end
-  end
-end
-
--- What a setter does: nothing while the file is broken; else the new values are kept and written.
-fn change(next: Settings)
-  match trouble
-    Some(_) => ()
-    None => do
-      now = next
-      write_trouble = ""
-      writing = writing + 1
-      fs.write(file, text_of(next), fn(r) answered(r) end)
-    end
-  end
-end
-
---- Reads the file and follows it from now on, without telling anyone. The program reads the settings before the services that
---- need them start; `follow` tells of a broken file once the notifications are there (#306).
-pub fn read()
-  writing = 0
-  take(fs.read(file))
-  shell.on_change(fn() fs.watch(file) end, fn(r) if writing == 0 then take(r) end end)
-end
-
---- Tells `notify` the reason once when the file is, or goes from good to broken; a further broken edit does not tell again.
-pub fn follow(notify: fn(string) -> ())
-  tell(trouble, notify)
-  shell.on_change(problem, fn(why) tell(why, notify) end)
-end
-
---- Starts the settings: `read` and `follow` at once. `notify` gets the reason when the file goes from good to broken.
-pub fn start(notify: fn(string) -> ())
-  read()
-  follow(notify)
-end
-
---- Replaces a broken file by the last good values, which are written now.
-pub fn replace_broken()
-  match trouble
-    Some(_) => do
-      trouble = None
-      change(now)
-    end
-    None => ()
-  end
-end
-
---- The stage of a setting, as it is in use.
-pub fn stage(w: Which): Stage
-  stage_in(now, w)
-end
-
 --- Switches a stage on or off.
 pub fn set_stage_on(w: Which, on: bool)
-  change(with_stage(now, w, {stage_in(now, w) with on = on}))
+  apply(with_stage(current(), w, {stage_in(current(), w) with on = on}))
 end
 
 --- Sets the minutes of a stage, from 1 to 240.
 pub fn set_stage_minutes(w: Which, n: int)
-  change(with_stage(now, w, {stage_in(now, w) with minutes = clamp(n, 1, 240)}))
+  apply(with_stage(current(), w, {stage_in(current(), w) with minutes = clamp(n, 1, 240)}))
 end
 
 --- Sets the clock to "24h" or "12h"; another word does nothing.
 pub fn set_clock(v: string)
-  if v == "24h" or v == "12h" then change({now with clock = v}) end
+  if v == "24h" or v == "12h" then apply({current() with clock = v}) end
 end
 
 --- Sets the edge of the bar to "top" or "bottom"; another word does nothing.
 pub fn set_bar(v: string)
-  if v == "top" or v == "bottom" then change({now with bar = v}) end
+  if v == "top" or v == "bottom" then apply({current() with bar = v}) end
 end
 
 --- Sets whether the session is locked before a suspend (`kachel` holds the delay of logind while it is on).
 pub fn set_lock_before_suspend(on: bool)
-  change({now with lock_before_suspend = on})
+  apply({current() with lock_before_suspend = on})
 end
 
 --- What closing the lid does, and what the power key does: "system" (logind's rule, which the bar gives back), "nothing", "lock"
 --- or "suspend" (the bar takes the switch of logind for it). Another word does nothing.
 pub fn set_lid(v: string)
-  if is_switch_word(v) then change({now with lid = v}) end
+  if is_switch_word(v) then apply({current() with lid = v}) end
 end
 
 pub fn set_power_key(v: string)
-  if is_switch_word(v) then change({now with power_key = v}) end
+  if is_switch_word(v) then apply({current() with power_key = v}) end
 end
 
 --- Whether a word is one of the four that the lid and the power key take.
@@ -418,60 +268,49 @@ end
 
 --- Sets the time of a toast in seconds, from 1 to 60.
 pub fn set_toast_seconds(n: int)
-  change({now with toast_seconds = clamp(n, 1, 60)})
+  apply({current() with toast_seconds = clamp(n, 1, 60)})
 end
 
 --- Sets the low battery level in per cent, from 2 to 95 and above the very low one.
 pub fn set_battery_low(n: int)
-  change({now with battery_low = low_level(n, now.battery_very_low)})
+  apply({current() with battery_low = low_level(n, current().battery_very_low)})
 end
 
 --- Sets the very low battery level in per cent, from 1 to 94 and below the low one.
 pub fn set_battery_very_low(n: int)
-  change({now with battery_very_low = very_low_level(n, now.battery_low)})
+  apply({current() with battery_very_low = very_low_level(n, current().battery_low)})
 end
 
-test "an empty object is the defaults"
-  assert(read_settings("\{}") == Ok(defaults()))
-end
-
-test "a partial file keeps the other defaults"
-  assert(read_settings("\{\"clock\": \"12h\", \"toast_seconds\": 9}") == Ok({defaults() with clock = "12h", toast_seconds = 9}))
-end
-
-test "an unknown field is ignored"
-  assert(read_settings("\{\"theme\": 3}") == Ok(defaults()))
+test "the defaults pass the check"
+  assert(check(defaults()) == Ok(()))
 end
 
 test "a value out of range names its field"
-  assert(str.contains(read_error("\{\"toast_seconds\": 61}"), "toast_seconds"))
-  assert(str.contains(read_error("\{\"battery_low\": 96}"), "battery_low"))
+  assert(str.contains(check_error({defaults() with toast_seconds = 61}), "toast_seconds"))
+  assert(str.contains(check_error({defaults() with battery_low = 96}), "battery_low"))
 end
 
 test "a word that is not allowed names its field and the words"
-  let why = read_error("\{\"bar\": \"left\"}")
+  let why = check_error({defaults() with bar = "left"})
   assert(str.contains(why, "bar must be"))
   assert(str.contains(why, "left"))
 end
 
 test "very low must be below low, after the defaults too"
-  assert(str.contains(read_error("\{\"battery_low\": 10}"), "below battery_low"))
-  assert(str.contains(read_error("\{\"battery_very_low\": 25}"), "below battery_low"))
+  assert(str.contains(check_error({defaults() with battery_low = 10}), "below battery_low"))
+  assert(str.contains(check_error({defaults() with battery_very_low = 25}), "below battery_low"))
 end
 
-test "a JSON error gives its place"
-  assert(str.contains(read_error("\{"), "column"))
-end
-
-test "the text of the defaults is an empty object, and a change is one line"
-  assert(text_of(defaults()) == "\{}\n")
-  assert(text_of({defaults() with clock = "12h"}) == "\{\n  \"clock\": \"12h\"\n}\n")
-end
-
-test "the text lists the changed fields in order, one per line"
-  let s = {defaults() with bar = "bottom", battery_low = 30, battery_very_low = 5}
-  assert(text_of(s) == "\{\n  \"bar\": \"bottom\",\n  \"battery_low\": 30,\n  \"battery_very_low\": 5\n}\n")
-  assert(read_settings(text_of(s)) == Ok(s))
+test "a file with every field as the old bar wrote it gives the same values"
+  let text = "\{\"clock\": \"12h\", \"bar\": \"bottom\", \"toast_seconds\": 9, \"battery_low\": 30, \"battery_very_low\": 5, \"battery_lock\": true, \"battery_lock_minutes\": 3, \"battery_screens_off\": true, \"battery_screens_off_minutes\": 4, \"battery_suspend\": true, \"battery_suspend_minutes\": 20, \"mains_lock\": true, \"mains_lock_minutes\": 11, \"mains_screens_off\": true, \"mains_screens_off_minutes\": 12, \"mains_suspend\": true, \"mains_suspend_minutes\": 31, \"lock_before_suspend\": true, \"lid\": \"lock\", \"power_key\": \"suspend\", \"weather\": true, \"lamp\": \"http://192.168.1.20\"}"
+  let all = {clock = "12h", bar = "bottom", toast_seconds = 9, battery_low = 30, battery_very_low = 5, battery_lock = true,
+    battery_lock_minutes = 3, battery_screens_off = true, battery_screens_off_minutes = 4, battery_suspend = true,
+    battery_suspend_minutes = 20, mains_lock = true, mains_lock_minutes = 11, mains_screens_off = true,
+    mains_screens_off_minutes = 12, mains_suspend = true, mains_suspend_minutes = 31, lock_before_suspend = true,
+    lid = "lock", power_key = "suspend", weather = true, lamp = "http://192.168.1.20"}
+  let decoded: Result[Settings, string] = json.decode(text)
+  assert(decoded == Ok(all))
+  assert(check(all) == Ok(()))
 end
 
 test "the clock formats: 24 h and 12 h, with seconds while hovering"
@@ -492,31 +331,25 @@ test "a very low level stays from 1 to 94 and below the low one"
   assert(very_low_level(99, 20) == 19)
 end
 
-fn read_error(text: string): string
-  match read_settings(text)
+fn check_error(s: Settings): string
+  match check(s)
     Err(why) => why
     Ok(_) => ""
   end
 end
 
 test "the stages are off by default, with the times of the order"
-  assert(defaults().battery_lock == {on = false, minutes = 5})
-  assert(defaults().battery_screens == {on = false, minutes = 6})
-  assert(defaults().battery_suspend == {on = false, minutes = 15})
-  assert(defaults().mains_lock == {on = false, minutes = 10})
-  assert(defaults().mains_screens == {on = false, minutes = 15})
-  assert(defaults().mains_suspend == {on = false, minutes = 30})
-end
-
-test "a changed stage is written as its changed fields only, and read back"
-  let s = {defaults() with mains_screens = {on = true, minutes = 3}}
-  assert(text_of(s) == "\{\n  \"mains_screens_off\": true,\n  \"mains_screens_off_minutes\": 3\n}\n")
-  assert(read_settings(text_of(s)) == Ok(s))
+  assert(stage_in(defaults(), BatteryLock) == {on = false, minutes = 5})
+  assert(stage_in(defaults(), BatteryScreens) == {on = false, minutes = 6})
+  assert(stage_in(defaults(), BatterySuspend) == {on = false, minutes = 15})
+  assert(stage_in(defaults(), MainsLock) == {on = false, minutes = 10})
+  assert(stage_in(defaults(), MainsScreens) == {on = false, minutes = 15})
+  assert(stage_in(defaults(), MainsSuspend) == {on = false, minutes = 30})
 end
 
 test "a stage time of 0 or 241 names its field and the range"
-  assert(read_error("\{\"battery_lock_minutes\": 0}") == "battery_lock_minutes must be from 1 to 240, not 0")
-  assert(str.contains(read_error("\{\"mains_suspend_minutes\": 241}"), "mains_suspend_minutes must be from 1 to 240"))
+  assert(check_error({defaults() with battery_lock_minutes = 0}) == "battery_lock_minutes must be from 1 to 240, not 0")
+  assert(str.contains(check_error({defaults() with mains_suspend_minutes = 241}), "mains_suspend_minutes must be from 1 to 240"))
 end
 
 test "the steps of a time: one minute up to 10, then 5 up to 60, then 15 up to 240"
@@ -539,16 +372,15 @@ test "lock before suspend is off by default"
   assert(defaults().lock_before_suspend == false)
 end
 
-test "lock before suspend is written only when it is on, and read back"
-  let s = {defaults() with lock_before_suspend = true}
-  assert(text_of(s) == "\{\n  \"lock_before_suspend\": true\n}\n")
-  assert(read_settings(text_of(s)) == Ok(s))
-  assert(read_settings("\{\"lock_before_suspend\": true}") == Ok(s))
+test "the lamp has no address by default, and the weather is off"
+  assert(defaults().lamp == "")
+  assert(defaults().weather == false)
+  assert(check({defaults() with lamp = "http://192.168.1.20", weather = true}) == Ok(()))
 end
 
 test "a stage is set by its name, on and minutes, and the minutes stay from 1 to 240"
-  assert(stage_in(defaults(), BatteryScreens) == {on = false, minutes = 6})
   assert(stage_in(with_stage(defaults(), MainsLock, {on = true, minutes = 7}), MainsLock) == {on = true, minutes = 7})
+  assert(stage_in(with_stage(defaults(), MainsLock, {on = true, minutes = 7}), MainsScreens) == {on = false, minutes = 15})
   assert(clamp(0, 1, 240) == 1)
   assert(clamp(500, 1, 240) == 240)
 end
@@ -556,18 +388,12 @@ end
 test "the lid and the power key are system by default, and read the four words"
   assert(defaults().lid == "system")
   assert(defaults().power_key == "system")
-  assert(read_settings("\{\"lid\": \"suspend\", \"power_key\": \"lock\"}") == Ok({defaults() with lid = "suspend", power_key = "lock"}))
+  assert(check({defaults() with lid = "suspend", power_key = "lock"}) == Ok(()))
 end
 
 test "a lid or power key word that is not one of the four names its field and the words"
-  let why = read_error("\{\"lid\": \"hibernate\"}")
+  let why = check_error({defaults() with lid = "hibernate"})
   assert(str.contains(why, "lid must be"))
   assert(str.contains(why, "suspend"))
-  assert(str.contains(read_error("\{\"power_key\": \"off\"}"), "power_key must be"))
-end
-
-test "the lid and the power key are written only when they are not the default, and read back"
-  let s = {defaults() with lid = "lock", power_key = "suspend"}
-  assert(text_of(s) == "\{\n  \"lid\": \"lock\",\n  \"power_key\": \"suspend\"\n}\n")
-  assert(read_settings(text_of(s)) == Ok(s))
+  assert(str.contains(check_error({defaults() with power_key = "off"}), "power_key must be"))
 end

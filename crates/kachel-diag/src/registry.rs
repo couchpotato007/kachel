@@ -172,8 +172,10 @@ Corrected: name a state of the component.
 E0009: the fake time file cannot be read or parsed
 
 `kachel run` and `kachel render` take `--fake time=FILE`: a JSON file with the start of the clock as an RFC 3339 time,
-an optional zone (an IANA name, UTC by default) and an optional end, `until` (default: start plus 60s). A file that
-cannot be read, is not JSON, has another field, or has a time or a zone that is not valid gives this error.
+an optional zone (an IANA name, UTC by default), an optional end, `until` (default: start plus 60s), and `events`: a list of
+changes of the clock at `after_ms` from the start, each with `to` (an RFC 3339 time: the wall clock jumps to it) or `tz` (an IANA name:
+the zone changes), or both. A file that cannot be read, is not JSON, has another field, or has a time or a zone that is not valid, or
+an event with a negative `after_ms` or with neither `to` nor `tz`, gives this error, and names the place (`events[1].tz`).
 
 Wrong: `start` is not an RFC 3339 time.
 
@@ -192,9 +194,11 @@ E0010: there is no fake for the service `pipewire`
 
 `--fake SERVICE=FILE` gives the fake of a built-in service, which runs from a file instead of the real system
 (ADR 0025, ADR 0027). The fakes are `time`, `niri`, `fs` (ADR 0093), where `fs=DIR` names a directory that stands for
-`/`, `dbus` (ADR 0102), `audio` (ADR 0113), `brightness` (ADR 0114), `clipboard` (ADR 0115), and `idle` (ADR 0118). The option must have the form SERVICE=FILE, and `--fake-log` needs
-`--fake niri=FILE`, `--fake fs=DIR`, `--fake dbus=FILE`, `--fake audio=FILE`, `--fake brightness=FILE` or `--fake clipboard=FILE`. `--real SERVICE` takes `dbus`,
-`audio` or `brightness`, and not together with the fake of the same service.
+`/`, `dbus` (ADR 0102), `audio` (ADR 0113), `brightness` (ADR 0114), `clipboard` (ADR 0115), `idle` (ADR 0118), `system` (ADR 0121),
+`keyboard`, `nightlight` and `http`. The option must have the form SERVICE=FILE, and `--fake-log` needs `--fake niri=FILE`,
+`--fake fs=DIR`, `--fake dbus=FILE`, `--fake audio=FILE`, `--fake brightness=FILE`, `--fake clipboard=FILE`, `--fake system=FILE`
+or `--fake http=FILE`. `--real SERVICE` takes `dbus`, `audio`, `brightness` or `nightlight`, and not together with the fake of the
+same service.
 
 Wrong: `pipewire` has no fake.
 
@@ -490,6 +494,10 @@ Corrected:
       let x = 1
       print(x)
     end
+
+Two more places where it is met often: a call or an assignment at the top level of a file goes into a
+function, such as `pub fn main()`; and an assignment as the body of a match arm goes into a block:
+`Some(x) => do n = x end`.
 ",
     },
     CodeInfo {
@@ -2762,11 +2770,32 @@ Corrected: the function returns an `Option`.
 E0323: the type decoded by json.decode must be known here; annotate it
 
 `json.decode(s)` builds a value of the type the call expects, so the checker needs that type at the call (ADR 0020).
-The type must have no unknown part when the enclosing function is checked. A generic function that decodes into
-its own type variable has no such type: write the concrete type, for example with an annotation of the result
-(`let r: Result[Config, string] = json.decode(s)`).
+The type must be known where the call is checked. It can be a type that is written, or a type variable of the enclosing
+function that is in the function's own type, for example in its result: then each use of the function must give that
+variable a type (ADR 0124). A variable that is in no type of the function is fixed nowhere, and the call is an error.
+The same error is given where a use of such a function does not fix its variable.
 
-Wrong: the function does not say what it decodes, so the type is unknown.
+Wrong: the variable of the call is in no type of the function, so nothing fixes it.
+
+    fn check(s: string): int
+      let r = json.decode(s)
+      match r
+        Ok(_) => 1
+        Err(_) => 0
+      end
+    end
+
+Corrected: the call gets a type from its annotation.
+
+    fn check(s: string): int
+      let r: Result[int, string] = json.decode(s)
+      match r
+        Ok(_) => 1
+        Err(_) => 0
+      end
+    end
+
+Wrong: `parse` decodes into the variable of its result, and `main` does not fix it.
 
     fn parse(s: string)
       json.decode(s)
@@ -2776,10 +2805,10 @@ Wrong: the function does not say what it decodes, so the type is unknown.
       print(parse(\"1\"))
     end
 
-Corrected: the call gets a type from its annotation.
+Corrected: the use gives the type, with an annotation.
 
     pub fn main()
-      let r: Result[int, string] = json.decode(\"1\")
+      let r: Result[int, string] = parse(\"1\")
       print(r)
     end
 ",
@@ -3150,6 +3179,9 @@ give the warning for a directory that they follow: they keep the value they have
 `kachel/apps` (ADR 0112) gives W0010 too. When its thread cannot start, no program is read and the list stays empty. When the
 directories of the programs cannot be watched, the warning names the cause; the list is read once and then stays as it was
 read, so a new program needs a restart.
+
+The zone of the system (`/etc/localtime`, ADR 0025) is watched the same way: when its directory cannot be watched, the warning
+names it. `std/fs` warns with the same code when it cannot watch a file it follows (`fs.watch`).
 
 Wrong: a subdirectory of the project cannot be read by the user who runs `kachel run`.
 
@@ -4035,6 +4067,25 @@ Corrected: run the shell in a session whose compositor offers `ext-data-control-
 ",
     },
     CodeInfo {
+        code: "W0032",
+        title: "kachel/nightlight cannot set the colours",
+        explain: "\
+W0032: kachel/nightlight cannot set the colours
+
+`kachel/nightlight` sets the gamma tables of the displays (ADR 0121) through `zwlr_gamma_control_manager_v1`. When the compositor \
+offers no such manager, or the display cannot be connected, the reason is Missing. When another program holds the colours of an \
+output while the night light is on, or the compositor refuses the control of an output, the reason is Taken, and that output keeps \
+its colours. The warning gives the reason once for each run. The run goes on, the problem is shown by `nightlight.problem()`, and the \
+exit code is not changed. A run without a display, with `--headless`, touches nothing and gives no warning.
+
+Wrong: a compositor that does not offer `zwlr_gamma_control_manager_v1` (niri does not when nested; niri on a real display does), or \
+a second program, such as another night light tool, that holds the colours: the warm colours never show.
+
+Corrected: run the shell in a session whose compositor offers `zwlr_gamma_control_manager_v1` (niri on a real display does, and sway \
+does), and stop the other night light tool.
+",
+    },
+    CodeInfo {
         code: "W0031",
         title: "kachel/idle cannot tell when the user is idle",
         explain: "\
@@ -4051,6 +4102,36 @@ session after a time of idleness: it never locks.
 
 Corrected: run the shell in a session whose compositor offers `ext-idle-notify-v1` (niri and sway do), or lock by a key or
 `loginctl lock-session` instead.
+",
+    },
+    CodeInfo {
+        code: "W0033",
+        title: "kachel/keyboard cannot poll the Caps Lock light",
+        explain: "\
+W0033: kachel/keyboard cannot poll the Caps Lock light: REASON
+
+`kachel/keyboard` reads the Caps Lock LEDs of the kernel (ADR 0121) on a thread of its own, while a binding or `shell.on_change`
+follows `caps_lock()`. When the system refuses the thread, the warning gives the reason. The light then stays as it was when it
+was first read, the run goes on, and the exit code is not changed.
+
+Wrong: a system at its limit of threads, and a bar that shows Caps Lock, which never changes.
+
+Corrected: stop other programs, or restart the shell when the limit is the cause.
+",
+    },
+    CodeInfo {
+        code: "W0034",
+        title: "a system thread ended by a panic",
+        explain: "\
+W0034: a system thread ended by a panic
+
+The measurements of `kachel/system` (CPU, memory, disks, processes, and the rest) run on a thread of their own, which a reader
+starts when it is first wanted. When that thread panics, the warning says so and the flag of the thread is cleared, so the next
+reader starts a thread again. The run goes on; the value of the measurement stays as it was.
+
+Wrong: a measurement whose thread panics, and a bar that shows it, which keeps the last value for ever.
+
+Corrected: the next reader of the measurement starts its thread again, and the value is read again at once.
 ",
     },
     CodeInfo {

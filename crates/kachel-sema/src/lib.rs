@@ -31,7 +31,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 
 pub use load::{canonical, Arg, Overlay};
 
@@ -199,8 +199,9 @@ pub struct Model {
     pub init_order: Vec<usize>,
     /// The texts the queries show (`kachel query`), computed once by the checker.
     pub texts: Texts,
-    /// Per `json.decode` call (its node id): the schema of the type the call expects (ADR 0020).
-    pub json: HashMap<NodeId, JsonSchema>,
+    /// Per `json.decode` call (its node id): the schema of the type the call expects (ADR 0020). `None` when that type has
+    /// the variables of the enclosing function: the schema is made for each instance of the function (ADR 0124).
+    pub json: HashMap<NodeId, Option<JsonSchema>>,
     /// Per `calls.offer` call (its node id): the types of the function it offers (ADR 0111).
     pub offers: HashMap<NodeId, OfferSchema>,
     /// Per component of the package (its global item id): the schema of its props record, if every prop satisfies
@@ -426,14 +427,29 @@ pub fn analyze_again(args: &[Arg], policy: Policy, overlay: &Overlay, cache: &mu
 }
 
 /// What an analysis keeps for the next one of the same arguments (ADR 0097).
-#[derive(Default)]
 pub struct Cache {
+    /// Whether the analyses make what only the queries and `kachel annotate` read (`Model::texts`, `annotations`).
+    queries: bool,
     parses: load::Parses,
     /// The checked packages of the last analysis, by import path and project root. A package that reads files (shaders,
     /// pictures, fonts) is not kept: its result depends on more than its text.
     packages: HashMap<(String, PathBuf), Kept>,
     /// The number of checks so far. Each result gets one, so that a package sees that an import was checked again.
     checks: u64,
+}
+
+impl Default for Cache {
+    fn default() -> Self {
+        Cache { queries: true, parses: Default::default(), packages: HashMap::new(), checks: 0 }
+    }
+}
+
+impl Cache {
+    /// The cache of a caller that runs or checks the program and asks no query of it: `Model::texts` and `annotations` stay
+    /// empty, which saves a fifth of the check (#337).
+    pub fn without_queries() -> Self {
+        Cache { queries: false, ..Cache::default() }
+    }
 }
 
 /// A checked package of the last analysis: what its result depends on, and the result.
@@ -457,6 +473,8 @@ struct Inputs {
     imports: Vec<Vec<Option<(usize, u64)>>>,
     /// The packages every package may read: the prelude and those with vector forms, as (index, check).
     shared: Vec<(usize, Option<u64>)>,
+    /// Whether the check makes what the queries read (the texts and annotations): a result without them is not kept for a query.
+    queries: bool,
 }
 
 /// `analyze_with` where the texts of `overlay` (unsaved buffers of the language server, #203) replace the disk texts
@@ -537,11 +555,6 @@ fn analyze_roots(
         diagnostics.push(cycle_diagnostic(&pkgs, cycle));
     }
 
-    // Check the packages without syntax errors in dependency order.
-    let mut exports: Vec<Option<Arc<check::Export>>> = (0..pkgs.len()).map(|_| None).collect();
-    // The number of the check that gave each export (`Cache::checks`).
-    let mut stamps: Vec<Option<u64>> = vec![None; pkgs.len()];
-    let mut kept = std::mem::take(&mut cache.packages);
     // The prelude is loaded with every program; its enums are visible in every other package (SPEC 8).
     let prelude_index = pkgs.iter().position(|p| p.name == kachel_std::PRELUDE_PATH);
     // The functions with vector forms, each with the index in `exports` of its package (ADR 0084, #190).
@@ -549,112 +562,66 @@ fn analyze_roots(
         .iter()
         .filter_map(|form| Some((pkgs.iter().position(|p| p.name == form.package)?, form)))
         .collect();
+    // The packages in dependency order, each with what its check reads, or its result of the last analysis.
+    let mut total = 0;
+    // The number of the check that gives each export (`Cache::checks`).
+    let mut stamps: Vec<Option<u64>> = vec![None; pkgs.len()];
+    let mut kept = std::mem::take(&mut cache.packages);
+    let mut jobs: Vec<Job> = Vec::with_capacity(order.len());
+    for &p in &order {
+        let shared: Vec<usize> = prelude_index.into_iter().chain(vector_forms.iter().map(|(at, _)| *at)).collect();
+        let mut job = Job::new(&pkgs[p], p, total, &shared, &stamps, cache.queries);
+        total += job.items;
+        job.found = kept.remove(&job.key).filter(|found| found.inputs == job.inputs);
+        job.stamp = match &job.found {
+            Some(found) => found.check,
+            None => {
+                cache.checks += 1;
+                cache.checks
+            }
+        };
+        stamps[p] = Some(job.stamp);
+        jobs.push(job);
+    }
+
+    // Check the packages without syntax errors, each after the packages it reads. The built-in ones are checked side by side:
+    // they read no files. Then the packages of the project, in order, with the files they name.
+    let exports: Vec<OnceLock<Arc<check::Export>>> = pkgs.iter().map(|_| OnceLock::new()).collect();
+    for job in &jobs {
+        if let Some(found) = &job.found {
+            let _ = exports[job.package].set(Arc::clone(&found.export));
+        }
+    }
+    let checker = PackageChecker {
+        pkgs: &pkgs,
+        exports: &exports,
+        prelude: prelude_index,
+        vector_forms: &vector_forms,
+        queries: cache.queries,
+    };
+    let files = Files { shaders: shader_files, images: image_files, fonts: font_files };
+    let mut results = checker.check_built_in(&jobs, &system);
+    for (job, result) in jobs.iter().zip(&mut results) {
+        if job.found.is_none() && result.is_none() {
+            *result = Some(checker.check(job, &files));
+        }
+    }
+
     let mut checked = Vec::new();
     let mut checked_index = vec![None; pkgs.len()];
-    // The item ids: each package takes the range after the others in package order.
-    let package_items = |p: usize| {
-        pkgs[p].asts.iter().map(|a| a.items.len()).sum::<usize>() + kachel_std::intrinsics_of(&pkgs[p].name).count()
-    };
-    let mut bases = vec![0; pkgs.len()];
-    let mut total = 0;
-    for &p in &order {
-        bases[p] = total;
-        total += package_items(p);
-    }
-    for &p in &order {
-        let item_base = bases[p];
-        let item_count: usize = pkgs[p].asts.iter().map(|a| a.items.len()).sum();
-        let intrinsics: Vec<check::IntrinsicIn> = kachel_std::intrinsics_of(&pkgs[p].name)
-            .enumerate()
-            .map(|(k, intr)| {
-                let (sig, wheres) = kachel_syntax::parse_signature(intr.signature)
-                    .unwrap_or_else(|e| panic!("intrinsic {} has a bad signature: {}", intr.name, e.message));
-                check::IntrinsicIn {
-                    name: intr.name.to_string(),
-                    sig,
-                    wheres,
-                    global: item_base + item_count + k,
-                    public: intr.public,
-                    decode: matches!(intr.native, Native::Json(JsonOp::Decode)),
-                    offer: matches!(intr.native, Native::Calls(CallsOp::Offer)),
-                }
-            })
-            .collect();
-        let imports: Vec<Vec<check::ImportIn>> = pkgs[p]
-            .asts
-            .iter()
-            .enumerate()
-            .map(|(f, ast)| {
-                ast.imports
-                    .iter()
-                    .enumerate()
-                    .map(|(d, imp)| {
-                        let target = pkgs[p]
-                            .edges
-                            .iter()
-                            .find(|e| e.file == f && e.decl == d)
-                            .and_then(|e| e.target)
-                            .filter(|t| exports[*t].is_some());
-                        let (name, span) = match &imp.alias {
-                            Some(alias) => (alias.name.clone(), alias.span.clone()),
-                            None => (last_segment(&imp.path).to_string(), imp.path_span.clone()),
-                        };
-                        check::ImportIn { name, span, target }
-                    })
-                    .collect()
-            })
-            .collect();
-        let natives: Vec<Native> = kachel_std::intrinsics_of(&pkgs[p].name).map(|i| i.native).collect();
-        let inputs = Inputs {
-            files: pkgs[p].files.iter().map(|f| (f.display.clone(), f.path.clone(), f.text.clone())).collect(),
-            base: item_base,
-            syntax_errors: !pkgs[p].syntax.is_empty(),
-            imports: imports
-                .iter()
-                .map(|file| file.iter().map(|i| i.target.and_then(|t| Some((t, stamps[t]?)))).collect())
-                .collect(),
-            shared: prelude_index
-                .into_iter()
-                .chain(vector_forms.iter().map(|(at, _)| *at))
-                .map(|at| (at, stamps[at]))
-                .collect(),
-        };
-        let key = (pkgs[p].name.clone(), pkgs[p].root_dir.clone());
+    for (job, result) in jobs.into_iter().zip(results) {
+        let p = job.package;
         checked_index[p] = Some(checked.len());
-        if let Some(found) = kept.remove(&key).filter(|found| found.inputs == inputs) {
+        if let Some(found) = job.found {
             diagnostics.extend(found.diagnostics.iter().cloned());
-            exports[p] = Some(Arc::clone(&found.export));
-            stamps[p] = Some(found.check);
             checked.push(Arc::clone(&found.package));
-            cache.packages.insert(key, found);
+            cache.packages.insert(job.key, found);
             continue;
         }
-        shader_files.borrow_mut().used = false;
-        image_files.borrow_mut().used = false;
-        font_files.borrow_mut().used = false;
-        let owned = owned_by(args, &pkgs[p]);
-        let package = &mut pkgs[p];
-        let out = check::check_package(&check::PackageIn {
-            files: &package.files,
-            asts: &package.asts,
-            syntax_errors: !package.syntax.is_empty(),
-            node_count: package.node_count,
-            imports,
-            exports: &exports,
-            prelude: prelude_index,
-            vector_forms: &vector_forms,
-            base: item_base,
-            intrinsics: &intrinsics,
-            shaders: &shader_files,
-            images: &image_files,
-            fonts: &font_files,
-            shader_root: &package.root_dir,
-            shader_root_display: &package.root_display,
-        });
-        diagnostics.extend(out.diags.iter().cloned());
-        let intrinsic_tys = out.intrinsic_tys;
-        let enums = out
-            .export
+        let out = result.expect("a package without a kept result is checked");
+        diagnostics.extend(out.diagnostics.iter().cloned());
+        let export = exports[p].get().expect("a checked package has an export");
+        let enums = export
             .enums
             .iter()
             .map(|e| CheckedEnum {
@@ -664,11 +631,8 @@ fn analyze_roots(
                 variants: e.variants.iter().map(|v| (v.name.clone(), v.payload.clone())).collect(),
             })
             .collect();
-        let export = Arc::new(out.export);
-        exports[p] = Some(Arc::clone(&export));
-        cache.checks += 1;
-        stamps[p] = Some(cache.checks);
-
+        let package = &mut pkgs[p];
+        let owned = owned_by(args, package);
         let files = std::mem::take(&mut package.files);
         let asts = std::mem::take(&mut package.asts);
         let done = Arc::new(CheckedPackage {
@@ -678,12 +642,17 @@ fn analyze_roots(
                 .zip(asts)
                 .map(|(f, ast)| CheckedFile { path: f.display, disk_path: f.path, text: f.text, file: ast })
                 .collect(),
-            item_base,
-            intrinsics: intrinsics
+            item_base: job.inputs.base,
+            intrinsics: job
+                .intrinsics
                 .iter()
-                .zip(natives)
-                .zip(intrinsic_tys)
-                .map(|((i, native), ty)| CheckedIntrinsic { name: i.name.clone(), global: i.global, ty, native })
+                .zip(out.intrinsic_tys)
+                .map(|((i, native), ty)| CheckedIntrinsic {
+                    name: i.name.clone(),
+                    global: i.global,
+                    ty,
+                    native: *native,
+                })
                 .collect(),
             model: out.model,
             enums,
@@ -691,17 +660,23 @@ fn analyze_roots(
             annotations: out.annotations,
         });
         checked.push(Arc::clone(&done));
-        let reads_files = shader_files.borrow().used || image_files.borrow().used || font_files.borrow().used;
-        if !reads_files {
-            let kept = Kept { inputs, check: cache.checks, diagnostics: out.diags, package: done, export };
-            cache.packages.insert(key, kept);
+        if !out.reads_files {
+            let kept = Kept {
+                inputs: job.inputs,
+                check: job.stamp,
+                diagnostics: out.diagnostics,
+                package: done,
+                export: Arc::clone(export),
+            };
+            cache.packages.insert(job.key, kept);
         }
     }
 
     let root = loaded.roots.first().and_then(|&r| checked_index[r]);
-    let shader_files = shader_files.into_inner();
+    let Files { shaders, images, fonts } = files;
+    let shader_files = shaders.into_inner();
     diagnostics.extend(shader_files.diags.iter().cloned());
-    let (font_catalogue, system_fonts, unknown_fonts) = font_files.into_inner().into_parts();
+    let (font_catalogue, system_fonts, unknown_fonts) = fonts.into_inner().into_parts();
     // W0019 (M7-13): a file of `fonts/` that cannot be read as a font, once per file, at the start of the file.
     for broken in font_catalogue.iter().flat_map(|catalogue| catalogue.broken()) {
         diagnostics.push(Diagnostic {
@@ -723,7 +698,7 @@ fn analyze_roots(
     Ok(Analysis {
         diagnostics,
         shaders: shader_files.compiled(),
-        images: image_files.into_inner().decoded(),
+        images: images.into_inner().decoded(),
         fonts: font_catalogue,
         system_fonts,
         unknown_fonts,
@@ -733,6 +708,244 @@ fn analyze_roots(
         files_checked,
         item_count: total,
     })
+}
+
+/// One package of an analysis: what its check reads, and its result of the last analysis when that still holds (ADR 0097).
+struct Job {
+    /// The index of the package, and its key in `Cache::packages`.
+    package: usize,
+    key: (String, PathBuf),
+    /// The number of item ids it takes: its items, then its intrinsics.
+    items: usize,
+    intrinsics: Vec<(check::IntrinsicIn, Native)>,
+    /// Per file, its imports in source order.
+    imports: Vec<Vec<check::ImportIn>>,
+    /// The packages whose checks come before this one: its imports and the packages that every package may read.
+    after: Vec<usize>,
+    inputs: Inputs,
+    found: Option<Kept>,
+    /// The number of its check (`Cache::checks`): of the last one, or of the one to come.
+    stamp: u64,
+}
+
+impl Job {
+    /// The job of package `p`, whose item ids start at `base`. `stamps` holds the checks of the packages before it; `shared`
+    /// names the packages that every package may read.
+    fn new(
+        package: &load::Package,
+        p: usize,
+        base: usize,
+        shared: &[usize],
+        stamps: &[Option<u64>],
+        queries: bool,
+    ) -> Job {
+        let item_count: usize = package.asts.iter().map(|a| a.items.len()).sum();
+        let intrinsics: Vec<(check::IntrinsicIn, Native)> = kachel_std::intrinsics_of(&package.name)
+            .enumerate()
+            .map(|(k, intr)| {
+                let (sig, wheres) = kachel_syntax::parse_signature(intr.signature)
+                    .unwrap_or_else(|e| panic!("intrinsic {} has a bad signature: {}", intr.name, e.message));
+                let input = check::IntrinsicIn {
+                    name: intr.name.to_string(),
+                    sig,
+                    wheres,
+                    global: base + item_count + k,
+                    public: intr.public,
+                    decode: matches!(intr.native, Native::Json(JsonOp::Decode)),
+                    offer: matches!(intr.native, Native::Calls(CallsOp::Offer)),
+                };
+                (input, intr.native)
+            })
+            .collect();
+        let imports: Vec<Vec<check::ImportIn>> = package
+            .asts
+            .iter()
+            .enumerate()
+            .map(|(f, ast)| {
+                ast.imports
+                    .iter()
+                    .enumerate()
+                    .map(|(d, imp)| {
+                        let target = package
+                            .edges
+                            .iter()
+                            .find(|e| e.file == f && e.decl == d)
+                            .and_then(|e| e.target)
+                            .filter(|t| stamps[*t].is_some());
+                        let (name, span) = match &imp.alias {
+                            Some(alias) => (alias.name.clone(), alias.span.clone()),
+                            None => (last_segment(&imp.path).to_string(), imp.path_span.clone()),
+                        };
+                        check::ImportIn { name, span, target }
+                    })
+                    .collect()
+            })
+            .collect();
+        let inputs = Inputs {
+            files: package.files.iter().map(|f| (f.display.clone(), f.path.clone(), f.text.clone())).collect(),
+            base,
+            syntax_errors: !package.syntax.is_empty(),
+            imports: imports
+                .iter()
+                .map(|file| file.iter().map(|i| i.target.and_then(|t| Some((t, stamps[t]?)))).collect())
+                .collect(),
+            shared: shared.iter().map(|&at| (at, stamps[at])).collect(),
+            queries,
+        };
+        let after = imports
+            .iter()
+            .flatten()
+            .filter_map(|i| i.target)
+            .chain(shared.iter().copied().filter(|&at| stamps[at].is_some()))
+            .collect();
+        Job {
+            package: p,
+            key: (package.name.clone(), package.root_dir.clone()),
+            items: item_count + intrinsics.len(),
+            intrinsics,
+            imports,
+            after,
+            inputs,
+            found: None,
+            stamp: 0,
+        }
+    }
+}
+
+/// The files that the checks of an analysis read, each once.
+struct Files {
+    shaders: RefCell<ShaderFiles>,
+    images: RefCell<ImageFiles>,
+    fonts: RefCell<FontFiles>,
+}
+
+/// The result of a check, without the export, which is in `PackageChecker::exports`.
+struct Checked {
+    diagnostics: Vec<Diagnostic>,
+    model: Model,
+    annotations: Vec<Annotation>,
+    intrinsic_tys: Vec<Ty>,
+    /// Whether it read a shader, a picture or a font: its result depends on more than its text.
+    reads_files: bool,
+}
+
+/// The most threads that check built-in packages. Their longest chain of imports takes a third of the whole work, so more
+/// threads only wait, and each keeps some memory of its own (#337).
+const CHECK_THREADS: usize = 4;
+
+/// The stack of a thread that checks packages: that of a main thread, since the checker recurses with the program.
+const CHECK_STACK: usize = 8 << 20;
+
+/// What every check of an analysis reads.
+struct PackageChecker<'a> {
+    pkgs: &'a [load::Package],
+    exports: &'a [OnceLock<Arc<check::Export>>],
+    prelude: Option<usize>,
+    vector_forms: &'a [(usize, &'static kachel_std::VectorForms)],
+    queries: bool,
+}
+
+impl PackageChecker<'_> {
+    /// Checks the package of `job`. The packages of `job.after` are checked already.
+    fn check(&self, job: &Job, files: &Files) -> Checked {
+        files.shaders.borrow_mut().used = false;
+        files.images.borrow_mut().used = false;
+        files.fonts.borrow_mut().used = false;
+        let package = &self.pkgs[job.package];
+        let out = check::check_package(&check::PackageIn {
+            files: &package.files,
+            asts: &package.asts,
+            syntax_errors: !package.syntax.is_empty(),
+            node_count: package.node_count,
+            imports: &job.imports,
+            exports: self.exports,
+            prelude: self.prelude,
+            vector_forms: self.vector_forms,
+            base: job.inputs.base,
+            intrinsics: &job.intrinsics,
+            shaders: &files.shaders,
+            images: &files.images,
+            fonts: &files.fonts,
+            shader_root: &package.root_dir,
+            shader_root_display: &package.root_display,
+            queries: self.queries,
+        });
+        let _ = self.exports[job.package].set(Arc::new(out.export));
+        Checked {
+            diagnostics: out.diags,
+            model: out.model,
+            annotations: out.annotations,
+            intrinsic_tys: out.intrinsic_tys,
+            reads_files: files.shaders.borrow().used || files.images.borrow().used || files.fonts.borrow().used,
+        }
+    }
+
+    /// Checks the built-in packages of `jobs` that have no kept result, on a few threads (#337). The results are in the order
+    /// of `jobs`, None for every other package. A built-in package reads no file: its text is in the binary.
+    fn check_built_in(&self, jobs: &[Job], system: &Arc<kachel_font::System>) -> Vec<Option<Checked>> {
+        let results: Vec<OnceLock<Checked>> = jobs.iter().map(|_| OnceLock::new()).collect();
+        let open: Vec<usize> =
+            (0..jobs.len()).filter(|&j| jobs[j].found.is_none() && self.pkgs[jobs[j].package].std).collect();
+        let threads = std::thread::available_parallelism().map_or(1, usize::from).min(CHECK_THREADS).min(open.len());
+        // The jobs that no thread has taken, in order. A thread takes the first one whose imports are checked; a check that
+        // ends wakes the threads that found none.
+        let waiting = Mutex::new(open);
+        let ended = Condvar::new();
+        let work = || {
+            let _stop = StopOnPanic { waiting: &waiting, ended: &ended };
+            let files = Files {
+                shaders: RefCell::new(ShaderFiles::default()),
+                images: RefCell::new(ImageFiles::default()),
+                fonts: RefCell::new(FontFiles::new(Arc::clone(system))),
+            };
+            loop {
+                let mut open = waiting.lock().unwrap_or_else(PoisonError::into_inner);
+                let next = loop {
+                    if open.is_empty() {
+                        return;
+                    }
+                    let ready = |&j: &usize| jobs[j].after.iter().all(|&p| self.exports[p].get().is_some());
+                    match open.iter().position(ready) {
+                        Some(at) => break open.remove(at),
+                        None => open = ended.wait(open).unwrap_or_else(PoisonError::into_inner),
+                    }
+                };
+                drop(open);
+                let result = self.check(&jobs[next], &files);
+                assert!(!result.reads_files, "internal error: a built-in package names a file");
+                let _ = results[next].set(result);
+                // Taken and given back, so that no thread is between its look at the exports and its wait.
+                drop(waiting.lock().unwrap_or_else(PoisonError::into_inner));
+                ended.notify_all();
+            }
+        };
+        std::thread::scope(|scope| {
+            // A thread that the system refuses is not waited for. When none starts, this thread checks every job itself,
+            // in the same order as the threads would (`work` ends when no job is left).
+            let started = (0..threads)
+                .filter(|_| std::thread::Builder::new().stack_size(CHECK_STACK).spawn_scoped(scope, work).is_ok())
+                .count();
+            if started == 0 {
+                work();
+            }
+        });
+        results.into_iter().map(OnceLock::into_inner).collect()
+    }
+}
+
+/// Ends the other threads of `check_built_in` when this one panics (a bug of the checker): they would wait for its export.
+struct StopOnPanic<'a> {
+    waiting: &'a Mutex<Vec<usize>>,
+    ended: &'a Condvar,
+}
+
+impl Drop for StopOnPanic<'_> {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            self.waiting.lock().unwrap_or_else(PoisonError::into_inner).clear();
+            self.ended.notify_all();
+        }
+    }
 }
 
 /// Whether a package lies under one of the arguments: a file argument is the package itself, a directory argument

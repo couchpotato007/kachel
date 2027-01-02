@@ -1,0 +1,20 @@
+# The start: off, and no problem.
+start: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+click_on: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#on
+tree_on: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# At 1000 ms another program takes the colours of the output: the problem shows, since the night light is on.
+to_1000: advance 1000ms
+after_1000: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# A set while the output is taken is wanted and logged, and the problem stays Taken, as with the thread.
+click_taken: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#on
+tree_taken: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# At 1500 ms the output is free again: the same set is accepted, and the problem is gone.
+to_1500: advance 500ms
+click_free: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#on
+tree_free: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+# At 2000 ms a second output appears: it gets the wanted temperature at once, and it is logged.
+to_2000: advance 500ms
+# Off is at once, and nothing is wanted any more.
+click_off: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#off
+tree_off: inspect --socket {socket} --json tree surface=bar-HEADLESS-1
+log: inspect --socket {socket} --json fake.log service=nightlight

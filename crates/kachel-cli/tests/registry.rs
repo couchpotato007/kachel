@@ -31,8 +31,12 @@ fn every_registered_code_has_explain_text_and_a_golden_test() {
 /// Codes that only the environment can trigger (e.g. an OS limit), so no checked-in golden can show them. Each is
 /// emitted in the named source file and covered by a Rust test there; its explain text is still required.
 const ENVIRONMENT_ONLY: &[(&str, &str)] = &[
+    // A measurement thread panics: no golden case makes one panic. The drop guard is a unit test of its file.
+    ("W0034", "crates/kachel-ir/src/system/service.rs"),
     // The kernel's uevent socket cannot be opened (a container that forbids it); the sandbox of the tests has it, so no golden shows it.
     ("W0027", "crates/kachel-ir/src/brightness/service.rs"),
+    // The system refuses a thread (its limit): no golden or test can make it refuse one.
+    ("W0033", "crates/kachel-ir/src/keyboard/service.rs"),
     // The compositor offers no idle protocol: a golden run has no display, so only the nested niri test `tests/idle.rs` shows the
     // warning (KACHEL_IDLE_PROTOCOL=none).
     ("W0031", "crates/kachel-ir/src/idle/service.rs"),

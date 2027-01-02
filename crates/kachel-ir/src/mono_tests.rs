@@ -124,7 +124,7 @@ fn a_lambda_in_a_generic_function_is_an_instance_of_its_creating_instance() {
     // body is concrete at the type of its creating instance.
     let lambdas: Vec<_> = mono.instances.iter().filter(|i| !i.func.captures.is_empty()).collect();
     assert_eq!(lambdas.len(), 2, "one lambda instance per adder instance");
-    let mut bodies: Vec<Ty> = lambdas.iter().map(|l| l.func.body.ty.clone()).collect();
+    let mut bodies: Vec<Ty> = lambdas.iter().map(|l| l.func.body.ty.to_ty()).collect();
     bodies.sort_by_key(|t| format!("{t}"));
     assert_eq!(bodies, [Ty::Float, Ty::Int]);
     for lambda in &lambdas {
@@ -216,7 +216,7 @@ fn local_callees(e: &Expr) -> Vec<(usize, Ty)> {
     crate::mono::walk(e, &mut |x| {
         if let ExprKind::Call { callee, .. } = &x.kind {
             if let ExprKind::Local(slot) = callee.kind {
-                out.push((slot, callee.ty.clone()));
+                out.push((slot, callee.ty.to_ty()));
             }
         }
     });

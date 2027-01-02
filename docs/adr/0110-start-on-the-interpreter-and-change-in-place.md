@@ -327,3 +327,58 @@ difference at the start. The tests in the packages are not the reason: they are 
 stays the same; that is a change of the compiler and not part of M16.
 
 Sixty reloads in a row add about 1 MB each, in M15 as in M16. This matters only while a program is being edited.
+
+## Measured in #337
+Status of this section: proposed (decided by Claude, for review). Where the time and the memory of the start went, measured on the end of M16 with
+`kachel check examples/bar` (release):
+
+| phase | ms | what grew |
+|---|---|---|
+| load and parse | 45 | |
+| check of all packages, one after another | 208 | `kachel/network` 75, the bar's own package 65, `monitors` 11, `bluetooth` 10; a fifth of it made texts that only queries read |
+| shader step | 85 | it lowered the whole program, which the run then lowered again (42) |
+| monomorphization | 40 | |
+| JIT | 1,390 | on a thread, after the first frame |
+
+The check was the largest part. Of the memory at rest, 23 MB were the types at the 73,000 expressions of the program, and only 2,800 of them (3 MB) were different.
+
+**What was done.** Nothing is kept on disk, so no old result can be used by a new binary.
+- The built-in packages are parsed and checked side by side, in the order of their imports. The project's own packages follow as before.
+- A run, a reload and `bench` leave out the texts and annotations that only `query`, `annotate` and the language server read (`Cache::without_queries`).
+- The program is lowered once: the program of the shader step is the program of the run. A run lowers only what it can reach from `main`, the components, the
+  initializers and the shader functions (`lower_for_run`), so an unused part of a package costs only its check, and tests are left out. A package that is not
+  imported is not even parsed.
+- Equal types of the expressions of a program are one value (`SharedTy`).
+
+The three builds take turns on one machine with other work (load average 3 to 12), so compare the columns with each other, not with the sections above. Medians with ranges.
+
+| | M15, own bar | end of M16 | #337 |
+|---|---|---|---|
+| first frame, nested niri, 10 runs, ms | 284 (276 to 482) | 477 (449 to 640) | 296 (274 to 550) |
+| VmRSS at rest, nested niri, 3 runs, MB | 164 | 204 (204 to 205) | 173 (173 to 187) |
+| RssAnon at rest, MB | 94 (93 to 94) | 134 (134 to 135) | 103 (103 to 113) |
+| first reload, headless, 1 run, ms | 320 | 492 | 282 |
+| reload of a bar line to the first frame, headless, 10 reloads, ms | 200 (191 to 297) | 270 (264 to 321) | 152 (149 to 165) |
+| VmRSS after 11 reloads, headless, MB | 183 | 294 | 219 |
+
+**The start is back at the value of M15, and the reload is faster than in M15** (on the scale of #332, where M15 took 116 ms: about 90 ms). At rest 9 MB more
+than M15 remain of 40; on the interpreter alone it is as small as M15 (45 and 46 MB of RssAnon, headless). The rest is on the side of the
+compiled code (81 and 66 MB with the JIT, headless).
+
+## Measured in #356
+Status of this section: proposed (decided by Claude, for review). The end of M17, with the tools and the machine of #337: release builds, each with the
+sample bar of its own milestone, taking turns, with no other build or test at the same time (load average 2 to 4). Medians with ranges.
+
+| | M15, own bar | end of M16 | end of M17 |
+|---|---|---|---|
+| first frame, nested niri, 10 runs, ms | 294 (267 to 699) | 480 (451 to 673) | 321 (293 to 516) |
+| VmRSS at rest (after 6 s), nested niri, 3 runs, MB | 165 (164 to 176) | 206 | 179 (179 to 184) |
+| RssAnon at rest, MB | 95 (94 to 102) | 135 | 108 (108 to 113) |
+| first reload, headless, 1 run, ms | 462 | 534 | 300 |
+| reload of a bar line to the first frame, headless, 10 reloads, ms | 189 (183 to 205) | 287 (267 to 313) | 196 (185 to 220) |
+| VmRSS after 11 reloads, headless, MB | 184 | 297 | 228 |
+
+**The goal of #337 holds:** the first frame is under its 325 ms, the memory at rest under its 194 MB, and a reload is a third faster than in M16. Against M15
+side by side, M17 takes 27 ms more for the first frame, 7 ms more for a reload and 14 MB more at rest. #337 alone had a reload of 152 ms beside 200 ms of M15, so
+the tickets after it cost a part of that gain. What each of them costs was not measured; the bar of M17 also shows more (load, processes, night light, the
+administrator question, the spectrum). The bar of M16 does not run on M17: #349 changed the error of `kachel/brightness` from a text to a `Problem`.

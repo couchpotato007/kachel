@@ -16,7 +16,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use common::PROGRAM_BACKENDS;
-use niri_ipc::{Action, Request, WorkspaceReferenceArg};
+use niri_ipc::{Action, LayoutSwitchTarget, Request, WorkspaceReferenceArg};
 
 const RUN_LIMIT: Duration = Duration::from_secs(30);
 
@@ -836,5 +836,84 @@ end
         assert_eq!(requests.len(), 1, "{backend}: nothing is set back: {requests:?}");
         let expected = "wanted 960\nshown 1920, niri: the change was refused: no\n";
         assert_eq!(result.stdout, expected, "{backend}: the real width is back: {}", result.stderr);
+    }
+}
+
+/// niri's two keyboard layouts, the first one current: the event that niri sends after the initial state.
+const LAYOUTS: &str =
+    r#"{"KeyboardLayoutsChanged": {"keyboard_layouts": {"names": ["English (US)", "German"], "current_idx": 0}}}"#;
+
+/// One switch in the first line of the program, before anything else has been read (#354): the callback prints its answer.
+const SWITCH_PROGRAM: &str = r#"import "kachel/niri"
+
+fn text(r: Result[(), string]): string
+  match r
+    Ok(_) => "ok"
+    Err(reason) => reason
+  end
+end
+
+pub fn main()
+  niri.switch_keyboard_layout(1, fn(r) print("switch {text(r)}") end)
+end
+"#;
+
+#[test]
+fn the_first_layout_switch_waits_for_the_layouts_that_niri_reports() {
+    for backend in PROGRAM_BACKENDS {
+        let dir = test_dir("layout-first", backend);
+        let flag = format!("--backend={backend}");
+        fs::write(dir.join("main.kl"), SWITCH_PROGRAM).expect("the program is written");
+        let mut stream = initial_state();
+        stream.push(LAYOUTS.to_string());
+        let mock = Mock::start(&dir.join("s.sock"), stream);
+
+        let result = kachel(&dir, &["run", &flag, "--fake", "time=clock.json", "main.kl"], Some("s.sock"));
+        let requests = mock.requests();
+        drop(mock);
+
+        assert!(result.status.success(), "{backend}: the run succeeds: {}", result.stderr);
+        assert_eq!(result.stdout, "switch ok\n", "{backend}: the first switch is sent once niri has its layouts");
+        let sent = requests.iter().any(|line| {
+            matches!(
+                serde_json::from_str::<Request>(line),
+                Ok(Request::Action(Action::SwitchLayout { layout: LayoutSwitchTarget::Index(1) }))
+            )
+        });
+        assert!(sent, "{backend}: niri receives the switch to layout 1: {requests:?}");
+    }
+}
+
+#[test]
+fn a_layout_switch_without_a_socket_gets_its_error_at_once() {
+    for backend in PROGRAM_BACKENDS {
+        let dir = test_dir("layout-nosocket", backend);
+        let flag = format!("--backend={backend}");
+        fs::write(dir.join("main.kl"), SWITCH_PROGRAM).expect("the program is written");
+
+        let result = kachel(&dir, &["run", &flag, "--fake", "time=clock.json", "main.kl"], None);
+
+        assert_eq!(result.status.code(), Some(0), "{backend}: the run ends with 0: {}", result.stderr);
+        assert_eq!(result.stdout, "switch niri has no keyboard layouts\n", "{backend}: the callback runs once");
+    }
+}
+
+#[test]
+fn a_layout_switch_whose_connection_ends_before_the_layouts_gets_one_error() {
+    for backend in PROGRAM_BACKENDS {
+        let dir = test_dir("layout-lost", backend);
+        let flag = format!("--backend={backend}");
+        fs::write(dir.join("main.kl"), SWITCH_PROGRAM).expect("the program is written");
+        // The mock ends the stream after the initial state, so niri never reports its layouts.
+        let mock = Mock::start(&dir.join("s.sock"), initial_state());
+
+        let result = kachel(&dir, &["run", &flag, "--fake", "time=clock.json", "main.kl"], Some("s.sock"));
+        drop(mock);
+
+        assert!(result.status.success(), "{backend}: the run succeeds: {}", result.stderr);
+        assert_eq!(
+            result.stdout, "switch the connection to niri ended before it reported its keyboard layouts\n",
+            "{backend}: the callback runs exactly once, with the error"
+        );
     }
 }

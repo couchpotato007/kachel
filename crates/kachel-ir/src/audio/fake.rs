@@ -39,6 +39,9 @@ pub struct FakeFile {
     pub streams: Vec<FakeStream>,
     #[serde(default)]
     pub events: Vec<FakeEvent>,
+    /// The tones of the spectrum over time (#355): each entry is a script event from its `at_ms` on.
+    #[serde(default)]
+    pub spectrum: Vec<FakeSpectrum>,
 }
 
 /// A card of the file. Its `title` is its `name` when the file gives none; `profile` is the active profile, and a card without
@@ -163,6 +166,25 @@ pub struct FakeEvent {
     pub devices: Option<Vec<FakeDevice>>,
     #[serde(default)]
     pub streams: Option<Vec<FakeStream>>,
+    /// The tones that the spectrum is made of from this event on (`spectrum` of the file, #355).
+    #[serde(default)]
+    pub tones: Option<Vec<FakeTone>>,
+}
+
+/// A tone of the fake's spectrum: its frequency in Hz and its level, 0.0 (silent) to 1.0 (full scale).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FakeTone {
+    pub hz: f64,
+    pub level: f64,
+}
+
+/// A change of the tones of the spectrum at `at_ms` (the same clock as the script's `after_ms`).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FakeSpectrum {
+    pub at_ms: i64,
+    pub tones: Vec<FakeTone>,
 }
 
 /// Reads the contents of a fake audio file. The error is the message of E0513.
@@ -192,6 +214,26 @@ pub fn parse_fake_audio(text: &str) -> Result<FakeFile, String> {
             let streams = event.streams.clone().unwrap_or_default();
             check_state(&cards, &devices, &streams, &format!("{place}."), &known)
                 .map_err(|why| format!("the fake audio file: {why}"))?;
+        }
+    }
+    for (index, entry) in file.spectrum.iter().enumerate() {
+        let place = format!("spectrum[{index}]");
+        if entry.at_ms < 0 {
+            return Err(format!("the fake audio file: {place}.at_ms must be zero or more, found {}", entry.at_ms));
+        }
+        for (tone, fake) in entry.tones.iter().enumerate() {
+            if !(fake.hz.is_finite() && fake.hz > 0.0) {
+                return Err(format!(
+                    "the fake audio file: {place}.tones[{tone}].hz must be above zero, found {}",
+                    fake.hz
+                ));
+            }
+            if !(fake.level.is_finite() && (0.0..=1.0).contains(&fake.level)) {
+                return Err(format!(
+                    "the fake audio file: {place}.tones[{tone}].level must be from 0.0 to 1.0, found {}",
+                    fake.level
+                ));
+            }
         }
     }
     Ok(file)
@@ -303,6 +345,8 @@ fn check_volume(volume: f64, place: &str) -> Result<(), String> {
 /// that still wait. The loop schedules the waiting events; a reload takes the state and the waiting events over.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FakeAudio {
+    /// The tones of the spectrum now: the last `tones` event (none is silence).
+    pub tones: Vec<FakeTone>,
     pub connected: bool,
     pub cards: Vec<FakeCard>,
     pub devices: Vec<FakeDevice>,
@@ -318,12 +362,23 @@ pub struct FakeAudio {
 impl FakeAudio {
     /// The state of a checked file, with its whole script waiting.
     pub fn new(file: FakeFile) -> FakeAudio {
+        // The spectrum's changes are script events too: they wait with the others and are scheduled by the loop.
+        let mut events = file.events;
+        events.extend(file.spectrum.into_iter().map(|entry| FakeEvent {
+            after_ms: entry.at_ms,
+            connected: None,
+            cards: None,
+            devices: None,
+            streams: None,
+            tones: Some(entry.tones),
+        }));
         FakeAudio {
+            tones: Vec::new(),
             connected: file.connected,
             cards: file.cards,
             devices: file.devices,
             streams: file.streams,
-            events: file.events,
+            events,
             log: Vec::new(),
             log_file: None,
         }
@@ -331,6 +386,9 @@ impl FakeAudio {
 
     /// Applies an event: what it names is replaced, nothing else.
     pub fn apply(&mut self, event: &FakeEvent) {
+        if let Some(tones) = &event.tones {
+            self.tones = tones.clone();
+        }
         if let Some(connected) = event.connected {
             self.connected = connected;
         }
@@ -343,6 +401,20 @@ impl FakeAudio {
         if let Some(streams) = &event.streams {
             self.streams = streams.clone();
         }
+    }
+
+    /// The values of the spectrum for `bands` bands from the tones now: the level of the loudest tone in each band (0.0 where
+    /// there is none), on the same band edges as the real spectrum (#355).
+    pub fn spectrum(&self, bands: usize) -> Vec<f64> {
+        let edges = super::spectrum::band_edges(bands);
+        (0..bands)
+            .map(|b| {
+                self.tones
+                    .iter()
+                    .filter(|t| t.hz >= edges[b] && t.hz < edges[b + 1])
+                    .fold(0.0, |loudest: f64, t| loudest.max(t.level))
+            })
+            .collect()
     }
 
     /// Sets the volume of a device or a stream, limited to 0.0 to 1.5, and logs it. The checks come in this order: the
@@ -615,7 +687,8 @@ mod tests {
         let mut fake = FakeAudio::new(file(
             r#"{"devices": [{"id": 40, "name": "speakers"}], "streams": [{"id": 70, "app": "Firefox"}]}"#,
         ));
-        let event = FakeEvent { after_ms: 1, connected: None, devices: Some(vec![]), streams: None, cards: None };
+        let event =
+            FakeEvent { after_ms: 1, connected: None, devices: Some(vec![]), streams: None, cards: None, tones: None };
         fake.apply(&event);
         assert!(fake.devices.is_empty());
         assert_eq!(fake.streams.len(), 1, "the streams are kept");
@@ -627,9 +700,23 @@ mod tests {
         let mut fake = FakeAudio::new(file(
             r#"{"devices": [{"id": 40, "name": "speakers"}], "streams": [{"id": 70, "app": "Firefox"}]}"#,
         ));
-        fake.apply(&FakeEvent { after_ms: 1, connected: Some(false), devices: None, streams: None, cards: None });
+        fake.apply(&FakeEvent {
+            after_ms: 1,
+            connected: Some(false),
+            devices: None,
+            streams: None,
+            cards: None,
+            tones: None,
+        });
         assert_eq!(fake.listing(), Listing::default());
-        fake.apply(&FakeEvent { after_ms: 2, connected: Some(true), devices: None, streams: None, cards: None });
+        fake.apply(&FakeEvent {
+            after_ms: 2,
+            connected: Some(true),
+            devices: None,
+            streams: None,
+            cards: None,
+            tones: None,
+        });
         let listing = fake.listing();
         assert_eq!((listing.devices.len(), listing.streams.len()), (1, 1));
     }
@@ -709,6 +796,7 @@ mod tests {
         fake.apply(&FakeEvent {
             after_ms: 1,
             connected: None,
+            tones: None,
             devices: Some(vec![
                 FakeDevice {
                     id: 42,
@@ -756,7 +844,14 @@ mod tests {
         assert_eq!(fake.set_muted(7, true), Err("there is no device or stream with the id 7".to_string()));
         assert_eq!(fake.set_default(7), Err("there is no device or stream with the id 7".to_string()));
         assert!(fake.log.is_empty());
-        fake.apply(&FakeEvent { after_ms: 1, connected: Some(false), devices: None, streams: None, cards: None });
+        fake.apply(&FakeEvent {
+            after_ms: 1,
+            connected: Some(false),
+            devices: None,
+            streams: None,
+            cards: None,
+            tones: None,
+        });
         assert_eq!(
             fake.set_volume(40, 0.5),
             Err("PipeWire is not connected".to_string()),
@@ -893,9 +988,23 @@ mod tests {
         let mut fake = with_cards();
         let original = fake.devices.clone();
         let plays_on = |fake: &FakeAudio| fake.listing().streams.iter().find(|s| s.id == 70).and_then(|s| s.device);
-        fake.apply(&FakeEvent { after_ms: 1, connected: None, devices: Some(vec![]), streams: None, cards: None });
+        fake.apply(&FakeEvent {
+            after_ms: 1,
+            connected: None,
+            devices: Some(vec![]),
+            streams: None,
+            cards: None,
+            tones: None,
+        });
         assert_eq!(plays_on(&fake), None, "no default output is left");
-        fake.apply(&FakeEvent { after_ms: 2, connected: None, devices: Some(original), streams: None, cards: None });
+        fake.apply(&FakeEvent {
+            after_ms: 2,
+            connected: None,
+            devices: Some(original),
+            streams: None,
+            cards: None,
+            tones: None,
+        });
         assert_eq!(plays_on(&fake), Some(42), "the chosen device is back");
     }
 
@@ -968,7 +1077,14 @@ mod tests {
     #[test]
     fn an_event_replaces_the_cards() {
         let mut fake = with_cards();
-        fake.apply(&FakeEvent { after_ms: 1, connected: None, devices: None, streams: None, cards: Some(vec![]) });
+        fake.apply(&FakeEvent {
+            after_ms: 1,
+            connected: None,
+            devices: None,
+            streams: None,
+            cards: Some(vec![]),
+            tones: None,
+        });
         assert!(fake.listing().cards.is_empty(), "the cards of the event are the cards now");
         assert_eq!(
             listed_ids(&fake),

@@ -1,6 +1,7 @@
 import "kachel/brightness"
 import "std/array"
 import "std/math"
+import "std/option"
 
 -- The brightness of the sample bar (#291, ADR 0114): `kachel call brightness change N` moves the backlight of the first display
 -- by N percent (`+5`, `-5`), and by at least one of its levels. The floor is one level or 1 %, whichever is higher, and the top is
@@ -10,6 +11,18 @@ import "std/math"
 --- The lowest value a step or a set keeps: one level of the display or 1 %, whichever is higher. Below it a display is set to it.
 pub fn bri_floor(levels: int): float
   max(0.01, 1.0 / float(levels))
+end
+
+--- The display that the keys and the slider act on (#350): the display whose output is the focused output of niri, else the
+--- first display. With one display that is the display.
+pub fn focused_display(): Option[brightness.Display]
+  match focused_output()
+    Some(o) => match array.find(brightness.displays(), fn(d) d.output == Some(o) end)
+      Some(d) => Some(d)
+      None => brightness.display()
+    end
+    None => brightness.display()
+  end
 end
 
 --- The value of a level step, as the call moves it: `n` percent or one level of the display, whichever is larger. A `0` does nothing.
@@ -42,23 +55,23 @@ end
 --- `kachel call brightness change N`: the first display moves by N percent and the answer is its value after the call, in percent.
 --- Without a display the answer is an error. The answer does not wait for logind, so a refusal goes to the program log.
 fn brightness_change(n: int): Result[string, string]
-  match brightness.display()
+  match focused_display()
     Some(d) => bri_moved(d, n)
     None => Err("no backlight")
   end
 end
 
---- The answer of a set: a refusal of logind is one line of the program log.
-fn bri_answered(r: Result[(), string])
+--- The answer of a set: a refusal is one line of the program log.
+fn bri_answered(r: Result[(), brightness.Problem])
   match r
     Ok(_) => ()
-    Err(reason) => print("brightness: {reason}")
+    Err(problem) => print("brightness: {problem.text}")
   end
 end
 
 --- Sets the display one step: a set only when the target differs from the value, so a call that moves nothing sends nothing.
 --- The answer of the set goes to `callback`: the call keeps `bri_answered`, the control center shows its refusal.
-fn bri_move(d: brightness.Display, n: int, callback: fn(Result[(), string]) -> ())
+fn bri_move(d: brightness.Display, n: int, callback: fn(Result[(), brightness.Problem]) -> ())
   let target = bri_target(d.value, d.levels, n)
   if target != d.value then
     brightness.set(d.name, target, callback)
