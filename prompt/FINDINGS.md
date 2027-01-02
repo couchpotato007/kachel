@@ -1709,6 +1709,9 @@ guide has a way, else a finding".
     -- as it should be
     clipboard.copy(text, callback)   -- an action that puts a text on the clipboard, with Ok or Err as a handler
 
+Again: `launcher/launcher.kl` (#367), the emoji and the calculator result are copied by a started `wl-copy` (`proc.spawn`), because
+the clipboard guide has no text copy. A failure shows in the launcher as "could not copy".
+
 ## 183. A fake file cannot change while the run goes on, so a test of a followed change needs the real file system
 Kind: missing · Weight: medium · Ticket: #363 · Issue: none
 
@@ -2552,3 +2555,72 @@ in `/tmp/tmp.AeX4W9TV9p/control.png` (opened with the control pill of the bar, a
     the panel's height is 267 px; the name "control" is drawn half under the keys line
     -- as it should be
     the panel's height follows its content, or a name or a line that does not fit is shown with an ellipsis, never cut
+## 268. `--fake fs` does not give a child process the same fake home directory
+Kind: awkward · Weight: medium · Ticket: #367 · Issue: none
+
+The launcher searches file names with `std/proc.run(["find", fs.home_dir(), ...])`. `--fake fs=DIR` makes the Kachel service
+read `/home/user` from its fake, but `find` is a real child process and searches the host's `/home/user`, not the fake tree.
+The headless file-search test therefore puts a fake `find` executable first on `PATH` and has it return the expected paths.
+The services guide describes the fake filesystem and `std/proc` separately, but not this boundary.
+
+    -- as it is
+    --fake fs=DIR plus proc.run(["find", fs.home_dir(), ...]) searches the host filesystem
+    -- as it should be
+    child processes share the fake filesystem, or the guides say that they do not and describe a way to fake their results
+
+## 210. A glyph of an emoji is an empty box, because the bundled font has no emoji and no guide names a fallback font
+Kind: missing · Weight: medium · Ticket: #367 · Issue: none
+
+The launcher shows the emoji itself as the sign of its row (`launcher-list-0-sign` holds "👍"). In the headless picture the
+glyph is an empty box in the bundled CascadiaMono, so a user would not see what Enter copies. The styles guide and the "Fonts"
+section say how a family is named and found, but not whether a text falls back to another font for a character the family
+lacks, nor which font has emoji. Kachel cannot show an emoji with the bundled fonts, and the docs do not say so.
+
+    -- as it is
+    a text "👍" in the bundled font          -- drawn as an empty box
+    -- as it should be
+    the docs say that a missing character falls back to a system font, or name a family with emoji that a look can use
+
+## 211. A table that a shell hands over at start cannot be tested from its package, so the test of its entries checked nothing
+Kind: awkward · Weight: low · Ticket: #367 · Issue: none
+
+`launcher/commands.kl` keeps the table that `main` hands over with `offer` in a `state` of its package. A `test` in the package
+sees the empty table, so a test "the entries of the table" can only assert that the table is empty, and it passed without
+testing the expansion of the choices. The fix was a pure `entries_of` that takes the table as an argument, which the test can
+call with its own entries. Nothing in the language guide says that a state is empty in a test, or that a test cannot reach
+a value that `main` gives at start.
+
+    -- as it is
+    pub state table: [Command] = []   -- a test of `entries` sees []
+    -- as it should be
+    the docs say that a test sees the initial values of the state, or a test can give a state its value
+
+## 212. A process of a file search keeps running after the text has changed, so a fast typist leaves `find` processes behind
+Kind: missing · Weight: medium · Ticket: #367 · Issue: none
+
+`files.kl` reads `proc.run(["find", ...])` as a source of the text that is searched, and its comment promises that "a search that
+is still running ends when the text changes". The reference of `std/proc` says a run is "Pending until the process exits" and
+"starts when first read", and nothing about the run when its source is no longer read. A fake `find` that sleeps 20 seconds
+keeps running after the query has changed from `/ab` to `/abc` (checked with `ps`: both processes alive one second later, and
+alive after the shell has stopped). There is no call that ends a started process, so the launcher cannot end the superseded
+search. The debounce starts a search only after a pause of 150 ms, so a slow typist starts one per pause, and each runs until
+the find over the home directory ends.
+
+    -- as it is
+    a superseded proc.run keeps its child process until the child exits
+    -- as it should be
+    a run that is no longer read is ended (and the guide says so), or proc.run takes a handle that can be ended
+
+## 213. `proc.run` gives the whole output only at exit, so "the first 50 results" needs the whole output in memory
+Kind: awkward · Weight: low · Ticket: #367 · Issue: none
+
+`std/proc` has `run` (the whole stdout when the process exits) and `lines` (the last `keep` lines, restarted when the process
+exits). A file search that wants the first 50 lines of `find` has neither: it keeps all of them, and `lines` gives the last ones,
+so it cannot be used. Measured with a fake `find` printing 50 000 paths: the first rows show 294 ms after the last key (the 150 ms
+debounce included), and each key of the typing takes 11 to 18 ms. A real `find` over a real home of that size was not measured
+(headless runs use the fake), so the numbers say nothing about its time.
+
+    -- as it is
+    proc.run(argv, opts)     -- the whole stdout, at exit; proc.lines(argv, opts, keep) -- the last lines
+    -- as it should be
+    a source of the first `keep` lines of a process, or a line callback while it runs

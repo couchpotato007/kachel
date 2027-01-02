@@ -24,7 +24,8 @@ expect_in "the typed text is in the field" "$(insp --json find surface="$l" id=l
 expect_in "Files is the first row, with its note" "$(insp --json find surface="$l" id=launcher-list-0-note)" '"text":"file manager"'
 expect_in "Firefox is the second row, with its note" "$(insp --json find surface="$l" id=launcher-list-1-note)" '"text":"web browser"'
 expect_in "the window of Firefox is the third row, on its workspace" "$(insp --json find surface="$l" id=launcher-list-2-note)" '"text":"window · ws 1"'
-expect_no_node "Gimp is not listed" "$l" "launcher-list-3"
+expect_in "the new matching result is labelled as a network command" "$(insp --json find surface="$l" id=launcher-list-3-note)" '"text":"network"'
+expect_in "the command kind has a visible sign" "$(insp --json find surface="$l" id=launcher-list-3-sign)" '"text":">"'
 
 # A press on the second row starts Firefox and closes the launcher.
 insp click surface="$l" node=#launcher-list-1 >/dev/null

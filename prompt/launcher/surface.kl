@@ -64,7 +64,7 @@ end
 
 --- The content of the launcher: the field, the rows or "nothing found", a notice when there is one, and the keys.
 component Body()
-  derived rows = array.map(visible, fn(h) {id = h.title, name = h.title, note = h.note, icon = h.icon, marks = h.marks} end)
+  derived rows = array.map(visible, fn(h) {id = h.title, name = h.title, note = h.note, icon = h.icon, sign = h.sign, marks = h.marks} end)
   Column {
     width = inner(),
     gap = theme.sizes.frame_gap,
@@ -72,7 +72,7 @@ component Body()
     parts.Field {
       id = "launcher-field",
       text = query,
-      placeholder = "program",
+      placeholder = "search | =calc :emoji /files >cmd",
       autofocus = true,
       width = inner(),
       on_change = fn(t) edit(t) end,
@@ -94,6 +94,7 @@ component Body()
           managed = true,
           width = inner(),
           icon_of = fn(row) row.icon end,
+          sign_of = fn(row) row.sign end,
           marks_of = fn(row) row.marks end,
           icon_width = theme.sizes.icon,
         }

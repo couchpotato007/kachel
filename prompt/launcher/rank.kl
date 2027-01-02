@@ -9,15 +9,21 @@ import "std/str"
 --- A program in the counts: its id, its points, and the time of its last use in whole seconds since the epoch.
 pub type Use = {id: string, score: float, at: int}
 
---- What an entry opens: a program by its id, or a window by its id.
+--- What an entry does when it is started: a program or a window by its id, a text copied, a file opened, a command run by its
+--- words, or nothing (`Info`, a row that says a result, such as "not defined").
 pub enum Target
   Program(string)
   Window(int)
+  Copy(string)
+  Open(string)
+  Run(string)
+  Info
 end
 
---- An entry of the launcher: what it opens, its title and note, the file of its icon ("" for none), the characters of the
---- title that matched (scalar indices), and its score (higher is better).
-pub type Hit = {target: Target, title: string, note: string, icon: string, marks: [int], score: int}
+--- An entry of the launcher: what it does, its title and note, the file of its icon ("" for none), the sign that stands in
+--- its place when there is no icon (the prefix of its kind, or an emoji), the characters of the title that matched (scalar
+--- indices), and its score (higher is better).
+pub type Hit = {target: Target, title: string, note: string, icon: string, sign: string, marks: [int], score: int}
 
 --- What a source searches with: the uses of the programs, and the time of the search in whole seconds.
 pub type Ctx = {uses: [Use], now: int}
@@ -108,9 +114,9 @@ test "a text that is too long is cut with an ellipsis, and its marks stay inside
 end
 
 test "the hits are ordered by score, and equal scores keep their order"
-  let a = {target = Program("a"), title = "a", note = "", icon = "", marks = [], score = 30}
-  let b = {target = Program("b"), title = "b", note = "", icon = "", marks = [], score = 33}
-  let c = {target = Window(1), title = "c", note = "", icon = "", marks = [], score = 30}
+  let a = {target = Program("a"), title = "a", note = "", icon = "", sign = "", marks = [], score = 30}
+  let b = {target = Program("b"), title = "b", note = "", icon = "", sign = "", marks = [], score = 33}
+  let c = {target = Window(1), title = "c", note = "", icon = "", sign = "", marks = [], score = 30}
   let ids = array.map(order([a, b, c]), fn(h) h.title end)
   assert(ids == ["b", "a", "c"])
 end

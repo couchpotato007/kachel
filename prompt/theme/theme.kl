@@ -68,6 +68,9 @@ pub type Look = {colors: Colors, sizes: Sizes, motions: Motions, title_weight: i
 --- A font more is its file in `fonts/` and its name here.
 pub let fonts = ["Cascadia Mono", "DejaVu Sans"]
 
+--- How long the launcher waits after the last key before it starts a file search.
+pub let file_search_wait = 150ms
+
 --- The look of the first start.
 pub let default_look: Look = {
   colors = {

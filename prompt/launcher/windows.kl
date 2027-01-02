@@ -45,7 +45,7 @@ end
 fn window_hit(w: niri.Window, marks: [int], score: int): Hit
   let (title, shown) = fit(title_of(w), marks, title_chars)
   let (note, _) = fit(note_of(w), [], note_chars)
-  {target = Window(w.id), title = title, note = note, icon = window_icon(text_of(w.app_id)), marks = shown, score = score}
+  {target = Window(w.id), title = title, note = note, icon = window_icon(text_of(w.app_id)), sign = "", marks = shown, score = score}
 end
 
 --- The windows that match `query`, best first. The title and the app id are searched.

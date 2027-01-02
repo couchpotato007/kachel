@@ -1,24 +1,17 @@
---- The launcher: a field that starts programs and switches to open windows. This file has the state, the ranking of the
---- entries, and what opening, typing, moving, starting and closing do. `surface.kl` draws it, `programs.kl` and `windows.kl`
---- are its sources (each a function over a query), and `rank.kl` is the order. It is open on one monitor at a time.
+--- The launcher: one field that starts programs, switches to windows, calculates, copies emoji, opens files and runs commands.
+--- This file has the state, the groups of the entries, and what opening, typing, moving, starting and closing do.
+--- `surface.kl` draws it. Each source is one file: `programs.kl` and `windows.kl`, `calc.kl`, `emoji.kl`, `files.kl` and
+--- `commands.kl`; `route.kl` says which of them a text asks for, and `rank.kl` is the order. It is open on one monitor at a time.
 
 import "kachel/apps"
 import "kachel/niri"
 import "panels"
+import "std/proc"
 import "std/array"
 import "std/str"
 import "std/time"
 import "parts"
 import "theme"
-
---- A source of the launcher: its name, and its results for a query with the context of the search.
-type Source = {name: string, results: fn(string, Ctx) -> [Hit]}
-
---- The sources, in the order they are listed: a program of the same score comes before a window.
-let sources: [Source] = [
-  {name = "programs", results = programs_results},
-  {name = "windows", results = windows_results},
-]
 
 --- The terminal that a program with `Terminal=true` runs in. The launcher has no setting for it yet (FINDINGS.md).
 let terminal = ["foot"]
@@ -39,8 +32,21 @@ pub state notice: string = ""
 --- The time of the search in whole seconds: it is read when the launcher opens, so the ranking does not change while it is open.
 pub state stamp: int = 0
 
---- The entries that match the query, best first.
-pub derived hits: [Hit] = order(array.fold(sources, [], fn(acc, s) array.concat(acc, s.results(query, {uses = uses, now = stamp})) end))
+--- The entries that match the query, in groups: the calculation first, then the programs and windows, the commands, the
+--- emoji and the files. Within the programs and windows the best come first.
+pub derived hits: [Hit] = groups(query, {uses = uses, now = stamp})
+
+--- The entries of the groups for a text, in the order of the groups; each source answers only for the prefix that it takes.
+fn groups(text: string, ctx: Ctx): [Hit]
+  let s = split(text)
+  let apps_and_windows = if wants_programs(s) then
+    order(array.concat(programs_results(text, ctx), windows_results(text, ctx)))
+  else
+    []
+  end
+  array.concat(calc_results(s), array.concat(apps_and_windows, array.concat(command_results(s),
+    array.concat(emoji_results(s), files_results(s)))))
+end
 
 --- The rows that the list shows: `launcher_rows` of the entries, from the first one the list shows.
 pub derived visible: [Hit] = array.take(array.drop(hits, top), theme.launcher_rows)
@@ -107,12 +113,14 @@ pub fn toggle_focused()
   end
 end
 
---- Sets the text of the field: the choice goes back to the first entry, and a notice is dropped.
+--- Sets the text of the field: the choice goes back to the first entry, and a notice is dropped. The files are asked
+--- for again, 150 ms after the last key.
 pub fn edit(text: string)
   query = text
   chosen = 0
   top = 0
   notice = ""
+  ask_files(text)
 end
 
 --- Moves the choice by `by` entries, kept inside the list, and the rows with it.
@@ -142,7 +150,8 @@ pub fn start(at: int)
   end
 end
 
---- Runs one entry, as `start` does.
+--- Runs one entry, as `start` does. A copy and an open are started as programs (`wl-copy`, `xdg-open`), and the launcher
+--- closes when they are done, or tells why they failed. A command runs its function; one that fails says so here.
 fn run(h: Hit)
   match h.target
     Program(id) => match apps.start(id, terminal)
@@ -160,6 +169,36 @@ fn run(h: Hit)
     Window(id) => do
       niri.focus_window(id)
       close()
+    end
+    Copy(text) => proc.spawn(["wl-copy"], {proc.defaults with stdin = text}, fn(r) finish(r, "could not copy") end)
+    Open(path) => proc.spawn(["xdg-open", path], proc.defaults, fn(r) finish(r, "could not open") end)
+    Run(words) => match find_entry(words)
+      Some(e) => e.run(e.arg, command_finished)
+      None => ()
+    end
+    Info => ()
+  end
+end
+
+--- The answer of a command: the launcher closes, or shows the command's reason and stays open.
+pub fn command_finished(r: Result[(), string])
+  match r
+    Ok(_) => close()
+    Err(reason) => do
+      notice = reason
+    end
+  end
+end
+
+--- The end of a started program: the launcher closes, or says what failed, with `what` in front of the reason.
+fn finish(r: Result[proc.Output, string], what: string)
+  match r
+    Ok(output) => if output.status == 0 then close() else do
+      let reason = str.trim(output.stderr)
+      notice = if reason == "" then "{what}: exit status {output.status}" else "{what}: {reason}" end
+    end end
+    Err(reason) => do
+      notice = "{what}: {reason}"
     end
   end
 end

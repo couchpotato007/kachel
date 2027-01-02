@@ -20,7 +20,7 @@ fn program_hit(a: apps.App, marks: [int], score: int): Hit
   let (title, shown) = fit(a.name, marks, title_chars)
   let generic = if a.generic_name == "" then a.comment else a.generic_name end
   let (note, _) = fit(generic, [], note_chars)
-  {target = Program(a.id), title = title, note = note, icon = program_icon(a.icon), marks = shown, score = score}
+  {target = Program(a.id), title = title, note = note, icon = program_icon(a.icon), sign = "", marks = shown, score = score}
 end
 
 --- The programs that match `query`, best first. The name and the generic name are searched.

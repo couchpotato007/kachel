@@ -7,8 +7,10 @@ import "arrange"
 import "bar"
 import "clipboard"
 import "control"
+import "commands"
 import "idle"
 import "kachel/calls"
+import "kachel/network"
 import "kachel/power"
 import "kachel/shell"
 import "kachel/tray" as sni
@@ -34,6 +36,7 @@ fn edge_changed(bottom: bool)
 end
 
 pub fn main()
+  network.start()
   power.start()
   control.start()
   settings.start()
@@ -97,4 +100,5 @@ pub fn main()
   calls.offer("launcher", "toggle", launcher.toggle_focused)
   calls.offer("launcher", "open", launcher.open_focused)
   calls.offer("launcher", "close", launcher.close)
+  launcher.offer(commands.table)
 end
