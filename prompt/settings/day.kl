@@ -122,8 +122,8 @@ fn night_settings(): [Setting]
   let warmth = {
     id = "day.kelvin", label = "warmth", words = "warmth kelvin colour temperature", note = "", changed = o.kelvin != 4000,
     controls = [Level({
-      value = float(o.kelvin), low = 2500.0, high = 6500.0, by = 100.0, words = daynight.kelvin_words(o.kelvin),
-      set = fn(v) daynight.set_kelvin(int(v)) end,
+      value = float(o.kelvin), low = 2500.0, high = 6500.0, by = 100.0, words = fn(v) daynight.kelvin_words(int(v)) end,
+      set = fn(v) daynight.set_kelvin(int(v)) end, mute = None,
     })],
     reset = fn() daynight.set_kelvin(4000) end, press = fn() end,
   }

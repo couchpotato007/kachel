@@ -374,7 +374,6 @@ search works only because `/` creates the field, so the field is new when it app
 
 Again: `settings/settings.kl` (#362): the search field is mounted only while the search is open, with `autofocus`, so that `/` gives it the focus; a field that exists already cannot be given the focus.
 
-
 Again: `settings/network.kl` (#382): the name and the password of a hidden network are fields only while the cursor is on them, mounted with `autofocus`, so that the keys of the page can give them the focus; the other fields of the page are drawn as boxes.
 
 ## 32. A `Box` does not centre a child on its cross axis, so a text on a line of one pixel hangs below it
@@ -4095,33 +4094,6 @@ the choice shows `-1` (none) with the words of the time. Half hours would need 4
     -- as it should be
     the dropdown takes a `none` that is also a place of the list, or the guide of `parts.Dropdown` says how to show a value between its entries.
 
-## 470. A field that a key of a row makes takes the keys only after a second Enter, and a click on the row gives them at once
-Kind: bug · Weight: medium · Ticket: #388 · Issue: none
-
-The place row makes its field (`settings/field.kl`) when its press sets `day_editing`, so that `autofocus` is read at the creation
-(FINDINGS 464). A click on the row gives the field the keys at once. An Enter on the focused row only makes the field, without the keys:
-a letter typed after one Enter goes nowhere (the error E0025 from the inspector). A second Enter (its key going on to the page) gives the
-keys to the field; `tests/daynight-keys.sh` types after two Enters. The cause is not known: a key that the window consumes does not
-give the focus, and no other key tried (Right, a timer that makes the field again one tick later, a press that returns false) did.
-The row test (`tests/place-row.sh`) checks the two Enters. Fixing it needs the keys of a new field, or a guide that says how.
-
-    -- as it is
-    one Enter on a focused row makes a field with no keys; the second Enter gives them
-    -- as it should be
-    one Enter gives the keys to the field it makes, as a click does
-
-## 471. A click on a row does not move the keys of the page to the content pane, so Escape closes the window after a click
-Kind: bug · Weight: low · Ticket: #388 · Issue: none
-
-The rows of the settings page take a click (`press_row`) without changing `pane` from `Pages` to `Content`, which an Enter does. So
-after a click on the row of the place, Escape goes to the page keys, which close the window. The page's own keys (`day_key`) now read
-the keys in either pane so that an editing field keeps them; the rest of the page still needs a click through `Content`.
-
-    -- as it is
-    a click on a row leaves the focus on the pages, so Escape closes the window
-    -- as it should be
-    a click on a row is a click on the content, as an Enter is
-
 ## 520. A test that reads `bounds` of a row in a `Scroll` is misled: the row is scrolled on the screen, `bounds` is the place in the layout
 Kind: awkward · Weight: high · Ticket: #422 · Issue: none
 
@@ -4181,3 +4153,53 @@ Kind: bug · Weight: high · Ticket: #422 · Issue: #427
     a drag moves a slider once; the element of a match arm is new at each change of the scrutinee's value
     -- as it should be
     an element in a match arm stays while its arm stays chosen; only its props follow the value, as the guide says for a drag.
+
+## 371. A page cannot read the width of its window, so a row cannot choose what to show on a narrow window
+Kind: awkward · Weight: low · Ticket: #423 · Issue: none
+
+The output of a program should show its name where the page is wide and only a small arrow where it is narrow. A page has no way to ask for its width, so the row shows the arrow at every width.
+
+    -- as it is
+    a page cannot read its width; a row cannot leave a control out on a narrow window
+    -- as it should be
+    the guide says whether a page can read the width it gets (a prop or a callback on resize); until then a row is the same at every width
+
+## 372. A click on a control inside a row does not reach the row, so a switch needs a click of its own
+Kind: awkward · Weight: medium · Ticket: #423 · Issue: none
+
+The switch is a `Box` with no `on_click`, placed in a row whose `on_click` runs `press_row`. A click on the switch did nothing, so the mute of a program did not change. A click on the row (its label) does reach the row. The guide does not say whether a click on a child without a handler passes to the parent. The fix is an `on_click` on the switch itself (`SwitchView`), which is a change in `settings/controls.kl`.
+
+    -- as it is
+    a click on a switch in a row does nothing; only a click on the row's label or its empty parts turns it
+    -- as it should be
+    the guide says that a click on a child without a handler goes to the parent, or it says it does not
+
+## 373. A choice shows its value at full length, so a long value runs past its box
+Kind: bug · Weight: medium · Ticket: #423 · Issue: none
+
+A `Dropdown`'s trigger (`ValueView` in `settings/controls.kl`) had a `Text` with no `max_width`. A profile with a long title ("Analog Surround 8 Output") made the trigger wider than the page: its right edge was at 820 px in a page of 720 px. The trigger text now has `max_width = settings_note` (100 px) and is cut with an ellipsis. The guide does not say that a `Text` in a `Row` that is not stretched keeps its natural width.
+
+    -- as it is
+    a long value of a choice runs past the choice's box and the page
+    -- as it should be
+    the guide says a text in a row keeps its natural width unless it has a `max_width`, and `Dropdown` takes a max width for its value
+
+## 374. A record type has no default fields, so a new field for all settings would touch every page
+Kind: awkward · Weight: medium · Ticket: #423 · Issue: none
+
+The order proposed a `keys` field on `Setting` with an empty default. The language has no default for record fields, so a new field means a literal change in every page (about thirty `Setting` literals). The letters of a row are a control instead (`Letters({keys})` in `settings/controls.kl`), which is drawn as nothing; the window reads them from the row's controls. Other pages stay as they are.
+
+    -- as it is
+    a new field of a record type is a change of every literal that builds the type
+    -- as it should be
+    the guide says whether a record field can be optional (or has a default), and what to do when it cannot
+
+## 376. A search result in a closed row finds the row, but does not open it
+Kind: awkward · Weight: medium · Ticket: #423 · Issue: none
+
+The search of the settings finds a setting by its words, and Enter goes to its page with the row in focus. The balance of the sound page is in the devices row, which is closed (its rows are in the page only while it is open), so the search finds the row "devices" and not the balance. The order said that a result in a closed section opens it; that is not done. `tests/sound-page-search.sh` checks what happens now: the row is found and Enter on it opens it.
+
+    -- as it is
+    a search for a setting in a closed row finds the row, and the setting is not on the page until the row is opened
+    -- as it should be
+    a result in a closed row opens it, so the setting is shown at once

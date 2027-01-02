@@ -155,6 +155,7 @@ fn show(name: string)
   searching = false
   query = ""
   help = false
+  day_editing = false
   opened = ""
 end
 
@@ -169,6 +170,7 @@ pub fn close()
   query = ""
   help = false
   opened = ""
+  asking = ""
 end
 
 --- Opens the window, or closes it when it is open.
@@ -245,6 +247,7 @@ end
 
 fn move_focus(by: int): bool
   let n = len(page_rows)
+  asking = ""
   if n > 0 then
     focus = parts.step(focus, n, by)
   end
@@ -345,6 +348,38 @@ fn page_key(name: string, text: string): bool
   end
 end
 
+--- A letter of the focused setting's row (its `Letters`): the row does it, and the window answers that it took the key.
+fn row_key(name: string): bool
+  match focused_setting()
+    Some(s) => match array.find(keys_of(s), fn(k) k.letter == name end)
+      Some(k) => do k.run() true end
+      None => false
+    end
+    None => false
+  end
+end
+
+--- The letters of the focused setting, for `?`: a letter and what it does, under the keys of the window.
+component RowKeys()
+  Column {
+    gap = theme.sizes.key_inner,
+    for k in row_keys() key k.letter do
+      Row {
+        gap = theme.sizes.key_inner,
+        Text { text = k.letter, weight = theme.title_weight, color = theme.colors.text, min_width = 120px },
+        Text { text = k.words, color = theme.colors.dim },
+      },
+    end,
+  }
+end
+
+fn row_keys(): [Key]
+  match focused_setting()
+    Some(s) => keys_of(s)
+    None => []
+  end
+end
+
 --- Enter on the focused setting: what its row does (a switch turns, a choice opens its list, a press runs).
 fn press_focused(): bool
   match focused_setting()
@@ -395,7 +430,7 @@ fn press_key(k: {name: string, text: string, ctrl: bool, alt: bool, shift: bool,
     if searching then search_key(k.name, k.text)
     else if pane == Grid then grid_pane(k.name, k.text)
     else if pane == Content and page == "bar" and not help and arrange_key(k.name, k.shift) then true
-    else if pane == Content and page == "sound" and not help and sound_key(k.name, k.text) then true
+    else if pane == Content and not help and row_key(k.name) then true
     else if pane == Content and page == "network" and not help and network_key(k.name, k.text) then true
     else if page == "day" and not help and day_key(k.name, on_place()) then true
     else page_key(k.name, k.text) end end end end end end
@@ -526,6 +561,7 @@ component Right()
           gap = theme.sizes.frame_gap,
           Text { id = "settings-help-title", text = "keys", color = theme.colors.accent, weight = theme.title_weight },
           Keys {},
+          RowKeys {},
         }
       else
         if searching then

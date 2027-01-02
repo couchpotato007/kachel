@@ -17,7 +17,7 @@ W=$(settings_window)
 
 # The place is the first row, its field is a control of that row, and the page has no remove button and nothing below its rows.
 expect_node "the place is the first row" "$W" day.place-name
-expect_node "its field is in the row" "$W" day-place
+expect_node "its value is in the row" "$W" day-place-value
 expect_no_node "there is no remove button" "$W" day-remove
 expect_no_text "nothing under the rows says to remove the place" "$W" "remove the place"
 expect_no_text "the line about the service is not shown at rest" "$W" "$SENT"
@@ -55,10 +55,14 @@ insp key surface="$W" key=Escape >/dev/null; settle
 expect_no_text "the line about the service goes with the keys" "$W" "$SENT"
 expect_text "the note stays under the row" "$W" "no place named Nowhere"
 
-# Enter on the focused row gives the keys to the field (the keyboard path: it is not there yet, see FINDINGS 470).
-insp key surface="$W" key=Return >/dev/null; settle
+# One Enter on the focused row gives the keys to the field, and so does a click on the value itself.
 insp key surface="$W" key=Return >/dev/null; settle
 insp type surface="$W" text=Hann >/dev/null; settle
-expect_in "a second Enter on the row gives the field the keys (one Enter does not, FINDINGS 470)" "$(tree)" "Hann"
+expect_in "one Enter on the row gives the field the keys" "$(tree)" "Hann"
+insp key surface="$W" key=Escape >/dev/null; settle
+expect_node "Escape leaves the field and the window stays" "$W" day-place-value
+insp click surface="$W" node=#day-place-value >/dev/null; settle
+insp type surface="$W" text=Ulm >/dev/null; settle
+expect_in "a click on the value gives the field the keys" "$(tree)" "Ulm"
 
 finish "the place of the day is one row: its field, its hits, the keys of the field, and the notes under the row"

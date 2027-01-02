@@ -59,7 +59,7 @@ pub derived look_page: Page = {
         note = "", changed = option.is_some(own_now.look.corners),
         controls = [Level({
           value = float(look_now.corners), low = float(look.corners_min), high = float(look.corners_max), by = 2.0,
-          words = "{look_now.corners} px", set = fn(v) save({look_now with corners = int(v)}) end,
+          words = fn(v: float) "{int(v)} px" end, set = fn(v) save({look_now with corners = int(v)}) end, mute = None,
         })],
         reset = fn() take_own(fn(o) {o with corners = None} end) end, press = fn() end,
       },
@@ -78,7 +78,7 @@ pub derived look_page: Page = {
         note = "", changed = option.is_some(own_now.look.transparency),
         controls = [Level({
           value = float(look_now.transparency), low = 0.0, high = float(look.transparency_max), by = 5.0,
-          words = "{look_now.transparency} %", set = fn(v) save({look_now with transparency = int(v)}) end,
+          words = fn(v: float) "{int(v)} %" end, set = fn(v) save({look_now with transparency = int(v)}) end, mute = None,
         })],
         reset = fn() take_own(fn(o) {o with transparency = None} end) end, press = fn() end,
       },
@@ -99,7 +99,7 @@ pub derived look_page: Page = {
         note = "", changed = option.is_some(own_now.look.font_size),
         controls = [Level({
           value = float(look_now.font_size), low = float(look.font_size_min), high = float(look.font_size_max), by = 1.0,
-          words = "{look_now.font_size} px", set = fn(v) save({look_now with font_size = int(v)}) end,
+          words = fn(v: float) "{int(v)} px" end, set = fn(v) save({look_now with font_size = int(v)}) end, mute = None,
         })],
         reset = fn() take_own(fn(o) {o with font_size = None} end) end, press = fn() end,
       },
@@ -110,7 +110,7 @@ pub derived look_page: Page = {
         note = "", changed = option.is_some(own_now.look.glow),
         controls = [Level({
           value = float(look_now.glow), low = 0.0, high = float(look.glow_max), by = 10.0,
-          words = "{look_now.glow} %", set = fn(v) save({look_now with glow = int(v)}) end,
+          words = fn(v: float) "{int(v)} %" end, set = fn(v) save({look_now with glow = int(v)}) end, mute = None,
         })],
         reset = fn() take_own(fn(o) {o with glow = None} end) end, press = fn() end,
       },

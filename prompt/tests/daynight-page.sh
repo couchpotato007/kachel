@@ -23,21 +23,19 @@ expect_node "the from time shows" "$W" day.night-from-choice
 expect_node "the to time shows" "$W" day.night-to-choice
 expect_text "the from time is 22:00" "$W" "22:00"
 
-# By keyboard: the warmth is a level; Right moves it by 100 K.
-insp key surface="$W" key=Return >/dev/null; insp wait >/dev/null
-for _ in 1 2; do insp key surface="$W" key=Down >/dev/null; insp wait >/dev/null; done
+# By keyboard, from the row that was clicked: Down goes to the warmth, a level; Right moves it by 100 K.
+insp key surface="$W" key=Down >/dev/null; insp wait >/dev/null
 insp key surface="$W" key=Right >/dev/null; settle
 expect_in "Right on the warmth makes it 4100" "$(day_file)" '"kelvin": 4100'
 expect_text "the level shows 4100 K" "$W" "4100 K"
 
 # The light and dark list chooses the sun; without a place, the row says why.
-insp key surface="$W" key=Escape >/dev/null; insp wait >/dev/null
 insp click surface="$W" node=#settings-rows-5 >/dev/null; insp wait >/dev/null
 P=$(insp --json tree | grep -oE '"popup-[0-9]+"' | head -1 | tr -d '"')
 insp click surface="$P" node=#day.shade-choice-list-list-rows-2 >/dev/null; settle
 expect_in "the light and dark choice is the sun" "$(day_file)" '"shade": "WithSun"'
 expect_text "with no place the sun says so" "$W" "needs a place"
-expect_node "the place is missing" "$W" day-place
+expect_node "the place is missing" "$W" day-place-value
 
 # The "more" of the night light's tile opens this page (and does not switch the light).
 settings_call settings close >/dev/null 2>&1; insp wait >/dev/null
