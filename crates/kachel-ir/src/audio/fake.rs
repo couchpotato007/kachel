@@ -404,8 +404,11 @@ impl FakeAudio {
     }
 
     /// The values of the spectrum for `bands` bands from the tones now: the level of the loudest tone in each band (0.0 where
-    /// there is none), on the same band edges as the real spectrum (#355).
+    /// there is none), on the same band edges as the real spectrum (#355). While not connected every value is 0.0.
     pub fn spectrum(&self, bands: usize) -> Vec<f64> {
+        if !self.connected {
+            return vec![0.0; bands];
+        }
         let edges = super::spectrum::band_edges(bands);
         (0..bands)
             .map(|b| {
@@ -719,6 +722,18 @@ mod tests {
         });
         let listing = fake.listing();
         assert_eq!((listing.devices.len(), listing.streams.len()), (1, 1));
+    }
+
+    #[test]
+    fn while_not_connected_the_spectrum_is_silent_and_the_tones_come_back() {
+        let mut fake = FakeAudio::new(file(r#"{"devices": [{"id": 40, "name": "speakers"}]}"#));
+        fake.tones = vec![FakeTone { hz: 1000.0, level: 0.8 }];
+        let loudest = |fake: &FakeAudio| fake.spectrum(32).into_iter().fold(0.0, f64::max);
+        assert_eq!(loudest(&fake), 0.8);
+        fake.connected = false;
+        assert_eq!(loudest(&fake), 0.0);
+        fake.connected = true;
+        assert_eq!(loudest(&fake), 0.8);
     }
 
     #[test]
