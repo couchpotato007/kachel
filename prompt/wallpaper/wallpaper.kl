@@ -210,7 +210,7 @@ pub component Background({output, width, height})
   state under = ""
   Box {
     id = "wallpaper-{output}", width = width, height = height,
-    paint = [Fill(theme.colors.ground), Fill(theme.colors.shadow)],
+    paint = [Fill(theme.solid), Fill(theme.colors.shadow)],
     for u in [under] key u do
       if u != "" then Picture { path = u, fit = now.fit, width = width, height = height } end
     end,

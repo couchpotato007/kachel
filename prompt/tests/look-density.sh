@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The panels at each density and with the smallest and the largest font: every text of a panel lies inside its frame, the one of its content and the one of its keys (`?`),
-# and the title stands in the line.
+# the title stands in the line, and no text of a tile is cut.
 source "$(dirname "$0")/lib.sh"
 
 for look in compact,13 normal,13 roomy,13 normal,10 normal,18 roomy,18; do
@@ -13,6 +13,9 @@ for look in compact,13 normal,13 roomy,13 normal,10 normal,18 roomy,18; do
     kachel call --socket "$SOCK" panels toggle "$panel" >/dev/null
     settle
     expect_eq "the texts of the $panel panel are inside when the look is $density" "$(texts_outside panel-1 8)" "0"
+    if [ "$panel" = control ]; then
+      expect_eq "no text of a tile is cut when the look is $density" "$(texts_cut panel-1 tile-)" "0"
+    fi
     expect_num "the title of the $panel panel is in the line when the look is $density" "$(title_off panel-1 "$panel")" "0"
     insp key surface=panel-1 key=question >/dev/null; settle
     expect_eq "the keys of the $panel panel are inside when the look is $density" "$(texts_outside panel-1 8)" "0"

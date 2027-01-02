@@ -45,6 +45,7 @@ expect_no_text "and the entry is gone from the list" "$S" "oldest"
 # the focus to the body, which takes the keys of the list.
 insp click surface="$S" node=#clip-search-prompt >/dev/null
 insp wait >/dev/null
+insp key surface="$S" key=Home >/dev/null
 insp key surface="$S" key=Delete >/dev/null
 insp wait >/dev/null
 expect_eq "Delete deletes the chosen entry" "$(removed "$last")" "yes"
@@ -83,5 +84,20 @@ expect_text "and keeps the clipboard open" "$S" "indented first"
 insp key surface="$S" key=Escape >/dev/null
 insp wait >/dev/null
 expect_eq "the second Escape closes it" "$(clip_surface)" ""
+
+stop_shell
+
+# The choice goes to the row that takes the place of the deleted one, not back to the top.
+start_shell "$ROOT" --fake niri="$FAKES/niri-two.json" --fake time="$FAKES/clock.json" --fake clipboard="$FAKES/clipboard.json"
+kachel call --socket "$SOCK" clipboard toggle >/dev/null
+insp wait >/dev/null
+S=$(clip_surface)
+# chosen: the id of the chosen entry, which is the one with the pin button.
+chosen() { insp tree surface="$S" | grep -oE 'pin-[0-9]+' | head -1; }
+insp key surface="$S" key=Down >/dev/null; insp key surface="$S" key=Down >/dev/null; insp wait >/dev/null
+third=$(chosen)
+insp key surface="$S" key=Up >/dev/null; insp wait >/dev/null
+insp key surface="$S" key=d mods=ctrl >/dev/null; insp wait >/dev/null
+expect_eq "after the second entry is deleted the third one is chosen" "$(chosen)" "$third"
 
 finish "the clipboard's keys: pin, delete, ask, and Escape"

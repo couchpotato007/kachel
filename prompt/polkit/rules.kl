@@ -39,12 +39,12 @@ pub fn position(waiting: int): string
   if waiting > 0 then "1 of {waiting + 1}" else "" end
 end
 
---- The text of a step as the service words it, without the white space around it.
 --- The note under the step: the service's info line, unless the step already says it.
 pub fn note_line(note: string, s: agent.Step): string
   if str.trim(note) == step_text(s) then "" else str.trim(note) end
 end
 
+--- The text of a step as the service words it, without the white space around it.
 pub fn step_text(s: agent.Step): string
   match s
     agent.Secret(t) => str.trim(t)

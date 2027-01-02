@@ -247,6 +247,9 @@ end
 --- The scale that a floating surface starts from, and returns to.
 pub let float_scale = 0.92
 
+--- How long the launcher waits for the end of a program that it started for an entry, before it closes.
+pub let launcher_wait: Duration = 1s
+
 --- How long the short display stays after the last change, and the scale it starts from when it appears.
 pub let osd_hold = 1500ms
 pub let osd_scale_from = 0.92

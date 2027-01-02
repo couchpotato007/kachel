@@ -55,4 +55,33 @@ insp click surface="$s1" node=#network-items-4 >/dev/null; settle
 d3=$(surface_of network-dialog)
 insp key surface="$d3" key=Escape >/dev/null; settle
 expect_not_in "Escape closes the dialog" "$(insp --json find id=network-dialog)" '"id":"network-dialog"'
+stop_shell
+
+# A join that ends after its dialog was closed does not touch the dialog of another network: NetworkManager never answers here,
+# so the join ends by its timeout. (The joining network moves up in the list, so the same row is then another network.)
+python3 -I - "$FAKES/network.json" "$TMP/slow.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1])); s = d["services"]["org.freedesktop.NetworkManager"]["objects"]
+s["/org/freedesktop/NetworkManager"]["org.freedesktop.NetworkManager"]["methods"]["AddAndActivateConnection"] = {"hangs": True}
+s["/org/freedesktop/NetworkManager/AccessPoint/5"]["org.freedesktop.NetworkManager.AccessPoint"]["properties"].update(WpaFlags={"UInt32": 0}, RsnFlags={"UInt32": 256})
+json.dump(d, open(sys.argv[2], "w"))
+PY
+start_shell "$ROOT" --fake niri="$FAKES/niri-one.json" --fake time="$FAKES/clock.json" --fake dbus="$TMP/slow.json" --fake-log="$FAKE_LOG"
+insp click surface=bar-DP-1 node=#network-pill >/dev/null; settle
+s1=$(stage_of DP-1)
+insp click surface="$s1" node=#network-items-4 >/dev/null; settle
+d4=$(surface_of network-dialog)
+insp type surface="$d4" text="$SECRET" >/dev/null
+insp key surface="$d4" key=Return >/dev/null; settle
+insp key surface="$d4" key=Return >/dev/null; settle
+expect_no_text "a second Return while it joins is no short password" "$d4" "at least 8 characters"
+insp key surface="$d4" key=Escape >/dev/null; settle
+insp click surface="$s1" node=#network-items-4 >/dev/null; settle
+d5=$(surface_of network-dialog)
+expect_text "another network asks for its password" "$d5" "Ent"
+insp type surface="$d5" text=half-typed >/dev/null
+insp clock.advance by=30000 >/dev/null; settle
+expect_in "the first join has ended" "$(insp --json state.get path=network)" '"pending":""'
+expect_in "the dialog of the other network is still open" "$(insp --json find id=network-dialog)" '"id":"network-dialog"'
+expect_in "and keeps what is typed in it" "$(insp --json find surface="$d5" id=network-password)" "••••••••••"
 finish "the password dialog and the secret"

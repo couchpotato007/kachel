@@ -346,7 +346,7 @@ fn list_command(c: parts.Cmd): bool
   end
 end
 
---- The list of the items, with its cursor: one row for each item that shows.
+--- The list of the items, with its cursor: one row for each item that shows, or the words that there is none.
 component TrayList()
   let wait = enter_wait()
   Scroll {
@@ -356,6 +356,12 @@ component TrayList()
     bar_width = 4px,
     Column {
       width = px(inner_list_w()),
+      if tray.count() == 0 then
+        Row {
+          height = theme.sizes.row, padding_x = theme.sizes.row_pad, align = Center,
+          Text { id = "tray-none", text = "no program has an icon here", color = theme.colors.dim },
+        }
+      end,
       parts.List {
         id = "tray-list", items = list_rows(), chosen = -1, focus = list_focus, managed = true,
         on_choose = fn(i) match array.get(tray.shown(), i)
@@ -488,9 +494,9 @@ derived tray_entry: Entry = {
   on_open = fn() end,
 }
 
---- The height of the rows of the list, and the most of them that the panel shows before its rows scroll.
+--- The height of the rows of the list (one for the words of an empty list), and the most of them that the panel shows before its rows scroll.
 fn list_content_h(): float
-  min(float(tray.count()) * float(theme.sizes.row), float(theme.sizes.tray_list_h))
+  min(float(max(tray.count(), 1)) * float(theme.sizes.row), float(theme.sizes.tray_list_h))
 end
 
 --- The height of the list: its rows, in the frame's padding.

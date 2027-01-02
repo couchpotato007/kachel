@@ -26,7 +26,7 @@ component Veil({output, width, height})
       Panel {
         id = "veil-{output}", position = Middle, margin = 0px, keyboard = Never, click_through = true,
         width = width, height = height,
-        paint = [Fill(theme.colors.ground)],
+        paint = [Fill(theme.solid)],
         opacity = veil_share,
         starting = { opacity = 0.0 ~ theme.motions.veil },
       },

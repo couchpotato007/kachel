@@ -348,6 +348,9 @@ state_of() {
   insp --json tree surface="$1" | grep -oE '"Image":\{[^}]*"state":"[a-z]+"' | head -1 | grep -oE '"state":"[a-z]+"' | cut -d'"' -f4
 }
 
+# text_count SURFACE: how many texts of the surface are not empty.
+text_count() { insp --json tree surface="$1" | grep -oE '"text":"[^"]+"' | wc -l; }
+
 # texts_outside SURFACE PAD: how many texts of the open panel do not lie PAD px inside its frame. The title is not counted: it
 # stands in the line of the frame. Nothing is counted in a list that scrolls.
 texts_outside() {
@@ -370,6 +373,30 @@ walk(json.load(sys.stdin), False)
 if not frame or not texts: print("no frame or no text"); sys.exit()
 print(sum(1 for t in texts if t["x"] < frame["x"] + pad - .01 or t["y"] < frame["y"] + pad - .01
           or t["x"] + t["w"] > frame["x"] + frame["w"] - pad + .01 or t["y"] + t["h"] > frame["y"] + frame["h"] - pad + .01))' "$2"
+}
+
+# texts_cut SURFACE ID: how many texts below the nodes whose id starts with ID are cut: one that ends below its node, or one on a
+# line with less room than its letters need, by a letter of the text "settings" on the same surface (the small font of the state
+# has a quarter less).
+texts_cut() {
+  insp --json tree surface="$1" | python3 -c '
+import json, sys
+found = []; letter = []
+def walk(n, box):
+    if isinstance(n, list):
+        for c in n: walk(c, box)
+        return
+    if not isinstance(n, dict): return
+    b = n.get("bounds"); p = n.get("props") or {}; t = str(p.get("text") or "")
+    if b and not box and str(p.get("id") or "").startswith(sys.argv[1]): box = b
+    if b and n.get("type") == "Text":
+        if t == "settings": letter.append((b["w"] / 8, b["h"]))
+        if box: found.append((t, b, box))
+    for v in n.values():
+        if isinstance(v, (dict, list)): walk(v, box)
+walk(json.load(sys.stdin), None)
+if not found or not letter: print("no node or no text"); sys.exit()
+print(sum(1 for t, b, o in found if b["y"] + b["h"] > o["y"] + o["h"] + .01 or b["h"] < letter[0][1] * .6 or b["w"] < len(t) * letter[0][0] * .75 or (len(t) > 5 and abs(b["h"] - letter[0][1]) < 1.5 and b["w"] < len(t) * letter[0][0] - 1)))' "$2"
 }
 
 # title_off SURFACE NAME: how far the middle of the title is from the middle of the line at the foot of the frame, in whole

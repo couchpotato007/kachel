@@ -170,6 +170,12 @@ pub component Body({wait = 0})
       Rising { n = if option.is_some(output) then 2 else 1 end, wait = wait,
         body = Section { section = "mic", title = "microphone", base = slider_of("mic"), device = microphone, devices = microphones } }
     end,
+    if option.is_none(output) and option.is_none(microphone) then
+      Row {
+        height = theme.sizes.row, padding_x = theme.sizes.row_pad, align = Center,
+        Text { id = "sound-none", text = "no output and no microphone", color = theme.colors.dim },
+      }
+    end,
   }
 end
 
