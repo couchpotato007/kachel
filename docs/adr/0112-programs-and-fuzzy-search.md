@@ -106,6 +106,8 @@ Status of the points below: proposed (decided by Claude, for review).
 - The watches are set before the reading. It reads again (at most 4 times) only when it found directories that were not watched
   before. On the way to a directory only the names that decide the way count, so other files there cause no reading. Watched
   directories are without links in them; what is below `/nix/store` is not watched, because only the links to it change.
+- Without niri (`NIRI_SOCKET` is not set) a start that would go through `niri.spawn` is an `Err` and not a quiet `Ok` (#407).
+  A start over D-Bus does not need niri.
 - `apps.start` in a binding is a panic (E0510) also when the start would be refused, and not a quiet `Err`.
 - A thread that cannot start or that panics leaves an empty list, so a headless run does not wait for ever.
 - Measured: a headless run with 300 desktop files of 23 languages takes about 22 ms longer than one without files (debug

@@ -1,0 +1,5 @@
+[Desktop Entry]
+Type=Application
+Name=Mail Client
+# Its id is `org.example.Mail`: a bus name, which the call goes to, and its object path is `/org/example/Mail`.
+DBusActivatable=true
