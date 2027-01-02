@@ -1,0 +1,249 @@
+--- The Bluetooth part of the shell: the adapter and the devices of BlueZ as the bar, the control center, the settings page and
+--- the questions show them, and the calls act on them. The lists come from `kachel/bluetooth` (started by `control`, with
+--- flight mode). This file keeps the state the surfaces share: the adapter the shell acts on, the focus of the panel, the
+--- refusal of an action for six seconds, and the switch-off guard. The rows of the page are `rows.kl`, the questions
+--- `questions.kl`, the module `label.kl`, the content of the panel `panel.kl`, the pure rules `rules.kl`.
+
+import "kachel/bluetooth" as radio
+import "std/array"
+import "std/option"
+import "std/time"
+import "theme"
+
+--- The adapter that the shell acts on: the one the page chose (`chosen`, by its id), else the first one that BlueZ lists.
+pub state chosen: string = ""
+
+pub derived adapter: Option[radio.Adapter] = pick_adapter(radio.adapters(), chosen)
+
+--- The devices of all adapters, connected first, as the service lists them.
+pub derived devices: [radio.Device] = radio.devices()
+
+--- The devices that the last search found and that are not paired yet.
+pub derived found: [radio.Device] = radio.found()
+
+--- Whether the adapter is on; false without one.
+pub derived adapter_on: bool = option.unwrap_or(option.map(adapter, fn(a) a.on end), false)
+
+--- The devices that are connected now.
+pub derived connected: [radio.Device] = array.filter(devices, fn(d) d.connected end)
+
+--- The item that has the focus in the panel: 0 is the switch, 1 and up the devices in their order.
+pub state focus: int = 0
+
+--- A refusal of an action, shown where it happened: the id of the adapter ("adapter") or of the device, its words, and a serial
+--- so that the timer of an old refusal does not clear a new one.
+pub type Failure = {id: string, text: string, serial: int}
+
+pub state failure: Option[Failure] = None
+state serial: int = 0
+
+--- The choice of the page's visibility: 0 hidden, then one minute, three minutes and always.
+pub state visible_pick: int = 0
+
+--- The words of the visibility choices, in the order of `visible_pick`.
+pub let visible_labels = ["hidden", "1 min", "3 min", "always"]
+
+fn pick_adapter(list: [radio.Adapter], id: string): Option[radio.Adapter]
+  match array.find(list, fn(a) a.id == id end)
+    Some(a) => Some(a)
+    None => array.first(list)
+  end
+end
+
+--- The panel opens: the focus starts on the switch.
+pub fn opened()
+  focus = 0
+end
+
+--- Whether BlueZ lists an adapter at all: the tile is left out without one.
+pub fn has_adapter(): bool
+  len(radio.adapters()) > 0
+end
+
+--- The line of the tile: a refusal while it is shown, else the state of the adapter and of its devices.
+pub fn tile_line(): string
+  option.unwrap_or(failure_of("adapter"), tile_words(adapter_on, array.map(connected, fn(d) name_of(d) end)))
+end
+
+--- The devices of the adapter `id` that a switch off would cut, by name: the connected keyboards, mice and tablets.
+fn cut_names(id: string): [string]
+  array.map(array.filter(devices, fn(d) d.connected and d.adapter == id and cut_kind(d.kind) end), fn(d) name_of(d) end)
+end
+
+fn cut_kind(kind: string): bool
+  kind == "keyboard" or kind == "mouse" or kind == "tablet"
+end
+
+fn names_text(names: [string]): string
+  array.fold(names, "", fn(acc, n) if acc == "" then n else "{acc}, {n}" end end)
+end
+
+--- Turns the adapter to `on`: the switch of the panel, the tile, the page and the call do it. Switching off asks first
+--- when a keyboard, a mouse or a tablet is connected over it (`questions.kl`); nothing is sent until the answer.
+pub fn set_adapter(on: bool)
+  match adapter
+    Some(a) => if not on and len(cut_names(a.id)) > 0 then
+      ask_for("switch", a.id, names_text(cut_names(a.id)))
+    else
+      switch_now(a.id, on)
+    end
+    None => ()
+  end
+end
+
+--- Sends the switch of the adapter `id` to BlueZ, without asking.
+pub fn switch_now(id: string, on: bool)
+  radio.set_on(id, on, fn(r) answered("adapter", r) end)
+end
+
+--- The tile's press: the adapter turns to the other state.
+pub fn switch_adapter()
+  set_adapter(not adapter_on)
+end
+
+--- `kachel call bluetooth toggle`: the adapter turns to the other state. It fails only without an adapter; a refusal of BlueZ
+--- is shown where the adapter is.
+pub fn toggle_call(): Result[(), string]
+  match adapter
+    Some(_) => do
+      switch_adapter()
+      Ok(())
+    end
+    None => Err("no Bluetooth adapter")
+  end
+end
+
+--- `kachel call bluetooth connect NAME`: connects the device with this name. It fails when there is no such device.
+pub fn connect_call(name: string): Result[(), string]
+  match array.find(devices, fn(d) name_of(d) == name end)
+    Some(d) => do
+      radio.connect(d.id, fn(r) answered(d.id, r) end)
+      Ok(())
+    end
+    None => Err("no device {name}")
+  end
+end
+
+--- The name of a device as the surfaces show it.
+pub fn name_of(d: radio.Device): string
+  label_of(d.name, d.address)
+end
+
+--- Connects a device that is not connected, and disconnects one that is: the press of its row, Enter and a click do it.
+pub fn press_device(d: radio.Device)
+  if d.connected then
+    radio.disconnect(d.id, fn(r) answered(d.id, r) end)
+  else
+    radio.connect(d.id, fn(r) answered(d.id, r) end)
+  end
+end
+
+--- Whether the device `id` is trusted now.
+pub fn trusted_now(id: string): bool
+  option.unwrap_or(option.map(array.find(devices, fn(d) d.id == id end), fn(d) d.trusted end), false)
+end
+
+--- Trusts the device `id`, or takes the trust away.
+pub fn toggle_trust(id: string)
+  radio.set_trusted(id, not trusted_now(id), fn(r) answered(id, r) end)
+end
+
+--- Pairs the found device `id`; its words stand in its row while it fails.
+pub fn pair(id: string)
+  radio.pair(id, fn(r) answered(id, r) end)
+end
+
+--- Removes the paired device `id`.
+pub fn remove(id: string)
+  radio.remove(id, fn(r) answered(id, r) end)
+end
+
+--- Renames the device `id`.
+pub fn rename(id: string, name: string)
+  radio.rename(id, name, fn(r) answered(id, r) end)
+end
+
+--- Lets other devices pair with this computer, or takes that away: the page's row does it.
+pub fn allow_toggle()
+  radio.allow_pairing(not radio.pairing_allowed(), fn(r) answered("allow", r) end)
+end
+
+--- Starts or stops the search of the chosen adapter.
+pub fn search_toggle()
+  match adapter
+    Some(a) => if a.searching then
+      radio.stop_search(a.id)
+    else
+      radio.search(a.id, fn(r) answered(a.id, r) end)
+    end
+    None => ()
+  end
+end
+
+--- Whether a search of any adapter runs.
+pub fn searching(): bool
+  len(array.filter(radio.adapters(), fn(a) a.searching end)) > 0
+end
+
+--- Ends the searches when the settings page closes: a discovery disturbs Bluetooth audio, so none runs unseen.
+pub fn page_closed()
+  for a in radio.adapters() do
+    if a.searching then
+      radio.stop_search(a.id)
+    end
+  end
+end
+
+--- Sets the visibility of the chosen adapter to the choice `i` of `visible_labels`, and keeps the choice.
+pub fn set_visibility(i: int)
+  match adapter
+    Some(a) => do
+      visible_pick = i
+      visible_call(a.id, i)
+    end
+    None => ()
+  end
+end
+
+fn visible_call(id: string, i: int)
+  match i
+    0 => radio.set_visible(id, radio.Hidden, fn(r) answered("visible", r) end)
+    1 => radio.set_visible(id, radio.For(theme.bluetooth_visible_short), fn(r) answered("visible", r) end)
+    2 => radio.set_visible(id, radio.For(theme.bluetooth_visible_long), fn(r) answered("visible", r) end)
+    _ => radio.set_visible(id, radio.Always, fn(r) answered("visible", r) end)
+  end
+end
+
+--- The words of the failure for `id` (the adapter's, the visibility's or a device's), or None.
+pub fn failure_of(id: string): Option[string]
+  match failure
+    Some(f) => if f.id == id then Some(f.text) else None end
+    None => None
+  end
+end
+
+--- One action is answered: a refusal is shown in its place, and a cancel (the user refused a pairing) is no refusal.
+fn answered(id: string, r: Result[(), radio.Problem])
+  match r
+    Ok(_) => ()
+    Err(p) => match p.kind
+      radio.Canceled => ()
+      _ => refuse(id, p.text)
+    end
+  end
+end
+
+--- Shows `text` in the place of `id` for six seconds, then the state again.
+fn refuse(id: string, text: string)
+  serial = serial + 1
+  let s = serial
+  failure = Some({id = id, text = text, serial = s})
+  time.after(theme.bluetooth_hold, fn() clear_failure(s) end)
+end
+
+fn clear_failure(s: int)
+  match failure
+    Some(f) => if f.serial == s then failure = None end
+    None => ()
+  end
+end

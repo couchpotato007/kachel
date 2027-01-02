@@ -1,0 +1,26 @@
+--- The Bluetooth panel in the table of the panels: its content and its keys are in `bluetooth/`, and this file gives them
+--- their place in the table. It hangs from the Bluetooth module of the bar, and its height follows its devices.
+
+import "bluetooth"
+import "theme"
+
+pub derived bluetooth_entry: Entry = {
+  name = "bluetooth", title = "bluetooth", width = theme.sizes.control_w, height = bluetooth.height,
+  status = [
+    {keysym = "Up Down", does = "move"},
+    {keysym = "Enter", does = "press"},
+    {keysym = "Esc", does = "close"},
+  ],
+  help = [
+    {keysym = "Up Down", does = "move, also j k and Tab"},
+    {keysym = "Home End", does = "the first and the last item"},
+    {keysym = "Enter Space", does = "turn the adapter, or connect or disconnect the device"},
+    {keysym = "Esc", does = "close"},
+    {keysym = "?", does = "every key"},
+  ],
+  body = fn() bluetooth.Body { wait = enter_wait() } end,
+  command = bluetooth.command,
+  keys = fn(k) false end,
+  on_open = fn() bluetooth.opened() end,
+  lines = bluetooth.lines,
+}

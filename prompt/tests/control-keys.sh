@@ -12,7 +12,7 @@ s1=$(stage_of DP-1)
 press() { insp key surface="$s1" key="$1" "${@:2}" >/dev/null; settle; }
 focus() { insp --json state.get path=control | grep -oE '"focus":[0-9]+' | grep -oE '[0-9]+$'; }
 
-# Items: 0 to 3 the tiles (two in a row), 4 the volume, 5 the brightness, 6 to 8 the profiles.
+# Items: 0 to 4 the tiles (two in a row; the bluetooth tile is the fifth), 5 the volume, 6 the brightness, 7 to 9 the profiles.
 expect_eq "the focus starts on the first tile" "$(focus)" "0"
 press Right
 expect_eq "Right moves to the second tile of the row" "$(focus)" "1"
@@ -33,21 +33,21 @@ expect_in "Space turns do not disturb on, and the file keeps it" "$(cat "$XDG_CO
 press Home
 expect_eq "Home goes to the first item" "$(focus)" "0"
 press End
-expect_eq "End goes to the last item, the third profile" "$(focus)" "8"
+expect_eq "End goes to the last item, the third profile" "$(focus)" "9"
 press Left; press Left
-expect_eq "Left moves across the profiles" "$(focus)" "6"
+expect_eq "Left moves across the profiles" "$(focus)" "7"
 press Left
-expect_eq "Left stops at the first profile" "$(focus)" "6"
+expect_eq "Left stops at the first profile" "$(focus)" "7"
 press Return
 expect_in "Enter chooses the first profile" "$(fake_log dbus ActiveProfile)" '"Str":"power-saver"'
 
 # The sliders: Up from the first profile reaches the brightness, Right raises it by a step, and the volume takes the keys too.
 press Up
-expect_eq "Up moves to the brightness" "$(focus)" "5"
+expect_eq "Up moves to the brightness" "$(focus)" "6"
 press Right
 expect_in "Right raises the brightness by 5 %" "$(fake_log brightness)" '"level":450'
 press Up
-expect_eq "Up moves to the volume" "$(focus)" "4"
+expect_eq "Up moves to the volume" "$(focus)" "5"
 press l
 expect_in "l raises the volume by 5 %" "$(fake_log audio)" '"volume":0.45'
 press h; press h

@@ -2,6 +2,7 @@
 --- Flight mode, the night light, keep awake and do not disturb are the tiles now; a tile whose service is not here is left
 --- out, so the panel shows no empty box. The table of the tiles is the one place that the keys, the mouse and the calls use.
 
+import "bluetooth"
 import "idle"
 import "kachel/nightlight"
 import "notifications"
@@ -32,7 +33,13 @@ fn all_tiles(): [Tile]
       here = awake_here(), page = "power"},
     {id = "do-not-disturb", title = "do not disturb", sign = "◐", on = notifications.kept.dnd, busy = false,
       line = if notifications.kept.dnd then "on" else "off" end, here = true, page = "notifications"},
+    {id = "bluetooth", title = "bluetooth", sign = "✱", on = bluetooth.adapter_on, busy = false,
+      line = bluetooth.tile_line(), here = bluetooth_here(), page = "bluetooth"},
   ]
+end
+
+fn bluetooth_here(): bool
+  bluetooth.has_adapter()
 end
 
 fn night_on(): bool
@@ -78,9 +85,10 @@ end
 
 fn toggle_tile(id: string)
   if id == "flight" then flight_press()
+  else if id == "bluetooth" then bluetooth.switch_adapter()
   else if id == "night-light" then night_press()
   else if id == "keep-awake" then idle.toggle_awake()
-  else notifications.toggle_dnd() end end end
+  else notifications.toggle_dnd() end end end end
 end
 
 --- The ids of the tiles that are here, for a reason.
