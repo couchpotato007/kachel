@@ -1025,7 +1025,7 @@ Integration branch `m16-system-services`, one ticket after another.
     closed (`polkit.md` "Testing the dialog", a fake for `system.md`, the messages for an assignment in a `match` arm and a call at the top level).
     Each guide says what was not checked on real hardware. Measured in ADR 0110, "Measured in #356".
 - M17 is done: the user accepted it on 2027-01-02. Which points of the list were tried on which machine is not recorded, so the guides keep
-  their notes on what was not checked on real hardware. It is on `m17-system-capabilities`, not yet merged into `main`.
+  their notes on what was not checked on real hardware. Merged into `main`.
 - Next: M18 (#335) is still a draft for a grilling session with the user.
 - Done: #329 (branch `m16-329`): WireGuard and OpenVPN (ADR 0121 "Built (#329)", ADR 0122 "Built (#329): the secrets of a save"). `kachel/network`
   reads a WireGuard file as NetworkManager does, adds, reads and saves WireGuard connections, and imports an OpenVPN file through the service
