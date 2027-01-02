@@ -135,14 +135,6 @@ test "the focus skips the place when the track has no length"
   assert(step_item(4, -1, 7, false) == 2)
 end
 
---- The mark of a playback: `▶` while it plays, `‖` else.
-pub fn mark_of(playback: mpris.Playback): string
-  match playback
-    mpris.Playing => "▶"
-    _ => "‖"
-  end
-end
-
 --- Whether a playback is the playing one.
 pub fn is_playing(playback: mpris.Playback): bool
   match playback
@@ -160,11 +152,9 @@ pub fn word_of(playback: mpris.Playback): string
   end
 end
 
-test "a playing player has the mark of a playing one, the others the mark of a pause"
-  assert(mark_of(mpris.Playing) == "▶")
-  assert(mark_of(mpris.Paused) == "‖")
-  assert(mark_of(mpris.Stopped) == "‖")
+test "only a playing player counts as playing, and a list says what each one does"
   assert(is_playing(mpris.Playing))
+  assert(not is_playing(mpris.Paused))
   assert(not is_playing(mpris.Stopped))
   assert(word_of(mpris.Paused) == "paused")
 end

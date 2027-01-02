@@ -1,10 +1,11 @@
---- The module of the media in the bar: a state mark (`▶` while the player plays, `‖` else) and the label of the shown
+--- The module of the media in the bar: a state mark (`▶` while the player plays, the sign of a pause else) and the label of the shown
 --- player in a line of `media_text`, which is cut with an ellipsis; no running text. The bar shows the module only while a
 --- player is listed, so the component needs a player and shows nothing without one. While the module's panel is open the
 --- module takes the accent, so its ink is the ground then, as the bar's other modules have it; the mark keeps the accent
 --- only while the player plays and the module is not open. The ink is written in each property: a `let` of a prop would be
 --- read once (FINDINGS.md, 38).
 
+import "parts"
 import "theme"
 
 --- The module's content. `open` says whether its panel is open, which makes the ink of the module.
@@ -14,11 +15,14 @@ pub component Label({open = false})
       id = "media-label",
       gap = theme.sizes.mark_gap,
       align = Center,
-      Text {
-        id = "media-mark", text = mark_of(p.playback),
-        color = if is_playing(p.playback) and not open then theme.colors.accent
-        else if open then theme.colors.ground else theme.colors.text end end ~ theme.motions.colour,
-      },
+      if is_playing(p.playback) then
+        Text {
+          id = "media-mark", text = "▶",
+          color = if open then theme.colors.ground else theme.colors.accent end ~ theme.motions.colour,
+        }
+      else
+        parts.Pause { id = "media-mark", color = if open then theme.colors.ground else theme.colors.text end }
+      end,
       Text {
         id = "media-text", text = label(p.name, p.title, p.artist), width = theme.sizes.media_text,
         color = if open then theme.colors.ground else theme.colors.text end ~ theme.motions.colour,

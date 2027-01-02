@@ -60,7 +60,7 @@ component Art({id, name})
 end
 
 --- A button of the panel: its label, dim and not pressed when the player cannot do it, and its ring while it has the focus.
-component Key({id, label, enabled, current, on_press})
+component Key({id, label, enabled, current, on_press, pause = false})
   Box {
     id = id,
     width = theme.sizes.media_button_w, height = theme.sizes.pill, radius = theme.sizes.pill_radius,
@@ -73,7 +73,11 @@ component Key({id, label, enabled, current, on_press})
       [Fill(theme.colors.raised)]
     end) ~ theme.motions.colour,
     on_click = fn() if enabled then on_press() end end,
-    Text { text = label, weight = theme.title_weight },
+    if pause then
+      parts.Pause { id = "{id}-pause", color = if enabled then theme.colors.text else theme.colors.idle end }
+    else
+      Text { text = label, weight = theme.title_weight }
+    end,
   }
 end
 
@@ -129,7 +133,7 @@ component Player({p, wait})
         on_press = fn() previous_of(p) end,
       },
       Key {
-        id = "media-play", label = if is_playing(p.playback) then "‖" else "▶" end, enabled = p.can_toggle,
+        id = "media-play", label = "▶", pause = is_playing(p.playback), enabled = p.can_toggle,
         current = focus == 1, on_press = fn() toggle_of(p) end,
       },
       Key {

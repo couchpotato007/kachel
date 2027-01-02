@@ -26,7 +26,7 @@ expect_in "the cover is a picture that is ready" "$(node_chunk "$s1" media-cover
 expect_node "the previous button is there" "$s1" media-previous
 expect_node "the play button is there" "$s1" media-play
 expect_node "the next button is there" "$s1" media-next
-expect_text "a playing player shows the pause sign on its button" "$s1" "‖"
+expect_node "a playing player shows the pause sign on its button" "$s1" media-play-pause
 expect_node "the list of players shows for three players" "$s1" media-players-0
 expect_eq "the list has a row for each of the three players" \
   "$(for n in Spotify mpv radio; do [ -n "$(row_of $n)" ] && printf y; done)" "yyy"
@@ -67,6 +67,9 @@ expect_text "a cover that cannot be read shows the first letter" "$s1" "M"
 expect_text "the module shows the chosen player too" bar-DP-1 "A very long title of a video that goes on and on past the end of the bar and the panel"
 expect_eq "the label of a long title is cut with an ellipsis" "$(node_chunk bar-DP-1 media-text | grep -c '"ellipsis":true')" "1"
 expect_text "a player that is paused shows the play sign" "$s1" "▶"
+expect_no_node "and no pause sign" "$s1" media-play-pause
+expect_node "the module of a paused player shows the pause sign" bar-DP-1 media-mark-left
+expect_node "with its two bars" bar-DP-1 media-mark-right
 
 
 # The radio has no title and no track length: its name stands for the title, and its place is live.
