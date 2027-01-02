@@ -33,7 +33,7 @@ pub derived modules: [Module] = [
   {name = "sound", title = "sound", home = "right", width = theme.sizes.module_w, panel = "sound"},
   {name = "control", title = "control", home = "right", width = theme.sizes.module_w, panel = "control"},
   {name = "clock", title = "clock", home = "right", width = theme.sizes.clock_w, panel = "calendar"},
-  {name = "load", title = "load", home = "off", width = theme.sizes.load_w, panel = ""},
+  {name = "load", title = "load", home = "off", width = theme.sizes.load_w, panel = "load"},
 ]
 
 --- The table's line of a module, or None when there is none.

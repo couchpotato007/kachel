@@ -51,6 +51,8 @@ pub type Sizes = {
   signal_w: Length, signal_gap: Length, signal_h: Length,
   control_line: Length,
   sound_w: Length, sound_sign_w: Length, sound_step_w: Length, sound_step_h: Length,
+  load_panel_w: Length, load_panel_h: Length, load_graph_h: Length, load_cell_gap: Length, load_row: Length, load_head: Length,
+  load_col_cpu: Length, load_col_mem: Length, load_track_w: Length, load_used_w: Length,
 }
 
 --- How things move: a spring for the cursor, the marks and the knob, a curve for the colors, and the panels and the
@@ -123,6 +125,8 @@ pub let default_look: Look = {
     load_w = 34px, load_bar = 4px, load_h = 16px, battery_w = 72px, battery_body = 28px, battery_h = 12px, signal_w = 4px, signal_gap = 2px, signal_h = 14px,
     control_line = 17px,
     sound_w = 360px, sound_sign_w = 20px, sound_step_w = 3px, sound_step_h = 14px,
+    load_panel_w = 520px, load_panel_h = 560px, load_graph_h = 44px, load_cell_gap = 28px, load_row = 24px, load_head = 18px,
+    load_col_cpu = 52px, load_col_mem = 80px, load_track_w = 150px, load_used_w = 140px,
   },
   motions = {
     cursor = Spring({duration = 420ms, bounce = 0.25}),
@@ -213,6 +217,10 @@ end
 
 --- How often the load is read: the processor and the memory of the bar share one reading at this interval.
 pub let load_tick = 2s
+
+--- How often the load panel reads its graphs and its sensors, while it is open; its processes every 2 s and its disks every 10 s.
+pub let load_graph_tick = 1s
+pub let load_disk_tick = 10s
 
 --- How long the clock waits between two of its readings.
 pub let clock_tick = 1s

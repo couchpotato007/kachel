@@ -9,7 +9,7 @@ for look in compact,13 normal,13 roomy,13 normal,10 normal,18 roomy,18; do
   printf '{"look":{"density":"%s","font_size":%s}}' "${look%,*}" "${look#*,}" >"$TMP/config/kachel/settings.json"
   start_shell "$ROOT" --fake niri="$FAKES/niri-one.json" --fake time="$FAKES/clock.json" --fake dbus="$FAKES/media-two.json" \
     --fake audio="$FAKES/sound-one.json"
-  for panel in calendar control media notifications sound; do
+  for panel in calendar control load media notifications sound; do
     kachel call --socket "$SOCK" panels toggle "$panel" >/dev/null
     settle
     expect_eq "the texts of the $panel panel are inside when the look is $density" "$(texts_outside panel-1 8)" "0"

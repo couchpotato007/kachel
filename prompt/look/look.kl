@@ -197,6 +197,8 @@ fn density_of(sz: theme.Sizes, k: float): theme.Sizes
     preview_h = scale(sz.preview_h, k), preview_gap = scale(sz.preview_gap, k),
     notif_w = beside(sz.notif_w, sz.frame_pad, k),
     sound_w = beside(sz.sound_w, sz.frame_pad, k), sound_step_h = scale(sz.sound_step_h, k),
+    load_panel_w = beside(sz.load_panel_w, sz.frame_pad, k), load_panel_h = around(sz.load_panel_h, 300px, k),
+    load_graph_h = scale(sz.load_graph_h, k), load_cell_gap = scale(sz.load_cell_gap, k), load_row = scale(sz.load_row, k), load_head = scale(sz.load_head, k),
   }
 end
 
@@ -237,6 +239,9 @@ fn text_of(sz: theme.Sizes, size: int): theme.Sizes
     cal_row = scale(sz.cal_row, f), media_panel_w = scale(sz.media_panel_w, f), media_panel_h = scale(sz.media_panel_h, f), media_time_w = scale(sz.media_time_w, f),
     media_slider_w = scale(sz.media_slider_w, f), tray_menu_w = scale(sz.tray_menu_w, f), tray_list_w = scale(sz.tray_list_w, f), tray_row = scale(sz.tray_row, f),
     sound_w = scale(sz.sound_w, f), notif_w = scale(sz.notif_w, f), list_width = scale(sz.list_width, f),
+    load_panel_w = scale(sz.load_panel_w, f), load_panel_h = scale(sz.load_panel_h, f), load_row = scale(sz.load_row, f), load_head = scale(sz.load_head, f),
+    load_col_cpu = scale(sz.load_col_cpu, f), load_col_mem = scale(sz.load_col_mem, f),
+    load_track_w = scale(sz.load_track_w, f), load_used_w = scale(sz.load_used_w, f),
     row = scale(sz.row, f), tile_width = scale(sz.tile_width, f), tile_height = scale(sz.tile_height, f), control_line = scale(sz.control_line, f),
     key_w = scale(sz.key_w, f), clip_line = scale(sz.clip_line, f),
     toast_w = scale(sz.toast_w, f), launcher_width = scale(sz.launcher_width, f), clip_width = scale(sz.clip_width, f), dialog_width = scale(sz.dialog_width, f),
