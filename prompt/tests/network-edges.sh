@@ -41,6 +41,13 @@ insp wait >/dev/null
 insp click surface=bar-DP-1 node=#network-pill >/dev/null; settle
 s1=$(stage_of DP-1)
 expect_text "a long name is in its row" "$s1" "Neighbourhood-Wireless-Extended-"
+# The long name takes no room of the others: every row ends inside of the panel, with its note whole.
+expect_num "the rows keep the width of the content beside a long name" "$(bounds_of "$s1" network-items | awk '{print $3}')" 372
+frame=$(bounds_of "$s1" panel-frame)
+for i in 0 1 2 3 4 5 6; do
+  expect_num "the note of row $i ends at the padding of its row" \
+    "$(awk -v f="$frame" -v n="$(bounds_of "$s1" "network-items-$i-note")" 'BEGIN { split(f, a, " "); split(n, b, " "); print a[1] + a[3] - b[1] - b[3] }')" 28
+done
 stop_shell
 
 # A network that leaves the range while its dialog is open: the dialog says so, and Return joins nothing.

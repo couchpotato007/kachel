@@ -3428,3 +3428,16 @@ was. `tests/lib.sh` now has `value_of PACKAGE NAME`, which takes the value out o
     state.get path=theme name=crt      -- the whole package, status 0
     -- as it should be
     state.get path=theme name=crt      -- the one value, or an error: `state.get` does not take `name`
+
+## 352. The content of a `Scroll` grows as wide as its longest text asks for, and is cut at the edge without a word
+Kind: awkward · Weight: medium · Ticket: #383 · Issue: none
+
+A list in a vertical `Scroll` with `shrink = 1, min_width = 0px` on its names cuts a long name with an ellipsis only when something
+outside of it holds its width. With one long name of a network every row grew to 376 px in a panel of 312 px, so the notes of all rows
+were cut at the right; no warning says that the content is wider than its `Scroll`. The tests had a long name, but looked only for
+its text.
+
+    -- as it is
+    Scroll { max_height = h, Column { width = px(content_w()), align = Stretch, parts.List { ... } } }
+    -- as it should be
+    Scroll { max_height = h, parts.List { ... } }     -- a vertical `Scroll` holds its content to its own width

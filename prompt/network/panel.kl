@@ -98,6 +98,11 @@ fn wired_done(r: Result[(), nm.Problem])
   end
 end
 
+--- The width of the content of the panel, in px.
+fn content_w(): float
+  float(theme.sizes.network_w) - 2.0 * float(theme.sizes.frame_pad)
+end
+
 --- The body of the panel: a list of the rows, or a line that says there is nothing.
 pub component Content()
   Column {
@@ -107,11 +112,15 @@ pub component Content()
     else
       Scroll {
         id = "network-scroll", max_height = px(float(theme.sizes.row) * float(visible_rows)), min_height = 0px,
-        parts.List {
-          id = "network-items", items = array.map(items, fn(i) {name = i.name, note = i.note} end),
-          width = px(parts.content_w()),
-          chosen = -1, focus = focus, marked = array.map(items, fn(i) i.chosen end),
-          on_choose = fn(i) do focus = i discard(choose()) end end, managed = true,
+        -- A `Scroll` gives its content the width that it asks for, so a long name would push the notes out of the panel: the
+        -- column holds the list to the width of the content.
+        Column {
+          width = px(content_w()), align = Stretch,
+          parts.List {
+            id = "network-items", items = array.map(items, fn(i) {name = i.name, note = i.note} end),
+            chosen = -1, focus = focus, marked = array.map(items, fn(i) i.chosen end),
+            on_choose = fn(i) do focus = i discard(choose()) end end, managed = true,
+          },
         },
       }
     end,

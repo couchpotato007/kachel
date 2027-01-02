@@ -56,11 +56,11 @@ test "a connection is said in words: the cable, the network's name, joining, non
 end
 
 test "a row's note says what it is: joining or connected, saved, locked, not supported, the bars"
-  assert(note_of(row("Home", true, true, true, true, 4)) == "connected, saved, locked, 4/4")
+  assert(note_of(row("Home", true, true, true, true, 4)) == "connected, 4/4")
   assert(note_of(row("Cafe", false, false, false, true, 2)) == "2/4")
   assert(note_of(row("Office", false, false, true, true, 3)) == "locked, 3/4")
-  assert(note_of(row("Ent", false, false, true, false, 3)) == "locked, not supported, 3/4")
-  assert(note_of(joining_row("Home")) == "joining, locked, 3/4")
+  assert(note_of(row("Ent", false, false, true, false, 3)) == "not supported, 3/4")
+  assert(note_of(joining_row("Home")) == "joining, 3/4")
 end
 
 --- A network of the list, as the rules read it: its name, and what it is. `bars` is the strength, 0 to 4.
@@ -76,15 +76,16 @@ pub fn joining_row(name: string): Row
   { name = name, connected = false, known = false, secured = true, supported = true, joining = true, bars = 3 }
 end
 
---- The note at the right of a row: what the network is, then its strength in bars of four.
+--- The note at the right of a row: the one word that matters most for a press on it, then its strength in bars of four. It is
+--- short, as the name needs the room.
 pub fn note_of(r: Row): string
-  let parts = array.filter([
-    if r.connected then "connected" else if r.joining then "joining" else "" end end,
-    if r.known then "saved" else "" end,
-    if r.secured then "locked" else "" end,
-    if r.supported then "" else "not supported" end,
-  ], fn(w) w != "" end)
-  str.join(array.concat(parts, ["{r.bars}/4"]), ", ")
+  let word = if r.connected then "connected"
+  else if r.joining then "joining"
+  else if not r.supported then "not supported"
+  else if r.known then "saved"
+  else if r.secured then "locked"
+  else "" end end end end end
+  if word == "" then "{r.bars}/4" else "{word}, {r.bars}/4" end
 end
 
 test "the rows are sorted: connected or joining first, then saved, then by strength and name; one row per name"
