@@ -1,1 +1,1 @@
-test --json ../../../../prompt
+test --json --backend=interp ../../../../prompt

@@ -83,6 +83,8 @@ to write one is found only by trial: convert the length to a float, multiply, an
 Again: `parts/list.kl`, the height of the cursor (`px(float(theme.sizes.row) - 2.0 * float(theme.sizes.cursor_inset))`) and its
 `translate_y`, which needs the same conversion of the length to a float.
 
+Again: `osd/osd.kl`, the width of the track of the short display, `px(float(theme.sizes.osd_track) * float(min(percent, 100)) / 100.0)`.
+
 ## 6. The offset of a placed child counts from the corner of the content, inside the padding
 Kind: docs · Weight: low · Ticket: #360 · Issue: none
 
@@ -165,6 +167,9 @@ say what the user can do about it.
     -- as it should be
     No warning for a std call the JIT does compile; for one it does not, a sentence that says what the user can do.
 
+Again: `kachel test .` of the shell, now for `bar/bar.kl:43` and with another text: `warning[W0011]: the JIT does not compile a service
+of the standard library (time, processes, niri, shell) outside a session yet; this run uses the interpreter`.
+
 ## 12. `shell.window` shows nothing, and says nothing, for content that is not a `Window`
 Kind: awkward · Weight: low · Ticket: #360 · Issue: none
 
@@ -244,6 +249,9 @@ Kind: docs · Weight: medium · Ticket: #359 · Issue: none
     a link to a file of Kachel's repository
     -- as it should be
     The example in the guide itself, or no reference.
+
+Again: the audio guide (its sections "The OSD (`examples/bar/osd.kl`, #290)" and "In the sample bar", `examples/bar/sound.kl`), the
+surfaces guide ("Panels": `examples/bar/osd.kl` and `examples/bar/calendar.kl`), and the brightness guide ("Keys and the OSD").
 
 ## 19. `record` without `do=` answers "nothing changed", which reads like a failure
 Kind: tooling · Weight: low · Ticket: #359 · Issue: none
@@ -414,3 +422,125 @@ a shell without niri, nor a way to ask which output the calling shell is on.
     -- as it should be
     a source of the outputs of `shell.each_output` (the names it reported), and the guide of `calls` names the monitor a call
     should use without niri
+
+## 50. A child that its container stretches on one axis cannot fill the other, so a panel laid over a bar shrinks the bar
+Kind: awkward · Weight: high · Ticket: #373 · Issue: none
+
+The short display must sit over the bar of each output, so `main.kl` wraps `bar.Bar` in a root that also holds the display.
+Each wrapper fills one axis only: a `Box` with `align = Stretch` gives the bar the surface's width, but the bar keeps its
+content height (26 px in a 36 px surface, so the ground of the bar is a strip). A `Row` with `align = Stretch` gives the
+height, but the bar keeps its content width (277 px of 1920). The form that kept the bar's pixels is a `Box` with
+`justify = Center` and a ground fill of its own, so the ground is painted twice (a screenshot of the bar is byte-identical to
+the bar without the overlay). The styles guide says that `align = Stretch` works on the cross axis, not how a child fills the
+other axis when its container is stretched.
+
+    -- as it is
+    Box { align = Stretch, bar.Bar {...}, Panel {...} }    -- the bar is 1920 x 26 in a 36 px surface
+    Row { align = Stretch, bar.Bar {...}, Panel {...} }    -- the bar is 277 x 36
+    -- as it should be
+    a way to lay a panel over a bar that keeps the bar at the size of its surface (a `grow` or a size given to a component
+    call, or a stack), or the styles guide says what a child of a stretched container fills
+
+## 51. The fake niri file does not list its keyboard layouts, and the guide of the fakes does not say the key exists
+Kind: docs · Weight: medium · Ticket: #373 · Issue: none
+
+`kachel doc guide services` lists the keys of `--fake niri=FILE` as `outputs`, `workspaces`, `windows` and `events`. A file
+with `"keyboard_layouts": {"names": [...], "current_idx": 0}` gives `niri.keyboard_layouts()`, and an event
+`{"after_ms": N, "event": {"KeyboardLayoutsChanged": {"keyboard_layouts": {...}}}}` changes it. Both were found by trial;
+nothing in the guides names either.
+
+    -- as it is
+    the fake file has four keys (the guide's list), and the layouts are not in the text
+    -- as it should be
+    the guide lists `keyboard_layouts` with its form, and the event that changes it
+
+## 52. niri has no reader of the focused output, so every shell writes its own
+Kind: missing · Weight: medium · Ticket: #373 · Issue: none
+
+`kachel/niri` gives `focused_window` and the workspaces with `is_focused`, but no output that has the focus. The short display
+needs it to show on the focused monitor only, and takes `bar.focused_output(niri.workspaces)` from the bar package, which is
+written there for the same purpose. Any other shell would copy it.
+
+    -- as it is
+    bar.focused_output(niri.workspaces)    -- a function of the bar package, written by hand
+    -- as it should be
+    niri.focused_output()                  -- the output of the workspace that has the focus, `Option[string]`
+
+## 53. A watch of Caps Lock keeps a 150 ms timer running while the shell runs, as there is no event for the light
+Kind: missing · Weight: medium · Ticket: #373 · Issue: none
+
+The short display has to notice a change of Caps Lock while it is hidden, and there is no other way to notice it: `kachel/keyboard`
+reads the LEDs every 150 ms while a binding or `shell.on_change` follows `caps_lock()` (`kachel doc kachel/keyboard`, "Following
+it"), and a shell that shows the light always follows it. So a thread reads the LEDs while nothing is shown. The other sources of
+the display (audio, brightness, niri) are events and run no timer. The inspector's `wait` answers at once in the test
+(`osd-timeout`), so the frame clock is idle; the poll itself is not stopped, and the test does not show it. Not checked on a
+real keyboard. It is no blocker: the display works, and whether the poll counts in the budget at rest is measured on the laptop (#383).
+
+    -- as it is
+    a 150 ms poll for as long as one watch follows the light
+    -- as it should be
+    a change source for the light (an event of the kernel), or a way to follow the light that costs nothing while no program
+    shows it. The choice between them is the user's.
+
+## 54. A call cannot answer a set that the service refuses later, so `kachel call brightness up` says nothing of a refusal
+Kind: missing · Weight: medium · Ticket: #373 · Issue: none
+
+`brightness.set` answers through a callback, after logind. An offered function answers at once (`kachel doc guide calls`: E0049
+when it waits more than 5 s), so `brightness up` answers `Ok(())` when the set is sent, and a refusal of logind is printed to the
+program log only. The display shows nothing for a refused set, as the value goes back to the kernel's, so the user sees no card
+and the command line sees no error.
+
+    -- as it is
+    kachel call brightness up    -- prints nothing and exits 0 when logind refuses
+    -- as it should be
+    a function that `calls.offer` offers may answer after a callback (as `activation_token` does), or a set that is sent can
+    be waited for
+
+## 55. A panel's margin counts from the surface's edge, so a card that stands 96 px above the edge has a margin 20 px less than its padding
+Kind: docs · Weight: low · Ticket: #373 · Issue: none
+
+The shadow of a card needs a clear padding inside the panel (the surfaces guide: "give the panel a clear padding"), and `margin`
+is "the gap to the edges the panel sits on". So the card stands `margin + padding` from the edge. The short display uses
+`margin = osd_bottom - shadow_blur` and `padding = shadow_blur`. The guide names neither the sum nor the padding's effect on the
+card's place.
+
+    -- as it is
+    margin = 76px, padding = 20px       -- for a card 96 px above the edge
+    -- as it should be
+    the guide says the card's edge is `margin + padding` from the edge of the output, or that a panel's padding is outside its card
+
+## 56. A timer cannot be cancelled, so a card that starts its time again counts its changes
+Kind: awkward · Weight: low · Ticket: #373 · Issue: none
+
+`time.after(d, f)` returns nothing, so a change that starts the 1.5 s again cannot end the earlier timer. The display keeps a
+counter, `generation`, and each timer hides the card only when it is the timer of the last change. The old timers are one-shot
+and end by themselves, but each is a timer until it fires.
+
+    -- as it is
+    time.after(theme.osd_hold, fn() hide_if(mine) end)   -- no handle; `mine` is the counter
+    -- as it should be
+    a handle from `time.after` that `time.cancel` ends, or the guide says that a timer ends when its callback has run
+
+## 57. `record` takes only some actions as `do=`, the guide does not list them, and a call cannot be recorded
+Kind: docs · Weight: low · Ticket: #373 · Issue: none
+
+`kachel inspect record do=call target=volume name=up --out FILE` answers `E0025`: `do` must be click, key, pointer, scroll,
+state.set, type or window. The inspector guide names `click` and `state.set` and no list. A card that a call opens is therefore
+recorded by calling first and then `record for=...`, which starts after the change.
+
+    -- as it is
+    E0025 gives the list; the guide gives two examples
+    -- as it should be
+    the guide lists the actions of `do`, and says whether a change made by a call can be recorded
+
+## 58. The brightness guide binds the niri keys to `brightness change`, which the binary does not offer
+Kind: docs · Weight: low · Ticket: #373 · Issue: none
+
+`kachel doc guide brightness`, "Keys and the OSD": the niri binds call `kachel call brightness change +5`, and the guide says "the
+niri keys call the bar". No guide offers a `brightness change` call, and "the bar" is the sample shell of `examples/bar`. A reader
+of the binary has no call name to follow. The short display offers `brightness up` and `down`, in the form of the volume calls.
+
+    -- as it is
+    kachel call brightness change +5   -- from a bar that the guide does not show
+    -- as it should be
+    the guide says that a program offers its own call names, with the offer in the guide itself (as `calls` does)
