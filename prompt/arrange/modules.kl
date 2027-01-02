@@ -9,6 +9,7 @@ import "kachel/network" as nm
 import "kachel/power"
 import "kachel/system"
 import "kachel/tray" as sni
+import "sound"
 import "std/array"
 import "std/option"
 import "theme"
@@ -29,6 +30,7 @@ pub derived modules: [Module] = [
   {name = "bluetooth", title = "bluetooth", home = "right", width = theme.sizes.module_w, panel = "bluetooth"},
   {name = "notifications", title = "notifications", home = "right", width = theme.sizes.module_w, panel = "notifications"},
   {name = "network", title = "network", home = "right", width = theme.sizes.module_w, panel = "network"},
+  {name = "sound", title = "sound", home = "right", width = theme.sizes.module_w, panel = "sound"},
   {name = "control", title = "control", home = "right", width = theme.sizes.module_w, panel = "control"},
   {name = "clock", title = "clock", home = "right", width = theme.sizes.clock_w, panel = "calendar"},
   {name = "load", title = "load", home = "off", width = theme.sizes.load_w, panel = ""},
@@ -61,6 +63,7 @@ pub fn missing(name: string): string
       Some(a) => if a.on then "" else "off" end
       None => "no Bluetooth adapter"
     end
+    "sound" => if option.is_some(sound.output) then "" else "no output" end
     "load" => if option.is_some(system.memory(theme.load_tick)) then "" else "no system reading" end
     "battery" => if option.is_some(power.battery()) then "" else "no battery" end
     "network" => if len(nm.adapters()) > 0 then "" else "no network" end

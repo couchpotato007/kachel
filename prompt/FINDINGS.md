@@ -3043,3 +3043,98 @@ control center, so the control center cannot call them (an import cycle). The Wi
     control/tiles.kl: more("bluetooth") opened the settings page "bluetooth", the same for every tile
     -- as it is
     more("bluetooth") bumps bluetooth.request; main.kl opens the attached panel "bluetooth" on the focused monitor
+
+## 290. The audio guide does not say which stream records from the microphone, so the shell has to find the field by trial
+Kind: missing · Weight: medium · Ticket: #371 · Issue: none
+
+The sign of the sound shows a dot while a program records from the microphone. The audio guide says that `stream_device`
+gives "the microphone that a recording one records from", and it never names the field that tells a recording stream. The
+type of a stream has `recording: bool`, and its `listens` field is named in the guide; `recording` was found only from the
+error of `kachel check` that lists the fields. The guide gives no way to tell the two apart in its text.
+
+    -- as it is
+    a stream of `audio.streams()` ("a recording one"), the field is not named
+    -- as it should be
+    the guide names the field (`recording`), and says what a stream that both listens and records is
+
+## 291. The default microphone is `audio.microphone()`, which the audio guide does not name
+Kind: missing · Weight: low · Ticket: #371 · Issue: none
+
+The guide lists `output()` and `microphones()`, and the sorted list of the microphones, but not the reader of the default
+microphone. `audio.microphone()` exists and returns `Option[Device]`, as `output()` does; it was found by trying it with
+`kachel check`.
+
+    -- as it is
+    output() is named; microphone() is not
+    -- as it should be
+    the guide names microphone() next to output()
+
+## 292. The fake clock of a headless run is moved only by the inspector, so the events of a fake audio file never come in real time
+Kind: awkward · Weight: medium · Ticket: #371 · Issue: none
+
+The audio guide says the events of the fake file "replace what they name when its time comes on the fake clock
+(`--fake time=FILE`)". The test first waited in real time (`wait_until`) for an event at 4 s and saw none: the clock of the
+run is moved only by `clock.advance`, which the control center's tests use as well. Waiting for a change takes a real
+10 seconds and shows nothing; the guide does not say that the fake clock is manual.
+
+    -- as it is
+    events come "when its time comes on the fake clock"; the clock is not said to be moved by the test
+    -- as it should be
+    the guide says that the fake clock stands still until `clock.advance` moves it, and that the events follow the advance
+
+## 293. A row's name is cut with an ellipsis only when its parent has a width; in a column without one the text sets the width and runs out of the panel
+Kind: awkward · Weight: medium · Ticket: #371 · Issue: none
+
+`parts.RowItem` gives the name `grow = 1, min_width = 0px, shrink = 1`, and the list comment says a name too long for its
+row is cut with an ellipsis. A list inside a `Column` and a `Box` that have no width gets the natural width of its longest
+name (457 px for a 60-character name), so the row is as wide as the text and the name is not cut. The panel reached this
+by a wrapper that had no width; with `width = px(inner_w())` on the wrapper and on the column the name is cut. The list
+comment does not say that its parent must have a width.
+
+    -- as it is
+    Column { List { items = [ a name of 60 characters ] } }   -- the row is 457 px, not cut
+    -- as it should be
+    the list takes the width it is given (its `width`), or the comment names the parent's width as the condition of the cut
+
+## 294. `kachel test DIR` on a folder inside the project reports the missing packages as E0317 in the test blocks
+Kind: awkward · Weight: low · Ticket: #371 · Issue: none
+
+`kachel test .` in the package root compiles the whole package. `kachel test sound`, run on one package folder, makes that
+folder the root, so `import "theme"` and `import "parts"` in its files are unknown (E0207). The same run then reports
+`float(theme.sizes.frame_pad)` in the test blocks as E0317 "cannot infer the type", which names the size, not the package.
+The control center's tests fail in the same way under `kachel test control`. The first error is the one that matters and it
+is not the first line of the output in the test blocks.
+
+    -- as it is
+    kachel test sound  -> E0207 unknown package `theme`, then E0317 on float(theme.sizes.x) in the tests
+    -- as it should be
+    the run names the package that cannot be found (and the folder it looked in), and does not report the cascade
+
+## 295. A new shared package must be linked into `lock/` by hand, or the lock screen does not start
+Kind: missing · Weight: medium · Ticket: #371 · Issue: none
+
+`lock/` holds symbolic links to the shared packages (`arrange`, `settings`, `theme`, and the others): the lock is a program
+of its own that reads them. A package that a shared package imports (`sound`, from `arrange` and `settings`) must be in
+`lock/` too, or the lock fails with E0207 in the files of those packages, at the start. No text in the docs says that the
+links are needed, and nothing in the project checks it.
+
+    -- as it is
+    a package imported by arrange/ or settings/ must also exist in lock/; the lock does not start without it
+    -- as it should be
+    the docs (or `kachel check` for a program of the project) say that the lock takes every shared package by its own link
+
+## 296. A settings page with its own rows has no key path for its controls: the keys of the window move the list of rows only
+Kind: missing · Weight: high · Ticket: #371 · Issue: none
+
+The sound page draws its programs, cards, ports and balance itself (`own_rows = true`), as the bar page does. In
+`settings/settings.kl` the focus and the keys of the window move over `current_page.settings`, which this page leaves empty,
+so no key reaches its sliders, its mutes or its choices. The page is reachable by the mouse and by `kachel call settings open
+sound`, and its headless test uses the mouse only. The rule "by keyboard alone" is not met for this page. I did not find a
+documented way for a page of its own to take the keys, and I did not read a guide for settings pages; this is from the code.
+
+    -- as it is
+    a page with own_rows gets no keys for its content; its controls are mouse-only
+    -- as it should be
+    a page of its own gives its content a focus and takes the keys it asks for (the docs name how)
+
+Resolved in the follow-up to #371: the sound page has a key hook (`sound_key`, as the bar page has `arrange_key`), a cursor over its items, and tests/sound-page-keys.sh runs it with the keyboard alone.

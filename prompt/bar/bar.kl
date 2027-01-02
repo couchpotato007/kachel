@@ -15,6 +15,7 @@ import "notifications"
 import "parts"
 import "panels"
 import "session"
+import "sound"
 import "std/array"
 import "std/math"
 import "std/option"
@@ -49,7 +50,7 @@ end
 --- A module that opens a panel: a pill that shows its ground only while the pointer is on it, and takes the accent, with its
 --- text in the ground, while its panel is open on this monitor. A press opens the panel, or closes it when it is open; a
 --- middle press runs `middle`. Its `width` is the one of its module in the table (`width_of`).
-component Module({id, name, output, text, width, middle = fn() end})
+component Module({id, name, output, text, width, middle = fn() end, wheel = fn(w) end})
   Box {
     id = id,
     width = width,
@@ -63,6 +64,7 @@ component Module({id, name, output, text, width, middle = fn() end})
     hover = { paint = [Fill(if panels.is_open(name, output) then theme.colors.accent else theme.colors.raised end)] },
     on_click = fn() panels.toggle(name, output) end,
     on_middle_click = middle,
+    on_wheel = wheel,
     text,
   }
 end
@@ -244,6 +246,11 @@ fn element_of(name: string, output: string, w: float): Element
     }
     "load" => Load { output = output }
     "battery" => Battery { output = output }
+    "sound" => Module {
+      id = "sound-pill", name = "sound", output = output, width = width_of("sound"),
+      middle = sound.mute_default, wheel = fn(w) sound.wheel(w.dy < 0px) end,
+      text = sound.Sign {},
+    }
     "control" => Control { output = output }
     "network" => Network { output = output }
     "clock" => Clock { output = output }

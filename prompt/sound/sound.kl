@@ -1,0 +1,33 @@
+--- The sound package: the output and the microphone of the computer, their volumes and their choice, in the sound module of
+--- the bar, the sound panel under it, the settings page `sound` and the calls. This file holds what the panel table and the
+--- calls need of the package; the rest is in the files beside it: `rules.kl` (pure), `state.kl` and `actions.kl` (the
+--- service), `sign.kl` (the sign of the bar), `panel.kl` (the content of the panel) and `page.kl` (the page).
+
+import "kachel/audio"
+import "kachel/calls"
+import "std/array"
+import "std/option"
+
+--- Offers the calls of the sound. Call it in `main`, once: `kachel call sound output NAME` chooses the output named NAME.
+pub fn offer_calls()
+  calls.offer("sound", "output", choose_named)
+end
+
+--- Chooses the output named `name` (as `audio` names it) as the default; an unknown name is an error that names it.
+fn choose_named(name: string): Result[(), string]
+  match array.find(outputs, fn(d) d.name == name end)
+    Some(d) => audio.set_default(d.id)
+    None => Err("there is no output {name}")
+  end
+end
+
+--- Called when the panel opens: the focus starts on the first item.
+pub fn opened()
+  focus = 0
+end
+
+--- The height of the panel: what is there, by the rule of `rules.kl`.
+pub derived height: Length = px(panel_height(len(outputs), option.is_some(output), len(microphones), option.is_some(microphone)))
+
+--- The lines of the content before its line of keys: one for each section that is there.
+pub derived lines: int = (if option.is_some(output) then 1 else 0 end) + (if option.is_some(microphone) then 1 else 0 end)

@@ -1,0 +1,125 @@
+--- The pure rules of the sound: the step of a volume, the words of a reading, the steps of the sign in the bar, the list
+--- that is shown, and the focus of the panel. No service is read here; the bar, the panel, the page and the calls use these
+--- rules.
+
+import "std/math"
+import "theme"
+
+--- The step of a wheel or a key on a volume, as `wpctl` counts it (1.0 is 100 %).
+pub let step = 0.05
+
+--- The highest volume the bar's wheel sets, and the highest the page sets: a volume above 100 % is only on the page.
+pub let bar_cap = 1.0
+pub let page_cap = 1.5
+
+--- A volume as a whole percent, rounded.
+pub fn percent(v: float): int
+  int(v * 100.0 + 0.5)
+end
+
+--- The volume `v` moved by one step up or down, kept between 0 and `cap`.
+pub fn stepped(v: float, up: bool, cap: float): float
+  math.clamp(if up then v + step else v - step end, 0.0, cap)
+end
+
+--- The words of a reading: its percent, or "muted" while it is muted.
+pub fn volume_words(v: float, muted: bool): string
+  if muted then "muted" else "{percent(v)} %" end
+end
+
+--- The steps the sign in the bar shows for a volume: none at 0, one up to a third, two up to two thirds, three above.
+pub fn sign_level(v: float): int
+  if v <= 0.0 then
+    0
+  else
+    if v < 0.34 then 1 else if v < 0.67 then 2 else 3 end end
+  end
+end
+
+--- Whether a list of `count` devices is shown: a list of one device is left out, as there is nothing to choose.
+pub fn list_shown(count: int): bool
+  count > 1
+end
+
+--- The rows of a list of `count` devices that the panel takes: none when the list is left out.
+pub fn rows_of(count: int): int
+  if list_shown(count) then count else 0 end
+end
+
+--- The rows that a list shows at most in the panel; a longer list scrolls with its choice.
+pub let visible_rows = 5
+
+--- The height of the rows of a list of `count` devices in the panel: at most `visible_rows` of them, one line each.
+pub fn list_height(count: int): float
+  let n = min(rows_of(count), visible_rows)
+  if n == 0 then 0.0 else float(n) * float(theme.sizes.row) + float(n - 1) * float(theme.sizes.row_gap) end
+end
+
+--- The height of one section of the panel: its readout line over its slider, and its rows below when it has them.
+pub fn section_height(count: int): float
+  let line = float(theme.sizes.control_line) + float(theme.sizes.key_inner) + float(theme.sizes.knob)
+  if rows_of(count) == 0 then line else line + float(theme.sizes.frame_gap) + list_height(count) end
+end
+
+--- The height of the whole panel: its padding on both sides, its sections with the gaps between them, and its line of keys.
+pub fn panel_height(outputs: int, has_output: bool, mics: int, has_mic: bool): float
+  let gap = float(theme.sizes.frame_gap)
+  let shown = (if has_output then 1 else 0 end) + (if has_mic then 1 else 0 end)
+  let body = (if has_output then section_height(outputs) else 0.0 end) + (if has_mic then section_height(mics) else 0.0 end)
+  2.0 * float(theme.sizes.frame_pad) + body + gap * float(max(shown - 1, 0)) + gap + float(theme.sizes.control_keys)
+end
+
+--- The items the panel's focus moves over: the output's slider and its rows when there is an output, and the microphone's
+--- slider and its rows when there is one.
+pub fn item_count(outputs: int, has_output: bool, mics: int, has_mic: bool): int
+  (if has_output then 1 + rows_of(outputs) else 0 end) + (if has_mic then 1 + rows_of(mics) else 0 end)
+end
+
+test "a wheel step is 5 %, kept between 0 and the cap: 100 % on the bar, 150 % on the page"
+  assert(percent(stepped(0.5, true, bar_cap)) == 55)
+  assert(percent(stepped(0.98, true, bar_cap)) == 100)
+  assert(percent(stepped(1.0, true, bar_cap)) == 100)
+  assert(percent(stepped(1.48, true, page_cap)) == 150)
+  assert(percent(stepped(0.02, false, bar_cap)) == 0)
+end
+
+test "the words of a reading: a percent, or muted while it is muted"
+  assert(volume_words(0.4, false) == "40 %")
+  assert(volume_words(0.4, true) == "muted")
+end
+
+test "the sign shows one to three steps by the volume, and none at 0"
+  assert(sign_level(0.0) == 0)
+  assert(sign_level(0.2) == 1)
+  assert(sign_level(0.5) == 2)
+  assert(sign_level(0.9) == 3)
+  assert(sign_level(1.5) == 3)
+end
+
+test "a list of one device is left out, as there is nothing to choose"
+  assert(list_shown(0) == false)
+  assert(list_shown(1) == false)
+  assert(list_shown(2) == true)
+  assert(rows_of(1) == 0)
+  assert(rows_of(3) == 3)
+end
+
+test "the panel is as high as its sections, with the rows of a list up to five"
+  let pad: float = float(theme.sizes.frame_pad)
+  let gap: float = float(theme.sizes.frame_gap)
+  let keys: float = float(theme.sizes.control_keys)
+  let row: float = float(theme.sizes.row)
+  let row_gap: float = float(theme.sizes.row_gap)
+  assert(panel_height(0, false, 0, false) == 2.0 * pad + gap + keys)
+  assert(list_height(1) == 0.0)
+  assert(list_height(2) == 2.0 * row + row_gap)
+  assert(list_height(9) == 5.0 * row + 4.0 * row_gap)
+  assert(panel_height(9, true, 0, false) == panel_height(5, true, 0, false))
+  assert(panel_height(1, true, 1, true) == 2.0 * pad + 2.0 * section_height(1) + gap + gap + keys)
+end
+
+test "the panel's focus goes over the sliders and the rows that are shown"
+  assert(item_count(1, true, 1, true) == 2)
+  assert(item_count(3, true, 2, true) == 1 + 3 + 1 + 2)
+  assert(item_count(3, false, 0, false) == 0)
+end

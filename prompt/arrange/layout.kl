@@ -29,6 +29,7 @@ pub let defaults: [Placed] = [
   {name = "bluetooth", group = "right"},
   {name = "notifications", group = "right"},
   {name = "network", group = "right"},
+  {name = "sound", group = "right"},
   {name = "control", group = "right"},
   {name = "clock", group = "right"},
   {name = "load", group = "off"},

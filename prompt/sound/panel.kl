@@ -1,0 +1,227 @@
+--- The content of the sound panel: the output with its slider and the list of the outputs, then the microphone with its
+--- slider and the list of the microphones. A list of one device is left out (`list_shown`). The focus goes over the items in
+--- the order they are drawn: a slider, then the rows of its list. Left and Right change the slider that has the focus, Enter
+--- chooses the row, and the arrows move the focus. A refusal of the service is shown in the readout where it happened.
+
+import "kachel/audio"
+import "parts"
+import "std/array"
+import "std/math"
+import "std/option"
+import "theme"
+
+--- An item of the focus: its section ("out" or "mic") and its row in the list, or -1 for the slider.
+pub type Item = {section: string, at: int}
+
+--- The items the focus goes over, in the order they are drawn: the output's slider and rows, then the microphone's.
+pub derived items: [Item] = array.concat(
+  section_items("out", option.is_some(output), len(outputs)),
+  section_items("mic", option.is_some(microphone), len(microphones)),
+)
+
+--- The numbers from 0 up to `n`, not including `n`.
+fn upto(n: int): [int]
+  if n <= 0 then [] else array.concat(upto(n - 1), [n - 1]) end
+end
+
+fn section_items(section: string, has: bool, count: int): [Item]
+  if has then
+    array.concat([{section = section, at = -1}], array.map(upto(rows_of(count)), fn(i) {section = section, at = i} end))
+  else
+    []
+  end
+end
+
+--- The item that has the focus, kept inside the items that are there.
+pub derived cursor: int = math.clamp(focus, 0, max(len(items) - 1, 0))
+
+--- The width of the content: the panel less its padding on both sides.
+fn inner_w(): float
+  float(theme.sizes.sound_w) - 2.0 * float(theme.sizes.frame_pad)
+end
+
+--- The place of the slider of `section` among the items, or -1 when the section has none.
+fn slider_of(section: string): int
+  option.unwrap_or(array.index_of(array.map(items, fn(i) "{i.section}:{i.at}" end), "{section}:-1"), -1)
+end
+
+--- The words of a device in its readout: its percent, or "muted", at the level `shown` (the level a drag holds, or the
+--- service's); a refusal of the service replaces them.
+fn readout_of(d: audio.Device, shown: float): string
+  option.unwrap_or(refusal, volume_words(shown, d.muted))
+end
+
+--- Sets the volume of the output or the microphone `section` to `v`, at the level the panel sets (never above 100 %).
+fn set_section(section: string, v: float)
+  match device_of(section)
+    Some(d) => set_volume(d, v, bar_cap)
+    None => ()
+  end
+end
+
+--- The device of a section: the default output or the default microphone.
+fn device_of(section: string): Option[audio.Device]
+  if section == "out" then output else microphone end
+end
+
+--- The rows of a section: the outputs or the microphones.
+fn devices_of(section: string): [audio.Device]
+  if section == "out" then outputs else microphones end
+end
+
+--- A section of the panel: its readout over its slider, and its list of devices below when it has more than one. `base` is the
+--- place of the slider among the items; the rows follow it.
+component Section({section, title, base, device, devices})
+  state held: Option[float] = None
+  Column {
+    width = px(inner_w()),
+    gap = theme.sizes.key_inner,
+    Row {
+      gap = theme.sizes.key_inner,
+      align = Center,
+      Text { text = title, color = theme.colors.dim, size = theme.sizes.note_size },
+      match device
+        Some(d) => Text {
+          id = "sound-{section}-readout", text = readout_of(d, option.unwrap_or(held, d.volume)),
+          color = if refusal == None then theme.colors.text else theme.colors.accent end,
+        }
+        None => Box {}
+      end,
+    },
+    match device
+      Some(d) => parts.Slider {
+        id = "sound-{section}", value = option.unwrap_or(held, min(d.volume, 1.0)), current = cursor == base,
+        managed = true, relative = true, width = px(inner_w()),
+        on_pick = fn() do focus = base end end,
+        on_hold = fn(h: Option[float]) do held = h end end,
+        on_change = fn(v) do
+          focus = base
+          set_section(section, v)
+        end end,
+      }
+      None => Box {}
+    end,
+    if list_shown(len(devices)) then
+      List { section = section, base = base, devices = devices }
+    end,
+  }
+end
+
+--- The rows of a section's list, the window of `visible_rows` around the chosen one. A press on a row chooses it.
+component List({section, base, devices})
+  parts.List {
+    id = "sound-{section}-list",
+    items = array.map(window_of(devices), fn(d) {name = d.title, note = ""} end),
+    chosen = chosen_of(devices) - start_of(devices),
+    focus = if cursor > base and cursor <= base + len(devices) then cursor - base - 1 - start_of(devices) else -1 end,
+    managed = true, width = px(inner_w()),
+    on_choose = fn(i) choose_row(section, start_of(devices) + i) end,
+  }
+end
+
+--- The row that is the default device of the list, or -1 when none is.
+fn chosen_of(devices: [audio.Device]): int
+  option.unwrap_or(array.index_of(array.map(devices, fn(d) d.default end), true), -1)
+end
+
+--- The first row of the window of the list, so that its default row is in view.
+fn start_of(devices: [audio.Device]): int
+  parts.window_start(len(devices), chosen_of(devices), visible_rows)
+end
+
+--- The rows of the list that are shown: the window of `visible_rows` from its first row.
+fn window_of(devices: [audio.Device]): [audio.Device]
+  array.take(array.drop(devices, start_of(devices)), visible_rows)
+end
+
+--- Chooses the row `at` of the section: the output or the microphone becomes the default.
+fn choose_row(section: string, at: int)
+  if section == "out" then
+    choose_output(outputs[at])
+  else
+    choose_microphone(microphones[at])
+  end
+end
+
+--- A section that rises after the section above it, `n` steps after `wait` (see `theme.rise`), as the lines of a panel do.
+component Rising({n, wait, body})
+  Box {
+    width = px(inner_w()),
+    starting = { opacity = 0.0 ~ theme.rise(n, wait), translate_y = rise_of() ~ theme.rise(n, wait) },
+    body,
+  }
+end
+
+--- How far a section starts from its place: below it at the top of the bar, above it at the bottom, so it rises toward the bar.
+fn rise_of(): Length
+  if theme.bar_bottom then px(-float(theme.sizes.rise_from)) else theme.sizes.rise_from end
+end
+
+--- The content of the sound panel: the output, then the microphone. Each section is its readout, its slider and its list, and
+--- it rises after the one above it; `wait` is the time before the first one (see `theme.rise`).
+pub component Body({wait = 0})
+  Column {
+    width = px(inner_w()),
+    gap = theme.sizes.frame_gap,
+    if option.is_some(output) then
+      Rising { n = 1, wait = wait, body = Section { section = "out", title = "output", base = slider_of("out"), device = output, devices = outputs } }
+    end,
+    if option.is_some(microphone) then
+      Rising { n = if option.is_some(output) then 2 else 1 end, wait = wait,
+        body = Section { section = "mic", title = "microphone", base = slider_of("mic"), device = microphone, devices = microphones } }
+    end,
+  }
+end
+
+--- Moves the focus by `by` items, kept inside them.
+fn move(by: int): bool
+  focus = parts.step(cursor, len(items), by)
+  true
+end
+
+--- Left and Right: a change of the volume of the slider that has the focus; a row takes no sideways key.
+fn sideways(by: int): bool
+  match item_at()
+    Some(i) => if i.at < 0 then do
+      set_section(i.section, stepped(volume_of(i.section), by > 0, bar_cap))
+      true
+    end else false end
+    None => false
+  end
+end
+
+fn volume_of(section: string): float
+  match device_of(section)
+    Some(d) => min(d.volume, 1.0)
+    None => 0.0
+  end
+end
+
+--- Enter: a row is chosen; a slider takes nothing.
+fn choose(): bool
+  match item_at()
+    Some(i) => if i.at >= 0 then do
+      choose_row(i.section, i.at)
+      true
+    end else false end
+    None => false
+  end
+end
+
+fn item_at(): Option[Item]
+  if len(items) == 0 then None else Some(items[cursor]) end
+end
+
+--- The command of a key in the sound panel. It answers whether the key was taken.
+pub fn command(c: parts.Cmd): bool
+  match c
+    parts.Prev => move(-1)
+    parts.Next => move(1)
+    parts.First => do focus = 0 true end
+    parts.Last => do focus = max(len(items) - 1, 0) true end
+    parts.Before => sideways(-1)
+    parts.After => sideways(1)
+    parts.Choose => choose()
+    _ => false
+  end
+end

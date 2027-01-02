@@ -22,6 +22,7 @@ import "notifications"
 import "osd"
 import "panels"
 import "polkit"
+import "sound"
 import "session"
 import "settings"
 import "std/math"
@@ -120,6 +121,8 @@ pub fn main()
   wifi.offer_calls()
   shell.on_change(fn() wifi.saved_now end, fn(v) wifi.read_saved() end)
   shell.on_change(fn() wifi.request end, fn(v) open_network() end)
+  sound.offer_calls()
+  calls.offer("sound", "open", panels.open_sound)
   calls.offer("tray", "focus", panels.focus_call)
   calls.offer("tray", "open", panels.open_call)
   shell.on_change(fn() bluetooth.request end, fn(v) open_bluetooth() end)

@@ -1,0 +1,39 @@
+--- The state of the sound: the readings of the audio service, the focus of the panel and the refusal of the last change. The
+--- readings are the service's own values, so a device that comes or goes shows at once; the shell never chooses a device
+--- itself. The actions that set the service are in `actions.kl`.
+
+import "kachel/audio"
+import "std/array"
+import "std/option"
+
+--- The default output and the default microphone, as the service reports them.
+pub derived output: Option[audio.Device] = audio.output()
+pub derived microphone: Option[audio.Device] = audio.microphone()
+
+--- The outputs and the microphones, sorted by title as the service lists them.
+pub derived outputs: [audio.Device] = audio.outputs()
+pub derived microphones: [audio.Device] = audio.microphones()
+
+--- The streams of the programs. A stream that listens records what an output plays, so it is not a program's sound.
+pub derived streams: [audio.Stream] = audio.streams()
+
+--- Whether a program records from the microphone now: its dot shows at the sign in the bar.
+pub derived mic_in_use: bool = array.any(streams, fn(s) s.recording and not s.listens end)
+
+--- The item that has the focus in the panel, counted over the items the panel shows (see `panel.kl`).
+pub state focus: int = 0
+
+--- The words of the last refusal of the service, shown where the change was made; None when the last change was accepted.
+pub state refusal: Option[string] = None
+
+--- The percent that the wheel on the bar set last: the OSD does not show a change to this value, as the wheel is not shown
+--- there. It is cleared when the OSD has seen it.
+pub state silent: Option[int] = None
+
+--- Keeps the answer of the service: an accepted change clears the refusal, a refused one shows its words.
+pub fn answer(r: Result[(), string])
+  match r
+    Ok(_) => do refusal = None end
+    Err(why) => do refusal = Some(why) end
+  end
+end

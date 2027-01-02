@@ -35,8 +35,9 @@ foot_inside() {
 for density in compact normal roomy; do
   mkdir -p "$TMP/config/kachel"
   printf '{"look":{"density":"%s"}}' "$density" >"$TMP/config/kachel/settings.json"
-  start_shell "$ROOT" --fake niri="$FAKES/niri-one.json" --fake time="$FAKES/clock.json" --fake dbus="$FAKES/media-two.json"
-  for panel in calendar control media notifications; do
+  start_shell "$ROOT" --fake niri="$FAKES/niri-one.json" --fake time="$FAKES/clock.json" --fake dbus="$FAKES/media-two.json" \
+    --fake audio="$FAKES/sound-one.json"
+  for panel in calendar control media notifications sound; do
     kachel call --socket "$SOCK" panels toggle "$panel" >/dev/null
     settle
     expect_eq "the keys of the $panel panel are whole when the look is $density" "$(foot_whole panel-1 keys)" "whole"

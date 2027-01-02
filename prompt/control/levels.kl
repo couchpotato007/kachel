@@ -6,6 +6,7 @@ import "kachel/audio"
 import "kachel/brightness"
 import "kachel/power"
 import "parts"
+import "sound"
 import "std/array"
 import "std/math"
 import "std/option"
@@ -81,7 +82,7 @@ end
 
 --- Sets the volume of the output `d` to `v`, kept between 0 and 1.
 pub fn set_volume(d: audio.Device, v: float)
-  match audio.set_volume(d.id, held(v, 0.0))
+  match sound.set_volume_result(d, held(v, 0.0), sound.bar_cap)
     Ok(_) => ()
     Err(why) => refuse("volume", why)
   end
@@ -89,7 +90,7 @@ end
 
 --- Mutes the output `d`, or unmutes it; the volume stays.
 pub fn toggle_mute(d: audio.Device)
-  match audio.set_muted(d.id, not d.muted)
+  match sound.toggle_mute_result(d)
     Ok(_) => ()
     Err(why) => refuse("volume", why)
   end

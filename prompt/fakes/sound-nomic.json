@@ -1,0 +1,19 @@
+{
+ "devices": [
+  {
+   "id": 40,
+   "name": "speakers",
+   "title": "Speakers",
+   "volume": 0.4,
+   "default": true
+  },
+  {
+   "id": 41,
+   "name": "long-headset",
+   "title": "Headset of a long name for the sound panel, sixty characters",
+   "volume": 0.6
+  }
+ ],
+ "streams": [],
+ "events": []
+}

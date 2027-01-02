@@ -1,0 +1,51 @@
+--- The sign of the sound in the bar: three steps that grow from left to right, as many lit as the volume reaches. It is
+--- struck through while the output is muted, and it has a dot in the accent at its top right while a program records from
+--- the microphone. Without an output the module is not in the bar (`bar/modules.kl`), so the sign reads none.
+
+import "std/option"
+import "theme"
+
+--- The sign of the default output. The steps are drawn as boxes, so the sign needs no font.
+pub component Sign()
+  derived level = option.unwrap_or(option.map(output, fn(d) sign_level(d.volume) end), 0)
+  derived muted = option.unwrap_or(option.map(output, fn(d) d.muted end), false)
+  Box {
+    id = "sound-sign",
+    width = theme.sizes.sound_sign_w,
+    height = theme.sizes.pill,
+    justify = Center,
+    align = Center,
+    Row {
+      gap = theme.sizes.mark_gap,
+      align = Center,
+      for i in range(1, 4) key i do
+        Box {
+          id = "sound-step-{i}",
+          width = theme.sizes.sound_step_w,
+          height = px(float(theme.sizes.sound_step_h) * float(i) / 3.0),
+          radius = theme.sizes.track_radius,
+          paint = [Fill(if i <= level then theme.colors.accent else theme.colors.idle end)] ~ theme.motions.colour,
+        },
+      end,
+    },
+    if muted then
+      Box {
+        id = "sound-muted",
+        place = Middle,
+        width = theme.sizes.sound_sign_w,
+        height = theme.sizes.frame_line,
+        paint = [Fill(theme.colors.text)] ~ theme.motions.colour,
+      },
+    end,
+    if mic_in_use then
+      Box {
+        id = "sound-mic",
+        place = TopRight,
+        width = theme.sizes.dot,
+        height = theme.sizes.dot,
+        radius = theme.sizes.dot_radius,
+        paint = [Fill(theme.colors.accent)] ~ theme.motions.colour,
+      },
+    end,
+  }
+end
