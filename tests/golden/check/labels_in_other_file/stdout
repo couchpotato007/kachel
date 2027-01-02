@@ -6,3 +6,9 @@
   label at ./declared.kl:16:4: this function reads `content`
 ./uses.kl:10:39: error[E0345]: `number` is no shader function: a shader takes `(input)` or `(input, p)` and returns a Vec4
   label at ./declared.kl:20:4: it returns a int
+./late.kl:15:9: error[E0323]: the type decoded by json.decode must be known here; annotate it, or give the function a type variable in its result with `where serde a`
+  label at 15:9: the type this call expects is not known
+./late.kl:26:9: error[E0323]: the type decoded by the function used here must be known here; annotate the place where the value is used, or give the function a type variable in its result with `where serde a`
+  label at 26:9: a type this function decodes into is not known here
+./late.kl:11:33: error[E0349]: the parameter type `[int]` cannot be carried by a call
+  label at 11:33: a parameter is `string`, `int`, `float` or `bool`

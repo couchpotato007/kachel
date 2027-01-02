@@ -93,6 +93,8 @@ pub(crate) struct IntrinsicIn {
 /// test), the span of the use, the item used and the instance of each variable of its scheme at the use (empty for an
 /// item that is still being inferred, whose variables are the use's own).
 struct DecodeUse {
+    /// The file of the use.
+    file: usize,
     from: Option<usize>,
     span: Range<usize>,
     target: DecodeTarget,
@@ -1442,17 +1444,17 @@ struct Checker<'a> {
     pat_tys: HashMap<(usize, usize, usize), Ty>,
     /// The call being checked and its callee (a name): the only place where `json.decode` may appear (E0324).
     calling: Option<(NodeId, NodeId)>,
-    /// The calls of `json.decode` in this package: the call's node, the top-level item it is in and its span. Checked after
-    /// inference (E0323, ADR 0124).
-    decode_calls: Vec<(NodeId, Option<usize>, Range<usize>)>,
+    /// The calls of `json.decode` in this package: the call's node, its file, the top-level item it is in and its
+    /// span. Checked after inference (E0323, ADR 0124).
+    decode_calls: Vec<(NodeId, usize, Option<usize>, Range<usize>)>,
     /// The top-level item whose body is being checked (`None` for a test block): the item a decode or a use is in.
     cur_item: Option<usize>,
     /// The uses of a top-level item in this package, and of an item of another package, whose scheme has variables that
     /// are decoded into (ADR 0124). Checked after inference, with the instances of the uses.
     decode_uses: Vec<DecodeUse>,
-    /// The calls of `calls.offer` in this package: the call's node, the node of its function argument and that argument's
-    /// span. Checked after inference (E0349).
-    offer_calls: Vec<(NodeId, NodeId, Range<usize>)>,
+    /// The calls of `calls.offer` in this package: the call's node, its file, the node of its function argument and
+    /// that argument's span. Checked after inference (E0349).
+    offer_calls: Vec<(NodeId, usize, NodeId, Range<usize>)>,
     /// The names that are `calls.offer`, by node: a callee of this set is the offer (of this package or of another).
     offer_names: HashSet<NodeId>,
 }
@@ -3569,7 +3571,9 @@ impl<'a> Checker<'a> {
     /// of the package (E0323).
     fn decode_use(&mut self, e: &Expr) {
         match self.calling {
-            Some((call, callee)) if callee == e.id => self.decode_calls.push((call, self.cur_item, e.span.clone())),
+            Some((call, callee)) if callee == e.id => {
+                self.decode_calls.push((call, self.cur_file, self.cur_item, e.span.clone()))
+            }
             _ => self.error(
                 "E0324",
                 "json.decode must be called".into(),
@@ -4160,12 +4164,19 @@ impl<'a> Checker<'a> {
         match self.item_schemes[index].clone() {
             Some(s) => {
                 let (ty, map) = self.instantiate_map(&s);
-                self.decode_uses.push(DecodeUse { from: self.cur_item, span, target: DecodeTarget::Own(index), map });
+                self.decode_uses.push(DecodeUse {
+                    file: self.cur_file,
+                    from: self.cur_item,
+                    span,
+                    target: DecodeTarget::Own(index),
+                    map,
+                });
                 ty
             }
             // Its component is being inferred: the use shares the variables of the item (no instance).
             None => {
                 self.decode_uses.push(DecodeUse {
+                    file: self.cur_file,
                     from: self.cur_item,
                     span,
                     target: DecodeTarget::Own(index),
@@ -6570,7 +6581,7 @@ impl<'a> Checker<'a> {
         let callee_ty = self.expr(callee);
         self.calling = saved;
         if args.len() == 3 && self.is_offer(callee) {
-            self.offer_calls.push((e.id, args[2].id, args[2].span.clone()));
+            self.offer_calls.push((e.id, self.cur_file, args[2].id, args[2].span.clone()));
         }
         let unknown = *self.seen(&callee_ty) == Ty::Error;
         if unknown || args.iter().any(|a| matches!(a.kind, ExprKind::Error(_))) {
@@ -7295,7 +7306,7 @@ impl<'a> Checker<'a> {
         let (ty, map) = self.instantiate_foreign_map(s);
         if !s.decodes.is_empty() {
             let target = DecodeTarget::Foreign(s.decodes.clone());
-            self.decode_uses.push(DecodeUse { from: self.cur_item, span, target, map });
+            self.decode_uses.push(DecodeUse { file: self.cur_file, from: self.cur_item, span, target, map });
         }
         ty
     }
@@ -7671,7 +7682,8 @@ impl<'a> Checker<'a> {
             .collect();
         let mut decodes: Vec<Vec<u32>> = vec![Vec::new(); items];
         let mut out = HashMap::new();
-        for (call, from, span) in std::mem::take(&mut self.decode_calls) {
+        for (call, file, from, span) in std::mem::take(&mut self.decode_calls) {
+            self.cur_file = file;
             let Some(found) = self.types[call.0 as usize].clone() else {
                 continue;
             };
@@ -7752,6 +7764,7 @@ impl<'a> Checker<'a> {
                 self.free_vars(&inst, &mut vars);
                 let fixed = vars.is_empty() || u.from.is_some_and(|i| vars.iter().all(|v| own[i].contains(v)));
                 if !fixed {
+                    self.cur_file = u.file;
                     let span = u.span.clone();
                     self.error(
                         "E0323",
@@ -7777,7 +7790,8 @@ impl<'a> Checker<'a> {
     fn offer_schemas(&mut self) -> HashMap<NodeId, OfferSchema> {
         let mut out = HashMap::new();
         let result_id = self.prelude_enum("Result").map(|e| e.global);
-        for (call, f, span) in std::mem::take(&mut self.offer_calls) {
+        for (call, file, f, span) in std::mem::take(&mut self.offer_calls) {
+            self.cur_file = file;
             let Some(found) = self.types[f.0 as usize].clone() else {
                 continue;
             };
