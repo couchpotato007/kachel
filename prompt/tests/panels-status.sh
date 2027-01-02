@@ -16,8 +16,8 @@ expect_text "the status line names ?" "$s1" "?"
 insp key surface="$s1" key=question >/dev/null
 insp wait >/dev/null
 expect_node "? shows the keys of the control center" "$s1" panel-keys
-expect_in "? lists the hjkl keys" "$(insp find surface="$s1" type=Text)" 'text="move, also j k and Tab"'
-expect_in "? lists the switches with h l" "$(insp find surface="$s1" type=Text)" "also h l"
+expect_in "? lists the hjkl keys" "$(joined_texts "$s1" panel-keys)" "move, also j k and Tab"
+expect_in "? lists the switches with h l" "$(joined_texts "$s1" panel-keys)" "also h l"
 expect_in "? lists Space with Enter" "$(insp find surface="$s1" type=Text)" 'text="Enter Space"'
 expect_in "? lists Home and End" "$(insp find surface="$s1" type=Text)" 'text="Home End"'
 insp key surface="$s1" key=Escape >/dev/null
@@ -32,8 +32,8 @@ expect_text "the calendar's status line says what Esc does" "$s1" "close"
 expect_text "the calendar's status line names ?" "$s1" "?"
 insp key surface="$s1" key=question >/dev/null
 insp wait >/dev/null
-expect_in "? lists the calendar's day keys with hl" "$(insp find surface="$s1" type=Text)" 'text="the day, also h l"'
+expect_in "? lists the calendar's day keys with hl" "$(joined_texts "$s1" panel-keys)" "the day, also h l"
 expect_in "? lists the first and the last day" "$(insp find surface="$s1" type=Text)" 'text="Home End"'
-expect_in "? lists Enter with back to today" "$(insp find surface="$s1" type=Text)" 'text="back to today"'
+expect_in "? lists Enter with back to today" "$(joined_texts "$s1" panel-keys)" "back to today"
 
 finish "the status line of each panel, and ? lists every key"

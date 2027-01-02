@@ -484,8 +484,11 @@ Kind: docs · Weight: medium · Ticket: #361 · Issue: none
 The stage and the floating surface are panels, so the text of the control center came in the bundled font, while the bar
 (`theme.face`, a `Row` with `font = "Cascadia Mono"`) shows its text in Cascadia Mono. The styles guide says that `font` is
 inherited "until one sets its own", and the surfaces guide says that a panel is a surface of its own; neither says whether the
-inheritance crosses a surface. The fix is `theme.face` at the root of each panel (`panels/stage.kl`, `parts/floating.kl`), which
-the tree shows as `"font":"Cascadia Mono"` on each text.
+inheritance crosses a surface.
+
+Fixed: `theme.face` is at the root of each panel (`panels/stage.kl`, `parts/floating.kl`), so the text of a panel is in the font
+of the shell: the tree shows `"font":"Cascadia Mono"` on each text (`tests/panels-fit.sh`). The guides still do not say that a
+panel sets its own font at its root.
 
     -- as it is
     (surfaces guide, "Panels") a panel is "a surface of its own"; (styles guide) font "passes on to its children"
@@ -697,8 +700,9 @@ Kind: missing · Weight: high · Ticket: #362 · Issue: #406
 The look page should offer monospaced fonts. `fonts/` holds three files of one family, Cascadia Mono. With
 `font = "Cascadia Mono Light"` (a weight as a name), the check gives W0018 "the font Cascadia Mono Light is not in the project"
 and the bundled DejaVu Sans. Finding 7 says the same of a computed name. A choice therefore needs one literal per font in
-`fonts/`, and there is one font. The font row is left out of the look page. The detour is to bundle a second monospaced
-font in `fonts/`, which is not this ticket's to do.
+`fonts/`, and there is one font. The look page has a font row: it offers two choices, Cascadia Mono and DejaVu Sans, and DejaVu
+Sans is not monospaced. The detour would have been to bundle a second monospaced font in `fonts/`, which was not this ticket's
+to do.
 
     -- as it is
     font = "Cascadia Mono Light"     -- W0018, the text in DejaVu Sans
@@ -1834,14 +1838,40 @@ has one fixed width for all its content, so no list of keys can be made to fit. 
     a line of keys that does not fit wraps or is cut with an ellipsis, and a panel can size to its content (or a status
     line can say its width to the entry)
 
-## 193. The title of a panel at its bottom edge is cut in half, in every panel
-Kind: bug · Weight: medium · Ticket: none · Issue: none
+## 193. A text is one line and is never broken at its words, so a long line is cut, and a row of words is the only way to wrap it
+Kind: missing · Weight: medium · Ticket: none · Issue: none
 
-`parts.Title { edge = Bottom }` of `panels/stage.kl` hangs on the bottom line of the frame, so its lower half lies outside the
-frame box and is cut. It shows in the calendar, the tray list and the tray menu alike; the screenshots of the tray list show
-"tray" and the calendar "calendar" cut at the foot.
+A `Text` is one line (styles guide, "Text values"): a text wider than its box is cut with an ellipsis. The key descriptions of
+`?` and the niri line of the themes page are longer than their columns. `Text` has no `wrap`, and `Row { wrap = true }` wraps
+its children only, so each word (or path piece) is a `Text` in a wrapping `Row`. The styles guide does not say this. A single
+word wider than its row is still cut.
 
     -- as it is
-    the title "calendar" at the bottom edge of the frame: its top half is drawn, the rest is cut
+    Text { text = "the first and the last day of the month" }   -- one line, cut at its box
     -- as it should be
-    the title sits in the line of the frame, or the frame leaves room for it under the line of keys
+    one sentence in the text section: "A text is one line; to break it, make a `Row { wrap = true }` of its words"
+
+## 194. An element id must be unique on its surface, and an optional id is a duplicate when it is empty
+Kind: docs · Weight: low · Ticket: none · Issue: none
+
+A component that names a `Text` with a parameter `id` is given a default, but a default of `""` makes every such text one
+duplicate id (W0015 on the surface), as does any fixed default. The title of a frame is therefore `frame-title-{title}`, which
+is unique only while one surface does not show two frames with the same title. The guides say that an id is for `find`, not
+that it must be unique per surface across the components that take one.
+
+    -- as it is
+    a parameter `id = ""` on a component: W0015 "duplicate element id ``" when two instances share a surface
+    -- as it should be
+    one sentence in the ids section: "Two elements with one id on a surface are a fault (W0015); a component that sets an id must derive it from its own data"
+
+## 195. `array` has no length function, and the error for the missing name says only that it is not in the package
+Kind: docs · Weight: low · Ticket: none · Issue: none
+
+`std/array` has no `len`, and `array.length` is not there either: `kachel check` says "package `array` has no item `len`". The
+count of a list is `array.fold(xs, 0, fn(n, x) n + 1 end)`. The function list in `kachel doc std/array` does not name one.
+
+    -- as it is
+    array.len(parts)   -- error[E0210]: package `array` has no item `len`
+    -- as it should be
+    `std/array` has a `length` function, or the guide names the fold that counts a list
+

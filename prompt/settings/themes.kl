@@ -59,6 +59,17 @@ fn short(path: string): string
   if str.len(path) <= 12 then path else "…{str.slice(path, str.len(path) - 11, str.len(path))}" end
 end
 
+--- The line cut into pieces after each "/", the slash kept at the end of its piece, so that a long path breaks between its folders
+--- and the pieces put together are the line again.
+fn niri_pieces(line: string): [string]
+  let parts = str.split(line, "/")
+  let last = array.fold(parts, 0, fn(n, part) n + 1 end) - 1
+  array.map(array.enumerate(parts), fn(p)
+    let (i, part) = p
+    if i == last then part else "{part}/" end
+  end)
+end
+
 --- The part of the page under its rows: the field of the palette file, the reason of a broken palette file, the color file
 --- for niri and the line for its configuration.
 component ThemeBelow()
@@ -89,7 +100,12 @@ component ThemeBelow()
       }
     end,
     Text { id = "theme-niri", text = "niri: add this line to the configuration", color = theme.colors.text, weight = theme.title_weight },
-    Text { id = "theme-niri-line", text = themes.niri_line, color = theme.colors.dim, max_width = theme.sizes.settings_pane },
+    Row {
+      id = "theme-niri-line", wrap = true, align = Start, max_width = theme.sizes.settings_pane,
+      for (i, piece) in array.enumerate(niri_pieces(themes.niri_line)) key i do
+        Text { text = piece, color = theme.colors.dim },
+      end,
+    },
     if themes.niri_problem != "" then
       Text {
         id = "theme-niri-problem", text = themes.niri_problem, color = theme.colors.dim, size = theme.sizes.note_size,

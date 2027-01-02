@@ -148,6 +148,15 @@ node_path() {
   insp --json find surface="$1" id="$2" | grep -o '"path":"[^"]*"' | head -1 | sed 's/"path":"//; s/"$//'
 }
 
+# joined_texts SURFACE ID: the texts of the text nodes under the node with this id, in order and without a space between them.
+# A text that is broken into words (the keys of `?`, the lines of a path) is one text again.
+joined_texts() {
+  local row
+  row=$(node_path "$1" "$2")
+  insp --json find surface="$1" type=Text | sed 's/{"surface":/\n/g' | grep -F "\"path\":\"$row/" \
+    | grep -oE '"text":"([^"\\]|\\.)*"' | sed 's/^"text":"//; s/"$//; s/\\"/"/g' | tr -d '\n'
+}
+
 # bounds_of SURFACE ID: "x y w h" of the node with this id, in logical pixels, from the text tree and the node's path.
 bounds_of() {
   local path

@@ -1,26 +1,26 @@
---- A frame: a ground with one line round it, a soft shadow under it, and a title that stands in a gap of the line.
---- `edge` is `Top` (the title at the top left, as the launcher has it) or `Bottom` (at the bottom left, as a panel of
---- the bar has it). `body` is the content. The title is placed from the content's corner, inside the padding, so its
---- offset from that corner is the padding plus the lift that centres it on the line.
+--- A frame: a ground with one line round it, a soft shadow under it, and a title that stands in a gap of the line, or in a band
+--- inside it. `edge` is `Top` (the title at the top left, as the launcher has it) or `Bottom` (at the bottom left, as a panel of
+--- the bar has it). `body` is the content. The title is placed from the content's corner, inside the padding.
 
 import "theme"
 
---- The title of a frame: its text stands in a gap of the frame's edge line, at the top left or the bottom left. The gap is
---- the line's own height, painted in the ground, so the line is left out behind the text and nothing is painted outside
---- the frame. The text is centred on the line. `title` is the text, and `edge` is `Top` or `Bottom`.
-pub component Title({title, edge = Top, wait = 0})
+--- The title of a frame. At the top, its text stands in a gap of the frame's edge line: the gap is the line's own height,
+--- painted in the ground, so the line is left out behind the text, and the text is centred on the line. At the bottom, it
+--- stands in a band of `title_band` under the content, inside the frame, so that the whole text is inside the frame and the
+--- line is not broken. `title` is the text, `edge` is `Top` or `Bottom`, and `id` names the text for `find`.
+pub component Title({title, edge = Top, wait = 0, id})
   Row {
     place = if edge == Top then TopLeft else BottomLeft end,
     starting = { opacity = 0.0 ~ theme.rise(0, wait) },
     exiting = { opacity = 0.0 ~ theme.motions.panel_fade },
     x = theme.sizes.title_inset,
-    y = if edge == Top then -theme.sizes.frame_pad else theme.sizes.frame_pad end,
-    height = theme.sizes.frame_line,
+    y = if edge == Top then -theme.sizes.frame_pad else 0px end,
+    height = if edge == Top then theme.sizes.frame_line else theme.sizes.title_band end,
     align = Center,
     padding_x = theme.sizes.title_pad,
     paint = [Fill(theme.colors.ground)] ~ theme.motions.colour,
     Text {
-      text = title, color = theme.colors.accent, size = theme.sizes.title_size, weight = theme.title_weight,
+      id = id, text = title, color = theme.colors.accent, size = theme.sizes.title_size, weight = theme.title_weight,
     },
   }
 end
@@ -37,6 +37,6 @@ pub component Frame({title, edge = Top, body})
       Border(theme.sizes.frame_line, theme.colors.line),
     ] ~ theme.motions.colour,
     body,
-    Title { title = title, edge = edge },
+    Title { id = "frame-title-{title}", title = title, edge = edge },
   }
 end
