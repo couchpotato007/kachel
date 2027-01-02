@@ -11,11 +11,11 @@ pub type Win = {id: int, app: string, focused: bool, urgent: bool}
 --- A program of the dock: its id (the desktop file without `.desktop`), whether the user pinned it, and its windows in order.
 pub type Entry = {id: string, pinned: bool, windows: [Win]}
 
---- The marks under an icon: a dot for each window up to `max_dots`, the focused one as a line, an urgent one in the warning tone.
-pub type Marks = {dots: int, focused: bool, urgent: bool}
+--- The sign of one window under an icon: the focused window is a short line, the others a dot; an urgent one is in the warning tone.
+pub type Sign = {focused: bool, urgent: bool}
 
---- The most dots a program shows: a program with more windows still shows three.
-pub let max_dots = 3
+--- The most signs a program shows: a program with more windows still shows three.
+pub let max_signs = 3
 
 --- The key that groups a window: its app id, or its own id when it has none, so that each such window is a program of its own.
 pub fn key_of(w: Win): string
@@ -40,13 +40,25 @@ pub fn entries_of(pins: [string], windows: [Win]): [Entry]
   array.concat(pinned, array.map(loose, fn(k) {id = k, pinned = false, windows = windows_of(k, windows)} end))
 end
 
---- The marks of an entry: a dot for each window up to `max_dots`, the focused one and the urgent one.
-pub fn marks_of(e: Entry): Marks
-  {
-    dots = min(len(e.windows), max_dots),
-    focused = array.any(e.windows, fn(w) w.focused end),
-    urgent = array.any(e.windows, fn(w) w.urgent end),
-  }
+--- The signs of an entry: one for each of its first `max_signs` windows, in the order of the windows.
+pub fn signs_of(e: Entry): [Sign]
+  array.map(array.take(e.windows, max_signs), fn(w) {focused = w.focused, urgent = w.urgent} end)
+end
+
+--- The order of the pinned programs after a drop: the running order `ids` with the program at `from` moved to `to`, and of that
+--- order the ones that are pinned. A running program that lands in the pinned part (before `len(pinned)`) is pinned too; a pinned
+--- one stays pinned wherever it lands.
+pub fn dropped_order(ids: [string], pinned: [string], from: int, to: int): [string]
+  let moved_ids = moved_in(ids, from, to)
+  let dragged = ids[from]
+  let pin_now = (to < len(pinned)) or array.contains(pinned, dragged)
+  array.filter(moved_ids, fn(id) array.contains(pinned, id) or (id == dragged and pin_now) end)
+end
+
+--- The list with the item at `from` taken out and put at `to`, both kept inside the list.
+fn moved_in(list: [string], from: int, to: int): [string]
+  let t = math.clamp(to, 0, len(list) - 1)
+  array.insert(array.remove(list, from), t, list[from])
 end
 
 --- Where a click on a program goes: with no window the program starts (None). Otherwise the window that was used last, or the
@@ -114,17 +126,6 @@ test "a window without an app id is a program of its own, and a pinned program w
   assert(len(entries_of(["calculator"], [])) == 1)
 end
 
-test "the marks are a dot for each window up to three, and the focus and the urgency of the windows"
-  let e = {id = "firefox", pinned = true, windows = [
-    {id = 1, app = "firefox", focused = false, urgent = false},
-    {id = 2, app = "firefox", focused = true, urgent = true},
-    {id = 3, app = "firefox", focused = false, urgent = false},
-    {id = 4, app = "firefox", focused = false, urgent = false},
-  ]}
-  assert(marks_of(e) == {dots = 3, focused = true, urgent = true})
-  assert(marks_of({id = "x", pinned = false, windows = []}) == {dots = 0, focused = false, urgent = false})
-end
-
 test "a click goes to the window used last, then on to the next one, and starts a program with no window"
   let ws = [{id = 1, app = "a", focused = false, urgent = false}, {id = 2, app = "a", focused = false, urgent = false}]
   assert(target_of([], -1, false) == None)
@@ -142,6 +143,26 @@ test "a pinned program is added once, removed, and moved to a place that is kept
   assert(moved_pin(["a", "b", "c"], "c", 0) == ["c", "a", "b"])
   assert(moved_pin(["a", "b", "c"], "a", 9) == ["b", "c", "a"])
   assert(moved_pin(["a", "b"], "z", 0) == ["a", "b"])
+end
+
+test "each window under an icon is a sign, the focused one a line and at most three"
+  let e = {id = "firefox", pinned = true, windows = [
+    {id = 1, app = "firefox", focused = false, urgent = false},
+    {id = 2, app = "firefox", focused = true, urgent = false},
+    {id = 3, app = "firefox", focused = false, urgent = true},
+    {id = 4, app = "firefox", focused = false, urgent = false},
+  ]}
+  assert(signs_of(e) == [{focused = false, urgent = false}, {focused = true, urgent = false}, {focused = false, urgent = true}])
+  assert(signs_of({id = "x", pinned = false, windows = []}) == [])
+end
+
+test "a drop reorders the pinned programs; a running one dropped in the pinned part is pinned"
+  let ids = ["a", "b", "c", "d"]
+  assert(dropped_order(ids, ["a", "b"], 1, 0) == ["b", "a"])
+  assert(dropped_order(ids, ["a", "b"], 0, 2) == ["b", "a"])
+  assert(dropped_order(ids, ["a", "b"], 2, 0) == ["c", "a", "b"])
+  assert(dropped_order(ids, ["a", "b"], 3, 1) == ["a", "d", "b"])
+  assert(dropped_order(ids, ["a", "b"], 3, 3) == ["a", "b"])
 end
 
 test "a drag moves by one place per pitch, and the focus stops at the ends"

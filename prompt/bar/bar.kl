@@ -391,6 +391,6 @@ pub component Bar({output, width, height})
       end,
     },
     overview.Surface { output = output },
-    dock.Host { output = output, width = width },
+    dock.Host { output = output, width = width, height = height },
   })
 end

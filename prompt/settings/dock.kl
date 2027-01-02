@@ -29,14 +29,33 @@ fn dock_on(): Setting
   }
 end
 
+--- The index of an edge in the choice of the page, and the edge of an index: bottom, top, left, right.
+fn edge_index(edge: string): int
+  match edge
+    "top" => 1
+    "left" => 2
+    "right" => 3
+    _ => 0
+  end
+end
+
+fn edge_at(i: int): string
+  match i
+    1 => "top"
+    2 => "left"
+    3 => "right"
+    _ => "bottom"
+  end
+end
+
 fn dock_edge(): Setting
   {
-    id = "dock.edge", label = "edge", words = "dock edge top bottom", note = "",
+    id = "dock.edge", label = "edge", words = "dock edge top bottom left right", note = "",
     changed = dock.own.edge != dock.defaults.edge,
     controls = [Choice({
-      options = [{name = "bottom", note = ""}, {name = "top", note = ""}],
-      chosen = if dock.own.edge == "top" then 1 else 0 end, none = "bottom",
-      pick = fn(i) dock.write({dock.own with edge = if i == 1 then "top" else "bottom" end}) end,
+      options = [{name = "bottom", note = ""}, {name = "top", note = ""}, {name = "left", note = ""}, {name = "right", note = ""}],
+      chosen = edge_index(dock.own.edge), none = "bottom",
+      pick = fn(i) dock.write({dock.own with edge = edge_at(i)}) end,
     })],
     reset = fn() dock.write({dock.own with edge = dock.defaults.edge}) end, press = fn() end,
   }

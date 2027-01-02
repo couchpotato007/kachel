@@ -4071,25 +4071,25 @@ I wrote `"#" + str.from_int(w.id)` from another language's habit. The compiler s
     -- as it should be
     The guide of strings shows that `"{n}"` gives the text of a number, or names the function that does it
 
-## 486. A panel belongs to a surface, so a feature that is not in a bar needs a bar or a background to hold its panel
-Kind: awkward · Weight: medium · Ticket: #390 · Issue: none
+## 486. A panel belongs to a surface, so a dock with no bar of its own needs a holding surface
+Kind: awkward · Weight: low · Ticket: #390 · Issue: none
 
-The dock is a floating pill at the edge of each monitor, with no bar of its own. The guide says a `Panel` is a layer surface "on the output of the surface that holds it". A `Panel` in `main` with no holding surface is not possible, so the dock is drawn from `bar.Bar` (one line: `dock.Host { output, width }`), next to the overview. A bar at the other edge, or a hidden bar, still holds it, but the reason is not in any guide.
-
-    -- as it is
-    the holder is found by reading the guides closely; a panel at a free edge is placed in the bar's tree
-    -- as it should be
-    The surfaces guide says which surface holds a panel that is opened from a `shell.each_output` of no bar, such as a background or a host, and that its placement is in the free area of the output
-
-## 487. A surface cannot be hidden and still be woken by the pointer except with a strip of its own
-Kind: missing · Weight: medium · Ticket: #390 · Issue: none
-
-"Hide itself" needs the pointer at the edge to bring the pill out. The dock keeps its panel as a strip of 4 px (`dock_mark`), moves the pill out of it with `translate_y`, and takes the wake on the panel's `on_hover`. The surface is 4 px high while hidden; that works, but it is a trick, and the guides do not name it. A bar hides by sliding its ground, and the bar's hover sits on the whole band.
+First version: the dock was a `shell.bar` of its own per monitor, so that the keys had a panel. Now the dock is a `Panel` in the root of the bar of its output (`dock.Host` in `bar/bar.kl`), and the panel is a surface `panel-N` of its own. The bar holds it; the guides do not say that a bar's tree must hold a panel for it to be placed, and the panel's zone and position are not in the tree of the bar.
 
     -- as it is
-    the panel's height changes while hidden, and the pill is moved out of the surface
+    a panel is placed by its output and its anchor; the holding bar only draws the panel's place as a zero-size node
     -- as it should be
-    a `Panel` that is hidden in place (a strip of the edge, with `on_hover` of the strip) is named in the guide as the way to hide a panel
+    the guide says that a panel in a bar is a surface of its own, placed on the output of the bar, and `inspect tree` gives the place of a panel on its output
+
+## 487. Hiding a dock is a panel that shrinks to a strip at the edge, as the dock's pill slides out
+Kind: missing · Weight: low · Ticket: #390 · Issue: none
+
+The panel keeps its position; while hidden its size is the strip of the mark (4 px) across the edge, and the pill inside it slides out and fades, after the wait of `theme.hide_wait`. A pointer on the strip brings it back. `tests/dock-hide.sh` checks the state and the pointer, and `pictures/390/dock-film.png` shows four frames of the going.
+
+    -- as it is
+    the strip is a panel size; the film strip is one picture, the frames are not checked by a test
+    -- as it should be
+    the inspector gives a painted place of a node, so the slide can be asserted without a picture
 
 ## 488. The launcher's terminal is a private constant, so the dock cannot start a program that runs in a terminal
 Kind: awkward · Weight: low · Ticket: #390 · Issue: none
@@ -4099,14 +4099,24 @@ Kind: awkward · Weight: low · Ticket: #390 · Issue: none
     -- as it is
     two packages need the terminal of the user and each has its own
     -- as it should be
-    one setting of the terminal, read by the launcher and the dock (`kachel/apps` can read it from the settings, or a `terminal` in `bar/settings`)
+    one setting of the terminal, read by the launcher and the dock
 
-## 489. A drag that reorders the pinned programs is not built; the keys and the menu move them
-Kind: missing · Weight: low · Ticket: #390 · Issue: none
+## 489. A pointer drag of an icon can be driven by the inspector, with the places read from the tree
+Kind: awkward · Weight: low · Ticket: #390 · Issue: none
 
-The order of the dock was decided to change by a drag, with a line that shows the place. The dock has `rules.drag_place` (a pure rule with a test) but no `on_drag` on the icons, and a running program dragged into the pinned part is not pinned. The page and the keys (Shift with Left and Right, `p`) change the order and the pins. Not verified: the drag.
+First version: the drag had rule tests only, because the dock shared its surface name with the bar (FINDINGS 490). Now: `on_drag` on each icon, a line at the drop place, the drop writes the order (`rules.dropped_order`). `tests/dock-drag.sh` presses on the icon's centre (from `bounds_of`), moves in steps and releases; the inspector's `pointer` takes surface pixels, so the places come from the tree and not from the node.
 
     -- as it is
-    keys and the settings page order the pins; the drag is not there
+    the pointer is driven by surface pixels that the test reads from the tree
     -- as it should be
-    `on_drag` on each icon with the line of the place; a drop writes the order (this is the next step of the dock)
+    `pointer node=#id` with a move in px, so that a drag is aimed at a node without arithmetic
+
+## 490. Two bars on one output share the name `bar-OUTPUT`, so a second one replaces the first in the inspector and in the snapshot
+Kind: bug · Weight: low · Ticket: #390 · Issue: none
+
+Found while the dock was a `shell.bar` on the output of the bar: both were named `bar-DP-1`, and a headless snapshot kept only the second. The dock is now a panel (`panel-N`), so the case is no longer hit by the dock. Kept as a bug for any other part that opens a second bar on one output.
+
+    -- as it is
+    two bars on one output share the name `bar-OUTPUT`; the second replaces the first
+    -- as it should be
+    every surface has its own name, or the inspector and the snapshot keep both

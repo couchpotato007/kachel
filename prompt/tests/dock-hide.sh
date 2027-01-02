@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
-# The dock hides itself: its pill is out of sight, and only a strip of the edge is left for the pointer; the pointer on the
-# strip brings the pill out, and it goes back when the pointer leaves. Its settings page turns the hiding and the edge.
+# The dock hides itself: its pill slides out of the surface and leaves a strip of 2 px at the edge, where the pointer comes back.
+# It goes out only after the wait of the bars (800 ms), so a pointer that slips off for a moment keeps it.
 source "$(dirname "$0")/lib.sh"
+
+# dock_surface: the panel of the dock on the focused monitor (`panel-N`), found by the pill.
+dock_surface() { insp --json find id=dock-pill | grep -oE '"surface":"panel-[0-9]+"' | head -1 | grep -oE 'panel-[0-9]+'; }
 
 export KACHEL_APP_DIRS="$FAKES/apps"
 mkdir -p "$TMP/config/dock"
@@ -9,16 +12,15 @@ echo '{"enabled": true, "monitors": "focused", "hide": true, "pins": ["firefox"]
 start_shell "$ROOT" --fake niri="$FAKES/niri-dock.json" --fake time="$FAKES/clock.json"
 insp wait >/dev/null
 
-d=$(surface_of dock-pill)
-# the surface is a strip of the dock mark, 4 px: the pill is moved out of it (a pill that shows starts at y 10)
-expect_in "the hidden dock is a thin strip at the edge" "$(insp --json tree surface="$d" | grep -oE '"size":\{"w":[0-9.]+,"h":[0-9.]+' | head -1)" '"h":4'
-expect_eq "the pill is moved out of the strip" "$(painted_of "$d" dock-pill | awk '{ print ($2 < 30) ? "in" : "out" }')" "out"
-
-insp pointer surface="$d" x=20 y=1 action=move >/dev/null; insp wait >/dev/null
-settle
-expect_eq "the pointer on the strip brings the pill out" "$(painted_of "$d" dock-pill | awk '{ print ($2 < 30) ? "in" : "out" }')" "in"
-insp pointer surface="$d" x=400 y=-300 action=move >/dev/null; insp wait >/dev/null
-settle
-expect_eq "and it goes back when the pointer leaves" "$(painted_of "$d" dock-pill | awk '{ print ($2 < 30) ? "in" : "out" }')" "out"
+# The pill is out of sight while `hidden` of the dock is true (its painted place is read in the pictures).
+shown() { case "$(value_of dock hidden)" in true) echo out ;; *) echo in ;; esac; }
+expect_eq "the hidden dock starts out of sight" "$(shown)" "out"
+insp pointer surface=$(dock_surface) x=50 y=2 action=move >/dev/null; insp wait >/dev/null; settle
+expect_eq "the pointer on the edge brings the pill out" "$(shown)" "in"
+insp pointer surface=$(dock_surface) x=50 y=2 action=leave >/dev/null; insp wait >/dev/null
+insp clock.advance by=300 >/dev/null; settle
+expect_eq "a pointer that has just left keeps the pill for the wait" "$(shown)" "in"
+insp clock.advance by=900 >/dev/null; settle
+expect_eq "after the wait the pill goes out of sight again" "$(shown)" "out"
 
 finish "the dock hides itself until the pointer comes to its edge"

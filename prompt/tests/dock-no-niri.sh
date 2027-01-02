@@ -9,7 +9,7 @@ echo '{"enabled": true, "pins": ["firefox"]}' > "$TMP/config/dock/settings.json"
 start_shell "$ROOT" --fake time="$FAKES/clock.json"
 insp wait >/dev/null
 
-d=$(surface_of dock-firefox)
+d=bar-HEADLESS-1
 expect_node "the pinned program is an icon without niri" "$d" "dock-firefox"
 expect_in "it has no menu window and no mark without niri" "$(insp --json find id=dock-menu-win-2)" '"matches":[]'
 insp click surface="$d" node=#dock-firefox >/dev/null

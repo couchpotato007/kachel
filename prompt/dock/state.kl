@@ -7,7 +7,7 @@ import "kachel/settings" as store
 import "std/array"
 import "theme"
 
---- The file of the dock. `edge` is `bottom` or `top` (the row of icons lies along the edge); `monitors` is `all` or `focused`; `size` is the side of an
+--- The file of the dock. `edge` is `bottom`, `top`, `left` or `right` (the icons lie in a row at the top or the bottom, in a column at a side); `monitors` is `all` or `focused`; `size` is the side of an
 --- icon in px; `pins` are the ids of the pinned programs.
 pub type Own = {enabled: bool, edge: string, monitors: string, hide: bool, size: int, pins: [string]}
 
@@ -22,8 +22,8 @@ pub derived defaults: Own = {enabled = false, edge = "bottom", monitors = "all",
 --- Whether the values of the file are in their ranges: a known edge and monitors, an icon size between the two ends, and no program
 --- pinned twice.
 fn check(o: Own): Result[(), string]
-  if not array.contains(["top", "bottom"], o.edge) then
-    Err("dock.edge must be top or bottom, not \"{o.edge}\"")
+  if not array.contains(["top", "bottom", "left", "right"], o.edge) then
+    Err("dock.edge must be top, bottom, left or right, not \"{o.edge}\"")
   else if not array.contains(["all", "focused"], o.monitors) then
     Err("dock.monitors must be all or focused, not \"{o.monitors}\"")
   else if o.size < size_low or o.size > size_high then
@@ -57,7 +57,7 @@ test "a file with a wrong edge, monitors, size or a pin twice is refused"
   assert(check(defaults) == Ok(()))
   assert(check({defaults with edge = "middle"}) != Ok(()))
   assert(check({defaults with monitors = "some"}) != Ok(()))
-  assert(check({defaults with edge = "left"}) != Ok(()))
+  assert(check({defaults with edge = "left"}) == Ok(()))
   assert(check({defaults with size = int(float(theme.sizes.dock_icon)) - 30}) != Ok(()))
   assert(check({defaults with pins = ["firefox", "firefox"]}) != Ok(()))
 end
