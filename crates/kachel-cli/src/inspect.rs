@@ -3,7 +3,7 @@
 //! Without `--socket` or `--pid` the only socket in the socket directory is used.
 
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -87,7 +87,7 @@ pub fn inspect_command(args: InspectArgs) -> ExitCode {
     };
     if let Some(error) = response.get("error") {
         if json_out {
-            println!("{}", json!({"error": error}));
+            let _ = write_stdout(&format!("{}\n", json!({"error": error})));
         } else {
             match error.pointer("/data/code").and_then(Json::as_str) {
                 Some(code) => eprintln!("error[{code}]: {}", error["data"]["message"].as_str().unwrap_or("")),
@@ -98,14 +98,10 @@ pub fn inspect_command(args: InspectArgs) -> ExitCode {
     }
     let result = response.get("result").cloned().unwrap_or(Json::Null);
     if json_out {
-        print_json(&result);
-        return ExitCode::SUCCESS;
+        return print_json(&result);
     }
     match show(&method, &result, out.as_deref()) {
-        Ok(text) => {
-            print!("{text}");
-            ExitCode::SUCCESS
-        }
+        Ok(text) => write_stdout(&text),
         Err(failure) => {
             eprintln!("error[{}]: {}", failure.code, failure.message);
             ExitCode::from(1)
@@ -118,8 +114,20 @@ fn parse_value(text: &str) -> Json {
     serde_json::from_str(text).unwrap_or_else(|_| Json::String(text.to_string()))
 }
 
-fn print_json(value: &impl Serialize) {
-    println!("{}", serde_json::to_string(value).expect("a result is JSON"));
+fn print_json(value: &impl Serialize) -> ExitCode {
+    write_stdout(&format!("{}\n", serde_json::to_string(value).expect("a result is JSON")))
+}
+
+/// Writes inspector output without panicking when a downstream command closes its pipe early.
+fn write_stdout(text: &str) -> ExitCode {
+    match io::stdout().lock().write_all(text.as_bytes()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
+        Err(error) => {
+            let _ = writeln!(io::stderr().lock(), "error[E0013]: cannot write stdout: {error}");
+            ExitCode::from(1)
+        }
+    }
 }
 
 /// The socket to talk to: the one named, the one of the process `pid`, or the only one in the socket directory (E0011 if
