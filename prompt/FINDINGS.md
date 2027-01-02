@@ -409,6 +409,9 @@ true, but a reader of the window example does not learn that the way to show a f
     -- as it should be
     the same warning, and the window guide says: a floating surface of a window is shown from a bar on an output (the bar of one line)
 
+Again: `polkit/dialog.kl`, `Over`: the administrator dialog is a `Floating` too, so it sits in a bar of its own (`main.kl` wraps the
+bar in it), and `Over` repeats the three lines of `osd/osd.kl`'s `Over` for the same reason.
+
 ## 36. Without niri a call has no monitor that has the focus; the program must keep its own list of outputs
 Kind: missing · Weight: low · Ticket: #361 · Issue: none
 
@@ -652,3 +655,157 @@ of the binary has no call name to follow. The short display offers `brightness u
     kachel call brightness change +5   -- from a bar that the guide does not show
     -- as it should be
     the guide says that a program offers its own call names, with the offer in the guide itself (as `calls` does)
+
+## 165. The question of polkit has no icon, so a dialog cannot show the icon that the request names
+Kind: missing · Weight: medium · Ticket: #380 · Issue: none
+
+The order asks for the icon of what asks, and `kachel doc kachel/polkit` gives the fields of a `Question`: `id`, `message`,
+`action`, `program`, `user`, `users`, `step`, `error`, `note`, `busy` and `waiting`. The icon name that polkit sends with
+`BeginAuthentication` is not among them, and the guide does not say it is dropped. The dialog shows the message and the
+program's name instead.
+
+    -- as it is
+    Question has no icon: the icon name of BeginAuthentication is not kept
+    -- as it should be
+    Question has an `icon` field (the name, "" for none), and the polkit guide says how to show it with `icons.find`
+
+## 166. A text field cannot be locked, and an edit that `on_change` refuses still shows in the field
+Kind: missing · Weight: medium · Ticket: #380 · Issue: none
+
+While the helper checks a password the field must not take edits. `kachel doc guide surfaces` lists the props of a
+`TextField`, and none makes it read-only or disabled. A `TextField` whose `on_change` ignores the edit still shows the
+typed characters: with the program's text still "right" (five dots), typing "xx" made the field show two dots, and the
+state kept "right". The dialog therefore takes the field away while the helper checks, and shows "checking" in its place.
+
+    -- as it is
+    TextField { text = typed, on_change = fn(t) if busy then () else typed = t end }   -- the edit still shows
+    -- as it should be
+    TextField { ..., disabled = true }   -- or: the field shows what the program's text says while disabled
+
+## 167. `wait` answers before a call from the bus has reached the shell, so a test cannot read the answer of a fake `after_ms` call at once
+Kind: docs · Weight: medium · Ticket: #380 · Issue: none
+
+`kachel doc guide inspector` says `wait` answers when "no surface's motion runs, no picture or its colors are read, and no
+timer of the program is due within a frame". A call from the bus (the fake's `after_ms` event, and the helper's answer after
+it) is none of these: after `clock.advance` and `wait`, the question of polkit was not yet in the tree, and it came a moment
+later. Every test that reads the dialog has to poll for it.
+
+    -- as it is
+    clock.advance by=1500; wait   -- the question is not in the tree yet
+    -- as it should be
+    `wait` also waits for the bus calls that are due, or the guide says that a bus call is not awaited by `wait`, and how a
+    test reads it then
+
+## 168. Which D-Bus error means "another agent is registered" is not documented
+Kind: docs · Weight: low · Ticket: #380 · Issue: none
+
+`kachel doc kachel/polkit` names `OtherAgent` as the kind of a problem for another agent of the session. It does not say which
+answer of polkit gives it. A fake that answers `RegisterAuthenticationAgent` with `org.freedesktop.PolicyKit1.Error.Failed` and
+the message "An authentication agent already exists for the given subject" gives `OtherAgent`: the mapping follows the message,
+or the name, and neither is written down.
+
+    -- as it is
+    problem(): OtherAgent   -- another agent of the session is registered already
+    -- as it should be
+    the guide lists the polkit answer that gives OtherAgent (its error name and message), so that a fake can make it
+
+## 169. A second agent is told once, but the shell cannot try to register again when that agent goes
+Kind: missing · Weight: medium · Ticket: #380 · Issue: none
+
+The order asks that the shell tries again when the other agent goes, "if the documentation has a way". `kachel doc guide
+polkit` says `start()` is called once in `main`, and that a reload runs it again. Nothing says that the registration is
+retried when polkit's other agent goes, and no call of the package retries it. Without a reload, a shell whose agent was
+refused stays without the dialog until it is restarted.
+
+    -- as it is
+    start(): ()        -- registers once; a refusal stays until a reload
+    -- as it should be
+    the agent registers again when polkit's other agent goes (or start() has a retry, which the guide names)
+
+## 170. Without a bus, the polkit start warns on stderr, so a part that needs a bus cannot stay silent
+Kind: awkward · Weight: medium · Ticket: #380 · Issue: none
+
+A headless run with no `--fake dbus` and no `--real dbus` answers every bus call with `W0021`. The polkit start makes the
+register call at once, so `kachel run` prints `warning[W0021]: dbus: no D-Bus connection` on stderr, once. The order says a part
+without its service shows no error. The package cannot ask whether there is a bus without calling it, so the warning stays
+in every run that starts the shell without one. The existing test `bar-no-niri` asserts that the run prints nothing to stderr, so
+it now gives the run a bus fake with no services (`fakes/polkit-dbus-none.json`), which answers silently.
+
+    -- as it is
+    warning[W0021]: dbus: no D-Bus connection: run with `--real dbus` or with `--fake dbus=FILE`   -- from polkit's start
+    -- as it should be
+    a way to ask whether polkit is on a bus, that does not warn, or a start that waits until a bus is there
+
+## 171. The helper of polkit starts for each question as it arrives, though the guide says when a question is shown
+Kind: bug · Weight: low · Ticket: #380 · Issue: #408
+
+`kachel doc guide polkit` says: "The conversation opens when the question is shown, so the helper's prompt is there when the
+user looks." With two questions that arrive together, the helper is started twice at once, and the second question is not
+shown until the first is answered. The helper's log has two lines before any answer.
+
+    -- as it is
+    two BeginAuthentication calls: two helpers started at once; the second question is waiting
+    -- as it should be
+    the helper of a question starts when that question is shown (the first one), as the guide says
+
+## 172. A text is one line, so a long message is cut with an ellipsis, and the dialog breaks it by hand
+Kind: missing · Weight: medium · Ticket: #380 · Issue: none
+
+`kachel doc guide styles` says a line wider than its box is cut and ends in "…". There is no way to let a `Text` take more
+lines, so a message of a few sentences shows its first line only, and the rest is lost. The dialog breaks its message at the
+spaces into lines of 44 characters (the face is monospace) and gives each line to a `Text`: `polkit/rules.kl`, `lines_of`. A
+proportional face would need the width of the text, which no guide gives.
+
+    -- as it is
+    Text { text = "Make a change to the system, and this message is quite long ..." }   -- cut at one line
+    -- as it should be
+    Text { text = "...", wrap = true }   -- or: the guide says how a text takes several lines, and how many characters a line holds
+
+## 173. A field of a new question does not get the focus when the question's content is the one on screen
+Kind: awkward · Weight: medium · Ticket: #380 · Issue: none
+
+`kachel doc guide surfaces` says `autofocus = true` gives the focus to a field "that appears new in the shown tree". When the
+first question is refused with Tab and Enter, the dialog's content stays the same tree (its field is the same node), so the
+second question's field is not new: the focus stays on the refuse button, and typing fails with E0025. The dialog keys its
+content by the question's id, so that every question is a new tree.
+
+    -- as it is
+    a field in the same place keeps its node: autofocus does not apply to the next question
+    -- as it should be
+    the guide says that a field whose `if` or `for` item is replaced is new, and how to make a new question new (a `key`)
+
+## 174. The step of polkit is a wait with no text while the helper checks an answer, and the guide does not say so
+Kind: docs · Weight: low · Ticket: #380 · Issue: none
+
+`kachel doc kachel/polkit` says `step` is "what the helper asks for now", and gives `Secret`, `Shown` and `Wait`. While the
+helper checks a typed password, the step is `Wait("")` (the text is empty, and no prompt is open); the guide does not say
+that the step changes while a check runs. The dialog reads `busy` for it.
+
+    -- as it is
+    step = Wait("")   -- while the helper checks the password, no prompt is open
+    -- as it should be
+    the guide says that the step is a wait while an answer is checked, and `busy` is the way to know it
+
+## 175. A question that names no account has an empty `user`, and the helper is started with an empty argument
+Kind: docs · Weight: low · Ticket: #380 · Issue: none
+
+`kachel doc kachel/polkit` says `user` is "the account the helper is started for", and `users` gives each account with its
+`label` ("uid N" for an account without a name). For an account without a name, `user` is "" and the helper's argument is
+"" too (the helper's log has an empty line). The guide says the label is shown, but does not say that `user` is then empty.
+
+    -- as it is
+    Question.user = ""   -- for the account uid 4242, which has no name
+    -- as it should be
+    the guide says that `user` is "" for an account without a name, and that the helper then gets "" (use the label)
+
+## 176. The button of a row is written twice: `parts.Dialog` keeps its own copy of the look of a button
+Kind: awkward · Weight: low · Ticket: #380 · Issue: none
+
+`parts/dialog.kl` draws its buttons inline, and the administrator dialog needs a row of buttons with a field above it, which
+`parts.Dialog` cannot take. A `parts.Button` is added at the end of `parts/dialog.kl`, with the same look; `Dialog` keeps its
+inline copy, since its own code is not to be renamed or reformatted. Two copies of one look should become one component.
+
+    -- as it is
+    Dialog { for i in ... Box { ...the button look... } }   -- and parts.Button, the same look again
+    -- as it should be
+    Dialog uses parts.Button for each of its buttons

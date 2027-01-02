@@ -226,3 +226,18 @@ value_at() { printf '%s' "$1" | tr ',' '\n' | sed -n "$(( $2 + 1 ))p"; }
 frames_of() {
   insp --json tree surface="$1" | grep -oE '"frames":[0-9]+' | head -1 | grep -oE '[0-9]+'
 }
+
+# panel_of ID: the panel (`panel-N`) with the node of this id, as its own surface; empty when no panel has it.
+panel_of() {
+  insp --json find id="$1" | grep -oE '"surface":"panel-[0-9]+"' | head -1 | grep -oE 'panel-[0-9]+'
+}
+
+# wait_until CMD...: runs CMD until it succeeds, for up to 10 s of real time (an answer of a helper comes in real time).
+wait_until() {
+  local i
+  for i in $(seq 1 200); do
+    if "$@" >/dev/null 2>&1; then return 0; fi
+    sleep 0.05
+  done
+  return 1
+}

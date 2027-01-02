@@ -4,7 +4,8 @@ source "$(dirname "$0")/lib.sh"
 
 unset NIRI_SOCKET  # a session of niri would otherwise connect the shell to it
 
-start_shell "$ROOT" --fake time="$FAKES/clock.json"
+# The polkit agent asks the bus for polkit, which a bus without services answers silently: a run with no bus warns (W0021).
+start_shell "$ROOT" --fake time="$FAKES/clock.json" --fake dbus="$FAKES/polkit-dbus-none.json"
 
 tree=$(insp tree)
 expect_in "there is one bar, on the headless output" "$tree" "surface bar-HEADLESS-1"

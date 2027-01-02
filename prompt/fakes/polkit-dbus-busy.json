@@ -1,0 +1,48 @@
+{
+ "services": {
+  "org.freedesktop.DBus": {
+   "bus": "system",
+   "objects": {
+    "/org/freedesktop/DBus": {
+     "org.freedesktop.DBus": {
+      "methods": {
+       "GetNameOwner": {
+        "answer": [
+         {
+          "Str": ":1.1"
+         }
+        ]
+       }
+      }
+     }
+    }
+   }
+  },
+  "org.freedesktop.PolicyKit1": {
+   "bus": "system",
+   "objects": {
+    "/org/freedesktop/PolicyKit1/Authority": {
+     "org.freedesktop.PolicyKit1.Authority": {
+      "properties": {
+       "BackendName": {
+        "Str": "polkit"
+       }
+      },
+      "methods": {
+       "RegisterAuthenticationAgent": {
+        "error": {
+         "name": "org.freedesktop.PolicyKit1.Error.Failed",
+         "message": "An authentication agent already exists for the given subject"
+        }
+       },
+       "UnregisterAuthenticationAgent": {
+        "answer": []
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ "events": []
+}

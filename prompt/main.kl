@@ -7,17 +7,22 @@ import "kachel/calls"
 import "kachel/shell"
 import "osd"
 import "panels"
+import "polkit"
 import "std/math"
 import "theme"
 
 pub fn main()
   osd.start()
   osd.offer_calls()
+  polkit.start()
   shell.each_output(fn(o)
     panels.register(o.name)
     shell.bar({output = o.name, anchor = Top, height = theme.sizes.bar_height}, osd.Over {
       output = o.name,
-      body = bar.Bar { output = o.name, width = px(float(o.width)), height = px(float(o.height)) },
+      body = polkit.Over {
+        output = o.name,
+        body = bar.Bar { output = o.name, width = px(float(o.width)), height = px(float(o.height)) },
+      },
     })
   end)
   calls.offer("workspaces", "focus", bar.focus)
