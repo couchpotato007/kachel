@@ -1032,9 +1032,9 @@ Integration branch `m16-system-services`, one ticket after another.
   first ticket, the agents in a narrow sandbox. Tickets #357 to #398 (M18-01 to M18-42); stage 2 begins after
   #383, when the user has changed over. #357 is done.
   The look is chosen (#358): the draft `soft`, as it is (ADR 0123 "The look"); the mix `drafts/look/mix.kl` was seen and not taken.
-  #359 in progress (branch `m18-validation-shell`): `scripts/prompt-sandbox.py` makes the sandbox and its `test` shows what can be reached and what cannot;
-  the guide is `docs/agents/prompt-sandbox.md`, the template `docs/agents/prompt-work-order.md`, the form of a finding in `prompt/FINDINGS.md`.
-  Open: the start of a Haiku instance in it. #360 and all later tickets wait for that.
+  #359 is done: `scripts/prompt-sandbox.py` makes the sandbox, its `test` shows what can be reached and what cannot, and `run` starts a Haiku
+  instance in it with a work order. The guide is `docs/agents/prompt-sandbox.md`, the template `docs/agents/prompt-work-order.md`, the form of a
+  finding in `prompt/FINDINGS.md`. Next: #360.
 - Done: #329 (branch `m16-329`): WireGuard and OpenVPN (ADR 0121 "Built (#329)", ADR 0122 "Built (#329): the secrets of a save"). `kachel/network`
   reads a WireGuard file as NetworkManager does, adds, reads and saves WireGuard connections, and imports an OpenVPN file through the service
   `org.kachel.Nmcli` (nmcli, started only by a real, non-headless bus); the kinds `NoPlugin` and `NoProgram` are new. The sample bar has the row

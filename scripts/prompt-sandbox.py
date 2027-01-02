@@ -3,12 +3,13 @@
 
   prompt-sandbox.py new NAME             a sandbox with a copy of the committed prompt/, and the packaged kachel of this checkout
   prompt-sandbox.py exec NAME -- CMD...  a command in it: no network, no home, no repository, no Nix
+  prompt-sandbox.py run NAME ORDER       a Haiku instance works on the order (Markdown) in it, with the network for its API; its report goes to stdout
   prompt-sandbox.py update NAME          takes the packaged kachel of this checkout as it is now (after a fix of a blocker)
   prompt-sandbox.py take NAME            makes prompt/ of this checkout equal to the sandbox's; commits nothing
   prompt-sandbox.py test                 shows what can be reached from a sandbox and what cannot
 
 Run it from the root of a checkout or a worktree. The sandboxes are in ~/.cache/prompt-sandbox ($PROMPT_SANDBOX)."""
-import argparse, os, shutil, subprocess, sys, tempfile
+import argparse, json, os, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
 
 ROOT = Path(os.environ.get("PROMPT_SANDBOX") or "~/.cache/prompt-sandbox").expanduser()
@@ -36,11 +37,14 @@ def package(box):
         out("nix", "build", f"{repo}#{attr}", "--out-link", str(box / link))
 
 
-def inside(box, cmd, **kw):
+def inside(box, cmd, claude=None, token=None, **kw):
     """Runs a command in the sandbox. Only the closures of the two packages are bound, not the store."""
     kachel, tools = (os.path.realpath(box / link) for link in ("kachel", "tools"))
     args = [shutil.which("bwrap") or sys.exit("bwrap is not on the PATH"), "--unshare-all", "--die-with-parent", "--new-session", "--tmpfs", "/"]
-    for path in sorted(set(out("nix-store", "-qR", kachel, tools).splitlines())):
+    if claude:  # Claude needs its API
+        args += ["--share-net", "--ro-bind", os.path.realpath("/etc/resolv.conf"), "/etc/resolv.conf"]
+        args += ["--ro-bind", os.path.realpath("/etc/ssl/certs/ca-bundle.crt"), "/etc/ssl/certs/ca-bundle.crt"]
+    for path in sorted(set(out("nix-store", "-qR", kachel, tools, *([claude] if claude else [])).splitlines())):
         args += ["--ro-bind", path, path]
     args += ["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--perms", "0700", "--dir", "/run/user",
              "--symlink", f"{tools}/bin/bash", "/bin/sh", "--symlink", f"{tools}/bin/bash", "/bin/bash", "--symlink", f"{tools}/bin/env", "/usr/bin/env",
@@ -48,7 +52,23 @@ def inside(box, cmd, **kw):
     icd = next(Path(tools, "share/vulkan/icd.d").glob("lvp_icd.*.json"))
     env = {"HOME": "/home/maker", "USER": "maker", "PATH": f"{kachel}/bin:{tools}/bin", "SHELL": "/bin/bash", "LANG": "C.UTF-8", "TERM": "dumb",
            "XDG_RUNTIME_DIR": "/run/user", "VK_ICD_FILENAMES": str(icd)}
+    if token:
+        env |= {"CLAUDE_CODE_OAUTH_TOKEN": token, "SSL_CERT_FILE": "/etc/ssl/certs/ca-bundle.crt"}
     return subprocess.run([*args, "--", *cmd], env=env, **kw)
+
+
+def run(name, order):
+    """Only the short-lived access token goes in, by the environment: with the refresh token an instance could end the login outside.
+    The permission prompts are off inside, as nobody is there to answer them: the sandbox is the limit."""
+    login = json.loads(Path("~/.claude/.credentials.json").expanduser().read_text())["claudeAiOauth"]
+    if login["expiresAt"] / 1000 < time.time() + 600:
+        sys.exit("the login of Claude Code ends within ten minutes: use it once outside, so that it is renewed")
+    binary = os.environ.get("CLAUDE_CODE_EXECPATH") or shutil.which("claude") or sys.exit("Claude Code is not on the PATH")
+    claude = str(Path(os.path.realpath(binary)).parent.parent)
+    mcp = json.dumps({"mcpServers": {"kachel": {"command": "kachel", "args": ["mcp"]}}})
+    cmd = [f"{claude}/bin/claude", "-p", "--model", "haiku", "--dangerously-skip-permissions", "--tools", "Bash,Edit,Read,Write,Glob,Grep",
+           "--strict-mcp-config", "--mcp-config", mcp]
+    sys.exit(inside(sandbox(name), cmd, claude=claude, token=login["accessToken"], input=Path(order).read_text(), text=True).returncode)
 
 
 def new(name):
@@ -136,6 +156,9 @@ sub = p.add_subparsers(dest="do", required=True)
 for c in ("new", "update", "take", "exec"):
     sub.add_parser(c).add_argument("name")
 sub.choices["exec"].add_argument("cmd", nargs=argparse.REMAINDER)
+runs = sub.add_parser("run")
+runs.add_argument("name")
+runs.add_argument("order")
 sub.add_parser("test")
 a = p.parse_args()
 if a.do == "new":
@@ -145,6 +168,8 @@ elif a.do == "update":
     print(os.path.realpath(sandbox(a.name) / "kachel"))
 elif a.do == "take":
     take(a.name)
+elif a.do == "run":
+    run(a.name, a.order)
 elif a.do == "exec":
     cmd = a.cmd[1:] if a.cmd[:1] == ["--"] else a.cmd
     sys.exit(inside(sandbox(a.name), cmd or ["bash"]).returncode)

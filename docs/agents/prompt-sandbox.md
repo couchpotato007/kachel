@@ -5,6 +5,7 @@ makes a place where that holds. It needs Nix and bubblewrap, and is run from the
 
     scripts/prompt-sandbox.py new m18-360                        # a copy of the committed prompt/, and the packaged kachel
     scripts/prompt-sandbox.py exec m18-360 -- kachel check .     # a command in it
+    scripts/prompt-sandbox.py run m18-360 ORDER.md               # a Haiku instance works on the order; its report goes to stdout
     scripts/prompt-sandbox.py take m18-360                       # the result into prompt/ of this checkout
     scripts/prompt-sandbox.py test                               # shows what can be reached and what cannot
 
@@ -15,6 +16,12 @@ makes a place where that holds. It needs Nix and bubblewrap, and is run from the
 
 Of the Nix store only the closures of these packages are there. The repository, the real home, the Nix daemon, git, gh, tokens, the sockets
 of the session and the network are not. `test` shows each of these points.
+
+`run` adds what the instance needs to work: the package of Claude Code, the network for its API, and the short-lived access token of the login
+outside (never the refresh token, and no GitHub token). Its permission prompts are off, as nobody is there to answer them: the sandbox is
+the limit. It has the file tools, Bash and the MCP server `kachel`, but no agents and no web tools. The network is not filtered, so that the
+instance stays away from the web is a rule of the work order, not a wall. Pictures for it (film strips of a look) are copied into the
+folder `home` of the sandbox before.
 
 A headless run with a fake clock ends when nothing is left to do; with `--inspect-socket PATH` it stays and can be asked.
 
