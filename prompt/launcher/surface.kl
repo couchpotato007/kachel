@@ -64,7 +64,7 @@ end
 
 --- The content of the launcher: the field, the rows or "nothing found", a notice when there is one, and the keys.
 component Body()
-  derived rows = array.map(visible, fn(h) {id = h.title, name = h.title, note = h.note} end)
+  derived rows = array.map(visible, fn(h) {id = h.title, name = h.title, note = h.note, icon = h.icon, marks = h.marks} end)
   Column {
     width = inner(),
     gap = theme.sizes.frame_gap,
@@ -93,8 +93,8 @@ component Body()
           on_choose = fn(i) start(top + i) end,
           managed = true,
           width = inner(),
-          icon_of = fn(i) visible[i].icon end,
-          marks_of = fn(i) visible[i].marks end,
+          icon_of = fn(row) row.icon end,
+          marks_of = fn(row) row.marks end,
           icon_width = theme.sizes.icon,
         }
       end,

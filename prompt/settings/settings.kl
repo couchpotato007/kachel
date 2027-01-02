@@ -12,6 +12,7 @@ import "std/fs"
 import "std/fuzzy"
 import "std/math"
 import "look"
+import "notifications"
 import "parts"
 import "theme"
 
@@ -58,7 +59,7 @@ pub type Page = {name: string, title: string, settings: [Setting], below: fn() -
 pub type Hit = {page: string, title: string, id: string, label: string, words: string}
 
 --- The pages, in the order of the list on the left.
-pub derived pages: [Page] = [look_page, about_page]
+pub derived pages: [Page] = [look_page, notifications.rules_page, about_page]
 
 --- Whether the window is open, and the page it shows; the focused setting of the page, and the pane that has the keys.
 pub state open = false
@@ -234,7 +235,7 @@ fn step(id: string, by: int)
     "look.font" => save({s with font = font_step(s.font, by)})
     "look.font_size" => save({s with font_size = math.clamp(s.font_size + by, look.font_size_min, look.font_size_max)})
     "look.preset" => apply_preset(look.presets[math.clamp(index_of_preset() + by, 0, len(look.presets) - 1)].name)
-    _ => ()
+    _ => notifications.step_rule(id, by)
   end
 end
 
@@ -454,7 +455,7 @@ component PageList()
   parts.List {
     id = "settings-pages", items = page_items, chosen = index_of_page(page), focus = index_of_page(page),
     on_choose = fn(i) do page = pages[i].name focus = 0 pane = Pages end end,
-    managed = true,
+    managed = true, width = theme.sizes.settings_list,
   }
 end
 

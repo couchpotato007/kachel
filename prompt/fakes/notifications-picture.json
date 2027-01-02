@@ -1,0 +1,124 @@
+{
+ "services": {},
+ "events": [
+  {
+   "after_ms": 200,
+   "call": {
+    "service": "org.freedesktop.Notifications",
+    "path": "/org/freedesktop/Notifications",
+    "interface": "org.freedesktop.Notifications",
+    "method": "Notify",
+    "sender": ":1.100",
+    "args": [
+     {
+      "Str": "chat"
+     },
+     {
+      "UInt32": 0
+     },
+     {
+      "Str": ""
+     },
+     {
+      "Str": "Ben"
+     },
+     {
+      "Str": "Server is down"
+     },
+     {
+      "Array": [
+       "s",
+       []
+      ]
+     },
+     {
+      "Dict": [
+       "s",
+       "v",
+       []
+      ]
+     },
+     {
+      "Int32": -1
+     }
+    ]
+   }
+  },
+  {
+   "after_ms": 400,
+   "call": {
+    "service": "org.freedesktop.Notifications",
+    "path": "/org/freedesktop/Notifications",
+    "interface": "org.freedesktop.Notifications",
+    "method": "Notify",
+    "sender": ":1.100",
+    "args": [
+     {
+      "Str": "photos"
+     },
+     {
+      "UInt32": 0
+     },
+     {
+      "Str": ""
+     },
+     {
+      "Str": "Holiday"
+     },
+     {
+      "Str": "Three new pictures from the lake"
+     },
+     {
+      "Array": [
+       "s",
+       []
+      ]
+     },
+     {
+      "Dict": [
+       "s",
+       "v",
+       [
+        [
+         {
+          "Str": "image-data"
+         },
+         {
+          "Variant": {
+           "Struct": [
+            {
+             "Int32": 32
+            },
+            {
+             "Int32": 32
+            },
+            {
+             "Int32": 96
+            },
+            {
+             "Bool": false
+            },
+            {
+             "Int32": 8
+            },
+            {
+             "Int32": 3
+            },
+            {
+             "Bytes": "AACgCACgEACgGACgIACgKACgMACgOACgQACgSACgUACgWACgYACgaACgcACgeACggACgiACgkACgmACgoACgqACgsACguACgwACgyACg0ACg2ACg4ACg6ACg8ACg+ACgAAigCAigEAigGAigIAigKAigMAigOAigQAigSAigUAigWAigYAigaAigcAigeAiggAigiAigkAigmAigoAigqAigsAiguAigwAigyAig0Aig2Aig4Aig6Aig8Aig+AigABCgCBCgEBCgGBCgIBCgKBCgMBCgOBCgQBCgSBCgUBCgWBCgYBCgaBCgcBCgeBCggBCgiBCgkBCgmBCgoBCgqBCgsBCguBCgwBCgyBCg0BCg2BCg4BCg6BCg8BCg+BCgABigCBigEBigGBigIBigKBigMBigOBigQBigSBigUBigWBigYBigaBigcBigeBiggBigiBigkBigmBigoBigqBigsBiguBigwBigyBig0Big2Big4Big6Big8Big+BigACCgCCCgECCgGCCgICCgKCCgMCCgOCCgQCCgSCCgUCCgWCCgYCCgaCCgcCCgeCCggCCgiCCgkCCgmCCgoCCgqCCgsCCguCCgwCCgyCCg0CCg2CCg4CCg6CCg8CCg+CCgACigCCigECigGCigICigKCigMCigOCigQCigSCigUCigWCigYCigaCigcCigeCiggCigiCigkCigmCigoCigqCigsCiguCigwCigyCig0Cig2Cig4Cig6Cig8Cig+CigADCgCDCgEDCgGDCgIDCgKDCgMDCgODCgQDCgSDCgUDCgWDCgYDCgaDCgcDCgeDCggDCgiDCgkDCgmDCgoDCgqDCgsDCguDCgwDCgyDCg0DCg2DCg4DCg6DCg8DCg+DCgADigCDigEDigGDigIDigKDigMDigODigQDigSDigUDigWDigYDigaDigcDigeDiggDigiDigkDigmDigoDigqDigsDiguDigwDigyDig0Dig2Dig4Dig6Dig8Dig+DigAECgCECgEECgGECgIECgKECgMECgOECgQECgSECgUECgWECgYECgaECgcECgeECggECgiECgkECgmECgoECgqECgsECguECgwECgyECg0ECg2ECg4ECg6ECg8ECg+ECgAEigCEigEEigGEigIEigKEigMEigOEigQEigSEigUEigWEigYEigaEigcEigeEiggEigiEigkEigmEigoEigqEigsEiguEigwEigyEig0Eig2Eig4Eig6Eig8Eig+EigAFCgCFCgEFCgGFCgIFCgKFCgMFCgOFCgQFCgSFCgUFCgWFCgYFCgaFCgcFCgeFCggFCgiFCgkFCgmFCgoFCgqFCgsFCguFCgwFCgyFCg0FCg2FCg4FCg6FCg8FCg+FCgAFigCFigEFigGFigIFigKFigMFigOFigQFigSFigUFigWFigYFigaFigcFigeFiggFigiFigkFigmFigoFigqFigsFiguFigwFigyFig0Fig2Fig4Fig6Fig8Fig+FigAGCgCGCgEGCgGGCgIGCgKGCgMGCgOGCgQGCgSGCgUGCgWGCgYGCgaGCgcGCgeGCggGCgiGCgkGCgmGCgoGCgqGCgsGCguGCgwGCgyGCg0GCg2GCg4GCg6GCg8GCg+GCgAGigCGigEGigGGigIGigKGigMGigOGigQGigSGigUGigWGigYGigaGigcGigeGiggGigiGigkGigmGigoGigqGigsGiguGigwGigyGig0Gig2Gig4Gig6Gig8Gig+GigAHCgCHCgEHCgGHCgIHCgKHCgMHCgOHCgQHCgSHCgUHCgWHCgYHCgaHCgcHCgeHCggHCgiHCgkHCgmHCgoHCgqHCgsHCguHCgwHCgyHCg0HCg2HCg4HCg6HCg8HCg+HCgAHigCHigEHigGHigIHigKHigMHigOHigQHigSHigUHigWHigYHigaHigcHigeHiggHigiHigkHigmHigoHigqHigsHiguHigwHigyHig0Hig2Hig4Hig6Hig8Hig+HigAICgCICgEICgGICgIICgKICgMICgOICgQICgSICgUICgWICgYICgaICgcICgeICggICgiICgkICgmICgoICgqICgsICguICgwICgyICg0ICg2ICg4ICg6ICg8ICg+ICgAIigCIigEIigGIigIIigKIigMIigOIigQIigSIigUIigWIigYIigaIigcIigeIiggIigiIigkIigmIigoIigqIigsIiguIigwIigyIig0Iig2Iig4Iig6Iig8Iig+IigAJCgCJCgEJCgGJCgIJCgKJCgMJCgOJCgQJCgSJCgUJCgWJCgYJCgaJCgcJCgeJCggJCgiJCgkJCgmJCgoJCgqJCgsJCguJCgwJCgyJCg0JCg2JCg4JCg6JCg8JCg+JCgAJigCJigEJigGJigIJigKJigMJigOJigQJigSJigUJigWJigYJigaJigcJigeJiggJigiJigkJigmJigoJigqJigsJiguJigwJigyJig0Jig2Jig4Jig6Jig8Jig+JigAKCgCKCgEKCgGKCgIKCgKKCgMKCgOKCgQKCgSKCgUKCgWKCgYKCgaKCgcKCgeKCggKCgiKCgkKCgmKCgoKCgqKCgsKCguKCgwKCgyKCg0KCg2KCg4KCg6KCg8KCg+KCgAKigCKigEKigGKigIKigKKigMKigOKigQKigSKigUKigWKigYKigaKigcKigeKiggKigiKigkKigmKigoKigqKigsKiguKigwKigyKig0Kig2Kig4Kig6Kig8Kig+KigALCgCLCgELCgGLCgILCgKLCgMLCgOLCgQLCgSLCgULCgWLCgYLCgaLCgcLCgeLCggLCgiLCgkLCgmLCgoLCgqLCgsLCguLCgwLCgyLCg0LCg2LCg4LCg6LCg8LCg+LCgALigCLigELigGLigILigKLigMLigOLigQLigSLigULigWLigYLigaLigcLigeLiggLigiLigkLigmLigoLigqLigsLiguLigwLigyLig0Lig2Lig4Lig6Lig8Lig+LigAMCgCMCgEMCgGMCgIMCgKMCgMMCgOMCgQMCgSMCgUMCgWMCgYMCgaMCgcMCgeMCggMCgiMCgkMCgmMCgoMCgqMCgsMCguMCgwMCgyMCg0MCg2MCg4MCg6MCg8MCg+MCgAMigCMigEMigGMigIMigKMigMMigOMigQMigSMigUMigWMigYMigaMigcMigeMiggMigiMigkMigmMigoMigqMigsMiguMigwMigyMig0Mig2Mig4Mig6Mig8Mig+MigANCgCNCgENCgGNCgINCgKNCgMNCgONCgQNCgSNCgUNCgWNCgYNCgaNCgcNCgeNCggNCgiNCgkNCgmNCgoNCgqNCgsNCguNCgwNCgyNCg0NCg2NCg4NCg6NCg8NCg+NCgANigCNigENigGNigINigKNigMNigONigQNigSNigUNigWNigYNigaNigcNigeNiggNigiNigkNigmNigoNigqNigsNiguNigwNigyNig0Nig2Nig4Nig6Nig8Nig+NigAOCgCOCgEOCgGOCgIOCgKOCgMOCgOOCgQOCgSOCgUOCgWOCgYOCgaOCgcOCgeOCggOCgiOCgkOCgmOCgoOCgqOCgsOCguOCgwOCgyOCg0OCg2OCg4OCg6OCg8OCg+OCgAOigCOigEOigGOigIOigKOigMOigOOigQOigSOigUOigWOigYOigaOigcOigeOiggOigiOigkOigmOigoOigqOigsOiguOigwOigyOig0Oig2Oig4Oig6Oig8Oig+OigAPCgCPCgEPCgGPCgIPCgKPCgMPCgOPCgQPCgSPCgUPCgWPCgYPCgaPCgcPCgePCggPCgiPCgkPCgmPCgoPCgqPCgsPCguPCgwPCgyPCg0PCg2PCg4PCg6PCg8PCg+PCgAPigCPigEPigGPigIPigKPigMPigOPigQPigSPigUPigWPigYPigaPigcPigePiggPigiPigkPigmPigoPigqPigsPiguPigwPigyPig0Pig2Pig4Pig6Pig8Pig+Pig"
+            }
+           ]
+          }
+         }
+        ]
+       ]
+      ]
+     },
+     {
+      "Int32": -1
+     }
+    ]
+   }
+  }
+ ]
+}

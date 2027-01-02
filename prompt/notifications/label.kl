@@ -1,0 +1,50 @@
+--- The bell pill of the notifications in the bar: a dot and the number of unread notifications beside it. Nothing unread
+--- shows the dot dim alone. In the ground of an open panel its text is the ground too, as the other pills have it.
+
+import "std/array"
+import "std/math"
+import "std/option"
+import "theme"
+
+--- The text of the pill: the dot, and the count of the unread ones after it when there are some.
+pub component Label({open = false})
+  Text {
+    id = "notifications-count",
+    text = if unread == 0 then "•" else "• {unread}" end,
+    color = if open then theme.colors.ground else if unread == 0 then theme.colors.dim else theme.colors.accent end end ~ theme.motions.colour,
+  }
+end
+
+--- The page of the rules in the settings: each program that has sent a notification, or has a rule, with its mode. Left and
+--- Right change the mode (`step_rule`, called by the settings window).
+pub derived rules_page: {name: string, title: string, settings: [{id: string, label: string, words: string, note: string, changed: bool}], below: fn() -> Element} = {
+  name = "notifications",
+  title = "notifications",
+  settings = array.map(programs, fn(p) {
+    id = "notifications.rule.{p}", label = p, words = "notification toast program mode {p}",
+    note = word_of(mode_of(p)), changed = mode_of(p) != Normal,
+  } end),
+  below = fn() Hint {} end,
+}
+
+--- What the modes do, one short line each: under the rules of the page.
+component Hint()
+  Column {
+    gap = theme.sizes.key_inner,
+    Text { text = "normal: toasts, counted as unread", color = theme.colors.dim, size = theme.sizes.note_size },
+    Text { text = "no toast: history only", color = theme.colors.dim, size = theme.sizes.note_size },
+    Text { text = "silent: history, not counted", color = theme.colors.dim, size = theme.sizes.note_size },
+    Text { text = "no history: nowhere", color = theme.colors.dim, size = theme.sizes.note_size },
+  }
+end
+
+--- Moves the mode of the program of the setting `id` by `by` steps, in the order of the modes; the ends stay.
+pub fn step_rule(id: string, by: int)
+  match array.find(programs, fn(p) "notifications.rule.{p}" == id end)
+    Some(p) => do
+      let i = option.unwrap_or(array.index_of(modes, mode_of(p)), 0)
+      set_mode(p, modes[math.clamp(i + by, 0, len(modes) - 1)])
+    end
+    None => ()
+  end
+end

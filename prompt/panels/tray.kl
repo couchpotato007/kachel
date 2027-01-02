@@ -462,6 +462,7 @@ derived tray_entry: Entry = {
   ],
   body = fn() TrayList {} end,
   command = list_command,
+  keys = fn(k) false end,
   on_open = fn() end,
   lines = tray.count(),
 }
@@ -488,6 +489,7 @@ derived tray_menu_entry: Entry = {
   ],
   body = fn() TrayMenu {} end,
   command = menu_command,
+  keys = fn(k) false end,
   on_open = fn() end,
   lines = len(menu_rows()),
 }

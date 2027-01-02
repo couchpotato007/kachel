@@ -1,0 +1,52 @@
+--- The helpers of the lists that the panels and the toasts share: the search of a text, the time since something came, and
+--- the first row a list of rows shows when the choice is one of them. No state and no element here, so each rule is a
+--- `test` beside it.
+
+import "std/array"
+import "std/str"
+
+--- Whether a text matches a query: every word of the query occurs in the text, ignoring case. The words are what the
+--- query has between its spaces; an empty query matches every text.
+pub fn matches(text: string, query: string): bool
+  let hay = str.lower(text)
+  array.all(str.split(str.lower(str.trim(query)), " "), fn(w) w == "" or str.contains(hay, w) end)
+end
+
+--- The time since something came, in words: "now" within a minute, then minutes, hours and days.
+pub fn age_text(ms: int): string
+  let m = ms / 60000
+  if m < 1 then
+    "now"
+  else
+    if m < 60 then
+      "{m} min"
+    else
+      if m < 1440 then "{m / 60} h" else "{m / 1440} d" end
+    end
+  end
+end
+
+--- The first row of a list that is shown: at most `rows` rows, with the chosen one among them, centred when it can be.
+pub fn window_start(count: int, chosen: int, rows: int): int
+  max(0, min(chosen - rows / 2, count - rows))
+end
+
+test "the search takes the words of the query that are in the text, whatever their case"
+  assert(matches("Hello World", ""))
+  assert(matches("Hello World", "WORLD hello"))
+  assert(not matches("Hello World", "hello there"))
+end
+
+test "the time since is now within a minute, then minutes, hours and days"
+  assert(age_text(30000) == "now")
+  assert(age_text(5 * 60000) == "5 min")
+  assert(age_text(3 * 3600000) == "3 h")
+  assert(age_text(2 * 86400000) == "2 d")
+end
+
+test "the first row shown is centred on the choice, and stays inside the list"
+  assert(window_start(3, 1, 5) == 0)
+  assert(window_start(20, 0, 5) == 0)
+  assert(window_start(20, 10, 5) == 8)
+  assert(window_start(20, 19, 5) == 15)
+end

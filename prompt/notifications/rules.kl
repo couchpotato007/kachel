@@ -1,0 +1,125 @@
+--- The pure rules of the notifications: the mode of a program, what the service's rule answers for a notification, which
+--- notifications count as unread, and which of the newest ones a stack of toasts shows. No state and no element here, so
+--- each rule is a `test` beside it.
+
+import "kachel/notifications" as service
+import "std/array"
+import "std/time"
+
+--- The mode of a program. `Normal` shows its toasts and counts them as unread; `NoToast` keeps them in the history only;
+--- `Silent` keeps them in the history without counting them as unread; `NoHistory` leaves them nowhere, and the sender is
+--- told that they closed.
+pub enum Mode
+  Normal
+  NoToast
+  Silent
+  NoHistory
+end
+
+--- The modes in the order the settings page lists them.
+pub let modes = [Normal, NoToast, Silent, NoHistory]
+
+--- A rule of a program as the settings file keeps it: the program's name, and the word of its mode.
+pub type Rule = {app: string, mode: string}
+
+--- The word of a mode, as the settings file and the page have it.
+pub fn word_of(m: Mode): string
+  match m
+    Normal => "normal"
+    NoToast => "no toast"
+    Silent => "silent"
+    NoHistory => "no history"
+  end
+end
+
+--- The mode of a word, or None for a word that is no mode.
+pub fn mode_of_word(w: string): Option[Mode]
+  array.find(modes, fn(m) word_of(m) == w end)
+end
+
+--- The mode of the program `app` by its rules: the mode its rule names, else `Normal`.
+pub fn mode_for(rules: [Rule], app: string): Mode
+  match array.find(rules, fn(r) r.app == app end)
+    Some(r) => match mode_of_word(r.mode)
+      Some(m) => m
+      None => Normal
+    end
+    None => Normal
+  end
+end
+
+--- What the rule of the service answers for a notification of a program in `mode`, which asked for `asked`. Do not disturb
+--- is the service's own: it keeps the notifications that would show, except the critical ones.
+pub fn verdict(mode: Mode, asked: Duration): service.Verdict
+  match mode
+    Normal => service.Show(asked)
+    NoToast => service.Keep
+    Silent => service.Keep
+    NoHistory => service.Drop
+  end
+end
+
+--- Whether a notification counts as unread: it came after the last opening of the panel, and its program is not silent.
+pub fn is_unread(id: int, read_to: int, mode: Mode): bool
+  id > read_to and mode != Silent
+end
+
+--- How many notifications of the list a program sent before this one, the newer ones first.
+fn rank_of(newest: [service.Notification], i: int): int
+  let app = newest[i].app
+  array.fold(array.take(newest, i), 0, fn(acc, n) if n.app == app then acc + 1 else acc end end)
+end
+
+--- The notifications that a stack of toasts shows, at most `max`, newest on top. `newest` is the list newest first. The
+--- stack takes the newest of each program first, then the second of each, and so on, so one program that sends many cannot
+--- push the others out of the stack.
+pub fn stack_of(newest: [service.Notification], max: int): [service.Notification]
+  var ids: [int] = []
+  for r in range(0, max) do
+    for i in range(0, len(newest)) do
+      if len(ids) < max and rank_of(newest, i) == r then
+        ids = append(ids, newest[i].id)
+      end
+    end
+  end
+  array.filter(newest, fn(n) array.contains(ids, n.id) end)
+end
+
+test "a program without a rule is normal, and the words of the modes are the ones of the settings file"
+  assert(mode_for([], "mail") == Normal)
+  assert(mode_for([{app = "mail", mode = "silent"}], "mail") == Silent)
+  assert(mode_for([{app = "mail", mode = "no history"}], "mail") == NoHistory)
+  assert(mode_of_word("no toast") == Some(NoToast))
+  assert(mode_of_word("loud") == None)
+end
+
+test "a normal program shows for the time it asked, and the other modes keep or drop it"
+  let asked = service.defaults().time
+  assert(verdict(Normal, asked) == service.Show(asked))
+  assert(verdict(NoToast, asked) == service.Keep)
+  assert(verdict(Silent, asked) == service.Keep)
+  assert(verdict(NoHistory, asked) == service.Drop)
+end
+
+test "a silent notification is not unread, and one after the last opening is"
+  assert(is_unread(7, 5, Normal))
+  assert(is_unread(7, 5, NoToast))
+  assert(not is_unread(7, 5, Silent))
+  assert(not is_unread(5, 5, Normal))
+end
+
+fn note(id: int, app: string): service.Notification
+  { id = id, app = app, desktop_entry = "", title = "t", text = "", icon = "", picture = None,
+    urgency = service.Normal, actions = [], has_default = false, progress = None, time = time.current() }
+end
+
+test "a flood of one program cannot push the others out of the stack"
+  let newest = [note(9, "flood"), note(8, "flood"), note(7, "flood"), note(6, "flood"), note(5, "flood"), note(4, "mail"), note(3, "chat")]
+  let shown = array.map(stack_of(newest, 4), fn(n) n.id end)
+  assert(shown == [9, 8, 4, 3])
+end
+
+test "a stack that is not full shows every notification, newest first"
+  let newest = [note(3, "chat"), note(2, "mail"), note(1, "chat")]
+  assert(array.map(stack_of(newest, 4), fn(n) n.id end) == [3, 2, 1])
+end

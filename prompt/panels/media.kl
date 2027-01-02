@@ -22,6 +22,7 @@ pub derived media_entry: Entry = {
   ],
   body = fn() media.Body { wait = enter_wait() } end,
   command = media.command,
+  keys = fn(k) false end,
   on_open = fn() media.opened() end,
   lines = 4,
 }
