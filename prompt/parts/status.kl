@@ -3,6 +3,7 @@
 
 import "theme"
 
+--- `keys` is a list of records `{keysym, does}`, and each pair is shown in that order, with the gap between them.
 pub component Status({keys})
   Row {
     gap = theme.sizes.key_gap,

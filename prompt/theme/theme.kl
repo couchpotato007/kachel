@@ -11,12 +11,12 @@ pub type Colors = {ground: Color, raised: Color, line: Color, text: Color, dim: 
 pub type Sizes = {
   bar_height: Length, bar_pad: Length, bar_gap: Length,
   mark: Length, mark_wide: Length, mark_gap: Length, mark_radius: Length,
-  pill: Length, pill_radius: Length, pill_pad: Length,
+  pill: Length, pill_radius: Length, pill_pad: Length, prompt_width: Length,
   title_max: Length,
   frame_radius: Length, frame_pad: Length, frame_gap: Length, frame_line: Length,
   title_inset: Length, title_lift: Length, title_pad: Length,
-  shadow_y: Length, shadow_blur: Length,
-  row: Length, row_pad: Length, row_gap: Length, row_radius: Length,
+  shadow_y: Length, shadow_blur: Length, knob_shadow_y: Length, knob_shadow_blur: Length,
+  row: Length, row_pad: Length, row_gap: Length, row_radius: Length, cursor_inset: Length,
   dot: Length, dot_radius: Length, dot_small: Length, dot_small_radius: Length,
   list_width: Length,
   tile_width: Length, tile_height: Length, tile_radius: Length, tile_pad: Length,
@@ -41,19 +41,19 @@ pub let default_look: Look = {
     dim = #9a8d97, accent = #f2b394, idle = #57505c, shadow = #00000042,
   },
   sizes = {
-    bar_height = 36px, bar_pad = 12px, bar_gap = 10px,
-    mark = 10px, mark_wide = 28px, mark_gap = 3px, mark_radius = 5px,
-    pill = 26px, pill_radius = 13px, pill_pad = 10px,
-    title_max = 360px,
+    bar_height = 36px, bar_pad = 14px, bar_gap = 12px,
+    mark = 10px, mark_wide = 28px, mark_gap = 6px, mark_radius = 5px,
+    pill = 26px, pill_radius = 13px, pill_pad = 10px, prompt_width = 30px,
+    title_max = 420px,
     frame_radius = 16px, frame_pad = 14px, frame_gap = 10px, frame_line = 1px,
     title_inset = 16px, title_lift = 8px, title_pad = 4px,
-    shadow_y = 4px, shadow_blur = 20px,
-    row = 28px, row_pad = 10px, row_gap = 10px, row_radius = 14px,
+    shadow_y = 4px, shadow_blur = 20px, knob_shadow_y = 1px, knob_shadow_blur = 4px,
+    row = 32px, row_pad = 14px, row_gap = 10px, row_radius = 15px, cursor_inset = 1px,
     dot = 7px, dot_radius = 3.5px, dot_small = 3.5px, dot_small_radius = 1.75px,
     list_width = 280px,
     tile_width = 128px, tile_height = 56px, tile_radius = 12px, tile_pad = 12px,
     focus_line = 2px,
-    track = 6px, track_radius = 3px, knob = 14px, knob_radius = 7px, slider_width = 220px,
+    track = 6px, track_radius = 3px, knob = 18px, knob_radius = 9px, slider_width = 220px,
     field_width = 280px, field_radius = 15px, field_pad = 12px, field_pad_y = 7px,
     key_gap = 16px, key_inner = 6px, button_pad_x = 12px, button_pad_y = 6px, button_gap = 8px, button_radius = 8px,
     text_size = 13px, note_size = 12px, title_size = 13px,
@@ -71,12 +71,15 @@ pub let default_look: Look = {
 --- The look the shell shows now. The settings of the user replace it.
 pub state look: Look = default_look
 
---- The font of the shell: Cascadia Mono, from the `fonts` folder of the project. The name is a literal here, as a
+--- The face of the shell: the font, the size and the colour of every text under it, in one place, so that no surface
+--- can forget them. The font is Cascadia Mono, from the `fonts` folder of the project. The name is a literal here, as a
 --- literal is the only name the project's fonts are read for (FINDINGS.md); a name computed from `look` is drawn in
 --- the bundled font. The element it returns fills the width of its surface, as a root element does.
 pub fn face(body: Element): Element
   Row {
     font = "Cascadia Mono",
+    size = sizes.text_size,
+    color = colors.text ~ motions.colour,
     align = Stretch,
     body,
   }

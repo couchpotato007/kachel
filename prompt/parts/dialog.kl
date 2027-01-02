@@ -3,6 +3,9 @@
 
 import "theme"
 
+--- `id` names the dialog for `find` (its question is `{id}-question`, its buttons `{id}-{i}`); `title` is the text of the
+--- frame, `question` the text above the buttons, `buttons` a list of their labels, and `on_choose(i)` is told the index of
+--- the button that was pressed.
 pub component Dialog({id, title, question, buttons, on_choose})
   Frame {
     title = title,

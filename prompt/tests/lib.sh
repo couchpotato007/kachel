@@ -3,7 +3,7 @@
 # asks its inspector what a user would see, asks the fake niri what was requested, and then ends with `finish`.
 #
 #   source "$(dirname "$0")/lib.sh"
-#   start_shell /work/prompt --fake niri="$FAKES/niri-two.json"
+#   start_shell "$ROOT" --fake niri="$FAKES/niri-two.json"
 #   expect_in "the clock shows the start time" "$(insp find surface=bar-DP-1 id=clock)" 'text="14:32"'
 #   finish "name of the test"
 #
@@ -123,6 +123,53 @@ centre_of() {
 # fake_log SERVICE [MATCH]: the lines the fake of SERVICE recorded, as the inspector gives them.
 fake_log() {
   if [ -n "${2:-}" ]; then insp fake.log service="$1" match="$2"; else insp fake.log service="$1"; fi
+}
+
+
+# node_chunk SURFACE ID: the part of the tree JSON that belongs to the node with this id. A node's id comes after its
+# children in the JSON, so a node with children is found by its own props only when it is a leaf.
+node_chunk() { insp --json tree surface="$1" | sed 's/{"type":/\n/g' | grep -F "\"id\":\"$2\"" | head -1; }
+
+
+# painted_of SURFACE ID: "x y w h" of the box that a node paints, after a glide of `translate_x` or `translate_y`. The tree
+# gives `painted` only where it differs from the layout; elsewhere the painted box is the bounds.
+painted_of() {
+  local p
+  p=$(node_chunk "$1" "$2" | grep -o '"painted":{[^}]*}' | head -1 \
+    | sed -E 's/.*"x":([-0-9.]+),"y":([-0-9.]+),"w":([-0-9.]+),"h":([-0-9.]+).*/\1 \2 \3 \4/')
+  if [ -n "$p" ]; then echo "$p"; else bounds_of "$1" "$2"; fi
+}
+
+# node_path SURFACE ID: the path of the node with this id on the surface, as `find` gives it (empty when there is none).
+node_path() {
+  insp --json find surface="$1" id="$2" | grep -o '"path":"[^"]*"' | head -1 | sed 's/"path":"//; s/"$//'
+}
+
+# bounds_of SURFACE ID: "x y w h" of the node with this id, in logical pixels, from the text tree and the node's path.
+bounds_of() {
+  local path
+  path=$(node_path "$1" "$2")
+  [ -n "$path" ] || return 0
+  insp tree surface="$1" | awk -v want="$path" '
+    { match($0, /^ */); d = RLENGTH / 2
+      cnt[d]++; idx[d] = cnt[d] - 1
+      for (k = d + 1; k <= 64; k++) cnt[k] = 0
+      p = ""
+      for (k = 1; k <= d; k++) p = (k == 1) ? idx[1] : p "/" idx[k]
+      if (p == want) {
+        i = index($0, "[")
+        if (i > 0) { s = substr($0, i + 1); s = substr(s, 1, index(s, "]") - 1); gsub(/[,x]/, " ", s); print s }
+        exit
+      }
+    }'
+}
+
+# expect_num DESCRIPTION GOT WANT: two numbers are equal to 0.01.
+expect_num() {
+  CHECKS=$((CHECKS + 1))
+  if [ -z "$2" ] || ! awk -v a="$2" -v b="$3" 'BEGIN { d = a - b; exit !(d < 0.01 && d > -0.01) }'; then
+    FAILED+=("$1: got "$2", wanted "$3"")
+  fi
 }
 
 # finish NAME: prints the result of the test and ends it.

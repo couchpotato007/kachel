@@ -29,16 +29,33 @@ component Mark({ws})
   }
 end
 
---- The clock: the hour and the minute, in a pill.
+--- The clock: the hour and the minute, in a pill that shows its ground only while the pointer is on it.
 component Clock()
   Box {
+    id = "clock-pill",
     height = theme.sizes.pill,
     radius = theme.sizes.pill_radius,
     padding_x = theme.sizes.pill_pad,
     justify = Center,
     align = Center,
-    paint = [Fill(theme.colors.raised)] ~ theme.motions.colour,
+    paint = [] ~ theme.motions.colour,
+    hover = { paint = [Fill(theme.colors.raised)] },
     Text { id = "clock", text = time.format(time.now(theme.clock_tick), "%H:%M") },
+  }
+end
+
+--- The prompt: the `❯` in a pill that shows its ground while the pointer is on it. It does nothing yet when pressed.
+component Prompt()
+  Box {
+    id = "prompt",
+    width = theme.sizes.prompt_width,
+    height = theme.sizes.pill,
+    radius = theme.sizes.pill_radius,
+    justify = Center,
+    align = Center,
+    paint = [] ~ theme.motions.colour,
+    hover = { paint = [Fill(theme.colors.raised)] },
+    Text { text = "❯", color = theme.colors.accent, weight = theme.title_weight },
   }
 end
 
@@ -49,9 +66,7 @@ pub component Bar({output})
     padding_x = theme.sizes.bar_pad,
     gap = theme.sizes.bar_gap,
     paint = [Fill(theme.colors.ground)] ~ theme.motions.colour,
-    size = theme.sizes.text_size,
-    color = theme.colors.text ~ theme.motions.colour,
-    Text { text = "❯", color = theme.colors.accent, weight = theme.title_weight },
+    Prompt {},
     Row {
       gap = theme.sizes.mark_gap,
       for w in on_output(niri.workspaces, output) key w.id do

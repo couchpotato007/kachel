@@ -80,6 +80,9 @@ to write one is found only by trial: convert the length to a float, multiply, an
     -- as it should be
     y = px(float(theme.sizes.row) * float(chosen))      -- or a `Length * float` operator, with the guide showing it
 
+Again: `parts/list.kl`, the height of the cursor (`px(float(theme.sizes.row) - 2.0 * float(theme.sizes.cursor_inset))`) and its
+`translate_y`, which needs the same conversion of the length to a float.
+
 ## 6. The offset of a placed child counts from the corner of the content, inside the padding
 Kind: docs · Weight: low · Ticket: #360 · Issue: none
 
@@ -138,7 +141,7 @@ The fonts are read from `fonts/` of the program's root (finding 8). In `gallery/
     The same root as finding 8: a subfolder's program reads the fonts of its project.
 
 ## 10. A call that answers `Ok(())` prints `null`, though the guide says a `()` result prints nothing
-Kind: bug · Weight: low · Ticket: #360 · Issue: to open
+Kind: bug · Weight: low · Ticket: #360 · Issue: #400
 
 `kachel doc guide calls` says: "The result `()` prints nothing." A function that returns `Result[(), string]` and answers
 `Ok(())` prints `null`: the answer is `{"result": null}` in JSON, and the text form prints the null.
@@ -150,7 +153,7 @@ Kind: bug · Weight: low · Ticket: #360 · Issue: to open
     (nothing, with exit status 0), as the guide says for `()`; or the guide says that an `Ok(())` prints null.
 
 ## 11. `time.now` in a bar makes `kachel test` warn that the JIT cannot compile it, and run on the interpreter
-Kind: bug · Weight: low · Ticket: #360 · Issue: to open
+Kind: bug · Weight: low · Ticket: #360 · Issue: #401
 
 `kachel test .` prints for the bar's clock:
 `warning[W0011]: the JIT does not compile a call of a standard library native (not compiled yet) yet; this run uses the interpreter`.
@@ -211,7 +214,7 @@ from 1, as niri's own numbering does. Whether that is right for the niri of a us
     idx: the number of the workspace on its output, from 1 (or 0), as niri numbers it
 
 ## 16. A `~` on the `x` or `y` of a placed child does not glide: the child jumps, while `translate_x` and `translate_y` glide
-Kind: bug · Weight: medium · Ticket: #360 · Issue: to open
+Kind: bug · Weight: medium · Ticket: #360 · Issue: #399
 
 `kachel doc guide motion` says a length glides with `~`. A child of a `Box` that is placed (`place = TopLeft`, with `y`
 or `x` set to a value that `~` glides) jumps to its new place in one frame: recorded with `kachel inspect record
@@ -251,3 +254,73 @@ A film strip of a shell at rest is empty by design, but the answer does not say 
     nothing changed
     -- as it should be
     nothing changed: no action was given (`do=click node=#id`), and nothing moved by itself
+
+## 20. The tree gives `painted` only where the painted box differs from the layout, and `bounds` leaves out a transform
+Kind: docs · Weight: medium · Ticket: #360 · Issue: none
+
+The cursor of a list is moved by `translate_y`. The `tree --json` of the gallery gives its `bounds` at the layout, y 124 and
+h 30, and a `painted` box at y 125. A box with no transform has no `painted` key at all. The inspector guide names `painted`
+only for the thumb of a scroll bar and for `record`, and does not say that it is absent where it equals the bounds, or that a
+transform moves it and not the bounds.
+
+    -- as it is
+    "bounds":{"x":20.0,"y":124.0,"w":280.0,"h":30.0} ... "painted":{"x":20.0,"y":125.0,"w":280.0,"h":30.0}
+    (a knob without a transform: "bounds" only, and no "painted" key)
+    -- as it should be
+    The guide says: `bounds` is the layout box, `painted` the box that is drawn after the transforms, and `painted` is
+    given only when it differs from `bounds`.
+
+## 21. `find` gives no bounds, and `tree --json` puts a node's `id` after its children, so a test cannot read a node's box by its id
+Kind: awkward · Weight: medium · Ticket: #360 · Issue: none
+
+`find id=NAME` gives the surface, the path, the type and the id, and `tree` in text form gives the bounds with no id. To
+read the box of a node with an id, a test must take the path from `find`, and then count the lines of the text tree by
+their indentation to find the one with that path. In the JSON a node's `id` is its last key, after its `children`, so
+matching a line that has the id finds the node's last child. The shell's tests of this round have a helper for it; every
+test that reads a box would have to carry the same helper.
+
+    -- as it is
+    insp --json find surface=bar-DP-1 id=prompt     -> {"path":"0/0/0/0/0","type":"Box","id":"prompt"}
+    -- as it should be
+    insp --json find surface=bar-DP-1 id=prompt     -> {"path":..., "type":..., "id":..., "bounds":{...}, "painted":{...}}
+
+## 22. A child of a box fills the box's width only through its own width, which the styles guide does not say
+Kind: docs · Weight: medium · Ticket: #360 · Issue: none
+
+The rows of a list should be as wide as the list. A `Column { align = Stretch, RowItem ... }` inside the list's `Box`, with no
+width of its own, gave rows of 178 px, the width of the longest row; the note stood right behind the name. Setting
+`width = theme.sizes.list_width` on the `Column` gave rows of 280 px. The styles guide says `align` works on the cross axis
+(`Stretch` among the values) and that a `Box` starts with `align = Start`, but not what a stretched child fills: the
+container's width, or the width of the container's own content.
+
+    -- as it is
+    Box { width = 280px, Column { align = Stretch, Row {...} } }   -- rows 178 px wide
+    -- as it should be
+    The styles guide says that Stretch makes a child as wide as the inner width of its container, and that a container
+    that sizes itself to its content gives its children that content's width.
+
+## 23. `query symbols` shows a doc comment only in `--json`, where the language guide says it is shown
+Kind: bug · Weight: low · Ticket: #360 · Issue: #402
+
+The language guide says: "A `---` comment above an item is its doc comment (`query symbols` shows it)". The text form of
+`kachel query symbols` prints the signature of each item and no doc comment; the `--json` form has a `doc` key.
+
+    -- as it is
+    $ kachel query symbols parts/slider.kl
+    pub fn parts.Slider: fn({id: string, on_change: fn(float) -> (), value: float}) -> Element
+    -- as it should be
+    the same line, and under it the doc comment, as the guide says (or the guide says that only --json has it)
+
+## 24. A doc comment has no place for the text of one parameter
+Kind: missing · Weight: low · Ticket: #360 · Issue: none
+
+Each part of the shell has one doc comment, and the parameters are described in it by name, one line each, as the
+language guide lets a doc comment have several lines. `query symbols --json` gives that one string. A tool that shows a
+parameter's text beside the parameter (a hover, a signature help) cannot find which line belongs to which parameter, unless
+each line starts with the parameter's name in a fixed form.
+
+    -- as it is
+    --- `title` is the text in the gap of the line, `edge` is `Top` or `Bottom`, and `body` is the content.
+    -- as it should be
+    A doc comment of a parameter in a form the tools read, such as a line `--- @title the text in the gap of the line`
+    (or the guide names a form for it).

@@ -3,6 +3,8 @@
 
 import "theme"
 
+--- `id` names the tile for `find`; `name` is its title, `state_text` its state in words (such as "on"), and `on` says
+--- whether it is on. `on_click` is run by a press, Enter or Space; the caller changes `on` there.
 pub component Tile({id, name, state_text, on, on_click})
   Column {
     id = id,

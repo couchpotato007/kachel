@@ -5,6 +5,10 @@ import "theme"
 
 --- One row: a dot, a name, and a note at the right. A row takes the focus by Tab and presses by Enter, unless a `List`
 --- holds it: the list moves its choice with the arrows.
+--- `id` names the row for `find`; its name and note get `{id}-name` and `{id}-note`.
+--- `name` and `note` are the texts; the name is in the text colour, the note dim.
+--- `chosen` marks the row with the accent dot; `on_click` runs when the row is pressed.
+--- `focusable` is false for a row of a list, which the list's own focus takes.
 pub component RowItem({id, name, note, chosen = false, on_click, focusable = true})
   Row {
     id = id,
@@ -28,8 +32,8 @@ pub component RowItem({id, name, note, chosen = false, on_click, focusable = tru
         paint = [Fill(if chosen then theme.colors.accent else theme.colors.line end)] ~ theme.motions.colour,
       },
     },
-    Text { text = name, grow = 1 },
-    Text { text = note, size = theme.sizes.note_size, color = theme.colors.dim },
+    Text { id = "{id}-name", text = name, grow = 1 },
+    Text { id = "{id}-note", text = note, size = theme.sizes.note_size, color = theme.colors.dim },
   }
 end
 
@@ -55,6 +59,8 @@ end
 
 --- The list of `items`, each a record `{id, name, note}`, with the row `chosen` (an index, -1 for none) marked by the
 --- cursor. `on_choose(i)` is called with the index of the row that a click or an arrow key picks.
+--- `id` names the list for `find`; its cursor gets `{id}-cursor`, and each row `{id}-{i}`.
+--- `items` is a list of records `{id, name, note}`; `chosen` is the index of the chosen row, -1 for none.
 pub component List({id, items, chosen, on_choose})
   Box {
     id = id,
@@ -67,15 +73,17 @@ pub component List({id, items, chosen, on_choose})
       end
     end,
     Box {
+      id = "{id}-cursor",
       place = TopLeft,
       width = theme.sizes.list_width,
-      height = theme.sizes.row,
+      height = px(float(theme.sizes.row) - 2.0 * float(theme.sizes.cursor_inset)),
       radius = theme.sizes.row_radius,
-      translate_y = px(float(theme.sizes.row) * float(chosen)) ~ theme.motions.cursor,
+      translate_y = px(float(theme.sizes.row) * float(chosen) + float(theme.sizes.cursor_inset)) ~ theme.motions.cursor,
       opacity = if chosen < 0 then 0.0 else 1.0 end ~ theme.motions.colour,
       paint = [Fill(theme.colors.raised)] ~ theme.motions.colour,
     },
     Column {
+      width = theme.sizes.list_width,
       align = Stretch,
       for i in range(0, len(items)) key i do
         RowItem {

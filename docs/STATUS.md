@@ -1034,7 +1034,10 @@ Integration branch `m16-system-services`, one ticket after another.
   The look is chosen (#358): the draft `soft`, as it is (ADR 0123 "The look"); the mix `drafts/look/mix.kl` was seen and not taken.
   #359 built a narrow sandbox for the agents; the user found it not worth its effort, and it is removed again (ADR 0123, point 4 of the
   amendment). What stays is the template `docs/agents/prompt-work-order.md` and the form of a finding in `prompt/FINDINGS.md`.
-  #360 in progress: `prompt/` has the bar, the components and the gallery (`kachel run prompt/gallery`), its tests are `prompt/tests/run.sh`.
+  #360 is done: `prompt/` has the bar, the components and the gallery (`kachel run prompt/gallery`), its tests are `prompt/tests/run.sh`,
+  and Kachel's suite checks and starts it (`*/prompt*` in the golden cases). Its 24 findings led to four fixed bugs: `x` and `y` of a placed
+  child glide (#399), `kachel call` prints nothing for `Ok(())` (#400), W0011 names the real reason (#401), `query symbols` prints doc comments (#402).
+  Next: #361 (panels and keyboard) and #373 (the short display).
 - Done: #329 (branch `m16-329`): WireGuard and OpenVPN (ADR 0121 "Built (#329)", ADR 0122 "Built (#329): the secrets of a save"). `kachel/network`
   reads a WireGuard file as NetworkManager does, adds, reads and saves WireGuard connections, and imports an OpenVPN file through the service
   `org.kachel.Nmcli` (nmcli, started only by a real, non-headless bus); the kinds `NoPlugin` and `NoProgram` are new. The sample bar has the row

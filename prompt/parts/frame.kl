@@ -5,6 +5,8 @@
 
 import "theme"
 
+--- `title` is the text in the gap of the line, `edge` is `Top` or `Bottom` (where the title stands), and `body` is the
+--- content: any element, which the frame pads.
 pub component Frame({title, edge = Top, body})
   Box {
     padding = theme.sizes.frame_pad,

@@ -42,6 +42,8 @@ fn apply(v: float, on_change: fn(float) -> ()): bool
   true
 end
 
+--- `id` names the track for `find`; its knob gets `{id}-knob`. `value` is the level from 0 to 1, and `on_change(v)` is
+--- told each new level: by a drag, a wheel notch, an arrow or Home and End.
 pub component Slider({id, value, on_change})
   Box {
     id = id,
@@ -68,18 +70,22 @@ pub component Slider({id, value, on_change})
     },
     Box {
       place = MiddleLeft,
-      width = px(value * float(theme.sizes.slider_width)) ~ theme.motions.knob,
+      width = px(value * float(theme.sizes.slider_width - theme.sizes.knob) + float(theme.sizes.knob) / 2.0) ~ theme.motions.knob,
       height = theme.sizes.track,
       radius = theme.sizes.track_radius,
       paint = [Fill(theme.colors.accent)] ~ theme.motions.colour,
     },
     Box {
+      id = "{id}-knob",
       place = MiddleLeft,
       translate_x = px(value * float(theme.sizes.slider_width - theme.sizes.knob)) ~ theme.motions.knob,
       width = theme.sizes.knob,
       height = theme.sizes.knob,
       radius = theme.sizes.knob_radius,
-      paint = [Fill(theme.colors.accent)] ~ theme.motions.colour,
+      paint = [
+        Shadow({y = theme.sizes.knob_shadow_y, blur = theme.sizes.knob_shadow_blur, color = theme.colors.shadow}),
+        Fill(theme.colors.text),
+      ] ~ theme.motions.colour,
     },
   }
 end
