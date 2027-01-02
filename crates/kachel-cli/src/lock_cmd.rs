@@ -546,9 +546,9 @@ mod tests {
     #[test]
     fn a_locked_end_names_its_reason() {
         assert_eq!(lock_end_reason(&RunEnd::Lock("no grant".to_string())), "no grant");
-        let earlier = RunEnd::Earlier(Vec::new(), Box::new(RunEnd::Display("no screen".to_string())));
+        let earlier = RunEnd::Earlier(crate::Panics::default(), Box::new(RunEnd::Display("no screen".to_string())));
         assert_eq!(lock_end_reason(&earlier), "no screen");
-        assert_eq!(lock_end_reason(&RunEnd::Done(Vec::new(), 0)), "the session was unlocked");
+        assert_eq!(lock_end_reason(&RunEnd::Done(crate::Panics::default(), 0)), "the session was unlocked");
     }
 
     /// On a display every option of the headless lock is refused (E0010), the first one given by its name; none is no refusal.

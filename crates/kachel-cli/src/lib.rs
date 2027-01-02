@@ -385,9 +385,9 @@ fn end_run(
 ) -> ExitCode {
     let (earlier, outcome) = match outcome {
         Some(RunEnd::Earlier(panics, end)) => (panics, Some(*end)),
-        other => (Vec::new(), other),
+        other => (Panics::default(), other),
     };
-    for panic in &earlier {
+    for panic in &earlier.kept {
         print_panic(panic, json);
     }
     let code = match outcome {
@@ -398,10 +398,10 @@ fn end_run(
         }
         Some(RunEnd::Earlier(..)) => unreachable!("the earlier panics were taken out"),
         Some(RunEnd::Done(callback_panics, refused)) => {
-            for panic in &callback_panics {
+            for panic in &callback_panics.kept {
                 print_panic(panic, json);
             }
-            if !callback_panics.is_empty() {
+            if callback_panics.any() {
                 ExitCode::from(101)
             } else if refused > 0 {
                 ExitCode::from(1)
@@ -454,10 +454,10 @@ fn end_run(
             ExitCode::from(1)
         }
     };
-    if earlier.is_empty() {
-        code
-    } else {
+    if earlier.any() {
         ExitCode::from(101)
+    } else {
+        code
     }
 }
 
@@ -807,14 +807,14 @@ fn lower_path(path: &str, fonts: Policy) -> Result<Program, Box<Diagnostic>> {
 fn shell_captured(end: RunEnd, out: Vec<u8>, json: bool) -> Result<Captured, RunEnd> {
     let (stderr, exit) = match end {
         RunEnd::Done(panics, refused) => {
-            let exit = if !panics.is_empty() {
+            let exit = if panics.any() {
                 101
             } else if refused > 0 {
                 1
             } else {
                 0
             };
-            (panics.iter().map(|panic| panic_text(panic, json)).collect(), exit)
+            (panics.kept.iter().map(|panic| panic_text(panic, json)).collect(), exit)
         }
         RunEnd::Panic(panic) => (panic_text(&panic, json), 101),
         other => return Err(other),
@@ -840,10 +840,29 @@ fn write_captured(captured: &Captured) {
     let _ = std::io::stderr().write_all(captured.stderr.as_bytes());
 }
 
+/// The panics of the components and the callbacks of a run: those that are still to print, and whether one was printed as it
+/// happened. Either makes the exit code 101.
+#[derive(Default)]
+struct Panics {
+    kept: Vec<Panic>,
+    printed: bool,
+}
+
+impl Panics {
+    fn any(&self) -> bool {
+        self.printed || !self.kept.is_empty()
+    }
+
+    fn extend(&mut self, later: Panics) {
+        self.kept.extend(later.kept);
+        self.printed |= later.printed;
+    }
+}
+
 /// How a run ended: its callback panics and the number of bars the backend refused, a panic of `main`, a snapshot that
 /// could not be written, or a display that could not be connected.
 enum RunEnd {
-    Done(Vec<Panic>, usize),
+    Done(Panics, usize),
     Panic(Panic),
     Snapshot(String),
     Display(String),
@@ -854,18 +873,18 @@ enum RunEnd {
     /// A fake of the run could not be set up again for a new generation.
     Driver(Box<Diagnostic>),
     /// The callback panics of earlier generations of a reloaded run, with how the last generation ended (ADR 0034).
-    Earlier(Vec<Panic>, Box<RunEnd>),
+    Earlier(Panics, Box<RunEnd>),
     /// The program ran on both backends (ADR 0040): the interpreter's run when they agree, or the mismatch.
     Compared(Compared),
 }
 
 /// Keeps the callback panics of earlier generations when the last one ends otherwise (a panic of `main`, a display that
 /// is missing): they are reported, and the exit code is 101 (ADR 0034).
-fn keep_panics(panics: Vec<Panic>, end: RunEnd) -> RunEnd {
-    if panics.is_empty() {
-        end
-    } else {
+fn keep_panics(panics: Panics, end: RunEnd) -> RunEnd {
+    if panics.any() {
         RunEnd::Earlier(panics, Box::new(end))
+    } else {
+        end
     }
 }
 
@@ -1065,7 +1084,7 @@ fn run_shell<B: SurfaceBackend>(
     let mut carry = None;
     // The program of the generation before: it is freed after the first frame of the new one (#244).
     let mut replaced = None;
-    let mut panics = Vec::new();
+    let mut panics = Panics::default();
     let mut refused = 0;
     // The compiled code lives across the generations (ADR 0053, point 5): a reload compiles only what the cache lacks.
     let mut cache = kachel_jit::JitCache::default();
@@ -1129,7 +1148,7 @@ enum Generation<B: SurfaceBackend> {
         render: Render<B>,
         carry: Box<Carry>,
         fakes: Box<Fakes>,
-        panics: Vec<Panic>,
+        panics: Panics,
         refused: usize,
     },
 }
@@ -1586,6 +1605,10 @@ fn run_generation_in<B: SurfaceBackend>(
     }
     let json = run.json;
     shell.report_panics(move |panic| print_panic(panic, json));
+    // `--backend=both` compares what the backends printed, so its panics are kept for the comparison.
+    if !matches!(run.snapshot, Snapshot::Memory(_)) {
+        shell.report_as_they_happen();
+    }
     if run.reload {
         shell.hot_reload(
             project_root(&run.project),
@@ -1598,7 +1621,7 @@ fn run_generation_in<B: SurfaceBackend>(
         );
     }
     let panics = match shell.run(main) {
-        Ok(panics) => panics,
+        Ok(kept) => Panics { kept, printed: shell.reported_live() },
         Err(panic) => return Generation::Done(RunEnd::Panic(panic)),
     };
     // A granted display lock is unlocked at once, before anything else can end the run (ADR 0117): its proof and its render
@@ -3928,13 +3951,13 @@ mod tests {
             span: Span { start: at, end: at },
             stack: Vec::new(),
         };
-        match keep_panics(vec![panic.clone()], RunEnd::Display("no display".into())) {
+        match keep_panics(Panics { kept: vec![panic.clone()], printed: false }, RunEnd::Display("no display".into())) {
             RunEnd::Earlier(kept, end) => {
-                assert_eq!(kept, vec![panic]);
+                assert_eq!(kept.kept, vec![panic]);
                 assert!(matches!(*end, RunEnd::Display(_)), "the last generation's end is kept");
             }
             _ => panic!("the earlier panic is kept"),
         }
-        assert!(matches!(keep_panics(Vec::new(), RunEnd::Display("no display".into())), RunEnd::Display(_)));
+        assert!(matches!(keep_panics(Panics::default(), RunEnd::Display("no display".into())), RunEnd::Display(_)));
     }
 }

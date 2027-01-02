@@ -697,18 +697,29 @@ impl<'s, 'a> Tree<'s, 'a> {
     // ----- settling ---------------------------------------------------------------------------------------------
 
     /// Brings the tree up to date with the signals that changed: flushes the runtime, and applies each changed binding to
-    /// its owner, until nothing changes. A failure replaces the scope that owns the binding (ADR 0023).
+    /// its owner, until nothing changes. A failure replaces the scope that owns the binding (ADR 0023), but only when nothing
+    /// is left to apply: a binding in the branch of an `if` or the item of a `for` runs once more in the flush that also ends
+    /// its branch, so `if option.is_some(x) then` must have removed it before its failure counts (#404).
     pub fn settle(&mut self) {
         let loaded = self.assets.images.borrow_mut().take_loaded();
         if !loaded.is_empty() {
             self.images_loaded(&loaded);
         }
         let mut pending = self.runtime.take_changed();
+        let mut failed: Vec<(NodeId, usize, Panic)> = Vec::new();
         loop {
             let flushed = self.session().flush();
             pending.extend(flushed);
             if pending.is_empty() {
-                break;
+                if failed.is_empty() {
+                    break;
+                }
+                for (id, scope, panic) in std::mem::take(&mut failed) {
+                    if self.session().is_live(id) && self.scopes[scope].alive {
+                        self.fail(scope, panic);
+                    }
+                }
+                continue;
             }
             // A change is in the trees: the pictures are released once they have settled (A8).
             self.changed = true;
@@ -728,6 +739,8 @@ impl<'s, 'a> Tree<'s, 'a> {
                 if surface != usize::MAX {
                     self.dirty.insert(surface);
                 }
+                // What the signal did before in this settling is out of date.
+                failed.retain(|(other, _, _)| *other != id);
                 let outcome = match owner.target {
                     Target::Prop(idx) => self.session().peek(id).map(|_| self.mark_element_fresh(idx)),
                     Target::Sink { cell, scope } => self.session().peek(id).map(|v| {
@@ -738,7 +751,7 @@ impl<'s, 'a> Tree<'s, 'a> {
                     Target::Items(region) => self.reconcile(region),
                 };
                 if let Err(panic) = outcome {
-                    self.fail(owner.scope, panic);
+                    failed.push((id, owner.scope, panic));
                 }
             }
         }

@@ -1,0 +1,10 @@
+# The guard turns false, and a list gets shorter: nothing fails.
+guard: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#unguard
+after_guard: inspect --socket {socket} --json logs
+guard_tree: inspect --socket {socket} --json tree
+# Two items with one key: the component is an error node, and the panic is printed now.
+twice: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#twice
+after_twice: inspect --socket {socket} --json logs
+# The callback of a timer.
+later: inspect --socket {socket} click surface=bar-HEADLESS-1 node=#later
+tree: inspect --socket {socket} --json tree
