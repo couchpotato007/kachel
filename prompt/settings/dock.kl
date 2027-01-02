@@ -23,7 +23,7 @@ pub derived dock_page: Page = {
 fn dock_on(): Setting
   {
     id = "dock.on", label = "dock", words = "dock icons programs pinned taskbar on off", note = "",
-    changed = dock.own.enabled != dock.defaults.enabled,
+    inside = false, changed = dock.own.enabled != dock.defaults.enabled,
     controls = [Switch({on = dock.own.enabled, set = fn(v) dock.write({dock.own with enabled = v}) end})],
     reset = fn() dock.write({dock.own with enabled = dock.defaults.enabled}) end, press = fn() end,
   }
@@ -51,7 +51,7 @@ end
 fn dock_edge(): Setting
   {
     id = "dock.edge", label = "edge", words = "dock edge top bottom left right", note = "",
-    changed = dock.own.edge != dock.defaults.edge,
+    inside = false, changed = dock.own.edge != dock.defaults.edge,
     controls = [Choice({
       options = [{name = "bottom", note = ""}, {name = "top", note = ""}, {name = "left", note = ""}, {name = "right", note = ""}],
       chosen = edge_index(dock.own.edge), none = "bottom",
@@ -64,7 +64,7 @@ end
 fn dock_monitors(): Setting
   {
     id = "dock.monitors", label = "monitors", words = "dock monitors outputs all focused", note = "",
-    changed = dock.own.monitors != dock.defaults.monitors,
+    inside = false, changed = dock.own.monitors != dock.defaults.monitors,
     controls = [Choice({
       options = [{name = "all", note = ""}, {name = "focused", note = ""}],
       chosen = if dock.own.monitors == "focused" then 1 else 0 end, none = "all",
@@ -77,7 +77,7 @@ end
 fn dock_hide(): Setting
   {
     id = "dock.hide", label = "hide itself", words = "dock hide itself slide out away pointer", note = "",
-    changed = dock.own.hide != dock.defaults.hide,
+    inside = false, changed = dock.own.hide != dock.defaults.hide,
     controls = [Switch({on = dock.own.hide, set = fn(v) dock.write({dock.own with hide = v}) end})],
     reset = fn() dock.write({dock.own with hide = dock.defaults.hide}) end, press = fn() end,
   }
@@ -86,7 +86,7 @@ end
 fn dock_size(): Setting
   {
     id = "dock.size", label = "icon size", words = "dock icon size", note = "",
-    changed = dock.own.size != dock.defaults.size,
+    inside = false, changed = dock.own.size != dock.defaults.size,
     controls = [Level({
       value = float(dock.own.size), low = float(dock.size_low), high = float(dock.size_high), by = float(dock.size_step),
       words = fn(v: float) "{int(v)} px" end, mute = None,
@@ -104,7 +104,7 @@ fn dock_pin(p: (int, string)): Setting
   let installed = option.is_some(array.find(apps.list(), fn(a) a.id == id end))
   {
     id = "dock.pin.{id}", label = if installed then dock.name_of(id) else id end, words = "dock pinned program {id}",
-    note = if installed then "" else "not installed" end, changed = true,
+    note = if installed then "" else "not installed" end, inside = false, changed = true,
     controls = [
       Press({words = "up", run = fn() dock.write({dock.own with pins = dock.moved_pin(pins, id, i - 1)}) end}),
       Press({words = "down", run = fn() dock.write({dock.own with pins = dock.moved_pin(pins, id, i + 1)}) end}),

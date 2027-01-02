@@ -3,6 +3,7 @@
 --- out, so the panel shows no empty box. The table of the tiles is the one place that the keys, the mouse and the calls use.
 
 import "bluetooth"
+import "flight"
 import "daynight"
 import "idle"
 import "kachel/nightlight"
@@ -22,8 +23,8 @@ pub derived tiles: [Tile] = array.filter(all_tiles(), fn(t) t.here end)
 
 fn all_tiles(): [Tile]
   [
-    {id = "flight", title = "flight mode", sign = "✈", on = if pending > 0 then not wanted else flight_on() end,
-      busy = pending > 0, line = if flight_on() then "on" else "off" end, here = radios_here(), page = "network"},
+    {id = "flight", title = "flight mode", sign = "✈", on = if flight.pending > 0 then not flight.wanted else flight.flight_on() end,
+      busy = flight.pending > 0, line = if flight.flight_on() then "on" else "off" end, here = flight.radios_here(), page = "network"},
     {id = "wifi", title = "wi-fi", sign = "≈", on = wifi.radio_on, busy = false, line = wifi.tile_line,
       here = wifi.has_wifi, page = ""},
     {id = "night-light", title = "night light", sign = "☾", on = night_on(), busy = false,
@@ -80,7 +81,7 @@ pub fn tap(id: string)
 end
 
 fn toggle_tile(id: string)
-  if id == "flight" then flight_press()
+  if id == "flight" then flight.flight_press()
   else if id == "wifi" then wifi.toggle_wifi()
   else if id == "bluetooth" then bluetooth.switch_adapter()
   else if id == "night-light" then night_press()

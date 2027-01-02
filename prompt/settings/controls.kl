@@ -18,9 +18,10 @@ pub type LevelOf = {
 }
 
 --- A field in a row: at rest it shows `text` (or `placeholder`, dim), and while `editing` it is a text field with the keys. `hits` are
---- the results to pick from, in a list under the field while `hits_open`. `start` gives it the keys, `submit` is Enter in it.
+--- the results to pick from, in a list under the field while `hits_open`. `start` gives it the keys, `submit` is Enter in it. `secret`
+--- is a password: at rest it shows dots, and while it is typed the text is masked.
 pub type FieldSpec = {
-  id: string, text: string, placeholder: string, editing: bool, hits: [{name: string, note: string}], hits_open: bool,
+  id: string, text: string, placeholder: string, editing: bool, secret: bool, hits: [{name: string, note: string}], hits_open: bool,
   change: fn(string) -> (), submit: fn(string) -> (), pick: fn(int) -> (), close: fn() -> (), start: fn() -> (),
 }
 
@@ -55,7 +56,7 @@ pub state asking = ""
 --- text after the label ("" for none), `controls` what it shows at its right, `changed` says whether the user has set it (the
 --- accent dot), `reset` takes the user's value away (`r`), and `press` is what a click on its label does, for a row whose
 --- choice is a list of its own (the themes).
-pub type Setting = {id: string, label: string, words: string, note: string, controls: [Control], changed: bool, reset: fn() -> (), press: fn() -> ()}
+pub type Setting = {id: string, label: string, words: string, note: string, controls: [Control], changed: bool, inside: bool, reset: fn() -> (), press: fn() -> ()}
 
 --- A section of a page: its title ("" for none) and its settings.
 pub type Section = {title: string, settings: [Setting]}
@@ -130,9 +131,9 @@ component ValueView({text, open})
 end
 
 --- A press: a small pill with its words.
-component PressView({words, run})
+component PressView({id, words, run})
   Box {
-    height = theme.sizes.pill, align = Center, justify = Center, padding_x = theme.sizes.pill_pad,
+    id = id, height = theme.sizes.pill, align = Center, justify = Center, padding_x = theme.sizes.pill_pad,
     radius = theme.sizes.pill_radius, paint = [Fill(theme.colors.raised)] ~ theme.motions.colour,
     on_click = run,
     hover = { paint = [Fill(theme.colors.accent)] },
@@ -191,7 +192,7 @@ end
 pub fn field_in(c: Control): FieldSpec
   match c
     Field(f) => f
-    _ => {id = "", text = "", placeholder = "", editing = false, hits = [], hits_open = false, change = fn(t: string) end, submit = fn(t: string) end, pick = fn(i: int) end, close = fn() end, start = fn() end}
+    _ => {id = "", text = "", placeholder = "", editing = false, secret = false, hits = [], hits_open = false, change = fn(t: string) end, submit = fn(t: string) end, pick = fn(i: int) end, close = fn() end, start = fn() end}
   end
 end
 
@@ -332,14 +333,14 @@ component ChoiceView({s, c, brief})
 end
 
 --- One control of the row of setting `s`; `current` gives a slider the focus ring.
-component ControlView({s, c, current})
+component ControlView({s, c, current, at})
   match kind_of(c)
     "switch" => SwitchView { id = "{s.id}-switch", on = switch_in(c).on, set = switch_in(c).set }
     "field" => FieldView { f = field_in(c) }
     "choice" => ChoiceView { s = s, c = c, brief = false }
     "pick" => ChoiceView { s = s, c = c, brief = true }
     "level" => LevelView { id = "{s.id}-level", c = c, current = current }
-    "press" => PressView { words = press_in(c).words, run = press_in(c).run }
+    "press" => PressView { id = "{s.id}-{at}-press", words = press_in(c).words, run = press_in(c).run }
     "words" => Text { text = words_in(c), color = theme.colors.dim }
     "fold" => FoldView { id = "{s.id}-fold", open = fold_in(c).open, toggle = fold_in(c).toggle }
     "ask" => AskView { id = ask_in(c).id, words = ask_in(c).words, sure = ask_in(c).sure, run = ask_in(c).run }
@@ -354,7 +355,7 @@ end
 --- ring to a slider on the row.
 pub component SettingRow({s, n, current})
   Row {
-    id = "settings-rows-{n}", in_view = current,
+    id = "settings-rows-{n}", in_view = current, margin_left = if s.inside then theme.sizes.fold_indent else 0px end,
     height = theme.sizes.row, align = Center, gap = theme.sizes.row_gap, padding_x = theme.sizes.row_pad,
     radius = theme.sizes.row_radius,
     on_click = fn() do focus = n pane = Content press_row(s) end end,
@@ -367,7 +368,7 @@ pub component SettingRow({s, n, current})
       Text { id = "{s.id}-note", text = s.note, size = theme.sizes.note_size, color = theme.colors.dim, shrink = 0 }
     end,
     for (i, c) in array.enumerate(array.filter(s.controls, fn(c) kind_of(c) != "letters" end)) key i do
-      ControlView { s = s, c = c, current = current },
+      ControlView { s = s, c = c, current = current, at = i },
     end,
   }
 end

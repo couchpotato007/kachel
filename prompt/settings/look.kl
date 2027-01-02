@@ -34,7 +34,7 @@ pub derived look_page: Page = {
     {title = "", settings = [
       {
         id = "look.preset", label = "preset", words = "soft sharp float glass tube theme",
-        note = "", changed = false,
+        note = "", inside = false, changed = false,
         controls = [Choice({
           options = preset_options(),
           chosen = preset_place(), none = "own",
@@ -46,7 +46,7 @@ pub derived look_page: Page = {
     {title = "shape", settings = [
       {
         id = "look.floating", label = "panels", words = "attached float panels bar frame gap",
-        note = "", changed = option.is_some(own_now.look.floating),
+        note = "", inside = false, changed = option.is_some(own_now.look.floating),
         controls = [Choice({
           options = [{name = "attached", note = "hang under the bar"}, {name = "floating", note = "own frame, in the middle"}],
           chosen = if look_now.floating then 1 else 0 end, none = "attached",
@@ -56,7 +56,7 @@ pub derived look_page: Page = {
       },
       {
         id = "look.corners", label = "corners", words = "radius round square rounded",
-        note = "", changed = option.is_some(own_now.look.corners),
+        note = "", inside = false, changed = option.is_some(own_now.look.corners),
         controls = [Level({
           value = float(look_now.corners), low = float(look.corners_min), high = float(look.corners_max), by = 2.0,
           words = fn(v: float) "{int(v)} px" end, set = fn(v) save({look_now with corners = int(v)}) end, mute = None,
@@ -65,7 +65,7 @@ pub derived look_page: Page = {
       },
       {
         id = "look.density", label = "density", words = "size spacing height compact roomy",
-        note = "", changed = option.is_some(own_now.look.density),
+        note = "", inside = false, changed = option.is_some(own_now.look.density),
         controls = [Choice({
           options = [{name = "compact", note = "smaller rows"}, {name = "normal", note = "the first start"}, {name = "roomy", note = "larger rows"}],
           chosen = option.unwrap_or(array.index_of(look.densities, look_now.density), -1), none = look_now.density,
@@ -75,7 +75,7 @@ pub derived look_page: Page = {
       },
       {
         id = "look.transparency", label = "transparency", words = "glass see-through opacity ground",
-        note = "", changed = option.is_some(own_now.look.transparency),
+        note = "", inside = false, changed = option.is_some(own_now.look.transparency),
         controls = [Level({
           value = float(look_now.transparency), low = 0.0, high = float(look.transparency_max), by = 5.0,
           words = fn(v: float) "{int(v)} %" end, set = fn(v) save({look_now with transparency = int(v)}) end, mute = None,
@@ -86,7 +86,7 @@ pub derived look_page: Page = {
     {title = "text", settings = [
       {
         id = "look.font", label = "font", words = "typeface family letters text bundled",
-        note = "", changed = option.is_some(own_now.look.font),
+        note = "", inside = false, changed = option.is_some(own_now.look.font),
         controls = [Choice({
           options = array.map(theme.fonts, fn(f) {name = f, note = ""} end),
           chosen = option.unwrap_or(array.index_of(theme.fonts, look_now.font), -1), none = look_now.font,
@@ -96,7 +96,7 @@ pub derived look_page: Page = {
       },
       {
         id = "look.font_size", label = "font size", words = "text letters big small size",
-        note = "", changed = option.is_some(own_now.look.font_size),
+        note = "", inside = false, changed = option.is_some(own_now.look.font_size),
         controls = [Level({
           value = float(look_now.font_size), low = float(look.font_size_min), high = float(look.font_size_max), by = 1.0,
           words = fn(v: float) "{int(v)} px" end, set = fn(v) save({look_now with font_size = int(v)}) end, mute = None,
@@ -107,7 +107,7 @@ pub derived look_page: Page = {
     {title = "effects", settings = [
       {
         id = "look.glow", label = "glow", words = "light halo frame accent",
-        note = "", changed = option.is_some(own_now.look.glow),
+        note = "", inside = false, changed = option.is_some(own_now.look.glow),
         controls = [Level({
           value = float(look_now.glow), low = 0.0, high = float(look.glow_max), by = 10.0,
           words = fn(v: float) "{int(v)} %" end, set = fn(v) save({look_now with glow = int(v)}) end, mute = None,
@@ -116,13 +116,13 @@ pub derived look_page: Page = {
       },
       {
         id = "look.crt", label = "CRT", words = "scanlines screen tube",
-        note = "", changed = option.is_some(own_now.look.crt),
+        note = "", inside = false, changed = option.is_some(own_now.look.crt),
         controls = [Switch({on = look_now.crt, set = fn(b) save({look_now with crt = b}) end})],
         reset = fn() take_own(fn(o) {o with crt = None} end) end, press = fn() end,
       },
       {
         id = "look.motion", label = "motion", words = "less reduced decoration type frame",
-        note = "", changed = option.is_some(own_now.look.motion),
+        note = "", inside = false, changed = option.is_some(own_now.look.motion),
         controls = [Choice({
           options = [{name = "full", note = "the look"}, {name = "less", note = "fades only"}, {name = "none", note = "at once"}],
           chosen = option.unwrap_or(array.index_of(look.motions, look_now.motion), -1), none = look_now.motion,
@@ -132,7 +132,7 @@ pub derived look_page: Page = {
       },
       {
         id = "look.drawn", label = "drawn in", words = "draw frame title type animation",
-        note = "", changed = option.is_some(own_now.look.drawn),
+        note = "", inside = false, changed = option.is_some(own_now.look.drawn),
         controls = [Switch({on = look_now.drawn, set = fn(b) save({look_now with drawn = b}) end})],
         reset = fn() take_own(fn(o) {o with drawn = None} end) end, press = fn() end,
       },

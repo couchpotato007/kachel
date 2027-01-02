@@ -21,7 +21,7 @@ pub derived themes_page: Page = {
     {title = "theme", settings = array.concat(array.map(array.enumerate(theme.families), fn(p) family_row(p) end), [
       {
         id = "theme.mode", label = "mode", words = "light dark day night",
-        note = "", changed = not themes.choice.dark,
+        note = "", inside = false, changed = not themes.choice.dark,
         controls = [Choice({
           options = [{name = "dark", note = ""}, {name = "light", note = if theme.has_mode(themes.choice.name, false) then "" else "keeps its dark colours" end}],
           chosen = if themes.choice.dark then 0 else 1 end, none = "dark",
@@ -31,7 +31,7 @@ pub derived themes_page: Page = {
       },
       {
         id = "theme.accent", label = "accent", words = "colour slot highlight accent",
-        note = "slot {themes.accent_slot}", changed = option.is_some(themes.choice.accent),
+        note = "slot {themes.accent_slot}", inside = false, changed = option.is_some(themes.choice.accent),
         controls = [Colors({colors = theme.slots(themes.in_theme.palette), chosen = themes.accent_slot, pick = fn(j) accent_set(j) end})],
         reset = fn() store_result(themes.take_accent()) end, press = fn() end,
       },
@@ -39,7 +39,7 @@ pub derived themes_page: Page = {
     {title = "files", settings = [
       {
         id = "theme.files", label = "for other programs", words = "palette file niri include colours json",
-        note = "", changed = false,
+        note = "", inside = false, changed = false,
         controls = [Press({words = if more_files then "close" else "open" end, run = fn() more_files = not more_files end})],
         reset = fn() more_files = false end, press = fn() more_files = not more_files end,
       },
@@ -57,7 +57,7 @@ fn family_row(p: (int, string)): Setting
   {
     id = "theme.family.{i}", label = name, words = "theme colors family {name}",
     note = if themes.choice.name == name and themes.palette_path == "" then "in use" else if theme.has_mode(name, false) then "" else "dark only" end end,
-    changed = themes.choice.name == name and name != themes.choice_default.name,
+    inside = false, changed = themes.choice.name == name and name != themes.choice_default.name,
     controls = [Colors({colors = [t.background, t.color1, t.color2, t.color3, t.color4, t.color5, t.color6, t.foreground], chosen = -1, pick = fn(j) family_set(name) end})],
     reset = fn() family_set(themes.choice_default.name) end,
     press = fn() family_set(name) end,

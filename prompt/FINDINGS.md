@@ -4344,3 +4344,103 @@ A trust switch on the Bluetooth page sends `Set Trusted` and the fake answers wi
     the fake refuses `Set` of `Trusted`; a test that changes the devices of a fake edits two places
     -- as it should be
     the fake has a success for the property writes, and a fake's objects are made from one table
+
+## 526. Flight mode could not be a switch of the network page: the control package imports the settings package, and the page would import the control package back
+Kind: missing · Weight: medium · Ticket: #423 · Issue: none
+
+The network page shows flight mode as a switch under Wi-Fi. `control/tiles.kl` imports `settings` to open a page, so `settings/network.kl` importing `control` closed a cycle (E0205). It is resolved: the file is now the package `flight/` (`flight/flight.kl`), which imports only the kachel packages. The control center imports `flight` and reads `flight.pending`, `flight.wanted`, `flight.flight_on()`, `flight.radios_here()` and `flight.flight_press()`. The one thing the file took from the control center was `refuse` (the line under the tile); it now calls a hook that the control center sets in its start (`flight.on_refusal(refuse)`).
+
+    -- as it is
+    the flight mode is its own package; the control center and the network page both import it; the tile and the page show the same state and press the same action
+    -- as it should be
+    the same, and the refusal of a press is shown by the control center through the hook
+
+## 527. A single file of a package cannot be imported by its path, so a part of a package cannot be reused alone
+Kind: docs · Weight: low · Ticket: #423 · Issue: none
+
+`import "control/flight"` gives E0207 ("unknown package `control/flight`, looked for `./control/flight`"), although the language guide says "a single file is its own package". Only a folder is found by an import path. The guide does not say how a file is named in an import.
+
+    -- as it is
+    the language guide says a single file is its own package; an import of `dir/file` is E0207
+    -- as it should be
+    the guide says how a single file is imported, or that only folders are packages
+
+## 528. The network guide describes a row "Details" of the bar's page, which the panel of the bar does not have
+Kind: docs · Weight: low · Ticket: #423 · Issue: none
+
+`kachel doc guide network` says "The bar's page has a row 'Details' for the chosen adapter while it is connected ... Address, Gateway, DNS, Speed, Signal, Band and Hardware". The Wi-Fi panel of the bar has no Details row (its rows are the switch, the wired line and the networks). The details are on the settings page of the network now, and there they come only for the values the adapter has. The guide names a page that the guide's reader cannot find.
+
+    -- as it is
+    the guide names "the bar's page" with a Details row, and the Signal and Hardware values
+    -- as it should be
+    the guide names where the details are shown (the settings page, or the panel), and which of the values a page shows
+
+## 529. A settings field has no password form, so a password needs a flag of the shared control
+Kind: missing · Weight: low · Ticket: #423 · Issue: none
+
+The `Field` control of `settings/controls.kl` showed the text in clear at rest and while typed; the hidden network's password must show dots and stay masked. I added `secret: bool` to `FieldSpec` (at rest: dots; the editing field is `parts.Field` with `secret`), and `secret = false` in the literals of `settings/day.kl` and of `field_in`. A record literal must name every field, so each new field of a spec touches every place that builds one. The same happened with `inside` on `Setting` (the indent of the rows of a fold): 70 literals in the settings folder gained `inside = false`, which touches the pages of other agents too.
+
+    -- as it is
+    a Field is plain text; a password field is a custom component in the page
+    -- as it should be
+    the Field control has the password form as an option, and a record with a default for a new field
+
+## 530. The fake of NetworkManager has no address, gateway or DNS for the connected adapter, so those rows cannot be shown in a test without a new fake
+Kind: missing · Weight: low · Ticket: #423 · Issue: none
+
+`fakes/network.json` gives the Wi-Fi device `Ip4Config` "/", so `kachel/network.details` has no addresses, gateways or DNS. The page shows a row only for a value it has (address, gateway, dns), so the row is left out there. For the test of the rows I wrote `fakes/network-addr.json`: an `IP4Config` object with `AddressData`, `Gateway` and `NameserverData`. Its encoding was worked out by trying, as no guide gives the D-Bus types of these properties.
+
+    -- as it is
+    a fake with an address exists only by hand; the D-Bus types of the address properties are not in a guide
+    -- as it should be
+    the network fake has an adapter with an address, and the guide gives the types of the address properties
+
+## 531. A row of a settings page has no node id of its own, so a test clicks its control, and a row cannot be clicked by its name
+Kind: awkward · Weight: medium · Ticket: #423 · Issue: none
+
+`SettingRow` gets the id `settings-rows-N` (its place in the page), and the node ids of its parts are `{s.id}-name`, `{s.id}-note`, `{s.id}-switch`, `{s.id}-fold`, `{s.id}-choice`. The press of a `Press` control had no id; I gave it `{s.id}-{n}-press` with its place `n` among the controls of the row (`PressView` in `settings/controls.kl`), so a test can click the press of a found device; a setting with three presses (the dock pins) needs the place. A row with no control (a `Words` line) can only be found by its text.
+
+    -- as it is
+    a row is `settings-rows-N`; its controls have ids built from the setting, a press had none
+    -- as it should be
+    every control of a row has an id built from the setting, and the row has one too
+
+## 532. An open dropdown takes the pointer, so a key that opens one in a test hides the drag that comes after it
+Kind: bug · Weight: medium · Ticket: #423 · Issue: none
+
+`tests/bar-calm.sh` pressed Return on the focused row "position" after the picture of the page, which opened its dropdown; the pointer then went to the dropdown, the drag of "prompt" never started, and the picture showed no drag at all. The test had no check for the drop line, so the picture was taken without one. The test now presses nothing before the drag and checks `bar-drop-line` during it.
+
+    -- as it is
+    a key that opens a dropdown takes the pointer without a sign, and a drag under it is silent
+    -- as it should be
+    a test that drags checks its drop line (as it does now), and the guide of the surfaces says that an open list takes the pointer
+
+## 533. A name of a `let` or a `fn` in one folder of a page is shared by every file of that folder, so the same name in another page file is E0202
+Kind: awkward · Weight: low · Ticket: #423 · Issue: none
+
+`settings/` is one package: `start_editing` in `settings/network.kl` clashed with `start_editing` in `settings/day.kl` (E0202), and the call then used the other function (E0302, "expected 0 arguments"). The check says "first defined here", which points at the other file, so it is found. A page file of the settings needs names that no other page file uses.
+
+    -- as it is
+    all files of a folder share one namespace; a name used twice is reported, and a call then resolves to the other function
+    -- as it should be
+    the guide says that a folder's names are shared, and the message of a call to a clashing name says which one it used
+
+## 534. The page of the network shows the joined network's signal from the details, which exist only while the adapter is connected
+Kind: docs · Weight: low · Ticket: #423 · Issue: none
+
+The joined network's note reads "connected, 81 %" from `nm.details(adapter).signal`. The guide of the network says `signal` is "percent, Wi-Fi only" and that `details` is `Some` only while the adapter is `Connected`; it does not say whether `signal` is set for a network that is connected but without a reading. The page shows "connected" when the reading is missing.
+
+    -- as it is
+    the guide gives the signal of the details; whether it is missing while connected is not said
+    -- as it should be
+    the guide says when the signal is missing
+
+## 535. The Bluetooth page's connect that BlueZ does not answer keeps "connecting" forever, and the guide does not say how long BlueZ's call waits
+Kind: docs · Weight: low · Ticket: #423 · Issue: none
+
+With `fakes/bluetooth-hang.json` (the Connect of a device never answers) the row says "connecting" after 20 s of the fake clock, too. The Bluetooth guide says a call has a time limit (the dbus guide says `NoReply` when the limit passes). The row does not change to an error at that limit, and the guide does not say what the page shows when the answer never comes.
+
+    -- as it is
+    the row says "connecting" while the call is open; the time limit of the call gives NoReply; the page does not show it
+    -- as it should be
+    the guide says which time limit a connect has, and the row shows the refusal when it passes

@@ -48,9 +48,6 @@ pub state typed: string = ""
 --- The text of the password field of the hidden network's join (secret as well, and emptied when the join ends).
 pub state hidden_typed: string = ""
 
---- The name of the network whose forgetting the page asks about, "" for none.
-pub state forgetting: string = ""
-
 --- The steps of a shake, as parts of `theme.sizes.shake`: out, back, smaller, back, and rest.
 let shake_steps: [float] = [1.0, -1.0, 0.5, -0.5, 0.0]
 
@@ -323,7 +320,7 @@ pub type Saved = {id: string, auto: bool, managed: string}
 --- The saved Wi-Fi connections, read by `read_saved`; a connection not read yet is not in the list.
 pub state saved: [Saved] = []
 
---- The name of the saved network whose forgetting the page asks about, "" for none (see `forgetting`).
+--- The name of the hidden network that is joined, typed in the settings page ("" for none).
 pub state hidden_name: string = ""
 
 --- Whether the hidden network has a password (WPA) or is open.
@@ -388,7 +385,6 @@ pub fn forget_saved(name: string)
 end
 
 fn forgot(name: string, r: Result[(), nm.Problem])
-  forgetting = ""
   match r
     Ok(_) => read_saved()
     Err(p) => match failure_of(p)
@@ -451,14 +447,4 @@ end
 --- The hidden network's kind: a WPA password (true) or open (false).
 pub fn set_secure(on: bool)
   hidden_secure = on
-end
-
---- The page asks before a forget: the name of the saved network is shown with its two answers.
-pub fn ask_forget(name: string)
-  forgetting = name
-end
-
---- The page keeps the saved network: the question is closed.
-pub fn keep_forget()
-  forgetting = ""
 end

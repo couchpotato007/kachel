@@ -46,7 +46,6 @@ for d in compact normal roomy; do
     insp screenshot surface="$W" --out "$PICTURES/bar-640.png" >/dev/null
     insp window surface="$W" action=resize width=860 height=640 >/dev/null; settle
     insp screenshot surface="$W" --out "$PICTURES/bar-860.png" >/dev/null
-    insp key surface="$W" key=Return >/dev/null; settle
     read -r cx cy <<< "$(centre_of "$W" bar-prompt)"
     insp pointer surface="$W" x="$cx" y="$cy" action=move >/dev/null; insp wait >/dev/null
     insp pointer surface="$W" x="$cx" y="$cy" action=down >/dev/null; insp wait >/dev/null
@@ -54,6 +53,7 @@ for d in compact normal roomy; do
     for y in $(seq "${cy%.*}" 12 "${by%.*}") "${by%.*}"; do
       insp pointer surface="$W" x="$cx" y="$y" action=move >/dev/null; insp wait >/dev/null
     done
+    expect_node "in the middle of the drag the line shows over the row below the pointer" "$W" bar-drop-line
     insp screenshot surface="$W" --out "$PICTURES/bar-dragging.png" >/dev/null
     insp pointer surface="$W" x="$cx" y="${by%.*}" action=up >/dev/null; insp wait >/dev/null
   fi

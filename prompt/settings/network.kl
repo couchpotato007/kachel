@@ -1,341 +1,309 @@
---- The network page of the settings: the saved Wi-Fi networks with "connect by itself" and forget (asked first; a system
---- connection is read-only with its reason), the details of the connected Wi-Fi adapter, and the join of a hidden network.
---- The state is in the package `network`; this page only shows it and calls its functions. The keys go over its controls in
---- the order they are drawn (`network_key`): Up and Down move the cursor, Enter presses the control that has it, and the name
---- and the password of a hidden network are typed in the field that has the cursor.
+--- The network page of the settings: the Wi-Fi switch and a wired line, then the saved Wi-Fi networks (the joined one first, with its
+--- details in its fold), "connects by itself" as a switch, forget (asked first), and the join of a hidden network at the end. The
+--- rows are data: the controls act through the `network` package, which the panel and the bar share. One fold is open at a time.
 
+import "flight"
 import "kachel/network" as nm
 import "network" as wifi
-import "parts"
 import "std/array"
-import "std/math"
 import "std/option"
 import "std/str"
-import "theme"
 
---- The page: it has no rows of its own; its content is `Content` below the settings.
+--- The fold that is open: the connection's id of a saved network, "hidden" for the hidden network, "" for none.
+pub state opened_fold: string = ""
+
+--- The field of the hidden network that has the keys: "name", "password", or "" for none.
+pub state editing_field: string = ""
+
+--- The page: the Wi-Fi rows, the saved networks and the hidden network. Nothing lies below the rows.
 pub derived network_page: Page = {
   name = "network",
   title = "network",
   own_rows = false,
-  sections = [],
-  below = fn() Box { margin_left = parts.label_inset(), NetworkBody {} } end,
+  sections = net_sections(),
+  below = fn() Column {} end,
 }
 
---- A control that the keys reach: its `tag` (its kind, and the name of the network for a saved one), its `kind`, the name of
---- the network and the id of its saved connection.
-type NetItem = {tag: string, kind: string, name: string, id: string}
-
---- The control that has the keys, by its tag. A tag that is no control of the page means the first control.
-pub state net_cursor: string = ""
-
-fn item(kind: string, name: string, id: string): NetItem
-  { tag = if name == "" then kind else "{kind}:{name}" end, kind = kind, name = name, id = id }
+fn net_sections(): [Section]
+  if len(nm.adapters()) == 0 then
+    [{title = "", settings = array.concat([no_network()], flight_rows())}]
+  else
+    array.concat([{title = "", settings = status_rows()}], networks_section())
+  end
 end
 
---- The controls of one saved network: "connect by itself", and forget, or its two answers while it is asked about. A managed
---- connection (the system keeps it) has none.
-fn saved_items(c: nm.Connection): [NetItem]
-  match wifi.saved_of(c.id)
-    Some(s) => if s.managed != "" then [] else
-      if wifi.forgetting == c.name then
-        [item("auto", c.name, s.id), item("yes", c.name, s.id), item("keep", c.name, s.id)]
-      else
-        [item("auto", c.name, s.id), item("forget", c.name, s.id)]
-      end
-    end
+--- Without NetworkManager or an adapter, one line says so.
+fn no_network(): Setting
+  {
+    id = "network.none", label = "network", words = "adapter wi-fi missing none", note = "", inside = false, changed = false,
+    controls = [Words("no network")], reset = fn() end, press = fn() end,
+  }
+end
+
+--- The Wi-Fi switch, and the wired line while a cable is connected.
+fn status_rows(): [Setting]
+  array.concat(
+    if wifi.has_wifi then [wifi_row()] else [] end,
+    array.concat(flight_rows(), wired_rows()),
+  )
+end
+
+--- Flight mode, as the tile of the control center has it: it is there when there is a radio to switch, and shows the same state.
+fn flight_rows(): [Setting]
+  if flight.radios_here() then
+    [{
+      id = "network.flight", label = "flight mode", words = "airplane plane offline radios", note = "", inside = false, changed = false,
+      controls = [Switch({on = flight.flight_on(), set = fn(b: bool) set_flight(b) end})],
+      reset = fn() end, press = fn() end,
+    }]
+  else
+    []
+  end
+end
+
+--- Turns flight mode to `on`: the package turns it, as its tile does, and a press while it is not on the other side is none.
+fn set_flight(on: bool)
+  if on != flight.flight_on() then flight.flight_press() end
+end
+
+fn wired_rows(): [Setting]
+  match wifi.wired
+    Some(_) => [wired_row()]
     None => []
   end
 end
 
---- The controls of the hidden network's join: the kind, the name, then the password, or the join for an open network.
-fn hidden_items(): [NetItem]
-  let head = [item("wpa", "", ""), item("open", "", ""), item("name", "", "")]
-  if wifi.hidden_secure then array.concat(head, [item("password", "", "")])
-  else array.concat(head, [item("join", "", "")]) end
+fn wifi_row(): Setting
+  {
+    id = "network.wifi", label = "wi-fi", words = "wifi radio on off network", note = wifi_note(), inside = false, changed = false,
+    controls = [Switch({on = wifi.radio_on, set = fn(b: bool) set_wifi(b) end})],
+    reset = fn() end, press = fn() end,
+  }
 end
 
---- Every control of the page, in the order they are drawn.
-fn net_items(): [NetItem]
-  array.concat(array.fold(wifi.saved_now, [], fn(acc, c) array.concat(acc, saved_items(c)) end), hidden_items())
-end
-
---- The tag of the control that has the keys: the cursor's, when that is a control of the page, else the first one's.
-fn focused_tag(): string
-  let items = net_items()
-  match array.index_of(array.map(items, fn(i) i.tag end), net_cursor)
-    Some(_) => net_cursor
-    None => match array.first(items)
-      Some(i) => i.tag
-      None => ""
-    end
+--- The note of the switch: a failure of the last press, or that a hardware switch holds the radio.
+fn wifi_note(): string
+  match wifi.noted("wifi")
+    Some(t) => t
+    None => if nm.wifi_blocked() then "blocked by a switch" else "" end
   end
 end
 
---- Whether the control with this tag has the keys: the page has them, and the cursor is on the control.
-fn net_at(tag: string): bool
-  pane == Content and focused_tag() == tag
+fn set_wifi(on: bool)
+  if on != wifi.radio_on then wifi.toggle_wifi() end
 end
 
---- Gives the keys to the control with this tag, for a click on a field that does not have them.
-fn net_take(tag: string)
-  pane = Content
-  net_cursor = tag
+fn wired_row(): Setting
+  {
+    id = "network.wired", label = "wired", words = "cable ethernet lan", note = "", inside = false, changed = false,
+    controls = [Words("connected")], reset = fn() end, press = fn() end,
+  }
 end
 
---- Moves the cursor by `by` controls, and stops at the first and the last.
-fn net_step(by: int): bool
-  let items = net_items()
-  match array.index_of(array.map(items, fn(i) i.tag end), focused_tag())
-    Some(i) => do
-      net_cursor = items[math.clamp(i + by, 0, len(items) - 1)].tag
-      true
-    end
-    None => false
-  end
+--- The saved networks and the hidden network. The rows below the switch are left out while the radio is off.
+fn networks_section(): [Section]
+  if not wifi.has_wifi or not wifi.radio_on then []
+  else [{title = "networks", settings = array.concat(saved_rows(), hidden_rows_of())}] end
 end
 
---- Presses the control that has the keys. The name and the password are fields: Enter goes on to the next control.
-fn net_press(i: NetItem): bool
-  match i.kind
-    "auto" => match wifi.saved_of(i.id)
-      Some(s) => do
-        wifi.set_auto(s.id, not s.auto)
-        true
-      end
-      None => false
-    end
-    "forget" => do
-      wifi.ask_forget(i.name)
-      net_cursor = item("keep", i.name, i.id).tag
-      true
-    end
-    "yes" => do
-      wifi.forget_saved(i.name)
-      true
-    end
-    "keep" => do
-      wifi.keep_forget()
-      true
-    end
-    "wpa" => do
-      wifi.set_secure(true)
-      true
-    end
-    "open" => do
-      wifi.set_secure(false)
-      true
-    end
-    "join" => do
-      wifi.join_hidden_now("")
-      true
-    end
-    _ => net_step(1)
-  end
-end
-
---- The keys of the network page; it answers whether it took the key. Tab and Escape are the window's: they go back to the pages.
-pub fn network_key(name: string, text: string): bool
-  if name == "Tab" or name == "ISO_Left_Tab" or name == "Escape" then
-    false
+--- The saved networks, the joined one first, then the others in their order. No saved network: one line.
+fn saved_rows(): [Setting]
+  let all = array.concat(
+    array.filter(wifi.saved_now, fn(c) c.active end),
+    array.filter(wifi.saved_now, fn(c) not c.active end),
+  )
+  if len(all) == 0 then
+    [{
+      id = "network.none-saved", label = "no saved networks", words = "saved none empty", note = "", inside = false, changed = false,
+      controls = [], reset = fn() end, press = fn() end,
+    }]
   else
-    let items = net_items()
-    if len(items) == 0 then
-      false
+    array.fold(array.enumerate(all), [], fn(acc, p) array.concat(acc, saved_row(p)) end)
+  end
+end
+
+--- One saved network: its row and, while its fold is open, forget and (for the joined one) its details.
+fn saved_row(p: (int, nm.Connection)): [Setting]
+  let (i, c) = p
+  match wifi.saved_of(c.id)
+    Some(s) => saved_known(i, c, s)
+    None => [{
+      id = "network.saved-{i}", label = c.name, words = "reading", note = "reading", inside = false, changed = false,
+      controls = [], reset = fn() end, press = fn() end,
+    }]
+  end
+end
+
+--- A saved network whose settings are read. The system keeps a connection that it manages: its row says why, with no switch.
+fn saved_known(i: int, c: nm.Connection, s: wifi.Saved): [Setting]
+  if s.managed != "" then
+    [{
+      id = "network.saved-{i}", label = c.name, words = "kept by the system", note = s.managed, inside = false, changed = false,
+      controls = [], reset = fn() end, press = fn() end,
+    }]
+  else
+    let is_open = opened_fold == c.id
+    let row = {
+      id = "network.saved-{i}", label = c.name, words = "connects by itself automatic start forget remove details",
+      note = if c.active then connected_note() else "" end, inside = false, changed = false,
+      controls = [
+        Fold({open = is_open, toggle = fn() toggle_fold(c.id) end}),
+        Letters({keys = [{letter = "o", words = "open or shut forget and details", run = fn() toggle_fold(c.id) end}]}),
+      ],
+      reset = fn() end, press = fn() end,
+    }
+    let auto = {
+      id = "network.saved-{i}-auto", label = "connects by itself", words = "automatic start", note = "", inside = true, changed = false,
+      controls = [Switch({on = s.auto, set = fn(b: bool) wifi.set_auto(s.id, b) end})],
+      reset = fn() end, press = fn() end,
+    }
+    if is_open then
+      array.concat([row, auto, forget_row(i, c)], if c.active then details_rows(i) else [] end)
     else
-      match parts.cmd_of(name, text)
-        parts.Prev => net_step(-1)
-        parts.Next => net_step(1)
-        parts.First => do
-          net_cursor = items[0].tag
-          true
-        end
-        parts.Last => do
-          net_cursor = items[len(items) - 1].tag
-          true
-        end
-        parts.Choose => match array.find(items, fn(i) i.tag == focused_tag() end)
-          Some(i) => net_press(i)
-          None => false
-        end
-        _ => false
-      end
+      [row]
     end
   end
 end
 
---- The saved Wi-Fi networks, the details of the connected adapter and the hidden network's join, one under the other.
-component NetworkBody()
-  Column {
-    gap = theme.sizes.frame_gap,
-    align = Stretch,
-    Text { text = "saved networks", color = theme.colors.dim, size = theme.sizes.note_size },
-    if len(wifi.saved_now) == 0 then
-      Text { id = "network-saved-none", text = "no saved networks", color = theme.colors.dim }
-    else
-      Column {
-        gap = theme.sizes.key_inner,
-        for (i, c) in array.enumerate(wifi.saved_now) key c.id do
-          Saved { i = i, c = c },
-        end,
-      }
-    end,
-    match wifi.noted("saved")
-      Some(t) => Text { id = "network-saved-note", text = t, color = theme.colors.accent }
-      None => Column {}
-    end,
-    Details {},
-    Hidden {},
-  }
-end
-
---- One saved network: its name and its state on the first line, its actions on the line below (they wrap there, so a narrow
---- window keeps them inside the page): the state is "connected" or "saved", the actions are "connect by itself" and forget
---- (asked first), or what the system keeps.
-component Saved({i, c})
-  Column {
-    gap = theme.sizes.button_gap, align = Stretch,
-    Row {
-      id = "known-{i}", gap = theme.sizes.button_gap, align = Center,
-      Text { text = c.name, grow = 1, shrink = 1, min_width = 0px },
-      Box {
-        id = "known-{i}-state", width = theme.sizes.settings_note,
-        Text { text = if c.active then "connected" else "saved" end, color = theme.colors.dim, size = theme.sizes.note_size },
-      },
-    },
-    Box {
-      id = "known-{i}-actions", width = theme.sizes.settings_action,
-      match wifi.saved_of(c.id)
-        Some(s) => if s.managed != "" then
-          Text { id = "known-{i}-managed", text = s.managed, color = theme.colors.dim, size = theme.sizes.note_size, max_width = theme.sizes.settings_sample }
-        else
-          Row {
-            gap = theme.sizes.button_gap, wrap = true,
-            parts.Button {
-              id = "known-{i}-auto", text = if s.auto then "connect by itself: on" else "connect by itself: off" end,
-              current = net_at("auto:{c.name}"), on_click = fn() wifi.set_auto(s.id, not s.auto) end,
-            },
-            if wifi.forgetting == c.name then
-              Row {
-                gap = theme.sizes.button_gap,
-                Text { text = "forget {c.name}?" },
-                parts.Button { id = "known-{i}-forget-yes", text = "forget", accent = true, current = net_at("yes:{c.name}"), on_click = fn() wifi.forget_saved(c.name) end },
-                parts.Button { id = "known-{i}-forget-no", text = "keep", current = net_at("keep:{c.name}"), on_click = fn() wifi.keep_forget() end },
-              }
-            else
-              parts.Button { id = "known-{i}-forget", text = "forget", current = net_at("forget:{c.name}"), on_click = fn() wifi.ask_forget(c.name) end }
-            end,
-          }
-        end
-        None => Text { text = "reading", color = theme.colors.dim, size = theme.sizes.note_size }
-      end,
-    },
-  }
-end
-
---- The details of the connected Wi-Fi adapter: a line for each value it has, its dim label and its value in columns. A value
---- that is missing has no line.
-component Details()
+--- The words behind the joined network's row: connected, with its signal in per cent when the adapter tells it.
+fn connected_note(): string
   match nm.details(wifi.wifi_id)
-    Some(d) => Column {
-      gap = theme.sizes.key_inner,
-      Pair { id = "network-address", label = "address", value = addresses_of(d) },
-      if len(d.gateways) > 0 then Pair { id = "network-gateway", label = "gateway", value = str.join(d.gateways, ", ") } end,
-      if len(d.dns) > 0 then Pair { id = "network-dns", label = "dns", value = str.join(d.dns, ", ") } end,
-      match d.speed
-        Some(s) => Pair { id = "network-speed", label = "speed", value = "{s} Mbit/s" }
-        None => Column {}
-      end,
-      match d.band
-        Some(b) => Pair { id = "network-band", label = "band", value = b }
-        None => Column {}
-      end,
-    }
-    None => Column {}
+    Some(d) => match d.signal
+      Some(p) => "connected, {p} %"
+      None => "connected"
+    end
+    None => "connected"
   end
 end
 
---- One detail: its dim label in a column of its own, and its value beside it, so that the values of the details line up.
-component Pair({id, label, value})
-  Row {
-    id = id, gap = theme.sizes.button_gap, align = Start,
-    Box {
-      id = "{id}-label", width = theme.sizes.settings_note,
-      Text { text = label, color = theme.colors.dim, size = theme.sizes.note_size },
-    },
-    Text { id = "{id}-value", text = value, max_width = theme.sizes.settings_text },
+--- Forget, asked first: its first press shows "really?", the second forgets the name. The question is taken back by itself.
+fn forget_row(i: int, c: nm.Connection): Setting
+  {
+    id = "network.forget-row-{i}", label = "", words = "forget remove delete", note = "", inside = true, changed = false,
+    controls = [Ask({id = "network.forget-{i}", words = "forget", sure = "really?", run = fn() wifi.forget_saved(c.name) end})],
+    reset = fn() end, press = fn() end,
   }
 end
 
---- The value of the address: its addresses, or none.
-fn addresses_of(d: nm.Details): string
-  if len(d.addresses) == 0 then "none" else str.join(d.addresses, ", ") end
+--- The details of the joined network, one row for each value it has; a missing value has no row.
+fn details_rows(i: int): [Setting]
+  match nm.details(wifi.wifi_id)
+    Some(d) => array.map(
+      array.filter(detail_pairs(d), fn(p) p.value != "" end),
+      fn(p) detail_row(i, p.label, p.value) end,
+    )
+    None => []
+  end
 end
 
---- A field that does not have the keys: it looks like one, and a click on it gives it the keys (`tag` names its control).
-component RestingField({id, tag, sign, shown, placeholder})
-  Row {
-    width = theme.sizes.dialog_text, align = Center, gap = theme.sizes.key_inner,
-    Text { text = sign, color = theme.colors.accent, weight = theme.title_weight, shrink = 0 },
-    Box {
-      id = id, grow = 1, shrink = 1, min_width = 0px, padding_x = theme.sizes.field_pad, padding_y = theme.sizes.field_pad_y,
-      radius = theme.sizes.field_radius, paint = [Fill(theme.colors.raised)] ~ theme.motions.colour,
-      on_click = fn() net_take(tag) end,
-      Text {
-        text = if shown == "" then placeholder else shown end, min_width = 0px, shrink = 1,
-        color = if shown == "" then theme.colors.dim else theme.colors.text end,
-      },
-    },
+fn detail_pairs(d: nm.Details): [{label: string, value: string}]
+  [
+    {label = "address", value = str.join(d.addresses, ", ")},
+    {label = "gateway", value = str.join(d.gateways, ", ")},
+    {label = "dns", value = str.join(d.dns, ", ")},
+    {label = "speed", value = speed_words(d)},
+    {label = "band", value = option.unwrap_or(d.band, "")},
+  ]
+end
+
+fn speed_words(d: nm.Details): string
+  match d.speed
+    Some(s) => "{s} Mbit/s"
+    None => ""
+  end
+end
+
+fn detail_row(i: int, label: string, value: string): Setting
+  {
+    id = "network.saved-{i}-{label}", label = label, words = "address gateway dns speed band", note = "", inside = true, changed = false,
+    controls = [Words(value)], reset = fn() end, press = fn() end,
   }
 end
 
---- The name of a hidden network: a field with the focus while the cursor is on it, since it takes the keys then.
-component HiddenName()
-  if net_at("name") then
-    parts.Field {
-      id = "hidden-name", width = theme.sizes.dialog_text, text = wifi.hidden_name, placeholder = "name", prompt = "",
-      autofocus = true, on_change = fn(t) wifi.name_typed(t) end,
-    }
+--- Opens the fold of the row `row_id`, or shuts it when it is open: one fold is open at a time.
+fn toggle_fold(row_id: string)
+  opened_fold = if opened_fold == row_id then "" else row_id end
+end
+
+--- The hidden network's row: its fold, and under it, when open, its name, its kind, the password and the join.
+fn hidden_rows_of(): [Setting]
+  let is_open = opened_fold == "hidden"
+  let head = {
+    id = "network.hidden", label = "hidden network", words = "join add unknown ssid", note = "", inside = false, changed = false,
+    controls = [Fold({open = is_open, toggle = fn() toggle_fold("hidden") end})],
+    reset = fn() end, press = fn() end,
+  }
+  if is_open then array.concat([head], hidden_rows()) else [head] end
+end
+
+fn hidden_rows(): [Setting]
+  array.concat(array.concat([name_row(), secured_row()], password_rows()), [join_row()])
+end
+
+fn name_row(): Setting
+  {
+    id = "network.hidden-name", label = "name", words = "ssid network name", note = "", inside = true, changed = false,
+    controls = [Field(name_field())], reset = fn() end, press = fn() begin_edit("name") end,
+  }
+end
+
+fn begin_edit(field: string)
+  editing_field = field
+end
+
+fn name_field(): FieldSpec
+  {
+    id = "hidden-name", text = wifi.hidden_name, placeholder = "name", editing = editing_field == "name", secret = false,
+    hits = [], hits_open = false, change = fn(t: string) wifi.name_typed(t) end,
+    submit = fn(t: string) stop_editing() end,
+    pick = fn(i: int) end, close = fn() end, start = fn() begin_edit("name") end,
+  }
+end
+
+fn stop_editing()
+  editing_field = ""
+end
+
+fn secured_row(): Setting
+  {
+    id = "network.hidden-secured", label = "secured", words = "wpa password security", note = "", inside = true, changed = false,
+    controls = [Switch({on = wifi.hidden_secure, set = fn(b: bool) wifi.set_secure(b) end})],
+    reset = fn() end, press = fn() end,
+  }
+end
+
+--- The password row, only for a secured network: dots at rest, the text while it has the keys.
+fn password_rows(): [Setting]
+  if wifi.hidden_secure then
+    [{
+      id = "network.hidden-password", label = "password", words = "wpa secret key", note = "", inside = true, changed = false,
+      controls = [Field(password_field())], reset = fn() end, press = fn() begin_edit("password") end,
+    }]
   else
-    RestingField { id = "hidden-name", tag = "name", sign = "", shown = wifi.hidden_name, placeholder = "name" }
+    []
   end
 end
 
---- The password of a hidden network, the same way as its name; at rest it shows dots, always the same number.
-component HiddenPassword()
-  if net_at("password") then
-    parts.Field {
-      id = "hidden-password", width = theme.sizes.dialog_text, text = wifi.hidden_typed, placeholder = "password", prompt = "❯",
-      secret = true, autofocus = true, on_change = fn(t) wifi.hidden_typed_changed(t) end,
-      on_submit = fn(t) wifi.join_hidden_now(t) end,
-    }
-  else
-    RestingField {
-      id = "hidden-password", tag = "password", sign = "❯", placeholder = "password",
-      shown = if wifi.hidden_typed == "" then "" else "••••••••" end,
-    }
-  end
+--- Return in the password joins the hidden network with the typed password: the field stops having the keys.
+fn password_submitted(t: string)
+  stop_editing()
+  wifi.join_hidden_now(t)
 end
 
---- The join of a hidden network: its name, the kind (WPA or open), the password (Return joins) or the join button for an open one.
-component Hidden()
-  Column {
-    gap = theme.sizes.key_inner,
-    Text { text = "join a hidden network", color = theme.colors.dim, size = theme.sizes.note_size },
-    HiddenName {},
-    Row {
-      gap = theme.sizes.button_gap,
-      parts.Button { id = "hidden-wpa", text = "wpa", accent = wifi.hidden_secure, current = net_at("wpa"), on_click = fn() wifi.set_secure(true) end },
-      parts.Button { id = "hidden-open", text = "open", accent = not wifi.hidden_secure, current = net_at("open"), on_click = fn() wifi.set_secure(false) end },
-    },
-    if wifi.hidden_secure then
-      HiddenPassword {}
-    else
-      parts.Button { id = "hidden-join", text = "join", accent = true, current = net_at("join"), on_click = fn() wifi.join_hidden_now("") end }
-    end,
-    match wifi.noted("hidden")
-      Some(t) => Text { id = "hidden-note", text = t, color = theme.colors.accent }
-      None => Column {}
-    end,
+fn password_field(): FieldSpec
+  {
+    id = "hidden-password", text = wifi.hidden_typed, placeholder = "password", editing = editing_field == "password", secret = true,
+    hits = [], hits_open = false, change = fn(t: string) wifi.hidden_typed_changed(t) end,
+    submit = fn(t: string) password_submitted(t) end,
+    pick = fn(i: int) end, close = fn() end, start = fn() begin_edit("password") end,
+  }
+end
+
+--- The join: an open network is joined with no password, a secured one with the typed password. A refusal is the note of the row.
+fn join_row(): Setting
+  {
+    id = "network.hidden-join", label = "", words = "join connect add", note = option.unwrap_or(wifi.noted("hidden"), ""), inside = true, changed = false,
+    controls = [Press({words = "join", run = fn() wifi.join_hidden_now(wifi.hidden_typed) end})],
+    reset = fn() end, press = fn() end,
   }
 end

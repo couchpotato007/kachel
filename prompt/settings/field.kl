@@ -10,7 +10,7 @@ component FieldView({f})
       id = "{f.id}-hits", entries = array.map(f.hits, fn(h) {name = h.name, note = h.note} end), chosen = -1,
       open = f.hits_open and len(f.hits) > 0, width = theme.sizes.field_width,
       trigger = parts.Field {
-        id = f.id, text = f.text, placeholder = f.placeholder, autofocus = true,
+        id = f.id, text = f.text, placeholder = f.placeholder, autofocus = true, secret = f.secret,
         on_change = fn(t) f.change(t) end, on_submit = fn(t) f.submit(t) end,
         width = theme.sizes.field_width,
       },
@@ -18,7 +18,7 @@ component FieldView({f})
     }
   else
     Text {
-      id = "{f.id}-value", text = if f.text == "" then f.placeholder else f.text end,
+      id = "{f.id}-value", text = if f.text == "" then f.placeholder else if f.secret then "••••••••" else f.text end end,
       color = if f.text == "" then theme.colors.dim else theme.colors.text end, on_click = fn() f.start() end,
     }
   end
