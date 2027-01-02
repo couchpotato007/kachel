@@ -148,9 +148,9 @@ pub component Stage({output, width, height, centre})
           h = shape_on(output, float(width), centre).h ~ height_motion(change),
           radius = float(theme.sizes.frame_radius),
           join = if theme.floating then 0.0 else float(theme.sizes.seam_join) end,
-          line = theme.colors.line,
-          ground = theme.colors.ground,
-          shadow = theme.colors.shadow,
+          line = theme.colors.line ~ theme.motions.colour,
+          ground = theme.colors.ground ~ theme.motions.colour,
+          shadow = theme.colors.shadow ~ theme.motions.colour,
         })],
       },
       Box {

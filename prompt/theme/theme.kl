@@ -42,6 +42,7 @@ pub type Sizes = {
   settings_width: Length, settings_height: Length, settings_min_width: Length, settings_min_height: Length,
   settings_side: Length, settings_list: Length, settings_text: Length, settings_sample: Length,
   settings_gutter: Length, dialog_text: Length,
+  swatch: Length, swatch_target: Length, swatch_radius: Length, settings_pane: Length, settings_note: Length,
 }
 
 --- How things move: a spring for the cursor, the marks and the knob, a curve for the colors, and the panels and the
@@ -102,12 +103,13 @@ pub let default_look: Look = {
     settings_width = 720px, settings_height = 480px, settings_min_width = 560px, settings_min_height = 340px,
     settings_side = 170px, settings_list = 314px, settings_text = 520px, settings_sample = 200px,
     settings_gutter = 12px, dialog_text = 300px,
+    swatch = 8px, swatch_target = 14px, swatch_radius = 4px, settings_pane = 480px, settings_note = 100px,
   },
   motions = {
     cursor = Spring({duration = 420ms, bounce = 0.25}),
     mark = Spring({duration = 380ms, bounce = 0.45}),
     knob = Spring({duration = 360ms, bounce = 0.3}),
-    colour = Ease(230ms),
+    colour = Ease(400ms),
     panel_height = Spring({duration = 480ms, bounce = 0.3}),
     panel_side = Spring({duration = 420ms, bounce = 0.25}),
     panel_close = Ease(220ms),
@@ -203,7 +205,7 @@ pub derived title_weight = look.title_weight
 pub derived floating = look.floating
 
 --- The contrast of two colors, from 1 to 21 (WCAG 2): text needs 4.5.
-fn contrast(a: Color, b: Color): float
+pub fn contrast(a: Color, b: Color): float
   let (x, y) = (luminance(a), luminance(b))
   (max(x, y) + 0.05) / (min(x, y) + 0.05)
 end

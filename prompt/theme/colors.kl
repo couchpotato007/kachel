@@ -1,0 +1,135 @@
+--- The colors of the shell from a palette: one function, `colors_of`, makes every color of `Colors` from the ground, the text,
+--- the accent and the tints. A theme without tints has its raised surface, line, dim text and idle mark as steps from the
+--- ground towards the text. Where the text, the dim text, the accent or the line cannot be read on the ground, the function
+--- moves it away from the ground until it can, so a table entry never needs to be checked by hand: the tests below hold every
+--- theme of the table to the contrast of the shell.
+
+import "std/color"
+import "std/math"
+
+--- How far each color is from the ground towards the text, in OKLab (0 is the ground, 1 the text). The shares are those that
+--- the soft look has: a theme without tints takes them.
+let raised_share = 0.106
+let line_share = 0.472
+let dim_share = 0.622
+let idle_share = 0.303
+
+--- The shadow of every frame: black, 26 % opaque.
+let shadow = #00000042
+
+--- The contrast that a text needs on the ground and on the raised surface (WCAG 2: 4.5), that the dim text and the accent
+--- need on the ground (3 and 4.5), and that the line needs on the ground (1.5, a line that shows but does not shout).
+let text_contrast = 4.5
+let dim_contrast = 3.0
+let accent_contrast = 4.5
+let line_contrast = 1.5
+
+--- The colors of the shell for a ground, a text, an accent and the tints of the theme (`None` derives them). The text, the dim
+--- text, the accent and the line are moved away from the ground (towards white on a dark ground, towards black on a light one)
+--- where they fall short of their contrast. Tints that are given are used as they are.
+pub fn colors_of(ground: Color, text: Color, accent: Color, tints: Option[Tints]): Colors
+  let pole = if contrast(ground, #ffffff) > contrast(ground, #000000) then #ffffff else #000000 end
+  let text_now = toward(text, pole, fn(c) contrast(c, ground) >= text_contrast
+      and contrast(c, raised_of(ground, c, tints)) >= text_contrast end)
+  let given = match tints
+    Some(t) => t
+    None => derive_tints(ground, text_now, pole)
+  end
+  {
+    ground = ground, raised = given.raised, line = given.line, text = text_now, dim = given.dim,
+    accent = toward(accent, pole, fn(c) contrast(c, ground) >= accent_contrast end),
+    idle = given.idle, shadow = shadow,
+  }
+end
+
+--- The raised surface of a text `c` on a ground: the given one, else the step from the ground towards the text.
+fn raised_of(ground: Color, c: Color, tints: Option[Tints]): Color
+  match tints
+    Some(t) => t.raised
+    None => mix_at(ground, c, raised_share)
+  end
+end
+
+--- The tints of a theme that has none: steps from the ground towards the text, the dim text and the line moved away from the
+--- ground where they are too close to it.
+fn derive_tints(ground: Color, text: Color, pole: Color): Tints
+  {
+    raised = mix_at(ground, text, raised_share),
+    line = toward(mix_at(ground, text, line_share), pole, fn(c) contrast(c, ground) >= line_contrast end),
+    dim = toward(mix_at(ground, text, dim_share), pole, fn(c) contrast(c, ground) >= dim_contrast end),
+    idle = mix_at(ground, text, idle_share),
+  }
+end
+
+--- The color `share` of the way from the ground to the text.
+fn mix_at(ground: Color, text: Color, share: float): Color
+  color.mix(ground, text, share)
+end
+
+--- The color `c` itself where `ok` holds for it, else the first of its steps towards `pole` (in 50 steps) where it holds, and
+--- the pole when none does.
+fn toward(c: Color, pole: Color, ok: fn(Color) -> bool): Color
+  first_step(c, pole, ok, 0)
+end
+
+fn first_step(c: Color, pole: Color, ok: fn(Color) -> bool, i: int): Color
+  if ok(c) then
+    c
+  else if i >= 50 then
+    pole
+  else
+    first_step(color.mix(c, pole, float(i + 1) / 50.0), pole, ok, i + 1)
+  end
+  end
+end
+
+--- The colors of a table record: its ground and text, the slot of its accent, and its tints.
+pub fn colors_of_theme(t: Theme): Colors
+  let p = t.palette
+  colors_of(p.background, p.foreground, slots(p)[t.accent], t.tints)
+end
+
+test "every theme in both modes reads: text, dim text, accent and line on the ground"
+  for t in themes do
+    let c = colors_of_theme(t)
+    assert(contrast(c.text, c.ground) >= text_contrast)
+    assert(contrast(c.text, c.raised) >= text_contrast)
+    assert(contrast(c.dim, c.ground) >= dim_contrast)
+    assert(contrast(c.accent, c.ground) >= accent_contrast)
+    assert(contrast(c.ground, c.accent) >= accent_contrast)
+    assert(contrast(c.line, c.ground) >= line_contrast)
+  end
+end
+
+test "a palette that reads badly is corrected"
+  let bad = colors_of(#202020, #262626, #303030, None)
+  assert(contrast(bad.text, bad.ground) >= text_contrast)
+  assert(contrast(bad.accent, bad.ground) >= accent_contrast)
+  let light = colors_of(#f0f0f0, #f8f8f8, #f0f0f0, None)
+  assert(contrast(light.text, light.ground) >= text_contrast)
+  assert(contrast(light.accent, light.ground) >= accent_contrast)
+end
+
+test "the soft look of the table is the look the shell had: every color of it"
+  let soft = themes[0]
+  assert(colors_of_theme(soft) == default_look.colors)
+end
+
+test "a theme without tints derives them: the raised surface is a step from the ground"
+  let c = colors_of(#221f26, #ece3dc, #f2b394, None)
+  assert(c.ground == #221f26)
+  assert(c.text == #ece3dc)
+  assert(c.accent == #f2b394)
+  assert(near(c.raised, #332e39, 3))
+  assert(near(c.line, #7d6f7c, 6))
+  assert(near(c.dim, #9a8d97, 6))
+  assert(near(c.idle, #57505c, 5))
+end
+
+--- Whether two colors differ by at most `n` in each channel of 8 bits.
+fn near(a: Color, b: Color, n: int): bool
+  let (x, y) = (vec4(a), vec4(b))
+  math.abs(int(math.round(x.x * 255.0)) - int(math.round(y.x * 255.0))) <= n
+    and math.abs(int(math.round(x.y * 255.0)) - int(math.round(y.y * 255.0))) <= n
+    and math.abs(int(math.round(x.z * 255.0)) - int(math.round(y.z * 255.0))) <= n
+end

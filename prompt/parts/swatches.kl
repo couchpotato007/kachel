@@ -1,0 +1,37 @@
+--- A row of small colour dots, one for each color of `colors`: a theme shows its colors this way, in a row of a list. Each dot
+--- has a target of 14 px, so that it can be clicked though it is smaller; a click calls `on_pick(j)` with the index of the dot.
+--- The dot `chosen` has a ring in the text color, and a dot in the color of the ground has a ring in `line`, so that it shows.
+--- `id` names the row for `find`.
+
+import "theme"
+
+pub component Swatches({id = "", colors, chosen = -1, on_pick = fn(j) end})
+  Row {
+    id = id,
+    align = Center,
+    for i in range(0, len(colors)) key i do
+      Box {
+        width = theme.sizes.swatch_target,
+        height = theme.sizes.swatch_target,
+        justify = Center,
+        align = Center,
+        on_click = fn() on_pick(i) end,
+        Dot {
+          color = colors[i],
+          ring = i == chosen or colors[i] == theme.colors.ground,
+          ring_color = if i == chosen then theme.colors.text else theme.colors.line end,
+        },
+      },
+    end,
+  }
+end
+
+--- One dot, with its ring when it has one.
+component Dot({color, ring = false, ring_color = theme.colors.line})
+  Box {
+    width = theme.sizes.swatch,
+    height = theme.sizes.swatch,
+    radius = theme.sizes.swatch_radius,
+    paint = if ring then [Fill(color), Border(theme.sizes.frame_line, ring_color)] else [Fill(color)] end ~ theme.motions.colour,
+  }
+end
