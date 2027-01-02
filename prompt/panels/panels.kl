@@ -46,7 +46,7 @@ end
 
 --- How far a line starts from its place: below it at the top of the bar, above it at the bottom, so that it rises toward the bar.
 fn rise_of(): Length
-  if theme.bar_bottom then px(-float(theme.sizes.rise_from)) else theme.sizes.rise_from end
+  if theme.bar_bottom then px(-float(theme.line_rise)) else theme.line_rise end
 end
 
 --- The panel that is open now, if one is.

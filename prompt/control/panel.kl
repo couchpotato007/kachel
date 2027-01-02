@@ -23,7 +23,7 @@ pub derived cursor: int = math.clamp(focus, 0, max(item_count - 1, 0))
 --- A section that rises after the sections above it, `n` steps after `wait` (see `theme.rise`).
 component Rising({n, wait, body})
   Box {
-    starting = { opacity = 0.0 ~ theme.rise(n, wait), translate_y = theme.sizes.rise_from ~ theme.rise(n, wait) },
+    starting = { opacity = 0.0 ~ theme.rise(n, wait), translate_y = theme.line_rise ~ theme.rise(n, wait) },
     body,
   }
 end

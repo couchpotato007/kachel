@@ -28,8 +28,8 @@ pub component Floating({id, title, spot = Centre, keyboard = OnDemand, on_dismis
     padding = theme.sizes.float_edge,
     starting = {
       opacity = 0.0 ~ theme.motions.float_fade,
-      scale = theme.float_scale ~ theme.motions.float_in,
-      translate_y = (if theme.bar_bottom then theme.sizes.float_from else -theme.sizes.float_from end) ~ theme.motions.float_in,
+      scale = theme.float_zoom ~ theme.motions.float_in,
+      translate_y = (if theme.bar_bottom then theme.float_slide else -theme.float_slide end) ~ theme.motions.float_in,
     },
     exiting = { opacity = 0.0 ~ theme.motions.float_out },
     theme.face(Frame { title = title, body = body }),

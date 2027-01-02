@@ -2770,3 +2770,38 @@ were added after `look`. Nothing in the guide says that the state keys of a pack
     sed -E 's/.*"state":\{"look":(.*)\},"derived".*/\1/'   -- no match once another state follows `look`
     -- as it should be
     the regex ends at the `look` object, or the test asks for the state of `look` alone
+
+## 196. A shader that reads the time does not redraw a floating panel, so the CRT flicker of a frame never shows
+Kind: bug · Weight: high · Ticket: #364 · Issue: none
+
+A shader that reads `input.time` keeps its surface drawing, as the styles guide says. On a fake clock this holds for a
+background and for a bar: their `frames` count rises with `clock.advance by=500`, and the screenshots at two times differ.
+It does not hold for a `Panel` (the launcher, a `Floating` card, a toast): the panel's `frames` stay at their count, and
+its screenshot is the same at 0 ms and at 137 ms, with the shader in the tree (`"function":"crt_flicker"`). A `record` of
+the panel gives `changed: false`. So the CRT flicker of `parts/frame.kl` (in `FrameBox`, on mains) cannot be seen on any
+floating surface, and `tests/decoration-flicker.sh` could not be made to pass; it is left out.
+
+Minimal program: one `Panel` in a background, a `Box` of 200 px with `Shader(pulse)` and `pulse` reading `input.time`
+(the cause is not found here: the shell's `ticking` is set from `draws_time` in `render_tree.rs`, which the bar's
+frame and the panel's frame share). Commands: `kachel run --headless --inspect-socket S --fake
+niri=FAKES/niri-one.json --fake time=FAKES/clock.json PROGRAM.kl`, then `kachel inspect --socket S clock.advance by=500`
+and `--json tree surface=panel-1` (frames 1 before and after), where the same program with the `Box` as the background
+draws (`frames` 1 to 33).
+
+    -- as it is
+    a Panel whose box reads the time: frames 1 -> 1, screenshots equal
+    -- as it should be
+    a Panel whose box reads the time redraws as a bar does: frames rise with the clock
+
+## 197. No signal tells a shell that a frame is covered or that the screen is off, so a decoration cannot stop when it is not seen
+Kind: missing · Weight: medium · Ticket: #364 · Issue: none
+
+364.md asks that the flicker stands still when it is not seen (covered, screen off). The guides name the surface and its
+visibility for the shader ("only while the surface is visible"), but give no program a way to read that state: no
+`visible` or `covered` value, no screen-off signal. The part uses the closest proxies: the frame exists only while its
+surface is open, and it stops on battery. Covered and screen-off are not done.
+
+    -- as it is
+    the flicker runs whenever a frame is open, on mains and with the CRT on
+    -- as it should be
+    a surface state (visible, covered, screen off) that a component can read, so that a time-driven decoration stops with it

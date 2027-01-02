@@ -104,10 +104,10 @@ component Toast({n})
     on_hover = fn(h) hover_of(n.id, h) end,
     starting = {
       opacity = 0.0 ~ theme.motions.float_fade,
-      scale = theme.float_scale ~ theme.motions.float_in,
-      translate_y = -theme.sizes.float_from ~ theme.motions.float_in,
+      scale = theme.float_zoom ~ theme.motions.float_in,
+      translate_y = -theme.float_slide ~ theme.motions.float_in,
     },
-    exiting = { opacity = 0.0 ~ theme.motions.float_out, translate_x = theme.sizes.float_from ~ theme.motions.float_out },
+    exiting = { opacity = 0.0 ~ theme.motions.float_out, translate_x = theme.float_slide ~ theme.motions.float_out },
     parts.Frame {
       id = "toast-{n.id}",
       title = title_of(n),
