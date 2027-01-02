@@ -280,6 +280,12 @@ pub derived glow_amount = if decorated then glow else 0 end
 pub derived crt = crt_setting and decorated
 --- A frame draws its line round once, and a title types itself, only with the decoration and the switch.
 pub derived drawn = drawn_setting and decorated
+--- The distance that a line rises from, or a panel slides from: none with `less` and `none`, where a line only fades.
+pub derived line_rise = if motion_mode == "full" then sizes.rise_from else 0px end
+--- The distance that a floating surface slides from: none with `less` and `none`, where it only fades.
+pub derived float_slide = if motion_mode == "full" then sizes.float_from else 0px end
+--- The scale that a floating surface starts from: 1 with `less` and `none`, where it does not grow.
+pub derived float_zoom = if motion_mode == "full" then float_scale else 1.0 end
 
 --- The reveal of a frame title, one letter after the other, 35 ms apart, once its row has arrived.
 pub fn type_in(char: int, wait: int): Motion

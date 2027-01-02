@@ -10,6 +10,7 @@ import "kachel/system"
 import "launcher"
 import "media"
 import "notifications"
+import "parts"
 import "panels"
 import "session"
 import "std/array"
@@ -38,7 +39,7 @@ component Mark({ws})
     height = theme.sizes.mark,
     width = if ws.is_active then theme.sizes.mark_wide else theme.sizes.mark end ~ theme.motions.mark,
     radius = theme.sizes.mark_radius,
-    paint = [Fill(if ws.is_active then theme.colors.accent else theme.colors.idle end)] ~ theme.motions.colour,
+    paint = [parts.glow(), Fill(if ws.is_active then theme.colors.accent else theme.colors.idle end)] ~ theme.motions.colour,
     on_click = fn() niri.focus_workspace(ws.id) end,
   }
 end

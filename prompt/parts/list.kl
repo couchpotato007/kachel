@@ -24,7 +24,7 @@ pub component RowItem({id, name, note, chosen = false, on_click, focusable = tru
   Row {
     id = id,
     in_view = in_view,
-    starting = { opacity = 0.0 ~ theme.rise(line, wait), translate_y = theme.sizes.rise_from ~ theme.rise(line, wait) },
+    starting = { opacity = 0.0 ~ theme.rise(line, wait), translate_y = theme.line_rise ~ theme.rise(line, wait) },
     height = theme.sizes.row,
     align = Center,
     gap = theme.sizes.row_gap,
@@ -47,7 +47,7 @@ pub component RowItem({id, name, note, chosen = false, on_click, focusable = tru
           width = if chosen then theme.sizes.dot else theme.sizes.dot_small end ~ theme.motions.knob,
           height = if chosen then theme.sizes.dot else theme.sizes.dot_small end ~ theme.motions.knob,
           radius = if chosen then theme.sizes.dot_radius else theme.sizes.dot_small_radius end ~ theme.motions.knob,
-          paint = [Fill(if chosen then theme.colors.accent else theme.colors.line end)] ~ theme.motions.colour,
+          paint = [glow(), Fill(if chosen then theme.colors.accent else theme.colors.line end)] ~ theme.motions.colour,
         },
       end end,
     },
@@ -124,7 +124,7 @@ pub component List({id, items, chosen, focus, on_choose, managed = false, width 
         radius = theme.sizes.row_radius,
         translate_y = px(float(theme.sizes.row) * float(max(focus, 0)) + float(theme.sizes.cursor_inset)) ~ theme.motions.cursor,
         opacity = if focus < 0 then 0.0 else 1.0 end ~ theme.motions.colour,
-        paint = [Fill(theme.colors.raised)] ~ theme.motions.colour,
+        paint = [glow(), Fill(theme.colors.raised)] ~ theme.motions.colour,
       },
       Column {
         align = Stretch,

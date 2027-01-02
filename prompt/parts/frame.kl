@@ -6,6 +6,7 @@ import "std/array"
 import "std/color"
 import "std/math"
 import "std/str"
+import "kachel/power"
 import "theme"
 
 --- The title of a frame. At the top, its text stands in a gap of the frame's edge line: the gap is the line's own height,
@@ -75,10 +76,22 @@ fn crt_lines(input, p: {amount: float})
   vec4(0.0, 0.0, 0.0, p.amount * (0.05 * lines + 0.12 * edge))
 end
 
+--- The flicker of the CRT: a barely seen dimming in a slow rhythm. It reads the time, so a frame that shows it keeps the shell
+--- drawing; the frame picks the component with it only on mains (see `FrameBox`).
+fn crt_flicker(input, p: {amount: float})
+  let wave = 0.5 + 0.5 * math.sin(input.time * 37.0) * math.sin(input.time * 11.0)
+  vec4(0.0, 0.0, 0.0, p.amount * 0.04 * wave)
+end
+
+--- The glow of the decoration: a soft light in the accent round a box, as much as the look's glow (`theme.glow_amount`, per
+--- cent; 0 is transparent and draws nothing). The frame, the marks and the cursor pill of a list take it.
+pub fn glow(): Paint
+  Shadow({blur = theme.sizes.shadow_blur, color = color.opacity(theme.colors.accent, float(theme.glow_amount) / 500.0)})
+end
+
 --- The paint of a frame: its shadow and its glow, its ground, and its line: a border, or when drawn in, the line that runs
 --- round at `progress`. `crt` adds the lines of the CRT. No time is read, so a frame draws nothing at rest.
 fn frame_paint(drawn: bool, progress: float, crt: bool): [Paint]
-  let glow = float(theme.glow_amount) / 500.0
   let line = if drawn then
     [Shader(drawn_line, {progress = progress, line = theme.colors.line, radius = float(theme.sizes.frame_radius)})]
   else
@@ -87,7 +100,7 @@ fn frame_paint(drawn: bool, progress: float, crt: bool): [Paint]
   let scan = [Shader(crt_lines, {amount = if crt then 1.0 else 0.0 end})]
   let base = [
     Shadow({y = theme.sizes.shadow_y, blur = theme.sizes.shadow_blur, color = theme.colors.shadow}),
-    Shadow({blur = theme.sizes.shadow_blur, color = color.opacity(theme.colors.accent, glow)}),
+    glow(),
     Fill(theme.colors.ground),
   ]
   array.concat(array.concat(base, line), scan)
@@ -98,16 +111,29 @@ fn frame_motion(): Motion
   if theme.drawn then Linear(theme.drawn_time) else theme.motions.colour end
 end
 
---- The frame with its title and its content. `paint` is the paint now, and `starting` the paint it starts from.
-component FrameBox({title, title_id, edge, body, paint, starting})
-  Box {
-    padding = theme.sizes.frame_pad,
-    radius = theme.sizes.frame_radius,
-    starting = { paint = starting },
-    paint = paint ~ frame_motion(),
-    body,
-    Title { id = "frame-title-{title_id}", title = title, edge = edge },
-  }
+--- The frame with its title and its content. `paint` is the paint now, and `starting` the paint it starts from. With `flicker`
+--- the box has the CRT flicker too: a shader that reads the time is a box of its own, as the branch below keeps it out of
+--- the box that does not flicker (FINDINGS 310).
+component FrameBox({title, title_id, edge, body, paint, starting, flicker})
+  if flicker then
+    Box {
+      padding = theme.sizes.frame_pad,
+      radius = theme.sizes.frame_radius,
+      starting = { paint = starting },
+      paint = array.concat(paint, [Shader(crt_flicker, {amount = 1.0})]) ~ frame_motion(),
+      body,
+      Title { id = "frame-title-{title_id}", title = title, edge = edge },
+    }
+  else
+    Box {
+      padding = theme.sizes.frame_pad,
+      radius = theme.sizes.frame_radius,
+      starting = { paint = starting },
+      paint = paint ~ frame_motion(),
+      body,
+      Title { id = "frame-title-{title_id}", title = title, edge = edge },
+    }
+  end
 end
 
 --- `title` is the text in the gap of the line, `edge` is `Top` or `Bottom` (where the title stands), and `body` is the
@@ -121,5 +147,6 @@ pub component Frame({title, edge = Top, body, id = ""})
     title = title, title_id = title_id, edge = edge, body = body,
     paint = frame_paint(theme.drawn, 1.0, theme.crt),
     starting = frame_paint(theme.drawn, 0.0, theme.crt),
+    flicker = theme.crt and not power.on_battery(),
   }
 end

@@ -184,7 +184,7 @@ component Item({e, is_chosen, line})
     width = inner_w(),
     on_click = fn() copy(e.id) end,
     on_hover = fn(h) if h then choice = e.id end end,
-    starting = { opacity = 0.0 ~ theme.rise(line, 0), translate_y = theme.sizes.rise_from ~ theme.rise(line, 0) },
+    starting = { opacity = 0.0 ~ theme.rise(line, 0), translate_y = theme.line_rise ~ theme.rise(line, 0) },
     Row {
       width = inner_w(),
       height = px(float(height_of(e, is_chosen))),
