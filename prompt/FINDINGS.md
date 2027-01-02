@@ -1793,3 +1793,99 @@ message does not say that the check must start at the project root.
     kachel check themes   -- error[E0207]: unknown package `theme` (looked for the package in `themes/theme`)
     -- as it should be
     the message says the check must start at the project root, or the folder of a package is resolved as its own root
+
+## 190. A read-only palette installed by Home Manager needs to be a default, not a saved theme choice
+Kind: awkward · Weight: medium · Ticket: #381 · Issue: none
+
+The Home Manager module can link a palette into the configuration directory, but `theme palette PATH` writes the user's theme
+settings. Running that call at service start would replace a user's choice, and the shell's old built-in choice never read the
+module's palette. The shell now discovers `kachel/palette.json` as a fallback only when no explicit palette value is saved;
+choosing an empty path remains an explicit return to the built-in theme. Headless tests cover the store symlink, an explicit
+user palette across restart, and the unchanged store file.
+
+    -- as it is
+    a module-installed palette is ignored unless the agent writes it into the user's theme settings
+    -- as it should be
+    a module palette is a read-only fallback that the user can override or explicitly clear
+
+## 300. The shell cannot list the names of its settings, so the Home Manager module keeps a copy of them
+Kind: missing · Weight: medium · Ticket: #381 · Issue: none
+
+`state.get path=settings` prints `own_now` and `below_now`, but a value that is not set is left out of both, so a record of
+all the look settings is never printed. The module's option names are a copy of the type `Own` in `look/look.kl`, and
+`tests/module-home-manager.sh` compares the two. Nothing else shows the names a configuration can set.
+
+    -- as it is
+    the names of the settings are written twice: in look/look.kl and in nix/home-manager.nix
+    -- as it should be
+    the shell prints its settings with their types (one line each, also for a value that is not set), and the module reads that
+
+## 301. No guide names the font values that the shell accepts, and the module takes any text
+Kind: missing · Weight: medium · Ticket: #381 · Issue: none
+
+A defaults file with `"font": "Sans"` is read, and the settings window says
+`defaults file: look.font must be Cascadia Mono or DejaVu Sans, not "Sans"`, with the built-in values in use. The Home Manager
+module takes any string for `settings.look.font`, so the error comes from the running shell and not from the evaluation. The
+settings guide and the look's file say nothing about the two names.
+
+    -- as it is
+    the wrong font is found at run time, and the two allowed names are only in the message
+    -- as it should be
+    the guide lists the allowed fonts, and the module's option lists them too, so the evaluation stops with the reason
+
+## 302. The keys of the settings window depend on the pane that has them, and the page list shows only some
+Kind: awkward · Weight: low · Ticket: #381 · Issue: none
+
+With the pages focused the status line shows Up Down, Enter, Tab, / and Esc. `Left Right` and `r` appear only after Enter
+has moved into a page. A guide that lists the keys of the window has to say which pane each key belongs to.
+
+    -- as it is
+    a key that works in the window (`r`) is not on the status line at the start
+    -- as it should be
+    the guide names the key per pane, or the status line shows the keys of both panes at the start
+
+## 303. The control panel's status line shows the keys of the focused part only
+Kind: awkward · Weight: low · Ticket: #381 · Issue: none
+
+At rest the control panel shows `Up Down move`, `Enter press`, `Esc close` and `? keys`. `Enter Space`, `Left Right` and
+`Home End` appear only when the switches or the slider have the focus, so a reader of the panel does not see them at first.
+
+    -- as it is
+    the keys of a part that is not focused are hidden, and no guide lists them
+    -- as it should be
+    the guide lists every key of the panel, and the status line shows the keys that change the focused part
+
+## 304. The title of the control panel is cut under the status line in the picture
+Kind: bug · Weight: medium · Ticket: #381 · Issue: none
+
+Screenshot of `kachel call panels toggle control` on a headless 1920x1044 output: the status line wraps to a second line and
+the panel's title `control` is cut at the foot of the panel, half of it under the edge. Picture: `prompt/guide/control.png`.
+
+    -- as it is
+    the title is partly outside the panel, and the status line takes two lines
+    -- as it should be
+    the title is inside the panel, and a status line that does not fit is cut with an ellipsis
+
+## 305. The title of the launcher sits half above the frame in the picture
+Kind: bug · Weight: medium · Ticket: #381 · Issue: none
+
+Screenshot of `kachel call launcher open`, headless: the title `run` is on the top edge of the floating frame and cut at its
+top. Picture: `prompt/guide/launcher.png`. The same kind of mistake as the title finding 154 was about, found again at another
+surface.
+
+    -- as it is
+    the title is drawn above the frame, and its top is not visible
+    -- as it should be
+    the title is on the frame's line, inside the frame
+
+## 306. An unknown panel name is refused without the names that are allowed
+Kind: awkward · Weight: low · Ticket: #381 · Issue: none
+
+`kachel call panels toggle zzz` answers `error[E0048]: there is no panel zzz`. The other calls with a name list the values:
+`theme mode auto` gives `theme mode is light, dark or toggle, not "auto"`, and `settings open zzz` lists the pages. The panel
+names (`control`, `calendar`, `media`) are in no guide.
+
+    -- as it is
+    there is no panel zzz
+    -- as it should be
+    there is no panel zzz; the panels are control, calendar, media

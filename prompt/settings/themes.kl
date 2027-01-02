@@ -25,8 +25,11 @@ pub derived themes_page: Page = {
     },
     {
       id = "theme.palette", label = "palette file", words = "json colors file import own",
-      note = if themes.choice.palette == "" then "none" else short(themes.choice.palette) end,
-      changed = themes.choice.palette != "", dots = [],
+      note = match themes.choice.palette
+        Some(path) => if path == "" then "none" else short(path) end
+        None => if themes.palette_path == "" then "none" else "default: {short(themes.palette_path)}" end
+      end,
+      changed = option.is_some(themes.choice.palette), dots = [],
     },
   ]),
   below = fn() ThemeBelow {} end,
@@ -39,7 +42,7 @@ fn family_row(p: (int, string)): Setting
   let t = theme.of(name, themes.choice.dark).palette
   {
     id = "theme.family.{i}", label = name, words = "theme colors family {name}",
-    note = if themes.choice.name == name and themes.choice.palette == "" then "in use" else if theme.has_mode(name, false) then "" else "dark only" end end,
+    note = if themes.choice.name == name and themes.palette_path == "" then "in use" else if theme.has_mode(name, false) then "" else "dark only" end end,
     changed = themes.choice.name == name and name != themes.choice_default.name,
     dots = [t.background, t.color1, t.color2, t.color3, t.color4, t.color5, t.color6, t.foreground],
   }
@@ -71,7 +74,7 @@ component ThemeBelow()
       align = Center,
       Text { text = "palette", color = theme.colors.text, weight = theme.title_weight },
       parts.Field {
-        id = "theme-palette", text = themes.choice.palette, placeholder = "path of a palette file",
+        id = "theme-palette", text = themes.palette_path, placeholder = "path of a palette file",
         prompt = "/", on_change = fn(t) end, on_submit = fn(t) palette_submitted(t) end,
         width = theme.sizes.field_width,
       },

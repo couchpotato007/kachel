@@ -17,11 +17,11 @@ import "std/str"
 import "theme"
 
 --- The choice of the user: the family of the theme, whether it is dark, the accent slot that the user picked (None: the
---- slot of the table), and the palette file in use (`""` for none).
-pub type Choice = {name: string, dark: bool, accent: Option[int], palette: string}
+--- slot of the table), and an optional palette override (None uses the module default, Some("") disables palettes).
+pub type Choice = {name: string, dark: bool, accent: Option[int], palette: Option[string]}
 
---- The first start: soft, dark, the table's accent, no palette file.
-pub let choice_default: Choice = {name = "soft", dark = true, accent = None, palette = ""}
+--- The first start: soft, dark, the table's accent, and no explicit palette override.
+pub let choice_default: Choice = {name = "soft", dark = true, accent = None, palette = None}
 
 fn check_choice(c: Choice): Result[(), string]
   if not array.contains(theme.families, c.name) then
@@ -39,8 +39,19 @@ let plan = {file = store.file("themes"), defaults = choice_default, check = fn(c
 --- The choice in use now. A broken file keeps the last good one.
 pub derived choice: Choice = store.current(plan)
 
+--- The optional palette installed by Home Manager. It is only a default: the user's explicit choice, including an empty path,
+--- takes precedence and is kept in the theme settings file.
+let module_palette_path = fs.config_dir() .. "/kachel/palette.json"
+state module_palette = ""
+
+--- The path of the palette in use: the user's choice, else Home Manager's file, else none.
+pub derived palette_path: string = match choice.palette
+  Some(path) => path
+  None => module_palette
+end
+
 --- The palette file that the shell reads, as `fs.watch` gives it: an empty text when no file is chosen.
-derived watched: Result[string, string] = if choice.palette == "" then Ok("") else fs.watch(choice.palette) end
+derived watched: Result[string, string] = if palette_path == "" then Ok("") else fs.watch(palette_path) end
 
 --- The last palette that read well, and the reason why the file in use is not used (`""` when it is).
 pub state palette_good: Option[theme.Palette] = None
@@ -54,7 +65,7 @@ pub state niri_problem = ""
 
 --- Reads the palette file when its text changes: a good one is kept, a broken one is told and the last good one stays.
 fn took(r: Result[string, string])
-  if choice.palette == "" then
+  if palette_path == "" then
     do
       palette_good = None
       palette_problem = ""
@@ -84,7 +95,7 @@ pub derived in_theme: theme.Theme = shown_theme()
 
 fn shown_theme(): theme.Theme
   match palette_good
-    Some(p) => if choice.palette == "" then table_theme() else {name = "palette", dark = choice.dark, accent = 4, tints = None, palette = p} end
+    Some(p) => if palette_path == "" then table_theme() else {name = "palette", dark = choice.dark, accent = 4, tints = None, palette = p} end
     None => table_theme()
   end
 end
@@ -153,6 +164,10 @@ pub derived niri_line: string = "include \"{niri_path}\""
 --- file and the colors from now on. Called by `settings.follow`, before the look is made.
 pub fn follow()
   store.start(plan)
+  match fs.read(module_palette_path)
+    Ok(_) => do module_palette = module_palette_path end
+    Err(_) => do module_palette = "" end
+  end
   took(watched)
   write_niri(niri_text)
   shell.on_change(fn() watched end, fn(r) took(r) end)
@@ -161,7 +176,7 @@ end
 
 --- Sets the family of the theme, and leaves the palette file: a theme is chosen from the table.
 pub fn set_theme(name: string): Result[(), string]
-  store.change(plan, {choice with name = name, palette = ""})
+  store.change(plan, {choice with name = name, palette = Some("")})
 end
 
 --- Sets the light or dark mode: `light`, `dark`, or `toggle`.
@@ -181,7 +196,7 @@ end
 
 --- Chooses a palette file (`""` takes it away), which is followed from now on.
 pub fn set_palette(path: string): Result[(), string]
-  store.change(plan, {choice with palette = path})
+  store.change(plan, {choice with palette = Some(path)})
 end
 
 --- Takes the user's choice away: the first start's theme, mode, accent and palette file.
@@ -258,7 +273,7 @@ pub fn reset_row(id: string): Result[(), string]
       store.change(plan, {choice with accent = None})
     else
       if id == "theme.palette" then
-        set_palette("")
+        store.change(plan, {choice with palette = None})
       else
         if str.starts_with(id, "theme.family.") then set_theme(choice_default.name) else Ok(()) end
       end
