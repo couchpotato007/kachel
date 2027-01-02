@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # The tray by `kachel call`: `tray focus` opens the list of the items for the keyboard alone, Enter activates the
 # focused item, `m` opens its menu; `tray open NAME` opens the menu of an item by a part of its title, and an item
 # without a menu gets its ContextMenu.

@@ -15,7 +15,7 @@ pub component Field({id, text, placeholder = "", prompt = "❯", on_change, on_s
     align = Center,
     gap = theme.sizes.key_inner,
     translate_x = shift ~ theme.motions.shake,
-    Text { text = prompt, color = theme.colors.accent, weight = theme.title_weight,
+    Text { id = "{id}-prompt", text = prompt, color = theme.colors.accent, weight = theme.title_weight, shrink = 0,
       opacity = prompt_opacity ~ theme.motions.breath },
     TextField {
       id = id,
@@ -26,6 +26,8 @@ pub component Field({id, text, placeholder = "", prompt = "❯", on_change, on_s
       autofocus = autofocus,
       secret = secret,
       grow = 1,
+      shrink = 1,
+      min_width = 0px,
       padding_x = theme.sizes.field_pad,
       padding_y = theme.sizes.field_pad_y,
       radius = theme.sizes.field_radius,

@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # A computer without a battery: the lock screen shows the clock and the date, and no battery line; the lock does not need
 # logind either, so it works on a machine that has neither.
 source "$(dirname "$0")/lib.sh"

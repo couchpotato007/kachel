@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # The launcher by mouse: a press on the prompt opens it under the bar, typing filters the entries, a press on a row
 # starts the program and closes the launcher, and the start is counted in the state file of the launcher.
 source "$(dirname "$0")/lib.sh"

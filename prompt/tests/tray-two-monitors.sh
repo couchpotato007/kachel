@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # The tray is on every bar: each monitor shows the items, and a menu opens on the bar that was clicked only.
 source "$(dirname "$0")/lib.sh"
 

@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # The clicks and the wheel of a tray item reach the program: the left click is Activate, the middle click is
 # SecondaryActivate, and a notch of the wheel down is one Scroll of -120 (up and left are positive, as the program sends them).
 source "$(dirname "$0")/lib.sh"

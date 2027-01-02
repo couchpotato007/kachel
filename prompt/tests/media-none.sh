@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Without a player the media module is left out of the bar, with no empty box and no error; the rest of the bar stays, and
 # the calls of the media answer in words.
 source "$(dirname "$0")/lib.sh"

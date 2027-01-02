@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # The status line of each panel names its keys and `?`, and `?` lists every key the panel takes: the ones that the status
 # line leaves out too (hjkl, Space and Home and End in the control center; the day keys, Enter and Home and End in the
 # calendar).

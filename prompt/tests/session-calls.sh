@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # The calls of the session: `kachel call session lock` starts the lock program at once, and `kachel call session suspend`
 # asks logind to suspend at once, without a question and without opening the menu.
 source "$(dirname "$0")/lib.sh"

@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # A click on a workspace mark asks niri to focus that workspace, on the monitor of the bar that was clicked.
 source "$(dirname "$0")/lib.sh"
 

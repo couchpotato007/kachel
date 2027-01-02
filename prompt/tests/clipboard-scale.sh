@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # The clipboard with many entries: the history keeps 200 entries, the list shows a window of them that follows the choice, and
 # a text of 10 000 characters is one line cut with an ellipsis.
 source "$(dirname "$0")/lib.sh"

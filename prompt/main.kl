@@ -15,11 +15,14 @@ import "osd"
 import "panels"
 import "polkit"
 import "session"
+import "settings"
 import "std/math"
 import "theme"
 
 pub fn main()
   power.start()
+  settings.start()
+  shell.window(settings.Windows {})
   osd.start()
   osd.offer_calls()
   clipboard.start()

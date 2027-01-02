@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # No timer of the media runs while its panel is closed or its player is paused: when the clock advances, the panel presents no
 # frame then. While the panel is open and the player plays, the place moves on with the clock, and the frames follow it.
 source "$(dirname "$0")/lib.sh"

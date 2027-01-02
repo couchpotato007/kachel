@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # A long list of players: the panel shows three rows at a time, the window follows the focus, and the status line stays in
 # the frame; Enter on the last row chooses that player.
 source "$(dirname "$0")/lib.sh"

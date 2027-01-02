@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Every colour, every duration, every font name and every text size of the shell is in the theme: no other file has a
 # colour literal, a duration, a font name or a size literal.
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

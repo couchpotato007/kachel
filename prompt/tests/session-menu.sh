@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # The session menu by mouse: a right click on the prompt of the bar opens it as a floating surface titled "session", with
 # its rows; a click on a row runs it; a press outside closes it. Hibernate is there because the machine can hibernate.
 source "$(dirname "$0")/lib.sh"

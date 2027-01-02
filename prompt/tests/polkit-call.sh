@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # `kachel call polkit refuse` refuses the question that is shown, without a click, and says so when there is none.
 source "$(dirname "$0")/lib.sh"
 export KACHEL_POLKIT_HELPER="$FAKES/polkit-helper.sh" XDG_SESSION_ID=1

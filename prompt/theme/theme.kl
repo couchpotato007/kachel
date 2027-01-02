@@ -39,6 +39,9 @@ pub type Sizes = {
   icon: Length, launcher_width: Length,
   lock_clock: Length, lock_date: Length, lock_near: Length, lock_gap: Length, lock_field: Length, lock_margin: Length, shake: Length,
   dialog_width: Length,
+  settings_width: Length, settings_height: Length, settings_min_width: Length, settings_min_height: Length,
+  settings_side: Length, settings_list: Length, settings_text: Length, settings_sample: Length,
+  settings_gutter: Length, dialog_text: Length,
 }
 
 --- How things move: a spring for the cursor, the marks and the knob, a curve for the colors, and the panels and the
@@ -53,7 +56,11 @@ pub type Motions = {
 }
 
 --- The whole look: what the user can replace.
-pub type Look = {colors: Colors, sizes: Sizes, motions: Motions, title_weight: int}
+pub type Look = {colors: Colors, sizes: Sizes, motions: Motions, title_weight: int, floating: bool, font: string}
+
+--- The fonts that the user can choose: the family in `fonts/`, and the one that Kachel brings, whose name for an element is "".
+--- A font more is its file in `fonts/` and its name here.
+pub let fonts = ["Cascadia Mono", "DejaVu Sans"]
 
 --- The look of the first start.
 pub let default_look: Look = {
@@ -92,6 +99,9 @@ pub let default_look: Look = {
     icon = 18px, launcher_width = 540px,
     lock_clock = 72px, lock_date = 20px, lock_near = 10px, lock_gap = 32px, lock_field = 300px, lock_margin = 48px, shake = 10px,
     dialog_width = 420px,
+    settings_width = 720px, settings_height = 480px, settings_min_width = 560px, settings_min_height = 340px,
+    settings_side = 170px, settings_list = 314px, settings_text = 520px, settings_sample = 200px,
+    settings_gutter = 12px, dialog_text = 300px,
   },
   motions = {
     cursor = Spring({duration = 420ms, bounce = 0.25}),
@@ -117,10 +127,17 @@ pub let default_look: Look = {
     lock_leave = Ease(linger_time),
   },
   title_weight = 600,
+  floating = false,
+  font = "Cascadia Mono",
 }
 
 --- The look the shell shows now. The settings of the user replace it.
 pub state look: Look = default_look
+
+--- Sets the look in use. The settings of the user call it, as only this package writes `look`.
+pub fn use_look(l: Look)
+  look = l
+end
 
 --- How long a line of a panel takes to fade, and how long the old content takes to leave before the new one rises.
 pub let fade_time = 110ms
@@ -132,12 +149,15 @@ pub fn rise(line: int, wait: int): Motion
 end
 
 --- The face of the shell: the font, the size and the colour of every text under it, in one place, so that no surface
---- can forget them. The font is Cascadia Mono, from the `fonts` folder of the project. The name is a literal here, as a
---- literal is the only name the project's fonts are read for (FINDINGS.md); a name computed from `look` is drawn in
---- the bundled font. The element it returns fills the width of its surface, as a root element does.
+--- can forget them. The font is Cascadia Mono, from the `fonts` folder of the project. until the user
+--- chooses another one. The element it returns fills its surface, as a root element does, and does not grow over it.
 pub fn face(body: Element): Element
   Row {
-    font = "Cascadia Mono",
+    grow = 1,
+    shrink = 1,
+    min_height = 0px,
+    align_self = Stretch,
+    font = if look.font == "DejaVu Sans" then "" else look.font end,
     size = sizes.text_size,
     color = colors.text ~ motions.colour,
     align = Stretch,
@@ -180,6 +200,7 @@ pub derived colors = look.colors
 pub derived sizes = look.sizes
 pub derived motions = look.motions
 pub derived title_weight = look.title_weight
+pub derived floating = look.floating
 
 --- The contrast of two colors, from 1 to 21 (WCAG 2): text needs 4.5.
 fn contrast(a: Color, b: Color): float

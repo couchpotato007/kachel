@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # `kachel call workspaces next` focuses the workspace after the focused one on the focused monitor.
 source "$(dirname "$0")/lib.sh"
 

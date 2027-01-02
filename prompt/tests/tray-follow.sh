@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # The tray follows its items: an item that goes leaves the bar and comes back, an attention dot comes and goes with the
 # item's state, and a menu that is open closes when its item goes. Its icon moves with the others while its menu is open.
 source "$(dirname "$0")/lib.sh"

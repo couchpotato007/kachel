@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Another agent of the session holds polkit: the shell is told once, as a line in the logs, and is not fought. Its dialog
 # does not open over the other agent's questions.
 source "$(dirname "$0")/lib.sh"

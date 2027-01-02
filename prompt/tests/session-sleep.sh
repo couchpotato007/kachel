@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # The machine locks before it sleeps: while logind is asked to wait for a suspend, the shell holds its delay; on
 # PrepareForSleep the shell starts the lock program, and it gives the delay back only when the session is locked (LockedHint).
 # After the wake it takes a new delay.

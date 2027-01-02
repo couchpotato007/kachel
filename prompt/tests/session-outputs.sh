@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Two monitors: the menu is one floating surface, on the monitor whose prompt was clicked; a right click on the other
 # monitor's prompt moves it there, and the call opens it on the monitor with the focus.
 source "$(dirname "$0")/lib.sh"

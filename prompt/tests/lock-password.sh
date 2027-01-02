@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # A typed password is in no output, log or answer: the lock is run with a password, the password is typed and
 # checked, and every text the run gives (its output, its errors, the inspector's tree, find, state and logs) is searched
 # for it; the dots of the field are what is seen instead.

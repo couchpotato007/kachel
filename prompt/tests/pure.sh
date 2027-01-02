@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # The pure rules of the packages: the `test` blocks of the shell and of the gallery, run by `kachel test`.
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 out=$(kachel test "$ROOT" 2>&1)

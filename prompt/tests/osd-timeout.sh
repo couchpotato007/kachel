@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # The card stays 1.5 s after the last change, on the fake clock; a change in that time starts the 1.5 s again. After the
 # card has left, no timer is left: the shell is idle at once.
 source "$(dirname "$0")/lib.sh"

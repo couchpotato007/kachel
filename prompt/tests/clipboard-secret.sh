@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # A secret copy is not kept and not shown: not in the list, not in the history, not in the log. A copy that comes while the
 # clipboard is open is listed at once, and the choice stays on its entry.
 source "$(dirname "$0")/lib.sh"

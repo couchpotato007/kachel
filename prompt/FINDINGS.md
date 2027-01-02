@@ -101,7 +101,7 @@ practice the place is the corner of the content, inside the box's `padding`: a t
     The guide says that the place is measured from the content's corner, inside the padding (or that it is the box's edge).
 
 ## 7. A font whose name is computed while the shell runs is drawn in the bundled font, so a chosen font cannot be a project font
-Kind: missing · Weight: high · Ticket: #360 · Issue: none
+Kind: missing · Weight: high · Ticket: #360 · Issue: #406
 
 `derived font = look.font` with `look.font = "Cascadia Mono"`, used as `font = theme.font`, gives W0018 at run time
 (`the font Cascadia Mono is not in the project`) and the bundled DejaVu Sans. The same name as a literal in the element
@@ -299,6 +299,8 @@ test that reads a box would have to carry the same helper.
     -- as it should be
     insp --json find surface=bar-DP-1 id=prompt     -> {"path":..., "type":..., "id":..., "bounds":{...}, "painted":{...}}
 
+Again: `settings/settings.kl` and the tests of the settings (#362): the frame of a panel is found by the painted y of its title, as `node_chunk` gives no box for a node with children.
+
 Again: tests/media-panel-mouse.sh: the box of the frame `panel-frame` cannot be read by its id in the JSON (the id comes
 after the children), so the test takes the slider's node and not the frame's box.
 
@@ -369,6 +371,9 @@ search works only because `/` creates the field, so the field is new when it app
     if searching then TextField { ... autofocus = true, ... } end   -- works: the field is new
     -- as it should be
     a focus call for a node id, or an `autofocus` that follows a state change of a field that stays (the guide says so)
+
+Again: `settings/settings.kl` (#362): the search field is mounted only while the search is open, with `autofocus`, so that `/` gives it the focus; a field that exists already cannot be given the focus.
+
 
 ## 32. A `Box` does not centre a child on its cross axis, so a text on a line of one pixel hangs below it
 Kind: docs · Weight: low · Ticket: #361 · Issue: none
@@ -678,6 +683,148 @@ of the binary has no call name to follow. The short display offers `brightness u
     kachel call brightness change +5   -- from a bar that the guide does not show
     -- as it should be
     the guide says that a program offers its own call names, with the offer in the guide itself (as `calls` does)
+
+## 70. A window's children do not fill its height, so the status line of a tall window sits under the content
+Kind: docs · Weight: medium · Ticket: #362 · Issue: none
+
+A mistake of the program, not of Kachel: a child that stretches to the window does not shrink a content that is taller than
+it. The page held more than the window's height, so the status line stood under the window. What makes a page fill the rest
+of a window is in 81.
+
+## 71. A font cannot be chosen at run time: the project has one family, and a name that is no family is drawn in DejaVu
+Kind: missing · Weight: high · Ticket: #362 · Issue: #406
+
+The look page should offer monospaced fonts. `fonts/` holds three files of one family, Cascadia Mono. With
+`font = "Cascadia Mono Light"` (a weight as a name), the check gives W0018 "the font Cascadia Mono Light is not in the project"
+and the bundled DejaVu Sans. Finding 7 says the same of a computed name. A choice therefore needs one literal per font in
+`fonts/`, and there is one font. The font row is left out of the look page. The detour is to bundle a second monospaced
+font in `fonts/`, which is not this ticket's to do.
+
+    -- as it is
+    font = "Cascadia Mono Light"     -- W0018, the text in DejaVu Sans
+    -- as it should be
+    a face that a name chosen at run time selects among the fonts of `fonts/`, or a list of the fonts the project has.
+
+Fixed in #406: a name that is computed at run time selects among the families of `fonts/`. The look keeps the font as a name,
+and the look page offers the two there are: `Cascadia Mono` and DejaVu Sans, which Kachel brings and an element names with
+`font = ""`. The list is fixed (`theme.fonts`), as a program cannot read which fonts the project or the computer has.
+
+## 72. A program cannot read an environment variable, so the path of the defaults file is a constant
+Kind: missing · Weight: medium · Ticket: #362 · Issue: none
+
+The ticket names the defaults file by the variable `PROMPT_DEFAULTS`. `std/fs`, `std/proc` and the prelude have no way to
+read a variable of the program's own environment: `std/proc` only sets variables for a child. The defaults file is
+`fs.config_dir()` + `/kachel/defaults.json`; `XDG_CONFIG_HOME` moves it, which the tests use.
+
+    -- as it is
+    no function reads `PROMPT_DEFAULTS`
+    -- as it should be
+    `std/env` (or `std/fs.env(name)`) gives the value of a variable, or None when it is not set.
+
+## 73. `kachel/settings` has one set of defaults, so a second file below the user's own needs a plan of its own
+Kind: awkward · Weight: medium · Ticket: #362 · Issue: none
+
+`settings.Plan` takes the defaults as one value, fixed when the program starts. The look has a file of the user and a
+read-only defaults file below it: a value is the user's, else the defaults file's, else the built-in one, and a later
+change of the defaults file must reach a value the user did not set. The workaround: both files are plans of the same record
+whose fields are all `Option`s (None is "not set"), read with `settings.current`; a pure function resolves the value in use,
+and a value equal to the one below is not written, so that the defaults still reach it. The defaults plan is never written.
+
+    -- as it should be
+    a plan that takes a file of defaults as a layer: its values are read from the file, and they are the defaults of the
+    plan's own file, with the same broken-file handling.
+
+## 74. A call of a closure that a derived value holds is kept when the page changes, so a page's content stayed on the next page
+Kind: bug · Weight: high · Ticket: #362 · Issue: #405
+
+Each page of the settings has `below: fn() -> Element`, the sample on the look page and the keys on the about page. In the
+window, `Column { Text {...}, Rows {}, current_page.below() }` showed the sample on the about page after a move to it: the
+call has no argument that changes, so its part of the tree was not made again. The guide says a call is made again when one
+of its arguments changes. The workaround is a keyed `for`, as the panels use it: `for p in [current_page] key p.name do ... p.below() ... end`.
+
+    -- as it is
+    current_page.below()                      -- kept when current_page changes
+    -- as it should be
+    a call of a function value that is read from a changed value is made again, or the guide says that a call without
+    arguments is kept.
+
+Fixed in #405: such a call is made again when the function it calls changes.
+
+## 75. A dialog's question runs out of its window with no ellipsis, as its text has no width
+Kind: bug · Weight: medium · Ticket: #362 · Issue: none
+
+`parts.Dialog` draws its question in a `Text` without a width. In a window 720 px wide a question of 95 characters ran past the
+window's edge, and its last words were cut by the edge. The styles guide says a text wider than its box ends in "…", but the
+box of this text is its own width. The question was shortened. Also the lines of the page's problem text needed a
+`max_width` of their own.
+
+`parts.Dialog` has a width now, and its question is a wrapping `Row` of one `Text` for each word, as a `Text` is one line.
+The administrator's dialog (#380) breaks its lines by a function of its own.
+
+    -- as it should be
+    a `Text` with a `max_width` breaks over lines when `wrap = true`.
+
+## 76. A list with a width given as a number cannot fill its column, and a narrow window cuts its rows
+Kind: docs · Weight: low · Ticket: #362 · Issue: none
+
+`parts.List` took a fixed width. At the smallest settings window it ran past the edge, and the notes of its rows were cut
+with no ellipsis. Kachel has the way: the list and its rows have `align_self = Stretch`, and the cursor, a layer as wide as
+the rows, is a box in the same column with a negative margin. `width` is the least width of a list now.
+
+## 77. A list marks one row with its dot, so a list whose rows can each be changed has no way to mark them
+Kind: awkward · Weight: low · Ticket: #362 · Issue: none
+
+`parts.List` gives the accent dot to the row `chosen`. The settings mark each row the user has changed. `parts/list.kl` got a
+`marked` list of flags (empty keeps the one chosen row), which is a small change of the shared component.
+
+    -- as it should be
+    each row carries its own mark, or the list takes the flags of the rows.
+
+## 78. A handler for a key answers a bool, and a click handler must answer nothing, so a key function needs a wrapper to be a click
+Kind: awkward · Weight: low · Ticket: #362 · Issue: none
+
+`on_key` returns `bool`, which says whether the key was taken; `on_click`, `on_choose` and `on_change` return `()`. A
+function that both answers a key and runs on a click (`start_search`) fails in the second place with E0301, "expected
+fn() -> (), found fn() -> bool". The error says the types, not the way out, which is a wrapper that discards the answer (`fn
+discard(b: bool) end`).
+
+    -- as it should be
+    the guide says it in one place, with the wrapper, or the handler takes the answer it gives and discards it.
+
+## 79. The bottom title of a calendar frame looks cut (not a bug)
+Kind: docs · Weight: low · Ticket: #362 · Issue: none
+
+Not a bug. The picture has a transparent margin around the frame, and light text over that margin is not visible on a white
+background, so the title seemed to be cut by its own 1 px row. The title stands on the line of the frame, as a top title
+does, and it is painted whole. The picture is not a reliable proof of a cut: the test reads the painted height instead.
+
+    -- as it is
+    a picture with a transparent margin, shown on white: the light text over the margin seems cut.
+    -- as it should be
+    a picture on a background of its own colour, or a note in the docs that the margin is transparent.
+
+## 80. A program cannot read the version of the shell it runs in
+Kind: missing · Weight: low · Ticket: #362 · Issue: none
+
+The about page shows the version. Kachel's own `--version` is not a value a program can read, so the page runs
+`kachel --version` with `std/proc` and shows its first line. That works when `kachel` is on the PATH, and it costs a process
+when the page is read.
+
+    -- as it should be
+    a value of the running program, or of `kachel/shell`, with the version of the binary.
+
+## 81. What makes a scroll take the height that its window has left is not in one place of the docs
+Kind: docs · Weight: medium · Ticket: #362 · Issue: none
+
+First written down as a missing feature, which it is not. The page of the settings window had a fixed height, as `grow = 1`
+alone on the `Scroll` kept the height of its content. It takes three things: `grow = 1, shrink = 1, min_height = 0px` on
+every level from the root of the window down to the `Scroll` (one level without them keeps the height of the content for all
+under it), and `shrink = 0` on the lines that must keep their height, such as the status line.
+
+    -- as it is
+    Scroll { grow = 1, ... }                                 -- as tall as its content, the foot is out of the window
+    -- as it should be
+    the surfaces guide shows a window with a page that scrolls and a foot that stays, with these properties on each level.
 
 ## 135. Pinned texts cannot stay over a restart: the clipboard keeps its history in memory only, and the order asks for them to stay
 Kind: docs · Weight: medium · Ticket: #376 · Issue: none

@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # The lock screen stays when the shell ends: the lock is its own program, and it goes on answering after the shell that
 # started the session's lock has been stopped.
 source "$(dirname "$0")/lib.sh"

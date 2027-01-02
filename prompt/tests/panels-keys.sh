@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Panels by keyboard alone: the control center is opened by a click, then the keys move the focus, change the slider
 # and press the tiles and the rows. `?` shows the keys, the first Escape goes back out of them, and the second closes.
 source "$(dirname "$0")/lib.sh"

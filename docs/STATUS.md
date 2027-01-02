@@ -1047,7 +1047,10 @@ Integration branch `m16-system-services`, one ticket after another.
   lock screen (#378), and the administrator's questions (#380). They share one field, one shake and one button (`parts/`). Tested with fakes only; real icons,
   a real lock and suspend, and the real polkit agent are looked at in #383. Their findings led to four fixed bugs: function values in element calls
   (#405), computed font names (#406), a start without niri answered `Ok` (#407), a waiting question started a helper of its own (#408).
-  In work: #362. After it, side by side: #363, #364, #365, #367, #368, #372, #377, #379, #381.
+  W0002 is printed once per process, not once per test (#409).
+  #362 is done: `prompt/settings/` is the settings window (`kachel call settings open look`, search, keys) and `prompt/look/` the look as values:
+  the user's file, a defaults file below it (`kachel/settings.json`, `kachel/defaults.json` in the configuration directory), and four presets. The lock screen follows it.
+  A page is one entry of the table in `settings/`. In work, side by side: #363, #364, #365, #367, #368, #372, #377, #379; after them #381 and #369 to #371.
 - Done: #329 (branch `m16-329`): WireGuard and OpenVPN (ADR 0121 "Built (#329)", ADR 0122 "Built (#329): the secrets of a save"). `kachel/network`
   reads a WireGuard file as NetworkManager does, adds, reads and saves WireGuard connections, and imports an OpenVPN file through the service
   `org.kachel.Nmcli` (nmcli, started only by a real, non-headless bus); the kinds `NoPlugin` and `NoProgram` are new. The sample bar has the row

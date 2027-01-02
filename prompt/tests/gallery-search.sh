@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # The search of a panel: `/` opens a field that has the focus, the letters are text in it, and the first Escape leaves the
 # field, while the window stays open.
 source "$(dirname "$0")/lib.sh"

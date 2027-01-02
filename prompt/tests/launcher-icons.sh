@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # A program with an icon shows the icon in place of the dot: an 18 pixel picture in the place of the dot. A program without
 # one keeps its dot in the same place. The icons are found in the icon directories of the run (KACHEL_ICON_DIRS).
 source "$(dirname "$0")/lib.sh"

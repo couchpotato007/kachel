@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # More items than fit: five icons and a +N pill for the rest. A click on the +N opens the list of the items.
 source "$(dirname "$0")/lib.sh"
 

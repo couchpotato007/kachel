@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # The administrator question by the keyboard alone: Tab moves to the refuse button, Enter refuses; the next question takes
 # the password typed in its field, and Enter answers it. Nothing is clicked.
 source "$(dirname "$0")/lib.sh"

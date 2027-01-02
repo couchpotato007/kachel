@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # The menu of a tray item by keyboard alone: the item is opened by its name, the arrows move over the rows that can be
 # chosen (a separator and a disabled row are passed over), Enter goes into a submenu, Escape goes back one level and
 # then closes the menu.

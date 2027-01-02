@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # The content of a panel fills its inner width: the tiles, the slider and the list end at the same right edge, the frame
 # ends one padding under its status line, and the text of a panel is in the font of the shell (the stage is a surface of its own).
 source "$(dirname "$0")/lib.sh"

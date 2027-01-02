@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Two monitors: the card shows on the monitor that has the focus, and only there, once the focus has moved to the other one.
 source "$(dirname "$0")/lib.sh"
 

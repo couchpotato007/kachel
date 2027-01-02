@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # The clipboard by mouse: hovering a row chooses it, and its two buttons are on the chosen row: pin pins it (the accent mark
 # shows), delete deletes it. A click on a row copies the entry and closes the clipboard; a press outside it closes it.
 source "$(dirname "$0")/lib.sh"

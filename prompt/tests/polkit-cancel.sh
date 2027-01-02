@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # A question that polkit takes back (its caller gave up) closes the dialog, with no answer given.
 source "$(dirname "$0")/lib.sh"
 export KACHEL_POLKIT_HELPER="$FAKES/polkit-helper.sh" XDG_SESSION_ID=1

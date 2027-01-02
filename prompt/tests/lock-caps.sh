@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # With Caps Lock on, a refused password gives the reason "caps lock is on" instead of "wrong password".
 source "$(dirname "$0")/lib.sh"
 

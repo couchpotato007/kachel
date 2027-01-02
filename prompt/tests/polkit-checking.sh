@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # While the helper checks the password, the field is locked: it is replaced by "checking", the button says checking, and
 # the right answer ends the question when the helper says so.
 source "$(dirname "$0")/lib.sh"

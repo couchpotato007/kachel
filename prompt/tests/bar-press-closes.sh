@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # A press on the bar beside a module closes the open panel: the bar fills its 36 px, so the press reaches it there.
 source "$(dirname "$0")/lib.sh"
 

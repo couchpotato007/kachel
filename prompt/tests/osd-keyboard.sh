@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Caps Lock and the keyboard layout on the short display: a change of the light shows `on` or `off`, and a change of the
 # layout shows its name. Each card leaves after 1.5 s, and a later change opens one again.
 source "$(dirname "$0")/lib.sh"

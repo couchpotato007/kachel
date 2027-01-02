@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Without PipeWire, the backlight and the keyboard light, the calls of the volume and the brightness answer with the
 # reason, and no card shows: a change that a service does not report is no change.
 source "$(dirname "$0")/lib.sh"

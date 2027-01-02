@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # The questions of the session menu: log out, restart and power off ask first, with the focus on "cancel" and the number of
 # open windows in the question. Lock and suspend do not ask. Enter on cancel or Escape goes back to the rows; the right
 # button runs the action only when it is chosen.

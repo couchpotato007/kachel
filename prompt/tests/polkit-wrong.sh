@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # A wrong password: the line under the field says so, the field is emptied and shakes once, and the try goes on. The
 # right password then ends the question, and the dialog closes.
 source "$(dirname "$0")/lib.sh"

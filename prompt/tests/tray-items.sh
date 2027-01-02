@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # The tray: each item that is not passive has its pill in the bar, with its icon or its letter; an item that asks for
 # attention has an accent dot; a passive item has no pill at all.
 source "$(dirname "$0")/lib.sh"

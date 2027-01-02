@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # What the machine refuses: the row is left out when logind says the machine cannot do it, and an answer that logind refuses
 # is shown in the menu, in words, where it happened. Without logind there are only lock and log out.
 source "$(dirname "$0")/lib.sh"

@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # The open windows are entries of the launcher too: a window is found by its title or its app id, and Enter focuses it.
 source "$(dirname "$0")/lib.sh"
 

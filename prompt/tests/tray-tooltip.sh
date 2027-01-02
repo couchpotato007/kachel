@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # The tooltip of a tray item: a small card under the icon after 500 ms of hover, with the title and the text; it goes
 # when the pointer leaves.
 source "$(dirname "$0")/lib.sh"

@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # The menu of a tray item by mouse: a right click opens it as a panel under the icon, in the look of the shell. A
 # submenu replaces the rows with a back row, a disabled row does nothing, and a click on a row chooses it: the item
 # gets the Event and the menu closes.

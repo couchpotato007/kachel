@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Without niri the bar shows the clock and nothing else, and the run reports no error and no warning.
 source "$(dirname "$0")/lib.sh"
 

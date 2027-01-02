@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # The clipboard by keyboard: `kachel call clipboard toggle` opens the history under the bar of the focused monitor, with its
 # entries newest first, each text as its first line and each picture as its thumbnail and size. Typing searches, the arrows
 # choose, the pill glides to the chosen row, Enter copies the chosen entry and closes, and Escape empties the search and then

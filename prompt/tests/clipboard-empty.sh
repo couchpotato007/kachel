@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # The clipboard with no entries: it says so, and a search with no match says that too.
 source "$(dirname "$0")/lib.sh"
 

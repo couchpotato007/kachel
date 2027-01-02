@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Without niri the launcher still lists the programs, and Enter closes it: the windows are none. Whether a program runs
 # without niri is not shown here: `apps.start` goes through niri and answers Ok with none (FINDINGS.md, 93).
 source "$(dirname "$0")/lib.sh"

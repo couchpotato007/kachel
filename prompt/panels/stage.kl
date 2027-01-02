@@ -8,9 +8,15 @@ import "parts"
 import "std/math"
 import "theme"
 
---- The frame of a panel, in the logical pixels of its stage: the left and the right side, and the height (the bottom
---- line of the frame lies at `h`, the line of the bar at 0).
-pub type Shape = {x0: float, x1: float, h: float}
+--- The frame of a panel, in the logical pixels of its stage: the left and the right side, the top, and the height (the bottom
+--- line of the frame lies at `h`, the line of the bar at 0). An attached frame starts above the stage, so that it joins the
+--- line of the bar; a floating one starts `float_gap` below it.
+pub type Shape = {x0: float, x1: float, top: float, h: float}
+
+--- The top of a frame: above the bar when it is attached, and the gap under the bar when it floats.
+fn top_edge(): float
+  if theme.floating then float(theme.sizes.float_gap) else -40.0 end
+end
 
 --- The frame of the panel `name` on a stage `width` wide: under its module, which `centre` gives, and kept inside the
 --- stage by its margin.
@@ -18,13 +24,14 @@ pub fn frame_of(name: string, width: float, centre: fn(string, float) -> float):
   let w = float(entry_width(name))
   let margin = float(theme.sizes.panel_margin)
   let x0 = math.clamp(centre(name, width) - w / 2.0, margin, width - margin - w)
-  {x0 = x0, x1 = x0 + w, h = float(entry_height(name))}
+  let top = top_edge()
+  {x0 = x0, x1 = x0 + w, top = top, h = float(entry_height(name)) + max(top, 0.0)}
 end
 
 --- The frame of a stage with no panel open: a narrow tab at the module of the last panel, with no height.
 pub fn closed_frame(last: string, width: float, centre: fn(string, float) -> float): Shape
   let c = centre(last, width)
-  {x0 = c - float(theme.sizes.panel_tab), x1 = c + float(theme.sizes.panel_tab), h = 0.0}
+  {x0 = c - float(theme.sizes.panel_tab), x1 = c + float(theme.sizes.panel_tab), top = -40.0, h = 0.0}
 end
 
 --- The frame that a stage of `output` shows now.
@@ -78,11 +85,10 @@ fn smin(a: float, b: float, k: float): float
   end
 end
 
---- The distance to the frame, which is a rectangle from above the stage down to `h`, with round bottom corners.
-fn frame_distance(x: float, y: float, x0: float, x1: float, h: float, radius: float): float
+--- The distance to the frame, which is a rectangle from `top` down to `h`, with round corners.
+fn frame_distance(x: float, y: float, x0: float, x1: float, top: float, h: float, radius: float): float
   let cx = (x0 + x1) / 2.0
   let bw = (x1 - x0) / 2.0
-  let top = -40.0
   let bh = (h - top) / 2.0
   let cy = (h + top) / 2.0
   let r = min(radius, min(bw, bh))
@@ -96,10 +102,10 @@ end
 --- shape, joined by fillets. Inside the shape is the ground, except the line of the bar, which is left out under the frame;
 --- its outline is 1 px in `line`. The joined shape is a distance `joined`, so the outline is where it is near 0. A soft
 --- shadow lies under the frame, and it fades out as the frame closes. A closed frame leaves the line alone.
-fn seam(input, p: {x0: float, x1: float, h: float, radius: float, join: float, line: Color, ground: Color, shadow: Color})
+fn seam(input, p: {x0: float, x1: float, top: float, h: float, radius: float, join: float, line: Color, ground: Color, shadow: Color})
   let x = input.pos.x
   let y = input.pos.y
-  let frame = frame_distance(x, y, p.x0, p.x1, p.h, p.radius)
+  let frame = frame_distance(x, y, p.x0, p.x1, p.top, p.h, p.radius)
   let strip = math.fabs(y - 0.5) - 0.5
   let fillet = p.join * math.clamp(p.h / 8.0, 0.0, 1.0)
   let joined = smin(frame, strip, fillet)
@@ -110,9 +116,10 @@ fn seam(input, p: {x0: float, x1: float, h: float, radius: float, join: float, l
   let r = inner.x * (1.0 - edge) + l.x * edge
   let g = inner.y * (1.0 - edge) + l.y * edge
   let b = inner.z * (1.0 - edge) + l.z * edge
-  let sd = frame_distance(x, y - 4.0, p.x0, p.x1, p.h, p.radius)
+  let sd = frame_distance(x, y - 4.0, p.x0, p.x1, p.top, p.h, p.radius)
   let sa = vec4(p.shadow).w * (1.0 - math.smoothstep(-4.0, 20.0, sd)) * math.clamp(p.h / 8.0, 0.0, 1.0)
-  vec4(r * cover, g * cover, b * cover, cover + sa * (1.0 - cover))
+  let a = cover * (vec4(p.ground).w * (1.0 - edge) + edge)
+  vec4(r * a, g * a, b * a, a + sa * (1.0 - cover))
 end
 
 --- The stage of a monitor: the panel that is open on `output` hangs from the bar there, with its content in the frame.
@@ -137,9 +144,10 @@ pub component Stage({output, width, height, centre})
         paint = [Shader(seam, {
           x0 = shape_on(output, float(width), centre).x0 ~ side_motion(change, true),
           x1 = shape_on(output, float(width), centre).x1 ~ side_motion(change, false),
+          top = shape_on(output, float(width), centre).top ~ height_motion(change),
           h = shape_on(output, float(width), centre).h ~ height_motion(change),
           radius = float(theme.sizes.frame_radius),
-          join = float(theme.sizes.seam_join),
+          join = if theme.floating then 0.0 else float(theme.sizes.seam_join) end,
           line = theme.colors.line,
           ground = theme.colors.ground,
           shadow = theme.colors.shadow,
@@ -150,6 +158,7 @@ pub component Stage({output, width, height, centre})
         place = TopLeft,
         padding = theme.sizes.frame_pad,
         translate_x = x0_on(output, float(width), centre) ~ side_motion(change, true),
+        translate_y = y0_on(output, float(width), centre) ~ height_motion(change),
         width = span_on(output, float(width), centre) ~ side_motion(change, false),
         height = h_on(output, float(width), centre) ~ height_motion(change),
         on_click = fn() end,
@@ -210,7 +219,8 @@ fn inner_span_on(output: string, width: float, centre: fn(string, float) -> floa
 end
 
 fn inner_h_on(output: string, width: float, centre: fn(string, float) -> float): Length
-  px(max(shape_on(output, width, centre).h - 2.0 * float(theme.sizes.frame_pad), 0.0))
+  let s = shape_on(output, width, centre)
+  px(max(s.h - max(s.top, 0.0) - 2.0 * float(theme.sizes.frame_pad), 0.0))
 end
 
 --- The sides and the height of the frame on a stage, as lengths for the layout of its box.
@@ -224,7 +234,13 @@ fn span_on(output: string, width: float, centre: fn(string, float) -> float): Le
 end
 
 fn h_on(output: string, width: float, centre: fn(string, float) -> float): Length
-  px(shape_on(output, width, centre).h)
+  let s = shape_on(output, width, centre)
+  px(s.h - max(s.top, 0.0))
+end
+
+--- The top of the frame's box: 0 when attached, the gap under the bar when it floats.
+fn y0_on(output: string, width: float, centre: fn(string, float) -> float): Length
+  px(max(shape_on(output, width, centre).top, 0.0))
 end
 
 fn open_on_stage(output: string): bool

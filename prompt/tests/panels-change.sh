@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # A change from one panel to another does not close and open: the frame of the panel goes on through the change, its
 # height never falls to 0, and its sides move from the control center to the calendar.
 source "$(dirname "$0")/lib.sh"

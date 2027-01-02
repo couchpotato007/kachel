@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # A step with no prompt (a finger on the reader): no field and no allow button, the helper's text is shown, refuse still
 # works, and the helper's own success ends the question.
 source "$(dirname "$0")/lib.sh"

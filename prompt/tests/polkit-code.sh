@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # A step that asks for a code: the helper shows the text as it is typed, and the right code ends the question.
 source "$(dirname "$0")/lib.sh"
 export KACHEL_POLKIT_HELPER="$FAKES/polkit-helper.sh" XDG_SESSION_ID=1 POLKIT_STAND_IN=code

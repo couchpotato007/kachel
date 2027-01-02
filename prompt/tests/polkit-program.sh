@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # The program that asks is named on the left, and the count of the questions on the right edge of the same line.
 source "$(dirname "$0")/lib.sh"
 export KACHEL_POLKIT_HELPER="$FAKES/polkit-helper.sh" XDG_SESSION_ID=1

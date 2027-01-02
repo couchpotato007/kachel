@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # What is used comes first: a program that was started lifts among the ones that match about as well, and the counts
 # are kept over a restart: the file that a start writes is the one the next run reads.
 source "$(dirname "$0")/lib.sh"

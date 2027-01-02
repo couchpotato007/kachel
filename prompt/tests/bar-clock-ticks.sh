@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # The clock shows the hour and the minute of the time now, and changes when the minute does.
 source "$(dirname "$0")/lib.sh"
 

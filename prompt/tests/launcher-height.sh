@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # The height of the launcher stays the same while one types: the rows are always eight rows high, so a filter that finds
 # two entries, or none, does not change the frame.
 source "$(dirname "$0")/lib.sh"

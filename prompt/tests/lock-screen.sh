@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # The lock screen: every monitor shows the clock, the date and the battery of the computer; the field with the prompt is on
 # the focused monitor only. A refused password gives its reason under the field in words and shakes the field once; three
 # refusals in a row make the field wait 3 s. A right password opens the session (the program ends with 0).

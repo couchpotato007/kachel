@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # The typed password is in no output of the shell, and it is forgotten at the end of a question: the next one starts with
 # an empty field. Escape refuses the question that is shown.
 source "$(dirname "$0")/lib.sh"

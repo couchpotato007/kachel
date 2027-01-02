@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # A wrong answer that the service words in its own way (not as a wrong password) is shown in those words, and is not
 # called "wrong password".
 source "$(dirname "$0")/lib.sh"

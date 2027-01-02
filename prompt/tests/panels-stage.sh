@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # The stage of a panel, without a panel open and at rest: it takes no input, a press on it reaches no node, it
 # asks for no frame, and the calls of niri's keys open and close the panels.
 source "$(dirname "$0")/lib.sh"

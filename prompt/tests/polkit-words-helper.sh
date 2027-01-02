@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Without a helper program the dialog says so in Kachel's words, and shows no field for a password that cannot be asked.
 source "$(dirname "$0")/lib.sh"
 export KACHEL_POLKIT_HELPER="$TMP/no-such-helper" XDG_SESSION_ID=1

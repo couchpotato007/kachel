@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # The calls of the media: `kachel call media play-pause`, `next` and `previous` act on the shown player, and `panels toggle media`
 # opens its panel; the calls are listed with the other ones of the shell.
 source "$(dirname "$0")/lib.sh"

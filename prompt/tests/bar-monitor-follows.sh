@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # A monitor that is unplugged loses its bar, and the bar comes back when the monitor is plugged in again.
 source "$(dirname "$0")/lib.sh"
 

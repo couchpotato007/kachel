@@ -1,0 +1,573 @@
+--- The settings window of the shell: one window with its pages on the left and a search over all of them. Its first page
+--- sets the look, with a live sample; `about` shows the version and the keys. The values are kept by `kachel/settings` in
+--- one file for the whole shell (`kachel/settings.json`, one record for each page), and a defaults file lies below it: what
+--- the user has not set comes from there, then from the built-in values. This file has the state, the pages table, the
+--- search, the keys and the calls; a page is a file of this package (`look.kl`, `about.kl`).
+
+import "kachel/calls"
+import "kachel/settings" as store
+import "kachel/shell"
+import "std/array"
+import "std/fs"
+import "std/fuzzy"
+import "std/math"
+import "look"
+import "parts"
+import "theme"
+
+--- The settings of the shell in one file: one record for each page.
+pub type Kept = {look: look.Own}
+
+--- Nothing set: every value is the one below.
+pub let kept_empty: Kept = {look = {floating = None, corners = None, density = None, transparency = None, font = None, font_size = None}}
+
+fn check_kept(k: Kept): Result[(), string]
+  look.check(k.look)
+end
+
+--- The file of the user. It holds only the values the user changed.
+let own_plan = {file = store.file("kachel"), defaults = kept_empty, check = fn(k: Kept) check_kept(k) end}
+
+--- The defaults file below it, in the configuration directory of the user. Nothing writes it: the shell only reads it.
+let below_plan = {file = fs.config_dir() .. "/kachel/defaults.json", defaults = kept_empty, check = fn(k: Kept) check_kept(k) end}
+
+--- The values of the user, and of the defaults file, as they are in use now.
+pub derived own_now: Kept = store.current(own_plan)
+pub derived below_now: Kept = store.current(below_plan)
+
+--- The values of the look in use.
+pub derived look_now: look.Settings = look.resolve(own_now.look, below_now.look)
+
+--- A key of the status line: the key, and what it does.
+type Key = {keysym: string, does: string}
+
+--- The part of the window that has the keys when no search is open: the pages on the left, or the settings of the page.
+pub enum Pane
+  Pages
+  Content
+end
+
+--- A setting: `id` names it, `label` is its name, `words` are more words to find it by, `note` is its value in words, and
+--- `changed` says whether the user has set it (the accent dot).
+pub type Setting = {id: string, label: string, words: string, note: string, changed: bool}
+
+--- A page: its `name` (what `kachel call settings open NAME` takes), its `title`, its settings, and what it shows under them.
+pub type Page = {name: string, title: string, settings: [Setting], below: fn() -> Element}
+
+--- A setting of any page, as a search finds it: the page it is on, and the texts of the setting.
+pub type Hit = {page: string, title: string, id: string, label: string, words: string}
+
+--- The pages, in the order of the list on the left.
+pub derived pages: [Page] = [look_page, about_page]
+
+--- Whether the window is open, and the page it shows; the focused setting of the page, and the pane that has the keys.
+pub state open = false
+pub state page = "look"
+pub state focus = 0
+pub state pane: Pane = Pages
+
+--- The search: whether it is open, its text, and the chosen result.
+pub state searching = false
+pub state query = ""
+pub state hit = 0
+
+--- Whether `?` shows the keys in place of the page.
+pub state help = false
+
+--- The preset that the look was last set to, for the word "changed from".
+pub state preset = "soft"
+
+--- Whether the user has been asked about a broken settings file, so the question is not asked again for the same break.
+pub state asked = false
+
+fn index_of_page(name: string): int
+  match array.index_of(array.map(pages, fn(p) p.name end), name)
+    Some(i) => i
+    None => 0
+  end
+end
+
+--- The page that the window shows.
+pub derived current_page: Page = pages[index_of_page(page)]
+
+fn all_hits(): [Hit]
+  array.fold(pages, [], fn(acc, p)
+    array.concat(acc, array.map(p.settings, fn(s)
+      {page = p.name, title = p.title, id = s.id, label = s.label, words = s.words}
+    end))
+  end)
+end
+
+pub derived hits: [Hit] = all_hits()
+
+--- The settings that match the search, best first.
+pub derived found = fuzzy.search(hits, query, fn(h)[h.label, h.words, h.title] end)
+
+--- Opens the window on the page `name`, or moves it there. An unknown name is an error that names the pages.
+pub fn open_page(name: string): Result[(), string]
+  match array.find(pages, fn(p) p.name == name end)
+    Some(_) => do
+      page = name
+      focus = 0
+      pane = Pages
+      searching = false
+      query = ""
+      help = false
+      open = true
+      Ok(())
+    end
+    None => Err("no settings page {name}; the pages are {page_names()}")
+  end
+end
+
+fn page_names(): string
+  array.fold(pages, "", fn(acc, p) if acc == "" then p.name else "{acc}, {p.name}" end end)
+end
+
+--- Closes the window.
+pub fn close()
+  open = false
+  searching = false
+  query = ""
+  help = false
+end
+
+--- Opens the window, or closes it when it is open.
+pub fn toggle()
+  if open then close() else open = true end
+end
+
+--- Offers the calls of the window to `kachel call`: `settings open PAGE`, `settings toggle`, `settings close`.
+pub fn offer_calls()
+  calls.offer("settings", "open", open_page)
+  calls.offer("settings", "toggle", toggle)
+  calls.offer("settings", "close", close)
+end
+
+--- Reads both files, applies the look they give, and follows them from now on: all that a program without the window
+--- needs, such as the lock screen.
+pub fn follow()
+  store.start(own_plan)
+  store.start(below_plan)
+  theme.use_look(look.make(look_now))
+  shell.on_change(fn() look_now end, fn(s) theme.use_look(look.make(s)) end)
+end
+
+--- Starts the settings of the shell: `follow`, and the window with its calls. Call it in `main`.
+pub fn start()
+  follow()
+  store.on_broken(own_plan, fn(why) asked = false end)
+  offer_calls()
+end
+
+--- Writes the look of `next`, keeping only what differs from the defaults file. A refusal stays in the status line.
+fn save(next: look.Settings)
+  match store.change(own_plan, {look = look.keep(next, below_now.look)})
+    Ok(_) => ()
+    Err(_) => ()
+  end
+end
+
+--- Takes the user's value of a setting away, so that the value below shows again.
+fn reset(id: string)
+  let o = own_now.look
+  let next = match id
+    "look.floating" => {o with floating = None}
+    "look.corners" => {o with corners = None}
+    "look.density" => {o with density = None}
+    "look.transparency" => {o with transparency = None}
+    "look.font" => {o with font = None}
+    "look.font_size" => {o with font_size = None}
+    _ => o
+  end
+  match store.change(own_plan, {look = next})
+    Ok(_) => ()
+    Err(_) => ()
+  end
+end
+
+--- The font `by` places after `f` in the list; it stays at the ends.
+fn font_step(f: string, by: int): string
+  theme.fonts[math.clamp(option_or(array.index_of(theme.fonts, f), 0) + by, 0, len(theme.fonts) - 1)]
+end
+
+fn density_step(d: string, by: int): string
+  let i = option_or(array.index_of(look.densities, d), 1)
+  look.densities[math.clamp(i + by, 0, len(look.densities) - 1)]
+end
+
+fn option_or(o: Option[int], d: int): int
+  match o
+    Some(i) => i
+    None => d
+  end
+end
+
+--- The preset of `name`, set on the look.
+fn apply_preset(name: string)
+  match array.find(look.presets, fn(p) p.name == name end)
+    Some(p) => do
+      preset = name
+      save(p.s)
+    end
+    None => ()
+  end
+end
+
+--- The note of the preset row: the name of the preset whose values the look has, else "changed from" the last one chosen.
+pub fn preset_note(): string
+  match array.find(look.presets, fn(p) p.s == look_now end)
+    Some(p) => p.name
+    None => "changed from {preset}"
+  end
+end
+
+--- Moves the value of the setting `id` by `by` steps: a switch turns, a number moves by its step, a choice moves to its
+--- neighbour, and the preset row goes to the next or the previous preset.
+fn step(id: string, by: int)
+  let s = look_now
+  match id
+    "look.floating" => save({s with floating = not s.floating})
+    "look.corners" => save({s with corners = math.clamp(s.corners + 2 * by, look.corners_min, look.corners_max)})
+    "look.density" => save({s with density = density_step(s.density, by)})
+    "look.transparency" => save({s with transparency = math.clamp(s.transparency + 5 * by, 0, look.transparency_max)})
+    "look.font" => save({s with font = font_step(s.font, by)})
+    "look.font_size" => save({s with font_size = math.clamp(s.font_size + by, look.font_size_min, look.font_size_max)})
+    "look.preset" => apply_preset(look.presets[math.clamp(index_of_preset() + by, 0, len(look.presets) - 1)].name)
+    _ => ()
+  end
+end
+
+fn index_of_preset(): int
+  option_or(array.index_of(array.map(look.presets, fn(p) p.name end), preset), 0)
+end
+
+fn focused_id(): string
+  let settings = current_page.settings
+  if focus < len(settings) then settings[focus].id else "" end
+end
+
+fn step_focus(by: int)
+  step(focused_id(), by)
+end
+
+--- The setting `id` of a page, as its index in the list of the page.
+fn setting_index(p: Page, id: string): int
+  option_or(array.index_of(array.map(p.settings, fn(s) s.id end), id), 0)
+end
+
+fn move_page(by: int): bool
+  let i = math.clamp(index_of_page(page) + by, 0, len(pages) - 1)
+  page = pages[i].name
+  focus = 0
+  true
+end
+
+fn move_focus(by: int): bool
+  let n = len(current_page.settings)
+  if n > 0 then
+    focus = parts.step(focus, n, by)
+  end
+  true
+end
+
+fn move_hit(by: int): bool
+  let n = len(found)
+  if n > 0 then
+    hit = parts.step(hit, n, by)
+  end
+  true
+end
+
+--- Enter on a result: the window goes to its page, and the focus to its setting.
+fn go_hit(i: int): bool
+  match array.get(found, i)
+    Some(m) => do
+      page = m.item.page
+      focus = setting_index(pages[index_of_page(m.item.page)], m.item.id)
+      pane = Content
+      searching = false
+      query = ""
+      true
+    end
+    None => false
+  end
+end
+
+fn start_search(): bool
+  searching = true
+  query = ""
+  hit = 0
+  true
+end
+
+fn leave_search(): bool
+  searching = false
+  query = ""
+  true
+end
+
+fn type_query(t: string)
+  query = t
+  hit = 0
+end
+
+fn reset_focus(): bool
+  reset(focused_id())
+  true
+end
+
+--- The keys of the pages and the settings. Tab moves between the pages and the settings, Escape goes back (out of the
+--- settings to the pages, then closes), `/` searches, `r` takes the user's value of the focused setting away.
+fn page_key(name: string, text: string): bool
+  if name == "Tab" or name == "ISO_Left_Tab" then
+    pane = if pane == Pages then Content else Pages end
+    true
+  else
+    if name == "r" and pane == Content then
+      reset_focus()
+    else
+      match parts.cmd_of(name, text)
+        parts.Back => if help then do help = false true end else if pane == Content then do pane = Pages true end else do close() true end end end
+        parts.Help => do help = not help true end
+        parts.Search => start_search()
+        parts.Prev => if pane == Pages then move_page(-1) else move_focus(-1) end
+        parts.Next => if pane == Pages then move_page(1) else move_focus(1) end
+        parts.First => if pane == Pages then move_page(-100) else move_focus(-100) end
+        parts.Last => if pane == Pages then move_page(100) else move_focus(100) end
+        parts.Before => if pane == Content then do step_focus(-1) true end else false end
+        parts.After => if pane == Content then do step_focus(1) true end else do pane = Content true end end
+        parts.Choose => if pane == Content then do step_focus(1) true end else do pane = Content true end end
+        _ => false
+      end
+    end
+  end
+end
+
+--- The keys of the search: the results move, Enter goes to one, Escape leaves the search. The field takes the letters.
+fn search_key(name: string, text: string): bool
+  match parts.cmd_of(name, text)
+    parts.Back => leave_search()
+    parts.Prev => move_hit(-1)
+    parts.Next => move_hit(1)
+    parts.First => move_hit(-100)
+    parts.Last => move_hit(100)
+    parts.Choose => go_hit(hit)
+    _ => false
+  end
+end
+
+--- The key of the window: a key with Ctrl, Alt or Super is not the window's.
+fn press_key(k: {name: string, text: string, ctrl: bool, alt: bool, shift: bool, super: bool}): bool
+  if k.ctrl or k.alt or k.super then
+    false
+  else
+    if searching then search_key(k.name, k.text) else page_key(k.name, k.text) end
+  end
+end
+
+--- The status line of the keys, for the place that has the keys.
+fn keys_now(): [Key]
+  if help then
+    [{keysym = "Esc", does = "back"}, {keysym = "?", does = "keys"}]
+  else if searching then
+    [{keysym = "Up Down", does = "move"}, {keysym = "Enter", does = "go"}, {keysym = "Esc", does = "leave search"}]
+  else
+    if pane == Content then
+      [
+        {keysym = "Up Down", does = "move"}, {keysym = "Left Right", does = "change"},
+        {keysym = "r", does = "reset"}, {keysym = "Tab", does = "pages"}, {keysym = "Esc", does = "back"},
+      ]
+    else
+      [
+        {keysym = "Up Down", does = "move"}, {keysym = "Enter", does = "open"},
+        {keysym = "Tab", does = "settings"}, {keysym = "/", does = "search"}, {keysym = "?", does = "keys"},
+        {keysym = "Esc", does = "close"},
+      ]
+    end
+  end
+  end
+end
+
+--- What the user must read about the files: a write that failed, a broken file of the user, and the defaults file when it
+--- is broken. The words are short; the reason is the one the file gives, with its field.
+fn problem(): string
+  match store.write_problem(own_plan)
+    Some(why) => "not saved: {why}"
+    None => match store.broken(own_plan)
+      Some(why) => "settings file: {why}"
+      None => match store.broken(below_plan)
+        Some(why) => "defaults file: {why}"
+        None => ""
+      end
+    end
+  end
+end
+
+--- The answer to a broken settings file: `replace` writes the last good values over it, `keep` leaves it as it is, and the
+--- values stay those of the last good file until it is replaced.
+fn answer_broken(i: int)
+  if i == 0 then
+    store.replace_broken(own_plan)
+  else
+    asked = true
+  end
+end
+
+--- The question of a broken settings file, asked once for each break; nothing is written over the file without the answer.
+component Broken()
+  match store.broken(own_plan)
+    Some(_) => if asked then Column {} else parts.Dialog {
+      id = "settings-broken", question = "the settings file is broken. replace it?",
+      buttons = ["replace", "keep"], on_choose = fn(i) answer_broken(i) end,
+    } end
+    None => Column {}
+  end
+end
+
+--- A handler that returns nothing keeps the answer of a key or a click: the answer is for the key, not for the handler.
+fn discard(b: bool) end
+
+--- The search field, or the hint that opens it while the search is shut.
+component Search()
+  if searching then
+    parts.Field {
+      id = "settings-search", text = query, placeholder = "search", prompt = "/", width = theme.sizes.settings_side,
+      on_change = fn(t) type_query(t) end, on_submit = fn(t) discard(go_hit(hit)) end, autofocus = true,
+    }
+  else
+    Row {
+      id = "settings-hint", width = theme.sizes.settings_side, align = Center, gap = theme.sizes.key_inner,
+      on_click = fn() discard(start_search()) end,
+      Text { text = "/", color = theme.colors.accent, weight = theme.title_weight },
+      Box {
+        grow = 1, padding_x = theme.sizes.field_pad, padding_y = theme.sizes.field_pad_y,
+        radius = theme.sizes.field_radius, paint = [Fill(theme.colors.raised)] ~ theme.motions.colour,
+        Text { text = "search", color = theme.colors.dim },
+      },
+    }
+  end
+end
+
+--- The pages, as a list with the cursor on the page that shows.
+component PageList()
+  parts.List {
+    id = "settings-pages", items = page_items, chosen = index_of_page(page), focus = index_of_page(page),
+    on_choose = fn(i) do page = pages[i].name focus = 0 pane = Pages end end,
+    managed = true,
+  }
+end
+
+--- The names of the pages, with the number of their settings the user has changed.
+derived page_items = array.map(pages, fn(p) {name = p.title, note = changed_note(p)} end)
+
+fn changed_note(p: Page): string
+  let n = len(array.filter(p.settings, fn(s) s.changed end))
+  if n == 0 then "" else "{n} set" end
+end
+
+--- The settings of the page, as the rows of a list; the focused one has the cursor, the changed ones the accent dot.
+component Rows()
+  parts.List {
+    id = "settings-rows",
+    items = array.map(current_page.settings, fn(s) {name = s.label, note = s.note} end),
+    chosen = -1, focus = focus, marked = array.map(current_page.settings, fn(s) s.changed end),
+    on_choose = fn(i) do focus = i step_focus(1) end end,
+    managed = true,
+  }
+end
+
+--- The results of a search, as a list: the name of each setting and its page at the right.
+component Results()
+  if len(found) == 0 then
+    Text { id = "settings-none", text = "no setting matches", color = theme.colors.dim }
+  else
+    parts.List {
+      id = "settings-results",
+      items = array.map(found, fn(m) {name = m.item.label, note = m.item.title} end),
+      chosen = -1, focus = hit,
+      on_choose = fn(i) discard(go_hit(i)) end,
+      managed = true,
+    }
+  end
+end
+
+--- The right side: the results of a search, or the page with its settings and what is under them.
+component Right()
+  Scroll {
+    id = "settings-page", grow = 1, shrink = 1, min_height = 0px, bar_width = 4px, padding_right = theme.sizes.settings_gutter,
+    Column {
+      gap = theme.sizes.frame_gap,
+      align = Stretch,
+      align_self = Stretch,
+      if help then
+        Column {
+          gap = theme.sizes.frame_gap,
+          Text { id = "settings-help-title", text = "keys", color = theme.colors.accent, weight = theme.title_weight },
+          Keys {},
+        }
+      else
+        if searching then
+          Results {}
+        else
+          for p in [current_page] key p.name do
+            Column {
+              gap = theme.sizes.frame_gap,
+              align = Stretch,
+              align_self = Stretch,
+              Text { id = "settings-title", text = p.title, color = theme.colors.accent, weight = theme.title_weight },
+              Rows {},
+              p.below(),
+            }
+          end
+        end
+      end,
+    },
+  }
+end
+
+--- The window's content: the search and the pages on the left, the page on the right, and the line of the keys below.
+component Body()
+  Column {
+    gap = theme.sizes.frame_gap,
+    grow = 1,
+    shrink = 1,
+    min_height = 0px,
+    padding = theme.sizes.frame_pad,
+    Row {
+      gap = theme.sizes.section_gap,
+      align = Stretch,
+      align_self = Stretch,
+      grow = 1,
+      shrink = 1,
+      min_height = 0px,
+      Column { gap = theme.sizes.frame_gap, Search {}, PageList {} },
+      Right {},
+    },
+    Broken {},
+    Box { shrink = 0, parts.Status { keys = keys_now() } },
+    if problem() != "" then
+      Text {
+        id = "settings-problem", text = problem(), color = theme.colors.dim, size = theme.sizes.note_size,
+        max_width = theme.sizes.settings_text, shrink = 0,
+      }
+    end,
+  }
+end
+
+--- The window of the settings, which the shell shows when it is open. It is a window of the compositor.
+pub component Windows()
+  Column {
+    if open then
+      Window {
+        title = "settings", app_id = "kachel-settings",
+        width = theme.sizes.settings_width, height = theme.sizes.settings_height,
+        min_width = theme.sizes.settings_min_width, min_height = theme.sizes.settings_min_height,
+        paint = [Fill(theme.colors.ground)] ~ theme.motions.colour,
+        on_close = fn() close() end,
+        on_key = fn(k) press_key(k) end,
+        theme.face(Body {}),
+      },
+    end,
+  }
+end

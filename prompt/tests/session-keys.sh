@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # The session menu by keyboard alone: `kachel call session toggle` opens it on the monitor with the focus; the arrows
 # move the cursor, a letter chooses its row without running it, Enter runs the row, and Escape closes the menu. The
 # letters of the panels (h, j, k, l) do nothing here.

@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # The launcher by keyboard alone: it is opened by its call, the field has the focus, Up and Down and Ctrl-n move the
 # choice, Enter starts it, and Escape clears the text first and closes the launcher with an empty field.
 source "$(dirname "$0")/lib.sh"

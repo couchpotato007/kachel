@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Many entries: 200 programs and one with a very long name. At most eight rows are shown, the rest scroll with the choice,
 # a long name is cut with an ellipsis, and a text that finds nothing says so.
 source "$(dirname "$0")/lib.sh"

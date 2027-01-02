@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # The volume on the short display: a change of the default output shows its card on the focused monitor, with the track
 # and the percentage; quick changes keep one card that shows the latest value; a mute shows the word muted, and the card
 # comes back after it has left. The calls `volume up`, `down` and `mute` ask PipeWire for the change.

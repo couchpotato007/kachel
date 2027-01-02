@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # The media panel by mouse: a click on the module opens the panel with the cover, the track, the place and the buttons; the
 # buttons send their calls to the player; a click on a row of the list chooses that player and keeps it while it is listed.
 source "$(dirname "$0")/lib.sh"

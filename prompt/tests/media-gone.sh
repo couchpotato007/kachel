@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # A player that goes while its panel is open: the module leaves the bar and the open panel closes with it, and a panel
 # that is not open stays closed.
 source "$(dirname "$0")/lib.sh"

@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Without an item that is shown there is no tray: no pill, no gap, and the clock keeps its place at the right edge.
 source "$(dirname "$0")/lib.sh"
 

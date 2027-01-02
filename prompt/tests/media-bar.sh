@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # The media module in the bar: it shows the mark and the label of the shown player on every monitor, it sits left of the
 # control pill, and its label is cut with an ellipsis when the track is long.
 source "$(dirname "$0")/lib.sh"

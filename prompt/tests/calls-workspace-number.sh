@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # `kachel call workspaces focus N` goes to the workspace with the number N on the focused monitor, and says so
 # when there is none.
 source "$(dirname "$0")/lib.sh"

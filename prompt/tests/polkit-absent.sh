@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Without polkit on the bus nothing shows, and nothing fails: no dialog, no line in the logs, and no panic.
 source "$(dirname "$0")/lib.sh"
 

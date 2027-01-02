@@ -1,0 +1,255 @@
+--- The look that the user chooses: four values (floating or attached, the corners, the density and the transparency), the
+--- presets that set them, and the one function that makes the theme's look from them. The settings of the user keep
+--- them as `Own`, where a value the user has not set is None, so the value below shows: the defaults file, then `builtin`.
+--- The package has no window and no state; `settings` keeps the values and shows them.
+
+import "std/array"
+import "std/option"
+import "std/color"
+import "std/str"
+import "theme"
+
+--- What the user keeps of the look: a value that the user has not set is None.
+pub type Own = {
+  floating: Option[bool], corners: Option[int], density: Option[string], transparency: Option[int],
+  font: Option[string], font_size: Option[int],
+}
+
+--- The four values in use.
+pub type Settings = {floating: bool, corners: int, density: string, transparency: int, font: string, font_size: int}
+
+--- The values that the shell has without any settings: the look of the first start, `soft`.
+pub let builtin: Settings = {floating = false, corners = 16, density = "normal", transparency = 0, font = theme.default_look.font, font_size = 13}
+
+--- A preset: its name and the values it sets.
+pub type Preset = {name: string, s: Settings}
+
+--- The presets. Choosing one sets all four values; the page then says "changed from" the name when a value is changed after it.
+pub let presets: [Preset] = [
+  {name = "soft", s = builtin},
+  {name = "sharp", s = {floating = false, corners = 0, density = "compact", transparency = 0, font = theme.default_look.font, font_size = 13}},
+  {name = "float", s = {floating = true, corners = 20, density = "roomy", transparency = 0, font = theme.default_look.font, font_size = 13}},
+  {name = "glass", s = {floating = false, corners = 16, density = "normal", transparency = 25, font = theme.default_look.font, font_size = 13}},
+]
+
+--- The densities, from the smallest to the largest.
+pub let densities = ["compact", "normal", "roomy"]
+
+--- The font sizes that the user can choose, in pixels: the text of the shell, the notes 1 px smaller, the titles the same.
+pub let font_size_min = 10
+pub let font_size_max = 18
+
+--- The corners: 0 is square, 16 the default, 24 the most round.
+pub let corners_min = 0
+pub let corners_max = 24
+
+--- The transparency of the ground in per cent: 0 is solid, 40 the most see-through.
+pub let transparency_max = 40
+
+--- The factor of the density: the heights, paddings and gaps of the look are scaled by it, the text is not.
+pub fn density_factor(d: string): float
+  match d
+    "compact" => 0.8
+    "roomy" => 1.25
+    _ => 1.0
+  end
+end
+
+--- Checks the values that the user keeps. A value the check refuses names its field, and it is the reason that `settings`
+--- shows.
+pub fn check(o: Own): Result[(), string]
+  match o.corners
+    Some(c) => if c < corners_min or c > corners_max then Err("look.corners must be 0 to 24, not {c}") else check_rest(o) end
+    None => check_rest(o)
+  end
+end
+
+fn check_rest(o: Own): Result[(), string]
+  match o.transparency
+    Some(t) => if t < 0 or t > transparency_max then Err("look.transparency must be 0 to 40, not {t}") else check_font(o) end
+    None => check_font(o)
+  end
+end
+
+fn check_font(o: Own): Result[(), string]
+  match o.font
+    Some(f) => if array.contains(theme.fonts, f) then check_size(o) else Err("look.font must be {str.join(theme.fonts, " or ")}, not \"{f}\"") end
+    None => check_size(o)
+  end
+end
+
+fn check_size(o: Own): Result[(), string]
+  match o.font_size
+    Some(f) => if f < font_size_min or f > font_size_max then Err("look.font_size must be 10 to 18, not {f}") else check_density(o) end
+    None => check_density(o)
+  end
+end
+
+fn check_density(o: Own): Result[(), string]
+  match o.density
+    Some(d) => if is_density(d) then Ok(()) else Err("look.density must be compact, normal or roomy, not \"{d}\"") end
+    None => Ok(())
+  end
+end
+
+fn is_density(d: string): bool
+  match d
+    "compact" => true
+    "normal" => true
+    "roomy" => true
+    _ => false
+  end
+end
+
+--- The values in use: the user's where the user has set one, else the value of the defaults file `below`, else `builtin`.
+pub fn resolve(own: Own, below: Own): Settings
+  {
+    floating = option.unwrap_or(own.floating, option.unwrap_or(below.floating, builtin.floating)),
+    corners = option.unwrap_or(own.corners, option.unwrap_or(below.corners, builtin.corners)),
+    density = option.unwrap_or(own.density, option.unwrap_or(below.density, builtin.density)),
+    transparency = option.unwrap_or(own.transparency, option.unwrap_or(below.transparency, builtin.transparency)),
+    font = option.unwrap_or(own.font, option.unwrap_or(below.font, builtin.font)),
+    font_size = option.unwrap_or(own.font_size, option.unwrap_or(below.font_size, builtin.font_size)),
+  }
+end
+
+--- The same values as the user keeps them: a value that equals the one below is not kept, so that a later change of the
+--- defaults file reaches it.
+pub fn keep(s: Settings, below: Own): Own
+  {
+    floating = if Some(s.floating) == below.floating or (option.is_none(below.floating) and s.floating == builtin.floating) then None else Some(s.floating) end,
+    corners = if Some(s.corners) == below.corners or (option.is_none(below.corners) and s.corners == builtin.corners) then None else Some(s.corners) end,
+    density = if Some(s.density) == below.density or (option.is_none(below.density) and s.density == builtin.density) then None else Some(s.density) end,
+    transparency = if Some(s.transparency) == below.transparency or (option.is_none(below.transparency) and s.transparency == builtin.transparency) then None else Some(s.transparency) end,
+    font = if Some(s.font) == below.font or (option.is_none(below.font) and s.font == builtin.font) then None else Some(s.font) end,
+    font_size = if Some(s.font_size) == below.font_size or (option.is_none(below.font_size) and s.font_size == builtin.font_size) then None else Some(s.font_size) end,
+  }
+end
+
+--- The density of a size: every gap, padding, row and height that is not a text, a bar or a width, scaled by `k`. The text
+--- keeps its size, the bar its height (a bar opens once with the height it has), and the widths stay.
+fn density_of(sz: theme.Sizes, k: float): theme.Sizes
+  { sz with
+    bar_pad = scale(sz.bar_pad, k), bar_gap = scale(sz.bar_gap, k), mark_gap = scale(sz.mark_gap, k),
+    pill_pad = scale(sz.pill_pad, k), title_inset = scale(sz.title_inset, k), title_pad = scale(sz.title_pad, k),
+    frame_pad = scale(sz.frame_pad, k), frame_gap = scale(sz.frame_gap, k),
+    row = scale(sz.row, k), row_pad = scale(sz.row_pad, k), row_gap = scale(sz.row_gap, k),
+    tile_height = scale(sz.tile_height, k), tile_pad = scale(sz.tile_pad, k),
+    field_pad = scale(sz.field_pad, k), field_pad_y = scale(sz.field_pad_y, k),
+    key_gap = scale(sz.key_gap, k), key_inner = scale(sz.key_inner, min(k, 1.0)), status_gap = scale(sz.status_gap, min(k, 1.0)),
+    button_pad_x = scale(sz.button_pad_x, k), button_pad_y = scale(sz.button_pad_y, k), button_gap = scale(sz.button_gap, k),
+    section_gap = scale(sz.section_gap, k), panel_margin = scale(sz.panel_margin, k),
+    float_gap = scale(sz.float_gap, k), float_edge = scale(sz.float_edge, k), float_from = scale(sz.float_from, k),
+    rise_from = scale(sz.rise_from, k), settings_gutter = scale(sz.settings_gutter, k),
+    tray_row = scale(sz.tray_row, k), tray_sep = scale(sz.tray_sep, k), tray_menu_h = scale(sz.tray_menu_h, k),
+    clip_pad = scale(sz.clip_pad, k),
+    media_gap = scale(sz.media_gap, k), media_panel_h = around(sz.media_panel_h, 160px, k),
+    control_w = beside(sz.control_w, sz.frame_pad, k), calendar_w = beside(sz.calendar_w, sz.frame_pad, k),
+    media_panel_w = beside(sz.media_panel_w, sz.frame_pad, k), tray_menu_w = beside(sz.tray_menu_w, sz.frame_pad, k),
+    control_h = around(sz.control_h, 54px, k), calendar_h = around(sz.calendar_h, 46px, k), cal_row = scale(sz.cal_row, k),
+  }
+end
+
+--- A length times `k`, in logical pixels.
+fn scale(l: Length, k: float): Length
+  px(float(l) * k)
+end
+
+--- A height `l` of which `fixed` does not follow the density (a cover, lines of text), and the rest does.
+fn around(l: Length, fixed: Length, k: float): Length
+  px(float(fixed) + (float(l) - float(fixed)) * k)
+end
+
+--- The width of a panel whose content keeps its width `w - 2 * pad` while the padding follows the density.
+fn beside(w: Length, pad: Length, k: float): Length
+  px(float(w) + 2.0 * float(pad) * (k - 1.0))
+end
+
+--- The corners of a card: the radii of the frames, rows, tiles, fields and buttons, in proportion to the corners (16 px is
+--- 1), and the fillet where a panel joins the bar, which follows the same corners. Pills and dots keep their round ends.
+fn corners_of(sz: theme.Sizes, r: float): theme.Sizes
+  { sz with
+    frame_radius = scale(sz.frame_radius, r), row_radius = scale(sz.row_radius, r), tile_radius = scale(sz.tile_radius, r),
+    field_radius = scale(sz.field_radius, r), button_radius = scale(sz.button_radius, r),
+    seam_join = scale(sz.seam_join, r),
+  }
+end
+
+--- The sizes of the texts for a font of `size` pixels: the notes one pixel less, as the default has them.
+fn text_of(sz: theme.Sizes, size: int): theme.Sizes
+  { sz with
+    text_size = px(float(size)), note_size = px(float(size) - 1.0), title_size = px(float(size)),
+  }
+end
+
+--- The theme's look for the values `s`: the default look, with its corners, density, transparency and floating changed.
+pub fn make(s: Settings): theme.Look
+  let base = theme.default_look
+  let k = density_factor(s.density)
+  let r = float(s.corners) / 16.0
+  let alpha = 1.0 - float(s.transparency) / 100.0
+  let c = base.colors
+  {
+    colors = {c with ground = color.opacity(c.ground, alpha)},
+    sizes = corners_of(text_of(density_of(base.sizes, k), s.font_size), r),
+    motions = base.motions,
+    title_weight = base.title_weight,
+    floating = s.floating,
+    font = s.font,
+  }
+end
+
+test "the values the user has not set come from the defaults file, then from builtin"
+  let own = {floating = None, corners = Some(8), density = None, transparency = None, font = None, font_size = None}
+  let below = {floating = Some(true), corners = Some(12), density = None, transparency = None, font = None, font_size = None}
+  let s = resolve(own, below)
+  assert(s.floating == true)
+  assert(s.corners == 8)
+  assert(s.density == "normal")
+  assert(s.transparency == 0)
+end
+
+test "a value the check refuses names its field"
+  match check({floating = None, corners = Some(30), density = None, transparency = None, font = None, font_size = None})
+    Err(why) => assert(why == "look.corners must be 0 to 24, not 30")
+    Ok(_) => panic("corners 30 is out of range")
+  end
+  match check({floating = None, corners = None, density = Some("huge"), transparency = None, font = None, font_size = None})
+    Err(why) => assert(why == "look.density must be compact, normal or roomy, not \"huge\"")
+    Ok(_) => panic("huge is no density")
+  end
+  match check({floating = None, corners = None, density = None, transparency = Some(41), font = None, font_size = None})
+    Err(why) => assert(why == "look.transparency must be 0 to 40, not 41")
+    Ok(_) => panic("41 is out of range")
+  end
+  assert(check({floating = Some(true), corners = Some(24), density = Some("roomy"), transparency = Some(40), font = None, font_size = None}) == Ok(()))
+end
+
+test "a value that equals the one below is not kept, and a changed one is"
+  let below = {floating = None, corners = Some(12), density = None, transparency = None, font = None, font_size = None}
+  let s = {floating = false, corners = 12, density = "compact", transparency = 0, font = theme.default_look.font, font_size = 13}
+  let kept = keep(s, below)
+  assert(kept.floating == None)
+  assert(kept.corners == None)
+  assert(kept.density == Some("compact"))
+  assert(kept.transparency == None)
+  assert(keep({floating = false, corners = 16, density = "normal", transparency = 0, font = theme.default_look.font, font_size = 13}, below).corners == Some(16))
+end
+
+test "the presets differ from each other, and the soft one is the builtin look"
+  assert(presets[0].s == builtin)
+  assert(presets[1].s != presets[0].s)
+  assert(presets[2].s != presets[0].s)
+  assert(presets[3].s != presets[0].s)
+end
+
+test "the corners scale the radii, the density the heights, and the floating flag goes on"
+  let soft = make(builtin)
+  let sharp = make(presets[1].s)
+  assert(float(soft.sizes.frame_radius) == 16.0)
+  assert(float(sharp.sizes.frame_radius) == 0.0)
+  assert(float(sharp.sizes.row) < float(soft.sizes.row))
+  assert(float(make(presets[2].s).sizes.row) > float(soft.sizes.row))
+  assert(make(presets[2].s).floating)
+  assert(float(soft.sizes.bar_height) == 36.0)
+end

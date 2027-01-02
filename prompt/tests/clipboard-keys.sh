@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # The clipboard's keys that change the history: Ctrl-p pins the chosen entry (a pinned one is listed first), Ctrl-d deletes it,
 # Delete deletes it too when the search field does not have the focus, and Ctrl-Shift-d asks before it deletes every entry
 # that is not pinned: Return answers the question with delete, Escape keeps the entries. Escape empties the search, then closes.
@@ -53,10 +53,10 @@ expect_no_text "and it is gone from the list" "$S" "last copy"
 # Ctrl-Shift-d asks. Escape keeps the entries and takes the question back.
 insp key surface="$S" key=D mods=ctrl,shift >/dev/null
 insp wait >/dev/null
-expect_text "Ctrl-Shift-d asks about the rest" "$S" "delete all but the pinned?"
+expect_text "Ctrl-Shift-d asks about the rest" "$S" "pinned? "
 insp key surface="$S" key=Escape >/dev/null
 insp wait >/dev/null
-expect_no_text "Escape takes the question back" "$S" "delete all but the pinned?"
+expect_no_text "Escape takes the question back" "$S" "pinned? "
 expect_text "and keeps the entries" "$S" "indented first"
 
 # Pin the chosen entry, then ask again: Return answers delete, and the pinned entry stays while the rest goes.
@@ -70,7 +70,7 @@ expect_eq "Return answers the question with delete" "$(removed "$picture")" "yes
 expect_eq "the pinned entry is kept" "$(removed "$indented")" "no"
 expect_no_text "the clipboard is still open, with the pinned entry" "$S" "no match"
 expect_text "the pinned entry is listed" "$S" "indented first"
-expect_no_text "and the question is gone" "$S" "delete all but the pinned?"
+expect_no_text "and the question is gone" "$S" "pinned? "
 
 # Escape empties the search, and a second Escape closes the clipboard.
 insp click surface="$S" node=#clip-search >/dev/null  # the field takes the focus back

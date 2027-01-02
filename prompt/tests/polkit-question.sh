@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # The administrator question: what asks and why, the details, the accounts, the step with its field, and the answers. It
 # shows on the focused monitor only, in the centre of it, and a long message breaks over lines.
 source "$(dirname "$0")/lib.sh"

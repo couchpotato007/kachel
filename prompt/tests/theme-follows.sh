@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # The look is one state: a change of it while the shell runs reaches the bar, with its colours easing to the new ones.
 source "$(dirname "$0")/lib.sh"
 

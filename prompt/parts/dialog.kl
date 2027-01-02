@@ -1,15 +1,21 @@
 --- A question and a row of buttons: the content of a floating surface or of a frame. The first button is the accent.
 --- Tab moves between the buttons; Enter or Space presses the focused one.
 
+import "std/str"
 import "theme"
 
 --- `id` names the dialog for `find` (its question is `{id}-question`, its buttons `{id}-{i}`); `question` is the text
---- above the buttons, `buttons` a list of their labels, and `on_choose(i)` is told the index of the button that was
---- pressed. The title belongs to the frame that holds the dialog (`Floating`).
+--- above the buttons, which breaks over lines within `theme.sizes.dialog_text`; `buttons` a list of their labels, and
+--- `on_choose(i)` is told the index of the button that was pressed. The title belongs to the frame that holds the dialog (`Floating`).
 pub component Dialog({id, question, buttons, on_choose})
   Column {
     gap = theme.sizes.frame_gap,
-    Text { id = "{id}-question", text = question },
+    Row {
+      id = "{id}-question", width = theme.sizes.dialog_text, wrap = true,
+      for i in range(0, len(str.split(question, " "))) key i do
+        Text { text = str.split(question, " ")[i] .. " " },
+      end,
+    },
     Row {
       gap = theme.sizes.button_gap,
       for i in range(0, len(buttons)) key i do

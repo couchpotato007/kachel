@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # `kachel call launcher` opens, toggles and closes the launcher on the monitor that has the focus, and a press on the
 # prompt of another monitor opens it there instead: one launcher is open at a time.
 source "$(dirname "$0")/lib.sh"

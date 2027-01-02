@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # The gallery by keyboard alone: Tab moves from one control to the next, the arrows, Home and End choose and set,
 # Enter and Space press, and typing goes into the field. Every step is read back from the gallery's readouts.
 source "$(dirname "$0")/lib.sh"

@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # The media panel by keyboard alone: the arrows move the focus over the buttons, the place and the rows; Enter presses; Left and
 # Right jump 5 s on the place; a track without a length has no place to focus; Escape closes the panel.
 source "$(dirname "$0")/lib.sh"
