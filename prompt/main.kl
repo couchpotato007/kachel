@@ -13,6 +13,7 @@ import "media"
 import "launcher"
 import "osd"
 import "panels"
+import "polkit"
 import "session"
 import "std/math"
 import "theme"
@@ -28,6 +29,7 @@ pub fn main()
   shell.on_change(fn() media.is_shown end, fn(shown) if not shown then panels.close_if("media") end end)
   session.offer_calls()
   session.watch_sleep()
+  polkit.start()
   shell.each_output(fn(o)
     panels.register(o.name)
     shell.bar({output = o.name, anchor = Top, height = theme.sizes.bar_height}, osd.Over {
@@ -36,7 +38,10 @@ pub fn main()
         output = o.name,
         body = session.Over {
           output = o.name,
-          body = bar.Bar { output = o.name, width = px(float(o.width)), height = px(float(o.height)) },
+          body = polkit.Over {
+            output = o.name,
+            body = bar.Bar { output = o.name, width = px(float(o.width)), height = px(float(o.height)) },
+          },
         },
       },
     })

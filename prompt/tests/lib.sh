@@ -267,3 +267,13 @@ wait_exit() {
   done
   return 124
 }
+
+# wait_until CMD...: runs CMD until it succeeds, for up to 10 s of real time (an answer of a helper comes in real time).
+wait_until() {
+  local i
+  for i in $(seq 1 200); do
+    if "$@" >/dev/null 2>&1; then return 0; fi
+    sleep 0.05
+  done
+  return 1
+}

@@ -13,23 +13,29 @@ pub component Dialog({id, question, buttons, on_choose})
     Row {
       gap = theme.sizes.button_gap,
       for i in range(0, len(buttons)) key i do
-        Box {
-          id = "{id}-{i}",
-          on_click = fn() on_choose(i) end,
-          padding_x = theme.sizes.button_pad_x,
-          padding_y = theme.sizes.button_pad_y,
-          radius = theme.sizes.button_radius,
-          color = if i == 0 then theme.colors.ground else theme.colors.text end ~ theme.motions.colour,
-          paint = [Fill(if i == 0 then theme.colors.accent else theme.colors.raised end)] ~ theme.motions.colour,
-          focused = {
-            paint = [
-              Fill(if i == 0 then theme.colors.accent else theme.colors.raised end),
-              Border(theme.sizes.focus_line, theme.colors.text),
-            ],
-          },
-          Text { text = buttons[i], weight = theme.title_weight },
-        },
+        Button { id = "{id}-{i}", text = buttons[i], accent = i == 0, on_click = fn() on_choose(i) end },
       end,
     },
+  }
+end
+
+--- One button of a row: its text on the accent when `accent` is set, else on the raised colour, with the focus line when
+--- the keyboard has it. `id` names it for `find`; `on_click` runs when it is pressed.
+pub component Button({id, text, accent = false, on_click})
+  Box {
+    id = id,
+    on_click = on_click,
+    padding_x = theme.sizes.button_pad_x,
+    padding_y = theme.sizes.button_pad_y,
+    radius = theme.sizes.button_radius,
+    color = if accent then theme.colors.ground else theme.colors.text end ~ theme.motions.colour,
+    paint = [Fill(if accent then theme.colors.accent else theme.colors.raised end)] ~ theme.motions.colour,
+    focused = {
+      paint = [
+        Fill(if accent then theme.colors.accent else theme.colors.raised end),
+        Border(theme.sizes.focus_line, theme.colors.text),
+      ],
+    },
+    Text { text = text, weight = theme.title_weight },
   }
 end

@@ -39,26 +39,8 @@ component Question({action})
     Text { id = "session-question", text = question(action, len(niri.windows)) },
     Row {
       gap = theme.sizes.button_gap,
-      Box {
-        id = "session-cancel",
-        on_click = fn() asking = None end,
-        padding_x = theme.sizes.button_pad_x,
-        padding_y = theme.sizes.button_pad_y,
-        radius = theme.sizes.button_radius,
-        color = if answer == 0 then theme.colors.ground else theme.colors.text end ~ theme.motions.colour,
-        paint = [Fill(if answer == 0 then theme.colors.accent else theme.colors.raised end)] ~ theme.motions.colour,
-        Text { text = "cancel", weight = theme.title_weight },
-      },
-      Box {
-        id = "session-confirm",
-        on_click = fn() confirm() end,
-        padding_x = theme.sizes.button_pad_x,
-        padding_y = theme.sizes.button_pad_y,
-        radius = theme.sizes.button_radius,
-        color = if answer == 1 then theme.colors.ground else theme.colors.text end ~ theme.motions.colour,
-        paint = [Fill(if answer == 1 then theme.colors.accent else theme.colors.raised end)] ~ theme.motions.colour,
-        Text { text = name_of(action), weight = theme.title_weight },
-      },
+      parts.Button { id = "session-cancel", text = "cancel", accent = answer == 0, on_click = fn() asking = None end },
+      parts.Button { id = "session-confirm", text = name_of(action), accent = answer == 1, on_click = fn() confirm() end },
     },
   }
 end

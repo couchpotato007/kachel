@@ -1,0 +1,146 @@
+--- The pure rules of the administrator dialog: the lines of a long message, the position in a row of questions, the text
+--- of a step, and the words under the field. No state is read here, so each rule is a function of its values.
+
+import "kachel/polkit" as agent
+import "std/array"
+import "std/str"
+
+--- The characters of one line of the message, and the lines it takes at most. The face is monospace, so a count of
+--- characters is a width; a line that is still too long is cut by its `Text` with an ellipsis.
+pub let message_chars = 44
+pub let message_lines = 4
+
+--- The words of `text` in lines of at most `width` characters, broken at the spaces. A word longer than a line keeps its
+--- line. When there are more than `most` lines, the last one takes the rest of the text.
+pub fn lines_of(text: string, width: int, most: int): [string]
+  var lines: [string] = []
+  var line = ""
+  for word in str.split(text, " ") do
+    let next = if line == "" then word else line .. " " .. word end
+    if str.len(next) <= width or line == "" then
+      line = next
+    else
+      lines = append(lines, line)
+      line = word
+    end
+  end
+  if line != "" then
+    lines = append(lines, line)
+  end
+  if len(lines) <= most then
+    lines
+  else
+    array.concat(array.take(lines, most - 1), [str.join(array.drop(lines, most - 1), " ")])
+  end
+end
+
+--- "1 of 2" when questions wait behind the one shown, else nothing.
+pub fn position(waiting: int): string
+  if waiting > 0 then "1 of {waiting + 1}" else "" end
+end
+
+--- The text of a step as the service words it, without the white space around it.
+--- The note under the step: the service's info line, unless the step already says it.
+pub fn note_line(note: string, s: agent.Step): string
+  if str.trim(note) == step_text(s) then "" else str.trim(note) end
+end
+
+pub fn step_text(s: agent.Step): string
+  match s
+    agent.Secret(t) => str.trim(t)
+    agent.Shown(t) => str.trim(t)
+    agent.Wait(t) => str.trim(t)
+  end
+end
+
+--- Whether the step asks for a text that the user types: a password or a code.
+pub fn asks_text(s: agent.Step): bool
+  match s
+    agent.Secret(_) => true
+    agent.Shown(_) => true
+    agent.Wait(_) => false
+  end
+end
+
+--- Whether the text that is typed is hidden: only a password is.
+pub fn hides_text(s: agent.Step): bool
+  match s
+    agent.Secret(_) => true
+    _ => false
+  end
+end
+
+--- The line under the field: the words of the service, as it says them. Only the service's words for a wrong password
+--- (PAM's "Sorry, try again.") become "wrong password"; any other words are shown unchanged.
+pub fn error_line(error: string): string
+  if str.trim(error) == "Sorry, try again." then "wrong password" else error end
+end
+
+--- The label of the allow button: "checking" while the helper checks the answer.
+pub fn allow_label(busy: bool): string
+  if busy then "checking" else "allow" end
+end
+
+--- The index of the account named `name` among the accounts of a question, or 0 when none has it.
+pub fn chosen_index(users: [agent.User], name: string): int
+  for (i, u) in array.enumerate(users) do
+    if u.name == name then
+      return i
+    end
+  end
+  0
+end
+
+test "a short message stays on one line"
+  assert(lines_of("Make a change", 44, 4) == ["Make a change"])
+end
+
+test "a long message breaks at the spaces, and the last line takes the rest"
+  let text = "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen"
+  assert(lines_of(text, 20, 3) == ["one two three four", "five six seven eight",
+    "nine ten eleven twelve thirteen fourteen fifteen sixteen"])
+end
+
+test "an empty message has no line"
+  assert(lines_of("", 44, 4) == [])
+end
+
+test "a question that waits behind another says its place"
+  assert(position(0) == "")
+  assert(position(1) == "1 of 2")
+  assert(position(2) == "1 of 3")
+end
+
+test "a step says what the service words, and whether it asks for a text, and whether the text is hidden"
+  assert(step_text(agent.Secret(" Password: ")) == "Password:")
+  assert(asks_text(agent.Secret("Password:")))
+  assert(asks_text(agent.Shown("Code:")))
+  assert(not asks_text(agent.Wait("Place your finger")))
+  assert(hides_text(agent.Secret("Password:")))
+  assert(not hides_text(agent.Shown("Code:")))
+end
+
+test "the service's words for a wrong password are 'wrong password'; any other words are shown as they are"
+  assert(error_line("") == "")
+  assert(error_line("Sorry, try again.") == "wrong password")
+  assert(error_line("  Sorry, try again.  ") == "wrong password")
+  assert(error_line("Fingerprint not read, use the password.") == "Fingerprint not read, use the password.")
+  assert(error_line("no helper") == "no helper")
+end
+
+test "a note that the step already says is not shown a second time"
+  assert(note_line("Place your finger on the reader", agent.Wait("Place your finger on the reader")) == "")
+  assert(note_line("Fingerprint not read", agent.Wait("Place your finger on the reader")) == "Fingerprint not read")
+  assert(note_line("", agent.Secret("Password:")) == "")
+end
+
+test "a busy answer says checking"
+  assert(allow_label(true) == "checking")
+  assert(allow_label(false) == "allow")
+end
+
+test "the account that the question names is chosen, the first one when none is"
+  let users = [{uid = 0, name = "root", label = "root"}, {uid = 1000, name = "tobias", label = "tobias"}]
+  assert(chosen_index(users, "tobias") == 1)
+  assert(chosen_index(users, "nobody") == 0)
+end
