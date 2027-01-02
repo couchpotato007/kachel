@@ -1,0 +1,158 @@
+{
+ "services": {
+  "org.freedesktop.UPower": {
+   "bus": "system",
+   "objects": {
+    "/org/freedesktop/UPower": {
+     "org.freedesktop.UPower": {
+      "properties": {
+       "OnBattery": {
+        "Bool": false
+       },
+       "DaemonVersion": {
+        "Str": "1.2"
+       }
+      }
+     }
+    },
+    "/org/freedesktop/UPower/devices/DisplayDevice": {
+     "org.freedesktop.UPower.Device": {
+      "properties": {
+       "IsPresent": {
+        "Bool": true
+       },
+       "Percentage": {
+        "Double": 84.0
+       },
+       "State": {
+        "UInt32": 2
+       },
+       "TimeToFull": {
+        "Int64": 0
+       },
+       "TimeToEmpty": {
+        "Int64": 0
+       }
+      }
+     }
+    }
+   }
+  },
+  "org.freedesktop.login1": {
+   "bus": "system",
+   "objects": {
+    "/org/freedesktop/login1": {
+     "org.freedesktop.login1.Manager": {
+      "methods": {
+       "CanSuspend": {
+        "answer": [
+         {
+          "Str": "yes"
+         }
+        ]
+       },
+       "CanHibernate": {
+        "answer": [
+         {
+          "Str": "yes"
+         }
+        ]
+       },
+       "CanReboot": {
+        "answer": [
+         {
+          "Str": "yes"
+         }
+        ]
+       },
+       "CanPowerOff": {
+        "answer": [
+         {
+          "Str": "yes"
+         }
+        ]
+       },
+       "Suspend": {
+        "answer": []
+       },
+       "Hibernate": {
+        "answer": []
+       },
+       "Reboot": {
+        "answer": []
+       },
+       "PowerOff": {
+        "answer": []
+       },
+       "Inhibit": {
+        "answer": [
+         {
+          "Fd": 9
+         }
+        ]
+       },
+       "GetSession": {
+        "answer": [
+         {
+          "Path": "/org/freedesktop/login1/session/_31"
+         }
+        ]
+       }
+      }
+     }
+    },
+    "/org/freedesktop/login1/session/_31": {
+     "org.freedesktop.login1.Session": {
+      "properties": {
+       "LockedHint": {
+        "Bool": false
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ "events": [
+  {
+   "after_ms": 1000,
+   "signal": {
+    "service": "org.freedesktop.login1",
+    "path": "/org/freedesktop/login1",
+    "interface": "org.freedesktop.login1.Manager",
+    "name": "PrepareForSleep",
+    "args": [
+     {
+      "Bool": true
+     }
+    ]
+   }
+  },
+  {
+   "after_ms": 2000,
+   "set": {
+    "service": "org.freedesktop.login1",
+    "path": "/org/freedesktop/login1/session/_31",
+    "interface": "org.freedesktop.login1.Session",
+    "name": "LockedHint",
+    "value": {
+     "Bool": true
+    }
+   }
+  },
+  {
+   "after_ms": 3000,
+   "signal": {
+    "service": "org.freedesktop.login1",
+    "path": "/org/freedesktop/login1",
+    "interface": "org.freedesktop.login1.Manager",
+    "name": "PrepareForSleep",
+    "args": [
+     {
+      "Bool": false
+     }
+    ]
+   }
+  }
+ ]
+}

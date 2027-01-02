@@ -4,7 +4,8 @@ source "$(dirname "$0")/lib.sh"
 
 unset NIRI_SOCKET  # a session of niri would otherwise connect the shell to it
 
-start_shell "$ROOT" --fake time="$FAKES/clock.json"
+# The session services (power, sleep) ask the bus; a fake one with logind and no battery keeps the run quiet.
+start_shell "$ROOT" --fake time="$FAKES/clock.json" --fake dbus="$FAKES/logind.json"
 
 tree=$(insp tree)
 expect_in "there is one bar, on the headless output" "$tree" "surface bar-HEADLESS-1"

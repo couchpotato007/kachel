@@ -1,0 +1,257 @@
+--- The session menu: a floating surface in the centre of the monitor of the bar whose prompt was right-clicked, or of the
+--- monitor with the focus for `kachel call session toggle`. It lists the rows of `rules.kl`: lock starts the lock program of
+--- the shell through the compositor; log out asks niri to quit; suspend, hibernate, restart and power off ask logind. Log
+--- out, restart and power off ask first. This file has the state, the actions and the calls; `menu.kl` has the surface.
+
+import "kachel/calls"
+import "kachel/lock"
+import "kachel/niri"
+import "kachel/power"
+import "parts"
+import "std/array"
+
+--- The monitor whose menu is open, or None. The cursor is the row that the arrows move, from 0.
+pub state open: Option[string] = None
+state cursor: int = 0
+
+--- The row that asks before it runs, and the answer that the focus is on: 0 is cancel, which is the default, 1 is the row.
+state asking: Option[Action] = None
+state answer: int = 0
+
+--- The reason of the last refusal of logind, shown under the rows, or "" when there is none.
+state note: string = ""
+
+--- The rows the machine gives now: without logind these are lock and log out only.
+fn rows(): [Action]
+  array.filter(all, fn(a) shown(a, fn(s) power.can(s) end) end)
+end
+
+--- The row under the cursor, or None when the menu has no rows.
+fn current(): Option[Action]
+  let rs = rows()
+  if len(rs) == 0 then None else Some(rs[min(max(cursor, 0), len(rs) - 1)]) end
+end
+
+--- Shows the menu on `output`, with the cursor on its first row.
+fn open_on(output: string)
+  open = Some(output)
+  cursor = 0
+  asking = None
+  answer = 0
+  note = ""
+end
+
+--- Closes the menu, whatever it asks.
+pub fn close()
+  open = None
+  asking = None
+  answer = 0
+  note = ""
+end
+
+--- Opens the menu on `output`, or closes it when it is open there already.
+pub fn toggle(output: string)
+  match open
+    Some(o) => if o == output then close() else open_on(output) end
+    None => open_on(output)
+  end
+end
+
+--- The answer of logind to a row that runs through it: the menu closes when it is done, and shows the words of a refusal.
+fn finished(r: Result[(), power.Problem])
+  match r
+    Ok(_) => close()
+    Err(p) => do
+      note = p.text
+    end
+  end
+end
+
+--- Runs a row now. Lock and log out leave the menu at once; a logind row keeps it until logind has answered.
+fn run(a: Action)
+  match a
+    Lock => do
+      lock.start("lock")
+      close()
+    end
+    LogOut => do
+      niri.spawn(["niri", "msg", "action", "quit", "--skip-confirmation"])
+      close()
+    end
+    _ => match step_of(a)
+      Some(s) => do
+        note = ""
+        power.run(s, finished)
+      end
+      None => ()
+    end
+  end
+end
+
+--- Chooses a row: a row that asks opens its question, the others run.
+fn choose(a: Action)
+  if asks(a) then
+    asking = Some(a)
+    answer = 0
+    note = ""
+  else
+    run(a)
+  end
+end
+
+--- Runs the row that the question asks about, when its answer is the row (not cancel).
+fn confirm()
+  match asking
+    Some(a) => do
+      asking = None
+      run(a)
+    end
+    None => ()
+  end
+end
+
+--- The row at `i` is chosen by a click: the cursor goes there, and the row runs.
+fn pick(i: int)
+  cursor = i
+  match current()
+    Some(a) => choose(a)
+    None => ()
+  end
+end
+
+--- Whether a key is the one that presses.
+fn is_enter(name: string): bool
+  name == "Return" or name == "KP_Enter" or name == "space"
+end
+
+--- Enter on the question: the row runs when the answer is the row, else the question goes back to the rows.
+fn answered(): bool
+  if answer == 1 then confirm() else asking = None end
+  true
+end
+
+--- The keys of the question: Left and Right choose cancel or the row, Tab changes it, Enter answers it, Escape goes back to
+--- the rows. Another key is not taken.
+fn ask_key(name: string): bool
+  match name
+    "Left" => do
+      answer = 0
+      true
+    end
+    "Right" => do
+      answer = 1
+      true
+    end
+    "Tab" => do
+      answer = 1 - answer
+      true
+    end
+    "Escape" => do
+      asking = None
+      true
+    end
+    _ => if is_enter(name) then answered() else false end
+  end
+end
+
+--- Enter on the rows: the row under the cursor runs.
+fn chosen_row(): bool
+  match current()
+    Some(a) => do
+      choose(a)
+      true
+    end
+    None => false
+  end
+end
+
+--- A letter: the cursor goes to its row, which does not run. A row that the machine does not show is not taken.
+fn letter(name: string, rs: [Action]): bool
+  match chosen_by(name)
+    Some(a) => match array.index_of(rs, a)
+      Some(i) => do
+        cursor = i
+        true
+      end
+      None => false
+    end
+    None => false
+  end
+end
+
+--- The keys of the rows: the arrows, Home and End move the cursor; a letter chooses its row (the cursor goes there, and the row
+--- does not run); Enter and Space run the row under the cursor; Escape closes the menu. Another key is not taken.
+fn rows_key(name: string): bool
+  let rs = rows()
+  match parts.next_choice(name, cursor, len(rs))
+    Some(i) => do
+      cursor = i
+      true
+    end
+    None => match name
+      "Escape" => do
+        close()
+        true
+      end
+      _ => if is_enter(name) then chosen_row() else letter(name, rs) end
+    end
+  end
+end
+
+--- A key of the menu, when it is open. It answers whether the key was taken.
+pub fn press(name: string): bool
+  match asking
+    Some(_) => ask_key(name)
+    None => rows_key(name)
+  end
+end
+
+--- The monitor that has the focus, as niri reports it, or None.
+fn focused_output(): Option[string]
+  match array.find(niri.workspaces, fn(w) w.is_focused end)
+    Some(w) => w.output
+    None => None
+  end
+end
+
+--- `kachel call session toggle`: toggles the menu on the monitor that has the focus.
+fn toggle_focused(): Result[(), string]
+  match focused_output()
+    Some(o) => do
+      toggle(o)
+      Ok(())
+    end
+    None => Err("no monitor has the focus")
+  end
+end
+
+--- `kachel call session lock`: locks the session now, through the lock program of the shell.
+fn lock_now(): Result[(), string]
+  lock.start("lock")
+  Ok(())
+end
+
+--- Tells a refusal of logind that a call cannot answer (`kachel call session suspend`), on the program's log.
+fn report(r: Result[(), power.Problem])
+  match r
+    Ok(_) => ()
+    Err(p) => print("suspend: {p.text}")
+  end
+end
+
+--- `kachel call session suspend`: suspends now. A question is not asked, as in the menu.
+fn suspend_now(): Result[(), string]
+  if power.can(power.Suspend) then
+    power.run(power.Suspend, report)
+    Ok(())
+  else
+    Err("the machine cannot suspend")
+  end
+end
+
+--- Offers the calls of the session to `kachel call`.
+pub fn offer_calls()
+  calls.offer("session", "toggle", toggle_focused)
+  calls.offer("session", "lock", lock_now)
+  calls.offer("session", "suspend", suspend_now)
+end

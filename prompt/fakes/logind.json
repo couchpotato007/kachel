@@ -1,0 +1,78 @@
+{
+ "services": {
+  "org.freedesktop.login1": {
+   "bus": "system",
+   "objects": {
+    "/org/freedesktop/login1": {
+     "org.freedesktop.login1.Manager": {
+      "methods": {
+       "CanSuspend": {
+        "answer": [
+         {
+          "Str": "yes"
+         }
+        ]
+       },
+       "CanHibernate": {
+        "answer": [
+         {
+          "Str": "yes"
+         }
+        ]
+       },
+       "CanReboot": {
+        "answer": [
+         {
+          "Str": "yes"
+         }
+        ]
+       },
+       "CanPowerOff": {
+        "answer": [
+         {
+          "Str": "yes"
+         }
+        ]
+       },
+       "Suspend": {
+        "answer": []
+       },
+       "Hibernate": {
+        "answer": []
+       },
+       "Reboot": {
+        "answer": []
+       },
+       "PowerOff": {
+        "answer": []
+       },
+       "Inhibit": {
+        "answer": [
+         {
+          "Fd": 9
+         }
+        ]
+       },
+       "GetSession": {
+        "answer": [
+         {
+          "Path": "/org/freedesktop/login1/session/_31"
+         }
+        ]
+       }
+      }
+     }
+    },
+    "/org/freedesktop/login1/session/_31": {
+     "org.freedesktop.login1.Session": {
+      "properties": {
+       "LockedHint": {
+        "Bool": false
+       }
+      }
+     }
+    }
+   }
+  }
+ }
+}
